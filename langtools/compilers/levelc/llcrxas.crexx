@@ -7,9 +7,9 @@ import llcir
 import llcbifs
 import llcbindings
 import llbinmeta
-import llcompilercontracts
+import lltypedimports
 import llsource
-import llcsrcmap
+import llsrcmap
 import llrxastext
 import llrxas
 import llirgraph
@@ -24,7 +24,7 @@ import llscalar
 import llcsymbols
 import llctraceemit
 import llccallemit
-import rxcontract
+import llrxascatalog
 
 /** A compile owns its source graph and emits only a fully checked output.
  * Fixed owners and the disjoint call window retain their identities; explicit
@@ -78,7 +78,7 @@ compilation: class
   _sourceindexes = .llsource..index[]
   _sourcebytes = .binary[]
   _sourceworkspace = .int
-  _sourcemaps = .llcsrcmap..prepared[]
+  _sourcemaps = .llsrcmap..prepared[]
   _mapped = .int[]
   _maporiginals = .binary[]
   _mapfilenames = .string[]
@@ -109,10 +109,10 @@ compilation: class
   _routine = .string
   _locals = .int
   _names = .string[]
-  _signatures = .llcompilercontracts..signature[]
+  _signatures = .lltypedimports..signature[]
   _packages = .string[]
   _catalogs = .object[]
-  _classiccatalog = .llcompilercontracts..catalog
+  _classiccatalog = .lltypedimports..catalog
   _classicready = .int
   _bifvalues = .int
   _bifpresence = .int
@@ -315,27 +315,29 @@ compilation: class
     end
     call fail('LOWERING: missing local routine ' || identity)
     return ''
-  importsignature: method = .llcompilercontracts..signature
+  importsignature: method = .lltypedimports..signature
     arg package = .string, name = .string
     i = .int; n = .int
     do i = 1 to _names[0]
       if _names[i] = name then return _signatures[i]
     end
-    image = .binary; signature = .llcompilercontracts..signature
+    image = .binary; signature = .lltypedimports..signature
     if package = 'rxinvoke' then do
       /* Built-ins have no RXBIN file. Query the existing metadata owner for
        * the explicitly loaded provider, retaining its full native identity. */
-      fields = rxcontract..acquire('provider:rxinvoke',name,_limit,_limit)
+      cat_core = .llrxascatalog..catalog()
+      core_row = cat_core.core_declaration('rxinvoke',name)
+      fields = lltypedimports..acquirecore(core_row,'provider:rxinvoke',name,_limit,_limit)
       if fields[0] <> 13 then do
         call fail('IMPORT: incomplete builtin invocation metadata')
-        return .llcompilercontracts..signature.failed(_error)
+        return .lltypedimports..signature.failed(_error)
       end
       if fields[1] <> 'rxnative1' | fields[2] <> 'ok' | fields[6] <> 'rxinvoke' then do
         call fail('IMPORT: builtin invocation declaration unavailable: ' || fields[3])
-        return .llcompilercontracts..signature.failed(_error)
+        return .lltypedimports..signature.failed(_error)
       end
-      projection = rxcontract..project(fields[7],fields[10],fields[11],fields[12],fields[8] as .int,fields[13] as .int,_limit,_limit)
-      signature = .llcompilercontracts..signature.projected(projection)
+      projection = lltypedimports..project(fields[7],fields[10],fields[11],fields[12],fields[8] as .int,fields[13] as .int,_limit,_limit)
+      signature = .lltypedimports..signature.projected(projection)
       if signature.error() <> '' then call fail('IMPORT: ' || name || ': ' || signature.error())
       if _error = '' then do
         n = _names[0] + 1; _names[n] = name; _signatures[n] = signature; _nativeids[n] = fields[6]
@@ -350,15 +352,15 @@ compilation: class
           image = readbinary(_path || '/' || package || '.rxbin')
         on signal
           call fail('IMPORT: cannot read ' || package || '.rxbin')
-          return .llcompilercontracts..signature.failed(_error)
+          return .lltypedimports..signature.failed(_error)
         end
-        _classiccatalog = .llcompilercontracts..catalog(image,67108864)
+        _classiccatalog = .lltypedimports..catalog(image,67108864)
         _classicready = 1
       end
       signature = _classiccatalog.lookup(name)
     end
     else do
-      catalog = .llcompilercontracts..catalog; found = 0
+      catalog = .lltypedimports..catalog; found = 0
       do i = 1 to _packages[0]
         if _packages[i] = package then found = i
       end
@@ -367,12 +369,12 @@ compilation: class
           image = readbinary(_path || '/' || package || '.rxbin')
         on signal
           call fail('IMPORT: cannot read ' || package || '.rxbin')
-          return .llcompilercontracts..signature.failed(_error)
+          return .lltypedimports..signature.failed(_error)
         end
-        catalog = .llcompilercontracts..catalog(image,67108864)
+        catalog = .lltypedimports..catalog(image,67108864)
         found = _packages[0] + 1; _packages[found] = package
       end
-      else catalog = _catalogs[found] as .llcompilercontracts..catalog
+      else catalog = _catalogs[found] as .lltypedimports..catalog
       signature = catalog.lookup(name)
       if signature.error() = '' then _catalogs[found] = catalog as .object
     end
@@ -420,7 +422,7 @@ compilation: class
       when type = '.addressredirect' then type = '._rxsysb..addressredirect'
       when type = '.scope' then type = '.llcdynamic..scope'
       when type = '.boundary' then type = '.llcdynamic..boundary'
-      when type = '.signature' then type = '.llcompilercontracts..signature'
+      when type = '.signature' then type = '.lltypedimports..signature'
       otherwise nop
     end
     return prefix || type
@@ -585,7 +587,7 @@ compilation: class
             sourceid = store.get(9,origin.id(),1)
             if sourceid < 1 then do; call fail('SOURCE: source.map has no source record'); return; end
             original = op.attribute('original'); filename = op.attribute('filename') as .string
-            if filename \== llcompilercontracts..sourcename(origin.filename()) then do
+            if filename \== lltypedimports..sourcename(origin.filename()) then do
               call fail('SOURCE: source.map filename differs from its source identity'); return
             end
             if _mapped[sourceid] then do
@@ -598,7 +600,7 @@ compilation: class
               if extent > (_limit - _sourceworkspace - 64) <idiv> 64 then do
                 call fail('LIMIT: source.map workspace exceeded'); return
               end
-              candidate = .llcsrcmap..prepared(original,1,filename,max(1,_limit <idiv> 64))
+              candidate = .llsrcmap..prepared(original,1,filename,max(1,_limit <idiv> 64))
               if candidate.status() then do
                 if candidate.status() = 2 then call fail('LIMIT: ' || candidate.error())
                 else call fail('SOURCE: ' || candidate.error())
@@ -620,9 +622,9 @@ compilation: class
       end
     end
     return
-  mappedorigin: method = .llcsrcmap..location
+  mappedorigin: method = .llsrcmap..location
     arg origin = .llir..origin
-    missing = .llcsrcmap..location()
+    missing = .llsrcmap..location()
     if origin.id() = 0 then return missing
     store = dereference _store; sourceid = store.get(9,origin.id(),1)
     if sourceid < 1 then return missing
@@ -793,7 +795,7 @@ compilation: class
     if name = 'crexx.c.parse.execute' then do
       origin = op.origin(); source = origin.sourcebytes(); bytes = op.attribute('program')
       known = <blen>(source) > 0
-      logical = llcompilercontracts..sourcename(origin.filename())
+      logical = lltypedimports..sourcename(origin.filename())
       if known then do
         positions_ref = sourceindex(origin)
         if _error <> '' then return
@@ -827,7 +829,7 @@ compilation: class
    * signature parser is revisited by the source/raw operation path. */
   checkexternal: method = .void
     arg op = .llir..opview
-    signature = .llcompilercontracts..signature
+    signature = .lltypedimports..signature
     following = .llir..opview; tail = .int
     store = dereference _store
     if _bound = 0 then do; call fail('IMPORT: external CALL requires explicit providers'); return; end
@@ -906,7 +908,7 @@ compilation: class
     count = .int; base = .int; entry = .int; kind = .int; extent = .int
     name = .string; symbol = .string; types = .string; selected = .int
     name_ref = reference .string
-    signature = .llcompilercontracts..signature
+    signature = .lltypedimports..signature
     count = 0
     do fn = 1 to store.count(1)
       count = count + facts.callhandlers(fn)
@@ -1426,7 +1428,7 @@ compilation: class
     logicalsource = ''
     do sourceop = 1 to _graph.operations()
       sourceorigin = _graph.operation(sourceop).origin()
-      if sourceorigin.kind() = 'exact' then do; logicalsource = llcompilercontracts..sourcename(sourceorigin.filename()); leave; end
+      if sourceorigin.kind() = 'exact' then do; logicalsource = lltypedimports..sourcename(sourceorigin.filename()); leave; end
     end
     symbol = member(requestclass,'source','.string'); call invoke('r17',symbol,1,receiver)
     call emit('strlen','r18,r17'); call emit('bne','llhost_source_ready,r18,0')
@@ -1640,7 +1642,7 @@ compilation: class
    * helper windows. Exposed formals never alias a Classic variable. */
   ordinarycall: method = .void
     arg destination = .string, packet = .string, index = .int, presence = .string, route = .string, path = '', context = '', configured = ''
-    signature = .llcompilercontracts..signature; count = length(presence); fixed = 0; variable = 0
+    signature = .lltypedimports..signature; count = length(presence); fixed = 0; variable = 0
     ordinal = .int; formal = .int; argc = .int; flags = .int
     cell = .string; type = .string; conversion_method = .string; resulttype = .string
     optional = .string; parameters = .string; symbol = .string; vector = .string; wrapper_factory = .string
@@ -1755,7 +1757,7 @@ compilation: class
     if _ready then return
     _ready = 1; _phase = 'admission'
     i = .int; f = .int; op = .llir..opview; origin = .llir..origin; clausekeys = .stem(); clausebytes = 0
-    signature = .llcompilercontracts..signature; j = .int; owner = .int; ownerfunction = .int
+    signature = .lltypedimports..signature; j = .int; owner = .int; ownerfunction = .int
     key = .string; known = .string; extent = .int
     do
       if _bound then do
@@ -2558,12 +2560,12 @@ compilation: class
       if flags = 17 then flags = 65
       else if flags = 34 then flags = 98
     end
-    filename = llcompilercontracts..sourcename(origin.filename())
+    filename = lltypedimports..sourcename(origin.filename())
     sourcetext = <at..binary>(first,last - first) bytes
     mapped = mappedorigin(origin)
     if _error <> '' then return
     if mapped.valid() then do
-      filename = llcompilercontracts..sourcename(mapped.filename())
+      filename = lltypedimports..sourcename(mapped.filename())
       line = mapped.line(); column = mapped.column(); endcolumn = mapped.endcolumn()
       sourcetext = mapped.text() as .binary
       if mapped.hastext() = 0 then do
@@ -2868,7 +2870,7 @@ compilation: class
       end
     end
     sourceidentity = ''
-    if _graph.operations() > 0 then sourceidentity = llcompilercontracts..sourcename(_graph.operation(1).origin().filename())
+    if _graph.operations() > 0 then sourceidentity = lltypedimports..sourcename(_graph.operation(1).origin().filename())
     do fn = 1 to store.count(1)
       if _catalogueglobals[fn] = 0 then iterate
       call cataloguecharge(256)
@@ -2898,7 +2900,7 @@ compilation: class
     else call emit('setattrs','g0,0')
     if _error <> '' then return
     sourceidentity = ''
-    if _graph.operations() > 0 then sourceidentity = llcompilercontracts..sourcename(_graph.operation(1).origin().filename())
+    if _graph.operations() > 0 then sourceidentity = lltypedimports..sourcename(_graph.operation(1).origin().filename())
     do fn = 1 to store.count(1)
       if _catalogueglobals[fn] = 0 then iterate
       count = signals.labels(fn)
@@ -3472,7 +3474,7 @@ compilation: class
         symbol = imported('llcdynamic','llcdynamic.policy','.void','reference@.llcdynamic..scope .string .int .int .string .string .int','0000011')
         call argcopy(1,reg(_dynamicscope),1); kind = 'SIGNAL'; if name = 'call.policy' then kind = 'CALL'
         call argtext(2,kind); call emit('load',reg(_callbase + 3) || ',' || condition); call emit('load',reg(_callbase + 4) || ',' || handler)
-        call argtext(5,op.attribute('name') as .string); call argtext(6,llcompilercontracts..sourcename(op.origin().filename()))
+        call argtext(5,op.attribute('name') as .string); call argtext(6,lltypedimports..sourcename(op.origin().filename()))
         call emit('load',reg(_callbase + 7) || ',' || _selectlines[op.id()]); call invoke('',symbol,7)
         return
       end

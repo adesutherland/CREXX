@@ -3,9 +3,8 @@ options levelb
 namespace llcbindings expose binding definition prepared
 import rxfnsb
 import llbinmeta
-import llcompilercontracts
+import lltypedimports
 import rexxclassicunicodeproperties
-import rxcontract
 
 /** One explicit artifact stem and fully qualified callable identity. */
 binding: class
@@ -52,10 +51,10 @@ definition: class
   _name = .string
   _callable = .string
   _kind = .string
-  _signature = .llcompilercontracts..signature
+  _signature = .lltypedimports..signature
   _hassignature = .int
   *: factory
-    arg name = .string, callable = .string, kind = .string, ?signature = .llcompilercontracts..signature
+    arg name = .string, callable = .string, kind = .string, ?signature = .lltypedimports..signature
     _name = name; _callable = callable; _kind = kind; _hassignature = ?signature
     if ?signature then _signature = signature
     return
@@ -67,7 +66,7 @@ definition: class
     return _kind
   hassignature: method = .int
     return _hassignature
-  signature: method = .llcompilercontracts..signature
+  signature: method = .lltypedimports..signature
     return _signature
   /** Conservative definition/vector/map/snapshot bound, computed from the
    * existing owned fields before a consumer copies a definition vector. */
@@ -95,7 +94,7 @@ prepared: class
   _input = .binding[]
   _artifacts = .string[]
   _callables = .string[]
-  _signatures = .llcompilercontracts..signature[]
+  _signatures = .lltypedimports..signature[]
   _projections = .projectionrecord[]
   _rawarguments = .string[]
   _sizes = .int[]
@@ -169,14 +168,14 @@ prepared: class
       _error = 'LL_RESOURCE_LIMIT: provider snapshot vector'; return
     end
     if reserve(_count * 64,_count * 8) = 0 then return
-    item = .llcbindings..definition; signature = .llcompilercontracts..signature
+    item = .llcbindings..definition; signature = .lltypedimports..signature
     name = .string; callable = .string; kind = .string; key = .string; route = .string
     amount = .int; extent = .int; i = .int; j = .int
     do i = 1 to _count
       item = _definitions[i]; name = item.name(); callable = item.callable(); kind = item.kind()
       extent = <blen>(name as .binary) + <blen>(callable as .binary)
       if reserve(extent,extent) = 0 then return
-      if llbinmeta..validname(name) = 0 | llbinmeta..validname(callable) = 0 | wordpos(kind,'typed classic process') = 0 then do
+      if llbinmeta..validname(name) = 0 | llbinmeta..validname(callable) = 0 | (kind \== 'typed' & kind \== 'classic' & kind \== 'process') then do
         call fail('invalid retained provider definition'); return
       end
       if kind <> 'process' & pos('.',callable) = 0 then do; call fail('retained provider target must be qualified'); return; end
@@ -201,7 +200,7 @@ prepared: class
       end
       else do
         if kind = 'typed' then do; call fail('retained typed provider lacks checked metadata'); return; end
-        _signatures[i] = .llcompilercontracts..signature.failed('LL_COMPILER_IMPORT: retained route has no procedure metadata')
+        _signatures[i] = .lltypedimports..signature.failed('LL_COMPILER_IMPORT: retained route has no procedure metadata')
       end
       call remember(reference _aliases,key,i as .string)
       if _error <> '' then return
@@ -286,7 +285,7 @@ prepared: class
     item = .binding; stem = .string; name = .string; canonical = .string; key = .string
     known = .string; i = .int; n = .int; first = .int; tail = .int; group = .int
     image = .binary; reader = .llbinmeta..catalog; raw = .llbinmeta..callable
-    signature = .llcompilercontracts..signature; extent = .int; ignored = .int
+    signature = .lltypedimports..signature; extent = .int; ignored = .int
     fields = .string[]; projection = .string[]; route = .string; sourcekind = .string; retained = .int
     emptyreader = .llbinmeta..catalog
     do
@@ -297,7 +296,7 @@ prepared: class
         extent = <blen>(stem as .binary) + <blen>(name as .binary)
         if extent > 2147483647 <idiv> 4 then do; ignored = reserve(-1,0); return; end
         if reserve(64 + extent,16 + extent * 4) = 0 then return
-        if wordpos(sourcekind,'rxbin native process') = 0 then do; call fail('unknown binding acquisition kind'); return; end
+        if sourcekind \== 'rxbin' & sourcekind \== 'native' & sourcekind \== 'process' then do; call fail('unknown binding acquisition kind'); return; end
         if sourcekind = 'process' then do
           if stem = '' | pos('00'x as .string,stem) > 0 then do; call fail('executable path must be nonempty and NUL-free'); return; end
         end
@@ -333,14 +332,14 @@ prepared: class
         if _acquisitions[first] = 'native' then do
           n = first
           do while n > 0
-            fields = rxcontract..acquire(_root || '/' || _artifacts[n] || '.rxplugin',_callables[n],_bytecap - _bytes,_workcap - _work)
+            fields = lltypedimports..acquire(_root || '/' || _artifacts[n] || '.rxplugin',_callables[n],_bytecap - _bytes,_workcap - _work)
             if fields[0] <> 13 then do; call fail('incomplete native metadata acquisition'); return; end
             if fields[1] \== 'rxnative1' then do; call fail('unknown native metadata acquisition'); return; end
             if reserve(fields[4] as .int,fields[5] as .int) = 0 then return
             if fields[2] == 'limit' then do; _error = 'LL_RESOURCE_LIMIT: native provider: ' || fields[3]; return; end
             if fields[2] \== 'ok' then do; call fail('native provider ' || fields[2] || ': ' || fields[3]); return; end
             if fields[6] = '' | fields[8] \== '0' | fields[9] <> '' then do; call fail('native binding requires an identified ordinary procedure'); return; end
-            projection = rxcontract..project(fields[7],fields[10],fields[11],fields[12],fields[8] as .int,fields[13] as .int,_bytecap - _bytes,_workcap - _work)
+            projection = lltypedimports..project(fields[7],fields[10],fields[11],fields[12],fields[8] as .int,fields[13] as .int,_bytecap - _bytes,_workcap - _work)
             signature = project(projection)
             if _error <> '' then return
             route = admitted(signature)
@@ -388,7 +387,7 @@ prepared: class
           extent = <blen>((held.name() || held.result() || held.arguments() || held.flags()) as .binary)
           if extent > 2147483647 <idiv> 4 then do; ignored = reserve(-1,0); return; end
           if reserve(128 + extent * 4,16 + extent * 4) = 0 then return
-          projection = rxcontract..project(held.name(),declared,arguments,held.flags(),0,held.task(),_bytecap - _bytes,_workcap - _work)
+          projection = lltypedimports..project(held.name(),declared,arguments,held.flags(),0,held.task(),_bytecap - _bytes,_workcap - _work)
           signature = project(projection)
           if _error <> '' then return
           route = admitted(signature)
@@ -413,19 +412,19 @@ prepared: class
     end
     return
   /** Native projection owns grammar; C owns the admitted calling contract. */
-  project: method = .llcompilercontracts..signature
+  project: method = .lltypedimports..signature
     arg fields = .string[]
-    if fields[0] < 13 then do; call fail('incomplete metadata projection'); return .llcompilercontracts..signature.failed(_error); end
-    if fields[1] \== 'rxcontract1' then do; call fail('unknown metadata projection'); return .llcompilercontracts..signature.failed(_error); end
+    if fields[0] < 13 then do; call fail('incomplete metadata projection'); return .lltypedimports..signature.failed(_error); end
+    if fields[1] \== 'rxcontract1' then do; call fail('unknown metadata projection'); return .lltypedimports..signature.failed(_error); end
     usedbytes = fields[6] as .int; usedwork = fields[7] as .int
-    if reserve(usedbytes,usedwork) = 0 then return .llcompilercontracts..signature.failed(_error)
-    if fields[2] == 'limit' then do; _error = 'LL_RESOURCE_LIMIT: provider signature ' || fields[3] || ': ' || fields[4]; return .llcompilercontracts..signature.failed(_error); end
-    if fields[2] \== 'ok' then do; call fail('provider signature ' || fields[2] || ': ' || fields[3] || ': ' || fields[4]); return .llcompilercontracts..signature.failed(_error); end
-    result = .llcompilercontracts..signature.projected(fields)
+    if reserve(usedbytes,usedwork) = 0 then return .lltypedimports..signature.failed(_error)
+    if fields[2] == 'limit' then do; _error = 'LL_RESOURCE_LIMIT: provider signature ' || fields[3] || ': ' || fields[4]; return .lltypedimports..signature.failed(_error); end
+    if fields[2] \== 'ok' then do; call fail('provider signature ' || fields[2] || ': ' || fields[3] || ': ' || fields[4]); return .lltypedimports..signature.failed(_error); end
+    result = .lltypedimports..signature.projected(fields)
     if result.error() <> '' then call fail('provider signature: ' || result.error())
     return result
   admitted: method = .string
-    arg signature = .llcompilercontracts..signature
+    arg signature = .lltypedimports..signature
     if signature.error() <> '' | signature.kind() <> 0 | signature.task() | signature.flags_text() \== 'b' then do
       call fail('provider requires an ordinary typed procedure'); return ''
     end
@@ -543,14 +542,14 @@ prepared: class
     if _error <> '' | index < 1 | index > _callables[0] then return ''
     if reserve(<blen>(_callables[index] as .binary),<blen>(_callables[index] as .binary)) = 0 then return ''
     return _callables[index]
-  signature: method = .llcompilercontracts..signature
+  signature: method = .lltypedimports..signature
     arg index = .int
     call run()
-    if _error <> '' then return .llcompilercontracts..signature.failed(_error)
-    if index < 1 | index > _signatures[0] then return .llcompilercontracts..signature.failed('LL_COMPILER_IMPORT: invalid provider index')
-    if reserve(_sizes[index],_sizes[index]) = 0 then return .llcompilercontracts..signature.failed(_error)
+    if _error <> '' then return .lltypedimports..signature.failed(_error)
+    if index < 1 | index > _signatures[0] then return .lltypedimports..signature.failed('LL_COMPILER_IMPORT: invalid provider index')
+    if reserve(_sizes[index],_sizes[index]) = 0 then return .lltypedimports..signature.failed(_error)
     return _signatures[index]
 
 scalar: procedure = .int
   arg type = .string
-  return wordpos(type,'.string .binary .int .float .decimal .boolean .rexxvalue .rexxvalue..rexxvalue') > 0
+  return type == '.string' | type == '.binary' | type == '.int' | type == '.float' | type == '.decimal' | type == '.boolean' | type == '.rexxvalue' | type == '.rexxvalue..rexxvalue'

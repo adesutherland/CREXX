@@ -8,7 +8,7 @@ import lltestfamilies
 import llir
 import llirgraph
 import lltir
-import llcompilercontracts
+import lltypedimports
 
 main: procedure = .int expose checks failures artifacts outputfile
   arg argv = .string[]
@@ -584,12 +584,12 @@ check: procedure = .void expose checks failures
   failures = failures + 1; say 'FAIL|' || name
   return
 provenance: procedure = .void expose artifacts
-  call check(llcompilercontracts..sourcename('/one/two/demo.rexx') = 'demo.rexx','Unix physical source name')
-  call check(llcompilercontracts..sourcename('C:\one\demo.rexx') = 'demo.rexx','Windows physical source name')
-  call check(llcompilercontracts..sourcename('\\server\share\demo.rexx') = 'demo.rexx','UNC physical source name')
-  call check(llcompilercontracts..sourcename('examples/demo.rexx') = 'examples/demo.rexx','explicit relative source name')
-  call check(llcompilercontracts..sourcename('examples/demo.rexx',1) = 'demo.rexx','CLI relative physical name')
-  call check(llcompilercontracts..sourcename('<source>') = '<source>','in-memory source name')
+  call check(lltypedimports..sourcename('/one/two/demo.rexx') = 'demo.rexx','Unix physical source name')
+  call check(lltypedimports..sourcename('C:\one\demo.rexx') = 'demo.rexx','Windows physical source name')
+  call check(lltypedimports..sourcename('\\server\share\demo.rexx') = 'demo.rexx','UNC physical source name')
+  call check(lltypedimports..sourcename('examples/demo.rexx') = 'examples/demo.rexx','explicit relative source name')
+  call check(lltypedimports..sourcename('examples/demo.rexx',1) = 'demo.rexx','CLI relative physical name')
+  call check(lltypedimports..sourcename('<source>') = '<source>','in-memory source name')
   one = .lltestcompiler..request('g','say 1' as .binary,artifacts,'/root-one/demo.rexx')
   two = .lltestcompiler..request('g','say 1' as .binary,artifacts,'C:\root-two\demo.rexx')
   first = one.output(); second = two.output()

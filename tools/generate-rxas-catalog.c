@@ -87,6 +87,63 @@ static void core_methods(FILE *out) {
     fputs(" | provider == ", out);
     quoted(out, rxvm_invoke_provider_id);
     fputs(" then return -1\n    return 0\n", out);
+    fputs("  /** Mandatory VM-core callable declaration projection, or empty on miss. */\n"
+          "  core_declaration: method = .string[]\n"
+          "    arg provider = .string, symbol = .string\n"
+          "    out = .string[]\n", out);
+    for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
+        const rxvm_parse_binding *row = &rxvm_parse_cursor_bindings[i];
+        const char *kind_str = "0", *owner = "";
+        if (row->kind != RXVM_PARSE_BIND_FUNCTION) continue;
+        if (i > 0 && rxvm_parse_cursor_bindings[i - 1].kind == RXVM_PARSE_BIND_MEMBER) {
+            owner = rxvm_parse_cursor_bindings[i - 1].symbol;
+            kind_str = strcmp(rxvm_parse_cursor_bindings[i - 1].member_kind, "factory") == 0 ? "2" : "1";
+        }
+        fputs("    if symbol == ", out);
+        quoted(out, row->symbol);
+        fputs(" then do\n      if provider \\== ", out);
+        quoted(out, rxvm_parse_cursor_provider_id);
+        fputs(" then return out\n      out[1] = ", out);
+        quoted(out, rxvm_parse_cursor_provider_id);
+        fputs("; out[2] = ", out);
+        quoted(out, row->symbol);
+        fputs("; out[3] = ", out);
+        quoted(out, kind_str);
+        fputs("; out[4] = ", out);
+        quoted(out, owner);
+        fputs("\n      out[5] = ", out);
+        quoted(out, row->type);
+        fputs("; out[6] = ", out);
+        quoted(out, row->args);
+        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+    }
+    for (i = 0; i < rxvm_invoke_binding_count; ++i) {
+        const rxvm_invoke_binding *row = &rxvm_invoke_bindings[i];
+        const char *kind_str = "0", *owner = "";
+        if (row->kind != RXVM_INVOKE_BIND_FUNCTION) continue;
+        if (i > 0 && rxvm_invoke_bindings[i - 1].kind == RXVM_INVOKE_BIND_MEMBER) {
+            owner = rxvm_invoke_bindings[i - 1].symbol;
+            kind_str = strcmp(rxvm_invoke_bindings[i - 1].member_kind, "factory") == 0 ? "2" : "1";
+        }
+        fputs("    if symbol == ", out);
+        quoted(out, row->symbol);
+        fputs(" then do\n      if provider \\== ", out);
+        quoted(out, rxvm_invoke_provider_id);
+        fputs(" then return out\n      out[1] = ", out);
+        quoted(out, rxvm_invoke_provider_id);
+        fputs("; out[2] = ", out);
+        quoted(out, row->symbol);
+        fputs("; out[3] = ", out);
+        quoted(out, kind_str);
+        fputs("; out[4] = ", out);
+        quoted(out, owner);
+        fputs("\n      out[5] = ", out);
+        quoted(out, row->type);
+        fputs("; out[6] = ", out);
+        quoted(out, row->args);
+        fputs("; out[7] = 'b'; out[8] = '0'\n      return out\n    end\n", out);
+    }
+    fputs("    return out\n", out);
 }
 
 /* The native table is declarative input, not an optimizer service. Resolve

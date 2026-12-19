@@ -80,7 +80,7 @@ admission: procedure = .void
     call check(selected.status() = 0 & output.bytes() > 0,label || ' successful selector: ' || selected.error())
     if selected.status() = 0 then do
       text = output.text()
-      call check(pos('original.rexx',text) > 0 & pos('source.map()',text) = 0 & pos('llcsrcmap.',text) = 0,label || ' mapped origin with no compiler helper')
+      call check(pos('original.rexx',text) > 0 & pos('source.map()',text) = 0 & pos('llcsrcmap.',text) = 0 & pos('llsrcmap.',text) = 0,label || ' mapped origin with no compiler helper')
       call emissionstart(caseid || '.limited-128')
       limited = .llcrxas..compilation(graph,artifacts,128); empty = limited.output()
       call emissionfinish(caseid || '.limited-128',reference graph,reference empty,0,limited.status(),limited.error(),128)

@@ -1,6 +1,6 @@
 /* Independent stable invocation, policy and aggregate ledger contracts. */
 options levelb
-import llcdynamicbudget
+import lldynamicbudget
 import rexxclassicinvocation
 import rexxclassiccontext
 import rexxclassicconfig
@@ -46,14 +46,14 @@ main: procedure
   end
   call check(refused,'reserved sentinel without checked definition is refused')
   call activation.setSignalPolicy(3,0)
-  ledger = .llcdynamicbudget..ledger(512)
+  ledger = .lldynamicbudget..ledger(512)
   first = ledger.reserve(300,'parent'); second = ledger.reserve(200,'child')
   call check(first > 0 & second > 0 & ledger.reserve(13,'overflow') = 0,'nested owners share aggregate bound')
   call ledger.release(first); third = ledger.reserve(300,'replacement')
   call check(third > first & ledger.used() = 500,'reused ledger slots retain fresh identities')
   call ledger.release(second); call ledger.release(third)
   call check(ledger.used() = 0,'cleanup releases every reservation')
-  other = .llcdynamicbudget..ledger(512); foreign = other.reserve(1,'foreign')
+  other = .lldynamicbudget..ledger(512); foreign = other.reserve(1,'foreign')
   refused = 0
   do
     call ledger.release(foreign)
@@ -62,7 +62,7 @@ main: procedure
   end
   call check(refused & other.used() = 1 & ledger.used() = 0,'foreign ledger ticket cannot release another owner')
   call other.release(foreign)
-  cache = .llcdynamicbudget..cache(reference ledger,400)
+  cache = .lldynamicbudget..cache(reference ledger,400)
   a = cache.put('group|source-A','410042'x as .binary,.rexxvalue..RexxValue('immutable') as .object,0)
   held = cache.pin(a)
   b = cache.put('group|source-B','43'x as .binary,.rexxvalue..RexxValue('other') as .object,200)

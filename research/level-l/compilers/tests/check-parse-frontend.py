@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='parse-', dir=args.work) as temporary:
         return vm
 
     host = work / 'C compiler host'
-    host_vm = stage(host, ('rxfs', 'rxcontract'))
+    host_vm = stage(host, ('rxfs',))
     image = host / 'llrxc-c-linked.rxbin'
     shutil.copy2(backend / image.name, image)
     target = work / 'static application'

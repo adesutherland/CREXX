@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
 }
 ")
         set(_forge_provider_deps)
-        foreach(_prov_target IN ITEMS fs cstream llcontract)
+        foreach(_prov_target IN ITEMS fs cstream)
             if(TARGET ${_prov_target})
                 list(APPEND _forge_provider_deps ${_prov_target})
             endif()

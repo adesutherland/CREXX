@@ -8,7 +8,7 @@ import llcir
 import llir
 import llirservices
 import llcrxas
-import llcompilercontracts
+import lltypedimports
 
 main: procedure = .int expose checks failures inspection emission_requests emission_finished
   arg argv = .string[]
@@ -37,9 +37,9 @@ check: procedure = .void expose checks failures
   return
 
 signatures: procedure = .void
-  item = .llcompilercontracts..signature('fixture.observe','.void','expose raw=.rxfnsb..trace_interrupt_raw','b')
+  item = .lltypedimports..signature('fixture.observe','.void','expose raw=.rxfnsb..trace_interrupt_raw','b')
   call check(item.error() == '' & item.arguments() = 1 & item.paramname(1) == 'raw' & item.exposed(1) & \item.optional(1),'existing exposed TRACE raw formal retains its bare name and required-reference flag')
-  item = .llcompilercontracts..signature('fixture.observe','.void','expose ?value=.string,plain=.int','b')
+  item = .lltypedimports..signature('fixture.observe','.void','expose ?value=.string,plain=.int','b')
   call check(item.error() == '' & item.paramname(1) == 'value' & item.exposed(1) & item.optional(1),'expose precedes optional and both flags are retained')
   call check(item.paramname(2) == 'plain' & \item.exposed(2) & \item.optional(2),'ordinary by-value formal retains independent flags')
   bad = .string[]
@@ -49,7 +49,7 @@ signatures: procedure = .void
   bad[4] = 'expose expose raw=.string'
   bad[5] = 'expose =.string'
   do i = 1 to bad[0]
-    item = .llcompilercontracts..signature('fixture.observe','.void',bad[i],'b')
+    item = .lltypedimports..signature('fixture.observe','.void',bad[i],'b')
     call check(item.error() <> '','duplicate bare name or malformed expose order refuses: ' || bad[i])
   end
   return

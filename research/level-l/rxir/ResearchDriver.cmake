@@ -32,12 +32,6 @@ if(TARGET fs)
 else()
   set(_rxir_fs "${_rxir_seed}/bin/rxfs.rxplugin")
 endif()
-if(TARGET llcontract)
-  set(_rxir_contract "$<TARGET_FILE:llcontract>")
-  list(APPEND _rxir_tool_deps llcontract)
-else()
-  set(_rxir_contract "${_rxir_seed}/bin/providers/rxcontract.rxplugin")
-endif()
 if(TARGET cstream)
   set(_rxir_cstream "$<TARGET_FILE:cstream>")
   list(APPEND _rxir_tool_deps cstream)
@@ -48,13 +42,11 @@ endif()
 set(_rxir_imports "${CMAKE_CURRENT_BINARY_DIR}/research-imports")
 set(_rxir_runtime "${CMAKE_CURRENT_BINARY_DIR}/runtime")
 set(_rxir_runtime_images)
-foreach(_name library rxfnsl rxfnsl-analysis rxfnsl-rxas rxfnsc classlib rxunicode-core)
+foreach(_name library rxfnsl rxfnsl-analysis rxfnsl-rxas rxfnsc llctarget classlib rxunicode-core)
   list(APPEND _rxir_runtime_images "${_rxir_seed}/bin/${_name}.rxbin")
 endforeach()
-foreach(_language c g)
-  list(APPEND _rxir_runtime_images "${_rxir_seed}/research/level-l/compilers/frontends/ll${_language}grammar.rxbin")
-endforeach()
-list(APPEND _rxir_runtime_images "${_rxir_seed}/research/level-l/compilers/backend/opt/llctarget.rxbin")
+list(APPEND _rxir_runtime_images "${_rxir_seed}/langtools/compilers/levelc/frontends/llcgrammar.rxbin")
+list(APPEND _rxir_runtime_images "${_rxir_seed}/research/level-l/compilers/frontends/llggrammar.rxbin")
 foreach(_input IN LISTS _rxir_images _rxir_runtime_images)
   if(NOT EXISTS "${_input}")
     message(FATAL_ERROR "Incomplete prepared RXIR seed: ${_input}")
@@ -66,12 +58,11 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/research-inputs.stamp"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rxir_fs}" "${_rxir_imports}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rxir_fs}" "${_rxir_runtime}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_rxir_runtime_images} "${_rxir_runtime}"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rxir_contract}" "${CMAKE_CURRENT_BINARY_DIR}/providers/rxcontract.rxplugin"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rxir_cstream}" "${CMAKE_CURRENT_BINARY_DIR}/providers/rxcstream.rxplugin"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_rxir_runtime}/providers"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_rxir_cstream}" "${_rxir_runtime}/providers/rxcstream.rxplugin"
   COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/research-inputs.stamp"
-  DEPENDS ${_rxir_images} ${_rxir_runtime_images} "${_rxir_fs}" "${_rxir_contract}" "${_rxir_cstream}"
+  DEPENDS ${_rxir_images} ${_rxir_runtime_images} "${_rxir_fs}" "${_rxir_cstream}"
   VERBATIM)
 set(_rxir_driver "${CMAKE_CURRENT_BINARY_DIR}/rxir-research")
 add_custom_command(OUTPUT "${_rxir_driver}.rxas" "${_rxir_driver}.rxbin"

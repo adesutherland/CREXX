@@ -178,11 +178,11 @@ def main():
         # Host callbacks can fall through to automatic source lookup. Their
         # compiler metadata is available here; only that consumer links it.
         dynamic = runtime / 'llcdynamic.rxbin'
-        shutil.copy2(build / 'research/level-l/compilers/products/llcdynamic.rxbin', dynamic)
+        shutil.copy2(build / 'bin/llcdynamic.rxbin', dynamic)
         for directory in (host, app):
             shutil.copy2(tool('rxbvm'), directory / ('rxbvm' + suffix))
             providers = directory / 'providers'; providers.mkdir(exist_ok=True)
-            for alias in ('rxfs', 'rxcstream', 'rxcontract', 'rx_hash', 'rx_contract', 'rx_fs', 'rx_cstream'):
+            for alias in ('rxfs', 'rxcstream', 'rx_hash', 'rx_fs', 'rx_cstream'):
                 for source in (build / 'bin' / (alias + '.rxplugin'), build / 'bin/providers' / (alias + '.rxplugin')):
                     if source.exists():
                         shutil.copy2(source, providers / source.name)
@@ -260,6 +260,8 @@ def main():
         if not native.exists():
             native = build / 'bin/rx_hash.rxplugin'
         shutil.copy2(native, runtime / 'rx_hash.rxplugin')
+        (runtime / 'contracts').mkdir(exist_ok=True)
+        shutil.copy2(build / 'bin/contracts/rx_hash.rxbin', runtime / 'contracts/rx_hash.rxbin')
         raw = 'Gràdh\x00中😀'
         assembly = ccompile("say rxhash.sha256hex('Gràdh'||'00'x||'中😀')\n", 'native-c', ('--native', 'rx_hash', 'rxhash.sha256hex'))
         check('native-c', assembly, hashlib.sha256(raw.encode()).hexdigest() + '\n')

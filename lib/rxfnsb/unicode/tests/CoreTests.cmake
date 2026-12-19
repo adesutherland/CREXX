@@ -75,7 +75,7 @@ add_custom_target(unicode_classic_provider_measure
   COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.py"
     --bin-root "${CMAKE_BINARY_DIR}/bin" --vm rxbvm --mode opt
-  DEPENDS rxc-c rxas rxlink rxdas library classlib rxfnsc rxunicode_core
+  DEPENDS rxc-c rxas rxlink rxdas library classlib rxfnsc llctarget rxunicode_core
     rxfnsg fs cstream rxbvm
   VERBATIM USES_TERMINAL)
 
@@ -100,7 +100,7 @@ foreach(_unicode_provider_mode IN ITEMS opt noopt)
       set_property(TEST ${_unicode_provider_test} PROPERTY CREXX_EXTENDED_QA alternate-vm)
     endif()
     crexx_register_test_prep_targets(TESTS ${_unicode_provider_test}
-      TARGETS rxc-c rxas rxlink rxdas library classlib rxfnsc rxunicode_core
+      TARGETS rxc-c rxas rxlink rxdas library classlib rxfnsc llctarget rxunicode_core
         rxfnsg fs cstream ${_unicode_provider_vm})
   endforeach()
 endforeach()

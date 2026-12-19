@@ -6,7 +6,7 @@ import lltfrontend
 import llcfrontend
 import lltrxas
 import llcrxas
-import llcompilercontracts
+import lltypedimports
 import llfileoutput
 
 /** Export the checked source graph before optional Level L transformations, or
@@ -27,7 +27,7 @@ main: procedure = .int
   else do; call usage(); return 2; end
   if (exporting & argv[0] <> 4) | (exporting = 0 & argv[0] <> 5) then do; call usage(); return 2; end
   do
-    source = readbinary(argv[2]); logicalname = llcompilercontracts..sourcename(argv[2],1)
+    source = readbinary(argv[2]); logicalname = lltypedimports..sourcename(argv[2],1)
     graph = .llir..module
     if level == 'g' then do
       frontend = .lltfrontend..request(source,argv[3],logicalname)

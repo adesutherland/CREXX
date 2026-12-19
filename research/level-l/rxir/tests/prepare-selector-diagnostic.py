@@ -24,7 +24,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[4]
 SOURCES = {
-    'llcrxas.crexx': Path('research/level-l/compilers/levelc/llcrxas.crexx'),
+    'llcrxas.crexx': Path('langtools/compilers/levelc/llcrxas.crexx'),
     'llbinmeta.crexx': Path('langtools/common/llbinmeta.crexx'),
 }
 

@@ -7,7 +7,7 @@ import llcir
 import llcparse
 import llcrxas
 import llcbifs
-import llcompilercontracts
+import lltypedimports
 import llbinmeta
 import llcprocedureprotocol
 import llirgraph
@@ -141,7 +141,7 @@ catalogue: procedure = .void
   arg artifacts = .string
   names = 'ABBREV ABS ADDRESS ARG B2X BITAND BITOR BITXOR C2D C2X CENTER CENTRE CHANGESTR COMPARE CONDITION COPIES COUNTSTR D2C D2X DATATYPE DATE DELSTR DELWORD DIGITS ERRORTEXT FORM FORMAT FUZZ INSERT LASTPOS LEFT LENGTH LOWER MAX MIN OVERLAY POS QUEUED RANDOM REVERSE RIGHT SIGN SOURCELINE SPACE STRIP SUBSTR SUBWORD SYMBOL TIME TRACE TRANSLATE TRUNC UPPER VALUE VERIFY WORD WORDINDEX WORDLENGTH WORDPOS WORDS X2B X2C X2D XRANGE CHARIN CHAROUT CHARS LINEIN LINEOUT LINES QUALIFY STREAM UNICODEVERSION TONFD TONFC TONFKD TONFKC ISNFD ISNFC ISNFKD ISNFKC TOUPPERCASE TOLOWERCASE TOCASEFOLD TOSIMPLECASEFOLD TOTURKICCASEFOLD TOTURKICSIMPLECASEFOLD GRAPHEMECOUNT GRAPHEMEREVERSE GRAPHEMESUBSTR GRAPHEMEPOS ENCODE DECODE ISDECODABLE ISENCODINGSUPPORTED'
   unicode = subword(names,73)
-  runtime = .llcompilercontracts..catalog(readbinary(artifacts || '/rxfnsc.rxbin'),67108864)
+  runtime = .lltypedimports..catalog(readbinary(artifacts || '/rxfnsc.rxbin'),67108864)
   call check(runtime.error() = '' & words(names) = 95,'independent 95-name runtime inventory')
   call check(runtime.field(12,'rexxactivation.rexxactivationarguments.values','',3) = '.rexxvalue[*]' & runtime.field(12,'rexxactivation.rexxactivationarguments.presence','',3) = '.int[*]','raw argument vector metadata')
   call check(runtime.field(12,'rexxactivation.rexxactivationarguments.slot_count','',3) = '.int' & runtime.field(12,'rexxactivation.rexxactivationarguments.supplied_count','',3) = '.int','raw and supplied argument extents remain distinct')
@@ -176,12 +176,12 @@ catalogue: procedure = .void
 /* Generic metadata syntax admits these transport vectors; C's selected
  * callable checks still impose their exact ABI after parsing. */
 signaturetypes: procedure = .void
-  call check(llcompilercontracts..validtype('.VOID[*]') = 0,'direct uppercase void array refuses')
-  call check(llcompilercontracts..validtype('reference .VOID[*]') = 0,'direct uppercase referenced void array refuses')
-  signature = .llcompilercontracts..signature('fixture.vectors','.void','values=reference .rexxvalue..rexxvalue[*],presence=reference .int[*]')
+  call check(lltypedimports..validtype('.VOID[*]') = 0,'direct uppercase void array refuses')
+  call check(lltypedimports..validtype('reference .VOID[*]') = 0,'direct uppercase referenced void array refuses')
+  signature = .lltypedimports..signature('fixture.vectors','.void','values=reference .rexxvalue..rexxvalue[*],presence=reference .int[*]')
   call check(signature.error() = '' & signature.arguments() = 2,'reference vector signature parses')
   if signature.error() = '' then call check(signature.type(1) = 'reference .rexxvalue..rexxvalue[*]' & signature.type(2) = 'reference .int[*]' & \signature.optional(1) & \signature.optional(2),'exact required reference vector types')
-  signature = .llcompilercontracts..signature('fixture.values','.int[*]','value=.string[*]')
+  signature = .lltypedimports..signature('fixture.values','.int[*]','value=.string[*]')
   call check(signature.error() = '' & signature.result() = '.int[*]' & signature.type(1) = '.string[*]','single nominal array dimension parses')
   malformed = .string[]
   malformed[1] = '.void[*]'
@@ -192,7 +192,7 @@ signaturetypes: procedure = .void
   malformed[6] = 'reference .void[*]'
   i = .int
   do i = 1 to malformed[0]
-    signature = .llcompilercontracts..signature('fixture.invalid','.void','value=' || malformed[i])
+    signature = .lltypedimports..signature('fixture.invalid','.void','value=' || malformed[i])
     call check(signature.error() <> '', 'malformed vector metadata refuses ' || malformed[i])
   end
   return

@@ -7,7 +7,7 @@ import llir
 import llsource
 import lltir
 import lltparse
-import llcompilercontracts
+import lltypedimports
 
 /** Private binding table entry. C routines refer to a source statement interval;
  * G procedures own their source body. Neither representation imitates the other. */
@@ -97,8 +97,8 @@ request: class
   _contract = .llir..contract
   _builder = .llir..builder
   _file = .llir..sourcefile
-  _library = .llcompilercontracts..catalog
-  _classic = .llcompilercontracts..catalog
+  _library = .lltypedimports..catalog
+  _classic = .lltypedimports..catalog
   _hasclassic = .int
   _haslibrary = .int
   _importb = .int
@@ -135,7 +135,7 @@ request: class
   _argsslot = .llir..slot
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512
-    _source = source; _filename = llcompilercontracts..sourcename(filename); _rootpath = artifacts
+    _source = source; _filename = lltypedimports..sourcename(filename); _rootpath = artifacts
     _budget = budget; _work = 0; _error = ''; _offset = 0; _haslibrary = 0; _hasclassic = 0; _importb = 0
     _ready = 0; _nesting = nesting; _building = 0
     _tree = .llast..tree.failed('LL_COMPILER_PARSE: no accepted source tree')
@@ -379,7 +379,7 @@ request: class
     end
     if _rootpath = '' then do; call fail(node,'IMPORT: artifact directory required for ' || name); return; end
     do
-      image = readbinary(_rootpath || '/' || name || '.rxbin'); catalog = .llcompilercontracts..catalog(image)
+      image = readbinary(_rootpath || '/' || name || '.rxbin'); catalog = .lltypedimports..catalog(image)
       if catalog.error() <> '' then do; call fail(node,'IMPORT: ' || catalog.error()); return; end
       index = _importnames[0] + 1; _importnames[index] = name; _importcatalogs[index] = catalog as .object
     on signal
@@ -394,7 +394,7 @@ request: class
     do i = 1 to _externals[0]
       if _externals[i] = name then return _externalsigs[i] as .routine
     end
-    signature = .llcompilercontracts..signature; invalid = .routine
+    signature = .lltypedimports..signature; invalid = .routine
     if name = 'LENGTH' then do
       if _importb = 0 then do; call fail(node,'IMPORT: LENGTH requires import rxfnsb'); return invalid; end
       signature = _library.lookup('rxfnsb.length')
@@ -405,7 +405,7 @@ request: class
         if _importnames[i] = lower(left(name,split - 1)) then index = i
       end
       if index = 0 then do; call fail(node,'CALL: unknown routine ' || name); return invalid; end
-      catalog = _importcatalogs[index] as .llcompilercontracts..catalog
+      catalog = _importcatalogs[index] as .lltypedimports..catalog
       signature = catalog.lookup(changestr('..',lower(name),'.'))
     end
     if signature.error() <> '' then do; call fail(node,'IMPORT: ' || signature.error()); return invalid; end
@@ -581,7 +581,7 @@ request: class
       end
       do
         bytes = readbinary(_rootpath || '/library.rxbin')
-        _library = .llcompilercontracts..catalog(bytes)
+        _library = .lltypedimports..catalog(bytes)
       on signal
         call fail(node,'IMPORT: cannot read library.rxbin'); return
       end

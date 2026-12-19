@@ -4,7 +4,7 @@ namespace lltrxas expose compilation
 import rxfnsb
 import llir
 import lltir
-import llcompilercontracts
+import lltypedimports
 import llsource
 import llrxastext
 import llrxas
@@ -293,13 +293,13 @@ compilation: class
     end
     call fail('LOWERING: missing local routine ' || identity)
     return ''
-  importsignature: method = .llcompilercontracts..signature
+  importsignature: method = .lltypedimports..signature
     arg package = .string, name = .string
     i = .int
     do i = 1 to _names[0]
-      if _names[i] = name then return _signatures[i] as .llcompilercontracts..signature
+      if _names[i] = name then return _signatures[i] as .lltypedimports..signature
     end
-    catalog = .llcompilercontracts..catalog; image = .binary; found = 0
+    catalog = .lltypedimports..catalog; image = .binary; found = 0
     do i = 1 to _packages[0]
       if _packages[i] = package then found = i
     end
@@ -308,12 +308,12 @@ compilation: class
         image = readbinary(_path || '/' || package || '.rxbin')
       on signal
         call fail('IMPORT: cannot read ' || package || '.rxbin')
-        return .llcompilercontracts..signature.failed(_error)
+        return .lltypedimports..signature.failed(_error)
       end
-      catalog = .llcompilercontracts..catalog(image,67108864)
+      catalog = .lltypedimports..catalog(image,67108864)
       found = _packages[0] + 1; _packages[found] = package; _catalogs[found] = catalog as .object
     end
-    else catalog = _catalogs[found] as .llcompilercontracts..catalog
+    else catalog = _catalogs[found] as .lltypedimports..catalog
     signature = catalog.lookup(name)
     if signature.error() <> '' then call fail('IMPORT: ' || signature.error())
     if _error = '' then do
@@ -468,7 +468,7 @@ compilation: class
         if _error <> '' then return
       end
       do i = 1 to _names[0]
-        signature = _signatures[i] as .llcompilercontracts..signature
+        signature = _signatures[i] as .lltypedimports..signature
         call _writer.line(_names[i] || '() .expose=' || _names[i])
         args = ''
         do j = 1 to signature.arguments()
@@ -652,7 +652,7 @@ compilation: class
       if flags = 17 then flags = 65
       else if flags = 34 then flags = 98
     end
-    filename = llcompilercontracts..sourcename(origin.filename())
+    filename = lltypedimports..sourcename(origin.filename())
     location = filename || ':' || line || ':' || column
     if kind <> 'exact' then location = filename || ': generated code in ' || _routine
     key = flags || ' ' || llrxastext..quote(filename as .binary) || ' ' || line || ' ' || column || ' ' || endcolumn || ' ' || llrxastext..quote(binsubstr(bytes,first + 1,last - first))
@@ -753,7 +753,7 @@ compilation: class
     if typename(actual.fieldtype(descriptor,3,1)) <> 'crexx.g.text' | typename(actual.fieldtype(descriptor,3,2)) <> 'crexx.g.text' | typename(actual.fieldtype(descriptor,3,3)) <> 'crexx.calls.presence' then do; call fail('LOWERING: call attribute types'); return; end
     if actual.effectvalue(descriptor,1) <> 'call' | actual.effectvalue(descriptor,2) <> 'condition' | actual.effectvalue(descriptor,3) <> 'returns' then do; call fail('LOWERING: call effects'); return; end
     identity = op.attribute('target') as .string; package = op.attribute('package') as .string; mask = op.attribute('presence')
-    count = <blen>(mask); fn = 0; signature = .llcompilercontracts..signature
+    count = <blen>(mask); fn = 0; signature = .lltypedimports..signature
     if package = '' then do
       symbol = localname(identity)
       if symbol = '' then return

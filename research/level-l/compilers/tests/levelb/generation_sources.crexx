@@ -1451,7 +1451,7 @@ source_inventory: procedure = .generation_inventory
 
   call arraydrop names
   names[1] = 'llscalar'
-  call queue_rex_sources root, 'llrxc-b', compilers || '/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  call queue_rex_sources root, 'llrxc-b', langtools || '/compilers/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
     return inv

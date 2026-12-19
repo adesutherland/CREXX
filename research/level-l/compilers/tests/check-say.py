@@ -70,7 +70,7 @@ if args.c_only:
     (work / 'no-native-compiler').mkdir()
     env.pop('CREXX_PROVIDER_PATH', None)
     compiler_directory = work / 'compiler host'
-    compiler_vm = stage_vm(compiler_directory, ['rxfs', 'rxcontract'])
+    compiler_vm = stage_vm(compiler_directory, ['rxfs'])
     compiler_image = compiler_directory / 'llrxc-c-linked.rxbin'
     shutil.copyfile(backend / compiler_image.name, compiler_image)
     assert {entry.name for entry in compiler_directory.iterdir()} == {

@@ -40,6 +40,8 @@ def main():
         return result.stdout.replace(b'\r\n', b'\n')
 
     def tool(name):
+        if name == 'rxc-c' and (bindir / ('rxc-c-legacy' + extension)).exists():
+            return bindir / ('rxc-c-legacy' + extension)
         return bindir / (name + extension)
 
     provider = providers / 'alias.crexx'

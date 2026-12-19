@@ -651,6 +651,8 @@ service: class
   _dag_site_dst_buf = .binary
   _dag_site_is_cross = .binary
   _dag_site_actuals = .binary
+  _caller_has_handler = .int
+  _caller_link_reg = .binary
 
   *: factory
     arg init_tables = 1, ?shared_cap = .llrxi1capsule..service
@@ -6860,6 +6862,46 @@ service: class
         caller_pin_p, sites_seen, acc_sites, rej_seal, rej_duty, rej_budg, sp_ticks, out_work, out_changes)
     return
 
+  /** Pre-scan caller local signal handlers (peff 7/9/14) and LINK target slots ((sem & 16) != 0 | op = 4). */
+  scan_caller_link_unwind: method = .void
+    arg cells_ref = reference .binary, insn_words_ref = reference .binary, raw_insns = .int, p_locals = .int
+    cells = .binary; insn_words = .binary
+    i = .int; w = .int; op = .int; fbase = .int; sem = .int; peff = .int; tok = .int
+    _caller_has_handler = 0
+    if raw_insns <= 0 | p_locals <= 0 then return
+    cells = dereference cells_ref
+    insn_words = dereference insn_words_ref
+    call buf_ensure_cap _caller_link_reg, p_locals + 4
+    do i = 0 to p_locals - 1
+      <at..u8>(i) _caller_link_reg = 0
+    end
+    do i = 0 to raw_insns - 1
+      w = <packed..int>(i) insn_words
+      op = <at..u32>(w * 8) cells
+      fbase = op * 20
+      sem = <packed..int>(fbase + 4) _opfacts
+      peff = <packed..int>(fbase + 8) _opfacts
+      if peff = 7 | peff = 9 | peff = 14 then _caller_has_handler = 1
+      if (sem <and> 16) <> 0 | op = 4 then do
+        tok = <at..i64>((w + 1) * 8) cells
+        if tok >= 0 & tok < p_locals then <at..u8>(tok) _caller_link_reg = 1
+      end
+    end
+    return
+
+  /** Reject splicing a signaling capsule at a counted CALL (op = 41) when a window actual may be LINK-aliased in a caller with local handlers. */
+  counted_window_link_unwind_veto: method = .int
+    arg rcnt_r = .int, act_arity = .int, p_locals = .int
+    j = .int; tok = .int
+    if _caller_has_handler = 0 then return 0
+    do j = 1 to act_arity
+      tok = rcnt_r + j
+      if tok >= 0 & tok < p_locals then do
+        if (<at..u8>(tok) _caller_link_reg) <> 0 then return 1
+      end
+    end
+    return 0
+
   /** Build the caller maps, check pinning and admit compatible capsules within the growth budget. */
   dag_scan_caller: method = .void
     arg expose pools = .llrxbin..pools, count = .int, m = .int, p_idx = .int, p_locals = .int, ,
@@ -6993,6 +7035,7 @@ service: class
     /* Pass G2: Call-site capsule admission gate (cross-module & intra-module). */
     sites_seen = 0; acc_sites = 0; rej_seal = 0; rej_duty = 0; rej_budg = 0; added_insns = 0
     if mode_opt_all = 0 & caller_reflect = 0 & pinned = 0 & caller_pin_p = 0 & _reg_count > 0 & raw_insns > 0 & max_growth > 0 then do
+      call scan_caller_link_unwind(reference cells, reference insn_words, raw_insns, p_locals)
       call buf_ensure_cap site_cap_idx, (raw_insns + 4) * 8
       call buf_ensure_cap site_flags_buf, (raw_insns + 4) * 8
       call buf_ensure_cap site_arity_buf, (raw_insns + 4) * 8
@@ -7018,7 +7061,7 @@ service: class
 
         if op = 39 | op = 40 | op = 41 | (op >= 256 & op <= 259) then do
           sites_seen = sites_seen + 1
-          call_ok = 1; has_dst = 0; dst_tok = -1; callee_pid = -1; act_arity = 0
+          call_ok = 1; has_dst = 0; dst_tok = -1; callee_pid = -1; act_arity = 0; rcnt_r = 0
           if op = 39 then callee_pid = <at..i64>((w + 1) * 8) cells
           else if op = 40 then do
             has_dst = 1; dst_tok = <at..i64>((w + 1) * 8) cells; callee_pid = <at..i64>((w + 2) * 8) cells
@@ -7082,6 +7125,11 @@ service: class
                       end
                       else if dec.ctx_mode() = 2 then do
                         need_ctx = 1; ctx_mask = dec.numeric_write_mask() <and> 31
+                      end
+                      if call_ok <> 0 then do
+                        if op = 41 & (dec.flags() <and> 16) <> 0 then do
+                          if counted_window_link_unwind_veto(rcnt_r, act_arity, p_locals) then call_ok = 0
+                        end
                       end
                       if call_ok = 0 then rej_duty = rej_duty + 1
                       else do
@@ -8714,6 +8762,7 @@ service: class
         if <at..u8>(sw) pins <> 0 | <at..u8>(sw) aliases <> 0 then caller_reflect = 1
       end
       if caller_reflect = 0 & _reg_count > 0 & raw_insns > 0 then do
+        call scan_caller_link_unwind(reference cells, reference insn_words, raw_insns, p_locals)
         call buf_ensure_cap site_cap_idx, (raw_insns + 4) * 8
         call buf_ensure_cap site_flags_buf, (raw_insns + 4) * 8
         call buf_ensure_cap site_arity_buf, (raw_insns + 4) * 8
@@ -8748,7 +8797,7 @@ service: class
 
           if op = 39 | op = 40 | op = 41 | (op >= 256 & op <= 259) then do
             sites_seen = sites_seen + 1
-            call_ok = 1; has_dst = 0; dst_tok = -1; callee_pid = -1; act_arity = 0
+            call_ok = 1; has_dst = 0; dst_tok = -1; callee_pid = -1; act_arity = 0; rcnt_r = 0
             if op = 39 then do
               callee_pid = <at..i64>((w + 1) * 8) cells
             end
@@ -8842,6 +8891,11 @@ service: class
                         else if dec.ctx_mode() = 2 then do
                           need_ctx = 1
                           ctx_mask = dec.numeric_write_mask() <and> 31
+                        end
+                        if call_ok <> 0 then do
+                          if op = 41 & (dec.flags() <and> 16) <> 0 then do
+                            if counted_window_link_unwind_veto(rcnt_r, act_arity, p_locals) then call_ok = 0
+                          end
                         end
 
                         if call_ok = 0 then rej_duty = rej_duty + 1

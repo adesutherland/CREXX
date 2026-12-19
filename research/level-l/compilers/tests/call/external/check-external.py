@@ -168,7 +168,7 @@ def main():
                 shutil.copy2(source, providers / name)
             return directory, vm
 
-        host, host_vm = stage('C compiler host', ('rxfs', 'rxcontract'))
+        host, host_vm = stage('C compiler host', ('rxfs',))
         application, target_vm = stage('static application', ('rxfs', 'rxcstream'))
         compiler = host / 'llrxc-c-linked.rxbin'; shutil.copy2(backend / compiler.name, compiler)
         empty_path = work / 'empty PATH'; empty_path.mkdir()
@@ -277,7 +277,7 @@ def main():
                     # An unresolved name now selects hook/source fallback. Keep
                     # that optional runtime out of the static provider proof.
                     dynamic = runtime / 'llcdynamic.rxbin'
-                    shutil.copy2(build / 'research/level-l/compilers/products/llcdynamic.rxbin', dynamic)
+                    shutil.copy2(build / 'bin/llcdynamic.rxbin', dynamic)
                     absent_source = fixtures / 'source-absent-c.crexx'
                     absent = application / 'absentfixture.rxas'
                     compile_c(absent_source, absent)
@@ -288,7 +288,7 @@ def main():
                     full = linked('absent', caller.stem, [caller_binary, assemble(absent), *extra, bg_b, *base, dynamic])
                     # The optional frontend needs its metadata provider; keep
                     # that native dependency outside the static application.
-                    source_application, source_vm = stage('source fallback application', ('rxfs', 'rxcstream', 'rxcontract'))
+                    source_application, source_vm = stage('source fallback application', ('rxfs', 'rxcstream'))
                     source_image = source_application / full.name
                     shutil.copy2(full, source_image)
                     missing = linked('unlinked', caller.stem, [caller_binary, exported_binary, runtime / 'c-eof.rxbin', runtime / 'alias.rxbin', bg_b, *base])

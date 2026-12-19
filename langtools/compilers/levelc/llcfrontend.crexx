@@ -11,7 +11,7 @@ import llcbindings
 import llcparse
 import llcore
 import llcparseprogram
-import llcompilercontracts
+import lltypedimports
 import llcdoprotocol
 import llcclauseprotocol
 import llcprocedureprotocol
@@ -19,7 +19,7 @@ import llcsignalprotocol
 import llccommandprotocol
 import llcdiagnostics
 import rexxclassicunicodeproperties
-import llcsrcmap
+import llsrcmap
 
 /** First source-unit entry identity and its result contract. */
 routine: class
@@ -63,7 +63,7 @@ request: class
   _lexicalentries = .int[]
   _fingerprint = .string
   _originalsource = .binary
-  _mapping = .llcsrcmap..prepared
+  _mapping = .llsrcmap..prepared
   _providers = reference .llcbindings..prepared
   _bound = .int
   _filename = .string
@@ -161,8 +161,8 @@ request: class
   _conditionblock = .llir..block
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512
-    empty_mapping = .llcsrcmap..prepared; _mapping = empty_mapping
-    _source = source; _originalsource = source; _filename = llcompilercontracts..sourcename(filename)
+    empty_mapping = .llsrcmap..prepared; _mapping = empty_mapping
+    _source = source; _originalsource = source; _filename = lltypedimports..sourcename(filename)
     _budget = budget; _work = 0; _error = ''; _offset = 0
     _ready = 0; _nesting = nesting; _building = 0; _strictc = 0
     _parsepositionsready = 0; _mode = 'program'; _dynamic = 0; _dynamicenabled = 1
@@ -175,8 +175,8 @@ request: class
   /** Borrow only an external anchored snapshot; no self-reference is retained. */
   bound: factory
     arg source = .binary, providers = reference .llcbindings..prepared, filename = '<source>', budget = 1000000, nesting = 512
-    empty_mapping = .llcsrcmap..prepared; _mapping = empty_mapping
-    _source = source; _originalsource = source; _filename = llcompilercontracts..sourcename(filename); _providers = providers; _bound = 1
+    empty_mapping = .llsrcmap..prepared; _mapping = empty_mapping
+    _source = source; _originalsource = source; _filename = lltypedimports..sourcename(filename); _providers = providers; _bound = 1
     _budget = budget; _work = 0; _error = ''; _offset = 0
     _ready = 0; _nesting = nesting; _building = 0; _strictc = 0
     _parsepositionsready = 0; _mode = 'program'; _dynamic = 0; _dynamicenabled = 1
@@ -337,7 +337,7 @@ request: class
   bytes: method = .binary
     call run()
     return _source
-  mapping: method = .llcsrcmap..prepared
+  mapping: method = .llsrcmap..prepared
     call run()
     return _mapping
   /** Owned completed source warnings survive later lowering failure. */
@@ -994,7 +994,7 @@ request: class
     previous = 0; lineend = -1; line = 0; column = 0; searchcost = 2
     node = .llast..node; head = .llast..node; first = .int; last = .int
     gap = .int; extent = .int; remaining = .int; point = .llsource..position
-    mapped = .llcsrcmap..location; warningfilename = .string; warningline = .int; warningcolumn = .int
+    mapped = .llsrcmap..location; warningfilename = .string; warningline = .int; warningcolumn = .int
     filenamebytes = <blen>(_filename as .binary)
     walk = _tree.walk('parents first')
     do while walk.next()

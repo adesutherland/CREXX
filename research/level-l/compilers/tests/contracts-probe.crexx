@@ -1,11 +1,11 @@
 /* cREXX License (MIT). Read actual library contracts using the B-only reader. */
 options levelb
 import rxfnsb
-import llcompilercontracts
+import lltypedimports
 main: procedure = .int
   arg argv = .string[]
   if argv[0] <> 2 then return 2
-  image = readbinary(argv[1]); catalog = .llcompilercontracts..catalog(image)
+  image = readbinary(argv[1]); catalog = .lltypedimports..catalog(image)
   if catalog.error() <> '' then do
     say catalog.error(); return 1
   end

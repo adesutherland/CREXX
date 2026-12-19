@@ -5,7 +5,7 @@ import rxfnsb
 import llccompiler
 import llcbindings
 import llcdiagnostics
-import llcompilercontracts
+import lltypedimports
 import llfileoutput
 run: procedure = .int
   arg argv = .string[]
@@ -34,6 +34,7 @@ run: procedure = .int
       else routine_export = argv[i]
     end
     else if option == '-n' then optimise = 0
+    else if option == '-x' | option == '--no-exe-import' then nop
     else if left(option,1) = '-' then do; call usage('unknown option ' || option); return 2; end
     else if sourcefile <> '' then do; call usage('unexpected extra source ' || option); return 2; end
     else sourcefile = option
@@ -42,9 +43,10 @@ run: procedure = .int
   if sourcefile = '' | output = '' | artifacts = '' then do
     call usage(); return 2
   end
+  if lower(right(output,5)) \== '.rxas' then output = output || '.rxas'
   do
     source = readbinary(sourcefile)
-    request = .llccompiler..request(source,artifacts,llcompilercontracts..sourcename(sourcefile,1),1000000,512,67108864,65536,optimise,providers,routine_export,host_export)
+    request = .llccompiler..request(source,artifacts,lltypedimports..sourcename(sourcefile,1),1000000,512,67108864,65536,optimise,providers,routine_export,host_export)
     status = request.status(); warnings = request.warnings(); warning = .llcdiagnostics..warning
     do i = 1 to warnings[0]
       warning = warnings[i]; call lineout 'stderr',warning.text()
@@ -66,7 +68,7 @@ hasoperand: procedure = .int
   if index > argv[0] then return 0
   value = argv[index]
   if value == '' then return 0
-  return value \== '-i' & value \== '-o' & value \== '-n' & value \== '--provider' & value \== '--native' & value \== '--executable' & value \== '--routine' & value \== '--host'
+  return value \== '-i' & value \== '-o' & value \== '-n' & value \== '-x' & value \== '--no-exe-import' & value \== '--provider' & value \== '--native' & value \== '--executable' & value \== '--routine' & value \== '--host'
 
 usage: procedure = .void
   arg reason = ''

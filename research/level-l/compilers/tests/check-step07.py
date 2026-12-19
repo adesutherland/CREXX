@@ -89,7 +89,7 @@ if a.c_only:
     (work/'empty-path').mkdir()
     env.pop('CREXX_PROVIDER_PATH', None)
     compiler_directory = work/'compiler host'
-    compiler_vm = stage_vm(compiler_directory, ['rxfs', 'rxcontract'])
+    compiler_vm = stage_vm(compiler_directory, ['rxfs'])
     compiler_image = compiler_directory/compiler_image.name
     shutil.copyfile(backend/compiler_image.name, compiler_image)
     assert {path.name for path in compiler_directory.iterdir()} == {

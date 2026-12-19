@@ -145,7 +145,7 @@ def main():
             return vm
 
         host = work / 'C compiler host'
-        host_vm = stage(host, ('rxfs', 'rxcontract'))
+        host_vm = stage(host, ('rxfs',))
         compiler = host / 'llrxc-c-linked.rxbin'
         shutil.copy2(backend / compiler.name, compiler)
         application = work / 'static application'

@@ -4,10 +4,9 @@ namespace dynamiccoordinator expose typedprobe typedcalls
 import rxfnsb
 import llcdynamic
 import llctarget
-import llcdynamicbudget
-import llcompilercontracts
+import lldynamicbudget
+import lltypedimports
 import rxinvoke
-import rxcontract
 import rexxactivation
 import rexxpool
 import rexxclassiccontext
@@ -127,8 +126,8 @@ main: procedure = .int
   call check(direct_result = 114 & direct_temporary = 105,'ordinary typed target control')
   baseline = typedcalls()
   signature_text = 'value=.int,expose temporary=.int,?increment=.int'
-  fields = rxcontract..project('dynamiccoordinator.typedprobe','.int',signature_text,'b',0,0,65536,65536)
-  signature = .llcompilercontracts..signature.projected(fields)
+  fields = lltypedimports..project('dynamiccoordinator.typedprobe','.int',signature_text,'b',0,0,65536,65536)
+  signature = .lltypedimports..signature.projected(fields)
   call check(signature.error() = '', 'typed fixture metadata has one owning projection')
   target_names = .string[]; target_results = .string[]; target_arguments = .string[]; target_providers = .string[]
   target_names[1] = 'dynamiccoordinator.typedprobe'; target_results[1] = '.int'
@@ -276,7 +275,7 @@ cataloguecontracts: procedure = .void
 preparedtypedcontract: procedure = .void
   arg context_ref = reference .rexxclassiccontext..RexxClassicContext
   signature_text = 'value=.int,expose temporary=.int,?increment=.int'
-  fields = rxcontract..project('dynamiccoordinator.typedprobe','.int',signature_text,'b',0,0,65536,65536)
+  fields = lltypedimports..project('dynamiccoordinator.typedprobe','.int',signature_text,'b',0,0,65536,65536)
   rows = .llcdynamic..declaration[]; names = .string[]; entries = .int[]
   baseline = typedcalls()
   rows[1] = .llcdynamic..declaration('dynamiccoordinator.typedprobe','typedprobe','typed','.int',signature_text,'',fields)

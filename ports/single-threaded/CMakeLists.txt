@@ -199,13 +199,10 @@ if(CREXX_VM_CLASSIC_PROVIDERS)
 endif()
 if(CREXX_VM_CLASSIC_FULL_PROVIDERS)
     target_sources(rxvm_single_core PRIVATE
-        "${CREXX_SOURCE}/lib/plugins/fs/rxfs.c"
-        "${CREXX_SOURCE}/langtools/native/rxcontract.c")
+        "${CREXX_SOURCE}/lib/plugins/fs/rxfs.c")
     target_compile_definitions(rxvm_single_core PUBLIC CREXX_VM_CLASSIC_FULL_PROVIDERS=1)
     set_source_files_properties("${CREXX_SOURCE}/lib/plugins/fs/rxfs.c"
         PROPERTIES COMPILE_DEFINITIONS "PLUGIN_ID=rxfs")
-    set_source_files_properties("${CREXX_SOURCE}/langtools/native/rxcontract.c"
-        PROPERTIES COMPILE_DEFINITIONS "PLUGIN_ID=rxcontract")
 endif()
 set(CREXX_COMMAND_INCLUDE "" CACHE PATH "Verified selected SDK include directory with command.h")
 set(CREXX_COMMAND_LIBRARIES "" CACHE STRING "Selected SDK command adapter libraries/objects")

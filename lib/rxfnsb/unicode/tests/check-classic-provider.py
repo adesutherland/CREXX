@@ -19,7 +19,7 @@ bin_root = args.bin_root.resolve()
 source_root = Path(__file__).resolve().parents[4]
 extension = '.exe' if os.name == 'nt' else ''
 flags = ['-n'] if args.mode == 'noopt' else []
-base_libraries = ('library', 'classlib', 'rxfnsc')
+base_libraries = ('library', 'classlib', 'rxfnsc', 'llctarget')
 normalization_procedures = {
     'tonfd', 'tonfc', 'tonfkd', 'tonfkc', 'isnfd', 'isnfc', 'isnfkd', 'isnfkc',
 }

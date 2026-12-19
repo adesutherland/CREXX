@@ -260,7 +260,8 @@ def check_context(procedures, attributes):
     require(positions == sorted(positions), 'readSymbol: resolve once before presence, event and value')
     policy = [index for index, target in p.calls() if target == policy_target]
     policy += [index for index, (op, args) in enumerate(p.instructions)
-               if op == 'minlinkattr1' and args.split(',')[-1] == '6'
+               if ((op == 'attrgeti' and args.split(',')[1] == '6')
+                   or (op == 'minlinkattr1' and args.split(',')[-1] == '6'))
                and p.sources[index] is not None
                and Path(p.sources[index][0]).name == 'RexxActivationArguments.crexx'
                and 'signal_policy' in p.sources[index][2]]
@@ -352,7 +353,8 @@ def check_adapter(procedures):
     host_binding = '§rexxclassicconfig.rexxclassicconfig.bindhostcontext'
     binding = helper.call_index(host_binding)
     binding_operands = helper.instructions[binding][1].split(',')
-    require(helper.instructions[binding][0] == 'settpcall' and len(binding_operands) == 5,
+    require((helper.instructions[binding][0] == 'call2' and len(binding_operands) == 4)
+            or (helper.instructions[binding][0] == 'settpcall' and len(binding_operands) == 5),
             'bifcontext: host binding must receive one explicit context value')
     bundle = helper.variables['bundle'][1]
     incoming = helper.variables['context'][1]
@@ -366,8 +368,8 @@ def check_adapter(procedures):
     require(len(borrows) == len(transports) == 1 and borrows[0] < transports[0] < binding,
             'bifcontext: copy only the incoming borrowed bundle into the host snapshot argument')
     transport = transports[0]
-    require(not any(actual in operands.split(',')
-                    for _, operands in helper.instructions[transport + 1:binding]),
+    require(not any(actual in operands.split(',') and op != 'setflags'
+                    for op, operands in helper.instructions[transport + 1:binding]),
             'bifcontext: host snapshot argument must reach its binding without other use or mutation')
     for p in borrowed.values():
         require(not any(op == 'refcopy' for op, _ in p.instructions), f'{p.name}: live-owner snapshot introduced')

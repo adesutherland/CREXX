@@ -2,14 +2,13 @@
 options levelb
 import rxfnsb
 import llcbindings
-import llcompilercontracts
+import lltypedimports
 import llcgraph
-import rxcontract
 
 main: procedure = .int
   failures = 0
-  fields = rxcontract..project('ordinary.target','.int','first=7,required=.int','b',0,0,65536,65536)
-  signature = .llcompilercontracts..signature.projected(fields)
+  fields = lltypedimports..project('ordinary.target','.int','first=7,required=.int','b',0,0,65536,65536)
+  signature = .lltypedimports..signature.projected(fields)
   failures = failures + check(signature.error() = '', 'owning metadata projection accepts fixture contract')
   if signature.error() <> '' then return failures
   definitions = .llcbindings..definition[]

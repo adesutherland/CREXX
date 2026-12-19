@@ -177,7 +177,7 @@ def main():
             shutil.copy2(provider / (name + '.rxbin'), runtime / (name + '.rxbin'))
         # Unresolved names retain automatic source lookup, including dead calls.
         dynamic = runtime / 'llcdynamic.rxbin'
-        shutil.copy2(build / 'research/level-l/compilers/products/llcdynamic.rxbin', dynamic)
+        shutil.copy2(build / 'bin/llcdynamic.rxbin', dynamic)
         dlls = tuple((build / 'bin').glob('*.dll')) if os.name == 'nt' else ()
 
         def tool(name):
@@ -197,8 +197,8 @@ def main():
                 shutil.copy2(source, providers / filename)
             return directory, vm
 
-        host, host_vm = stage('C compiler host', ('rxfs', 'rxcontract'))
-        application, target_vm = stage('CALL application', ('rxfs', 'rxcstream', 'rxcontract'))
+        host, host_vm = stage('C compiler host', ('rxfs',))
+        application, target_vm = stage('CALL application', ('rxfs', 'rxcstream'))
         compiler = host / 'llrxc-c-linked.rxbin'; shutil.copy2(backend / compiler.name, compiler)
         empty_path = work / 'empty PATH'; empty_path.mkdir()
         env = dict(os.environ, PATH=str(empty_path)); env.pop('CREXX_PROVIDER_PATH', None)

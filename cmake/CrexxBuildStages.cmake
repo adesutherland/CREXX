@@ -52,7 +52,7 @@ crexx_add_build_stage(stage-1-toolchain
 
 crexx_add_build_stage(stage-c1-toolchain
         DESCRIPTION "C1 core toolchain"
-        REQUIRED_TARGETS rxc rxc-c rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
+        REQUIRED_TARGETS rxc rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
         OPTIONAL_TARGETS rxtvm rxlean)
 
 crexx_add_build_stage(stage-b0-bootstrap
@@ -71,7 +71,7 @@ crexx_add_build_stage(stage-c-rexx-tools
         DESCRIPTION "C core REXX-based tools and Level C library"
         # rxfnsc's imports select the dynamic stream provider. Native consumers
         # also need its static archive in a freshly built product payload.
-        REQUIRED_TARGETS rxfnsc cstream_static rexxscript rxpp rxdb
+        REQUIRED_TARGETS rxfnsc cstream_static rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic rexxscript rxpp rxdb
         OPTIONAL_TARGETS rxpp_sh)
 
 crexx_add_build_stage(stage-g-library
@@ -93,8 +93,7 @@ crexx_add_build_stage(stage-l-tools
 if(CREXX_BUILD_RESEARCH_COMPILERS)
     crexx_add_build_stage(stage-research-compilers
         DESCRIPTION "Explicitly selected experimental compilers"
-        OPTIONAL_TARGETS llbcompiler llccompiler llgcompiler llctarget llcdynamic llrxc-b llrxc-c llrexx llrxc-g
-            llcompiler_llcbrowser_opt llcontract_runtime_package)
+        OPTIONAL_TARGETS llbcompiler llgcompiler llrxc-b llrxc-g)
 endif()
 
 # The installer consumes the rxvm compatibility alias as a file.

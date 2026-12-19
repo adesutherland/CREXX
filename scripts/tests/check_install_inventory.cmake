@@ -83,6 +83,7 @@ set(_core_commands
     crexx
     rxc
     rxc-c
+    llrexx
     rxas
     rxas-boot
     rxlink
@@ -109,6 +110,11 @@ set(_core_bytecode
     classlib
     classlib_native
     rxfnsc
+    llctarget
+    llrexx
+    llcbrowser
+    llccompiler
+    llcdynamic
     rxfnsg
     rxfnsl
     rxlanglib

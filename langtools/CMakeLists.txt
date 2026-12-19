@@ -5,51 +5,6 @@ set_property(CACHE CREXX_LEVEL_L_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
 if(NOT CREXX_LEVEL_L_LEXER_WORKERS MATCHES "^(0|1|2|4|8)$")
   message(FATAL_ERROR "CREXX_LEVEL_L_LEXER_WORKERS must be 0, 1, 2, 4 or 8")
 endif()
-string(TOLOWER "${CREXX_RESEARCH_LANGUAGES}" _ll_research_languages)
-if(CREXX_BUILD_RESEARCH_COMPILERS AND "c" IN_LIST _ll_research_languages)
-  # Only Classic C imports this native provider. Keep it out of B-only
-  # bootstrap builds and of their ResearchCompilers install component.
-  include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
-  add_dynamic_plugin_target(llcontract native/rxcontract.c PROVIDER_ID rxcontract)
-  add_static_plugin_target(llcontract native/rxcontract.c PROVIDER_ID rxcontract)
-  foreach(_ll_contract_target llcontract llcontract_static)
-    target_include_directories(${_ll_contract_target} PRIVATE ${CMAKE_SOURCE_DIR}/binutils/include)
-    target_link_libraries(${_ll_contract_target} PRIVATE rxbin)
-  endforeach()
-  set_target_properties(llcontract PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/providers
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/providers)
-  add_rxpa_provider_package(llcontract PROVIDER_ID rxcontract LINK_TARGETS rxbin)
-  install(FILES $<TARGET_FILE:llcontract> $<TARGET_FILE:llcontract_static>
-    DESTINATION bin/providers COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-  install(FILES $<TARGET_FILE:llcontract_static> DESTINATION bin/providers
-    RENAME rxcontract${CMAKE_STATIC_LIBRARY_SUFFIX} COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-  install(FILES ${CMAKE_BINARY_DIR}/bin/providers/rxcontract.native.json
-    $<TARGET_LINKER_FILE:rxbin> DESTINATION bin/providers
-    COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
-  if(BUILD_TESTING)
-    set(_ll_contract_test ${CMAKE_CURRENT_BINARY_DIR}/native-contract/projection)
-    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/native-contract)
-    crexx_add_fixture_command(OUTPUT ${_ll_contract_test}.rxbin
-      COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-        -i "${CMAKE_BINARY_DIR}/bin;${CMAKE_BINARY_DIR}/bin/providers"
-        -o ${_ll_contract_test} ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract-projection.crexx
-      COMMAND $<TARGET_FILE:rxas> ${_ll_contract_test}
-      DEPENDS rxc rxas library llcontract ${CMAKE_CURRENT_SOURCE_DIR}/tests/contract-projection.crexx
-      VERBATIM)
-    add_custom_target(llcontract_test DEPENDS ${_ll_contract_test}.rxbin)
-    # Reuse the maintained C-only object provider; no object consumer matrix.
-    add_dependencies(llcontract_test _rxpa_objects)
-    add_test(NAME llcontract_projection
-      COMMAND $<TARGET_FILE:rxbvm> ${_ll_contract_test}.rxbin
-        ${CMAKE_BINARY_DIR}/bin/library.rxbin $<TARGET_FILE:llcontract>
-        -a $<TARGET_FILE:llcontract> $<TARGET_FILE:_rxpa_objects>)
-    set_tests_properties(llcontract_projection PROPERTIES
-      PASS_REGULAR_EXPRESSION "CONTRACT_PROJECT[|]checks=[0-9]+[|]failures=0"
-      FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" LABELS "level-l;metadata;rxpa" TIMEOUT 60
-      CREXX_PREP_TARGETS llcontract_test)
-  endif()
-endif()
 set(_ll_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _ll_flags -n)
@@ -238,6 +193,45 @@ endif()
 
 unset(CREXX_BOOTSTRAP_PRODUCERS)
 if(NOT CREXX_LEVEL_L_STANDALONE)
+  add_subdirectory(compilers)
+  if(BUILD_TESTING AND TARGET rxbvm)
+    set(_ll_contract_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-projection")
+    file(MAKE_DIRECTORY "${_ll_contract_dir}")
+    set(_ll_contract_inputs
+      "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+      "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
+      "${CMAKE_BINARY_DIR}/langtools/common/llbinmeta.rxbin"
+      "${CMAKE_BINARY_DIR}/langtools/compilers/common/opt/lltypedimports.rxbin")
+    crexx_add_import_root(lltypedimports_projection_imports
+      DIRECTORY "${_ll_contract_dir}/imports"
+      OUTPUT_VARIABLE _ll_contract_staged
+      FILES ${_ll_contract_inputs}
+      DEPENDS library rxfnsl rxfnsl_rxas llbinmeta llcomp_common_lltypedimports_opt
+        ${_ll_contract_inputs})
+    set(_ll_contract_test "${_ll_contract_dir}/projection")
+    crexx_add_fixture_command(OUTPUT "${_ll_contract_test}-linked.rxbin"
+      COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+        -i "${_ll_contract_dir}/imports"
+        -o "${_ll_contract_test}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/contract-projection.crexx"
+      COMMAND $<TARGET_FILE:rxas> "${_ll_contract_test}"
+      COMMAND $<TARGET_FILE:rxlink> -s -o "${_ll_contract_test}-linked"
+        "${_ll_contract_test}" ${_ll_contract_inputs}
+      DEPENDS rxc rxas rxlink lltypedimports_projection_imports ${_ll_contract_staged}
+        ${_ll_contract_inputs} "${CMAKE_CURRENT_SOURCE_DIR}/tests/contract-projection.crexx"
+      VERBATIM)
+    add_custom_target(lltypedimports_test DEPENDS "${_ll_contract_test}-linked.rxbin")
+    add_dependencies(lltypedimports_test fs _rxpa_objects)
+    add_test(NAME lltypedimports_projection
+      COMMAND $<TARGET_FILE:rxbvm> --no-autoload "${_ll_contract_test}-linked.rxbin"
+        -a $<TARGET_FILE:fs> $<TARGET_FILE:_rxpa_objects>)
+    set_tests_properties(lltypedimports_projection PROPERTIES
+      PASS_REGULAR_EXPRESSION "CONTRACT_PROJECT[|]checks=[0-9]+[|]failures=0"
+      FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"
+      LABELS "level-l;metadata;rxpa;smoke"
+      TIMEOUT 60
+      CREXX_PREP_TARGETS "lltypedimports_test;fs;_rxpa_objects;rxbvm")
+  endif()
   add_subdirectory(perf)
   add_subdirectory(examples)
   add_subdirectory(tests)

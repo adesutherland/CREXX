@@ -4,7 +4,7 @@ import rxfnsb
 import llir
 import llcfrontend
 import llcrxas
-import llcompilercontracts
+import lltypedimports
 import llfileoutput
 
 /** Retain the ordinary C bridge's admission, loading, selection and atomic
@@ -39,7 +39,7 @@ main: procedure = .int
 
       assembler mtime wall
       assembler xtime cpu,"T"
-      logicalname = llcompilercontracts..sourcename(argv[1],1)
+      logicalname = lltypedimports..sourcename(argv[1],1)
       call sample('logical-name',wall,cpu)
       graph = .llir..module
 

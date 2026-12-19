@@ -204,7 +204,7 @@ def main():
         for directory in (host, app):
             shutil.copy2(tool('rxbvm'), directory / vm.name)
             providers = directory / 'providers'; providers.mkdir(exist_ok=True)
-            for alias in ('rxfs', 'rxcstream', 'rxcontract', 'rx_fs', 'rx_cstream', 'rx_contract'):
+            for alias in ('rxfs', 'rxcstream', 'rx_fs', 'rx_cstream'):
                 for source in (build / 'bin' / (alias + '.rxplugin'), build / 'bin/providers' / (alias + '.rxplugin')):
                     if source.exists():
                         shutil.copy2(source, providers / source.name); shutil.copy2(source, runtime / source.name)

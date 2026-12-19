@@ -361,11 +361,7 @@ class Batch:
         suffix = '.exe' if os.name == 'nt' else ''
         self.tools = {name: self.build / 'bin' / (name + suffix)
                       for name in ('rxc', 'rxas', 'rxlink', 'rxbvm')}
-        contract_provider = self.build / 'bin/rxcontract.rxplugin'
-        if not contract_provider.exists():
-            contract_provider = self.build / 'bin/providers/rxcontract.rxplugin'
-        inputs = [*self.tools.values(), self.backend / 'conditions-fixtures-linked.rxbin',
-                  contract_provider]
+        inputs = [*self.tools.values(), self.backend / 'conditions-fixtures-linked.rxbin']
         for name in LIBRARIES:
             root = self.backend if name == 'llctarget' else self.build / 'bin'
             inputs.append(root / (name + '.rxbin'))
@@ -390,8 +386,6 @@ class Batch:
             providers = destination / 'providers'; providers.mkdir(exist_ok=True)
             for name in ('rxfs', 'rxcstream'):
                 shutil.copy2(self.build / 'bin' / (name + '.rxplugin'), providers / (name + '.rxplugin'))
-        # Metadata decoding belongs to the warm compiler worker alone.
-        shutil.copy2(contract_provider, self.host / 'providers' / contract_provider.name)
         assert not (self.application / 'providers/rxcontract.rxplugin').exists(), (
             'static application excludes the compiler metadata provider')
         self.host_vm = self.host / ('rxbvm' + suffix)

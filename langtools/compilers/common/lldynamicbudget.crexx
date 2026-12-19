@@ -1,6 +1,6 @@
-/* cREXX License (MIT). Aggregate owner ledger for nested dynamic execution. */
+/* cREXX License (MIT). Aggregate owner ledger for nested dynamic IR execution. */
 options levelb
-namespace llcdynamicbudget expose ledger reservation cache
+namespace lldynamicbudget expose ledger reservation cache
 import rxfnsb
 
 boot: initialiser expose ticket_serial
@@ -160,11 +160,10 @@ cache: class
     do i = 1 to _live[0]; if _live[i] & _pins[i] > 0 then return 0; end
     owner = dereference _ledger
     do i = 1 to _live[0]
-      if _live[i] then do; call owner.release(_tickets[i]); _live[i] = 0; end
-      _sources[i] = ''x as .binary; _tickets[i] = 0; _sizes[i] = 0; _pins[i] = 0
+      if _live[i] then do
+        call owner.release(_tickets[i])
+        _live[i] = 0; _keys[i] = ''; _sources[i] = ''x as .binary; absent_value_8 = .object; _plans[i] = absent_value_8
+      end
     end
-    call arraydrop _keys; call objectarraydrop _plans
     _used = 0
     return 1
-  used: method = .int
-    return _used

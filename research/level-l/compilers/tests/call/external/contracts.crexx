@@ -10,7 +10,7 @@ import llcfrontend
 import llccompiler
 import llcdiagnostics
 import llcrxas
-import llcompilercontracts
+import lltypedimports
 import llbinmeta
 
 main: procedure = .int expose checks failures inspection inspection_prefix inspection_imports inspection_bindings emission_requests emission_finished
@@ -103,24 +103,24 @@ loadgraph: procedure = .llir..module
 
 formals: procedure = .void
   names = .string[]
-  item = .llcompilercontracts..signature
+  item = .lltypedimports..signature
   names[1] = 'é!?$@#.part'; names[2] = '.part'; names[3] = 'a.7'; names[4] = '_frame'
   i = .int
   do i = 1 to names[0]
-    item = .llcompilercontracts..signature('fixture.run','.void',names[i] || '=.rexxactivationarguments','b')
+    item = .lltypedimports..signature('fixture.run','.void',names[i] || '=.rexxactivationarguments','b')
     call check(item.error() == '' & item.paramname(1) == names[i] & \item.optional(1),'metadata formal spelling ' || names[i] || ': ' || item.error())
   end
-  item = .llcompilercontracts..signature('fixture.run','.void','?é!?$@#.part=.rexxactivationarguments','b')
+  item = .lltypedimports..signature('fixture.run','.void','?é!?$@#.part=.rexxactivationarguments','b')
   call check(item.error() == '' & item.paramname(1) == 'é!?$@#.part' & item.optional(1),'only optional marker is removed')
   invalidnames = .string[]
   invalidnames[1] = '7frame'; invalidnames[2] = 'a b'; invalidnames[3] = 'a' || ('00'x as .string) || 'b'
   do i = 1 to invalidnames[0]
-    item = .llcompilercontracts..signature('fixture.run','.void',invalidnames[i] || '=.rexxactivationarguments','b')
+    item = .lltypedimports..signature('fixture.run','.void',invalidnames[i] || '=.rexxactivationarguments','b')
     call check(item.error() <> '', 'invalid metadata formal refuses ' || i)
   end
-  item = .llcompilercontracts..signature('fixture.run','.void','a=.int,A=.int','b')
+  item = .lltypedimports..signature('fixture.run','.void','a=.int,A=.int','b')
   call check(item.error() <> '', 'strict folded duplicate formal refuses')
-  item = .llcompilercontracts..signature('fixture.run','.void','a=.int,aa=.int','b')
+  item = .lltypedimports..signature('fixture.run','.void','a=.int,aa=.int','b')
   call check(item.error() == '', 'distinct whole formal names remain distinct')
   return
 
@@ -195,7 +195,7 @@ limits: procedure = .void
   arg root = .string
   kind = .int; low = .int; high = .int; middle = .int; bytes = .int; work = .int
   owner = .llcbindings..prepared
-  item = .llcompilercontracts..signature
+  item = .lltypedimports..signature
   selected = .llcbindings..binding[]
   blankbindings = .llcbindings..binding[]
   selected[1] = .llcbindings..binding('tiny-a','tiny.a')

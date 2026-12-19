@@ -109,7 +109,7 @@ def token_role_controls():
 
 def check_token_roles():
     token_role_controls()
-    source = (Path(__file__).resolve().parents[1] / 'levelc' / 'llcparse.crexx').read_text()
+    source = (Path(__file__).resolve().parents[4] / 'langtools' / 'compilers' / 'levelc' / 'llcparse.crexx').read_text()
     factory = source.split('parsed: class', 1)[1].split('  status: method', 1)[0]
     pairs = [(int(role), name) for role, name in re.findall(
         r"tokenrole\(\s*language_ref\s*,\s*roleids_ref\s*,\s*(\d+)\s*,\s*'([^']+)'\s*\)", factory)]

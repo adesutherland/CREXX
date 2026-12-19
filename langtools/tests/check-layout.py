@@ -22,6 +22,15 @@ for owner in ['lib/rxfnsl/rexx','langtools/common','langtools/rexx']:
     for p in (root/owner).glob('*.crexx'):
         imports=re.findall(r'^import\s+(\w+)',p.read_text(),re.M)
         assert not any(re.match(r'll(?:ccompiler|gcompiler|cfrontend|tfrontend|cparse|tparse|test)',x) for x in imports),str(p)
+for owner, forbidden in [
+        ('langtools/compilers/common', r'll(?:b(?!inmeta$).*|c(?!ore$|omments$).*|g.*|tparse|tfrontend|tir|trxas|test.*)|rxcontract|rxcexits'),
+        ('langtools/compilers/levelc', r'll(?:bcompiler|bfront|bgrammar|tparse|tfrontend|tir|trxas|gcompiler|ggrammar|test)|rxcontract|rxcexits')]:
+    for p in (root / owner).rglob('*.crexx'):
+        imports = re.findall(r'^\s*import\s+(\w+)', p.read_text().lower(), re.M)
+        assert not any(re.fullmatch(forbidden, x) for x in imports), (str(p), imports)
+        assert 'options levelb' in p.read_text(), str(p)
+        if owner == 'langtools/compilers/common':
+            assert not re.search(r'(?i)\bwordpos\s*\(', p.read_text()), str(p)
 compiler=root/'research/level-l/compilers'
 if args.research_compilers:
     # llcore and llcomments are shared Level L SDK namespaces. Neither

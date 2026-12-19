@@ -36,6 +36,7 @@ main: procedure = .int
     call check_providers tools, work
     call check_splice tools, work
     call check_counted_splice tools, work
+    call check_counted_link_unwind_splice tools, work
     call check_table_splices tools, work
     call check_returns tools, work
     call check_recipes tools, work
@@ -1342,6 +1343,106 @@ check_counted_splice: procedure = .void
     call assert_true((pos('imult ', text) > 0 & pos('iadd ', text) > 0) = (mode == 'on'), 'counted inline arithmetic in ' || mode)
     call assert_true(has_counted_window(mod1), 'missing contiguous counted call window in ' || mode)
     call execute_vms tools, result, ('50' || nl), work
+  end
+  return
+
+/* Section 4b: Counted CALL window LINK alias restoration across local sigcatch unwind. */
+check_counted_link_unwind_splice: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  argv = .string[]; ignored = .string; nl = .string
+  prov_rxas = .string; call_rxas = .string
+  pkg_lines = .string[]; pkg_text = .string
+  mode_idx = .int; mode = .string; result = .string
+  all_lines = .string[]; mod1 = .string[]; i = .int; line = .string
+  has_safe_call = .int; has_fail_call = .int
+
+  nl = '0a'x
+  prov_rxas = '.globals=0' || nl || ,
+    'fail_touch() .locals=2 .expose=unwindprov.fail_touch' || nl || ,
+    '    .meta "unwindprov.fail_touch"="b" ".int" fail_touch() "expose box=.string[*],flag=.int"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    ieq r1,a2,0' || nl || ,
+    '    brt ok,r1' || nl || ,
+    '    signal "CLASSIC_SYNTAX","boom"' || nl || ,
+    'ok:' || nl || ,
+    '    load r0,99' || nl || ,
+    '    ret r0' || nl || ,
+    'safe_bonus() .locals=1 .expose=unwindprov.safe_bonus' || nl || ,
+    '    .meta "unwindprov.safe_bonus"="b" ".int" safe_bonus() "expose box=.string[*]"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    load r0,39' || nl || ,
+    '    ret r0' || nl
+
+  call_rxas = '.globals=0' || nl || ,
+    'main() .locals=9' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    setattrs r1,3' || nl || ,
+    '    sigcatch caught,r2,"CLASSIC_SYNTAX"' || nl || ,
+    '    load r4,1' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    call r3,safe_bonus(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    load r4,2' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    load r6,1' || nl || ,
+    '    call r7,fail_touch(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    ret 1' || nl || ,
+    'caught:' || nl || ,
+    '    null r5' || nl || ,
+    '    getattrs r8,r1' || nl || ,
+    '    iadd r8,r8,r3' || nl || ,
+    '    itos r8' || nl || ,
+    '    say r8' || nl || ,
+    '    ret 0' || nl || ,
+    'fail_touch() .expose=unwindprov.fail_touch' || nl || ,
+    'safe_bonus() .expose=unwindprov.safe_bonus' || nl
+
+  call write_text work || '/unwind_prov.rxas', prov_rxas
+  call write_text work || '/unwind_caller.rxas', call_rxas
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_prov'; call arrayappend argv, 'unwind_prov.rxas'
+  ignored = run_cmd(argv, work)
+  call seal_rxbin_file producer, work || '/unwind_prov.rxbin', work || '/unwind_prov_sealed.rxbin', 2
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-I'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_pkg'; call arrayappend argv, 'unwind_prov_sealed'
+  ignored = run_cmd(argv, work)
+
+  pkg_lines = assembly_lines(tools, 'unwind_pkg', work)
+  pkg_text = join_lines(pkg_lines)
+  call assert_true(pos('.meta "unwindprov.fail_touch"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for fail_touch')
+  call assert_true(pos('.meta "unwindprov.safe_bonus"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for safe_bonus')
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_caller.rxas'
+  ignored = run_cmd(argv, work)
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    result = 'unwind-' || mode
+    call arrayappend argv, '-o'; call arrayappend argv, result; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_pkg'
+    ignored = run_cmd(argv, work)
+
+    all_lines = assembly_lines(tools, result, work)
+    mod1 = first_module_lines(all_lines)
+    has_safe_call = 0; has_fail_call = 0
+    do i = 1 to mod1[0]
+      line = mod1[i]
+      if left(line, 5) == 'call ' & pos(',safe_bonus(),', line) > 0 then has_safe_call = 1
+      if left(line, 5) == 'call ' & pos(',fail_touch(),', line) > 0 then has_fail_call = 1
+    end
+    call assert_true(has_fail_call, 'signaling counted CALL with LINK window must be retained in ' || mode)
+    call assert_true(has_safe_call = (mode == 'off'), 'non-signaling counted CALL control eligibility in ' || mode)
+    call execute_vms tools, result, ('42' || nl), work
   end
   return
 

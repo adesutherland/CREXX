@@ -10,7 +10,7 @@ import llclanguage
 import llcomments
 import llsource
 import rexxclassicunicodeproperties
-import llcsrcmap
+import llsrcmap
 
 /** One parse request owns source, diagnostics and projected AST. Token layout
  * filters continuations and inserts zero-width separators; original spans are
@@ -28,7 +28,7 @@ parsed: class
   _strictc = .int
   _sourcetokens = .llcore..stream
   _source = .binary
-  _mapping = .llcsrcmap..prepared
+  _mapping = .llsrcmap..prepared
   _mapped = .int
   _observations = .int
   _observedtokens = .llcore..stream
@@ -36,7 +36,7 @@ parsed: class
   *: factory
     arg source = .binary, limit = 1000000, filename = '<source>', mode = 'program', observations = 0
     rawlayout = .llcore..stream
-    _source = source; empty_mapping = .llcsrcmap..prepared; _mapping = empty_mapping
+    _source = source; empty_mapping = .llsrcmap..prepared; _mapping = empty_mapping
     _error = ''; _offset = 0; _status = 0; _strictc = 0; _mapped = 0
     _observations = observations
     _tree = .llast..tree.failed('LL_COMPILER_PARSE: no accepted source tree')
@@ -63,7 +63,7 @@ parsed: class
     comments = headerpolicy(language_ref,source,policy,reference _status,reference _error,reference _offset,reference _strictc,reference mapped,_observations,reference _observedtrivia)
     _mapped = mapped
     if _status <> 0 then do; _error = lexicalmessage(_error,source,_offset); return; end
-    _mapping = .llcsrcmap..prepared(source,mapped,filename,limit)
+    _mapping = .llsrcmap..prepared(source,mapped,filename,limit)
     if _mapping.status() <> 0 then do
       _status = _mapping.status(); _error = _mapping.error(); _offset = _mapping.offset(); return
     end
@@ -774,7 +774,7 @@ parsed: class
     return _tree
   bytes: method = .binary
     return _source
-  mapping: method = .llcsrcmap..prepared
+  mapping: method = .llsrcmap..prepared
     return _mapping
   /** Header recognition may select SRCMAP before later admission fails. The
    * editor must refuse this state unless it maps complete ranges to raw bytes. */

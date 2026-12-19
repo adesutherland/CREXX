@@ -1,6 +1,6 @@
-/* cREXX License (MIT). C-owned decoder for the existing RXPP source-map wire. */
+/* cREXX License (MIT). Shared decoder for the RXPP source-map wire across B, G and C. */
 options levelb
-namespace llcsrcmap expose prepared location
+namespace llsrcmap expose prepared location
 import rxfnsb
 import llsource
 
@@ -396,17 +396,17 @@ prepared: class
   /** Match native narrowest generated interval, tie resolved by later close.
    * A supplied end validates the authored range; the selected map's source
    * width owns its original end-column, rather than a generated-text width. */
-  location: method = .llcsrcmap..location
+  location: method = .llsrcmap..location
     arg first = .int, last = .int
     call run()
-    if _status <> 0 | _active = 0 | first < 0 | last < first | last > _write then return .llcsrcmap..location()
+    if _status <> 0 | _active = 0 | first < 0 | last < first | last > _write then return .llsrcmap..location()
     best = 0; width = 0
     do i = 1 to _rows
-      if tick() = 0 then return .llcsrcmap..location()
+      if tick() = 0 then return .llsrcmap..location()
       if first >= _first[i] & first < _last[i] then do
         current = _last[i] - _first[i]
         if best = 0 | current <= width then do; best = i; width = current; end
       end
     end
-    if best = 0 then return .llcsrcmap..location()
-    return .llcsrcmap..location(1,_files[best],_lines[best] + 1,_columns[best] + 1,_columns[best] + _lengths[best] + 1,_texts[best],_hastexts[best])
+    if best = 0 then return .llsrcmap..location()
+    return .llsrcmap..location(1,_files[best],_lines[best] + 1,_columns[best] + 1,_columns[best] + _lengths[best] + 1,_texts[best],_hastexts[best])

@@ -544,8 +544,9 @@ def command_entry(args, root):
     """One maintained COMMAND entry test; no source compiler/tool on runtime PATH."""
     build = args.build.resolve(); args.work.mkdir(parents=True, exist_ok=True)
     suffix = '.exe' if os.name == 'nt' else ''
-    products = build / 'research/level-l/compilers/products'
-    dynamic = build / 'research/level-l/compilers/dynamic/opt'
+    products = build / 'bin'
+    dynamic = build / 'langtools/compilers/levelc/dynamic/opt'
+    test_dynamic = build / 'research/level-l/compilers/dynamic/opt'
     control = (dynamic / 'interpreter.ctl').read_text(encoding='utf-8')
     inputs = {Path(row[6:]).stem.lower() for row in control.splitlines() if row.startswith('INPUT ')}
     assert {'llrexx', 'llcruncli', 'llcdynamic', 'llcgraph', 'llcfrontend', 'rxfnsl-execute'} <= inputs
@@ -553,7 +554,7 @@ def command_entry(args, root):
     assert not inputs & forbidden and 'ROOT llrexx' in control, ('source-only COMMAND package', inputs)
     assert not any(name.startswith(('llrxc-', 'rxcc_', 'rxcp_')) for name in inputs)
     # Existing compile workers and bytecode CLI keep their original lean host.
-    backend = build / 'research/level-l/compilers/backend/opt'
+    backend = build / 'langtools/compilers/levelc/backend/opt'
     lean = {path.stem.lower() for path in (backend / 'imports-llrxc-c').glob('*.rxbin')}
     rich = {path.stem.lower() for path in (backend / 'imports-llccommand').glob('*.rxbin')}
     assert {'llccompilecli', 'llccompiler', 'llcrxas', 'rexxclassicunicodeproperties'} <= lean
@@ -566,11 +567,11 @@ def command_entry(args, root):
         empty = work / 'tool-free PATH'; empty.mkdir()
         copied = []
         for origin in (build / 'bin' / ('rxbvm' + suffix), products / ('llrexx' + suffix),
-                       products / ('llrxc-c' + suffix), products / 'llrexx.rxbin',
-                       dynamic / 'dynamic-command-contracts-linked.rxbin'):
+                       products / ('rxc-c' + suffix), products / 'llrexx.rxbin',
+                       test_dynamic / 'dynamic-command-contracts-linked.rxbin'):
             target = app / origin.name; shutil.copy2(origin, target); copied.append(target)
         providers = app / 'providers'; providers.mkdir()
-        for alias in ('rxfs', 'rxcstream', 'rxcontract', 'rx_fs', 'rx_cstream', 'rx_contract'):
+        for alias in ('rxfs', 'rxcstream', 'rx_fs', 'rx_cstream'):
             for origin in (build / 'bin' / (alias + '.rxplugin'), build / 'bin/providers' / (alias + '.rxplugin')):
                 if origin.exists():
                     target = providers / origin.name; shutil.copy2(origin, target); copied.append(target)
@@ -582,7 +583,7 @@ def command_entry(args, root):
         entries = {
             'launcher': [app / ('llrexx' + suffix)],
             'rxbin': [app / ('rxbvm' + suffix), '--no-autoload', app / 'llrexx.rxbin', '-a'],
-            'compiler-run': [app / ('llrxc-c' + suffix), '--run'],
+            'compiler-run': [app / ('rxc-c' + suffix), '--run'],
         }
         checks = 0
 
@@ -716,18 +717,16 @@ def main():
         return output.with_suffix('.rxbin')
 
     if args.phase != 'run':
-        control = build / 'research/level-l/compilers/dynamic/opt/dynamic.ctl'
+        control = build / 'langtools/compilers/levelc/dynamic/opt/dynamic.ctl'
         package_shape(control); inputs.add(control)
         for name in ('llctarget', 'library', 'rxfnsc', 'classlib', 'rxunicode-core', 'llcdynamic'):
             origin = backend if name == 'llctarget' else build / 'bin'
-            if name == 'llcdynamic':
-                origin = build / 'research/level-l/compilers/products'
             source = origin / (name + '.rxbin')
             shutil.copy2(source, runtime / source.name)
         for directory, engine in ((app, args.vm), (host, 'rxbvm')):
             shutil.copy2(tool(engine), directory / (engine + suffix))
             providers = directory / 'providers'; providers.mkdir(exist_ok=True)
-            for alias in ('rxfs', 'rxcstream', 'rxcontract', 'rx_fs', 'rx_cstream', 'rx_contract'):
+            for alias in ('rxfs', 'rxcstream', 'rx_fs', 'rx_cstream'):
                 for source in (build / 'bin' / (alias + '.rxplugin'), build / 'bin/providers' / (alias + '.rxplugin')):
                     if source.exists():
                         shutil.copy2(source, providers / source.name)

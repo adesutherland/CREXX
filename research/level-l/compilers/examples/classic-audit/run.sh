@@ -5,9 +5,9 @@ assets=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 build=${1:-"$assets/../../../../../cmake-build-debug"}
 build=$(CDPATH= cd -- "$build" && pwd)
 if [ "$#" -gt 0 ]; then shift; fi
-imports="$build/research/level-l/compilers/levelc/opt/imports-llccompiler"
-classic="$build/research/level-l/compilers/levelc/opt"
-common="$build/research/level-l/compilers/common/opt"
+imports="$build/langtools/compilers/levelc/opt/imports-llccompiler"
+classic="$build/langtools/compilers/levelc/opt"
+common="$build/langtools/compilers/common/opt"
 cmake=$(command -v cmake)
 work=$(mktemp -d "${TMPDIR:-/tmp}/crexx-level-l.XXXXXX")
 cleanup() {
@@ -28,11 +28,11 @@ done
 # Keep the caller's source arguments while building the library argument list.
 link_auditor() {
 set -- "$work/audit.rxbin" \
-  "$common/llscalar.rxbin" "$common/llcompilercontracts.rxbin" \
+  "$common/llscalar.rxbin" "$common/lltypedimports.rxbin" "$common/llsrcmap.rxbin" \
   "$build/langtools/common/llrxastext.rxbin" "$build/langtools/common/llbinmeta.rxbin" \
-  "$build/research/level-l/compilers/frontends/llcgrammar.rxbin" \
+  "$build/langtools/compilers/levelc/frontends/llcgrammar.rxbin" \
   "$build/lib/rxfnsc/members/RexxClassicUnicodeProperties/RexxClassicUnicodeProperties.rxbin"
-for part in ir language symbols bifs bindings srcmap diagnostics parseprogram procedureprotocol signalprotocol doprotocol clauseprotocol commandprotocol parse frontend graph; do
+for part in ir language symbols bifs bindings diagnostics parseprogram procedureprotocol signalprotocol doprotocol clauseprotocol commandprotocol parse frontend graph; do
   set -- "$@" "$classic/llc$part.rxbin"
 done
 set -- "$@" "$build/bin/rxfnsl-analysis.rxbin" "$build/bin/rxfnsl.rxbin" "$build/bin/library.rxbin"

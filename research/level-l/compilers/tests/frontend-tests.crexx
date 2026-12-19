@@ -3,7 +3,7 @@ options levelb
 import rxfnsb
 import lltestfrontend
 import lltestparse
-import llcompilercontracts
+import lltypedimports
 import llcparse
 import llcparseprogram
 import llast
@@ -1292,25 +1292,25 @@ calls: procedure = .void
   return
 
 contracts: procedure = .void expose artifacts
-  image = readbinary(artifacts || '/library.rxbin'); catalog = .llcompilercontracts..catalog(image)
+  image = readbinary(artifacts || '/library.rxbin'); catalog = .lltypedimports..catalog(image)
   call check(catalog.error() = '', 'RXBIN envelope and decompression')
   signature = catalog.lookup('rxfnsb.length')
   call check(signature.error() = '' & signature.result() = '.int' & signature.arguments() = 1,'actual B LENGTH result and arity')
   call check(signature.type(1) = '.string' & signature.optional(1) = 0,'actual B LENGTH parameter')
   call check(catalog.field(15,'rxfnsb.signal','message',4) = '.string','interface member result type')
   missing = catalog.lookup('rxfnsb.no_such_call'); call check(missing.error() <> '', 'missing callable')
-  truncated = .llcompilercontracts..catalog(binsubstr(image,1,64)); call check(truncated.error() <> '', 'truncated import')
-  limited = .llcompilercontracts..catalog(image,64); call check(limited.error() <> '', 'bounded import')
+  truncated = .lltypedimports..catalog(binsubstr(image,1,64)); call check(truncated.error() <> '', 'truncated import')
+  limited = .lltypedimports..catalog(image,64); call check(limited.error() <> '', 'bounded import')
   badimage = image; <at..u32>(24) badimage = 100
-  forged = .llcompilercontracts..catalog(badimage); call check(forged.error() <> '', 'forged directory count')
+  forged = .lltypedimports..catalog(badimage); call check(forged.error() <> '', 'forged directory count')
   badimage = image; <at..u32>(148) badimage = 2
-  forged = .llcompilercontracts..catalog(badimage); call check(forged.error() <> '', 'unknown compression flags')
+  forged = .lltypedimports..catalog(badimage); call check(forged.error() <> '', 'unknown compression flags')
   badimage = image; <at..u8>(40) badimage = 1
-  forged = .llcompilercontracts..catalog(badimage); call check(forged.error() <> '', 'reserved header bytes')
-  signature = .llcompilercontracts..signature('bad','.int','x='); call check(signature.error() <> '', 'malformed signature')
-  signature = .llcompilercontracts..signature('bad','.int','x=.void'); call check(signature.error() <> '', 'void parameter')
-  signature = .llcompilercontracts..signature('f','.int','?x=.string'); call check(signature.error() = '' & signature.optional(1),'presence flag retained')
-  image = readbinary(artifacts || '/rxfnsc.rxbin'); classic = .llcompilercontracts..catalog(image,67108864)
+  forged = .lltypedimports..catalog(badimage); call check(forged.error() <> '', 'reserved header bytes')
+  signature = .lltypedimports..signature('bad','.int','x='); call check(signature.error() <> '', 'malformed signature')
+  signature = .lltypedimports..signature('bad','.int','x=.void'); call check(signature.error() <> '', 'void parameter')
+  signature = .lltypedimports..signature('f','.int','?x=.string'); call check(signature.error() = '' & signature.optional(1),'presence flag retained')
+  image = readbinary(artifacts || '/rxfnsc.rxbin'); classic = .lltypedimports..catalog(image,67108864)
   call check(classic.error() = '', 'Classic runtime contract')
   signature = classic.lookup('rexxclassicbiflength.rexxclassicbif_length')
   call check(signature.error() = '' & signature.type(1) = 'reference .rexxbifcallcontext','Classic BIF context')
@@ -1359,14 +1359,14 @@ optionaltests: procedure = .void
   call bad('g','a..value=1; say a..value' as .binary,'LL_COMPILER_PROFILE:','qualified variables')
   cases = .string[]
   cases[1] = 'x=1'; cases[2] = 'x=-2'; cases[3] = 'x=2.5e-3'; cases[4] = "x='a''b'"; cases[5] = 'x=inf'; cases[6] = 'x=nan(7ff8000000000001)'
-  signature = .llcompilercontracts..signature; i = .int
+  signature = .lltypedimports..signature; i = .int
   do i = 1 to cases[0]
-    signature = .llcompilercontracts..signature('f','.int',cases[i])
+    signature = .lltypedimports..signature('f','.int',cases[i])
     call check(signature.error() = '' & signature.optional(1) & signature.paramname(1) = 'x','legacy default ' || cases[i])
   end
   cases[1] = 'x=1+2'; cases[2] = 'x=1e'; cases[3] = "x='unterminated"; cases[4] = 'x=.int,X=.int'; cases[5] = 'x=nan(7ff0000000000000)'; cases[6] = 'x=2.3tail'
   do i = 1 to cases[0]
-    signature = .llcompilercontracts..signature('f','.int',cases[i])
+    signature = .lltypedimports..signature('f','.int',cases[i])
     call check(signature.error() <> '','malformed signature ' || cases[i])
   end
   return

@@ -15,13 +15,13 @@ import llcgraph
 import llcbifs
 import llcbindings
 import rxinvoke
-import llcompilercontracts
+import lltypedimports
 import llcsignalprotocol
 import llcprocedureprotocol
 import llctarget
 import llcdynamicbifs
-import llcdynamicobserve
-import llcdynamicbudget
+import lldynamicobserve
+import lldynamicbudget
 import llcsource
 import rexxvalue
 import rexxpool
@@ -105,7 +105,7 @@ declaration: class
   _callable = .string
   _alias = .string
   _kind = .string
-  _signature = .llcompilercontracts..signature
+  _signature = .lltypedimports..signature
   _names = .string[]
   _results = .string[]
   _arguments = .string[]
@@ -121,7 +121,7 @@ declaration: class
     _bytes = catalogueamount(_bytes,<blen>(alias as .binary),4)
     _bytes = catalogueamount(_bytes,<blen>(kind as .binary),4)
     if kind <> 'process' then do
-      _signature = .llcompilercontracts..signature.projected(projection)
+      _signature = .lltypedimports..signature.projected(projection)
       if _signature.error() <> '' then assembler signal 'INVALID_ARGUMENTS','Invalid immutable Classic signature projection'
       if _signature.name() \== callable | _signature.result() \== result then assembler signal 'INVALID_ARGUMENTS','Immutable Classic signature differs from its declaration'
       _bytes = catalogueamount(_bytes,512)
@@ -267,17 +267,17 @@ scope: class
   _source = .string
   _base = .string
   _roots = .string[]
-  _budget = .llcdynamicbudget..ledger
-  _budgetref = reference .llcdynamicbudget..ledger
+  _budget = .lldynamicbudget..ledger
+  _budgetref = reference .lldynamicbudget..ledger
   _sharedbudget = .int
-  _cache = .llcdynamicbudget..cache
+  _cache = .lldynamicbudget..cache
   _cacheready = .int
-  _cacheref = reference .llcdynamicbudget..cache
+  _cacheref = reference .lldynamicbudget..cache
   _cachepins = .int[]
   _graphs = .llir..module[]
   _entryproofs = .llcprocedureprotocol..checked[]
   _signalproofs = .llcsignalprotocol..checked[]
-  _observations = .llcdynamicobserve..prepared[]
+  _observations = .lldynamicobserve..prepared[]
   _entrytickets = .int[]
   _signaltickets = .int[]
   _observationtickets = .int[]
@@ -317,8 +317,8 @@ scope: class
     if <refvalid>(context) = 0 | names[0] <> entries[0] | fingerprint = '' then assembler signal 'INVALID_ARGUMENTS','Invalid Classic dynamic invocation catalogue'
     _invocation = .rexxclassicinvocation..RexxClassicInvocation(context)
     do condition = 1 to 7; _policytickets[condition] = 0; end
-    _budget = .llcdynamicbudget..ledger(67108864)
-    absent_value_20 = .llcdynamicbudget..cache; _cache = absent_value_20
+    _budget = .lldynamicbudget..ledger(67108864)
+    absent_value_20 = .lldynamicbudget..cache; _cache = absent_value_20
     bundle = dereference context; parent_ref = parentfor(bundle.activation())
     if <refvalid>(parent_ref) then do
       parent = dereference parent_ref; _budgetref = parent.budget(); _cacheref = parent.cacheowner(); _sharedbudget = 1
@@ -343,8 +343,8 @@ scope: class
     if <refvalid>(contextRef) = 0 then assembler signal 'INVALID_ARGUMENTS','Invalid Classic dynamic invocation catalogue'
     _invocation = .rexxclassicinvocation..RexxClassicInvocation(contextRef)
     do condition = 1 to 7; _policytickets[condition] = 0; end
-    _budget = .llcdynamicbudget..ledger(67108864)
-    absent_value_20 = .llcdynamicbudget..cache; _cache = absent_value_20
+    _budget = .lldynamicbudget..ledger(67108864)
+    absent_value_20 = .lldynamicbudget..cache; _cache = absent_value_20
     bundle = dereference contextRef; parent_ref = parentfor(bundle.activation())
     if <refvalid>(parent_ref) then do
       parent = dereference parent_ref; _budgetref = parent.budget(); _cacheref = parent.cacheowner(); _sharedbudget = 1
@@ -439,7 +439,7 @@ scope: class
   sourceRoots: method = .string[]
     return _roots
   bind: method = .void
-    arg name = .string, capability = .rxinvoke..binding, signature = .llcompilercontracts..signature
+    arg name = .string, capability = .rxinvoke..binding, signature = .lltypedimports..signature
     if signature.error() <> '' then do
       detail = signature.error()
       assembler signal 'INVALID_ARGUMENTS',detail
@@ -453,7 +453,7 @@ scope: class
     _bindings[index] = .bindingrecord(capability,signature) as .object; _bindingids[index] = nextidentity()
     return
   route: method = .void
-    arg name = .string, target = .string, kind = 'classic', ?signature = .llcompilercontracts..signature
+    arg name = .string, target = .string, kind = 'classic', ?signature = .lltypedimports..signature
     key = rexxclassicunicodeproperties..rexxclassic_unicode_upper(name)
     if key = '' | target = '' | findbinding(key) > 0 then assembler signal 'INVALID_ARGUMENTS','Invalid Classic prepared route definition'
     definition = .llcbindings..definition
@@ -531,16 +531,16 @@ scope: class
     return _configgeneration
   sourceEnabled: method = .int
     return _sourceenabled
-  budget: method = reference .llcdynamicbudget..ledger
+  budget: method = reference .lldynamicbudget..ledger
     call check(_generation)
     return budgetraw()
-  budgetraw: method = reference .llcdynamicbudget..ledger
+  budgetraw: method = reference .lldynamicbudget..ledger
     if _sharedbudget then return _budgetref
     return reference _budget
-  cacheowner: method = reference .llcdynamicbudget..cache
+  cacheowner: method = reference .lldynamicbudget..cache
     if _sharedbudget then return _cacheref
     if _cacheready = 0 then do
-      _cache = .llcdynamicbudget..cache(budget(),16777216); _cacheready = 1
+      _cache = .lldynamicbudget..cache(budget(),16777216); _cacheready = 1
     end
     return reference _cache
   pinplan: method = .void
@@ -609,7 +609,7 @@ scope: class
       assembler signal 'INVALID_ARGUMENTS',detail
     end
     _signaltickets[_groups] = budget_owner.reserve(_signalproofs[_groups].bytesused(),'condition.proof')
-    _observations[_groups] = .llcdynamicobserve..prepared(reference _graphs[_groups],budget_owner.available())
+    _observations[_groups] = .lldynamicobserve..prepared(reference _graphs[_groups],budget_owner.available())
     if _observations[_groups].status() then do
       detail = _observations[_groups].error()
       assembler signal 'INVALID_ARGUMENTS',detail
@@ -619,7 +619,7 @@ scope: class
   graph: method = reference .llir..module
     arg group = .int
     return reference _graphs[group]
-  observations: method = reference .llcdynamicobserve..prepared
+  observations: method = reference .lldynamicobserve..prepared
     arg group = .int
     return reference _observations[group]
   authoredline: method = .int
@@ -627,7 +627,10 @@ scope: class
     return _observations[group].line(op)
   installInventory: method = .void
     arg group = .int
-    bundle = dereference context(); call _observations[group].installInventory(bundle.config())
+    bundle = dereference context(); config = dereference bundle.config()
+    call config.clearSourceLines()
+    lines = _observations[group].inventoryLines()
+    do i = 1 to lines[0]; call config.appendSourceLine(lines[i]); end
     return
   signalproof: method = reference .llcsignalprotocol..checked
     arg group = .int
@@ -670,7 +673,7 @@ scope: class
     if _signaltickets[_groups] > 0 then call budget_owner.release(_signaltickets[_groups])
     if _observationtickets[_groups] > 0 then call budget_owner.release(_observationtickets[_groups])
     _entrytickets[_groups] = 0; _signaltickets[_groups] = 0; _observationtickets[_groups] = 0
-    absent_observations = .llcdynamicobserve..prepared; _observations[_groups] = absent_observations
+    absent_observations = .lldynamicobserve..prepared; _observations[_groups] = absent_observations
     if _cachepins[_groups] > 0 then do
       cache_owner = dereference cacheowner(); call cache_owner.unpin(_cachepins[_groups]); _cachepins[_groups] = 0
     end
@@ -1101,7 +1104,7 @@ runtime: class implements .llirexecute..handler .llirexecute..lifecycle
   _owner = reference .llcdynamic..scope
   _depth = .int
   _signalproof = reference .llcsignalprotocol..checked
-  _observations = reference .llcdynamicobserve..prepared
+  _observations = reference .lldynamicobserve..prepared
   _groupmode = .int
   _loops = .rexxdostate..RexxDoState[]
   _loopkeys = .string[]
@@ -1113,7 +1116,7 @@ runtime: class implements .llirexecute..handler .llirexecute..lifecycle
   _pendingarguments = .rexxactivation..RexxActivationArguments
   _cleaned = .int
   *: factory
-    arg owner = reference .llcdynamic..scope, signalproof = reference .llcsignalprotocol..checked, observations = reference .llcdynamicobserve..prepared, groupmode = 0
+    arg owner = reference .llcdynamic..scope, signalproof = reference .llcsignalprotocol..checked, observations = reference .lldynamicobserve..prepared, groupmode = 0
     _owner = owner; _signalproof = signalproof; _observations = observations; _groupmode = groupmode; _depth = 0; _cleaned = 0
     absent_value_48 = .rexxclassicbifs..RexxBifCallContext; _parse = absent_value_48
     _pendingarguments = .rexxactivation..RexxActivationArguments()
@@ -2064,31 +2067,31 @@ checkpoint: procedure = .llcdynamic..boundary
 routebox: class
   _target = .string
   _kind = .string
-  _signature = .llcompilercontracts..signature
+  _signature = .lltypedimports..signature
   *: factory
-    arg target = .string, kind = .string, ?signature = .llcompilercontracts..signature
+    arg target = .string, kind = .string, ?signature = .lltypedimports..signature
     if kind <> 'classic' & kind <> 'process' then assembler signal 'INVALID_ARGUMENTS','Invalid Classic prepared route kind'
     _target = target; _kind = kind
-    absent_signature = .llcompilercontracts..signature; _signature = absent_signature
+    absent_signature = .lltypedimports..signature; _signature = absent_signature
     if ?signature then _signature = signature
     return
   target: method = .string
     return _target
   kind: method = .string
     return _kind
-  signature: method = .llcompilercontracts..signature
+  signature: method = .lltypedimports..signature
     return _signature
 
 bindingrecord: class
   _capability = .rxinvoke..binding
-  _signature = .llcompilercontracts..signature
+  _signature = .lltypedimports..signature
   *: factory
-    arg capability = .rxinvoke..binding, signature = .llcompilercontracts..signature
+    arg capability = .rxinvoke..binding, signature = .lltypedimports..signature
     _capability = capability; _signature = signature
     return
   capability: method = .rxinvoke..binding
     return _capability
-  signature: method = .llcompilercontracts..signature
+  signature: method = .lltypedimports..signature
     return _signature
 
 invokebinding: procedure = .rexxactivation..RexxActivationArguments

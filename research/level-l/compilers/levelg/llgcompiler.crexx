@@ -8,7 +8,7 @@ import llir
 import llirservices
 import llirinline
 import llsource
-import llcompilercontracts
+import lltypedimports
 
 /** A request never spawns a compiler, writes a file, prints or exits. The
  * output owns its chunks independently of this request and its source graph. */
@@ -31,7 +31,7 @@ request: class
   _offset = .int
   *: factory
     arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, registers = 65536, optimise = 1
-    _source = source; _filename = llcompilercontracts..sourcename(filename); _path = artifacts
+    _source = source; _filename = lltypedimports..sourcename(filename); _path = artifacts
     _bytes = bytes; _registers = registers; _ready = 0; _error = ''; _offset = 0
     _budget = budget; _optimise = optimise
     _frontend = .lltfrontend..request(source,artifacts,filename,budget,nesting)

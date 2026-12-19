@@ -74,9 +74,9 @@ declare: procedure = .llir..operation
   call op.state(state); call op.failure(failure); call op.termination(termination)
   return op
 
-/** The admitted STEP05 rules. Checked scalar arithmetic never changes Classic
- * numeric context or evaluates a user call. Noncanonical truth and overflow
- * stay at runtime; core Boolean bytes differ from G's int64 Boolean values. */
+/** Shared checked scalar arithmetic and truth folding across B, G and C.
+ * Checked scalar arithmetic never changes Classic numeric context or evaluates
+ * a user call. Noncanonical truth and overflow stay at runtime. */
 scalarfold: class implements .llir..evaluator
   _mode = .string
   *: factory
@@ -155,7 +155,7 @@ floatcodec: class implements .llir..typecodec
     return (<at..f64>(0) bytes) as .string
 
 /** Decimal constants retain validated source digits, avoiding a binary float
- * round trip. Runtime conversion applies the declared G numeric contract. */
+ * round trip. Runtime conversion applies the declared numeric contract. */
 decimalcodec: class implements .llir..typecodec
   *: factory
     return

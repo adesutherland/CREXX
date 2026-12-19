@@ -84,6 +84,7 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="parse-core-") as scratch:
         adapter_source = args.host.parent / 'llctarget.rxas'
+        adapter_bin = adapter_source.with_suffix('.rxbin')
         host = Path(scratch) / 'core-host.rxbin'
         shutil.copy2(args.host, host)
         args.host = host
@@ -98,7 +99,7 @@ def main():
             run([str(args.vm), '--no-autoload', str(args.host), '-a',
                  str(args.artifacts), str(assembly), 'LINEIN'], silent=True)
             run([tool('rxas'), '-n', str(base)])
-            checkpoint_run(args, scratch, base, tool)
+            checkpoint_run(args, scratch, base, tool, adapter_bin)
             print(f"PARSE_CORE_CHECKPOINT|commands={commands}|failures=0|seconds={time.monotonic()-started:.3f}")
             return
         run([str(args.vm), "--no-autoload", str(args.host), "-a",
@@ -135,7 +136,7 @@ def main():
         assert str(base) not in source, "temporary host identity leaked into RXAS"
         run([tool("rxas"), "-n", str(base)])
         run([tool("rxlink"), "-o", str(base.with_name("linked")),
-             str(base.with_suffix(".rxbin")), str(args.artifacts / "llctarget.rxbin"),
+             str(base.with_suffix(".rxbin")), str(adapter_bin),
              str(args.bin / "rxfnsc.rxbin"), str(args.bin / "library.rxbin"),
              str(args.bin / "classlib.rxbin"), str(args.bin / "rxunicode-core.rxbin")])
         result = run([str(args.vm), "--no-autoload",
@@ -170,7 +171,7 @@ def main():
             run([tool('rxas'), '-n', str(base)])
             if kind == 'SOURCE':
                 run([tool('rxlink'), '-o', str(base.with_name('linked')),
-                     str(base.with_suffix('.rxbin')), str(args.artifacts / 'llctarget.rxbin'),
+                     str(base.with_suffix('.rxbin')), str(adapter_bin),
                      *(str(args.bin / (name + '.rxbin')) for name in
                        ('rxfnsc', 'library', 'classlib', 'rxunicode-core'))])
                 result = run([str(args.vm), '--no-autoload',
@@ -179,11 +180,11 @@ def main():
                     f'SOURCE lost caller mode/logical identity: {result!r}'
                 assert 'llctarget' not in result and scratch not in result
             else:
-                checkpoint_run(args, scratch, base, tool)
+                checkpoint_run(args, scratch, base, tool, adapter_bin)
     print(f"PARSE_CORE|checks=43|commands={commands}|failures=0|seconds={time.monotonic()-started:.3f}")
 
 
-def checkpoint_run(args, scratch, base, tool):
+def checkpoint_run(args, scratch, base, tool, adapter_bin):
     checkpoint = Path(scratch) / 'source-checkpoint'
     run([tool('rxc'), '--no-exe-import', '-n',
          '-i', scratch, '-i', str(args.bin), '-o', str(checkpoint),
@@ -192,7 +193,7 @@ def checkpoint_run(args, scratch, base, tool):
     linked = Path(scratch) / 'checkpoint-linked'
     run([tool('rxlink'), '-o', str(linked),
          str(checkpoint.with_suffix('.rxbin')), str(base.with_suffix('.rxbin')),
-         str(args.artifacts / 'llctarget.rxbin'),
+         str(adapter_bin),
          *(str(args.bin / (name + '.rxbin')) for name in
            ('rxfnsc', 'library', 'classlib', 'rxunicode-core'))])
     result = run([str(args.vm), '--no-autoload', str(linked.with_suffix('.rxbin'))])

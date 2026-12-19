@@ -2,7 +2,7 @@
 options levelb
 import rxfnsb
 import llgcompiler
-import llcompilercontracts
+import lltypedimports
 import llfileoutput
 main: procedure = .int
   arg argv = .string[]
@@ -27,7 +27,7 @@ main: procedure = .int
   end
   do
     source = readbinary(sourcefile)
-    request = .llgcompiler..request(source,artifacts,llcompilercontracts..sourcename(sourcefile,1),1000000,512,67108864,65536,optimise)
+    request = .llgcompiler..request(source,artifacts,lltypedimports..sourcename(sourcefile,1),1000000,512,67108864,65536,optimise)
     if request.status() <> 0 then do; say request.diagnostic(); return 1; end
     message = llfileoutput..publish(request.output(),output)
     if message <> '' then do; say message; return 1; end

@@ -1,23 +1,24 @@
-/* cREXX License (MIT). Immutable authored-observation projections for C IR.
- * The existing llcsrcmap decoder and llsource index own source algorithms.
+/* cREXX License (MIT). Immutable authored-observation projections for G and C IR.
+ * Shared llsrcmap and llsource own source decoding and line indexing, keeping
+ * common dynamic observation independent of Classic rxfnsc runtime state.
  */
 options levelb
-namespace llcdynamicobserve expose prepared
+namespace lldynamicobserve expose prepared
 import rxfnsb
 import llir
-import llcsrcmap
+import llsrcmap
 import llsource
-import llcompilercontracts
-import rexxclassicconfig
+import lltypedimports
 
 prepared: class
   _graph = reference .llir..module
   _budget = .int
+  _mapop = .string
   _bytes = .int
   _ready = .int
   _error = .string
   _mapped = .int[]
-  _maps = .llcsrcmap..prepared[]
+  _maps = .llsrcmap..prepared[]
   _rawmaps = .binary[]
   _sources = .binary[]
   _indexes = .llsource..index[]
@@ -30,8 +31,8 @@ prepared: class
   _authored = .int[]
   _inventorysource = .int
   *: factory
-    arg graph = reference .llir..module, bytes = 67108864
-    _graph = graph; _budget = bytes; _bytes = 0; _ready = 0; _error = ''; _inventorysource = 0
+    arg graph = reference .llir..module, bytes = 67108864, map_op = 'crexx.c.source.map'
+    _graph = graph; _budget = bytes; _mapop = map_op; _bytes = 0; _ready = 0; _error = ''; _inventorysource = 0
     return
   reserve: method = .int
     arg bytes = .int
@@ -59,13 +60,13 @@ prepared: class
         _seen[source] = 1; _mapped[source] = 0
         if _inventorysource = 0 & _authored[i] then _inventorysource = source
       end
-      if op.name() <> 'crexx.c.source.map' then iterate
+      if op.name() \== _mapop then iterate
       block = op.blockid(); fn = store.get(2,block,1); declarations[fn] = declarations[fn] + 1
       if declarations[fn] > 1 | block <> store.get(1,fn,3) | i <> store.get(2,block,2) | origin.kind() = 'synthetic' then do
         _error = 'LL_COMPILER_SOURCE: source.map must be the first owned entry declaration'; return
       end
       original = op.attribute('original'); filename = op.attribute('filename') as .string
-      if filename \== llcompilercontracts..sourcename(origin.filename()) then do
+      if filename \== lltypedimports..sourcename(origin.filename()) then do
         _error = 'LL_COMPILER_SOURCE: source.map filename differs from source identity'; return
       end
       if _mapped[source] then do
@@ -75,7 +76,7 @@ prepared: class
         iterate
       end
       if reserve(<blen>(original) * 64 + 64) = 0 then return
-      _maps[source] = .llcsrcmap..prepared(original,1,filename,max(1,_budget <idiv> 64))
+      _maps[source] = .llsrcmap..prepared(original,1,filename,max(1,_budget <idiv> 64))
       if _maps[source].status() then do; _error = _maps[source].error(); return; end
       if _maps[source].bytes() \= _sources[source] then do
         _error = 'LL_COMPILER_SOURCE: source.map cleaned bytes differ from source'; return
@@ -87,7 +88,7 @@ prepared: class
       op = graph.operation(i); origin = op.origin(); source = store.get(9,origin.id(),1)
       _files[i] = origin.filename(); _lines[i] = 0; _columns[i] = 0; _texts[i] = ''
       if source < 1 then iterate
-      mapped = .llcsrcmap..location()
+      mapped = .llsrcmap..location()
       if _mapped[source] then mapped = _maps[source].location(origin.first(),origin.last())
       if mapped.valid() then do
         _files[i] = mapped.filename(); _lines[i] = mapped.line(); _columns[i] = mapped.column()
@@ -136,20 +137,17 @@ prepared: class
   authored: method = .int
     arg op = .int
     return _authored[op]
-  /** Only a fresh full-program configuration receives an inventory. Group
-   * execution retains the containing program; mapped generated input has none.
-   */
-  installInventory: method = .void
-    arg config_ref = reference .rexxclassicconfig..RexxClassicConfig
-    config = dereference config_ref; call config.clearSourceLines()
+  /** Return unmapped primary program source lines for SOURCELINE() consumers.
+   * Group execution and mapped generated input publish an empty vector. */
+  inventoryLines: method = .string[]
+    lines = .string[]
     source = _inventorysource
-    if source < 1 then return
-    if _mapped[source] then return
+    if source < 1 then return lines
+    if _mapped[source] then return lines
     cursor = 0; bytes = _sources[source]; extent = <blen>(bytes)
     do while cursor < extent
       position = _indexes[source].position(cursor)
-      text = binsubstr(bytes,position.first() + 1,position.last() - position.first()) as .string
-      call config.appendSourceLine(text)
+      lines[lines[0] + 1] = binsubstr(bytes,position.first() + 1,position.last() - position.first()) as .string
       cursor = position.last()
       if cursor < extent then do
         byte = <at..u8>(cursor) bytes; cursor = cursor + 1
@@ -158,4 +156,4 @@ prepared: class
         end
       end
     end
-    return
+    return lines
