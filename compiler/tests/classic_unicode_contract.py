@@ -127,8 +127,12 @@ exit
     encoded = work / 'encoded.dat'
     malformed = work / 'malformed.dat'
     malformed.write_bytes(b'\xff')
+    # MinGW Python can spell a drive path with forward slashes. Exercise that
+    # spelling on both Windows builds and require QUALIFY's native result.
+    raw_input = raw.as_posix()
+    qualified_raw = raw_input.replace('/', '\\') if os.name == 'nt' else raw_input
     source = f'''options levelc
-raw={literal(raw)}
+raw={literal(raw_input)}
 encoded={literal(encoded)}
 say stream(raw,'C','OPEN WRITE REPLACE')
 say charout(raw,xrange())
@@ -154,11 +158,14 @@ say chars(encoded) lines(encoded)
 say linein(encoded)
 say chars(encoded) lines(encoded)
 say stream(encoded,'C','CLOSE')
-say qualify(raw) == raw
+say qualify(raw)
 exit
 '''
-    expected = 'READY:\n0\n257\nREADY:\nREADY:\n256\n' + bytes(range(256)).hex().upper() + '\n0\n257\n0\n00414203\n0\n0\n9223372036854775807\n0\nREADY:\nWindows-1252\n0\n0\nREADY:\n3 1\n€é\n0 0\nREADY:\n1\n'
-    assert execute('streams', source) == expected
+    expected = ('READY:\n0\n257\nREADY:\nREADY:\n256\n' + bytes(range(256)).hex().upper() +
+                '\n0\n257\n0\n00414203\n0\n0\n9223372036854775807\n0\nREADY:\nWindows-1252\n'
+                f'0\n0\nREADY:\n3 1\n€é\n0 0\nREADY:\n{qualified_raw}\n')
+    actual = execute('streams', source)
+    assert actual == expected, f'streams expected {expected!r}, got {actual!r}'
     assert raw.read_bytes() == bytes([0,65,66,3]) + bytes(range(4,256))
     assert encoded.read_bytes() == b'\x80\xe9\n'
     for codec in ('UTF-8','UTF-16LE','UTF-16BE','UTF-32LE','UTF-32BE','ASCII','Latin1','Windows-1252','IBM437','IBM850','IBM1047'):

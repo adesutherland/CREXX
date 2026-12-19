@@ -18,7 +18,8 @@ add_test(NAME rxas_copy_growth_contract
 crexx_register_test_prep_targets(TESTS rxas_copy_growth_contract TARGETS rxas-boot rxas)
 set_tests_properties(rxas_copy_growth_contract PROPERTIES LABELS "assembler;regression" TIMEOUT 60)
 
-set(producers rxas-boot rxlink rxbvm library rxfnsl rxfnsl_rxas rxlanglib)
+set(producers rxas-boot rxlink rxbvm library rxfnsl rxfnsl_rxas rxlanglib
+    library-unlinked seed_rxfnsl_linker_members)
 set(engines "-DVM=$<TARGET_FILE:rxbvm>")
 if(TARGET rxtvm)
     list(APPEND producers rxtvm)

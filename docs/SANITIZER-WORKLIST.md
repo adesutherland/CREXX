@@ -68,8 +68,8 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 
 ## SAN-QA-034 — component preparation crosses the ASan provider boundary
 
-**Repaired. Build Steward owns platform qualification.** On `a36208416`, run hosted daily component QA with
-the ordinary release bootstrap and a Debug ASan consumer on macOS ARM64.
+**Closed for component preparation.** On `a36208416`, hosted daily component
+QA paired the ordinary release bootstrap with a Debug ASan consumer on macOS ARM64.
 The Unicode bootstrap command ran the imported ordinary `rxc` to compile
 `build_stage_g_worker.crexx` against the instrumented provider directory.
 ASan aborted at startup with “Interceptors are not working” before tests.
@@ -80,9 +80,9 @@ ordinary host remains available to the donor and separate VM pair.
 `test_instrumented_components_keep_their_native_producers` checks both
 selections. A focused Apple replay using the instrumented compiler and hash
 plugin produced the same worker and controller RXAS as normal Debug after
-normalising build paths. Close the finding only for a revision passing the
-combined component and VM panels and native audits on Apple ARM64 and Linux
-x64 with Linux leak checking enabled and no loader overrides.
+normalising build paths. The combined component and VM panels and native
+audits passed on `ea1f3aee6` on Apple ARM64 and Linux x64, with Linux leak
+checking enabled and no loader overrides. Apple ASan does not provide LSan.
 
 ## SAN-QA-033 — targeted RXVM preparation from a clean ordinary build
 
