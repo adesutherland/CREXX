@@ -7,7 +7,7 @@ import subprocess
 
 COMPILERS = "research/level-l/compilers"
 INPUTS = ("lib/rxfnsb/rexx", "lib/rxfnsb/rxas", "lib/rxfnsl", "langtools",
-          COMPILERS + "/common", COMPILERS + "/levelb", "scripts/qa-generations.py",
+          COMPILERS + "/levelb", "scripts/qa-generations.py",
           "lib/rxfnsb/unicode/data/unicode-17.0.0/SHA256SUMS",
           *(COMPILERS + "/tests/levelb/" + name + ".crexx"
             for name in ("generation", "generation_sources", "nested", "sdk")))
@@ -21,6 +21,8 @@ def tracked_inputs():
         meta, name = record.split(b"\t", 1)
         mode, oid, stage = meta.decode().split()
         path = Path(name.decode())
+        if path.is_relative_to("langtools/compilers/levelc"):
+            continue
         if {"tests", "examples", "perf"}.intersection(path.parts) and path.as_posix() not in INPUTS:
             continue
         if (path.name not in {"CMakeLists.txt", "SHA256SUMS", "qa-generations.py"}

@@ -50,9 +50,10 @@ def sources(root):
     # enumerated by generation_sources. The Rexx driver owns actual selection.
     paths = [root / "scripts/qa-generations.py"]
     for folder in ("lib/rxfnsb/rexx", "lib/rxfnsb/rxas", "lib/rxfnsl",
-                   "langtools", COMPILERS + "/common", COMPILERS + "/levelb"):
+                   "langtools", COMPILERS + "/levelb"):
         paths.extend(p for p in (root / folder).rglob("*")
                      if not {"tests", "examples", "perf"}.intersection(p.relative_to(root).parts)
+                     and not p.is_relative_to(root / "langtools/compilers/levelc")
                      and (p.suffix in {".crexx", ".rxas", ".rxl", ".levell"}
                           or p.name == "CMakeLists.txt"))
     for name in ("nested", "sdk", "generation", "generation_sources"):

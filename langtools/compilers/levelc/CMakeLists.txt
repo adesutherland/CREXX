@@ -187,8 +187,11 @@ foreach(_mode IN LISTS _llc_modes)
   add_dependencies(llcompiler_dynamic_${_mode} ${_dynamic_target})
 
   if(_mode STREQUAL "opt")
-    # Publish bin/llctarget.rxbin as a production runtime package.
-    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llctarget.rxbin"
+    # The libraries package carries the five installed images and the
+    # private rxc-c launcher input. The closure test also reads the actual
+    # service members named in service.ctl, even with a restored image.
+    set(_llc_service_prep ${_service_target})
+    crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llctarget.rxbin"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${_dir}/llctarget.rxbin" "${CMAKE_BINARY_DIR}/bin/llctarget.rxbin"
       DEPENDS llcompiler_target_opt "${_dir}/llctarget.rxbin" VERBATIM)
@@ -212,7 +215,7 @@ foreach(_mode IN LISTS _llc_modes)
     endforeach()
     string(APPEND _service_ctl "PRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/llccompiler\n")
     file(GENERATE OUTPUT "${_langdir}/service.ctl" CONTENT "${_service_ctl}")
-    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llccompiler.rxbin"
+    crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llccompiler.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -c "${_langdir}/service.ctl"
       DEPENDS rxlink ${_service_target} ${_host} "${_langdir}/service.ctl" VERBATIM)
     add_custom_target(llccompiler ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/llccompiler.rxbin")
@@ -243,7 +246,7 @@ foreach(_mode IN LISTS _llc_modes)
     endforeach()
     string(APPEND _dynamic_ctl "PRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/llcdynamic\n")
     file(GENERATE OUTPUT "${_dynamic_dir}/dynamic.ctl" CONTENT "${_dynamic_ctl}")
-    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llcdynamic.rxbin"
+    crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llcdynamic.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -c "${_dynamic_dir}/dynamic.ctl"
       DEPENDS rxlink ${_dynamic_target} ${_dynamic_inputs} "${_dynamic_dir}/dynamic.ctl" VERBATIM)
     add_custom_target(llcdynamic ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/llcdynamic.rxbin")
@@ -260,7 +263,7 @@ foreach(_mode IN LISTS _llc_modes)
     list(APPEND _c_command_inputs "${_dynamic_dir}/llcruncli.rxbin")
     _llc_compile(llccommand "${CMAKE_CURRENT_SOURCE_DIR}/llccommand.crexx" opt "${_dir}"
       ${_c_command_inputs})
-    crexx_add_tool_command(OUTPUT "${_dir}/rxc-c-command-linked.rxbin"
+    crexx_add_fixture_command(OUTPUT "${_dir}/rxc-c-command-linked.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/rxc-c-command-linked"
         "${_dir}/llccommand.rxbin" ${_c_command_inputs}
       DEPENDS rxlink ${_llc_compiled_target} "${_dir}/llccommand.rxbin" ${_c_command_inputs} VERBATIM)
@@ -284,7 +287,7 @@ foreach(_mode IN LISTS _llc_modes)
     endforeach()
     string(APPEND _interpreter_ctl "ROOT llrexx\nOUTPUT ${CMAKE_BINARY_DIR}/bin/llrexx\n")
     file(GENERATE OUTPUT "${_dynamic_dir}/interpreter.ctl" CONTENT "${_interpreter_ctl}")
-    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llrexx.rxbin"
+    crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llrexx.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -s -c "${_dynamic_dir}/interpreter.ctl"
       DEPENDS rxlink classlib rxunicode_core ${_llc_compiled_target}
         "${_dynamic_dir}/llrexx.rxbin" "${_dynamic_dir}/llcruncli.rxbin"
@@ -312,7 +315,7 @@ foreach(_mode IN LISTS _llc_modes)
     endforeach()
     string(APPEND _browser_ctl "ROOT llcbrowser\nOUTPUT ${CMAKE_BINARY_DIR}/bin/llcbrowser\n")
     file(GENERATE OUTPUT "${_dynamic_dir}/browser.ctl" CONTENT "${_browser_ctl}")
-    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin"
+    crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin"
       COMMAND $<TARGET_FILE:rxlink> -s -c "${_dynamic_dir}/browser.ctl"
       DEPENDS rxlink classlib rxunicode_core ${_llc_compiled_target}
         "${_dynamic_dir}/llcbrowser.rxbin" ${_dynamic_runtime} "${_dynamic_dir}/browser.ctl" VERBATIM)
@@ -405,7 +408,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 60
     LABELS "level-l;levelc;compiler;smoke")
   crexx_label_smoke_tests(levelc_package_closures
-    PREP_TARGETS llccompiler llctarget llcompiler_target_opt
+    PREP_TARGETS llccompiler llctarget llcompiler_target_opt ${_llc_service_prep}
       rxfnsl rxfnsl_core_imports
       rxfnsl_analysis rxfnsl_analysis_members rxfnsl_analysis_imports
       rxfnsl_rxas rxfnsl_rxas_members rxfnsl_rxas_imports

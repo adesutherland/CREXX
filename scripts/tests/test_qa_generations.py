@@ -27,6 +27,8 @@ class WindowsInputs(unittest.TestCase):
             Path("lib/rxfnsb/rexx/trace.crexx"): b"options levelb\nsay 1 +,\n  2\n",
             Path("lib/rxfnsb/rxas/fixture.rxas"): b"literal\r\n",
             Path("langtools/grammar/levell.levell"): b"grammar\n",
+            Path("langtools/compilers/common/llscalar.crexx"): b"options levelb\n",
+            Path("langtools/compilers/levelc/levelc.rxl"): b"classic\r\n",
             Path("scripts/qa-generations.py"): b"# driver\n",
             Path("lib/rxfnsb/unicode/data/unicode-17.0.0/SHA256SUMS"): b"pinned\n",
             Path("lib/rxfnsb/unicode/data/unicode-17.0.0/data.txt"): b"unchanged\r\n",
@@ -50,11 +52,17 @@ class WindowsInputs(unittest.TestCase):
             with patch.object(inputs.subprocess, "check_output", return_value=bytes(index)):
                 files = list(inputs.tracked_inputs())
             self.assertNotIn(Path("lib/rxfnsb/unicode/data/unicode-17.0.0/data.txt"), dict(files))
-            self.assertEqual(inputs.stage_inputs(root, files), 8)
+            self.assertNotIn(Path("langtools/compilers/levelc/levelc.rxl"), dict(files))
+            self.assertIn(Path("langtools/compilers/common/llscalar.crexx"), dict(files))
+            self.assertEqual(inputs.stage_inputs(root, files), 9)
             self.assertEqual(gen.sources(root), identity)
             self.assertEqual(inputs.stage_inputs(root, files), 0)
             for rel, data in members.items():
                 self.assertEqual((root / rel).read_bytes(), data)
+            (root / "langtools/compilers/levelc/levelc.rxl").write_bytes(b"updated Classic grammar\n")
+            self.assertEqual(gen.sources(root), identity)
+            (root / "langtools/compilers/common/llscalar.crexx").write_bytes(b"updated shared code\n")
+            self.assertNotEqual(gen.sources(root), identity)
             (root / fixture / "sdk.crexx").write_bytes(b"edited\r\n")
             with self.assertRaisesRegex(ValueError, "unexpected generation input change"):
                 inputs.stage_inputs(root, files)

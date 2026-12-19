@@ -15,6 +15,7 @@ BASE = ("dependencies", "bootstrap", "toolchain-g0", "libraries", "native", "for
 VM_HOSTS = ("linux-x86_64", "macos-arm64")
 HOST = ("bootstrap", "toolchain-g0", "product")
 G_MEMBERS = "lib/rxfnsg/rexx/stage-g/work/members"
+C_COMMAND = "langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -55,7 +56,7 @@ def host_kind(relative):
     if name in {"rxas", "rxlink", "rxdas", "rxlang", "crexx-contract",
                 "library.rxbin", "rxcexits.rxbin"}:
         return "toolchain-g0"
-    if name in {"rxpp", "rxvme", "rxbvme"} or name.endswith(".rexx"):
+    if name in {"rxc-c", "rxpp", "rxvme", "rxbvme"} or name.endswith(".rexx"):
         return "product"
     return "bootstrap"
 
@@ -85,7 +86,8 @@ def prove_isa(build, parts, packages=None):
         return
     names = {"llrxas-launcher-forge": "rxas", "llrxlink-launcher-forge": "rxlink",
              "llrxdas-launcher-forge": "rxdas", "llcrexx-contract-launcher-forge": "crexx-contract",
-             "rxlang-forge": "rxlang", "llperf-launcher-forge": "llperf"}
+             "rxlang-forge": "rxlang", "llperf-launcher-forge": "llperf",
+             "rxc-c-launcher-forge": "rxc-c", "llrexx-launcher-forge": "llrexx"}
     verified = set()
     # A partial build may link a previously verified archive without
     # producing it again. Bind the installed copy to the restored evidence.
@@ -158,6 +160,10 @@ def partition(build, core, installed, parts, packages):
     for member in (build / G_MEMBERS).glob("*/*.rx*"):
         if member.suffix in (".rxbin", ".rxas") and member.stem == member.parent.name:
             copy(member, parts / "libraries" / member.relative_to(build))
+    # This is the input to the Classic launcher, distinct from the installed
+    # compiler service. Keep it outside the distribution's bin directory.
+    if not (packages and (packages / "libraries").is_dir()):
+        copy(build / C_COMMAND, parts / "libraries" / C_COMMAND)
     # A partial product build may never have requested the private members.
     # collect() reuses the complete verified layer when one is available.
     if not (packages and (packages / "toolchain-g0").is_dir()):
@@ -236,6 +242,7 @@ def compose(packages, output, require=False):
             if digest(host / "bin" / name) != digest(output / "fixtures/bin" / name):
                 raise ValueError(f"incompatible fixture {name}")
     if "libraries" in present:
+        copy(packages / "libraries" / C_COMMAND, output / C_COMMAND)
         if (packages / "libraries" / G_MEMBERS).is_dir():
             shutil.copytree(packages / "libraries" / G_MEMBERS, output / G_MEMBERS)
         full = {"product", "native"} <= present

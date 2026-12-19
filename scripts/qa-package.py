@@ -53,9 +53,9 @@ PROFILES = {
 # Bump the affected revision for an ABI or producer option change that is
 # external to the source owners below. Exclude the network exchange and CI.
 SCHEMA = 2
-LAYOUT = {"bootstrap": 1, "toolchain-g0": 2, "compiler-g0": 1, "toolchain-g1": 1, "toolchain-g2": 1,
-          "libraries": 1, "native": 1, "forge": 1, "fixtures": 1,
-          "dependencies": 1, "product": 1}
+LAYOUT = {"bootstrap": 2, "toolchain-g0": 2, "compiler-g0": 1, "toolchain-g1": 1, "toolchain-g2": 1,
+          "libraries": 2, "native": 1, "forge": 1, "fixtures": 1,
+          "dependencies": 1, "product": 2}
 KINDS = tuple(LAYOUT)
 
 
@@ -103,19 +103,21 @@ def host_features():
 SEED = {"native-core", "jit", "compiler", "parser", "vendor", "build", "bootstrap"}
 FOUNDATION = SEED | {"level-l", "level-b", "exits", "cstream"}
 STDLIB = FOUNDATION | {"classes", "unicode", "stdlib", "stdlib-providers"}
+CLASSIC = {"level-c", "compiler-common"}
 GENERATIONS = ("compiler-g0", "toolchain-g1", "toolchain-g2")
 INPUTS = {
     "bootstrap": SEED,
     "toolchain-g0": FOUNDATION,
-    **{kind: (FOUNDATION - {"parser", "jit"}) | {"self-host", "unicode"} for kind in GENERATIONS},
-    "libraries": STDLIB | {"libraries", "provider-images", "plugins"},
+    **{kind: (FOUNDATION - {"parser", "jit"}) | {"self-host", "compiler-common", "unicode"}
+       for kind in GENERATIONS},
+    "libraries": STDLIB | CLASSIC | {"libraries", "provider-images", "plugins"},
     "native": {"native-core", "jit", "vendor", "build", "native-extras", "cstream",
                "stdlib-providers", "plugins", "compiler", "parser", "bootstrap"},
-    "forge": STDLIB | {"forge"},
+    "forge": STDLIB | CLASSIC | {"forge"},
     "fixtures": STDLIB | {"fixtures"},
     "dependencies": {"vendor"},
-    "product": STDLIB | {"libraries", "provider-images", "forge", "driver", "plugins",
-                         "native-extras"},
+    "product": STDLIB | CLASSIC | {"libraries", "provider-images", "forge", "driver", "plugins",
+                                   "native-extras"},
 }
 # Only packages containing host-specialized machine code require the ISA
 # comparison. Ordinary RXBIN images, source and generic host binaries do not.
@@ -135,7 +137,7 @@ def isa_members(kind, paths):
         return tools(kind)
     if kind == "product":
         suffix = ".exe" if profile().windows else ""
-        return {"bin/llperf" + suffix, "bin/rxvme" + suffix}
+        return {"bin/" + tool + suffix for tool in ("llperf", "rxvme", "rxc-c", "llrexx")}
     # The wrapper caches both native and wasm archives as <hash>.o. Exempt
     # only copies identical to the explicitly staged WebAssembly archive.
     wasm = paths.get("bin/librxstdlib_forge_wasm.a")
@@ -185,6 +187,10 @@ OWNERS = (
     ("unicode", ("lib/rxfnsb/unicode/", "tools/unicode/")),
     ("level-b", ("lib/CMakeLists.txt", "lib/rxfnsb/rexx/", "lib/rxfnsb/rxas/",
                  "lib/rxfnsb/CMakeLists.txt")),
+    # The GEN-01 seed consumes shared compiler sources such as llscalar.
+    # The Classic frontend is a downstream user of the Level L tools.
+    ("level-c", ("langtools/compilers/levelc/",)),
+    ("compiler-common", ("langtools/compilers/common/", "langtools/compilers/CMakeLists.txt")),
     ("level-l", ("langtools/", "lib/rxfnsl/", "cmake/CrexxPackExecutable.cmake",
                  "cmake/CrexxImportRoots.cmake", "cmake/CrexxPublish.cmake")),
     ("classes", ("lib/classlib/", "lib/rxfnsg/", "tools/build-system/levelg/")),
@@ -196,7 +202,7 @@ OWNERS = (
     ("plugins", ("lib/plugins/", "lib/veclib/", "preprocessor/precomp.")),
     ("libraries", ("lib/ui/", "rexxscript/")),
     ("driver", ("driver/", "debugger/", "preprocessor/", "tools/rxbuild/")),
-    ("self-host", ("research/level-l/compilers/levelb/", "research/level-l/compilers/common/",
+    ("self-host", ("research/level-l/compilers/levelb/",
                    "research/level-l/compilers/CMakeLists.txt", "scripts/qa-generations.py")),
 )
 EXCLUDE = re.compile(r"(^|/)(?:tests?(?:[._-][^/]*)?|[^/]+_test[.][^/]+|parsingtests|doc[s]?|"
@@ -274,11 +280,11 @@ def source_key(kind):
 
 
 TOOLS = {
-    "bootstrap": ("rxc", "rxc-c", "rxas-boot", "rxbvm", "rxforge", "rxcpack",
+    "bootstrap": ("rxc", "rxas-boot", "rxbvm", "rxforge", "rxcpack",
                   "llrxascataloggen", "crexx-import-image", "rxpa-contract", "crexx-provider-package"),
     "toolchain-g0": ("rxas", "rxlink", "rxdas", "rxlang", "crexx-contract"),
     "compiler-g0": ("rxbvm",),
-    "product": ("crexx", "rxdb", "rxbuild", "rxpp", "rxvme", "rxbvme"),
+    "product": ("crexx", "rxc-c", "llrexx", "rxdb", "rxbuild", "rxpp", "rxvme", "rxbvme"),
     "native": ("rxvm",),
     "dependencies": ("lemon", "re2c"),
 }
@@ -305,7 +311,10 @@ REQUIRED = {
                     "research/level-l/compilers/levelb-generation/generation_sources.rxbin"},
     "toolchain-g1": {"generation.json", "generated/lludata.crexx"} | GENERATION_FILES,
     "toolchain-g2": {"generation.json", "generated/lludata.crexx"} | GENERATION_FILES,
-    "libraries": {"bin/classlib.rxbin", "bin/rxfnsc.rxbin", "bin/rxfnsg.rxbin"},
+    "libraries": {"bin/classlib.rxbin", "bin/rxfnsc.rxbin", "bin/rxfnsg.rxbin",
+                  "bin/llctarget.rxbin", "bin/llccompiler.rxbin", "bin/llcdynamic.rxbin",
+                  "bin/llrexx.rxbin", "bin/llcbrowser.rxbin",
+                  "langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin"},
     "fixtures": {"fixtures.json", "bin/library.rxbin", "bin/rxcexits.rxbin",
                  "interpreter/test_rxvml_spans.rxbin", "interpreter/test_context_output.rxbin",
                  "interpreter/test_initializer_lineage.rxbin",

@@ -56,6 +56,24 @@ class Staging(unittest.TestCase):
         self.assertEqual(json.loads((self.out / "host/bin/library.rxbin").read_text()), "toolchain-g0")
         self.assertFalse((self.out / "product").exists())
 
+    def test_classic_compiler_requires_the_product_layer(self):
+        self.foundation()
+        for suffix in ("", ".exe"):
+            self.assertEqual(stage.host_kind("bin/rxc-c" + suffix), "product")
+            self.assertEqual(stage.installed_kind("bin/llrexx" + suffix), "product")
+        for name in ("llrexx", "llctarget", "llcbrowser", "llccompiler", "llcdynamic"):
+            self.assertEqual(stage.installed_kind("bin/" + name + ".rxbin"), "libraries")
+        self.layer("product", "bin/rxc-c")
+        private = "langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin"
+        stage.write(self.parts / "libraries" / private, "command")
+        stage.write(self.parts / "libraries/bin/llccompiler.rxbin", "service")
+        stage.compose(self.parts, self.out)
+        self.assertTrue((self.out / "host/bootstrap.manifest").read_bytes().startswith(b"FORMAT=1\n"))
+        self.assertEqual(json.loads((self.out / "host/bin/rxc-c").read_text()), "product")
+        self.assertEqual(json.loads((self.out / private).read_text()), "command")
+        self.assertEqual(json.loads((self.out / "libraries/bin/llccompiler.rxbin").read_text()), "service")
+        self.assertFalse((self.out / "libraries/bin/rxc-c-command-linked.rxbin").exists())
+
     def test_level_l_replays_both_compiler_outputs_and_optional_link_inputs(self):
         self.foundation()
         build = self.root/"build"
@@ -117,11 +135,12 @@ class Staging(unittest.TestCase):
     def test_bind_baseline_to_installed_files_including_partial_rebuild(self):
         expected = {}
         receipts = {}
-        for tool in ("rxas", "rxdas", "rxlink", "crexx-contract", "rxlang", "llperf", "rxvme"):
+        launchers = ("llperf", "rxc-c", "llrexx")
+        for tool in ("rxas", "rxdas", "rxlink", "crexx-contract", "rxlang", *launchers, "rxvme"):
             name = "rxlang-forge.obj" if tool == "rxlang" else "ll" + tool + "-launcher-forge.o"
-            if tool == "llperf":
-                name = "llperf-launcher-forge.o"
-            kind = "product" if tool in ("llperf", "rxvme") else "toolchain-g0"
+            if tool in launchers:
+                name = tool + "-launcher-forge.o"
+            kind = "product" if tool in launchers or tool == "rxvme" else "toolchain-g0"
             installed = "bin/" + tool
             stage.write(self.parts / kind / installed, tool)
             expected.setdefault(kind, {})[installed] = stage.digest(self.parts / kind / installed)
@@ -143,7 +162,7 @@ class Staging(unittest.TestCase):
             record = json.loads((self.parts / kind / "isa.json").read_text())
             self.assertEqual(record, dict(schema=1, target="x86-64", files=hashes))
         for tool in receipts:
-            if tool != "llperf":
+            if tool not in launchers:
                 (self.root / "qa-forge" / (tool + ".o.json")).unlink()
         with self.assertRaisesRegex(ValueError, "missing baseline"):
             stage.prove_isa(self.root, self.parts)

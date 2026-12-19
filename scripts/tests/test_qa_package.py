@@ -92,6 +92,23 @@ class Keys(unittest.TestCase):
                 self.assertIn("forge", self.affected(path))
         self.assertNotIn("toolchain-g0", self.affected("langtools/perf/llperf.crexx"))
 
+    def test_promoted_classic_compiler_is_downstream_of_bootstrap(self):
+        classic = {"libraries", "forge", "product"}
+        for target in qa.PROFILES:
+            with self.subTest(target=target), patch.dict(os.environ, CREXX_QA_PROFILE=target):
+                suffix = ".exe" if target.startswith("windows-") else ""
+                for tool in ("rxc-c", "llrexx"):
+                    path = "bin/" + tool + suffix
+                    self.assertNotIn(path, qa.required_files("bootstrap"))
+                    self.assertIn(path, qa.required_files("product"))
+                for name in ("llrexx", "llctarget", "llcbrowser", "llccompiler", "llcdynamic"):
+                    self.assertIn("bin/" + name + ".rxbin", qa.required_files("libraries"))
+                self.assertIn("langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin",
+                              qa.required_files("libraries"))
+                self.assertEqual(self.affected("langtools/compilers/levelc/levelc.rxl"), classic)
+                self.assertEqual(self.affected("langtools/compilers/common/llscalar.crexx"),
+                                 classic | set(qa.GENERATIONS))
+
     def test_jit_changes_preserve_generation_inputs(self):
         for path in ("rxvm_jit_orc.cc", "rxvm_jit_auto_orc.inc"):
             self.assertEqual(self.affected("interpreter/jit/" + path),
@@ -238,7 +255,7 @@ class Packages(unittest.TestCase):
                             "bin/librxstdlib_forge.a"}
             else:
                 tools = (("rxlang", "rxas", "rxlink", "rxdas", "crexx-contract")
-                         if kind == "toolchain-g0" else ("llperf", "rxvme"))
+                         if kind == "toolchain-g0" else ("llperf", "rxvme", "rxc-c", "llrexx"))
                 expected = {"bin/" + name + (".exe" if profile.windows else "") for name in tools}
             files = {name: hashlib.sha256((self.source / name).read_bytes()).hexdigest()
                      for name in expected}

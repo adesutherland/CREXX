@@ -60,10 +60,10 @@ each host. Use snapshot and release downloads for distribution.
 | `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |
 | `bootstrap` | Native seed including the current C compiler, bootstrap assembler, VM, native helpers, JIT and required providers. A downstream Rexx edit leaves the seed usable. |
 | `toolchain-g0` | Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed and B/L sources. Keep stage-zero members separate and compare the two generated syntax files. |
-| `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation and library sources. |
+| `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
 | `native` | Target VM alias, plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
 | `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
-| `product` | Remaining installed tools, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
+| `product` | Remaining installed tools including `rxc-c` and `llrexx`, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
 | `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
 
 The [key rules](../scripts/qa-package.py) cover tracked inputs, submodule
@@ -84,6 +84,15 @@ The Level L foundation preserves the separate seed and public SDK member
 images, their matching core RXAS and the optional package link inputs.
 Tests reconstruct private import directories from those inputs. They inspect
 the same code shapes and declaration sets on a restored or a source build.
+
+The Classic compiler depends on Level L. A change confined to its Level C
+sources invalidates `libraries`, `forge` and `product`. Shared compiler
+sources such as `llscalar` also feed GEN-01. The libraries package carries
+the five installed images (`llctarget`, `llccompiler`, `llcdynamic`, `llrexx`
+and `llcbrowser`) and the private linked image used to build `rxc-c`.
+That launcher input stays outside the installed `bin` directory. A restored
+build still prepares the individual inputs inspected by the package closure
+test. Only the complete host manifest includes `rxc-c`.
 
 Release and nightly qualification use the same runner-relative build directory
 on each platform. The generated RXBIN can contain import locations. Moving the
