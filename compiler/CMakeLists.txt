@@ -237,6 +237,7 @@ endif()
 # These tests belong to the compiler directory, outside tests/'s finalizer.
 crexx_schedule_directory_qa_tier_finalization()
 endif()
+add_subdirectory(boot)
 add_subdirectory(exits)
 
 # Published products owned by this component.
