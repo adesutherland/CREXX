@@ -1855,6 +1855,7 @@ run_command_action: procedure = .int
   restore_rc = 0
   run_rc = 0
   expected = .int
+  expected_text = .string
   expected_defined = 0
   stamp = 0
   if executable = '' then return graph_error('COMMAND requires an executable')
