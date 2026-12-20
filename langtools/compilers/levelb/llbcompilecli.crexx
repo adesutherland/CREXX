@@ -154,7 +154,7 @@ run: procedure = .int
   arg argv = .string[], cmdname = 'rxc-b'
   sourcefile = ''; destination = ''; location = ''
   artifacts = ''; sourceroots = ''; extraimports = ''
-  optimise = 1; noexe = 0; noexits = 0; importrxas = 0; parseonly = 0; explicitlevel = ''
+  optimise = 1; noexe = 0; noexits = 0; importrxas = 0; parseonly = 0; autoload = 1; explicitlevel = ''
   i = 1
   do while i <= argv[0]
     option = argv[i]
@@ -175,7 +175,9 @@ run: procedure = .int
       end
       when option == '-n' then optimise = 0
       when option == '-x' then noexits = 1
-      when option == '--autoload' | option == '--no-autoload' | option == '--no-localisation' | option == '--no-localization' then nop
+      when option == '--autoload' then autoload = 1
+      when option == '--no-autoload' then autoload = 0
+      when option == '--no-localisation' | option == '--no-localization' then nop
       when option == '--no-exe-import' then noexe = 1
       when option == '--import-rxas' then importrxas = 1
       when option == '-dp' then parseonly = 1
@@ -266,7 +268,7 @@ run: procedure = .int
     end
     slash = max(lastpos('/',resolved),lastpos('\',resolved))
     filename = substr(resolved,slash+1)
-    result = .llbcompiler..request(source,artifacts,filename,536870912,512,268435456,65536,optimise,sourceroots,resolved,importrxas,extraimports)
+    result = .llbcompiler..request(source,artifacts,filename,536870912,512,268435456,65536,optimise,sourceroots,resolved,importrxas,extraimports,autoload)
     if result.status() <> 0 then do; say result.diagnostic(); return 1; end
     if \parseonly then do
       message = llfileoutput..publish(result.output(),outpath)

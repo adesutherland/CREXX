@@ -490,6 +490,52 @@ main: procedure = .int expose checks failures
   bnoopt = .llbcompiler..request(bsrc,'','binwitness.crexx',268435456,512,67108864,65536,0)
   call record_check((bnoopt.status() = 0 & pos('bcopy ',bnoopt.output().text()) > 0), 'witness_binary_bcopy', bnoopt.output().text())
 
+  /* Packaged RXBIN .autoload contract: binary import emits .autoload, --no-autoload
+   * and -s source import omit .autoload, and VM -l resolves packaged provider. */
+  autodir = workdir || '/autoload_check'
+  autobin = autodir || '/bin'
+  autosrc = autodir || '/src'
+  ignored = rxfs..mkdir(autodir)
+  ignored = rxfs..mkdir(autobin)
+  ignored = rxfs..mkdir(autosrc)
+  ignored = write_text(autosrc || '/provider.crexx','options levelb' || nl || 'namespace autons expose ping' || nl || 'ping: procedure = .string' || nl || '  return "AUTO_OK"' || nl)
+  ignored = write_text(autodir || '/consumer.crexx','options levelb' || nl || 'import autons' || nl || 'main: procedure = .int' || nl || '  say autons..ping()' || nl || '  return 0' || nl)
+  ap_c = .string[]; ap_c[1] = rxcb; ap_c[2] = '-n'; ap_c[3] = '-x'; ap_c[4] = '--no-exe-import'
+  ap_c[5] = '-o'; ap_c[6] = autobin || '/packaged_auto'; ap_c[7] = autosrc || '/provider.crexx'
+  ap_out = ''; ap_err = ''
+  ap_rc = run_cmd(reference ap_c,ap_out,ap_err)
+  ap_a = .string[]; ap_a[1] = rxas; ap_a[2] = '-o'; ap_a[3] = autobin || '/packaged_auto'; ap_a[4] = autobin || '/packaged_auto.rxas'
+  if ap_rc = 0 then ap_rc = run_cmd(reference ap_a,ap_out,ap_err)
+
+  ac_c = .string[]; ac_c[1] = rxcb; ac_c[2] = '-n'; ac_c[3] = '-x'; ac_c[4] = '--no-exe-import'
+  ac_c[5] = '-i'; ac_c[6] = autobin; ac_c[7] = '-o'; ac_c[8] = autobin || '/auto_consumer'; ac_c[9] = autodir || '/consumer.crexx'
+  ac_rc = run_cmd(reference ac_c,ap_out,ap_err)
+  ac_rxas = ''
+  if ac_rc = 0 & rxfs..isfile(autobin || '/auto_consumer.rxas') then ac_rxas = (readbinary(autobin || '/auto_consumer.rxas')) as .string
+  call record_check((ap_rc = 0 & ac_rc = 0 & pos('.meta "autons.ping"=".autoload" "packaged_auto"',ac_rxas) > 0), 'autoload_binary_import_hint', ac_rxas || ap_out || ap_err)
+
+  ac_a = .string[]; ac_a[1] = rxas; ac_a[2] = '-o'; ac_a[3] = autobin || '/auto_consumer'; ac_a[4] = autobin || '/auto_consumer.rxas'
+  av_rc = -1; av_out = ''; av_err = ''
+  if ac_rc = 0 then av_rc = run_cmd(reference ac_a,ap_out,ap_err)
+  av_c = .string[]; av_c[1] = vm; av_c[2] = '-l'; av_c[3] = autobin; av_c[4] = autobin || '/auto_consumer.rxbin'
+  if av_rc = 0 then av_rc = run_cmd(reference av_c,av_out,av_err)
+  av_out = changestr('0d0a'x,av_out,nl)
+  call record_check((av_rc = 0 & av_out == ('AUTO_OK' || nl)), 'autoload_vm_runtime_resolve', av_out || av_err)
+
+  an_c = .string[]; an_c[1] = rxcb; an_c[2] = '-n'; an_c[3] = '-x'; an_c[4] = '--no-autoload'; an_c[5] = '--no-exe-import'
+  an_c[6] = '-i'; an_c[7] = autobin; an_c[8] = '-o'; an_c[9] = autobin || '/noauto_consumer'; an_c[10] = autodir || '/consumer.crexx'
+  an_rc = run_cmd(reference an_c,ap_out,ap_err)
+  an_rxas = ''
+  if an_rc = 0 & rxfs..isfile(autobin || '/noauto_consumer.rxas') then an_rxas = (readbinary(autobin || '/noauto_consumer.rxas')) as .string
+  call record_check((an_rc = 0 & pos('.autoload',an_rxas) = 0), 'autoload_opt_out_flag', an_rxas || ap_out || ap_err)
+
+  as_c = .string[]; as_c[1] = rxcb; as_c[2] = '-n'; as_c[3] = '-x'; as_c[4] = '--autoload'; as_c[5] = '--no-exe-import'
+  as_c[6] = '-s'; as_c[7] = autosrc; as_c[8] = '-o'; as_c[9] = autodir || '/src_consumer'; as_c[10] = autodir || '/consumer.crexx'
+  as_rc = run_cmd(reference as_c,ap_out,ap_err)
+  as_rxas = ''
+  if as_rc = 0 & rxfs..isfile(autodir || '/src_consumer.rxas') then as_rxas = (readbinary(autodir || '/src_consumer.rxas')) as .string
+  call record_check((as_rc = 0 & pos('.autoload',as_rxas) = 0), 'autoload_source_import_omitted', as_rxas || ap_out || ap_err)
+
   /* Adjacent work ratio <= 2^1.15 (~2.2191 -> 2219 / 1000). */
   sizes = .int[]; sizes[1] = 16; sizes[2] = 32; sizes[3] = 64; sizes[4] = 128
   works = .int[]

@@ -85,6 +85,7 @@ imports: class
   _third = .string[]
   _fourth = .string[]
   _fifth = .string[]
+  _autoload = .string[]
   _slot = .int[]
   _owner = .int[]
   *: factory
@@ -198,14 +199,34 @@ imports: class
     if _error == '' then _error = msg
     return
   addrow: method = .void
-    arg kind = .int, ns = .string, name = .string, second = '', third = '', fourth = '', fifth = '', slot = 0
+    arg kind = .int, ns = .string, name = .string, second = '', third = '', fourth = '', fifth = '', slot = 0, auto = ''
     owner = _index.get('want:' || ns)
     if owner = 0 then return
     _rows = _rows+1; r = _rows
     _kind[r] = kind; _name[r] = name; _owner[r] = owner
     _second[r] = second; _third[r] = third; _fourth[r] = fourth
-    _fifth[r] = fifth; _slot[r] = slot
+    _fifth[r] = fifth; _slot[r] = slot; _autoload[r] = auto
     return
+
+  /* Extract validated packaged RXBIN stem (<stem>.rxbin) for runtime .autoload
+   * hints, matching compiler/rxcpfunc.c packaged_rxbin_stem(). */
+  rxbin_stem: method = .string
+    arg path = .string
+    slash = max(lastpos('/',path),lastpos('\',path))
+    bn = substr(path,slash+1)
+    if length(bn) <= 6 | lower(right(bn,6)) \== '.rxbin' then return ''
+    stem = left(bn,length(bn)-6)
+    sbytes = stem as .binary
+    slen = <blen>(sbytes)
+    if slen < 1 then return ''
+    b0 = <at..u8>(0) sbytes
+    if \(b0 >= 65 & b0 <= 90) & \(b0 >= 97 & b0 <= 122) & \(b0 >= 48 & b0 <= 57) then return ''
+    do k = 0 to slen-1
+      bk = <at..u8>(k) sbytes
+      if (bk >= 65 & bk <= 90) | (bk >= 97 & bk <= 122) | (bk >= 48 & bk <= 57) | bk = 46 | bk = 95 | bk = 45 then iterate
+      return ''
+    end
+    return stem
 
   /* Resolve build-root bin/contracts/<stem>.rxbin when a plugin is staged
    * into a subdirectory import root without copying its contract image. */
@@ -583,8 +604,9 @@ imports: class
         return
       end
       mods = reader.moduledata(); pools = reader.pooldata()
+      autostem = rxbin_stem(path)
       do m = 0 to mods.count()-1
-        call member(m,mods,pools)
+        call member(m,mods,pools,autostem)
         if _error \== '' then return
       end
       cursor = cursor+csize
@@ -596,7 +618,7 @@ imports: class
     return
 
   member: method = .void
-    arg m = .int, expose mods = .llrxbin..modules, expose pools = .llrxbin..pools
+    arg m = .int, expose mods = .llrxbin..modules, expose pools = .llrxbin..pools, autostem = ''
     tag = .int; name = .string; owner = .int; proc = .int; claim = .int; i = .int; r = .int
     pool = mods.poolindex(m); exports = .names(); data = .binary
     declarations = .int[]; owners = .int[]; provider = .string; info = .binary
@@ -657,7 +679,7 @@ imports: class
       end
       if tag = 8 then if exports.get('g:' || name) = 0 then iterate
       _rows = _rows+1; r = _rows
-      _kind[r] = tag; _name[r] = name; _owner[r] = owner
+      _kind[r] = tag; _name[r] = name; _owner[r] = owner; _autoload[r] = ''
       if tag = 19 then iterate
       _second[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
       if tag = 14 then iterate
@@ -686,6 +708,8 @@ imports: class
       _third[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
       _fourth[r] = provider; _slot[r] = flags
       _fifth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
+      if provider == '' then _autoload[r] = autostem
+      else _autoload[r] = ''
     end
     _work = _work+exports.work()+visits+declarations[0]
     return
@@ -716,3 +740,6 @@ imports: class
   slot: method = .int
     arg i = .int
     return _slot[i]
+  autoload: method = .string
+    arg i = .int
+    return _autoload[i]

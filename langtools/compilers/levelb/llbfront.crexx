@@ -56,6 +56,7 @@ unit: class
   _primaryfile = .string
   _importrxas = .int
   _extraimports = .string
+  _emitautoload = .int
   _headeronly = .int
   _floatmode = .int
   _scriptproc = .int
@@ -111,6 +112,7 @@ unit: class
   _external = .int[]
   _native = .string[]
   _required = .int[]
+  _autoload = .string[]
   _body = .int[]
   _stop = .int[]
   _result = .string[]
@@ -138,7 +140,7 @@ unit: class
   _links = .int[]
 
   *: factory
-    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = ''
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1
     _index = .llbsymbols..names()
     _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
@@ -148,6 +150,7 @@ unit: class
     _source = source; _artifacts = artifacts; _nesting = nesting
     _sourceroots = sourceroots; _primaryfile = primaryfile
     _importrxas = importrxas; _extraimports = extraimports
+    _emitautoload = emitautoload
     return
 
   headeronly: factory
@@ -1238,7 +1241,7 @@ unit: class
     else _wireresult[p] = wiretype_of(type)
     _abstract[p] = abstract; _external[p] = external
     _base[p] = _param[0]; _argc[p] = 0; _vararg[p] = 0; _args[p] = ''
-    _body[p] = 0; _stop[p] = 0; _export[p] = ''; public = .string
+    _body[p] = 0; _stop[p] = 0; _export[p] = ''; _native[p] = ''; _required[p] = 0; _autoload[p] = ''; public = .string
     if owner == '' then do
       public = name
       _symbol[p] = name; _identity[p] = _module || '.' || name
@@ -1307,6 +1310,9 @@ unit: class
       option = '.provider'
       if \_required[p] then option = '.provider.optional'
       call line('.meta ' || quoted(_identity[p]) || '=' || quoted(option) || ' ' || quoted(_native[p]))
+    end
+    else if _emitautoload & _autoload[p] \== '' then do
+      call line('.meta ' || quoted(_identity[p]) || '=".autoload" ' || quoted(_autoload[p]))
     end
     return
 
@@ -1548,6 +1554,8 @@ unit: class
           req = table.slot(i)
           if from_source then req = 0
           _native[p] = table.fourth(i); _required[p] = req
+          if from_source | _native[p] \== '' then _autoload[p] = ''
+          else _autoload[p] = table.autoload(i)
           call signature(p,table.fifth(i),at,from_source)
         end
         when 8 then do

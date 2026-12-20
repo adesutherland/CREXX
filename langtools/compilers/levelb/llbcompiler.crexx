@@ -25,6 +25,7 @@ import llbbody
  * @param primaryfile optional disk path of primary source to skip on self-scan
  * @param importrxas 1 to admit .rxas declarations in binary roots
  * @param extraimports optional semicolon-separated injected namespace names
+ * @param emitautoload 1 to emit packaged RXBIN .autoload hints, 0 to omit
  */
 request: class
   _source = .binary
@@ -42,18 +43,20 @@ request: class
   _primaryfile = .string
   _importrxas = .int
   _extraimports = .string
+  _emitautoload = .int
   _nesting = .int
   _bytes = .int
   _registers = .int
   _optimise = .int
   _ready = .int
   *: factory
-    arg source = .binary, artifacts = '', filename = '<source>', budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = ''
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 536870912, nesting = 512, bytes = 268435456, registers = 65536, optimise = 1, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = '', emitautoload = 1
     _source = source; _cleansource = source; _filename = filename; _limit = budget
     _artifacts = artifacts; _nesting = nesting; _bytes = bytes
     _registers = registers; _optimise = optimise
     _sourceroots = sourceroots; _primaryfile = primaryfile
     _importrxas = importrxas; _extraimports = extraimports
+    _emitautoload = emitautoload
     if budget < 1 | nesting < 1 | bytes < 1 | registers < 1 then do
       _error = 'LL_B_LIMIT: limits must be positive'; return
     end
@@ -131,7 +134,7 @@ request: class
       _cleansource = _map.bytes()
       _hasmap = _map.active()
     end
-    front = .llbfront..unit(_cleansource,artifacts,_filename,_limit,nesting,bytes,_sourceroots,_primaryfile,_importrxas,_extraimports)
+    front = .llbfront..unit(_cleansource,artifacts,_filename,_limit,nesting,bytes,_sourceroots,_primaryfile,_importrxas,_extraimports,_emitautoload)
     if front.status() <> 0 then do
       _error = front.error(); _offset = front.offset(); return
     end
