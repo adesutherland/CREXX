@@ -8,6 +8,11 @@ import tempfile
 import time
 
 
+# A build can scan the full installed import directory. Allow for the
+# compiler separately from the immediate refusal and lock error checks.
+COMPILE_TIMEOUT = 60
+
+
 SOURCE = """options levelb
 import rxfnsb
 import rxfs
@@ -31,7 +36,7 @@ main: procedure = .int
 """
 
 
-def wait_for(path, process, seconds=30):
+def wait_for(path, process, seconds=COMPILE_TIMEOUT):
     deadline = time.monotonic() + seconds
     while not path.exists() and time.monotonic() < deadline:
         if process.poll() is not None:
@@ -92,7 +97,7 @@ def check_scenario(crexx, root, keep, source="same.crexx"):
             assert (root / "same.rxas").stat().st_mtime_ns == asm_mtime, "second build changed live assembly"
             (root / "release.flag").touch()
             first_out, first_err = first.communicate(timeout=30)
-            second_out, second_err = second.communicate(timeout=30)
+            second_out, second_err = second.communicate(timeout=COMPILE_TIMEOUT)
             assert first.returncode == 0, (first_out, first_err)
             assert second.returncode == 0, (second_out, second_err)
             assert "LOCK PASS first" in first_out, first_out
@@ -125,10 +130,12 @@ def check_compile_only(crexx, root):
         (root / f"{name}.crexx").write_text(source, encoding="utf-8")
     commands = ([str(crexx), "left.crexx", "right.crexx", "--noexec"],
                 [str(crexx), "right.crexx", "left.crexx", "--noexec"])
+    # Both drivers hold the same lock set. The last can wait for all four
+    # compilations even when ordering and exclusion are correct.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(
             lambda argv: subprocess.run(argv, cwd=root, capture_output=True,
-                                        text=True, timeout=30), commands))
+                                        text=True, timeout=4 * COMPILE_TIMEOUT), commands))
     for result in results:
         assert result.returncode == 0, (result.stdout, result.stderr)
     for name in ("left", "right"):
@@ -156,7 +163,7 @@ def check_prebuilt(crexx, rxvme, root):
         'options levelb\nmain: procedure = .int\n  say "PREBUILT PASS"\n  return 0\n',
         encoding="utf-8")
     built = subprocess.run([str(crexx), "prebuilt.crexx", "--noexec"],
-                           cwd=root, capture_output=True, text=True, timeout=30)
+                           cwd=root, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
     assert built.returncode == 0, (built.stdout, built.stderr)
 
     def run(_):

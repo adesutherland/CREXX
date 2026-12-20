@@ -639,7 +639,7 @@ set_tests_properties(crexx_driver_output_lock PROPERTIES
     LABELS "driver;concurrency;regression"
     CREXX_PREP_TARGETS "crexx;rxpp;rxvme"
     RUN_SERIAL TRUE
-    TIMEOUT 240)
+    TIMEOUT 600)
 crexx_label_smoke_tests(crexx_driver_output_lock
     PREP_TARGETS crexx rxpp rxvme)
 
