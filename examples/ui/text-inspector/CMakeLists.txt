@@ -181,9 +181,11 @@ if(BUILD_TESTING)
                     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/text_inspector_gui_macro.rxpp
                     -DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/gui-macro-validation
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckGuiMacro.cmake)
+    # The validation script runs a series of full RXPP processes. Keep it
+    # clear of the parallel compiler tests while retaining its time limit.
     set_tests_properties(text_inspector_gui_macro_validation PROPERTIES
             LABELS "examples;ui;rxpp;source-map;contract"
-            TIMEOUT 60 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
+            RUN_SERIAL TRUE TIMEOUT 60 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
     if(UNIX)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME text_inspector_gui_macro_ansi_pty
