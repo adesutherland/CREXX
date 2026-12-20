@@ -33,7 +33,7 @@ def routines(text):
 def instructions(body):
     result = []
     for line in body:
-        match = re.match(r"\s+([a-z][a-z0-9]*)\s+(.+)$", line)
+        match = re.match(r"\s*([a-z][a-z0-9]*)\s+(.+)$", line)
         if match:
             result.append((match[1], tuple(x.strip() for x in match[2].split(","))))
     return result
@@ -45,14 +45,52 @@ def callnames(body):
             for arg in args if arg.endswith("()")}
 
 
+def binds_owner(ops, owner, index):
+    """Trace the reference argument into the new wrapper's _owner slot."""
+    instance = None
+    handles = {"a1"}
+    for i, (op, args) in enumerate(ops):
+        if op == "objtype" and args[1:] == (f'"{owner}"',):
+            instance = args[0]
+        if op == "attrlink" and args[1:] == (instance, index):
+            return i + 1 < len(ops) and any(
+                ops[i + 1] == ("copy", (args[0], source)) for source in handles)
+        # The native producer stores a1 directly. The promoted producer
+        # materialises the formal and can copy its handle before the link.
+        if op == "copy" and len(args) == 2 and args[1] in handles:
+            handles.add(args[0])
+        else:
+            handles.discard(args[0])
+    return False
+
+
+def owner_binding_controls():
+    setup = [("objtype", ("r0", '"wrapper"'))]
+    store = [("attrlink", ("r2", "r0", "7")), ("copy", ("r2", "a1"))]
+    require(binds_owner(setup + store, "wrapper", "7"), "direct owner reference")
+    copied = [*setup, ("copy", ("r1", "a1")), ("copy", ("r3", "r1")),
+              store[0], ("copy", ("r2", "r3"))]
+    require(binds_owner(copied, "wrapper", "7"), "copied reference handle")
+    for op in (("copy", ("r3", "a2")), ("reflink", ("r3", "r1")), ("null", ("r3",))):
+        require(not binds_owner([*copied[:2], op, *copied[3:]], "wrapper", "7"),
+                "foreign, dereferenced and cleared handles must fail")
+    require(not binds_owner(copied, "other", "7") and not binds_owner(copied, "wrapper", "8"),
+            "borrowed owner must reach the correct wrapper and field")
+
+
 def copies_receiver(ops):
     # Follow the operation-local REFMAKE/REFLINK receiver window as well as a1.
     # References themselves may be copied; copying the dereferenced owner may not.
     receivers = {"a1"}
     references = set()
     for op, args in ops:
-        if op == "copy" and len(args) == 2 and args[1] in receivers:
-            return True
+        if op == "copy" and len(args) == 2:
+            if args[1] in receivers:
+                return True
+            if args[1] in references:
+                references.add(args[0])
+            else:
+                references.discard(args[0])
         if op in {"unlink", "unlinkbr"} and args:
             receivers.discard(args[0]); references.discard(args[0])
         elif op == "refmake" and len(args) == 2:
@@ -80,6 +118,10 @@ def receiver_copy_controls():
             "receiver reference may be copied without copying its owner")
     require(copies_receiver([*alias, ("copy", ("r10", "r9"))]),
             "scoped receiver alias-copy negative")
+    materialised = [alias[0], ("copy", ("r5", "r8")), ("reflink", ("r9", "r5"))]
+    require(not copies_receiver(materialised)
+            and copies_receiver([*materialised, ("copy", ("r10", "r9"))]),
+            "a copied reference still points to the receiver")
     require(not copies_receiver([("refmake", ("r8", "a2")),
                                  ("reflink", ("r9", "r8")),
                                  ("copy", ("r10", "r9"))])
@@ -143,38 +185,48 @@ def flag_regions(body, field, skip_when_set=False):
     """Fall-through bodies guarded by a scalar receiver field."""
     result = []
     for i, line in enumerate(body):
-        match = re.fullmatch(r"\s+attrlink\s+(r[0-9]+),a1," + re.escape(field), line)
+        match = re.fullmatch(r"\s*attrlink\s+(r[0-9]+),a1," + re.escape(field), line)
         if not match:
-            match = re.fullmatch(r"\s+attrgeti\s+(r[0-9]+)," + re.escape(field) + ",a1", line)
+            match = re.fullmatch(r"\s*attrgeti\s+(r[0-9]+)," + re.escape(field) + ",a1", line)
         if not match:
             continue
-        flag = match[1]
-        compare_result = None
+        field_reg = predicate = match[1]
+        zero = "0"
+        compared = False
         for j in range(i + 1, len(body)):
-            if skip_when_set and compare_result is not None:
-                branch = re.fullmatch(r"\s+brf\s+(\S+)," + re.escape(compare_result), body[j])
-            elif skip_when_set:
-                compare = re.fullmatch(r"\s+ieq\s+(r[0-9]+)," + re.escape(flag) + ",0", body[j])
-                if compare:
-                    compare_result = compare[1]
-                    continue
-                branch = re.fullmatch(r"\s+bne\s+(\S+)," + re.escape(flag) + ",0", body[j])
-            else:
-                branch = re.fullmatch(r"\s+brf\s+(\S+)," + re.escape(flag), body[j])
-            if branch:
-                end = next((k for k in range(j + 1, len(body))
-                            if body[k] == branch[1] + ":"), None)
-                if end is not None:
-                    result.append(body[j + 1:end])
-                break
-            # A linked scalar field is released after comparison by the
-            # production compiler. The independent predicate value still
-            # controls the same cold arm; no other executable work is allowed.
-            if (compare_result and compare_result != flag and
-                    re.fullmatch(r"\s+unlink\s+" + re.escape(flag), body[j])):
+            ops = instructions([body[j]])
+            if not ops:
                 continue
-            if instructions([body[j]]):
-                break
+            op, args = ops[0]
+            if skip_when_set and not compared:
+                # The noopt producer materialises the zero comparison.
+                if (op == "load" and args[1:] == ("0",) and zero == "0"
+                        and args[0] != field_reg):
+                    zero = args[0]
+                    continue
+                if op == "ieq" and args[1:] == (field_reg, zero):
+                    predicate = args[0]
+                    compared = True
+                    continue
+                if op != "bne" or args[1:] != (field_reg, zero):
+                    break
+            else:
+                # Follow only boolean conversion, scalar snapshots and
+                # release of the field after an independent comparison.
+                if op == "itob" and args == (predicate,):
+                    continue
+                if op == "icopy" and args[1:] == (predicate,):
+                    predicate = args[0]
+                    continue
+                if compared and predicate != field_reg and op == "unlink" and args == (field_reg,):
+                    continue
+                if op != "brf" or args[1:] != (predicate,):
+                    break
+            end = next((k for k in range(j + 1, len(body))
+                        if body[k] == args[0] + ":"), None)
+            if end is not None:
+                result.append(body[j + 1:end])
+            break
     return result
 
 
@@ -194,6 +246,20 @@ def sealed_read_controls():
             "sealed scalar control permits mutable fallback")
     direct = ["   attrgeti r2,7,a1", *body[1:]]
     require(flag_regions(direct, "7") == regions, "typed ready-flag read guards the same sealed path")
+    typed = ["attrgeti r2,7,a1", "itob r2", "brf mutable,r2", *body[2:]]
+    require(flag_regions(typed, "7") == regions, "integer flag normalised before its branch")
+    snapshot = [typed[0], "icopy r3,r2", "itob r3", "icopy r4,r3", "brf mutable,r4", *body[2:]]
+    require(flag_regions(snapshot, "7") == regions, "noopt snapshots preserve the flag")
+    cold = [typed[0], "load r3,0", "ieq r4,r2,r3", "icopy r5,r4", "brf mutable,r5", *body[2:]]
+    require(flag_regions(cold, "7", True) == regions, "noopt snapshots preserve the cold predicate")
+    for n, change in ((1, "load r3,1"), (1, "load r2,0"), (2, "ieq r4,r2,r5"),
+                      (3, "icopy r5,r2"), (4, "brf mutable,r2")):
+        bad = cold.copy()
+        bad[n] = change
+        require(not flag_regions(bad, "7", True), "wrong zero, flag, comparison or branch")
+    for instruction in ("itob r3", "load r2,1", "copy r4,a1"):
+        require(not flag_regions([typed[0], instruction, *typed[2:]], "7"),
+                "unexpected work between the flag and branch")
     for guard in (["   bne mutable,r2,0"], ["   ieq r3,r2,0", "   brf mutable,r3"]):
         require(flag_regions([direct[0], *guard, *direct[2:]], "7", True) == regions,
                 "cold demand is skipped when the ready flag is set")
@@ -365,6 +431,7 @@ def query_window_controls():
 
 
 def check(directory):
+    owner_binding_controls()
     query_window_controls()
     receiver_copy_controls()
     anchored_store_controls()
@@ -519,14 +586,21 @@ def check(directory):
 
     for name in ("lllanguage.request.§factory.borrowed", "llmunch.scanner.§factory.borrowed",
                  "lllr.parser.§factory.borrowed"):
-        text = "\n".join(body(name))
+        # RXAS quoted metadata may encode the section sign as UTF-8 bytes.
+        text = "\n".join(body(name)).replace(r"\xC2\xA7", "§")
         signature = re.search(rf'^\s*\.meta "{re.escape(name)}"="b" "[^"]+" \S+ "([^"]+)"', text, re.M)
         require(signature and re.match(r"\w+=reference \.", signature[1]),
                 f"{name} needs an explicit reference as its first formal")
-        first = signature[1].split("=", 1)[0]
-        binding = re.search(rf'\.meta "{re.escape(name)}\.{re.escape(first)}"="b" "reference \.[^"]+" ([ar]\d+)\b', text)
-        require(binding and (binding[1] == "a1" or any(
-                op in {"copy", "link", "move"} and args == (binding[1], "a1") for op, args in instructions(body(name)))),
+        owner = name.split(".§factory.")[0]
+        field = attribute(owner.split(".")[0], owner, "_owner")
+        ops = instructions(body(name))
+        if f'.meta "{name}.' in text:
+            first = signature[1].split("=", 1)[0]
+            binding = re.search(rf'\.meta "{re.escape(name)}\.{re.escape(first)}"="b" "reference \.[^"]+" ([ar]\d+)\b', text)
+            require(binding and (binding[1] == "a1" or any(
+                    op in {"copy", "link", "move"} and args == (binding[1], "a1") for op, args in ops)),
+                    f"{name} local metadata must identify the incoming handle")
+        require(binds_owner(ops, owner, field),
                 f"{name} must bind the incoming reference handle")
         require("LL_BORROW_OWNER:" in text, f"{name} lacks checked-owner refusal")
         forbidden = {"lllanguage.definition.automaton", "lllanguage.definition.tables",

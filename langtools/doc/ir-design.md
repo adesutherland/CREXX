@@ -599,15 +599,14 @@ that helper's ordinary by-value source argument copied the entire `B*S` payload
 before moving the requested row. The two callers now avoid that hidden clone
 without changing the BIF or VM instruction contract.
 
-`levell_ir_flow_rxas` reads the already-built SDK RXAS and resolves storage
-registers from metadata. It checks lattice versus scratch sizes, direct byte
-access and bounded row-copy sites, and rejects whole-lattice copies or the old
-helper calls. It ignores unrelated object copies and source/debug record counts;
-it is omitted for deliberately unoptimised SDK builds. The native B seed still
-emits tracing/source observations, ordinary object/fact/service calls, and some
-unused inline-resize result bookkeeping. These are residual seed/ownership costs,
-not additional lattice copies or a speed claim. The shape check complements
-functional/resource tests; it does not prove all control-flow or alias semantics.
+`levell_ir_flow_rxas` reads the built SDK RXAS. It follows the block and slot
+queries through the checked product, direct `bresize` instructions and bounded
+row transfers. The implementation uses explicit resizes so this bound holds
+without cross-module inlining. The check verifies local names and types when
+the producer emits them. Initialising a binary from the empty literal before
+its first resize is safe. Copying an allocated lattice or passing it through
+`bincopy` fails the check. Deliberately unoptimised SDK builds omit this check.
+The functional tests cover convergence and resource handling separately.
 
 Facts use `has(domain,id,key)` and `get(domain,id,key)`. `get` returns exact bytes;
 it raises `LL_IR_FACT` for absence. `reachable` facts belong to blocks and

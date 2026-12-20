@@ -206,7 +206,11 @@ analyse: procedure = .llirservices..analysis
     if blocks > (budget - work) <idiv> slots then return .llirservices..analysis('limit','LL_RESOURCE_LIMIT: ir.analysis.work cannot cover the slot lattice',facts)
     cells = blocks * slots; work = work + cells
   end
-  before = .binary; after = .binary; call binresize before,cells; call binresize after,cells
+  /* Keep the two lattices and the bounded scratch row independent of
+   * helper inlining. Three-operand bcopy uses the destination length. */
+  before = .binary; after = .binary
+  assembler bresize before,cells
+  assembler bresize after,cells
   /* Exit sets start at top, including entry blocks. Entry transfer always
    * starts from empty, so even reordered entries only remove initial facts. */
   queued = .int[]; pending = .int[]; head = 1; tail = 0; waiting = 0
@@ -245,7 +249,7 @@ analyse: procedure = .llirservices..analysis
       at = (b - 1) * slots + s - 1; <at..u8>(at) before = known
     end
     op = store.get(2,b,2)
-    call binresize temp,slots
+    assembler bresize temp,slots
     if slots > 0 then do
       rowoffset = (b - 1) * slots
       assembler bcopy temp,before,rowoffset
@@ -290,7 +294,7 @@ analyse: procedure = .llirservices..analysis
     else bytes = '00'x as .binary
     call facts.put('block',b,'reachable',bytes)
     if reachable[b] = 0 then iterate
-    call binresize temp,slots
+    assembler bresize temp,slots
     if slots > 0 then do
       rowoffset = (b - 1) * slots
       assembler bcopy temp,before,rowoffset

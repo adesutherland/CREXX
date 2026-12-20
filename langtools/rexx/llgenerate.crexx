@@ -1323,7 +1323,9 @@ lexicalbuffer: class
     if needed > _capacity then do
       capacity = _limit
       if _capacity <= _limit <idiv> 2 then capacity = min(_limit,max(256,_capacity * 2,needed))
-      call binresize _data,capacity; _capacity = capacity
+      /* Grow the linked field once, independent of helper inlining. */
+      assembler bresize _data,capacity
+      _capacity = capacity
     end
     return 1
   put: method = .void
