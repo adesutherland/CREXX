@@ -390,10 +390,10 @@ compilation: class
     if _admittedimports.get(cachekey) == '1' then return name
     signature = importsignature(package,name)
     if _error <> '' then return ''
-    if signature.flags_text() <> 'b' | qualifiedtype(signature.result()) <> result | signature.arguments() <> words(arguments) then call fail('IMPORT: incompatible target signature ' || name)
+    if signature.flags_text() <> 'b' | qualifiedtype(signature.result()) <> qualifiedtype(result) | signature.arguments() <> words(arguments) then call fail('IMPORT: incompatible target signature ' || name)
     else do i = 1 to words(arguments)
       expected = word(arguments,i); expected = changestr('@',expected,' ')
-      if qualifiedtype(signature.type(i)) <> expected | signature.optional(i) <> (substr(optional,i,1) = '1') | signature.exposed(i) then call fail('IMPORT: incompatible target argument ' || name || ':' || i)
+      if qualifiedtype(signature.type(i)) <> qualifiedtype(expected) | signature.optional(i) <> (substr(optional,i,1) = '1') | signature.exposed(i) then call fail('IMPORT: incompatible target argument ' || name || ':' || i)
     end
     if _error <> '' then return ''
     call _admittedimports.set(cachekey,'1')
@@ -402,8 +402,10 @@ compilation: class
    * Unrelated namespaces with the same basename never compare equivalent. */
   qualifiedtype: method = .string
     arg type = .string
-    prefix = ''
+    prefix = ''; suffix = ''
     if left(type,10) = 'reference ' then do; prefix = 'reference '; type = substr(type,11); end
+    if right(type,3) = '[*]' then do; suffix = '[*]'; type = left(type,length(type) - 3); end
+    else if right(type,2) = '[]' then do; suffix = '[]'; type = left(type,length(type) - 2); end
     select
       when type = '.rexxvalue' then type = '.rexxvalue..rexxvalue'
       when type = '.rexxvariablepool' then type = '.rexxpool..rexxvariablepool'
@@ -425,7 +427,7 @@ compilation: class
       when type = '.signature' then type = '.lltypedimports..signature'
       otherwise nop
     end
-    return prefix || type
+    return prefix || type || suffix
   /** Existing class members have a hidden live receiver, absent from their
    * declared metadata arguments. Factories have only their declared inputs. */
   member: method = .string
@@ -1040,7 +1042,7 @@ compilation: class
     if _classiccatalog.field(11,contextowner,'',2) <> 'b' | _classiccatalog.field(12,contextowner || '.bif_arg_count','',2) <> 'b' | _classiccatalog.field(12,contextowner || '.bif_arg_count','',3) <> '.int' then do; call fail('IMPORT: incompatible Classic BIF context'); return; end
     owner = 'rexxactivation.rexxactivationarguments'
     if _classiccatalog.field(11,owner,'',2) <> 'b' then do; call fail('IMPORT: incompatible Classic argument owner'); return; end
-    if _classiccatalog.field(12,owner || '.values','',2) <> 'b' | _classiccatalog.field(12,owner || '.presence','',2) <> 'b' | _classiccatalog.field(12,owner || '.values','',3) <> '.rexxvalue[*]' | _classiccatalog.field(12,owner || '.presence','',3) <> '.int[*]' | _classiccatalog.field(12,owner || '.slot_count','',3) <> '.int' | _classiccatalog.field(12,owner || '.supplied_count','',3) <> '.int' then do; call fail('IMPORT: incompatible raw Classic argument transport'); return; end
+    if _classiccatalog.field(12,owner || '.values','',2) <> 'b' | _classiccatalog.field(12,owner || '.presence','',2) <> 'b' | qualifiedtype(_classiccatalog.field(12,owner || '.values','',3)) <> '.rexxvalue..rexxvalue[*]' | _classiccatalog.field(12,owner || '.presence','',3) <> '.int[*]' | _classiccatalog.field(12,owner || '.slot_count','',3) <> '.int' | _classiccatalog.field(12,owner || '.supplied_count','',3) <> '.int' then do; call fail('IMPORT: incompatible raw Classic argument transport'); return; end
     valuesindex = _classiccatalog.field(12,owner || '.values','',4)
     presenceindex = _classiccatalog.field(12,owner || '.presence','',4)
     if _classiccatalog.error() <> '' then do; call fail('IMPORT: ' || _classiccatalog.error()); return; end
@@ -3653,7 +3655,7 @@ compilation: class
     call emit('refmake',valuesref || ',' || receiver); call emit('unlink',receiver)
     call emit('attrlink',receiver || ',' || input(op) || ',' || _bifpresence)
     call emit('refmake',presenceref || ',' || receiver); call emit('unlink',receiver)
-    symbol = imported('llctarget','llctarget.bifarguments','.rexxclassicbifs..rexxbifcallcontext','reference@.rexxclassiccontext..rexxclassiccontext .string reference@.rexxvalue[*] reference@.int[*]')
+    symbol = imported('llctarget','llctarget.bifarguments','.rexxclassicbifs..rexxbifcallcontext','reference@.rexxclassiccontext..rexxclassiccontext .string reference@.rexxvalue..rexxvalue[*] reference@.int[*]')
     call argcopy(1,input(op,2)); call argtext(2,name); call argcopy(3,valuesref); call argcopy(4,presenceref)
     call invoke(owner,symbol,4)
     call emit('null',valuesref); call emit('null',presenceref)

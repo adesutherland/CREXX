@@ -18,7 +18,7 @@ contract: procedure = .string
   select
     when name = 'llctarget.arguments' | name = 'llctarget.absent' then return '.rexxactivation..rexxactivationarguments|||'
     when name = 'llctarget.present' then return '.rexxactivation..rexxactivationarguments|.rexxvalue..rexxvalue||'
-    when name = 'llctarget.bifarguments' then return '.rexxclassicbifs..rexxbifcallcontext|reference@.rexxclassiccontext..rexxclassiccontext .string reference@.rexxvalue[*] reference@.int[*]||'
+    when name = 'llctarget.bifarguments' then return '.rexxclassicbifs..rexxbifcallcontext|reference@.rexxclassiccontext..rexxclassiccontext .string reference@.rexxvalue..rexxvalue[*] reference@.int[*]||'
     when name = 'rexxclassiccontext.rexxclassiccontext.activation' | name = 'rexxactivation.rexxactivationarguments.programroot' then return 'reference .rexxactivation..rexxactivationarguments|||'
     when name = 'rexxclassiccontext.rexxclassiccontext.pool' then return 'reference .rexxpool..rexxvariablepool|||'
     when name = 'rexxclassiccontext.rexxclassiccontext.config' then return 'reference .rexxclassicconfig..rexxclassicconfig|||'

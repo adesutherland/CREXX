@@ -121,7 +121,8 @@ main: procedure = .int expose checks failures
   aot_linked = work_dir || '/aot_linked'
   aot_src = "options levelc" || nl ||,
             "numeric digits 12" || nl ||,
-            "say (123456789012 + 8) || '|' || rxhash.sha256hex('abc')" || nl ||,
+            "call 'SUBSTR' 'xyz', 2, 1" || nl ||,
+            "say (123456789012 + 8) || '|' || substr('abcdef', 2, 3) || '|' || result || '|' || rxhash.sha256hex('abc')" || nl ||,
             "return 0" || nl
   call check(write_text_file(aot_src_path,aot_src) >= 0,'write AOT fixture')
 
@@ -158,7 +159,7 @@ main: procedure = .int expose checks failures
   cmd[4] = fs_plugin; cmd[5] = cs_plugin; cmd[6] = hash_plugin
   st = run_cmd(cmd,out,err)
   out_norm = changestr('0d0a'x as .string,out,nl)
-  call check(st = 0 & out_norm == ('123456789020|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' || nl),'VM execution of AOT Classic + native RXPA SHA-256')
+  call check(st = 0 & out_norm == ('123456789020|bcd|y|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' || nl),'VM execution of AOT Classic BIF + delayed CALL + native RXPA SHA-256')
 
   say 'LEVELC_PROMOTED|checks=' || checks || '|failures=' || failures
   return failures
