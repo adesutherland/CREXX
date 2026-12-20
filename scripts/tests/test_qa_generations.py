@@ -86,6 +86,22 @@ def populate(root, stage):
 
 
 class GenerationPackages(unittest.TestCase):
+    def test_stage_one_compiler_is_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for member in gen.SEED:
+                path = folder / member
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"cReXx008" + member.encode())
+            (folder / gen.VM).chmod(0o755)
+            promoted = "langtools/stage1-levelb/rxc-b-linked.rxbin"
+            self.assertIn(promoted, gen.inventory(folder, "G0", produced=True))
+            former = folder / "research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin"
+            former.parent.mkdir(parents=True, exist_ok=True)
+            (folder / promoted).rename(former)
+            with self.assertRaisesRegex(ValueError, "wrong G0 inventory"):
+                gen.inventory(folder, "G0", produced=True)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

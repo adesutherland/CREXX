@@ -7,7 +7,7 @@ import subprocess
 
 COMPILERS = "research/level-l/compilers"
 INPUTS = ("lib/rxfnsb/rexx", "lib/rxfnsb/rxas", "lib/rxfnsl", "langtools",
-          COMPILERS + "/levelb", "scripts/qa-generations.py",
+          "scripts/qa-generations.py",
           "lib/rxfnsb/unicode/data/unicode-17.0.0/SHA256SUMS",
           *(COMPILERS + "/tests/levelb/" + name + ".crexx"
             for name in ("generation", "generation_sources", "nested", "sdk")))

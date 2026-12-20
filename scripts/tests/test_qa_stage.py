@@ -36,6 +36,7 @@ class Staging(unittest.TestCase):
 
     def foundation(self):
         self.layer("toolchain-g0", "bin/library.rxbin")
+        stage.write(self.parts / "toolchain-g0/langtools/stage1-levelb/rxc-b-linked.rxbin", "G0")
         for item in ("L1", "L2"):
             stage.write(self.parts / "toolchain-g0" / item / "llsyntax.rxas", "fixed")
         stage.write(self.parts / "toolchain-g0/stage0/bin/library.rxbin", "private")
@@ -54,11 +55,17 @@ class Staging(unittest.TestCase):
         self.assertTrue((self.out / "host/bootstrap.manifest").read_bytes().startswith(b"FORMAT=2\n"))
         self.assertEqual(json.loads((self.out / "stage0/bin/library.rxbin").read_text()), "private")
         self.assertEqual(json.loads((self.out / "host/bin/library.rxbin").read_text()), "toolchain-g0")
+        self.assertEqual(json.loads((self.out / "langtools/stage1-levelb/rxc-b-linked.rxbin").read_text()), "G0")
+        self.assertFalse((self.out / "host/bin/rxc-b-linked.rxbin").exists())
         self.assertFalse((self.out / "product").exists())
 
     def test_classic_compiler_requires_the_product_layer(self):
         self.foundation()
         for suffix in ("", ".exe"):
+            for tool in ("rxc", "rxc-boot"):
+                self.assertEqual(stage.host_kind("bin/" + tool + suffix), "bootstrap")
+            self.assertEqual(stage.host_kind("bin/rxc-b" + suffix), "toolchain-g0")
+            self.assertEqual(stage.installed_kind("bin/llbcompiler.rxbin"), "toolchain-g0")
             self.assertEqual(stage.host_kind("bin/rxc-c" + suffix), "product")
             self.assertEqual(stage.installed_kind("bin/llrexx" + suffix), "product")
         for name in ("llrexx", "llctarget", "llcbrowser", "llccompiler", "llcdynamic"):
@@ -136,9 +143,9 @@ class Staging(unittest.TestCase):
         expected = {}
         receipts = {}
         launchers = ("llperf", "rxc-c", "llrexx")
-        for tool in ("rxas", "rxdas", "rxlink", "crexx-contract", "rxlang", *launchers, "rxvme"):
+        for tool in ("rxas", "rxdas", "rxlink", "crexx-contract", "rxlang", "rxc-b", *launchers, "rxvme"):
             name = "rxlang-forge.obj" if tool == "rxlang" else "ll" + tool + "-launcher-forge.o"
-            if tool in launchers:
+            if tool in launchers or tool == "rxc-b":
                 name = tool + "-launcher-forge.o"
             kind = "product" if tool in launchers or tool == "rxvme" else "toolchain-g0"
             installed = "bin/" + tool

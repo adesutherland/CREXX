@@ -53,7 +53,7 @@ PROFILES = {
 # Bump the affected revision for an ABI or producer option change that is
 # external to the source owners below. Exclude the network exchange and CI.
 SCHEMA = 2
-LAYOUT = {"bootstrap": 2, "toolchain-g0": 2, "compiler-g0": 1, "toolchain-g1": 1, "toolchain-g2": 1,
+LAYOUT = {"bootstrap": 3, "toolchain-g0": 3, "compiler-g0": 2, "toolchain-g1": 1, "toolchain-g2": 1,
           "libraries": 2, "native": 1, "forge": 1, "fixtures": 1,
           "dependencies": 1, "product": 2}
 KINDS = tuple(LAYOUT)
@@ -101,14 +101,16 @@ def host_features():
 # bootstrap closure, then downstream libraries and binary producers. Include
 # headers and generator inputs, not only translation units visible to Ninja.
 SEED = {"native-core", "jit", "compiler", "parser", "vendor", "build", "bootstrap"}
-FOUNDATION = SEED | {"level-l", "level-b", "exits", "cstream"}
+# Stage 1 builds rxc-b from the shared compiler modules. The production
+# library and the downstream compilers all consume that same producer.
+FOUNDATION = SEED | {"level-l", "level-b", "compiler-common", "exits", "cstream"}
 STDLIB = FOUNDATION | {"classes", "unicode", "stdlib", "stdlib-providers"}
-CLASSIC = {"level-c", "compiler-common"}
+CLASSIC = {"level-c"}
 GENERATIONS = ("compiler-g0", "toolchain-g1", "toolchain-g2")
 INPUTS = {
     "bootstrap": SEED,
     "toolchain-g0": FOUNDATION,
-    **{kind: (FOUNDATION - {"parser", "jit"}) | {"self-host", "compiler-common", "unicode"}
+    **{kind: (FOUNDATION - {"parser", "jit"}) | {"self-host", "unicode"}
        for kind in GENERATIONS},
     "libraries": STDLIB | CLASSIC | {"libraries", "provider-images", "plugins"},
     "native": {"native-core", "jit", "vendor", "build", "native-extras", "cstream",
@@ -202,8 +204,8 @@ OWNERS = (
     ("plugins", ("lib/plugins/", "lib/veclib/", "preprocessor/precomp.")),
     ("libraries", ("lib/ui/", "rexxscript/")),
     ("driver", ("driver/", "debugger/", "preprocessor/", "tools/rxbuild/")),
-    ("self-host", ("research/level-l/compilers/levelb/",
-                   "research/level-l/compilers/CMakeLists.txt", "scripts/qa-generations.py")),
+    ("self-host", ("research/level-l/compilers/CMakeLists.txt", "scripts/qa-generations.py",
+                   "scripts/qa-generation-inputs.py")),
 )
 EXCLUDE = re.compile(r"(^|/)(?:tests?(?:[._-][^/]*)?|[^/]+_test[.][^/]+|parsingtests|doc[s]?|"
                      r"examples?|pocs|benchmarks?|performance|experiments|fuzz|[.][^/]+)(?:/|$)", re.I)
@@ -280,9 +282,9 @@ def source_key(kind):
 
 
 TOOLS = {
-    "bootstrap": ("rxc", "rxas-boot", "rxbvm", "rxforge", "rxcpack",
+    "bootstrap": ("rxc", "rxc-boot", "rxas-boot", "rxbvm", "rxforge", "rxcpack",
                   "llrxascataloggen", "crexx-import-image", "rxpa-contract", "crexx-provider-package"),
-    "toolchain-g0": ("rxas", "rxlink", "rxdas", "rxlang", "crexx-contract"),
+    "toolchain-g0": ("rxc-b", "rxas", "rxlink", "rxdas", "rxlang", "crexx-contract"),
     "compiler-g0": ("rxbvm",),
     "product": ("crexx", "rxc-c", "llrexx", "rxdb", "rxbuild", "rxpp", "rxvme", "rxbvme"),
     "native": ("rxvm",),
@@ -294,9 +296,10 @@ GENERATION_FILES = {"products/" + tool + ".rxbin" for tool in (
 REQUIRED = {
     "bootstrap": {"bin/rxfs.rxplugin", "bin/providers/rx_hash.rxplugin",
                   "bin/messages/diagnostics.en_US.msg"},
-    "toolchain-g0": {"bin/library.rxbin", "bin/rxfnsl.rxbin", "bin/rxcexits.rxbin",
+    "toolchain-g0": {"langtools/stage1-levelb/rxc-b-linked.rxbin",
+                     "bin/llbcompiler.rxbin", "bin/library.rxbin", "bin/rxfnsl.rxbin", "bin/rxcexits.rxbin",
                      "bin/rxlanglib.rxbin", "stage0/bin/library.rxbin", "stage0/bin/rxfnsl.rxbin",
-                     "stage0/bin/rxfnsl-rxas.rxbin", "stage0/bin/rxfnsl-rxas-assemble.rxbin",
+                     "stage0/bin/rxfnsl-analysis.rxbin", "stage0/bin/rxfnsl-rxas.rxbin", "stage0/bin/rxfnsl-rxas-assemble.rxbin",
                      "lib/rxfnsb/rexx/library-rexx.rxbin", "lib/rxfnsb/rxas/library-rxas.rxbin",
                      "lib/rxfnsl/rexx/llirservices.rxas", "lib/rxfnsl/rexx/lllanguage.rxas",
                      "lib/rxfnsl/rxas/llrxlink.rxbin", "lib/rxfnsl/assemble/llrxasassemble.rxbin",
@@ -305,7 +308,7 @@ REQUIRED = {
     "compiler-g0": {"generation.json", "bin/library.rxbin", "bin/rxfs.rxplugin",
                     "bin/contracts/rxfs.rxbin", "lib/rxfnsl/rxas/llrxascatalog.crexx",
                     "langtools/bootstrap/L2/rxlang-linked.rxbin",
-                    "research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin",
+                    "langtools/stage1-levelb/rxc-b-linked.rxbin",
                     "langtools/rxas/llrxas-linked.rxbin", "langtools/rxlink/llrxlink-linked.rxbin",
                     "research/level-l/compilers/levelb-generation/generation.rxbin",
                     "research/level-l/compilers/levelb-generation/generation_sources.rxbin"},

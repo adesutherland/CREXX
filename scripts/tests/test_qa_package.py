@@ -70,7 +70,7 @@ class Keys(unittest.TestCase):
             self.assertEqual(self.affected(name), {"product"})
         self.assertEqual(self.affected("lib/ui/ui.crexx"), {"libraries", "product"})
         self.assertEqual(self.affected("interpreter/tests/test_initializer_lineage.rxas"), {"fixtures"})
-        for name in ("research/level-l/compilers/levelb/frontend.crexx",
+        for name in ("scripts/qa-generation-inputs.py",
                      "research/level-l/compilers/tests/levelb/generation_sources.crexx"):
             self.assertEqual(self.affected(name), set(qa.GENERATIONS))
         self.assertIn("dependencies", self.affected("third_party/lemon/lemon.c"))
@@ -92,6 +92,23 @@ class Keys(unittest.TestCase):
                 self.assertIn("forge", self.affected(path))
         self.assertNotIn("toolchain-g0", self.affected("langtools/perf/llperf.crexx"))
 
+    def test_published_compilers_and_generation_seed(self):
+        for target in qa.PROFILES:
+            with self.subTest(target=target), patch.dict(os.environ, CREXX_QA_PROFILE=target):
+                suffix = ".exe" if target.startswith("windows-") else ""
+                seed = qa.required_files("bootstrap")
+                tools = qa.required_files("toolchain-g0")
+                self.assertTrue({"bin/rxc" + suffix, "bin/rxc-boot" + suffix} <= seed)
+                self.assertNotIn("bin/rxc-b" + suffix, seed)
+                self.assertTrue({"bin/rxc-b" + suffix, "bin/llbcompiler.rxbin",
+                                 "stage0/bin/rxfnsl-analysis.rxbin"} <= tools)
+                self.assertIn("langtools/stage1-levelb/rxc-b-linked.rxbin",
+                              qa.required_files("compiler-g0"))
+                self.assertEqual(self.affected("langtools/compilers/levelb/llbcompiler.crexx"),
+                                 {"toolchain-g0", "libraries", "fixtures", "forge", "product"}
+                                 | set(qa.GENERATIONS))
+                self.assertFalse(self.affected("research/level-l/compilers/levelb/frontend.crexx"))
+
     def test_promoted_classic_compiler_is_downstream_of_bootstrap(self):
         classic = {"libraries", "forge", "product"}
         for target in qa.PROFILES:
@@ -107,7 +124,7 @@ class Keys(unittest.TestCase):
                               qa.required_files("libraries"))
                 self.assertEqual(self.affected("langtools/compilers/levelc/levelc.rxl"), classic)
                 self.assertEqual(self.affected("langtools/compilers/common/llscalar.crexx"),
-                                 classic | set(qa.GENERATIONS))
+                                 self.affected("langtools/compilers/levelb/llbcompiler.crexx"))
 
     def test_jit_changes_preserve_generation_inputs(self):
         for path in ("rxvm_jit_orc.cc", "rxvm_jit_auto_orc.inc"):
@@ -254,7 +271,7 @@ class Packages(unittest.TestCase):
                 expected = {"objects/" + "4" * 64 + ".o", "objects/" + "5" * 64 + ".obj",
                             "bin/librxstdlib_forge.a"}
             else:
-                tools = (("rxlang", "rxas", "rxlink", "rxdas", "crexx-contract")
+                tools = (("rxlang", "rxas", "rxlink", "rxdas", "crexx-contract", "rxc-b")
                          if kind == "toolchain-g0" else ("llperf", "rxvme", "rxc-c", "llrexx"))
                 expected = {"bin/" + name + (".exe" if profile.windows else "") for name in tools}
             files = {name: hashlib.sha256((self.source / name).read_bytes()).hexdigest()

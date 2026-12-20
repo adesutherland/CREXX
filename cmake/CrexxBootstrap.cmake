@@ -7,7 +7,7 @@ set(CREXX_BOOTSTRAP_DIR "" CACHE PATH "Relocated prefix of a cREXX bootstrap com
 # These are host producers, separate from the product's own targets even in
 # a native build. Keep one list for the stage, install and import contracts.
 set(CREXX_BOOTSTRAP_TOOLS
-    rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
+    rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxvme rxbvme rxforge
     rxlang rxpp llrxascataloggen
     crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
 if(CREXX_THREADED_VM_SUPPORTED)
@@ -78,7 +78,7 @@ if(CREXX_BOOTSTRAP_DIR)
         list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-c rxpp rxvme rxbvme)
         list(REMOVE_ITEM _crexx_runtime maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
         if(_format STREQUAL "FORMAT=3")
-            list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxas rxlink rxdas rxlang crexx-contract)
+            list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-b rxas rxlink rxdas rxlang crexx-contract)
             set(_crexx_runtime "")
         endif()
     else()

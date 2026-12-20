@@ -15,6 +15,7 @@ BASE = ("dependencies", "bootstrap", "toolchain-g0", "libraries", "native", "for
 VM_HOSTS = ("linux-x86_64", "macos-arm64")
 HOST = ("bootstrap", "toolchain-g0", "product")
 G_MEMBERS = "lib/rxfnsg/rexx/stage-g/work/members"
+B_COMMAND = "langtools/stage1-levelb/rxc-b-linked.rxbin"
 C_COMMAND = "langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin"
 EXE = ".exe" if os.name == "nt" else ""
 
@@ -53,7 +54,7 @@ def run(script, *args):
 
 def host_kind(relative):
     name = Path(relative).name.removesuffix(".exe")
-    if name in {"rxas", "rxlink", "rxdas", "rxlang", "crexx-contract",
+    if name in {"rxc-b", "rxas", "rxlink", "rxdas", "rxlang", "crexx-contract",
                 "library.rxbin", "rxcexits.rxbin"}:
         return "toolchain-g0"
     if name in {"rxc-c", "rxpp", "rxvme", "rxbvme"} or name.endswith(".rexx"):
@@ -66,7 +67,7 @@ def installed_kind(relative):
     if name.startswith("librxstdlib_forge") and name.endswith(".a"):
         return "forge"
     if name.endswith(".rxbin"):
-        if name.startswith("rxfnsl") or name == "rxlanglib.rxbin":
+        if name.startswith("rxfnsl") or name in {"rxlanglib.rxbin", "llbcompiler.rxbin"}:
             return "toolchain-g0"
         return "libraries"
     if (name.endswith((".rxplugin", ".rxvmplugin", ".lib", ".a", ".so", ".dylib", ".dll"))
@@ -87,7 +88,7 @@ def prove_isa(build, parts, packages=None):
     names = {"llrxas-launcher-forge": "rxas", "llrxlink-launcher-forge": "rxlink",
              "llrxdas-launcher-forge": "rxdas", "llcrexx-contract-launcher-forge": "crexx-contract",
              "rxlang-forge": "rxlang", "llperf-launcher-forge": "llperf",
-             "rxc-c-launcher-forge": "rxc-c", "llrexx-launcher-forge": "llrexx"}
+             "rxc-b-launcher-forge": "rxc-b", "rxc-c-launcher-forge": "rxc-c", "llrexx-launcher-forge": "llrexx"}
     verified = set()
     # A partial build may link a previously verified archive without
     # producing it again. Bind the installed copy to the restored evidence.
@@ -168,9 +169,10 @@ def partition(build, core, installed, parts, packages):
     # collect() reuses the complete verified layer when one is available.
     if not (packages and (packages / "toolchain-g0").is_dir()):
         foundation = parts / "toolchain-g0"
-        for image in ("library", "rxfnsl", "rxfnsl-rxas", "rxfnsl-rxas-assemble"):
+        for image in ("library", "rxfnsl", "rxfnsl-rxas", "rxfnsl-rxas-assemble", "rxfnsl-analysis"):
             rel = f"stage0/bin/{image}.rxbin"
             copy(build / rel, foundation / rel)
+        copy(build / B_COMMAND, foundation / B_COMMAND)
         level_l_members(build, foundation)
         for step in ("L1", "L2"):
             rel = f"{step}/llsyntax.rxas"
@@ -209,6 +211,9 @@ def compose(packages, output, require=False):
         foundation = packages / "toolchain-g0"
         if digest(foundation / "L1/llsyntax.rxas") != digest(foundation / "L2/llsyntax.rxas"):
             raise ValueError("Level L generator failed to converge")
+        # The executable is a host producer. Keep its linked image separately
+        # for target packaging and rebuilding a changed native launcher.
+        copy(foundation / B_COMMAND, output / B_COMMAND)
         shutil.copytree(foundation / "stage0", output / "stage0")
         for library in ("rxfnsb", "rxfnsl"):
             source = foundation / "lib" / library

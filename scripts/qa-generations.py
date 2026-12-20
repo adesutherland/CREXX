@@ -27,7 +27,7 @@ SEED = {
     VM, "bin/library.rxbin", "bin/rxfs.rxplugin", "bin/contracts/rxfs.rxbin",
     "lib/rxfnsl/rxas/llrxascatalog.crexx", "langtools/bootstrap/L2/rxlang-linked.rxbin",
     "langtools/rxas/llrxas-linked.rxbin", "langtools/rxlink/llrxlink-linked.rxbin",
-    COMPILERS + "/backend/opt/llrxc-b-linked.rxbin",
+    "langtools/stage1-levelb/rxc-b-linked.rxbin",
     DRIVER + "/generation.rxbin", DRIVER + "/generation_sources.rxbin",
 }
 PRODUCTS = {"products/" + name + ".rxbin" for name in (
@@ -50,7 +50,7 @@ def sources(root):
     # enumerated by generation_sources. The Rexx driver owns actual selection.
     paths = [root / "scripts/qa-generations.py"]
     for folder in ("lib/rxfnsb/rexx", "lib/rxfnsb/rxas", "lib/rxfnsl",
-                   "langtools", COMPILERS + "/levelb"):
+                   "langtools"):
         paths.extend(p for p in (root / folder).rglob("*")
                      if not {"tests", "examples", "perf"}.intersection(p.relative_to(root).parts)
                      and not p.is_relative_to(root / "langtools/compilers/levelc")
