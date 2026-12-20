@@ -259,8 +259,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.py
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
+    # Both graph suites run a series of nested builds. Debug compilation
+    # and dependency scans need the same headroom as the build-order test.
+    set(_rxbuild_nested_timeout "$<IF:$<CONFIG:Debug>,600,180>")
     set_tests_properties(rxbuild_graph PROPERTIES
-        LABELS "tools;rxbuild;essential" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild;essential" TIMEOUT "${_rxbuild_nested_timeout}" RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_complex
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-complex-graph.py
@@ -274,7 +277,7 @@ if(BUILD_TESTING)
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_groups PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT "${_rxbuild_nested_timeout}" RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_command
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-command.py
