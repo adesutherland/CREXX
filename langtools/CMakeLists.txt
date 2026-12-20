@@ -188,7 +188,6 @@ if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
       # Private stand-in build; account for its existing --parallel 8 workload.
       set_tests_properties(rxlang_bootstrap_build_order PROPERTIES RUN_SERIAL FALSE PROCESSORS 8)
     endif()
-    crexx_schedule_directory_qa_tier_finalization()
   endif()
 endif()
 
@@ -232,6 +231,11 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
       LABELS "level-l;metadata;rxpa;smoke"
       TIMEOUT 60
       CREXX_PREP_TARGETS "lltypedimports_test;fs;_rxpa_objects;rxbvm")
+  endif()
+  # Collect the projection image and its RXPA provider on Windows too.
+  # Only the bootstrap build-order test above requires a Unix make.
+  if(BUILD_TESTING)
+    crexx_schedule_directory_qa_tier_finalization()
   endif()
   add_subdirectory(perf)
   add_subdirectory(examples)

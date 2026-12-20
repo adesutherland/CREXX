@@ -769,7 +769,7 @@ tool=Path(sys.argv[0]).name
 args=sys.argv[1:]
 if tool=='rxlang':
     output=Path(args[0]).resolve()
-elif tool=='rxc':
+elif tool in ('rxc','rxc-b'):
     output=Path(args[args.index('-o')+1]+'.rxas').resolve()
     for directory in args[args.index('-i')+1].split(';'):
         for imported in Path(directory).glob('*.rxbin'):
@@ -806,7 +806,7 @@ try:
 finally:
     lock.unlink()
 '''.replace('@PYTHON@',sys.executable).replace('@CALLS@',repr(str(calls)))
-        for tool in ('rxc','rxas','rxlink','rxlang'):
+        for tool in ('rxc','rxc-b','rxas','rxlink','rxlang'):
             executable=source/tool
             executable.write_text(producer); executable.chmod(0o755)
         (source/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
@@ -815,7 +815,7 @@ include("@ROOT@/cmake/CrexxImportRoots.cmake")
 function(crexx_add_fixture_command)
   add_custom_command(${ARGV})
 endfunction()
-foreach(tool IN ITEMS rxc rxas rxlink rxlang)
+foreach(tool IN ITEMS rxc rxc-b rxas rxlink rxlang)
   add_executable(${tool} IMPORTED)
   set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/${tool}")
 endforeach()
@@ -835,7 +835,13 @@ set(_stage_prefix "")
 add_subdirectory(sdk)
 @RESEARCH@
 '''.replace('@ROOT@',ROOT.as_posix()).replace('@RESEARCH@',
-        'add_subdirectory(research)' if include_research else ''))
+        '''function(crexx_add_tool_command)
+  add_custom_command(${ARGV})
+endfunction()
+set(BUILD_TESTING ON)
+add_subdirectory(langtools/compilers/common)
+add_subdirectory(langtools/compilers/levelc)
+add_subdirectory(research)''' if include_research else ''))
         command('cmake','-S',source,'-B',build,'-G','Unix Makefiles')
         def prepare():
             command('cmake','--build',build,'--parallel','8')
@@ -843,17 +849,19 @@ add_subdirectory(sdk)
             return Counter(tuple(line.split('\t')) for line in calls.read_text().splitlines())
         expected={('rxlink',str(build/'sdk/linked/rxfnsl.rxbin'))}
         if include_research:
-            expected.update({('rxlang',str(research/'levelc/levelc.rxl')),
-                             ('rxas',str(build/'research/frontends/llcgrammar.rxbin'))})
+            expected.update({('rxlang',str(source/'langtools/compilers/levelc/levelc.rxl')),
+                             ('rxas',str(build/'langtools/compilers/levelc/frontends/llcgrammar.rxbin'))})
         for name in modules:
             expected.add(('rxas',str(build/'sdk'/(name+'.rxbin'))))
             if name not in assembly_modules:
-                expected.add(('rxc',str(build/'sdk'/(name+'.rxas'))))
+                expected.add(('rxc-b',str(build/'sdk'/(name+'.rxas'))))
         if include_research:
             for mode in ('opt','noopt'):
-                for directory,name in ((f'common/{mode}','llscalar'),
-                                       (f'common/{mode}','llcompilercontracts'),
-                                       (f'clients/{mode}/first','client'),
+                for name in ('llscalar','lltypedimports'):
+                    shared=build/'langtools/compilers/common'/mode
+                    expected.update({('rxc-b',str(shared/(name+'.rxas'))),
+                                     ('rxas',str(shared/(name+'.rxbin')))})
+                for directory,name in ((f'clients/{mode}/first','client'),
                                        (f'clients/{mode}/second','client'),
                                        (f'clients/{mode}/command','llrxc-c')):
                     expected.update({('rxc',str(build/'research'/directory/(name+'.rxas'))),
@@ -872,24 +880,24 @@ add_subdirectory(sdk)
         calls.write_text('')
         (build/'sdk/llcheck.rxbin').unlink()
         if include_research:
-            (build/'research/frontends/llcgrammar.rxbin').unlink()
+            (build/'langtools/compilers/levelc/frontends/llcgrammar.rxbin').unlink()
             for mode in ('opt','noopt'):
-                (build/'research/common'/mode/'llscalar.rxbin').unlink()
+                (build/'langtools/compilers/common'/mode/'llscalar.rxbin').unlink()
         prepare()
         recovered=events()
         self.assertTrue(recovered)
         self.assertEqual(set(recovered.values()),{1})
-        required=[('rxc',str(build/'sdk/llcheck.rxas')),
+        required=[('rxc-b',str(build/'sdk/llcheck.rxas')),
                   ('rxas',str(build/'sdk/llcheck.rxbin'))]
         if include_research:
-            required.extend([('rxlang',str(research/'levelc/levelc.rxl')),
-                             ('rxas',str(build/'research/frontends/llcgrammar.rxbin'))])
+            required.extend([('rxlang',str(source/'langtools/compilers/levelc/levelc.rxl')),
+                             ('rxas',str(build/'langtools/compilers/levelc/frontends/llcgrammar.rxbin'))])
             for mode in ('opt','noopt'):
-                required.extend([('rxc',str(build/'research/common'/mode/'llscalar.rxas')),
-                                 ('rxas',str(build/'research/common'/mode/'llscalar.rxbin'))])
+                required.extend([('rxc-b',str(build/'langtools/compilers/common'/mode/'llscalar.rxas')),
+                                 ('rxas',str(build/'langtools/compilers/common'/mode/'llscalar.rxbin'))])
         for event in required:
             self.assertEqual(recovered[event],1)
-        self.assertNotIn(('rxc',str(build/'sdk/llir.rxas')),recovered)
+        self.assertNotIn(('rxc-b',str(build/'sdk/llir.rxas')),recovered)
         prepare()
         self.assertEqual(events(),recovered,'Recovered preparation must be a warm no-op')
 
@@ -900,30 +908,31 @@ add_subdirectory(sdk)
             start=compiler.index(begin)
             self.assertEqual(compiler[start:].count(end),1)
             return compiler[start:compiler.index(end,start)]
-        # This full head identifies the common loop immediately after the
-        # grammar declarations; later mode loops belong to other fixtures.
-        common_head='''foreach(_mode opt noopt)
-  set(_flags)
-  if(_mode STREQUAL "noopt")
-    set(_flags -n)
-  endif()
-  set(_common "${CMAKE_CURRENT_BINARY_DIR}/common/${_mode}")'''
+        # The research clients now share the promoted SDK, common modules
+        # and Level C grammar. Exercise those producers at their real paths.
         frontend=declarations('function(ll_compile NAME SOURCE DIRECTORY)',
-                              '\n'+common_head)
-        common=declarations(common_head, '\n  set(_allhosts)')
+                              '\nset(_ll_private_nested_tests)')
+        common=declarations('\nforeach(_mode opt noopt)', '\n  set(_allhosts)')
+        promoted=source/'langtools/compilers'
+        support=promoted/'common'; support.mkdir(parents=True)
+        shutil.copyfile(ROOT/'langtools/compilers/common/CMakeLists.txt',support/'CMakeLists.txt')
+        for name in ('llscalar','lltypedimports','llsrcmap','lldynamicbudget','lldynamicobserve'):
+            (support/(name+'.crexx')).write_text('fixture source\n')
+        classic=promoted/'levelc'; classic.mkdir()
+        grammar=(ROOT/'langtools/compilers/levelc/CMakeLists.txt').read_text()
+        start=grammar.index('set(_llc_front ')
+        end=grammar.index('\n',grammar.index('add_custom_target(llcompiler_c_grammar',start))
+        (classic/'CMakeLists.txt').write_text(grammar[start:end]+'\n')
+        (classic/'levelc.rxl').write_text('fixture grammar\n')
         research=source/'research'; research.mkdir()
         (research/'levelc').mkdir()
-        (research/'levelc/levelc.rxl').write_text('fixture grammar\n')
         (research/'levelc/llrxc-c.crexx').write_text('fixture command\n')
-        (research/'common').mkdir()
-        for name in ('llscalar','llcompilercontracts'):
-            (research/'common'/(name+'.crexx')).write_text('fixture source\n')
         (research/'client.crexx').write_text('fixture consumer\n')
         (research/'CMakeLists.txt').write_text('set(_languages c)\n'+frontend+'\n'+common+'''
   foreach(_branch first second)
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}/clients/${_mode}/${_branch}")
     ll_compile(client "${CMAKE_CURRENT_SOURCE_DIR}/client.crexx" "${_dir}"
-      ${_base} ${_shared} "${_front}/llcgrammar.rxbin")
+      ${_base} ${_shared} "${_c_front}/llcgrammar.rxbin")
     add_custom_target(client_${_mode}_${_branch} ALL DEPENDS "${_dir}/client.rxbin")
     # Reverting the owner repair must reach the production oracle rather than
     # fail only because an old ll_compile does not return a target name.
@@ -932,7 +941,7 @@ add_subdirectory(sdk)
     endif()
   endforeach()
   ll_command(c ${_mode} "${CMAKE_CURRENT_BINARY_DIR}/clients/${_mode}/command"
-    ${_base} ${_shared} "${_front}/llcgrammar.rxbin")
+    ${_base} ${_shared} "${_c_front}/llcgrammar.rxbin")
 endforeach()
 ''')
         generator=source/'langtools/cmake'; generator.mkdir(parents=True)
