@@ -584,40 +584,7 @@ if projectMode <> '' then do
   if forge & projectMode = 'program' then do
     forgeProgOut = .string
     forgeProgArgs = .string[]
-    libsRest = .string
-    modulePath = .string
-    staticModule = .string
-    sep = .int
-    forgeProgOut = projectOutput
-    if forgeTarget = 'wasm32' then forgeProgOut = projectOutput || '.js'
-    else if forgeTarget = 'wasi' then forgeProgOut = projectOutput || '.wasm'
-    else if isWindowsPlatform(platformUpper) then forgeProgOut = projectOutput || '.exe'
-    call appendArrayValue forgeProgArgs, rxpath || 'bin' || dirsep || 'rxforge'
-    if forgeTarget <> 'native' then call appendArrayValue forgeProgArgs, '--target=wasm32'
-    if \optimize then call appendArrayValue forgeProgArgs, '-O0'
-    if linkStripSource then call appendArrayValue forgeProgArgs, '-s'
-    if forgeLean then call appendArrayValue forgeProgArgs, '--lean'
-    call appendArrayValue forgeProgArgs, '-o'
-    call appendArrayValue forgeProgArgs, forgeProgOut
-    call appendArrayValue forgeProgArgs, projectOutput || '.rxbin'
-    libsRest = userLibs
-    do while libsRest <> ''
-      sep = pos(';', libsRest)
-      if sep = 0 then do
-        modulePath = libsRest
-        libsRest = ''
-      end
-      else do
-        modulePath = left(libsRest, sep - 1)
-        libsRest = substr(libsRest, sep + 1)
-      end
-      if modulePath = '' then iterate
-      staticModule = findStaticModule(modulePath)
-      if staticModule <> '' then do
-        call appendArrayValue forgeProgArgs, '-p'
-        call appendArrayValue forgeProgArgs, staticModule
-      end
-    end
+    forgeProgOut = buildForgeArgs(forgeProgArgs, projectOutput, forgeTarget, optimize, linkStripSource, forgeLean, 0, userLibs, 0, rxpath, dirsep, platformUpper)
     address crexx "run :forgeProgArgs[]"
     if rc <> 0 then return rc
     say 'PUBLISHED: forged program' forgeProgOut
@@ -1103,47 +1070,13 @@ do i=.int(1) to filenames[0]
   else if forge then do
     forgeOutExe = .string
     forgeArgs = .string[]
-    libsRest = .string
-    modulePath = .string
-    staticModule = .string
-    sep = .int
+    forge_command = .string
     delrc = .int
-    forgeOutExe = binfile
-    if forgeTarget = 'wasm32' then forgeOutExe = binfile || '.js'
-    else if forgeTarget = 'wasi' then forgeOutExe = binfile || '.wasm'
-    else if isWindowsPlatform(platformUpper) then forgeOutExe = binfile || '.exe'
-    call appendArrayValue forgeArgs, rxpath || 'bin' || dirsep || 'rxforge'
-    if forgeTarget <> 'native' then call appendArrayValue forgeArgs, '--target=wasm32'
-    if \optimize then call appendArrayValue forgeArgs, '-O0'
-    if linkStripSource then call appendArrayValue forgeArgs, '-s'
-    if forgeLean then call appendArrayValue forgeArgs, '--lean'
-    if verbose > 1 then call appendArrayValue forgeArgs, '--verbose'
-    call appendArrayValue forgeArgs, '-o'
-    call appendArrayValue forgeArgs, forgeOutExe
-    call appendArrayValue forgeArgs, binfile || '.rxbin'
-    libsRest = userLibs
-    do while libsRest <> ''
-      sep = pos(';', libsRest)
-      if sep = 0 then do
-        modulePath = libsRest
-        libsRest = ''
-      end
-      else do
-        modulePath = left(libsRest, sep - 1)
-        libsRest = substr(libsRest, sep + 1)
-      end
-      if modulePath = '' then iterate
-      staticModule = findStaticModule(modulePath)
-      if staticModule <> '' then do
-        call appendArrayValue forgeArgs, '-p'
-        call appendArrayValue forgeArgs, staticModule
-      end
-      else do
-        call appendArrayValue forgeArgs, modulePath
-      end
+    forgeOutExe = buildForgeArgs(forgeArgs, binfile, forgeTarget, optimize, linkStripSource, forgeLean, verbose, userLibs, 1, rxpath, dirsep, platformUpper)
+    if verbose > 1 then do
+      forge_command = renderCommand(forgeArgs, platformUpper)
+      say esc||ANSI_GREEN'rxforge command :'esc||ANSI_RESET forge_command
     end
-    forge_command = renderCommand(forgeArgs, platformUpper)
-    if verbose > 1 then say esc||ANSI_GREEN'rxforge command :'esc||ANSI_RESET forge_command
     address crexx "run :forgeArgs[]"
     if verbose then do
       res = .string
@@ -2466,6 +2399,40 @@ if fileExists(staticModule) then return staticModule
 staticModule = modulePath || '_static.lib'
 if fileExists(staticModule) then return staticModule
 return ''
+
+/** Build Forge argv and return its output path. A linked project image already
+ * contains the bytecode modules, so that caller only adds static archives. */
+buildForgeArgs: procedure = .string
+arg expose argv = .string[], outputStem = .string, forgeTarget = .string, optimize = .int, stripSource = .int, lean = .int, verbose = .int, userLibs = .string, includeModules = .int, rxpath = .string, dirsep = .string, platformName = .string
+outputPath = .string
+modules = .string[]
+modulePath = .string
+staticModule = .string
+i = .int
+outputPath = outputStem
+if forgeTarget == 'wasm32' then outputPath = outputStem || '.js'
+else if forgeTarget == 'wasi' then outputPath = outputStem || '.wasm'
+else if isWindowsPlatform(platformName) then outputPath = outputStem || '.exe'
+call appendArrayValue argv, rxpath || 'bin' || dirsep || 'rxforge'
+if forgeTarget \== 'native' then call appendArrayValue argv, '--target=' || forgeTarget
+if \optimize then call appendArrayValue argv, '-O0'
+if stripSource then call appendArrayValue argv, '-s'
+if lean then call appendArrayValue argv, '--lean'
+if verbose > 1 then call appendArrayValue argv, '--verbose'
+call appendArrayValue argv, '-o'
+call appendArrayValue argv, outputPath
+call appendArrayValue argv, outputStem || '.rxbin'
+call appendSemicolonValuesToArray modules, userLibs
+do i = 1 to modules[0]
+  modulePath = modules[i]
+  staticModule = findStaticModule(modulePath)
+  if staticModule <> '' then do
+    call appendArrayValue argv, '-p'
+    call appendArrayValue argv, staticModule
+  end
+  else if includeModules then call appendArrayValue argv, modulePath
+end
+return outputPath
 
 appendNativeProviderArgs: procedure = .int
 arg expose current = .string[], requirementsFile = .string, rxpath = .string, dirsep = .string, compilerStyle = .string, platformName = .string, outputStem = .string

@@ -314,117 +314,77 @@ static int append_provider_requirement(provider_requirement_list *list,
     return 1;
 }
 
-static int rxlink_provider_id_valid(const char *provider_id) {
-    const unsigned char *cursor = (const unsigned char *)provider_id;
-    if (!provider_id ||
-        !( (*cursor >= 'A' && *cursor <= 'Z') ||
-           (*cursor >= 'a' && *cursor <= 'z') ||
-           (*cursor >= '0' && *cursor <= '9'))) return 0;
-    cursor++;
-    while (*cursor) {
-        if (!( (*cursor >= 'A' && *cursor <= 'Z') ||
-               (*cursor >= 'a' && *cursor <= 'z') ||
-               (*cursor >= '0' && *cursor <= '9') ||
-               *cursor == '.' || *cursor == '_' || *cursor == '-')) return 0;
-        cursor++;
+typedef struct provider_collection {
+    provider_requirement_list *requirements;
+    char *module_name;
+} provider_collection;
+
+static int collect_provider_requirement(const rx_provider_binding *binding, void *context) {
+    provider_collection *collection = (provider_collection *)context;
+    provider_requirement_list *requirements = collection->requirements;
+    provider_requirement requirement;
+    size_t prior;
+
+    requirement.provider_id = (char *)binding->provider_id;
+    requirement.symbol = (char *)binding->symbol;
+    requirement.type = (char *)binding->type;
+    requirement.args = (char *)binding->args;
+    requirement.module_name = collection->module_name;
+    requirement.flags = binding->flags;
+    requirement.mandatory_core = binding->classification == RX_CORE_BINDING_MANDATORY;
+
+    for (prior = 0u; prior < requirements->count; prior++) {
+        provider_requirement *existing = &requirements->items[prior];
+        if (!rxlink_symbol_equals(existing->symbol, requirement.symbol)) continue;
+        if (strcmp(existing->provider_id, requirement.provider_id) != 0 ||
+            strcmp(existing->type, requirement.type) != 0 ||
+            strcmp(existing->args, requirement.args) != 0) {
+            fprintf(stderr,
+                    "ERROR: native callable %s has incompatible provider requirements: %s in %s versus %s in %s\n",
+                    requirement.symbol, existing->provider_id, existing->module_name,
+                    requirement.provider_id, requirement.module_name);
+            return 0;
+        }
+        if (strcmp(existing->module_name, requirement.module_name) == 0) {
+            /* Required dominates optional within a module in either order. */
+            existing->flags |= requirement.flags;
+            return 1;
+        }
     }
-    return 1;
+    return append_provider_requirement(requirements, &requirement);
 }
 
 static int collect_provider_requirements(const module_list *modules,
                                          provider_requirement_list *requirements) {
     size_t module_index;
-
     for (module_index = 0u; module_index < modules->count; module_index++) {
         const link_module_info *info = &modules->items[module_index];
-        module_file *module;
-        int offset;
-
+        const module_file *module = info->module;
+        provider_collection collection;
+        rx_provider_binding detail;
+        enum rx_provider_status status;
         if (!info->selected || info->omitted) continue;
-        module = info->module;
-        offset = module->header.meta_head;
-        while (offset != -1) {
-            meta_entry *entry =
-                (meta_entry *)((unsigned char *)module->constant +
-                               (size_t)offset);
-            if (entry->base.type == META_PROVIDER) {
-                const meta_provider_constant *provider =
-                    (const meta_provider_constant *)entry;
-                const char *symbol =
-                    module_string_constant(module, provider->symbol);
-                const char *provider_id =
-                    module_string_constant(module, provider->provider);
-                const meta_func_constant *function =
-                    module_function_metadata(module, symbol);
-                provider_requirement requirement;
-                enum rx_core_binding_class core_binding;
-                size_t prior;
-
-                if (!symbol || !*symbol ||
-                    !rxlink_provider_id_valid(provider_id) ||
-                    !function) {
-                    fprintf(stderr,
-                            "ERROR: module %s has provider metadata without matching callable signature\n",
-                            info->selector_name ? info->selector_name : "<unnamed>");
-                    return 0;
-                }
-                requirement.provider_id = (char *)provider_id;
-                requirement.symbol = (char *)symbol;
-                requirement.type = (char *)module_string_constant(
-                        module, function->type);
-                requirement.args = (char *)module_string_constant(
-                        module, function->args);
-                requirement.module_name = info->selector_name
-                        ? info->selector_name : "<unnamed>";
-                requirement.flags = provider->flags;
-                if (!requirement.type || !requirement.args) return 0;
-                core_binding = rx_core_binding_classify(provider_id, symbol,
-                        module_string_constant(module, function->option),
-                        requirement.type, requirement.args);
-                if (core_binding == RX_CORE_BINDING_ERROR) {
-                    RX_REPORT_OOM("validate mandatory core provider signature",
-                                  RX_OOM_UNKNOWN_SIZE, symbol);
-                    return 0;
-                }
-                if (core_binding == RX_CORE_BINDING_CONFLICT) {
-                    fprintf(stderr,
-                            "ERROR: module %s has conflicting mandatory core provider contract: %s %s\n",
-                            requirement.module_name, provider_id, symbol);
-                    return 0;
-                }
-                requirement.mandatory_core = core_binding == RX_CORE_BINDING_MANDATORY;
-
-                for (prior = 0u; prior < requirements->count; prior++) {
-                    provider_requirement *existing =
-                        &requirements->items[prior];
-                    if (!rxlink_symbol_equals(existing->symbol, symbol)) continue;
-                    if (strcmp(existing->provider_id, provider_id) != 0 ||
-                        strcmp(existing->type, requirement.type) != 0 ||
-                        strcmp(existing->args, requirement.args) != 0) {
-                        fprintf(stderr,
-                                "ERROR: native callable %s has incompatible provider requirements: %s in %s versus %s in %s\n",
-                                symbol,
-                                existing->provider_id,
-                                existing->module_name,
-                                provider_id,
-                                requirement.module_name);
-                        return 0;
-                    }
-                    if (strcmp(existing->module_name,
-                               requirement.module_name) == 0) {
-                        /* Duplicate metadata in one module is redundant, but
-                         * required dominates optional independent of order. */
-                        existing->flags |= requirement.flags;
-                        goto next_metadata;
-                    }
-                }
-                if (!append_provider_requirement(requirements, &requirement)) {
-                    return 0;
-                }
-            }
-next_metadata:
-            offset = entry->next;
+        collection.requirements = requirements;
+        collection.module_name = info->selector_name ? info->selector_name : "<unnamed>";
+        status = rx_provider_bindings_visit(module->constant, module->header.constant_size,
+                module->header.meta_head, 1, collect_provider_requirement, &collection, &detail);
+        if (status == RX_PROVIDER_OK) continue;
+        if (status == RX_PROVIDER_OOM) {
+            RX_REPORT_OOM("validate mandatory core provider signature",
+                          RX_OOM_UNKNOWN_SIZE, detail.symbol);
+        } else if (status == RX_PROVIDER_CONFLICT) {
+            fprintf(stderr,
+                    "ERROR: module %s has conflicting mandatory core provider contract: %s %s\n",
+                    collection.module_name, detail.provider_id, detail.symbol);
+        } else if (status == RX_PROVIDER_INVALID_ID) {
+            fprintf(stderr, "ERROR: module %s has invalid RXPA provider ID: %s\n",
+                    collection.module_name, detail.provider_id);
+        } else if (status != RX_PROVIDER_VISITOR_FAILED) {
+            fprintf(stderr,
+                    "ERROR: module %s has provider metadata without matching callable signature\n",
+                    collection.module_name);
         }
+        return 0;
     }
     return 1;
 }

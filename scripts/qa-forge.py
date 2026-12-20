@@ -30,8 +30,14 @@ def main(build, imported, tool, *arguments):
     work = Path(build) / "qa-forge"
     work.mkdir(exist_ok=True)
     output = Path(arguments[arguments.index("-o") + 1])
+    forge_target = "native"
+    for index, argument in enumerate(arguments):
+        if argument.startswith("--target="):
+            forge_target = argument.split("=", 1)[1]
+        elif argument == "--target" and index + 1 < len(arguments):
+            forge_target = arguments[index + 1]
     portable = (platform.machine().lower() in {"x86_64", "amd64"}
-                and "--target=wasm32" not in arguments)
+                and forge_target not in {"wasm32", "wasi", "wasm"})
     target = "x86-64" if portable else "host"
     name = fingerprint(arguments, Path(build), target) + ".o"
     cached = Path(imported) / "forge/objects" / name

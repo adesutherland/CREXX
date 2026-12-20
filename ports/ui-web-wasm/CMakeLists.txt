@@ -14,7 +14,12 @@ endif()
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+option(CREXX_VM_CAP_CLOCK "Include TIME, MTIME and XTIME clock services" ON)
 option(CREXX_WASM_BUILD_TESTING "Register Node.js / WebAssembly qualification CTests" ON)
+option(CREXX_WASM_REQUIRE_FORGE "Require all Forge and driver convergence cases" OFF)
+
+# Emscripten's strict C headers gate timezone and realpath on XSI visibility.
+add_compile_definitions(_XOPEN_SOURCE=700)
 
 # Keep single-threaded's host-executable CTests disabled under Emscripten cross-compilation.
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
@@ -40,7 +45,7 @@ target_link_options(crexx_ui_vm PRIVATE --no-entry
         "-sEXPORTED_RUNTIME_METHODS=['ccall','HEAPU8','HEAPU32']"
         -Wl,--wrap=__wasi_fd_read,--wrap=__wasi_fd_write)
 
-# 2. rxwasm (4a): Compact (<300 KB .wasm) dynamic WebAssembly VM CLI built on rxlean
+# 2. rxwasm (4a): Compact (<400 KiB .wasm) dynamic WebAssembly VM CLI built on rxlean
 #    (UTF8=ON, INT64=ON, 64-bit WASM i64 mc_dec64, graceful capability degradation).
 add_executable(rxwasm "${CREXX_SOURCE}/interpreter/rxvmmain.c")
 target_compile_definitions(rxwasm PRIVATE _POSIX_C_SOURCE=200809L)
@@ -78,18 +83,42 @@ if(NOT CREXX_WASM_LINK_COMPILER)
         endif()
     endif()
 endif()
-if(CREXX_HOST_BUILD_DIR AND IS_DIRECTORY "${CREXX_HOST_BUILD_DIR}/bin")
-    file(WRITE "${CREXX_HOST_BUILD_DIR}/bin/crexx_wasm_compiler" "${CREXX_WASM_LINK_COMPILER}\n")
-    add_custom_command(
-            OUTPUT "${_crexx_wasm_forge_archive}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    $<TARGET_FILE:rxlean_forge_lib> "${_crexx_wasm_forge_archive}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    $<TARGET_FILE:rxlean_forge_lib>
-                    "${CREXX_HOST_BUILD_DIR}/bin/librxlean_forge_wasm.a"
-            DEPENDS rxlean_forge_lib
-            COMMENT "Publishing WebAssembly AOT runtime archive librxlean_forge_wasm.a ..."
+# Build these archives only for the port. Inheriting the VM's single-thread
+# definitions would turn RXPA registration constructors into unused functions.
+set(_provider_dir "${CMAKE_CURRENT_BINARY_DIR}/providers/wasm32")
+foreach(plugin IN ITEMS cstream fs)
+    set(provider "rx${plugin}")
+    add_library(${provider}_wasm STATIC "${CREXX_SOURCE}/lib/plugins/${plugin}/${provider}.c")
+    target_compile_definitions(${provider}_wasm PRIVATE PLUGIN_ID=${provider} _POSIX_C_SOURCE=200809L)
+    target_include_directories(${provider}_wasm PRIVATE
+            "$<TARGET_PROPERTY:rxvm_single_core,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_options(${provider}_wasm PRIVATE -ffunction-sections -fdata-sections -fno-lto)
+    set_target_properties(${provider}_wasm PROPERTIES
+            ARCHIVE_OUTPUT_DIRECTORY "${_provider_dir}" PREFIX "" OUTPUT_NAME "${provider}" SUFFIX ".a")
+endforeach()
+
+# Each staged file owns a build rule so deleting one never requires a reconfigure.
+function(stage_forge_file source destination)
+    get_filename_component(directory "${destination}" DIRECTORY)
+    add_custom_command(OUTPUT "${destination}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${source}" "${destination}"
+            DEPENDS "${source}"
             VERBATIM)
+    set(_forge_outputs ${_forge_outputs} "${destination}" PARENT_SCOPE)
+endfunction()
+
+set(_forge_outputs rxcstream_wasm rxfs_wasm)
+stage_forge_file("$<TARGET_FILE:rxlean_forge_lib>" "${_crexx_wasm_forge_archive}")
+if(CREXX_HOST_BUILD_DIR)
+    set(_host_bin "${CREXX_HOST_BUILD_DIR}/bin")
+    set(_launcher "${CMAKE_CURRENT_BINARY_DIR}/crexx_wasm_compiler")
+    file(GENERATE OUTPUT "${_launcher}" CONTENT "${CREXX_WASM_LINK_COMPILER}\n")
+    stage_forge_file("${_launcher}" "${_host_bin}/crexx_wasm_compiler")
+    stage_forge_file("${_crexx_wasm_forge_archive}" "${_host_bin}/librxlean_forge_wasm.a")
+    foreach(provider IN ITEMS rxcstream rxfs)
+        stage_forge_file("$<TARGET_FILE:${provider}_wasm>" "${_host_bin}/providers/wasm32/${provider}.a")
+    endforeach()
     add_custom_command(TARGET rxwasm POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CMAKE_CURRENT_BINARY_DIR}/rxwasm.js"
@@ -98,30 +127,29 @@ if(CREXX_HOST_BUILD_DIR AND IS_DIRECTORY "${CREXX_HOST_BUILD_DIR}/bin")
                     "${CMAKE_CURRENT_BINARY_DIR}/rxwasm.wasm"
                     "${CREXX_HOST_BUILD_DIR}/bin/rxwasm.wasm"
             VERBATIM)
-else()
-    add_custom_command(
-            OUTPUT "${_crexx_wasm_forge_archive}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    $<TARGET_FILE:rxlean_forge_lib> "${_crexx_wasm_forge_archive}"
-            DEPENDS rxlean_forge_lib
-            COMMENT "Publishing WebAssembly AOT runtime archive librxlean_forge_wasm.a ..."
-            VERBATIM)
 endif()
-add_custom_target(rxlean_forge_wasm ALL DEPENDS "${_crexx_wasm_forge_archive}")
+add_custom_target(rxlean_forge_wasm ALL DEPENDS ${_forge_outputs})
 
 if(CREXX_WASM_BUILD_TESTING)
     enable_testing()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     find_program(CREXX_NODE_EXECUTABLE NAMES node HINTS /opt/homebrew/bin /usr/local/bin)
+    if(CREXX_WASM_REQUIRE_FORGE AND
+            (NOT CREXX_NODE_EXECUTABLE OR NOT CREXX_HOST_BUILD_DIR OR NOT CREXX_VM_CAP_CLOCK))
+        message(FATAL_ERROR "Full Forge qualification requires Node, CREXX_HOST_BUILD_DIR and CLOCK=ON")
+    endif()
     if(CREXX_NODE_EXECUTABLE AND CREXX_HOST_BUILD_DIR)
-        set(_clock_args)
+        set(_test_args)
         if(CREXX_VM_CAP_CLOCK)
-            set(_clock_args --clock-enabled)
+            list(APPEND _test_args --clock-enabled)
+        endif()
+        if(CREXX_WASM_REQUIRE_FORGE)
+            list(APPEND _test_args --require-forge)
         endif()
         add_test(NAME rxwasm_convergence
                 COMMAND "${Python3_EXECUTABLE}" -B
                     "${CREXX_SOURCE}/interpreter/tests/test_rxwasm_convergence.py"
-                    ${_clock_args}
+                    ${_test_args}
                     --node "${CREXX_NODE_EXECUTABLE}"
                     --emcc "${CREXX_WASM_LINK_COMPILER}"
                     --wasm-build-dir "${CMAKE_CURRENT_BINARY_DIR}"

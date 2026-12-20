@@ -52,6 +52,7 @@
 #include "rxvmparse_bindings.h"
 #include "rxvminvoke.h"
 #include "rxsignature.h"
+#include "../binutils/rxcore_bindings.h"
 
 // RXPA (Plugin Architecture) Support declarations  for this file
 
@@ -1782,23 +1783,6 @@ static int provider_callable_loaded(rxvm_context *context,
     return provider_seen ? -1 : 0;
 }
 
-static int provider_id_valid(const char *provider_id) {
-    const unsigned char *cursor = (const unsigned char *)provider_id;
-    if (!provider_id ||
-        !( (*cursor >= 'A' && *cursor <= 'Z') ||
-           (*cursor >= 'a' && *cursor <= 'z') ||
-           (*cursor >= '0' && *cursor <= '9'))) return 0;
-    cursor++;
-    while (*cursor) {
-        if (!( (*cursor >= 'A' && *cursor <= 'Z') ||
-               (*cursor >= 'a' && *cursor <= 'z') ||
-               (*cursor >= '0' && *cursor <= '9') ||
-               *cursor == '.' || *cursor == '_' || *cursor == '-')) return 0;
-        cursor++;
-    }
-    return 1;
-}
-
 typedef struct native_declaration_query {
     rxvm_context *context;
     struct native_declaration_query *previous;
@@ -1843,7 +1827,7 @@ static int rxvm_native_declaration(const char *artifact, const char *callable,
         loaded_provider=artifact+9u;
     if (!artifact || !callable || !*callable ||
         (extent = strlen(artifact)) < 9u ||
-        (loaded_provider ? !provider_id_valid(loaded_provider) :
+        (loaded_provider ? !rx_provider_id_valid(loaded_provider) :
          strcmp(artifact + extent - 9u, ".rxplugin") != 0)) {
         if (error_out) *error_out = "Native declaration requires an explicit .rxplugin artifact or provider:<id>";
         return 1;
@@ -1878,7 +1862,7 @@ static int rxvm_native_declaration(const char *artifact, const char *callable,
             message = "Cannot open native declaration artifact"; goto guarded_done;
         }
         opened = 1;
-        if (!provider_id_valid(manifest.plugin_id)) {
+        if (!rx_provider_id_valid(manifest.plugin_id)) {
             message = "Native declaration requires a manifest provider identity";
             goto guarded_done;
         }
@@ -1988,7 +1972,7 @@ static int load_declared_provider(rxvm_context *context,
     int candidate_seen = 0;
 
     if (!context->provider_location || !*context->provider_location) return 0;
-    if (!provider_id_valid(provider_id)) return 0;
+    if (!rx_provider_id_valid(provider_id)) return 0;
     locations_size = strlen(context->provider_location) + 1u;
     locations = malloc(locations_size);
     if (!locations) RX_PANIC_OOM("copy RXPA provider path",
@@ -2033,66 +2017,68 @@ static int load_declared_provider(rxvm_context *context,
     return 0;
 }
 
+typedef struct provider_resolution {
+    rxvm_context *context;
+    const module *required_module;
+} provider_resolution;
+
+static void incompatible_provider(const char *id, const char *symbol, const module *owner) {
+    fprintf(stderr, "ERROR: RXPA provider %s does not supply compatible callable %s required by %s\n",
+            id, symbol, owner->name);
+}
+
+static int resolve_provider_binding(const rx_provider_binding *binding, void *data) {
+    const provider_resolution *resolution = (const provider_resolution *)data;
+    rxvm_context *context = resolution->context;
+    const module *required_module = resolution->required_module;
+    int resolved = provider_callable_loaded(context, binding->provider_id, binding->symbol,
+                                            required_module, binding->function, NULL);
+    if (resolved < 0) {
+        incompatible_provider(binding->provider_id, binding->symbol, required_module);
+        return 0;
+    }
+    if (!resolved && load_declared_provider(context, binding->provider_id)) {
+        resolved = provider_callable_loaded(context, binding->provider_id, binding->symbol,
+                                            required_module, binding->function, NULL);
+    }
+    if (resolved != 1 && (binding->flags & RXBIN_PROVIDER_REQUIRED)) {
+        fprintf(stderr,
+                "ERROR: required RXPA provider %s for %s (module %s) was not resolved; searched: %s\n",
+                binding->provider_id, binding->symbol, required_module->name,
+                context->provider_location ? context->provider_location : "<none>");
+        return 0;
+    }
+    return 1;
+}
+
 int rxvm_resolve_provider_dependencies(rxvm_context *context) {
     size_t module_index;
 
     if (!context) return -1;
-    for (module_index = 0u; module_index < context->num_modules;
-         module_index++) {
-        module *required_module = context->modules[module_index];
-        int offset;
-        size_t visited = 0u;
+    for (module_index = 0u; module_index < context->num_modules; module_index++) {
+        const module *required_module = context->modules[module_index];
+        provider_resolution resolution = {context, required_module};
+        rx_provider_binding detail;
+        enum rx_provider_status status;
         if (required_module->native) continue;
-        offset = required_module->meta_head;
-        while (offset != -1 &&
-               visited++ <= required_module->segment.const_size / 8u + 1u) {
-            const meta_entry *entry;
-            if (offset < 0 ||
-                (size_t)offset > required_module->segment.const_size ||
-                required_module->segment.const_size - (size_t)offset <
-                        sizeof(meta_entry)) return -1;
-            entry = (const meta_entry *)(required_module->segment.const_pool +
-                                         (size_t)offset);
-            if (entry->base.type == META_PROVIDER &&
-                entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
-                const meta_provider_constant *provider =
-                        (const meta_provider_constant *)entry;
-                const char *provider_id = provider_module_string(
-                        required_module, provider->provider);
-                const char *symbol = provider_module_string(
-                        required_module, provider->symbol);
-                const meta_func_constant *required =
-                        provider_module_function(required_module, symbol);
-                int resolved;
-                if (!provider_id_valid(provider_id) ||
-                    !symbol || !*symbol ||
-                    !required) return -1;
-                resolved = provider_callable_loaded(
-                        context, provider_id, symbol,
-                        required_module, required, NULL);
-                if (resolved < 0) {
-                    fprintf(stderr,
-                            "ERROR: RXPA provider %s does not supply compatible callable %s required by %s\n",
-                            provider_id, symbol, required_module->name);
-                    return -1;
-                }
-                if (!resolved && load_declared_provider(context, provider_id)) {
-                    resolved = provider_callable_loaded(
-                            context, provider_id, symbol,
-                            required_module, required, NULL);
-                }
-                if (resolved != 1 &&
-                    (provider->flags & RXBIN_PROVIDER_REQUIRED)) {
-                    fprintf(stderr,
-                            "ERROR: required RXPA provider %s for %s (module %s) was not resolved; searched: %s\n",
-                            provider_id, symbol, required_module->name,
-                            context->provider_location
-                                ? context->provider_location : "<none>");
-                    return -1;
-                }
-            }
-            offset = entry->next;
+        status = rx_provider_bindings_visit(required_module->segment.const_pool,
+                required_module->segment.const_size, required_module->meta_head, 0,
+                resolve_provider_binding, &resolution, &detail);
+        if (status == RX_PROVIDER_OK) continue;
+        if (status == RX_PROVIDER_OOM) {
+            RX_REPORT_OOM("validate RXPA provider metadata", RX_OOM_UNKNOWN_SIZE, required_module->name);
+        } else if (status == RX_PROVIDER_CONFLICT) {
+            incompatible_provider(detail.provider_id, detail.symbol, required_module);
+        } else if (status == RX_PROVIDER_INVALID_ID) {
+            fprintf(stderr, "ERROR: invalid RXPA provider ID %s in module %s\n",
+                    detail.provider_id, required_module->name);
+        } else if (status == RX_PROVIDER_MISSING_FUNCTION) {
+            fprintf(stderr, "ERROR: missing callable signature for RXPA provider %s, symbol %s in module %s\n",
+                    detail.provider_id, detail.symbol, required_module->name);
+        } else if (status == RX_PROVIDER_MALFORMED) {
+            fprintf(stderr, "ERROR: malformed RXPA metadata in module %s\n", required_module->name);
         }
+        return -1;
     }
     return 0;
 }
@@ -2201,7 +2187,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                         required_module, autoload->symbol);
                 const char *artifact = provider_module_string(
                         required_module, autoload->artifact);
-                if (!symbol || !*symbol || !provider_id_valid(artifact)) {
+                if (!symbol || !*symbol || !rx_provider_id_valid(artifact)) {
                     fprintf(stderr,
                             "ERROR: invalid RXBIN autoload metadata in module %s\n",
                             required_module->name);

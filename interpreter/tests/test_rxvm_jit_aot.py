@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 FIXTURE_TEMPLATE = """\
@@ -258,27 +259,107 @@ def run_forged_witness(rxforge, rxbin, flags, expected, iso, env):
 
 
 def check_core_providers(rxas, rxforge, work, env):
-    for name, symbol, provider, result, error in [
-        ("core", "rxparse.cursor.next", "rxparse", ".int", None),
-        ("conflict", "rxparse.cursor.next", "rxparse", ".string", "rxparse does not supply compatible callable"),
-        ("external", "other.call", "absent_test_provider", ".int",
+    for name, symbol, provider, result, args, error in [
+        ("core_parse", "rxparse.cursor.next", "rxparse", ".int", "", None),
+        ("core_invoke", "rxinvoke.integer", "rxinvoke", ".rxinvoke..scalar", "value=.int", None),
+        ("result_conflict", "rxparse.cursor.next", "rxparse", ".string", "",
+         "rxparse does not supply compatible callable rxparse.cursor.next"),
+        ("argument_conflict", "rxinvoke.integer", "rxinvoke", ".rxinvoke..scalar", "value=.string",
+         "rxinvoke does not supply compatible callable rxinvoke.integer"),
+        ("identity_conflict", "rxparse.cursor.next", "rxinvoke", ".int", "",
+         "rxinvoke does not supply compatible callable rxparse.cursor.next"),
+        ("external", "other.call", "absent_test_provider", ".int", "",
          "required RXPA provider absent_test_provider"),
     ]:
         source = work / f"provider_{name}.rxas"
         source.write_text(f""".globals=0
-cursor() .expose={symbol}
-    .meta "{symbol}"="b" "{result}" cursor() ""
+binding() .expose={symbol}
+    .meta "{symbol}"="b" "{result}" binding() "{args}"
     .meta "{symbol}"=".provider" "{provider}"
 main() .locals=1
+    say "READY"
     ret 0
 """, encoding="utf-8")
         rxbin = assemble_witness(rxas, source, work, env)
         output = exe_path(work / source.stem)
         build = run_cmd([rxforge, "--no-stdlib", "-o", output, rxbin], env)
         if error:
-            require(build.returncode != 0 and error in build.stderr, f"{name}: {build.stderr}")
+            require(build.returncode == 2 and error in build.stderr and not output.exists(),
+                    f"{name}: expected {error!r}, got exit {build.returncode}\n{build.stderr}")
         else:
             require(build.returncode == 0 and output.is_file(), f"{name}: {build.stderr}")
+            run = run_cmd([output], env, cwd=work)
+            require(run.returncode == 0 and run.stdout.splitlines() == ["READY"],
+                    f"{name}: standalone startup failed\n{run.stdout}\n{run.stderr}")
+
+
+def check_missing_entry(rxas, vm, rxforge, work, iso, env):
+    source = work / "library_only.rxas"
+    source.write_text(""".globals=0
+helper() .locals=1 .expose=fixture.helper
+    say "unexpected helper entry"
+    ret 0
+""", encoding="utf-8")
+    rxbin = assemble_witness(rxas, source, work, env)
+    executable = exe_path(iso / source.stem)
+    build = run_cmd([rxforge, "--no-stdlib", "-o", executable, rxbin], env)
+    require(build.returncode == 0 and executable.is_file(), build.stderr)
+    for command in ([vm, "--no-autoload", rxbin], [executable]):
+        run = run_cmd(command, env, cwd=iso)
+        require(run.returncode == 2 and "main() not found" in run.stderr and not run.stdout,
+                f"{command[0].name} running a library without main: {run}")
+
+
+def check_xtime(rxas, vm, rxforge, work, iso, env):
+    source = work / "forge_xtime.rxas"
+    source.write_text(""".globals=0
+main() .locals=3
+    xtime r0,"U"
+    xtime r1,"Z"
+    mtime r2
+    itos r0
+    itos r1
+    itos r2
+    say r0
+    say r1
+    say r2
+    ret 0
+""", encoding="utf-8")
+    rxbin = assemble_witness(rxas, source, work, env)
+    executable = exe_path(iso / source.stem)
+    build = run_cmd([rxforge, "--no-stdlib", "-o", executable, rxbin], env)
+    require(build.returncode == 0 and executable.is_file(), f"{source.name}: {build.stderr}")
+
+    if os.name == "nt":
+        # Use the CRT's fixed-offset TZ form and allow clock sampling granularity.
+        local_tz, local_west = "EST5", 5 * 3600
+        precision_us = 20_000
+    else:
+        # Overlapping rules put the current date well inside daylight time.
+        if 4 <= time.gmtime().tm_mon <= 10:
+            local_tz = "EST5EDT,M3.1.0,M12.1.0"
+        else:
+            local_tz = "EST5EDT,M9.1.0,M6.1.0"
+        local_west = 4 * 3600
+        precision_us = 0
+
+    day_us = 24 * 3600 * 1_000_000
+    for tz, standard_west, wall_clock_west in [("UTC0", 0, 0), (local_tz, 5 * 3600, local_west)]:
+        for command in ([vm, "--no-jit", "--no-autoload", rxbin], [executable]):
+            label = f"{command[0].name} with TZ={tz}"
+            before = time.time_ns() // 1_000 - precision_us
+            run = run_cmd(command, dict(env, TZ=tz), cwd=iso)
+            after = time.time_ns() // 1_000 + precision_us
+            values = run.stdout.splitlines()
+            require(run.returncode == 0 and len(values) == 3,
+                    f"{label}: expected three clock values, got {run.stdout!r}\n{run.stderr}")
+            utc, zone, local = map(int, values)
+            require(zone == standard_west, f"{label}: XTIME Z expected {standard_west}, got {zone}")
+            # Compare time-of-day values modulo one day so midnight can fall inside the window.
+            for selector, elapsed, offset in [("XTIME U", utc, 0), ("MTIME", local, wall_clock_west)]:
+                earliest = before - offset * 1_000_000
+                require(0 <= elapsed < day_us and (elapsed - earliest) % day_us <= after - before,
+                        f"{label}: {selector} {elapsed} is outside the sampled wall-clock interval")
 
 
 def check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env):
@@ -840,6 +921,8 @@ def main() -> None:
 
         check_core_providers(rxas, rxforge, work, aot_env)
         check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env)
+        check_missing_entry(rxas, vm, rxforge, work, iso, aot_env)
+        check_xtime(rxas, vm, rxforge, work, iso, aot_env)
 
         # Wrapper --no-jit forces embedded RXBIN interpreter fallback even in forged executable
         iso_nojit = run_cmd([iso_exe, "--no-jit"], aot_env, cwd=iso)
@@ -974,7 +1057,10 @@ def main() -> None:
                 f"expected rxvme pre-forged stdlib execution with 0 startup cpool scans:\n{vme_run.stderr}",
             )
 
-            c_forge = run_cmd([crexx_drv, "--forge", "--nokeep", rexx_src], base_env)
+            # Request the exact package even when the B compiler emits no
+            # autoload hint. The standalone link must still strip unused members.
+            c_forge = run_cmd([crexx_drv, "--forge", "--nokeep", "-l",
+                               vm.parent / "library.rxbin", rexx_src], base_env)
             require(
                 c_forge.returncode == 0,
                 f"crexx --forge failed:\n{c_forge.stdout}\n{c_forge.stderr}",

@@ -370,7 +370,7 @@ int main(int argc, char *argv[]) {
                 }
                 if (load_rxvmplugin(0, argv[i]) != 0) {
                     fprintf(stderr, "ERROR loading plugin %s\n", argv[i]);
-                    exit(-1);
+                    exit(2);
                 }
                 break;
 
@@ -514,7 +514,7 @@ int main(int argc, char *argv[]) {
             if (!sp || !sp->rxbin_data || !sp->rxbin_size ||
                 rxldmodm(&context, (char *)sp->rxbin_data, sp->rxbin_size) == 0) {
                 fprintf(stderr, "ERROR reading pre-forged library buffer\n");
-                exit(-1);
+                exit(2);
             }
             (void)rxvm_register_forge_package_range(&context, sp, mod_begin, context.num_modules);
         }
@@ -523,7 +523,7 @@ int main(int argc, char *argv[]) {
     /* Load CREXX Library from linked buffer */
     if (rxldmodm(&context, (char*)&rx__pg, rx__pg_l) == 0) {
         fprintf(stderr, "ERROR reading linked library buffer\n");
-        exit(-1);
+        exit(2);
     }
 #endif
 #endif
@@ -538,13 +538,13 @@ int main(int argc, char *argv[]) {
             fprintf(stderr, "ERROR sealing executable program generation\n");
             rxfremod(&context);
             clear_rxvmplugin_factories();
-            return -1;
+            return 2;
         }
     }
 
     if (rxldmodp(&context) == -1) {
         fprintf(stderr, "ERROR reading linked plugins\n");
-        exit(-1);
+        exit(2);
     }
 
     /* Run the program */
@@ -558,5 +558,5 @@ int main(int argc, char *argv[]) {
     rxfremod(&context);
     clear_rxvmplugin_factories();
 
-    return rc;
+    return rc < 0 ? 2 : rc;
 }

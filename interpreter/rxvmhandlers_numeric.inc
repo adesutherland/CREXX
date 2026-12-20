@@ -685,18 +685,18 @@ RXVM_HANDLER(XTIME_REG_STRING, VM_ADVANCE(2);
                      rxinteger tm;
                      rxvm_timeval tv;
                      struct tm tmdata;
-                     long timezone_seconds;
-                     if (rxvm_get_timeval(&tv) || rxvm_timezone_seconds(&timezone_seconds)) {
+                     if (rxvm_get_timeval(&tv)) {
                          SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Clock service failed");
                          break;
                      }
+                     /* The standard offset from XTIME 'Z' cannot undo DST
+                      * or reliably recover the UTC date across midnight. */
                      ctime = tv.tv_sec;
-                     if (rxvm_localtime(&ctime, &tmdata)) {
-                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Local time conversion failed");
+                     if (rxvm_gmtime(&ctime, &tmdata)) {
+                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "UTC conversion failed");
                          break;
                      }
-                     tm = ((tmdata.tm_hour * 3600) + (tmdata.tm_min * 60) +
-                           tmdata.tm_sec) + timezone_seconds;
+                     tm = tmdata.tm_hour * 3600 + tmdata.tm_min * 60 + tmdata.tm_sec;
                      op1R->int_value = tm*1000000+tv.tv_usec;
                      break;  // UTC Time
                 }

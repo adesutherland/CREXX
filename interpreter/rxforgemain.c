@@ -28,6 +28,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -409,26 +410,99 @@ static int run_subprocess(const str_list *argv_list, int verbose) {
 #endif
 }
 
-static const char *forge_meta_string(const module *mod, size_t offset) {
-    const string_constant *sc;
-    if (!mod || offset >= mod->segment.const_size ||
-        mod->segment.const_size - offset < sizeof(string_constant)) {
-        return NULL;
+/* Emscripten links with wasm-ld on every host. A native SDK directory may
+ * also be on --provider-path for host signature validation. Check each ar
+ * member so a host archive cannot enter the cross link through that path. */
+static int wasm_provider_archive(const char *path) {
+    FILE *file = fopen(path, "rb");
+    char header[60];
+    long end, pos = 8;
+    int found = 0;
+    if (!file) return 0;
+    if (fseek(file, 0, SEEK_END) || (end = ftell(file)) < pos ||
+        fseek(file, 0, SEEK_SET) || fread(header, 1, 8, file) != 8 ||
+        memcmp(header, "!<arch>\n", 8)) goto invalid;
+
+    while (pos < end) {
+        long bytes = 0;
+        size_t i;
+        if (end - pos < 60 || fseek(file, pos, SEEK_SET) ||
+            fread(header, 1, sizeof(header), file) != sizeof(header) ||
+            memcmp(header + 58, "`\n", 2)) goto invalid;
+        pos += 60;
+        for (i = 48; i < 58 && header[i] >= '0' && header[i] <= '9'; ++i) {
+            int digit = header[i] - '0';
+            if (bytes > (LONG_MAX - digit) / 10) goto invalid;
+            bytes = bytes * 10 + digit;
+        }
+        if (i == 48 || bytes > end - pos) goto invalid;
+        for (; i < 58; ++i) if (header[i] != ' ') goto invalid;
+        pos += bytes;
+        if (bytes & 1) {
+            if (pos == end) goto invalid;
+            ++pos;
+        }
+        /* The GNU symbol and long-name tables contain no object payload. */
+        if (!memcmp(header, "/ ", 2) || !memcmp(header, "// ", 3) ||
+            !memcmp(header, "/SYM64/ ", 8)) continue;
+        if (bytes < 4 || fread(header, 1, 4, file) != 4 ||
+            (memcmp(header, "\0asm", 4) && memcmp(header, "BC\xc0\xde", 4))) goto invalid;
+        found = 1;
     }
-    sc = (const string_constant *)(mod->segment.const_pool + offset);
-    if (sc->base.type != STRING_CONST ||
-        sc->base.size_in_pool < offsetof(string_constant, string) + 1u ||
-        sc->base.size_in_pool > mod->segment.const_size - offset ||
-        sc->string_len >= sc->base.size_in_pool - offsetof(string_constant, string) ||
-        sc->string[sc->string_len] != '\0') {
-        return NULL;
+    fclose(file);
+    return found;
+invalid:
+    fclose(file);
+    return 0;
+}
+
+static void add_wasm_provider_dirs(str_list *dirs, const char *paths) {
+    char *copy, *dir;
+    if (!paths || !*paths) return;
+    copy = xstrdup(paths);
+    for (dir = strtok(copy, ";"); dir; dir = strtok(NULL, ";")) {
+        char *subdir = join_path2(dir, "wasm32");
+        str_list_push_unique(dirs, subdir);
+        str_list_push_unique(dirs, dir);
+        free(subdir);
     }
-    return sc->string;
+    free(copy);
+}
+
+static void wasm_provider_dirs(str_list *dirs, const char *cli_prov,
+                               const char *runtime, const char *sdk_bin) {
+    char *base = file_dir(runtime);
+    char *local = join_path2(base ? base : ".", "providers/wasm32");
+    add_wasm_provider_dirs(dirs, cli_prov);
+    add_wasm_provider_dirs(dirs, getenv("CREXX_WASM_PROVIDER_PATH"));
+    str_list_push_unique(dirs, local);
+    if (sdk_bin && *sdk_bin) {
+        char *sdk = join_path2(sdk_bin, "providers/wasm32");
+        str_list_push_unique(dirs, sdk);
+        free(sdk);
+    }
+    free(local);
+    free(base);
+}
+
+static char *find_wasm_provider(const str_list *dirs, const char *id) {
+    static const char *const suffixes[] = {".a", "_static.a"};
+    size_t i, j;
+    if (!rx_provider_id_valid(id)) return NULL;
+    for (i = 0; i < dirs->count; ++i) {
+        for (j = 0; j < sizeof(suffixes) / sizeof(*suffixes); ++j) {
+            char path[MAXFILEPATH * 2];
+            int n = snprintf(path, sizeof(path), "%s/%s%s", dirs->items[i], id, suffixes[j]);
+            if (n > 0 && (size_t)n < sizeof(path) && wasm_provider_archive(path))
+                return xstrdup(path);
+        }
+    }
+    return NULL;
 }
 
 static void append_force_load_archive(str_list *link_args, const char *archive_path,
-                                      int is_msvc) {
-    if (is_msvc) {
+                                      int is_msvc, int is_wasm) {
+    if (is_msvc && !is_wasm) {
         size_t n = strlen("/WHOLEARCHIVE:") + strlen(archive_path) + 1u;
         char *arg = (char *)malloc(n);
         if (!arg) RX_PANIC_OOM("rxforge wholearchive", n, archive_path);
@@ -437,7 +511,7 @@ static void append_force_load_archive(str_list *link_args, const char *archive_p
         free(arg);
     }
 #ifdef __APPLE__
-    else {
+    else if (!is_wasm) {
         size_t n = strlen("-Wl,-force_load,") + strlen(archive_path) + 1u;
         char *arg = (char *)malloc(n);
         if (!arg) RX_PANIC_OOM("rxforge force_load", n, archive_path);
@@ -445,13 +519,12 @@ static void append_force_load_archive(str_list *link_args, const char *archive_p
         str_list_push(link_args, arg);
         free(arg);
     }
-#else
+#endif
     else {
         str_list_push(link_args, "-Wl,--whole-archive");
         str_list_push(link_args, archive_path);
         str_list_push(link_args, "-Wl,--no-whole-archive");
     }
-#endif
 }
 
 static char *find_static_provider_archive(const char *sdk_bin, const char *provider_search,
@@ -488,127 +561,85 @@ static char *find_static_provider_archive(const char *sdk_bin, const char *provi
     return NULL;
 }
 
-/* Linked images retain core provider metadata for runtime binding. Only
- * exact catalogue matches are supplied by the VM archive. */
-static enum rx_core_binding_class forge_provider_binding(
-        const module *m, const char *pid, const char *symbol) {
-    int offset = m->meta_head;
-    size_t remaining = m->segment.const_size / 8u + 1u;
-    if (!symbol) return RX_CORE_BINDING_CONFLICT;
-    while (offset >= 0 && remaining--) {
-        const meta_entry *entry;
-        size_t pos = (size_t)offset;
-        if (pos > m->segment.const_size ||
-            m->segment.const_size - pos < sizeof(meta_entry)) break;
-        entry = (const meta_entry *)(m->segment.const_pool + pos);
-        if (entry->base.type == META_FUNC &&
-            entry->base.size_in_pool >= sizeof(meta_func_constant) &&
-            entry->base.size_in_pool <= m->segment.const_size - pos) {
-            const meta_func_constant *fn = (const meta_func_constant *)entry;
-            const char *name = forge_meta_string(m, fn->symbol);
-            if (name && strcmp(name, symbol) == 0) {
-                return rx_core_binding_classify(pid, symbol,
-                        forge_meta_string(m, fn->option),
-                        forge_meta_string(m, fn->type),
-                        forge_meta_string(m, fn->args));
-            }
-        }
-        offset = entry->next;
+typedef struct forge_providers {
+    str_list required;
+    str_list optional;
+} forge_providers;
+
+/* Mandatory bindings are supplied by the VM archive on both targets. */
+static int remember_provider(const rx_provider_binding *binding, void *data) {
+    forge_providers *providers = (forge_providers *)data;
+    if (binding->classification == RX_CORE_BINDING_EXTERNAL) {
+        str_list_push_unique((binding->flags & RXBIN_PROVIDER_REQUIRED)
+                ? &providers->required : &providers->optional, binding->provider_id);
     }
-    return RX_CORE_BINDING_CONFLICT;
+    return 1;
 }
 
 static int collect_static_providers(const rxvm_context *ctx,
                                     const char *sdk_bin,
                                     const char *provider_search,
+                                    const str_list *wasm_dirs,
                                     const str_list *explicit_providers,
                                     int uses_classlib,
                                     int is_msvc,
                                     str_list *out_force_args) {
-    str_list req_ids = {0};
-    str_list opt_ids = {0};
-    size_t mj, i;
-
-    for (mj = 0u; mj < ctx->num_modules; ++mj) {
-        const module *m = ctx->modules[mj];
-        int offset;
-        size_t visited = 0u;
+    forge_providers providers = {0};
+    size_t i, pass;
+    int rc = 2;
+    for (i = 0; i < ctx->num_modules; ++i) {
+        const module *m = ctx->modules[i];
+        rx_provider_binding detail;
+        enum rx_provider_status status;
         if (!m || m->native) continue;
-        offset = m->meta_head;
-        while (offset != -1 && visited++ <= m->segment.const_size / 8u + 1u) {
-            const meta_entry *entry;
-            if (offset < 0 || (size_t)offset > m->segment.const_size ||
-                m->segment.const_size - (size_t)offset < sizeof(meta_entry)) {
-                break;
-            }
-            entry = (const meta_entry *)(m->segment.const_pool + (size_t)offset);
-            if (entry->base.type == META_PROVIDER &&
-                entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
-                const meta_provider_constant *prov = (const meta_provider_constant *)entry;
-                const char *pid = forge_meta_string(m, prov->provider);
-                if (pid && *pid) {
-                    const char *symbol = forge_meta_string(m, prov->symbol);
-                    enum rx_core_binding_class binding = forge_provider_binding(m, pid, symbol);
-                    if (binding < 0) {
-                        fprintf(stderr, "ERROR: cannot validate RXPA provider '%s' for '%s'\n",
-                                pid, symbol ? symbol : "<invalid>");
-                        str_list_free(&req_ids);
-                        str_list_free(&opt_ids);
-                        return 2;
-                    }
-                    if (binding == RX_CORE_BINDING_MANDATORY) {
-                        offset = entry->next;
-                        continue;
-                    }
-                    if (prov->flags & RXBIN_PROVIDER_REQUIRED) {
-                        str_list_push_unique(&req_ids, pid);
-                    } else {
-                        str_list_push_unique(&opt_ids, pid);
-                    }
-                }
-            }
-            offset = entry->next;
+        status = rx_provider_bindings_visit(m->segment.const_pool, m->segment.const_size,
+                m->meta_head, 0, remember_provider, &providers, &detail);
+        if (status == RX_PROVIDER_OK) continue;
+        if (status == RX_PROVIDER_OOM) {
+            RX_REPORT_OOM("rxforge provider metadata", RX_OOM_UNKNOWN_SIZE, m->name);
+        } else {
+            const char *reason = status == RX_PROVIDER_CONFLICT ? "conflicting core contract" :
+                                 status == RX_PROVIDER_INVALID_ID ? "invalid provider ID" :
+                                 status == RX_PROVIDER_MISSING_FUNCTION ? "missing callable" :
+                                 "malformed metadata";
+            fprintf(stderr, "ERROR: cannot validate RXPA provider '%s' for '%s': %s\n",
+                    detail.provider_id ? detail.provider_id : "<invalid>",
+                    detail.symbol ? detail.symbol : "<invalid>", reason);
         }
+        goto done;
     }
 
     if (uses_classlib) {
-        str_list_push_unique(&opt_ids, "rx_treemap");
-        str_list_push_unique(&opt_ids, "rx_llist");
-        str_list_push_unique(&opt_ids, "rx_keyaccess");
+        str_list_push_unique(&providers.optional, "rx_treemap");
+        str_list_push_unique(&providers.optional, "rx_llist");
+        str_list_push_unique(&providers.optional, "rx_keyaccess");
     }
+    for (i = 0; i < explicit_providers->count; ++i)
+        str_list_push_unique(&providers.required, explicit_providers->items[i]);
 
-    for (i = 0u; i < explicit_providers->count; ++i) {
-        str_list_push_unique(&req_ids, explicit_providers->items[i]);
-    }
-
-    for (i = 0u; i < req_ids.count; ++i) {
-        char *arc = find_static_provider_archive(sdk_bin, provider_search,
-                                                 req_ids.items[i], is_msvc);
-        if (!arc) {
-            fprintf(stderr, "ERROR: missing required static RXPA provider archive for '%s'\n",
-                    req_ids.items[i]);
-            str_list_free(&req_ids);
-            str_list_free(&opt_ids);
-            return 2;
-        }
-        append_force_load_archive(out_force_args, arc, is_msvc);
-        free(arc);
-    }
-
-    for (i = 0u; i < opt_ids.count; ++i) {
-        char *arc;
-        if (str_list_contains(&req_ids, opt_ids.items[i])) continue;
-        arc = find_static_provider_archive(sdk_bin, provider_search,
-                                           opt_ids.items[i], is_msvc);
-        if (arc) {
-            append_force_load_archive(out_force_args, arc, is_msvc);
+    for (pass = 0; pass < 2; ++pass) {
+        const str_list *ids = pass ? &providers.optional : &providers.required;
+        for (i = 0; i < ids->count; ++i) {
+            const char *id = ids->items[i];
+            char *arc;
+            if (pass && str_list_contains(&providers.required, id)) continue;
+            arc = wasm_dirs ? find_wasm_provider(wasm_dirs, id) :
+                    find_static_provider_archive(sdk_bin, provider_search, id, is_msvc);
+            if (!arc) {
+                if (pass) continue;
+                fprintf(stderr, "ERROR: missing required static RXPA provider archive for '%s'%s\n",
+                        id, wasm_dirs ? " (expected a WebAssembly archive)" : "");
+                goto done;
+            }
+            append_force_load_archive(out_force_args, arc, is_msvc, wasm_dirs != NULL);
             free(arc);
         }
     }
-
-    str_list_free(&req_ids);
-    str_list_free(&opt_ids);
-    return 0;
+    rc = 0;
+done:
+    str_list_free(&providers.required);
+    str_list_free(&providers.optional);
+    return rc;
 }
 
 static uint32_t count_module_owned_procs(const module *m) {
@@ -704,8 +735,8 @@ static void print_help(void) {
         "  -l <directories>      ';'-separated RXBIN module search locations\n"
         "  -p <provider>         Link additional static RXPA provider archive\n"
         "  --lean                Link standalone native binary against minimal librxlean_forge.a\n"
-        "  --target=native|wasm32\n"
-        "                        Target architecture (default: native)\n"
+        "  --target=native|wasm32|wasi\n"
+        "                        native (default), wasm32/wasm (.js), or standalone wasi (.wasm)\n"
         "\n"
         "Build & Packaging Options :\n"
         "  --no-stdlib           Do not link pre-forged librxstdlib_forge.a (compile closed-world)\n"
@@ -714,7 +745,7 @@ static void print_help(void) {
         "  --package-symbol <s>  Override exported rxvm_forge_package_v1 symbol (with --emit-obj)\n"
         "  --provider-path <d>   Trusted ';'-separated RXPA provider directories\n"
         "  --cc <driver>         Override C/Wasm linker driver (default: configured CC / emcc)\n"
-        "  --wasm-runtime <lib>  Override path to librxlean_forge_wasm.a for --target=wasm32\n"
+        "  --wasm-runtime <lib>  Override path to librxlean_forge_wasm.a for wasm32/wasi\n"
         "  --keep-obj            Retain intermediate forge .o file after linking\n"
         "  --verbose             Print invoked linker command and compilation diagnostics\n", crexx_build_display);
 }
@@ -919,6 +950,8 @@ static int emit_library_archive(const str_list *raw_inputs,
     return rc;
 }
 
+enum forge_target { FORGE_NATIVE, FORGE_WASM32, FORGE_WASI };
+
 int main(int argc, char *argv[]) {
     str_list raw_inputs = {0};
     str_list explicit_providers = {0};
@@ -928,7 +961,8 @@ int main(int argc, char *argv[]) {
     const char *cc_override = NULL;
     const char *wasm_runtime_override = NULL;
     const char *pkg_sym_override = NULL;
-    uint32_t target_kind = RXVM_FORGE_TARGET_NATIVE;
+    enum forge_target target = FORGE_NATIVE;
+    uint32_t target_kind;
     int emit_obj = 0;
     int emit_lib = 0;
     int use_lean = 0;
@@ -986,28 +1020,15 @@ int main(int argc, char *argv[]) {
         if (strcmp(a, "-O1") == 0) { opt_level = 1; continue; }
         if (strcmp(a, "-O2") == 0) { opt_level = 2; continue; }
         if (strcmp(a, "-O3") == 0) { opt_level = 3; continue; }
-        if (strncmp(a, "--target=", 9) == 0) {
-            const char *t = a + 9;
-            if (strcmp(t, "native") == 0) target_kind = RXVM_FORGE_TARGET_NATIVE;
-            else if (strcmp(t, "wasm32") == 0 || strcmp(t, "wasm") == 0)
-                target_kind = RXVM_FORGE_TARGET_WASM32;
+        if (strncmp(a, "--target=", 9) == 0 || strcmp(a, "--target") == 0) {
+            const char *t = a[8] == '=' ? a + 9 : (++i < argc ? argv[i] : "");
+            if (strcmp(t, "native") == 0) target = FORGE_NATIVE;
+            else if (strcmp(t, "wasm32") == 0 || strcmp(t, "wasm") == 0) target = FORGE_WASM32;
+            else if (strcmp(t, "wasi") == 0) target = FORGE_WASI;
             else {
-                fprintf(stderr, "ERROR: unsupported --target='%s' (expected native or wasm32)\n", t);
-                return 2;
-            }
-            continue;
-        }
-        if (strcmp(a, "--target") == 0) {
-            if (++i >= argc) {
-                fprintf(stderr, "ERROR: missing value after --target\n");
-                return 2;
-            }
-            if (strcmp(argv[i], "native") == 0) target_kind = RXVM_FORGE_TARGET_NATIVE;
-            else if (strcmp(argv[i], "wasm32") == 0 || strcmp(argv[i], "wasm") == 0)
-                target_kind = RXVM_FORGE_TARGET_WASM32;
-            else {
-                fprintf(stderr, "ERROR: unsupported --target '%s' (expected native or wasm32)\n",
-                        argv[i]);
+                fprintf(stderr, "ERROR: unsupported --target='%s' (expected native, wasm32 or wasi)\n", t);
+                str_list_free(&raw_inputs);
+                str_list_free(&explicit_providers);
                 return 2;
             }
             continue;
@@ -1106,6 +1127,8 @@ int main(int argc, char *argv[]) {
         str_list_free(&explicit_providers);
         return 2;
     }
+    /* Both WebAssembly launch modes use the same LLVM object ABI. */
+    target_kind = target == FORGE_NATIVE ? RXVM_FORGE_TARGET_NATIVE : RXVM_FORGE_TARGET_WASM32;
     if (target_kind == RXVM_FORGE_TARGET_WASM32 && !rxvm_jit_auto_wasm32_available()) {
         fprintf(stderr, "ERROR: LLVM WebAssembly target is not enabled in rxvm_jit_orc\n");
         str_list_free(&raw_inputs);
@@ -1130,7 +1153,8 @@ int main(int argc, char *argv[]) {
             const char *suf = "";
             if (emit_lib) suf = ".a";
             else if (emit_obj) suf = (target_kind == RXVM_FORGE_TARGET_WASM32) ? ".wasm.o" : ".o";
-            else if (target_kind == RXVM_FORGE_TARGET_WASM32) suf = ".js";
+            else if (target == FORGE_WASI) suf = ".wasm";
+            else if (target == FORGE_WASM32) suf = ".js";
 #ifdef _WIN32
             else suf = ".exe";
 #endif
@@ -1455,10 +1479,12 @@ int main(int argc, char *argv[]) {
                                                  : (eff_opt >= 3) ? "-O3"
                                                  : "-O2";
                             size_t out_len = strlen(output_path);
-                            int is_standalone_wasm = (out_len > 5u &&
-                                                      ends_with_ci(output_path, ".wasm"));
+                            int is_standalone_wasm = target == FORGE_WASI ||
+                                    ends_with_ci(output_path, ".wasm");
                             int is_es6_mjs = (out_len > 4u &&
                                               ends_with_ci(output_path, ".mjs"));
+                            str_list dirs = {0};
+                            size_t provider_start;
 
                             str_list_push(&link_cmd, emcc);
                             str_list_push(&link_cmd, opt_flag);
@@ -1479,15 +1505,26 @@ int main(int argc, char *argv[]) {
                             if (has_stdlib_arc && stdlib_arc_path && ext_stdlib_syms.count > 0u) {
                                 str_list_push(&link_cmd, stdlib_arc_path);
                             }
-                            str_list_push(&link_cmd, lean_wasm_arc);
-                            str_list_push(&link_cmd, "-o");
-                            str_list_push(&link_cmd, output_path);
-                            rc = run_subprocess(&link_cmd, verbose);
-                            if (rc != 0) {
-                                fprintf(stderr,
-                                        "ERROR: wasm32 link via '%s' failed (exit %d)\n",
-                                        emcc, rc);
-                                rc = 2;
+                            provider_start = link_cmd.count;
+                            wasm_provider_dirs(&dirs, cli_prov, lean_wasm_arc, sdk_bin);
+                            rc = collect_static_providers(&context, sdk_bin, NULL, &dirs,
+                                                          &explicit_providers, uses_classlib,
+                                                          0, &link_cmd);
+                            str_list_free(&dirs);
+                            if (rc == 0) {
+                                /* Provider constructors retain filesystem calls. Without
+                                 * WasmFS these pull JS-only syscalls into a WASI module. */
+                                if (is_standalone_wasm && link_cmd.count > provider_start)
+                                    str_list_push(&link_cmd, "-sWASMFS=1");
+                                str_list_push(&link_cmd, lean_wasm_arc);
+                                str_list_push(&link_cmd, "-o");
+                                str_list_push(&link_cmd, output_path);
+                                rc = run_subprocess(&link_cmd, verbose);
+                                if (rc != 0) {
+                                    fprintf(stderr, "ERROR: %s link via '%s' failed (exit %d)\n",
+                                            is_standalone_wasm ? "WASI" : "wasm32", emcc, rc);
+                                    rc = 2;
+                                }
                             }
                             str_list_free(&link_cmd);
                         }
@@ -1510,7 +1547,7 @@ int main(int argc, char *argv[]) {
                         str_list static_prov_args = {0};
                         str_list link_cmd = {0};
 
-                        rc = collect_static_providers(&context, sdk_bin, provider_search,
+                        rc = collect_static_providers(&context, sdk_bin, provider_search, NULL,
                                                       &explicit_providers, uses_classlib,
                                                       is_msvc, &static_prov_args);
                         if (rc == 0) {
