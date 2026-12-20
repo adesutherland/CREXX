@@ -2,6 +2,16 @@
    rxvector still returns the Rexx-owned packedfloat class from rxfnsg; the
    former rxstats.linearfit Rexx carrier has moved into its native provider. */
 options levelb
+namespace provider_import expose packed_mean
+import rxfnsg
+import rxstats
+import rxvector
+
+packed_mean: procedure = .float
+  arg values = .packedfloat
+  return rxstats..mean(values)
 
 main: procedure = .int
+  values = rxvector..decodef32le("0000803F"x as .binary)
+  if packed_mean(values) <> 1.0 then return 1
   return 0

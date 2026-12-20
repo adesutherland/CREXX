@@ -411,7 +411,7 @@ void emit_proc(ASTNode *node, void *pl) {
                     }
                 }
                 char* type = callable_effective_return_type(node);
-                char* args = meta_narg(ast_chld(node, ARGS, 0));
+                imported_func *imported = 0;
                 char *proc_label, *proc_expose, *proc_fqn;
                 if (node->node_type == PROCEDURE) {
                     proc_expose = sym_frnm(node->symbolNode->symbol);
@@ -423,6 +423,8 @@ void emit_proc(ASTNode *node, void *pl) {
                     proc_expose = sym_frnm(node->symbolNode->symbol);
                     proc_fqn = sym_frnm(node->symbolNode->symbol);
                 }
+                src_fqfu(payload->context, 0, proc_fqn, &imported);
+                char *args = meta_import_args(ast_chld(node, ARGS, 0), imported);
                 char* buf;
                 buf = mprintf("\n%s() .expose=%s\n"
                               "   .meta \"%s\"=\"b\" \"%s\" %s() \"%s\"\n",
@@ -434,10 +436,7 @@ void emit_proc(ASTNode *node, void *pl) {
                               args
                 );
                 {
-                    imported_func *imported = 0;
-                    if (src_fqfu(payload->context, 0, proc_fqn, &imported) &&
-                        imported && imported->provider_id &&
-                        *imported->provider_id) {
+                    if (imported && imported->provider_id && *imported->provider_id) {
                         char *with_provider = mprintf(
                                 "%s   .meta \"%s\"=\".provider\" \"%s\"\n",
                                 buf, proc_fqn, imported->provider_id);

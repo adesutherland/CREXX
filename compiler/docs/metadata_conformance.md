@@ -49,6 +49,9 @@ the linker's external-archive requirements projection excludes an exact core
 catalogue match; conflicting core ids, callables or signatures are errors.
 The shared `rxsignature` equality preserves argument names/modifiers and
 normalizes only the existing RXPA whitespace and `[]`/`[*]` spellings.
+The C compiler retains class argument names as declared by native providers.
+For example, `rxstats.mean` requires `values=.packedfloat` even when the
+same consumer exports a Rexx procedure with `values=.rxfnsg..packedfloat`.
 
 Names use the existing identifier-byte spelling (letters, digits, non-ASCII
 bytes, `_ ! ? $ @ #`, with dots in qualified identities), with no leading digit.

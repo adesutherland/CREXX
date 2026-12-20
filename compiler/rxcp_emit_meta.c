@@ -772,6 +772,14 @@ void add_all_class_metadata(ASTNode* scope_node, ASTNode* output_node) {
 }
 
 char *meta_narg(ASTNode *node) {
+    return meta_import_args(node, NULL);
+}
+
+char *meta_import_args(ASTNode *node, const imported_func *imported) {
+    /* The VM matches the provider's published type names. Resolving a short
+     * RXPA class in the consumer's namespace changes that ABI. Keep the
+     * declared names while still formatting defaults, arrays and modifiers. */
+    int native = imported && imported->provider_id && *imported->provider_id;
     size_t args;
     size_t i;
     size_t buffer_len;
@@ -807,7 +815,7 @@ char *meta_narg(ASTNode *node) {
         a = ast_chdn(node, i);
         if (a->child->node_type == VARG || a->child->node_type == VARG_REFERENCE) {
             ASTNode *tnode = a->child->sibling;
-            if (node->context && tnode) {
+            if (!native && node->context && tnode) {
                 size_t dims = 0;
                 int *dim_base = 0;
                 int *dim_elements = 0;
@@ -834,7 +842,7 @@ char *meta_narg(ASTNode *node) {
         }
         else {
             Symbol *asym = a->child->symbolNode->symbol;
-            if (node->context && asym) {
+            if (!native && node->context && asym) {
                 if (asym->type == TP_REFERENCE) {
                     type[i] = metadata_reference_type_string(node->context,
                                                              asym->reference_type,

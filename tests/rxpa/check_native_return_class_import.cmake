@@ -1,5 +1,5 @@
 execute_process(
-        COMMAND "${RXC}" -i "${IMPORT_PATH}" -o "${OUTPUT_BASE}" "${SOURCE}"
+        COMMAND "${RXC}" --no-exe-import -i "${IMPORT_PATH}" -o "${OUTPUT_BASE}" "${SOURCE}"
         RESULT_VARIABLE compile_result
         OUTPUT_VARIABLE compile_output
         ERROR_VARIABLE compile_error
@@ -11,4 +11,16 @@ if(NOT compile_result EQUAL 0)
             "${compile_output}${compile_error}")
 endif()
 
-message(STATUS "PASS: RXPA native return-class metadata import completed")
+# A Rexx export names its resolved class. Each native dependency keeps
+# the spelling in the provider's registration, even in the same program.
+file(READ "${OUTPUT_BASE}.rxas" rxas)
+foreach(expected IN ITEMS
+        [=[.meta "provider_import.packed_mean"="b" ".float" packed_mean() "values=.rxfnsg..packedfloat"]=]
+        [=[.meta "rxstats.mean"="b" ".float" rxstats.mean() "values=.packedfloat"]=]
+        [=[.meta "rxvector.decodef32le"="b" ".rxfnsg..packedfloat" rxvector.decodef32le() "data=.binary"]=])
+    string(FIND "${rxas}" "${expected}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "Missing callable signature: ${expected}")
+    endif()
+endforeach()
+message(STATUS "PASS: RXPA native and Rexx class signatures")

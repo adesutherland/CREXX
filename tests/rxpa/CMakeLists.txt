@@ -165,11 +165,22 @@ crexx_register_test_prep_targets(
         TESTS rxpa_external_sdk_consumer
         TARGETS cri07_rxpa_sdk_consumer_prereqs stage-optional)
 
+# Scan both providers together, including the Rexx owner of packedfloat.
+# Keep the regression independent of any unrelated products in bin/.
+set(_return_class_root "${CMAKE_CURRENT_BINARY_DIR}/imports/return-class")
+crexx_add_import_root(rxpa_return_class_imports
+        DIRECTORY "${_return_class_root}"
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+              "$<TARGET_FILE_DIR:stats>/rxstats.rxplugin"
+              "$<TARGET_FILE_DIR:vector>/rxvector.rxplugin"
+        DEPENDS library compiler_exit_bin rxfnsg stats vector)
 add_test(
         NAME rxpa_native_return_class_import
         COMMAND ${CMAKE_COMMAND}
                 -DRXC=$<TARGET_FILE:rxc>
-                -DIMPORT_PATH=${CMAKE_BINARY_DIR}/bin
+                -DIMPORT_PATH=${_return_class_root}
                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rxpa_native_return_class_import.crexx
                 -DOUTPUT_BASE=${CMAKE_CURRENT_BINARY_DIR}/rxpa_native_return_class_import
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_native_return_class_import.cmake)
@@ -945,7 +956,10 @@ endif()
 
 
 crexx_register_test_prep_targets(
-    TESTS rxpa_native_return_class_import rcc_provider_unused_import_elided
+    TESTS rxpa_native_return_class_import
+    TARGETS rxc rxpa_return_class_imports)
+crexx_register_test_prep_targets(
+    TESTS rcc_provider_unused_import_elided
     TARGETS rxc rxas rxlink library _rcc_provider _rcc_provider_static)
 
 crexx_register_test_prep_targets(
