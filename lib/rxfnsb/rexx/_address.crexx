@@ -118,11 +118,14 @@ addressstem: interface
   next: method = .string
     arg cursor = .int
 
+/* Native ADDRESS adapters use metadata name order for standard stems,
+ * sandboxes, bindings, requests and responses. Keep declarations in that
+ * order as well, including trailing zz_ fields, for both B producers. */
 standardaddressstem: class implements .addressstem
   _key_count = .int
   _keys = .string[]
-  _values = .string[]
   _present = .int[]
+  _values = .string[]
 
   *: factory
     _key_count = 0
@@ -182,12 +185,12 @@ standardaddressstem: class implements .addressstem
     return ""
 
 addressbinding: class
-  _kind = .string
-  _internal_name = .string
   _external_alias = .string
+  _flags = .string
+  _internal_name = .string
+  _kind = .string
   _value = .string
   _value_object = .addressstem
-  _flags = .string
   zz_stem_ref = reference .addressstem
 
   *: factory
@@ -268,8 +271,8 @@ addresssandbox: interface
 standardaddresssandbox: class implements .addresssandbox
   _key_count = .int
   _keys = .string[]
-  _values = .string[]
   _present = .int[]
+  _values = .string[]
 
   *: factory
     _key_count = 0
@@ -504,15 +507,15 @@ addressredirect: class
     return
 
 addressrequest: class
-  _environment_name = .string
-  _command = .string
-  _stdin_endpoint = .addressredirect
-  _stdout_endpoint = .addressredirect
-  _stderr_endpoint = .addressredirect
   _binding_count = .int
   _bindings = .addressbinding[]
-  _sandbox = .addresssandbox
+  _command = .string
+  _environment_name = .string
   _flags = .string
+  _sandbox = .addresssandbox
+  _stderr_endpoint = .addressredirect
+  _stdin_endpoint = .addressredirect
+  _stdout_endpoint = .addressredirect
   zz_sandbox_ref = reference .addresssandbox
 
   *: factory
@@ -688,10 +691,10 @@ addressrequest: class
     return
 
 addressresponse: class
-  _rc = .int
   _condition_name = .string
   _diagnostic_count = .int
   _diagnostics = .string[]
+  _rc = .int
   _updated_binding_count = .int
   _updated_bindings = .addressbinding[]
 

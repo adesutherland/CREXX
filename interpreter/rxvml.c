@@ -2272,9 +2272,10 @@ int rxvml_discover_classes(rxvml_context* ctx, const char* ns, rxvml_class_info*
     return 0;
 }
 
-int rxvml_call_procedure_descriptor(
+static int rxvml_call_descriptor_with_alias(
     rxvml_context* ctx,
     const char* proc_descriptor,
+    const char* legacy_descriptor,
     size_t argc,
     rxvml_value** args,
     rxvml_value** response_out) {
@@ -2291,7 +2292,14 @@ int rxvml_call_procedure_descriptor(
         rxvm_link(&ctx->vm);
     }
 
+    /* Only registration has a legacy type spelling. Resolve either signature
+     * before invocation so a failing provider can never be called twice. */
     p = rxvml_resolve_descriptor_proc(ctx, proc_descriptor, &expected);
+    if (!p && legacy_descriptor) {
+        rx_sig_free(&expected);
+        ctx->last_error = NULL;
+        p = rxvml_resolve_descriptor_proc(ctx, legacy_descriptor, &expected);
+    }
     if (!p) {
         rx_sig_free(&expected);
         return -1;
@@ -2301,6 +2309,15 @@ int rxvml_call_procedure_descriptor(
     rc = rxvml_invoke_external_proc(ctx, p, expected.name, argc, args, "rxc_bridge_proc", response_out, NULL);
     rx_sig_free(&expected);
     return rc;
+}
+
+int rxvml_call_procedure_descriptor(
+    rxvml_context* ctx,
+    const char* proc_descriptor,
+    size_t argc,
+    rxvml_value** args,
+    rxvml_value** response_out) {
+    return rxvml_call_descriptor_with_alias(ctx, proc_descriptor, NULL, argc, args, response_out);
 }
 
 static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const char* name) {
@@ -2551,6 +2568,7 @@ int rxvml_call_factory_descriptor(
 static int rxvml_call_int_procedure_descriptor(
     rxvml_context* ctx,
     const char* proc_descriptor,
+    const char* legacy_descriptor,
     size_t argc,
     rxvml_value** args,
     int* out_rc) {
@@ -2560,7 +2578,7 @@ static int rxvml_call_int_procedure_descriptor(
 
     if (!ctx || !proc_descriptor) return -1;
 
-    if (rxvml_call_procedure_descriptor(ctx, proc_descriptor, argc, args, &response) != 0) {
+    if (rxvml_call_descriptor_with_alias(ctx, proc_descriptor, legacy_descriptor, argc, args, &response) != 0) {
         return -1;
     }
 
@@ -2610,6 +2628,7 @@ int rxvml_address_register_environment(
 
     if (rxvml_call_int_procedure_descriptor(
             ctx,
+            "rxsig1|_rxsysb._register_address_environment|.int|env_name=.string,env_obj=._rxsysb..addressenvironment",
             "rxsig1|_rxsysb._register_address_environment|.int|env_name=.string,env_obj=.addressenvironment",
             2,
             args,
@@ -2653,6 +2672,7 @@ static int rxvml_address_register_callbacks(
     if (rxvml_call_int_procedure_descriptor(
             ctx,
             "rxsig1|_rxsysb._enable_native_address_environment|.int|",
+            NULL,
             0,
             NULL,
             &enable_rc) != 0 ||
@@ -2774,6 +2794,7 @@ int rxvml_address_set_environment(
     if (rxvml_call_int_procedure_descriptor(
             ctx,
             "rxsig1|_rxsysb._set_address_environment|.int|env_name=.string",
+            NULL,
             1,
             args,
             &rc_value) != 0) {

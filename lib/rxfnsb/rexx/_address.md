@@ -35,7 +35,12 @@ and append a newline after each input string or array element.
 
 The request/response, binding, standard sandbox, and standard stem class
 attribute order is part of the native VM bridge ABI in `interpreter/rxvml.c`.
-Do not reorder or insert attributes without changing and testing that bridge.
+Keep the declarations in metadata name order, with the extension fields
+last. The C compiler sorts by name and the promoted Level B compiler uses
+declaration order. Both must produce the same slots for existing callers.
+The native trampolines borrow the request and expose the response so callback
+writes reach the caller. Registration accepts both the fully qualified
+environment type and the older short spelling. It invokes the provider once.
 Stem writeback uses an exposed destination. Pass an `.addressstem` variable
 to `_address_apply_response_stem` or the original `.addressrequest` variable
 to `_address_apply_response_request_stem` so updates reach the caller.

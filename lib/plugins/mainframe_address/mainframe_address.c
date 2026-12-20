@@ -151,7 +151,7 @@ ADDFACTORYPROC(make_environment,"rxmainframe.environment",".rxmainframe..environ
 ADDMATCHPROC(match_environment,"rxmainframe.environment","env_name=.string");
 ADDMETHODPROC(environment_name,"rxmainframe.environment","environment_name",".string","");
 ADDMETHODPROC(environment_id,"rxmainframe.environment","environment_id",".string","");
-ADDMETHODPROC(execute_environment,"rxmainframe.environment","execute","._rxsysb..addressresponse","request=.addressrequest");
+ADDMETHODPROC(execute_environment,"rxmainframe.environment","execute","._rxsysb..addressresponse","request=._rxsysb..addressrequest");
 ENDLOADFUNCS
 #if defined(CREXX_VM_SINGLE_THREADED)
 void crexx_mainframe_address_init(void) {

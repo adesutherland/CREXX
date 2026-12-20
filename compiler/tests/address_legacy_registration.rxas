@@ -1,0 +1,6 @@
+/* Earlier ADDRESS registration metadata used the unqualified type.
+ * Return a distinctive application status without dereferencing the object. */
+.globals=0
+_register_address_environment() .locals=0 .expose=_rxsysb._register_address_environment
+    .meta "_rxsysb._register_address_environment"="b" ".int" _register_address_environment() "env_name=.string,env_obj=.addressenvironment"
+    ret 37

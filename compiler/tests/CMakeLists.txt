@@ -8763,7 +8763,16 @@ add_dependencies(test_bridge stub_plugin_bin library)
 add_executable(test_address_bridge src/test_address_bridge.c)
 target_link_libraries(test_address_bridge PRIVATE rxvml rxpashim)
 target_include_directories(test_address_bridge PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+crexx_add_tool_command(
+        OUTPUT address_legacy_registration.rxbin
+        COMMAND $<TARGET_FILE:rxas> -o address_legacy_registration
+                ${CMAKE_CURRENT_SOURCE_DIR}/address_legacy_registration.rxas
+        DEPENDS rxas ${CMAKE_CURRENT_SOURCE_DIR}/address_legacy_registration.rxas
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_custom_target(address_legacy_registration_bin DEPENDS address_legacy_registration.rxbin)
+add_dependencies(test_address_bridge address_legacy_registration_bin)
 target_compile_definitions(test_address_bridge PRIVATE
+        CREXX_TEST_LEGACY_REGISTRATION="${CMAKE_CURRENT_BINARY_DIR}/address_legacy_registration.rxbin"
         CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_TEST_CMS_ADDRESS_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_cms_provider.rxbin"
         CREXX_TEST_CMS_ADDRESS_HOST_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_cms_host.rxbin")
