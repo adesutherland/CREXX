@@ -12,6 +12,7 @@ import rexxclassicbiflength
 import rexxclassicbifnumeric
 import rexxclassicbifstream
 import rexxclassicconfig
+import rexxclassichostprotocol
 import rexxdostate
 import rexxclassicconditionevent
 

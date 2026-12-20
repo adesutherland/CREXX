@@ -69,6 +69,16 @@
 #include <errno.h>
 #include "crexxpa.h"
 
+#ifndef DECL_ONLY
+/* Publish provider identity for VM autoload and native archive selection while
+ * retaining the legacy process-serialized handle table capability (0u). */
+static uint32_t rx_keyaccess_capabilities(const char *procedure_name) {
+    (void)procedure_name;
+    return 0u;
+}
+RXPA_PLUGIN_PROCEDURE_CAPABILITIES(rx_keyaccess_capabilities)
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>

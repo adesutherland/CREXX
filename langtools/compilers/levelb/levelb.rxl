@@ -34,16 +34,20 @@ comma: token = 27
 matchword: token = 28
 
 notes: comments nested "/*" "*/"
-scan: lexer input utf8bytes
+scan: lexer input utf8
   digit: charset = U+0030 to U+0039
   hexdigit: charset = U+0030 to U+0039 | U+0041 to U+0046 | U+0061 to U+0066
-  letter: charset = U+0041 to U+005A | U+0061 to U+007A | U+005F | U+0021 | U+0023 | U+0024 | U+0040 | U+0080 to U+00FF
-  hspace: charset = U+0009 | U+0020
+  ascii_start: charset = U+0041 to U+005A | U+0061 to U+007A | '_'
+  ascii_cont: charset = ascii_start | digit
+  idstart: charset = unicode.gc.L | '_' | '!' | '#' | '$' | '@'
+  idcont: charset = idstart | digit | '?'
+  hspace: charset = unicode.gc.Zs | U+0009 | U+000B | U+000C
   newline: charset = U+000A | U+000D
-  sq: charset = U+0020 to U+0026 | U+0028 to U+00FF | U+0009
-  dq: charset = U+0020 to U+0021 | U+0023 to U+00FF | U+0009
-  name: pattern = letter (letter | digit | "?")*
-  qualified: pattern = name ((".." | "::") name)*
+  sq: charset = scalar except (U+000A | U+000D | "'")
+  dq: charset = scalar except (U+000A | U+000D | '"')
+  ascii_name: pattern = ascii_start ascii_cont*
+  name: pattern = idstart idcont*
+  qualified: pattern = idstart (idcont | (".." | "::") idstart)*
   numeric: pattern = (digit+ ("." digit*)? | "." digit+) (("e" | "E") ("+" | "-")? digit+)?
   whitespace: rule = hspace+ then skip
   numeric.literal: rule = numeric ("d" | "D")? then emit number
@@ -51,8 +55,8 @@ scan: lexer input utf8bytes
   name.literal: rule = qualified then emit identifier
   presence.literal: rule = "?" name then emit presence
   type.literal: rule = "." qualified then emit typename
-  single.literal: rule = "'" (sq | "''")* "'" ("x" | "X" | "b" | "B")? then emit string
-  double.literal: rule = '"' (dq | '""')* '"' ("x" | "X" | "b" | "B")? then emit string
+  single.literal: rule = "'" (sq | "''")* "'" then emit string
+  double.literal: rule = '"' (dq | '""')* '"' then emit string
   terminator: rule = (newline | ";") then emit separator
   paren: rule = "(" then emit opening
   endparen: rule = ")" then emit closing
@@ -61,7 +65,7 @@ scan: lexer input utf8bytes
   label: rule = ":" then emit colon
   assignment: rule = "=" then emit assign
   delimiter: rule = "," then emit comma
-  intrinsic: rule = "<" name (".." name)? ">" then emit operator
+  intrinsic: rule = "<" ascii_name (".." ascii_name)? ">" then emit operator
   arithmetic: rule = ("+" | "-" | "*" | "/" | "%" | "//" | "**") then emit operator
   comparison: rule = ("==" | "\==" | "\=" | "<>" | "><" | "<" | ">" | "<=" | ">=" | "<<" | ">>" | "<<=" | ">>=" | "\<" | "\>") then emit operator
   logical: rule = ("&" | "|" | "&&" | "\" | "||") then emit operator

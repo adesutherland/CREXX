@@ -538,6 +538,7 @@ rexxscriptcoreevaluator: class
     if fileid = 0 then return 0
     line = args[2].asString()
     nl = '0a'x
+    rc = 0
     assembler fwrite fileid,line
     assembler fwrite fileid,nl
     assembler fflush rc,fileid

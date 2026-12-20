@@ -82,6 +82,7 @@ set(_research_products
 set(_core_commands
     crexx
     rxc
+    rxc-b
     rxc-c
     llrexx
     rxas
@@ -109,6 +110,7 @@ set(_core_bytecode
     library
     classlib
     classlib_native
+    llbcompiler
     rxfnsc
     llctarget
     llrexx

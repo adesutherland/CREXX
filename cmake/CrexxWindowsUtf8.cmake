@@ -9,7 +9,7 @@ if(WIN32)
             PROPERTIES OBJECT_DEPENDS "${_crexx_utf8_manifest}")
     endif()
     foreach(_crexx_utf8_tool IN ITEMS
-            rxc rxc-boot rxc-c rxc-c-legacy llrexx rxas rxlink rxdas rxdb rxpp rxseq
+            rxc rxc-b rxc-legacy rxc-boot rxc-c rxc-c-legacy llrexx rxas rxlink rxdas rxdb rxpp rxseq
             rxbvm rxtvm rxvme rxbvme crexxsaa_tool
             rxbvm_instrumented rxtvm_instrumented)
         if(TARGET "${_crexx_utf8_tool}")

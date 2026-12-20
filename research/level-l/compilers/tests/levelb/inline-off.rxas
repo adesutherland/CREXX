@@ -1,5 +1,5 @@
-/* -n retains the two calls. The preserved value is marked for copy.
- * The exposed actual carries no value flag and remains live. */
+/* -n retains the two calls. Both preserved and exposed actuals carry REGTP_VAL
+ * (256, clearing REGTP_NOTSYM=512 without clearing library/user status bands). */
 .globals=0
 main() .locals=2
    load r0,10
@@ -9,7 +9,7 @@ main() .locals=2
    say r1
    itos r0
    say r0
-   setflags r0,0
+   setflags r0,256
    call1 r1,bump(),r0
    itos r1
    say r1

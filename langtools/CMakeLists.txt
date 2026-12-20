@@ -162,6 +162,7 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
     DEPENDS "${_ll_root}/verified.stamp")
   target_link_libraries(rxlang rxvml rxpashim)
   add_dependencies(rxlang rxlanglib)
+  crexx_add_staged_subdirectory(compilers/levelb "${CMAKE_CURRENT_BINARY_DIR}/stage1-levelb")
 endif()
 
 if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)

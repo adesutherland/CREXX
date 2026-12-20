@@ -4180,12 +4180,48 @@ newMacros:  procedure=.string expose handler_lines handler_line_store handler_or
    _module=rxmodule
    handler_error=''
    handler_error_line=0
-   if pos(' maclog',cflags)>0 then do
-       REXXSCRIPT inparms' 'instructionSet EXPOSE _sysndx, _macro_calls, _file, _module, _date, _time, _macro, _mline, _mlino, _mcalls, handler_lines, handler_error, handler_error_line OUTPUT out RESULT result debug
+   __rs_debug = 0
+   if pos(' maclog',cflags)>0 then __rs_debug = 1
+   __rs_names = .string[]
+   __rs_values = .string[]
+   __rs_names[1] = '_sysndx'; __rs_values[1] = _sysndx
+   __rs_names[2] = '_macro_calls'; __rs_values[2] = _macro_calls
+   __rs_names[3] = '_file'; __rs_values[3] = _file
+   __rs_names[4] = '_module'; __rs_values[4] = _module
+   __rs_names[5] = '_date'; __rs_values[5] = _date
+   __rs_names[6] = '_time'; __rs_values[6] = _time
+   __rs_names[7] = '_macro'; __rs_values[7] = _macro
+   __rs_names[8] = '_mline'; __rs_values[8] = _mline
+   __rs_names[9] = '_mlino'; __rs_values[9] = _mlino
+   __rs_names[10] = '_mcalls'; __rs_values[10] = _mcalls
+   __rs_names[11] = 'handler_lines.0'; __rs_values[11] = handler_lines[0]
+   __rs_pos = 11
+   do __rs_idx = 1 to handler_lines[0]
+      __rs_pos = __rs_pos + 1
+      __rs_names[__rs_pos] = 'handler_lines.' || __rs_idx
+      __rs_values[__rs_pos] = handler_lines[__rs_idx]
    end
-   else do
-      REXXSCRIPT inparms' 'instructionSet EXPOSE _sysndx, _macro_calls, _file, _module, _date, _time, _macro, _mline, _mlino, _mcalls, handler_lines, handler_error, handler_error_line OUTPUT out RESULT result /* DEBUG */
+   __rs_pos = __rs_pos + 1; __rs_names[__rs_pos] = 'handler_error'; __rs_values[__rs_pos] = handler_error
+   __rs_pos = __rs_pos + 1; __rs_names[__rs_pos] = 'handler_error_line'; __rs_values[__rs_pos] = handler_error_line
+   result = rexxscript..rexxscript_evaluate_exposed(inparms' 'instructionSet, __rs_names, __rs_values, __rs_debug)
+   _sysndx = rexxscript..rexxscript_value('_sysndx')
+   _macro_calls = rexxscript..rexxscript_value('_macro_calls')
+   _file = rexxscript..rexxscript_value('_file')
+   _module = rexxscript..rexxscript_value('_module')
+   _date = rexxscript..rexxscript_value('_date')
+   _time = rexxscript..rexxscript_value('_time')
+   _macro = rexxscript..rexxscript_value('_macro')
+   _mline = rexxscript..rexxscript_value('_mline')
+   _mlino = rexxscript..rexxscript_value('_mlino')
+   _mcalls = rexxscript..rexxscript_value('_mcalls')
+   assembler SETATTRS handler_lines,0
+   __rs_count = rexxscript..rexxscript_value('handler_lines.0') + 0
+   do __rs_idx = 1 to __rs_count
+      handler_lines[__rs_idx] = rexxscript..rexxscript_value('handler_lines.' || __rs_idx)
    end
+   handler_error = rexxscript..rexxscript_value('handler_error')
+   handler_error_line = rexxscript..rexxscript_value('handler_error_line')
+   out = rexxscript..rexxscript_output()
    script_error=.int
    script_error=0
    if result[1]='OK' then nop
@@ -4336,7 +4372,7 @@ add_section: procedure
    if section_name='' then return
    section_line=substr(rest,separator+1)
    call rxqueue 'SETX',section_name
-   QUEUE section_line
+   call queue section_line
 return
 
 

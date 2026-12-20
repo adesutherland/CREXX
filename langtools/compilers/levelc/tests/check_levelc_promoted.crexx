@@ -5,6 +5,7 @@ import _rxsysb
 import rxfs
 import llcparse
 import llsrcmap
+import llcore
 
 check: procedure = .void expose checks failures
   arg ok = .int, label = .string

@@ -390,7 +390,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_test(NAME rrxas_fast_scaling_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DDRIVER=${_scaling_driver}-linked.rxbin"
     "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXFS=${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
-    "-DLLBSYMBOLS=${CMAKE_BINARY_DIR}/research/level-l/compilers/levelb/opt/llbsymbols.rxas"
+    "-DLLBSYMBOLS=${CMAKE_BINARY_DIR}/langtools/compilers/levelb/opt/llbsymbols.rxas"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast/scaling"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-scaling.cmake")
   set_tests_properties(rrxas_fast_scaling_rxbvm PROPERTIES

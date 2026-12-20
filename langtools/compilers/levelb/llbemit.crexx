@@ -9,6 +9,7 @@ import llrxas
 import llrxascatalog
 import llrxastext
 import llsource
+import llsrcmap
 import lllimits
 
 /** The frontend records each extension's typed operand roles once. Its site
@@ -59,6 +60,8 @@ selector: class
   _out = .llir..writer
   _source = .binary
   _positions = .llsource..index
+  _srcmap = reference .llsrcmap..prepared
+  _hasmap = .int
   _file = .string
   _work = .int
   _maxwork = .int
@@ -236,6 +239,15 @@ selector: class
     _work = _work+n
     return 1
 
+  setmap: method = .void
+    arg map = reference .llsrcmap..prepared
+    m = dereference map
+    if m.active() then do
+      _srcmap = map
+      _hasmap = 1
+    end
+    return
+
   /** Return only a complete allocation-checked module. The graph and its
    * index stay alive throughout this call. No borrowed result is published. */
   render: method = .llir..output
@@ -394,6 +406,18 @@ selector: class
     _origin = src.id()
     if _origin = 0 | _origin = _lastorigin then return
     _lastorigin = _origin; _offset = src.first()
+    if _hasmap then do
+      m = dereference _srcmap
+      loc = m.location(_offset,src.last())
+      if loc.valid() then do
+        flags = 17
+        if src.kind() == 'derived' then flags = 34
+        if src.kind() == 'composite' then flags = 65
+        _anchor = _anchor+1
+        call record('.srcstep',_anchor || ' 0 ' || flags llrxastext..quote(loc.filename() as .binary) loc.line() loc.column() loc.endcolumn() llrxastext..quote(loc.text() as .binary))
+        return
+      end
+    end
     p = _positions.position(_offset)
     if p.error() \== '' then do; call fail(p.error()); return; end
     endp = _positions.position(min(src.last(),p.last()))
@@ -414,6 +438,7 @@ selector: class
       when 'b.text' then return 'scopy'
       when 'b.float' then return 'fcopy'
       when 'b.decimal' then return 'dcopy'
+      when 'b.binary' then return 'bcopy'
       otherwise return 'copy'
     end
     return 'copy'
@@ -938,7 +963,10 @@ selector: class
             call record('link',cell || ',' || orig)
             linked[i] = 1; reg = cell
           end
-          if (\lean) | isopt then call record('setflags',reg || ',0')
+          /* Set REGTP_VAL (256) so RXFLAGS_PUBLIC_WRITE clears REGTP_NOTSYM (512)
+           * in RXFLAG_COMPILER_ABI_MASK while preserving RXFLAG_LIBRARY_MASK and
+           * RXFLAG_USER_MASK on exposed/receiver registers (rxflags.h). */
+          if (\lean) | isopt then call record('setflags',reg || ',256')
         end
       end
       if \window then args = args || ',' || reg
@@ -1020,9 +1048,9 @@ selector: class
         else call record('ret')
       end
       when code = 8 then do
-        /* A supplied exposed formal is a real symbol, without VAL. An
-         * omitted position is NOTSYM alone. Value arguments use VAL for
-         * presence regardless of whether their cell is disposable. */
+        /* A supplied exposed formal carries REGTP_VAL (256) without NOTSYM (512),
+         * preserving library/user register status bands. An omitted position is
+         * NOTSYM (512) alone. */
         ordinal = arena.get(3,id,12)
         if _refowner[ordinal] = _currentfn then do
           call record('getflags',dest || ',a' || ordinal || ',512')

@@ -1337,6 +1337,7 @@ source_inventory: procedure = .generation_inventory
   rex_count = .int
   empty_arr = .string[]
   lib_dep = .string[]
+  llb_gram = .string[]
   rxas_gram = .string[]
   names = .string[]
   members = .string[]
@@ -1447,17 +1448,22 @@ source_inventory: procedure = .generation_inventory
     return inv
   end
 
-  special_key = add_special_unit(inv, 'llrxc-b', 'llbgrammar', compilers || '/levelb/levelb.rxl', empty_arr, empty_arr, ord_keys, ord_vals, ord_count)
+  llb_gram[1] = '--limit'
+  llb_gram[2] = 'dfa.states=16384'
+  llb_gram[3] = '--lexer-workers'
+  llb_gram[4] = '4'
+  special_key = add_special_unit(inv, 'llrxc-b', 'llbgrammar', langtools || '/compilers/levelb/levelb.rxl', empty_arr, llb_gram, ord_keys, ord_vals, ord_count)
 
   call arraydrop names
   names[1] = 'llscalar'
+  names[2] = 'llsrcmap'
   call queue_rex_sources root, 'llrxc-b', langtools || '/compilers/common', names, 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
     return inv
   end
 
-  call queue_rex_directory root, 'llrxc-b', compilers || '/levelb', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
+  call queue_rex_directory root, 'llrxc-b', langtools || '/compilers/levelb', 'ordinary', ord_keys, ord_vals, ord_count, rex_comp, rex_name, rex_src, rex_var, rex_imp_starts, rex_imp_counts, rex_imp_items, rex_imp_total, rex_count, members, err
   if err <> '' then do
     call inv.fail(err)
     return inv

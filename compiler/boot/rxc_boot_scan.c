@@ -511,7 +511,8 @@ int rxc_boot_scan(RxcUnit *u) {
                 rxc_unit_fail_offset(u, start, "SYNTAX: unterminated string literal");
                 return 0;
             }
-            if (at < len && (s[at] == 'x' || s[at] == 'X' || s[at] == 'b' || s[at] == 'B')) {
+            if (at < len && (s[at] == 'x' || s[at] == 'X' || s[at] == 'b' || s[at] == 'B') &&
+                (at + 1u >= len || (!rxc_is_id_cont(s[at + 1u]) && s[at + 1u] != '.'))) {
                 at++;
             }
             raw_push(&raw, 3, start, at);

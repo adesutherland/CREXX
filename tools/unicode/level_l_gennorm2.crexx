@@ -5,6 +5,7 @@ options levelb
 namespace level_l_gennorm2 expose level_l_gennorm2_lex level_l_gennorm2_status level_l_gennorm2_error_offset level_l_gennorm2_error_message level_l_gennorm2_token_count level_l_gennorm2_token_kind level_l_gennorm2_token_start level_l_gennorm2_token_length level_l_gennorm2_token_name
 import rxfnsb
 import gennorm2_language
+import llcore
 import lllanguage
 
 /** Preserve the existing packed 12-byte token ABI for the Unicode parser.

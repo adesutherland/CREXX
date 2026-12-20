@@ -565,7 +565,7 @@ match_table_label_at: procedure = .int
   return 0
 
 register_jtable_declaration: procedure = .void
-  arg code = .string, tables = .str_map
+  arg code = .string, expose tables = .str_map
   raw = .binary; n = .int; i = .int; plen = .int; hend = .int; hex_id = .string
   raw = code as .binary
   n = <blen>(raw)
@@ -856,7 +856,7 @@ strip_aka_comments: procedure = .string
   return out as .string
 
 collect_task_seals: procedure = .void
-  arg lines = .string[], seals = .str_map
+  arg lines = .string[], expose seals = .str_map
   i = .int; line = .string; hex_blob = .string
   call seals.clear()
   do i = 1 to lines[0]

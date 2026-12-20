@@ -117,7 +117,7 @@
         _at = _at + 1; call result.add(0,55295); call result.add(57344,1114111)
       end
       when _kind[_at] = 'symbol' then do
-        if left(lower(_text[_at]),8) = 'unicode.' & index(_text[_at]) = 0 then do
+        if left(rxfnsb..lower(_text[_at]),8) = 'unicode.' & index(_text[_at]) = 0 then do
           result = property(_text[_at],_at); _at = _at + 1
         end
         else do

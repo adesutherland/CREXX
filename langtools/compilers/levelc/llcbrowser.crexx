@@ -4,6 +4,7 @@ namespace llcbrowser expose run
 import rxfnsb
 import llcdynamic
 import rexxclassichost
+import rexxvalue
 
 /**
  * Execute valid UTF-8 source as an ordinary Classic COMMAND program.

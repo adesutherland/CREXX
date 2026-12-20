@@ -27,7 +27,7 @@ endfunction()
 # directly in DEPENDS *also* makes every relink invalidate all its products.
 # For bytecode producers depend on the tool's semantic inputs instead. Keep
 # the target dependency as well, including for commands launched by a script.
-set(_crexx_build_tools rxc rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
+set(_crexx_build_tools rxc rxc-boot rxc-b rxc-legacy rxc-c rxas rxas-boot rxlink rxdas rxcpack rxbvm rxtvm
     rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
@@ -40,6 +40,11 @@ function(crexx_resolve_producer result tool)
     endif()
     if(CREXX_BOOTSTRAP_PRODUCERS AND tool STREQUAL "rxas")
         set(tool rxas-boot)
+    endif()
+    if(CREXX_BOOTSTRAP_PRODUCERS AND tool STREQUAL "rxc")
+        if(TARGET rxc-boot AND (NOT TARGET "crexx-host-rxc" OR TARGET "crexx-host-rxc-boot"))
+            set(tool rxc-boot)
+        endif()
     endif()
     # Component producers load plugins from their own instrumented build.
     # A normal host cannot start ASan during dlopen, and its Forge would

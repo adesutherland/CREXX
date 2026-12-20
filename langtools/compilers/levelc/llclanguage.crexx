@@ -5,6 +5,8 @@ import rxfnsb
 import llcgrammar
 import lllanguage
 import llcore
+import llmunch
+import lllr
 
 /** Each mutable module overlay owns one stable definition. Construction is
  * deferred until first use; only a completely checked local value is published.

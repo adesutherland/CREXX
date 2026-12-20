@@ -1,8 +1,9 @@
-/* Supplied exposed n is an addressable symbol. The absent parameter is a temporary and not a value. */
+/* Supplied exposed n carries REGTP_VAL (256, clearing NOTSYM=512 while preserving
+ * library/user status bands). The absent parameter carries NOTSYM (512) alone. */
 .globals=0
 main() .locals=3
   load r0,11
-  setflags r0,0
+  setflags r0,256
   call1 r1,bump(),r0
   itos r1
   say r1

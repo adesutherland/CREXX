@@ -1,0 +1,380 @@
+/* cREXX License (MIT). Lightweight pure-Rexx compatibility dispatcher (bin/rxc).
+ * Routes Level B to sibling bin/rxc-b, Level C to sibling bin/rxc-c (or interim
+ * bin/rxc-legacy), and Level G (plus interim legacy modes until CC-STEP-05/08)
+ * to sibling bin/rxc-g when present or interim bin/rxc-legacy. */
+options levelb
+import rxfnsb
+import rxfs
+
+usage: procedure = .int
+  say 'Usage: rxc [options] source_file'
+  say 'Options:'
+  say '  -h, --help                         Help message'
+  say '  -c, --license                      Copyright & license details'
+  say '  -v, --version                      Version'
+  say '  -i dir1[;dir2...]                  Import RXBIN/contract search directories'
+  say '  -s, --source dir1[;dir2]           Source import search directories'
+  say '  -o output_stem                     Output stem or .rxas path'
+  say '  -l location                        Working location directory'
+  say '  -n                                 Disable semantic optimisation and inlining'
+  say '  -x                                 Disable compiler exits'
+  say '  --import namespace                 Inject imported namespace'
+  say '  --import-rxas                      Allow .rxas declaration scanning in -i directories'
+  say '  --no-exe-import                    Do not append executable directory to import roots'
+  say '  --level levelb|levelg|levelc       Explicit language level'
+  say '  -E UTF8                            Source text encoding'
+  say '  -dp                                Parse and validate without writing output'
+  say '  --syntaxhighlight                  Editor syntax highlighting mode'
+  say '  --import-resolution-report <file>  Write import resolution report'
+  say '  --project-dependencies <file>      Write project dependency manifest'
+  return 0
+
+is_abs_path: procedure = .int
+  arg path = .string
+  if left(path,1) == '/' | left(path,1) == '\' then return 1
+  if length(path) >= 2 & substr(path,2,1) == ':' then return 1
+  return 0
+
+resolve_input: procedure = .string
+  arg spec = .string, location = ''
+  if spec == '' then return ''
+  if rxfs..isfile(spec) then return spec
+  slash = max(lastpos('/',spec),lastpos('\',spec))
+  dot = lastpos('.',spec)
+  hasext = dot > slash + 1
+  if \hasext then do
+    if rxfs..isfile(spec || '.crexx') then return spec || '.crexx'
+    if rxfs..isfile(spec || '.rexx') then return spec || '.rexx'
+  end
+  if location \== '' & \is_abs_path(spec) then do
+    base = location || '/' || spec
+    if rxfs..isfile(base) then return base
+    if \hasext then do
+      if rxfs..isfile(base || '.crexx') then return base || '.crexx'
+      if rxfs..isfile(base || '.rexx') then return base || '.rexx'
+    end
+  end
+  return ''
+
+default_output: procedure = .string
+  arg sourcefile = .string, outspec = '', location = ''
+  dest = outspec
+  if dest == '' then do
+    slash = max(lastpos('/',sourcefile),lastpos('\',sourcefile))
+    dot = lastpos('.',sourcefile)
+    if dot > slash + 1 then dest = left(sourcefile,dot-1)
+    else dest = sourcefile
+    if location \== '' & slash = 0 then dest = location || '/' || dest
+  end
+  else if location \== '' & \is_abs_path(dest) & pos('/',dest) = 0 & pos('\',dest) = 0 then do
+    dest = location || '/' || dest
+  end
+  if lower(right(dest,5)) \== '.rxas' then dest = dest || '.rxas'
+  return dest
+
+peek_level: procedure = .string
+  arg expose raw = .binary, filename = ''
+  n = <blen>(raw)
+  if n > 0 then do
+    cap = n
+    if cap > 8192 then cap = 8192
+    text = (<at..binary>(0,cap) raw) as .string
+    if pos('@',text) > 0 then do
+      clean = ''; idx = 1; tlen = length(text)
+      do while idx <= tlen
+        ch = substr(text,idx,1)
+        if ch == '@' then do
+          if idx < tlen & substr(text,idx+1,1) == '@' then do
+            clean = clean || '@'; idx = idx+2; iterate
+          end
+          if idx < tlen & substr(text,idx+1,1) == '[' then do
+            closeb = pos(']',text,idx+2)
+            if closeb > 0 then do; idx = closeb+1; iterate; end
+          end
+        end
+        clean = clean || ch
+        idx = idx+1
+      end
+      text = clean
+    end
+    do forever
+      cstart = pos('/*',text)
+      if cstart = 0 then leave
+      cend = pos('*/',text,cstart+2)
+      if cend = 0 then do; text = left(text,cstart-1); leave; end
+      text = left(text,cstart-1) || ' ' || substr(text,cend+2)
+    end
+    posline = 1; tlen = length(text)
+    do while posline <= tlen
+      nl = pos('0a'x,text,posline)
+      if nl = 0 then nl = tlen+1
+      line = substr(text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      line = strip(translate(line,' ','09'x))
+      if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+      semi = pos(';',line)
+      if semi > 0 then line = strip(left(line,semi-1))
+      low = lower(line)
+      if word(low,1) == 'options' then do
+        do w = 2 to words(low)
+          opt = word(low,w)
+          if left(opt,1) == '#' | left(opt,2) == '--' | left(opt,2) == '//' then leave
+          if opt == 'levelb' then return 'b'
+          if opt == 'levelg' then return 'g'
+          if opt == 'levelc' | opt == 'classic' then return 'c'
+          if left(opt,5) == 'level' then return 'b'
+        end
+      end
+      leave
+    end
+  end
+  if filename \== '' then return 'c'
+  return ''
+
+has_explicit_llctarget: procedure = .int
+  arg argv_ref = reference .string[]
+  argv = dereference argv_ref
+  i = 1
+  do while i <= argv[0]
+    if argv[i] == '-i' & i+1 <= argv[0] then do
+      i = i+1; roots = argv[i]; first = 1
+      do while first <= length(roots)
+        last = pos(';',roots,first)
+        if last = 0 then last = length(roots)+1
+        dir = substr(roots,first,last-first); first = last+1
+        if dir \== '' & rxfs..isfile(dir || '/llctarget.rxbin') then return 1
+      end
+    end
+    i = i+1
+  end
+  return 0
+
+sibling_tool: procedure = .string
+  arg stem = .string
+  exedir = ''
+  do
+    exedir = rxfs..loadpath()
+  on signal
+    exedir = ''
+  end
+  if exedir \== '' then do
+    cand = exedir || '/' || stem
+    if rxfs..isfile(cand) then return cand
+    if rxfs..isfile(cand || '.exe') then return cand || '.exe'
+  end
+  return ''
+
+spawn_tool: procedure = .int
+  arg toolpath = .string, args_ref = reference .string[]
+  args = dereference args_ref
+  cmdargv = .string[]
+  cmdargv[1] = toolpath
+  do i = 1 to args[0]
+    cmdargv[i+1] = args[i]
+  end
+  address crexx 'run :cmdargv[]'
+  return rc
+
+forward_levelc: procedure = .int
+  arg toolpath = .string, argv_ref = reference .string[]
+  argv = dereference argv_ref
+  cargs = .string[]
+  artifacts = ''; outspec = ''; location = ''; sourcefile = ''
+  noexe = 0; optimise = 1
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    select
+      when opt == '-n' then optimise = 0
+      when opt == '-x' then nop
+      when opt == '--no-exe-import' then noexe = 1
+      when opt == '--autoload' | opt == '--no-autoload' | opt == '--no-localisation' | opt == '--no-localization' then nop
+      when left(opt,2) == '-d' & opt \== '--diagnostics' & opt \== '--diagnostic-locale' then nop
+      when opt == '-i' then do
+        if i+1 > argv[0] then return 2
+        i = i+1
+        if argv[i] \== '' then do
+          if artifacts \== '' then artifacts = artifacts || ';'
+          artifacts = artifacts || argv[i]
+        end
+      end
+      when opt == '-o' then do
+        if i+1 > argv[0] then return 2
+        i = i+1; outspec = argv[i]
+      end
+      when opt == '-l' then do
+        if i+1 > argv[0] then return 2
+        i = i+1; location = argv[i]
+      end
+      when opt == '--level' | opt == '-E' | opt == '-e' | opt == '--diagnostics' | opt == '--diagnostic-locale' then do
+        if i+1 > argv[0] then return 2
+        i = i+1
+      end
+      when opt == '--provider' | opt == '--native' | opt == '--executable' then do
+        if i+2 > argv[0] then return 2
+        cargs[cargs[0]+1] = opt
+        cargs[cargs[0]+1] = argv[i+1]
+        cargs[cargs[0]+1] = argv[i+2]
+        i = i+2
+      end
+      when opt == '--routine' | opt == '--host' then do
+        if i+1 > argv[0] then return 2
+        cargs[cargs[0]+1] = opt
+        cargs[cargs[0]+1] = argv[i+1]
+        i = i+1
+      end
+      when left(opt,1) == '-' then do
+        cargs[cargs[0]+1] = opt
+      end
+      otherwise sourcefile = opt
+    end
+    i = i+1
+  end
+  if sourcefile == '' then return 2
+  resolved = resolve_input(sourcefile,location)
+  if resolved == '' then resolved = sourcefile
+  if \noexe then do
+    do
+      exedir = rxfs..loadpath()
+      if exedir \== '' then do
+        if artifacts \== '' then artifacts = artifacts || ';'
+        artifacts = artifacts || exedir
+      end
+    on signal
+      nop
+    end
+  end
+  if artifacts == '' then artifacts = '.'
+  outpath = default_output(resolved,outspec,location)
+  finalargs = .string[]
+  if \optimise then finalargs[finalargs[0]+1] = '-n'
+  finalargs[finalargs[0]+1] = '-i'
+  finalargs[finalargs[0]+1] = artifacts
+  finalargs[finalargs[0]+1] = '-o'
+  finalargs[finalargs[0]+1] = outpath
+  do k = 1 to cargs[0]
+    finalargs[finalargs[0]+1] = cargs[k]
+  end
+  finalargs[finalargs[0]+1] = resolved
+  return spawn_tool(toolpath,reference finalargs)
+
+main: procedure = .int
+  arg argv = .string[]
+  explicitlevel = ''; location = ''; sourcefile = ''
+  noexits = 0; needlegacy = 0; ishelp = 0; isver = 0; islic = 0
+
+  i = 1
+  do while i <= argv[0]
+    opt = argv[i]
+    select
+      when opt == '-h' | opt == '-?' | opt == '--help' then ishelp = 1
+      when opt == '-v' | opt == '--version' then isver = 1
+      when opt == '-c' | opt == '--license' then islic = 1
+      when opt == '-x' then noexits = 1
+      when opt == '--syntaxhighlight' | opt == '--parser' | opt == '--port' | opt == '--levelc-routine' | opt == '--check-project-dependencies' then needlegacy = 1
+      when opt == '--project-dependencies' | opt == '--import-resolution-report' then do
+        needlegacy = 1; i = i+1
+      end
+      when opt == '--level' then do
+        if i+1 <= argv[0] then do
+          i = i+1
+          lvl = lower(argv[i])
+          if lvl == 'b' | lvl == 'levelb' then explicitlevel = 'b'
+          else if lvl == 'g' | lvl == 'levelg' then explicitlevel = 'g'
+          else if lvl == 'c' | lvl == 'levelc' | lvl == 'classic' then explicitlevel = 'c'
+          else explicitlevel = lvl
+        end
+      end
+      when opt == '-l' then do
+        if i+1 <= argv[0] then do; i = i+1; location = argv[i]; end
+      end
+      when opt == '--diagnostics' then do
+        if i+1 <= argv[0] then do
+          i = i+1
+          if lower(argv[i]) == 'localized' | lower(argv[i]) == 'localised' then needlegacy = 1
+        end
+      end
+      when opt == '--diagnostic-locale' then do
+        needlegacy = 1
+        i = i+1
+      end
+      when opt == '-i' | opt == '-o' | opt == '-s' | opt == '--source' | opt == '--import' | opt == '-E' | opt == '-e' | opt == '--routine' | opt == '--host' then do
+        i = i+1
+      end
+      when opt == '--provider' | opt == '--native' | opt == '--executable' then do
+        i = i+2
+      end
+      when left(opt,1) == '-' then nop
+      otherwise do
+        if sourcefile == '' then sourcefile = opt
+      end
+    end
+    i = i+1
+  end
+
+  if ishelp then return usage()
+  if isver then do
+    say 'cREXX Pure-Rexx Compiler Dispatcher (rxc) Release 1'
+    return 0
+  end
+  if islic then do
+    say 'cREXX License (MIT)'
+    say 'Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen'
+    say 'See https://github.com/adesutherland/CREXX for project details'
+    return 0
+  end
+
+  exitmod = ''
+  envkey = 'RXCP_EXIT_MODULE'
+  assembler getenv exitmod,envkey
+  disexit = ''
+  envkey2 = 'RXCP_DISABLE_EXIT'
+  assembler getenv disexit,envkey2
+  if disexit \== '' then noexits = 1
+  if exitmod \== '' & \noexits then needlegacy = 1
+
+  if needlegacy then do
+    legacy = sibling_tool('rxc-legacy')
+    if legacy \== '' then return spawn_tool(legacy,reference argv)
+  end
+
+  targetlevel = explicitlevel
+  if targetlevel == '' & sourcefile \== '' then do
+    resolved = resolve_input(sourcefile,location)
+    if resolved \== '' then do
+      do
+        raw = readbinary(resolved)
+        targetlevel = peek_level(raw,resolved)
+      on signal
+        targetlevel = 'b'
+      end
+    end
+    else targetlevel = 'b'
+  end
+
+  if targetlevel == 'c' then do
+    rxcc = sibling_tool('rxc-c')
+    legacy = sibling_tool('rxc-legacy')
+    if rxcc \== '' & (legacy == '' | has_explicit_llctarget(reference argv)) then do
+      return forward_levelc(rxcc,reference argv)
+    end
+    if legacy \== '' then return spawn_tool(legacy,reference argv)
+    if rxcc \== '' then return forward_levelc(rxcc,reference argv)
+    say 'ERROR: Level C compiler rxc-c is unavailable'
+    return 1
+  end
+
+  if targetlevel == 'g' then do
+    rxcg = sibling_tool('rxc-g')
+    if rxcg \== '' then return spawn_tool(rxcg,reference argv)
+    legacy = sibling_tool('rxc-legacy')
+    if legacy \== '' then return spawn_tool(legacy,reference argv)
+    say 'ERROR: Level G compiler rxc-g is unavailable'
+    return 1
+  end
+
+  rxcb = sibling_tool('rxc-b')
+  if rxcb \== '' then return spawn_tool(rxcb,reference argv)
+  say 'ERROR: Level B compiler rxc-b is unavailable'
+  return 1

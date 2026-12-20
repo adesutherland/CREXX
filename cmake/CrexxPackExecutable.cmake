@@ -3,7 +3,9 @@ include_guard(GLOBAL)
 option(CREXX_FORGE_LEVEL_L_TOOLS
         "Package pure-Rexx Level L CLI executables via rxforge -O2 native AOT instead of rxcpack"
         OFF)
-option(CREXX_FORGE_DEBUG_TOOLS "Exercise native Level L tool packaging in Debug" OFF)
+option(CREXX_FORGE_DEBUG_TOOLS
+        "Package pure-Rexx Level L CLI executables via rxforge -O2 in non-sanitizer native Debug builds"
+        ON)
 option(CREXX_BOOTSTRAP_HOST_TOOLS "Build stripped native host tools when LLVM is available" OFF)
 option(CREXX_FORGE_PRODUCTION_RXAS
         "Compile production pure-Rexx rxas to native via rxforge -O2 when available"

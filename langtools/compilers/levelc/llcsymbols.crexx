@@ -5,6 +5,7 @@ import rxfnsb
 import llclanguage
 import lllanguage
 import lllimits
+import llcore
 
 /** Request-local lexical admission, independent of DO/PROCEDURE graph facts.
  * The generated immutable language is borrowed; only policies and tokens are

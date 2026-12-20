@@ -95,7 +95,7 @@ class Checks:
     def client(self, *args):
         return self.run(self.args.vm[0], '--no-autoload',
                         self.products / 'tests/levelb/llbclient.rxbin',
-                        self.products / 'products/llbcompiler.rxbin',
+                        self.bin / 'llbcompiler.rxbin',
                         self.bin / 'rxfnsl.rxbin', self.bin / 'library.rxbin', *args)
 
     def service(self):

@@ -79,7 +79,7 @@ function(ll_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers llfileoutput)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
       list(APPEND _producers fs)
-    elseif(_file STREQUAL "${_front}/llbgrammar.rxbin")
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/compilers/levelb/frontends/llbgrammar.rxbin")
       list(APPEND _producers llcompiler_b_grammar)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/frontends/llcgrammar.rxbin")
       list(APPEND _producers llcompiler_c_grammar)
@@ -87,7 +87,7 @@ function(ll_compile NAME SOURCE DIRECTORY)
       list(APPEND _producers llcompiler_g_grammar)
     elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/llcbrowser.rxbin")
       list(APPEND _producers llcbrowser)
-    elseif(_file STREQUAL "${_products}/llbcompiler.rxbin")
+    elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/bin/llbcompiler.rxbin")
       list(APPEND _producers llbcompiler)
     endif()
   endforeach()
@@ -153,13 +153,11 @@ set(_front "${CMAKE_CURRENT_BINARY_DIR}/frontends")
 set(_c_front "${CMAKE_BINARY_DIR}/langtools/compilers/levelc/frontends")
 file(MAKE_DIRECTORY "${_front}")
 foreach(_language IN LISTS _languages)
-  if(_language STREQUAL "c")
+  if(_language MATCHES "^[bc]$")
     continue()
   endif()
   set(_grammar_limits)
-  if(_language STREQUAL "b")
-    set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb/levelb.rxl")
-  elseif(_language STREQUAL "g")
+  if(_language STREQUAL "g")
     set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/typed/typed.rxl")
   endif()
   add_custom_command(OUTPUT "${_front}/ll${_language}grammar.rxbin"
@@ -192,8 +190,7 @@ foreach(_mode opt noopt)
   set(_dir "${CMAKE_CURRENT_BINARY_DIR}/backend/${_mode}")
   file(MAKE_DIRECTORY "${_dir}")
   foreach(_language IN LISTS _languages)
-    # B offers -n as a request option on a single compiler product.
-    if(_language STREQUAL "b" AND _mode STREQUAL "noopt")
+    if(_language STREQUAL "b")
       continue()
     endif()
     if(_language STREQUAL "c")
@@ -1587,7 +1584,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
   set(_flags)
   set(_client_dir "${CMAKE_CURRENT_BINARY_DIR}/tests/levelb")
   ll_compile(llbclient "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/service.crexx"
-    "${_client_dir}" ${_base} "${_products}/llbcompiler.rxbin")
+    "${_client_dir}" ${_base} "${CMAKE_BINARY_DIR}/bin/llbcompiler.rxbin")
   add_custom_target(llbclient DEPENDS "${_client_dir}/llbclient.rxbin")
   add_dependencies(llbclient ${_ll_compiled_target})
   set(_b_tests service language diagnostics witnesses scaling)
@@ -1685,13 +1682,13 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     crexx_register_test_prep_targets(TESTS llcompiler_b_factory_match TARGETS ${_b_prep})
     add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/array-wire.py"
-      --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc>
+      --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc-legacy>
       --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_array_wire PROPERTIES
       LABELS "level-l;compiler;levelb" TIMEOUT 1200
       PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
-    crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
+    crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc-legacy)
 
     set(_implicit_ns_factory_stem "${CMAKE_CURRENT_BINARY_DIR}/check_implicit_ns_factory")
     crexx_add_import_root(llcompiler_b_implicit_ns_factory_imports
@@ -1829,6 +1826,16 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       if(TARGET rxtvm)
         add_dependencies(llcompiler_b_generations_prepare rxtvm)
       endif()
+      string(TOUPPER "${CMAKE_BUILD_TYPE}" _gen_cfg_upper)
+      set(_gen_forge_flags)
+      if(TARGET rxforge AND TARGET rxvm_jit_orc AND NOT CREXX_LEVEL_L_STANDALONE
+          AND NOT CMAKE_CROSSCOMPILING AND NOT CREXX_ENABLE_ASAN
+          AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CMAKE_C_FLAGS MATCHES "fsanitize"
+          AND NOT CMAKE_C_FLAGS_${_gen_cfg_upper} MATCHES "fsanitize")
+        set(_gen_forge_flags --forge-tools)
+        add_dependencies(llcompiler_b_generations_prepare
+          rxforge rxvm_jit_orc rxvml rxpashim fs_static rxlang rxc-b rxas rxlink)
+      endif()
     endif()
     if(CREXX_TEST_LEVELB_GENERATIONS)
       add_test(NAME llcompiler_b_generations
@@ -1837,7 +1844,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
           "${_gen_dir}/generation_sources.rxbin"
           "${CMAKE_BINARY_DIR}/bin/library.rxbin"
           $<TARGET_FILE:fs>
-          -a --build "${CMAKE_BINARY_DIR}" ${_b_vms})
+          -a --build "${CMAKE_BINARY_DIR}" ${_gen_forge_flags} ${_b_vms})
       set_tests_properties(llcompiler_b_generations PROPERTIES
         LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
@@ -1910,6 +1917,8 @@ set(_selected)
 foreach(_language IN LISTS _languages)
   if(_language STREQUAL "c")
     list(APPEND _selected rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic llcompiler_target_opt)
+  elseif(_language STREQUAL "b")
+    list(APPEND _selected rxc-b rxc llbcompiler llbcompiler_service_prep)
   else()
     list(APPEND _selected ll${_language}compiler llrxc-${_language})
   endif()

@@ -1005,7 +1005,7 @@ verify_optimised_shapes: procedure = .void
 
   b = extract_proc_body(cons_rxas, 'asm_mut_bappend', err)
   if err \== '' then return
-  call require_cond count_mnemonic_lines(b, 'copy') = 1, 'asm_mut_bappend (known RXSC_STATIC op1 write) must retain 1 entry copy for mutated buf while borrowing tail', b, err
+  call require_cond count_mnemonic_lines(b, 'bcopy') = 1 & count_mnemonic_lines(b, 'copy') = 0, 'asm_mut_bappend (known RXSC_STATIC op1 write) must retain 1 entry bcopy for mutated buf while borrowing tail', b, err
   call require_cond pos(',a2', b) > 0, 'asm_mut_bappend expected bappend to read borrowed tail a2 directly', b, err
   if err \== '' then return
 

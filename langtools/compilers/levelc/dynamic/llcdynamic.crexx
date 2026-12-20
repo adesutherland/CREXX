@@ -29,6 +29,7 @@ import rexxactivation
 import rexxclassiccontext
 import rexxclassicinvocation
 import rexxclassichost
+import rexxclassichostprotocol
 import rexxclassicconfig
 import rexxclassicstate
 import rexxclassicbifs

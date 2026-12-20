@@ -123,9 +123,9 @@ def contracts(args, work):
         plugin = directory / (provider + '.rxplugin')
         text = run(work, args.contract, '--rxas', plugin)
         expected = check_contract(text, provider)
-        source = write(work / provider, text)
+        write(work / (provider + '.rxas'), text)
         from_text = assembled / (provider + '.rxbin')
-        assemble(args, work, source, from_text)
+        assemble(args, work, work / provider, from_text)
         direct = generated / (provider + '.rxbin')
         run(work, args.contract, '--rxbin', plugin, '-o', direct)
         check(direct.read_bytes()[:8] == b'cReXx008', f'{direct} is not RXBIN 008')
@@ -201,9 +201,9 @@ def ownership(args, work):
         root = work / case
         root.mkdir()
         # rrxas uses the source basename verbatim as its module identity.
-        assembly = write(root / module, stub + declarations)
+        write(root / (module + '.rxas'), stub + declarations)
         image = root / 'probe.rxbin'
-        assemble(args, work, assembly, image)
+        assemble(args, work, root / module, image)
         write(output, 'previous output\n')
         diagnostic = run(work, args.compiler, '-i', root, '-o', output, source, code=0 if accepted else 1)
         if accepted:

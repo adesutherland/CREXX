@@ -2,6 +2,7 @@
 options levelb
 namespace llbfront expose unit
 import rxfnsb
+import rxfs
 import llcore
 import llcomments
 import llsource
@@ -14,6 +15,36 @@ import llrxgraph
 import llbinmeta
 import llrxastext
 
+/** Each mutable module overlay owns one stable Level B grammar definition.
+ * Construction is deferred until first use so unpacking the 6.7 MB LFP1
+ * image happens once per compiler process rather than once per scanned header. */
+prepare_language: initialiser expose _cached_language _cached_encoding _cached_state
+  _cached_language = .lllanguage..definition
+  _cached_encoding = 'utf8'
+  _cached_state = 0
+  return
+
+shared_language: procedure = reference .lllanguage..definition expose _cached_language _cached_encoding _cached_state
+  absent = reference .lllanguage..definition
+  if _cached_state = 2 then return reference _cached_language
+  if _cached_state = 3 then return absent
+  if _cached_state = 1 then do
+    detail = 'LL_BORROW_OWNER: recursive Level B language preparation'
+    assembler signal 'ERROR',detail
+    return absent
+  end
+  _cached_state = 1
+  candidate = llbgrammar..language()
+  if initialized(candidate) = 0 then do; _cached_state = 3; return absent; end
+  if candidate.backend() <> 'lr1' | candidate.hasparser() = 0 then do; _cached_state = 3; return absent; end
+  _cached_encoding = candidate.encoding()
+  _cached_language = candidate
+  _cached_state = 2
+  return reference _cached_language
+
+shared_encoding: procedure = .string expose _cached_encoding
+  return _cached_encoding
+
 /** Immutable source layout and request-owned declaration index. Token IDs
  * and procedure IDs start at one. Every byte range is zero-based, half-open.
  * An empty error admits the unit. A later ambiguous lookup can also fail,
@@ -21,6 +52,13 @@ import llrxastext
 unit: class
   _source = .binary
   _artifacts = .string
+  _sourceroots = .string
+  _primaryfile = .string
+  _importrxas = .int
+  _extraimports = .string
+  _headeronly = .int
+  _floatmode = .int
+  _scriptproc = .int
   _nesting = .int
   _ready = .int
   _error = .string
@@ -52,6 +90,10 @@ unit: class
   _attributes = .string[]
   _atypes = .string[]
   _aslot = .int[]
+  _aview = .int[]
+  _atrans = .string[]
+  _amask = .int[]
+  _awrite = .int[]
   _provider = .string[]
   _contract = .string[]
   _decl = .int[]
@@ -91,11 +133,12 @@ unit: class
   _registermeta = .string
   _used = .int
   _public = .string[]
+  _depns = .string[]
   _classic = .int
   _links = .int[]
 
   *: factory
-    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, sourceroots = '', primaryfile = '', importrxas = 0, extraimports = ''
     _index = .llbsymbols..names()
     _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
     ext = lastpos('.',_module)
@@ -103,6 +146,20 @@ unit: class
     if \llbinmeta..validname(_module) then _module = 'program'
     _cap = budget; _bytes = bytes; _length = <blen>(source)
     _source = source; _artifacts = artifacts; _nesting = nesting
+    _sourceroots = sourceroots; _primaryfile = primaryfile
+    _importrxas = importrxas; _extraimports = extraimports
+    return
+
+  headeronly: factory
+    arg source = .binary, filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864
+    _index = .llbsymbols..names()
+    _module = lower(substr(filename,max(lastpos('/',filename),lastpos('\',filename))+1))
+    ext = lastpos('.',_module)
+    if ext > 1 then _module = left(_module,ext-1)
+    if \llbinmeta..validname(_module) then _module = 'program'
+    _cap = budget; _bytes = bytes; _length = <blen>(source)
+    _source = source; _artifacts = ''; _nesting = nesting
+    _headeronly = 1
     return
   run: method = .void
     if _ready then return
@@ -172,15 +229,20 @@ unit: class
     return endclause(i)+1
   numericclassic: method = .int
     return _classic
+  floatmode: method = .int
+    return _floatmode
+  isscript: method = .int
+    arg p = .int
+    return p > 0 & p = _scriptproc
 
   /* Look at the first clause in the quote-shielded scanning copy. The
    * optional line comment mode cannot be selected by a literal or a note. */
   comments: method = .llcomments..rules
-    arg expose source = .binary, expose language = .lllanguage..definition
+    arg expose source = .binary, encoding = .string
     rules = .llcomments..rules()
     ok = rules.add('block','nested','/*','*/')
     ok = rules.add('hash','line','#','')
-    prepared = .llsource..prepared(source,language.encoding(),'','',_cap,0,rules,_cap)
+    prepared = .llsource..prepared(source,encoding,'','',_cap,0,rules,_cap)
     if prepared.status() <> 0 then return rules
     data = prepared.bytes(); byte = .int
     first = 0
@@ -210,6 +272,7 @@ unit: class
         when 'comments_noslash' then slash = 0
         when 'comments_hash' then hash = 1
         when 'comments_nohash' then hash = 0
+        when 'comments_classic' then do; hash = 0; dash = 0; slash = 0; end
         otherwise nop
       end
     end
@@ -222,14 +285,17 @@ unit: class
 
   parse_source: method = .void
     arg expose source = .binary, nesting = .int
-    language = llbgrammar..language()
+    language_ref = shared_language()
+    if <refvalid>(language_ref) = 0 then do
+      call fail(0,'INVALID: Level B language preparation failed'); return
+    end
     limits = .lllimits..policy()
     do i = 1 to 4
       key = word('source.bytes scan.work parse.work tree.entries',i)
       if \limits.set(key,_cap) then do; call fail(0,'LIMIT: ' || limits.error()); return; end
     end
-    rules = comments(source,language)
-    parser = .lllanguage..request.borrowed(reference language,source,limits,rules)
+    rules = comments(source,shared_encoding())
+    parser = .lllanguage..request.borrowed(language_ref,source,limits,rules)
     if parser.lex(0) <> 0 then do; _error = parser.error(); _offset = parser.offset(); return; end
     tokens = parser.tokens()
     _work = _length+tokens.size()
@@ -240,7 +306,7 @@ unit: class
     if _error \== '' then return
     if _n = 0 then do; call fail(0,'SYNTAX: empty Level B source'); return; end
     classified = .llcore..stream.tokens(source)
-    call classify(classified,language)
+    call classify(classified)
     if _error \== '' then return
     if parser.parse_tokens(classified) <> 0 then do
       _offset = parser.offset(); _error = 'LL_COMPILER_SYNTAX: ' || parser.error()
@@ -270,6 +336,21 @@ unit: class
       if i = tokens.size() then do; id = 4; first = _length; last = first; value = ''; end
       else do
         id = tokens.symbol(i); first = tokens.start(i); last = tokens.finish(i+1)
+        if id = 3 & i+1 < tokens.size() then do
+          if tokens.symbol(i+1) = 1 & tokens.start(i+1) = last then do
+            suffixend = tokens.finish(i+2)
+            if suffixend - last = 1 then do
+              sb = <at..u8>(last) source
+              if sb = 88 | sb = 120 | sb = 66 | sb = 98 then do
+                hasdot = 0
+                if suffixend < _length then if (<at..u8>(suffixend) source) = 46 then hasdot = 1
+                if \hasdot then do
+                  last = suffixend; i = i+1
+                end
+              end
+            end
+          end
+        end
         size = last-first; value = (<at..binary>(first,size) source) as .string
       end
       if id = 4 then do
@@ -320,7 +401,7 @@ unit: class
   /* Contextual keywords do not reserve ordinary variable names. Preserve
    * punctuation and source anchors in the stream accepted by the LR parser. */
   classify: method = .void
-    arg expose stream = .llcore..stream, expose language = .lllanguage..definition
+    arg expose stream = .llcore..stream
     label = .int; role = .string; head = .string
     do c = 1 to _clause[0]
       first = _clause[c]; last = _end[first]; head = _text[first]
@@ -489,6 +570,10 @@ unit: class
     if left(name,10) == 'reference ' then do; prefix = 'reference '; name = substr(name,11); end
     at = pos('[',name)
     if at > 0 then do; suffix = substr(name,at); name = left(name,at-1); end
+    if provider == '' then do
+      if _floatmode = 1 & name == '.float' then name = '.decimal'
+      else if _floatmode = 2 & name == '.decimal' then name = '.float'
+    end
     /* A short type in RXBIN belongs to the declaring namespace. Two
      * providers can both publish .rules, even when neither short name
      * is usable in the importing source. Preserve explicit qualifiers. */
@@ -525,6 +610,7 @@ unit: class
     return _ifaces[id]
   known: method = .int
     arg name = .string
+    orig = name
     if left(name,10) == 'reference ' then do
       name = substr(name,11)
       if name == '.void' then return 0
@@ -545,12 +631,40 @@ unit: class
       when '.runtime_signal' then return 1
       otherwise nop
     end
+    if _headeronly & wiretype(orig) then return 1
     return _index.get('type:' || name) > 0
   attrs: method = .int
     arg owner = .string
     id = _index.get('type:' || owner)
     if id <= 0 then return 0
     return _maxslot[id]
+  attrid: method = .int
+    arg owner = .string, name = .string
+    return _index.get('a:' || actualtype(owner) || ':' || name)
+  slotbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aslot[0] then return 0
+    return _aslot[aid]
+  attrtypebyid: method = .string
+    arg aid = .int
+    if aid < 1 | aid > _atypes[0] then return ''
+    return _atypes[aid]
+  attrviewbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _aview[0] then return 0
+    return _aview[aid]
+  attrtransbyid: method = .string
+    arg aid = .int
+    if aid < 1 | aid > _atrans[0] then return ''
+    return _atrans[aid]
+  attrmaskbyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _amask[0] then return 0
+    return _amask[aid]
+  attrwritebyid: method = .int
+    arg aid = .int
+    if aid < 1 | aid > _awrite[0] then return 0
+    return _awrite[aid]
   slot: method = .int
     arg owner = .string, name = .string
     key = _index.get('a:' || actualtype(owner) || ':' || name)
@@ -571,7 +685,7 @@ unit: class
     return _index.get('impl:' || actualtype(owner) || ':' || actualtype(contract)) > 0
 
   registerclass: method = .void
-    arg owner = .string, iface = .int, at = .int
+    arg owner = .string, iface = .int, at = .int, direct = 1
     id = _index.get('type:' || owner)
     if id > 0 then do
       if at > 0 then call fail(at,'BIND: duplicate type ' || owner)
@@ -581,28 +695,49 @@ unit: class
     call _index.put('type:' || owner,id)
     sep = lastpos('..',owner)
     if sep > 0 then do
-      key = 'type:' || substr(owner,sep+1)
+      short = substr(owner,sep+1)
+      key = 'type:' || short
+      tkey = 'trans_type:' || short
       prior = _index.get(key)
-      if prior = 0 | at > 0 then call _index.put(key,id)
-      else if prior > 0 then if _index.get('local:' || _classes[prior]) = 0 then call _index.put(key,-1)
+      if at > 0 then do
+        call _index.put(key,id)
+        call _index.put(tkey,0)
+      end
+      else if direct then do
+        if prior = 0 | _index.get(tkey) > 0 then do
+          call _index.put(key,id)
+          call _index.put(tkey,0)
+        end
+        else if prior > 0 then if _index.get('local:' || _classes[prior]) = 0 then call _index.put(key,-1)
+      end
+      else do
+        if prior = 0 then do
+          call _index.put(key,id)
+          call _index.put(tkey,1)
+        end
+        else if prior > 0 & _index.get(tkey) > 0 then call _index.put(key,-1)
+      end
     end
     if at > 0 then call _index.put('local:' || owner,at)
     return
 
   registerfield: method = .void
-    arg owner = .string, name = .string, type = .string, slot = .int, at = .int
+    arg owner = .string, name = .string, type = .string, slot = .int, at = .int, view = 0, vtrans = '', mask = 0, writable = 1
     id = _index.get('type:' || owner)
     if id <= 0 then do; call fail(at,'BIND: missing attribute owner ' || owner); return; end
-    if slot <= 0 | slot > 2147483647 then do; call fail(at,'TYPE: invalid stored slot ' || name); return; end
+    if slot < 0 | (slot = 0 & view = 0) | slot > 2147483647 then do; call fail(at,'TYPE: invalid stored slot ' || name); return; end
     key = 'a:' || owner || ':' || name
     if _index.get(key) <> 0 then do
       if at > 0 then call fail(at,'BIND: duplicate attribute ' || name)
       return
     end
     j = _attributes[0]+1; _attributes[j] = name; _aslot[j] = slot; _atypes[j] = type
+    _aview[j] = view; _atrans[j] = vtrans; _amask[j] = mask; _awrite[j] = writable
     call _index.put(key,j)
-    call _index.put('slot:' || owner || ':' || slot,j)
-    if _maxslot[id] < slot then _maxslot[id] = slot
+    if slot > 0 then do
+      call _index.put('slot:' || owner || ':' || slot,j)
+      if _maxslot[id] < slot then _maxslot[id] = slot
+    end
     return
 
   registerimpl: method = .void
@@ -645,6 +780,49 @@ unit: class
     bytes = text as .binary
     return llrxastext..quote(bytes)
 
+  is_stmt_keyword: method = .int
+    arg w = .string
+    select w
+      when 'return' then return 1
+      when 'nop' then return 1
+      when 'say' then return 1
+      when 'call' then return 1
+      when 'assembler' then return 1
+      when 'numeric' then return 1
+      when 'parse' then return 1
+      when 'append' then return 1
+      when 'insert' then return 1
+      when 'remove' then return 1
+      when 'clear' then return 1
+      when 'signal' then return 1
+      when 'address' then return 1
+      when 'if' then return 1
+      when 'then' then return 1
+      when 'else' then return 1
+      when 'select' then return 1
+      when 'when' then return 1
+      when 'otherwise' then return 1
+      when 'do' then return 1
+      when 'loop' then return 1
+      when 'end' then return 1
+      when 'on' then return 1
+      when 'leave' then return 1
+      when 'iterate' then return 1
+      when 'arg' then return 1
+      when 'constant' then return 1
+      when 'exit' then return 1
+      when 'task' then return 1
+      when 'interpret' then return 1
+      when 'exitcompiler' then return 1
+      when 'procedure' then return 1
+      when 'pull' then return 1
+      when 'push' then return 1
+      when 'queue' then return 1
+      when 'drop' then return 1
+      when 'trace' then return 1
+      otherwise return 0
+    end
+
   /* One pass records header ranges before binding any formal or result.
    * The second pass can therefore use classes declared later in the file. */
   inventory: method = .void
@@ -664,14 +842,24 @@ unit: class
           do i = first+1 to last-1
             select _text[i]
               when 'levelb' then nop
+              when 'srcmap' then nop
               when 'comments_dash' then nop
               when 'comments_nodash' then nop
               when 'comments_slash' then nop
               when 'comments_noslash' then nop
               when 'comments_hash' then nop
               when 'comments_nohash' then nop
-              when 'floats_binary' then nop
-              when 'floats_decimal' then nop
+              when 'comments_classic' then nop
+              when 'comments_nested' then nop
+              when 'comments_nonested' then nop
+              when 'floats_binary' then do
+                if _floatmode = 1 then do; call fail(i,'PROFILE: conflicting float options'); return; end
+                _floatmode = 2
+              end
+              when 'floats_decimal' then do
+                if _floatmode = 2 then do; call fail(i,'PROFILE: conflicting float options'); return; end
+                _floatmode = 1
+              end
               when 'numeric_common' then _classic = 0
               when 'numeric_classic' then _classic = 1
               otherwise do; call fail(i,'PROFILE: unsupported Level B option ' || _text[i]); return; end
@@ -682,7 +870,7 @@ unit: class
         when _node[c] == 'namespace' then do
           if previous > 0 | _ns \== '' then do; call fail(first,'BIND: misplaced NAMESPACE'); return; end
           _ns = _text[first+1]; _module = _ns
-          if roots \== '' then own = first+1
+          if roots \== '' | _sourceroots \== '' | _primaryfile \== '' then own = first+1
           do i = first+3 to last-1
             call _index.put('public:' || _text[i],i)
             _public[_public[0]+1] = _text[i]
@@ -692,6 +880,7 @@ unit: class
         when _node[c] == 'import' then do
           if previous > 0 then do; call fail(first,'BIND: misplaced IMPORT'); return; end
           needs[needs[0]+1] = first+1
+          _depns[_depns[0]+1] = _text[first+1]
           call _index.put('import:' || _text[first+1],first+1)
           call imports.want(_text[first+1])
           iterate
@@ -716,10 +905,40 @@ unit: class
               call fail(first,'PROFILE: ' || head || ' is outside Level B')
               return
             end
-            if head == 'address' then do
-              if implicit = 0 then do
-                implicit = first
-                call _index.put('import:_rxsysb',first)
+          end
+          if implicit = 0 then do
+            st = first
+            do while st < last
+              skw = _text[st]
+              if skw == 'else' | skw == 'otherwise' then do; st = st+1; iterate; end
+              if skw == 'if' | skw == 'when' then do
+                sth = 0; scur = st+1
+                do while scur < last
+                  if _text[scur] == 'then' then do; sth = scur; leave; end
+                  if _paired[scur] > scur then scur = _paired[scur]
+                  scur = scur+1
+                end
+                if sth = 0 then do; st = last; leave; end
+                st = sth+1; iterate
+              end
+              leave
+            end
+            if st < last then do
+              sh = _text[st]; sk = _kind[st]; needaddr = 0
+              if sh == 'address' & text(st+1) \== '=' then needaddr = 1
+              else if sk == 'string' | sk == 'number' | sh == '(' then needaddr = 1
+              else if sk == 'id' & \is_stmt_keyword(sh) then do
+                si = st+1
+                do while si < last
+                  if _text[si] == '[' & _paired[si] > si then si = _paired[si]+1
+                  else if left(_text[si],1) == '.' then si = si+1
+                  else leave
+                end
+                if text(si) \== '=' & text(si) \== '(' & \(si > st+1 & kind(si-1) == 'type' & si = last) then needaddr = 1
+              end
+              if needaddr then do
+                implicit = st
+                call _index.put('import:_rxsysb',st)
                 call imports.want('_rxsysb')
               end
             end
@@ -739,30 +958,78 @@ unit: class
     /* A namespace can be assembled from several files. Its other members
      * are visible through the import roots without an explicit self-import.
      * The first translation unit need not have a pre-existing package. */
-    if own > 0 then do
-      call _index.put('import:' || _ns,own)
-      call imports.want(_ns)
+    extraneeds = .string[]
+    if \_headeronly & _extraimports \== '' then do
+      efirst = 1
+      do while efirst <= length(_extraimports)
+        elast = pos(';',_extraimports,efirst)
+        if elast = 0 then elast = length(_extraimports)+1
+        ens = lower(strip(substr(_extraimports,efirst,elast-efirst)))
+        efirst = elast+1
+        optimp = 0
+        if left(ens,1) == '?' then do; optimp = 1; ens = substr(ens,2); end
+        if ens \== '' & _index.get('import:' || ens) = 0 then do
+          if \optimp then extraneeds[extraneeds[0]+1] = ens
+          call _index.put('import:' || ens,1)
+          call imports.want(ens,\optimp,optimp)
+        end
+      end
     end
-    if needs[0] > 0 | implicit > 0 | own > 0 then do
+    if \_headeronly & own > 0 then do
+      call _index.put('import:' || _ns,own)
+      call imports.want(_ns,0)
+    end
+    if \_headeronly & (needs[0] > 0 | extraneeds[0] > 0 | implicit > 0 | own > 0) then do
       at = implicit
       if at = 0 then at = own
+      if at = 0 then at = 1
       if needs[0] > 0 then at = needs[1]
-      call imports.read(roots)
-      _work = _work+imports.work()
+      call imports.readcore()
+      if _sourceroots \== '' then call scan_sources(_sourceroots,_primaryfile,reference imports)
+      if _error \== '' then return
+      call imports.readcore()
+      if roots \== '' then call imports.read(roots,0,1)
       if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+      if _primaryfile \== '' & (imports.pending() > 0 | own > 0) then do
+        pslash = max(lastpos('/',_primaryfile),lastpos('\',_primaryfile))
+        if pslash > 0 then do
+          pdir = left(_primaryfile,pslash-1)
+          if pdir == '' then pdir = '/'
+          call scan_sources(pdir,_primaryfile,reference imports)
+          if _error \== '' then return
+          call imports.readcore()
+        end
+      end
+      if roots \== '' & (imports.incomplete() > 0 | _importrxas) then do
+        call imports.read(roots,_importrxas,0)
+        if imports.error() \== '' then do; call fail(at,imports.error()); return; end
+      end
+      _work = _work+imports.work()
       if _work > _cap then do; call fail(at,'LIMIT: import work budget exceeded'); return; end
       do i = 1 to needs[0]
         first = needs[i]
-        if \imports.found(_text[first]) then do; call fail(first,'IMPORT: missing namespace ' || _text[first]); return; end
+        if _text[first] \== _ns & \imports.found(_text[first]) then do; call fail(first,'IMPORT: missing namespace ' || _text[first]); return; end
+      end
+      do i = 1 to extraneeds[0]
+        if extraneeds[i] \== _ns & \imports.found(extraneeds[i]) then do; call fail(1,'IMPORT: missing namespace ' || extraneeds[i]); return; end
       end
       if implicit > 0 then if \imports.found('_rxsysb') then do
         call fail(implicit,'IMPORT: ADDRESS requires _rxsysb'); return
       end
       do i = 1 to imports.count()
         tag = imports.kind(i)
-        if tag = 11 | tag = 13 then call registerclass(classref(lower(imports.name(i))),tag = 13,0)
+        if tag = 11 | tag = 13 then do
+          iname = lower(imports.name(i))
+          ins = left(iname,pos('.',iname)-1)
+          idirect = (_index.get('import:' || ins) > 0 | ins == _ns)
+          call registerclass(classref(iname),tag = 13,0,idirect)
+        end
       end
     end
+    /* Register exposed shared constants across all routines before binding
+     * routine headers so no consumer EXPOSE turns a constant into a global. */
+    call collect_shared_constants()
+    if _error \== '' then return
     /* Preserve dense body IDs. Abstract interface signatures and imported
      * definitions follow the last executable procedure. */
     do abstract = 0 to 1
@@ -784,10 +1051,12 @@ unit: class
       if _role[q] \== 'factory' then do; call fail(first,'TYPE: match requires a paired factory ' || name); return; end
       if \sameformals(p,q) then do; call fail(first,'TYPE: match arguments differ from paired factory ' || name); return; end
     end
-    call import_rows(imports)
-    if _error \== '' then return
-    call check_interfaces()
-    if _error \== '' then return
+    if \_headeronly then do
+      call import_rows(imports)
+      if _error \== '' then return
+      call check_interfaces()
+      if _error \== '' then return
+    end
     call global_bindings()
     if _work+_index.work() > _cap then call fail(0,'LIMIT: declaration work budget exceeded')
     return
@@ -805,14 +1074,46 @@ unit: class
     if first <> last then return ''
     return ref || t
 
-  infer: method = .string
+  is_explicit_type_rhs: method = .int
     arg first = .int, last = .int
-    if first+1 < last & text(last-2) == 'as' then return actualtype(text(last-1))
+    if first >= last then return 0
+    if first+1 < last & text(last-2) == 'as' & kind(last-1) == 'type' then return 1
+    if readtype(first,last) \== '' then return 1
+    if kind(first) == 'type' & first+1 < last then do
+      if (text(first+1) == '[' | text(first+1) == '(') & _paired[first+1] = last-1 then return 1
+    end
+    return 0
+
+  infer: method = .string
+    arg first = .int, last = .int, p = 0
+    if first >= last then return '.string'
+    if first+1 < last & text(last-2) == 'as' then do
+      castt = readtype(last-1,last)
+      if castt \== '' then return castt
+      return actualtype(text(last-1))
+    end
+    if text(first) == 'reference' then do
+      declared = readtype(first,last)
+      if declared \== '' then return declared
+      if first+2 = last & kind(first+1) == 'id' then do
+        inner = infer(first+1,last,p)
+        if inner \== '' & left(inner,10) \== 'reference ' then return 'reference ' || inner
+      end
+    end
     if text(first) == '-' | text(first) == '+' then first = first+1
     if kind(first) == 'type' then do
       declared = readtype(first,last)
       if declared \== '' then return declared
-      return actualtype(text(first))
+      if first+2 < last & text(first+1) == '[' & _paired[first+1] = last-1 then do
+        return actualtype(text(first)) || '[]'
+      end
+      if first+1 < last & text(first+1) == '(' & _paired[first+1] = last-1 then do
+        return actualtype(text(first))
+      end
+      if first+2 < last & kind(first+1) == 'type' & start(first+1) = finish(first) & pos('..',text(first+1)) = 0 then do
+        if text(first+2) == '(' & _paired[first+2] = last-1 then return actualtype(text(first))
+      end
+      if first+1 = last then return actualtype(text(first))
     end
     if kind(first) == 'number' then do
       val = text(first)
@@ -820,6 +1121,33 @@ unit: class
       if right(val,1) == 'd' then return '.decimal'
       if pos('.',val) <> 0 | pos('e',val) <> 0 then return '.float'
       return '.int'
+    end
+    if kind(first) == 'id' then do
+      idname = text(first)
+      if first+2 = last & text(first+1) == '.0' & start(first+1) = finish(first) then return '.int'
+      if first+1 < last & text(first+1) == '(' & _paired[first+1] = last-1 then do
+        callee = _index.get('p::' || idname)
+        if callee > 0 then if _result[callee] \== '' & _result[callee] \== '.void' then return _result[callee]
+        if idname == 'length' | idname == 'pos' | idname == 'lastpos' | idname == 'words' | idname == 'wordindex' | idname == 'wordlength' | idname == 'datatype' then return '.int'
+      end
+      if p > 0 then do
+        if first+1 = last then do
+          gt = globaltype(p,idname)
+          if gt \== '' then return gt
+          do fk = 1 to _argc[p]
+            if param(p,fk) == idname then return ptype(p,fk)
+          end
+        end
+        if first+2 < last & text(first+1) == '[' & _paired[first+1] = last-1 then do
+          arraytype = globaltype(p,idname)
+          if arraytype == '' then do
+            do fk = 1 to _argc[p]
+              if param(p,fk) == idname then do; arraytype = ptype(p,fk); leave; end
+            end
+          end
+          if right(arraytype,2) == '[]' then return left(arraytype,length(arraytype)-2)
+        end
+      end
     end
     return '.string'
 
@@ -830,7 +1158,7 @@ unit: class
     call line('.meta ' || lhs || '="b" ".unknown" .' || _node[c])
     do i = first+4 to last-1
       contract = actualtype(_text[i])
-      if \isinterface(contract) then do; call fail(i,'TYPE: expected an interface ' || contract); return; end
+      if \_headeronly & \isinterface(contract) then do; call fail(i,'TYPE: expected an interface ' || contract); return; end
       call registerimpl(owner,contract,i)
       call line('.meta ' || lhs || '=' || quoted(classid(contract)) || ' .implements')
     end
@@ -849,21 +1177,49 @@ unit: class
         call fail(first,'TYPE: stored Level B attribute requires an explicit type for ' || name)
         return
       end
-      slot = attrs(owner)+1
+      slot = attrs(owner)+1; view = 0; vtrans = ''; mask = 0; writable = 1
       if j < last then do
-        if (j+3 <> last & j+4 <> last) | text(j+1) \== 'register' | kind(j+2) \== 'number' | left(text(j+2),1) \== '.' then do
+        if (j+3 <> last & j+4 <> last & j+5 <> last) | text(j+1) \== 'register' | kind(j+2) \== 'number' | left(text(j+2),1) \== '.' then do
           call fail(j,'TYPE: invalid register attribute mapping'); return
-        end
-        if j+4 = last then if kind(j+3) \== 'type' then do
-          call fail(j+3,'TYPE: invalid register view'); return
         end
         num = substr(text(j+2),2)
         if \datatype(num,'W') then do; call fail(j,'TYPE: invalid register index'); return; end
         slot = num as .int
+        if j+4 = last then do
+          if kind(j+3) \== 'type' then do; call fail(j+3,'TYPE: invalid register view'); return; end
+          view = 1; vname = text(j+3)
+          select vname
+            when '.int' then vtrans = 'icopy'
+            when '.boolean' then vtrans = 'icopy'
+            when '.float' then vtrans = 'fcopy'
+            when '.string' then vtrans = 'scopy'
+            when '.decimal' then vtrans = 'dcopy'
+            when '.binary' then vtrans = 'bcopy'
+            when '.object' then vtrans = 'copy'
+            otherwise do; call fail(j+3,'TYPE: invalid register view ' || vname); return; end
+          end
+        end
+        else if j+5 = last then do
+          if text(j+3) \== '.flags' | kind(j+4) \== 'type' then do
+            call fail(j+3,'TYPE: invalid register flag view'); return
+          end
+          if type \== '.int' then do; call fail(j+3,'TYPE: register flag view requires .int'); return; end
+          view = 2; pname = text(j+4)
+          select pname
+            when '.vm' then do; mask = 255; writable = 0; end
+            when '.compiler' then do; mask = 768; writable = 0; end
+            when '.language' then do; mask = 64512; writable = 0; end
+            when '.library' then do; mask = 16711680; writable = 1; end
+            when '.user' then do; mask = 2130706432; writable = 1; end
+            when '.public' then do; mask = 2147418112; writable = 1; end
+            when '.readable' then do; mask = 2147483647; writable = 0; end
+            otherwise do; call fail(j+4,'TYPE: invalid register flag partition ' || pname); return; end
+          end
+        end
       end
-      call registerfield(owner,name,type,slot,first)
+      call registerfield(owner,name,type,slot,first,view,vtrans,mask,writable)
       if _error \== '' then return
-      call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(wiretype_of(type)) || ' .attr ' || slot)
+      if slot > 0 then call line('.meta ' || quoted(classid(owner) || '.' || name) || '="b" ' || quoted(wiretype_of(type)) || ' .attr ' || slot)
     end
     return
 
@@ -954,6 +1310,39 @@ unit: class
     end
     return
 
+  collect_shared_constants: method = .void
+    i = .int; j = .int; k = .int; m = .int
+    do i = 1 to _header[0]
+      c = _header[i]
+      if _node[c] \== 'routine' | c = _script then iterate
+      at = _clause[c]; last = _end[at]; limit = _next[c]
+      split = last
+      do split = at+3 to last-1
+        if _text[split] == 'expose' then leave
+      end
+      if split >= last then iterate
+      k = c+1
+      do while k < limit
+        if _text[_clause[k]] \== 'numeric' then leave
+        k = k+1
+      end
+      if k < limit & _node[k] == 'arguments' then k = k+1
+      do j = k to limit-1
+        item = _clause[j]
+        if _text[item] == 'constant' & text(item+2) == '=' then do
+          cname = text(item+1)
+          do m = split+1 to last-1
+            if _text[m] == cname then do
+              if sharedconstant(cname) > 0 then do; call fail(m,'BIND: duplicate constant ' || cname); return; end
+              call _index.put('literal:' || cname,item+3)
+              _sharedconstants = _sharedconstants+1
+            end
+          end
+        end
+      end
+    end
+    return
+
   routine_header: method = .void
     arg c = .int, phase = .int
     j = .int
@@ -1004,25 +1393,12 @@ unit: class
     end
     p = newproc(name,role,owner,type,abstract,at)
     if p = 0 then return
+    if c = _script then _scriptproc = p
     /* EXPOSE makes constants available without a call to their declaring
      * procedure. A shared literal never occupies writable global storage. */
-    if split < last then do
-      do j = k to limit-1
-        item = _clause[j]
-        if _text[item] == 'constant' & text(item+2) == '=' then do
-          call _index.put('literal:' || p || ':' || text(item+1),item+3)
-        end
-      end
-    end
     do i = split+1 to last-1
       variable = _text[i]
-      literal = _index.get('literal:' || p || ':' || variable)
-      if literal > 0 then do
-        if sharedconstant(variable) > 0 then do; call fail(i,'BIND: duplicate constant ' || variable); return; end
-        call _index.put('literal:' || variable,literal)
-        _sharedconstants = _sharedconstants+1
-        iterate
-      end
+      if sharedconstant(variable) > 0 then iterate
       call registerglobal(variable)
       call _index.put('visible:' || p || ':' || variable,1)
     end
@@ -1128,6 +1504,7 @@ unit: class
       tag = table.kind(i)
       wire = table.name(i); name = lower(wire); sep = pos('.',name)
       ns = left(name,sep-1); at = _index.get('import:' || ns)
+      direct = (at > 0 | ns == _ns)
       if \llbinmeta..validname(wire) then do; call fail(at,'IMPORT: invalid metadata identity'); return; end
       /* Recompiling against an earlier package must not merge an old
        * class layout or callable signature into the source definition. */
@@ -1146,6 +1523,7 @@ unit: class
           owner = ''; role = 'procedure'
           name = substr(name,sep+1)
           sep = pos('.',name)
+          if sep = 0 & \direct then iterate
           if sep > 0 then do
             owner = classref(ns || '.' || left(name,sep-1)); name = substr(name,sep+1)
             role = 'method'
@@ -1162,13 +1540,18 @@ unit: class
           end
           if _index.get('wire:' || wire) > 0 then iterate
           call _index.put('wire:' || wire,1)
+          from_source = (table.slot(i) < 0)
           declared = table.third(i)
           t = actualtype(declared,ns)
+          if from_source then declared = wiretype_of(t)
           p = newproc(name,role,owner,t,0,0,wire,declared)
-          _native[p] = table.fourth(i); _required[p] = table.slot(i)
-          call signature(p,table.fifth(i),at)
+          req = table.slot(i)
+          if from_source then req = 0
+          _native[p] = table.fourth(i); _required[p] = req
+          call signature(p,table.fifth(i),at,from_source)
         end
         when 8 then do
+          if \direct then iterate
           if \globalkeys then do
             do token = 1 to _n
               if _kind[token] == 'id' then call _index.put('token:' || _text[token],1)
@@ -1177,7 +1560,11 @@ unit: class
           end
           name = substr(name,sep+1)
           if _index.get('token:' || name) = 0 & _index.get('token:' || ns || '..' || name) = 0 then iterate
-          call registerglobal(ns || '..' || name,actualtype(table.third(i),ns),wire,table.third(i))
+          from_source = (table.slot(i) < 0)
+          gdecl = table.third(i)
+          gt = actualtype(gdecl,ns)
+          if from_source then gdecl = wiretype_of(gt)
+          call registerglobal(ns || '..' || name,gt,wire,gdecl)
           j = _index.get('g:' || ns || '..' || name)
           call _index.put('public:' || ns || '..' || name,1)
           if _index.get('g:' || name) = 0 then do
@@ -1192,10 +1579,15 @@ unit: class
         end
         when 14 then do
           link = lower(table.second(i))
-          if pos('.',link) <= 1 | \llbinmeta..validname(link) then do
-            call fail(at,'IMPORT: invalid interface identity for ' || wire); return
+          if left(link,1) == '.' then do
+            call registerimpl(classref(name),actualtype(link,ns),0)
           end
-          call registerimpl(classref(name),classref(link),0)
+          else do
+            if pos('.',link) <= 1 | \llbinmeta..validname(link) then do
+              call fail(at,'IMPORT: invalid interface identity for ' || wire); return
+            end
+            call registerimpl(classref(name),classref(link),0)
+          end
         end
         when 19 then call _index.put('task:' || wire,at)
         otherwise nop
@@ -1212,9 +1604,12 @@ unit: class
       if role \== 'method' & role \== 'factory' then iterate
       wire = table.name(i) || '.' || name
       ns = lower(left(wire,pos('.',wire)-1))
+      from_source = (table.slot(i) < 0)
       declared = table.fourth(i)
-      p = newproc(name,role,owner,actualtype(declared,ns),1,0,wire,declared)
-      call signature(p,table.fifth(i),_index.get('import:' || ns))
+      t = actualtype(declared,ns)
+      if from_source then declared = wiretype_of(t)
+      p = newproc(name,role,owner,t,1,0,wire,declared)
+      call signature(p,table.fifth(i),_index.get('import:' || ns),from_source)
       if _error \== '' then return
     end
     return
@@ -1231,9 +1626,40 @@ unit: class
     if pos('...',t) > 0 | pos('.',changestr('..',t,'')) > 0 then return 0
     return 1
 
+  /* Normalize spacing around = and , in imported callable signatures so
+   * native RXPA contracts ("path = .string") match canonical wire metadata. */
+  clean_sig_args: method = .string
+    arg raw = .string
+    out = ''; quote = ''; space_pending = 0; n = length(raw)
+    do i = 1 to n
+      ch = substr(raw,i,1)
+      if quote \== '' then do
+        out = out || ch
+        if ch == quote then quote = ''
+        iterate
+      end
+      if ch == ' ' | ch == '09'x then do
+        if out \== '' then space_pending = 1
+        iterate
+      end
+      if ch == '=' | ch == ',' then do
+        space_pending = 0
+        out = out || ch
+        iterate
+      end
+      if space_pending then do
+        if right(out,1) \== '=' & right(out,1) \== ',' then out = out || ' '
+        space_pending = 0
+      end
+      if ch == '"' | ch == "'" then quote = ch
+      out = out || ch
+    end
+    return out
+
   signature: method = .void
-    arg p = .int, args = .string, at = .int
+    arg p = .int, args = .string, at = .int, from_source = 0
     name = .string; result = .string; params = .string; types = .string[]; flags = .int[]
+    parts = .string[]
     if _result[p] \== '.void' & \wiretype(_result[p]) then do
       call fail(at,'IMPORT: invalid result type for ' || _identity[p]); return
     end
@@ -1241,7 +1667,9 @@ unit: class
     if \llrxgraph..parse_signature(descriptor,name,result,params,types,flags) then do
       call fail(at,'IMPORT: invalid callable contract ' || _identity[p]); return
     end
-    _args[p] = args; first = 1
+    _args[p] = args
+    if _native[p] \== '' then _args[p] = clean_sig_args(args)
+    first = 1
     ns = lower(left(_identity[p],pos('.',_identity[p])-1))
     do i = 1 to types[0]
       type = actualtype(types[i],ns)
@@ -1277,7 +1705,15 @@ unit: class
       end
       if \wiretype(type) then do; call fail(at,'IMPORT: invalid argument type for ' || _identity[p]); return; end
       call addformal(p,formal,type,ref,optional)
+      if from_source then do
+        part = formal || '=' || wiretype_of(type)
+        if optional then part = '?' || part
+        if ref then part = 'expose ' || part
+        if parts[0] > 0 then part = ',' || part
+        parts[parts[0]+1] = part
+      end
     end
+    if from_source then _args[p] = joined(parts,at)
     return
 
   /* Parameter names are local. Arity, variadic shape, type and passing
@@ -1320,30 +1756,69 @@ unit: class
     i = .int; name = .string
     do i = 1 to _public[0]
       name = _public[i]
-      if _index.get('p::' || name) > 0 | _index.get('type:.' || name) > 0 then iterate
+      if _index.get('p::' || name) > 0 | _index.get('type:.' || name) > 0 | sharedconstant(name) > 0 then iterate
       call registerglobal(name)
     end
     if _gname[0] = 0 then return
     /* Type the initializer before its consumers regardless of textual
-     * order. A global initialized from an indexed array has element type. */
-    do phase = 1 to 2
-      do p = 1 to _bodies
-        if (_role[p] == 'initialiser') <> (phase = 1) then iterate
-        i = _body[p]
-        do while i < _stop[p]
-          name = _text[i]
-          if text(i+1) == '=' then do
-            slot = globalid(p,name)+1
-            if slot > 0 then if _gtype[slot] == '' then do
-              value = infer(i+2,_end[i])
-              if kind(i+2) == 'id' & text(i+3) == '[' then do
-                arraytype = globaltype(p,text(i+2))
-                if right(arraytype,2) == '[]' then value = left(arraytype,length(arraytype)-2)
+     * order, prioritizing explicit type/constructor declarations (mode 1)
+     * ahead of direct value assignments (mode 2) and implicit 1-D array
+     * element assignments (mode 3). */
+    do mode = 1 to 3
+      do phase = 1 to 2
+        do p = 1 to _bodies
+          if (_role[p] == 'initialiser') <> (phase = 1) then iterate
+          i = _body[p]
+          do while i < _stop[p]
+            e = _end[i]; s = i
+            do while s < e
+              kw = _text[s]
+              if kw == 'else' | kw == 'otherwise' then do; s = s+1; iterate; end
+              if kw == 'if' | kw == 'when' then do
+                th = 0; cur = s+1
+                do while cur < e
+                  if _text[cur] == 'then' then do; th = cur; leave; end
+                  if _paired[cur] > cur then cur = _paired[cur]
+                  cur = cur+1
+                end
+                if th = 0 then do; s = e; leave; end
+                s = th+1; iterate
               end
-              _gtype[slot] = value
+              leave
             end
+            if s < e & _kind[s] == 'id' then do
+              name = _text[s]
+              if mode <= 2 & text(s+1) == '=' then do
+                slot = globalid(p,name)+1
+                if slot > 0 then if _gtype[slot] == '' then do
+                  isdecl = is_explicit_type_rhs(s+2,e)
+                  if (mode = 1 & isdecl) | (mode = 2 & \isdecl) then do
+                    _gtype[slot] = infer(s+2,e,p)
+                  end
+                end
+              end
+              else if mode = 3 then do
+                eqpos = 0
+                if text(s+1) == '[' then do
+                  closepos = _paired[s+1]
+                  if closepos > s+1 & text(closepos+1) == '=' then eqpos = closepos+1
+                end
+                else if left(text(s+1),1) == '.' & text(s+1) \== '.0' & start(s+1) = finish(s) & text(s+2) == '=' then do
+                  eqpos = s+2
+                end
+                if eqpos > 0 & eqpos+1 < e then do
+                  slot = globalid(p,name)+1
+                  if slot > 0 then if _gtype[slot] == '' then do
+                    elem = infer(eqpos+1,e,p)
+                    if elem \== '' & right(elem,2) \== '[]' & left(elem,10) \== 'reference ' then do
+                      _gtype[slot] = elem || '[]'
+                    end
+                  end
+                end
+              end
+            end
+            i = e+1
           end
-          i = _end[i]+1
         end
       end
     end
@@ -1365,3 +1840,234 @@ unit: class
    * Emit this group once inside the first local procedure. */
   registermeta: method = .string
     return _registermeta
+
+  /* Fast peek at a sibling .crexx/.rexx file's leading NAMESPACE clause so
+   * unrelated source files and unreferenced pure-procedure sibling modules in
+   * large split namespaces (such as rxfnsb) are skipped without full lexing. */
+  peek_namespace: method = .string
+    arg expose raw = .binary, expose ns_clause = .string, expose safe_skip = .int
+    ns_clause = ''; safe_skip = 0
+    n = <blen>(raw)
+    if n < 12 then return ''
+    full_text = ''
+    do
+      full_text = raw as .string
+    on signal unicode_error
+      return ''
+    end
+    cap = length(full_text)
+    if cap > 8192 then src_text = left(full_text,8192)
+    else src_text = full_text
+    /* Strip block comments and leading line comments. */
+    do forever
+      cstart = pos('/*',src_text)
+      if cstart = 0 then leave
+      cend = pos('*/',src_text,cstart+2)
+      if cend = 0 then do; src_text = left(src_text,cstart-1); leave; end
+      src_text = left(src_text,cstart-1) || ' ' || substr(src_text,cend+2)
+    end
+    posline = 1; tlen = length(src_text); cl_text = ''; ns = ''
+    do clauses = 1 to 8 while posline <= tlen
+      nl = pos('0a'x,src_text,posline)
+      if nl = 0 then nl = tlen+1
+      line = substr(src_text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      line = strip(translate(line,' ','09'x))
+      if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+      do while line \== ''
+        semi = pos(';',line)
+        if semi > 0 then do; cl_text = strip(left(line,semi-1)); line = strip(substr(line,semi+1)); end
+        else do; cl_text = line; line = ''; end
+        if cl_text == '' then iterate
+        low = lower(cl_text)
+        w1 = word(low,1)
+        if w1 == 'options' then do
+          padopt = ' ' || low || ' '
+          if pos(' levelg ',padopt) > 0 | pos(' levelc ',padopt) > 0 | pos(' classic ',padopt) > 0 | pos(' levell ',padopt) > 0 then return ''
+          iterate
+        end
+        if w1 == 'import' then iterate
+        if w1 == 'namespace' then do
+          ns = word(low,2)
+          if ns \== '' & ns \== '_rxsysb' & word(low,3) == 'expose' & words(low) >= 4 & ,
+             pos(',',low) = 0 & pos('#',low) = 0 & pos('--',low) = 0 & pos('//',low) = 0 then do
+            ns_clause = low
+            low_pad = ' ' || translate(lower(full_text),'     ','090a0d'x || ':;') || ' '
+            if pos(' class ',low_pad) = 0 & pos(' interface ',low_pad) = 0 then safe_skip = 1
+          end
+          return ns
+        end
+        return ''
+      end
+    end
+    return ''
+
+  exportrows: method = .void
+    arg table = reference .llbsymbols..imports
+    imp = dereference table
+    if _ns == '' then return
+    first = imp.count()+1
+    do i = 1 to _classes[0]
+      owner = _classes[i]
+      if _index.get('local:' || owner) = 0 then iterate
+      cid = classid(owner)
+      short = substr(cid,lastpos('.',cid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      kindtag = 11
+      if _ifaces[i] then kindtag = 13
+      call imp.addrow(kindtag,_ns,cid,'b','.unknown','','',0)
+    end
+    do i = 1 to _provider[0]
+      ocid = classid(_provider[i])
+      if _index.get('type:' || _contract[i]) > 0 | pos('..',_contract[i]) > 0 then ccid = classid(_contract[i])
+      else ccid = _contract[i]
+      short = substr(ocid,lastpos('.',ocid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      call imp.addrow(14,_ns,ocid,ccid,'','','',0)
+    end
+    do i = 1 to _attributes[0]
+      /* Attribute owners are indexed through local class scanning. */
+      nop
+    end
+    do i = 1 to _classes[0]
+      owner = _classes[i]
+      if _index.get('local:' || owner) = 0 | _ifaces[i] then iterate
+      cid = classid(owner)
+      short = substr(cid,lastpos('.',cid)+1)
+      if _index.get('public:' || short) = 0 then iterate
+      do s = 1 to _maxslot[i]
+        akey = _index.get('slot:' || owner || ':' || s)
+        if akey > 0 then do
+          call imp.addrow(12,_ns,cid || '.' || _attributes[akey],'b',wiretype_of(_atypes[akey]),'','',_aslot[akey])
+        end
+      end
+    end
+    do p = 1 to _procs
+      if _external[p] then iterate
+      if _abstract[p] & isinterface(_owner[p]) then do
+        ocid = classid(_owner[p])
+        short = substr(ocid,lastpos('.',ocid)+1)
+        if _index.get('public:' || short) > 0 then do
+          call imp.addrow(15,_ns,ocid,_role[p],_name[p],_wireresult[p],_args[p],-1)
+        end
+        iterate
+      end
+      if _export[p] \== '' then do
+        call imp.addrow(7,_ns,_identity[p],'b',_wireresult[p],'',_args[p],-1)
+        if isinterface(_owner[p]) then do
+          ocid = classid(_owner[p])
+          call imp.addrow(15,_ns,ocid,'method final',_name[p],_wireresult[p],_args[p],-1)
+        end
+      end
+    end
+    do i = 1 to _gname[0]
+      fqn = _gname[i]
+      dot = pos('.',fqn)
+      short = fqn
+      if dot > 0 then short = substr(fqn,dot+1)
+      if _index.get('public:' || short) = 0 then iterate
+      wt = _globalwire[i]
+      if wt == '' then wt = '.string'
+      call imp.addrow(8,_ns,fqn,'b',wt,'','',-1)
+    end
+    if imp.count() >= first then call imp.markfound(_ns)
+    do i = 1 to _depns[0]
+      call imp.want(_depns[i],0)
+    end
+    return
+
+  scan_sources: method = .void
+    arg roots = .string, primaryfile = .string, table = reference .llbsymbols..imports
+    imp = dereference table
+    if _index.get('mentions_ready') = 0 then do
+      call _index.put('mentions_ready',1)
+      do mt = 1 to _n
+        mk = _kind[mt]
+        if mk == 'id' | mk == 'type' then do
+          mv = _text[mt]
+          if mk == 'type' & left(mv,1) == '.' then mv = substr(mv,2)
+          call _index.put('mention:' || mv,1)
+          mdot = lastpos('..',mv)
+          if mdot > 0 then call _index.put('mention:' || substr(mv,mdot+2),1)
+        end
+      end
+    end
+    normprimary = changestr('\',primaryfile,'/')
+    if normprimary \== '' & rxfs..isfile(normprimary) then normprimary = changestr('\',rxfs..abspath(normprimary),'/')
+    sfirst = 1
+    do while sfirst <= length(roots) & _error == ''
+      slast = pos(';',roots,sfirst)
+      if slast = 0 then slast = length(roots)+1
+      dir = substr(roots,sfirst,slast-sfirst); sfirst = slast+1
+      if dir == '' then iterate
+      entries = .string[]
+      if rxfs..listdir(dir,entries) < 0 then iterate
+      ignored = arraysort(entries)
+      cand_full = .string[]; cand_norm = .string[]; cand_ent = .string[]
+      cand_raw = .binary[]; cand_ns = .string[]; cand_clause = .string[]
+      cand_skip = .int[]; cand_done = .int[]
+      do i = 1 to entries[0] while _error == ''
+        ent = entries[i]; lowent = lower(ent)
+        if right(lowent,6) \== '.crexx' & right(lowent,5) \== '.rexx' then iterate
+        full = changestr('\',dir,'/') || '/' || ent
+        normfull = full
+        if rxfs..isfile(full) then normfull = changestr('\',rxfs..abspath(full),'/')
+        if normprimary \== '' & normfull == normprimary then do
+          dot = lastpos('.',ent)
+          if dot > 1 then call imp.marksource(left(ent,dot-1))
+          iterate
+        end
+        raw = imp.readfile(full)
+        if imp.error() \== '' then do; call fail(1,imp.error()); return; end
+        ns_clause = ''; can_skip = 0
+        filens = peek_namespace(raw,ns_clause,can_skip)
+        if filens == '' then iterate
+        k = cand_full[0]+1
+        cand_full[k] = full; cand_norm[k] = normfull; cand_ent[k] = ent
+        cand_raw[k] = raw; cand_ns[k] = filens; cand_clause[k] = ns_clause
+        cand_skip[k] = can_skip; cand_done[k] = 0
+      end
+      progress = 1
+      do while progress & _error == ''
+        progress = 0
+        prev_ns = imp.nscount()
+        call imp.setscan(1)
+        do k = 1 to cand_full[0] while _error == ''
+          if cand_done[k] then iterate
+          filens = cand_ns[k]
+          if \imp.wanted(filens) | \imp.scanning(filens) then iterate
+          cand_done[k] = 1
+          if imp.seenpath('seen_src:' || cand_norm[k]) then iterate
+          ent = cand_ent[k]; full = cand_full[k]
+          dot = lastpos('.',ent)
+          if dot > 1 then call imp.marksource(left(ent,dot-1))
+          if cand_skip[k] then do
+            call imp.markfound(filens)
+            needed = 0
+            do ew = 4 to words(cand_clause[k])
+              esym = word(cand_clause[k],ew)
+              if _index.get('mention:' || esym) > 0 | _index.get('mention:' || filens || '..' || esym) > 0 then do
+                needed = 1
+                leave
+              end
+            end
+            if \needed then iterate
+          end
+          sub = .unit.headeronly(cand_raw[k],ent,lllimits..remaining(_cap,_work),_nesting,_bytes)
+          if sub.status() <> 0 then do
+            call fail(1,'IMPORT: ' || sub.error() || ' in ' || full)
+            call imp.setscan(0)
+            return
+          end
+          _work = _work + sub.work()
+          call sub.exportrows(table)
+        end
+        call imp.setscan(0)
+        /* Source directories hold individual translation units rather than
+         * consolidated archives; keep namespaces incomplete so split RXBIN or
+         * RXAS providers (such as _rxsysb._elapsed) in -i roots still merge. */
+        if imp.nscount() > prev_ns then progress = 1
+      end
+    end
+    return

@@ -136,7 +136,6 @@ class CatalogueUnitTests(unittest.TestCase):
                 required.update(name for name in leaves.split() if not name.startswith("stage-"))
         self.assertTrue(required)
         self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in required))
-        b_payload = {"llbcompiler", "llrxc-b"}
         g_payload = {"llgcompiler", "llrxc-g"}
         with tempfile.TemporaryDirectory(prefix="crexx-stage-") as temporary:
             source = Path(temporary).resolve() / "source"
@@ -154,9 +153,9 @@ if(TARGET stage-research-compilers)
   file(WRITE "${CMAKE_BINARY_DIR}/research-stage" "present")
 endif()
 ''')
-            for profile in ("off", "b", "g", "bg"):
+            for profile in ("off", "g"):
                 with self.subTest(profile=profile):
-                    selected = (b_payload if "b" in profile else set()) | (g_payload if "g" in profile else set())
+                    selected = g_payload if "g" in profile else set()
                     build = source.parent / profile
                     def run(*arguments: str) -> None:
                         result = subprocess.run(["cmake", *map(str, arguments)], text=True,
@@ -168,7 +167,7 @@ endif()
                     run("--build", build, "--target", "stage-product")
                     prepared = {path.name for path in (build / "prepared").iterdir()}
                     self.assertTrue(prepared)
-                    self.assertFalse(prepared & (b_payload | g_payload))
+                    self.assertFalse(prepared & g_payload)
                     self.assertEqual((build / "research-stage").exists(), profile != "off")
                     if profile != "off":
                         run("--build", build, "--target", "stage-research-compilers")

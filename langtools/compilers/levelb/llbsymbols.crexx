@@ -1,0 +1,718 @@
+/* cREXX License (MIT). Level B declaration indexes and RXBIN admission. */
+options levelb
+namespace llbsymbols expose names imports
+import rxfnsb
+import rxfs
+import llrxbin
+import llrxgraph
+import llrxascatalog
+import lllimits
+
+/** Exact text keys map to dense IDs. Zero means absent. Cached hashes keep
+ * rehash work independent of spelling lengths. Growth occurs at half load. */
+names: class
+  _cap = .int
+  _slot = .int[]
+  _key = .string[]
+  _hash = .int[]
+  _value = .int[]
+  _work = .int
+  *: factory
+    _cap = 32; _slot[_cap] = 0
+    return
+  position: method = .int
+    arg key = .string, h = .int
+    at = (h <and> (_cap-1))+1
+    do forever
+      _work = _work+1
+      id = _slot[at]
+      if id = 0 then return at
+      if _hash[id] = h then if _key[id] == key then return at
+      at = (at <and> (_cap-1))+1
+    end
+    return 0
+  locate: method = .int
+    arg key = .string, insert = .int
+    i = .int; bytes = key as .binary; h = 2166136261
+    do i = 0 to <blen>(bytes)-1
+      h = ((h <xor> (<at..u8>(i) bytes))*16777619) <and> 4294967295
+    end
+    _work = _work+<blen>(bytes)
+    at = position(key,h); id = _slot[at]
+    if id > 0 | \insert then return id
+    if _key[0]*2 >= _cap then do
+      _cap = _cap*2
+      assembler setattrs _slot,0
+      _slot[_cap] = 0
+      do i = 1 to _key[0]
+        next = position(_key[i],_hash[i])
+        _slot[next] = i
+      end
+      at = position(key,h)
+    end
+    id = _key[0]+1; _key[id] = key; _hash[id] = h; _slot[at] = id
+    return id
+  get: method = .int
+    arg key = .string
+    id = locate(key,0)
+    if id = 0 then return 0
+    return _value[id]
+  put: method = .void
+    arg key = .string, value = .int
+    id = locate(key,1)
+    _value[id] = value
+    return
+  work: method = .int
+    return _work
+
+/** Request-local projection. A package can supply several namespaces.
+ * Callable definitions come from module-owned exposure and metadata chains.
+ * A native declaration may use an imported exposure in a zero-code module
+ * named for its provider. Ordinary consumer stubs stay private. */
+imports: class
+  _index = .names
+  _ns = .string[]
+  _pending = .int
+  _incomplete = .int
+  _remaining = .int
+  _budget = .int
+  _work = .int
+  _error = .string
+  _rows = .int
+  _kind = .int[]
+  _name = .string[]
+  _second = .string[]
+  _third = .string[]
+  _fourth = .string[]
+  _fifth = .string[]
+  _slot = .int[]
+  _owner = .int[]
+  *: factory
+    arg bytes = .int, budget = 268435456
+    _index = .names(); _remaining = bytes; _budget = budget
+    return
+  want: method = .void
+    arg ns = .string, required = 1, soft = 0
+    if _index.get('want:' || ns) = 0 then do
+      n = _ns[0]+1; _ns[n] = ns
+      call _index.put('want:' || ns,n)
+      if \soft then _incomplete = _incomplete+1
+      else call _index.put('complete:' || ns,2)
+      if required then do
+        call _index.put('req:' || ns,1)
+        _pending = _pending+1
+      end
+    end
+    else do
+      if \soft & _index.get('complete:' || ns) = 2 then do
+        call _index.put('complete:' || ns,0)
+        _incomplete = _incomplete+1
+      end
+      if required & _index.get('req:' || ns) = 0 then do
+        call _index.put('req:' || ns,1)
+        if \found(ns) then _pending = _pending+1
+      end
+    end
+    return
+  incomplete: method = .int
+    return _incomplete
+  nscount: method = .int
+    return _ns[0]
+  complete: method = .int
+    arg ns = .string
+    return _index.get('complete:' || ns) = 1
+  markcomplete: method = .void
+    arg ns = .string
+    prev = _index.get('complete:' || ns)
+    if prev <> 1 then do
+      call _index.put('complete:' || ns,1)
+      if prev = 0 & _incomplete > 0 then _incomplete = _incomplete-1
+    end
+    return
+  wantsll: method = .int
+    i = .int
+    do i = 1 to _ns[0]
+      if \complete(_ns[i]) & left(_ns[i],2) == 'll' then return 1
+    end
+    return 0
+  wantsrxfnsc: method = .int
+    i = .int
+    do i = 1 to _ns[0]
+      if \complete(_ns[i]) & (_ns[i] == 'rxfnsc' | left(_ns[i],4) == 'rexx') then return 1
+    end
+    return 0
+  wantsrxfnsg: method = .int
+    i = .int
+    do i = 1 to _ns[0]
+      ns = _ns[i]
+      if \complete(ns) & (ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxdecimal' | ns == 'rxunicode' | left(ns,7) == '_rxhttp') then return 1
+    end
+    return 0
+  anyunfound: method = .int
+    i = .int
+    do i = 1 to _ns[0]
+      if \found(_ns[i]) then return 1
+    end
+    return 0
+  found: method = .int
+    arg ns = .string
+    return _index.get('found:' || ns) > 0
+  wanted: method = .int
+    arg ns = .string
+    return _index.get('want:' || ns) > 0
+  scanning: method = .int
+    arg ns = .string
+    if \found(ns) then return 1
+    return _index.get('scan:' || ns) > 0
+  setscan: method = .void
+    arg active = .int
+    i = .int
+    do i = 1 to _ns[0]
+      if active then call _index.put('scan:' || _ns[i],\found(_ns[i]))
+      else call _index.put('scan:' || _ns[i],0)
+    end
+    return
+  markfound: method = .void
+    arg ns = .string
+    if \found(ns) then do
+      call _index.put('found:' || ns,1)
+      if _index.get('req:' || ns) > 0 & _pending > 0 then _pending = _pending-1
+    end
+    return
+  marksource: method = .void
+    arg stem = .string
+    call _index.put('src_stem:' || lower(stem),1)
+    return
+  hassource: method = .int
+    arg stem = .string
+    return _index.get('src_stem:' || lower(stem)) > 0
+  seenpath: method = .int
+    arg key = .string
+    if _index.get(key) > 0 then return 1
+    call _index.put(key,1)
+    return 0
+  pending: method = .int
+    return _pending
+  fail: method = .void
+    arg msg = .string
+    if _error == '' then _error = msg
+    return
+  addrow: method = .void
+    arg kind = .int, ns = .string, name = .string, second = '', third = '', fourth = '', fifth = '', slot = 0
+    owner = _index.get('want:' || ns)
+    if owner = 0 then return
+    _rows = _rows+1; r = _rows
+    _kind[r] = kind; _name[r] = name; _owner[r] = owner
+    _second[r] = second; _third[r] = third; _fourth[r] = fourth
+    _fifth[r] = fifth; _slot[r] = slot
+    return
+
+  /* Resolve build-root bin/contracts/<stem>.rxbin when a plugin is staged
+   * into a subdirectory import root without copying its contract image. */
+  plugincontract: method = .string
+    arg dir = .string, stem = .string
+    norm = changestr('\',dir,'/')
+    c1 = norm || '/contracts/' || stem || '.rxbin'
+    if rxfs..isfile(c1) then return c1
+    cur = norm
+    do depth = 1 to 12
+      slash = lastpos('/',cur)
+      if slash <= 1 then leave
+      cur = left(cur,slash-1)
+      c2 = cur || '/bin/contracts/' || stem || '.rxbin'
+      if rxfs..isfile(c2) then return c2
+      c3 = cur || '/contracts/' || stem || '.rxbin'
+      if rxfs..isfile(c3) then return c3
+    end
+    return ''
+
+  /* Unquote one RXAS double-quoted literal starting at cursor (1-based). */
+  rxasquote: method = .string
+    arg line = .string, expose cursor = .int, expose ok = .int
+    n = length(line); out = ''; ch = .string
+    ok = 0
+    do while cursor <= n
+      ch = substr(line,cursor,1)
+      if ch \== ' ' & ch \== '09'x then leave
+      cursor = cursor+1
+    end
+    if cursor > n | substr(line,cursor,1) \== '"' then return ''
+    cursor = cursor+1
+    do while cursor <= n
+      ch = substr(line,cursor,1)
+      if ch == '"' then do; cursor = cursor+1; ok = 1; return out; end
+      if ch == '\' & cursor < n then do
+        cursor = cursor+1; ch = substr(line,cursor,1)
+        select ch
+          when 'n' then out = out || '0a'x
+          when 'r' then out = out || '0d'x
+          when 't' then out = out || '09'x
+          otherwise out = out || ch
+        end
+      end
+      else out = out || ch
+      cursor = cursor+1
+    end
+    return ''
+
+  /* Lightweight .rxas declaration scanner for --import-rxas (lib/rxfnsb/rxas). */
+  inspectrxas: method = .void
+    arg path = .string
+    slash = max(lastpos('/',path),lastpos('\',path))
+    bn = substr(path,slash+1)
+    dot = lastpos('.',bn)
+    stem = bn
+    if dot > 1 then stem = left(bn,dot-1)
+    if hassource(stem) then return
+    if seenpath('seen_rxas:' || path) then return
+    if \rxfs..isfile(path) then return
+    raw = readfile(path)
+    if _error \== '' then return
+    text = raw as .string
+    /* Strip block comments while preserving line structure. */
+    do forever
+      cstart = pos('/*',text)
+      if cstart = 0 then leave
+      cend = pos('*/',text,cstart+2)
+      if cend = 0 then do; text = left(text,cstart-1); leave; end
+      text = left(text,cstart-1) || ' ' || substr(text,cend+2)
+    end
+    exposed = .names()
+    first = _rows+1; posline = 1; n = length(text)
+    do while posline <= n
+      nl = pos('0a'x,text,posline)
+      if nl = 0 then nl = n+1
+      line = substr(text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      trimmed = strip(line,'L')
+      if trimmed == '' | left(trimmed,1) == '*' then iterate
+      lowline = lower(trimmed)
+      epos = pos('.expose=',lowline)
+      if epos > 0 then do
+        tail = strip(substr(trimmed,epos+8),'L')
+        fqn = word(translate(tail,' ','09'x),1)
+        if fqn \== '' then call exposed.put(fqn,1)
+      end
+      if left(lowline,5) == '.meta' & (substr(lowline,6,1) == ' ' | substr(lowline,6,1) == '09'x) then do
+        cur = 6; ok = 0
+        fqn = rxasquote(trimmed,cur,ok)
+        if ok & exposed.get(fqn) > 0 then do
+          dpos = pos('.',fqn)
+          if dpos > 1 then do
+            ns = lower(left(fqn,dpos-1))
+            if wanted(ns) then do
+              do while cur <= length(trimmed) & (substr(trimmed,cur,1) == ' ' | substr(trimmed,cur,1) == '09'x)
+                cur = cur+1
+              end
+              if cur <= length(trimmed) & substr(trimmed,cur,1) == '=' then do
+                cur = cur+1
+                opt = rxasquote(trimmed,cur,ok)
+                if ok & opt == 'b' then do
+                  rett = rxasquote(trimmed,cur,ok)
+                  if ok then do
+                    do while cur <= length(trimmed) & (substr(trimmed,cur,1) == ' ' | substr(trimmed,cur,1) == '09'x)
+                      cur = cur+1
+                    end
+                    symstart = cur
+                    do while cur <= length(trimmed) & substr(trimmed,cur,1) \== ' ' & substr(trimmed,cur,1) \== '09'x
+                      cur = cur+1
+                    end
+                    sym = substr(trimmed,symstart,cur-symstart)
+                    if right(sym,2) == '()' then do
+                      argstr = rxasquote(trimmed,cur,ok)
+                      if \ok then argstr = ''
+                      call addrow(7,ns,fqn,'b',rett,'',argstr,0)
+                    end
+                    else if left(lower(sym),1) == 'g' then do
+                      call addrow(8,ns,fqn,'b',rett,'','',0)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    do i = first to _rows
+      call markfound(_ns[_owner[i]])
+    end
+    return
+
+  scandir: method = .void
+    arg dir = .string, allowrxas = 0, exactonly = 0
+    i = .int; entries = .string[]
+    if dir == '' then return
+    if exactonly then do; if \anyunfound() then return; end
+    else if _incomplete = 0 & \allowrxas then return
+    if rxfs..listdir(dir,entries) < 0 then return
+    _work = _work+entries[0]
+    if entries[0] > _remaining then do; _error = 'LIMIT: import directory budget exceeded'; return; end
+    ignored = arraysort(entries)
+    do i = 1 to entries[0]
+      call _index.put('path:' || dir || '/' || lower(entries[i]),i)
+    end
+    do i = 1 to _ns[0]
+      ns = _ns[i]
+      if complete(ns) then iterate
+      preferred = ns
+      select
+        when ns == 'rxfnsb' | ns == '_rxsysb' then preferred = 'library'
+        when ns == 'rexxvalue' | ns == 'rexxstem' | ns == 'rexxpool' | ns == 'rexxactivation' | ns == 'rexxdostate' | left(ns,11) == 'rexxclassic' then preferred = 'rxfnsc'
+        when ns == 'rxfnsg' | ns == 'rxint' | ns == 'rxdecimal' | left(ns,7) == '_rxhttp' then preferred = 'rxfnsg'
+        when left(ns,9) == 'rxunicode' then preferred = 'rxunicode-core'
+        when left(ns,10) == 'rexxscript' then preferred = 'rexxscript'
+        when ns == 'llirexecute' then preferred = 'rxfnsl-execute'
+        when ns == 'llrxasassemble' | ns == 'llrxasinput' | ns == 'llrxasrecords' | ns == 'llrxasprojection' | ns == 'llrxasgrammar' then preferred = 'rxfnsl-rxas-assemble'
+        when left(ns,4) == 'llrx' then preferred = 'rxfnsl-rxas'
+        when ns == 'llirgraph' | ns == 'llireffects' | ns == 'llirinline' then preferred = 'rxfnsl-analysis'
+        when left(ns,2) == 'll' then preferred = 'rxfnsl'
+        otherwise nop
+      end
+      do choice = 1 to 2
+        candidate = ns
+        if choice = 2 then candidate = preferred
+        hit = 0
+        at = _index.get('path:' || dir || '/' || candidate || '.rxbin')
+        if at > 0 then do; hit = 1; call inspect(dir || '/' || entries[at],1); end
+        else if rxfs..isfile(dir || '/contracts/' || candidate || '.rxbin') then do; hit = 1; call inspect(dir || '/contracts/' || candidate || '.rxbin',1); end
+        else if _index.get('path:' || dir || '/' || candidate || '.rxplugin') > 0 then do
+          cpath = plugincontract(dir,candidate)
+          if cpath \== '' then do; hit = 1; call inspect(cpath,0); end
+        end
+        if _error \== '' then return
+        if hit & found(ns) then do
+          call markcomplete(ns)
+          leave
+        end
+      end
+    end
+    if exactonly | (_incomplete = 0 & \allowrxas) then return
+    call setscan(1)
+    do i = 1 to entries[0]
+      lowent = lower(entries[i])
+      if right(lowent,6) == '.rxbin' then do
+        if (left(lowent,2) == 'll' | left(lowent,6) == 'rxfnsl' | lowent == 'rxlanglib.rxbin') & \wantsll() then iterate
+        if lowent == 'library.rxbin' & \wanted('rxfnsb') & \wanted('_rxsysb') then iterate
+        if lowent == 'rxfnsc.rxbin' & \wantsrxfnsc() then iterate
+        if (lowent == 'rxfnsg.rxbin' | lowent == 'rxunicode-core.rxbin') & \wantsrxfnsg() then iterate
+        call inspect(dir || '/' || entries[i],0)
+      end
+      else if right(lowent,9) == '.rxplugin' then do
+        stem = left(entries[i],length(entries[i])-9)
+        cpath = plugincontract(dir,stem)
+        if cpath \== '' then call inspect(cpath,0)
+      end
+      else if allowrxas & right(lowent,5) == '.rxas' then call inspectrxas(dir || '/' || entries[i])
+      if _error \== '' then return
+    end
+    call setscan(0)
+    return
+
+  addcore: method = .void
+    arg expose cat = .llrxascatalog..catalog, ns = .string, sym = .string
+    row = cat.core_declaration(ns,sym)
+    if row[0] >= 8 then call addrow(7,ns,row[2],row[7],row[5],row[1],row[6],1)
+    return
+
+  /** Populate mandatory VM-core declarations (rxparse, rxinvoke) from the
+   * generated llrxascatalog owner without touching filesystem roots. */
+  readcore: method = .void
+    i = .int; has_core = 0
+    do i = 1 to _ns[0]
+      ns = _ns[i]
+      if \complete(ns) & (ns == 'rxparse' | ns == 'rxinvoke') then has_core = 1
+    end
+    if \has_core then return
+    cat = .llrxascatalog..catalog()
+    do i = 1 to _ns[0]
+      ns = _ns[i]
+      if complete(ns) then iterate
+      if ns == 'rxparse' then do
+        if \found('rxparse') then do
+          call addrow(11,'rxparse','rxparse.cursor','b','.unknown','','',0)
+          call addcore(cat,'rxparse','rxparse.cursor.§factory')
+          call addcore(cat,'rxparse','rxparse.cursor.next')
+          call addcore(cat,'rxparse','rxparse.cursor.item')
+          call addcore(cat,'rxparse','rxparse.cursor.slot')
+          call addcore(cat,'rxparse','rxparse.cursor.text')
+          call addcore(cat,'rxparse','rxparse.cursor.supply')
+          call addcore(cat,'rxparse','rxparse.cursor.close')
+          call markfound('rxparse')
+        end
+        call markcomplete('rxparse')
+      end
+      else if ns == 'rxinvoke' then do
+        if \found('rxinvoke') then do
+          call addrow(11,'rxinvoke','rxinvoke.catalogue','b','.unknown','','',0)
+          call addrow(11,'rxinvoke','rxinvoke.binding','b','.unknown','','',0)
+          call addrow(11,'rxinvoke','rxinvoke.scalar','b','.unknown','','',0)
+          call addrow(11,'rxinvoke','rxinvoke.invocation','b','.unknown','','',0)
+          call addcore(cat,'rxinvoke','rxinvoke.catalogue.§factory')
+          call addcore(cat,'rxinvoke','rxinvoke.binding.§factory')
+          call addcore(cat,'rxinvoke','rxinvoke.absent')
+          call addcore(cat,'rxinvoke','rxinvoke.integer')
+          call addcore(cat,'rxinvoke','rxinvoke.boolean')
+          call addcore(cat,'rxinvoke','rxinvoke.floating')
+          call addcore(cat,'rxinvoke','rxinvoke.decimal')
+          call addcore(cat,'rxinvoke','rxinvoke.text')
+          call addcore(cat,'rxinvoke','rxinvoke.binary')
+          call addcore(cat,'rxinvoke','rxinvoke.nominal')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.kind')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asint')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asboolean')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asfloat')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asdecimal')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.astext')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asbinary')
+          call addcore(cat,'rxinvoke','rxinvoke.scalar.asnominal')
+          call addcore(cat,'rxinvoke','rxinvoke.prepare')
+          call addcore(cat,'rxinvoke','rxinvoke.invoke')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.state')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.extent')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.present')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.kind')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.result')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.event')
+          call addcore(cat,'rxinvoke','rxinvoke.invocation.discard')
+          call markfound('rxinvoke')
+        end
+        call markcomplete('rxinvoke')
+      end
+    end
+    return
+
+  /** Prefer standalone names and documented SDK packages. For unrelated
+   * filenames enumerate sorted entries, preserving explicit root order. */
+  read: method = .void
+    arg roots = .string, allowrxas = 0, exactonly = 0
+    first = 1
+    do while ((exactonly & anyunfound()) | (\exactonly & (_incomplete > 0 | allowrxas))) & first <= length(roots)
+      last = pos(';',roots,first)
+      if last = 0 then last = length(roots)+1
+      dir = substr(roots,first,last-first); first = last+1
+      if dir == '' then iterate
+      call scandir(dir,allowrxas,exactonly)
+      if _error \== '' then return
+      if \exactonly & _incomplete > 0 & rxfs..isdir(dir || '/contracts') then do
+        call scandir(dir || '/contracts',0,0)
+        if _error \== '' then return
+      end
+    end
+    return
+
+  /* Bound the transport before expanding any sections. A one-byte probe
+   * distinguishes exactly-full inputs from oversized images. */
+  readfile: method = .binary
+    arg path = .string
+    raw = .binary; chunk = .binary; fd = 0; mode = 'rb'
+    status = 0; eof = 0; closed = 0
+    assembler fopen fd,path,mode
+    if fd = 0 then do; _error = 'IMPORT: cannot open ' || path; return raw; end
+    do while \eof
+      left = _remaining-<blen>(raw)
+      wanted = 32768
+      if left < wanted then wanted = left+1
+      assembler freadb chunk,fd,wanted
+      size = <blen>(chunk)
+      assembler ferror status,fd
+      assembler feof eof,fd
+      if status <> 0 | (size = 0 & \eof) then do; _error = 'IMPORT: cannot read ' || path; leave; end
+      if size > left then do; _error = 'LIMIT: import byte budget exceeded in ' || path; leave; end
+      if \lllimits..admit('levelb.import',_budget,_work,size) then do
+        _error = 'LIMIT: import work budget exceeded in ' || path
+        leave
+      end
+      _work = _work+size
+      if size > 0 then assembler bappend raw,chunk
+    end
+    assembler fclose closed,fd
+    if closed <> 0 then _error = 'IMPORT: cannot close ' || path
+    return raw
+
+  inspect: method = .void
+    arg path = .string, required = .int
+    if _index.get('seen:' || path) > 0 then return
+    call _index.put('seen:' || path,1)
+    if \rxfs..isfile(path) then do
+      if required then _error = 'IMPORT: expected a regular file ' || path
+      return
+    end
+    raw = readfile(path)
+    if _error \== '' then return
+    total = <blen>(raw)
+    if total < 304 then do
+      if required then _error = 'IMPORT: invalid RXBIN 008 header in ' || path
+      return
+    end
+    available = _remaining-total
+    first = _rows+1
+    cursor = 0
+    magic = 'cReXx008' as .binary
+    do while cursor < total
+      if total-cursor < 304 then do
+        if required then _error = 'IMPORT: Invalid RXBIN 008 header in ' || path
+        return
+      end
+      if <at..i64>(cursor) raw <> <at..i64>(0) magic then do
+        if required then _error = 'IMPORT: Invalid RXBIN 008 header in ' || path
+        return
+      end
+      csize = <at..i64>(cursor+16) raw
+      if csize < 304 | csize > total-cursor then do
+        if required then _error = 'IMPORT: Invalid RXBIN 008 header in ' || path
+        return
+      end
+      if cursor = 0 & csize = total then slice = raw
+      else slice = <at..binary>(cursor,csize) raw
+      do at = 96 to 296 by 40
+        size = <at..i64>(at) slice
+        if size < 0 | size > available then do; _error = 'LIMIT: import byte budget exceeded in ' || path; return; end
+        available = available-size
+      end
+      if \lllimits..admit('levelb.import',_budget,_work,_remaining-available) then do
+        _error = 'LIMIT: import decode work budget exceeded in ' || path; return
+      end
+      reader = .llrxbin..image()
+      valid = reader.decode(slice)
+      _work = _work+reader.work()
+      if _work > _budget then do; _error = 'LIMIT: import decode work budget exceeded in ' || path; return; end
+      if \valid then do
+        if required then _error = 'IMPORT: ' || reader.error() || ' in ' || path
+        return
+      end
+      mods = reader.moduledata(); pools = reader.pooldata()
+      do m = 0 to mods.count()-1
+        call member(m,mods,pools)
+        if _error \== '' then return
+      end
+      cursor = cursor+csize
+    end
+    do i = first to _rows
+      call markfound(_ns[_owner[i]])
+    end
+    if first <= _rows then _remaining = available
+    return
+
+  member: method = .void
+    arg m = .int, expose mods = .llrxbin..modules, expose pools = .llrxbin..pools
+    tag = .int; name = .string; owner = .int; proc = .int; claim = .int; i = .int; r = .int
+    pool = mods.poolindex(m); exports = .names(); data = .binary
+    declarations = .int[]; owners = .int[]; provider = .string; info = .binary
+    module = mods.namebytes(m) as .string; empty = mods.wordcount(m) = 0
+    id = mods.headerfield(m,3); visits = 0
+    do while id <> 4294967295
+      visits = visits+1
+      if visits > pools.records(pool) then do; _error = 'IMPORT: cyclic exposure chain'; return; end
+      data = pools.payload(pool,id); tag = pools.kind(pool,id)
+      if tag <> 5 & tag <> 6 then do; _error = 'IMPORT: invalid exposure'; return; end
+      offset = 12
+      if tag = 6 then offset = 16
+      size = <blen>(data)-offset
+      name = (<at..binary>(offset,size) data) as .string
+      if tag = 5 then call exports.put('g:' || name,1)
+      else do
+        proc = 1+(<at..u32>(4) data)
+        if <at..u32>(8) data = 0 then call exports.put('p:' || name,proc)
+        else if empty then call exports.put('stub:' || name,proc)
+      end
+      id = <at..u32>(0) data
+    end
+    _work = _work+visits
+    id = mods.headerfield(m,4); visits = 0
+    do while id <> 4294967295
+      visits = visits+1
+      if visits > pools.records(pool) then do; _error = 'IMPORT: cyclic metadata chain'; return; end
+      data = pools.payload(pool,id); tag = pools.kind(pool,id)
+      if tag < 7 then do; _error = 'IMPORT: invalid metadata'; return; end
+      record = id; id = <at..u32>(4) data
+      if tag <> 7 & tag <> 8 & (tag < 11 | tag > 15) & tag <> 19 & tag <> 20 then iterate
+      name = llrxgraph..semantic_string(pools,pool,<at..u32>(16) data)
+      dot = pos('.',name)
+      if dot <= 1 then iterate
+      ns = lower(left(name,dot-1))
+      owner = _index.get('want:' || ns)
+      if owner = 0 then iterate
+      if complete(ns) then iterate
+      if tag = 20 then do
+        if exports.get('p:' || name) = 0 & exports.get('stub:' || name) = 0 then iterate
+        claim = exports.get('provider:' || name)
+        if claim > 0 then do
+          info = pools.payload(pool,claim-1)
+          provider = llrxgraph..semantic_string(pools,pool,<at..u32>(20) info)
+          if provider \== llrxgraph..semantic_string(pools,pool,<at..u32>(20) data) then do
+            _error = 'IMPORT: conflicting providers for ' || name; return
+          end
+          if <at..u32>(24) info = 1 then iterate
+        end
+        call exports.put('provider:' || name,record+1)
+        iterate
+      end
+      if tag = 7 then do
+        proc = 1+(<at..u32>(28) data)
+        if exports.get('p:' || name) <> proc & exports.get('stub:' || name) <> proc then iterate
+        i = declarations[0]+1; declarations[i] = record; owners[i] = owner
+        iterate
+      end
+      if tag = 8 then if exports.get('g:' || name) = 0 then iterate
+      _rows = _rows+1; r = _rows
+      _kind[r] = tag; _name[r] = name; _owner[r] = owner
+      if tag = 19 then iterate
+      _second[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+      if tag = 14 then iterate
+      _third[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
+      if tag = 15 then _fifth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
+      if tag = 15 then _fourth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(28) data)
+      if tag = 12 then _slot[r] = <at..i64>(28) data
+    end
+    /* Metadata order is immaterial. Join each signature to the claim and
+     * exposure in this member, even when other members share its pool. */
+    do i = 1 to declarations[0]
+      data = pools.payload(pool,declarations[i])
+      name = llrxgraph..semantic_string(pools,pool,<at..u32>(16) data)
+      claim = exports.get('provider:' || name); provider = ''; flags = 0
+      if claim > 0 then do
+        info = pools.payload(pool,claim-1)
+        provider = llrxgraph..semantic_string(pools,pool,<at..u32>(20) info)
+        flags = <at..u32>(24) info
+      end
+      if exports.get('p:' || name) <> 1+(<at..u32>(28) data) then do
+        if claim = 0 | provider \== module then iterate
+      end
+      _rows = _rows+1; r = _rows
+      _kind[r] = 7; _name[r] = name; _owner[r] = owners[i]
+      _second[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(20) data)
+      _third[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(24) data)
+      _fourth[r] = provider; _slot[r] = flags
+      _fifth[r] = llrxgraph..semantic_string(pools,pool,<at..u32>(32) data)
+    end
+    _work = _work+exports.work()+visits+declarations[0]
+    return
+  count: method = .int
+    return _rows
+  error: method = .string
+    return _error
+  work: method = .int
+    return _work+_index.work()
+  kind: method = .int
+    arg i = .int
+    return _kind[i]
+  name: method = .string
+    arg i = .int
+    return _name[i]
+  second: method = .string
+    arg i = .int
+    return _second[i]
+  third: method = .string
+    arg i = .int
+    return _third[i]
+  fourth: method = .string
+    arg i = .int
+    return _fourth[i]
+  fifth: method = .string
+    arg i = .int
+    return _fifth[i]
+  slot: method = .int
+    arg i = .int
+    return _slot[i]

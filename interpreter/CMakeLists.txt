@@ -819,6 +819,8 @@ if(_crexx_build_jit_orc)
             console
             globalv
             id
+            _keyaccess
+            _keyaccess_static
             ${CREXX_FORGE_STDLIB_RXBINS})
     set(_crexx_stdlib_forge_archive "${CMAKE_BINARY_DIR}/bin/librxstdlib_forge.a")
     crexx_add_tool_command(

@@ -117,13 +117,25 @@ static int rxcp_call_method_contract(rxvml_context *vctx,
                                      size_t argc,
                                      rxvml_value **args,
                                      rxvml_value **response_out) {
+    const char *primary_args = args_descriptor ? args_descriptor : "";
+    const char *fallback_args = NULL;
     char *descriptor;
     int rc;
 
-    descriptor = rx_sig_build_descriptor(method_name, return_type, args_descriptor ? args_descriptor : "");
+    if (strcmp(primary_args, "tokens=.token[*]") == 0) {
+        primary_args = "tokens=.rxcp..token[*]";
+        fallback_args = "tokens=.token[*]";
+    }
+    descriptor = rx_sig_build_descriptor(method_name, return_type, primary_args);
     if (!descriptor) return -1;
     rc = rxvml_call_method_descriptor(vctx, obj, class_name, descriptor, argc, args, response_out);
     free(descriptor);
+    if (rc != 0 && fallback_args) {
+        descriptor = rx_sig_build_descriptor(method_name, return_type, fallback_args);
+        if (!descriptor) return -1;
+        rc = rxvml_call_method_descriptor(vctx, obj, class_name, descriptor, argc, args, response_out);
+        free(descriptor);
+    }
     return rc;
 }
 

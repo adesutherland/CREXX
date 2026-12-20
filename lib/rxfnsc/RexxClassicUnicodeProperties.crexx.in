@@ -6,7 +6,7 @@ options levelb comments_dash numeric_classic
 namespace rexxclassicunicodeproperties expose rexxclassic_unicode_letter rexxclassic_unicode_lowercase rexxclassic_unicode_uppercase rexxclassic_unicode_upper rexxclassic_unicode_lower
 
 unicode_properties_constants: procedure expose RXCLASSIC_UNICODE_CATEGORIES
-  constant RXCLASSIC_UNICODE_CATEGORIES = "@RXCLASSIC_UNICODE_CATEGORIES@"x
+  constant RXCLASSIC_UNICODE_CATEGORIES = "@RXCLASSIC_UNICODE_CATEGORIES@"x as .binary
   return
 
 /** @return whether the scalar is a letter admitted by the source scanner */

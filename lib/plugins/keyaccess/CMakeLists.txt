@@ -16,6 +16,8 @@ add_dynamic_plugin_target(_keyaccess keyaccess.c)
 # Create static plugin module
 add_static_plugin_target(_keyaccess keyaccess.c)
 
+add_rxpa_provider_package(_keyaccess INSTALL)
+
 add_custom_target(keyaccess_test ALL)
 crexx_add_rexx_opt_matrix(
         PASS_TEST_NAME_ARGUMENT

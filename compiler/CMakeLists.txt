@@ -180,9 +180,9 @@ if(ENABLE_PARSER_MODE)
     target_link_libraries(rxclib PUBLIC DSLSH::parser)
 endif()
 
-add_executable(rxc rxc_main.c)
-target_include_directories(rxc PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-target_link_libraries(rxc PRIVATE rxclib)
+add_executable(rxc-legacy rxc_main.c)
+target_include_directories(rxc-legacy PRIVATE ${CMAKE_SOURCE_DIR}/platform)
+target_link_libraries(rxc-legacy PRIVATE rxclib)
 add_executable(rxc-c-legacy rxc_c_main.c)
 target_include_directories(rxc-c-legacy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/platform)
 target_link_libraries(rxc-c-legacy PRIVATE rxcc_lib)
@@ -219,7 +219,7 @@ add_custom_target(qa-measure-classic-frontend
     COMMAND $<TARGET_FILE:test_rxcc_frontend>
     COMMAND $<TARGET_FILE:test_contract_builder>
     COMMAND $<TARGET_FILE:test_rxcontract>
-    DEPENDS rxc rxc-c-legacy rxas rxlink rxvm library classlib rxfnsc
+    DEPENDS rxc-legacy rxc-c-legacy rxas rxlink rxvm library classlib rxfnsc
         test_rxcc_frontend test_contract_builder test_rxcontract
     USES_TERMINAL)
 add_test(NAME classic_frontend_parity
@@ -229,7 +229,7 @@ add_test(NAME classic_frontend_parity
 # Every invocation owns a private scratch tree; instrumented runs retain isolation.
 set_tests_properties(classic_frontend_parity PROPERTIES
     LABELS "compiler;levelc;imports;comprehensive" RUN_SERIAL TRUE TIMEOUT 1800
-    CREXX_PREP_TARGETS "rxc;rxc-c-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    CREXX_PREP_TARGETS "rxc-legacy;rxc-c-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
     # Conservative admission slots, not a measured memory ceiling.
     set_tests_properties(classic_frontend_parity PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
@@ -241,5 +241,5 @@ add_subdirectory(boot)
 add_subdirectory(exits)
 
 # Published products owned by this component.
-crexx_install_targets(rxc rxclib rxcc_lib)
+crexx_install_targets(rxclib rxcc_lib)
 crexx_install_bytecode(compiler_exit_bin "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")

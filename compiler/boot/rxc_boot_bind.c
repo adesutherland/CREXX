@@ -937,6 +937,42 @@ static const char *contract_type_to_str(RxcUnit *u, const rx_contract_type *ct, 
     return rxc_unit_actualtype(u, base_str, ns);
 }
 
+static char *clean_sig_args(RxcArena *a, const char *raw) {
+    size_t n = raw ? strlen(raw) : 0u;
+    char *out = (char *)rxc_arena_alloc(a, n + 1u);
+    size_t i, w = 0u;
+    char quote = '\0';
+    int space_pending = 0;
+
+    for (i = 0u; i < n; i++) {
+        char ch = raw[i];
+        if (quote != '\0') {
+            out[w++] = ch;
+            if (ch == quote) quote = '\0';
+            continue;
+        }
+        if (ch == ' ' || ch == '\t') {
+            if (w > 0u) space_pending = 1;
+            continue;
+        }
+        if (ch == '=' || ch == ',') {
+            space_pending = 0;
+            out[w++] = ch;
+            continue;
+        }
+        if (space_pending) {
+            if (w > 0u && out[w - 1u] != '=' && out[w - 1u] != ',') {
+                out[w++] = ' ';
+            }
+            space_pending = 0;
+        }
+        if (ch == '"' || ch == '\'') quote = ch;
+        out[w++] = ch;
+    }
+    out[w] = '\0';
+    return out;
+}
+
 static void bind_imported_signature(RxcUnit *u, size_t p, const char *args_str, size_t at_tok) {
     rx_contract_callable parsed;
     rx_contract_error err;
@@ -973,7 +1009,11 @@ static void bind_imported_signature(RxcUnit *u, size_t p, const char *args_str, 
         }
     }
 
-    u->procs[p].wire_args = rxc_arena_strdup(&u->arena, args_str ? args_str : "");
+    if (u->procs[p].native_prov && u->procs[p].native_prov[0] != '\0') {
+        u->procs[p].wire_args = clean_sig_args(&u->arena, args_str);
+    } else {
+        u->procs[p].wire_args = rxc_arena_strdup(&u->arena, args_str ? args_str : "");
+    }
     for (i = 0; i < parsed.arg_count; i++) {
         const rx_contract_arg *ca = &parsed.args[i];
         char *fname = rxc_arena_lower_strndup(&u->arena, ca->name, strlen(ca->name));

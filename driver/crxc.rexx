@@ -28,16 +28,26 @@
 
 options levelb
 
-parse arg crexx_home execSpec
-crexx_home = strip(crexx_home)
-execSpec = strip(execSpec)
+arg argv = .string[]
+crexx_home = ''
+execSpec = ''
+if argv[0] >= 1 then crexx_home = strip(argv[1])
+if argv[0] >= 2 then execSpec = strip(argv[2])
 
 if crexx_home='' | execSpec='' then do
   say 'usage: crxc.rexx crexx_home execName[.ext]'
   exit 99
 end
 
-parse var execSpec execName '.' extension
+dotPos = pos('.', execSpec)
+if dotPos > 0 then do
+  execName = left(execSpec, dotPos - 1)
+  extension = substr(execSpec, dotPos + 1)
+end
+else do
+  execName = execSpec
+  extension = ''
+end
 if extension<>'' then say 'filename extension ignored.'
 linkedName = execName || '_linked'
 socketLib = ''

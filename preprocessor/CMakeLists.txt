@@ -203,6 +203,8 @@ configure_linker_for_static_lib(rxpp fs)
 configure_linker_for_static_lib(rxpp _platform
         PROVIDER_ID rxplatform)
 configure_linker_for_static_lib(rxpp cstream)
+configure_linker_for_static_lib(rxpp id)
+configure_linker_for_static_lib(rxpp _keyaccess)
 
 # Runtime libraries required by the packaged executable.
 #
@@ -222,7 +224,11 @@ add_dependencies(rxpp
         fs
         fs_static
         _platform
-        _platform_static)
+        _platform_static
+        id
+        id_static
+        _keyaccess
+        _keyaccess_static)
 
 add_dependencies(rxpp
         rxpp_support_files)

@@ -263,7 +263,7 @@ error_result: procedure = .exitresult
     return result
 
 maybe_add_implicit_warning: procedure = .void
-    arg result = .exitresult, tokens = .token[]
+    arg expose result = .exitresult, tokens = .token[]
     text = .string
 
     if tokens.0 < 1 then return

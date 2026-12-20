@@ -1018,7 +1018,7 @@ vm_runner: class
 command_unit_key: procedure = .string
   arg name = .string
   if name == 'rxlang' then return 'rxlang/rxlang'
-  if name == 'llrxc-b' then return 'llrxc-b/llrxc-b'
+  if name == 'llrxc-b' then return 'llrxc-b/rxc-b'
   if name == 'llrxas' then return 'llrxas/llrxas-cli'
   if name == 'llrxlink' then return 'llrxlink/llrxlink-cli'
   return ''
@@ -1355,6 +1355,8 @@ generation_builder: class
     end
     else do
       call arraydrop args
+      call arrayappend args, '-x'
+      call arrayappend args, '--no-exe-import'
       if dep_count > 0 then do
         imp_rel = stage_imports(unit_key, dep_imgs, dep_count, err)
         if err <> '' then return ''
@@ -1784,6 +1786,8 @@ run_consumer_check: procedure = .void
   linked = stem || '-linked.rxbin'
 
   call arraydrop args
+  call arrayappend args, '-x'
+  call arrayappend args, '--no-exe-import'
   call arrayappend args, '-i'
   call arrayappend args, imports_dir
   call arrayappend args, '-o'
@@ -2089,8 +2093,8 @@ run_generation_workflow: procedure = .void
   g0_rels[1] = 'langtools/bootstrap/L2/rxlang-linked.rxbin'
   g0_forged_rels[1] = 'bin/rxlang'
   g0_names[2] = 'llrxc-b'
-  g0_rels[2] = 'research/level-l/compilers/backend/opt/llrxc-b-linked.rxbin'
-  g0_forged_rels[2] = 'research/level-l/compilers/products/llrxc-b'
+  g0_rels[2] = 'langtools/stage1-levelb/rxc-b-linked.rxbin'
+  g0_forged_rels[2] = 'bin/rxc-b'
   g0_names[3] = 'llrxas'
   g0_rels[3] = 'langtools/rxas/llrxas-linked.rxbin'
   g0_forged_rels[3] = 'bin/rxas'

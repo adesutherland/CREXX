@@ -1860,7 +1860,15 @@ run_command_action: procedure = .int
   if executable = '' then return graph_error('COMMAND requires an executable')
   if left(metadata,17) = '__RXBUILD_META__:' then do
     meta = substr(metadata,18)
-    parse var meta expected_text ':' stamp_text
+    colon_pos = pos(':', meta)
+    if colon_pos > 0 then do
+      expected_text = left(meta, colon_pos - 1)
+      stamp_text = substr(meta, colon_pos + 1)
+    end
+    else do
+      expected_text = meta
+      stamp_text = ''
+    end
     if expected_text <> '' then do
       expected = expected_text as .int
       expected_defined = 1
@@ -2316,7 +2324,9 @@ modified: procedure = .int
   info = .string[]
   address crexx 'stat :path' output info
   if rc <> 0 then return -1
-  parse var info[1] . ' mtime=' stamp
+  mpos = pos(' mtime=', info[1])
+  if mpos > 0 then stamp = substr(info[1], mpos + 7)
+  else stamp = ''
   return stamp as .int
 
 target_state_path: procedure = .string
@@ -2532,8 +2542,7 @@ steps_graph_format: procedure = .string
   arg source = .binary
   text = source as .string
   if pos('#!rxbuild',text) = 2 then text = substr(text,2)
-  else if left(text,1) = 'feff'x then text = substr(text,2)
-  else if left(text,3) = 'efbbbf'x then text = substr(text,4)
+  else if left(text,1) = 'efbbbf'x then text = substr(text,2)
   newline = pos('0a'x,text)
   if newline = 0 then first = text
   else first = left(text,newline - 1)
@@ -2546,8 +2555,7 @@ steps_graph_translate: procedure = .string
   arg source = .binary, origin = .string
   text = source as .string
   if pos('#!rxbuild',text) = 2 then text = substr(text,2)
-  else if left(text,1) = 'feff'x then text = substr(text,2)
-  else if left(text,3) = 'efbbbf'x then text = substr(text,4)
+  else if left(text,1) = 'efbbbf'x then text = substr(text,2)
   lines = steps_graph_lines(text)
   variables = .string[]
   step_names = .string[]

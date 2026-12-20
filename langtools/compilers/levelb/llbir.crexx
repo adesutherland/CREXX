@@ -9,6 +9,7 @@ import llir
 import llirservices
 import llirinline
 import llscalar
+import llsrcmap
 import llrxascatalog
 
 /** Each source expression has a request-local value number. A short-lived
@@ -120,6 +121,10 @@ unit: class
     arg n = .int
     _maxwork = min(n,_maxwork)
     if _maxwork <= _work then call fail('LL_RESOURCE_LIMIT: B lowering work')
+    return
+  setmap: method = .void
+    arg map = reference .llsrcmap..prepared
+    call _emit.setmap(map)
     return
   fail: method = .void
     arg message = .string

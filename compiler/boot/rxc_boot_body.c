@@ -513,6 +513,13 @@ static RxcVal convert_val(RxcBody *b, RxcVal x, const char *target_t, int is_exp
     }
     if (is_simple_type(target_t) && is_simple_type(from)) {
         const char *op = NULL;
+        if (strcmp(from, ".string") == 0 && strcmp(target_t, ".boolean") == 0) {
+            const char *dst = alloc_reg(b);
+            emit_inst(b, "scopy", rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
+            emit_inst(b, "stoi", dst);
+            emit_inst(b, "itob", dst);
+            return val_rvalue(target_t, dst);
+        }
         if (strcmp(target_t, ".binary") == 0 && strcmp(from, ".string") == 0) {
             op = "stobin";
         } else if (strcmp(from, ".binary") == 0 && strcmp(target_t, ".string") == 0 && is_explicit) {
@@ -635,15 +642,15 @@ static RxcVal emit_initial_value(RxcBody *b, const char *t) {
                   b->pos > 1u ? b->pos - 1u : 1u);
         return val_invalid();
     }
-    if (strcmp(t, ".object") == 0 ||
-        (tlen >= 2u && strcmp(t + tlen - 2u, "[]") == 0) ||
+    if ((tlen >= 2u && strcmp(t + tlen - 2u, "[]") == 0) ||
         strncmp(t, "reference ", 10u) == 0) {
         emit_inst(b, "null", dst);
         return val_rvalue(t, dst);
     }
     emit_inst(b, "objuninit",
               rxc_arena_printf(&b->u->arena, "%s,%s",
-                               dst, rxc_quote_arena(&b->u->arena, rxc_unit_classid(b->u, t))));
+                               dst, rxc_quote_arena(&b->u->arena,
+                                    strcmp(t, ".object") == 0 ? "object" : rxc_unit_classid(b->u, t))));
     return val_rvalue(t, dst);
 }
 
@@ -1166,7 +1173,8 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
             for (k = 1; k <= total_k; k++) {
                 const char *r = arg_regs[k];
                 if (arg_is_expose[k]) {
-                    emit_inst(b, "setflags", rxc_arena_printf(&u->arena, "%s,0", r));
+                    /* REGTP_VAL (256) clears REGTP_NOTSYM (512) without wiping library/user status bands */
+                    emit_inst(b, "setflags", rxc_arena_printf(&u->arena, "%s,256", r));
                 } else {
                     /* Fresh value copy so setflags never mutates a live local/formal or duplicate arg */
                     const char *vtmp = alloc_reg(b);
@@ -1195,7 +1203,7 @@ static RxcVal emit_invoke(RxcBody *b, const char *name, const char *owner_in,
                 emit_inst(b, "setflags", rxc_arena_printf(&u->arena, "%s,512", cell));
             } else if (arg_is_expose[k]) {
                 emit_inst(b, "link", rxc_arena_printf(&u->arena, "%s,%s", cell, arg_regs[k]));
-                emit_inst(b, "setflags", rxc_arena_printf(&u->arena, "%s,0", cell));
+                emit_inst(b, "setflags", rxc_arena_printf(&u->arena, "%s,256", cell));
                 wlinked[k] = 1;
             } else {
                 emit_inst(b, transport_op(arg_types[k]), rxc_arena_printf(&u->arena, "%s,%s", cell, arg_regs[k]));
@@ -1391,20 +1399,28 @@ static RxcVal eval_variadic_arg(RxcBody *b, int writing) {
     }
 }
 
+static int binary_place_reads_direct(const RxcBody *b, RxcVal x, const char *code) {
+    if (!x.is_place) return 0;
+    if (x.reg[0] != '\0') return 1;
+    if (x.key[0] == '\0' && (!x.attr || x.attr->slot == 0) &&
+        (!x.attr || x.attr->view_kind != RXC_VIEW_FLAGS)) {
+        return 1;
+    }
+    return b->nsignals == 0 || (code && strcmp(code, "blen") == 0);
+}
+
 static RxcVal emit_binary_read(RxcBody *b, const char *code, const char *ret_t, RxcVal x, const char *idx_reg) {
     const char *dst = alloc_reg(b);
-    if (x.is_place && (b->nsignals == 0 || strcmp(code, "blen") == 0)) {
-        if (x.key[0] != '\0' || (x.attr && x.attr->slot == 0)) {
-            size_t before = b->nborrows;
-            const char *op = place_or_val_operand(b, x);
-            if (idx_reg && idx_reg[0]) {
-                emit_inst(b, code, rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, op, idx_reg));
-            } else {
-                emit_inst(b, code, rxc_arena_printf(&b->u->arena, "%s,%s", dst, op));
-            }
-            retire_borrows(b, before);
-            return val_rvalue(ret_t, dst);
+    if (binary_place_reads_direct(b, x, code)) {
+        size_t before = b->nborrows;
+        const char *op = place_or_val_operand(b, x);
+        if (idx_reg && idx_reg[0]) {
+            emit_inst(b, code, rxc_arena_printf(&b->u->arena, "%s,%s,%s", dst, op, idx_reg));
+        } else {
+            emit_inst(b, code, rxc_arena_printf(&b->u->arena, "%s,%s", dst, op));
         }
+        retire_borrows(b, before);
+        return val_rvalue(ret_t, dst);
     }
     {
         RxcVal v = read_value(b, x);
@@ -1413,6 +1429,7 @@ static RxcVal emit_binary_read(RxcBody *b, const char *code, const char *ret_t, 
         } else {
             emit_inst(b, code, rxc_arena_printf(&b->u->arena, "%s,%s", dst, v.reg));
         }
+        if (x.is_place) emit_inst(b, "null", v.reg);
         return val_rvalue(ret_t, dst);
     }
 }
@@ -1478,16 +1495,25 @@ static RxcVal eval_binary_access(RxcBody *b, const char *op, int writing) {
     }
 
     if (has_count) {
-        RxcVal base;
         const char *slice_reg;
         if (writing || (strcmp(t, ".binary") != 0 && strcmp(t, ".string") != 0)) {
             body_fail(b, "TYPE: length requires a binary or string read", 0);
             return val_invalid();
         }
-        base = read_value(b, x);
-        emit_inst(b, "bcheckrange", rxc_arena_printf(&b->u->arena, "%s,%s,%s", base.reg, index.reg, count.reg));
-        slice_reg = alloc_reg(b);
-        emit_inst(b, "bslice", rxc_arena_printf(&b->u->arena, "%s,%s,%s,%s", slice_reg, base.reg, index.reg, count.reg));
+        if (binary_place_reads_direct(b, x, "bslice")) {
+            size_t before = b->nborrows;
+            const char *base_op = place_or_val_operand(b, x);
+            emit_inst(b, "bcheckrange", rxc_arena_printf(&b->u->arena, "%s,%s,%s", base_op, index.reg, count.reg));
+            slice_reg = alloc_reg(b);
+            emit_inst(b, "bslice", rxc_arena_printf(&b->u->arena, "%s,%s,%s,%s", slice_reg, base_op, index.reg, count.reg));
+            retire_borrows(b, before);
+        } else {
+            RxcVal base = read_value(b, x);
+            emit_inst(b, "bcheckrange", rxc_arena_printf(&b->u->arena, "%s,%s,%s", base.reg, index.reg, count.reg));
+            slice_reg = alloc_reg(b);
+            emit_inst(b, "bslice", rxc_arena_printf(&b->u->arena, "%s,%s,%s,%s", slice_reg, base.reg, index.reg, count.reg));
+            if (x.is_place) emit_inst(b, "null", base.reg);
+        }
         return convert_val(b, val_rvalue(".binary", slice_reg), t, 1);
     }
 
@@ -2858,7 +2884,7 @@ static void emit_signal_stmt(RxcBody *b) {
             code_reg = alloc_reg(b);
             emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "r%d,1", wbase));
             emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "r%d,%s", wbase + 1, obj_slot));
-            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,0", wbase + 1));
+            emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "r%d,256", wbase + 1));
             emit_inst(b, "dcall", rxc_arena_printf(&b->u->arena, "%s,%s,r%d", code_reg, mreg, wbase));
             emit_inst(b, "unlink", rxc_arena_printf(&b->u->arena, "r%d", wbase + 1));
             emit_inst(b, "signal", rxc_arena_printf(&b->u->arena, "%s,%s", code_reg, obj_slot));
@@ -2913,7 +2939,7 @@ static RxcVal emit_fixed_runtime_call(RxcBody *b, size_t pid,
         for (i = 0; i < nargs; i++) {
             const char *r = regs[i];
             if (is_expose[i]) {
-                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,0", r));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,256", r));
             } else {
                 const char *vtmp = alloc_reg(b);
                 emit_inst(b, transport_op(types[i]), rxc_arena_printf(&b->u->arena, "%s,%s", vtmp, r));
@@ -2932,7 +2958,7 @@ static RxcVal emit_fixed_runtime_call(RxcBody *b, size_t pid,
             const char *cell = rxc_arena_printf(&b->u->arena, "r%d", wbase + (int)i + 1);
             if (is_expose[i]) {
                 emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "%s,%s", cell, regs[i]));
-                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,0", cell));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,256", cell));
             } else {
                 emit_inst(b, transport_op(types[i]), rxc_arena_printf(&b->u->arena, "%s,%s", cell, regs[i]));
                 emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,768", cell));
@@ -3147,7 +3173,7 @@ static void emit_address_stmt(RxcBody *b) {
             const char *cell = rxc_arena_printf(&b->u->arena, "r%d", wbase + (int)i);
             if (arg_expose[i]) {
                 emit_inst(b, "link", rxc_arena_printf(&b->u->arena, "%s,%s", cell, arg_regs[i]));
-                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,0", cell));
+                emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,256", cell));
             } else {
                 emit_inst(b, transport_op(arg_types[i]), rxc_arena_printf(&b->u->arena, "%s,%s", cell, arg_regs[i]));
                 emit_inst(b, "setflags", rxc_arena_printf(&b->u->arena, "%s,768", cell));

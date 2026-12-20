@@ -4,6 +4,7 @@
 options levelb numeric_classic
 namespace llcdynamicbifs expose invoke
 import rexxclassiccontext
+import rexxclassicconfig
 import rexxactivation
 import rexxvalue
 import rexxclassicbifs
