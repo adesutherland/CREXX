@@ -72,7 +72,7 @@ foreach(CLS IN LISTS CLSS)
 endforeach()
 
 set(CLASSLIB_MEMBER_BUILD_DEPS
-  rxc
+  rxc-b
   rxas
   classlib_imports
 )
@@ -199,7 +199,7 @@ foreach(_binfile IN LISTS CLSBINS)
       "${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx"
       "${_member_source}"
     ${_class_stage_source_commands}
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
     --no-exe-import
     -i "${_class_import_roots}"
     -o "${_basename}"
@@ -346,7 +346,7 @@ foreach(_binfile IN LISTS CLASSLIB_NATIVE_BINS)
       "${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx"
       "${_member_source}"
     ${_provider_stage_commands}
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
       --no-exe-import
       -i "${CLASSLIB_NATIVE_IMPORT_ROOT};${_member_plugin_root}"
       -o "${_basename}"
@@ -357,7 +357,7 @@ foreach(_binfile IN LISTS CLASSLIB_NATIVE_BINS)
       classlib_native_imports
       "${CLASSLIB_NATIVE_IMPORT_LIBRARY}"
       "${CLASSLIB_NATIVE_IMPORT_EXITS}"
-      rxc
+      rxc-b
       rxas
       ${_provider_deps}
     WORKING_DIRECTORY "${_member_dir}"

@@ -88,10 +88,10 @@ function(_llc_compile NAME SOURCE MODE DIRECTORY)
     set(_flags -n)
   endif()
   crexx_add_tool_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
-    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
+    COMMAND $<TARGET_FILE:rxc-b> ${_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${DIRECTORY}/${NAME}"
-    DEPENDS rxc rxas ${_key}_imports ${_imports} "${SOURCE}" VERBATIM)
+    DEPENDS rxc-b rxas ${_key}_imports ${_imports} "${SOURCE}" VERBATIM)
   add_custom_target(${_key}_module DEPENDS "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas")
   set(_llc_compiled_target ${_key}_module PARENT_SCOPE)
 endfunction()

@@ -156,7 +156,7 @@ foreach(MOD IN LISTS RXFNSC_MODULES)
 endforeach()
 
 set(RXFNSC_MEMBER_BUILD_DEPS
-  rxc
+  rxc-b
   rxas
   rxfnsc_imports
 )
@@ -299,7 +299,7 @@ foreach(_binfile IN LISTS RXFNSC_BINS)
       "${_rxfnsc_primary_source}"
       "${_member_source}"
     ${_rxfnsc_stage_source_commands}
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
     --no-exe-import
     -i "${RXFNSC_IMPORT_ROOT}"
     -o "${_basename}"

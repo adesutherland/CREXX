@@ -1682,13 +1682,13 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     crexx_register_test_prep_targets(TESTS llcompiler_b_factory_match TARGETS ${_b_prep})
     add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/array-wire.py"
-      --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc-legacy>
+      --compiler $<TARGET_FILE:llrxc-b> --native-compiler $<TARGET_FILE:rxc>
       --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_array_wire PROPERTIES
       LABELS "level-l;compiler;levelb" TIMEOUT 1200
       PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
-    crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc-legacy)
+    crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
 
     set(_implicit_ns_factory_stem "${CMAKE_CURRENT_BINARY_DIR}/check_implicit_ns_factory")
     crexx_add_import_root(llcompiler_b_implicit_ns_factory_imports

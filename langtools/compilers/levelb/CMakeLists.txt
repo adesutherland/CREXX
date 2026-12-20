@@ -2,8 +2,8 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 
 if(CREXX_BOOTSTRAP_PRODUCERS)
-  # Stage-1 pure-Rexx Level B compiler (bin/rxc-b) and compatibility dispatcher
-  # (bin/rxc), seeded solely by Stage-0 rxc-boot, rxas-boot, rxlink and L2 rxlang.
+  # Stage 0 seeds the promoted compiler. The public rxc stays with the C
+  # compiler until Level G and the compatibility surface are qualified.
   crexx_resolve_producer(_seed_fs fs)
   if(_seed_fs STREQUAL "crexx-host-fs")
     get_target_property(_seed_plugin ${_seed_fs} IMPORTED_LOCATION)
@@ -74,12 +74,12 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     crexx_add_fixture_command(
       OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxbin"
       BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxas"
-      COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
+      COMMAND $<TARGET_FILE:rxc-b> ${_ll_flags} -x --no-exe-import
         -i "${CMAKE_CURRENT_BINARY_DIR}/imports-${NAME}"
         -o "${CMAKE_CURRENT_BINARY_DIR}/${NAME}"
         "${SOURCE}"
       COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${CMAKE_CURRENT_BINARY_DIR}/${NAME}"
-      DEPENDS rxc rxas ${_key}_imports ${_imports} "${SOURCE}"
+      DEPENDS rxc-b rxas ${_key}_imports ${_imports} "${SOURCE}"
       VERBATIM)
     add_custom_target(llb_seed_${NAME}_module
       DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.rxbin")
@@ -133,9 +133,6 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   _llb_seed_compile(rxc-b "${CMAKE_CURRENT_SOURCE_DIR}/rxc-b.crexx"
     "${_stage_bin}/library.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin")
-  _llb_seed_compile(rxc "${CMAKE_CURRENT_SOURCE_DIR}/rxc.crexx"
-    "${_stage_bin}/library.rxbin" "${_seed_plugin}")
-
   set(_llb_seed_closure
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompilecli.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin"
@@ -186,35 +183,11 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
   crexx_install_targets(rxc-b)
   add_executable(llrxc-b ALIAS rxc-b)
 
-  crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin"
-    COMMAND $<TARGET_FILE:rxlink> -s --no-inline --gc-procs
-      -o "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
-      "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin" "${_stage_bin}/library.rxbin"
-    DEPENDS rxlink llb_seed_rxc_module "${CMAKE_CURRENT_BINARY_DIR}/rxc.rxbin"
-      "${_stage_bin}/library.rxbin" ${_stage_prefix}library
-    VERBATIM)
-  add_custom_target(rxc_bytecode DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked.rxbin")
-
-  crexx_add_packed_executable(rxc
-    FORGE_BY_DEFAULT
-    NO_GC_PROCS
-    IMAGE_STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-linked"
-    STEM "${CMAKE_CURRENT_BINARY_DIR}/rxc-launcher")
-  set_property(TARGET rxc APPEND PROPERTY CREXX_PACK_INPUT
-    "${CMAKE_CURRENT_BINARY_DIR}/rxc-b-linked.rxbin")
-  add_dependencies(rxc rxc_bytecode rxc-b)
-  if(TARGET rxc-legacy)
-    add_dependencies(rxc rxc-legacy)
-  endif()
-  set_target_properties(rxc PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-  configure_linker_for_static_lib(rxc fs)
-  target_link_libraries(rxc rxvml rxpashim)
-  crexx_install_targets(rxc)
   return()
 endif()
 
 # Product-stage reusable Level B compiler service (bin/llbcompiler.rxbin) and
-# pure-Rexx promoted smoke/closure checks, built by Stage-1 bin/rxc + bin/rxas.
+# pure-Rexx promoted smoke/closure checks, built by Stage-1 bin/rxc-b + bin/rxas.
 if(BUILD_TESTING)
   include("${CMAKE_SOURCE_DIR}/cmake/CrexxTestModes.cmake")
   include("${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake")
@@ -294,10 +267,10 @@ function(_llb_compile NAME SOURCE DIRECTORY)
   crexx_add_import_root(${_key}_imports DIRECTORY "${DIRECTORY}/imports-${NAME}"
     OUTPUT_VARIABLE _imports FILES ${_files} DEPENDS ${_files} ${_producers})
   crexx_add_tool_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
-    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
+    COMMAND $<TARGET_FILE:rxc-b> -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> "${DIRECTORY}/${NAME}"
-    DEPENDS rxc rxas ${_key}_imports ${_imports} "${SOURCE}"
+    DEPENDS rxc-b rxas ${_key}_imports ${_imports} "${SOURCE}"
     VERBATIM)
   add_custom_target(${_key}_module DEPENDS "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas")
   set(_llb_compiled_target ${_key}_module PARENT_SCOPE)

@@ -204,11 +204,11 @@ main: procedure = .int expose checks failures
   reuse = .llbcompiler..request(oksrc,'','smoke.crexx')
   call record_check((reuse.status() = 0 & reuse.output().text() == req.output().text()), 'service_reuse', reuse.diagnostic())
 
-  /* 2. CLI help/version/parse-only contracts on rxc-b and rxc dispatcher. */
+  /* 2. CLI help/version/parse-only contracts on rxc-b and public C rxc. */
   hargv = .string[]; hargv[1] = rxc; hargv[2] = '-h'
   hout = ''; herr = ''
   hrc = run_cmd(reference hargv,hout,herr)
-  call record_check((hrc = 0 & pos('--syntaxhighlight',hout) > 0 & pos('--no-exe-import',hout) > 0 & pos('--import-resolution-report',hout) > 0), 'rxc_help', hout)
+  call record_check((hrc = 0 & pos('cREXX Compiler',hout) = 1 & pos('--no-exe-import',hout) > 0 & pos('--import-resolution-report',hout) > 0), 'rxc_help', hout)
 
   bargv = .string[]; bargv[1] = rxcb; bargv[2] = '--version'
   bout = ''; berr = ''
@@ -219,10 +219,10 @@ main: procedure = .int expose checks failures
   dprxas = workdir || '/parseonly.rxas'
   if rxfs..isfile(dprxas) then ignored = rxfs..delete(dprxas)
   ignored = write_text(dpsrc,'options levelb' || nl || 'say 7' || nl)
-  dpargv = .string[]; dpargv[1] = rxc; dpargv[2] = '-dp'; dpargv[3] = dpsrc
+  dpargv = .string[]; dpargv[1] = rxcb; dpargv[2] = '-dp'; dpargv[3] = dpsrc
   dpout = ''; dperr = ''
   dprc = run_cmd(reference dpargv,dpout,dperr)
-  call record_check((dprc = 0 & \rxfs..isfile(dprxas)), 'rxc_parse_only', dpout || dperr)
+  call record_check((dprc = 0 & \rxfs..isfile(dprxas)), 'rxcb_parse_only', dpout || dperr)
 
   /* 3. D1 (DO ... FOR), D2 (mid-body NUMERIC), D3 (ASSEMBLER DO...END & func()),
    *    D4 (register.0 views & flag partitions), D6 (Unicode 17.0.0 XID). */
@@ -308,10 +308,10 @@ main: procedure = .int expose checks failures
     '  box = .carrier(42,196608,83886080)' || nl || ,
     '  say box.report() peek(box) peek() box.report() str_truth("1") str_truth("0") str_truth("abc")' || nl || ,
     '  return 0' || nl
-  rc4 = compile_link_run(rxc,rxas,rxlink,vm,bindir,workdir,'d4_reg0',d4src,reference empty,out,diag)
+  rc4 = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'d4_reg0',d4src,reference empty,out,diag)
   call record_check((rc4 = 0 & out == ('42:196608:83886080 42:196608:83886080 none 42:196608:83886080 1 0 -1' || nl)), 'd4_register0_views_flags', out || diag)
   noopt_flags = .string[]; noopt_flags[1] = '-n'
-  rc4n = compile_link_run(rxc,rxas,rxlink,vm,bindir,workdir,'d4_reg0_noopt',d4src,reference noopt_flags,out,diag)
+  rc4n = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'d4_reg0_noopt',d4src,reference noopt_flags,out,diag)
   call record_check((rc4n = 0 & out == ('42:196608:83886080 42:196608:83886080 none 42:196608:83886080 1 0 -1' || nl)), 'd4_register0_views_flags_noopt', out || diag)
 
   /* D5: options levelb srcmap RXPP wire .srcstep and diagnostic mapping. */

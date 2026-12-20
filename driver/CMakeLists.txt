@@ -144,14 +144,14 @@ crexx_add_fixture_command(
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/crexx.crexx"
                 "${_crexx_driver_source}"
-        COMMAND $<TARGET_FILE:rxc>
+        COMMAND $<TARGET_FILE:rxc-b>
                 --no-exe-import
                 -i "${CREXX_DRIVER_IMPORT_ROOT}"
                 -i "${_crexx_build_worker_import_root}"
                 -o crexx
                 "${_crexx_driver_source}"
         COMMAND $<TARGET_FILE:rxas> crexx
-        DEPENDS rxc rxas crexx_driver_imports crexx_build_worker
+        DEPENDS rxc-b rxas crexx_driver_imports crexx_build_worker
                 ${CREXX_DRIVER_IMPORT_FILES} ${_crexx_build_worker_import} crexx.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         VERBATIM)

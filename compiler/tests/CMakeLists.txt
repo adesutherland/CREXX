@@ -76,7 +76,7 @@ if(UNIX)
 endif()
 
 # Ensure the driver is built when tests are built
-add_dependencies(crexx_test_driver rxc-legacy)
+add_dependencies(crexx_test_driver rxc)
 
 if (ENABLE_PARSER_MODE)
     add_executable(crexx_fake_editor src/fake_editor.c)
@@ -85,7 +85,7 @@ if (ENABLE_PARSER_MODE)
     set(RXC_HELP_SYNTAXHIGHLIGHT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_help_syntaxhighlight.cmake")
     file(GENERATE OUTPUT "${RXC_HELP_SYNTAXHIGHLIGHT_SCRIPT}" CONTENT
 "execute_process(
-    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -h
+    COMMAND \"$<TARGET_FILE:rxc>\" -h
     WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
     OUTPUT_VARIABLE out
     ERROR_VARIABLE err
@@ -101,7 +101,7 @@ if(out MATCHES \"--parser\")
   message(FATAL_ERROR \"rxc help still advertises --parser instead of --syntaxhighlight.\\nSTDOUT:\\n\${out}\\nSTDERR:\\n\${err}\")
 endif()
 execute_process(
-    COMMAND \"$<TARGET_FILE:rxc-legacy>\" --help
+    COMMAND \"$<TARGET_FILE:rxc>\" --help
     WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
     OUTPUT_VARIABLE long_out
     ERROR_VARIABLE long_err
@@ -137,7 +137,7 @@ endif()
 
         string(APPEND SCRIPT_CONTENT
                "execute_process(\n"
-               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:rxc-legacy>\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
+               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:rxc>\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
                "    WORKING_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\"\n"
                "    OUTPUT_VARIABLE out\n"
                "    ERROR_VARIABLE err\n"
@@ -181,19 +181,19 @@ enable_testing()
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxLinkedRuntime.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
-add_test(NAME rxc_help_no_exe_import COMMAND $<TARGET_FILE:rxc-legacy> -h)
+add_test(NAME rxc_help_no_exe_import COMMAND $<TARGET_FILE:rxc> -h)
 set_tests_properties(rxc_help_no_exe_import PROPERTIES
         PASS_REGULAR_EXPRESSION "--no-exe-import"
         LABELS "compiler;imports")
 
-add_test(NAME rxc_help_import_resolution_report COMMAND $<TARGET_FILE:rxc-legacy> -h)
+add_test(NAME rxc_help_import_resolution_report COMMAND $<TARGET_FILE:rxc> -h)
 set_tests_properties(rxc_help_import_resolution_report PROPERTIES
         PASS_REGULAR_EXPRESSION "--import-resolution-report"
         LABELS "compiler;imports;newbuild")
 
 add_test(NAME source_root_namespace_order
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXBVM=$<TARGET_FILE:rxbvm>
         -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/source_root_namespace_order
         -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/source_root_namespace_order_ws
@@ -201,21 +201,21 @@ add_test(NAME source_root_namespace_order
 set_tests_properties(source_root_namespace_order PROPERTIES
     LABELS "compiler;imports;regression"
     RUN_SERIAL TRUE TIMEOUT 300
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxbvm")
+    CREXX_PREP_TARGETS "rxc;rxas;rxbvm")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(compiler_load_failure_command ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/compiler_load_failures.py
-    --rxc $<TARGET_FILE:rxc-legacy> --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm>
+    --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm>
     --library ${CMAKE_BINARY_DIR}/bin/library.rxbin
     --exits ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
     --work ${CMAKE_CURRENT_BINARY_DIR}/compiler-load-failures)
 add_custom_target(check_compiler_load_failures COMMAND ${compiler_load_failure_command}
-    DEPENDS rxc-legacy rxas rxbvm compiler_exit_bin library VERBATIM)
+    DEPENDS rxc rxas rxbvm compiler_exit_bin library VERBATIM)
 add_test(NAME compiler_load_failures COMMAND ${compiler_load_failure_command})
 set_tests_properties(compiler_load_failures PROPERTIES
     LABELS "compiler;imports;regression" RUN_SERIAL TRUE TIMEOUT 300
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxbvm;compiler_exit_bin;library")
+    CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin;library")
 
 add_executable(test_project_dependencies test_project_dependencies.c)
 target_link_libraries(test_project_dependencies PRIVATE rxclib)
@@ -227,19 +227,19 @@ set_tests_properties(project_dependencies PROPERTIES
 
 add_test(NAME binary_forward_dependencies
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXVME=$<TARGET_FILE:rxvme>
         -DBIN=${CMAKE_BINARY_DIR}/bin
         -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/binary_forward_dependencies_ws
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_forward_dependencies.cmake)
 set_tests_properties(binary_forward_dependencies PROPERTIES
     LABELS "compiler;imports;incremental;regression"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvme;library;classlib")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib")
 
 foreach(kind IN ITEMS convergence provider)
     add_test(NAME source_import_private_dependency_${kind}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DBIN=${CMAKE_BINARY_DIR}/bin
             -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/issue699
             -DKIND=${kind}
@@ -247,14 +247,14 @@ foreach(kind IN ITEMS convergence provider)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/source_import_private_dependency.cmake)
     set_tests_properties(source_import_private_dependency_${kind} PROPERTIES
         LABELS "compiler;imports;inline;incremental;regression;smoke"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;library;classlib"
+        CREXX_PREP_TARGETS "rxc;rxas;library;classlib"
         # Each test runs an isolated opt/noopt import-control matrix.
         RUN_SERIAL TRUE TIMEOUT 300)
 endforeach()
 
 add_test(NAME inline_return_conversions
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXBVM=$<TARGET_FILE:rxbvm> -DRXVM=${CREXX_RXVM_EXECUTABLE}
         -DBIN=${CMAKE_BINARY_DIR}/bin
@@ -263,12 +263,12 @@ add_test(NAME inline_return_conversions
         -P ${CMAKE_CURRENT_SOURCE_DIR}/inline_return_conversions.cmake)
 set_tests_properties(inline_return_conversions PROPERTIES
     LABELS "compiler;imports;inline;regression"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxbvm;rxvm;library;classlib"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
     TIMEOUT 600)
 
 add_test(NAME global_import_types
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXVME=$<TARGET_FILE:rxvme>
         -DBIN=${CMAKE_BINARY_DIR}/bin
         -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/global_import_types.crexx
@@ -276,12 +276,12 @@ add_test(NAME global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/global_import_types.cmake)
 set_tests_properties(global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvme;library;classlib"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib"
     TIMEOUT 240)
 
 add_test(NAME binary_global_import_types
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXBVM=$<TARGET_FILE:rxbvm> -DRXVM=${CREXX_RXVM_EXECUTABLE}
         -DBIN=${CMAKE_BINARY_DIR}/bin
@@ -290,7 +290,7 @@ add_test(NAME binary_global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_global_import_types.cmake)
 set_tests_properties(binary_global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxbvm;rxvm;library;classlib"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
     # Instrumented nested producers retain their established isolation.
     RUN_SERIAL TRUE
     TIMEOUT 900)
@@ -300,14 +300,14 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
 endif()
 
 set(_binary_concat_vms)
-set(_binary_concat_prep rxc-legacy rxas rxlink rxbvm library)
+set(_binary_concat_prep rxc rxas rxlink rxbvm library)
 if(TARGET rxtvm)
     list(APPEND _binary_concat_vms -DRXTVM=$<TARGET_FILE:rxtvm>)
     list(APPEND _binary_concat_prep rxtvm)
 endif()
 add_test(NAME binary_concat_target
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
         ${_binary_concat_vms}
         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
@@ -322,14 +322,14 @@ set_tests_properties(binary_concat_target PROPERTIES
 
 add_test(NAME binary_storage_selector_dependencies
     COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXVME=$<TARGET_FILE:rxvme>
         -DBIN=${CMAKE_BINARY_DIR}/bin
         -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/binary_storage_selector_dependencies_ws
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_storage_selector_dependencies.cmake)
 set_tests_properties(binary_storage_selector_dependencies PROPERTIES
     LABELS "compiler;imports;incremental;binary;regression"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvme;library;classlib;compiler_exit_bin")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib;compiler_exit_bin")
 
 add_executable(test_import_resolution_report test_import_resolution_report.c)
 target_link_libraries(test_import_resolution_report PRIVATE rxclib)
@@ -343,7 +343,7 @@ file(GENERATE OUTPUT "${RXC_IMPORT_RESOLUTION_REPORT_CLI_SCRIPT}" CONTENT
 "set(report \"${CMAKE_CURRENT_BINARY_DIR}/rxc-import-resolution-report-cli.json\")
 file(REMOVE \"\${report}\" \"\${report}.tmp\")
 execute_process(
-    COMMAND \"$<TARGET_FILE:rxc-legacy>\"
+    COMMAND \"$<TARGET_FILE:rxc>\"
             -x
             --no-exe-import
             --import-resolution-report \"\${report}\"
@@ -406,14 +406,14 @@ macro(add_crexx_compiler_test NAME SOURCE_FILE)
              COMMAND crexx_test_driver
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/noopt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt.rxas
-             $<TARGET_FILE:rxc-legacy> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
 
     # Test 2 (Opt)
     add_test(NAME ${NAME}_opt
              COMMAND crexx_test_driver
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
-             $<TARGET_FILE:rxc-legacy> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
     set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
@@ -423,7 +423,7 @@ macro(add_crexx_compiler_warning_test NAME SOURCE_FILE GOLDEN_FILE)
              COMMAND crexx_test_driver --warnings
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/warnings/${GOLDEN_FILE}
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_warn.txt
-             $<TARGET_FILE:rxc-legacy> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
 endmacro()
 
 # Macro to add a compiler failure test
@@ -432,7 +432,7 @@ macro(add_crexx_compiler_fail_test NAME SOURCE_FILE GOLDEN_FILE)
              COMMAND crexx_test_driver --expect-fail
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${GOLDEN_FILE}
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_fail.txt
-             $<TARGET_FILE:rxc-legacy> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
 endmacro()
 
 # Macro to add a compiler test with one dependency
@@ -445,14 +445,14 @@ macro(add_crexx_compiler_dep_test NAME SOURCE_FILE DEP_FILE)
              COMMAND crexx_test_driver --copy ${CMAKE_CURRENT_SOURCE_DIR}/${DEP_FILE}
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/noopt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt.rxas
-             $<TARGET_FILE:rxc-legacy> ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
 
     # Test 2 (Opt)
     add_test(NAME ${NAME}_opt
              COMMAND crexx_test_driver --copy ${CMAKE_CURRENT_SOURCE_DIR}/${DEP_FILE}
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
-             $<TARGET_FILE:rxc-legacy> ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
     set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
@@ -462,7 +462,7 @@ macro(add_crexx_parsing_test NAME SOURCE_FILE)
              COMMAND crexx_test_driver --ast
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/parsing/${NAME}.txt
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_ast.txt
-             $<TARGET_FILE:rxc-legacy> -dp ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> -dp ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
     set_property(TEST ${NAME}_parse PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
@@ -505,7 +505,7 @@ set_tests_properties(rxas_exposed_global_bounds PROPERTIES
 
 add_test(NAME implicit_constant_entry_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
                  -DRXBVM=$<TARGET_FILE:rxbvm>
                  -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/implicit_constant_entry_contract_ws
@@ -513,7 +513,7 @@ add_test(NAME implicit_constant_entry_contract
 set_tests_properties(implicit_constant_entry_contract PROPERTIES
         LABELS "compiler;optimizer;correctness;regression"
         TIMEOUT 180
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxbvm;compiler_exit_bin")
+        CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin")
 
 set(RXAS_INVALID_UTF8_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_utf8_string.cmake")
 set(RXAS_INVALID_UTF8_CONTENT "")
@@ -548,7 +548,7 @@ string(APPEND RXC_INVALID_UTF8_HEX_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_hex_literal.crexx\" \"options levelb\\n\\nmain: procedure\\n  say 'FFFFFF'x\\n\")\n")
 string(APPEND RXC_INVALID_UTF8_HEX_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -x -o \"rxc_invalid_utf8_hex_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_hex_literal.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -x -o \"rxc_invalid_utf8_hex_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_hex_literal.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -575,7 +575,7 @@ string(APPEND RXC_INVALID_UTF8_BINARY_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_binary_literal.crexx\" \"options levelb\\n\\nmain: procedure\\n  say '11111111'b\\n\")\n")
 string(APPEND RXC_INVALID_UTF8_BINARY_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -x -o \"rxc_invalid_utf8_binary_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_binary_literal.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -x -o \"rxc_invalid_utf8_binary_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_utf8_binary_literal.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -602,7 +602,7 @@ string(APPEND RXC_INVALID_BINARY_ASSIGN_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_assign_literal.crexx\" \"options levelb\\n\\nmain: procedure = .int\\n  x = 'ffff'x\\n  return 0\\n\")\n")
 string(APPEND RXC_INVALID_BINARY_ASSIGN_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -x -o \"rxc_invalid_binary_assign_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_assign_literal.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -x -o \"rxc_invalid_binary_assign_literal\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_assign_literal.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -628,7 +628,7 @@ string(APPEND RXC_INVALID_BINARY_AS_STRING_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_literal_as_string.crexx\" \"options levelb\\n\\nmain: procedure = .int\\n  x = 'ffff'x as .string\\n  say x\\n  return 0\\n\")\n")
 string(APPEND RXC_INVALID_BINARY_AS_STRING_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -x -o \"rxc_invalid_binary_literal_as_string\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_literal_as_string.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -x -o \"rxc_invalid_binary_literal_as_string\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_literal_as_string.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -654,7 +654,7 @@ string(APPEND RXC_FUNCTION_LOOKUP_DIAG_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_function_lookup_diagnostic.crexx\" [=[options levelb\n\nmain: procedure = .int\n  box = .MethodBox()\n  if length(box.current()) <> 1 then return 1\n  return 0\n\nMethodBox: class\n  *: factory\n    return\n\n  current: method = .string\n    return \"x\"\n]=])\n")
 string(APPEND RXC_FUNCTION_LOOKUP_DIAG_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -x -o \"rxc_function_lookup_diagnostic\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_function_lookup_diagnostic.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -x -o \"rxc_function_lookup_diagnostic\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_function_lookup_diagnostic.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -684,7 +684,7 @@ string(APPEND RXC_INVALID_BINARY_TO_STRING_RUNTIME_CONTENT
        "file(WRITE \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_to_string_runtime.crexx\" \"options levelb\\n\\nmain: procedure = .int\\n  payload = .binary\\n  text = \\\"\\\"\\n  payload = 'ffff'x\\n  text = payload as .string\\n  say text\\n  return 0\\n\")\n")
 string(APPEND RXC_INVALID_BINARY_TO_STRING_RUNTIME_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"rxc_invalid_binary_to_string_runtime\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_to_string_runtime.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"rxc_invalid_binary_to_string_runtime\" \"${CMAKE_CURRENT_BINARY_DIR}/rxc_invalid_binary_to_string_runtime.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -727,7 +727,7 @@ set(RXC_BINARY_LITERAL_LOAD_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_binary_liter
 set(RXC_BINARY_LITERAL_LOAD_CONTENT "")
 string(APPEND RXC_BINARY_LITERAL_LOAD_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_literal_load_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_literal_load.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_literal_load_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_literal_load.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -756,7 +756,7 @@ string(APPEND RXC_BINARY_LITERAL_LOAD_CONTENT
        "  message(FATAL_ERROR \"Binary cast to .string did not emit bintos.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"binary_literal_load_rxas_check_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_literal_load.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"binary_literal_load_rxas_check_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_literal_load.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_opt_out\n"
        "  ERROR_VARIABLE rxc_opt_err\n"
@@ -799,7 +799,7 @@ set(RXC_BINARY_MEMORY_SOURCE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_binary_memo
 set(RXC_BINARY_MEMORY_SOURCE_CONTENT "")
 string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_memory_source_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_source.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_memory_source_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_source.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -848,7 +848,7 @@ add_test(NAME rxc_binary_memory_source
 set(RXC_BINARY_CONSTANT_ALIAS_OPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_binary_constant_alias_opt.cmake")
 file(GENERATE OUTPUT "${RXC_BINARY_CONSTANT_ALIAS_OPT_SCRIPT}" CONTENT
 "execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"binary_constant_alias_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_source.crexx\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"binary_constant_alias_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_source.crexx\"
   WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
   OUTPUT_VARIABLE rxc_out
   ERROR_VARIABLE rxc_err
@@ -896,7 +896,7 @@ set(RXC_PACKED_NUMERIC_SOURCE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_packed_num
 set(RXC_PACKED_NUMERIC_SOURCE_CONTENT "")
 string(APPEND RXC_PACKED_NUMERIC_SOURCE_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"packed_numeric_source_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/packed_numeric_source.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"packed_numeric_source_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/packed_numeric_source.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -933,7 +933,7 @@ set(RXC_BINARY_MEMORY_PACKED_LOOKUP_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_bina
 set(RXC_BINARY_MEMORY_PACKED_LOOKUP_CONTENT "")
 string(APPEND RXC_BINARY_MEMORY_PACKED_LOOKUP_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_memory_packed_lookup_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_packed_lookup.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"binary_memory_packed_lookup_rxas_check\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_memory_packed_lookup.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -972,7 +972,7 @@ foreach(_mode IN ITEMS noopt opt)
     endif()
     string(APPEND RXC_CONSTANTS_LEVELB_CONTENT
            "execute_process(\n"
-           "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"constants_levelb_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/constants_levelb.crexx\"\n"
+           "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"constants_levelb_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/constants_levelb.crexx\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "  OUTPUT_VARIABLE rxc_${_mode}_out\n"
            "  ERROR_VARIABLE rxc_${_mode}_err\n"
@@ -1008,7 +1008,7 @@ foreach(_mode IN ITEMS noopt opt)
     endif()
     string(APPEND RXC_REGISTER_FLAG_VIEWS_CONTENT
            "execute_process(\n"
-           "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"register_flag_views_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/class_attr_register_views.crexx\"\n"
+           "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"register_flag_views_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/class_attr_register_views.crexx\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "  OUTPUT_VARIABLE rxc_${_mode}_out\n"
            "  ERROR_VARIABLE rxc_${_mode}_err\n"
@@ -1056,7 +1056,7 @@ foreach(_mode IN ITEMS noopt)
     endif()
     string(APPEND RXC_SCOPED_REGISTER_REUSE_CONTENT
            "execute_process(\n"
-           "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"scoped_register_reuse_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/scoped_register_reuse.crexx\"\n"
+           "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"scoped_register_reuse_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/scoped_register_reuse.crexx\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "  OUTPUT_VARIABLE rxc_${_mode}_out\n"
            "  ERROR_VARIABLE rxc_${_mode}_err\n"
@@ -1188,7 +1188,7 @@ foreach(_mode IN ITEMS opt noopt)
     endif()
     string(APPEND RXC_CALL_STATEMENT_REGISTER_REUSE_CONTENT
            "execute_process(\n"
-           "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -x -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"call_statement_register_reuse_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/call_statement_register_reuse.crexx\"\n"
+           "  COMMAND \"$<TARGET_FILE:rxc>\" -x -i \"${CMAKE_BINARY_DIR}/bin\" ${_flag} -o \"call_statement_register_reuse_${_mode}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/call_statement_register_reuse.crexx\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "  OUTPUT_VARIABLE rxc_${_mode}_out\n"
            "  ERROR_VARIABLE rxc_${_mode}_err\n"
@@ -1243,7 +1243,7 @@ set(RXC_INLINE_BYVALUE_ARG_REUSE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_inline_
 set(RXC_INLINE_BYVALUE_ARG_REUSE_CONTENT "")
 string(APPEND RXC_INLINE_BYVALUE_ARG_REUSE_CONTENT
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_test_byvalue_arg_reuse_diag\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_byvalue_arg_reuse.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_test_byvalue_arg_reuse_diag\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_byvalue_arg_reuse.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE rxc_out\n"
        "  ERROR_VARIABLE rxc_err\n"
@@ -1282,7 +1282,7 @@ macro(add_crexx_robustness_test NAME MAIN_FILE)
     set(SCRIPT_CONTENT "")
     
     # Build main file
-    string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/${MAIN_FILE}\" RESULT_VARIABLE res)\n")
+    string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/${MAIN_FILE}\" RESULT_VARIABLE res)\n")
     string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on main\")\nendif()\n")
     string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}.rxbin\" \"${NAME}\" RESULT_VARIABLE res)\n")
     string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on main\")\nendif()\n")
@@ -1290,7 +1290,7 @@ macro(add_crexx_robustness_test NAME MAIN_FILE)
     foreach(DEP ${DEPS})
         # Extract lib name from filename
         get_filename_component(DEP_NAME ${DEP} NAME_WE)
-        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -o \"${DEP_NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/${DEP}\" RESULT_VARIABLE res)\n")
+        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -o \"${DEP_NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/${DEP}\" RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on ${DEP}\")\nendif()\n")
         string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${DEP_NAME}.rxbin\" \"${DEP_NAME}\" RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on ${DEP}\")\nendif()\n")
@@ -1330,7 +1330,7 @@ set(SCRIPT_CONTENT_SET5
         "include([=[${CMAKE_SOURCE_DIR}/cmake/CrexxTestAssertions.cmake]=])\n")
 string(APPEND SCRIPT_CONTENT_SET5
         "execute_process(\n"
-        "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -o \"set5_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/set5_main.crexx\"\n"
+        "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness\" -o \"set5_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/robustness/set5_main.crexx\"\n"
         "  RESULT_VARIABLE res\n"
         "  OUTPUT_VARIABLE out\n"
         "  ERROR_VARIABLE err)\n"
@@ -1463,12 +1463,12 @@ foreach(_reference_identity_mode IN ITEMS noopt opt)
                 COMMAND crexx_test_driver --expect-fail ${_reference_identity_copies}
                 "${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${_reference_identity_name}_fail.txt"
                 "${CMAKE_CURRENT_BINARY_DIR}/${_reference_identity_name}_${_reference_identity_mode}_fail.txt"
-                $<TARGET_FILE:rxc-legacy> ${_reference_identity_flags}
+                $<TARGET_FILE:rxc> ${_reference_identity_flags}
                 "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_reference_identity_name}_fail.crexx")
         set_tests_properties(${_reference_identity_name}_${_reference_identity_mode}_fail PROPERTIES
                 LABELS "reference;compiler;source"
                 TIMEOUT 300
-                CREXX_PREP_TARGETS "rxc-legacy;crexx_test_driver")
+                CREXX_PREP_TARGETS "rxc;crexx_test_driver")
     endforeach()
 endforeach()
 add_crexx_compiler_fail_test(eq_levelb rexx_src/eq_levelb_fail.crexx eq_levelb_fail.txt)
@@ -1543,25 +1543,25 @@ add_test(NAME err_address_exit_disabled_fail
          COMMAND crexx_test_driver --expect-fail
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_address_exit_disabled.txt
          ${CMAKE_CURRENT_BINARY_DIR}/err_address_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc-legacy> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_address_exit_disabled.crexx)
+         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_address_exit_disabled.crexx)
 
 add_test(NAME err_parse_exit_disabled_fail
          COMMAND crexx_test_driver --expect-fail
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_parse_exit_disabled.txt
          ${CMAKE_CURRENT_BINARY_DIR}/err_parse_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc-legacy> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_exit_disabled.crexx)
+         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_exit_disabled.crexx)
 
 add_test(NAME err_parse_inline_then_exit_disabled_fail
          COMMAND crexx_test_driver --expect-fail
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_parse_inline_then_exit_disabled.txt
          ${CMAKE_CURRENT_BINARY_DIR}/err_parse_inline_then_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc-legacy> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_inline_then_exit_disabled.crexx)
+         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_parse_inline_then_exit_disabled.crexx)
 
 add_test(NAME err_trace_exit_disabled_fail
          COMMAND crexx_test_driver --expect-fail
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/err_trace_exit_disabled.txt
          ${CMAKE_CURRENT_BINARY_DIR}/err_trace_exit_disabled_fail.txt
-         $<TARGET_FILE:rxc-legacy> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_trace_exit_disabled.crexx)
+         $<TARGET_FILE:rxc> -x ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/err_trace_exit_disabled.crexx)
 
 add_crexx_compiler_fail_test(err_parse_missing_arguments rexx_src/err_parse_missing_arguments.crexx err_parse_missing_arguments.txt)
 
@@ -1577,21 +1577,21 @@ add_test(NAME unused_import_used_proc_warn
          --copy ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_dep.crexx
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/warnings/unused_import_used_proc.txt
          ${CMAKE_CURRENT_BINARY_DIR}/unused_import_used_proc_warn.txt
-         $<TARGET_FILE:rxc-legacy> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_proc_warning.crexx)
+         $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_proc_warning.crexx)
 
 add_test(NAME unused_import_used_type_warn
          COMMAND crexx_test_driver --warnings
          --copy ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_dep.crexx
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/warnings/unused_import_used_type.txt
          ${CMAKE_CURRENT_BINARY_DIR}/unused_import_used_type_warn.txt
-         $<TARGET_FILE:rxc-legacy> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_type_warning.crexx)
+         $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_used_type_warning.crexx)
 
 add_test(NAME unused_import_inline_used_warn
          COMMAND crexx_test_driver --warnings
          --copy ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_dep.crexx
          ${CMAKE_CURRENT_SOURCE_DIR}/golden/warnings/unused_import_inline_used.txt
          ${CMAKE_CURRENT_BINARY_DIR}/unused_import_inline_used_warn.txt
-         $<TARGET_FILE:rxc-legacy> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_inline_used_warning.crexx)
+         $<TARGET_FILE:rxc> ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_inline_used_warning.crexx)
 
 # Regression tests for rxpp issue
 add_crexx_compiler_test(repro_dotted_index rexx_src/repro_dotted_index.crexx)
@@ -1669,18 +1669,18 @@ add_crexx_compiler_test(inline_test_class_methods rexx_src/inline_test_class_met
 
 add_test(NAME nr06_codegen_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
                  -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nr06_codegen_contract_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr06_codegen_contract.cmake)
 set_tests_properties(nr06_codegen_contract PROPERTIES
         LABELS "compiler;performance;qualification")
-crexx_register_test_prep_targets(TESTS nr06_codegen_contract TARGETS rxc-legacy compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS nr06_codegen_contract TARGETS rxc compiler_exit_bin library)
 
 add_test(NAME call_window_lifetimes_codegen
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
                  -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/call_window_lifetimes_codegen_ws
@@ -1690,7 +1690,7 @@ set_tests_properties(call_window_lifetimes_codegen PROPERTIES
 
 add_test(NAME nr21_fixed_call_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXLINK=$<TARGET_FILE:rxlink>
                  -DRXDAS=$<TARGET_FILE:rxdas>
@@ -1704,11 +1704,11 @@ add_test(NAME nr21_fixed_call_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr21_fixed_call_contract.cmake)
 set_tests_properties(nr21_fixed_call_contract PROPERTIES
         LABELS "compiler;codegen;rxbin"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxdas;rxvm;rxbvm;library;mutate_rxbin_feature")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxvm;rxbvm;library;mutate_rxbin_feature")
 
 add_test(NAME nr14_frozen_parse_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXLINK=$<TARGET_FILE:rxlink>
                  -DRXDAS=$<TARGET_FILE:rxdas>
@@ -1721,7 +1721,7 @@ add_test(NAME nr14_frozen_parse_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr14_frozen_parse_contract.cmake)
 set_tests_properties(nr14_frozen_parse_contract PROPERTIES
         LABELS "compiler;codegen;rxbin;parse"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxdas;rxvm;rxbvm;library;mutate_rxbin_feature")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxvm;rxbvm;library;mutate_rxbin_feature")
 
 add_test(NAME nr15_native_stem_contract
          COMMAND ${CMAKE_COMMAND}
@@ -1754,7 +1754,7 @@ crexx_label_concurrency_tests(SP02 gate_f_channel_contract)
 
 add_test(NAME nr09_numeric_context_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1764,11 +1764,11 @@ add_test(NAME nr09_numeric_context_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr09_numeric_context_contract.cmake)
 set_tests_properties(nr09_numeric_context_contract PROPERTIES
         LABELS "compiler;performance;numeric;qualification")
-crexx_register_test_prep_targets(TESTS nr09_numeric_context_contract TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS nr09_numeric_context_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME nr09_codegen_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1779,11 +1779,11 @@ add_test(NAME nr09_codegen_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr09_codegen_contract.cmake)
 set_tests_properties(nr09_codegen_contract PROPERTIES
         LABELS "compiler;performance;qualification")
-crexx_register_test_prep_targets(TESTS nr09_codegen_contract TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS nr09_codegen_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME nr26_flow_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1793,11 +1793,11 @@ add_test(NAME nr26_flow_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr26_flow_contract.cmake)
 set_tests_properties(nr26_flow_contract PROPERTIES
         LABELS "compiler;performance;flow;qualification")
-crexx_register_test_prep_targets(TESTS nr26_flow_contract TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS nr26_flow_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_inline_assembler_effects
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1807,11 +1807,11 @@ add_test(NAME perf2_04_inline_assembler_effects
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_inline_assembler_effects.cmake)
 set_tests_properties(perf2_04_inline_assembler_effects PROPERTIES
         LABELS "compiler;performance;inlining;perf2_04;qualification")
-crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_effects TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_effects TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_inline_assembler_imports
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1822,11 +1822,11 @@ add_test(NAME perf2_04_inline_assembler_imports
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_inline_assembler_imports.cmake)
 set_tests_properties(perf2_04_inline_assembler_imports PROPERTIES
         LABELS "compiler;performance;imports;inlining;perf2_04;qualification")
-crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_imports TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_imports TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_certified_call
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1841,11 +1841,11 @@ add_test(NAME perf2_04_certified_call
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_certified_call.cmake)
 set_tests_properties(perf2_04_certified_call PROPERTIES
         LABELS "compiler;performance;constants;imports;perf2_04;qualification")
-crexx_register_test_prep_targets(TESTS perf2_04_certified_call TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS perf2_04_certified_call TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_05_partial_call
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1856,11 +1856,11 @@ add_test(NAME perf2_05_partial_call
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_05_partial_call.cmake)
 set_tests_properties(perf2_05_partial_call PROPERTIES
         LABELS "compiler;performance;constants;inlining;perf2_05;qualification")
-crexx_register_test_prep_targets(TESTS perf2_05_partial_call TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS perf2_05_partial_call TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_07_v3_representation
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -1871,11 +1871,11 @@ add_test(NAME perf2_07_v3_representation
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_07_v3_representation.cmake)
 set_tests_properties(perf2_07_v3_representation PROPERTIES
         LABELS "compiler;interpreter;representation;reference;performance;perf2_07;qualification")
-crexx_register_test_prep_targets(TESTS perf2_07_v3_representation TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS perf2_07_v3_representation TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_07_binary_byvalue_contract
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXDAS=$<TARGET_FILE:rxdas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -1890,7 +1890,7 @@ add_test(NAME perf2_07_binary_byvalue_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_07_binary_byvalue_contract.cmake)
 set_tests_properties(perf2_07_binary_byvalue_contract PROPERTIES
         LABELS "compiler;interpreter;binary;inlining;performance;perf2_07;qualification")
-crexx_register_test_prep_targets(TESTS perf2_07_binary_byvalue_contract TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library rxdas)
+crexx_register_test_prep_targets(TESTS perf2_07_binary_byvalue_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library rxdas)
 
 # Macro to add a run test
 macro(add_crexx_run_test NAME SOURCE_FILE)
@@ -1912,7 +1912,7 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
     # No-opt script
     set(NOOPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_${NAME}_noopt.cmake")
     set(NOOPT_CONTENT "set(full_out \"\")\n")
-    string(APPEND NOOPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"${NAME}_run_noopt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND NOOPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"${NAME}_run_noopt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND NOOPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
     string(APPEND NOOPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
     
@@ -1950,7 +1950,7 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
     )
     set(OPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_${NAME}_opt.cmake")
     set(OPT_CONTENT "set(full_out \"\")\n")
-    string(APPEND OPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}_run_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND OPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}_run_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND OPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
     string(APPEND OPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
     
@@ -1976,7 +1976,7 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(${NAME}_run_opt PROPERTIES LABELS "linked_opt")
     set_tests_properties(${NAME}_run_noopt ${NAME}_run_opt PROPERTIES
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
     if(_qa_simple_runtime)
         foreach(_qa_mode IN ITEMS noopt opt)
             set_tests_properties(${NAME}_run_${_qa_mode} PROPERTIES
@@ -2021,7 +2021,7 @@ function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
 
     set(CONTENT "set(full_out \"\")\n")
     string(APPEND CONTENT "file(MAKE_DIRECTORY \"${WORK_DIR}\")\n")
-    string(APPEND CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS} -o \"${BASE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${FIXTURE}.crexx\" WORKING_DIRECTORY \"${WORK_DIR}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS} -o \"${BASE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${FIXTURE}.crexx\" WORKING_DIRECTORY \"${WORK_DIR}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND CONTENT "string(APPEND full_out \"\${out}\")\n")
     string(APPEND CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
     string(APPEND CONTENT "file(READ \"${WORK_DIR}/${BASE}.rxas\" rxas)\n")
@@ -2075,7 +2075,7 @@ foreach(_crexx_reference_fixture IN ITEMS reference_source_explicit reference_so
 endforeach()
 set_tests_properties(reference_source_qualified_rxvm_noopt reference_source_qualified_rxvm_opt PROPERTIES
         RUN_SERIAL TRUE TIMEOUT 300
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 
 function(add_crexx_interface_import_run_test NAME MAIN_FILE DEP_FILE MODE)
     get_filename_component(MAIN_BASENAME "${MAIN_FILE}" NAME)
@@ -2125,13 +2125,13 @@ function(add_crexx_interface_import_run_test NAME MAIN_FILE DEP_FILE MODE)
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage dependency source\")\nendif()\n")
 
         if(MODE STREQUAL "source")
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import main: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"main${TEST_SUFFIX}.rxbin\" \"main${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on source-import main: \${out}\")\nendif()\n")
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import dependency: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${DEP_MODULE}${TEST_SUFFIX}.rxbin\" \"${DEP_MODULE}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2143,14 +2143,14 @@ function(add_crexx_interface_import_run_test NAME MAIN_FILE DEP_FILE MODE)
                 string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/${DEP_MODULE}${TEST_SUFFIX}.rxbin\" \"\${work}/main${TEST_SUFFIX}.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             endif()
         else()
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on binary-import dependency: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${DEP_MODULE}.rxbin\" \"${DEP_MODULE}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on binary-import dependency: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "file(REMOVE \"\${work}/${DEP_BASENAME}\")\n")
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on binary-import main: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"main${TEST_SUFFIX}.rxbin\" \"main${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2235,7 +2235,7 @@ function(add_crexx_dual_import_run_test NAME MAIN_FILE DEP_FILE_A DEP_FILE_B MOD
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage dependency B source\")\nendif()\n")
 
         if(MODE STREQUAL "source")
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import main: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"main${TEST_SUFFIX}.rxbin\" \"main${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2244,7 +2244,7 @@ function(add_crexx_dual_import_run_test NAME MAIN_FILE DEP_FILE_A DEP_FILE_B MOD
             foreach(DEP_SPEC IN ITEMS "${DEP_A_MODULE};${DEP_A_BASENAME}" "${DEP_B_MODULE};${DEP_B_BASENAME}")
                 list(GET DEP_SPEC 0 DEP_MODULE)
                 list(GET DEP_SPEC 1 DEP_BASENAME)
-                string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+                string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
                 string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
                 string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import dependency ${DEP_MODULE}: \${out}\")\nendif()\n")
                 string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${DEP_MODULE}${TEST_SUFFIX}.rxbin\" \"${DEP_MODULE}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2260,7 +2260,7 @@ function(add_crexx_dual_import_run_test NAME MAIN_FILE DEP_FILE_A DEP_FILE_B MOD
             foreach(DEP_SPEC IN ITEMS "${DEP_A_MODULE};${DEP_A_BASENAME}" "${DEP_B_MODULE};${DEP_B_BASENAME}")
                 list(GET DEP_SPEC 0 DEP_MODULE)
                 list(GET DEP_SPEC 1 DEP_BASENAME)
-                string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+                string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${DEP_MODULE}${TEST_SUFFIX}\" \"\${work}/${DEP_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
                 string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
                 string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on binary-import dependency ${DEP_MODULE}: \${out}\")\nendif()\n")
                 string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${DEP_MODULE}.rxbin\" \"${DEP_MODULE}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2268,7 +2268,7 @@ function(add_crexx_dual_import_run_test NAME MAIN_FILE DEP_FILE_A DEP_FILE_B MOD
                 string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on binary-import dependency ${DEP_MODULE}: \${out}\")\nendif()\n")
                 string(APPEND SCRIPT_CONTENT "file(REMOVE \"\${work}/${DEP_BASENAME}\")\n")
             endforeach()
-            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+            string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"main${TEST_SUFFIX}\" \"\${work}/${MAIN_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
             string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
             string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on binary-import main: \${out}\")\nendif()\n")
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"main${TEST_SUFFIX}.rxbin\" \"main${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2332,7 +2332,7 @@ function(add_crexx_isolated_run_test NAME SOURCE_FILE)
         string(APPEND SCRIPT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
         string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" \"\${work}/${SOURCE_BASENAME}\" RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage source\")\nendif()\n")
-        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${NAME}${TEST_SUFFIX}\" \"\${work}/${SOURCE_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${NAME}${TEST_SUFFIX}\" \"\${work}/${SOURCE_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
         string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}${TEST_SUFFIX}.rxbin\" \"${NAME}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2397,7 +2397,7 @@ function(add_crexx_isolated_run_fail_test NAME SOURCE_FILE)
         string(APPEND SCRIPT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
         string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" \"\${work}/${SOURCE_BASENAME}\" RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage source\")\nendif()\n")
-        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${NAME}${TEST_SUFFIX}\" \"\${work}/${SOURCE_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+        string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_FLAG} -o \"${NAME}${TEST_SUFFIX}\" \"\${work}/${SOURCE_BASENAME}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
         string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
         string(APPEND SCRIPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
         string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}${TEST_SUFFIX}.rxbin\" \"${NAME}${TEST_SUFFIX}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -2437,7 +2437,7 @@ macro(add_crexx_run_args_test NAME SOURCE_FILE)
 
     set(NOOPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_${NAME}_args_noopt.cmake")
     set(NOOPT_CONTENT "set(full_out \"\")\n")
-    string(APPEND NOOPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"${NAME}_run_args_noopt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND NOOPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"${NAME}_run_args_noopt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND NOOPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
     string(APPEND NOOPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
 
@@ -2472,7 +2472,7 @@ macro(add_crexx_run_args_test NAME SOURCE_FILE)
 
     set(OPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_${NAME}_args_opt.cmake")
     set(OPT_CONTENT "set(full_out \"\")\n")
-    string(APPEND OPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}_run_args_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND OPT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}_run_args_opt\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND OPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
     string(APPEND OPT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
 
@@ -2553,7 +2553,7 @@ add_crexx_run_test(constants_levelb_payloads rexx_src/constants_levelb_payloads.
 # Measure this aggregate in Debug and maintained ASan before CTest registration.
 # It has no library, exits or native-provider dependency.
 set(_float_fold_args
-        -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
 set(_float_fold_tools rxc rxas rxlink rxbvm)
@@ -2621,7 +2621,7 @@ set_tests_properties(
         reference_identity_binary_import_run_noopt reference_identity_binary_import_run_opt
         PROPERTIES LABELS "reference;compiler;source"
         RUN_SERIAL TRUE TIMEOUT 300
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 add_crexx_isolated_run_test(interface_tracer rexx_src/interface_tracer.crexx)
 add_crexx_isolated_run_test(interface_runtime_dispatch_multi rexx_src/interface_runtime_dispatch_multi.crexx)
 add_crexx_isolated_run_test(interface_method_arg_same_module rexx_src/interface_method_arg_same_module.crexx)
@@ -2643,7 +2643,7 @@ set(GATE_F_LEVELB_CONTRACT_SCRIPT
     "${CMAKE_CURRENT_BINARY_DIR}/gate_f_levelb_contract.cmake")
 file(GENERATE OUTPUT "${GATE_F_LEVELB_CONTRACT_SCRIPT}" CONTENT
 "execute_process(
-    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n
+    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n
             -o \"gate_f_levelb_contract\"
             \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_levelb_contract.crexx\"
     WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"
@@ -2719,7 +2719,7 @@ function(add_gate_f_levelg_conformance RUNNER MODE)
     file(GENERATE OUTPUT "${SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o \"${BASE}\"
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_levelg_conformance.crexx\"
   WORKING_DIRECTORY \"${WORK_DIR}\"
@@ -2829,7 +2829,7 @@ function(add_gate_f_task_method_import RUNNER MODE)
     file(GENERATE OUTPUT "${SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o task_method_lib
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_task_method_lib.crexx\"
   WORKING_DIRECTORY \"${WORK_DIR}\"
@@ -2846,7 +2846,7 @@ if(NOT res EQUAL 0)
   message(FATAL_ERROR \"Imported task-method library rxas failure:\\n\${out}\\n\${err}\")
 endif()
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${WORK_DIR}\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${WORK_DIR}\"
           -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o imported_task_levelb
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_imported_task_levelb.crexx\"
@@ -2857,7 +2857,7 @@ if(res EQUAL 0 OR NOT full_out MATCHES \"#TASK_ONLY_LEVELG\")
   message(FATAL_ERROR \"Imported task method escaped the Level G gate:\\n\${full_out}\")
 endif()
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${WORK_DIR}\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${WORK_DIR}\"
           -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o task_method_main
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_task_method_import.crexx\"
@@ -2940,7 +2940,7 @@ function(add_gate_f_taskwork_import RUNNER MODE)
     file(GENERATE OUTPUT "${SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o taskwork_lib
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_taskwork_lib.crexx\"
   WORKING_DIRECTORY \"${WORK_DIR}\"
@@ -2963,7 +2963,7 @@ if(NOT res EQUAL 0)
   message(FATAL_ERROR \"Imported taskwork library rxas failure:\\n\${out}\\n\${err}\")
 endif()
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${WORK_DIR}\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${WORK_DIR}\"
           -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o taskwork_main
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_taskwork_import.crexx\"
@@ -3020,7 +3020,7 @@ function(add_gate_f_levelg_failure NAME SOURCE DIAGNOSTIC)
     file(GENERATE OUTPUT "${SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\"
           -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${SOURCE}\"
   WORKING_DIRECTORY \"${WORK_DIR}\"
   OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)
@@ -3086,7 +3086,7 @@ set(GATE_F_CONTEXTUAL_LEVELB_WORK_DIR
 file(GENERATE OUTPUT "${GATE_F_CONTEXTUAL_LEVELB_SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${GATE_F_CONTEXTUAL_LEVELB_WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\"
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\"
           -o contextual
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/gate_f_contextual_levelb.crexx\"
   WORKING_DIRECTORY \"${GATE_F_CONTEXTUAL_LEVELB_WORK_DIR}\"
@@ -3144,7 +3144,7 @@ function(add_signal_control_unwind_test RUNNER MODE)
     file(GENERATE OUTPUT "${SCRIPT}" CONTENT
 "file(MAKE_DIRECTORY \"${WORK_DIR}\")
 execute_process(
-  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
+  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${RXC_FLAGS}
           -o \"${BASE}\"
           \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_control_unwind.crexx\"
   WORKING_DIRECTORY \"${WORK_DIR}\"
@@ -3236,7 +3236,7 @@ add_crexx_dual_import_run_test(qualified_interface_binary_import rexx_src/qualif
 add_test(
         NAME imported_record_return_contract
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3251,7 +3251,7 @@ set_tests_properties(imported_record_return_contract PROPERTIES
 add_test(
         NAME inferred_member_import_chain_contract
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3266,7 +3266,7 @@ set_tests_properties(inferred_member_import_chain_contract PROPERTIES
 add_test(
         NAME do_forever_return_contract
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3282,7 +3282,7 @@ set_tests_properties(do_forever_return_contract PROPERTIES
 add_test(
         NAME parse_levelg_contract
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3304,7 +3304,7 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"${CMAKE_COMMA
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline dependency\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_main.crexx\" \"\${work}/inline_cross_file_main.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline main\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline dependency: \${out}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "file(READ \"\${work}/inline_cross_file_dep.rxas\" dep_rxas)\n")
@@ -3368,7 +3368,7 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ER
 string(APPEND INLINE_CROSS_FILE_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.rxbin\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "file(RENAME \"\${work}/inline_cross_file_dep.roundtrip.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.rxas\" \"\${work}/inline_cross_file_dep.roundtrip.rxas\")\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline main: \${out}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
@@ -3424,7 +3424,7 @@ string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(REMOVE_RECURSE \"\${
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_main.crexx\" \"\${work}/inline_cross_file_main.crexx\" RESULT_VARIABLE res)\n")
-string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on summary dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_dep.rxas\" dep_rxas)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "string(REPLACE \"\\\"I6;c,1,\" \"\\\"I5;c,1,\" malformed_rxas \"\${dep_rxas}\")\n")
@@ -3434,7 +3434,7 @@ string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(WRITE \"\${work}/inl
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_dep.rxbin\" \"inline_cross_file_dep\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on old-version summary dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.rxas\")\n")
-string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on old-version summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Old-version summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
@@ -3459,7 +3459,7 @@ string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(REMOVE_RECURSE \"\${wo
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_main.crexx\" \"\${work}/inline_cross_file_main.crexx\" RESULT_VARIABLE res)\n")
-string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on summary dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_dep.rxas\" dep_rxas)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "string(REPLACE \"I6;c,1,1,3,0,4,0,7,5,0,0,0,0,3,0,400;\" \"I6;c,1,1,6,0,4,0,7,5,0,0,0,0,3,0,400;\" malformed_rxas \"\${dep_rxas}\")\n")
@@ -3468,7 +3468,7 @@ string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(WRITE \"\${work}/inlin
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_dep.rxbin\" \"inline_cross_file_dep\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on mismatched summary dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.rxas\")\n")
-string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on mismatched summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Mismatched summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
@@ -3495,7 +3495,7 @@ string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(REMOVE_RECURSE \"\${w
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_main.crexx\" \"\${work}/inline_cross_file_main.crexx\" RESULT_VARIABLE res)\n")
-string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on formal-effect dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_dep.rxas\" dep_rxas)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "string(REPLACE \".meta \\\"inline_cross_file_dep.refbump\\\"=\\\".inline\\\" \\\"I6;c,1,1,3,0,4,0,7,8,1,0,0,0,3,0,481;\" \".meta \\\"inline_cross_file_dep.refbump\\\"=\\\".inline\\\" \\\"I6;c,1,1,3,0,4,0,7,8,1,0,0,0,3,0,400;\" malformed_rxas \"\${dep_rxas}\")\n")
@@ -3504,7 +3504,7 @@ string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(WRITE \"\${work}/inli
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_dep.rxbin\" \"inline_cross_file_dep\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on contradictory formal-effect dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.rxas\")\n")
-string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory formal-effect consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.refbump\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory formal-effect summary did not retain refbump() call:\\n\${main_rxas}\")\nendif()\n")
@@ -3530,7 +3530,7 @@ string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(REMOVE_RECURSE \"\$
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_summary_main.crexx\" \"\${work}/inline_receiver_summary_main.crexx\" RESULT_VARIABLE res)\n")
-string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_cross_file_dep \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_cross_file_dep \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on receiver-summary dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_dep.rxas\" dep_rxas)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "string(REPLACE \".meta \\\"inline_cross_file_dep.box.setname\\\"=\\\".inline\\\" \\\"I6;c,1,1,1,0,4,9,7,5,1,0,0,0,6,0,400;\" \".meta \\\"inline_cross_file_dep.box.setname\\\"=\\\".inline\\\" \\\"I6;c,1,1,1,0,4,1,7,5,1,0,0,0,6,0,400;\" malformed_rxas \"\${dep_rxas}\")\n")
@@ -3539,7 +3539,7 @@ string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(WRITE \"\${work}/in
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o inline_cross_file_dep.rxbin inline_cross_file_dep WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on contradictory receiver summary: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(REMOVE \"\${work}/inline_cross_file_dep.crexx\" \"\${work}/inline_cross_file_dep.rxas\")\n")
-string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_receiver_summary_main \"\${work}/inline_receiver_summary_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_receiver_summary_main \"\${work}/inline_receiver_summary_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory receiver-summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(READ \"\${work}/inline_receiver_summary_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory receiver summary did not retain setName() call:\\n\${main_rxas}\")\nendif()\n")
@@ -3563,12 +3563,12 @@ string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"${CMAKE_
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline ref-array-count dependency\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_ref_array_count_main.crexx\" \"\${work}/inline_ref_array_count_main.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline ref-array-count main\")\nendif()\n")
-string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_dep\" \"\${work}/inline_ref_array_count_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_dep\" \"\${work}/inline_ref_array_count_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline ref-array-count dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_ref_array_count_dep.rxbin\" \"inline_ref_array_count_dep\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on inline ref-array-count dependency: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(REMOVE \"\${work}/inline_ref_array_count_dep.crexx\" \"\${work}/inline_ref_array_count_dep.rxas\")\n")
-string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_main\" \"\${work}/inline_ref_array_count_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_main\" \"\${work}/inline_ref_array_count_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline ref-array-count main: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(READ \"\${work}/inline_ref_array_count_main.rxas\" main_rxas)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call[1-4]? [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
@@ -3593,7 +3593,7 @@ string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "file(REMOVE_RECURSE \"\${wor
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_rhs_block_expr_concat.crexx\" \"\${work}/inline_rhs_block_expr_concat.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline RHS block-expression concat source\")\nendif()\n")
-string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_rhs_block_expr_concat\" \"\${work}/inline_rhs_block_expr_concat.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_rhs_block_expr_concat\" \"\${work}/inline_rhs_block_expr_concat.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline RHS block-expression concat: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_rhs_block_expr_concat.rxbin\" \"inline_rhs_block_expr_concat\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RHS_BLOCK_EXPR_CONCAT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on inline RHS block-expression concat: \${out}\${err}\")\nendif()\n")
@@ -3613,7 +3613,7 @@ set(INLINE_NESTED_BINARY_OWNER_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_inline_ne
 set(INLINE_NESTED_BINARY_OWNER_CONTENT "set(work \"${CMAKE_CURRENT_BINARY_DIR}/inline_nested_binary_block_owner_shape_ws\")\n")
 string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "file(REMOVE_RECURSE \"\${work}\")\n")
 string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
-string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -o \"inline_nested_binary_block_owner\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_nested_binary_block_owner.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
+string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -o \"inline_nested_binary_block_owner\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_nested_binary_block_owner.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on nested binary owner shape: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "file(READ \"\${work}/inline_nested_binary_block_owner.rxas\" generated_rxas)\n")
 string(APPEND INLINE_NESTED_BINARY_OWNER_CONTENT "if(generated_rxas MATCHES [=[call[0-9]* [^\\n]*(wrap_node|wrap_document)\\(\\)]=])\n  message(FATAL_ERROR \"Supported nested binary calls were not inlined:\\n\${generated_rxas}\")\nendif()\n")
@@ -3637,7 +3637,7 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"${CMAK
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline dependency\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_cross_file_main.crexx\" \"\${work}/inline_cross_file_main.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage inline main\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import main: \${out}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
@@ -3672,7 +3672,7 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on source-import main: \${out}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_dep\" \"\${work}/inline_cross_file_dep.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import dependency: \${out}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_dep.rxbin\" \"inline_cross_file_dep\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -3696,7 +3696,7 @@ string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "file(REMOVE_RECURSE \"\${wor
 string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "file(WRITE \"\${work}/hello.aap.noot.mies\" \"options levelb\\nnamespace main\\nimport dep_ns\\nsay dep()\\n\")\n")
 string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "file(WRITE \"\${work}/dep.aap.noot.mies.rexx\" \"options levelb floats_decimal\\nnamespace dep_ns expose dep\\ndep: procedure = .decimal\\n  return 1.1 + 2.2\\n\")\n")
-string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/hello.aap.noot.mies\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/hello.aap.noot.mies\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on dotted floats_decimal source import: \${out}\")\nendif()\n")
 string(APPEND SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT "if(NOT EXISTS \"\${work}/main.rxas\")\n  message(FATAL_ERROR \"Expected main.rxas was not produced\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_IMPORT_DOTTED_DECIMAL_SCRIPT}" CONTENT "${SOURCE_IMPORT_DOTTED_DECIMAL_CONTENT}")
@@ -3713,7 +3713,7 @@ string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "file(MAKE_DIRECTORY \"\${work
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/iface.crexx\" \"options levelb\\nnamespace contract_stub_iface expose contractiface\\ncontractiface: interface\\n  value: method = .int\\n\")\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/provider.crexx\" \"options levelb\\nnamespace contract_stub_provider expose contractbox\\nimport contract_stub_iface\\ncontractbox: class implements .contractiface\\n  *: factory\\n    return\\n  value: method = .int\\n    return 7\\n\")\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/main.crexx\" \"options levelb\\nnamespace contract_stub_consumer\\nimport contract_stub_provider\\nmain: procedure = .int\\n  box = .contractbox()\\n  if box.value() <> 7 then return 1\\n  return 0\\n\")\n")
-string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import contract stub implements test: \${out}\")\nendif()\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CONTENT "if(NOT EXISTS \"\${work}/main.rxas\")\n  message(FATAL_ERROR \"Expected main.rxas was not produced\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_IMPORT_CONTRACT_STUB_SCRIPT}" CONTENT "${SOURCE_IMPORT_CONTRACT_STUB_CONTENT}")
@@ -3729,7 +3729,7 @@ string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "file(REMOVE_RECURSE \"
 string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "file(WRITE \"\${work}/provider.crexx\" \"options levelb\\nnamespace optional_factory_provider expose optionalbox\\noptionalbox: class\\n  *: factory\\n    arg expected = 1024\\n    return\\n  value: method = .int\\n    return 7\\n\")\n")
 string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "file(WRITE \"\${work}/main.crexx\" \"options levelb\\nnamespace optional_factory_consumer\\nimport optional_factory_provider\\nmain: procedure = .int\\n  box = .optionalbox()\\n  if box.value() <> 7 then return 1\\n  return 0\\n\")\n")
-string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on source-import optional factory arg test: \${out}\")\nendif()\n")
 string(APPEND SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT "if(NOT EXISTS \"\${work}/main.rxas\")\n  message(FATAL_ERROR \"Expected main.rxas was not produced\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_SCRIPT}" CONTENT "${SOURCE_IMPORT_OPTIONAL_FACTORY_ARG_CONTENT}")
@@ -3740,12 +3740,12 @@ add_test(NAME source_import_optional_factory_arg
 set_tests_properties(source_import_optional_factory_arg PROPERTIES LABELS "compiler;imports")
 
 add_test(NAME source_import_srcmap_factory
-        COMMAND ${CMAKE_COMMAND} -DRXC=$<TARGET_FILE:rxc-legacy>
+        COMMAND ${CMAKE_COMMAND} -DRXC=$<TARGET_FILE:rxc>
                 -DLIBRARY_DIR=${CMAKE_BINARY_DIR}/bin
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/source_import_srcmap_factory_ws
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_source_import_srcmap.cmake)
 set_tests_properties(source_import_srcmap_factory PROPERTIES LABELS "compiler;imports;srcmap;regression")
-crexx_register_test_prep_targets(TESTS source_import_srcmap_factory TARGETS rxc-legacy library)
+crexx_register_test_prep_targets(TESTS source_import_srcmap_factory TARGETS rxc library)
 
 set(SOURCE_IMPORT_CONTRACT_STUB_CYCLE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_source_import_contract_stub_covariant_cycle.cmake")
 set(SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "set(work \"${CMAKE_CURRENT_BINARY_DIR}/source_import_contract_stub_covariant_cycle_ws\")\n")
@@ -3755,7 +3755,7 @@ string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "file(WRITE \"\${work}/i
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "file(WRITE \"\${work}/list.crexx\" \"options levelb\\nnamespace contract_stub_cycle_provider expose cyclelist\\nimport contract_stub_cycle_iface\\ncyclelist: class implements .cycleiterable\\n  *: factory\\n    return\\n  iterator: method = .cyclelistiterator\\n    return .cyclelistiterator(reference self)\\n\")\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "file(WRITE \"\${work}/iterator.crexx\" \"options levelb\\nnamespace contract_stub_cycle_provider expose cyclelistiterator\\nimport contract_stub_cycle_iface\\ncyclelistiterator: class implements .cycleiterator\\n  owner = reference .cyclelist\\n  *: factory\\n    arg source = reference .cyclelist\\n    owner = source\\n    return\\n  next: method = .int\\n    return 7\\n\")\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "file(WRITE \"\${work}/main.crexx\" \"options levelb\\nnamespace contract_stub_cycle_main\\nimport contract_stub_cycle_provider\\nmain: procedure = .int\\n  list = .cyclelist()\\n  iterator = list.iterator()\\n  if iterator.next() <> 7 then return 1\\n  return 0\\n\")\n")
-string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on recursive source-import covariant contract stub test: \${out}\")\nendif()\n")
 string(APPEND SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT "if(NOT EXISTS \"\${work}/main.rxas\")\n  message(FATAL_ERROR \"Expected main.rxas was not produced\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_IMPORT_CONTRACT_STUB_CYCLE_SCRIPT}" CONTENT "${SOURCE_IMPORT_CONTRACT_STUB_CYCLE_CONTENT}")
@@ -3774,7 +3774,7 @@ string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "file(WRITE \"\${work
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/src/BinaryIterator.crexx\" \"options levelb\\nnamespace aggregate_provider expose BinaryIterator\\nimport aggregate_iterator\\n\\nBinaryIterator: class implements .Iterator\\n  *: factory\\n    return\\n  next: method = .string\\n    return \\\"ok\\\"\\n\")\n")
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/src/Provider.crexx\" \"options levelb\\nnamespace aggregate_provider expose Provider\\nimport aggregate_iterable\\n\\nProvider: class implements .Iterable\\n  *: factory\\n    return\\n  iterator: method = .BinaryIterator\\n    return .BinaryIterator()\\n\")\n")
 foreach(_mixed_source IN ITEMS Iterator Iterable BinaryIterator)
-    string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"\${work}/build/${_mixed_source}\" \"\${work}/src/${_mixed_source}.crexx\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"\${work}/build/${_mixed_source}\" \"\${work}/src/${_mixed_source}.crexx\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on aggregate dependency ${_mixed_source}: \${out}\")\nendif()\n")
     string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"\${work}/build/${_mixed_source}.rxbin\" \"\${work}/build/${_mixed_source}\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on aggregate dependency ${_mixed_source}: \${out}\")\nendif()\n")
@@ -3782,7 +3782,7 @@ endforeach()
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "file(WRITE \"\${work}/build/aggregate.ctl\" \"INPUT \${work}/build/Iterator.rxbin\\nINPUT \${work}/build/Iterable.rxbin\\nINPUT \${work}/build/BinaryIterator.rxbin\\nINCLUDE Iterator\\nINCLUDE Iterable\\nINCLUDE BinaryIterator\\nOUTPUT \${work}/binroot/aggregate\\n\")\n")
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxlink>\" -c \"\${work}/build/aggregate.ctl\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxlink failed on aggregate contract fixture: \${out}\")\nendif()\n")
-string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"\${work}/binroot\" -o \"\${work}/build/Provider\" \"\${work}/src/Provider.crexx\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}/binroot\" -o \"\${work}/build/Provider\" \"\${work}/src/Provider.crexx\" WORKING_DIRECTORY \"\${work}/build\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on mixed aggregate/source covariant contract test: \${out}\")\nendif()\n")
 string(APPEND MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT "if(NOT EXISTS \"\${work}/build/Provider.rxas\")\n  message(FATAL_ERROR \"Expected Provider.rxas was not produced\")\nendif()\n")
 file(GENERATE OUTPUT "${MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_SCRIPT}" CONTENT "${MIXED_AGGREGATE_SOURCE_CONTRACT_STUB_CONTENT}")
@@ -3801,14 +3801,14 @@ string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.crx\
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.the\" \"namespace direct_the\\nmain: procedure\\n  say 'direct-the'\\n  return\\n\")\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.rexx\" \"say 'direct-rexx' length('abc')\\n\")\n")
 foreach(_source_ext IN ITEMS crexx crx the)
-    string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_${_source_ext}\" \"\${work}/direct.${_source_ext}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+    string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_${_source_ext}\" \"\${work}/direct.${_source_ext}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed for direct .${_source_ext} default source: \${out}\")\nendif()\n")
     string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT EXISTS \"\${work}/direct_${_source_ext}.rxas\")\n  message(FATAL_ERROR \"Expected direct_${_source_ext}.rxas was not produced\")\nendif()\n")
 endforeach()
-string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_extensionless\" \"\${work}/direct\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_extensionless\" \"\${work}/direct\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed to fall back to .crexx for extensionless source: \${out}\")\nendif()\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT EXISTS \"\${work}/direct_extensionless.rxas\")\n  message(FATAL_ERROR \"Expected direct_extensionless.rxas was not produced\")\nendif()\n")
-string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_rexx\" \"\${work}/direct.rexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_rexx\" \"\${work}/direct.rexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Headerless .rexx Classic source failed: \${out}\")\nendif()\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(READ \"\${work}/direct_rexx.rxas\" assembly)\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT assembly MATCHES \"__rxcp_levelc_pool\")\n  message(FATAL_ERROR \"Headerless .rexx should use Classic lowering\")\nendif()\n")
@@ -3827,7 +3827,7 @@ string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "file(WRITE \"\${work}/ma
 string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "file(WRITE \"\${work}/dep_crexx.crexx\" \"namespace extdepcrexx expose dep_crexx\\ndep_crexx: procedure = .string\\n  return 'crexx'\\n\")\n")
 string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "file(WRITE \"\${work}/dep_crx.crx\" \"namespace extdepcrx expose dep_crx\\ndep_crx: procedure = .string\\n  return 'crx'\\n\")\n")
 string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "file(WRITE \"\${work}/dep_rexx.rexx\" \"options levelg\\nnamespace extdeprexx expose dep_rexx\\ndep_rexx: procedure = .string\\n  return 'rexx'\\n\")\n")
-string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed to discover standard source extensions: \${out}\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_EXTENSION_STANDARD_IMPORT_SCRIPT}" CONTENT "${SOURCE_EXTENSION_STANDARD_IMPORT_CONTENT}")
 
@@ -3842,7 +3842,7 @@ string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "file(REMOVE_RECURSE 
 string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "file(WRITE \"\${work}/main.crexx\" \"namespace source_extension_rexx_default\\nimport extdeprexx\\nsay dep_rexx()\\n\")\n")
 string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "file(WRITE \"\${work}/dep_rexx.rexx\" \"namespace extdeprexx expose dep_rexx\\ndep_rexx: procedure = .string\\n  return 'rexx'\\n\")\n")
-string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "if(res EQUAL 0)\n  message(FATAL_ERROR \"Headerless .rexx import unexpectedly inherited the .crexx Level G default\")\nendif()\n")
 string(APPEND SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT "if(NOT out MATCHES \"FUNCTION_NOT_FOUND\")\n  message(FATAL_ERROR \"Expected headerless .rexx import to remain unavailable as Level C source; got: \${out}\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_SCRIPT}" CONTENT "${SOURCE_EXTENSION_REXX_IMPORT_DEFAULT_CONTENT}")
@@ -3858,7 +3858,7 @@ string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "file(REMOVE_RECURSE \"\
 string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "file(WRITE \"\${work}/main.the\" \"namespace source_extension_the\\nimport thedep\\nsay the_value()\\n\")\n")
 string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "file(WRITE \"\${work}/dep.the\" \"namespace thedep expose the_value\\nthe_value: procedure = .string\\n  return 'from-the'\\n\")\n")
-string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.the\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"main\" \"\${work}/main.the\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed to discover arbitrary initial source extension: \${out}\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_EXTENSION_ARBITRARY_IMPORT_SCRIPT}" CONTENT "${SOURCE_EXTENSION_ARBITRARY_IMPORT_CONTENT}")
 
@@ -3874,7 +3874,7 @@ string(APPEND INLINE_LOCAL_MEMBER_CONTENT "file(REMOVE_RECURSE \"\${work}\")\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_local_member_scalar.crexx\" \"\${work}/inline_local_member_scalar.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage local member inline test\")\nendif()\n")
-string(APPEND INLINE_LOCAL_MEMBER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_local_member_scalar\" \"\${work}/inline_local_member_scalar.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_LOCAL_MEMBER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_local_member_scalar\" \"\${work}/inline_local_member_scalar.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on local member inline test: \${out}\")\nendif()\n")
 string(APPEND INLINE_LOCAL_MEMBER_CONTENT "file(READ \"\${work}/inline_local_member_scalar.rxas\" main_rxas)\n")
@@ -3903,7 +3903,7 @@ set_tests_properties(inline_local_member_scalar_opt PROPERTIES LABELS "linked_op
 
 add_test(NAME inline_receiver_nested_this_direct_placement_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3917,7 +3917,7 @@ set_tests_properties(inline_receiver_nested_this_direct_placement_opt PROPERTIES
 
 add_test(NAME inline_receiver_detached_guard_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3933,7 +3933,7 @@ set_tests_properties(inline_receiver_detached_guard_opt PROPERTIES
 
 add_test(NAME lb_copy_01_elision_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3948,7 +3948,7 @@ set_tests_properties(lb_copy_01_elision_opt PROPERTIES
 
 add_test(NAME inline_receiver_production_ladder_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3962,7 +3962,7 @@ set_tests_properties(inline_receiver_production_ladder_opt PROPERTIES
 
 add_test(NAME inline_receiver_reference_alias_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3976,7 +3976,7 @@ set_tests_properties(inline_receiver_reference_alias_opt PROPERTIES
 
 add_test(NAME inline_reference_member_accessors_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -3990,7 +3990,7 @@ set_tests_properties(inline_reference_member_accessors_opt PROPERTIES
 
 add_test(NAME inline_reference_accessors_import_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -4005,7 +4005,7 @@ set_tests_properties(inline_reference_accessors_import_opt PROPERTIES
 
 add_test(NAME inline_scalar_accessors_import_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -4020,7 +4020,7 @@ set_tests_properties(inline_scalar_accessors_import_opt PROPERTIES
 
 add_test(NAME inline_packed_accessors_import_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXDAS=$<TARGET_FILE:rxdas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -4036,7 +4036,7 @@ set_tests_properties(inline_packed_accessors_import_opt PROPERTIES
 
 add_test(NAME inline_receiver_storage_import_opt
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXDAS=$<TARGET_FILE:rxdas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -4056,7 +4056,7 @@ string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "file(REMOVE_RECURSE \"\${work}\"
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "file(MAKE_DIRECTORY \"\${work}\")\n")
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E copy_if_different \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_computed_receiver_copyback.crexx\" \"\${work}/inline_test_computed_receiver_copyback.crexx\" RESULT_VARIABLE res)\n")
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Failed to stage computed receiver inline test\")\nendif()\n")
-string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_test_computed_receiver_copyback\" \"\${work}/inline_test_computed_receiver_copyback.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_test_computed_receiver_copyback\" \"\${work}/inline_test_computed_receiver_copyback.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on computed receiver inline test: \${out}\")\nendif()\n")
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "file(READ \"\${work}/inline_test_computed_receiver_copyback.rxas\" main_rxas)\n")
 string(APPEND INLINE_COMPUTED_RECEIVER_CONTENT "if(main_rxas MATCHES [=[call[0-9]* [^\\n]*inline_test_computed_receiver_copyback\\.box\\.setandreport\\(\\)]=])\n  message(FATAL_ERROR \"Optimized computed receiver test still calls setAndReport():\\n\${main_rxas}\")\nendif()\n")
@@ -4071,7 +4071,7 @@ set_tests_properties(inline_test_computed_receiver_copyback_opt_rewrites PROPERT
 
 add_test(NAME inline_loop_bound_early_return_cleanup_opt_rewrites
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_loop_bound_early_return_cleanup.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_loop_bound_early_return_cleanup_opt_ws
@@ -4081,7 +4081,7 @@ set_tests_properties(inline_loop_bound_early_return_cleanup_opt_rewrites PROPERT
 
 add_test(NAME structured_exit_crossed_loop_cleanup_opt_rewrites
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_crossed_loop_cleanup.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/structured_exit_crossed_loop_cleanup_opt_ws
@@ -4094,7 +4094,7 @@ foreach(_condition_rxc_mode IN ITEMS opt noopt)
         set(_condition_name "iterate_condition_cleanup_${_condition_rxc_mode}_${_condition_rxas_mode}")
         add_test(NAME ${_condition_name}
                  COMMAND ${CMAKE_COMMAND}
-                         -DRXC=$<TARGET_FILE:rxc-legacy>
+                         -DRXC=$<TARGET_FILE:rxc>
                          -DRXAS=$<TARGET_FILE:rxas>
                          -DRXLINK=$<TARGET_FILE:rxlink>
                          -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -4108,13 +4108,13 @@ foreach(_condition_rxc_mode IN ITEMS opt noopt)
         set_tests_properties(${_condition_name} PROPERTIES
                 LABELS "compiler;flow;inlining;optimizer-parity;correctness;regression;smoke"
                 TIMEOUT 180
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library")
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
     endforeach()
 endforeach()
 
 add_test(NAME signal_crossed_loop_cleanup_opt_rewrites
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_crossed_loop_cleanup.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_crossed_loop_cleanup_opt_ws
@@ -4130,7 +4130,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
 endif()
 add_test(NAME inline_receiver_signal_cleanup
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXDAS=$<TARGET_FILE:rxdas>
                  -DRXLINK=$<TARGET_FILE:rxlink>
@@ -4151,7 +4151,7 @@ add_crexx_run_args_test(arg_compat_no_vargs rexx_src/arg_compat_no_vargs.crexx a
 
 set(CRXC_NOARGS_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_crxc_noargs.cmake")
 set(CRXC_NOARGS_CONTENT "set(full_out \"\")\n")
-string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" --level levelb --import rxfnsb -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"crxc_noargs_run\" \"${CMAKE_SOURCE_DIR}/driver/crxc.rexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" --level levelb --import rxfnsb -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"crxc_noargs_run\" \"${CMAKE_SOURCE_DIR}/driver/crxc.rexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND CRXC_NOARGS_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND CRXC_NOARGS_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
 string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"crxc_noargs_run.rxbin\" \"crxc_noargs_run\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -4178,13 +4178,13 @@ file(MAKE_DIRECTORY "${STRUCTURED_EXIT_DEBUG_WORK}")
 set(STRUCTURED_EXIT_DEBUG_CONTENT "set(run_out \"\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "set(debug_log \"${STRUCTURED_EXIT_DEBUG_WORK}/structured_exit_debug_d2.log\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "file(REMOVE \"\${debug_log}\")\n")
-string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"structured_exit_debug_bundle\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_bundle.crexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"structured_exit_debug_bundle\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_bundle.crexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed building structured exit bundle: \${out}\")\nendif()\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"structured_exit_debug_bundle\" \"structured_exit_debug_bundle\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed building structured exit bundle: \${out}\")\nendif()\n")
-string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E env \"RXCP_EXIT_MODULE=structured_exit_debug_bundle\" \"$<TARGET_FILE:rxc-legacy>\" -i \"${STRUCTURED_EXIT_DEBUG_WORK}\" -i \"${CMAKE_BINARY_DIR}/bin\" -d2 -n -o \"structured_exit_debug_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_main.crexx\" OUTPUT_FILE \"\${debug_log}\" ERROR_FILE \"\${debug_log}\" RESULT_VARIABLE res)\n")
+string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E env \"RXCP_EXIT_MODULE=structured_exit_debug_bundle\" \"$<TARGET_FILE:rxc>\" -i \"${STRUCTURED_EXIT_DEBUG_WORK}\" -i \"${CMAKE_BINARY_DIR}/bin\" -d2 -n -o \"structured_exit_debug_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_main.crexx\" OUTPUT_FILE \"\${debug_log}\" ERROR_FILE \"\${debug_log}\" RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc -d2 failed for structured exit debug case. See \${debug_log}\")\nendif()\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"structured_exit_debug_main.rxbin\" \"structured_exit_debug_main\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
@@ -4256,7 +4256,7 @@ set_tests_properties(factory_fresh_instances_run_noopt
         LABELS "compiler;factory;inlining;regression")
 add_test(NAME factory_fresh_instances_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/factory_fresh_instances.crexx
                  -DWRAPPER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_member_receiver_expr.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/factory_fresh_instances_shape_ws
@@ -4267,7 +4267,7 @@ set_tests_properties(factory_fresh_instances_shape PROPERTIES
 add_crexx_run_test(san003_inline_scoped_array_actual
         rexx_src/san003_inline_scoped_array_actual.crexx)
 add_test(NAME san003_inline_scoped_array_actual_compile
-        COMMAND $<TARGET_FILE:rxc-legacy>
+        COMMAND $<TARGET_FILE:rxc>
                 -x --no-exe-import --import-rxas
                 -i ${CMAKE_BINARY_DIR}/bin
                 -o ${CMAKE_CURRENT_BINARY_DIR}/san003_inline_scoped_array_actual_compile
@@ -4278,7 +4278,7 @@ set_tests_properties(
         san003_inline_scoped_array_actual_run_opt
         PROPERTIES LABELS "sanitizer;san-003;compiler;inlining;regression")
 add_test(NAME san004_task_pending_object_result_compile
-        COMMAND $<TARGET_FILE:rxc-legacy>
+        COMMAND $<TARGET_FILE:rxc>
                 -x --no-exe-import --import-rxas
                 -i ${CMAKE_BINARY_DIR}/bin
                 -o ${CMAKE_CURRENT_BINARY_DIR}/san004_task_pending_object_result_compile
@@ -4287,7 +4287,7 @@ set_tests_properties(san004_task_pending_object_result_compile PROPERTIES
         LABELS "sanitizer;san-004;compiler;levelg;concurrency;regression")
 add_test(NAME san006_import_context_lifetime
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DCLASS_AGGREGATE=${CMAKE_BINARY_DIR}/bin/classlib_native.rxbin
                 -DCLASS_MEMBER=${CREXX_CLASSLIB_NATIVE_MEMBER_ROOT}/KeyDB/KeyDB.rxbin
                 -DCLASS_SOURCE=${CMAKE_SOURCE_DIR}/lib/classlib/KeyDB.crexx
@@ -4299,7 +4299,7 @@ set_tests_properties(san006_import_context_lifetime PROPERTIES
         TIMEOUT 60)
 add_test(NAME san007_imported_inline_payload_lifetime
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                 -DSOURCE=${CMAKE_SOURCE_DIR}/lib/rxfnsg/rexx/httpcore.crexx
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/san007_imported_inline_payload_lifetime_ws
@@ -4312,11 +4312,11 @@ crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_im
 crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
 crexx_register_test_prep_targets(
         TESTS san003_inline_scoped_array_actual_compile san004_task_pending_object_result_compile
-        TARGETS rxc-legacy library classlib rxfnsg compiler_exit_bin)
+        TARGETS rxc library classlib rxfnsg compiler_exit_bin)
 crexx_register_test_prep_targets(TESTS san006_import_context_lifetime
-        TARGETS rxc-legacy classlib_native classlib_native_keydb library compiler_exit_bin)
+        TARGETS rxc classlib_native classlib_native_keydb library compiler_exit_bin)
 crexx_register_test_prep_targets(TESTS san007_imported_inline_payload_lifetime
-        TARGETS rxc-legacy rxfnsg classlib library compiler_exit_bin)
+        TARGETS rxc rxfnsg classlib library compiler_exit_bin)
 add_crexx_run_test(inline_test_computed_receiver_copyback rexx_src/inline_test_computed_receiver_copyback.crexx)
 add_crexx_run_test(call_postfix_surface rexx_src/call_postfix_surface.crexx)
 set_tests_properties(inline_test_computed_receiver_copyback_run_noopt PROPERTIES
@@ -4334,7 +4334,7 @@ add_crexx_run_test(signal_nested_handler_unwind rexx_src/signal_nested_handler_u
 add_crexx_run_test(inline_test_mutating_method_scalar_attr_return rexx_src/inline_test_mutating_method_scalar_attr_return.crexx)
 add_test(NAME inline_late_profitability_guard
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=${CREXX_RXVM_EXECUTABLE}
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -4345,12 +4345,12 @@ add_test(NAME inline_late_profitability_guard
                  -P ${CMAKE_SOURCE_DIR}/cmake/CheckInlineLateProfitability.cmake)
 set_tests_properties(inline_late_profitability_guard PROPERTIES
         LABELS "compiler;inlining;performance;regression;qualification")
-crexx_register_test_prep_targets(TESTS inline_late_profitability_guard TARGETS rxc-legacy rxas rxvm rxbvm compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS inline_late_profitability_guard TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 add_crexx_run_test(flow_copy_fixed_point_inline_result rexx_src/flow_copy_fixed_point_inline_result.crexx)
 add_test(
         NAME flow_copy_fixed_point_inline_result_contract
         COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/flow_copy_fixed_point_inline_result.crexx
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/flow_copy_fixed_point_inline_result_contract_ws
@@ -4358,7 +4358,7 @@ add_test(
 )
 set_tests_properties(flow_copy_fixed_point_inline_result_contract
                      PROPERTIES LABELS "compiler;flow;performance;qualification")
-crexx_register_test_prep_targets(TESTS flow_copy_fixed_point_inline_result_contract TARGETS rxc-legacy compiler_exit_bin library)
+crexx_register_test_prep_targets(TESTS flow_copy_fixed_point_inline_result_contract TARGETS rxc compiler_exit_bin library)
 
 # Ordinary child-tool admission; native-audit scheduling keeps its existing policy.
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
@@ -4422,7 +4422,7 @@ set_tests_properties(inline_receiver_argument_owner_run_noopt
         LABELS "compiler;inlining;receiver;regression")
 add_test(NAME inline_receiver_argument_owner_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_argument_owner.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_argument_owner_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_argument_owner_shape.cmake)
@@ -4435,7 +4435,7 @@ set_tests_properties(array_index_live_receiver_run_noopt
         LABELS "compiler;register-lifetime;regression")
 add_test(NAME array_index_live_receiver_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/array_index_live_receiver.crexx
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/array_index_live_receiver_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_array_index_live_receiver_shape.cmake)
@@ -4456,7 +4456,7 @@ add_crexx_run_test(inline_indexed_attr_factory_lifetime
         rexx_src/inline_indexed_attr_factory_lifetime.crexx)
 add_test(NAME inline_indexed_attr_factory_lifetime_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_indexed_attr_factory_lifetime.crexx
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_indexed_attr_factory_lifetime_shape_ws
@@ -4469,7 +4469,7 @@ add_crexx_run_args_test(inline_binary_formal_string_conversion
         rexx_src/inline_binary_formal_string_conversion.crexx ABC)
 add_test(NAME inline_binary_formal_string_conversion_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_binary_formal_string_conversion.crexx
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_binary_formal_string_conversion_shape_ws
@@ -4479,7 +4479,7 @@ set_tests_properties(inline_binary_formal_string_conversion_shape PROPERTIES
 add_crexx_run_test(inline_test_binary_class_attr_assign rexx_src/inline_test_binary_class_attr_assign.crexx)
 add_test(NAME inline_test_binary_class_attr_assign_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_binary_class_attr_assign.crexx
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_test_binary_class_attr_assign_shape_ws
@@ -4507,7 +4507,7 @@ foreach(_classic_signal_mode IN ITEMS noopt opt)
     add_test(NAME signal_classic_catchall_run_${_classic_signal_mode}
              COMMAND ${CMAKE_COMMAND}
                      -DMODE=${_classic_signal_mode}
-                     -DRXC=$<TARGET_FILE:rxc-legacy>
+                     -DRXC=$<TARGET_FILE:rxc>
                      -DRXAS=$<TARGET_FILE:rxas>
                      -DRXLINK=$<TARGET_FILE:rxlink>
                      -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -4519,21 +4519,21 @@ foreach(_classic_signal_mode IN ITEMS noopt opt)
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_classic_catchall.cmake)
     set_tests_properties(signal_classic_catchall_run_${_classic_signal_mode} PROPERTIES
             LABELS "compiler;signals;control_flow;correctness"
-            TIMEOUT 120 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxbvm;${_seed_inline_receiver_vm};library")
+            TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;${_seed_inline_receiver_vm};library")
 endforeach()
 add_test(NAME signal_catchall_shape
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_catchall_shape.crexx
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_catchall_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_catchall_shape.cmake)
 set_tests_properties(signal_catchall_shape PROPERTIES
         LABELS "compiler;signals;control_flow;correctness"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxc-legacy;library")
+        TIMEOUT 60 CREXX_PREP_TARGETS "rxc;library")
 add_test(NAME inline_receiver_caller_field
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DRXAS=$<TARGET_FILE:rxas>
                  -DRXVM=$<TARGET_FILE:${_seed_inline_receiver_vm}>
                  -DRXBVM=$<TARGET_FILE:rxbvm>
@@ -4542,7 +4542,7 @@ add_test(NAME inline_receiver_caller_field
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_caller_field.cmake)
 set_tests_properties(inline_receiver_caller_field PROPERTIES
         LABELS "compiler;linked_opt;receiver;regression"
-        TIMEOUT 120 CREXX_PREP_TARGETS "rxc-legacy;rxas;${_seed_inline_receiver_vm};rxbvm")
+        TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;${_seed_inline_receiver_vm};rxbvm")
 add_crexx_run_test(inline_test_class_methods rexx_src/inline_test_class_methods.crexx)
 
 # New Phase 2 Scoping Tests
@@ -4561,7 +4561,7 @@ add_crexx_run_test(test_disjoint_detailed rexx_src/test_disjoint_detailed.crexx)
 
 # New test for detailed warning
 set(WARN_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_warn_test.cmake")
-set(WARN_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o test_disjoint_detailed_warn \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/test_disjoint_detailed.crexx\" ERROR_VARIABLE err_out OUTPUT_VARIABLE std_out RESULT_VARIABLE res)\n")
+set(WARN_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o test_disjoint_detailed_warn \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/test_disjoint_detailed.crexx\" ERROR_VARIABLE err_out OUTPUT_VARIABLE std_out RESULT_VARIABLE res)\n")
 string(APPEND WARN_CONTENT "if(NOT err_out MATCHES \"NOT_IN_SAME_SCOPE line=\\\"4\\\" column=\\\"5\\\"\")\n  message(FATAL_ERROR \"Expected warning not found in output\")\nendif()\n")
 file(GENERATE OUTPUT "${WARN_SCRIPT}" CONTENT "${WARN_CONTENT}")
 
@@ -4571,7 +4571,7 @@ add_test(NAME test_disjoint_detailed_warn
 
 add_test(NAME cri18_scope_warning
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cri18_scope_warning_ws
                  -DCRI18_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/cri18_disjoint_scope_warning.crexx
@@ -4584,7 +4584,7 @@ set_tests_properties(cri18_scope_warning PROPERTIES
 
 add_test(NAME cri18_exit_scratch_warning
          COMMAND ${CMAKE_COMMAND}
-                 -DRXC=$<TARGET_FILE:rxc-legacy>
+                 -DRXC=$<TARGET_FILE:rxc>
                  -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cri18_exit_scratch_warning_ws
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/cri18_exit_scratch_explicit.crexx
@@ -5593,7 +5593,7 @@ function(add_levelc_unsupported_compile_test NAME SOURCE_FILE)
 
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc-legacy>\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE out\n"
            "    ERROR_VARIABLE err\n"
@@ -5623,7 +5623,7 @@ function(add_levelc_invalid_compile_test NAME SOURCE_FILE)
 
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE out\n"
            "    ERROR_VARIABLE err\n"
@@ -5966,7 +5966,7 @@ function(add_levelc_runtime_slice_test NAME SOURCE_FILE EXPECTED_OUTPUT)
         set(_slice_program "${NAME}.rxbin")
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE rxc_out\n"
            "    ERROR_VARIABLE rxc_err\n"
@@ -6034,7 +6034,7 @@ function(add_runtime_bytes_test NAME SOURCE_FILE EXPECTED_HEX LEVEL)
     set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
     set(SCRIPT_CONTENT "")
     string(APPEND SCRIPT_CONTENT
-           "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE result ERROR_VARIABLE error)\n"
            "if(NOT result EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: ${RXAS_DIAG_DOLLAR}{error}\")\nendif()\n"
            "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}.rxbin\" \"${NAME}\"\n"
@@ -6057,7 +6057,7 @@ function(add_levelc_runtime_syntax_signal_test NAME SOURCE_FILE EXPECTED_CODE EX
     file(WRITE "${STDIN_FILE}" "")
     set(SCRIPT_CONTENT "")
     string(APPEND SCRIPT_CONTENT
-           "execute_process(COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)\n"
            "if(NOT status EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: ${RXAS_DIAG_DOLLAR}{diagnostic}\")\nendif()\n"
            "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}.rxbin\" \"${NAME}\"\n"
@@ -6101,7 +6101,7 @@ add_runtime_bytes_test(levelc_arg_exact_bytes_noopt
         rexx_src/levelc_arg_exact_bytes.rexx
         "6100620a4100420a" levelc -n)
 set_tests_properties(levelc_arg_exact_bytes levelc_arg_exact_bytes_noopt PROPERTIES
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
 add_runtime_bytes_test(levelg_say_bytes
         rexx_src/levelg_say_bytes.crexx
         "4100420ac3a90a" levelg)
@@ -6198,7 +6198,7 @@ function(add_levelc_lowered_tree_shape_test NAME SOURCE_FILE)
 
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -d1 -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -d1 -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE rxc_out\n"
            "    ERROR_VARIABLE rxc_err\n"
@@ -6242,7 +6242,7 @@ function(add_levelc_no_unused_generated_import_warning_test NAME SOURCE_FILE)
 
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE rxc_out\n"
            "    ERROR_VARIABLE rxc_err\n"
@@ -6666,7 +6666,7 @@ foreach(_exit_mode IN ITEMS opt noopt)
         add_test(NAME levelc_exit_${_exit_case}_${_exit_mode}
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/levelc_exit_${_exit_case}.py
-                    --rxc $<TARGET_FILE:rxc-legacy>
+                    --rxc $<TARGET_FILE:rxc>
                     --rxas $<TARGET_FILE:rxas>
                     --rxlink $<TARGET_FILE:rxlink>
                     --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6676,7 +6676,7 @@ foreach(_exit_mode IN ITEMS opt noopt)
                     --mode ${_exit_mode})
         set_tests_properties(levelc_exit_${_exit_case}_${_exit_mode} PROPERTIES
                 LABELS "compiler;levelc"
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
                 RUN_SERIAL TRUE
                 TIMEOUT 300)
     endforeach()
@@ -6704,10 +6704,10 @@ foreach(_call_mode IN ITEMS opt noopt)
     crexx_add_fixture_command(OUTPUT "${_call_base}.rxbin"
         BYPRODUCTS "${_call_base}.rxas"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/levelc-call-resolution"
-        COMMAND $<TARGET_FILE:rxc-legacy> -i "${CMAKE_BINARY_DIR}/bin" ${_call_flags}
+        COMMAND $<TARGET_FILE:rxc> -i "${CMAKE_BINARY_DIR}/bin" ${_call_flags}
             -o "${_call_base}" "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx"
         COMMAND $<TARGET_FILE:rxas> -o "${_call_base}.rxbin" "${_call_base}"
-        DEPENDS rxc-legacy rxas compiler_exit_bin library classlib rxfnsc
+        DEPENDS rxc rxas compiler_exit_bin library classlib rxfnsc
             "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
             "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
             "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx"
@@ -6726,7 +6726,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_external_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_external.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxlink $<TARGET_FILE:rxlink>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6736,7 +6736,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --mode ${_mode})
     set_tests_properties(levelc_call_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
             RUN_SERIAL TRUE
             TIMEOUT 300)
 endforeach()
@@ -6744,7 +6744,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_missing_external_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_missing_external.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxlink $<TARGET_FILE:rxlink>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6754,7 +6754,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --mode ${_mode})
     set_tests_properties(levelc_call_missing_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
             RUN_SERIAL TRUE
             TIMEOUT 300)
 endforeach()
@@ -6762,7 +6762,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_delayed_handler_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6776,7 +6776,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_condition_matrix_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6791,7 +6791,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_clause_boundaries_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6806,7 +6806,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_transfer_boundaries_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6821,7 +6821,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_policy_lifecycle_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6836,7 +6836,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_buffered_halt_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6851,7 +6851,7 @@ foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_missing_delayed_handler_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
-                --rxc $<TARGET_FILE:rxc-legacy>
+                --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
                 --bindir ${CMAKE_BINARY_DIR}/bin
@@ -6908,7 +6908,7 @@ add_levelc_runtime_slice_test(levelc_arg_instruction_invocation_noopt
         "initial=A|B||0|1\nrepeat=A B|A B|A B\nnoargs=0|\nfunction=mixed\nadjacency=Y\nmain=0\n" -n)
 add_test(NAME levelc_arg_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -6918,10 +6918,10 @@ add_test(NAME levelc_arg_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_arg_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_arg_frame_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -6933,7 +6933,7 @@ add_test(NAME levelc_arg_frame_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_arg_frame_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 foreach(_pull_mode IN ITEMS opt noopt)
     if(_pull_mode STREQUAL "noopt")
         set(_pull_noopt -DNOOPT=1)
@@ -6942,7 +6942,7 @@ foreach(_pull_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_pull_linked_${_pull_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -6956,7 +6956,7 @@ foreach(_pull_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_pull_linked_${_pull_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_push_mode IN ITEMS opt noopt)
     if(_push_mode STREQUAL "noopt")
@@ -6966,7 +6966,7 @@ foreach(_push_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_push_linked_${_push_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -6979,7 +6979,7 @@ foreach(_push_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_push_linked_${_push_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_queue_mode IN ITEMS opt noopt)
     if(_queue_mode STREQUAL "noopt")
@@ -6989,7 +6989,7 @@ foreach(_queue_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_queue_linked_${_queue_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7002,7 +7002,7 @@ foreach(_queue_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_queue_linked_${_queue_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_parse_mode IN ITEMS opt noopt)
     if(_parse_mode STREQUAL "noopt")
@@ -7012,7 +7012,7 @@ foreach(_parse_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_parse_whole_${_parse_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7026,10 +7026,10 @@ foreach(_parse_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_parse_whole_${_parse_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_parse_source_external_${_parse_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7040,7 +7040,7 @@ foreach(_parse_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_parse_source_external.cmake)
     set_tests_properties(levelc_parse_source_external_${_parse_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_address_mode IN ITEMS opt noopt)
     if(_address_mode STREQUAL "noopt")
@@ -7052,7 +7052,7 @@ foreach(_address_mode IN ITEMS opt noopt)
         set(_address_name levelc_address_${_address_case})
         add_test(NAME ${_address_name}_${_address_mode}
                 COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXLINK=$<TARGET_FILE:rxlink>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7065,11 +7065,11 @@ foreach(_address_mode IN ITEMS opt noopt)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
         set_tests_properties(${_address_name}_${_address_mode} PROPERTIES
                 LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     add_test(NAME levelc_address_external_${_address_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7081,11 +7081,11 @@ foreach(_address_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_address_external_${_address_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     if(UNIX)
         add_test(NAME levelc_address_input_exact_${_address_mode}
                 COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXLINK=$<TARGET_FILE:rxlink>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7096,7 +7096,7 @@ foreach(_address_mode IN ITEMS opt noopt)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_input_exact.cmake)
         set_tests_properties(levelc_address_input_exact_${_address_mode} PROPERTIES
                 LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endif()
 endforeach()
 add_levelc_invalid_compile_test(levelc_implicit_invalid_rhs
@@ -7112,7 +7112,7 @@ foreach(_implicit_mode IN ITEMS opt noopt)
     foreach(_implicit_case IN ITEMS whole signal_error)
         add_test(NAME levelc_implicit_${_implicit_case}_${_implicit_mode}
                 COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXLINK=$<TARGET_FILE:rxlink>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7125,32 +7125,32 @@ foreach(_implicit_mode IN ITEMS opt noopt)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
         set_tests_properties(levelc_implicit_${_implicit_case}_${_implicit_mode} PROPERTIES
                 LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
 endforeach()
 add_test(NAME levelc_implicit_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_implicit_whole.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_implicit_source_tree.cmake)
 set_tests_properties(levelc_implicit_source_tree PROPERTIES
         LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-        CREXX_PREP_TARGETS "rxc-legacy;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
 add_test(NAME levelc_address_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_whole.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_source_tree.cmake)
 set_tests_properties(levelc_address_source_tree PROPERTIES
         LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-        CREXX_PREP_TARGETS "rxc-legacy;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
 add_test(NAME levelc_call_resolution_result_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7195,7 +7195,7 @@ add_levelc_runtime_slice_test(levelc_procedure_unicode_noopt
         "${LEVELC_PROCEDURE_UNICODE_EXPECTED}" -n)
 add_test(NAME levelc_procedure_whole_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7207,10 +7207,10 @@ add_test(NAME levelc_procedure_whole_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_procedure_whole_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_procedure_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -7218,7 +7218,7 @@ add_test(NAME levelc_procedure_source_tree
 set_tests_properties(levelc_procedure_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_return_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_whole.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -7226,7 +7226,7 @@ add_test(NAME levelc_return_source_tree
 set_tests_properties(levelc_return_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_function_result_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7238,7 +7238,7 @@ add_test(NAME levelc_function_result_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_function_result_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 foreach(_return_mode IN ITEMS opt noopt)
     set(_return_noopt_arg)
     if(_return_mode STREQUAL "noopt")
@@ -7246,7 +7246,7 @@ foreach(_return_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_return_whole_linked_${_return_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7259,7 +7259,7 @@ foreach(_return_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
     set_tests_properties(levelc_return_whole_linked_${_return_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_exit_mode IN ITEMS opt noopt)
     set(_exit_noopt_arg)
@@ -7268,7 +7268,7 @@ foreach(_exit_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_exit_continuation_${_exit_mode}
             COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DBINDIR=${CMAKE_BINARY_DIR}/bin
@@ -7280,11 +7280,11 @@ foreach(_exit_mode IN ITEMS opt noopt)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_return_status.cmake)
     set_tests_properties(levelc_exit_continuation_${_exit_mode} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
 endforeach()
 add_test(NAME levelc_exit_source_tree
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DBINDIR=${CMAKE_BINARY_DIR}/bin
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_whole.rexx
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -7344,7 +7344,7 @@ foreach(_return_case IN LISTS _return_status_cases)
         endif()
         add_test(NAME levelc_return_status_${_return_case}_${_return_mode}
                 COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
                 -DBINDIR=${CMAKE_BINARY_DIR}/bin
@@ -7357,12 +7357,12 @@ foreach(_return_case IN LISTS _return_status_cases)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_return_status.cmake)
         set_tests_properties(levelc_return_status_${_return_case}_${_return_mode} PROPERTIES
                 LABELS "compiler;levelc"
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxvm;library;classlib;rxfnsc")
+                CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
     endforeach()
 endforeach()
 add_test(NAME levelc_signal_crossed_control_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7374,10 +7374,10 @@ add_test(NAME levelc_signal_crossed_control_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_signal_crossed_control_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_signal_unicode_labels_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7389,10 +7389,10 @@ add_test(NAME levelc_signal_unicode_labels_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_signal_unicode_labels_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_signal_duplicate_labels_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7404,10 +7404,10 @@ add_test(NAME levelc_signal_duplicate_labels_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_signal_duplicate_labels_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_signal_quoted_handler_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7419,10 +7419,10 @@ add_test(NAME levelc_signal_quoted_handler_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_signal_quoted_handler_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 add_test(NAME levelc_signal_implicit_value_linked
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXLINK=$<TARGET_FILE:rxlink>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7434,11 +7434,11 @@ add_test(NAME levelc_signal_implicit_value_linked
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
 set_tests_properties(levelc_signal_implicit_value_linked PROPERTIES
         LABELS "compiler;levelc"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 foreach(_signal_mode IN ITEMS opt noopt)
     add_test(NAME levelc_signal_event_matrix_${_signal_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -7454,7 +7454,7 @@ foreach(_signal_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_signal_event_matrix_${_signal_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 add_levelc_runtime_slice_test(levelc_slice4_procedure_missing_arg
         rexx_src/levelc_slice4_procedure_missing_arg.rexx "2|\n")
@@ -7466,7 +7466,7 @@ foreach(variant IN ITEMS opt noopt)
     set(arg_main_name "levelc_arg_frame_main_${variant}")
     add_test(NAME ${arg_main_name}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin
@@ -7477,7 +7477,7 @@ foreach(variant IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_frame_main.cmake)
     set_tests_properties(${arg_main_name} PROPERTIES
             LABELS "compiler;levelc"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 add_levelc_runtime_slice_test(levelc_slice5_stem_expose_target_shape
@@ -7925,7 +7925,7 @@ function(add_levelc_invalid_runtime_test NAME SOURCE_FILE EXPECTED_DIAGNOSTIC)
     endif()
     add_test(NAME ${NAME}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin
@@ -8221,7 +8221,7 @@ add_levelc_lowered_tree_shape_test(levelc_select_instruction_tree
         "applyOptions")
 add_test(NAME levelc_select_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_select_instruction.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8230,7 +8230,7 @@ set_tests_properties(levelc_select_source_tree PROPERTIES LABELS "compiler;level
 
 add_test(NAME levelc_arg_template_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8238,7 +8238,7 @@ add_test(NAME levelc_arg_template_source_tree
 set_tests_properties(levelc_arg_template_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_pull_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DNAME=levelc_pull
         -DSOURCE_NODE=PULL
@@ -8250,7 +8250,7 @@ add_test(NAME levelc_pull_source_tree
 set_tests_properties(levelc_pull_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_parse_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DNAME=levelc_parse
         -DSOURCE_NODE=PARSE
@@ -8262,7 +8262,7 @@ add_test(NAME levelc_parse_source_tree
 set_tests_properties(levelc_parse_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_push_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DNAME=levelc_push
         -DSOURCE_NODE=LEVELC_PUSH
@@ -8273,7 +8273,7 @@ add_test(NAME levelc_push_source_tree
 set_tests_properties(levelc_push_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_queue_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DNAME=levelc_queue
         -DSOURCE_NODE=LEVELC_QUEUE
@@ -8284,7 +8284,7 @@ add_test(NAME levelc_queue_source_tree
 set_tests_properties(levelc_queue_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_signal_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_source_forms.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8293,7 +8293,7 @@ set_tests_properties(levelc_signal_source_tree PROPERTIES LABELS "compiler;level
 
 add_test(NAME levelc_call_expression_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_expression_actuals.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8301,7 +8301,7 @@ add_test(NAME levelc_call_expression_source_tree
 set_tests_properties(levelc_call_expression_source_tree PROPERTIES LABELS "compiler;levelc")
 add_test(NAME levelc_call_resolution_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8342,7 +8342,7 @@ add_levelc_lowered_tree_shape_test(levelc_iterate_instruction_tree
         "IF")
 add_test(NAME levelc_strictc_transfer_source_tree
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DBINDIR=${CMAKE_BINARY_DIR}/bin
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_strictc_transfer_dead.rexx
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -8743,9 +8743,9 @@ crexx_add_import_root(compiler_host_c_imports
 # Bridge Connectivity Test
 crexx_add_tool_command(
         OUTPUT stub_plugin.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -n -o stub_plugin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -n -o stub_plugin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
         COMMAND $<TARGET_FILE:rxas> -o stub_plugin stub_plugin
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling stub_plugin.crexx ..."
 )
@@ -8773,27 +8773,27 @@ set(CREXX_LLM_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/llm")
 set(CREXX_NATIVE_KV_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/native/kv")
 crexx_add_tool_command(
         OUTPUT address_cms_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_provider ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_provider ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_provider
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling cms_address_environment.crexx ..."
 )
 
 crexx_add_tool_command(
         OUTPUT address_cms_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_host
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_cms_host.crexx ..."
 )
 
 crexx_add_tool_command(
         OUTPUT address_cms_demo.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_demo ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_demo ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_demo
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling cms_address_demo.crexx ..."
 )
@@ -8804,9 +8804,9 @@ add_dependencies(test_address_bridge address_cms_fixture_bin library)
 
 crexx_add_tool_command(
         OUTPUT address_llm_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_provider ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_provider ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_provider
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_g_imports ${_compiler_host_g_import_files} ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling llm_address_environment.crexx ..."
@@ -8814,9 +8814,9 @@ crexx_add_tool_command(
 
 crexx_add_tool_command(
         OUTPUT address_llm_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_host
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_g_imports ${_compiler_host_g_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_llm_host.crexx ..."
@@ -8842,9 +8842,9 @@ add_custom_target(address_llm_fixture_bin ALL DEPENDS address_llm_linked.rxbin)
 
 crexx_add_tool_command(
         OUTPUT native_kv_address_demo.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> native_kv_address_demo
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling kv_address_demo.crexx ..."
 )
@@ -8861,9 +8861,9 @@ add_dependencies(native_kv_address_demo native_kv_address_demo_bin library)
 
 crexx_add_tool_command(
         OUTPUT address_callback_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o address_callback_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_callback_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_callback_host
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_callback_host.crexx ..."
 )
@@ -8880,9 +8880,9 @@ add_dependencies(test_address_callback_host address_callback_host_bin library)
 
 crexx_add_tool_command(
         OUTPUT e2_active_context.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o e2_active_context ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o e2_active_context ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
         COMMAND $<TARGET_FILE:rxas> e2_active_context
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling e2_active_context.crexx ..."
@@ -8902,9 +8902,9 @@ add_dependencies(test_e2_active_context e2_active_context_bin library)
 
 crexx_add_tool_command(
         OUTPUT say_bytes_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o say_bytes_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o say_bytes_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
         COMMAND $<TARGET_FILE:rxas> say_bytes_host
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling say_bytes_host.crexx ...")
 add_custom_target(say_bytes_host_bin DEPENDS say_bytes_host.rxbin)
@@ -8918,9 +8918,9 @@ add_dependencies(test_say_bytes_host say_bytes_host_bin library)
 
 crexx_add_tool_command(
         OUTPUT levelc_say_host_output.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_say_host_output ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_say_host_output ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_say_host_output
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling Level C SAY host output fixture ...")
@@ -8937,9 +8937,9 @@ add_dependencies(test_levelc_say_host_output levelc_say_host_output_bin library 
 
 crexx_add_tool_command(
         OUTPUT levelc_address_host_callback.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_address_host_callback ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_address_host_callback ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_address_host_callback
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling Level C ADDRESS host callback fixture ...")
@@ -8956,9 +8956,9 @@ add_dependencies(test_levelc_address_host_callback levelc_address_host_callback_
 
 crexx_add_tool_command(
         OUTPUT levelc_arg_host_entry.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_arg_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_arg_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_arg_host_entry
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling levelc_arg_host_entry.rexx ...")
@@ -8975,9 +8975,9 @@ add_dependencies(test_levelc_arg_host_entry levelc_arg_host_entry_bin library rx
 
 crexx_add_tool_command(
         OUTPUT levelc_call_host_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import --levelc-routine -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import --levelc-routine -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_provider
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling Level C CALL host provider ...")
@@ -8988,9 +8988,9 @@ crexx_add_import_root(compiler_host_classic_call_imports
         FILES "${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin")
 crexx_add_tool_command(
         OUTPUT levelc_call_host_entry.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -s ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -i "${_compiler_host_classic_call_import_root}" -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -s ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -i "${_compiler_host_classic_call_import_root}" -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_call_host_entry
-        DEPENDS rxc-legacy rxas compiler_host_classic_call_imports ${_compiler_host_classic_call_import_files}
+        DEPENDS rxc rxas compiler_host_classic_call_imports ${_compiler_host_classic_call_import_files}
                 compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} levelc_call_host_provider.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -9016,9 +9016,9 @@ endforeach()
 
 crexx_add_tool_command(
         OUTPUT levelc_return_status7.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_return_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_return_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_return_status7
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling Level C RETURN host entry ...")
@@ -9036,9 +9036,9 @@ add_dependencies(test_levelc_return_host_entry levelc_return_status7_bin library
 
 crexx_add_tool_command(
         OUTPUT levelc_exit_status7.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_exit_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_exit_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
         COMMAND $<TARGET_FILE:rxas> levelc_exit_status7
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files}
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
                 compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling Level C EXIT host entry ...")
@@ -9057,9 +9057,9 @@ add_dependencies(test_levelc_exit_host_entry levelc_exit_status7_bin library rxf
 
 crexx_add_tool_command(
         OUTPUT dynamic_load_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_load_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_load_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_provider
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic_load_provider.crexx ..."
 )
@@ -9071,9 +9071,9 @@ crexx_add_import_root(compiler_host_dynamic_load_imports
         FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_provider.rxbin")
 crexx_add_tool_command(
         OUTPUT dynamic_load_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_load_import_root}" -o dynamic_load_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_load_import_root}" -o dynamic_load_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_host
-        DEPENDS rxc-legacy rxas compiler_host_dynamic_load_imports ${_compiler_host_dynamic_load_import_files}
+        DEPENDS rxc rxas compiler_host_dynamic_load_imports ${_compiler_host_dynamic_load_import_files}
                 compiler_host_imports ${_compiler_host_import_files} dynamic_load_provider.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic_load_host.crexx ..."
@@ -9092,9 +9092,9 @@ add_dependencies(test_dynamic_load dynamic_load_fixture_bin library)
 
 crexx_add_tool_command(
         OUTPUT dynamic_interface_contract.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_interface_contract ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_interface_contract ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_contract
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface contract ..."
 )
@@ -9106,9 +9106,9 @@ crexx_add_import_root(compiler_host_dynamic_interface_imports
         FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_interface_contract.rxbin")
 crexx_add_tool_command(
         OUTPUT dynamic_interface_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_provider
-        DEPENDS rxc-legacy rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
+        DEPENDS rxc rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
                 compiler_host_imports ${_compiler_host_import_files} dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface provider ..."
@@ -9116,9 +9116,9 @@ crexx_add_tool_command(
 
 crexx_add_tool_command(
         OUTPUT dynamic_interface_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_host
-        DEPENDS rxc-legacy rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
+        DEPENDS rxc rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
                 compiler_host_imports ${_compiler_host_import_files} dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface host ..."
@@ -9159,9 +9159,9 @@ target_include_directories(test_rxvml_utf_boundaries PRIVATE ${CMAKE_SOURCE_DIR}
 
 crexx_add_tool_command(
         OUTPUT crexxsaa_variables_host.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_variables_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_variables_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
         COMMAND $<TARGET_FILE:rxas> crexxsaa_variables_host
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling crexxsaa_variables_host.crexx ..."
 )
@@ -9183,7 +9183,7 @@ target_include_directories(test_crexxsaa_status PRIVATE ${CMAKE_SOURCE_DIR}/inte
 target_compile_definitions(test_crexxsaa_status PRIVATE
         CREXX_TEST_LOCATION="${CMAKE_BINARY_DIR}/bin"
         CREXX_TEST_LIBRARY_RXBIN="${CMAKE_BINARY_DIR}/bin/library.rxbin"
-        CREXX_TEST_RXC="$<TARGET_FILE:rxc-legacy>"
+        CREXX_TEST_RXC="$<TARGET_FILE:rxc>"
         CREXX_TEST_RXAS="$<TARGET_FILE:rxas>"
         CREXX_TEST_IMPORT_DIR="${_compiler_host_import_root}"
         CREXX_TEST_CREXXSAA_EXIT7_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_exit7_hosted.crexx"
@@ -9192,9 +9192,9 @@ add_dependencies(test_crexxsaa_status compiler_host_imports crexxsaa rxc rxas)
 
 crexx_add_tool_command(
         OUTPUT crexxsaa_arg_length_hosted.rxbin
-        COMMAND $<TARGET_FILE:rxc-legacy> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_arg_length_hosted ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_arg_length_hosted ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
         COMMAND $<TARGET_FILE:rxas> crexxsaa_arg_length_hosted
-        DEPENDS rxc-legacy rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling crexxsaa_arg_length_hosted.crexx ...")
 add_custom_target(crexxsaa_arg_length_hosted_bin DEPENDS crexxsaa_arg_length_hosted.rxbin)
@@ -9204,7 +9204,7 @@ target_include_directories(test_crexxsaa_arg_lengths PRIVATE ${CMAKE_SOURCE_DIR}
 target_compile_definitions(test_crexxsaa_arg_lengths PRIVATE
         CREXX_TEST_LOCATION="${CMAKE_BINARY_DIR}/bin"
         CREXX_TEST_LIBRARY_RXBIN="${CMAKE_BINARY_DIR}/bin/library.rxbin"
-        CREXX_TEST_RXC="$<TARGET_FILE:rxc-legacy>"
+        CREXX_TEST_RXC="$<TARGET_FILE:rxc>"
         CREXX_TEST_RXAS="$<TARGET_FILE:rxas>"
         CREXX_TEST_IMPORT_DIR="${_compiler_host_import_root}"
         CREXX_TEST_ARG_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx"
@@ -9275,7 +9275,7 @@ if (ENABLE_PARSER_MODE)
     target_link_libraries(test_highlight_editor_diagnostics PRIVATE rxclib DSLSH::editor)
     target_compile_definitions(test_highlight_editor_diagnostics PRIVATE
             ENABLE_PARSER_MODE
-            RXC_SYNTAXHIGHLIGHT_CMD="$<TARGET_FILE:rxc-legacy> --syntaxhighlight")
+            RXC_SYNTAXHIGHLIGHT_CMD="$<TARGET_FILE:rxc> --syntaxhighlight")
     target_include_directories(test_highlight_editor_diagnostics PRIVATE
             ${CMAKE_SOURCE_DIR}/compiler
             ${CMAKE_BINARY_DIR}/compiler
@@ -9344,7 +9344,7 @@ foreach(_numeric_mode IN ITEMS opt noopt)
             levelc_numeric_invalid_context)
         add_test(NAME ${_numeric_stem}_${_numeric_mode}
                 COMMAND ${CMAKE_COMMAND}
-                -DRXC=$<TARGET_FILE:rxc-legacy>
+                -DRXC=$<TARGET_FILE:rxc>
                 -DRXAS=$<TARGET_FILE:rxas>
                 -DRXLINK=$<TARGET_FILE:rxlink>
                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -9357,11 +9357,11 @@ foreach(_numeric_mode IN ITEMS opt noopt)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
         set_tests_properties(${_numeric_stem}_${_numeric_mode} PROPERTIES
                 LABELS "compiler;levelc"
-                CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     add_test(NAME levelc_numeric_external_${_numeric_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -9376,7 +9376,7 @@ foreach(_numeric_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_numeric_external_${_numeric_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 add_levelc_runtime_syntax_signal_test(levelc_numeric_digits_huge
         rexx_src/levelc_numeric_digits_huge.rexx "33.2" "before\n"
@@ -9395,7 +9395,7 @@ foreach(_trace_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_trace_values_${_trace_mode}
             COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy>
+            -DRXC=$<TARGET_FILE:rxc>
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink>
             -DRXVM=${CREXX_RXVM_EXECUTABLE}
@@ -9408,7 +9408,7 @@ foreach(_trace_mode IN ITEMS opt noopt)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
     set_tests_properties(levelc_trace_values_${_trace_mode} PROPERTIES
             LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
         # Mode-specific outputs; reserve ordinary nested-tool admission slots.
         set_tests_properties(levelc_trace_values_${_trace_mode} PROPERTIES
@@ -9479,14 +9479,14 @@ set_tests_properties(levelc_tree_boundary PROPERTIES LABELS "compiler;stage2;lev
 
 add_test(NAME rxc_srcmap
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/rxc_srcmap
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_rxc_srcmap.cmake)
 set_tests_properties(rxc_srcmap PROPERTIES LABELS "compiler;diagnostics;srcmap")
 
 add_test(NAME trace_event_metadata
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_event_metadata
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_event_metadata.cmake)
 set_tests_properties(trace_event_metadata PROPERTIES LABELS "compiler;stage4")
@@ -9509,7 +9509,7 @@ endif()
 
 add_test(NAME trace_stem_sugar
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
         -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
@@ -9521,7 +9521,7 @@ set_tests_properties(trace_stem_sugar PROPERTIES LABELS "compiler;stage4")
 
 add_test(NAME trace_array_lengths
         COMMAND ${CMAKE_COMMAND}
-        -DRXC=$<TARGET_FILE:rxc-legacy>
+        -DRXC=$<TARGET_FILE:rxc>
         -DRXAS=$<TARGET_FILE:rxas>
         -DRXVM=${CREXX_RXVM_EXECUTABLE}
         -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
@@ -9573,7 +9573,7 @@ set(RXC_DIAGNOSTIC_CATALOG_CONTENT "")
 string(APPEND RXC_DIAGNOSTIC_CATALOG_CONTENT
        "set(tool_base \"${CMAKE_CURRENT_BINARY_DIR}/check_diagnostic_catalogs\")\n"
        "execute_process(\n"
-       "  COMMAND \"$<TARGET_FILE:rxc-legacy>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"\${tool_base}\" \"${CMAKE_SOURCE_DIR}/tools/check_diagnostic_catalogs.crexx\"\n"
+       "  COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"\${tool_base}\" \"${CMAKE_SOURCE_DIR}/tools/check_diagnostic_catalogs.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE out\n"
        "  ERROR_VARIABLE err\n"
@@ -9621,7 +9621,7 @@ string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
        "set(literal_continuation_src \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/literal_continuation_suffix_error.crexx\")\n"
        "function(run_diag label locale source suffix expected unexpected)\n"
        "  execute_process(\n"
-       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc-legacy>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
+       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
        "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "    OUTPUT_VARIABLE out\n"
        "    ERROR_VARIABLE err\n"
@@ -9647,7 +9647,7 @@ string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
        "endfunction()\n"
        "function(run_diag_fail label locale source suffix expected unexpected)\n"
        "  execute_process(\n"
-       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc-legacy>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
+       "    COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=localized\" \"CREXX_DIAGNOSTIC_LOCALE=\${locale}\" \"$<TARGET_FILE:rxc>\" -n -o \"\${label}_\${suffix}_diag\" \"\${source}\"\n"
        "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "    OUTPUT_VARIABLE out\n"
        "    ERROR_VARIABLE err\n"
@@ -9753,7 +9753,7 @@ set(RXC_DIAGNOSTIC_RAW_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxc_diagnostic_raw.cm
 set(RXC_DIAGNOSTIC_RAW_CONTENT "")
 string(APPEND RXC_DIAGNOSTIC_RAW_CONTENT
        "execute_process(\n"
-       "  COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=raw\" \"$<TARGET_FILE:rxc-legacy>\" -o raw_diag \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_warning.crexx\"\n"
+       "  COMMAND \"${CMAKE_COMMAND}\" -E env \"CREXX_DIAGNOSTICS=raw\" \"$<TARGET_FILE:rxc>\" -o raw_diag \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/unused_import_warning.crexx\"\n"
        "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
        "  OUTPUT_VARIABLE out\n"
        "  ERROR_VARIABLE err\n"
@@ -9813,7 +9813,7 @@ crexx_label_smoke_tests(
         trace_stem_sugar
         source_semantics
         rxc_diagnostic_catalogs
-        PREP_TARGETS crexx_test_driver rxc-legacy rxas rxvm library classlib rxfnsc
+        PREP_TARGETS crexx_test_driver rxc rxas rxvm library classlib rxfnsc
 )
 
 # The selected compiler smoke cases exercise the golden driver, compiler and
@@ -9876,7 +9876,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
         rexx_src/levelc_bif_queued.rexx "0\n2 2\n2 00\n1\ntail 0\n1\n1\n40 14 SYNTAX\n" ${_bif_flags})
     add_test(NAME levelc_bif_queued_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_queued
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_queued.rexx
@@ -9884,7 +9884,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_queued_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 # SOURCELINE reads retained source in direct and linked execution.
 foreach(_bif_mode IN ITEMS opt noopt)
@@ -9901,7 +9901,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
         rexx_src/levelc_bif_sourceline_crlf.rexx "17\n/* retained comment */\n0\noptions levelc\n40 9 SYNTAX\n1\n" ${_bif_flags})
     add_test(NAME levelc_bif_sourceline_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_sourceline
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_sourceline.rexx
@@ -9909,7 +9909,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_sourceline_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # WHOLE validation preserves numeric values in direct and linked execution.
@@ -9925,7 +9925,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
         rexx_src/levelc_bif_whole.rexx "abc\nabc\n616220\nxx\nb\noptions levelc\nactual\n40 12 SYNTAX\n" ${_bif_flags})
     add_test(NAME levelc_bif_whole_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_whole
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_whole.rexx
@@ -9933,7 +9933,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_whole_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # ERRORTEXT uses the standard catalog in direct and linked execution.
@@ -9947,7 +9947,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_bif_errortext_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_errortext_direct
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.rexx
@@ -9955,10 +9955,10 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_errortext_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_errortext_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_errortext
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.rexx
@@ -9966,7 +9966,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_errortext_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Integer limits are checked before conversion in direct and linked execution.
@@ -9980,7 +9980,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_bif_integer_limits_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_integer_limits_direct
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.rexx
@@ -9988,10 +9988,10 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_integer_limits_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_integer_limits_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_integer_limits
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.rexx
@@ -9999,7 +9999,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_integer_limits_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Caller numeric settings are verified in direct and linked execution.
@@ -10013,7 +10013,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelc_bif_numeric_context_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_numeric_context_direct
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.rexx
@@ -10021,10 +10021,10 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_numeric_context
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.rexx
@@ -10032,7 +10032,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Level B uses the same approved ANSI numeric context.
@@ -10046,7 +10046,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelb_bif_numeric_context_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelb_bif_numeric_context_direct
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.crexx
@@ -10054,10 +10054,10 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelb_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelb_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelb_bif_numeric_context
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.crexx
@@ -10065,7 +10065,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelb_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Level G uses the same approved ANSI numeric context.
@@ -10079,7 +10079,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
     endif()
     add_test(NAME levelg_bif_numeric_context_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelg_bif_numeric_context_direct
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.crexx
@@ -10087,10 +10087,10 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelg_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelg_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
-            -DRXC=$<TARGET_FILE:rxc-legacy> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
             -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
             -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelg_bif_numeric_context
             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.crexx
@@ -10098,7 +10098,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelg_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # This consumer/refusal check repeatedly invokes the complete toolchain.
@@ -10108,7 +10108,7 @@ add_test(NAME contract_fixture_contract
         --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
 set_tests_properties(contract_fixture_contract PROPERTIES
     LABELS "compiler;qa-fixture" RUN_SERIAL TRUE TIMEOUT 120
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 
 # Ordinary consumers share preparations. Manual/instrumented commands retain
 # each original selected-mode producer invocation through the same generator.
@@ -10130,7 +10130,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
         FIXTURES_SETUP classic-clock RUN_SERIAL ${_contract_nested_serial}
         PROCESSORS ${_contract_nested_processors} TIMEOUT 600
         LABELS "compiler;levelc;comprehensive"
-        CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     foreach(_source_level IN ITEMS b c g l)
         add_test(NAME source_data_contract_${_source_level}_prepare
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.py
@@ -10140,7 +10140,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             FIXTURES_SETUP source-data-${_source_level} RUN_SERIAL ${_contract_nested_serial}
             PROCESSORS ${_contract_nested_processors} TIMEOUT 600
             LABELS "compiler;source;level${_source_level};comprehensive"
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
 endif()
 
@@ -10153,7 +10153,7 @@ set_tests_properties(levelc_bif_reference_audit_prepare PROPERTIES
     FIXTURES_SETUP classic-bif-reference RUN_SERIAL ${_contract_nested_serial}
     PROCESSORS ${_contract_nested_processors} TIMEOUT 2400
     LABELS "compiler;levelc;comprehensive"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 foreach(_bif_mode IN ITEMS opt noopt)
     set(_bif_flags)
     if(_bif_mode STREQUAL "noopt")
@@ -10172,7 +10172,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
         set_tests_properties(${_bif_name} PROPERTIES
             FIXTURES_REQUIRED classic-bif-reference
             LABELS "compiler;levelc" RUN_SERIAL ${_contract_nested_serial} PROCESSORS 1 TIMEOUT 600
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
         if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set_tests_properties(${_bif_name} PROPERTIES RESOURCE_LOCK classic-bif-reference)
         endif()
@@ -10187,7 +10187,7 @@ set_tests_properties(classic_expression_contract_prepare PROPERTIES
     FIXTURES_SETUP classic-expression RUN_SERIAL ${_contract_nested_serial}
     PROCESSORS ${_contract_nested_processors} TIMEOUT 2400
     LABELS "compiler;levelc;comprehensive"
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 
 # Same-root consumers retain owner locks. CTest family locks avoid scheduling
 # several blocked ordinary consumers that would each reserve admission slots.
@@ -10230,7 +10230,7 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
         set_tests_properties(${_closeout_name} PROPERTIES
             LABELS "compiler;levelc;comprehensive"
             RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors} TIMEOUT ${_closeout_timeout}
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     foreach(_source_level IN ITEMS b c g l)
         set(_closeout_name source_data_contract_${_source_level}_${_closeout_mode})
@@ -10253,7 +10253,7 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
         set_tests_properties(${_closeout_name} PROPERTIES
             LABELS "compiler;source;level${_source_level};comprehensive"
             RUN_SERIAL ${_source_runtime_serial} TIMEOUT 600
-            CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
         if(_source_level STREQUAL "c" AND _closeout_mode MATCHES "^linked_")
             # Repeated Classic library links share the fixture root lock.
             # Budget their admission like the other nested contract runs.
@@ -10268,7 +10268,7 @@ endforeach()
 add_custom_target(qa-measure-classic-unicode
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py
             --bindir ${CMAKE_BINARY_DIR}/bin
-    DEPENDS rxc-legacy rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+    DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
     VERBATIM USES_TERMINAL)
 foreach(_unicode_mode IN ITEMS noopt linked_opt linked_noopt)
     set(_unicode_flags)
@@ -10281,7 +10281,7 @@ foreach(_unicode_mode IN ITEMS noopt linked_opt linked_noopt)
     add_custom_target(qa-measure-classic-unicode-${_unicode_mode}
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py
                 --bindir ${CMAKE_BINARY_DIR}/bin ${_unicode_flags}
-        DEPENDS rxc-legacy rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+        DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
         VERBATIM USES_TERMINAL)
 endforeach()
 
@@ -10293,7 +10293,7 @@ add_test(NAME classic_unicode_contract_opt COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(classic_unicode_contract_opt PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
     RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors} TIMEOUT 1800
-    CREXX_PREP_TARGETS "rxc-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
 
 add_executable(test_classic_stream_lifecycle src/test_classic_stream_lifecycle.c)
 target_link_libraries(test_classic_stream_lifecycle PRIVATE rxvml rxpashim)
@@ -10318,11 +10318,11 @@ endif()
 
 crexx_register_test_prep_targets(
     TESTS rxc_invalid_binary_to_string_runtime structured_exit_debug_run
-    TARGETS rxc-legacy rxas rxvm library compiler_exit_bin)
+    TARGETS rxc rxas rxvm library compiler_exit_bin)
 
 crexx_register_test_prep_targets(
     TESTS gate_f_levelg_rxbvm_noopt gate_f_levelg_rxbvm_opt gate_f_levelg_rxtvm_noopt gate_f_levelg_rxtvm_opt gate_f_task_method_import_rxbvm_noopt gate_f_task_method_import_rxbvm_opt gate_f_task_method_import_rxtvm_noopt gate_f_task_method_import_rxtvm_opt gate_f_taskwork_import_rxbvm_noopt gate_f_taskwork_import_rxbvm_opt gate_f_taskwork_import_rxtvm_noopt gate_f_taskwork_import_rxtvm_opt signal_control_unwind_rxbvm_noopt signal_control_unwind_rxbvm_opt signal_control_unwind_rxtvm_noopt signal_control_unwind_rxtvm_opt
-    TARGETS rxc-legacy rxas rxlink ${_qa_runtime_vms} library classlib rxfnsc)
+    TARGETS rxc rxas rxlink ${_qa_runtime_vms} library classlib rxfnsc)
 
 # Native owners must be known before their executables exist.
 crexx_register_test_prep_targets(TESTS BridgeConnectivity TARGETS test_bridge)
@@ -10333,10 +10333,10 @@ crexx_register_test_prep_targets(TESTS e2_active_context_isolation TARGETS test_
 
 crexx_register_test_prep_targets(
     TESTS inferred_member_import_chain_contract
-    TARGETS rxc-legacy rxas ${_qa_runtime_vms} library)
+    TARGETS rxc rxas ${_qa_runtime_vms} library)
 
 crexx_register_test_prep_targets(TESTS syntaxhighlight_root_file syntaxhighlight_syntax_error
-        syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc-legacy parser_tester)
+        syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc parser_tester)
 
 # The legacy C frontend's AST and register choices have their own broad
 # checks. Keep normal runtime, rejection, import and compatibility tests in

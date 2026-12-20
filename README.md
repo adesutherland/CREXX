@@ -118,6 +118,11 @@ For the usual workflow, use the `crexx` driver:
 cmake-build-debug/bin/crexx path/to/program.crexx
 ```
 
+Until the Rexx implementation of Level G is ready, the C compiler remains
+the default `rxc` for direct calls and for ordinary and project builds
+through `crexx`. The self-hosted Level B and Classic compilers are available
+explicitly as `rxc-b` and `rxc-c`. The internal `rxc-boot` seeds the toolchain.
+
 The individual stages are also available:
 
 ```bash

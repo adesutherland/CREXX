@@ -1,9 +1,10 @@
 # Production Pure-Rexx Level B Compiler (`rxc-b` and `llbcompiler`)
 
 `langtools/compilers/levelb/` owns the promoted Release 1 pure-Rexx Level B
-infrastructure and bootstrap compiler (`bin/rxc-b`), the reusable Level B
-compilation service package (`bin/llbcompiler.rxbin`), and the pure-Rexx
-compatibility dispatcher (`bin/rxc`).
+infrastructure compiler (`bin/rxc-b`) and the reusable Level B service
+(`bin/llbcompiler.rxbin`). Invoke `rxc-b` explicitly to select this compiler.
+The public `bin/rxc` command remains the C compiler until the Rexx Level G
+compiler is ready. Both ordinary and project builds through `crexx` use it.
 
 ## Scope and dialect boundary (`DEC-01`)
 
@@ -46,4 +47,4 @@ Level B is cREXX's static, closed infrastructure and bootstrap dialect:
 | `llbcompiler.crexx` | Reusable in-memory `.llbcompiler..request(...)` service (`bin/llbcompiler.rxbin`) with bounded work, depth, byte and register budgets. |
 | `llbcompilecli.crexx` | Shared pure-Rexx CLI runner (`-i`, `-s`, `-o`, `-l`, `-n`, `-x`, `--import`, `--import-rxas`, `--no-exe-import`, `-dp`) and atomic `llfileoutput` publication. |
 | `rxc-b.crexx` | Dedicated Level B compiler executable (`bin/rxc-b`, aliased in CMake as `llrxc-b`). |
-| `rxc.crexx` | Compatibility CLI dispatcher (`bin/rxc`) routing Level B directly in-process and forwarding Level C / Level G to sibling compiler tools. |
+| `rxc.crexx` | Inactive dispatcher prototype. It is neither built nor installed. |

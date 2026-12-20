@@ -65,6 +65,15 @@ function(check_export stem retained)
     endif()
 endfunction()
 
+# Compile promoted Classic sources explicitly. The public compiler and
+# project dependency scanner retain their existing C interface.
+function(compile_promoted_classic stem)
+    get_filename_component(tools "${RXC_C}" DIRECTORY)
+    run_checked("promoted Classic compile" "${RXC_C}" -x --no-exe-import
+            -i "${tools}" -o "${stem}" "${stem}.rexx")
+    run_checked("promoted Classic assembly" "${RXAS}" -o "${stem}" "${stem}.rxas")
+endfunction()
+
 if(DEFINED RXDAS)
     set(b "${WORK_ROOT}/source/gcprobe")
     set(c "${WORK_ROOT}/source/gcstatic")
@@ -98,7 +107,12 @@ hidden:
     run_checked("native opt out" "${CREXX}" --no-gc-procs --native --nocompile --noexec "${b}.crexx")
     check_export("${b}_linked" TRUE)
 
-    run_checked("native Level C" "${CREXX}" --native --noexec "${c}.rexx")
+    run_checked("public native Classic" "${CREXX}" --native --noexec "${c}.rexx")
+    check_standalone("${c}" "READY")
+    run_checked("public Classic image" "${RXDAS}" "${c}_linked")
+    reject_text("public Classic compiler" "${last_output}" "llctarget[.]")
+    compile_promoted_classic("${c}")
+    run_checked("native Level C" "${CREXX}" --native --noexec --nocompile "${c}.rexx")
     check_standalone("${c}" "READY")
     file(SIZE "${c}${EXE_SUFFIX}" c_size)
     run_checked("static C image" "${RXDAS}" "${c}_linked")
@@ -141,7 +155,8 @@ hidden:
     reject_text("relink only" "${last_output}" "WAVE:")
     check_export("${program}" FALSE)
 
-    run_checked("native INTERPRET" "${CREXX}" --native --noexec "${dynamic}.rexx")
+    compile_promoted_classic("${dynamic}")
+    run_checked("native INTERPRET" "${CREXX}" --native --noexec --nocompile "${dynamic}.rexx")
     check_standalone("${dynamic}" "HIDDEN cba")
     # The project snapshot compiler cannot compile INTERPRET. Supply the
     # promoted Level C main's original object, before either project link.
@@ -284,9 +299,7 @@ if(UNIX)
     file(MAKE_DIRECTORY "${copy_prefix}/bin")
     file(GLOB copy_inputs "${tool_bin}/*.rxbin" "${tool_bin}/*.rxplugin"
             "${tool_bin}/*.dylib" "${tool_bin}/*.so")
-    # Project dependency snapshots require the dispatcher's sibling compiler.
     file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxas" "${tool_bin}/rxlink"
-            "${tool_bin}/rxc-b" "${tool_bin}/rxc-legacy"
             DESTINATION "${copy_prefix}/bin")
     file(COPY_FILE "${tool_bin}/rxc" "${copy_prefix}/bin/rxc.real")
     file(WRITE "${copy_prefix}/bin/rxc" [=[#!/bin/sh

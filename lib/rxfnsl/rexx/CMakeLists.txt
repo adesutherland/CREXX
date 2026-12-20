@@ -116,7 +116,7 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_source_root}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${_module_source}" "${_source_root}/${_basename}.crexx"
-    COMMAND $<TARGET_FILE:rxc>
+    COMMAND $<TARGET_FILE:rxc-b>
             ${_ll_flags} -x
             --no-exe-import
             -i "${_module_import_root}"
@@ -127,7 +127,7 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
       "${_module_source}"
       ${_stage_prefix}rxfnsl_${_basename}_imports
       ${_module_import_files}
-      rxc
+      rxc-b
       rxas
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     COMMENT "cREXX compile and assemble ${_basename} ..."

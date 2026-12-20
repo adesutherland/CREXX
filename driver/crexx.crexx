@@ -734,8 +734,8 @@ do i=.int(1) to filenames[0]
   optiflag=''; if optimize=0 then optiflag= '-n'
   binaryPath = rxpath||lpath
   if binaryRoots <> '' then binaryPath = binaryPath';'binaryRoots
-  /* The dispatcher selects the promoted Classic compiler on an explicit
-   * installed target directory. Other suffixes retain rxc's default search. */
+  /* Classic sources need the installed runtime on the import path.
+   * Public rxc retains its normal search rules for the other suffixes. */
   if lower(right(sourceFile,5)) == '.rexx' then do
     if \native & \forge then runtimeLibs = appendSemicolonValuesUnique(runtimeLibs,classicRuntime)
   end

@@ -12,7 +12,7 @@ endif()
 
 # Leave the native compiler, system tools and SDK available. Never inherit a
 # cREXX installation or a VM library search path from the calling shell.
-set(programs crexx rxc rxc-c rxas rxas-boot rxlink rxdas rxvm rxbvm rxtvm
+set(programs crexx rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxvm rxbvm rxtvm
     rxcpack rxforge rxlang rxpp rxvme rxbvme
     crexx-contract crexx-import-image llrxascataloggen rxpa-contract crexx-provider-package)
 cmake_path(CONVERT "$ENV{PATH}" TO_CMAKE_PATH_LIST paths)
@@ -50,7 +50,7 @@ endfunction()
 set(configure "${CMAKE_COMMAND}" -G Ninja -S "${source}" "-DCMAKE_MAKE_PROGRAM=${NINJA}"
     "-DCMAKE_BUILD_TYPE=${CONFIG}" -DCREXX_ENABLE_JIT=OFF -DCREXX_BUILD_TIMESTAMP=20000101T000000Z
     -DCREXX_BUILD_COMMIT=0123456789abcdef0123456789abcdef01234567)
-set(stage1 bin/rxlink bin/rxas bin/rxlang bin/rxdas bin/crexx-contract)
+set(stage1 bin/rxc-b bin/rxlink bin/rxas bin/rxlang bin/rxdas bin/crexx-contract)
 set(product ${stage1} bin/rxc bin/rxas-boot
     bin/rxforge bin/rxbvm bin/rxtvm bin/rxvm bin/library.rxbin)
 run(${configure} -B "${native}")
@@ -58,13 +58,13 @@ foreach(stage IN ITEMS stage-0-boot stage-1-toolchain stage-product)
     message(STATUS "Building ${stage} (${CONFIG})")
     if(stage STREQUAL "stage-0-boot")
         run("${NINJA}" -C "${native}" -t graph "${stage}")
-        if(output MATCHES "label=\"bin/(rxas|rxlink)\"")
+        if(output MATCHES "label=\"bin/(rxc-b|rxas|rxlink)\"")
             message(FATAL_ERROR "${stage} requires Stage 1 ${CMAKE_MATCH_1}")
         endif()
     endif()
     run("${NINJA}" -C "${native}" -j "${JOBS}" "${stage}")
     if(stage STREQUAL "stage-0-boot")
-        require_files("${native}" bin/rxc bin/rxbvm bin/rxas-boot bin/rxcpack bin/llrxascataloggen
+        require_files("${native}" bin/rxc-boot bin/rxbvm bin/rxas-boot bin/rxcpack bin/llrxascataloggen
             bin/crexx-import-image bin/rxpa-contract bin/crexx-provider-package
             langtools/rxlink/llrxlink-cli.rxbin)
     elseif(stage STREQUAL "stage-1-toolchain")
@@ -88,7 +88,7 @@ endforeach()
 message(STATUS "Installing and moving the bootstrap component")
 run("${CMAKE_COMMAND}" --install "${native}" --component bootstrap --prefix "${work}/initial")
 file(RENAME "${work}/initial" "${bundle}")
-require_files("${bundle}" bootstrap.manifest bin/rxc bin/rxas-boot bin/rxlink bin/rxfs.rxplugin bin/library.rxbin)
+require_files("${bundle}" bootstrap.manifest bin/rxc bin/rxc-boot bin/rxc-b bin/rxas-boot bin/rxlink bin/rxfs.rxplugin bin/library.rxbin)
 file(READ "${bundle}/bootstrap.manifest" manifest)
 string(FIND "${manifest}" "${work}" absolute)
 if(NOT absolute EQUAL -1 OR NOT manifest MATCHES "\nRXBIN=008\n")
@@ -112,7 +112,7 @@ run(${configure} -B "${target}" "-DCREXX_BOOTSTRAP_DIR=${bundle}")
 run("${NINJA}" -C "${target}" -t commands stage-product)
 string(REPLACE "\"" "" commands "${output}")
 string(REPLACE "\\ " " " commands "${commands}")
-foreach(tool IN ITEMS rxc rxas-boot rxas rxlink rxcpack)
+foreach(tool IN ITEMS rxc rxc-boot rxc-b rxas-boot rxas rxlink rxcpack)
     string(FIND "${commands}" "${bundle}/bin/${tool} " position)
     if(position EQUAL -1)
         message(FATAL_ERROR "Missing relocated producer ${tool}")

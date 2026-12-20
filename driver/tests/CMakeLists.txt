@@ -312,7 +312,7 @@ add_test(NAME crexx_project_build_contract
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(crexx_project_build_contract PROPERTIES
         LABELS "driver;build;incremental;parallel;autoload;regression"
-        CREXX_PREP_TARGETS "crexx;rxvme;rxc-b;rxc-legacy"
+        CREXX_PREP_TARGETS "crexx;rxvme;rxc"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
         # The expanded matrix runs many complete project actions, including
         # tool/environment changes. Keep all scenarios in the ASan gate and
@@ -323,12 +323,14 @@ add_test(NAME crexx_native_gc_procs
          COMMAND ${CMAKE_COMMAND}
                  -DCREXX=$<TARGET_FILE:crexx>
                  -DRXDAS=$<TARGET_FILE:rxdas>
+                 -DRXC_C=$<TARGET_FILE:rxc-c>
+                 -DRXAS=$<TARGET_FILE:rxas>
                  -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
                  -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/crexx_gc_procs_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/crexx_project_build.cmake)
 set_tests_properties(crexx_native_gc_procs PROPERTIES
         LABELS "driver;build;native;incremental;regression"
-        CREXX_PREP_TARGETS "crexx;rxc;rxc-b;rxc-c;rxc-legacy;rxas;rxlink;rxdas;llctarget;llcdynamic;rxunicode_core"
+        CREXX_PREP_TARGETS "crexx;rxc;rxc-c;rxas;rxlink;rxdas;llctarget;llcdynamic;rxunicode_core"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
         TIMEOUT 900)
 add_test(NAME crexx_rxpp_builddir

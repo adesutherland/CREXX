@@ -33,14 +33,23 @@ def verify(prefix, work, books_only, bootstrap):
     def program(name, source, expected):
         (work / (name + ".crexx")).write_text(source)
         run("rxc", "--no-exe-import", "-i", tools, "-o", name, name + ".crexx")
+        if not (work / (name + ".rxas")).is_file() or (work / (name + ".rxbin")).exists():
+            raise RuntimeError(f"rxc must produce only the compiler stage for {name}")
         run("rxas", "-o", name, name)
         run("rxlink", "-o", name + "-linked", name + ".rxbin", tools / "library.rxbin")
         run("rxbvm" if bootstrap else "rxvm", name + "-linked.rxbin", expected=expected)
 
     book = ROOT / "docs/books/crexx_programming_guide/examples/hello.crexx"
     program("hello", book.read_text(), "hello cRexx world!\n")
+    # A build-tree dispatcher can silently find an unshipped sibling.
+    # Require the actual C command and exercise Level G after relocation.
+    if not run("rxc", "-h").startswith("cREXX Compiler"):
+        raise RuntimeError("installed rxc is not the public C compiler")
+    program("public_level_g", "options levelg\nsay 6 * 7\n", "42\n")
     if bootstrap:
         return
+    (work / "driver_level_g.crexx").write_text("options levelg\nsay 7 * 6\n")
+    run("crexx", "driver_level_g.crexx", expected="42\n")
     (work / "levelbtut1.crexx").write_text(tutorial())
     run("crexx", "levelbtut1.crexx", expected="Hello Level B\nlength=4\n")
     (work / "broken.crexx").write_text("options levelb\nsay (\n")

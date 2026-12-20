@@ -58,8 +58,8 @@ each host. Use snapshot and release downloads for distribution.
 | Package | Contents and rebuild boundary |
 | --- | --- |
 | `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |
-| `bootstrap` | Native seed including the current C compiler, bootstrap assembler, VM, native helpers, JIT and required providers. A downstream Rexx edit leaves the seed usable. |
-| `toolchain-g0` | Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed and B/L sources. Keep stage-zero members separate and compare the two generated syntax files. |
+| `bootstrap` | Native seed including the public C `rxc`, the Stage 0 `rxc-boot` and `rxas-boot`, VM, native helpers, JIT and required providers. A downstream Rexx edit leaves the seed usable. |
+| `toolchain-g0` | Promoted `rxc-b`, its service image, Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
 | `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
 | `native` | Target VM alias, plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
 | `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
@@ -135,6 +135,16 @@ checks using the four prepared inputs. A missing package, reused test
 result or ordinary producer build fails this proof. The
 [ASan guide](ai-context/CREXX_ASAN_TESTING.md) owns the remaining daily
 and release obligations.
+
+### Interim compiler compatibility
+
+The public `rxc` stays with the C implementation through Level G readiness.
+Exercise direct compiler output, the `crexx` driver, project dependencies and
+compiler exits with the installed command. Check the promoted B and Classic
+compilers by name so a working C compiler cannot hide failures there.
+Stage 0 uses `rxc-boot`. Stage 1 supplies `rxc-b` for the B/L libraries and
+compiler sources. A restored compiler seed must carry the same
+`langtools/stage1-levelb/rxc-b-linked.rxbin` that the generation driver uses.
 
 ### Opt-in research compiler generations
 
