@@ -87,10 +87,12 @@ elseif(STAGE STREQUAL precomp)
         rxprecomp -I "${WORK}/missing.rxpp" -o "${WORK}/missing.crexx"
         -m "${SOURCE}/preprocessor/maclib.rexx")
 elseif(STAGE STREQUAL san008)
+    # The grid provider is self-contained. Resolve it only from the selected
+    # representation, without scanning every installed compiler and library.
     foreach(kind IN ITEMS source rxas rxbin shared)
         set(imports "${WORK}/${kind}")
         file(MAKE_DIRECTORY "${imports}")
-        set(import_flags)
+        set(import_flags --no-exe-import -s "${imports}" -i "${imports}")
         if(kind STREQUAL source)
             file(COPY "${SOURCE}/tests/memory/san008_provider.crexx" DESTINATION "${imports}")
         elseif(kind STREQUAL rxas)
@@ -109,11 +111,11 @@ elseif(STAGE STREQUAL san008)
             foreach(index IN ITEMS 1 0)
                 file(WRITE "${WORK}/consumer.crexx" "options levelb\nnamespace memory_import\nmain: procedure = .int expose grid\n  say grid[-2,1,${index}]\n  return 0\n")
                 memory_call(ARRAY_DIMS_MISMATCH "" -x ${flags} ${import_flags}
-                    -s "${imports}" -i "${imports}" -i "${BIN}" -o consumer "${WORK}/consumer.crexx")
+                    -o consumer "${WORK}/consumer.crexx")
             endforeach()
             file(WRITE "${WORK}/consumer.crexx" "options levelb\nnamespace memory_import\nmain: procedure = .int expose grid\n  say grid[-2,1]\n  return 0\n")
             memory_call(success consumer.rxas -x ${flags} ${import_flags}
-                -s "${imports}" -i "${imports}" -i "${BIN}" -o consumer "${WORK}/consumer.crexx")
+                -o consumer "${WORK}/consumer.crexx")
         endforeach()
     endforeach()
 else()

@@ -435,6 +435,8 @@ Each tool stops at its own output: instrumented `rxc`/`rxc-c` emit RXAS,
 their expected-error oracles and cannot mask a sanitizer diagnostic. The focused
 SAN-008 compiler regression covers source/RXAS/RXBIN/shared-image imports, both
 compiler modes and excess final subscripts one/zero without running a consumer.
+It compiles each consumer against its selected grid provider in isolation.
+The executable directory and installed libraries are outside that fixture.
 VM/provider tests use prepared bytecode and instrumented native executors; no
 compiler/assembler stage is added simply to qualify VM memory. Native parser/
 metadata unit tests keep their own component boundaries.
