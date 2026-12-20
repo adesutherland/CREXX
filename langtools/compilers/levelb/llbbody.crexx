@@ -725,9 +725,11 @@ builder: class
     if left(text,1) == '-' & digits \== '0' then digits = '-' || digits
     return ir.literal('.int',digits)
 
-  stringvalue: method = .int
-    arg spelling = .string, wanted = '', shared = 0
-    ir = dereference _draft
+  /* Return 1 with validated hexadecimal digits for a radix literal, or
+   * 0 with ordinary unquoted text. The caller checks _error before use.
+   * Only text expressions require a UTF-8 conversion of the decoded bytes. */
+  literalparts: method = .int
+    arg spelling = .string, expose body = .string
     quote = left(spelling,1)
     suffix = lower(right(spelling,1))
     if suffix \== quote then spelling = left(spelling,length(spelling)-1)
@@ -740,6 +742,19 @@ builder: class
         raw = b2x(raw)
       end
       else if length(raw) <mod> 2 <> 0 | verify(raw,'0123456789abcdefABCDEF') > 0 then return fail('TYPE: expected whole hexadecimal bytes',_pos-1)
+      body = raw
+      return 1
+    end
+    return 0
+
+  stringvalue: method = .int
+    arg spelling = .string, wanted = '', shared = 0
+    ir = dereference _draft
+    body = .string
+    radix = literalparts(spelling,body)
+    if _error \== '' then return 0
+    if radix then do
+      raw = body
       if wanted == '.binary' | (token() == 'as' & token(1) == '.binary') then do
         if shared > 0 then do
           /* Keep one payload even for very large generated tables. The
@@ -1386,10 +1401,12 @@ builder: class
       op = token(); kind = u.kind(_pos)
       select
         when kind == 'string' then do
-          quote = left(op,1)
-          text = changestr(quote || quote,substr(op,2,length(op)-2),quote)
-          part = u.quoted(text)
-          _pos = _pos+1
+          spelling = u.raw(_pos); _pos = _pos+1
+          text = .string
+          radix = literalparts(spelling,text)
+          if _error \== '' then return
+          if radix then part = u.quotedbytes(x2bin(text))
+          else part = u.quoted(text)
         end
         when kind == 'number' then do; part = op; _pos = _pos+1; end
         when op == '-' then do; part = '-' || token(1); _pos = _pos+2; end
@@ -2339,6 +2356,12 @@ builder: class
         last = u.defaultend(_proc,i)
         call ir.at(u.start(first),u.finish(last-1))
         defval = constdefault(first,last,t)
+        if _error \== '' | ir.error() \== '' then return
+      end
+      else if u.optional(_proc,i) & \u.exposed(_proc,i) & \simple(t) then do
+        /* The IR object category also covers arrays and references. Only
+         * the declared type distinguishes their NULL from OBJUNINIT. */
+        defval = initial(t)
         if _error \== '' | ir.error() \== '' then return
       end
       x = localcell(u.param(_proc,i),t,i+shift,defval)

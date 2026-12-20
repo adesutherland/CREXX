@@ -314,6 +314,41 @@ main: procedure = .int expose checks failures
   rc4n = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'d4_reg0_noopt',d4src,reference noopt_flags,out,diag)
   call record_check((rc4n = 0 & out == ('42:196608:83886080 42:196608:83886080 none 42:196608:83886080 1 0 -1' || nl)), 'd4_register0_views_flags_noopt', out || diag)
 
+  /* Omitted and bare interface values are both uninitialized. Only the
+   * bare actual is present. Dispatch is legal only for the constructed one. */
+  object_src = 'options levelb' || nl || ,
+    'handler: interface' || nl || ,
+    '  work: method = .int' || nl || ,
+    'real: class implements .handler' || nl || ,
+    '  *: factory' || nl || ,
+    '    return' || nl || ,
+    '  work: method = .int' || nl || ,
+    '    return 9' || nl || ,
+    'checkhandler: procedure = .int' || nl || ,
+    '  arg ?h = .handler' || nl || ,
+    '  if initialized(h) then return h.work()' || nl || ,
+    '  if ?h then return 1' || nl || ,
+    '  return 0' || nl || ,
+    'checkobject: procedure = .int' || nl || ,
+    '  arg ?h = .object' || nl || ,
+    '  return initialized(h)' || nl || ,
+    'checkreal: procedure = .int' || nl || ,
+    '  arg ?h = .real' || nl || ,
+    '  return initialized(h)' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  none = .handler' || nl || ,
+    '  one = .real()' || nl || ,
+    '  omitted = checkhandler()' || nl || ,
+    '  bare = checkhandler(none)' || nl || ,
+    '  active = checkhandler(one)' || nl || ,
+    '  say omitted bare active checkobject() checkreal()' || nl || ,
+    '  return 0' || nl
+  object_expected = '0 1 9 0 0' || nl
+  object_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'optional_object',object_src,reference empty,out,diag)
+  call record_check((object_rc = 0 & out == object_expected), 'optional_object', out || diag)
+  object_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'optional_object_noopt',object_src,reference noopt_flags,out,diag)
+  call record_check((object_rc = 0 & out == object_expected), 'optional_object_noopt', out || diag)
+
   /* Exercise Windows source bytes even when the checkout uses LF. */
   crlf = '0d0a'x
   win_src = 'options levelb' || crlf || ,
@@ -331,6 +366,24 @@ main: procedure = .int expose checks failures
     '  return 0' || crlf
   win_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'crlf',win_src,reference empty,out,diag)
   call record_check((win_rc = 0 & out == ('2 79 75 42 7' || nl)), 'crlf_continuations', out || diag)
+
+  /* The compact three-word plan contains embedded zeros. Check execution,
+   * including the last field, independently of the RXAS escape spelling. */
+  plansrc = 'options levelb' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  parts = .string[]' || nl || ,
+    '  source = "first second third"' || nl || ,
+    '  assembler parseplan parts,source,"50010800060003000300010000000000000001010600010106000101"x' || nl || ,
+    '  marker = ""' || nl || ,
+    '  assembler load marker,"01001111 01001011"B' || nl || ,
+    '  say parts[1] parts[2] parts[3] marker' || nl || ,
+    '  return 0' || nl
+  planrc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'plan',plansrc,reference empty,out,diag)
+  call record_check((planrc = 0 & out == ('first second third OK' || nl)), 'inline_radix_bytes', out || diag)
+  badplan = changestr('"01001111 01001011"B',plansrc,'"010"B') as .binary
+  badreq = .llbcompiler..request(badplan,'','badplan.crexx')
+  call record_check((badreq.status() <> 0 & pos('whole bytes of binary digits',badreq.diagnostic()) > 0), ,
+    'reject_partial_byte', badreq.diagnostic())
 
   /* D5: options levelb srcmap RXPP wire .srcstep and diagnostic mapping. */
   d5src = 'options levelb srcmap' || nl || ,

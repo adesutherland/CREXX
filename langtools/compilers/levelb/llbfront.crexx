@@ -783,6 +783,11 @@ unit: class
     bytes = text as .binary
     return llrxastext..quote(bytes)
 
+  /* Inline ASSEMBLER string immediates can contain arbitrary bytes. */
+  quotedbytes: method = .string
+    arg bytes = .binary
+    return llrxastext..quote(bytes)
+
   is_stmt_keyword: method = .int
     arg w = .string
     select w

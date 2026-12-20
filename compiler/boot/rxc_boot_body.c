@@ -746,7 +746,11 @@ static int hex_val(unsigned char c) {
     return -1;
 }
 
-static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *wanted, size_t shared_tok) {
+/* A quoted ASSEMBLER operand carries bytes in an RXAS string, including
+ * embedded NUL. Share literal validation but emit neither a load nor a
+ * Unicode conversion for that immediate. */
+static RxcVal lower_string_lit(RxcBody *b, const char *spelling, const char *wanted,
+                               size_t shared_tok, const char **immediate) {
     size_t slen = strlen(spelling);
     char quote = spelling[0];
     char sfx = (char)rxc_ascii_lower((unsigned char)spelling[slen - 1u]);
@@ -811,8 +815,8 @@ static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *want
             }
         }
 
-        if ((wanted && strcmp(wanted, ".binary") == 0) ||
-            (strcmp(cur_tok(b, 0), "as") == 0 && strcmp(cur_tok(b, 1), ".binary") == 0)) {
+        if (!immediate && ((wanted && strcmp(wanted, ".binary") == 0) ||
+            (strcmp(cur_tok(b, 0), "as") == 0 && strcmp(cur_tok(b, 1), ".binary") == 0))) {
             const char *hstr = hex_upper.data ? hex_upper.data : "";
             if (shared_tok > 0) {
                 char *cname = rxc_arena_printf(&b->u->arena, "llbbin%u", (unsigned)shared_tok);
@@ -830,7 +834,7 @@ static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *want
             }
         }
 
-        /* Decode hex bytes into UTF-8 text literal */
+        /* Decode the complete byte sequence before quoting it for RXAS. */
         rxc_buf_clear(&unesc);
         for (i = 0; i < hex_upper.len; i += 2u) {
             int hi = hex_val((unsigned char)hex_upper.data[i]);
@@ -839,7 +843,7 @@ static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *want
         }
         rxc_buf_free(&compact);
         rxc_buf_free(&hex_upper);
-        if (!rxc_utf8_valid((const unsigned char *)(unesc.data ? unesc.data : ""), unesc.len, NULL)) {
+        if (!immediate && !rxc_utf8_valid((const unsigned char *)(unesc.data ? unesc.data : ""), unesc.len, NULL)) {
             rxc_buf_free(&unesc);
             body_fail(b, "TYPE: invalid UTF-8 text literal, .binary required", b->pos - 1u);
             return val_invalid();
@@ -847,15 +851,26 @@ static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *want
     }
 
     {
-        const char *dst = alloc_reg(b);
+        const char *dst;
         RxcBuf q;
         rxc_buf_init(&q);
         rxc_append_rxas_quoted(&q, (const unsigned char *)(unesc.data ? unesc.data : ""), unesc.len);
+        if (immediate) {
+            *immediate = rxc_arena_strdup(&b->u->arena, q.data);
+            rxc_buf_free(&q);
+            rxc_buf_free(&unesc);
+            return val_void();
+        }
+        dst = alloc_reg(b);
         emit_inst(b, "load", rxc_arena_printf(&b->u->arena, "%s,%s", dst, q.data));
         rxc_buf_free(&q);
         rxc_buf_free(&unesc);
         return val_rvalue(".string", dst);
     }
+}
+
+static RxcVal eval_string_lit(RxcBody *b, const char *spelling, const char *wanted, size_t shared_tok) {
+    return lower_string_lit(b, spelling, wanted, shared_tok, NULL);
 }
 
 static RxcVal eval_shared_const(RxcBody *b, size_t first_tok, int declaring) {
@@ -2115,23 +2130,13 @@ static void emit_assembly_one(RxcBody *b) {
 
         if (kind == RXC_TK_STRING) {
             const char *raw = b->u->tokens[b->pos].raw;
-            size_t rlen = strlen(raw);
-            char q = raw[0];
-            RxcBuf unesc;
-            size_t i;
-            rxc_buf_init(&unesc);
-            for (i = 1u; i + 1u < rlen; i++) {
-                if (raw[i] == q && i + 2u < rlen && raw[i + 1u] == q) {
-                    rxc_buf_append_ch(&unesc, q);
-                    i++;
-                } else {
-                    rxc_buf_append_ch(&unesc, raw[i]);
-                }
-            }
-            part = rxc_quote_arena(&b->u->arena, unesc.data ? unesc.data : "");
-            rxc_buf_free(&unesc);
-            otype = OP_STRING;
             b->pos++;
+            lower_string_lit(b, raw, ".string", 0, &part);
+            if (b->u->error) {
+                rxc_buf_free(&ops_buf);
+                return;
+            }
+            otype = OP_STRING;
         } else if (kind == RXC_TK_NUMBER) {
             part = op;
             otype = classify_asm_operand(part);

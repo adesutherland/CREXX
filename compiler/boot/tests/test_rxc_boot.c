@@ -172,6 +172,12 @@ int main(int argc, char *argv[]) {
             return 1;
         }
         free(kept);
+        if (!write_text_file(cfg.source_path,
+                "options levelb\nmain: procedure = .int\n  s = ''\n  assembler load s,'0'x\n  return 0\n") ||
+            rxc_boot_compile_file(&cfg) == 0) {
+            fprintf(stderr, "FAIL: rxc-boot must reject an incomplete ASSEMBLER byte\n");
+            return 1;
+        }
     }
 
     /* 1b. Raw NUL byte in source file is rejected cleanly */
@@ -311,6 +317,12 @@ int main(int argc, char *argv[]) {
             "  say fb.read_sum() opt_flag_peek(fb) opt_flag_peek() fb.read_sum()\n"
             "  say str_bool_check('1') str_bool_check('0') str_bool_check('abc')\n"
             "  say <blen>(letters) (<at..u8>(0) letters) (<at..u8>(1) letters) pick(1,42) pick(7)\r\n"
+            "  parts = .string[]\n"
+            "  source = 'first second third'\n"
+            "  assembler parseplan parts,source,'50010800060003000300010000000000000001010600010106000101'x\n"
+            "  marker = ''\n"
+            "  assembler load marker,'01001111 01001011'B\n"
+            "  say parts[1] parts[2] parts[3] marker\n"
             "  return 0\n";
 
         char *rxas_text;
@@ -388,7 +400,7 @@ int main(int argc, char *argv[]) {
              * blen('§factory') = 9 bytes (0xC2=194, 0xA7=167 + 7 ASCII) -> "9 194 167"
              */
             const char *expected = "81\n1127\n11 0\n26 1\n36\n36\n9 194 167\n1 0\nb_7=9\n16842757 16842757 -7 16842757\n1 0 -1\n"
-                                   "2 79 75 42 7\n";
+                                   "2 79 75 42 7\nfirst second third OK\n";
             /* Normalize CRLF on Windows if present */
             char norm[4096];
             size_t ni = 0, oi;

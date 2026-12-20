@@ -39,6 +39,30 @@ single CR, LF and semicolons. Check a continued optional argument and a
 multiline literal through both compilers and run the generated code. Verify
 the library bootstrap and installed product on MinGW and MSVC.
 
+At the same gate, preserve inline ASSEMBLER string operands in both Level B
+producers. Use the ordinary literal decoder for doubled quotes and hexadecimal
+and binary suffixes, preserve embedded zeros and reject incomplete bytes.
+Run a handwritten PARSEPLAN consumer, the Classic RexxValue checks and a
+malformed operand through the affected front ends. Check the original
+context-output consumer across the C caller and promoted B library, including
+string, array and stream redirection, before closing the gate.
+
+Preserve imported native provider signatures in the public C compiler. Keep
+qualified type metadata for user declarations and the exact provider ABI for
+native calls. Check the declaration against the provider contract and run
+the statistics and vector consumers in both optimisation modes and both VMs.
+For ADDRESS, verify that every provider copy of a request writes to the
+controller's output endpoints. Include SQL and GLOBALV results and diagnostics
+alongside the embedded host checks.
+
+For omitted, by-value optional object formals, use the same uninitialized
+typed value as a bare class, interface or `.object` declaration. Preserve
+presence flags, explicit defaults and the existing array and reference
+defaults. Compare `initialized()` for omitted, bare and constructed values
+across C `rxc`, `rxc-boot` and `rxc-b`. Verify both ArrayList intersection
+fixtures with and without optimisation, including stored comparator and
+ObjectEquatable fallback selection.
+
 ### Outcome, capabilities, platforms, delivery and exclusions
 
 Deliver the complete Release 1 compiler suite on macOS, Linux and Windows
