@@ -156,6 +156,22 @@ errors = errors + equal(readbinary(output || '/chapter.tex') as .string, 'transf
 errors = errors + equal(readbinary(output || '/structure.tex') as .string, 'structure', 'authored structure copied')
 errors = errors + check(erasefiles(output, 'chapter') = 0, 'erase generated chapter files')
 errors = errors + equal(readbinary(source || '/chapter.md') as .string, 'source', 'cleanup preserves source')
+
+/* Keep the caller alive across preparation so a leaked logical cd is visible.
+   An assets-only book keeps this unit check independent of installed tools. */
+assets = work || '/assets only'
+stage = work || '/staged book'
+address crexx 'mkdir :assets'
+if rc <> 0 then return rc
+call writebinary assets || '/structure.tex', 'chapter' as .binary
+before = .string
+after = .string
+address crexx 'pwd' output before
+if rc <> 0 then return rc
+errors = errors + check(build(assets, stage, 'chapter', 'prepare') = 0, 'prepare assets')
+address crexx 'pwd' output after
+errors = errors + check(rc = 0 & before == after & before \== '', 'prepare preserves caller directory')
+errors = errors + equal(readbinary(stage || '/structure.tex') as .string, 'chapter', 'detached preparation')
 say 'TextTools regression failures:' errors
 return errors
 

@@ -6,6 +6,7 @@
  */
 options levelb
 import rxfnsb
+import _rxsysb
 import texttools
 
 arg args = .string[]
@@ -67,7 +68,7 @@ end
 errors = .string[]
 address crexx 'exists :output' error errors
 if rc = 0 then do
-  say 'OUTPUT already exists; choose a fresh directory:' output
+  say 'OUTPUT already exists; choose a fresh directory: ' || output
   return 2
 end
 missing = 0
@@ -93,7 +94,7 @@ do i = 1 to words(tools)
   end
 end
 say 'Books:' books
-say 'Output:' output
+say 'Output: ' || output
 say 'Font profile:' profile
 if version <> '' then say 'Publication version:' version
 if missing > 0 then return 1
@@ -141,12 +142,32 @@ absolute_path: procedure = .boolean
 
 canonical_directory: procedure = .string
   arg path = .string
+  platform = .string[]
+  address crexx 'platform' output platform
+  if rc <> 0 then return ''
+  /* The CREXX pwd builtin reports the worker's logical directory. Ask a
+     child for its physical directory without changing the caller's state. */
+  arguments = .string[]
+  executable = .string
+  status = .int
+  if platform[1] == 'os=windows' then do
+    executable = 'cmd.exe'
+    arguments[1] = '/D'
+    arguments[2] = '/C'
+    arguments[3] = 'cd'
+  end
+  else do
+    executable = '/bin/pwd'
+    arguments[1] = '-P'
+  end
   result = .string[]
-  errors = .string[]
-  address crexx 'cd :path' error errors
-  if rc <> 0 then return ''
-  address crexx 'pwd' output result
-  if rc <> 0 then return ''
+  capture = _rxsysb.._redir2array(reference result)
+  do
+    status = _rxsysb..processrun(executable, arguments, , capture, , path)
+  on signal channel_error
+    return ''
+  end
+  if status <> 0 | result[0] <> 1 then return ''
   return strip(translate(result[1], '/', '\'), 't', '/')
 
 valid_version: procedure = .boolean

@@ -14,6 +14,7 @@ errors = errors + check(registry.lookup("claude_sonnet") = "ANTHROPIC", "second 
 errors = errors + check(registry.lookup("missing") = "", "unknown driver")
 errors = errors + check(registry.drivers() = "OPENAI ANTHROPIC", "driver inventory")
 
+stem = .addressstem
 stem = .standardaddressstem()
 call stem.set("One", "first")
 call stem.set("two", "second")
@@ -26,6 +27,7 @@ errors = errors + check(stem.exists("ONE") = 0, "stem drop")
 errors = errors + check(stem.next(0) = "TWO", "stem cursor skips dropped entry")
 errors = errors + check(stem.next(2) = "", "stem cursor end")
 
+sandbox = .addresssandbox
 sandbox = .standardaddresssandbox()
 call sandbox.set("Mode", "safe")
 call sandbox.set("count", "2")
@@ -65,6 +67,27 @@ errors = errors + check(request.get_sandbox_value("PHASE") = "test", "request sa
 errors = errors + check(request.get_binding_count() = 2, "request binding count")
 errors = errors + check(request.get_binding_value("EXTERNAL") = "value", "request binding alias lookup")
 errors = errors + check(request.get_binding_stem_value(2, "1") = "alpha", "request stem lookup")
+
+/* Directory presence is independent of its value. Both access paths use
+   the existing sandbox, including a caller-owned interface reference. */
+errors = errors + check(request.has_working_directory() = 0, "directory omitted")
+call request.set_working_directory("")
+errors = errors + check(request.has_working_directory() = 1, "empty directory present")
+errors = errors + check(request.get_working_directory() == "", "empty directory preserved")
+call request.set_working_directory(" My Work ")
+errors = errors + check(request.get_sandbox_value(" working_directory ") == " My Work ", "path preserved")
+call request.clear_working_directory()
+errors = errors + check(request.has_working_directory() = 0, "directory cleared")
+errors = errors + check(request.get_sandbox_value("phase") == "test", "clear preserved other keys")
+shared_box = .addresssandbox
+shared_box = .standardaddresssandbox()
+call shared_box.set("working_directory", "first")
+call request.set_sandbox_ref(reference shared_box)
+errors = errors + check(request.get_working_directory() == "first", "borrowed directory")
+call request.set_working_directory("second")
+errors = errors + check(shared_box.get("WORKING_DIRECTORY") == "second", "borrowed directory updated")
+call request.clear_working_directory()
+errors = errors + check(shared_box.exists("WORKING_DIRECTORY") = 0, "borrowed directory dropped")
 
 raw_input = "61626300ff"x as .binary
 raw_redirect = .addressredirect.input_binary(raw_input)
@@ -120,6 +143,8 @@ errors = errors + check(target == payload, "old VAR delegate no match")
 call _address_apply_response_var(updates, "empty", target)
 errors = errors + check(target == "", "old VAR delegate matched empty")
 
+first_stem = .addressstem
+second_stem = .addressstem
 first_stem = .standardaddressstem()
 second_stem = .standardaddressstem()
 borrowed_request = .addressrequest("cms", "pure", _noredir(), _noredir(), _noredir())

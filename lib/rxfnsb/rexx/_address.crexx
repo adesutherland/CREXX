@@ -613,6 +613,25 @@ addressrequest: class
     call owned_sandbox.set(name, value)
     return
 
+  /* Keep the ten native request slots unchanged. Use the same key for
+     owned requests and caller-supplied ADDRESS sandboxes. */
+  set_working_directory: method = .void
+    arg path = .string
+    call set_sandbox_value("WORKING_DIRECTORY", path)
+    return
+
+  get_working_directory: method = .string
+    return get_sandbox_value("WORKING_DIRECTORY")
+
+  has_working_directory: method = .int
+    sandbox = dereference get_sandbox_ref()
+    return sandbox.exists("WORKING_DIRECTORY")
+
+  clear_working_directory: method = .void
+    sandbox = dereference get_sandbox_ref()
+    call sandbox.drop("WORKING_DIRECTORY")
+    return
+
   add_binding: method = .void
     arg kind = "var", internal_name = .string, external_alias = .string, value = .string, flags = ""
     call add_binding_plan(.addressbinding(kind, internal_name, external_alias, value, flags))
@@ -1335,7 +1354,7 @@ _address_apply_response_sandbox: procedure = .void
   return
 
 _address_apply_response_stem: procedure = .void
-  arg response = .addressresponse, internal_name = .string, stem = .addressstem
+  arg response = .addressresponse, internal_name = .string, expose stem = .addressstem
 
   update = .addressbinding
   update_kind = .string
@@ -1370,7 +1389,7 @@ _address_apply_response_stem: procedure = .void
   return
 
 _address_apply_response_request_stem: procedure = .void
-  arg response = .addressresponse, request = .addressrequest, binding_index = .int, internal_name = .string
+  arg response = .addressresponse, expose request = .addressrequest, binding_index = .int, internal_name = .string
   call _address_apply_response_request_stem_ref(reference response, reference request, binding_index, internal_name)
   return
 
@@ -2143,16 +2162,22 @@ _address_byte_start_drain: procedure = .int
  * @param stdin Optional borrowed raw input; omitted inherits host stdin.
  * @param stdout Optional borrowed raw output; omitted inherits host stdout.
  * @param stderr Optional borrowed raw output; omitted inherits host stderr.
+ * @param working_directory Optional child directory. Omit to inherit the
+ *        active directory. An empty path is a launch error.
  * @return Normal child exit status; streams use the shared ADDRESS owner.
  * @signal CHANNEL_ERROR Launch, unavailable/resource or channel failure.
  * Embedded NUL is refused by the existing child provider before launch.
  */
 processrun: procedure = .int
-  arg executable = .string, arguments = .string[], ?stdin = .addressredirect, ?stdout = .addressredirect, ?stderr = .addressredirect
-  if \initialized(stdin) then stdin = .addressredirect.none()
-  if \initialized(stdout) then stdout = .addressredirect.none()
-  if \initialized(stderr) then stderr = .addressredirect.none()
+  arg executable = .string, arguments = .string[], ?stdin = .addressredirect, ?stdout = .addressredirect, ,
+      ?stderr = .addressredirect, ?working_directory = .string
+  /* A gap before a later argument can have storage without a redirect.
+     Check presence as well as initialization before reading any endpoint. */
+  if \?stdin | \initialized(stdin) then stdin = .addressredirect.none()
+  if \?stdout | \initialized(stdout) then stdout = .addressredirect.none()
+  if \?stderr | \initialized(stderr) then stderr = .addressredirect.none()
   request = .addressrequest("PATH",executable,stdin,stdout,stderr)
+  if ?working_directory then call request.set_working_directory(working_directory)
   response = spawn_request(request,4,arguments)
   return response.get_rc()
 
@@ -2172,6 +2197,18 @@ _address_spawn_close: procedure = .int
     end
   end
   return first_status
+
+/* CREXX run folds a nested launch error into the command status. Check
+ * directory traversal first so it stays distinct from a child's nonzero
+ * exit. The anchored path is data and the probe has no directory override. */
+crexx_directory_exists: procedure = .int
+  arg path = .string
+  result = .string
+  capture = .addressredirect.output_string(reference result)
+  probe = .addressrequest("CREXX","exists :directory",_noredir(),capture,_noredir())
+  call probe.add_binding("var","directory","directory",path || "/.")
+  reply = spawn_request(probe,2)
+  return reply.get_rc() = 0
 
 spawn_request: procedure = .addressresponse
   arg request = .addressrequest, spawn_mode = 0, ?arguments = .string[]
@@ -2197,6 +2234,22 @@ spawn_request: procedure = .addressresponse
   process_message = ""
 
   do
+
+  null_value = _address_cv_null()
+  child_directory = null_value
+  if request.has_working_directory() then do
+    directory = request.get_working_directory()
+    invalid = directory == "" | pos('00'x as .string,directory) > 0
+    if \invalid & spawn_mode = 2 then invalid = \crexx_directory_exists(directory)
+    if invalid then do
+      if spawn_mode = 4 then call _address_channel_error "Invalid working directory", -3
+      call response.set_rc(-3)
+      call response.set_condition_name("FAILURE")
+      call response.add_diagnostic("Invalid working directory")
+      return response
+    end
+    child_directory = _address_cv_string(directory)
+  end
 
   stdin_adapter = request.get_stdin_endpoint()
   stdout_adapter = request.get_stdout_endpoint()
@@ -2251,7 +2304,6 @@ spawn_request: procedure = .addressresponse
 
   command = request.get_command()
 
-  null_value = _address_cv_null()
   stdin_reference = null_value
   stdout_reference = null_value
   stderr_reference = null_value
@@ -2319,7 +2371,7 @@ spawn_request: procedure = .addressresponse
   child_names[8] = "stdout"
   child_values[8] = stdout_reference
   child_names[9] = "workingDirectory"
-  child_values[9] = null_value
+  child_values[9] = child_directory
   child_envelope = _address_cv_record("crexx.channel.child-process-start", child_names, child_values)
   child_ticket = _address_chan_start(child_handle, child_envelope, -1)
 
