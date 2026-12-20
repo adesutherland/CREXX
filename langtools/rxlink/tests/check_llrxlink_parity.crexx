@@ -1975,6 +1975,50 @@ compile_gc_module: procedure = .void
   ignored = run_cmd(argv, gc_dir)
   return
 
+/* The two images differ only in main's edge to the provider user. A dead
+   provider declaration must not protect the otherwise unreferenced export. */
+check_gc_invoke: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  live = .int; stem = .string; edge = .string; nl = .string; source = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  nl = '0a'x
+  do live = 0 to 1
+    stem = 'gc_invoke' || live
+    edge = ''
+    if live then edge = '    call r0,helper()'
+    source = '.globals=0' || nl || ,
+      'newscalar() .expose=rxinvoke.integer' || nl || ,
+      '    .meta "rxinvoke.integer"="b" ".rxinvoke..scalar" newscalar() "value=.int"' || nl || ,
+      '    .meta "rxinvoke.integer"=".provider" "rxinvoke"' || nl || ,
+      'main() .locals=2' || nl || ,
+      edge || nl || ,
+      '    load r1,"READY"' || nl || ,
+      '    say r1' || nl || ,
+      '    ret 0' || nl || ,
+      'helper() .locals=3' || nl || ,
+      '    load r2,42' || nl || ,
+      '    setflags r2,768' || nl || ,
+      '    call1 r0,newscalar(),r2' || nl || ,
+      '    ret 0' || nl || ,
+      'hidden() .locals=1 .expose=witness.hidden' || nl || ,
+      '    .meta "witness.hidden"="b" ".int" hidden() ""' || nl || ,
+      '    ret 73' || nl
+    call write_text gc_dir || '/' || stem || '.rxas', source
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'
+    call arrayappend argv, '-o'; call arrayappend argv, stem || '_linked'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, stem || '_linked', gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('witness.hidden',disasm) > 0) = live, stem || ' incorrect dynamic export retention')
+    call assert_true((pos('rxinvoke.integer',disasm) > 0) = live, stem || ' incorrect provider retention')
+    call execute_vms tools, stem || '_linked', 'READY' || nl, gc_dir
+  end
+  return
+
 check_gc_procs: procedure = .void
   arg tools = .toolset, work = .string
   producer = .llrxi1capsule..service()
@@ -1991,6 +2035,7 @@ check_gc_procs: procedure = .void
   nl = '0a'x
   gc_dir = work || '/gc_procs'
   call assert_true(rxfs..mkdir(gc_dir) = 0, 'mkdir gc_procs')
+  call check_gc_invoke tools, gc_dir
   lib_bytes = readbinary(work || '/bin/library.rxbin')
   call assert_true(writebinary(gc_dir || '/library.rxbin', lib_bytes) = <blen>(lib_bytes), 'copy library.rxbin for gc_procs')
 

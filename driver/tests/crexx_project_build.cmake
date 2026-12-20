@@ -1,7 +1,6 @@
-if(NOT DEFINED CREXX OR NOT DEFINED RXVME OR NOT DEFINED WORK_ROOT OR
-   NOT DEFINED SOURCE_ROOT)
-    message(FATAL_ERROR
-            "crexx project-build test requires CREXX, RXVME, WORK_ROOT and SOURCE_ROOT")
+if(NOT DEFINED CREXX OR NOT DEFINED WORK_ROOT OR
+   (NOT DEFINED RXDAS AND (NOT DEFINED RXVME OR NOT DEFINED SOURCE_ROOT)))
+    message(FATAL_ERROR "project tests require CREXX, WORK_ROOT and RXDAS or RXVME plus SOURCE_ROOT")
 endif()
 
 function(run_checked label)
@@ -43,6 +42,116 @@ endfunction()
 
 file(REMOVE_RECURSE "${WORK_ROOT}")
 file(MAKE_DIRECTORY "${WORK_ROOT}/source" "${WORK_ROOT}/output")
+
+# Exercise the packaged executable independently of the driver, without
+# adjacent bytecode, plugins or a source file to fall back to.
+function(check_standalone stem expected)
+    get_filename_component(name "${stem}" NAME)
+    set(exe "${name}${EXE_SUFFIX}")
+    file(COPY "${stem}${EXE_SUFFIX}" DESTINATION "${WORK_ROOT}/standalone")
+    execute_process(COMMAND "${WORK_ROOT}/standalone/${exe}"
+            WORKING_DIRECTORY "${WORK_ROOT}/standalone"
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0 OR NOT out STREQUAL "${expected}\n")
+        message(FATAL_ERROR "${exe} returned ${rc}, expected '${expected}', got '${out}'\n${err}")
+    endif()
+endfunction()
+
+function(check_export stem retained)
+    run_checked("disassemble ${stem}" "${RXDAS}" "${stem}")
+    string(FIND "${last_output}" "gcprobe.unused" found)
+    if((retained AND found EQUAL -1) OR (NOT retained AND NOT found EQUAL -1))
+        message(FATAL_ERROR "${stem} expected retention of gcprobe.unused = ${retained}")
+    endif()
+endfunction()
+
+if(DEFINED RXDAS)
+    set(b "${WORK_ROOT}/source/gcprobe")
+    set(c "${WORK_ROOT}/source/gcstatic")
+    set(dynamic "${WORK_ROOT}/source/gcdynamic")
+    set(program "${WORK_ROOT}/output/program")
+    file(WRITE "${b}.crexx" [=[options levelb
+namespace gcprobe expose unused
+main: procedure = .int
+  say "READY"
+  return 0
+unused: procedure = .int
+  return 73
+]=])
+    file(WRITE "${c}.rexx" "say 'READY'\n")
+    file(WRITE "${dynamic}.rexx" [=[interpret "say hidden() reverse('abc')"
+exit 0
+hidden:
+  return 'HIDDEN'
+]=])
+    foreach(flag IN ITEMS --gc-procs --no-gc-procs)
+        execute_process(COMMAND "${CREXX}" "${flag}" --noexec "${b}.crexx"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+        if(NOT rc EQUAL 2 OR NOT "${out}${err}" MATCHES "requires --native or --program")
+            message(FATAL_ERROR "${flag} missing mode diagnostic: ${rc} ${out}${err}")
+        endif()
+    endforeach()
+    run_checked("native Level B" "${CREXX}" --native --noexec "${b}.crexx")
+    check_standalone("${b}" "READY")
+    check_export("${b}_linked" FALSE)
+    file(SIZE "${b}${EXE_SUFFIX}" b_size)
+    run_checked("native opt out" "${CREXX}" --no-gc-procs --native --nocompile --noexec "${b}.crexx")
+    check_export("${b}_linked" TRUE)
+
+    run_checked("native Level C" "${CREXX}" --native --noexec "${c}.rexx")
+    check_standalone("${c}" "READY")
+    file(SIZE "${c}${EXE_SUFFIX}" c_size)
+    run_checked("static C image" "${RXDAS}" "${c}_linked")
+    string(TOLOWER "${last_output}" image)
+    if(NOT image MATCHES "llctarget[.]")
+        message(FATAL_ERROR "Static program did not exercise the promoted Level C runtime")
+    endif()
+    if(image MATCHES "llcdynamic[.]|rexxclassicbif_reverse|llctarget[.]parsesource")
+        message(FATAL_ERROR "Static program retained unused Classic or dynamic routines")
+    endif()
+    file(READ "${c}_linked.rxproviders" providers)
+    reject_text("stdout-only providers" "${providers}" "rxfs")
+    run_checked("unpruned Level C" "${CREXX}" --native --noexec --nocompile --no-gc-procs "${c}.rexx")
+    file(SIZE "${c}${EXE_SUFFIX}" full_size)
+    message(STATUS "Native bytes B=${b_size} C=${c_size} C_unpruned=${full_size}")
+    # Compare the excess over the same build's VM and Level B baseline.
+    # A fixed executable-size ceiling would also measure debug information.
+    math(EXPR saved "${full_size} - ${c_size}")
+    math(EXPR excess "${c_size} - ${b_size}")
+    if(saved LESS_EQUAL 0 OR saved LESS_EQUAL excess)
+        message(FATAL_ERROR "Expected pruning to close over half the native C to B size gap")
+    endif()
+
+    run_checked("library preserves exports" "${CREXX}" --library "${program}lib" "${b}.crexx")
+    check_export("${program}lib" TRUE)
+    set(args --program "${program}" "${b}.crexx" --native)
+    run_checked("native program" "${CREXX}" ${args})
+    check_export("${program}" FALSE)
+    check_export("${program}_linked" FALSE)
+    run_checked("native program opt out" "${CREXX}" ${args} --no-gc-procs)
+    require_text("program relink" "${last_output}" "BARRIER: link program")
+    require_text("native repack" "${last_output}" "PUBLISHED: native program")
+    reject_text("relink only" "${last_output}" "WAVE:")
+    check_export("${program}" TRUE)
+    check_export("${program}_linked" TRUE)
+    run_checked("repeat opt out" "${CREXX}" ${args} --no-gc-procs)
+    require_text("cached native" "${last_output}" "SKIP: native program current")
+    run_checked("program opt in" "${CREXX}" --program "${program}" "${b}.crexx" --gc-procs)
+    require_text("program relink" "${last_output}" "BARRIER: link program")
+    reject_text("relink only" "${last_output}" "WAVE:")
+    check_export("${program}" FALSE)
+
+    run_checked("native INTERPRET" "${CREXX}" --native --noexec "${dynamic}.rexx")
+    check_standalone("${dynamic}" "HIDDEN cba")
+    # The project snapshot compiler cannot compile INTERPRET. Supply the
+    # promoted Level C main's original object, before either project link.
+    set(member "${WORK_ROOT}/source/companion.crexx")
+    file(WRITE "${member}" "options levelb\nnamespace companion expose value\nvalue: procedure = .int\n  return 7\n")
+    run_checked("native project INTERPRET" "${CREXX}" --program "${program}dyn"
+            --native "${member}" -l "${dynamic}.rxbin")
+    check_standalone("${program}dyn" "HIDDEN cba")
+    return()
+endif()
 
 set(alpha "${WORK_ROOT}/source/projectalpha.crexx")
 set(beta "${WORK_ROOT}/source/projectbeta.crexx")
@@ -175,7 +284,9 @@ if(UNIX)
     file(MAKE_DIRECTORY "${copy_prefix}/bin")
     file(GLOB copy_inputs "${tool_bin}/*.rxbin" "${tool_bin}/*.rxplugin"
             "${tool_bin}/*.dylib" "${tool_bin}/*.so")
+    # Project dependency snapshots require the dispatcher's sibling compiler.
     file(COPY ${copy_inputs} "${CREXX}" "${tool_bin}/rxas" "${tool_bin}/rxlink"
+            "${tool_bin}/rxc-b" "${tool_bin}/rxc-legacy"
             DESTINATION "${copy_prefix}/bin")
     file(COPY_FILE "${tool_bin}/rxc" "${copy_prefix}/bin/rxc.real")
     file(WRITE "${copy_prefix}/bin/rxc" [=[#!/bin/sh

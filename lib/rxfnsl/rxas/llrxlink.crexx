@@ -1348,7 +1348,7 @@ proc_gc: class
   _proc_mod = .binary
   _proc_kind = .binary
   _proc_span = .binary
-  _proc_provider = .binary
+  _proc_provider = .binary /* export pid + 1, zero for native, -1 for dynamic invocation */
   _proc_func_meta = .binary
   _proc_exp_rec = .binary
   _proc_live = .binary
@@ -1623,6 +1623,7 @@ proc_gc: class
     bytes = .int; sym = .string; pname = .string; tname = .string; mname = .string
     key = .string; row = .binary; prow = .binary
     p_starts = .int[]; p_pids = .int[]; p_ords = .int[]; import_pids = .int[]; import_syms = .string[]
+    invoke_keys = .string[]
 
     _mod_count = mods.count()
     _pool_count = _pools.records(0)
@@ -1836,6 +1837,10 @@ proc_gc: class
         end
         else if tag = 20 then do
           _mod_has_provider[m+1] = 1
+          if llrxgraph..semantic_string(_pools,0,<at..u32>(20) row) == 'rxinvoke' then do
+            sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
+            invoke_keys[invoke_keys[0]+1] = 'MFF:' || m || ':' || select_symbol(sym)
+          end
         end
         else if tag = 21 then do
           pid = <at..u32>(20) row
@@ -1852,6 +1857,12 @@ proc_gc: class
     do i = 1 to import_pids[0]
       pid = import_pids[i]
       <packed..int>(pid) _proc_provider = lookup('EX:' || import_syms[i])
+    end
+    /* META_PROVIDER can precede its META_FUNC. Resolve the module-local
+       symbol after indexing both, without rooting unused declarations. */
+    do i = 1 to invoke_keys[0]
+      pid = lookup(invoke_keys[i]) - 1
+      if pid >= 0 then <packed..int>(pid) _proc_provider = -1
     end
     _native_addr_pid = lookup('EX:_rxsysb._native_address_execute')
 
@@ -2026,7 +2037,10 @@ proc_gc: class
     end
     else if pkind = 2 then do
       prov = <packed..int>(pid) _proc_provider
-      if prov > 0 then call mark_proc_live(prov - 1)
+      /* A live rxinvoke import permits runtime lookup by name, including
+         routines referenced only by an INTERPRET string. Keep the image. */
+      if prov < 0 then _bailout = 1
+      else if prov > 0 then call mark_proc_live(prov - 1)
       else call mark_native_import_types(m,pid)
     end
     return
@@ -2259,7 +2273,7 @@ proc_gc: class
     ar = .int; roles = .int; j = .int; role = .int; val = .int; tg = .int
     t_op = .int; last_op = .int; cells = .binary
     _q_head = 1
-    do while _q_head <= _q_tail
+    do while _q_head <= _q_tail & \_bailout
       g = _span_queue[_q_head]; _q_head = _q_head + 1
       m = _span_mod[g]; cells = mods.cellbytes(m); old_words = mods.wordcount(m)
       pc = _span_sw[g]; ew = _span_ew[g]; last_op = -1
