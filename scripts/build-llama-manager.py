@@ -75,6 +75,13 @@ def build(core, output):
         subprocess.run(command, cwd=work, env=env, check=True)
         built = work / ('crexx_llama' + suffix)
         subprocess.run([str(built), '--help'], check=True)
+        # Exercise the signal handler before the manager opens an installation.
+        rejected = subprocess.run([str(built), 'invalid-command'], cwd=work,
+                                  capture_output=True, text=True, timeout=30)
+        if (rejected.returncode != 1 or
+                'Unknown command: invalid-command' not in rejected.stdout or
+                'no backend change is committed' not in rejected.stdout):
+            raise RuntimeError('Native manager did not handle an invalid command')
         contract = work / 'fs_contract.crexx'
         shutil.copy2(ROOT / 'lib/plugins/fs/rxfs_test.crexx', contract)
         subprocess.run([command[0], str(contract)] + command[2:], cwd=work, env=env, check=True)

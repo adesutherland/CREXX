@@ -9,6 +9,7 @@
  * @example crexx-llama use cuda
  */
 options levelb
+import _rxsysb
 import rxfnsb
 import rxjson
 import rxhash
