@@ -8,7 +8,10 @@ PDOS-specific combined provider remain outside this increment.
 
 `platform/mainframe_command*` owns names, command policy, capabilities and
 result mapping. This plugin owns VM values, redirect callbacks and reference
-counts. Native parameter lists, linkage and text conversion remain in the SDK.
+counts. The provider finishes captured output on the same endpoint that
+received the records. A caller can pass its request by value, so draining
+only the caller's endpoint would lose the provider's buffered output.
+Native parameter lists, linkage and text conversion remain in the SDK.
 The shared VM initializer registers the static catalogue; the native compiler
 registers declaration metadata before imports. No constructor or dynamic
 library loader is required on the mainframe.

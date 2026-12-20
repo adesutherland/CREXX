@@ -130,6 +130,10 @@ METHODPROCEDURE(execute_environment) {
     crexx_command_execute(e->driver,e->name,text,n,&io,&result);
     free(text);
     if(output.failed) return;
+    /* execute receives a value argument. Drain the endpoint that received
+     * the records before this copy of the request goes out of scope. */
+    if ((requested & CREXX_COMMAND_CAPTURE_OUTPUT) &&
+        CALLMETHOD(output.endpoint,"rxsig1|finish|.void|",0,NULL,scratch)) return;
     SETINT(GETATTR(RETURN,RXVML_ADDRESS_RESPONSE_RC),result.rc);
     SETSTRING(GETATTR(RETURN,RXVML_ADDRESS_RESPONSE_CONDITION_NAME),
         result.condition==CREXX_COMMAND_ERROR ? "ERROR":result.condition==CREXX_COMMAND_FAILURE ? "FAILURE":"");
