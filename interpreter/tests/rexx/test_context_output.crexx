@@ -68,12 +68,14 @@ capture: procedure = .int
   expected = "prefix:first" || ('0d0a'x as .string) || "second"
   if output_text <> expected then return 7
   if error_text <> "prefix:stderr" then return 8
-  counts = .int[]; counts[1] = 0; counts[2] = 0
+  counts = .int[]; counts[1] = 0; counts[2] = 0; counts[3] = 0
   stream_text = "prefix:"
   stream = .addressredirect.output_stream(.flushcounter(reference counts,reference stream_text))
   status = _address("CONSOLE","chunks",.addressredirect.none(),stream,_redir2string(reference error_text))
   if status <> 0 | counts[1] <> 13 | counts[2] <> 13 then return 6
   if stream_text <> expected then return 9
+  /* Two explicit callback flushes and one flush when the adapter returns. */
+  if counts[3] <> 3 then return 10
   return 0
 
 crexxwrite: procedure = .int
@@ -106,4 +108,5 @@ flushcounter: class implements .addressbytestream
     _pending = ""
     counts = dereference _counts
     counts[2] = counts[1]
+    counts[3] = counts[3] + 1
     return

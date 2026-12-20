@@ -38,8 +38,14 @@ attribute order is part of the native VM bridge ABI in `interpreter/rxvml.c`.
 Keep the declarations in metadata name order, with the extension fields
 last. The C compiler sorts by name and the promoted Level B compiler uses
 declaration order. Both must produce the same slots for existing callers.
-The native trampolines borrow the request and expose the response so callback
-writes reach the caller. Registration accepts both the fully qualified
+The native trampolines borrow the request and expose the response. During
+command dispatch, copies of the request share the controller's output and
+error endpoints through borrowed byte streams. Every explicit flush reaches
+the endpoint. The dispatcher flushes on return if the provider has not
+flushed or has written more bytes since its last flush. The borrowed streams
+expire when the command returns.
+
+Registration accepts both the fully qualified
 environment type and the older short spelling. It invokes the provider once.
 Stem writeback uses an exposed destination. Pass an `.addressstem` variable
 to `_address_apply_response_stem` or the original `.addressrequest` variable
