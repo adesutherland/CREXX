@@ -33,6 +33,12 @@ Defer the default switch until Level G is qualified and CC-STEP-08 is
 reviewed. At that point prefer a single selection policy shared with
 `crexx`, retaining the direct compiler interface for scripts and editors.
 
+For Windows source compatibility, recognise CRLF as one physical line end
+in the bootstrap and promoted Level B scanners, preserving byte offsets,
+single CR, LF and semicolons. Check a continued optional argument and a
+multiline literal through both compilers and run the generated code. Verify
+the library bootstrap and installed product on MinGW and MSVC.
+
 ### Outcome, capabilities, platforms, delivery and exclusions
 
 Deliver the complete Release 1 compiler suite on macOS, Linux and Windows

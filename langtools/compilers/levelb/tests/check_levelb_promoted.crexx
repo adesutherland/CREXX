@@ -314,6 +314,24 @@ main: procedure = .int expose checks failures
   rc4n = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'d4_reg0_noopt',d4src,reference noopt_flags,out,diag)
   call record_check((rc4n = 0 & out == ('42:196608:83886080 42:196608:83886080 none 42:196608:83886080 1 0 -1' || nl)), 'd4_register0_views_flags_noopt', out || diag)
 
+  /* Exercise Windows source bytes even when the checkout uses LF. */
+  crlf = '0d0a'x
+  win_src = 'options levelb' || crlf || ,
+    'tables: procedure expose letters' || crlf || ,
+    '  constant letters = "4f"' || crlf || ,
+    '                     "4b"x as .binary' || crlf || ,
+    '  return' || crlf || ,
+    'pick: procedure = .int' || crlf || ,
+    '  arg x = .int, ,' || crlf || ,
+    '      ?y = .int' || crlf || ,
+    '  if ?y then return y' || crlf || ,
+    '  return x' || crlf || ,
+    'main: procedure = .int' || crlf || ,
+    '  say <blen>(letters) (<at..u8>(0) letters) (<at..u8>(1) letters) pick(1,42) pick(7)' || crlf || ,
+    '  return 0' || crlf
+  win_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'crlf',win_src,reference empty,out,diag)
+  call record_check((win_rc = 0 & out == ('2 79 75 42 7' || nl)), 'crlf_continuations', out || diag)
+
   /* D5: options levelb srcmap RXPP wire .srcstep and diagnostic mapping. */
   d5src = 'options levelb srcmap' || nl || ,
     '@"mapped_unit.rexx"@77l"say 42"@1+6{say 42@}' || nl

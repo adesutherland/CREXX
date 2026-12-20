@@ -202,6 +202,16 @@ int main(int argc, char *argv[]) {
             "/* Copyright René Jansen — UTF-8 comment pass-through */\n"
             "options levelb\n"
             "namespace bootreg\n"
+            /* A CRLF is one separator for literal lookahead and ARG continuation. */
+            "tables: procedure expose letters\r\n"
+            "  constant letters = '4f'\r\n"
+            "                     '4b'x as .binary\r\n"
+            "  return\r\n"
+            "pick: procedure = .int\r\n"
+            "  arg x = .int, ,\r\n"
+            "      ?y = .int\r\n"
+            "  if ?y then return y\r\n"
+            "  return x\r\n"
             "shape: interface\n"
             "  area: method = .int\n"
             "box: class implements .shape\n"
@@ -300,6 +310,7 @@ int main(int argc, char *argv[]) {
             "  fb = .flagbox(5, 65536, 16777216)\n"
             "  say fb.read_sum() opt_flag_peek(fb) opt_flag_peek() fb.read_sum()\n"
             "  say str_bool_check('1') str_bool_check('0') str_bool_check('abc')\n"
+            "  say <blen>(letters) (<at..u8>(0) letters) (<at..u8>(1) letters) pick(1,42) pick(7)\r\n"
             "  return 0\n";
 
         char *rxas_text;
@@ -376,7 +387,8 @@ int main(int argc, char *argv[]) {
              * 10 + 12 + 14 = 36
              * blen('§factory') = 9 bytes (0xC2=194, 0xA7=167 + 7 ASCII) -> "9 194 167"
              */
-            const char *expected = "81\n1127\n11 0\n26 1\n36\n36\n9 194 167\n1 0\nb_7=9\n16842757 16842757 -7 16842757\n1 0 -1\n";
+            const char *expected = "81\n1127\n11 0\n26 1\n36\n36\n9 194 167\n1 0\nb_7=9\n16842757 16842757 -7 16842757\n1 0 -1\n"
+                                   "2 79 75 42 7\n";
             /* Normalize CRLF on Windows if present */
             char norm[4096];
             size_t ni = 0, oi;

@@ -478,10 +478,12 @@ int rxc_boot_scan(RxcUnit *u) {
             continue;
         }
 
-        /* Clause terminators */
+        /* A continuation consumes one physical line end. Keep the original
+         * byte span so CRLF does not leave a second separator behind. */
         if (c == '\n' || c == '\r' || c == ';') {
-            raw_push(&raw, 4, at, at + 1u);
-            at++;
+            size_t start = at++;
+            if (c == '\r' && at < len && s[at] == '\n') at++;
+            raw_push(&raw, 4, start, at);
             continue;
         }
 

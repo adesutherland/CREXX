@@ -42,7 +42,6 @@ scan: lexer input utf8
   idstart: charset = unicode.gc.L | '_' | '!' | '#' | '$' | '@'
   idcont: charset = idstart | digit | '?'
   hspace: charset = unicode.gc.Zs | U+0009 | U+000B | U+000C
-  newline: charset = U+000A | U+000D
   sq: charset = scalar except (U+000A | U+000D | "'")
   dq: charset = scalar except (U+000A | U+000D | '"')
   ascii_name: pattern = ascii_start ascii_cont*
@@ -57,7 +56,7 @@ scan: lexer input utf8
   type.literal: rule = "." qualified then emit typename
   single.literal: rule = "'" (sq | "''")* "'" then emit string
   double.literal: rule = '"' (dq | '""')* '"' then emit string
-  terminator: rule = (newline | ";") then emit separator
+  terminator: rule = U+000D U+000A | U+000D | U+000A | ";" then emit separator
   paren: rule = "(" then emit opening
   endparen: rule = ")" then emit closing
   index.start: rule = "[" then emit subscript
