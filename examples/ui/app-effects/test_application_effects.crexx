@@ -25,6 +25,7 @@ completion: procedure = .uimessage
   arg request = .uimessage, name = .string, body = .uipayload
   return .uimessage(name, body, request.target(), "event", request.request_id(), request.session_id())
 
+main: procedure = .int
 graph_caps = .uicapabilities()
 call graph_caps.enable("graph.repository")
 graph = make_graph_application_session("graph-effects", graph_caps)
@@ -159,4 +160,4 @@ call check(pos("Turn: 2", label(absent_map, "state")) > 0, "map continues withou
 call check(pos("unsupported_capability", label(absent_map, "repository-status")) > 0, "map capability fallback")
 call absent_map.close()
 say "PASS: independent graph and map application effects"
-exit 0
+return 0

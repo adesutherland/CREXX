@@ -24,6 +24,9 @@ crexx_add_rexx_opt_matrix(
 )
 
 enable_testing()
+set_tests_properties(strings_test_noopt strings_test_opt PROPERTIES
+        PASS_REGULAR_EXPRESSION "STRING_PLUGIN_OK"
+        FAIL_REGULAR_EXPRESSION "PANIC:|CMake Error")
 crexx_label_smoke_tests(strings_test_noopt)
 
 crexx_install_targets(_strings)
