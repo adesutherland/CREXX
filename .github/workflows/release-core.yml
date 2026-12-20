@@ -60,7 +60,9 @@ jobs:
     needs: configurations
     name: Core ${{ matrix.platform }} (${{ matrix.toolchain }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # A cold MinGW build still needs to exercise the extracted ZIP and
+    # transfer its verified inputs after smoke and compact-mode tests.
+    timeout-minutes: ${{ matrix.toolchain == 'mingw' && 240 || 120 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.configurations.outputs.matrix) }}
