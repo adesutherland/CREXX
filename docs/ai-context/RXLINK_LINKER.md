@@ -109,6 +109,21 @@ matching `META_FUNC` signatures. `rxlink` rejects the same callable when inputs
 associate it with different stable providers, return types, or argument
 signatures. Requiring-module provenance is retained for diagnostics.
 
+An indirect factory call can require a native provider even when the image
+has no local implementation of the requested interface. The compiler emits
+the native factory imports beside the caller. For each live factory query,
+`--gc-procs` keeps this module's imported native factories with the requested
+selector. A default query selects `§factory` and a named query selects
+`§factory.name`. The return type alone cannot identify the implemented
+interface. The same query in another module has its own candidates. A second
+link must preserve both the provider and its required or optional status.
+
+A native factory may also call methods on object arguments. For a live
+query with an imported factory or matcher, or no exact provider in the image,
+keep the dispatch methods of the argument types, including inherited methods
+and implementations from instantiated subtypes. Unrelated types and dead
+queries do not acquire this obligation.
+
 Use `-p requirements-file`, or `PROVIDERS requirements-file` in a control file,
 to write the packaging projection without loading native code. Each row records
 whether the dependency is `required` (`.provider` / `.provider.required`;
@@ -301,6 +316,14 @@ supplied 80-byte sealed identity (`RXTB` magic/version, active graph digest,
 callable ID, descriptor digest, and required adapter slot) before execution,
 rejecting stale, malformed, or unresealed placeholder bindings rather than
 falling back to procedure-name dispatch.
+
+Procedure collection follows the live binding into the
+[executor](../../interpreter/rxvmexecutor.c) as well as the explicit calls
+in bytecode. Task work needs the channel decoder, task context factory and
+channel encoder. A bound method can need receiver decoding. Object arguments
+and results can require additional channel conversions. Preserve candidate
+factories when an unqualified lookup would otherwise lose its ambiguity.
+An unused task binding alone does not retain those procedures.
 
 ### Release 1 cross-module inlining
 

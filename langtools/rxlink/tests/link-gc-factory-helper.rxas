@@ -1,0 +1,13 @@
+/* Same selector as main, with a different optional native implementation. */
+.globals=0
+helper() .locals=3 .expose=helper.entry
+   .meta "helper.entry"="b" ".int" helper() ""
+   load r1,1
+   load r2,1
+   setflags r2,768
+   resolvefactory r0,"rxsig1|sample.ticket..from|.sample..ticket|id=.int",r1
+   dcall r0,r0,r1
+   ret 0
+make() .expose=beta.blue.§factory.from
+   .meta "beta.blue.§factory.from"="b" ".beta..blue" make() "id=.int"
+   .meta "beta.blue.§factory.from"=".provider.optional" "blue"

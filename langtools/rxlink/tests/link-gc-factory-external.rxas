@@ -1,0 +1,7 @@
+/* The same native factory can be bound from a separate provider module. */
+.meta "sample.external"="b" ".unknown" .class
+.meta "sample.external"="sample.driver" .implements
+.globals=0
+make() .expose=sample.external.§factory
+   .meta "sample.external.§factory"="b" ".sample..external" make() "config=.sample..contract"
+   .meta "sample.external.§factory"=".provider" "external"

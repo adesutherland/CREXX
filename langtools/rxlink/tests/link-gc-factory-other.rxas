@@ -1,0 +1,24 @@
+/* This module is live but only its default selector is reachable. */
+.globals=0
+other() .locals=2 .expose=other.entry
+   .meta "other.entry"="b" ".int" other() ""
+   load r1,0
+   resolvefactory r0,"rxsig1|sample.ticket|.sample..ticket|",r1
+   dcall r0,r0,r1
+   ret 0
+dead() .locals=3
+   load r1,1
+   load r2,3
+   setflags r2,768
+   resolvefactory r0,"rxsig1|sample.ticket..from|.sample..ticket|id=.int",r1
+   dcall r0,r0,r1
+   ret 0
+default_ticket() .expose=sample.ticket_impl.§factory
+   .meta "sample.ticket_impl.§factory"="b" ".sample..ticket_impl" default_ticket() ""
+   .meta "sample.ticket_impl.§factory"=".provider" "sample_native"
+make() .expose=third.grape.§factory.from
+   .meta "third.grape.§factory.from"="b" ".third..grape" make() "id=.int"
+   .meta "third.grape.§factory.from"=".provider" "dead_peer"
+unused() .expose=sample.unused
+   .meta "sample.unused"="b" ".int" unused() ""
+   .meta "sample.unused"=".provider" "unused_plain"

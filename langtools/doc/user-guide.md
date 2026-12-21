@@ -3627,6 +3627,11 @@ subsequent link. These controls are independent. `-s` (or `--strip`) strips
 source and TRACE metadata; `-h` / `--help` and `-v` / `--version` print CLI
 help and version information.
 
+For native packaging, a live indirect factory call keeps matching provider
+imports in the calling module. A live task also keeps the support procedures
+that the VM looks up during execution. Check the `-p` output after the last
+link and run the relocated program through task completion and shutdown.
+
 Use repeated `-r selector` options to select explicit roots, `-m path` to
 write a link map and `-p path` for native-provider packaging requirements.
 A control file supports `INPUT`, `ROOT`, `INCLUDE`, `OMIT`, `OUTPUT`,

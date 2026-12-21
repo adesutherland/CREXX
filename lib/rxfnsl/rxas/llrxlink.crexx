@@ -1388,6 +1388,7 @@ proc_gc: class
   _type_needed = .int[]
   _type_inst = .int[]
   _type_sub_inst = .int[]
+  _callback_type = .int[]; _callback_dispatch = .int[]
   _type_super_head = .int[]; _super_tid = .int[]; _super_next = .int[]; _super_nodes = .int
 
   _mgroups = .int
@@ -1623,7 +1624,7 @@ proc_gc: class
     bytes = .int; sym = .string; pname = .string; tname = .string; mname = .string
     key = .string; row = .binary; prow = .binary
     p_starts = .int[]; p_pids = .int[]; p_ords = .int[]; import_pids = .int[]; import_syms = .string[]
-    invoke_keys = .string[]
+    invoke_keys = .string[]; factory_at = .int; func_key = .int
 
     _mod_count = mods.count()
     _pool_count = _pools.records(0)
@@ -1651,6 +1652,7 @@ proc_gc: class
     if _type_count > 0 then do
       _type_needed[_type_count] = 0; _type_inst[_type_count] = 0
       _type_sub_inst[_type_count] = 0; _type_super_head[_type_count] = 0
+      _callback_type[_type_count] = 0; _callback_dispatch[_type_count] = 0
       _disp_owner_head[_type_count] = 0
     end
     if _member_count > 0 then _member_group[_member_count] = 0
@@ -1682,6 +1684,7 @@ proc_gc: class
         _super_tid[_super_nodes] = tid
         _super_next[_super_nodes] = _type_super_head[i+1]
         _type_super_head[i+1] = _super_nodes
+        call append_key('SUB:' || tid,i+1)
       end
     end
 
@@ -1837,9 +1840,19 @@ proc_gc: class
         end
         else if tag = 20 then do
           _mod_has_provider[m+1] = 1
+          sym = select_symbol(llrxgraph..semantic_string(_pools,0,<at..u32>(16) row))
           if llrxgraph..semantic_string(_pools,0,<at..u32>(20) row) == 'rxinvoke' then do
-            sym = llrxgraph..semantic_string(_pools,0,<at..u32>(16) row)
-            invoke_keys[invoke_keys[0]+1] = 'MFF:' || m || ':' || select_symbol(sym)
+            invoke_keys[invoke_keys[0]+1] = 'MFF:' || m || ':' || sym
+          end
+          else do
+            /* An imported native factory has no implements edge until its
+             * provider loads. Both compilers emit the candidates beside
+             * the caller. Store stable key IDs since META_FUNC may follow. */
+            factory_at = lastpos('.§factory',sym)
+            if factory_at > 1 then do
+              func_key = _idx.locate('MFF:' || m || ':' || sym,1)
+              call append_key('NF:' || m || ':' || substr(sym,factory_at),func_key)
+            end
           end
         end
         else if tag = 21 then do
@@ -2099,6 +2112,7 @@ proc_gc: class
     if _type_inst[tid+1] then return
     _type_inst[tid+1] = 1
     call mark_type_needed(tid)
+    if _callback_type[tid+1] then call mark_callback_dispatch(tid)
     node = _disp_owner_head[tid+1]
     do while node > 0
       d = node - 1
@@ -2140,11 +2154,82 @@ proc_gc: class
     call mark_mgroup_id_queried(_member_group[mid+1])
     return
 
+  /* CALLMETHODX can select a method on an object passed to a native
+   * factory without a corresponding resolvemethod in the caller. Follow
+   * only this receiver's dispatch and inherited implementations. */
+  mark_callback_dispatch: method = .void
+    arg tid = .int
+    node = .int
+    if _callback_dispatch[tid+1] then return
+    _callback_dispatch[tid+1] = 1
+    call mark_type_needed(tid)
+    node = _disp_owner_head[tid+1]
+    do while node > 0
+      call mark_callable_live(_graph.field(7,node-1,3))
+      node = _disp_owner_next[node]
+    end
+    node = _type_super_head[tid+1]
+    do while node > 0
+      call mark_callback_dispatch(_super_tid[node])
+      node = _super_next[node]
+    end
+    return
+
+  /* The factory query and the concrete instantiation may arrive in
+   * either order. Record the demand without instantiating dead subtypes. */
+  mark_callback_type: method = .void
+    arg tid = .int
+    node = .int
+    if _callback_type[tid+1] then return
+    _callback_type[tid+1] = 1
+    if _type_inst[tid+1] then call mark_callback_dispatch(tid)
+    node = _idx.first(_idx.locate('SUB:' || tid,0))
+    do while node > 0
+      call mark_callback_type(_idx.item(node)-1)
+      node = _idx.following(node)
+    end
+    return
+
+  mark_factory_callbacks: method = .void
+    arg mid = .int
+    first = .int; i = .int; tid = .int; kind = .int
+    if lookup('CB:' || mid) then return
+    call store_key('CB:' || mid,1)
+    first = _graph.field(2,mid,4)
+    do i = first to first + _graph.field(2,mid,5) - 1
+      tid = _graph.field(3,i,1)
+      kind = _graph.field(1,tid,3)
+      if kind <> 2 & kind <> 3 then iterate
+      call mark_callback_dispatch(tid)
+      call mark_callback_type(tid)
+    end
+    return
+
   mark_factory_queried: method = .void
-    arg fid = .int
+    arg m = .int, fid = .int
     constant NONE = 4294967295
     iface = .int; mid = .int; id = .int; node = .int; p = .int; mname = .string; mcall = .int
+    suffix = .string; pid = .int; slot = .int
     if fid < 0 | fid >= _factory_count then return
+    /* Graph IDs are image-wide. Each caller module still owns its native
+     * candidates, whose concrete return types do not identify the interface. */
+    if _mod_has_provider[m+1] then do
+      mid = _graph.field(8,fid,2)
+      mname = _graph.string_bytes(_graph.field(2,mid,1)) as .string
+      suffix = '.§factory'
+      if mname \== '*' then suffix = suffix || '.' || select_symbol(mname)
+      id = _idx.locate('NF:' || m || ':' || suffix,0)
+      if id > 0 then call mark_factory_callbacks(mid)
+      if id > 0 then if _idx.value(id) = 0 then do
+        call _idx.store(id,1)
+        node = _idx.first(id)
+        do while node > 0
+          pid = _idx.value(_idx.item(node)) - 1
+          if pid >= 0 then if (<at..u8>(pid) _proc_kind) = 2 then call mark_proc_live(pid)
+          node = _idx.following(node)
+        end
+      end
+    end
     if _factory_queried[fid+1] then return
     _factory_queried[fid+1] = 1
     iface = _graph.field(8,fid,1); mid = _graph.field(8,fid,2)
@@ -2152,6 +2237,9 @@ proc_gc: class
     id = _idx.locate('FP:' || iface || ':' || mid,0)
     node = _idx.first(id)
     if node = 0 & mid >= 0 & mid < _member_count then do
+      /* No bound provider for this signature. A later LOADMODULE can
+       * supply the implementation even with no local native imports. */
+      call mark_factory_callbacks(mid)
       mname = _graph.string_bytes(_graph.field(2,mid,1)) as .string
       id = _idx.locate('FPN:' || iface || ':' || mname,0)
       node = _idx.first(id)
@@ -2159,10 +2247,103 @@ proc_gc: class
     do while node > 0
       p = _idx.item(node) - 1
       call mark_type_instantiated(_graph.field(9,p,3))
-      call mark_callable_live(_graph.field(9,p,4))
-      mcall = _graph.field(9,p,5)
-      if mcall <> NONE then call mark_callable_live(mcall)
+      /* Table 9 can name an imported factory or matcher supplied by a
+       * different module. Either can call back with the same arguments. */
+      do slot = 4 to 5
+        mcall = _graph.field(9,p,slot)
+        if mcall = NONE then iterate
+        if _graph.field(6,mcall,6) = 1 then call mark_factory_callbacks(mid)
+        call mark_callable_live(mcall)
+      end
       node = _idx.following(node)
+    end
+    return
+
+  /* RXTB names the target and optional adapter. rxvmexecutor.c also
+   * resolves support callables by name, outside the instruction stream. */
+  mark_task_callable: method = .void
+    arg sym = .string
+    cid = .int
+    cid = llrxgraph..wire_find(_graph,6,sym)
+    if cid < 0 then return
+    call mark_callable_live(cid)
+    call mark_owner_prefix_instantiated(sym)
+    return
+
+  mark_task_argument: method = .void
+    arg typ = .string, owner = .string
+    suffix = .string; sym = .string; leaf = .string; prefix = .string
+    cid = .int; node = .int; id = .int
+    if typ == '.int' | typ == '.boolean' | typ == '.string' | typ == '.binary' then return
+    call mark_task_callable('concurrency.channelvalue_impl.§factory.from_encoded')
+    if typ == '.channelvalue' | typ == 'concurrency.channelvalue' then return
+    suffix = '.§factory.from_channel'
+    if left(typ,1) == '.' then typ = left(owner,lastpos('.',owner)) || substr(typ,2)
+    sym = typ || suffix
+    cid = llrxgraph..wire_find(_graph,6,sym)
+    if cid >= 0 then if _callable_pid[cid+1] > 0 then do
+      call mark_callable_live(cid)
+      call mark_owner_prefix_instantiated(sym)
+      return
+    end
+    /* executor_find_bound_factory_for_type falls back to a unique leaf.
+     * Keep all matches so pruning cannot turn ambiguity into success.
+     * Build this index only on the first exact miss for a live task. */
+    leaf = substr(typ,lastpos('.',typ)+1)
+    if \lookup('TF_READY') then do
+      call store_key('TF_READY',1)
+      do cid = 0 to _callable_count - 1
+        _work = _work + 1
+        sym = _graph.string_bytes(_graph.field(6,cid,1)) as .string
+        if right(sym,length(suffix)) \== suffix then iterate
+        prefix = left(sym,length(sym)-length(suffix))
+        call append_key('TF:' || substr(prefix,lastpos('.',prefix)+1),cid+1)
+      end
+    end
+    id = _idx.locate('TF:' || leaf,0); node = _idx.first(id)
+    do while node > 0
+      cid = _idx.item(node) - 1
+      call mark_callable_live(cid)
+      call mark_owner_prefix_instantiated(_graph.string_bytes(_graph.field(6,cid,1)) as .string)
+      node = _idx.following(node)
+    end
+    return
+
+  mark_task_support: method = .void
+    arg t_idx = .int
+    constant NONE = 4294967295
+    cid = .int; mid = .int; tid = .int; first = .int; i = .int
+    descriptor = .string; name = .string; result = .string; args = .string; owner = .string
+    types = .string[]; flags = .int[]
+    if _task_kind[t_idx] = 3 then do
+      call mark_task_callable('concurrency.channelvalue_impl.§factory.from_encoded')
+      call mark_task_callable('concurrency.taskcontext_impl.§factory.new')
+      call mark_task_callable('concurrency.channelvalue_impl.encode')
+      return
+    end
+    if _task_kind[t_idx] = 2 & _task_aux_cid[t_idx] > 0 then ,
+      call mark_task_callable('concurrency.channelvalue_impl.§factory.from_encoded')
+    cid = _task_callee_cid[t_idx]
+    descriptor = _graph.string_bytes(_graph.field(6,cid,2)) as .string
+    if \llrxgraph..parse_signature(descriptor,name,result,args,types,flags) then return
+    /* Results use the descriptor. Parameters use the bound member when
+     * present, otherwise the callable signature, just as in the executor. */
+    if result \== '.void' & result \== '.int' & result \== '.boolean' & result \== '.string' & result \== '.binary' then do
+      call mark_task_callable(changestr('..',substr(result,2),'.') || '.to_channel')
+      call mark_task_callable('concurrency.channelvalue_impl.encode')
+    end
+    tid = _graph.field(6,cid,3)
+    if tid <> NONE then owner = _graph.string_bytes(_graph.field(1,tid,1)) as .string
+    mid = _graph.field(6,cid,4)
+    if mid = NONE then do i = 1 to types[0]
+      call mark_task_argument(gc_normalize_type(types[i]),owner)
+    end
+    else do
+      first = _graph.field(2,mid,4)
+      do i = first to first + _graph.field(2,mid,5) - 1
+        tid = _graph.field(3,i,1)
+        call mark_task_argument(_graph.string_bytes(_graph.field(1,tid,1)) as .string,owner)
+      end
     end
     return
 
@@ -2182,6 +2363,7 @@ proc_gc: class
       node = _idx.following(node)
     end
     call mark_callable_live(_task_callee_cid[t_idx])
+    call mark_task_support(t_idx)
     if _task_aux_cid[t_idx] > 0 then do
       aux_cid = _task_aux_cid[t_idx] - 1
       call mark_callable_live(aux_cid)
@@ -2307,7 +2489,7 @@ proc_gc: class
               when 4 then call mark_type_instantiated(val)
               when 5 then call mark_type_needed(val)
               when 6 then call mark_member_queried(val)
-              when 7 then call mark_factory_queried(val)
+              when 7 then call mark_factory_queried(m,val)
               otherwise nop
             end
           end

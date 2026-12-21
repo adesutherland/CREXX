@@ -1,0 +1,46 @@
+/* A late-loaded RXPA factory can call back into the supplied object by
+ * method name. Both classes are instantiated, but only options escapes
+ * through a reachable factory's interface argument. Neither method has
+ * a Rexx call site. */
+.meta "sample.contract"="b" ".unknown" .interface
+.meta "sample.contract"="method" "has_text" ".boolean" "key=.string" .member
+.meta "sample.options"="b" ".unknown" .class
+.meta "sample.options"="sample.contract" .implements
+.meta "sample.other"="b" ".unknown" .class
+.meta "sample.driver"="b" ".unknown" .interface
+.meta "sample.driver"="factory" "*" ".sample..driver" "config=.sample..contract" .member
+.meta "sample.unused"="b" ".unknown" .interface
+.meta "sample.unused"="factory" "*" ".sample..unused" "config=.sample..other" .member
+.globals=0
+
+main() .locals=4
+   setattrs r3,1
+   objtype r3,"sample.other"
+   load r1,1
+   setattrs r2,1
+   objtype r2,"sample.options"
+   setflags r2,256
+   resolvefactory r0,"rxsig1|sample.driver|.sample..driver|config=.sample..contract",r1
+   dcall r0,r0,r1
+   ret 0
+
+dead() .locals=3
+   load r1,1
+   setattrs r2,1
+   objtype r2,"sample.other"
+   setflags r2,256
+   resolvefactory r0,"rxsig1|sample.unused|.sample..unused|config=.sample..other",r1
+   dcall r0,r0,r1
+   ret 0
+
+§sample.options.has_text() .locals=2 .expose=sample.options.has_text
+   .meta "sample.options.has_text"="b" ".boolean" §sample.options.has_text() "key=.string"
+   .meta "sample.options.has_text.§this"="b" ".options" a1
+   ret 1
+   .meta "sample.options.has_text.§this"
+
+§sample.other.has_text() .locals=2 .expose=sample.other.has_text
+   .meta "sample.other.has_text"="b" ".boolean" §sample.other.has_text() "key=.string"
+   .meta "sample.other.has_text.§this"="b" ".other" a1
+   ret 0
+   .meta "sample.other.has_text.§this"

@@ -1,0 +1,50 @@
+/* The two RXTB relocation masks are the independent task.procedure and
+ * task.box.foo vectors in ts_llrxgraph.crexx. No ordinary call refers to
+ * the support procedures. Only retaining typed() needs channel conversion. */
+.globals=0
+.meta "task.box"="b" ".unknown" .class
+main() .locals=1
+   load r0,0xec546c232b1146a04abea7c53aaae18d274e479bedf248ce1af1884d4177bac24c34ccc34bb1a6002a1e07a59a4a41ed87ee273b0d52282eba9128ade1175a622c942c63eb5106608afe67057aea214d
+   ret r0
+typed() .locals=1 .expose=task.typed
+   .meta "task.typed"="b" ".binary" typed() ""
+   load r0,0x312099d93dd63bf08d37a9441a7ab92361e8aba13094565c31a9e8c447b946d9914039395d76db50ed970924ba9a1943c148cb01d03436bc91c94824e7d9a679f1e0d999fd967b304d7769845a3a79e3
+   ret r0
+primitive() .locals=0
+   .meta "task.procedure"="b" ".int" primitive() "n=.int"
+   .task "task.procedure" procedure
+   ret 0
+method() .locals=0
+   .meta "task.box.foo"="b" ".task..answer" method() "x=.input,y=.concurrency..channelvalue,z=.item"
+   .task "task.box.foo" method
+   ret 0
+receiver() .locals=0
+   .meta "task.box.§factory.from_channel"="b" ".task..box" receiver() "v=.channelvalue"
+   ret 0
+input() .locals=0
+   .meta "task.input.§factory.from_channel"="b" ".task..input" input() "v=.channelvalue"
+   ret 0
+decoy() .locals=0
+   .meta "other.input.§factory.from_channel"="b" ".other..input" decoy() "v=.channelvalue"
+   ret 0
+channel() .locals=0
+   .meta "concurrency.channelvalue.§factory.from_channel"="b" ".concurrency..channelvalue" channel() "v=.channelvalue"
+   ret 0
+first() .locals=0
+   .meta "first.item.§factory.from_channel"="b" ".first..item" first() "v=.channelvalue"
+   ret 0
+second() .locals=0
+   .meta "second.item.§factory.from_channel"="b" ".second..item" second() "v=.channelvalue"
+   ret 0
+answer() .locals=0
+   .meta "task.answer.to_channel"="b" ".channelvalue" answer() ""
+   ret 0
+decoder() .locals=0
+   .meta "concurrency.channelvalue_impl.§factory.from_encoded"="b" ".channelvalue" decoder() "v=.binary"
+   ret 0
+encoder() .locals=0
+   .meta "concurrency.channelvalue_impl.encode"="b" ".binary" encoder() ""
+   ret 0
+context() .locals=0
+   .meta "concurrency.taskcontext_impl.§factory.new"="b" ".taskcontext" context() ""
+   ret 0

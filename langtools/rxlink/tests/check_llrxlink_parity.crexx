@@ -2019,6 +2019,76 @@ check_gc_invoke: procedure = .void
   end
   return
 
+/* A selector shared across modules must retain each caller's native
+   candidates. Project and native links must agree on the exact provider
+   set, including optionality and provenance, and drop unreachable imports. */
+check_gc_native_factory: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  stem = .string; linked = .string; nl = .string; tab = .string
+  argv = .string[]; ignored = .string; pass = .int; expected = .string; projected = .string
+  stems = .string[]; i = .int
+  call arrayappend stems, 'link-gc-factory-main'
+  call arrayappend stems, 'link-gc-factory-helper'
+  call arrayappend stems, 'link-gc-factory-other'
+  do i = 1 to stems[0]
+    stem = stems[i]
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+  end
+
+  nl = '0a'x; tab = '09'x
+  expected = 'CREXX-RXPA-REQUIREMENTS 1' || nl || ,
+    'required' || tab || 'amber' || tab || 'alpha.amber.§factory.from' || tab || '.alpha..amber' || tab || 'id=.int' || tab || stems[1] || nl || ,
+    'optional' || tab || 'blue' || tab || 'beta.blue.§factory.from' || tab || '.beta..blue' || tab || 'id=.int' || tab || stems[2] || nl || ,
+    'required' || tab || 'sample_native' || tab || 'sample.ticket_impl.§factory' || tab || '.sample..ticket_impl' || tab || tab || stems[3] || nl
+  do pass = 1 to 2
+    linked = 'gc_native_factory' || pass
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-p'; call arrayappend argv, linked || '.prov'
+    call arrayappend argv, '-o'; call arrayappend argv, linked
+    do i = 1 to stems[0]
+      call arrayappend argv, stems[i]
+    end
+    ignored = run_cmd(argv, gc_dir)
+    projected = read_text(gc_dir || '/' || linked || '.prov')
+    call assert_true(projected == expected, linked || ' incorrect native factory requirements: ' || projected)
+    call arraydrop stems
+    call arrayappend stems, linked
+  end
+  return
+
+check_gc_factory_callback: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  bound = .int; stem = .string; linked = .string
+  /* First link the caller alone for LOADMODULE, then supply the native
+     factory in a separate module. The callback duty is the same. */
+  do bound = 0 to 1
+    if bound then stem = 'external'
+    else stem = 'callback'
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, 'gc_' || stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/link-gc-factory-' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+    linked = 'gc_' || stem || '_linked'
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-o'; call arrayappend argv, linked; call arrayappend argv, 'gc_callback'
+    if bound then call arrayappend argv, 'gc_external'
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, linked, gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('.expose=sample.external.§factory', disasm) > 0) = bound, linked || ' wrong native binding')
+    call assert_true(pos('.expose=sample.options.has_text', disasm) > 0, linked || ' lost its object callback')
+    call assert_true(pos('sample.other.has_text', disasm) = 0, linked || ' retained an unrelated callback')
+  end
+  return
+
 check_gc_procs: procedure = .void
   arg tools = .toolset, work = .string
   producer = .llrxi1capsule..service()
@@ -2036,6 +2106,8 @@ check_gc_procs: procedure = .void
   gc_dir = work || '/gc_procs'
   call assert_true(rxfs..mkdir(gc_dir) = 0, 'mkdir gc_procs')
   call check_gc_invoke tools, gc_dir
+  call check_gc_native_factory tools, gc_dir
+  call check_gc_factory_callback tools, gc_dir
   lib_bytes = readbinary(work || '/bin/library.rxbin')
   call assert_true(writebinary(gc_dir || '/library.rxbin', lib_bytes) = <blen>(lib_bytes), 'copy library.rxbin for gc_procs')
 

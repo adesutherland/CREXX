@@ -1,0 +1,22 @@
+/* Native declarations carry no local IMPLEMENTS edge. The provider and
+ * signature can arrive in either order. Only the named factory is live. */
+.globals=0
+helper() .expose=helper.entry
+   .meta "helper.entry"="b" ".int" helper() ""
+other() .expose=other.entry
+   .meta "other.entry"="b" ".int" other() ""
+main() .locals=3
+   load r1,1
+   load r2,2
+   setflags r2,768
+   resolvefactory r0,"rxsig1|sample.ticket..from|.sample..ticket|id=.int",r1
+   dcall r0,r0,r1
+   call r0,helper()
+   call r0,other()
+   ret 0
+make() .expose=alpha.amber.§factory.from
+   .meta "alpha.amber.§factory.from"=".provider" "amber"
+   .meta "alpha.amber.§factory.from"="b" ".alpha..amber" make() "id=.int"
+dead() .expose=alpha.amber.§factory
+   .meta "alpha.amber.§factory"="b" ".alpha..amber" dead() ""
+   .meta "alpha.amber.§factory"=".provider" "dead_default"

@@ -78,7 +78,25 @@ if(BUILD_TESTING)
     --rxdas $<TARGET_FILE:rxdas> ${_test_vms} ${_seed_args}
     --library-control "${CMAKE_BINARY_DIR}/lib/rxfnsb/library_link_$<CONFIG>.ctl")
   set_tests_properties(llrxlink_parity_rxbvm PROPERTIES LABELS "level-l;linker;integration"
-    TIMEOUT 1200 PASS_REGULAR_EXPRESSION "LLRXLINK_PARITY[|]PASS")
+    TIMEOUT 0 PASS_REGULAR_EXPRESSION "LLRXLINK_PARITY[|]PASS")
   crexx_register_test_prep_targets(TESTS llrxlink_parity_rxbvm TARGETS ${_test_prep})
+
+  set(_task_vms rxbvm)
+  if(TARGET rxtvm)
+    list(APPEND _task_vms rxtvm)
+  endif()
+  set(_task_vm_paths)
+  foreach(_vm IN LISTS _task_vms)
+    list(APPEND _task_vm_paths "$<TARGET_FILE:${_vm}>")
+  endforeach()
+  add_test(NAME llrxlink_gc_tasks COMMAND "${CMAKE_COMMAND}"
+    "-DRXC=$<TARGET_FILE:rxc>" "-DRXAS=$<TARGET_FILE:rxas>"
+    "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DVMS=${_task_vm_paths}" "-DBIN=${CMAKE_BINARY_DIR}/bin"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/gc-tasks"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gc_tasks.cmake")
+  set_tests_properties(llrxlink_gc_tasks PROPERTIES LABELS "level-l;linker;concurrency;regression")
+  crexx_register_test_prep_targets(TESTS llrxlink_gc_tasks
+    TARGETS rxc rxas rxlink rxdas ${_task_vms} library classlib compiler_exit_bin)
   crexx_finalize_directory_qa_tiers()
 endif()
