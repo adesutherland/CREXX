@@ -255,7 +255,7 @@ class Checks:
                 ('moves', '12\n'), ('typed', '1\ntwo\n3\n4\n'), ('arity', '0\n1\n2\n3\n4\n5\n'),
                 ('checked', '42\ndivision\noverflow\n'), ('alias', '14\n14\n'),
                 ('chain', '10\n'), ('recursive', '4\n'), ('method', '42\n43\n'),
-                ('context', '12 0 1 2\n1\n2\n'), ('optional-expose', '12\n12\n42\n')):
+                ('context', '12 0 1 2\n2\n2\n'), ('optional-expose', '12\n12\n42\n')):
             name = 'inline' if stem.startswith('inline-') else stem
             text = self.compile(HERE / (name + '.crexx'), stem, optimise=stem not in ('inline-off', 'arity', 'typed'))
             main = body(text, 'main')
@@ -272,11 +272,11 @@ class Checks:
                     require(not re.search(r'(?im)^\s*(?:link|unlink|copy)\s', main), main)
                     match(main, r'^\s*iadd\s+(r\d+),\s*\1,\s*2\s*$')
             elif name == 'context':
-                match(main, r'^\s*numeng\s+12,\s*2,\s*2\b')
+                match(main, r'^\s*numeng\s+12,\s*2,\s*1\b')
                 match(main, r'^\s*call\s+\w+,\s*readsettings\(\)')
                 helper = body(text, 'readsettings')
                 require(not re.search(r'(?im)^\s*(?:numsci|numeng|setnumdgts|setnumcas)\b', helper), helper)
-                for instruction, value in (('setnumfuz', 0), ('setnumfrm', 1), ('setnumstd', 1)):
+                for instruction, value in (('setnumfuz', 0), ('setnumfrm', 1), ('setnumstd', 2)):
                     match(helper, rf'^\s*{instruction}\s+{value}\s*$')
             elif name == 'optional-expose':
                 match(text, r'\.meta.*"expose \?x=\.int"')

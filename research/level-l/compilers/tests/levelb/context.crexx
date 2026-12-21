@@ -2,7 +2,7 @@ options levelb numeric_classic
 namespace modes
 main: procedure = .int
   numeric digits 12 fuzz 2 form engineering
-  numeric case upper standard classic
+  numeric case upper standard common
   say readsettings()
   fuzz = .int
   assembler getnumfuz fuzz
