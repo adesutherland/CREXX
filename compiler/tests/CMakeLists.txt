@@ -125,7 +125,7 @@ endif()
     function(add_crexx_syntax_highlight_test NAME SOURCE_FILE)
         set(options)
         set(oneValueArgs)
-        set(multiValueArgs MUST_MATCH MUST_NOT_MATCH)
+        set(multiValueArgs MUST_MATCH MUST_NOT_MATCH IMPORTS)
         cmake_parse_arguments(HL "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
         set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${NAME}.cmake")
@@ -135,9 +135,25 @@ endif()
         set(HIGHLIGHT_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/highlighting/${NAME}")
         string(APPEND SCRIPT_CONTENT "file(MAKE_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\")\n")
 
+        set(parser "$<TARGET_FILE:rxc>")
+        if(HL_IMPORTS)
+            # The editor searches beside rxc. Scanning every linked tool in
+            # bin can exhaust parser_tester's ten seconds before it returns
+            # any syntax. Use the actual compiler with the declared imports.
+            set(parser_dir "${HIGHLIGHT_WORK_DIR}/${CREXX_TEST_CONFIG_DIR}bin")
+            set(parser "${parser_dir}/$<TARGET_FILE_NAME:rxc>")
+            string(APPEND SCRIPT_CONTENT
+                   "file(MAKE_DIRECTORY \"${parser_dir}\")\n"
+                   "file(COPY_FILE \"$<TARGET_FILE:rxc>\" \"${parser}\" ONLY_IF_DIFFERENT)\n")
+            foreach(module IN LISTS HL_IMPORTS)
+                string(APPEND SCRIPT_CONTENT
+                       "file(COPY_FILE \"${CMAKE_BINARY_DIR}/bin/${module}.rxbin\" \"${parser_dir}/${module}.rxbin\" ONLY_IF_DIFFERENT)\n")
+            endforeach()
+        endif()
+
         string(APPEND SCRIPT_CONTENT
                "execute_process(\n"
-               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:rxc>\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
+               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"${parser}\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
                "    WORKING_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\"\n"
                "    OUTPUT_VARIABLE out\n"
                "    ERROR_VARIABLE err\n"
@@ -4702,6 +4718,7 @@ if (ENABLE_PARSER_MODE)
     add_crexx_syntax_highlight_test(
             syntaxhighlight_trace_keywords
             ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/syntaxhighlight_trace_keywords.crexx
+            IMPORTS library rxcexits rxfnsc
             MUST_MATCH
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=5, sev=48, text=\"trace\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"off\""
@@ -9849,6 +9866,9 @@ if(ENABLE_PARSER_MODE)
     crexx_register_test_prep_targets(
             TESTS rxc_help_syntaxhighlight syntaxhighlight_trace_keywords
             TARGETS parser_tester)
+    crexx_register_test_prep_targets(
+            TESTS syntaxhighlight_trace_keywords
+            TARGETS compiler_exit_bin)
     crexx_register_test_prep_targets(
             TESTS source_semantics
             TARGETS test_source_semantics library compiler_exit_bin)
