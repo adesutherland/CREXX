@@ -413,11 +413,13 @@ run_parity_suite: procedure = .void
   call assert_true ensure_dir(imports) = 0, 'cannot create scratch imports directory'
   call copy_binary_file tools.build() || '/bin/library.rxbin', imports || '/library.rxbin'
 
+  /* The image contains only main and intabs. EXIT would also need the
+   * separate Level B runtime module that supplies _rxsysb._exit. */
   prog_src = 'options levelb' || nl || ,
     'import rxfnsb' || nl || ,
     'box = .Counter(5)' || nl || ,
     'say box.plus(intabs(-7))' || nl || ,
-    'exit 0' || nl || nl || ,
+    'return 0' || nl || nl || ,
     'Counter: class' || nl || ,
     '  value = .int' || nl || ,
     '  *: factory' || nl || ,

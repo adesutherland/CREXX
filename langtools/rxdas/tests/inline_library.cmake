@@ -122,9 +122,10 @@ main() .locals=3
     ret 0
 ]=])
 run_at("${work}" "${RXAS}" -n consumer)
-# The IBM-1047 codec normalizes the encoding name with two Level B functions.
-# Its full runtime package also ships the Unicode core under test.
-run_at("${work}" "${RXLINK}" -r strip -r changestr -m support.map -o support "${LIBRARY}")
+# The codec uses strip and changestr for encoding names. Normalization
+# uses upper for the form name and binary helpers for its buffers. The
+# full runtime would supply another copy of the Unicode core under test.
+run_at("${work}" "${RXLINK}" -r strip -r changestr -r binary -r upper -m support.map -o support "${LIBRARY}")
 file(READ "${work}/support.map" support_map)
 foreach(name IN LISTS names)
   if(support_map MATCHES "\n  ${name}([.]rxas)? from ")
