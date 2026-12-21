@@ -55,6 +55,11 @@ producer is not proof that the current source can bootstrap itself.
    the staged launchers and archives. Reject absent or inconsistent evidence.
    Keep normal local Forge, runtime JIT and WebAssembly target selection
    unchanged. Require installed execution on a separate runner.
+6. Publish each qualified platform independently. Verify that the first
+   eligible publisher can run while a slower host is still building. A
+   missing transfer must leave that profile unpublished. Require all five
+   verified results before the development snapshot and check same-revision
+   reuse under step 4.
 
 ### QA-01 — Separate host launchers from the generator source identity
 

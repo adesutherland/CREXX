@@ -45,7 +45,7 @@ jobs:
       display_version: ${{ steps.metadata.outputs.display_version }}
       release_name: ${{ steps.metadata.outputs.release_name }}
       matrix: ${{ steps.matrix.outputs.matrix }}
-      core_matrix: ${{ steps.matrix.outputs.core_matrix }}
+      core_jobs: ${{ steps.matrix.outputs.core_jobs }}
 
     steps:
       - name: Checkout version file
@@ -140,23 +140,26 @@ jobs:
       asset_tag: ${{ github.event_name == 'create' && github.ref_name || (github.ref == 'refs/heads/develop' && 'dev-snapshot' || 'ci') }}
       required: false
 
-  build:
-    permissions:
+  # A matrix-wide needs edge would stall all package uploads on the last
+  # platform. Use one selected row per job and keep their steps identical.
+  core-linux:
+    needs: version
+    if: >-
+      (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
+      fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] != null
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['linux-x64'] }}
+    env:
+      CREXX_QA_PROFILE: linux-x86_64
+    permissions: &qa_reader
       contents: read
       packages: read
       attestations: read
-    env:
-      CREXX_QA_PROFILE: ${{ matrix.platform == 'linux' && 'linux-x86_64' || matrix.platform == 'windows' && 'windows-msvc' || matrix.core_platform }}
-    name: ${{ matrix.name }}
-    needs: version
-    if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.version.outputs.core_matrix) }}
-
-    steps:
+    outputs: &qa_transfer
+      artifact: ${{ steps.qa_transfer.outputs.artifact-id }}
+    steps: &core_steps
       - name: Checkout
         uses: actions/checkout@v5
         with:
@@ -559,6 +562,7 @@ jobs:
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
       - name: Transfer QA inputs to the publisher
+        id: qa_transfer
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v7
         with:
@@ -874,6 +878,51 @@ jobs:
             security delete-keychain "$APPLE_SIGNING_KEYCHAIN" || true
           fi
 
+  core-mac-arm:
+    needs: version
+    if: >-
+      (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
+      fromJSON(needs.version.outputs.core_jobs || '{}')['macos-arm64'] != null
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['macos-arm64'] }}
+    env:
+      CREXX_QA_PROFILE: macos-arm64
+    permissions: *qa_reader
+    outputs: *qa_transfer
+    steps: *core_steps
+
+  core-mac-intel:
+    needs: version
+    if: >-
+      (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
+      fromJSON(needs.version.outputs.core_jobs || '{}')['macos-x86_64'] != null
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['macos-x86_64'] }}
+    env:
+      CREXX_QA_PROFILE: macos-x86_64
+    permissions: *qa_reader
+    outputs: *qa_transfer
+    steps: *core_steps
+
+  core-msvc:
+    needs: version
+    if: >-
+      (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
+      fromJSON(needs.version.outputs.core_jobs || '{}')['windows-x64'] != null
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['windows-x64'] }}
+    env:
+      CREXX_QA_PROFILE: windows-msvc
+    permissions: *qa_reader
+    outputs: *qa_transfer
+    steps: *core_steps
+
   mingw-core:
     permissions:
       contents: read
@@ -889,7 +938,11 @@ jobs:
 
   llama:
     name: Plugin ${{ matrix.name }}
-    needs: [version, build, mingw-core]
+    needs: [version, core-linux, core-mac-arm, core-mac-intel, core-msvc, mingw-core]
+    # Manual single-host runs intentionally skip every unselected core.
+    if: >-
+      !cancelled() && needs.version.result == 'success' && needs.mingw-core.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ${{ matrix.os }}
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -1515,44 +1568,41 @@ jobs:
             cmake --build "$build" --target qa-legacy-rxc --parallel 2
           fi
 
-  qa-generations:
-    name: Opt-in compiler generations
+  # Keep the attestation signer in build.yml and writers off the build
+  # hosts. Only one of each pair of producers runs for a given event.
+  # A completed transfer survives a later SDK or installer failure.
+  generations-linux:
+    name: Opt-in compiler generations on linux-x86_64
     if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
-    permissions:
-      contents: read
-      packages: read
-      attestations: read
+    permissions: *qa_reader
     uses: ./.github/workflows/qa-generations.yml
     with:
+      profile: linux-x86_64
+      runner: ubuntu-24.04
       fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
       require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
 
-  # Each artifact is staged only after its own smoke and consumer checks.
-  # A failed sibling must not discard qualified packages on another host.
-  # Snapshot publication below still requires the entire matrix to pass.
-  qa-packages:
-    name: Verify GitHub Packages on ${{ matrix.profile }}
-    needs: [build, mingw-core, qa-generations]
+  publish-linux:
+    name: Verify GitHub Packages on linux-x86_64
+    needs: [core-linux, generations-linux]
     if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && (needs.build.result == 'success' || needs.build.result == 'failure')) ||
-       (github.event_name == 'workflow_dispatch' && inputs.lane != 'qa-generations-reuse' &&
-        (needs.qa-generations.result == 'success' || needs.qa-generations.result == 'failure')))
+      !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && (needs.core-linux.result == 'success' || needs.core-linux.outputs.artifact != '')) ||
+       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh') &&
+        needs.generations-linux.result == 'success'))
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        profile: [linux-x86_64, macos-arm64, macos-x86_64, windows-msvc, windows-mingw]
-    permissions:
+    env:
+      PROFILE: linux-x86_64
+    permissions: &qa_writer
       contents: read
       packages: write
       id-token: write
       attestations: write
-    steps:
+    steps: &publish_steps
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ github.event_name == 'push' && 'qa-inputs' || 'qa-generations' }}-${{ matrix.profile }}
+          name: ${{ github.event_name == 'push' && 'qa-inputs' || 'qa-generations' }}-${{ env.PROFILE }}
           path: ${{ github.workspace }}/qa-inputs
       - name: Attest only newly built archives
         if: hashFiles('qa-inputs/*.tar.gz') != ''
@@ -1563,13 +1613,113 @@ jobs:
         uses: ./.github/actions/qa-package
         with:
           operation: publish
-          profile: ${{ matrix.profile }}
+          profile: ${{ env.PROFILE }}
           kind: >-
             ${{ github.event_name == 'push' &&
-              format('dependencies bootstrap toolchain-g0 libraries native forge product {0}', (matrix.profile == 'linux-x86_64' || matrix.profile == 'macos-arm64') && 'fixtures' || '') ||
-              (matrix.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
+              format('dependencies bootstrap toolchain-g0 libraries native forge product {0}', (env.PROFILE == 'linux-x86_64' || env.PROFILE == 'macos-arm64') && 'fixtures' || '') ||
+              (env.PROFILE == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
           destination: ${{ github.workspace }}/qa-inputs
           token: ${{ github.token }}
+
+  generations-mac-arm:
+    name: Opt-in compiler generations on macos-arm64
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
+    permissions: *qa_reader
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      profile: macos-arm64
+      runner: macos-15
+      fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
+      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
+
+  publish-mac-arm:
+    name: Verify GitHub Packages on macos-arm64
+    needs: [core-mac-arm, generations-mac-arm]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && (needs.core-mac-arm.result == 'success' || needs.core-mac-arm.outputs.artifact != '')) ||
+       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh') &&
+        needs.generations-mac-arm.result == 'success'))
+    runs-on: ubuntu-24.04
+    env:
+      PROFILE: macos-arm64
+    permissions: *qa_writer
+    steps: *publish_steps
+
+  generations-mac-intel:
+    name: Opt-in compiler generations on macos-x86_64
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
+    permissions: *qa_reader
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      profile: macos-x86_64
+      runner: macos-15-intel
+      fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
+      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
+
+  publish-mac-intel:
+    name: Verify GitHub Packages on macos-x86_64
+    needs: [core-mac-intel, generations-mac-intel]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && (needs.core-mac-intel.result == 'success' || needs.core-mac-intel.outputs.artifact != '')) ||
+       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh') &&
+        needs.generations-mac-intel.result == 'success'))
+    runs-on: ubuntu-24.04
+    env:
+      PROFILE: macos-x86_64
+    permissions: *qa_writer
+    steps: *publish_steps
+
+  generations-msvc:
+    name: Opt-in compiler generations on windows-msvc
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
+    permissions: *qa_reader
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      profile: windows-msvc
+      runner: windows-2025
+      fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
+      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
+
+  publish-msvc:
+    name: Verify GitHub Packages on windows-msvc
+    needs: [core-msvc, generations-msvc]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && (needs.core-msvc.result == 'success' || needs.core-msvc.outputs.artifact != '')) ||
+       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh') &&
+        needs.generations-msvc.result == 'success'))
+    runs-on: ubuntu-24.04
+    env:
+      PROFILE: windows-msvc
+    permissions: *qa_writer
+    steps: *publish_steps
+
+  generations-mingw:
+    name: Opt-in compiler generations on windows-mingw
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.lane, 'qa-generations')
+    permissions: *qa_reader
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      profile: windows-mingw
+      runner: windows-2025
+      fresh: ${{ inputs.lane == 'qa-generations-fresh' }}
+      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
+
+  publish-mingw:
+    name: Verify GitHub Packages on windows-mingw
+    needs: [mingw-core, generations-mingw]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/develop' &&
+      ((github.event_name == 'push' && needs.mingw-core.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh') &&
+        needs.generations-mingw.result == 'success'))
+    runs-on: ubuntu-24.04
+    env:
+      PROFILE: windows-mingw
+    permissions: *qa_writer
+    steps: *publish_steps
 
   qa-reuse:
     name: Require package hits on ${{ matrix.profile }}
@@ -1732,7 +1882,10 @@ jobs:
     name: Create GitHub Release
     runs-on: ubuntu-24.04
     needs:
-      - build
+      - core-linux
+      - core-mac-arm
+      - core-mac-intel
+      - core-msvc
       - llama
       - mingw-core
       - comprehensive
@@ -1740,7 +1893,11 @@ jobs:
       - documents
     if: >-
       always() && !cancelled() &&
-      needs.version.result == 'success' && needs.build.result == 'success' &&
+      needs.version.result == 'success' &&
+      needs.core-linux.result == 'success' &&
+      needs.core-mac-arm.result == 'success' &&
+      needs.core-mac-intel.result == 'success' &&
+      needs.core-msvc.result == 'success' &&
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
       needs.comprehensive.result == 'success' &&
       github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')
@@ -1884,18 +2041,34 @@ jobs:
     name: Publish Dev Snapshot
     runs-on: ubuntu-24.04
     needs:
-      - build
+      - core-linux
+      - core-mac-arm
+      - core-mac-intel
+      - core-msvc
       - llama
       - mingw-core
       - optimizer-parity
-      - qa-packages
+      - publish-linux
+      - publish-mac-arm
+      - publish-mac-intel
+      - publish-msvc
+      - publish-mingw
       - version
       - documents
     if: >-
       always() && !cancelled() &&
-      needs.version.result == 'success' && needs.build.result == 'success' &&
+      needs.version.result == 'success' &&
+      needs.core-linux.result == 'success' &&
+      needs.core-mac-arm.result == 'success' &&
+      needs.core-mac-intel.result == 'success' &&
+      needs.core-msvc.result == 'success' &&
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
-      needs.optimizer-parity.result == 'success' && needs.qa-packages.result == 'success' &&
+      needs.optimizer-parity.result == 'success' &&
+      needs.publish-linux.result == 'success' &&
+      needs.publish-mac-arm.result == 'success' &&
+      needs.publish-mac-intel.result == 'success' &&
+      needs.publish-msvc.result == 'success' &&
+      needs.publish-mingw.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/develop'
     permissions:
       contents: write

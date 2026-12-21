@@ -40,11 +40,16 @@ def cores_for(matrix):
     return dict(include=list(cores.values()))
 
 
+def core_jobs(matrix):
+    """Keep a distinct dependency edge from each publisher to its host."""
+    return {row['core_platform']: {'include': [row]} for row in cores_for(matrix)['include']}
+
+
 if __name__ == '__main__':
     selected = select(os.environ.get('CREXX_CANDIDATE_LANE', 'base'),
                       os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'])
     encoded = json.dumps(selected, separators=(',', ':'))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
         f.write('matrix=' + encoded + '\n')
-        f.write('core_matrix=' + json.dumps(cores_for(selected), separators=(',', ':')) + '\n')
+        f.write('core_jobs=' + json.dumps(core_jobs(selected), separators=(',', ':')) + '\n')
     print(encoded)

@@ -95,6 +95,21 @@ repository-linked GitHub Packages on Linux x64, Apple ARM64, Intel macOS,
 Windows MSVC and Windows MinGW. Each row below has its own source key for
 each host. Use snapshot and release downloads for distribution.
 
+Each platform transfers its inputs after its own smoke, archive and
+consumer checks. Its Ubuntu publisher starts when that host job finishes,
+independently of the other four hosts. Windows MSVC and MinGW have
+separate publishers. A failure before transfer leaves that host without
+new inputs. A later SDK or installer failure preserves a completed
+transfer. Opt-in compiler generation builds use the same per-host rule.
+Only the publisher has write access to GitHub Packages. It signs in
+`build.yml` and verifies each package by reading it back.
+
+The development snapshot still requires all five hosts, their five
+publisher results, the plugin builds and optimizer parity. A successful
+package upload alone cannot qualify a snapshot. After changing these
+dependencies, compare producer and publisher timestamps on a push, then
+run `qa-reuse` on the same revision to verify all 37 production inputs.
+
 | Package | Contents and rebuild boundary |
 | --- | --- |
 | `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |

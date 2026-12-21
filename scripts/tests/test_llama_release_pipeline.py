@@ -367,6 +367,57 @@ class MatrixTests(unittest.TestCase):
             if row['platform'] == 'windows' and row['cuda']:
                 self.assertEqual(row['toolchain'], 'msvc')
 
+    def test_publisher_jobs_are_isolated_by_profile(self):
+        # Check the actual job edges as well as the platform selector.
+        import re
+        workflow = (SCRIPTS.parent / '.github/workflows/build.yml').read_text()
+        parts = re.split(r'^  ([a-z][-a-z0-9]+):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
+        jobs = dict(zip(parts[1::2], parts[2::2]))
+        profiles = {
+            'linux': ('linux-x64', 'linux-x86_64', 'ubuntu-24.04'),
+            'mac-arm': ('macos-arm64', 'macos-arm64', 'macos-15'),
+            'mac-intel': ('macos-x86_64', 'macos-x86_64', 'macos-15-intel'),
+            'msvc': ('windows-x64', 'windows-msvc', 'windows-2025'),
+            'mingw': ('windows-mingw', 'windows-mingw', 'windows-2025'),
+        }
+        self.assertEqual({name for name in jobs if name.startswith('publish-')},
+                         {'publish-' + host for host in profiles})
+        for host, (platform, profile, runner) in profiles.items():
+            core = 'mingw-core' if host == 'mingw' else 'core-' + host
+            gen = 'generations-' + host
+            publish = 'publish-' + host
+            with self.subTest(profile=profile):
+                self.assertIn('profile: ' + profile + '\n', jobs[gen])
+                self.assertIn('runner: ' + runner + '\n', jobs[gen])
+                self.assertNotIn('packages: write', jobs[core] + jobs[gen])
+                if host != 'mingw':
+                    self.assertIn('CREXX_QA_PROFILE: ' + profile + '\n', jobs[core])
+                    self.assertIn("fromJSON(needs.version.outputs.core_jobs)['" + platform + "']", jobs[core])
+                    self.assertIn("needs." + core + ".outputs.artifact != ''", jobs[publish])
+                self.assertIn(f'needs: [{core}, {gen}]\n', jobs[publish])
+                self.assertIn('PROFILE: ' + profile + '\n', jobs[publish])
+                self.assertIn("!cancelled() && github.ref == 'refs/heads/develop'", jobs[publish])
+                self.assertIn("github.event_name == 'push'", jobs[publish])
+                self.assertIn("needs." + gen + ".result == 'success'", jobs[publish])
+                self.assertNotIn('qa-generations-reuse', jobs[publish])
+                for gate in (core, publish):
+                    self.assertIn('      - ' + gate + '\n', jobs['dev-snapshot'])
+                    self.assertIn("needs." + gate + ".result == 'success'", jobs['dev-snapshot'])
+        self.assertEqual(workflow.count('uses: actions/attest-build-provenance@'), 1)
+        self.assertEqual(workflow.count('steps: *publish_steps'), 4)
+        self.assertEqual(workflow.count('steps: *core_steps'), 3)
+
+    def test_each_selected_core_has_its_own_single_row(self):
+        for lane in ('all', 'base', 'cuda', 'linux', 'windows', 'macos-arm64',
+                     'macos-intel', 'linux-cuda', 'windows-cuda'):
+            with self.subTest(lane=lane):
+                matrix_in = matrix.select(lane, 'workflow_dispatch', 'refs/heads/develop')
+                jobs = matrix.core_jobs(matrix_in)
+                self.assertEqual(set(jobs), {row['core_platform'] for row in matrix_in['include']})
+                for platform, selection in jobs.items():
+                    self.assertEqual(len(selection['include']), 1)
+                    self.assertEqual(selection['include'][0]['core_platform'], platform)
+
     def test_core_matrix_is_shared_and_has_no_gpu_build_flags(self):
         providers = matrix.select('all', 'push', 'refs/heads/develop')
         cores = matrix.cores_for(providers)['include']
