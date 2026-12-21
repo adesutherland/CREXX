@@ -52,6 +52,13 @@ def run(script, *args):
     subprocess.run([sys.executable, HERE / script, *args], check=True)
 
 
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def host_kind(relative):
     name = Path(relative).name.removesuffix(".exe")
     if name in {"rxc-b", "rxas", "rxlink", "rxdas", "rxlang", "crexx-contract",
@@ -80,9 +87,7 @@ def prove_isa(build, parts, packages=None):
     # Check the actual wrapper outputs before binding the installed (possibly
     # signed or relocated) launchers. A cached wrapper input must have passed
     # the same target check as a locally generated object.
-    spec = importlib.util.spec_from_file_location("qa_package", HERE / "qa-package.py")
-    package = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(package)
+    package = load_script("qa-package")
     if not package.portable("forge"):
         return
     names = {"llrxas-launcher-forge": "rxas", "llrxlink-launcher-forge": "rxlink",
@@ -191,20 +196,52 @@ def partition(build, core, installed, parts, packages):
         copy(obj, forge / "objects" / obj.name)
     write(forge / "forge.json", {name: digest(forge / name) for name in files(forge)})
     prove_isa(build, parts, packages)
-    if "fixtures" in kinds() and not (packages and (packages / "fixtures").is_dir()):
-        run("qa-fixtures.py", "collect", "--build", build, "--output", parts / "fixtures")
+
+
+def verify_fixture_libraries(packages, present):
+    # Transport authenticates each archive separately. Bind the images to the
+    # exact providers that will be assembled into the runtime prefix.
+    if not {"bootstrap", "toolchain-g0", "libraries"} <= present:
+        raise ValueError("incomplete VM provider inputs")
+    fixtures = packages / "fixtures"
+    recorded = json.loads((fixtures / "fixtures.json").read_text(encoding="utf-8")).get("libraries")
+    host = json.loads((packages / "toolchain-g0/host.json").read_text(encoding="utf-8"))["files"]
+    expected = {}
+    for name in load_script("qa-fixtures").LIBRARIES:
+        if host_kind(name) == "toolchain-g0":
+            # The fixture donor includes copies of the host library and exits.
+            if host.get(name) != digest(fixtures / name):
+                raise ValueError(f"incompatible fixture {name}")
+            expected[name] = host[name]
+        else:
+            expected[name] = digest(packages / "libraries" / name)
+    if recorded != expected:
+        raise ValueError("incompatible fixture library inventory")
+
+
+def usable_packages(packages, require=False):
+    present = {kind for kind in BASE + ("fixtures",) if packages and (packages / kind).is_dir()}
+    if require and not present.issuperset(kinds()):
+        raise ValueError(f"missing packages {sorted(set(kinds()) - present)}")
+    if "fixtures" in present:
+        try:
+            verify_fixture_libraries(packages, present)
+        except (OSError, ValueError) as error:
+            if require:
+                raise
+            print(f"Skipping VM fixtures: {error}", flush=True)
+            present.remove("fixtures")
+    return present
 
 
 def compose(packages, output, require=False):
-    present = {kind for kind in BASE + ("fixtures",) if (packages / kind).is_dir()}
-    if require and not present.issuperset(kinds()):
-        raise ValueError(f"missing packages {sorted(set(kinds()) - present)}")
+    present = usable_packages(packages, require)
     output.mkdir(parents=True, exist_ok=False)
     for kind in ("dependencies", "forge", "fixtures"):
         if kind in present:
             shutil.copytree(packages / kind, output / kind)
     if "bootstrap" not in present:
-        return
+        return present
     layers = ["bootstrap"]
     if "toolchain-g0" in present:
         layers.append("toolchain-g0")
@@ -241,16 +278,12 @@ def compose(packages, output, require=False):
     records = [f"SHA256={hashes[rel]}  {rel}" for rel in sorted(hashes)]
     (host / "bootstrap.manifest").write_bytes(("\n".join(header + records) + "\n").encode())
     if len(layers) == 1:
-        return
-    if "fixtures" in present:
-        for name in ("library.rxbin", "rxcexits.rxbin"):
-            if digest(host / "bin" / name) != digest(output / "fixtures/bin" / name):
-                raise ValueError(f"incompatible fixture {name}")
+        return present
     if "libraries" in present:
         copy(packages / "libraries" / C_COMMAND, output / C_COMMAND)
         if (packages / "libraries" / G_MEMBERS).is_dir():
             shutil.copytree(packages / "libraries" / G_MEMBERS, output / G_MEMBERS)
-        full = {"product", "native"} <= present
+        full = {"product", "native", "forge"} <= present
         prefix = output / ("product" if full else "libraries")
         for kind in layers + ["libraries"] + (["native", "forge"] if full else []):
             for rel in files(packages / kind / "bin"):
@@ -261,6 +294,17 @@ def compose(packages, output, require=False):
         run("qa-installed.py", host, "--bootstrap")
         run("qa-installed.py", output / "product", "--books-only")
         print("Verified restored packages and consumers:", " ".join(kinds()), flush=True)
+    return present
+
+
+def report_hits(present):
+    if "QA_DIGESTS" not in os.environ:
+        return
+    restored = json.loads(os.environ["QA_DIGESTS"] or "{}")
+    digests = {kind: sha for kind, sha in restored.items() if kind in present}
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
+        print("hits=" + " ".join(digests), file=stream)
+        print("digests=" + json.dumps(digests, separators=(",", ":")), file=stream)
 
 
 def collect(build, core, output, packages):
@@ -272,7 +316,10 @@ def collect(build, core, output, packages):
         (output / "parser-revision").write_text(parser + "\n")
     else:
         os.environ["CREXX_QA_DSL_REVISION"] = "disabled"
-    hits = [kind for kind in kinds() if packages and (packages / kind).is_dir()]
+    # Collection receives the original read-only restore directory, including
+    # any incompatible fixtures omitted from the composed prefix.
+    present = usable_packages(packages)
+    hits = [kind for kind in kinds() if kind in present]
     write(output / "selection.json", {"reused": hits, "built": sorted(set(kinds()) - set(hits))})
     if len(hits) == len(kinds()):
         with tempfile.TemporaryDirectory(prefix="qa-verify-") as tmp:
@@ -284,6 +331,8 @@ def collect(build, core, output, packages):
         subprocess.run(["cmake", "--install", build, "--component", "bootstrap",
                         "--prefix", installed], check=True, stdout=subprocess.DEVNULL)
         partition(build, core, installed, work / "parts", packages)
+        if "fixtures" in kinds() and "fixtures" not in hits:
+            run("qa-fixtures.py", "collect", "--build", build, "--output", work / "parts/fixtures")
         for kind in kinds():
             if kind in hits:
                 shutil.copytree(packages / kind, work / "restored" / kind)
@@ -310,4 +359,4 @@ if __name__ == "__main__":
     if args.action == "collect":
         collect(args.build, args.core, args.output, args.packages)
     else:
-        compose(args.packages, args.output, args.require)
+        report_hits(compose(args.packages, args.output, args.require))

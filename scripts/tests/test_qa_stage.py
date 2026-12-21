@@ -28,18 +28,40 @@ class Staging(unittest.TestCase):
         self.parts = self.root / "inputs"
         self.layer("bootstrap", "bin/rxc")
 
-    def layer(self, kind, path):
+    def layer(self, kind, *paths):
         root = self.parts / kind
-        stage.write(root / path, kind)
+        for path in paths:
+            stage.write(root / path, kind)
         stage.write(root / "host.json", {"header": ["FORMAT=1", "RXBIN=008"],
-                                         "files": {path: stage.digest(root / path)}})
+                                         "files": {path: stage.digest(root / path) for path in paths}})
 
     def foundation(self):
-        self.layer("toolchain-g0", "bin/library.rxbin")
+        self.layer("toolchain-g0", "bin/library.rxbin", "bin/rxcexits.rxbin")
         stage.write(self.parts / "toolchain-g0/langtools/stage1-levelb/rxc-b-linked.rxbin", "G0")
         for item in ("L1", "L2"):
             stage.write(self.parts / "toolchain-g0" / item / "llsyntax.rxas", "fixed")
         stage.write(self.parts / "toolchain-g0/stage0/bin/library.rxbin", "private")
+
+    def vm_inputs(self):
+        self.foundation()
+        images = {}
+        for name in ("bin/library.rxbin", "bin/rxcexits.rxbin"):
+            stage.write(self.parts / "fixtures" / name, "toolchain-g0")
+            images[name] = stage.digest(self.parts / "toolchain-g0" / name)
+        for name in ("bin/classlib.rxbin", "bin/rxfnsg.rxbin"):
+            stage.write(self.parts / "libraries" / name, name)
+            images[name] = stage.digest(self.parts / "libraries" / name)
+        stage.write(self.parts / "libraries" / stage.C_COMMAND, "command")
+        stage.write(self.parts / "fixtures/fixtures.json", {"libraries": images})
+        return images
+
+    def complete_inputs(self):
+        images = self.vm_inputs()
+        self.layer("product", "bin/rxc-c")
+        stage.write(self.parts / "native/bin/rxvm", "native")
+        stage.write(self.parts / "forge/bin/librxstdlib_forge.a", "archive")
+        stage.write(self.parts / "dependencies/bin/lemon", "generator")
+        return images
 
     def test_partial_host(self):
         stage.compose(self.parts, self.out)
@@ -115,11 +137,87 @@ class Staging(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "converge"):
             stage.compose(self.parts, self.out)
 
+    def test_product_prefix_requires_forge_but_keeps_partial_libraries(self):
+        self.vm_inputs()
+        self.layer("product", "bin/rxc-c")
+        stage.write(self.parts / "native/bin/rxvm", "native")
+        stage.compose(self.parts, self.out)
+        self.assertFalse((self.out / "product").exists())
+        self.assertTrue((self.out / "libraries/bin/classlib.rxbin").is_file())
+        self.assertTrue((self.out / "host/bin/rxc-c").is_file())
+        stage.write(self.parts / "forge/bin/librxstdlib_forge.a", "archive")
+        complete = self.root / "complete"
+        stage.compose(self.parts, complete)
+        for name in ("rxc", "library.rxbin", "classlib.rxbin", "rxvm", "rxc-c", "librxstdlib_forge.a"):
+            self.assertTrue((complete / "product/bin" / name).is_file(), name)
+
+    def test_vm_only_hits_retain_order_and_all_four_runtime_digests(self):
+        images = self.vm_inputs()
+        hits = stage.compose(self.parts, self.out)
+        for name, sha in images.items():
+            self.assertEqual(stage.digest(self.out / "libraries" / name), sha)
+        self.assertTrue((self.out / "fixtures/fixtures.json").is_file())
+        restored = {"bootstrap": "b", "toolchain-g0": "g", "libraries": "l", "fixtures": "f"}
+        output = self.root / "outputs"
+        with patch.dict(os.environ, QA_DIGESTS=json.dumps(restored), GITHUB_OUTPUT=str(output)):
+            stage.report_hits(hits)
+        self.assertEqual(output.read_text().splitlines(), [
+            "hits=bootstrap toolchain-g0 libraries fixtures",
+            'digests={"bootstrap":"b","toolchain-g0":"g","libraries":"l","fixtures":"f"}'])
+
+    @patch.dict(os.environ, CREXX_QA_PROFILE="linux-x86_64")
     def test_reject_mixed_fixture(self):
-        self.foundation()
+        self.complete_inputs()
         stage.write(self.parts / "fixtures/bin/library.rxbin", "other")
         with self.assertRaisesRegex(ValueError, "incompatible fixture"):
-            stage.compose(self.parts, self.out)
+            stage.compose(self.parts, self.out, require=True)
+
+    @patch.dict(os.environ, CREXX_QA_PROFILE="macos-arm64")
+    def test_incompatible_runtime_digest_only_invalidates_fixtures(self):
+        images = self.complete_inputs()
+        manifest = self.parts / "fixtures/fixtures.json"
+        for name in images:
+            with self.subTest(image=name):
+                stage.write(manifest, {"libraries": {**images, name: "0" * 64}})
+                with self.assertRaisesRegex(ValueError, "incompatible fixture"):
+                    stage.compose(self.parts, self.out, require=True)
+                target = self.out / name
+                self.assertEqual(stage.compose(self.parts, target), set(stage.BASE))
+                self.assertTrue((target / "product/bin/classlib.rxbin").is_file())
+                self.assertFalse((target / "fixtures").exists())
+                self.assertTrue(manifest.exists())
+
+    def test_incomplete_provider_prefix_cannot_claim_fixtures(self):
+        self.foundation()
+        stage.write(self.parts / "fixtures/fixtures.json", {"libraries": {}})
+        hits = stage.compose(self.parts, self.out)
+        self.assertTrue((self.out / "host/bootstrap.manifest").is_file())
+        self.assertFalse((self.out / "fixtures").exists())
+        output = self.root / "outputs"
+        with patch.dict(os.environ, QA_DIGESTS='{"bootstrap":"b","toolchain-g0":"g","fixtures":"f"}',
+                        GITHUB_OUTPUT=str(output)):
+            stage.report_hits(hits)
+            stage.report_hits(set())
+        self.assertEqual(output.read_text().splitlines(), [
+            "hits=bootstrap toolchain-g0", 'digests={"bootstrap":"b","toolchain-g0":"g"}',
+            "hits=", "digests={}"])
+
+    @patch.dict(os.environ, CREXX_QA_PROFILE="linux-x86_64")
+    def test_collect_regenerates_rejected_fixtures_from_ordinary_build(self):
+        self.complete_inputs()
+        stage.write(self.parts / "libraries/bin/rxfnsg.rxbin", "changed")
+        build = self.root / "build"
+        stage.write(build / "qa-fixture-config.json", {"DSLSH_SOURCE_DIR": "parser"})
+        with patch.object(stage.subprocess, "check_output", return_value="a" * 40), \
+                patch.object(stage.subprocess, "run"), patch.object(stage, "partition"), \
+                patch.object(stage, "run") as run, patch.object(stage, "compose"):
+            stage.collect(build, self.root / "core", self.out, self.parts)
+        self.assertEqual(json.loads((self.out / "selection.json").read_text()),
+                         {"built": ["fixtures"], "reused": list(stage.BASE)})
+        self.assertEqual([call.args[:2] for call in run.call_args_list],
+                         [("qa-fixtures.py", "collect"), ("qa-package.py", "pack"),
+                          ("qa-package.py", "unpack")])
+        self.assertTrue((self.parts / "fixtures/fixtures.json").exists())
 
     @patch.object(forge.platform, "machine", return_value="x86_64")
     def test_baseline_requires_evidence_for_every_native_member(self, machine):

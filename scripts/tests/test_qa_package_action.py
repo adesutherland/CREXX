@@ -47,6 +47,7 @@ class Exchange(unittest.TestCase):
         self.assertEqual("GH_TOKEN" in kwargs["env"], args[0] == "gh")
         self.assertEqual(kwargs["input"], "test-value" if args[:2] == ("oras", "login") else None)
         output, error = "", ""
+        self.assertEqual(kwargs.get("timeout"), None if args[0] == sys.executable else 300)
         if args[0] == sys.executable:
             op, kind = args[2:4]
             if op == "key":

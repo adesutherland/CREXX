@@ -37,8 +37,11 @@ def command(*args, cwd=None, token=None, missing_ok=False):
     env = dict(os.environ)
     if args[0] != "gh":
         env.pop("GH_TOKEN", None)
+    # Bound transport retries only. Local inspection, hashing and extraction
+    # run to completion even on a busy hosted runner.
+    network = args[0] in ("gh", "oras") or args[:2] == ("git", "ls-remote")
     result = subprocess.run(args, cwd=cwd, input=token, text=True, encoding="utf-8", errors="replace",
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300, env=env)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300 if network else None, env=env)
     if result.returncode:
         if missing_ok and re.search(r"manifest unknown|name unknown|not found|\b404\b", result.stderr, re.I):
             return ""

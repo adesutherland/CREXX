@@ -31,10 +31,10 @@ outputs:
     value: ${{ steps.restore.outputs.parser }}
   digests:
     description: Verified registry digests
-    value: ${{ steps.restore.outputs.digests }}
+    value: ${{ steps.compose.outputs.digests }}
   hits:
     description: Verified layers
-    value: ${{ steps.restore.outputs.hits }}
+    value: ${{ steps.compose.outputs.hits }}
 runs:
   using: composite
   steps:
@@ -50,6 +50,7 @@ runs:
       env:
         CREXX_QA_PROFILE: ${{ inputs.profile }}
         REQUIRE: ${{ inputs.require }}
+        QA_DIGESTS: ${{ steps.restore.outputs.digests }}
       run: |
         set -euo pipefail
         root=$RUNNER_TEMP
