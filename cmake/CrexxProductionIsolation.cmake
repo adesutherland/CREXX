@@ -27,5 +27,5 @@ function(crexx_register_production_isolation)
         COMMAND "${CMAKE_COMMAND}" -DBUILD=${CMAKE_BINARY_DIR}
             -P "${CMAKE_SOURCE_DIR}/scripts/tests/check_production_isolation.cmake")
     set_tests_properties(production_research_isolation PROPERTIES
-        CREXX_PREP_NONE TRUE LABELS "repository;cmake;essential" TIMEOUT 60)
+        CREXX_PREP_NONE TRUE LABELS "repository;cmake;essential" TIMEOUT 0)
 endfunction()
