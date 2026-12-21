@@ -363,7 +363,10 @@ operations.
 ### COMMON
 
 `COMMON` selects semantics closer to those of C-like languages. It is the
-default standard for cRexx Level B.
+default standard for cRexx Level B. A file with `OPTIONS NUMERIC_CLASSIC`
+defaults to `CLASSIC` instead. An explicit procedure setting of
+`NUMERIC STANDARD` takes precedence over the file default, including when
+it requests `INHERITED`.
 
 Its principal rules include:
 

@@ -367,6 +367,35 @@ main: procedure = .int expose checks failures
   win_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'crlf',win_src,reference empty,out,diag)
   call record_check((win_rc = 0 & out == ('2 79 75 42 7' || nl)), 'crlf_continuations', out || diag)
 
+  /* Classic rounds a midpoint up. Common rounds it to even. The default
+   * frame must also retain Classic power and pass its standard to callees. */
+  numeric_src = ,
+    'options levelb numeric_classic' || nl || ,
+    'rounded: procedure = .decimal' || nl || ,
+    '  numeric digits 4' || nl || ,
+    '  arg v = .decimal' || nl || ,
+    '  return v + (0 as .decimal)' || nl || ,
+    'other: procedure = .decimal' || nl || ,
+    '  numeric digits 4' || nl || ,
+    '  numeric standard common' || nl || ,
+    '  arg v = .decimal' || nl || ,
+    '  return v + (0 as .decimal)' || nl || ,
+    'via_caller: procedure = .decimal' || nl || ,
+    '  numeric digits 4' || nl || ,
+    '  numeric standard inherited' || nl || ,
+    '  arg v = .decimal' || nl || ,
+    '  return v + (0 as .decimal)' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  x = ''12345'' as .decimal' || nl || ,
+    '  z = ''0'' as .decimal' || nl || ,
+    '  say z**z rounded(x) other(x) via_caller(x)' || nl || ,
+    '  return 0' || nl
+  numeric_expected = '1 12350 12340 12350' || nl
+  numeric_rc = compile_link_run(rxcb,rxas,rxlink,vm,bindir,workdir,'numeric_b',numeric_src,reference empty,out,diag)
+  call record_check((numeric_rc = 0 & out == numeric_expected), 'numeric_b', out || diag)
+  numeric_rc = compile_link_run(tool_path(bindir,'rxc-boot'),rxas,rxlink,vm,bindir,workdir,'numeric_boot',numeric_src,reference empty,out,diag)
+  call record_check((numeric_rc = 0 & out == numeric_expected), 'numeric_boot', out || diag)
+
   /* The compact three-word plan contains embedded zeros. Check execution,
    * including the last field, independently of the RXAS escape spelling. */
   plansrc = 'options levelb' || nl || ,

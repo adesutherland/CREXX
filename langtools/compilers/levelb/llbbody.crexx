@@ -2035,7 +2035,7 @@ builder: class
   context: method = .void
     ir = dereference _draft
     setting = .int[]; seen = .int[]
-    setting[1] = 18; setting[2] = 0; setting[3] = 1; setting[4] = 1; setting[5] = 1
+    setting[1] = 18; setting[2] = 0; setting[3] = 1; setting[4] = 1; setting[5] = 1+_classic
     first = _pos
     do while take('numeric')
       do while \boundary()

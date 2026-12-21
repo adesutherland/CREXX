@@ -63,7 +63,6 @@ typedef struct RxcBody {
     size_t last_anchor_tok;
 
     /*Numeric prologue settings (0 = unset default 18,1,1; -1 = inherited)*/
-    int has_numeric;
     long long num_setting[6];
 
     RxcVal receiver;
@@ -3374,12 +3373,11 @@ static void parse_leading_numeric(RxcBody *b) {
     int seen[6] = { 0, 0, 0, 0, 0, 0 };
     size_t first_pos = b->pos;
 
-    b->has_numeric = 1;
     b->num_setting[1] = 18;
     b->num_setting[2] = 0;
     b->num_setting[3] = 1;
     b->num_setting[4] = 1;
-    b->num_setting[5] = 1;
+    b->num_setting[5] = b->u->numeric_classic ? 2 : 1;
 
     while (take_tok(b, "numeric")) {
         while (!at_boundary(b)) {
@@ -3634,11 +3632,8 @@ static void emit_statements(RxcBody *b) {
 }
 
 static void emit_numeric_prologue(RxcBody *b, RxcBuf *out) {
-    if (!b->has_numeric) {
-        rxc_buf_append_str(out, "   numsci 18,1,1\n");
-        return;
-    }
-    if (b->num_setting[1] > 0 && b->num_setting[2] >= 0 &&
+    /* NUMSCI and NUMENG require at least five digits. */
+    if (b->num_setting[1] >= 5 && b->num_setting[2] >= 0 &&
         b->num_setting[3] > 0 && b->num_setting[4] > 0 && b->num_setting[5] > 0) {
         const char *op = (b->num_setting[3] == 2) ? "numeng" : "numsci";
         rxc_buf_printf(out, "   %s %lld,%lld,%lld\n",
@@ -3683,10 +3678,8 @@ static void emit_one_procedure(RxcUnit *u, size_t fn, int *next_lbl_ptr, RxcMap 
     index_handlers(&b);
 
     if (b.pos < b.stop && b.pos <= u->ntokens) emit_anchor(&b, b.pos);
-    if (strcmp(cur_tok(&b, 0), "numeric") == 0) {
-        parse_leading_numeric(&b);
-        if (u->error) goto done;
-    }
+    parse_leading_numeric(&b);
+    if (u->error) goto done;
 
     emit_raw_line(&b, "");
     rxc_buf_clear(&b.code);

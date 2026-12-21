@@ -63,6 +63,22 @@ across C `rxc`, `rxc-boot` and `rxc-b`. Verify both ArrayList intersection
 fixtures with and without optimisation, including stored comparator and
 ObjectEquatable fallback selection.
 
+For CC-AC-03/04/05, carry the file's arithmetic standard into the default
+procedure context in both Level B producers. An explicit STANDARD wins,
+including INHERITED. Use individual setters below the VM's five-digit
+minimum for NUMSCI and NUMENG. Check Classic zero to the zeroth power,
+four-digit rounding, an explicit Common override and the linked and
+unlinked Classic expression consumers. Preserve valid integer returns
+through the VM launcher, including negative and narrowed exit statuses.
+Keep SYSTEM EXPOSE scalars in the child environment and reserve the
+binding vector for CREXX children. Exercise both child protocols.
+
+For CC-AC-04/09, preserve public C compiler import order for autoload
+hints when identical module exports are also bundled in a linked tool.
+Verify the installed SUBSTR and UPPER consumer names the ordinary library
+with the promoted interpreter present, links and runs. Preserve the
+provider, source-import and explicit no-autoload checks.
+
 ### Outcome, capabilities, platforms, delivery and exclusions
 
 Deliver the complete Release 1 compiler suite on macOS, Linux and Windows

@@ -18,6 +18,7 @@ import lllimits
  * receiver binding is resolved through the corresponding selected site. */
 selector: class
   _registermeta = .string
+  _defaultstandard = .int
   _digits = .int[]
   _fuzz = .int[]
   _notation = .int[]
@@ -92,8 +93,9 @@ selector: class
     return
 
   options: method = .void
-    arg registermeta = .string
+    arg registermeta = .string, defaultstandard = .int
     _registermeta = registermeta
+    _defaultstandard = defaultstandard
     return
   context: method = .void
     arg fn = .int, digits = .int, fuzz = .int, notation = .int, casing = .int, standard = .int
@@ -104,8 +106,9 @@ selector: class
    * so a partial inheritance must touch only the other settings. */
   prologue: method = .void
     arg fn = .int
-    if _digits[fn] = 0 then do; call record('numsci','18,1,1'); return; end
-    if _digits[fn] > 0 & _fuzz[fn] >= 0 & _notation[fn] > 0 & _casing[fn] > 0 & _standard[fn] > 0 then do
+    if _digits[fn] = 0 then do; call record('numsci','18,1,' || _defaultstandard); return; end
+    /* NUMSCI and NUMENG require at least five digits. */
+    if _digits[fn] >= 5 & _fuzz[fn] >= 0 & _notation[fn] > 0 & _casing[fn] > 0 & _standard[fn] > 0 then do
       op = 'numsci'
       if _notation[fn] = 2 then op = 'numeng'
       call record(op,_digits[fn] || ',' || _casing[fn] || ',' || _standard[fn])

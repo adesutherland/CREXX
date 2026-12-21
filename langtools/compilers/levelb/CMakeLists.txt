@@ -363,7 +363,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
         TIMEOUT 300
         LABELS "level-l;levelb;compiler;smoke")
       crexx_label_smoke_tests(${_tname}
-        PREP_TARGETS levelb_promoted_test_image rxc-b rxc llbcompiler rxas rxlink
+        PREP_TARGETS levelb_promoted_test_image rxc-boot rxc-b rxc llbcompiler rxas rxlink
           library rxfnsl rxfnsl_analysis rxfnsl_rxas fs ${_vm})
     endif()
   endforeach()

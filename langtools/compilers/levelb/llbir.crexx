@@ -168,7 +168,7 @@ unit: class
     _types[8] = _family.type('object',.llir..bytescodec() as .object) as .object
     _error = _schema.error()
     _globals = u.globals()
-    call _emit.options(u.registermeta())
+    call _emit.options(u.registermeta(),1+u.numericclassic())
     do f = 1 to u.procedures()
       if \charge(1+u.argc(f),64+32*u.argc(f)) then return
       _result[f] = u.result(f); _expose[f] = u.exported(f); _base[f] = _formtype[0]
