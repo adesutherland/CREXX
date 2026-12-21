@@ -5,7 +5,7 @@ import os from 'node:os'
 import {basename, dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {archive, digest, extract, inventory} from './release-archive.cjs'
-import {argumentsFor, ext, json, runner} from './release-consumer.mjs'
+import {argumentsFor, checkBuildRevision, ext, json, runner} from './release-consumer.mjs'
 
 export function verifyCoreInventory(prefix) {
     // This example calls an HTTP service and does not embed a native provider.
@@ -195,7 +195,9 @@ function main(args) {
     const {build, source, output, platform, toolchain, commit} = args
     const cache = fs.readFileSync(join(build, 'CMakeCache.txt'), 'utf8')
     assert(/^ENABLE_LLAMA:BOOL=OFF$/m.test(cache), 'core must be configured without llama')
+    checkBuildRevision(join(build, 'generated'), commit)
     const payload = stage(args)
+    checkBuildRevision(payload, commit)
     const metadata = {schema: 1, component: 'core', commit, platform, toolchain,
         preferred_vm: args['preferred-vm'], llama_enabled: false}
     const files = inventory(payload, 'core-package.json')

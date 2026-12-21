@@ -8,6 +8,13 @@ import {parseArgs} from 'node:util'
 export const ext = process.platform === 'win32' ? '.exe' : ''
 export const json = (path, data) => fs.writeFileSync(path, JSON.stringify(data, null, 2) + '\n')
 
+// Reject an old configure before a new archive or manifest can claim its files.
+export function checkBuildRevision(dir, commit) {
+    const records = fs.readFileSync(join(dir, 'BUILDINFO'), 'utf8').split(/\r?\n/).filter(line => line.startsWith('commit='))
+    if (!/^[0-9a-f]{40}$/.test(commit) || records.length !== 1 || records[0] !== 'commit=' + commit)
+        throw Error('Core BUILDINFO source revision mismatch')
+}
+
 export function argumentsFor(component) {
     const names = ['build', 'output', 'platform', 'toolchain', 'commit',
         ...(component === 'sdk' ? ['core'] : ['source', 'preferred-vm', 'payload'])]

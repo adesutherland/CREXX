@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {archive, extract, inventory} from '../release-archive.cjs'
+import {checkBuildRevision} from '../release-consumer.mjs'
 import {verifyCoreInventory} from '../package-core-release.mjs'
 import {verifyCore, overlayCore, checkSdk} from '../package-sdk-release.mjs'
 import {runner, windowsExecutionEnvironment} from '../release-consumer.mjs'
@@ -71,6 +72,15 @@ test('archive rejects nonlocal paths before creating the destination', t => {
     execFileSync('cmake', ['-E', 'tar', 'cf', 'bad.zip', '--format=zip', '--', '../escape'], {cwd: dir})
     assert.throws(() => extract(join(dir, 'bad.zip'), join(tmp, 'installed')), /Nonlocal archive/)
     assert(!fs.existsSync(join(tmp, 'installed')))
+})
+
+test('an archive cannot claim a stale or ambiguous configured revision', t => {
+    const dir = scratch(t), sha = 'a'.repeat(40), info = join(dir, 'BUILDINFO')
+    put(info, 'version=1\r\ncommit=' + sha + '\r\n')
+    checkBuildRevision(dir, sha)
+    assert.throws(() => checkBuildRevision(dir, 'b'.repeat(40)), /BUILDINFO/)
+    fs.appendFileSync(info, 'commit=' + sha + '\n')
+    assert.throws(() => checkBuildRevision(dir, sha), /BUILDINFO/)
 })
 
 test('SDK overlay requires the exact tested core, source revision and platform', t => {

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {basename, dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {archive, digest, extract, files, inventory} from './release-archive.cjs'
-import {argumentsFor, ext, json, runner} from './release-consumer.mjs'
+import {argumentsFor, checkBuildRevision, ext, json, runner} from './release-consumer.mjs'
 
 export function verifyCore(core, {commit, platform, toolchain}) {
     const manifest = JSON.parse(fs.readFileSync(join(core, 'core-package.json')))
@@ -12,8 +12,7 @@ export function verifyCore(core, {commit, platform, toolchain}) {
         manifest.commit === commit && manifest.platform === platform && manifest.toolchain === toolchain,
         'Core revision/platform/toolchain mismatch')
     assert.deepEqual(inventory(core, 'core-package.json'), manifest.files, 'Core hash mismatch')
-    assert(fs.readFileSync(join(core, 'BUILDINFO'), 'utf8').split(/\r?\n/).includes('commit=' + commit),
-        'Core BUILDINFO source revision mismatch')
+    checkBuildRevision(core, commit)
 }
 
 export function overlayCore(core, sdk) {
