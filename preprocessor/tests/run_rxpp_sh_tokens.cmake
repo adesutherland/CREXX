@@ -18,6 +18,7 @@ if(NOT DEFINED WORK)
 endif()
 
 file(MAKE_DIRECTORY "${WORK}")
+include("${CMAKE_CURRENT_LIST_DIR}/rxpp_sh_imports.cmake")
 set(input_file "${WORK}/rxpp_sh_tokens.rxpp")
 file(WRITE "${input_file}" "/* RXPP token demo.\n * continuation line\n */\n##set prefix 123\n##define SQUARE(x) {(x) * (x)}\ntotal = 1\nsay SQUARE(total + 1)\nsay CUBE(total)\nsay {prefix}\n")
 

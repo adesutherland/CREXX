@@ -77,7 +77,7 @@ def build(core, output):
         subprocess.run([str(built), '--help'], check=True)
         # Exercise the signal handler before the manager opens an installation.
         rejected = subprocess.run([str(built), 'invalid-command'], cwd=work,
-                                  capture_output=True, text=True, timeout=30)
+                                  capture_output=True, text=True)
         if (rejected.returncode != 1 or
                 'Unknown command: invalid-command' not in rejected.stdout or
                 'no backend change is committed' not in rejected.stdout):

@@ -57,6 +57,20 @@ exit status, sanitizer checks, concurrency controls and fresh-output checks.
 The strategy tests check the generated inventory and exercise a slow success
 and a genuine failure.
 
+The [parser test adapter](../compiler/tests/highlighting/ParserTester.cmake)
+waits for the editor worker to finish. It rejects a failed parser before
+the editor can present a fallback tree as the result. The original DSLSH
+driver has two independent deadlines. Only the cREXX build-tree test
+driver is adapted. The Unix `rxpp_sh_driver` regression checks a delayed
+real request and a parser that exits after the handshake. The RXPP fixtures
+place the parser beside just the standard library and its exits so unrelated
+installed modules cannot affect discovery.
+
+Where a deadlock guard is necessary, justify it against the slowest supported
+loaded run, allow at least ten times that duration and capture progress and
+diagnostics before termination. Keep deliberate tests of timed behaviour
+separate.
+
 A test of a timing contract owns its clock. For example, the LINEIN pipe and
 terminal harnesses first wait for the program's prompt. They send one line
 and hold input open, then check that the program answers without a second

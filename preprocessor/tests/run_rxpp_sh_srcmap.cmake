@@ -22,6 +22,7 @@ if(NOT DEFINED RXPP_SH_USE_ENV)
 endif()
 
 file(MAKE_DIRECTORY "${WORK}")
+include("${CMAKE_CURRENT_LIST_DIR}/rxpp_sh_imports.cmake")
 set(input_file "${WORK}/rxpp_sh_srcmap.rxpp")
 file(WRITE "${input_file}" "say SQUARE(totl + 1)\n")
 

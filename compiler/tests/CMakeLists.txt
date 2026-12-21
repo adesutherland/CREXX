@@ -79,6 +79,8 @@ endif()
 add_dependencies(crexx_test_driver rxc)
 
 if (ENABLE_PARSER_MODE)
+    include(highlighting/ParserTester.cmake)
+    crexx_configure_parser_tester()
     add_executable(crexx_fake_editor src/fake_editor.c)
     target_link_libraries(crexx_fake_editor DSLSH::editor)
 
@@ -137,9 +139,8 @@ endif()
 
         set(parser "$<TARGET_FILE:rxc>")
         if(HL_IMPORTS)
-            # The editor searches beside rxc. Scanning every linked tool in
-            # bin can exhaust parser_tester's ten seconds before it returns
-            # any syntax. Use the actual compiler with the declared imports.
+            # The editor searches beside rxc. Limit its scan to the declared
+            # imports so unrelated linked tools cannot influence the result.
             set(parser_dir "${HIGHLIGHT_WORK_DIR}/${CREXX_TEST_CONFIG_DIR}bin")
             set(parser "${parser_dir}/$<TARGET_FILE_NAME:rxc>")
             string(APPEND SCRIPT_CONTENT
