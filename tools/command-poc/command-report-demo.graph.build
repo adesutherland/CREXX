@@ -1,0 +1,30 @@
+#!rxbuild steps
+
+grammar: STEP
+    COMPILE GRAMMAR "tools/command-poc/command.levell"
+    OUTPUT "command-report-demo/command_syntax.rxbin"
+
+parser: STEP
+    COMPILE PROGRAM "tools/command-poc/command_parser.crexx"
+    OUTPUT "command-report-demo/command_parser.rxbin"
+    AFTER grammar
+
+report: STEP
+    COMPILE PROGRAM "tools/command-poc/command_report.crexx"
+    OUTPUT "command-report-demo/command_report.rxbin"
+    AFTER parser
+
+demo: STEP
+    COMPILE PROGRAM "tools/command-poc/command_report_demo.crexx"
+    OUTPUT "command-report-demo/command_report_demo.rxbin"
+    AFTER report
+
+run: STEP
+    INPUT demo.OUTPUT
+    OUTPUT "command-report-demo/run.stamp"
+    COMMAND ".\\cmake-build-release\\bin\\rxvme.exe"
+    ARGS -l .crexx-build/command-report-demo *.INPUT -a
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run

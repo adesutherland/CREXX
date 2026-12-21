@@ -1,0 +1,19 @@
+/* PCL and Level-G action for the TRAP SHOW subcommand. */
+options levelg
+import rxfnsb
+
+namespace command_trap_show expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|TRAP SHOW'
+  call arrayappend result,'help|command|TRAP SHOW|Show registered traps'
+  call arrayappend result,'keyword|VERBOSE|0|NO'
+  call arrayappend result,'help|keyword|VERBOSE|Include trap details'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: TRAP SHOW'
+  say pdl[2]
+  return

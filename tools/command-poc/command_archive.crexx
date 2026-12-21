@@ -1,0 +1,23 @@
+/* PCL and Level-G action for ARCHIVE. */
+options levelg
+import rxfnsb
+
+namespace command_archive expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|ARCHIVE'
+  call arrayappend result,'help|command|ARCHIVE|Create an archive'
+  call arrayappend result,'position|source|1|'
+  call arrayappend result,'help|position|source|Report to archive'
+  call arrayappend result,'keyword|FORMAT|0|ZIP'
+  call arrayappend result,'help|keyword|FORMAT|Archive format'
+  call arrayappend result,'keyword|LEVEL|0|'
+  call arrayappend result,'help|keyword|LEVEL|Archive level; empty default means normal level'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: ARCHIVE'
+  say pdl[2]
+  return

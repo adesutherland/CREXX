@@ -1,0 +1,67 @@
+#!rxbuild steps
+BUILD_DIR = ".crexx-build/command-poc"
+BIN = ".\\cmake-build-release\\bin"
+FORCE = true
+
+grammar: STEP
+    COMPILE GRAMMAR "tools/command-poc/command.levell"
+    OUTPUT "command_syntax.rxbin"
+
+parser: STEP
+    COMPILE PROGRAM "tools/command-poc/command_parser.crexx"
+    OUTPUT "command_parser.rxbin"
+    AFTER grammar
+
+scan: STEP
+    COMPILE PROGRAM "tools/command-poc/command_scan.crexx"
+    OUTPUT "command_scan.rxbin"
+    AFTER parser
+
+copy: STEP
+    COMPILE PROGRAM "tools/command-poc/command_copy.crexx"
+    OUTPUT "command_copy.rxbin"
+    AFTER scan
+
+archive: STEP
+    COMPILE PROGRAM "tools/command-poc/command_archive.crexx"
+    OUTPUT "command_archive.rxbin"
+    AFTER copy
+
+alloc: STEP
+    COMPILE PROGRAM "tools/command-poc/command_alloc.crexx"
+    OUTPUT "command_alloc.rxbin"
+    AFTER archive
+
+bind: STEP
+    COMPILE PROGRAM "tools/command-poc/command_bind.crexx"
+    OUTPUT "command_bind.rxbin"
+    AFTER alloc
+
+trap_add: STEP
+    COMPILE PROGRAM "tools/command-poc/command_trap_add.crexx"
+    OUTPUT "command_trap_add.rxbin"
+    AFTER bind
+
+trap_show: STEP
+    COMPILE PROGRAM "tools/command-poc/command_trap_show.crexx"
+    OUTPUT "command_trap_show.rxbin"
+    AFTER trap_add
+
+report: STEP
+    COMPILE PROGRAM "tools/command-poc/command_report.crexx"
+    OUTPUT "command_report.rxbin"
+    AFTER trap_show
+
+demo: STEP
+    COMPILE PROGRAM "tools/command-poc/command_demo.crexx"
+    OUTPUT "command_demo.rxbin"
+    AFTER report
+
+run: STEP
+    INPUT demo.OUTPUT
+    COMMAND "${BIN}\\rxvme.exe"
+    ARGS -l .crexx-build/command-poc *.INPUT -a
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run

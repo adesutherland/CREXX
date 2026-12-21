@@ -1,0 +1,70 @@
+/* PCL, validation-rule example and Level-G action for ALLOC. */
+options levelg
+import rxfnsb
+import command_parser
+
+namespace command_alloc expose pcl bad_pcl bad_abbrev_pcl bad_alias_pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|ALLOC'
+  call arrayappend result,'help|command|ALLOC|Allocate a file-backed resource'
+  call arrayappend result,'keyword|DSN|0'
+  call arrayappend result,'help|keyword|DSN|Optional data set name'
+  call arrayappend result,'keyword|FILE|0|DEFAULT'
+  call arrayappend result,'help|keyword|FILE|File name; default is not supplied explicitly'
+  call arrayappend result,'requires|DSN|FILE'
+  call arrayappend result,'keyword|COUNT|0'
+  call arrayappend result,'help|keyword|COUNT|Optional integer count'
+  call arrayappend result,'integer|COUNT'
+  call arrayappend result,'keyword|ID|0'
+  call arrayappend result,'help|keyword|ID|Eight or more decimal digits'
+  call arrayappend result,'digits|ID'
+  call arrayappend result,'minlen|ID|8'
+  call arrayappend result,'list|TYPE'
+  call arrayappend result,'range|PAGES'
+  call arrayappend result,'flag|SHR'
+  call arrayappend result,'keyword|FORMAT|0|TEXT'
+  call arrayappend result,'keyword|FORCE|0'
+  call arrayappend result,'abbrev|FORMAT|2'
+  call arrayappend result,'abbrev|FORCE|2'
+  call arrayappend result,'alias|FORMAT|FMT'
+  call arrayappend result,'subfield|SPACE'
+  call arrayappend result,'subposition|SPACE|PRIMARY|1'
+  call arrayappend result,'subkeyword|SPACE|UNIT|0'
+  call arrayappend result,'subkeyword|SPACE|SECONDARY|0'
+  return result
+
+bad_pcl: procedure = .string[]
+  result = pcl()
+  call arrayappend result,'requires|DSN|UNKNOWN'
+  return result
+
+bad_abbrev_pcl: procedure = .string[]
+  result = pcl()
+  call arrayappend result,'abbrev|UNKNOWN|2'
+  return result
+
+bad_alias_pcl: procedure = .string[]
+  result = pcl()
+  call arrayappend result,'alias|FORMAT|FILE'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  dsn_info = command_parser..get(pdl,'DSN')
+  file_info = command_parser..get(pdl,'FILE')
+  dsn = substr(dsn_info[2],length('value=') + 1)
+  file = substr(file_info[2],length('value=') + 1)
+  dot = pos('.',dsn)
+  qualifier = dsn
+  if dot > 0 then qualifier = left(dsn,dot - 1)
+  if upper(qualifier) = 'PEJ' & upper(file) = 'ABC' then do
+    say 'status=error'
+    say 'error=ALLOC: DSN qualifier PEJ cannot use FILE ABC'
+    return
+  end
+  say 'ACTION: ALLOC'
+  say pdl[2]
+  return
+

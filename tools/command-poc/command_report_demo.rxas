@@ -1,0 +1,775 @@
+/*
+ * SOURCE                 : command_report_demo.crexx
+ */
+
+.globals=0
+
+main() .locals=9
+   .meta "command_report_demo.main"="b" ".int" main() ""
+   .srcstep 40 40 17 "command_report_demo.crexx" 12 1 23 "main: procedure = .int"
+   numsci 18,1,1
+   .srcstep 33 33 17 "command_report_demo.crexx" 13 3 47 "  call show_help 'REPORT', command_report..pcl()"
+   load r1,"REPORT"
+   .traceevent "L" 4 "R" "S" "r" 1 33 33 0 "" ""
+   .srcstep 32 32 17 "command_report_demo.crexx" 13 28 47 "  call show_help 'REPORT', command_report..pcl()"
+   .meta "command_report_demo.main.result"="b" ".string[*]" r3
+   .srcstep 1 1 25 "command_report.crexx" 9 3 19 "  result = .string[]"
+   null r3
+   .srcstep 2 2 25 "command_report.crexx" 10 3 43 "  call arrayappend result,'command|REPORT'"
+   .traceevent "V" 6 "R" "S" "r" 3 2 2 0 "result" ""
+   load r6,"command|REPORT"
+   .traceevent "L" 4 "R" "S" "r" 6 2 2 0 "" ""
+   setflags r6,768
+   setflags r7,0
+   call3 r8,rxfnsb.arrayappend(),r3,r6,r7
+   .traceevent "F" 4 "R" "I" "r" 8 2 2 0 "arrayappend" ""
+   .srcstep 3 3 25 "command_report.crexx" 11 3 74 "  call arrayappend result,'help|command|REPORT|Create a formatted report'"
+   .traceevent "V" 6 "R" "S" "r" 3 3 3 0 "result" ""
+   load r7,"help|command|REPORT|Create a formatted report"
+   .traceevent "L" 4 "R" "S" "r" 7 3 3 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 3 3 0 "arrayappend" ""
+   .srcstep 4 4 25 "command_report.crexx" 12 3 47 "  call arrayappend result,'position|SOURCE|1|'"
+   .traceevent "V" 6 "R" "S" "r" 3 4 4 0 "result" ""
+   load r7,"position|SOURCE|1|"
+   .traceevent "L" 4 "R" "S" "r" 7 4 4 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 4 4 0 "arrayappend" ""
+   .srcstep 5 5 25 "command_report.crexx" 13 3 69 "  call arrayappend result,'help|position|SOURCE|Input report source'"
+   .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "result" ""
+   load r7,"help|position|SOURCE|Input report source"
+   .traceevent "L" 4 "R" "S" "r" 7 5 5 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 5 5 0 "arrayappend" ""
+   .srcstep 6 6 25 "command_report.crexx" 14 3 50 "  call arrayappend result,'keyword|FORMAT|0|TEXT'"
+   .traceevent "V" 6 "R" "S" "r" 3 6 6 0 "result" ""
+   load r7,"keyword|FORMAT|0|TEXT"
+   .traceevent "L" 4 "R" "S" "r" 7 6 6 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 6 6 0 "arrayappend" ""
+   .srcstep 7 7 25 "command_report.crexx" 15 3 62 "  call arrayappend result,'help|keyword|FORMAT|Output format'"
+   .traceevent "V" 6 "R" "S" "r" 3 7 7 0 "result" ""
+   load r7,"help|keyword|FORMAT|Output format"
+   .traceevent "L" 4 "R" "S" "r" 7 7 7 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 7 7 0 "arrayappend" ""
+   .srcstep 8 8 25 "command_report.crexx" 16 3 44 "  call arrayappend result,'abbrev|FORMAT|2'"
+   .traceevent "V" 6 "R" "S" "r" 3 8 8 0 "result" ""
+   load r7,"abbrev|FORMAT|2"
+   .traceevent "L" 4 "R" "S" "r" 7 8 8 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 8 8 0 "arrayappend" ""
+   .srcstep 9 9 25 "command_report.crexx" 17 3 45 "  call arrayappend result,'alias|FORMAT|FMT'"
+   .traceevent "V" 6 "R" "S" "r" 3 9 9 0 "result" ""
+   load r7,"alias|FORMAT|FMT"
+   .traceevent "L" 4 "R" "S" "r" 7 9 9 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 9 9 0 "arrayappend" ""
+   .srcstep 10 10 25 "command_report.crexx" 18 3 41 "  call arrayappend result,'list|COLUMNS'"
+   .traceevent "V" 6 "R" "S" "r" 3 10 10 0 "result" ""
+   load r7,"list|COLUMNS"
+   .traceevent "L" 4 "R" "S" "r" 7 10 10 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 10 10 0 "arrayappend" ""
+   .srcstep 11 11 25 "command_report.crexx" 19 3 73 "  call arrayappend result,'help|keyword|COLUMNS|Selected report columns'"
+   .traceevent "V" 6 "R" "S" "r" 3 11 11 0 "result" ""
+   load r7,"help|keyword|COLUMNS|Selected report columns"
+   .traceevent "L" 4 "R" "S" "r" 7 11 11 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 11 11 0 "arrayappend" ""
+   .srcstep 12 12 25 "command_report.crexx" 20 3 39 "  call arrayappend result,'range|ROWS'"
+   .traceevent "V" 6 "R" "S" "r" 3 12 12 0 "result" ""
+   load r7,"range|ROWS"
+   .traceevent "L" 4 "R" "S" "r" 7 12 12 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 12 12 0 "arrayappend" ""
+   .srcstep 13 13 25 "command_report.crexx" 21 3 65 "  call arrayappend result,'help|keyword|ROWS|Selected row range'"
+   .traceevent "V" 6 "R" "S" "r" 3 13 13 0 "result" ""
+   load r7,"help|keyword|ROWS|Selected row range"
+   .traceevent "L" 4 "R" "S" "r" 7 13 13 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 13 13 0 "arrayappend" ""
+   .srcstep 14 14 25 "command_report.crexx" 22 3 44 "  call arrayappend result,'subfield|FILTER'"
+   .traceevent "V" 6 "R" "S" "r" 3 14 14 0 "result" ""
+   load r7,"subfield|FILTER"
+   .traceevent "L" 4 "R" "S" "r" 7 14 14 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 14 14 0 "arrayappend" ""
+   .srcstep 15 15 25 "command_report.crexx" 23 3 56 "  call arrayappend result,'subposition|FILTER|COLUMN|1'"
+   .traceevent "V" 6 "R" "S" "r" 3 15 15 0 "result" ""
+   load r7,"subposition|FILTER|COLUMN|1"
+   .traceevent "L" 4 "R" "S" "r" 7 15 15 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 15 15 0 "arrayappend" ""
+   .srcstep 16 16 25 "command_report.crexx" 24 3 54 "  call arrayappend result,'subkeyword|FILTER|VALUE|1'"
+   .traceevent "V" 6 "R" "S" "r" 3 16 16 0 "result" ""
+   load r7,"subkeyword|FILTER|VALUE|1"
+   .traceevent "L" 4 "R" "S" "r" 7 16 16 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 16 16 0 "arrayappend" ""
+   .srcstep 17 17 25 "command_report.crexx" 25 3 62 "  call arrayappend result,'help|keyword|FILTER|Column filter'"
+   .traceevent "V" 6 "R" "S" "r" 3 17 17 0 "result" ""
+   load r7,"help|keyword|FILTER|Column filter"
+   .traceevent "L" 4 "R" "S" "r" 7 17 17 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 17 17 0 "arrayappend" ""
+   .srcstep 18 18 25 "command_report.crexx" 26 3 45 "  call arrayappend result,'keyword|OUTPUT|0'"
+   .traceevent "V" 6 "R" "S" "r" 3 18 18 0 "result" ""
+   load r7,"keyword|OUTPUT|0"
+   .traceevent "L" 4 "R" "S" "r" 7 18 18 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 18 18 0 "arrayappend" ""
+   .srcstep 19 19 25 "command_report.crexx" 27 3 60 "  call arrayappend result,'help|keyword|OUTPUT|Output file'"
+   .traceevent "V" 6 "R" "S" "r" 3 19 19 0 "result" ""
+   load r7,"help|keyword|OUTPUT|Output file"
+   .traceevent "L" 4 "R" "S" "r" 7 19 19 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 19 19 0 "arrayappend" ""
+   .srcstep 20 20 25 "command_report.crexx" 28 3 39 "  call arrayappend result,'flag|FORCE'"
+   .traceevent "V" 6 "R" "S" "r" 3 20 20 0 "result" ""
+   load r7,"flag|FORCE"
+   .traceevent "L" 4 "R" "S" "r" 7 20 20 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 20 20 0 "arrayappend" ""
+   .srcstep 21 21 25 "command_report.crexx" 29 3 74 "  call arrayappend result,'help|keyword|FORCE|Replace an existing output'"
+   .traceevent "V" 6 "R" "S" "r" 3 21 21 0 "result" ""
+   load r7,"help|keyword|FORCE|Replace an existing output"
+   .traceevent "L" 4 "R" "S" "r" 7 21 21 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 21 21 0 "arrayappend" ""
+   .srcstep 22 22 25 "command_report.crexx" 30 3 43 "  call arrayappend result,'abbrev|FORCE|2'"
+   .traceevent "V" 6 "R" "S" "r" 3 22 22 0 "result" ""
+   load r7,"abbrev|FORCE|2"
+   .traceevent "L" 4 "R" "S" "r" 7 22 22 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 22 22 0 "arrayappend" ""
+   .srcstep 23 23 25 "command_report.crexx" 31 3 44 "  call arrayappend result,'keyword|LIMIT|0'"
+   .traceevent "V" 6 "R" "S" "r" 3 23 23 0 "result" ""
+   load r7,"keyword|LIMIT|0"
+   .traceevent "L" 4 "R" "S" "r" 7 23 23 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 23 23 0 "arrayappend" ""
+   .srcstep 24 24 25 "command_report.crexx" 32 3 65 "  call arrayappend result,'help|keyword|LIMIT|Maximum row count'"
+   .traceevent "V" 6 "R" "S" "r" 3 24 24 0 "result" ""
+   load r7,"help|keyword|LIMIT|Maximum row count"
+   .traceevent "L" 4 "R" "S" "r" 7 24 24 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 24 24 0 "arrayappend" ""
+   .srcstep 25 25 25 "command_report.crexx" 33 3 42 "  call arrayappend result,'integer|LIMIT'"
+   .traceevent "V" 6 "R" "S" "r" 3 25 25 0 "result" ""
+   load r7,"integer|LIMIT"
+   .traceevent "L" 4 "R" "S" "r" 7 25 25 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 25 25 0 "arrayappend" ""
+   .srcstep 26 26 25 "command_report.crexx" 34 3 47 "  call arrayappend result,'keyword|REPORTID|0'"
+   .traceevent "V" 6 "R" "S" "r" 3 26 26 0 "result" ""
+   load r7,"keyword|REPORTID|0"
+   .traceevent "L" 4 "R" "S" "r" 7 26 26 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 26 26 0 "arrayappend" ""
+   .srcstep 27 27 25 "command_report.crexx" 35 3 79 "  call arrayappend result,'help|keyword|REPORTID|Eight or more decimal digits'"
+   .traceevent "V" 6 "R" "S" "r" 3 27 27 0 "result" ""
+   load r7,"help|keyword|REPORTID|Eight or more decimal digits"
+   .traceevent "L" 4 "R" "S" "r" 7 27 27 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 27 27 0 "arrayappend" ""
+   .srcstep 28 28 25 "command_report.crexx" 36 3 44 "  call arrayappend result,'digits|REPORTID'"
+   .traceevent "V" 6 "R" "S" "r" 3 28 28 0 "result" ""
+   load r7,"digits|REPORTID"
+   .traceevent "L" 4 "R" "S" "r" 7 28 28 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 28 28 0 "arrayappend" ""
+   .srcstep 29 29 25 "command_report.crexx" 37 3 46 "  call arrayappend result,'minlen|REPORTID|8'"
+   .traceevent "V" 6 "R" "S" "r" 3 29 29 0 "result" ""
+   load r7,"minlen|REPORTID|8"
+   .traceevent "L" 4 "R" "S" "r" 7 29 29 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 29 29 0 "arrayappend" ""
+   .srcstep 30 30 25 "command_report.crexx" 38 3 50 "  call arrayappend result,'requires|FORCE|OUTPUT'"
+   .traceevent "V" 6 "R" "S" "r" 3 30 30 0 "result" ""
+   load r7,"requires|FORCE|OUTPUT"
+   .traceevent "L" 4 "R" "S" "r" 7 30 30 0 "" ""
+   setflags r7,768
+   setflags r8,0
+   call3 r4,rxfnsb.arrayappend(),r3,r7,r8
+   .traceevent "F" 4 "R" "I" "r" 4 30 30 0 "arrayappend" ""
+   .srcstep 31 31 25 "command_report.crexx" 39 3 16 "  return result"
+   .traceevent "V" 6 "R" "S" "r" 3 33 33 0 "result" ""
+   copy r8,r3
+l600bexprend:
+   refexpire r3
+   .meta "command_report_demo.main.result"
+   setflags r1,768
+   setflags r8,768
+   call2 r7,show_help(),r1,r8
+   .traceevent "F" 4 "R" "V" "r" 7 33 33 0 "show_help" ""
+   .srcstep 34 34 17 "command_report_demo.crexx" 14 3 34 "  call execute 'REPORT sales.csv'"
+   load r8,"REPORT sales.csv"
+   .traceevent "L" 4 "R" "S" "r" 8 34 34 0 "" ""
+   setflags r8,768
+   call1 r6,execute(),r8
+   .traceevent "F" 4 "R" "V" "r" 6 34 34 0 "execute" ""
+   .srcstep 35 35 17 "command_report_demo.crexx" 15 3 148 "  call execute 'REPORT sales.csv FORMAT(PDF) COLUMNS(REGION,PRODUCT,AMOUNT) ROWS(10:20) FILTER(REGION,VALUE(\"Munich, DE\")) OUTPUT(sales.pdf) FORCE'"
+   load r8,"REPORT sales.csv FORMAT(PDF) COLUMNS(REGION,PRODUCT,AMOUNT) ROWS(10:20) FILTER(REGION,VALUE(\"Munich, DE\")) OUTPUT(sales.pdf) FORCE"
+   .traceevent "L" 4 "R" "S" "r" 8 35 35 0 "" ""
+   setflags r8,768
+   call1 r6,execute(),r8
+   .traceevent "F" 4 "R" "V" "r" 6 35 35 0 "execute" ""
+   .srcstep 36 36 17 "command_report_demo.crexx" 16 3 53 "  call execute 'REPORT sales.csv REPORTID(00001234)'"
+   load r8,"REPORT sales.csv REPORTID(00001234)"
+   .traceevent "L" 4 "R" "S" "r" 8 36 36 0 "" ""
+   setflags r8,768
+   call1 r6,execute(),r8
+   .traceevent "F" 4 "R" "V" "r" 6 36 36 0 "execute" ""
+   .srcstep 37 37 17 "command_report_demo.crexx" 17 3 40 "  call execute 'REPORT sales.csv FORCE'"
+   load r8,"REPORT sales.csv FORCE"
+   .traceevent "L" 4 "R" "S" "r" 8 37 37 0 "" ""
+   setflags r8,768
+   call1 r6,execute(),r8
+   .traceevent "F" 4 "R" "V" "r" 6 37 37 0 "execute" ""
+   .srcstep 38 38 17 "command_report_demo.crexx" 18 3 51 "  call execute 'REPORT sales.csv COLUMNS(UNKNOWN)'"
+   load r8,"REPORT sales.csv COLUMNS(UNKNOWN)"
+   .traceevent "L" 4 "R" "S" "r" 8 38 38 0 "" ""
+   setflags r8,768
+   call1 r6,execute(),r8
+   .traceevent "F" 4 "R" "V" "r" 6 38 38 0 "execute" ""
+   .srcstep 39 39 17 "command_report_demo.crexx" 19 3 11 "  return 0"
+   ret 0
+
+show_help() .locals=8
+   .meta "command_report_demo.show_help"="b" ".void" show_help() "title=.string,pcl=.string[*]"
+   .srcstep 54 54 17 "command_report_demo.crexx" 21 1 29 "show_help: procedure = .void"
+   numsci 18,1,1
+   .srcstep 41 41 17 "command_report_demo.crexx" 22 7 22 "  arg title = .string, pcl = .string[]"
+   .meta "command_report_demo.show_help.title"="b" ".string" a1
+   .srcstep 42 42 17 "command_report_demo.crexx" 22 24 37 "  arg title = .string, pcl = .string[]"
+   .meta "command_report_demo.show_help.pcl"="b" ".string[*]" a2
+   .meta "command_report_demo.show_help.help"="b" ".string[*]" r2
+   .srcstep 43 43 17 "command_report_demo.crexx" 25 3 39 "  help = command_parser..describe(pcl)"
+   null r2
+   .srcstep 44 44 17 "command_report_demo.crexx" 23 3 21 "  say '=== HELP ==='"
+   say "=== HELP ==="
+   .srcstep 45 45 17 "command_report_demo.crexx" 24 3 12 "  say title"
+   .traceevent "V" 6 "R" "S" "a" 1 45 45 0 "title" ""
+   say a1
+   .srcstep 46 46 17 "command_report_demo.crexx" 25 3 39 "  help = command_parser..describe(pcl)"
+   .traceevent "V" 6 "R" "S" "a" 2 46 46 0 "pcl" ""
+   setflags a2,256
+   call1 r2,command_parser.describe(),a2
+   .traceevent "F" 4 "R" "S" "r" 2 46 46 0 "describe" ""
+   .traceevent "A" 6 "R" "S" "r" 2 46 46 0 "help" ""
+   .srcstep 51 51 17 "command_report_demo.crexx" 26 3 5 "  do i = 1 to help[0]"
+   .srcstep 47 47 17 "command_report_demo.crexx" 26 6 11 "  do i = 1 to help[0]"
+   .meta "command_report_demo.show_help.i"="b" ".int" r5
+   load r5,1
+   .traceevent "L" 4 "R" "I" "r" 5 47 47 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 5 47 47 0 "i" ""
+   .srcstep 48 48 17 "command_report_demo.crexx" 26 12 21 "  do i = 1 to help[0]"
+   getattrs r0,r2,0
+   .traceevent "V" 6 "R" "I" "r" 0 0 0 0 "help" ""
+l54dostart:
+   .srcstep 48 48 17 "command_report_demo.crexx" 26 12 21 "  do i = 1 to help[0]"
+   igt r6,r5,r0
+   brt l54doend,r6
+   .srcstep 50 50 17 "command_report_demo.crexx" 27 5 15 "    say help[i]"
+   .traceevent "V" 6 "R" "I" "r" 5 50 50 0 "i" ""
+   .traceevent "C" 4 "R" "I" "r" 5 50 50 0 "help" ""
+   minattrs r2,r5
+   attrlink r7,r2,r5
+   .traceevent "V" 6 "R" "S" "r" 7 50 50 0 "help" ""
+   say r7
+   unlink r7
+l54doinc:
+   .srcstep 49 49 17 "command_report_demo.crexx" 26 6 7 "  do i = 1 to help[0]"
+   inc r5
+   .srcstep 52 52 17 "command_report_demo.crexx" 27 15 16 "    say help[i]"
+   br l54dostart
+l54doend:
+   .meta "command_report_demo.show_help.i"
+   .srcstep 53 53 17 "command_report_demo.crexx" 29 3 9 "  return"
+   ret
+   .meta "command_report_demo.show_help.help"
+   .meta "command_report_demo.show_help.pcl"
+   .meta "command_report_demo.show_help.title"
+
+execute() .locals=22
+   .meta "command_report_demo.execute"="b" ".void" execute() "command_line=.string"
+   .srcstep 122 122 17 "command_report_demo.crexx" 36 1 27 "execute: procedure = .void"
+   numsci 18,1,1
+   .srcstep 55 55 17 "command_report_demo.crexx" 37 7 29 "  arg command_line = .string"
+   .meta "command_report_demo.execute.command_line"="b" ".string" a1
+   .meta "command_report_demo.execute.pcl"="b" ".string[*]" r5
+   .srcstep 56 56 17 "command_report_demo.crexx" 44 3 16 "  pcl = .string[]"
+   null r5
+   .meta "command_report_demo.execute.pdl"="b" ".string[*]" r7
+   .srcstep 57 57 17 "command_report_demo.crexx" 48 3 48 "  pdl = command_parser..parse(command_line,pcl)"
+   null r7
+   .srcstep 58 58 17 "command_report_demo.crexx" 38 3 24 "  say '=== EXECUTE ==='"
+   say "=== EXECUTE ==="
+   .srcstep 59 59 17 "command_report_demo.crexx" 39 3 19 "  say command_line"
+   .traceevent "V" 6 "R" "S" "a" 1 59 59 0 "command_line" ""
+   say a1
+   .srcstep 63 63 17 "command_report_demo.crexx" 41 3 37 "  root = upper(word(command_line,1))"
+   .meta "command_report_demo.execute.result"="b" ".string" r11
+   .srcstep 60 60 25 "upper.crexx" 42 3 19 "  result = .string"
+   .srcstep 61 61 33 "command_report_demo.crexx" 41 37 37 "  root = upper(word(command_line,1))"
+   .traceevent "V" 6 "R" "S" "a" 1 61 61 0 "command_line" ""
+   load r15,1
+   .traceevent "L" 4 "R" "I" "r" 15 61 61 0 "" ""
+   setflags a1,256
+   call2 r12,rxfnsb.word(),a1,r15
+   .traceevent "F" 4 "R" "S" "r" 12 61 61 0 "word" ""
+   .traceevent "A" 6 "R" "S" "r" 12 61 61 0 "string" ""
+   .srcstep 62 62 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 11 0 0 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 12 0 0 0 "string" ""
+   strupper r11,r12
+   .traceevent "V" 6 "R" "S" "r" 11 0 0 0 "result" ""
+   scopy r8,r11
+   .traceevent "A" 6 "R" "S" "r" 8 0 0 0 "root" ""
+   .srcstep 67 67 17 "command_report_demo.crexx" 42 3 39 "  second = upper(word(command_line,2))"
+   .meta "command_report_demo.execute.result"="b" ".string" r16
+   .srcstep 64 64 25 "upper.crexx" 42 3 19 "  result = .string"
+   .srcstep 65 65 33 "command_report_demo.crexx" 42 39 39 "  second = upper(word(command_line,2))"
+   .traceevent "V" 6 "R" "S" "a" 1 65 65 0 "command_line" ""
+   load r15,2
+   .traceevent "L" 4 "R" "I" "r" 15 65 65 0 "" ""
+   setflags a1,256
+   call2 r17,rxfnsb.word(),a1,r15
+   .traceevent "F" 4 "R" "S" "r" 17 65 65 0 "word" ""
+   .traceevent "A" 6 "R" "S" "r" 17 65 65 0 "string" ""
+   .srcstep 66 66 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 16 0 0 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 17 0 0 0 "string" ""
+   strupper r16,r17
+   .traceevent "V" 6 "R" "S" "r" 16 0 0 0 "result" ""
+   scopy r10,r16
+   .traceevent "A" 6 "R" "S" "r" 10 0 0 0 "second" ""
+   .srcstep 68 68 17 "command_report_demo.crexx" 43 3 13 "  route = ''"
+   .meta "command_report_demo.execute.root"="b" ".string" r8
+   .meta "command_report_demo.execute.route"="b" ".string" r9
+   .meta "command_report_demo.execute.second"="b" ".string" r10
+   load r9,""
+   .traceevent "L" 4 "R" "S" "r" 9 68 68 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 9 68 68 0 "route" ""
+   .srcstep 69 69 17 "command_report_demo.crexx" 45 3 19 "  route = 'REPORT'"
+   load r9,"REPORT"
+   .traceevent "L" 4 "R" "S" "r" 9 69 69 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 9 69 69 0 "route" ""
+   .srcstep 102 102 17 "command_report_demo.crexx" 46 3 28 "  pcl = command_report..pcl()"
+   .srcstep 101 101 17 "command_report_demo.crexx" 46 9 28 "  pcl = command_report..pcl()"
+   .meta "command_report_demo.execute.result"="b" ".string[*]" r15
+   .srcstep 70 70 25 "command_report.crexx" 9 3 19 "  result = .string[]"
+   null r15
+   .srcstep 71 71 25 "command_report.crexx" 10 3 43 "  call arrayappend result,'command|REPORT'"
+   .traceevent "V" 6 "R" "S" "r" 15 71 71 0 "result" ""
+   load r20,"command|REPORT"
+   .traceevent "L" 4 "R" "S" "r" 20 71 71 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 71 71 0 "arrayappend" ""
+   .srcstep 72 72 25 "command_report.crexx" 11 3 74 "  call arrayappend result,'help|command|REPORT|Create a formatted report'"
+   .traceevent "V" 6 "R" "S" "r" 15 72 72 0 "result" ""
+   load r20,"help|command|REPORT|Create a formatted report"
+   .traceevent "L" 4 "R" "S" "r" 20 72 72 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 72 72 0 "arrayappend" ""
+   .srcstep 73 73 25 "command_report.crexx" 12 3 47 "  call arrayappend result,'position|SOURCE|1|'"
+   .traceevent "V" 6 "R" "S" "r" 15 73 73 0 "result" ""
+   load r20,"position|SOURCE|1|"
+   .traceevent "L" 4 "R" "S" "r" 20 73 73 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 73 73 0 "arrayappend" ""
+   .srcstep 74 74 25 "command_report.crexx" 13 3 69 "  call arrayappend result,'help|position|SOURCE|Input report source'"
+   .traceevent "V" 6 "R" "S" "r" 15 74 74 0 "result" ""
+   load r20,"help|position|SOURCE|Input report source"
+   .traceevent "L" 4 "R" "S" "r" 20 74 74 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 74 74 0 "arrayappend" ""
+   .srcstep 75 75 25 "command_report.crexx" 14 3 50 "  call arrayappend result,'keyword|FORMAT|0|TEXT'"
+   .traceevent "V" 6 "R" "S" "r" 15 75 75 0 "result" ""
+   load r20,"keyword|FORMAT|0|TEXT"
+   .traceevent "L" 4 "R" "S" "r" 20 75 75 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 75 75 0 "arrayappend" ""
+   .srcstep 76 76 25 "command_report.crexx" 15 3 62 "  call arrayappend result,'help|keyword|FORMAT|Output format'"
+   .traceevent "V" 6 "R" "S" "r" 15 76 76 0 "result" ""
+   load r20,"help|keyword|FORMAT|Output format"
+   .traceevent "L" 4 "R" "S" "r" 20 76 76 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 76 76 0 "arrayappend" ""
+   .srcstep 77 77 25 "command_report.crexx" 16 3 44 "  call arrayappend result,'abbrev|FORMAT|2'"
+   .traceevent "V" 6 "R" "S" "r" 15 77 77 0 "result" ""
+   load r20,"abbrev|FORMAT|2"
+   .traceevent "L" 4 "R" "S" "r" 20 77 77 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 77 77 0 "arrayappend" ""
+   .srcstep 78 78 25 "command_report.crexx" 17 3 45 "  call arrayappend result,'alias|FORMAT|FMT'"
+   .traceevent "V" 6 "R" "S" "r" 15 78 78 0 "result" ""
+   load r20,"alias|FORMAT|FMT"
+   .traceevent "L" 4 "R" "S" "r" 20 78 78 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 78 78 0 "arrayappend" ""
+   .srcstep 79 79 25 "command_report.crexx" 18 3 41 "  call arrayappend result,'list|COLUMNS'"
+   .traceevent "V" 6 "R" "S" "r" 15 79 79 0 "result" ""
+   load r20,"list|COLUMNS"
+   .traceevent "L" 4 "R" "S" "r" 20 79 79 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 79 79 0 "arrayappend" ""
+   .srcstep 80 80 25 "command_report.crexx" 19 3 73 "  call arrayappend result,'help|keyword|COLUMNS|Selected report columns'"
+   .traceevent "V" 6 "R" "S" "r" 15 80 80 0 "result" ""
+   load r20,"help|keyword|COLUMNS|Selected report columns"
+   .traceevent "L" 4 "R" "S" "r" 20 80 80 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 80 80 0 "arrayappend" ""
+   .srcstep 81 81 25 "command_report.crexx" 20 3 39 "  call arrayappend result,'range|ROWS'"
+   .traceevent "V" 6 "R" "S" "r" 15 81 81 0 "result" ""
+   load r20,"range|ROWS"
+   .traceevent "L" 4 "R" "S" "r" 20 81 81 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 81 81 0 "arrayappend" ""
+   .srcstep 82 82 25 "command_report.crexx" 21 3 65 "  call arrayappend result,'help|keyword|ROWS|Selected row range'"
+   .traceevent "V" 6 "R" "S" "r" 15 82 82 0 "result" ""
+   load r20,"help|keyword|ROWS|Selected row range"
+   .traceevent "L" 4 "R" "S" "r" 20 82 82 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 82 82 0 "arrayappend" ""
+   .srcstep 83 83 25 "command_report.crexx" 22 3 44 "  call arrayappend result,'subfield|FILTER'"
+   .traceevent "V" 6 "R" "S" "r" 15 83 83 0 "result" ""
+   load r20,"subfield|FILTER"
+   .traceevent "L" 4 "R" "S" "r" 20 83 83 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 83 83 0 "arrayappend" ""
+   .srcstep 84 84 25 "command_report.crexx" 23 3 56 "  call arrayappend result,'subposition|FILTER|COLUMN|1'"
+   .traceevent "V" 6 "R" "S" "r" 15 84 84 0 "result" ""
+   load r20,"subposition|FILTER|COLUMN|1"
+   .traceevent "L" 4 "R" "S" "r" 20 84 84 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 84 84 0 "arrayappend" ""
+   .srcstep 85 85 25 "command_report.crexx" 24 3 54 "  call arrayappend result,'subkeyword|FILTER|VALUE|1'"
+   .traceevent "V" 6 "R" "S" "r" 15 85 85 0 "result" ""
+   load r20,"subkeyword|FILTER|VALUE|1"
+   .traceevent "L" 4 "R" "S" "r" 20 85 85 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 85 85 0 "arrayappend" ""
+   .srcstep 86 86 25 "command_report.crexx" 25 3 62 "  call arrayappend result,'help|keyword|FILTER|Column filter'"
+   .traceevent "V" 6 "R" "S" "r" 15 86 86 0 "result" ""
+   load r20,"help|keyword|FILTER|Column filter"
+   .traceevent "L" 4 "R" "S" "r" 20 86 86 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 86 86 0 "arrayappend" ""
+   .srcstep 87 87 25 "command_report.crexx" 26 3 45 "  call arrayappend result,'keyword|OUTPUT|0'"
+   .traceevent "V" 6 "R" "S" "r" 15 87 87 0 "result" ""
+   load r20,"keyword|OUTPUT|0"
+   .traceevent "L" 4 "R" "S" "r" 20 87 87 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 87 87 0 "arrayappend" ""
+   .srcstep 88 88 25 "command_report.crexx" 27 3 60 "  call arrayappend result,'help|keyword|OUTPUT|Output file'"
+   .traceevent "V" 6 "R" "S" "r" 15 88 88 0 "result" ""
+   load r20,"help|keyword|OUTPUT|Output file"
+   .traceevent "L" 4 "R" "S" "r" 20 88 88 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 88 88 0 "arrayappend" ""
+   .srcstep 89 89 25 "command_report.crexx" 28 3 39 "  call arrayappend result,'flag|FORCE'"
+   .traceevent "V" 6 "R" "S" "r" 15 89 89 0 "result" ""
+   load r20,"flag|FORCE"
+   .traceevent "L" 4 "R" "S" "r" 20 89 89 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 89 89 0 "arrayappend" ""
+   .srcstep 90 90 25 "command_report.crexx" 29 3 74 "  call arrayappend result,'help|keyword|FORCE|Replace an existing output'"
+   .traceevent "V" 6 "R" "S" "r" 15 90 90 0 "result" ""
+   load r20,"help|keyword|FORCE|Replace an existing output"
+   .traceevent "L" 4 "R" "S" "r" 20 90 90 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 90 90 0 "arrayappend" ""
+   .srcstep 91 91 25 "command_report.crexx" 30 3 43 "  call arrayappend result,'abbrev|FORCE|2'"
+   .traceevent "V" 6 "R" "S" "r" 15 91 91 0 "result" ""
+   load r20,"abbrev|FORCE|2"
+   .traceevent "L" 4 "R" "S" "r" 20 91 91 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 91 91 0 "arrayappend" ""
+   .srcstep 92 92 25 "command_report.crexx" 31 3 44 "  call arrayappend result,'keyword|LIMIT|0'"
+   .traceevent "V" 6 "R" "S" "r" 15 92 92 0 "result" ""
+   load r20,"keyword|LIMIT|0"
+   .traceevent "L" 4 "R" "S" "r" 20 92 92 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 92 92 0 "arrayappend" ""
+   .srcstep 93 93 25 "command_report.crexx" 32 3 65 "  call arrayappend result,'help|keyword|LIMIT|Maximum row count'"
+   .traceevent "V" 6 "R" "S" "r" 15 93 93 0 "result" ""
+   load r20,"help|keyword|LIMIT|Maximum row count"
+   .traceevent "L" 4 "R" "S" "r" 20 93 93 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 93 93 0 "arrayappend" ""
+   .srcstep 94 94 25 "command_report.crexx" 33 3 42 "  call arrayappend result,'integer|LIMIT'"
+   .traceevent "V" 6 "R" "S" "r" 15 94 94 0 "result" ""
+   load r20,"integer|LIMIT"
+   .traceevent "L" 4 "R" "S" "r" 20 94 94 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 94 94 0 "arrayappend" ""
+   .srcstep 95 95 25 "command_report.crexx" 34 3 47 "  call arrayappend result,'keyword|REPORTID|0'"
+   .traceevent "V" 6 "R" "S" "r" 15 95 95 0 "result" ""
+   load r20,"keyword|REPORTID|0"
+   .traceevent "L" 4 "R" "S" "r" 20 95 95 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 95 95 0 "arrayappend" ""
+   .srcstep 96 96 25 "command_report.crexx" 35 3 79 "  call arrayappend result,'help|keyword|REPORTID|Eight or more decimal digits'"
+   .traceevent "V" 6 "R" "S" "r" 15 96 96 0 "result" ""
+   load r20,"help|keyword|REPORTID|Eight or more decimal digits"
+   .traceevent "L" 4 "R" "S" "r" 20 96 96 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 96 96 0 "arrayappend" ""
+   .srcstep 97 97 25 "command_report.crexx" 36 3 44 "  call arrayappend result,'digits|REPORTID'"
+   .traceevent "V" 6 "R" "S" "r" 15 97 97 0 "result" ""
+   load r20,"digits|REPORTID"
+   .traceevent "L" 4 "R" "S" "r" 20 97 97 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 97 97 0 "arrayappend" ""
+   .srcstep 98 98 25 "command_report.crexx" 37 3 46 "  call arrayappend result,'minlen|REPORTID|8'"
+   .traceevent "V" 6 "R" "S" "r" 15 98 98 0 "result" ""
+   load r20,"minlen|REPORTID|8"
+   .traceevent "L" 4 "R" "S" "r" 20 98 98 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 98 98 0 "arrayappend" ""
+   .srcstep 99 99 25 "command_report.crexx" 38 3 50 "  call arrayappend result,'requires|FORCE|OUTPUT'"
+   .traceevent "V" 6 "R" "S" "r" 15 99 99 0 "result" ""
+   load r20,"requires|FORCE|OUTPUT"
+   .traceevent "L" 4 "R" "S" "r" 20 99 99 0 "" ""
+   setflags r20,768
+   setflags r21,0
+   call3 r14,rxfnsb.arrayappend(),r15,r20,r21
+   .traceevent "F" 4 "R" "I" "r" 14 99 99 0 "arrayappend" ""
+   .srcstep 100 100 25 "command_report.crexx" 39 3 16 "  return result"
+   .traceevent "V" 6 "R" "S" "r" 15 102 102 0 "result" ""
+   copy r21,r15
+l3289bexprend:
+   refexpire r15
+   .meta "command_report_demo.execute.result"
+   copy r5,r21
+   .traceevent "A" 6 "R" "S" "r" 5 102 102 0 "pcl" ""
+   .srcstep 103 103 17 "command_report_demo.crexx" 48 3 48 "  pdl = command_parser..parse(command_line,pcl)"
+   .traceevent "V" 6 "R" "S" "a" 1 103 103 0 "command_line" ""
+   .traceevent "V" 6 "R" "S" "r" 5 103 103 0 "pcl" ""
+   setflags a1,256
+   setflags r5,256
+   call2 r7,command_parser.parse(),a1,r5
+   .traceevent "F" 4 "R" "S" "r" 7 103 103 0 "parse" ""
+   .traceevent "A" 6 "R" "S" "r" 7 103 103 0 "pdl" ""
+   .srcstep 111 111 17 "command_report_demo.crexx" 49 3 27 "  if pdl[1] <> 'status=ok' then do"
+   minattrs r7,1
+   attrlink r21,r7,1
+   .traceevent "V" 6 "R" "S" "r" 21 111 111 0 "pdl" ""
+   rne r20,r21,"status=ok"
+   unlink r21
+   .traceevent "O" 4 "R" "B" "r" 20 111 111 0 "" ""
+   brf l128iffalse,r20
+   .srcstep 112 112 17 "command_report_demo.crexx" 49 28 32 "  if pdl[1] <> 'status=ok' then do"
+   .srcstep 108 108 17 "command_report_demo.crexx" 50 6 8 "     do i = 1 to pdl[0]"
+   .srcstep 104 104 17 "command_report_demo.crexx" 50 9 14 "     do i = 1 to pdl[0]"
+   .meta "command_report_demo.execute.i"="b" ".int" r19
+   load r19,1
+   .traceevent "L" 4 "R" "I" "r" 19 104 104 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 19 104 104 0 "i" ""
+   .srcstep 105 105 17 "command_report_demo.crexx" 50 15 23 "     do i = 1 to pdl[0]"
+   getattrs r15,r7,0
+   .traceevent "V" 6 "R" "I" "r" 15 0 0 0 "pdl" ""
+l114dostart:
+   .srcstep 105 105 17 "command_report_demo.crexx" 50 15 23 "     do i = 1 to pdl[0]"
+   igt r14,r19,r15
+   brt l114doend,r14
+   .srcstep 107 107 17 "command_report_demo.crexx" 51 9 18 "        say pdl[i]"
+   .traceevent "V" 6 "R" "I" "r" 19 107 107 0 "i" ""
+   .traceevent "C" 4 "R" "I" "r" 19 107 107 0 "pdl" ""
+   minattrs r7,r19
+   attrlink r13,r7,r19
+   .traceevent "V" 6 "R" "S" "r" 13 107 107 0 "pdl" ""
+   say r13
+   unlink r13
+l114doinc:
+   .srcstep 106 106 17 "command_report_demo.crexx" 50 9 10 "     do i = 1 to pdl[0]"
+   inc r19
+   .srcstep 109 109 17 "command_report_demo.crexx" 51 18 19 "        say pdl[i]"
+   br l114dostart
+l114doend:
+   .meta "command_report_demo.execute.i"
+   .srcstep 110 110 17 "command_report_demo.crexx" 53 6 12 "     return"
+   ret
+l128iffalse:
+   .srcstep 113 113 17 "command_report_demo.crexx" 56 3 24 "  say 'parse_status=ok'"
+   say "parse_status=ok"
+   .srcstep 118 118 17 "command_report_demo.crexx" 57 3 5 "  do i = 2 to pdl[0]"
+   .srcstep 114 114 17 "command_report_demo.crexx" 57 6 11 "  do i = 2 to pdl[0]"
+   .meta "command_report_demo.execute.i"="b" ".int" r21
+   load r21,2
+   .traceevent "L" 4 "R" "I" "r" 21 114 114 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 21 114 114 0 "i" ""
+   .srcstep 115 115 17 "command_report_demo.crexx" 57 12 20 "  do i = 2 to pdl[0]"
+   getattrs r19,r7,0
+   .traceevent "V" 6 "R" "I" "r" 19 0 0 0 "pdl" ""
+l131dostart:
+   .srcstep 115 115 17 "command_report_demo.crexx" 57 12 20 "  do i = 2 to pdl[0]"
+   igt r18,r21,r19
+   brt l131doend,r18
+   .srcstep 117 117 17 "command_report_demo.crexx" 58 6 15 "     say pdl[i]"
+   .traceevent "V" 6 "R" "I" "r" 21 117 117 0 "i" ""
+   .traceevent "C" 4 "R" "I" "r" 21 117 117 0 "pdl" ""
+   minattrs r7,r21
+   attrlink r15,r7,r21
+   .traceevent "V" 6 "R" "S" "r" 15 117 117 0 "pdl" ""
+   say r15
+   unlink r15
+l131doinc:
+   .srcstep 116 116 17 "command_report_demo.crexx" 57 6 7 "  do i = 2 to pdl[0]"
+   inc r21
+   .srcstep 119 119 17 "command_report_demo.crexx" 58 15 16 "     say pdl[i]"
+   br l131dostart
+l131doend:
+   .meta "command_report_demo.execute.i"
+   .srcstep 120 120 17 "command_report_demo.crexx" 61 3 35 "  call command_report..execute pdl"
+   .traceevent "V" 6 "R" "S" "r" 7 120 120 0 "pdl" ""
+   setflags r7,256
+   call1 r21,command_report.execute(),r7
+   .traceevent "F" 4 "R" "V" "r" 21 120 120 0 "execute" ""
+   .srcstep 121 121 17 "command_report_demo.crexx" 63 1 7 "return"
+   ret
+   .meta "command_report_demo.execute.command_line"
+   .meta "command_report_demo.execute.pcl"
+   .meta "command_report_demo.execute.pdl"
+   .meta "command_report_demo.execute.root"
+   .meta "command_report_demo.execute.route"
+   .meta "command_report_demo.execute.second"
+
+/* Imported Declaration from file: arrayappend@library.rxbin */
+
+rxfnsb.arrayappend() .expose=rxfnsb.arrayappend
+   .meta "rxfnsb.arrayappend"="b" ".int" rxfnsb.arrayappend() "expose array=.string[*],value=.string,?count=.int"
+   .meta "rxfnsb.arrayappend"=".autoload" "library"
+
+/* Imported Declaration from file: command_parser.crexx */
+
+command_parser.describe() .expose=command_parser.describe
+   .meta "command_parser.describe"="b" ".string[*]" command_parser.describe() "pcl=.string[*]"
+
+/* Imported Declaration from file: word@library.rxbin */
+
+rxfnsb.word() .expose=rxfnsb.word
+   .meta "rxfnsb.word"="b" ".string" rxfnsb.word() "string=.string,wordnum=.int"
+   .meta "rxfnsb.word"=".autoload" "library"
+
+/* Imported Declaration from file: command_parser.crexx */
+
+command_parser.parse() .expose=command_parser.parse
+   .meta "command_parser.parse"="b" ".string[*]" command_parser.parse() "operand_text=.string,pcl=.string[*]"
+
+/* Imported Declaration from file: command_report.crexx */
+
+command_report.execute() .expose=command_report.execute
+   .meta "command_report.execute"="b" ".void" command_report.execute() "pdl=.string[*]"

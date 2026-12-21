@@ -12,6 +12,8 @@ Runnable tutorials and demonstrations have one source owner here:
 - `cms/` and `native/{kv,sqlite}/`: Rexx and native ADDRESS environment examples.
 - `llm/`: live provider demonstrations (require a configured endpoint/model).
 - `rexxscript/`: compiler-exit playgrounds.
+- `late_load/`: a separately compiled module loaded at runtime with
+  `loadmodule()` and called through its compile-time interface.
 
 The compatible `crexx-demos` target builds the optional ADDRESS demonstrations;
 `crexx-examples` builds the ordinary example collection. Level L SDK examples

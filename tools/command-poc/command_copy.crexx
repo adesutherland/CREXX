@@ -1,0 +1,25 @@
+/* PCL and Level-G action for COPY. */
+options levelg
+import rxfnsb
+
+namespace command_copy expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|COPY'
+  call arrayappend result,'help|command|COPY|Copy one input to one target'
+  call arrayappend result,'position|source|1|'
+  call arrayappend result,'help|position|source|Source name'
+  call arrayappend result,'position|target|1|'
+  call arrayappend result,'help|position|target|Target name'
+  call arrayappend result,'keyword|REPLACE|0|NO'
+  call arrayappend result,'help|keyword|REPLACE|Replace an existing target'
+  call arrayappend result,'keyword|MODE|0'
+  call arrayappend result,'help|keyword|MODE|Copy mode; absent when omitted'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: COPY'
+  say pdl[2]
+  return
