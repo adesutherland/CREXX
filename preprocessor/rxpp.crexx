@@ -4216,8 +4216,8 @@ newMacros:  procedure=.string expose handler_lines handler_line_store handler_or
    _mcalls = rexxscript..rexxscript_value('_mcalls')
    assembler SETATTRS handler_lines,0
    __rs_count = rexxscript..rexxscript_value('handler_lines.0') + 0
-   do __rs_idx = 1 to __rs_count
-      handler_lines[__rs_idx] = rexxscript..rexxscript_value('handler_lines.' || __rs_idx)
+   do __rs_out_idx = 1 to __rs_count
+      handler_lines[__rs_out_idx] = rexxscript..rexxscript_value('handler_lines.' || __rs_out_idx)
    end
    handler_error = rexxscript..rexxscript_value('handler_error')
    handler_error_line = rexxscript..rexxscript_value('handler_error_line')
