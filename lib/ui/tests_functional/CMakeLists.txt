@@ -94,7 +94,6 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/oversized-record.txt"
         CONTENT "${_oversized_record}\n")
 
 if(UNIX)
-    find_package(Python3 COMPONENTS Interpreter REQUIRED)
     set(edge_inputs "${CMAKE_CURRENT_BINARY_DIR}/ui_driver_probe.rxbin")
     set(edge_modules ui_ansi ui_dialogs ui_terminal_view ui_local_resources ui_contract ui_catalog ui library)
     foreach(module IN LISTS edge_modules)
@@ -128,12 +127,12 @@ if(UNIX)
         add_custom_target(ui_ansi_edges_${mode}_artifact DEPENDS "${edge_image}")
         add_dependencies(ui_functional_tests ui_ansi_edges_${mode}_artifact)
         add_test(NAME ui_ansi_host_edges_${mode}
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR}
                         --mode host-edges --variant ${mode})
-        set_tests_properties(ui_ansi_host_edges_${mode} PROPERTIES TIMEOUT 60
+        set_tests_properties(ui_ansi_host_edges_${mode} PROPERTIES
                 LABELS "library;ui;console;pty;conformance;optimizer-parity"
-                CREXX_PREP_TARGETS "ui_ansi_edges_${mode}_artifact;rxvm")
+                CREXX_PREP_TARGETS "ui_ansi_edges_${mode}_artifact;rxvm;rxconsole_pty_checks")
     endforeach()
 endif()
 

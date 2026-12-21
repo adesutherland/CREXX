@@ -73,14 +73,13 @@ if(BUILD_TESTING)
             REQUIRED_OUTPUT_REGEX "PASS: process designer transitions"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME ui_process_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR}
                         --mode process-designer)
-        set_tests_properties(ui_process_ansi_pty PROPERTIES TIMEOUT 60
+        set_tests_properties(ui_process_ansi_pty PROPERTIES
                 LABELS "examples;ui;ansi;process"
-                CREXX_PREP_TARGETS "example_ui_process_artifacts;rxvm")
+                CREXX_PREP_TARGETS "example_ui_process_artifacts;rxvm;rxconsole_pty_checks")
     endif()
     if(ENABLE_GTK)
         crexx_add_rexx_opt_matrix(

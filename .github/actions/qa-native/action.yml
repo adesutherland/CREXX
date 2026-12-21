@@ -1,0 +1,42 @@
+name: Restore native actions
+description: Check provenance before admitting any binary from the build cache
+inputs:
+  exact:
+    description: Require the cache from this exact develop revision
+    default: 'false'
+  profile:
+    description: Target ABI and host
+    required: true
+  token:
+    description: Read attestations
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: test ! -e qa-native && test ! -L qa-native
+    - uses: actions/cache/restore@v5
+      id: previous
+      with:
+        path: qa-native
+        key: native-v1-${{ inputs.profile }}-${{ github.sha }}
+        restore-keys: |
+          native-v1-${{ inputs.profile }}-
+        enableCrossOsArchive: true
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EXACT: ${{ inputs.exact }}
+        HIT: ${{ steps.previous.outputs.cache-hit }}
+      run: |
+        set -euo pipefail
+        proof=()
+        if [ "$EXACT" = true ]; then
+          test "$HIT" = true && test -f qa-native/actions.json || { echo 'Missing exact native cache'; exit 1; }
+          proof+=(--source-digest "$GITHUB_SHA")
+        elif [ ! -e qa-native ]; then
+          exit 0
+        fi
+        test -f qa-native/actions.json
+        gh attestation verify qa-native/actions.json --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop ${proof[@]+"${proof[@]}"}

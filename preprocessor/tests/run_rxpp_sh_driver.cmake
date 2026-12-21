@@ -3,22 +3,25 @@
 file(MAKE_DIRECTORY "${WORK}")
 file(WRITE "${WORK}/input.rxpp" "say 1\n")
 file(WRITE "${WORK}/probe" "")
-file(WRITE "${WORK}/broken" [=[#!/usr/bin/env python3
-from pathlib import Path
-import sys
-
-def request():
-    size = int(sys.stdin.buffer.read(8), 16)
-    return sys.stdin.buffer.read(size)
-
-if request() != b"C|EP":
-    sys.exit(2)
-sys.stdout.buffer.write(b"00000002C|")
-sys.stdout.buffer.flush()
-if not request().startswith(b"I|"):
-    sys.exit(3)
-Path("probe").write_text("request received")
-sys.exit(7)
+file(WRITE "${WORK}/broken" [=[#!/usr/bin/env node
+const fs = require('node:fs')
+function read(n) {
+  const buf=Buffer.alloc(n)
+  for(let at=0; at<n;){
+    const count=fs.readSync(0,buf,at,n-at,null)
+    if(!count)process.exit(4)
+    at+=count
+  }
+  return buf.toString()
+}
+function request(){
+  return read(parseInt(read(8),16))
+}
+if(request()!=='C|EP')process.exit(2)
+fs.writeSync(1,'00000002C|')
+if(!request().startsWith('I|'))process.exit(3)
+fs.writeFileSync('probe','request received')
+process.exit(7)
 ]=])
 file(CHMOD "${WORK}/broken" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 execute_process(

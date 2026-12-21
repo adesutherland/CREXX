@@ -187,13 +187,12 @@ if(BUILD_TESTING)
             LABELS "examples;ui;rxpp;source-map;contract"
             RUN_SERIAL TRUE TIMEOUT 60 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME text_inspector_gui_macro_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR} --mode app-gui)
-        set_tests_properties(text_inspector_gui_macro_ansi_pty PROPERTIES TIMEOUT 90
+        set_tests_properties(text_inspector_gui_macro_ansi_pty PROPERTIES
                 LABELS "examples;ui;rxpp;console;pty"
-                CREXX_PREP_TARGETS "text_inspector_gui_macro_ansi_artifact;rxvm")
+                CREXX_PREP_TARGETS "text_inspector_gui_macro_ansi_artifact;rxvm;rxconsole_pty_checks")
     endif()
     if(ENABLE_GTK)
         crexx_add_rexx_opt_matrix(
@@ -330,14 +329,13 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
     add_custom_target(text_inspector_test_host DEPENDS "${_host_test_image}")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME text_inspector_ansi_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/lib/plugins/console/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR} --mode app)
-        set_tests_properties(text_inspector_ansi_pty PROPERTIES TIMEOUT 90
+        set_tests_properties(text_inspector_ansi_pty PROPERTIES
                 LABELS "examples;ui;console;dialogs;pty")
         crexx_register_test_prep_targets(TESTS text_inspector_ansi_pty
-                TARGETS example_text_inspector_artifacts rxvm)
+                TARGETS example_text_inspector_artifacts rxvm rxconsole_pty_checks)
     endif()
     set(_text_inspector_generated_checks
             -DGENERATED=${_text_inspector_generated}

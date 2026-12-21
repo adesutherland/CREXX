@@ -185,9 +185,9 @@ endif()
 if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
   find_program(_ll_make NAMES gmake make)
   if(_ll_make)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     add_custom_target(rxlang_bootstrap_order_measure
-      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.py"
+      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
         --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-measure"
         --cmake "${CMAKE_COMMAND}" --make "${_ll_make}"
       VERBATIM)
@@ -195,7 +195,7 @@ if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
     # scheduling follows AGENTS.md. Tool stand-ins check ordering separately
     # from real-tool byte identity and execution.
     add_test(NAME rxlang_bootstrap_build_order
-      COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.py"
+      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
         --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-check"
         --cmake "${CMAKE_COMMAND}" --make "${_ll_make}")
     set_tests_properties(rxlang_bootstrap_build_order PROPERTIES

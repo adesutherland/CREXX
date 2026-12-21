@@ -272,11 +272,12 @@ diagnostic can be produced; check package completeness and the driver first.
 
 The Build run retains a `llama-manager-<commit>-windows-x64` artifact shared by
 both backend installers. Download it and the exact matching core/plugin ZIPs.
-With SimplySign Desktop logged in, prepare signed archives and installers without
-publishing or rebuilding the engine:
+The maintainer uses Node.js and CMake for packaging. With SimplySign Desktop
+logged in, this command prepares signed archives and installers locally without
+publishing or rebuilding the engine.
 
 ```sh
-python3 scripts/sign-windows-packages.py \
+node scripts/sign-windows-packages.cjs \
   --core /path/CREXX-user-test-COMMIT-windows-x64.zip \
   --plugin /path/llama.rexx-user-test-COMMIT-windows-x64-vulkan.zip \
   --plugin /path/llama.rexx-user-test-COMMIT-windows-x64-cuda.zip \

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(provider_package_copy_control C)
 include(CTest)
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_program(CREXX_NODE NAMES node REQUIRED)
 get_filename_component(CREXX_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 if(NOT DEFINED CREXX_PACKAGE_HELPER_DIR)
     set(CREXX_PACKAGE_HELPER_DIR "${CREXX_SOURCE}/rxpa")
@@ -38,8 +38,8 @@ add_custom_command(TARGET copy_root_b POST_BUILD COMMAND ${CMAKE_COMMAND}
     "$<TARGET_FILE_DIR:copy_root_b>/$<TARGET_FILE_NAME:copy_dependency>")
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/input-$<CONFIG>.cmake" CONTENT
 "set(platform \"${CMAKE_SYSTEM_NAME}\")\nset(provider copy_control)\nset(arch \"${CMAKE_SYSTEM_PROCESSOR}\")\nset(engine fixture)\nset(runtime_files \"$<TARGET_FILE:copy_root_a>\" \"$<TARGET_FILE:copy_root_b>\" \"$<TARGET_FILE:copy_dependency>\")\n")
-add_test(NAME provider_package_copy COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/check.py"
+add_test(NAME provider_package_copy COMMAND "${CREXX_NODE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/check.cjs" copy
     "${CMAKE_BINARY_DIR}/input-$<CONFIG>.cmake"
     "${CREXX_PACKAGE_HELPER_DIR}/WriteProviderPackage.cmake"
     "${CMAKE_BINARY_DIR}/proof")
@@ -61,7 +61,7 @@ add_rxpa_provider_package(copy_provider
     RUNTIME_TARGETS copy_provider
     RUNTIME_SEARCH_DIRECTORIES "$<TARGET_FILE_DIR:copy_dependency>")
 add_test(NAME provider_package_file_links
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-file-links.py"
+    COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.cjs" links
         "${CMAKE_BINARY_DIR}/bin/providers/rxcopy_provider.native.json"
         "$<TARGET_LINKER_FILE:copy_link_archive>"
         "$<TARGET_LINKER_FILE:copy_dependency>"
@@ -96,7 +96,7 @@ set_target_properties(copy_root_partial PROPERTIES SUFFIX ".rxplugin"
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/partial-$<CONFIG>.cmake" CONTENT
 "set(platform \"${CMAKE_SYSTEM_NAME}\")\nset(provider partial_control)\nset(arch \"${CMAKE_SYSTEM_PROCESSOR}\")\nset(engine fixture)\nset(runtime_files \"$<TARGET_FILE:copy_root_partial>\" \"$<TARGET_FILE:copy_dependency>\")\nset(runtime_search_directories \"$<TARGET_FILE_DIR:copy_branch>\")\nset(branch \"$<TARGET_FILE:copy_branch>\")\n")
 add_custom_target(provider_package_partial_measure
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-partial.py"
+    COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.cjs" partial
         "${CMAKE_BINARY_DIR}/partial-$<CONFIG>.cmake"
         "${CREXX_PACKAGE_HELPER_DIR}/WriteProviderPackage.cmake"
         "${CMAKE_BINARY_DIR}/partial-proof"
@@ -104,7 +104,7 @@ add_custom_target(provider_package_partial_measure
     VERBATIM)
 # Measured before registration: Debug 0.178 s, Apple-ASan flags 0.207 s.
 add_test(NAME provider_package_partial
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-partial.py"
+    COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check.cjs" partial
         "${CMAKE_BINARY_DIR}/partial-$<CONFIG>.cmake"
         "${CREXX_PACKAGE_HELPER_DIR}/WriteProviderPackage.cmake"
         "${CMAKE_BINARY_DIR}/partial-ctest-proof")

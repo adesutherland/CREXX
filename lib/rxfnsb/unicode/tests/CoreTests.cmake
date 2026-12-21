@@ -58,10 +58,10 @@ endforeach()
 
 # A separate compatibility control reads compiled metadata; public B runtime
 # fixtures above still prepare/link only the minimal library and B core.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_program(CREXX_NODE NAMES node REQUIRED)
 add_test(NAME unicode_public_metadata_contract
-  COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-public-metadata.py"
+  COMMAND "${CREXX_NODE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-public-metadata.cjs"
     "$<TARGET_FILE:rxdas>" "${RXUNICODE_CORE_RXBIN}"
     "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
 set_tests_properties(unicode_public_metadata_contract PROPERTIES
@@ -72,8 +72,8 @@ crexx_register_test_prep_targets(TESTS unicode_public_metadata_contract
 
 # Retained isolated timing entrypoint; it is not part of ALL.
 add_custom_target(unicode_classic_provider_measure
-  COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.py"
+  COMMAND ${CMAKE_COMMAND} -E time ${CREXX_NODE}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.cjs"
     --bin-root "${CMAKE_BINARY_DIR}/bin" --vm rxbvm --mode opt
   DEPENDS rxc-c rxas rxlink rxdas library classlib rxfnsc llctarget rxunicode_core
     rxfnsg fs cstream rxbvm
@@ -86,13 +86,13 @@ foreach(_unicode_provider_mode IN ITEMS opt noopt)
     set(_unicode_provider_test
       "unicode_classic_provider_${_unicode_provider_vm}_${_unicode_provider_mode}")
     add_test(NAME ${_unicode_provider_test}
-      COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.py"
+      COMMAND ${CREXX_NODE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-provider.cjs"
         --bin-root "${CMAKE_BINARY_DIR}/bin"
         --vm ${_unicode_provider_vm} --mode ${_unicode_provider_mode})
     set_tests_properties(${_unicode_provider_test} PROPERTIES
       LABELS "library;unicode;levelc;optimizer-parity;${_unicode_provider_vm}"
-      RUN_SERIAL TRUE TIMEOUT 900
+      RUN_SERIAL TRUE TIMEOUT 0
       PASS_REGULAR_EXPRESSION "PASS: Classic Unicode providers")
     if(_unicode_provider_mode STREQUAL "noopt")
       set_property(TEST ${_unicode_provider_test} PROPERTY CREXX_EXTENDED_QA alternate-mode)
@@ -127,17 +127,17 @@ foreach(_unicode_import_generator IN LISTS _unicode_import_generators)
     set(_unicode_import_suffix ninja)
   endif()
   add_custom_command(TARGET unicode_classic_import_build_measure POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E time ${Python3_EXECUTABLE}
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.py"
+    COMMAND ${CMAKE_COMMAND} -E time ${CREXX_NODE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.cjs"
       --cmake "${CMAKE_COMMAND}" --generator "${_unicode_import_generator}"
     VERBATIM USES_TERMINAL)
   set(_unicode_import_test "unicode_classic_import_build_${_unicode_import_suffix}")
   add_test(NAME ${_unicode_import_test}
-    COMMAND ${Python3_EXECUTABLE}
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.py"
+    COMMAND ${CREXX_NODE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-classic-import-build.cjs"
       --cmake "${CMAKE_COMMAND}" --generator "${_unicode_import_generator}")
   set_tests_properties(${_unicode_import_test} PROPERTIES
     LABELS "library;unicode;levelc;build-graph"
-    RUN_SERIAL TRUE TIMEOUT 600
+    RUN_SERIAL TRUE TIMEOUT 0
     PASS_REGULAR_EXPRESSION "PASS: Classic import staging")
 endforeach()

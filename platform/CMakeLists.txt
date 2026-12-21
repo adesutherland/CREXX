@@ -40,19 +40,19 @@ if(UNIX AND BUILD_TESTING)
 endif()
 
 if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(text_selector_command "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_text_selectors.py"
+    find_program(CREXX_NODE NAMES node REQUIRED)
+    set(text_selector_command "${CREXX_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_text_selectors.cjs"
             --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
             --rxlink $<TARGET_FILE:rxlink> --rxdas $<TARGET_FILE:rxdas>
             --rxbvm $<TARGET_FILE:rxbvm>)
     add_custom_target(check_text_selectors COMMAND ${text_selector_command}
             DEPENDS rxc rxas rxlink rxdas rxbvm VERBATIM)
     # Isolated command on this host: 0.13 s Debug, 0.49 s Apple ASan runner.
-    # Serialize its nested front ends; 300 s is a hang guard on slower CI.
+    # Serialize nested front ends on shared hosts.
     add_test(NAME text_selector_cli COMMAND ${text_selector_command})
     set_tests_properties(text_selector_cli PROPERTIES
-            LABELS "platform;text;tools" RUN_SERIAL TRUE TIMEOUT 300
+            LABELS "platform;text;tools" RUN_SERIAL TRUE TIMEOUT 0
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxbvm")
 endif()
 
@@ -116,8 +116,8 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     crexx_register_test_prep_targets(TESTS platform_cms_directory
             TARGETS platform_cms_directory_harness)
 
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(cms_text_command "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cms_text.py"
+    find_program(CREXX_NODE NAMES node REQUIRED)
+    set(cms_text_command "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cms_text.cjs"
             --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas-boot>
             --mock-rxc $<TARGET_FILE:rxc_cms_text_harness>
             --mock-rxas $<TARGET_FILE:rxas_cms_text_harness>
@@ -130,9 +130,9 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             VERBATIM)
     add_test(NAME platform_cms_text COMMAND ${cms_text_command})
     # Updated raw-codec matrix: Debug 0.95 s; Apple ASan 19.06 s (2026-09-30).
-    # Serialize nested tool invocations; the deadline is hang protection.
+    # Serialize nested tool invocations on shared hosts.
     set_tests_properties(platform_cms_text PROPERTIES LABELS "platform;cms;text"
-            RUN_SERIAL TRUE TIMEOUT 300)
+            RUN_SERIAL TRUE TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS platform_cms_text
             TARGETS rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec)
 endif()

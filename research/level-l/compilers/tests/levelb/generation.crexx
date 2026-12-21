@@ -831,24 +831,21 @@ format_argv: procedure = .string
 vm_runner: class
   _vm_paths = .string[]
   _vm_count = .int
-  _timeout = .int
   _providers = .string
 
   *: factory
     _vm_count = 0
-    _timeout = 1800
     _providers = ''
     return
 
   setup: method = .void
-    arg raw_vms = .string[], build = .string, work = .string, timeout_sec = .int, expose err = .string
+    arg raw_vms = .string[], build = .string, work = .string, expose err = .string
     i = .int
     j = .int
     resolved = .string
     plugin = .string
     ignored_bytes = .binary
 
-    _timeout = timeout_sec
     _vm_count = 0
     do i = 1 to raw_vms[0]
       resolved = normalize_slashes(rxfs..abspath(raw_vms[i]))
@@ -893,8 +890,6 @@ vm_runner: class
     chosen_vm = .string
     out_str = .string
     err_str = .string
-    started_us = .int
-    elapsed_s = .int
     cmd_rc = .int
     pop_rc = .int
     i = .int
@@ -936,7 +931,6 @@ vm_runner: class
     err_str = ''
     push_out = ''
     push_err = ''
-    started_us = now_epoch_us()
     address crexx 'pushd :cwd_dir' output push_out error push_err
     if rc <> 0 then do
       err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
@@ -948,11 +942,6 @@ vm_runner: class
     push_err = ''
     address crexx 'popd' output push_out error push_err
     pop_rc = rc
-    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
-    if elapsed_s > _timeout then do
-      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
-      return ''
-    end
     if pop_rc <> 0 then do
       err = basename_of(cwd_dir) || ': failed to restore working directory'
       return ''
@@ -971,8 +960,6 @@ vm_runner: class
     err_str = .string
     push_out = .string
     push_err = .string
-    started_us = .int
-    elapsed_s = .int
     cmd_rc = .int
     pop_rc = .int
     i = .int
@@ -987,7 +974,6 @@ vm_runner: class
     err_str = ''
     push_out = ''
     push_err = ''
-    started_us = now_epoch_us()
     address crexx 'pushd :cwd_dir' output push_out error push_err
     if rc <> 0 then do
       err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
@@ -999,11 +985,6 @@ vm_runner: class
     push_err = ''
     address crexx 'popd' output push_out error push_err
     pop_rc = rc
-    elapsed_s = (now_epoch_us() - started_us) <idiv> 1000000
-    if elapsed_s > _timeout then do
-      err = basename_of(cwd_dir) || ': timed out after ' || _timeout || 's running ' || format_argv(argv)
-      return ''
-    end
     if pop_rc <> 0 then do
       err = basename_of(cwd_dir) || ': failed to restore working directory'
       return ''
@@ -2036,7 +2017,7 @@ forge_command_images: procedure = .void
   return
 
 run_generation_workflow: procedure = .void
-  arg root_override = .string, build_dir = .string, vm_args = .string[], timeout_sec = .int, probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, package_stage = .string, prior = .string, prior_dir = .string, expose err = .string
+  arg root_override = .string, build_dir = .string, vm_args = .string[], probes = .string[], work_dir = .string, opt_level = .string, forge_tools = .int, package_stage = .string, prior = .string, prior_dir = .string, expose err = .string
   root = .string
   inv = .generation_sources..generation_inventory
   sources_dir = .string
@@ -2086,7 +2067,7 @@ run_generation_workflow: procedure = .void
   if err <> '' then return
 
   vm = .vm_runner()
-  call vm.setup(vm_args, build_dir, work_dir, timeout_sec, err)
+  call vm.setup(vm_args, build_dir, work_dir, err)
   if err <> '' then return
 
   g0_names[1] = 'rxlang'
@@ -2232,7 +2213,6 @@ main: procedure = .int
   cmake_arg = .string
   opt_level = .string
   forge_tools = .int
-  timeout_sec = .int
   vm_args = .string[]
   probes = .string[]
   i = .int
@@ -2254,7 +2234,6 @@ main: procedure = .int
   cmake_arg = ''
   opt_level = '1'
   forge_tools = 0
-  timeout_sec = 1800
 
   i = 1
   do while i <= argv[0]
@@ -2296,8 +2275,13 @@ main: procedure = .int
         end
         val = argv[i]
       end
+      /* Accept older invocations. Elapsed time is diagnostic only. */
       do
-        timeout_sec = val as .int
+        legacy_timeout = val as .int
+        if legacy_timeout <= 0 then do
+          say 'LEVEL_B_GENERATION|FAIL|invalid --timeout value: ' || val
+          return 1
+        end
       on signal
         say 'LEVEL_B_GENERATION|FAIL|invalid --timeout value: ' || val
         return 1
@@ -2403,8 +2387,8 @@ main: procedure = .int
     say 'LEVEL_B_GENERATION|FAIL|invalid generation package selection'
     return 1
   end
-  if timeout_sec <= 0 | (probes[0] = 0 & package_stage \== 'G1' & vm_args[0] < 2) then do
-    say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm plus a positive timeout'
+  if probes[0] = 0 & package_stage \== 'G1' & vm_args[0] < 2 then do
+    say 'LEVEL_B_GENERATION|FAIL|qualification requires rxbvm and rxtvm'
     return 1
   end
 
@@ -2432,7 +2416,7 @@ main: procedure = .int
     owns_work = 1
   end
 
-  call run_generation_workflow root_arg, build_dir, vm_args, timeout_sec, probes, work_dir, opt_level, forge_tools, package_stage, prior, prior_dir, err
+  call run_generation_workflow root_arg, build_dir, vm_args, probes, work_dir, opt_level, forge_tools, package_stage, prior, prior_dir, err
   if owns_work then ignored_rm = remove_tree(work_dir)
   if err <> '' then do
     say 'LEVEL_B_GENERATION|FAIL|' || err

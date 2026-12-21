@@ -88,6 +88,29 @@ boundary if necessary. An interrupted run never counts as a pass.
 
 ## Reusing build inputs
 
+### Select the work
+
+Use **Build CREXX** on `develop` with lane `qa-component`. Choose one
+host or all five, a component and a mode. The default `plan` prints the
+targets and eligible inputs before allocating platform runners. Run the
+same plan locally with `node scripts/qa-plan.cjs macos-arm64 foundation plan`.
+Select Linux x64 or Apple Silicon for VM fixtures.
+
+| Mode | Work |
+| --- | --- |
+| `incremental` | Restore available parts of the selected closure. Build missing prerequisites and run the selected targets. |
+| `clean` | Configure a new build directory without package or native action imports. Build only the selected targets and their prerequisites. No shared package or developer build is deleted. |
+| `require` | Reject any missing selected package. Audit the work Ninja actually runs. |
+| `plan` | Resolve the host, seeds and component closure without performing a build. |
+
+A component run is diagnostic. It never publishes a snapshot. Use the
+ordinary push for integration. Source-only weekly, sanitizer and generation
+jobs keep their own gates. Hosted harnesses use Node 24, native utilities,
+CMake, shell and Rexx. Configure with `CREXX_NATIVE_QA=ON` to exercise this
+route locally. It requires no Python interpreter. The ordinary developer
+build stays incremental when editing Rexx. Registry access is opt-in.
+Use a single owner for a Ninja tree, including configuration and testing.
+
 ### Package owners
 
 The [develop publisher](../.github/workflows/build.yml) maintains
@@ -108,20 +131,25 @@ The development snapshot still requires all five hosts, their five
 publisher results, the plugin builds and optimizer parity. A successful
 package upload alone cannot qualify a snapshot. After changing these
 dependencies, compare producer and publisher timestamps on a push, then
-run `qa-reuse` on the same revision to verify all 37 production inputs.
+run `qa-reuse` on the same revision to verify all 62 production inputs.
 
 | Package | Contents and rebuild boundary |
 | --- | --- |
 | `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |
-| `bootstrap` | Native seed including the public C `rxc`, the Stage 0 `rxc-boot` and `rxas-boot`, VM, native helpers, JIT and required providers. A downstream Rexx edit leaves the seed usable. |
+| `foundation` | RXBIN and platform static archives for this host and ABI. Reuse requires matching compilation inputs. |
+| `boot-runtime` | Current distribution copies of the two boot tools and their native libraries. |
+| `bootstrap-tools` | Qualified executors for generating subsequent tools. An approved pin survives compatible changes to candidate sources. |
+| `public-rxc` | Public C compiler, parser and compatibility libraries. Check compiler, Unicode, VM and ABI dependencies. |
+| `vm` | Concrete dispatch engines and JIT for the target. MSVC uses the switch engine. |
+| `bootstrap` | Native helpers, catalog generator, packer, Forge executable and required providers. |
 | `toolchain-g0` | Promoted `rxc-b`, its service image, Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
 | `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
-| `native` | Target VM alias, plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
+| `native` | Plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
 | `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
 | `product` | Remaining installed tools including `rxc-c` and `llrexx`, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
 | `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
 
-The [key rules](../scripts/qa-package.py) cover tracked inputs, submodule
+The [key rules](../scripts/qa-plan.cjs) cover tracked inputs, submodule
 revisions, the external parser when enabled, package layout and runner
 profile. Change the appropriate layout revision with incompatible staging
 or producer options. A commit ID belongs in provenance. Documentation and
@@ -151,7 +179,16 @@ dependency on the producers and their files. Use the complete runtime images
 for executable exits. Small test fixtures can share
 `crexx_fixture_exit_imports`. Reserve `-x` for intentionally exit-free input.
 
-Run `python3 scripts/qa-compiler-inputs.py BUILD_DIR` after configuring a
+The [runtime check](../scripts/qa-runtime-audit.cjs) inspects expanded
+Ninja commands and CTest registrations for unsupported interpreters and
+deadlines. After the build, run `node scripts/qa-audit-inputs.cjs BUILD_DIR`
+with the selected `CREXX_QA_PROFILE`. It follows the generated Ninja edges
+and compiler header records for the listed output roots. A native project
+input outside that package's declared closure fails the job. Add new roots
+with their owning component. This audit covers the declared roots and does
+not attempt to infer runtime dependencies.
+
+Run `node scripts/qa-compiler-inputs.cjs BUILD_DIR` after configuring a
 Ninja core build. It reads direct compiler invocations and walks the generated
 graph for both runtime files under the declared import paths. This catches
 missing prerequisites even on a warm machine. The hosted core builds and
@@ -182,7 +219,7 @@ its source key matched. Keep the byte check when changing runner paths.
 The [exchange action](../.github/actions/qa-package/action.yml) resolves a
 content tag to an OCI digest, fetches by digest, verifies the GitHub
 attestation against the develop build workflow and checks the archive and
-host before [composition](../scripts/qa-stage.py). Each new archive must
+host before [composition](../scripts/qa-stage.cjs). Each new archive must
 also pass publication readback. The publisher has separate write permissions.
 On a registry or attestation timeout during publication, retry the transfer
 once. Resolve an uncertain upload before repeating it, keep a known digest
@@ -192,6 +229,25 @@ falls back to a source build. The CMake bootstrap importer independently
 checks host ABI, RXBIN, catalogue, JIT and the expected file inventory. The
 full installed component retains format 1. Format 2 omits the extended
 product tools and format 3 contains only the seed.
+
+### Native commands and bootstrap selection
+
+The [native action importer](../scripts/qa-actions.cjs) keeps the generated
+Ninja graph intact. It admits an object or static archive into a build-local
+overlay after authenticating the manifest and matching the compiler, expanded
+recipe, source, discovered headers, input objects and output hashes. Keep
+order-only edges. A changed dependency leaves the original Ninja rule in
+place. Treat corrupt bytes as an error. A missed cache falls back to source
+on ordinary builds. Commands, link products and archived packages are
+separate measures of work.
+
+Follow the [bootstrap and GEN-01 procedure](qa-bootstrap.md). Use `qa-bootstrap` to qualify a new pair without changing the selected pair.
+Use the [seed tool](../scripts/qa-seed.cjs) to review a candidate from a
+successful same-repository run and record its key, commit, compatibility
+and immutable digest in the approved selection. Until an owner accepts a
+pin, selection follows current source. Failure to retrieve or validate an
+approved pin stops that build. The current distribution still contains
+its own boot tools. A failed candidate leaves the previous selection intact.
 
 ### Consumers and proof
 
@@ -207,9 +263,16 @@ preparation and test execution, even for an independent source build.
 Local builds opt out of package reuse by default.
 
 After a successful develop publication, run the **Build CREXX** manual
-`qa-reuse` lane on the same revision. It requires every applicable hit on
-all five hosts and exercises the restored generators and installed
-consumers. It has no source build fallback. Run **Sanitizer QA** with
+`qa-reuse` lane on the same revision with `source_run` set to the successful
+`develop` push run ID. It compares all package digests with the originating
+publishers’ verified readbacks and pins the parser revision from that run.
+All five hosts must restore every applicable package, exercise the installed
+tools and run the attested Linux bytecode from the portable cache. Each
+runner must retrieve the native action manifest for this exact commit.
+A fallback to an earlier revision fails the proof. Requesting RXBIN and
+platform through Ninja must produce zero compiles and zero archive builds.
+This proves native reuse for those targets and installed consumption for the
+remaining packages. It does not claim every product command is cacheable. Run **Sanitizer QA** with
 `qualification=vm-only` and `daily_platform=both` for fresh native VM
 checks using the four prepared inputs. A missing package, reused test
 result or ordinary producer build fails this proof. The

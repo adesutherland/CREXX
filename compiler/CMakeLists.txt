@@ -189,7 +189,7 @@ target_link_libraries(rxc-c-legacy PRIVATE rxcc_lib)
 
 add_subdirectory(tests)
 if(BUILD_TESTING)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+crexx_developer_test_runtime()
 add_executable(test_windows_argv tests/src/test_windows_argv.c)
 target_include_directories(test_windows_argv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME compiler_windows_argv COMMAND test_windows_argv)
@@ -213,7 +213,7 @@ add_test(NAME classic_frontend_service COMMAND test_rxcc_frontend)
 set_tests_properties(classic_frontend_service PROPERTIES
     LABELS "compiler;levelc;smoke" TIMEOUT 60 CREXX_PREP_TARGETS "test_rxcc_frontend")
 add_custom_target(qa-measure-classic-frontend
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/classic_frontend_parity.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/classic_frontend_parity.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --source ${CMAKE_SOURCE_DIR}
         --work ${CMAKE_CURRENT_BINARY_DIR}/classic-frontend-measure
     COMMAND $<TARGET_FILE:test_rxcc_frontend>
@@ -223,7 +223,7 @@ add_custom_target(qa-measure-classic-frontend
         test_rxcc_frontend test_contract_builder test_rxcontract
     USES_TERMINAL)
 add_test(NAME classic_frontend_parity
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/classic_frontend_parity.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/classic_frontend_parity.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --source ${CMAKE_SOURCE_DIR}
         --work ${CMAKE_CURRENT_BINARY_DIR}/classic-frontend-parity)
 # Every invocation owns a private scratch tree; instrumented runs retain isolation.

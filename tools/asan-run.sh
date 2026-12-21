@@ -269,19 +269,19 @@ run_cmake_build() {
 
 run_selected_build() {
     local source_dir
-    source_dir=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["CMAKE_HOME_DIRECTORY"])' "$build_dir/qa-fixture-config.json")
+    source_dir=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).CMAKE_HOME_DIRECTORY)' "$build_dir/qa-fixture-config.json")
     if [[ "${1:-}" != configured ]]; then
         run_logged configure "$build_leaks" cmake -S "$source_dir" -B "$build_dir"
     fi
-    run_logged preparation-plan "$build_leaks" python3 "$script_dir/sanitizer-policy.py" prep \
+    run_logged preparation-plan "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
         --build-dir "$build_dir" --profile "$profile" --output "$log_dir/preparation.json"
     local selected_targets=()
     local target
     while IFS= read -r target; do selected_targets+=("$target"); done < <(
-        python3 -c 'import json,sys;print("\n".join(json.load(open(sys.argv[1]))["targets"]))' "$log_dir/preparation.json")
+        node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).targets.join("\n"))' "$log_dir/preparation.json")
     [[ "${#selected_targets[@]}" -gt 0 ]] || die "empty selected prerequisite plan"
     run_cmake_build selected-build --target "${selected_targets[@]}"
-    run_logged prepared-prerequisites "$build_leaks" python3 "$script_dir/sanitizer-policy.py" prep \
+    run_logged prepared-prerequisites "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
         --build-dir "$build_dir" --profile "$profile" --verify-plan "$log_dir/preparation.json" \
         --output "$build_dir/.qa-$profile-preparation.json"
 }
@@ -292,11 +292,11 @@ run_rxvm_pair() {
     root=$log_dir_abs
     # The ordinary build owns these images. No instrumented language tool
     # or provider is admitted into its fixture preparation.
-    run_logged ordinary-check "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" check-vm-donor --build-dir "$donor"
+    run_logged ordinary-check "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" check-vm-donor --build-dir "$donor"
     run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
-    bootstrap=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("CREXX_BOOTSTRAP_DIR", ""))' "$donor/qa-fixture-config.json")
+    bootstrap=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).CREXX_BOOTSTRAP_DIR || "")' "$donor/qa-fixture-config.json")
     if [[ -n "$vm_fixtures" ]]; then
-        run_logged stage-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" stage-vm \
+        run_logged stage-vm "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" stage-vm \
             --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures"
     fi
     if [[ -f "$root/vm-inputs/qa-fixtures.json" ]]; then
@@ -310,7 +310,7 @@ run_rxvm_pair() {
             bootstrap="$root/host"
             run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
         fi
-        run_logged seal "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" seal --build-dir "$donor"
+        run_logged seal "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" seal --build-dir "$donor"
     fi
     phase=full
     export CREXX_QA_PHASE="$phase"
@@ -320,7 +320,7 @@ run_rxvm_pair() {
         log_dir_abs="$log_dir"
         mkdir -p "$log_dir"
         ln -sfn "$log_dir" "$root/active"
-        run_logged configure-vm "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" configure-vm \
+        run_logged configure-vm "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" configure-vm \
             --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" --mode "$mode" --fixtures "$fixtures"
         run_selected_build configured
         verify_native native-closure "$build_leaks"
@@ -331,27 +331,24 @@ run_rxvm_pair() {
     log_dir="$root"
     # Keep an imported bootstrap untouched. A local host only exists inside
     # this run's private mktemp root.
-    python3 - "$root" <<'PYTHON'
-from pathlib import Path
-import shutil
-import sys
-
-root = Path(sys.argv[1]).resolve()
-for name in ('counts', 'runtime', 'host', 'vm-inputs'):
-    tree = root / name
-    if name in ('host', 'vm-inputs') and not tree.exists():
-        continue
-    if tree.resolve() != tree or not tree.is_dir():
-        raise SystemExit(f'unexpected RXVM build directory: {tree}')
-    shutil.rmtree(tree)
-PYTHON
+    node - "$root" <<'NODE'
+const fs = require('node:fs'), {join} = require('node:path')
+const root = fs.realpathSync(process.argv[2])
+for (const name of ['counts', 'runtime', 'host', 'vm-inputs']) {
+    const tree = join(root, name)
+    if (['host', 'vm-inputs'].includes(name) && !fs.existsSync(tree)) continue
+    if (!fs.lstatSync(tree).isDirectory() || fs.realpathSync(tree) !== tree)
+        throw Error('unexpected RXVM build directory ' + tree)
+    fs.rmSync(tree, {recursive: true})
+}
+NODE
 }
 
 verify_native() {
     if [[ "$profile" == rxvm ]]; then
-        run_logged "$1" "$2" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --vm-only
+        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --vm-only
     else
-        run_logged "$1" "$2" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir" --if-sanitized
+        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --if-sanitized
     fi
 }
 
@@ -362,7 +359,7 @@ run_ctest() {
     # after that regeneration, never from the pre-build inventory.
     local effective_exclude="$exclude_regex"
     local effective_regex
-    effective_regex=$(python3 "$script_dir/sanitizer-policy.py" include --profile "$profile" --build-dir "$build_dir" --regex "$regex")
+    effective_regex=$(node "$script_dir/sanitizer-policy.cjs" include --profile "$profile" --build-dir "$build_dir" --regex "$regex")
     local args=(--test-dir "$build_dir" --output-on-failure --no-tests=error)
     if [[ "$stop_on_failure" -eq 1 ]]; then
         args+=(--stop-on-failure)
@@ -386,7 +383,7 @@ run_ctest() {
         args+=(--fixture-exclude-any "$fixture_exclude_any")
     fi
     args+=(--parallel "$test_jobs")
-    run_logged fixture-validation "$test_leaks" python3 "$script_dir/sanitizer-fixtures.py" \
+    run_logged fixture-validation "$test_leaks" node "$script_dir/sanitizer-fixtures.cjs" \
         validate --build-dir "$build_dir" --artifacts
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
@@ -394,14 +391,14 @@ run_ctest() {
         selection_args+=(--preparation-plan "$build_dir/.qa-$profile-preparation.json")
     fi
     selection_args+=(-- "${args[@]}" "$@")
-    run_logged selection "$test_leaks" python3 "$script_dir/sanitizer-policy.py" "${selection_args[@]}"
+    run_logged selection "$test_leaks" node "$script_dir/sanitizer-policy.cjs" "${selection_args[@]}"
     run_logged "$name" "$test_leaks" ctest "${args[@]}" \
         --output-junit "$log_dir_abs/ctest.xml" "$@"
     if [[ "$phase" != "full" ]]; then qualify_ctest; fi
 }
 
 qualify_ctest() {
-    run_logged qualification "$test_leaks" python3 "$script_dir/sanitizer-policy.py" \
+    run_logged qualification "$test_leaks" node "$script_dir/sanitizer-policy.cjs" \
         complete --build-dir "$build_dir" --selection "$log_dir/selection.json" \
         --junit "$log_dir/ctest.xml" --output "$log_dir/result.json"
 }
@@ -581,7 +578,7 @@ case "$phase" in
         run_ctest rerun-failed --rerun-failed
         ;;
     verify-native)
-        run_logged native-closure "$build_leaks" python3 "$script_dir/sanitizer-fixtures.py" native --build-dir "$build_dir"
+        run_logged native-closure "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir"
         ;;
 esac
 

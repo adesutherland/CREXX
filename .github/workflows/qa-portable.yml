@@ -1,0 +1,81 @@
+name: Portable RXBIN consumers
+on:
+  workflow_call:
+    inputs:
+      parser:
+        description: Resolved parser revision shared by the native producers
+        type: string
+        required: true
+      digest:
+        description: SHA-256 of portable.json from the Linux producer in this run
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      same-revision:
+        description: Require the attested donor to come from this exact revision
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  verify:
+    name: Relocate Linux bytecode on ${{ matrix.profile }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: linux-x86_64, os: ubuntu-24.04}
+          - {profile: macos-arm64, os: macos-15}
+          - {profile: macos-x86_64, os: macos-15-intel}
+          - {profile: windows-msvc, os: windows-2025}
+          - {profile: windows-mingw, os: windows-2025}
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.profile }}
+      CREXX_QA_DSL_REVISION: ${{ inputs.parser }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.digest != ''
+        with:
+          name: qa-portable-linux
+          path: qa-portable
+      - uses: ./.github/actions/qa-portable-restore
+        if: inputs.digest == ''
+        id: prior
+        with:
+          token: ${{ github.token }}
+      - uses: msys2/setup-msys2@v2
+        if: matrix.profile == 'windows-mingw'
+        with:
+          path-type: inherit
+          pacboy: gcc:p openssl:p llvm:p
+      - if: matrix.profile == 'windows-mingw'
+        shell: msys2 {0}
+        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/qa-prepare
+        id: host
+        with:
+          profile: ${{ matrix.profile }}
+          token: ${{ github.token }}
+          require: 'true'
+      - name: Verify provider, native VM and installed compiler consumers
+        shell: bash
+        env:
+          BUILD: ${{ steps.host.outputs.product }}
+          DIGEST: ${{ inputs.digest || steps.prior.outputs.digest }}
+          EXACT: ${{ inputs.digest != '' || inputs.same-revision }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST" && test -n "$BUILD" || exit 1
+          args=(verify --build "$BUILD" --input qa-portable --digest "$DIGEST")
+          if [ "$EXACT" = true ]; then args+=(--same-revision); fi
+          node scripts/qa-portable.mjs "${args[@]}"
+          echo "Verified Linux bytecode $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"

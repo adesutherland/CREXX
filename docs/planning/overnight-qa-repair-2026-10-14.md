@@ -1,5 +1,27 @@
 # Overnight QA repair — 14 October 2026
 
+## 21 December 2026 — selective build and delivery
+
+Adrian approved the revised pipeline for Linux x64, both Mac architectures
+and Windows MSVC and MinGW. Preserve the C `rxc` default until Level G is
+ready, normal local incremental use without a registry, and production
+independence from research. The Build Steward owns this integration. Compiler
+and assembler candidate patches remain separate. This change grants no
+release, language, ABI or branch protection change. Adrian also requires
+the complete revised workflow and its invoked tools to run without Python.
+Check source, generated commands and the configured CTest selection. Keep
+independent developer and research tools outside the pipeline.
+
+| Step | Observable acceptance and dependency | State |
+| --- | --- | --- |
+| QA-11 | Slow successful work completes. Parser, signal, generation and installer harnesses propagate actual errors, drain output and clean up. Empty mandatory selections fail. | Open |
+| QA-12 | Plan selected hosts and components before building. Check actual Ninja prerequisites and producer actions, including generated Unicode, compiler exits, declarations and executable inputs. Distinguish restores, executed work and consumer tests. Exercise invalidation and missing inputs. | Open |
+| QA-13 | Reuse qualified native foundations, bootstrap tools, public compiler, VMs, providers, Forge and Rexx outputs independently. Require compatible source, recipe, ABI, target, compiler and payload. Verify local cold, warm, leaf edit, partial miss and corruption paths after QA-12. | Open |
+| QA-14 | Select approved seeds independently of current candidate sources. Candidate failure preserves the approved selection. Require fresh GEN-01 G1 and G2 comparison and consumers where supported, MSVC through G1, and separate production Level L convergence. Promotion requires a reviewed compatible digest. | Open |
+| QA-15 | Qualify one Linux-produced portable payload with native consumers on all five targets. Use only validated portable outputs, preserving platform-specific fallback and native launchers. Follow QA-13 with independent relocation and provider checks. | Open |
+| QA-16 | Separate selected component, clean source, integration, memory, distribution and publication jobs. Transfer qualified outputs independently. Require revision-specific publication checks, recoverable snapshot updates, installed examples, books and plugins. Preserve independent deep, weekly and release gates. | Open |
+| QA-17 | After local qualification, verify the develop push and snapshot, then require another run on independent hosts at that SHA. Compare actual product actions and payload digests, with no silent rebuild. Require VM-only sanitizer execution with ordinary inputs and native command audit on Linux and Apple Silicon. | Open |
+
 ## 18 December 2026 — QA for the self-hosted transition
 
 Adrian approved QA-01 through QA-10. Keep native ownership checks distinct

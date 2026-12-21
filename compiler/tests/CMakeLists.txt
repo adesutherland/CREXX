@@ -220,9 +220,9 @@ set_tests_properties(source_root_namespace_order PROPERTIES
     RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm")
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(compiler_load_failure_command ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/compiler_load_failures.py
+crexx_developer_test_runtime()
+set(compiler_load_failure_command "${CREXX_NODE}"
+    ${CMAKE_CURRENT_SOURCE_DIR}/compiler_load_failures.cjs
     --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm>
     --library ${CMAKE_BINARY_DIR}/bin/library.rxbin
     --exits ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
@@ -6659,8 +6659,8 @@ foreach(_exit_mode IN ITEMS opt noopt)
             set(_exit_source_arg --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
         endif()
         add_test(NAME levelc_exit_${_exit_case}_${_exit_mode}
-                COMMAND ${Python3_EXECUTABLE}
-                    ${CMAKE_CURRENT_SOURCE_DIR}/levelc_exit_${_exit_case}.py
+                COMMAND "${CREXX_NODE}"
+                    ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case exit-${_exit_case}
                     --rxc $<TARGET_FILE:rxc>
                     --rxas $<TARGET_FILE:rxas>
                     --rxlink $<TARGET_FILE:rxlink>
@@ -6718,8 +6718,8 @@ add_levelc_runtime_slice_test(levelc_call_resolution_result_noopt
         PREPARED_IMAGE "${_levelc_call_noopt_image}" PREP_TARGET levelc_call_resolution_noopt_artifact)
 foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_external_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_external.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case external
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxlink $<TARGET_FILE:rxlink>
@@ -6735,8 +6735,8 @@ foreach(_mode IN ITEMS opt noopt)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_missing_external_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_missing_external.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case missing-external
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxlink $<TARGET_FILE:rxlink>
@@ -6752,8 +6752,8 @@ foreach(_mode IN ITEMS opt noopt)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_delayed_handler_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6765,8 +6765,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_condition_matrix_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6779,8 +6779,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_clause_boundaries_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6793,8 +6793,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_transfer_boundaries_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6807,8 +6807,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_policy_lifecycle_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6821,8 +6821,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_buffered_halt_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -6835,8 +6835,8 @@ foreach(_mode IN ITEMS opt noopt)
             LABELS "compiler;levelc"
             RUN_SERIAL TRUE)
     add_test(NAME levelc_call_missing_delayed_handler_${_mode}
-            COMMAND ${Python3_EXECUTABLE}
-                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
                 --rxc $<TARGET_FILE:rxc>
                 --rxas $<TARGET_FILE:rxas>
                 --rxvm ${CREXX_RXVM_EXECUTABLE}
@@ -10077,7 +10077,7 @@ endforeach()
 # This consumer/refusal check repeatedly invokes the complete toolchain.
 # Isolate its nested builds from the parallel compiler test pool.
 add_test(NAME contract_fixture_contract
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/contract_fixture_contract.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/contract_fixture_contract.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
 set_tests_properties(contract_fixture_contract PROPERTIES
     LABELS "compiler;qa-fixture" RUN_SERIAL TRUE
@@ -10097,7 +10097,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
 endif()
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
     add_test(NAME classic_clock_contract_prepare
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_clock_contract.py
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_clock_contract.cjs
             --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_clock_fixture_dir}" --prepare)
     set_tests_properties(classic_clock_contract_prepare PROPERTIES
         FIXTURES_SETUP classic-clock RUN_SERIAL ${_contract_nested_serial}
@@ -10106,7 +10106,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     foreach(_source_level IN ITEMS b c g l)
         add_test(NAME source_data_contract_${_source_level}_prepare
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.py
+            COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.cjs
                 --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level}
                 --fixture-dir "${_source_fixture_root}/${_source_level}" --prepare)
         set_tests_properties(source_data_contract_${_source_level}_prepare PROPERTIES
@@ -10120,7 +10120,7 @@ endif()
 # Prepare the two compiler modes once; retain all four runtime oracles.
 set(_bif_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/bif-reference")
 add_test(NAME levelc_bif_reference_audit_prepare
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" --prepare)
 set_tests_properties(levelc_bif_reference_audit_prepare PROPERTIES
     FIXTURES_SETUP classic-bif-reference RUN_SERIAL ${_contract_nested_serial}
@@ -10140,7 +10140,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             list(APPEND _bif_runtime_flags --linked)
         endif()
         add_test(NAME ${_bif_name}
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.py
+            COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.cjs
                 --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" ${_bif_runtime_flags})
         set_tests_properties(${_bif_name} PROPERTIES
             FIXTURES_REQUIRED classic-bif-reference
@@ -10154,7 +10154,7 @@ endforeach()
 
 set(_expression_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/expression")
 add_test(NAME classic_expression_contract_prepare
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_expression_contract.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_expression_contract.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_expression_fixture_dir}" --prepare)
 set_tests_properties(classic_expression_contract_prepare PROPERTIES
     FIXTURES_SETUP classic-expression RUN_SERIAL ${_contract_nested_serial}
@@ -10181,8 +10181,8 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
         elseif(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set(_closeout_fixture_flags --fixture-dir "${_clock_fixture_dir}")
         endif()
-        add_test(NAME ${_closeout_name} COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/classic_${_closeout_family}_contract.py
+        add_test(NAME ${_closeout_name} COMMAND "${CREXX_NODE}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/classic_${_closeout_family}_contract.cjs
             --bindir ${CMAKE_BINARY_DIR}/bin ${_closeout_fixture_flags} ${_closeout_flags})
         if(_closeout_family STREQUAL "expression")
             set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-expression)
@@ -10205,8 +10205,8 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
         if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set(_source_fixture_flags --fixture-dir "${_source_fixture_root}/${_source_level}")
         endif()
-        add_test(NAME ${_closeout_name} COMMAND ${Python3_EXECUTABLE}
-            ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.py
+        add_test(NAME ${_closeout_name} COMMAND "${CREXX_NODE}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.cjs
             --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level} ${_source_fixture_flags} ${_closeout_flags})
         if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED source-data-${_source_level})
@@ -10233,7 +10233,7 @@ endforeach()
 # LC-UNICODE pilot: measure the exact aggregate in Debug and ASan before
 # registering it. This opt-in target is not part of ALL or broad QA preparation.
 add_custom_target(qa-measure-classic-unicode
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs
             --bindir ${CMAKE_BINARY_DIR}/bin
     DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
     VERBATIM USES_TERMINAL)
@@ -10246,7 +10246,7 @@ foreach(_unicode_mode IN ITEMS noopt linked_opt linked_noopt)
         list(APPEND _unicode_flags --linked)
     endif()
     add_custom_target(qa-measure-classic-unicode-${_unicode_mode}
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs
                 --bindir ${CMAKE_BINARY_DIR}/bin ${_unicode_flags}
         DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
         VERBATIM USES_TERMINAL)
@@ -10255,8 +10255,8 @@ endforeach()
 # The aggregate owns nested compiler/stream lifecycles with private outputs.
 # Ordinary admission uses the estimated slot policy above; instrumented runs
 # keep established isolation. Neither policy removes an oracle or producer.
-add_test(NAME classic_unicode_contract_opt COMMAND ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py --bindir ${CMAKE_BINARY_DIR}/bin)
+add_test(NAME classic_unicode_contract_opt COMMAND "${CREXX_NODE}"
+    ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs --bindir ${CMAKE_BINARY_DIR}/bin)
 set_tests_properties(classic_unicode_contract_opt PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
     RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors}

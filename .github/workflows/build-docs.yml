@@ -3,6 +3,9 @@ name: Linux book generation
 on:
   workflow_call:
     inputs:
+      core:
+        type: boolean
+        default: false
       commit:
         type: string
         required: true
@@ -44,13 +47,25 @@ jobs:
 
       - name: Restore compatible production tools and libraries
         id: product
-        if: inputs.channel != 'release'
+        if: ${{ !inputs.core && inputs.channel != 'release' }}
         uses: ./.github/actions/qa-prepare
         with:
           profile: linux-x86_64
-          kind: bootstrap toolchain-g0 libraries native forge product
+          kind: auto
           token: ${{ github.token }}
 
+      - uses: actions/download-artifact@v8
+        if: inputs.core
+        with:
+          name: user-test-${{ inputs.commit }}-CREXX-linux-x64
+          path: ${{ runner.temp }}/books-core
+      - name: Use the tested Linux product
+        if: inputs.core
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q "$RUNNER_TEMP/books-core/"*.zip -d "$RUNNER_TEMP/books-core"
+          test -x "$RUNNER_TEMP/books-core/CREXX-linux-x64/bin/rxc"
       - name: Cache pinned converter and font downloads
         uses: actions/cache@v5
         with:
@@ -62,7 +77,8 @@ jobs:
         continue-on-error: ${{ !inputs.required }}
         shell: bash
         env:
-          CREXX_QA_PRODUCT: ${{ steps.product.outputs.product }}
+          CREXX_QA_PRODUCT: ${{ inputs.core && format('{0}/books-core/CREXX-linux-x64', runner.temp) || steps.product.outputs.product }}
+          CREXX_NATIVE_QA: 'ON'
           DOCUMENT_VERSION: ${{ inputs.version }}
           DOCUMENT_COMMIT: ${{ inputs.commit }}
           DOCUMENT_ASSET_TAG: ${{ inputs.asset_tag }}

@@ -1,0 +1,41 @@
+name: Check GEN-01 changes
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/qa-generation*.yml
+      - scripts/qa-generation*
+      - scripts/qa-seed.cjs
+      - scripts/tests/test_qa_generations.cjs
+      - scripts/tests/test_qa_seed.cjs
+      - research/level-l/compilers/CMakeLists.txt
+      - research/level-l/compilers/tests/levelb/generation*.crexx
+      - research/level-l/compilers/tests/levelb/nested.crexx
+      - research/level-l/compilers/tests/levelb/sdk.crexx
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    outputs:
+      present: ${{ steps.inputs.outputs.present }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: inputs
+        run: |
+          if test -d research; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          fi
+  check:
+    needs: research
+    if: needs.research.outputs.present == 'true'
+    uses: ./.github/workflows/qa-generations.yml
+    with:
+      profile: linux-x86_64
+      runner: ubuntu-24.04

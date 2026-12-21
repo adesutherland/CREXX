@@ -61,6 +61,8 @@ function(_crexx_bootstrap_inventory jit)
     set(_bootstrap_files "${_paths}" PARENT_SCOPE)
 endfunction()
 
+crexx_import_qa_bootstrap_tools()
+
 if(CREXX_BOOTSTRAP_DIR)
     cmake_path(ABSOLUTE_PATH CREXX_BOOTSTRAP_DIR NORMALIZE)
     set(_host_jit OFF)
@@ -190,4 +192,18 @@ function(crexx_install_bootstrap)
             [[@_bootstrap_header@]] "${_bootstrap_files}")
     ]=] _install_script @ONLY)
     install(CODE "${_install_script}" COMPONENT bootstrap EXCLUDE_FROM_ALL)
+
+    # The dedicated candidate job qualifies only the two stage-0 executors.
+    # Keep install-time RPATH handling and the same ABI/inventory owner.
+    if(CREXX_NATIVE_QA)
+        install(TARGETS rxc-boot rxas-boot RUNTIME DESTINATION bin
+            COMPONENT qa-bootstrap-tools EXCLUDE_FROM_ALL)
+        set(_pair "bin/rxc-boot${CMAKE_EXECUTABLE_SUFFIX}" "bin/rxas-boot${CMAKE_EXECUTABLE_SUFFIX}")
+        string(CONFIGURE [=[
+            include("@CMAKE_CURRENT_FUNCTION_LIST_DIR@/CrexxBootstrapManifest.cmake")
+            crexx_bootstrap_manifest("$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}" install
+                [[@_bootstrap_header@]] [[@_pair@]])
+        ]=] _pair_script @ONLY)
+        install(CODE "${_pair_script}" COMPONENT qa-bootstrap-tools EXCLUDE_FROM_ALL)
+    endif()
 endfunction()

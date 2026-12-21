@@ -54,8 +54,16 @@ Start with the ordinary Ninja Debug build of this checkout on macOS or Linux.
 Enable testing, both VM cores and the LLVM backend, with `ENABLE_LLAMA=OFF`.
 The ordinary build supplies the bootstrap tools and selected bytecode inputs.
 It may use a validated `CREXX_BOOTSTRAP_DIR` or build the host from source.
+Use the same Node.js toolchain as hosted QA. Set `CREXX_NATIVE_QA=ON`
+before configuring and retain it for the runner. This checks each selected
+CTest command before execution and rejects missing commands or a Python
+interpreter. A positive CTest deadline in the non-measurement inventory also
+fails qualification. The shell runner calls `tools/sanitizer-fixtures.cjs` for the
+donor and native audit, and `tools/sanitizer-policy.cjs` for the prerequisite
+plan, test inventory and JUnit results.
 
 ```sh
+export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --test-jobs 8
 ```
 
@@ -65,8 +73,27 @@ With verified packages, `--vm-fixtures <restored-fixtures>` instead stages
 the matching images in a private donor. It leaves the ordinary Debug tree
 free of imported Release images. For this option preserve the restore job's
 `CREXX_QA_PROFILE` and exact `CREXX_QA_DSL_REVISION` for key validation.
-Add `--require-vm-packages` for an explicit
-reuse check that must fail before any ordinary build on a miss.
+For a required reuse check, configure a **fresh** ordinary Debug directory
+with `-DCREXX_BOOTSTRAP_DIR="$QA_IMPORT/host"` and
+`-DCREXX_QA_PROVIDER_BYTECODE="$QA_IMPORT/product"`, using the composed
+prefix from the verified package restore. Run the following with the restore
+environment intact.
+
+```sh
+tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug \
+  --vm-fixtures "$QA_IMPORT/fixtures" --require-vm-packages \
+  --build-jobs 4 --test-jobs 4
+```
+
+The runner checks the source key, complete fixture set, four provider
+images and their bootstrap pair before staging. A missing required input
+fails before any ordinary build. The hosted `vm-only` gate also checks
+the package digests and rejects an ordinary Ninja build log. To inspect
+a failed instrumented build, use `node tools/sanitizer-policy.cjs include
+--profile rxvm --build-dir <instrumented-tree>` to see the selection.
+For the LLVM tree, `node tools/sanitizer-fixtures.cjs validate --artifacts
+--build-dir <instrumented-tree>` checks copied bytes against the sealed donor.
+
 The RXVM run directory
 holds both trees and their logs. It defaults to a sibling of the ordinary build
 (`cmake-build-debug-asan-logs/` above). Keep any explicit `--log-root` outside
@@ -491,8 +518,9 @@ with that prefix. To reuse verified provider imports, also supply the same
 and then the native components.
 
 ```sh
+export CREXX_NATIVE_QA=ON
 tools/asan-run.sh --phase rxvm --build-dir <ordinary-tree> --build-jobs 4 --test-jobs 8
-python3 tools/sanitizer-fixtures.py prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
+node tools/sanitizer-fixtures.cjs prepare --build-dir <ordinary-tree> --profile components --build-jobs 4 --build-leaks on
 tools/asan-run.sh --build-dir <native-tree> --profile components --phase full --build-jobs 4 --test-jobs 8 --build-leaks on --leaks on
 ```
 

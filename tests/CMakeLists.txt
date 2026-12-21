@@ -440,7 +440,7 @@ crexx_finalize_directory_qa_tiers()
 
 # Repository ownership and package composition: no compiler or nested build in
 # these checks. The install test serializes writes to the CMake install manifest.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+crexx_developer_test_runtime()
 find_program(CREXX_NINJA_EXECUTABLE ninja)
 if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
     add_test(NAME incremental_build_graph
@@ -454,9 +454,9 @@ if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
         TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()
 add_test(NAME repository_source_hygiene
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.py)
+    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.cjs")
 add_test(NAME repository_cleanup_contracts
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.py)
+    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.cjs")
 set(_product_install_inventory_bytecode
     rxfnsl-analysis
     rxfnsl-rxas

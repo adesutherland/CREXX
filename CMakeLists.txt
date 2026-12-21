@@ -242,6 +242,7 @@ if (ENABLE_PARSER_MODE)
 endif()
 
 include(CTest)
+include(cmake/CrexxTestRuntime.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaTiers.cmake)
 set(CREXX_QA_IMPORT "" CACHE PATH "Verified, composed cREXX QA inputs")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)
@@ -861,6 +862,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^essential$"
             DEPENDS qa-prep-essential
             USES_TERMINAL
@@ -872,6 +874,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^(essential|smoke|qa-level-l)$"
             DEPENDS qa-prep-smoke
             USES_TERMINAL
@@ -883,6 +886,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^(essential|smoke|comprehensive)$"
             DEPENDS qa-prep-comprehensive
             USES_TERMINAL
@@ -894,6 +898,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^qualification$"
             DEPENDS qa-prep-qualification
             USES_TERMINAL
@@ -905,6 +910,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^stress$"
             DEPENDS qa-prep-stress
             USES_TERMINAL
@@ -916,6 +922,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel 1
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^performance-measurement$"
             DEPENDS qa-prep-measurement
             USES_TERMINAL
@@ -927,6 +934,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^optimizer-parity$"
                     --label-exclude "^performance-measurement$"
             DEPENDS qa-prep-optimizer-parity

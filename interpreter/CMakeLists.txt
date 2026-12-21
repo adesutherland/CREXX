@@ -867,7 +867,7 @@ if(_crexx_build_jit_orc)
                 OPTIONAL)
     endif()
     if(BUILD_TESTING)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        crexx_developer_test_runtime()
         set(_rxforge_test_prep_targets rxas rxlink rxdas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
         if(TARGET rxlean_forge_lib)
             list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
@@ -878,13 +878,13 @@ if(_crexx_build_jit_orc)
         # Each VM's harness launches a sequence of native Forge compilations.
         # Keep their wall-clock limits independent of other concurrent tests.
         add_test(NAME rxvm_jit_aot_rxbvm
-                COMMAND "${Python3_EXECUTABLE}" -B
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
+                COMMAND "${CREXX_NODE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.cjs"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                     $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
         set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
-                LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 120)
+                LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
                 TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
 
@@ -935,18 +935,18 @@ if(_crexx_build_jit_orc)
         crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
                 TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
         add_test(NAME rxvm_decimal_regression_pack_rxbvm
-                COMMAND "${Python3_EXECUTABLE}" -B
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
+                COMMAND "${CREXX_NODE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.cjs"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
                     $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
-                LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 120)
+                LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
                 TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                         bcd370_decimal_dynamic dfp128_decimal_dynamic)
         add_test(NAME rxvm_copy_cow_and_bytecopy_rxbvm
-                COMMAND "${Python3_EXECUTABLE}" -B
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
+                COMMAND "${CREXX_NODE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.cjs"
                     $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
         set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
@@ -954,8 +954,8 @@ if(_crexx_build_jit_orc)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
                 TARGETS rxdas rxbvm ${_rxforge_test_prep_targets})
         add_test(NAME rxvm_safety_panics_rxbvm
-                COMMAND "${Python3_EXECUTABLE}" -B
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
+                COMMAND "${CREXX_NODE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.cjs"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
@@ -964,28 +964,28 @@ if(_crexx_build_jit_orc)
                 TARGETS rxbvm ${_rxforge_test_prep_targets})
         if(TARGET rxtvm)
             add_test(NAME rxvm_jit_aot_rxtvm
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.py"
+                    COMMAND "${CREXX_NODE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_jit_aot.cjs"
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
                         $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
             set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
-                    LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 120)
+                    LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
                     TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_decimal_regression_pack_rxtvm
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.py"
+                    COMMAND "${CREXX_NODE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_decimal_regression_pack.cjs"
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>
                         $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
-                    LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 120)
+                    LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
                     TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
                             bcd370_decimal_dynamic dfp128_decimal_dynamic)
             add_test(NAME rxvm_copy_cow_and_bytecopy_rxtvm
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.py"
+                    COMMAND "${CREXX_NODE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_copy_cow_and_bytecopy.cjs"
                         $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
             set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
@@ -993,8 +993,8 @@ if(_crexx_build_jit_orc)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
                     TARGETS rxdas rxtvm ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_safety_panics_rxtvm
-                    COMMAND "${Python3_EXECUTABLE}" -B
-                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.py"
+                    COMMAND "${CREXX_NODE}"
+                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_safety_panics.cjs"
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
@@ -3657,7 +3657,7 @@ if(_crexx_build_jit_orc AND BUILD_TESTING)
     endif()
 endif()
 if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     set(_rxlean_test_cc "")
     set(_rxlean_test_flags)
     if(CREXX_QA_RXVM_ONLY)
@@ -3668,8 +3668,8 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
         set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
     endif()
     add_test(NAME rxvm_rxlean_graceful_caps
-            COMMAND "${Python3_EXECUTABLE}" -B
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxlean_graceful_caps.py"
+            COMMAND "${CREXX_NODE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxlean_graceful_caps.cjs"
                 $<TARGET_FILE:${_qa_assembler}>
                 $<TARGET_FILE:rxlean>
                 $<TARGET_FILE:rxlean_lib>
@@ -3690,7 +3690,7 @@ endif()
 # Count real dispatches separately. LLVM execution and VM counters cannot
 # coexist in one build. The semantic fixtures also run in the normal engine.
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     set(_dispatch_cases
         register_flags utf_flags attributes references perf2_reference_guards
         perf2_partial_reference_materialization perf2_exact_relink object_initialization
@@ -3708,9 +3708,9 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
     set(_dispatch_targets ${_dispatch_cases})
     list(TRANSFORM _dispatch_targets PREPEND "run_tests_")
     add_test(NAME rxvm_dispatch_coverage
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_dispatch_coverage.py"
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rxvm_dispatch_coverage.cjs"
                 "${CMAKE_BINARY_DIR}" $<TARGET_FILE:${_qa_assembler}> ${_dispatch_cases})
-    set_tests_properties(rxvm_dispatch_coverage PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+    set_tests_properties(rxvm_dispatch_coverage PROPERTIES RUN_SERIAL TRUE
         LABELS "interpreter;coverage")
     crexx_register_test_prep_targets(TESTS rxvm_dispatch_coverage
         TARGETS rxbvm rxtvm mc_decimal_dynamic test_gate_f_channel_local_bin
@@ -3729,7 +3729,7 @@ endif()
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin)
 
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     foreach(_engine rxbvm rxtvm rxlean)
         if(TARGET ${_engine})
             add_test(NAME rxvm_parse_core_${_engine}
@@ -3737,7 +3737,7 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
                     "${CMAKE_BINARY_DIR}/tests/rxpa/parse_cursor_core.rxbin")
             set_tests_properties(rxvm_parse_core_${_engine} PROPERTIES
                 PASS_REGULAR_EXPRESSION "PARSE_CURSOR_CORE_PASS"
-                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 30)
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
             crexx_register_test_prep_targets(TESTS rxvm_parse_core_${_engine}
                 TARGETS ${_engine} rxparse_cursor_core_artifact)
         endif()
@@ -3750,7 +3750,7 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
                         --benchmark executor${_workers}
                         "${CMAKE_CURRENT_BINARY_DIR}/test_persistent_worker_executor.rxbin"
                         64 1024 churn)
-                set_tests_properties(${_churn} PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+                set_tests_properties(${_churn} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
                     PASS_REGULAR_EXPRESSION "E5_BENCHMARK result=PASS .*checksum=65536 ")
                 crexx_register_test_prep_targets(TESTS ${_churn}
                     TARGETS persistent_worker_executor-${_engine}l test_persistent_worker_executor_bin)

@@ -50,7 +50,9 @@ The G1 tools first compile, assemble and link the maintained nested-arithmetic
 fixture and run it on `rxbvm`. `LEVEL_B_GENERATION|PASS` also requires byte-
 identical generation artifacts and the maintained SDK consumer's expected
 output on both VMs. Each construction operation reports elapsed seconds. The
-final summary groups these times by generation and component. Add one or more
+final summary groups these times by generation and component. Elapsed time
+is diagnostic only. Older invocations can still pass a positive `--timeout`
+value without imposing a deadline. Add one or more
 `--probe TARGET` arguments for a fresh, dependency-
 closed G1 development run, for example `--probe library/time --probe @library`.
 Probes share successful prerequisites in the same temporary directory and can
@@ -70,8 +72,8 @@ production, installation and QA do not require the research tree.
 
 Linux x64, Apple ARM64, Intel macOS and Windows MinGW use both concrete VMs.
 MSVC supplies only `rxbvm`. Its lanes stop after G1 and the nested arithmetic
-check. MSVC never establishes GEN-01 convergence or a two-VM result. A job
-timeout also leaves that host's result open.
+check. MSVC never establishes GEN-01 convergence or a two-VM result. An external
+interruption leaves that host's result open.
 
 The research seed `compiler-g0` contains the four linked images, the native
 VMs, the generation driver and its library, the generated catalogue and the
@@ -110,9 +112,9 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCREXX_PREPARE_LEVELB_GENERATIONS=ON -DCREXX_ENABLE_JIT=OFF \
   -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF
 cmake --build "$build" --target llcompiler_b_generations_prepare --parallel 4
-python3 scripts/qa-generations.py --generation G0 --build "$build" --output "$out/seed"
-python3 scripts/qa-generations.py --generation G1 --build "$out/seed" --output "$out/first"
-python3 scripts/qa-generations.py --generation G2 --build "$out/seed" --g1 "$out/first" --output "$out/second"
+node scripts/qa-generations.cjs --generation G0 --build "$build" --output "$out/seed"
+node scripts/qa-generations.cjs --generation G1 --build "$out/seed" --output "$out/first"
+node scripts/qa-generations.cjs --generation G2 --build "$out/seed" --g1 "$out/first" --output "$out/second"
 ```
 
 For a fresh comparison on a two-VM host, replace the last two commands
@@ -120,7 +122,7 @@ with the following command. The original CTest remains available through
 `-DCREXX_TEST_LEVELB_GENERATIONS=ON` and still requires both VMs.
 
 ```sh
-python3 scripts/qa-generations.py --generation G2 --fresh --build "$out/seed" \
+node scripts/qa-generations.cjs --generation G2 --fresh --build "$out/seed" \
   --g1-output "$out/first" --output "$out/second"
 ```
 
@@ -132,4 +134,4 @@ package returns status 3 before execution. Automatic fallback applies only
 to misses. An actual driver, comparison or consumer error fails the job.
 Only a full fresh G1/G2 construction may emit `LEVEL_B_GENERATION|PASS`.
 The runner keeps the original probe and separate package and replay markers.
-Run its transition checks with `python3 -B scripts/tests/test_qa_generations.py`.
+Run its transition checks with `node --test scripts/tests/test_qa_generations.cjs scripts/tests/test_qa_seed.cjs`.

@@ -94,7 +94,7 @@ set_tests_properties(ts_http_owner_lifecycle PROPERTIES
 # Local server fixture: measured VM legs in the common-driver harness are about
 # 5s Debug / 7s Apple ASan. Keep network-owner topology isolated, with a generous
 # hang backstop. This coverage remains enabled in llama-free core builds.
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+crexx_developer_test_runtime()
 add_custom_target(ts_llm_http_fixture)
 add_dependencies(testrxfnsg ts_llm_http_fixture)
 foreach(_llm_mode noopt opt)
@@ -116,7 +116,7 @@ foreach(_llm_mode noopt opt)
   add_custom_target(ts_llm_http_fixture_${_llm_mode} DEPENDS "${_llm_program}-linked.rxbin")
   add_dependencies(ts_llm_http_fixture ts_llm_http_fixture_${_llm_mode})
   add_test(NAME ts_llm_http_fixture_${_llm_mode}
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/http_driver_fixture.py"
+    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/http_driver_fixture.cjs"
       $<TARGET_FILE:rxbvm> "${_llm_program}-linked.rxbin")
   set_tests_properties(ts_llm_http_fixture_${_llm_mode} PROPERTIES
     LABELS "library;llm;http;levelg;smoke" RUN_SERIAL TRUE TIMEOUT 600

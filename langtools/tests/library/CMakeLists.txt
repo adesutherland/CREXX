@@ -126,9 +126,9 @@ endif()
 # Read the already-built SDK RXAS; diagnostic noopt SDK builds intentionally
 # disable the inline resize shape checked here.
 if(NOT CREXX_LEVEL_L_NOOPT)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME levell_ir_flow_rxas COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.py"
+  crexx_developer_test_runtime()
+  add_test(NAME levell_ir_flow_rxas COMMAND "${CREXX_NODE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.cjs"
     "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx/llirservices.rxas")
   set_tests_properties(levell_ir_flow_rxas PROPERTIES
     PASS_REGULAR_EXPRESSION "IR_FLOW_RXAS[|]PASS" TIMEOUT 30
@@ -137,16 +137,16 @@ if(NOT CREXX_LEVEL_L_NOOPT)
 endif()
 
 # Inspect the built readers through their nested metadata/expected-token path.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_test(NAME levell_borrowed_rxas COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.py"
+crexx_developer_test_runtime()
+add_test(NAME levell_borrowed_rxas COMMAND "${CREXX_NODE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.cjs"
   "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx")
 set_tests_properties(levell_borrowed_rxas PROPERTIES
   PASS_REGULAR_EXPRESSION "BORROWED_RXAS[|]PASS" TIMEOUT 30
   LABELS "library;level-l;optimizer-parity")
-# RXAS names are UTF-8 even when Python's default file encoding is not.
+# RXAS names are UTF-8 even under a non-Unicode locale.
 set_property(TEST levell_borrowed_rxas APPEND PROPERTY ENVIRONMENT
-  "PYTHONUTF8=0" "PYTHONCOERCECLOCALE=0" "LC_ALL=C")
+  "LC_ALL=C")
 crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
 
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
@@ -203,8 +203,8 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
   add_dependencies(testrxfnsl ${_name})
   if(TARGET rxbvm)
     if(_test STREQUAL "llrxgraph")
-      add_test(NAME ${_name}_rxbvm COMMAND ${Python3_EXECUTABLE}
-        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.py"
+      add_test(NAME ${_name}_rxbvm COMMAND "${CREXX_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.cjs"
         $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
         "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
         "${CMAKE_CURRENT_SOURCE_DIR}/semantic_graph.rxas"

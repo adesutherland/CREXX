@@ -21,6 +21,9 @@ on:
         default: all
         options: [all, comprehensive, release, books]
 
+env:
+  CREXX_NATIVE_QA: 'ON'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.job_family || 'all' }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/temp/llama-release-') }}
@@ -86,7 +89,7 @@ jobs:
         env:
           SELECTED_PLATFORM: ${{ inputs.platform || 'all' }}
           SELECTED_JOB_FAMILY: ${{ inputs.job_family || 'all' }}
-        run: python scripts/ci-core-qa-matrix.py
+        run: node scripts/ci-core-qa-matrix.cjs
 
       - name: Select the overnight or weekly test set
         id: depth
@@ -172,6 +175,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         uses: msys2/setup-msys2@v2
         with:
+          path-type: inherit
           update: true
           install: >-
             base-devel
@@ -182,13 +186,10 @@ jobs:
             ninja:p
             openssl:p
             pkgconf:p
-            python:p
 
-      - name: Python for package smoke
-        if: matrix.toolchain != 'mingw'
-        uses: actions/setup-python@v6
+      - uses: actions/setup-node@v6
         with:
-          python-version: '3.12'
+          node-version: 24
 
       - name: Select product LLVM for Linux and Intel macOS
         id: product-llvm
@@ -231,7 +232,8 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
+          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Configure Release qualification build
         if: matrix.toolchain == 'mingw'
@@ -245,13 +247,14 @@ jobs:
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF \
             ${{ matrix.cmake_args }}
 
-          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
+          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Check MSVC atomics before the broad build
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'
@@ -354,9 +357,9 @@ jobs:
           set -euo pipefail
           missing_log="${RUNNER_TEMP}/stage-product-missingdeps.log"
           if [ "${{ matrix.jobs }}" = "1" ]; then
-            python tools/build-system/audit/capture_build_graph.py check-missingdeps --self-test
+            node tools/build-system/audit/check-missingdeps.cjs --self-test
           fi
-          python tools/build-system/audit/capture_build_graph.py check-missingdeps \
+          node tools/build-system/audit/check-missingdeps.cjs \
             --source "$GITHUB_WORKSPACE" --build "${RUNNER_TEMP}/deep-build" \
             --target stage-product | tee "$missing_log"
 

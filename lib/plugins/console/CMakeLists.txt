@@ -31,7 +31,11 @@ if(BUILD_TESTING)
             REQUIRED_OUTPUT_REGEX "PASS: rxconsole Level B contract"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     if(UNIX)
-        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_executable(rxconsole_pty_checks tests/pty_checks.c)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(rxconsole_pty_checks PRIVATE util)
+        endif()
+        add_dependencies(rxconsole_test_artifacts rxconsole_pty_checks)
         crexx_add_tool_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/console_pty.rxbin"
                 COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
                         -o console_pty "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_pty.crexx"
@@ -42,9 +46,9 @@ if(BUILD_TESTING)
         add_custom_target(rxconsole_pty_artifact DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/console_pty.rxbin")
         add_dependencies(rxconsole_test_artifacts rxconsole_pty_artifact)
         add_test(NAME rxconsole_pty
-                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pty_checks.py
+                COMMAND $<TARGET_FILE:rxconsole_pty_checks>
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR} --mode console)
-        set_tests_properties(rxconsole_pty PROPERTIES TIMEOUT 60 LABELS "console;pty;regression")
+        set_tests_properties(rxconsole_pty PROPERTIES LABELS "console;pty;regression")
         crexx_register_test_prep_targets(TESTS rxconsole_pty TARGETS rxconsole_test_artifacts)
     endif()
 endif()

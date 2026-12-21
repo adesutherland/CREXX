@@ -588,9 +588,9 @@ foreach(_mode opt noopt)
 endforeach()
 crexx_schedule_directory_qa_tier_finalization()
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+crexx_developer_test_runtime()
 add_test(NAME rxlang_tinyexpr_binary_surface_smoke
-  COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/check-tinyexpr.py"
+  COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-tinyexpr.cjs"
     $<TARGET_FILE:rxdas> "${CMAKE_BINARY_DIR}/langtools/examples/tinyexpr.rxbin")
 set_tests_properties(rxlang_tinyexpr_binary_surface_smoke PROPERTIES
   PASS_REGULAR_EXPRESSION "TINYEXPR_BINARY_SURFACE[|]PASS" TIMEOUT 120 LABELS "level-l;smoke")
@@ -600,8 +600,8 @@ set(_layout_arguments)
 if(CREXX_BUILD_RESEARCH_COMPILERS)
   list(APPEND _layout_arguments --research-compilers)
 endif()
-add_test(NAME levell_repository_layout COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_CURRENT_SOURCE_DIR}/check-layout.py" ${_layout_arguments})
+add_test(NAME levell_repository_layout COMMAND "${CREXX_NODE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/check-layout.cjs" ${_layout_arguments})
 set_tests_properties(levell_repository_layout PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_LAYOUT[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
 
 add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
@@ -743,8 +743,8 @@ set(_lexical_cli_build_args --generator "${CMAKE_GENERATOR}")
 if(NOT "${CMAKE_MAKE_PROGRAM}" STREQUAL "")
   list(APPEND _lexical_cli_build_args --make-program "${CMAKE_MAKE_PROGRAM}")
 endif()
-add_test(NAME rxlang_lexical_reuse_cli COMMAND ${Python3_EXECUTABLE}
-  "${CMAKE_CURRENT_SOURCE_DIR}/check-lexical-reuse.py" --bin "${CMAKE_BINARY_DIR}/bin"
+add_test(NAME rxlang_lexical_reuse_cli COMMAND "${CREXX_NODE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/check-lexical-reuse.cjs" --bin "${CMAKE_BINARY_DIR}/bin"
   --cmake "${CMAKE_COMMAND}" --service-rxas "${_reuse}/llgenerate.rxas" ${_lexical_cli_build_args})
 set_tests_properties(rxlang_lexical_reuse_cli PROPERTIES
   PASS_REGULAR_EXPRESSION "LEXICAL_REUSE_CLI[|]commands=.*[|]failures=0" RUN_SERIAL TRUE TIMEOUT 1800 LABELS "level-l;essential")

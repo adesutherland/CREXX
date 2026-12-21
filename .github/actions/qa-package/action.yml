@@ -20,6 +20,9 @@ inputs:
     description: Job token with package and attestation permissions
     required: true
 outputs:
+  seed:
+    description: Selected bootstrap digest or unselected
+    value: ${{ steps.exchange.outputs.seed }}
   path:
     description: Restore root containing one subdirectory per verified kind, empty on a complete miss
     value: ${{ steps.exchange.outputs.path }}
@@ -44,21 +47,9 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Check native Python
-      id: host
-      shell: bash
-      run: |
-        py=python3
-        if [ "$RUNNER_OS" = Windows ]; then py=python; fi
-        if "$py" -c 'import os,sys; sys.exit(sys.version_info < (3, 12) or (os.getenv("RUNNER_OS")=="Windows" and sys.platform!="win32"))' 2>/dev/null; then
-          echo "python=$py" >> "$GITHUB_OUTPUT"
-        fi
-    - uses: actions/setup-python@v6
-      id: python
-      if: steps.host.outputs.python == ''
-      continue-on-error: ${{ inputs.operation == 'restore' }}
+    - uses: actions/setup-node@v6
       with:
-        python-version: '3.12'
+        node-version: '24'
     - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
       id: oras
       continue-on-error: ${{ inputs.operation == 'restore' }}
@@ -74,19 +65,8 @@ runs:
         DESTINATION: ${{ inputs.destination }}
         CREXX_QA_PROFILE: ${{ inputs.profile }}
         REQUESTED_PARSER: ${{ inputs.parser }}
-        HOST_PYTHON: ${{ steps.host.outputs.python || steps.python.outputs.python-path }}
         ORAS_READY: ${{ steps.oras.outcome }}
       run: |
         set -euo pipefail
-        if [ -z "$HOST_PYTHON" ] || [ "$ORAS_READY" != success ]; then
-          test "$OPERATION" = restore
-          echo "::notice::QA package tools unavailable. Building from source."
-          echo "status=miss" >> "$GITHUB_OUTPUT"
-          echo "QA packages missed because the exchange tools are unavailable." >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-        fi
-        if [ "$RUNNER_OS" = Windows ]; then
-          DESTINATION=$(cygpath -am "$DESTINATION")
-          if [ "$HOST_PYTHON" != python ]; then HOST_PYTHON=$(cygpath -u "$HOST_PYTHON"); fi
-        fi
-        "$HOST_PYTHON" -B scripts/qa-package-exchange.py
+        if [ "$RUNNER_OS" = Windows ]; then DESTINATION=$(cygpath -am "$DESTINATION"); fi
+        node scripts/qa-package-exchange.cjs

@@ -31,6 +31,35 @@ set(_crexx_build_tools rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcp
     rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
+# Import the two reviewed executors as a separate host layer. Validate
+# the original installed header against the target ABI and current ISA.
+# The public compiler, native tests and installed tools stay on this build.
+function(crexx_import_qa_bootstrap_tools)
+    if(NOT CREXX_QA_IMPORT OR NOT EXISTS "${CREXX_QA_IMPORT}/bootstrap-tools")
+        return()
+    endif()
+    set(_prefix "${CREXX_QA_IMPORT}/bootstrap-tools")
+    # These two executors do not load the JIT. A dedicated qualification
+    # uses a parser-free, JIT-off build while ordinary donors use JIT.
+    file(STRINGS "${_prefix}/bootstrap.manifest" _jit REGEX "^JIT=(ON|OFF)$")
+    if(NOT _jit MATCHES "^JIT=(ON|OFF)$")
+        message(FATAL_ERROR "Expected the bootstrap tools' original JIT profile")
+    endif()
+    _crexx_bootstrap_inventory("${CMAKE_MATCH_1}")
+    set(_files "bin/rxc-boot${CMAKE_EXECUTABLE_SUFFIX}" "bin/rxas-boot${CMAKE_EXECUTABLE_SUFFIX}")
+    crexx_bootstrap_manifest("${_prefix}" validate "${_bootstrap_header}" "${_files}")
+    foreach(_tool IN ITEMS rxc-boot rxas-boot)
+        set(_path "${_prefix}/bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+            if(NOT IS_EXECUTABLE "${_path}")
+                message(FATAL_ERROR "Cannot execute reviewed bootstrap tool ${_path}")
+            endif()
+        endif()
+        add_executable(crexx-qa-${_tool} IMPORTED GLOBAL)
+        set_target_properties(crexx-qa-${_tool} PROPERTIES IMPORTED_LOCATION "${_path}")
+    endforeach()
+endfunction()
+
 # Choose the executor and its invalidation edge together. The Level B and L
 # bootstrap scopes precede the product assembler and linker. Installed hosts
 # replace only build-time producers, never a target in the delivered product.
@@ -56,15 +85,17 @@ function(crexx_resolve_producer result tool)
     endif()
     # Only the unlinked seed VM consumes a host filesystem plugin.
     # Product provider inputs and static registration belong to the target.
-    if(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
+    if(CREXX_BOOTSTRAP_PRODUCERS AND TARGET "crexx-qa-${tool}")
+        set(tool "crexx-qa-${tool}")
+    elseif(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
         set(tool "crexx-host-${tool}")
     endif()
     set(${result} "${tool}" PARENT_SCOPE)
 endfunction()
 
 if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(_crexx_forge_wrapper "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.py"
+    find_program(CREXX_NODE NAMES node REQUIRED)
+    set(_crexx_forge_wrapper "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.cjs"
         "${CMAKE_BINARY_DIR}" "${CREXX_QA_IMPORT}")
 endif()
 

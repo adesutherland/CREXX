@@ -628,10 +628,10 @@ set_tests_properties(crexx_process_runtime PROPERTIES
 # Measured as a standalone aggregate in normal Debug and macOS ASan before
 # registration. Its deliberate process contention must not compete with other
 # compiler or VM aggregates in the broad pool.
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+crexx_developer_test_runtime()
 add_test(NAME crexx_driver_output_lock
-    COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/crexx_driver_output_lock.py"
+    COMMAND "${CREXX_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/crexx_driver_output_lock.cjs"
         --crexx "$<TARGET_FILE:crexx>"
         --rxvme "$<TARGET_FILE:rxvme>"
         --work "${CMAKE_CURRENT_BINARY_DIR}/crexx_driver_output_lock_ws")

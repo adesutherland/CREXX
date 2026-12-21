@@ -53,6 +53,7 @@ on:
 # Component memory suite every day, approved by Adrian on 22 October 2026.
 # Scheduled definitions live on master; product inputs come from develop.
 env:
+  CREXX_NATIVE_QA: 'ON'
   SANITIZER_DAILY_ACTIVATED: 'true'
 
 concurrency:
@@ -106,38 +107,7 @@ jobs:
           DAILY_PLATFORM: ${{ inputs.daily_platform || 'both' }}
         run: |
           set -euo pipefail
-          python3 - <<'PYTHON'
-          import importlib.util, json, os, subprocess
-          spec=importlib.util.spec_from_file_location('policy','tools/sanitizer-policy.py')
-          policy=importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
-          head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-          event='tag' if os.environ['GITHUB_REF'].startswith('refs/tags/') else ('schedule' if os.environ['GITHUB_EVENT_NAME']=='schedule' else 'manual')
-          from datetime import datetime, timezone
-          requested='daily' if os.environ.get('REQUESTED_SCOPE','') in ('','daily','vm-only') else 'full'
-          decision=policy.decide(event,os.environ['SANITIZER_DAILY_ACTIVATED']=='true',datetime.now(timezone.utc).isoweekday(),requested)
-          rows=[{'name':'Linux x64 ASan/LSan','os':'ubuntu-24.04','platform':'linux','profile':decision['profile']},
-                {'name':'macOS arm64 ASan','os':'macos-15','platform':'macos','profile':decision['profile']}]
-          if os.environ.get('REQUESTED_SCOPE')=='vm-only':
-              assert event=='manual', 'VM-only execution requires a manual dispatch'
-              decision={'profile':'vm-only','reason':'Fresh dispatch and LLVM execution with required package inputs.'}
-              rows=[{**row,'name':row['name']+' VM-only','profile':'vm-only'} for row in rows]
-          if os.environ.get('REQUESTED_SCOPE')=='candidate':
-              rows=[{**rows[0],'name':'Linux original full qualification','profile':'full'},
-                    {**rows[0],'name':'Linux separated daily qualification','profile':'daily'},
-                    {**rows[1],'name':'Apple separated daily qualification','profile':'daily'}]
-          if os.environ.get('REQUESTED_SCOPE')=='continuation-linux':
-              rows=[{**rows[0],'name':'Linux bounded original-producer continuation','profile':'full'}]
-          platform=os.environ['DAILY_PLATFORM']
-          assert platform in ('both','linux','macos'), 'Unknown daily retry platform'
-          if platform!='both':
-              assert event=='manual' and os.environ.get('REQUESTED_SCOPE') in ('daily','vm-only'), 'Platform selection requires a manual daily or VM-only dispatch'
-              rows=[row for row in rows if row['platform']==platform]
-          with open(os.environ['GITHUB_OUTPUT'],'a') as stream:
-              stream.write('target_sha='+head+'\nprofile='+decision['profile']+'\nmatrix='+json.dumps({'include':rows})+'\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as stream:
-              label='bounded full-profile selection / focused proof' if os.environ.get('REQUESTED_SCOPE')=='continuation-linux' else decision['profile']
-              stream.write('Profile: **'+label+'**. '+decision['reason']+'\n')
-          PYTHON
+          node tools/sanitizer-ci.cjs matrix
 
   sanitizer:
     name: ${{ matrix.name }}
@@ -160,9 +130,6 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ needs.assurance-gate.outputs.target_sha }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
 
       - name: Install the production LLVM for Linux daily qualification
         if: matrix.platform == 'linux' && matrix.profile != 'full'
@@ -186,7 +153,6 @@ jobs:
         if: matrix.profile != 'full' && inputs.qualification != 'candidate'
         uses: ./.github/actions/qa-prepare
         with:
-          kind: ${{ matrix.profile == 'vm-only' && 'bootstrap toolchain-g0 libraries fixtures' || 'dependencies bootstrap toolchain-g0 libraries fixtures' }}
           profile: ${{ env.CREXX_QA_PROFILE }}
           token: ${{ github.token }}
 
@@ -198,7 +164,6 @@ jobs:
           QA_PLATFORM: ${{ matrix.platform }}
           QA_QUALIFICATION: ${{ inputs.qualification }}
           QA_IMPORT: ${{ steps.packages.outputs.path }}
-          QA_HITS: ${{ steps.packages.outputs.hits }}
           QA_DIGESTS: ${{ steps.packages.outputs.digests }}
           QA_CONTINUATION_REGEX: ${{ inputs.runtime_regex }}
           QA_EXPECTED_NATIVE_KEY: ${{ inputs.expected_native_key }}
@@ -222,14 +187,12 @@ jobs:
             if [ -n "${QA_IMPORT:-}" ]; then
               # A bootstrap seed lacks the finished assembler and linker.
               if [ -d "$QA_IMPORT/host" ]; then QA_BOOTSTRAP=$QA_IMPORT/host; fi
-              if [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
+              if [ -d "$QA_IMPORT/product" ]; then QA_PRODUCT=$QA_IMPORT/product
+              elif [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
             fi
             if [ "$QA_PROFILE" = vm-only ]; then
-              if [ "${QA_HITS:-}" != 'bootstrap toolchain-g0 libraries fixtures' ] ||
-                 [ ! -d "$QA_IMPORT/host" ] || [ ! -d "$QA_IMPORT/libraries" ] || [ ! -d "$QA_IMPORT/fixtures" ]; then
-                echo '::error::VM-only proof requires matching bootstrap, toolchain-g0, libraries and fixtures packages.'
-                exit 1
-              fi
+              node tools/sanitizer-ci.cjs packages
+              test -d "$QA_IMPORT/host" && test -d "$QA_IMPORT/product" && test -d "$QA_IMPORT/fixtures" || exit 1
             fi
             donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
             packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
@@ -257,7 +220,7 @@ jobs:
               echo 'profile=vm-only' >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            dependency=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["DSLSH_SOURCE_DIR"])' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
+            dependency=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).DSLSH_SOURCE_DIR)' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
             configure+=("-DDSLSH_LOCAL_DIR=$dependency")
             configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary")
           fi
@@ -269,22 +232,8 @@ jobs:
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
           if [ "$QA_QUALIFICATION" = continuation-linux ]; then
             export QA_NATIVE_KEY
-            QA_NATIVE_KEY=$(python3 tools/sanitizer-policy.py native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
-            python3 - <<'PYTHON'
-          import hashlib, json, os, pathlib, subprocess
-          assert os.environ['QA_EXPECTED_NATIVE_KEY'] and os.environ['QA_NATIVE_KEY']==os.environ['QA_EXPECTED_NATIVE_KEY'], 'Prior platform/toolchain/dependency configuration differs; reused cells are not qualified'
-          pattern=os.environ['QA_CONTINUATION_REGEX']
-          assert pattern, 'Continuation requires an explicit selector'
-          expected=int(os.environ['QA_EXPECTED_TESTS']); universe=int(os.environ['QA_EXPECTED_UNIVERSE'])
-          assert 0 < expected < universe, 'Continuation must remain a bounded focused selection'
-          command=['ctest','--test-dir',str(pathlib.Path(os.environ['RUNNER_TEMP'])/'debugasan'),'--show-only=json-v1','-LE','^performance-measurement$']
-          all_names={value['name'] for value in json.loads(subprocess.check_output(command,text=True))['tests']}
-          selected={value['name'] for value in json.loads(subprocess.check_output(command+['-R',pattern],text=True))['tests']}
-          assert len(all_names)==universe and len(selected)==expected and selected < all_names, 'Continuation inventory differs from the reviewed scope'
-          digest=lambda names: hashlib.sha256(('\n'.join(sorted(names))+'\n').encode()).hexdigest()
-          assert digest(selected)==os.environ['QA_EXPECTED_NAMES_SHA256'] and digest(all_names)==os.environ['QA_EXPECTED_UNIVERSE_SHA256'], 'Continuation names differ from the reviewed exact inventory'
-          print('Matched prior native configuration; bounded selection:',len(selected),'of',len(all_names))
-          PYTHON
+            QA_NATIVE_KEY=$(node tools/sanitizer-policy.cjs native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
+            node tools/sanitizer-ci.cjs continuation
           fi
           echo "profile=$QA_PROFILE" >> "$GITHUB_OUTPUT"
 
@@ -303,7 +252,7 @@ jobs:
           fi
           profile=$QA_PROFILE
           if [ "$profile" = daily ]; then profile=components; fi
-          key=$(python3 tools/sanitizer-policy.py key --build-dir "$RUNNER_TEMP/debugasan" \
+          key=$(node tools/sanitizer-policy.cjs key --build-dir "$RUNNER_TEMP/debugasan" \
             --profile "$profile" --leaks "$leaks" --build-leaks "$leaks")
           echo "key=$key" >> "$GITHUB_OUTPUT"
           scope=broad; if [ "$QA_PROFILE" = daily ]; then scope=daily; fi
@@ -343,7 +292,7 @@ jobs:
           # The legacy explicit three-job candidate includes full ordinary
           # correctness; revised manual daily qualification reuses that proof.
           if [ "$QA_QUALIFICATION" = candidate ] && [ "$QA_PLATFORM" = linux ]; then preparation_profile=full; fi
-          python3 tools/sanitizer-fixtures.py prepare --build-dir "$RUNNER_TEMP/ordinary" \
+          node tools/sanitizer-fixtures.cjs prepare --build-dir "$RUNNER_TEMP/ordinary" \
             --profile "$preparation_profile" --build-jobs 4 --build-leaks "$leaks"
 
       - name: Candidate ordinary correctness (Linux donor)
@@ -394,63 +343,7 @@ jobs:
           QA_EXPECTED_UNIVERSE_SHA256: ${{ inputs.expected_universe_sha256 }}
         run: |
           set -euo pipefail
-          python3 - <<'PYTHON'
-          import hashlib, importlib.util, json, os, pathlib
-          profile=os.environ['QA_PROFILE']; platform=os.environ['QA_PLATFORM']
-          scope=profile if profile in ('daily','vm-only') else 'broad'
-          path=pathlib.Path('.ci-assurance')/(platform+'-'+scope+'.json')
-          base=pathlib.Path(os.environ['RUNNER_TEMP'])
-          if os.environ['QA_REUSED']=='true':
-              if profile=='vm-only':
-                  raise ValueError('VM-only proof must run fresh')
-              result=json.loads(path.read_text())
-          elif profile!='vm-only':
-              result=json.loads((base/'debugasan/asan-logs/latest/result.json').read_text())
-          if profile in ('daily','vm-only'):
-              spec=importlib.util.spec_from_file_location('policy','tools/sanitizer-policy.py')
-              policy=importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
-              if os.environ['QA_REUSED']!='true':
-                  logs=base/'ordinary-asan-logs/latest'
-                  counts=json.loads((logs/'counts-logs/result.json').read_text())
-                  runtime=json.loads((logs/'runtime-logs/result.json').read_text())
-                  if profile=='vm-only':
-                      result=policy.combined_vm(counts,runtime)
-                      if (not result['fixture_package'] or not result['provider_images'] or
-                              (base/'ordinary/.ninja_log').exists() or (logs/'ordinary-inputs.log').exists()):
-                          raise ValueError('VM-only proof requires verified packages without ordinary producer builds')
-                  else:
-                      result=policy.combined_daily(result,counts,runtime)
-                  result['packages']=json.loads(os.environ.get('CREXX_QA_PACKAGE_DIGESTS') or '{}')
-                  if profile=='vm-only' and set(result['packages'])!={'bootstrap','toolchain-g0','libraries','fixtures'}:
-                      raise ValueError('Missing verified VM package digests')
-              expected={name:len(tests) for name,tests in policy.daily_panels().items()
-                        if profile=='daily' or name!='components'}
-              if result.get('panels')!=expected or result['executed']!=sum(expected.values()):
-                  raise ValueError('Incomplete RXVM or native component proof')
-          if os.environ['QA_QUALIFICATION']=='continuation-linux':
-              assert result['complete'] and result['scope']=='focused' and result['identity']['preparation']=='original-producers', 'Continuation cannot certify complete broad assurance'
-              assert result['native_configuration_key']==os.environ['QA_EXPECTED_NATIVE_KEY'], 'Prior native configuration changed'
-              assert result['executed']==int(os.environ['QA_EXPECTED_TESTS']) and len(result['universe'])==int(os.environ['QA_EXPECTED_UNIVERSE']), 'Continuation scope changed'
-              digest=lambda names: hashlib.sha256(('\n'.join(sorted(names))+'\n').encode()).hexdigest()
-              assert digest(result['selected'])==os.environ['QA_EXPECTED_NAMES_SHA256'] and digest(result['universe'])==os.environ['QA_EXPECTED_UNIVERSE_SHA256'], 'Continuation names changed'
-              with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as stream:
-                  stream.write('Original-producer bounded continuation: '+str(result['executed'])+' tests; FOCUSED only. No single-run broad-pass marker or cache entry.\n')
-              raise SystemExit(0)
-          assert result['complete'] and result['scope']==scope, 'Incomplete/focused result cannot certify selected scope'
-          compact={key:result[key] for key in ('complete','scope','executed')}
-          if profile!='vm-only':
-              assert result['reusable_input_key']==os.environ['QA_INPUT_KEY'], 'Qualified input key changed'
-              compact.update({key:result[key] for key in ('reusable_input_key','native_configuration_key')})
-          if profile in ('daily','vm-only'):
-              compact.update({key:result[key] for key in ('panels','native_audit','fixture_package','host_manifest','provider_images','packages')})
-              print('VM native audit and input evidence',json.dumps(compact,sort_keys=True))
-          compact.update(platform=platform,profile=profile,requested_head=os.environ['QA_TARGET'])
-          path.parent.mkdir(exist_ok=True); path.write_text(json.dumps(compact)+'\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as stream:
-              if profile in ('daily','vm-only'):
-                  stream.write('VM panels '+json.dumps(compact['panels'])+' with '+('packaged' if compact['fixture_package'] else 'ordinary source')+' fixtures. Native audit '+json.dumps(compact['native_audit'])+'\n')
-              stream.write(platform+' '+profile+': '+('reused qualified inputs' if os.environ['QA_REUSED']=='true' else str(result['executed'])+' tests executed')+'; scope='+scope+'\n')
-          PYTHON
+          node tools/sanitizer-ci.cjs proof
 
       - name: Retain independently qualified platform scope
         if: matrix.profile != 'vm-only' && steps.execution.outcome == 'success' && inputs.qualification != 'continuation-linux'
@@ -494,10 +387,6 @@ jobs:
           submodules: recursive
           ref: ${{ inputs.source_ref || github.sha }}
 
-      - name: Python for core QA
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
 
       - name: Isolated ordinary Debug control
         shell: bash
@@ -572,9 +461,6 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ inputs.source_ref || github.sha }}
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - name: Configure ordinary unchanged native inputs
         shell: bash
         run: |
@@ -585,80 +471,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PYTHON'
-          import json, os, pathlib, re, subprocess
-          build=pathlib.Path(os.environ['RUNNER_TEMP'])/'debug'
-          names=os.environ['QA_IDENTITY_TESTS'].split()
-          pattern='^('+'|'.join(map(re.escape,names))+')$'
-          inventory=json.loads(subprocess.check_output(['ctest','--test-dir',str(build),'--show-only=json-v1','-R',pattern],text=True))
-          assert {test['name'] for test in inventory['tests']}==set(names)|{'sanitizer_fixture_integrity'}
-          declared=set()
-          for test in inventory['tests']:
-              for prop in test['properties']:
-                  if prop['name']=='CREXX_PREP_TARGETS':
-                      value=prop['value']; declared.update(value.split(';') if isinstance(value,str) else value)
-          # These older tests lack per-test declarations: the three native
-          # executables and RexxDoc's compiler/assembler/VM/library commands.
-          targets=declared|{'test_import_discovery_snapshot','test_import_resolution_report',
-                            'rxc','rxas','rxvm','library'}
-          expected={'classlib','library','rxc','rxfnsc','rxas','rxvm',
-                    'test_import_discovery_snapshot','test_project_dependencies','test_import_resolution_report'}
-          assert targets==expected, 'Review changed source-probe producer ownership before running'
-          print('Declared preparation targets:',sorted(declared),flush=True)
-          command=['tools/asan-run.sh','--build-dir',str(build),'--phase','build']
-          for target in sorted(targets): command+=['--build-target',target]
-          subprocess.run(command+['--build-jobs','4','--build-leaks','on','--no-live-tail'],check=True)
-          PYTHON
+          node tools/sanitizer-ci.cjs prepare-identity
       - name: Stop at the first per-test input drift
         id: probe
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PYTHON'
-          import importlib.util, json, os, pathlib, re, subprocess
-          spec=importlib.util.spec_from_file_location('fixtures','tools/sanitizer-fixtures.py')
-          f=importlib.util.module_from_spec(spec); spec.loader.exec_module(f)
-          build=pathlib.Path(os.environ['RUNNER_TEMP'])/'debug'
-          config=f.json_read(build/f.CONFIG)
-          dependency=f.dependency_identity(config)
-          assert dependency=={'DSLSH_SOURCE_DIR':{'commit':'383e5daab0ffcf6ec83e02db7a01a27709dabb2c','contents':'dfc44b44e4344b0c152fb8f278d694b96f2386ac1fe1f220af201cdbdab7d010'}}, 'External dependency differs from the failed candidate'
-          names=os.environ['QA_IDENTITY_TESTS'].split()
-          pattern='^('+'|'.join(map(re.escape,names))+')$'
-          discovered=json.loads(subprocess.check_output(['ctest','--test-dir',str(build),'--show-only=json-v1','-R',pattern],text=True))
-          selected={test['name'] for test in discovered['tests']}
-          assert selected==set(names)|{'sanitizer_fixture_integrity'}, 'Source probe selection changed'
-          def files(root):
-              root=pathlib.Path(root)
-              listed=b''.join(subprocess.check_output(['git','-C',str(root),*args]) for args in
-                  (['ls-files','--cached','--recurse-submodules','-z'],['ls-files','--others','--exclude-standard','-z']))
-              return {name:f.digest(root/name) for name in set(listed.decode().split('\0'))- {''}
-                      if f.source_path_in_identity(name) and (root/name).is_file()}
-          def snapshot():
-              return {'identity':f.identity(build),'source_files':files(config['CMAKE_HOME_DIRECTORY']),
-                      'dependency_files':files(config['DSLSH_SOURCE_DIR'])}
-          def changes(before,after):
-              result={}
-              if before['identity']!=after['identity']:
-                  result['identity']=f.identity_mismatch_details(build,before['identity'],after['identity'])
-              for owner in ('source_files','dependency_files'):
-                  left,right=before[owner],after[owner]
-                  changed=sorted(name for name in left.keys()|right.keys() if left.get(name)!=right.get(name))
-                  if changed: result[owner]={'count':len(changed),'paths':changed[:20],'truncated':len(changed)>20}
-              return result
-          baseline=snapshot()
-          for name in names:
-              before=snapshot()
-              assert not changes(baseline,before), 'Input drift between owning tests: '+json.dumps(changes(baseline,before))
-              command=['tools/asan-run.sh','--build-dir',str(build),'--phase','ctest','--regex','^'+re.escape(name)+'$',
-                       '--test-jobs','1','--build-leaks','on','--leaks','on','--no-live-tail']
-              status=subprocess.run(command).returncode
-              after=snapshot(); drift=changes(before,after)
-              print('SOURCE_IDENTITY_PROBE '+json.dumps({'test':name,'status':status,'drift':drift}),flush=True)
-              if status or drift:
-                  with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('failed_owner='+name+'\n')
-                  raise AssertionError('Owning test failed or changed inputs: '+name)
-          print('All20 owning tests preserve exact source/configuration/dependency inputs; no daily/broad assurance published.')
-          PYTHON
+          node tools/sanitizer-ci.cjs identity
       - name: Upload failing owning-test diagnostics
         if: failure() && steps.probe.outputs.failed_owner != ''
         uses: actions/upload-artifact@v7

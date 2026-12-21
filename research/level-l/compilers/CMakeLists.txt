@@ -21,7 +21,14 @@ if(NOT COMMAND crexx_add_packed_executable)
   endfunction()
 endif()
 crexx_schedule_directory_qa_tier_finalization()
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# Dormant research-only tests use their legacy interpreter on explicit
+# developer builds. GEN-01 builds only the native preparation target.
+# Reject an accidental selection of a legacy test in hosted mode.
+if(CREXX_NATIVE_QA)
+  set(Python3_EXECUTABLE "${CMAKE_COMMAND}" -E false)
+else()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+endif()
 set(_products "${CMAKE_CURRENT_BINARY_DIR}/products")
 file(MAKE_DIRECTORY "${_products}")
 set(_languages)
@@ -779,7 +786,6 @@ foreach(_mode opt noopt)
         "${_c_backend}/llctarget.rxbin" ${_target_runtime} VERBATIM)
     add_custom_target(llcompiler_target_context_${_mode}
       DEPENDS "${_dir}/target-context-linked.rxbin")
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(_context_shape "llcompiler_target_context_shape_${_mode}")
     add_test(NAME ${_context_shape} COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-target-context.py"
@@ -915,7 +921,6 @@ foreach(_mode opt noopt)
   endif()
 endforeach()
 if("c" IN_LIST _languages)
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_drop_vms rxbvm)
   set(_drop_vm_args --vm rxbvm)
   if(TARGET rxtvm)

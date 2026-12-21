@@ -5,7 +5,7 @@ inputs:
     required: true
     description: Native host profile
   kind:
-    default: dependencies bootstrap toolchain-g0 libraries native forge product
+    default: auto
     description: Packages required by this consumer
   token:
     required: true
@@ -14,6 +14,9 @@ inputs:
     default: 'false'
     description: Fail on a miss and run both installed consumers
 outputs:
+  seed:
+    description: Selected bootstrap digest or unselected
+    value: ${{ steps.restore.outputs.seed }}
   path:
     description: Composed inputs
     value: ${{ steps.compose.outputs.path }}
@@ -38,6 +41,9 @@ outputs:
 runs:
   using: composite
   steps:
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: node scripts/qa-portable.mjs prepare
     - id: restore
       uses: ./.github/actions/qa-package
       with:
@@ -54,16 +60,14 @@ runs:
       run: |
         set -euo pipefail
         root=$RUNNER_TEMP
-        py=python3
         if [ "$RUNNER_OS" = Windows ]; then
           root=$(cygpath -am "$root")
-          py=python
         fi
         target=$root/qa-import
         options=(compose --packages "$root/qa-packages" --output "$target")
         if [ "$REQUIRE" = true ]; then options+=(--require); fi
-        if ! "$py" scripts/qa-stage.py "${options[@]}"; then
-          if [ "$REQUIRE" = true ]; then exit 1; fi
+        if ! node scripts/qa-stage.cjs "${options[@]}"; then
+          if [ "$REQUIRE" = true ] || [ "${{ steps.restore.outputs.seed }}" != unselected ]; then exit 1; fi
           echo 'Incompatible package combination. Building from source.' >> "$GITHUB_STEP_SUMMARY"
           target=$root/qa-source
         else

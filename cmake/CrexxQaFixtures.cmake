@@ -41,22 +41,25 @@ if(CREXX_QA_PROVIDER_BYTECODE)
         set(CREXX_QA_PROVIDER_BYTECODE "")
     endif()
 endif()
-set(CREXX_QA_FIXTURE_HELPER "${CMAKE_CURRENT_LIST_DIR}/../tools/sanitizer-fixtures.py")
+set(CREXX_QA_FIXTURE_HELPER "${CMAKE_CURRENT_LIST_DIR}/../tools/sanitizer-fixtures.cjs")
 string(TOUPPER "${CMAKE_BUILD_TYPE}" _qa_configuration)
 set(_qa_native_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS_${_qa_configuration}} ${CMAKE_CXX_FLAGS_${_qa_configuration}}")
 if(_qa_native_flags MATCHES "-fsanitize=address")
     set(CREXX_QA_AUDIT_NATIVE_SOURCES TRUE)
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 endif()
+if(CREXX_QA_PORTABLE_DIR OR CREXX_QA_PORTABLE_SHA256)
+    include("${CMAKE_CURRENT_LIST_DIR}/CrexxQaPortable.cmake")
+endif()
 if(CREXX_QA_FIXTURE_TREE)
     if(CMAKE_CONFIGURATION_TYPES OR NOT CMAKE_GENERATOR STREQUAL "Ninja")
         message(FATAL_ERROR "External QA fixtures require the qualified single-config Ninja build")
     endif()
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     get_filename_component(CREXX_QA_FIXTURE_TREE "${CREXX_QA_FIXTURE_TREE}" ABSOLUTE)
     file(WRITE "${CMAKE_BINARY_DIR}/.crexx-external-fixtures-used" "${CREXX_QA_FIXTURE_TREE}\n")
     add_custom_target(qa-fixture-identity
-        COMMAND "${Python3_EXECUTABLE}" "${CREXX_QA_FIXTURE_HELPER}"
+        COMMAND "${CREXX_NODE}" "${CREXX_QA_FIXTURE_HELPER}"
             validate --build-dir "${CMAKE_BINARY_DIR}"
         VERBATIM)
 endif()
@@ -103,6 +106,16 @@ function(crexx_add_fixture_command)
         list(APPEND _files "${_relative}")
     endforeach()
     set_property(GLOBAL APPEND PROPERTY CREXX_QA_FIXTURE_FILES ${_files})
+    if(CREXX_QA_PORTABLE_DIR)
+        list(GET _files 0 _portable)
+        if(_portable STREQUAL "lib/classlib/linked/main/classlib.rxbin")
+            set(_portable "bin/classlib.rxbin")
+        endif()
+        if(_portable IN_LIST CREXX_QA_PORTABLE_FILES)
+            crexx_portable_copy("${_portable}" "${FIX_OUTPUT}" ${FIX_BYPRODUCTS})
+            return()
+        endif()
+    endif()
     # Import the exact final images, preserving private seed vs public
     # paths. The original publication commands still own the atomic copy.
     if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CREXX_QA_FIXTURE_TREE)
@@ -185,7 +198,7 @@ function(crexx_add_fixture_command)
     # Resolve the retained tool dependencies in the same stage as the
     # original rule. Seed fixtures precede the finished rxas executable.
     crexx_add_tool_command(OUTPUT ${FIX_OUTPUT} BYPRODUCTS ${FIX_BYPRODUCTS}
-        COMMAND "${Python3_EXECUTABLE}" "${CREXX_QA_FIXTURE_HELPER}"
+        COMMAND "${CREXX_NODE}" "${CREXX_QA_FIXTURE_HELPER}"
             copy --build-dir "${CMAKE_BINARY_DIR}" --files ${_files}
         DEPENDS ${_depends}
         COMMENT "Taking checked ordinary QA fixtures"
@@ -235,6 +248,9 @@ function(crexx_apply_sanitizer_failure_guards)
 endfunction()
 
 function(crexx_finalize_qa_fixtures)
+    if(CREXX_QA_PORTABLE_DIR)
+        crexx_portable_admission()
+    endif()
     get_property(_files GLOBAL PROPERTY CREXX_QA_FIXTURE_FILES)
     list(REMOVE_DUPLICATES _files)
     list(SORT _files)
@@ -301,15 +317,15 @@ function(crexx_finalize_qa_fixtures)
     endforeach()
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/qa-fixture-config.json" CONTENT "${_config}\n")
     if(BUILD_TESTING)
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        crexx_developer_test_runtime()
         add_test(NAME sanitizer_strategy_contract
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/tests/test_sanitizer_strategy.py")
+            COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/tools/tests/test_sanitizer_strategy.cjs")
         set_tests_properties(sanitizer_strategy_contract PROPERTIES
             CREXX_PREP_NONE TRUE RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract"
             ENVIRONMENT "CREXX_QA_REQUIRE_ASAN=${CREXX_QA_AUDIT_NATIVE_SOURCES};CREXX_QA_RESEARCH_COMPILERS=$<BOOL:${CREXX_BUILD_RESEARCH_COMPILERS}>;CREXX_QA_TARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>")
-        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        crexx_developer_test_runtime()
         add_test(NAME sanitizer_fixture_integrity
-            COMMAND "${Python3_EXECUTABLE}" "${CREXX_QA_FIXTURE_HELPER}"
+            COMMAND "${CREXX_NODE}" "${CREXX_QA_FIXTURE_HELPER}"
                 validate --build-dir "${CMAKE_BINARY_DIR}" --artifacts)
         set_tests_properties(sanitizer_fixture_integrity PROPERTIES
             CREXX_PREP_NONE TRUE FIXTURES_SETUP qa-fixture-integrity TIMEOUT 0 LABELS "essential;sanitizer;contract")

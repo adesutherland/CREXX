@@ -108,10 +108,10 @@ add_dependencies(rxbuild_legacy rxbuild_example)
 crexx_install_targets(rxbuild_legacy)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     if(UNIX AND CMAKE_GENERATOR MATCHES "^(Ninja|Unix Makefiles)$")
-        set(_rxbuild_order_command ${Python3_EXECUTABLE}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-demo-build.py"
+        set(_rxbuild_order_command "${CREXX_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-demo-build.cjs"
             --source "${CMAKE_SOURCE_DIR}" --bin "$<TARGET_FILE_DIR:rxc>"
             --cmake "${CMAKE_COMMAND}" --generator "${CMAKE_GENERATOR}"
             --make-program "${CMAKE_MAKE_PROGRAM}")
@@ -128,7 +128,7 @@ if(BUILD_TESTING)
     endif()
     foreach(_case missing blocked)
         add_test(NAME rxbuild_directory_${_case}
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-paths.py
+            COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs"
                 --rxbuild $<TARGET_FILE:rxbuild_legacy> --case ${_case})
         set_tests_properties(rxbuild_directory_${_case} PROPERTIES
             LABELS "tools;rxbuild;negative" TIMEOUT 0
@@ -254,9 +254,9 @@ add_custom_target(rxbuild_graph_example
         VERBATIM)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    crexx_developer_test_runtime()
     add_test(NAME rxbuild_graph
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.py
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.cjs
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     # Both graph suites run a series of nested builds. Full toolchain
@@ -265,28 +265,28 @@ if(BUILD_TESTING)
         LABELS "tools;rxbuild;essential" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_complex
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-complex-graph.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case complex
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_complex PROPERTIES
         LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_groups
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-build-groups.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case groups
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_groups PROPERTIES
         LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_command
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-command.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case command
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_command PROPERTIES
         LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_policy
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-policy.py
+        COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cases.cjs" --case policy
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_policy PROPERTIES

@@ -594,7 +594,11 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             REQUIRED_OUTPUT_REGEX "PASS: space campaign session"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     if(UNIX)
+        if(CREXX_NATIVE_QA)
+        crexx_developer_test_runtime()
+    else()
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    endif()
         add_test(NAME ui_space_campaign_playtest_protocol
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/playtest_llm.py
                         --build ${CMAKE_BINARY_DIR} --smoke)
