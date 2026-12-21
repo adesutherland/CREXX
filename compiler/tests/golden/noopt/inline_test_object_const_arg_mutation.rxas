@@ -38,7 +38,7 @@ main() .locals=4
    .meta "inline_test_object_const_arg_mutation.main.box"
 
 mutateBox() .locals=5
-   .meta "inline_test_object_const_arg_mutation.mutatebox"="b" ".void" mutateBox() "value=.box"
+   .meta "inline_test_object_const_arg_mutation.mutatebox"="b" ".void" mutateBox() "value=.inline_test_object_const_arg_mutation..box"
    .srcstep 11 11 17 "inline_test_object_const_arg_mutation.crexx" 11 1 29 "mutateBox: procedure = .void"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_object_const_arg_mutation.crexx" 12 7 19 "  arg value = .Box"

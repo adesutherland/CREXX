@@ -39,7 +39,7 @@ main() .locals=4
    .meta "inline_test_object_writable_arg.main.box"
 
 replaceBox() .locals=4
-   .meta "inline_test_object_writable_arg.replacebox"="b" ".string" replaceBox() "value=.box"
+   .meta "inline_test_object_writable_arg.replacebox"="b" ".string" replaceBox() "value=.inline_test_object_writable_arg..box"
    .srcstep 11 11 17 "inline_test_object_writable_arg.crexx" 11 1 32 "replaceBox: procedure = .string"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_object_writable_arg.crexx" 12 7 19 "  arg value = .Box"

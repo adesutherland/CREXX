@@ -105,7 +105,7 @@ main() .locals=6
    .meta "object_reference_regression.main.payload"
 
 replacePayloadRef() .locals=4
-   .meta "object_reference_regression.replacepayloadref"="b" ".void" replacePayloadRef() "expose item=.largepayload,label=.string"
+   .meta "object_reference_regression.replacepayloadref"="b" ".void" replacePayloadRef() "expose item=.object_reference_regression..largepayload,label=.string"
    .srcstep 17 17 17 "object_reference_regression.crexx" 21 1 37 "replacePayloadRef: procedure = .void"
    numsci 18,1,1
    .srcstep 13 13 17 "object_reference_regression.crexx" 22 7 34 "  arg expose item = .LargePayload, label = .string"
@@ -124,7 +124,7 @@ replacePayloadRef() .locals=4
    .meta "object_reference_regression.replacepayloadref.label"
 
 mutatePayloadRef() .locals=6
-   .meta "object_reference_regression.mutatepayloadref"="b" ".void" mutatePayloadRef() "expose item=.largepayload,label=.string"
+   .meta "object_reference_regression.mutatepayloadref"="b" ".void" mutatePayloadRef() "expose item=.object_reference_regression..largepayload,label=.string"
    .srcstep 22 22 17 "object_reference_regression.crexx" 26 1 36 "mutatePayloadRef: procedure = .void"
    numsci 18,1,1
    .srcstep 18 18 17 "object_reference_regression.crexx" 27 7 34 "  arg expose item = .LargePayload, label = .string"
@@ -144,7 +144,7 @@ mutatePayloadRef() .locals=6
    .meta "object_reference_regression.mutatepayloadref.label"
 
 replacePayloadLocal() .locals=5
-   .meta "object_reference_regression.replacepayloadlocal"="b" ".string" replacePayloadLocal() "item=.largepayload,label=.string"
+   .meta "object_reference_regression.replacepayloadlocal"="b" ".string" replacePayloadLocal() "item=.object_reference_regression..largepayload,label=.string"
    .srcstep 27 27 17 "object_reference_regression.crexx" 31 1 41 "replacePayloadLocal: procedure = .string"
    numsci 18,1,1
    .srcstep 23 23 17 "object_reference_regression.crexx" 32 7 27 "  arg item = .LargePayload, label = .string"

@@ -114,7 +114,7 @@ main() .locals=8
    .meta "inline_test_class_methods.main.saved"
 
 update() .locals=6
-   .meta "inline_test_class_methods.update"="b" ".void" update() "item=.box,value=.string"
+   .meta "inline_test_class_methods.update"="b" ".void" update() "item=.inline_test_class_methods..box,value=.string"
    .srcstep 20 20 17 "inline_test_class_methods.crexx" 20 1 26 "update: procedure = .void"
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_class_methods.crexx" 21 7 18 "  arg item = .Box, value = .string"

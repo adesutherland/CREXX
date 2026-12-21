@@ -51,7 +51,7 @@ main() .locals=5
    .meta "18_array_class_main.main.it1"
 
 process() .locals=11
-   .meta "18_array_class_main.process"="b" ".string" process() "items=.item[*]"
+   .meta "18_array_class_main.process"="b" ".string" process() "items=.array_class_lib..item[*]"
    .srcstep 29 29 17 "18_array_class_main.crexx" 17 1 29 "process: procedure = .string"
    numsci 18,1,1
    .srcstep 13 13 17 "18_array_class_main.crexx" 18 9 22 "    arg items = .Item[]"

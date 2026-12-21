@@ -77,7 +77,7 @@ buildBox() .locals=4
    .meta "inline_test_object_return_assign.buildbox.value"
 
 describeBox() .locals=4
-   .meta "inline_test_object_return_assign.describebox"="b" ".string" describeBox() "value=.box"
+   .meta "inline_test_object_return_assign.describebox"="b" ".string" describeBox() "value=.inline_test_object_return_assign..box"
    .srcstep 17 17 17 "inline_test_object_return_assign.crexx" 19 1 33 "describeBox: procedure = .string"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_object_return_assign.crexx" 20 7 19 "  arg value = .Box"
@@ -91,7 +91,7 @@ describeBox() .locals=4
    .meta "inline_test_object_return_assign.describebox.value"
 
 replaceBoxRef() .locals=3
-   .meta "inline_test_object_return_assign.replaceboxref"="b" ".void" replaceBoxRef() "expose value=.box"
+   .meta "inline_test_object_return_assign.replaceboxref"="b" ".void" replaceBoxRef() "expose value=.inline_test_object_return_assign..box"
    .srcstep 21 21 17 "inline_test_object_return_assign.crexx" 23 1 33 "replaceBoxRef: procedure = .void"
    numsci 18,1,1
    .srcstep 18 18 17 "inline_test_object_return_assign.crexx" 24 7 26 "  arg expose value = .Box"

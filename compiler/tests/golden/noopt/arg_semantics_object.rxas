@@ -71,7 +71,7 @@ main() .locals=6
    .meta "arg_semantics_object.main.box"
 
 readBox() .locals=4
-   .meta "arg_semantics_object.readbox"="b" ".string" readBox() "value=.box"
+   .meta "arg_semantics_object.readbox"="b" ".string" readBox() "value=.arg_semantics_object..box"
    .srcstep 12 12 17 "arg_semantics_object.crexx" 13 1 29 "readBox: procedure = .string"
    numsci 18,1,1
    .srcstep 10 10 17 "arg_semantics_object.crexx" 14 7 19 "  arg value = .Box"
@@ -85,7 +85,7 @@ readBox() .locals=4
    .meta "arg_semantics_object.readbox.value"
 
 replaceBox() .locals=4
-   .meta "arg_semantics_object.replacebox"="b" ".string" replaceBox() "value=.box"
+   .meta "arg_semantics_object.replacebox"="b" ".string" replaceBox() "value=.arg_semantics_object..box"
    .srcstep 16 16 17 "arg_semantics_object.crexx" 17 1 32 "replaceBox: procedure = .string"
    numsci 18,1,1
    .srcstep 13 13 17 "arg_semantics_object.crexx" 18 7 19 "  arg value = .Box"
@@ -112,7 +112,7 @@ l58d:
    .meta "arg_semantics_object.replacebox.value"
 
 replaceBoxRef() .locals=3
-   .meta "arg_semantics_object.replaceboxref"="b" ".void" replaceBoxRef() "expose value=.box"
+   .meta "arg_semantics_object.replaceboxref"="b" ".void" replaceBoxRef() "expose value=.arg_semantics_object..box"
    .srcstep 20 20 17 "arg_semantics_object.crexx" 22 1 33 "replaceBoxRef: procedure = .void"
    numsci 18,1,1
    .srcstep 17 17 17 "arg_semantics_object.crexx" 23 7 26 "  arg expose value = .Box"

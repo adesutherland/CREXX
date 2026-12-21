@@ -21,7 +21,7 @@ main() .locals=3
    ret 0
 
 renameBox() .locals=5
-   .meta "inline_test_object_expr_arg.renamebox"="b" ".string" renameBox() "box=.box"
+   .meta "inline_test_object_expr_arg.renamebox"="b" ".string" renameBox() "box=.inline_test_object_expr_arg..box"
    .srcstep 7 7 17 "inline_test_object_expr_arg.crexx" 7 1 31 "renameBox: procedure = .string"
    numsci 18,1,1
    .srcstep 4 4 17 "inline_test_object_expr_arg.crexx" 8 7 17 "  arg box = .Box"

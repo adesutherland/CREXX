@@ -57,7 +57,7 @@ buildBox() .locals=4
    .meta "inline_test_object_return_expr.buildbox.value"
 
 describeBox() .locals=4
-   .meta "inline_test_object_return_expr.describebox"="b" ".string" describeBox() "value=.box"
+   .meta "inline_test_object_return_expr.describebox"="b" ".string" describeBox() "value=.inline_test_object_return_expr..box"
    .srcstep 13 13 17 "inline_test_object_return_expr.crexx" 15 1 33 "describeBox: procedure = .string"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_object_return_expr.crexx" 16 7 19 "  arg value = .Box"

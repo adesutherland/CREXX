@@ -314,13 +314,13 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
           CLASS : ".string" (-1:-1) [Type: .string]
         ARG : "" (-1:-1) [Type: .unknown]
           VAR_TARGET : "in" (-1:-1) [Type: .unknown]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .unknown]
           VAR_TARGET : "out" (-1:-1) [Type: .unknown]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .unknown]
           VAR_TARGET : "err" (-1:-1) [Type: .unknown]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .unknown]
           VARG_REFERENCE : "..." (-1:-1) [Type: .unknown]
           CLASS : ".string" (-1:-1) [Type: .string]
@@ -332,6 +332,31 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
         LITERAL : "_rxsysb" (-1:-1) [Type: .unknown]
     CLASS_DEF : "addressredirect" (-1:-1) [Type: .void]
       DEFINE : "" (-1:-1) [Type: .unknown]
+        VAR_TARGET : "_kind" (-1:-1) [Type: .unknown]
+        CLASS : ".int" (-1:-1) [Type: .int]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          INTEGER : "1" (-1:-1) [Type: .unknown]
+          VAR_SYMBOL : "int" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .unknown]
+        VAR_TARGET : "_input" (-1:-1) [Type: .unknown]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          INTEGER : "2" (-1:-1) [Type: .unknown]
+          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .unknown]
+        VAR_TARGET : "_captured" (-1:-1) [Type: .unknown]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          INTEGER : "3" (-1:-1) [Type: .unknown]
+          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .unknown]
+        VAR_TARGET : "_string_target" (-1:-1) [Type: .unknown]
+        TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
+          CLASS : ".string" (-1:-1) [Type: .string]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          INTEGER : "4" (-1:-1) [Type: .unknown]
+          VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .unknown]
         VAR_TARGET : "_array_target" (-1:-1) [Type: .unknown]
         TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
           CLASS : ".string" (-1:-1) [Type: .string]
@@ -339,36 +364,11 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
               NOVAL : "" (-1:-1) [Type: .unknown]
               NOVAL : "" (-1:-1) [Type: .unknown]
         NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          INTEGER : "1" (-1:-1) [Type: .unknown]
-          VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .unknown]
-        VAR_TARGET : "_captured" (-1:-1) [Type: .unknown]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          INTEGER : "2" (-1:-1) [Type: .unknown]
-          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .unknown]
-        VAR_TARGET : "_input" (-1:-1) [Type: .unknown]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          INTEGER : "3" (-1:-1) [Type: .unknown]
-          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .unknown]
-        VAR_TARGET : "_kind" (-1:-1) [Type: .unknown]
-        CLASS : ".int" (-1:-1) [Type: .int]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          INTEGER : "4" (-1:-1) [Type: .unknown]
-          VAR_SYMBOL : "int" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .unknown]
-        VAR_TARGET : "_string_target" (-1:-1) [Type: .unknown]
-        TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
-          CLASS : ".string" (-1:-1) [Type: .string]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
           INTEGER : "5" (-1:-1) [Type: .unknown]
           VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
       DEFINE : "" (-1:-1) [Type: .unknown]
         VAR_TARGET : "zz_stream_provider" (-1:-1) [Type: .unknown]
-        CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+        CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NODE_REGISTER : "" (-1:-1) [Type: .unknown]
           INTEGER : "6" (-1:-1) [Type: .unknown]
           VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
@@ -424,14 +424,14 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
         ARGS : "" (-1:-1) [Type: .unknown]
           ARG : "" (-1:-1) [Type: .unknown]
             VAR_TARGET : "provider" (-1:-1) [Type: .unknown]
-            CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+            CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NOP : "" (-1:-1) [Type: .unknown]
       FACTORY : "output_stream" (-1:-1) [Type: .unknown]
         VOID : ".void" (-1:-1) [Type: .void]
         ARGS : "" (-1:-1) [Type: .unknown]
           ARG : "" (-1:-1) [Type: .unknown]
             VAR_TARGET : "provider" (-1:-1) [Type: .unknown]
-            CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+            CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NOP : "" (-1:-1) [Type: .unknown]
       METHOD : "active" (-1:-1) [Type: .boolean]
         CLASS : ".boolean" (-1:-1) [Type: .boolean]
@@ -473,6 +473,10 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
       NAMESPACE : "" (-1:-1) [Type: .unknown]
         LITERAL : "_rxsysb" (-1:-1) [Type: .unknown]
     INTERFACE_DEF : "addressbytestream" (-1:-1) [Type: .unknown]
+      METHOD : "input_snapshot" (-1:-1) [Type: .binary]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        ARGS : "" (-1:-1) [Type: .unknown]
+        NOP : "" (-1:-1) [Type: .unknown]
       METHOD : "append_bytes" (-1:-1) [Type: .void]
         VOID : ".void" (-1:-1) [Type: .void]
         ARGS : "" (-1:-1) [Type: .unknown]
@@ -482,10 +486,6 @@ REXX_UNIVERSE : "" (0:1) [Type: .unknown]
         NOP : "" (-1:-1) [Type: .unknown]
       METHOD : "finish" (-1:-1) [Type: .void]
         VOID : ".void" (-1:-1) [Type: .void]
-        ARGS : "" (-1:-1) [Type: .unknown]
-        NOP : "" (-1:-1) [Type: .unknown]
-      METHOD : "input_snapshot" (-1:-1) [Type: .binary]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
         ARGS : "" (-1:-1) [Type: .unknown]
         NOP : "" (-1:-1) [Type: .unknown]
 Scope [0]: Unnamed
@@ -520,9 +520,9 @@ Scope [0]: Unnamed
     Scope [2]: _address
       command (Variable) -> .string
       env (Variable) -> .string
-      err (Variable) -> .addressredirect
-      in (Variable) -> .addressredirect
-      out (Variable) -> .addressredirect
+      err (Variable) -> ._rxsysb..addressredirect
+      in (Variable) -> ._rxsysb..addressredirect
+      out (Variable) -> ._rxsysb..addressredirect
     Scope [2]: addressredirect
       _array_target (Variable) -> reference .string[*]
       _captured (Variable) -> .binary
@@ -536,7 +536,7 @@ Scope [0]: Unnamed
       has_input (Function) -> .boolean
       input_snapshot (Function) -> .binary
       native_emit (Function) -> .int
-      zz_stream_provider (Variable) -> .addressbytestream
+      zz_stream_provider (Variable) -> ._rxsysb..addressbytestream
       §factory.input_array (Function) -> .addressredirect
       §factory.input_binary (Function) -> .addressredirect
       §factory.input_stream (Function) -> .addressredirect
@@ -563,10 +563,10 @@ Scope [0]: Unnamed
         target (Variable) -> reference .string[*]
         §factory (Variable) -> .addressredirect
       Scope [3]: §factory.input_stream
-        provider (Variable) -> .addressbytestream
+        provider (Variable) -> ._rxsysb..addressbytestream
         §factory (Variable) -> .addressredirect
       Scope [3]: §factory.output_stream
-        provider (Variable) -> .addressbytestream
+        provider (Variable) -> ._rxsysb..addressbytestream
         §factory (Variable) -> .addressredirect
       Scope [3]: active
         §this (Variable) -> .addressredirect
@@ -584,22 +584,16 @@ Scope [0]: Unnamed
         §this (Variable) -> .addressredirect
       Scope [3]: finish
         §this (Variable) -> .addressredirect
-      Scope [3]: active
-        §this (Variable) -> .addressredirect
-      Scope [3]: has_input
-        §this (Variable) -> .addressredirect
-      Scope [3]: captures_output
-        §this (Variable) -> .addressredirect
     Scope [2]: addressbytestream
       append_bytes (Function) -> .void
       finish (Function) -> .void
       input_snapshot (Function) -> .binary
+      Scope [3]: input_snapshot
+        §this (Variable) -> .addressbytestream
       Scope [3]: append_bytes
         bytes (Variable) -> .binary
         §this (Variable) -> .addressbytestream
       Scope [3]: finish
-        §this (Variable) -> .addressbytestream
-      Scope [3]: input_snapshot
         §this (Variable) -> .addressbytestream
 DEBUG_INLINE _array2redir @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE _redir2array @ _address@library.rxbin - reject: procedure has no instruction list
@@ -613,6 +607,9 @@ DEBUG_INLINE §factory.output_string @ _address@library.rxbin - reject: procedur
 DEBUG_INLINE §factory.output_array @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE §factory.input_stream @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE §factory.output_stream @ _address@library.rxbin - reject: procedure has no instruction list
+DEBUG_INLINE active @ _address@library.rxbin - reject: procedure has no instruction list
+DEBUG_INLINE has_input @ _address@library.rxbin - reject: procedure has no instruction list
+DEBUG_INLINE captures_output @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE input_snapshot @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE append_bytes @ _address@library.rxbin - reject: procedure has no instruction list
 DEBUG_INLINE native_emit @ _address@library.rxbin - reject: procedure has no instruction list
@@ -727,13 +724,13 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
           CLASS : ".string" (-1:-1) [Type: .string]
         ARG : "" (-1:-1) [Type: .object]
           VAR_TARGET : "in" (-1:-1) [Type: .object]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .object]
           VAR_TARGET : "out" (-1:-1) [Type: .object]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .object]
           VAR_TARGET : "err" (-1:-1) [Type: .object]
-          CLASS : ".addressredirect" (-1:-1) [Type: .object]
+          CLASS : "._rxsysb..addressredirect" (-1:-1) [Type: .object]
         ARG : "" (-1:-1) [Type: .string]
           VARG_REFERENCE : "..." (-1:-1) [Type: .string]
           CLASS : ".string" (-1:-1) [Type: .string]
@@ -744,6 +741,31 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
       NAMESPACE : "" (-1:-1) [Type: .void]
         LITERAL : "_rxsysb" (-1:-1) [Type: .unknown]
     CLASS_DEF : "addressredirect" (-1:-1) [Type: .void]
+      DEFINE : "" (-1:-1) [Type: .int]
+        VAR_TARGET : "_kind" (-1:-1) [Type: .int]
+        CLASS : ".int" (-1:-1) [Type: .int]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          CONSTANT : "1" (-1:-1) [Type: .int]
+          VAR_SYMBOL : "int" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .binary]
+        VAR_TARGET : "_input" (-1:-1) [Type: .binary]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          CONSTANT : "2" (-1:-1) [Type: .int]
+          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: .binary]
+        VAR_TARGET : "_captured" (-1:-1) [Type: .binary]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          CONSTANT : "3" (-1:-1) [Type: .int]
+          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
+      DEFINE : "" (-1:-1) [Type: reference .unknown]
+        VAR_TARGET : "_string_target" (-1:-1) [Type: reference .unknown]
+        TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
+          CLASS : ".string" (-1:-1) [Type: .string]
+        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
+          CONSTANT : "4" (-1:-1) [Type: .int]
+          VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
       DEFINE : "" (-1:-1) [Type: reference .unknown]
         VAR_TARGET : "_array_target" (-1:-1) [Type: reference .unknown]
         TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
@@ -752,36 +774,11 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
               NOVAL : "" (-1:-1) [Type: .void]
               NOVAL : "" (-1:-1) [Type: .void]
         NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          CONSTANT : "1" (-1:-1) [Type: .int]
-          VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .binary]
-        VAR_TARGET : "_captured" (-1:-1) [Type: .binary]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          CONSTANT : "2" (-1:-1) [Type: .int]
-          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .binary]
-        VAR_TARGET : "_input" (-1:-1) [Type: .binary]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          CONSTANT : "3" (-1:-1) [Type: .int]
-          VAR_SYMBOL : "binary" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: .int]
-        VAR_TARGET : "_kind" (-1:-1) [Type: .int]
-        CLASS : ".int" (-1:-1) [Type: .int]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
-          CONSTANT : "4" (-1:-1) [Type: .int]
-          VAR_SYMBOL : "int" (-1:-1) [Type: .unknown]
-      DEFINE : "" (-1:-1) [Type: reference .unknown]
-        VAR_TARGET : "_string_target" (-1:-1) [Type: reference .unknown]
-        TYPE_REFERENCE : "" (-1:-1) [Type: reference .unknown]
-          CLASS : ".string" (-1:-1) [Type: .string]
-        NODE_REGISTER : "" (-1:-1) [Type: .unknown]
           CONSTANT : "5" (-1:-1) [Type: .int]
           VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
       DEFINE : "" (-1:-1) [Type: .object]
         VAR_TARGET : "zz_stream_provider" (-1:-1) [Type: .object]
-        CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+        CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NODE_REGISTER : "" (-1:-1) [Type: .unknown]
           CONSTANT : "6" (-1:-1) [Type: .int]
           VAR_SYMBOL : "object" (-1:-1) [Type: .unknown]
@@ -837,14 +834,14 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
         ARGS : "" (-1:-1) [Type: .unknown]
           ARG : "" (-1:-1) [Type: .object]
             VAR_TARGET : "provider" (-1:-1) [Type: .object]
-            CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+            CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NOP : "" (-1:-1) [Type: .void]
       FACTORY : "output_stream" (-1:-1) [Type: .void]
         VOID : ".void" (-1:-1) [Type: .void]
         ARGS : "" (-1:-1) [Type: .unknown]
           ARG : "" (-1:-1) [Type: .object]
             VAR_TARGET : "provider" (-1:-1) [Type: .object]
-            CLASS : ".addressbytestream" (-1:-1) [Type: .object]
+            CLASS : "._rxsysb..addressbytestream" (-1:-1) [Type: .object]
         NOP : "" (-1:-1) [Type: .void]
       METHOD : "active" (-1:-1) [Type: .boolean]
         CLASS : ".boolean" (-1:-1) [Type: .boolean]
@@ -886,6 +883,10 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
       NAMESPACE : "" (-1:-1) [Type: .void]
         LITERAL : "_rxsysb" (-1:-1) [Type: .unknown]
     INTERFACE_DEF : "addressbytestream" (-1:-1) [Type: .void]
+      METHOD : "input_snapshot" (-1:-1) [Type: .binary]
+        CLASS : ".binary" (-1:-1) [Type: .binary]
+        ARGS : "" (-1:-1) [Type: .unknown]
+        NOP : "" (-1:-1) [Type: .void]
       METHOD : "append_bytes" (-1:-1) [Type: .void]
         VOID : ".void" (-1:-1) [Type: .void]
         ARGS : "" (-1:-1) [Type: .unknown]
@@ -895,10 +896,6 @@ REXX_UNIVERSE : "" (0:1) [Type: .void]
         NOP : "" (-1:-1) [Type: .void]
       METHOD : "finish" (-1:-1) [Type: .void]
         VOID : ".void" (-1:-1) [Type: .void]
-        ARGS : "" (-1:-1) [Type: .unknown]
-        NOP : "" (-1:-1) [Type: .void]
-      METHOD : "input_snapshot" (-1:-1) [Type: .binary]
-        CLASS : ".binary" (-1:-1) [Type: .binary]
         ARGS : "" (-1:-1) [Type: .unknown]
         NOP : "" (-1:-1) [Type: .void]
 Scope [0]: Unnamed
@@ -933,9 +930,9 @@ Scope [0]: Unnamed
     Scope [2]: _address
       command (Variable) -> .string
       env (Variable) -> .string
-      err (Variable) -> .addressredirect
-      in (Variable) -> .addressredirect
-      out (Variable) -> .addressredirect
+      err (Variable) -> ._rxsysb..addressredirect
+      in (Variable) -> ._rxsysb..addressredirect
+      out (Variable) -> ._rxsysb..addressredirect
     Scope [2]: addressredirect
       _array_target (Variable) -> reference .string[*]
       _captured (Variable) -> .binary
@@ -949,7 +946,7 @@ Scope [0]: Unnamed
       has_input (Function) -> .boolean
       input_snapshot (Function) -> .binary
       native_emit (Function) -> .int
-      zz_stream_provider (Variable) -> .addressbytestream
+      zz_stream_provider (Variable) -> ._rxsysb..addressbytestream
       §factory.input_array (Function) -> .addressredirect
       §factory.input_binary (Function) -> .addressredirect
       §factory.input_stream (Function) -> .addressredirect
@@ -976,10 +973,10 @@ Scope [0]: Unnamed
         target (Variable) -> reference .string[*]
         §factory (Variable) -> .addressredirect
       Scope [3]: §factory.input_stream
-        provider (Variable) -> .addressbytestream
+        provider (Variable) -> ._rxsysb..addressbytestream
         §factory (Variable) -> .addressredirect
       Scope [3]: §factory.output_stream
-        provider (Variable) -> .addressbytestream
+        provider (Variable) -> ._rxsysb..addressbytestream
         §factory (Variable) -> .addressredirect
       Scope [3]: active
         §this (Variable) -> .addressredirect
@@ -997,21 +994,15 @@ Scope [0]: Unnamed
         §this (Variable) -> .addressredirect
       Scope [3]: finish
         §this (Variable) -> .addressredirect
-      Scope [3]: active
-        §this (Variable) -> .addressredirect
-      Scope [3]: has_input
-        §this (Variable) -> .addressredirect
-      Scope [3]: captures_output
-        §this (Variable) -> .addressredirect
     Scope [2]: addressbytestream
       append_bytes (Function) -> .void
       finish (Function) -> .void
       input_snapshot (Function) -> .binary
+      Scope [3]: input_snapshot
+        §this (Variable) -> .addressbytestream
       Scope [3]: append_bytes
         bytes (Variable) -> .binary
         §this (Variable) -> .addressbytestream
       Scope [3]: finish
-        §this (Variable) -> .addressbytestream
-      Scope [3]: input_snapshot
         §this (Variable) -> .addressbytestream
 [INFO] Stopping compilation after Parser/Fixup/Validation (-dp).

@@ -52,5 +52,5 @@ _rxsysb._noredir() .expose=_rxsysb._noredir
 /* Imported Declaration from file: _address@library.rxbin */
 
 _rxsysb._address() .expose=_rxsysb._address
-   .meta "_rxsysb._address"="b" ".int" _rxsysb._address() "?env=.string,?command=.string,in=.addressredirect,out=.addressredirect,err=.addressredirect,expose ...=.string"
+   .meta "_rxsysb._address"="b" ".int" _rxsysb._address() "?env=.string,?command=.string,in=._rxsysb..addressredirect,out=._rxsysb..addressredirect,err=._rxsysb..addressredirect,expose ...=.string"
    .meta "_rxsysb._address"=".autoload" "library"
