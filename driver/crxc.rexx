@@ -27,6 +27,7 @@
 /* ran as a simple script from the crexx wrapper) compatible */
 
 options levelb
+import rxfnsb
 
 arg argv = .string[]
 crexx_home = ''
@@ -39,6 +40,8 @@ if crexx_home='' | execSpec='' then do
   exit 99
 end
 
+execName = .string
+extension = .string
 dotPos = pos('.', execSpec)
 if dotPos > 0 then do
   execName = left(execSpec, dotPos - 1)

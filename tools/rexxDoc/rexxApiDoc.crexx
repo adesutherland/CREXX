@@ -77,6 +77,12 @@ emitAlmanacClass: procedure
    memberType = .string[]
    memberArgs = .string[]
 
+   tail = .string
+   name = .string
+   n = .int
+   rtype = .string
+   peq = .int
+
    extraUsed = 0
    classCount = 0
 
@@ -636,6 +642,7 @@ return
 dumpRexxDoc: procedure
    arg title=.string, description=.string[], tagName=.string[], tagArg=.string[], tagText=.string[]
 
+   i = .int
    if title = '' then title = 'RexxDoc'
    say '=================================================='
    say title
@@ -977,6 +984,12 @@ splittags: procedure=.int
    curTag = 0
    rest = .string
    line = .string
+   afterAt = .string
+   widx = .int
+   wlen = .int
+   name = .string
+   argx = .string
+   restText = .string
 
    do while text \= ''
       p = pos(nl, text)
@@ -1168,6 +1181,7 @@ rexxdocstrip: procedure=.string
    if ppj>0 then text = left(text, ppj - 1)
 
    line = .string
+   p = .int
 
    do while text \= ''
       p = pos(nl, text)
@@ -1235,6 +1249,7 @@ lintRexxDoc: procedure
 
    warnings = 0
    returnCount = 0
+   i = .int
 
    /* ------------------------------------------------------------
     * Rule 1: suspicious description lines that look like tags
