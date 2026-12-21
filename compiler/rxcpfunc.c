@@ -885,8 +885,8 @@ static size_t rxbin_import_order(importable_file **files, const char *stem) {
 
 /* Resolving a class can recursively load a later package before the
  * current package's remaining modules. When both bundle the same export,
- * keep the first discovered package as the runtime hint. The declaration
- * may already have live readers, so only exchange the owned hint strings. */
+ * keep the first discovered package as the runtime hint and attribute
+ * the imported declaration to that package. */
 static void prefer_earlier_autoload(Context *context, imported_func *current,
                                     imported_func *candidate) {
     importable_file **files = context->master_context->importable_file_list;
@@ -904,6 +904,13 @@ static void prefer_earlier_autoload(Context *context, imported_func *current,
     first = rxbin_import_order(files, current->autoload_stem);
     if (first != SIZE_MAX && rxbin_import_order(files, candidate->autoload_stem) < first) {
         char *later = current->autoload_stem;
+        /* Existing nodes borrow their original file names. Keep those
+         * alive and retain the selected name for subsequent AST grafts. */
+        if (current->context && current->context->ast && current->context->ast->child &&
+            rxcp_retain_buffer(current->context, candidate->file_name, strlen(candidate->file_name))) {
+            current->context->ast->child->file_name = candidate->file_name;
+            candidate->file_name = NULL;
+        }
         current->autoload_stem = candidate->autoload_stem;
         candidate->autoload_stem = later;
     }
