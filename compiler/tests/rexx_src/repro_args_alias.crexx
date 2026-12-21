@@ -20,14 +20,14 @@ parseproc: procedure
   say 'maclib=' || maclib
   return
 
-/* Build an argument array */
-args = .string[]
-args[1] = '-I'
-args[2] = 'AAA'
-args[3] = '-O'
-args[4] = 'BBB'
-args[5] = '-M'
-args[6] = 'CCC'
-
-call parseproc args
-return
+main: procedure = .int
+  /* Build an argument array */
+  args = .string[]
+  args[1] = '-I'
+  args[2] = 'AAA'
+  args[3] = '-O'
+  args[4] = 'BBB'
+  args[5] = '-M'
+  args[6] = 'CCC'
+  call parseproc args
+  return 0
