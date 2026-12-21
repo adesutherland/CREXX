@@ -33,6 +33,26 @@ def command(*argv, success=True):
 
 
 class Strategy(unittest.TestCase):
+    def test_native_inventory_keeps_configured_path_spelling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp).resolve()
+            (build / 'bin').mkdir()
+            configured = build / 'bin' / '..'
+            binary = configured / 'bin' / 'rxvm'
+            binary.write_bytes(b'vm')
+            (build / 'qa-native-files.txt').write_text(str(binary) + '\n')
+            config = dict(CMAKE_BINARY_DIR=str(configured), CMAKE_HOME_DIRECTORY=str(ROOT))
+            (build / F.CONFIG).write_text(json.dumps(config))
+            with patch.object(P, 'fixture_tools', return_value=F), \
+                    patch.object(F, 'source_identity', return_value={}), \
+                    patch.object(F, 'dependency_identity', return_value={}):
+                self.assertEqual(P.result_identity(build)['native_products'],
+                                 {str(Path('bin/rxvm')): F.digest(binary)})
+                config['CMAKE_BINARY_DIR'] = str(build / 'bin')
+                (build / F.CONFIG).write_text(json.dumps(config))
+                with self.assertRaisesRegex(ValueError, 'another build'):
+                    P.result_identity(build)
+
     def setUp(self):
         # Default-policy assertions are independent of the enclosing affected
         # workflow; individual cases explicitly exercise nonempty restoration.

@@ -122,8 +122,14 @@ def result_identity(build):
     }
     native_list = Path(build) / 'qa-native-files.txt'
     if native_list.exists():
+        # CMake writes both paths with its original spelling (e.g. /var on
+        # macOS). Check tree identity, then preserve names like bin/rxvm
+        # even when the executable itself is a symlink.
+        configured = Path(config['CMAKE_BINARY_DIR'])
+        if configured.resolve() != Path(build).resolve():
+            raise ValueError('native inventory belongs to another build directory')
         value['native_products'] = {
-            str(Path(name).relative_to(Path(build).resolve())): tools.digest(name)
+            str(Path(name).relative_to(configured)): tools.digest(name)
             for name in native_list.read_text().splitlines()
             if name and Path(name).is_file()
         }
