@@ -86,27 +86,25 @@ trap cleanup_namespace EXIT
 
 "${kube[@]}" create namespace "$namespace" >/dev/null
 "${kube[@]}" apply -n "$namespace" -f "$repo_root/tools/build-system/audit/minikube-builder-pod.yaml" >/dev/null
-"${kube[@]}" wait -n "$namespace" --for=condition=Ready pod/crexx-build-audit --timeout=10m >/dev/null
-
-ready=0
-for _attempt in {1..120}; do
-  if "${kube[@]}" exec -n "$namespace" crexx-build-audit -- test -f /work/toolchain-ready >/dev/null 2>&1; then
-    ready=1
-    break
-  fi
-  pod_phase="$("${kube[@]}" get -n "$namespace" pod crexx-build-audit -o jsonpath='{.status.phase}')"
-  if [[ "$pod_phase" == "Failed" || "$pod_phase" == "Succeeded" ]]; then
-    "${kube[@]}" logs -n "$namespace" crexx-build-audit >&2 || true
-    echo "error: Minikube builder terminated during toolchain setup" >&2
-    exit 1
-  fi
+# A cold image pull and package installation can both be slow. The builder
+# writes the marker only after successful setup and never restarts on error.
+while :; do
+  state="$("${kube[@]}" get -n "$namespace" pod crexx-build-audit \
+    -o 'jsonpath={.status.phase}/{.status.containerStatuses[*].state.waiting.reason}')"
+  case "$state" in
+    Running/)
+      marker="$("${kube[@]}" exec -n "$namespace" crexx-build-audit -- \
+        bash -c 'if test -f /work/toolchain-ready; then printf ready; fi')"
+      if [[ "$marker" == ready ]]; then break; fi
+      ;;
+    Failed/*|Succeeded/*|*/InvalidImageName|*/CreateContainerConfigError)
+      "${kube[@]}" logs -n "$namespace" crexx-build-audit >&2 || true
+      echo "error: Minikube builder failed during toolchain setup ($state)" >&2
+      exit 1
+      ;;
+  esac
   sleep 5
 done
-if [[ "$ready" != "1" ]]; then
-  "${kube[@]}" logs -n "$namespace" crexx-build-audit >&2 || true
-  echo "error: Minikube toolchain setup timed out" >&2
-  exit 1
-fi
 
 COPYFILE_DISABLE=1 git -C "$repo_root" archive "$source_commit" |
   "${kube[@]}" exec -i -n "$namespace" crexx-build-audit -- \

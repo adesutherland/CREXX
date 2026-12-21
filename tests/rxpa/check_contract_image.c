@@ -385,13 +385,16 @@ static DWORD WINAPI win_read_pipe_thread(LPVOID param) {
     unsigned char chunk[4096];
     DWORD got = 0;
     r->ok = buf_init(&r->buf);
-    if (!r->ok) return 1;
-    while (ReadFile(r->handle, chunk, sizeof(chunk), &got, NULL) && got > 0) {
-        if (!buf_append(&r->buf, chunk, (size_t)got)) {
-            r->ok = 0;
+    for (;;) {
+        if (!ReadFile(r->handle, chunk, sizeof(chunk), &got, NULL)) {
+            if (GetLastError() != ERROR_BROKEN_PIPE) r->ok = 0;
             break;
         }
+        if (!got) break;
+        /* Drain through EOF even if the capture buffer could not grow. */
+        if (r->ok && !buf_append(&r->buf, chunk, (size_t)got)) r->ok = 0;
     }
+    CloseHandle(r->handle);
     return 0;
 }
 
@@ -442,7 +445,7 @@ static int spawn_capture(const char *const *argv, const char *cwd,
     win_pipe_reader out_reader, err_reader;
     byte_buf cmd;
     size_t i;
-    BOOL created;
+    BOOL created, got_exit_code;
     DWORD wait_rc, code = 1;
 
     memset(res, 0, sizeof(*res));
@@ -502,36 +505,28 @@ static int spawn_capture(const char *const *argv, const char *cwd,
     threads[0] = CreateThread(NULL, 0, win_read_pipe_thread, &out_reader, 0, NULL);
     threads[1] = CreateThread(NULL, 0, win_read_pipe_thread, &err_reader, 0, NULL);
     if (!threads[0] || !threads[1]) {
+        /* A reader owns its end once started. Without both readers the
+         * child could block permanently writing a full pipe. */
+        if (!threads[0]) CloseHandle(out_rd);
+        if (!threads[1]) CloseHandle(err_rd);
+        TerminateProcess(pi.hProcess, 125);
+    }
+    wait_rc = WaitForSingleObject(pi.hProcess, INFINITE);
+    if (wait_rc != WAIT_OBJECT_0) {
         TerminateProcess(pi.hProcess, 125);
         WaitForSingleObject(pi.hProcess, INFINITE);
-        if (threads[0]) { WaitForSingleObject(threads[0], INFINITE); CloseHandle(threads[0]); }
-        if (threads[1]) { WaitForSingleObject(threads[1], INFINITE); CloseHandle(threads[1]); }
-        CloseHandle(out_rd);
-        CloseHandle(err_rd);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-        buf_free(&out_reader.buf);
-        buf_free(&err_reader.buf);
-        return 0;
     }
-
-    wait_rc = WaitForSingleObject(pi.hProcess, 20000);
-    if (wait_rc == WAIT_TIMEOUT) {
-        TerminateProcess(pi.hProcess, 124);
-        WaitForSingleObject(pi.hProcess, INFINITE);
+    for (i = 0; i < 2; ++i) {
+        if (!threads[i]) continue;
+        /* A live reader still refers to this stack frame. */
+        if (WaitForSingleObject(threads[i], INFINITE) != WAIT_OBJECT_0) exit(1);
+        CloseHandle(threads[i]);
     }
-    WaitForSingleObject(threads[0], INFINITE);
-    WaitForSingleObject(threads[1], INFINITE);
-    CloseHandle(threads[0]);
-    CloseHandle(threads[1]);
-    CloseHandle(out_rd);
-    CloseHandle(err_rd);
-
-    GetExitCodeProcess(pi.hProcess, &code);
+    got_exit_code = GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
-    if (!out_reader.ok || !err_reader.ok || wait_rc == WAIT_TIMEOUT) {
+    if (!out_reader.ok || !err_reader.ok || wait_rc != WAIT_OBJECT_0 || !got_exit_code) {
         buf_free(&out_reader.buf);
         buf_free(&err_reader.buf);
         return 0;
@@ -718,19 +713,20 @@ static int spawn_capture(const char *const *argv, const char *cwd,
     pfds[1].events = POLLIN;
 
     while (open_pipes > 0) {
-        int prc = poll(pfds, 2, 20000);
+        int prc = poll(pfds, 2, -1);
         if (prc < 0) {
             if (errno == EINTR) continue;
             io_ok = 0;
             break;
         }
-        if (prc == 0) {
-            kill(pid, SIGKILL);
-            io_ok = 0;
-            break;
-        }
         for (i = 0; i < 2; ++i) {
             if (pfds[i].fd < 0) continue;
+            if (pfds[i].revents & POLLNVAL) {
+                io_ok = 0;
+                pfds[i].fd = -1;
+                --open_pipes;
+                continue;
+            }
             if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR)) {
                 unsigned char chunk[4096];
                 ssize_t got;
@@ -739,8 +735,9 @@ static int spawn_capture(const char *const *argv, const char *cwd,
                 } while (got < 0 && errno == EINTR);
                 if (got > 0) {
                     byte_buf *dst = (i == 0) ? &res->out : &res->err;
-                    if (!buf_append(dst, chunk, (size_t)got)) io_ok = 0;
+                    if (io_ok && !buf_append(dst, chunk, (size_t)got)) io_ok = 0;
                 } else {
+                    if (got < 0) io_ok = 0;
                     close(pfds[i].fd);
                     pfds[i].fd = -1;
                     --open_pipes;

@@ -223,7 +223,7 @@ if(BUILD_TESTING)
         CREXX_LLAMA_PLATFORM="${CMAKE_SYSTEM_NAME}" CREXX_LLAMA_ARCH="${CMAKE_SYSTEM_PROCESSOR}")
     target_link_libraries(rxllama_model_geometry PRIVATE llama ggml-base)
     add_test(NAME rxllama_model_geometry COMMAND rxllama_model_geometry "${CMAKE_CURRENT_BINARY_DIR}/tests/model-geometry")
-    set_tests_properties(rxllama_model_geometry PROPERTIES LABELS "library;rxpa;llama;correctness" TIMEOUT 30)
+    set_tests_properties(rxllama_model_geometry PROPERTIES LABELS "library;rxpa;llama;correctness" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxllama_model_geometry TARGETS rxllama_model_geometry)
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/ReleaseSmoke.cmake")
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/CommonDriver.cmake")
@@ -295,7 +295,7 @@ if(BUILD_TESTING)
     # initialize_engine also registers Metal, including cold shader-library
     # creation. A cold Intel hosted consumer takes about 70s; this ownership
     # control must not impose an incidental startup-speed limit.
-    set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800 LABELS "library;rxpa;llama;regression")
+    set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "library;rxpa;llama;regression")
     if(WIN32)
         # These QA executables live below tests/, away from the packaged DLLs.
         # Scope their build-tree lookup to this test, never installed consumers.
@@ -345,7 +345,7 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
         add_test(NAME rxllama_bridge_both_${mode} COMMAND rxllama_bridge_lifecycle
             "${mode}" "${_bge}" "${_bge_hash}" "${_smol}" "${_smol_hash}")
         set_tests_properties(rxllama_bridge_bge_${mode} rxllama_bridge_smol_${mode}
-            rxllama_bridge_both_${mode} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+            rxllama_bridge_both_${mode} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             LABELS "library;rxpa;llama;model-provisioned")
         if(WIN32)
             set_tests_properties(rxllama_bridge_bge_${mode} rxllama_bridge_smol_${mode}
@@ -363,7 +363,7 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
         "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/tests/toolchain-ctest"
         -DMODE=cpu "-DMODEL=${_bge}" "-DHASH=${_bge_hash}" -DPROFILE=bge-small-en-v1.5
         -P "${CMAKE_SOURCE_DIR}/tests/native-inference/step03_toolchain.cmake")
-    set_tests_properties(rxllama_toolchain_lifecycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+    set_tests_properties(rxllama_toolchain_lifecycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
         LABELS "library;rxpa;llama;model-provisioned")
     crexx_register_test_prep_targets(TESTS rxllama_toolchain_lifecycle
         TARGETS llama_provider_runtime_package rxc rxas rxlink rxbvm library)

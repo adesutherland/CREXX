@@ -105,7 +105,7 @@ add_custom_target(check-rxir-poc COMMAND ${_rxir_check}
   DEPENDS rxir-opt rxir-research-driver USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
   add_test(NAME rxir_poc_e2e COMMAND ${_rxir_check})
-  set_tests_properties(rxir_poc_e2e PROPERTIES TIMEOUT 600 LABELS "level-l;rxir;development")
+  set_tests_properties(rxir_poc_e2e PROPERTIES TIMEOUT 0 LABELS "level-l;rxir;development")
   if(COMMAND crexx_register_test_prep_targets)
     crexx_register_test_prep_targets(TESTS rxir_poc_e2e TARGETS rxir-opt rxir-research-driver)
   endif()

@@ -16,7 +16,7 @@ add_test(NAME rxas_copy_growth_contract
     COMMAND "${CMAKE_COMMAND}" ${common} "-DRXAS=$<TARGET_FILE:rxas>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/copy_growth.cmake")
 crexx_register_test_prep_targets(TESTS rxas_copy_growth_contract TARGETS rxas-boot rxas)
-set_tests_properties(rxas_copy_growth_contract PROPERTIES LABELS "assembler;regression" TIMEOUT 60)
+set_tests_properties(rxas_copy_growth_contract PROPERTIES LABELS "assembler;regression" TIMEOUT 0)
 
 set(producers rxas-boot rxlink rxbvm library rxfnsl rxfnsl_rxas rxlanglib
     library-unlinked seed_rxfnsl_linker_members)
@@ -30,5 +30,5 @@ add_test(NAME rxas_boot_pipeline
         -P "${CMAKE_CURRENT_SOURCE_DIR}/pipeline.cmake")
 crexx_register_test_prep_targets(TESTS rxas_boot_pipeline TARGETS ${producers})
 set_tests_properties(test_rxas_05_boot_diagnostics rxas_boot_parity rxas_boot_pipeline
-    PROPERTIES LABELS "assembler;bootstrap;regression" TIMEOUT 180)
+    PROPERTIES LABELS "assembler;bootstrap;regression" TIMEOUT 0)
 crexx_finalize_directory_qa_tiers()

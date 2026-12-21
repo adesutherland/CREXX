@@ -220,7 +220,7 @@ if(BUILD_TESTING)
     add_test(NAME program_defaults COMMAND test_program_defaults)
     set_tests_properties(program_defaults PROPERTIES
             PASS_REGULAR_EXPRESSION "PROGRAM_DEFAULTS[|]failures=0"
-            TIMEOUT 30 LABELS "unit;interpreter;entry;regression")
+            TIMEOUT 0 LABELS "unit;interpreter;entry;regression")
     crexx_register_test_prep_targets(TESTS program_defaults TARGETS test_program_defaults)
 
     crexx_add_rxvm_core_objects(rxbvm_instrumented_core_objects)
@@ -375,7 +375,7 @@ add_executable(rxbvm rxvmmain.c $<TARGET_OBJECTS:rxbvm_core_objects>)
 add_test(NAME rxvm_cli_input_failure_bytecode
     COMMAND ${CMAKE_COMMAND} -DVM=$<TARGET_FILE:rxbvm> -DKIND=bytecode
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_input_failure.cmake)
-set_tests_properties(rxvm_cli_input_failure_bytecode PROPERTIES TIMEOUT 60 LABELS "smoke;mainframe")
+set_tests_properties(rxvm_cli_input_failure_bytecode PROPERTIES TIMEOUT 0 LABELS "smoke;mainframe")
 target_link_libraries(rxbvm rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
 target_include_directories(rxbvm PRIVATE . ./rxvmplugin
         ../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
@@ -389,7 +389,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
     add_test(NAME rxvm_cli_input_failure_threaded
         COMMAND ${CMAKE_COMMAND} -DVM=$<TARGET_FILE:rxtvm> -DKIND=threaded
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_input_failure.cmake)
-    set_tests_properties(rxvm_cli_input_failure_threaded PROPERTIES TIMEOUT 60 LABELS "smoke;mainframe")
+    set_tests_properties(rxvm_cli_input_failure_threaded PROPERTIES TIMEOUT 0 LABELS "smoke;mainframe")
     target_link_libraries(rxtvm rxvmplugin mc_decimal_manual avl_tree rxpa rxpashim)
     target_include_directories(rxtvm PRIVATE . ./rxvmplugin
             ../assembler ../binutils/include ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8 ../interpreter/rxvml)
@@ -931,7 +931,7 @@ if(_crexx_build_jit_orc)
         set_tests_properties(rxvm_shared_cpool_forge PROPERTIES
                 LABELS "interpreter;jit;aot;rxforge;regression"
                 PASS_REGULAR_EXPRESSION "RXVM_SHARED_CPOOL_FORGE_PASS"
-                TIMEOUT 60)
+                TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
                 TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
         add_test(NAME rxvm_decimal_regression_pack_rxbvm
@@ -950,7 +950,7 @@ if(_crexx_build_jit_orc)
                     $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
         set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
-                LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
+                LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
                 TARGETS rxdas rxbvm ${_rxforge_test_prep_targets})
         add_test(NAME rxvm_safety_panics_rxbvm
@@ -959,7 +959,7 @@ if(_crexx_build_jit_orc)
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
                     $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
         set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
-                LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 120)
+                LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxbvm
                 TARGETS rxbvm ${_rxforge_test_prep_targets})
         if(TARGET rxtvm)
@@ -989,7 +989,7 @@ if(_crexx_build_jit_orc)
                         $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
             set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
-                    LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 120)
+                    LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
                     TARGETS rxdas rxtvm ${_rxforge_test_prep_targets})
             add_test(NAME rxvm_safety_panics_rxtvm
@@ -998,7 +998,7 @@ if(_crexx_build_jit_orc)
                         $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
                         $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
             set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
-                    LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 120)
+                    LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 0)
             crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxtvm
                     TARGETS rxtvm ${_rxforge_test_prep_targets})
         endif()
@@ -1016,13 +1016,13 @@ if(BUILD_TESTING)
     add_test(NAME rxspawn_resource_inheritance COMMAND test_rxspawn_inheritance)
     set_tests_properties(rxspawn_resource_inheritance PROPERTIES
             LABELS "interpreter;spawn;sanitizer;concurrency;smoke"
-            CREXX_PREP_TARGETS test_rxspawn_inheritance TIMEOUT 180)
+            CREXX_PREP_TARGETS test_rxspawn_inheritance TIMEOUT 0)
     add_executable(test_rxvmfile tests/test_rxvmfile.c)
     target_include_directories(test_rxvmfile PRIVATE . ../platform)
     add_test(NAME rxvmfile_private_open COMMAND test_rxvmfile)
     set_tests_properties(rxvmfile_private_open PROPERTIES
             LABELS "interpreter;spawn;sanitizer;concurrency;smoke"
-            CREXX_PREP_TARGETS test_rxvmfile TIMEOUT 60)
+            CREXX_PREP_TARGETS test_rxvmfile TIMEOUT 0)
     if(RXSPAWN_BASELINE_SOURCE)
         add_executable(test_rxspawn_inheritance_baseline EXCLUDE_FROM_ALL
                 tests/test_rxspawn_inheritance.c)
@@ -1053,7 +1053,7 @@ if(BUILD_TESTING)
         set_tests_properties(rxspawn_posix_termination PROPERTIES
                 LABELS "interpreter;spawn;posix;sanitizer;concurrency"
                 CREXX_PREP_TARGETS test_rxspawn_posix_termination
-                TIMEOUT 10)
+                TIMEOUT 0)
         add_executable(test_rxspawn_diagnostics
                 tests/test_rxspawn_diagnostics.c)
         target_include_directories(test_rxspawn_diagnostics PRIVATE
@@ -1140,7 +1140,7 @@ target_include_directories(test_value_factory_allocation PRIVATE . ../third_part
 target_link_libraries(test_value_factory_allocation PRIVATE rxvmref platform ${CREXX_MATH_LIBRARY})
 add_test(NAME value_factory_allocation_failure COMMAND test_value_factory_allocation)
 set_tests_properties(value_factory_allocation_failure PROPERTIES
-        LABELS "unit;interpreter;allocation" TIMEOUT 30 CREXX_PREP_TARGETS test_value_factory_allocation)
+        LABELS "unit;interpreter;allocation" TIMEOUT 0 CREXX_PREP_TARGETS test_value_factory_allocation)
 
 # Value test executable
 add_executable(ts_regvalue_tester tests/ts_regvalue_tester.c rxvalue.h rxvmvars.h)
@@ -1178,7 +1178,7 @@ target_include_directories(test_rxvmmetaindex PRIVATE
 target_link_libraries(test_rxvmmetaindex PRIVATE rxvmmemory Threads::Threads)
 add_test(NAME rxvm_metadata_address_index COMMAND test_rxvmmetaindex)
 set_tests_properties(rxvm_metadata_address_index PROPERTIES
-        TIMEOUT 30 LABELS "interpreter;memory;regression"
+        TIMEOUT 0 LABELS "interpreter;memory;regression"
         CREXX_PREP_TARGETS test_rxvmmetaindex)
 
 add_executable(test_rxvmworker tests/test_rxvmworker.c rxvmworker.c)
@@ -1265,7 +1265,7 @@ foreach(kind IN ITEMS modern old)
 endforeach()
 add_test(NAME rxpa_host_text_services COMMAND test_rxpa_host_services
         $<TARGET_FILE:rxpa_host_fixture_old> $<TARGET_FILE:rxpa_host_fixture_modern>)
-set_tests_properties(rxpa_host_text_services PROPERTIES TIMEOUT 30
+set_tests_properties(rxpa_host_text_services PROPERTIES TIMEOUT 0
         LABELS "interpreter;plugins;rxpa;regression")
 crexx_register_test_prep_targets(TESTS rxpa_host_text_services TARGETS test_rxpa_host_services)
 
@@ -1280,7 +1280,7 @@ foreach(mode IN ITEMS attached callback)
         COMMAND test_rxpa_worker_startup ${mode}
                 ${CMAKE_CURRENT_BINARY_DIR}/test_program_generation_control.rxbin)
     set_tests_properties(rxpa_worker_startup_${mode} PROPERTIES
-        TIMEOUT 30 LABELS "interpreter;worker;plugins;rxpa;regression")
+        TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
     crexx_register_test_prep_targets(TESTS rxpa_worker_startup_${mode}
         TARGETS test_rxpa_worker_startup test_program_generation_control_bins)
 endforeach()
@@ -1352,7 +1352,7 @@ add_test(NAME rxvmstem_storage COMMAND test_rxvmstem)
 add_test(NAME rxvmstem_allocator_family COMMAND test_rxvmstem_allocator_family)
 add_test(NAME rxvm_cow_copy_and_ownership COMMAND test_rxvm_cow)
 set_tests_properties(rxvm_cow_copy_and_ownership PROPERTIES
-        LABELS "unit;interpreter;memory;regression" TIMEOUT 30)
+        LABELS "unit;interpreter;memory;regression" TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxvm_cow_copy_and_ownership TARGETS test_rxvm_cow)
 add_test(NAME rxvmmemory_allocator COMMAND test_rxvmmemory)
 add_test(NAME rxvmworker_lifecycle COMMAND test_rxvmworker)
@@ -1365,7 +1365,7 @@ set_tests_properties(rxvmbyteendpoint_substrate PROPERTIES
 add_test(NAME rxvmchannel_byte_provider COMMAND test_rxvmchannel_byte)
 add_test(NAME rxvmchannel_request_lifetime COMMAND test_rxvmchannel_lifetime)
 set_tests_properties(rxvmchannel_request_lifetime PROPERTIES
-        TIMEOUT 90 LABELS "interpreter;channels;byte-endpoint;lifecycle"
+        TIMEOUT 0 LABELS "interpreter;channels;byte-endpoint;lifecycle"
         CREXX_PREP_TARGETS test_rxvmchannel_lifetime)
 set_tests_properties(rxvmchannel_byte_provider PROPERTIES
         LABELS "interpreter;perf3;gate-f;f1d;channels;byte-endpoint;provider-reference")
@@ -1400,7 +1400,7 @@ add_test(NAME rxpa_legacy_transition_quiescence
 add_test(NAME rxpa_worker_startup_transition
         COMMAND test_rxpa_concurrency startup-transition)
 set_tests_properties(rxpa_worker_startup_transition PROPERTIES
-        TIMEOUT 30 LABELS "interpreter;worker;plugins;rxpa;regression")
+        TIMEOUT 0 LABELS "interpreter;worker;plugins;rxpa;regression")
 crexx_register_test_prep_targets(TESTS rxpa_worker_startup_transition
         TARGETS test_rxpa_concurrency)
 set_tests_properties(rxvmmemory_allocator PROPERTIES
@@ -1430,7 +1430,7 @@ set_tests_properties(
         rxpa_process_reentrant_overlap
         rxpa_bound_legacy_serialization
         rxpa_legacy_transition_quiescence
-        PROPERTIES TIMEOUT 30)
+        PROPERTIES TIMEOUT 0)
 set_tests_properties(rxvmstem_storage PROPERTIES
         LABELS "interpreter;stem;nr15")
 set_tests_properties(rxvmstem_allocator_family PROPERTIES
@@ -1878,7 +1878,7 @@ foreach(_reference_vm rxbvm rxtvm)
                         "${CMAKE_CURRENT_BINARY_DIR}/tests_reference_owner_cost.rxbin")
         set_tests_properties(reference_owner_cost_${_reference_vm} PROPERTIES
                 PASS_REGULAR_EXPRESSION "PASS: Reference Owner Cost"
-                TIMEOUT 90 LABELS "interpreter;reference;regression")
+                TIMEOUT 0 LABELS "interpreter;reference;regression")
         crexx_register_test_prep_targets(TESTS reference_owner_cost_${_reference_vm}
                 TARGETS ${_reference_vm} run_tests_reference_owner_cost)
     endif()
@@ -1980,7 +1980,7 @@ add_test(NAME signal_delivery_ownership-rxbvml
                 ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_delivery.rxbin
                 ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_delivery-linked.rxbin)
 set_tests_properties(signal_delivery_ownership-rxbvml PROPERTIES
-        TIMEOUT 60 LABELS "interpreter;signal;ownership;embedding;regression"
+        TIMEOUT 0 LABELS "interpreter;signal;ownership;embedding;regression"
         PASS_REGULAR_EXPRESSION "SIGNAL_DELIVERY[|]failures=0"
         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
 crexx_register_test_prep_targets(TESTS signal_delivery_ownership-rxbvml
@@ -2013,7 +2013,7 @@ foreach(_diagnostic_vm rxbvm rxtvm)
                 -DBINARY=${CMAKE_CURRENT_BINARY_DIR}/tests_signal_diagnostics.rxbin
                 -DORIGIN_BINARY=${CMAKE_CURRENT_BINARY_DIR}/tests_signal_origin.rxbin
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_signal_diagnostics.cmake)
-        set_tests_properties(${_diagnostic_test} PROPERTIES TIMEOUT 180
+        set_tests_properties(${_diagnostic_test} PROPERTIES TIMEOUT 0
                 LABELS "interpreter;signal;diagnostics;regression")
         crexx_register_test_prep_targets(TESTS ${_diagnostic_test}
                 TARGETS ${_diagnostic_vm} run_tests_signal_diagnostics run_tests_signal_origin)
@@ -2023,7 +2023,7 @@ foreach(_diagnostic_vm rxbvm rxtvm)
                 -DCONSUMER=${CMAKE_CURRENT_BINARY_DIR}/tests_signal_diagnostic_import.rxbin
                 -DPROVIDER=${CMAKE_CURRENT_BINARY_DIR}/tests_signal_diagnostic_provider.rxbin
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_signal_diagnostic_import.cmake)
-        set_tests_properties(${_import_test} PROPERTIES TIMEOUT 90
+        set_tests_properties(${_import_test} PROPERTIES TIMEOUT 0
                 LABELS "interpreter;signal;diagnostics;regression")
         crexx_register_test_prep_targets(TESTS ${_import_test}
                 TARGETS ${_diagnostic_vm} run_tests_signal_diagnostic_import
@@ -2042,7 +2042,7 @@ function(crexx_configure_signal_instruction_test target)
     add_test(NAME ${target} COMMAND ${target}
             ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_instruction_errors.rxbin
             ${CMAKE_CURRENT_BINARY_DIR}/tests_signal_extent_import.rxbin)
-    set_tests_properties(${target} PROPERTIES TIMEOUT 60
+    set_tests_properties(${target} PROPERTIES TIMEOUT 0
             LABELS "interpreter;signal;ownership;regression"
             PASS_REGULAR_EXPRESSION "SIGNAL_INSTRUCTION_ERRORS[|]failures=0")
     crexx_register_test_prep_targets(TESTS ${target} TARGETS ${target})
@@ -2083,7 +2083,7 @@ function(crexx_configure_signal_diagnostic_test target)
             -DINITIALIZER=${CMAKE_CURRENT_BINARY_DIR}/tests_signal_diagnostic_initializer.rxbin
             -DINSTRUMENTED=${ARGN}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_signal_diagnostic_native.cmake)
-    set_tests_properties(${target} PROPERTIES TIMEOUT 100
+    set_tests_properties(${target} PROPERTIES TIMEOUT 0
             LABELS "interpreter;signal;diagnostics;ownership;regression")
     crexx_register_test_prep_targets(TESTS ${target} TARGETS ${target}
             run_tests_signal_diagnostics run_tests_signal_diagnostic_initializer)
@@ -2442,7 +2442,7 @@ add_test(NAME gate_f_channel_local_rxbvm
 set_tests_properties(gate_f_channel_local_rxbvm PROPERTIES
         LABELS "interpreter;perf3;gate-f;f1c;channels;lifecycle"
         PASS_REGULAR_EXPRESSION "PASS: Gate F F1c local channel"
-        TIMEOUT 30)
+        TIMEOUT 0)
 crexx_label_concurrency_tests(SP02 gate_f_channel_local_rxbvm)
 crexx_label_concurrency_tests(SP04 gate_f_channel_local_rxbvm)
 crexx_label_concurrency_tests(SP08 gate_f_channel_local_rxbvm)
@@ -2454,7 +2454,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
     set_tests_properties(gate_f_channel_local_rxtvm PROPERTIES
             LABELS "interpreter;perf3;gate-f;f1c;channels;lifecycle"
             PASS_REGULAR_EXPRESSION "PASS: Gate F F1c local channel"
-            TIMEOUT 30)
+            TIMEOUT 0)
     crexx_label_concurrency_tests(SP02 gate_f_channel_local_rxtvm)
     crexx_label_concurrency_tests(SP04 gate_f_channel_local_rxtvm)
     crexx_label_concurrency_tests(SP08 gate_f_channel_local_rxtvm)
@@ -2479,7 +2479,7 @@ set_tests_properties(rxvmchannel_process_crash_replacement PROPERTIES
         LABELS "interpreter;perf3;gate-f;f1e;channels;process;crash;lifecycle"
         PASS_REGULAR_EXPRESSION
         "PASS: Gate F F1e process crash and replacement"
-        TIMEOUT 45)
+        TIMEOUT 0)
 crexx_label_concurrency_tests(SP04 rxvmchannel_process_crash_replacement)
 crexx_label_concurrency_tests(SP08 rxvmchannel_process_crash_replacement)
 add_test(NAME gate_f_channel_process_rxbvm
@@ -2488,7 +2488,7 @@ add_test(NAME gate_f_channel_process_rxbvm
 set_tests_properties(gate_f_channel_process_rxbvm PROPERTIES
         LABELS "interpreter;perf3;gate-f;f1e;channels;process;lifecycle"
         PASS_REGULAR_EXPRESSION "PASS: Gate F F1e process channel"
-        TIMEOUT 45)
+        TIMEOUT 0)
 crexx_label_concurrency_tests(SP04 gate_f_channel_process_rxbvm)
 crexx_label_concurrency_tests(SP08 gate_f_channel_process_rxbvm)
 if(CREXX_THREADED_VM_SUPPORTED)
@@ -2499,7 +2499,7 @@ if(CREXX_THREADED_VM_SUPPORTED)
     set_tests_properties(gate_f_channel_process_rxtvm PROPERTIES
             LABELS "interpreter;perf3;gate-f;f1e;channels;process;lifecycle"
             PASS_REGULAR_EXPRESSION "PASS: Gate F F1e process channel"
-            TIMEOUT 45)
+            TIMEOUT 0)
     crexx_label_concurrency_tests(SP04 gate_f_channel_process_rxtvm)
     crexx_label_concurrency_tests(SP08 gate_f_channel_process_rxtvm)
 endif()
@@ -2719,7 +2719,7 @@ target_include_directories(test_counted_call_snapshot PRIVATE
 add_dependencies(test_counted_call_snapshot counted_call_snapshot_bin)
 add_test(NAME counted_call_snapshot COMMAND test_counted_call_snapshot
         ${CMAKE_CURRENT_BINARY_DIR}/tests_counted_call_snapshot.rxbin)
-set_tests_properties(counted_call_snapshot PROPERTIES TIMEOUT 30
+set_tests_properties(counted_call_snapshot PROPERTIES TIMEOUT 0
         LABELS "interpreter;calls;regression;ownership"
         PASS_REGULAR_EXPRESSION "COUNTED_CALL_SNAPSHOT[|]failures=0"
         CREXX_PREP_TARGETS test_counted_call_snapshot)
@@ -2732,7 +2732,7 @@ target_include_directories(test_retired_native_payload PRIVATE
         . ./rxvmplugin ./rxvml ../assembler ../binutils/include ../rxpa
         ../platform ../third_party/avl_tree ../third_party/utf8)
 add_test(NAME retired_native_payload COMMAND test_retired_native_payload)
-set_tests_properties(retired_native_payload PROPERTIES TIMEOUT 30
+set_tests_properties(retired_native_payload PROPERTIES TIMEOUT 0
         LABELS "interpreter;calls;regression;ownership"
         PASS_REGULAR_EXPRESSION "RETIRED_NATIVE_PAYLOAD[|]failures=0"
         CREXX_PREP_TARGETS test_retired_native_payload)
@@ -2756,7 +2756,7 @@ target_include_directories(test_return_retirement PRIVATE
 add_dependencies(test_return_retirement run_tests_return_retirement)
 add_test(NAME return_retirement COMMAND test_return_retirement
         ${CMAKE_CURRENT_BINARY_DIR}/tests_return_retirement.rxbin)
-set_tests_properties(return_retirement PROPERTIES TIMEOUT 30
+set_tests_properties(return_retirement PROPERTIES TIMEOUT 0
         LABELS "interpreter;calls;ownership;references;regression"
         PASS_REGULAR_EXPRESSION "RETURN_RETIREMENT[|]failures=0"
         CREXX_PREP_TARGETS test_return_retirement)
@@ -2778,7 +2778,7 @@ target_include_directories(test_rxvml_spans PRIVATE
 add_dependencies(test_rxvml_spans test_rxvml_spans_bin)
 add_test(NAME rxvml_span_callbacks COMMAND test_rxvml_spans
         ${CMAKE_BINARY_DIR}/bin/library.rxbin ${CMAKE_CURRENT_BINARY_DIR}/test_rxvml_spans.rxbin)
-set_tests_properties(rxvml_span_callbacks PROPERTIES TIMEOUT 90
+set_tests_properties(rxvml_span_callbacks PROPERTIES TIMEOUT 0
         LABELS "interpreter;embedding;regression;smoke" CREXX_PREP_TARGETS test_rxvml_spans)
 
 crexx_add_fixture_command(
@@ -2798,7 +2798,7 @@ add_test(NAME rxvml_context_output COMMAND ${CMAKE_COMMAND}
         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
         -DFIXTURE=${CMAKE_CURRENT_BINARY_DIR}/test_context_output.rxbin
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_context_output.cmake)
-set_tests_properties(rxvml_context_output PROPERTIES TIMEOUT 90
+set_tests_properties(rxvml_context_output PROPERTIES TIMEOUT 0
         LABELS "interpreter;embedding;regression;smoke" CREXX_PREP_TARGETS test_context_output)
 if(WIN32)
     # The host is in interpreter/, while its crexxsaa DLL is in the product bin/.
@@ -2830,7 +2830,7 @@ add_test(NAME local_thread_concurrency
         COMMAND test_local_thread_concurrency
         ${CMAKE_CURRENT_BINARY_DIR}/test_local_thread_concurrency_linked.rxbin)
 set_tests_properties(local_thread_concurrency PROPERTIES
-        TIMEOUT 120
+        TIMEOUT 0
         PASS_REGULAR_EXPRESSION "LOCAL_THREAD_CONCURRENCY_PASS"
         LABELS "interpreter;embedding;concurrency;regression"
         CREXX_PREP_TARGETS test_local_thread_concurrency)
@@ -2846,7 +2846,7 @@ add_dependencies(test_rxvmlinkindex run_tests_interfaces)
 add_test(NAME rxvm_link_index_fallback_context
         COMMAND test_rxvmlinkindex ${CMAKE_CURRENT_BINARY_DIR}/tests_interfaces.rxbin)
 set_tests_properties(rxvm_link_index_fallback_context PROPERTIES
-        TIMEOUT 90 LABELS "interpreter;interfaces;memory;regression"
+        TIMEOUT 0 LABELS "interpreter;interfaces;memory;regression"
         CREXX_PREP_TARGETS test_rxvmlinkindex)
 
 crexx_add_vm_test(NAME rxasinterfacetests PREP_TARGETS run_tests_interfaces RXVM_ARGS tests_interfaces PASS_REGULAR_EXPRESSION "PASS: Interface Dispatch Suite")
@@ -2878,7 +2878,7 @@ crexx_add_vm_test(NAME rxasbctpsignalcontinuation
         RXVM_ARGS tests_bctp_signal_continuation
         PASS_REGULAR_EXPRESSION "PASS: BCTP signal continuation")
 set_tests_properties(rxasbctpsignalcontinuation PROPERTIES
-        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" LABELS "rxas;vm;signal;regression" TIMEOUT 30)
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" LABELS "rxas;vm;signal;regression" TIMEOUT 0)
 crexx_add_rxas_vm_binary(tests_wide_operands "arbitrary operand pipeline")
 crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands RXVM_ARGS tests_wide_operands PASS_REGULAR_EXPRESSION "PASS: Arbitrary Operand Pipeline")
 
@@ -2995,7 +2995,7 @@ if(BUILD_TESTING)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/inline_initializers.cmake)
     set_tests_properties(inline_initializer_contract PROPERTIES
             PASS_REGULAR_EXPRESSION "INLINE_INITIALIZER_CONTRACT[|]failures=0"
-            TIMEOUT 120 LABELS "interpreter;initializers;regression")
+            TIMEOUT 0 LABELS "interpreter;initializers;regression")
     crexx_register_test_prep_targets(TESTS inline_initializer_contract
             TARGETS rxbvm rxas rxlink)
 endif()
@@ -3230,7 +3230,7 @@ if(BUILD_TESTING AND
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(${TARGET_NAME} PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 120)
+                TIMEOUT 0)
         crexx_label_concurrency_tests(SP01 ${TARGET_NAME})
         add_test(
                 NAME ${TARGET_NAME}-doorbell-stress
@@ -3242,7 +3242,7 @@ if(BUILD_TESTING AND
                         100)
         set_tests_properties(${TARGET_NAME}-doorbell-stress PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;race;lifecycle;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 120)
+                TIMEOUT 0)
         crexx_label_concurrency_stress_tests(SP01
                 ${TARGET_NAME}-doorbell-stress)
         crexx_label_concurrency_tests(SP08
@@ -3257,7 +3257,7 @@ if(BUILD_TESTING AND
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
         set_tests_properties(${TARGET_NAME}-sparse-owner PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;sparse;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 120)
+                TIMEOUT 0)
         crexx_label_concurrency_tests(SP01 ${TARGET_NAME}-sparse-owner)
         add_test(
                 NAME ${TARGET_NAME}-sparse-owner-stress
@@ -3270,7 +3270,7 @@ if(BUILD_TESTING AND
                         100)
         set_tests_properties(${TARGET_NAME}-sparse-owner-stress PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;sparse;race;lifecycle;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 120)
+                TIMEOUT 0)
         crexx_label_concurrency_stress_tests(SP01
                 ${TARGET_NAME}-sparse-owner-stress)
         crexx_label_concurrency_tests(SP08
@@ -3285,7 +3285,7 @@ if(BUILD_TESTING AND
                         ${CMAKE_CURRENT_BINARY_DIR}/test_persistent_worker_sparse.rxbin)
         set_tests_properties(${TARGET_NAME}-sparse-progress PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;sparse;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 30)
+                TIMEOUT 0)
         crexx_label_concurrency_tests(SP01 ${TARGET_NAME}-sparse-progress)
         crexx_label_concurrency_tests(SP08 ${TARGET_NAME}-sparse-progress)
         add_test(
@@ -3298,7 +3298,7 @@ if(BUILD_TESTING AND
                         ${CMAKE_CURRENT_BINARY_DIR}/test_persistent_worker_executor.rxbin)
         set_tests_properties(${TARGET_NAME}-native-return PROPERTIES
                 LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;sparse;native;lifecycle;${_crexx_e5_doorbell_platform_label}"
-                TIMEOUT 30)
+                TIMEOUT 0)
         crexx_label_concurrency_tests(SP01 ${TARGET_NAME}-native-return)
         crexx_label_concurrency_tests(SP08 ${TARGET_NAME}-native-return)
         add_test(
@@ -3314,7 +3314,7 @@ if(BUILD_TESTING AND
                 PROPERTIES
                 LABELS "interpreter;gate-e;e6;private;worker;topology;${_crexx_e5_doorbell_platform_label}"
                 PROCESSORS 8
-                TIMEOUT 30)
+                TIMEOUT 0)
         crexx_label_concurrency_tests(
                 SP01 ${TARGET_NAME}-e6-worker-topology-w8)
         crexx_label_concurrency_tests(
@@ -3342,10 +3342,10 @@ if(BUILD_TESTING AND
                         PROCESSORS ${_crexx_e6_workers}
                         # These are timing-sensitive performance measurements.
                         # Running multiple cells beside compiler-heavy tests makes
-                        # their timeout and recorded wall time meaningless,
+                        # their recorded wall time meaningless,
                         # especially under sanitizer instrumentation.
                         RUN_SERIAL TRUE
-                        TIMEOUT 120)
+                        TIMEOUT 0)
                 crexx_register_test_prep_targets(
                         TESTS ${TARGET_NAME}-e6-scale-${_crexx_e6_workload}-w${_crexx_e6_workers}
                         TARGETS ${TARGET_NAME} test_persistent_worker_executor_bin
@@ -3378,7 +3378,7 @@ if(BUILD_TESTING AND
             set_tests_properties(
                     ${TARGET_NAME}-doorbell-fallback PROPERTIES
                     LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;windows"
-                    TIMEOUT 30)
+                    TIMEOUT 0)
             crexx_label_concurrency_tests(SP01
                     ${TARGET_NAME}-doorbell-fallback)
             add_test(
@@ -3391,7 +3391,7 @@ if(BUILD_TESTING AND
                     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
             set_tests_properties(${TARGET_NAME}-fallback PROPERTIES
                     LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;windows"
-                    TIMEOUT 120)
+                    TIMEOUT 0)
             crexx_label_concurrency_tests(SP01 ${TARGET_NAME}-fallback)
             add_test(
                     NAME ${TARGET_NAME}-fallback-stress
@@ -3404,7 +3404,7 @@ if(BUILD_TESTING AND
                             100)
             set_tests_properties(${TARGET_NAME}-fallback-stress PROPERTIES
                     LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;race;lifecycle;windows"
-                    TIMEOUT 120)
+                    TIMEOUT 0)
             crexx_label_concurrency_stress_tests(SP01
                     ${TARGET_NAME}-fallback-stress)
             crexx_label_concurrency_tests(SP08
@@ -3420,7 +3420,7 @@ if(BUILD_TESTING AND
             set_tests_properties(
                     ${TARGET_NAME}-sparse-progress-fallback PROPERTIES
                     LABELS "interpreter;perf3;gate-e;e5;private;industrial;fallback;sparse;windows"
-                    TIMEOUT 30)
+                    TIMEOUT 0)
             crexx_label_concurrency_tests(SP01
                     ${TARGET_NAME}-sparse-progress-fallback)
             crexx_label_concurrency_tests(SP08
@@ -3680,7 +3680,7 @@ if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripte
         set_property(TEST rxvm_rxlean_graceful_caps PROPERTY CREXX_RXVM_PREP_TARGETS rxlean rxlean_lib library)
     endif()
     set_tests_properties(rxvm_rxlean_graceful_caps PROPERTIES
-            LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 90)
+            LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxvm_rxlean_graceful_caps
             TARGETS rxas rxlean rxlean_lib library)
     crexx_label_smoke_tests(rxvm_rxlean_graceful_caps

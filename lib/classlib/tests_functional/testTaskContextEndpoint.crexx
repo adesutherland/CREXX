@@ -24,7 +24,7 @@ context_endpoint_writer: class implements .taskwork
 main: procedure = .int
   endpoint = .byteendpoint.memory(3, 16)
   pool = .taskpool.local(1, 2)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   child = scope.submit(task .context_endpoint_writer(), endpoint.provider_reference())
   child_before_observation = child
   completion = child.wait(-1)

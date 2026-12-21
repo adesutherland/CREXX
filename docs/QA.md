@@ -46,6 +46,19 @@ native ownership checks for the seed, VM implementations, JIT, Forge, runtime,
 providers and native plugins. A Rexx source edit alone does not require a
 sanitized compiler rebuild.
 
+### Native packaging before a push
+
+For changes to procedure collection, provider selection, native packaging or
+the combined plugin test, run the affected linker checks and the
+[combined core and plugin consumer](../tests/native-inference/release_smoke.cjs)
+locally before publishing. Use the candidate core, the compatible local
+provider package and its engine helper. Follow the **Smoke combined core
+and plugin downloads** step in [Build CREXX](../.github/workflows/build.yml).
+Check the final provider manifest and run the relocated executable through
+shutdown. The core build disables inference and cannot exercise this path
+on its own. Report the backend tested locally and check each hosted backend
+separately.
+
 ## Waiting for correct results
 
 A slow compile, link or test is still in progress. Let it finish. The
@@ -54,8 +67,31 @@ after component registration, overriding inherited limits. Tests registered
 outside that finalizer also use zero. Keep ordinary subprocesses and workflow
 steps free of elapsed-time limits. Retain the workload, expected output,
 exit status, sanitizer checks, concurrency controls and fresh-output checks.
-The strategy tests check the generated inventory and exercise a slow success
-and a genuine failure.
+The [deadline checks](../scripts/tests/test_qa_deadlines.cjs) inspect the
+declarations and known supervisors before the build. Also inspect the
+generated commands and CTest properties. For each new worker, trace the
+wait through its helpers and any external driver. Exercise a slow success
+and a real failure, including exit before the first reply.
+
+Prefer a process handle, EOF, barrier or completion notification. Drain
+both child output streams, check the result and release any blocked peers
+on failure. The Level L generator waits for the lock owner to release the
+output. The Windows installer test waits for the entire uninstaller process
+tree, then checks the exit status, files, registry and environment. Ordinary
+task fixtures use the API's no-deadline value for setup and completion.
+
+Apply the same rule to optional research test registrations and nested
+commands. Set the CTest property to zero. Omit the timeout argument for
+CMake process and lock operations because zero can cause immediate failure.
+The standalone Minikube audit observes the builder's setup marker and pod
+state. It reports setup failure and retains the namespace cleanup trap.
+
+Keep bounded observations that are the purpose of a test. These include
+explicit cancellation and timeout API cases and the separate Level L
+scaling and solver experiments enumerated in the deadline checks. They are
+outside ordinary build supervision. A slow success must still return the
+expected data and exit status. If a job stalls, inspect process state and
+last progress before deciding whether to interrupt it.
 
 The [parser test adapter](../compiler/tests/highlighting/ParserTester.cmake)
 waits for the editor worker to finish. It rejects a failed parser before
@@ -66,10 +102,8 @@ real request and a parser that exits after the handshake. The RXPP fixtures
 place the parser beside just the standard library and its exits so unrelated
 installed modules cannot affect discovery.
 
-Where a deadlock guard is necessary, justify it against the slowest supported
-loaded run, allow at least ten times that duration and capture progress and
-diagnostics before termination. Keep deliberate tests of timed behaviour
-separate.
+Do not add a wall-clock cutoff to ordinary qualification. A separately
+requested diagnostic sample that terminates a process cannot qualify a build.
 
 A test of a timing contract owns its clock. For example, the LINEIN pipe and
 terminal harnesses first wait for the program's prompt. They send one line

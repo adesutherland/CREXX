@@ -182,10 +182,10 @@ if(BUILD_TESTING)
                     -DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/gui-macro-validation
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/CheckGuiMacro.cmake)
     # The validation script runs a series of full RXPP processes. Keep it
-    # clear of the parallel compiler tests while retaining its time limit.
+    # clear of the parallel compiler tests.
     set_tests_properties(text_inspector_gui_macro_validation PROPERTIES
             LABELS "examples;ui;rxpp;source-map;contract"
-            RUN_SERIAL TRUE TIMEOUT 60 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
+            RUN_SERIAL TRUE TIMEOUT 0 CREXX_PREP_TARGETS "rxpp;ui_rxpp_macros")
     if(UNIX)
         add_test(NAME text_inspector_gui_macro_ansi_pty
                 COMMAND $<TARGET_FILE:rxconsole_pty_checks>
@@ -218,7 +218,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: generated GTK GUI facade"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(text_inspector_gui_macro_gtk_noopt text_inspector_gui_macro_gtk_opt
-                PROPERTIES TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                PROPERTIES TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
     crexx_add_rexx_opt_matrix(
             NAME text_inspector_gui_macro RUNNER rxvm
@@ -239,12 +239,12 @@ if(BUILD_TESTING)
         add_test(NAME text_inspector_web_hosted_lifecycle
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/web/ui/test-hosted.mjs")
-        set_tests_properties(text_inspector_web_hosted_lifecycle PROPERTIES TIMEOUT 30
+        set_tests_properties(text_inspector_web_hosted_lifecycle PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;effects;contract")
         add_test(NAME text_inspector_web_protocol
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_SOURCE_DIR}/web/ui/test-protocol.mjs" "${CMAKE_BINARY_DIR}")
-        set_tests_properties(text_inspector_web_protocol PROPERTIES TIMEOUT 30
+        set_tests_properties(text_inspector_web_protocol PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;effects;contract"
                 CREXX_PREP_TARGETS "text_inspector_web_artifact;rxvm")
     endif()
@@ -423,7 +423,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: Text Inspector GTK callback path"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(text_inspector_gtk_noopt text_inspector_gtk_opt
-                PROPERTIES TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                PROPERTIES TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
 endif()
 

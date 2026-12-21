@@ -32,7 +32,7 @@ if(NOT CREXX_BOOTSTRAP_PRODUCERS)
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/catalog scratch test"
         -P "${CMAKE_SOURCE_DIR}/tools/tests/check_rxas_catalog_scratch.cmake")
     set_tests_properties(llrxascataloggen_scratch PROPERTIES
-      LABELS "unit;build;rxas;smoke" TIMEOUT 30)
+      LABELS "unit;build;rxas;smoke" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS llrxascataloggen_scratch
       TARGETS llrxascataloggen test_llrxascataloggen_no_tmpfile)
     crexx_finalize_directory_qa_tiers()

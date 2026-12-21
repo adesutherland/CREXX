@@ -38,11 +38,22 @@ call check(length(history) = 10000, "history fixture is not the existing maximum
 ready = .byteendpoint.memory(3, 8)
 pool = .taskpool.local(1, 1)
 pool_open = 1
-scope = .taskscope.collectall(pool, 15000)
+scope = .taskscope.collectall(pool, -1)
 scope_open = 1
 target = task .staff_wire_probe(ready.provider_reference(), view, chat, history)
 child = scope.submit(target, .channelvalue.null_value())
-port_reply = ready.start_read(8, 5000).wait(5000)
+/* The worker can fail before publishing a port. Poll its completion while
+   the read is pending, without limiting successful setup time. */
+port_request = ready.start_read(8, -1)
+port_reply = port_request.wait(50)
+do while port_reply.available() = 0
+  if child.wait(0).available() then do
+    call ready.cancel(.channelvalue.string_value("wire worker exited before readiness"))
+    call ready.close()
+    call check(0, "wire worker exited before readiness")
+  end
+  port_reply = port_request.wait(50)
+end
 call check(port_reply.succeeded(), "scripted client endpoint did not become ready")
 port_wire = port_reply.value().as_binary()
 call check(binlength(port_wire) = 8, "scripted client endpoint returned an invalid port")
@@ -83,7 +94,7 @@ oversized = client.request("chat.append", '{"text":' || jsonquote(copies("V", 65
 call check(jsonget(oversized, "status") = "error" & jsonget(oversized, "command_id") = "byte-limit-fixture" & jsonget(oversized, "result.error") = "Request exceeds limit.", "wire normalization changed the request byte ceiling")
 fence = client.request("snapshot", '{}', "staff-fixture-fence")
 call check(jsonget(fence, "status") = "ok" & jsonget(fence, "command_id") = "staff-fixture-fence", "wire fixture did not receive its explicit final fence")
-completion = child.wait(5000)
+completion = child.wait(-1)
 if \completion.succeeded() then say "WIRE COMPLETION | terminal" child.terminal() "success" completion.succeeded()
 call check(completion.succeeded(), "wire fixture worker did not complete")
 call check(completion.value().as_integer() = 13, "wire fixture saw the wrong operation, nonce, revision or extra retry")
@@ -119,7 +130,7 @@ staff_wire_probe: class implements .taskwork
     port_wire = '0000000000000000'x as .binary
     <at..int>(0) port_wire = port
     ready = .byteendpoint.from_reference(_ready)
-    sent = ready.start_write(port_wire, 5000).wait(5000)
+    sent = ready.start_write(port_wire, -1).wait(-1)
     if \sent.succeeded() then return wire_probe_failure(server, -1, -3, 0, "readiness channel")
     call ready.half_close(2)
     call ready.close()

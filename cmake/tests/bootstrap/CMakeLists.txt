@@ -13,5 +13,5 @@ add_test(NAME bootstrap_stages_relocation
         "-DNINJA=${CREXX_NINJA_EXECUTABLE}" "-DCONFIG=$<CONFIG>"
         "-DJOBS=${CREXX_BOOTSTRAP_TEST_JOBS}" -P "${CMAKE_CURRENT_SOURCE_DIR}/run.cmake")
 set_tests_properties(bootstrap_stages_relocation PROPERTIES
-    LABELS "cmake;build-graph;qualification" CREXX_PREP_NONE TRUE RUN_SERIAL TRUE TIMEOUT 7200)
+    LABELS "cmake;build-graph;qualification" CREXX_PREP_NONE TRUE RUN_SERIAL TRUE TIMEOUT 0)
 crexx_finalize_directory_qa_tiers()

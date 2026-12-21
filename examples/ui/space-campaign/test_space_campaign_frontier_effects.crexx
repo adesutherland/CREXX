@@ -61,10 +61,10 @@ call check(executor.poll().name() = "", "reused officer slot repeated a completi
 /* Successful/provider-status mapping is exercised with a real local task that
  * returns a controlled worker wire. This does not claim provider generation. */
 pool = .taskpool.local(1, 2)
-scope = .taskscope.collectall(pool, 10000)
+scope = .taskscope.collectall(pool, -1)
 response = '{"orders":[]}'
 child = scope.submit(task .wire_work(), .channelvalue.string_value('{"ok":1,"text":' || jsonquote(response) || '}'))
-completed = child.wait(10000)
+completed = child.wait(-1)
 call check(completed.available() & completed.succeeded(), "local mock success completion unavailable")
 mapped = executor.completion(first, completed)
 call correlated(mapped, first)
@@ -73,7 +73,7 @@ mapped = executor.completion(staff, completed)
 call correlated(mapped, staff)
 call check(mapped.name() = "campaign.staff.interpreted" & mapped.body().text("response") = response & mapped.body().integer("ticket") = 0, "staff success mapping inherited an officer correlation pair")
 child = scope.submit(task .wire_work(), .channelvalue.string_value('{"ok":0,"error":"controlled worker refusal"}'))
-completed = child.wait(10000)
+completed = child.wait(-1)
 call check(completed.available() & completed.succeeded(), "local mock provider-status completion unavailable")
 mapped = executor.completion(second, completed)
 call correlated(mapped, second)

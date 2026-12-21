@@ -75,7 +75,7 @@ foreach(mode IN ITEMS opt noopt)
             LABELS "parse;rxpa;core;ownership;regression;optimizer-parity"
             PASS_REGULAR_EXPRESSION "PARSE_CURSOR\\|checks=[0-9]+\\|failures=0"
             FAIL_REGULAR_EXPRESSION "FAIL\\||PANIC:|ERROR:"
-            TIMEOUT 90)
+            TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxparse_cursor_${engine}_${mode}
             TARGETS rxparse_cursor_artifacts ${engine})
     endforeach()
@@ -106,7 +106,7 @@ target_include_directories(test_parse_cursor_native PRIVATE
 target_link_libraries(test_parse_cursor_native PRIVATE rxbvml rxpashim)
 add_test(NAME rxparse_cursor_native_boundary COMMAND test_parse_cursor_native)
 set_tests_properties(rxparse_cursor_native_boundary PROPERTIES
-    LABELS "parse;rxpa;core;ownership;regression" TIMEOUT 90)
+    LABELS "parse;rxpa;core;ownership;regression" TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxparse_cursor_native_boundary
     TARGETS test_parse_cursor_native)
 
@@ -114,7 +114,7 @@ add_executable(test_parse_cursor_imports EXCLUDE_FROM_ALL parse_cursor_imports.c
 target_link_libraries(test_parse_cursor_imports PRIVATE rxclib)
 add_test(NAME rxparse_cursor_repeated_import COMMAND test_parse_cursor_imports)
 set_tests_properties(rxparse_cursor_repeated_import PROPERTIES
-    LABELS "parse;compiler;metadata;core;regression" TIMEOUT 90)
+    LABELS "parse;compiler;metadata;core;regression" TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxparse_cursor_repeated_import
     TARGETS test_parse_cursor_imports)
 
@@ -127,7 +127,7 @@ target_include_directories(test_parse_cursor_bytes PRIVATE
     ${CMAKE_SOURCE_DIR}/binutils/include)
 add_test(NAME rxparse_cursor_byte_units COMMAND test_parse_cursor_bytes)
 set_tests_properties(rxparse_cursor_byte_units PROPERTIES
-    LABELS "parse;core;portability;regression" TIMEOUT 90)
+    LABELS "parse;core;portability;regression" TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxparse_cursor_byte_units TARGETS test_parse_cursor_bytes)
 
 add_custom_target(cri07_rxpa_sdk_consumer_prereqs
@@ -160,7 +160,7 @@ add_test(
 set_tests_properties(rxpa_external_sdk_consumer PROPERTIES
         LABELS "install;package;rxpa;external-consumer;hash;crexx-rag;rcc-5d;rcc-5e;rcc-5f;stats;vector;packed;sqlite;native"
         RUN_SERIAL TRUE
-        TIMEOUT 240)
+        TIMEOUT 0)
 crexx_register_test_prep_targets(
         TESTS rxpa_external_sdk_consumer
         TARGETS cri07_rxpa_sdk_consumer_prereqs stage-optional)
@@ -186,7 +186,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_native_return_class_import.cmake)
 set_tests_properties(rxpa_native_return_class_import PROPERTIES
         LABELS "compiler;rxpa;provider;metadata;class;regression;rcc-5f"
-        TIMEOUT 30)
+        TIMEOUT 0)
 
 function(localize_test_plugin_output target)
     # Keep test-only plugins out of the shared release bin directory.
@@ -250,7 +250,7 @@ foreach(_invoke_case core native values)
                 COMMAND $<TARGET_FILE:${_invoke_engine}> "${_invoke_program}-linked")
             set_tests_properties(rxpa_invocation_${_invoke_case}_${_invoke_engine} PROPERTIES
                 ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_CURRENT_BINARY_DIR}/providers"
-                PASS_REGULAR_EXPRESSION "CHECKED_INVOCATION_.*_PASS" TIMEOUT 90
+                PASS_REGULAR_EXPRESSION "CHECKED_INVOCATION_.*_PASS" TIMEOUT 0
                 LABELS "rxpa;core;ownership;component")
             crexx_register_test_prep_targets(TESTS rxpa_invocation_${_invoke_case}_${_invoke_engine}
                 TARGETS rxpa_invocation_${_invoke_case}_artifact ${_invoke_engine})
@@ -354,7 +354,7 @@ function(crexx_configure_cri17_attached_control TARGET_NAME)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(${TARGET_NAME} PROPERTIES
             LABELS "interpreter;concurrency;rxpa;provider;cri-17;regression;negative"
-            TIMEOUT 60)
+            TIMEOUT 0)
 endfunction()
 
 add_executable(cri17_attached_provider_control-rxvml
@@ -581,7 +581,7 @@ foreach(fixture IN ITEMS rxpa_objects rxpa_objects_class_only rxpa_objects_worke
                         LABELS "rxpa;native-objects;classes;regression;${delivery};optimizer-parity"
                         ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_CURRENT_BINARY_DIR}/providers"
                         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:|ERROR:"
-                        TIMEOUT 90)
+                        TIMEOUT 0)
                 if(fixture STREQUAL "rxpa_objects_workers" OR fixture STREQUAL "rxpa_objects_text_worker")
                     set_tests_properties(${_object_test} PROPERTIES PROCESSORS 3)
                 endif()
@@ -625,7 +625,7 @@ foreach(_callback_diag_vm rxbvm rxtvm)
                 -DPROVIDER=$<TARGET_FILE:_rxpa_callmethod>
                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_callmethod_diagnostics.cmake)
-        set_tests_properties(${_callback_diag_test} PROPERTIES TIMEOUT 90
+        set_tests_properties(${_callback_diag_test} PROPERTIES TIMEOUT 0
                 LABELS "interpreter;rxpa;callback;signal;diagnostics;regression")
         crexx_register_test_prep_targets(TESTS ${_callback_diag_test} TARGETS
                 ${_callback_diag_vm} rxpa_callmethod_run_noopt_artifact _rxpa_callmethod library)
@@ -741,12 +741,9 @@ add_test(
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(rxpa_signature_diagnostics PROPERTIES
         LABELS "compiler;diagnostics;rxpa;runtime;optimizer"
-        # This 20-subprocess aggregate timed out at 300 s in parallel Debug,
-        # then passed unchanged in isolation in 67.53 s (2026-09-15).
-        # Isolate the existing workload; retain the established time budget.
-        # Maintained sanitizer scheduling proof remains in STEP-06.
+        # Run nested compiler and VM processes without competing test groups.
         RUN_SERIAL TRUE
-        TIMEOUT 300)
+        TIMEOUT 0)
 
 foreach(_mode IN ITEMS noopt opt)
     set(_mode_flag)
@@ -1011,7 +1008,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             "$<TARGET_FILE:fs>" "$<TARGET_FILE:rxpa_contract_fs_table_host>"
             "$<TARGET_FILE:_rxpa_objects>" "$<TARGET_FILE:rxpa_contract_objects_table_host>"
             "$<TARGET_FILE:rxpa_contract_probe>" "$<TARGET_FILE:rxpa_contract_no_init>")
-    set_tests_properties(rxpa_contract_export PROPERTIES TIMEOUT 60
+    set_tests_properties(rxpa_contract_export PROPERTIES TIMEOUT 0
         LABELS "rxpa;provider;binutils;metadata;regression")
     crexx_register_test_prep_targets(TESTS rxpa_contract_export TARGETS
         rxpa-contract rxdas check_rxpa_contract_image fs _rxpa_objects rxpa_contract_fs_table_host

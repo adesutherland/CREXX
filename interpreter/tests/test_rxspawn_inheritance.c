@@ -28,8 +28,6 @@ static int failures;
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL: %s\n", m); failures++; } } while (0)
 
 #ifndef _WIN32
-#include <poll.h>
-
 static int observe_creation, creation_unlocked, fail_flag, created[2];
 static int report_fd = -1, report_step;
 static ssize_t test_write(int fd, const void *data, size_t size) {
@@ -136,11 +134,10 @@ static void *wait_owner(void *arg) {
     if (write(s->done, "d", 1) != 1) abort();
     return NULL;
 }
-static int readable(int fd) {
-    struct pollfd p = {fd, POLLIN, 0};
-    int rc;
-    do { rc = poll(&p, 1, 30000); } while (rc < 0 && errno == EINTR);
-    return rc == 1;
+static int read_marker(int fd, char *byte) {
+    ssize_t count;
+    do { count = read(fd, byte, 1); } while (count < 0 && errno == EINTR);
+    return count == 1;
 }
 
 int main(int argc, char **argv) {
@@ -186,7 +183,7 @@ int main(int argc, char **argv) {
     if (launchChild(&sibling, &error)) { fprintf(stderr, "%s\n", error); return 12; }
     close(input[0]); sibling_in.hRead = -1;
     close(output[1]); sibling_out.hWrite = -1;
-    if (!readable(output[0]) || read(output[0], &byte, 1) != 1) return 13;
+    if (!read_marker(output[0], &byte)) return 13;
     CHECK(byte == 'n', "sibling did not inherit owner's pipe writer");
     init_child(&owner, argv[0], owner_argv); owner.pOutput = &owner_out;
     if (launchChild(&owner, &error)) return 14;
@@ -195,7 +192,8 @@ int main(int argc, char **argv) {
     /* On the defective baseline the positive descriptor observation already
      * proves why EOF is blocked. Release B to clean up without a timeout. */
     if (byte == 'n') {
-        CHECK(readable(done[0]), "A completion observed while B remains alive");
+        CHECK(read_marker(done[0], &byte) && byte == 'd',
+              "A completion observed while B remains alive");
         CHECK(waitpid(sibling.ChildProcessPID, &status, WNOHANG) == 0,
               "B still waits at its explicit release barrier");
     }
@@ -267,10 +265,10 @@ static void windows_case(const char *self, int mask, int std_inheritable) {
     child.pInput = mask & 1 ? &redirects[0] : NULL;
     child.pOutput = mask & 2 ? &redirects[1] : NULL;
     child.pError = mask & 4 ? &redirects[2] : NULL;
-    snprintf(command, sizeof(command), "\"%s\" probe %llu \"%s\" \"%s\" \"%s\" %lu %lu %lu",
+    snprintf(command, sizeof(command), "\"%s\" probe %llu \"%s\" \"%s\" \"%s\" %lu %lu %lu %lu",
              self, (unsigned long long)(uintptr_t)unrelated,
              ready_name, release_name, report, identity.dwVolumeSerialNumber,
-             identity.nFileIndexHigh, identity.nFileIndexLow);
+             identity.nFileIndexHigh, identity.nFileIndexLow, GetCurrentProcessId());
     child.file_path = command;
     result = launchChild(&child, &error);
     for (i = 0; i < 3; i++) SetStdHandle(ids[i], saved[i]);
@@ -279,7 +277,11 @@ static void windows_case(const char *self, int mask, int std_inheritable) {
                 mask, std_inheritable, result, error ? error : "");
         exit(20);
     }
-    CHECK(WaitForSingleObject(ready, 30000) == WAIT_OBJECT_0, "child ready handshake");
+    {
+        HANDLE events[] = {ready, child.ChildProcessInfo.hProcess};
+        CHECK(WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0,
+              "child ready handshake");
+    }
     fp = fopen(report, "r");
     if (fp) { fscanf(fp, "%d %d %d", &inherited, &input_ok, &output_ok); fclose(fp); }
     CHECK(inherited == 0, "unrelated file handle excluded");
@@ -295,8 +297,11 @@ static void windows_case(const char *self, int mask, int std_inheritable) {
         CHECK(GetHandleInformation(streams[i], &after_flags) &&
               after_flags == before_flags[i], "parent stream inheritance flags unchanged");
     }
-    SetEvent(release);
-    CHECK(WaitForSingleObject(child.ChildProcessInfo.hProcess, 30000) == WAIT_OBJECT_0,
+    if (!SetEvent(release)) {
+        CHECK(0, "release child");
+        TerminateProcess(child.ChildProcessInfo.hProcess, 1);
+    }
+    CHECK(WaitForSingleObject(child.ChildProcessInfo.hProcess, INFINITE) == WAIT_OBJECT_0,
           "child exits after release");
     GetExitCodeProcess(child.ChildProcessInfo.hProcess, &result);
     CHECK(result == 7, "child exit code preserved");
@@ -355,7 +360,7 @@ int main(int argc, char **argv) {
         }
         return 7;
     }
-    if (argc == 9 && !strcmp(argv[1], "probe")) {
+    if (argc == 10 && !strcmp(argv[1], "probe")) {
         HANDLE h = (HANDLE)(uintptr_t)strtoull(argv[2], NULL, 10);
         HANDLE ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[3]);
         HANDLE release = OpenEventA(SYNCHRONIZE, FALSE, argv[4]);
@@ -373,8 +378,12 @@ int main(int argc, char **argv) {
         FILE *fp = fopen(argv[5], "w");
         if (!fp || !ready || !release) return 21;
         fprintf(fp, "%d %d %d", inherited, input_ok, output_ok); fclose(fp);
-        SetEvent(ready);
-        if (WaitForSingleObject(release, 30000) != WAIT_OBJECT_0) return 22;
+        /* An aborted test must not strand its child behind the barrier. */
+        HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, strtoul(argv[9], NULL, 10));
+        HANDLE events[] = {release, parent};
+        if (!parent || !SetEvent(ready) ||
+            WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0) return 22;
+        CloseHandle(parent);
         CloseHandle(ready); CloseHandle(release);
         return 7;
     }

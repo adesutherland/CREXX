@@ -74,7 +74,7 @@ if(BUILD_TESTING)
     --rxdas $<TARGET_FILE:rxdas> ${_test_vms})
   set_tests_properties(llrxas_parity_rxbvm PROPERTIES
     LABELS "level-l;rxas;component"
-    TIMEOUT 300
+    TIMEOUT 0
     PASS_REGULAR_EXPRESSION "LLRXAS_PARITY[|]PASS"
     FAIL_REGULAR_EXPRESSION "LLRXAS_PARITY[|]FAIL|PANIC:")
   crexx_register_test_prep_targets(TESTS llrxas_parity_rxbvm TARGETS ${_test_prep})

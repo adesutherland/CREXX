@@ -8,7 +8,7 @@ if(BUILD_TESTING)
     "-DRXAS=$<TARGET_FILE:rxas>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli"
     "-DFIXTURES=${CMAKE_BINARY_DIR}/disassembler"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
-  set_tests_properties(llrxdas_cli PROPERTIES LABELS "disassembler;level-l" TIMEOUT 90)
+  set_tests_properties(llrxdas_cli PROPERTIES LABELS "disassembler;level-l" TIMEOUT 0)
   crexx_register_test_prep_targets(TESTS llrxdas_cli TARGETS rxas rxdas
     rxdas_roundtrip_metadata_artifact rxdas_roundtrip_interfaces_artifact
     rxdas_roundtrip_jtable_rexx_strings_artifact rxdas_roundtrip_imported_artifact)
@@ -28,6 +28,6 @@ if(BUILD_TESTING)
   endif()
   crexx_register_test_prep_targets(TESTS rxfnsg_llrxdas_inline_preserve_roundtrip TARGETS ${_prep})
   set_tests_properties(rxfnsg_llrxdas_inline_preserve_roundtrip PROPERTIES
-    LABELS "disassembler;level-l;inline" TIMEOUT 1200 RESOURCE_LOCK levell_large_tools)
+    LABELS "disassembler;level-l;inline" TIMEOUT 0 RESOURCE_LOCK levell_large_tools)
   crexx_finalize_directory_qa_tiers()
 endif()

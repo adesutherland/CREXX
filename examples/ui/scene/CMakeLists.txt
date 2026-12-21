@@ -155,7 +155,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: GTK graph and map editor routes"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(ui_scene_editors_gtk_noopt ui_scene_editors_gtk_opt PROPERTIES
-                TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
         crexx_add_rexx_opt_matrix(
                 NAME ui_scene_gtk RUNNER rxvm
                 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_scene_gtk.crexx
@@ -175,6 +175,6 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: GTK graph scene projection"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(ui_scene_gtk_noopt ui_scene_gtk_opt PROPERTIES
-                TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
 endif()

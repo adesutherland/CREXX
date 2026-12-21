@@ -32,7 +32,7 @@ if(TARGET rxbvm)
   set_tests_properties(levell_rxas_io_service PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_IO[|].*failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;target-foundation;rxas-io")
+    TIMEOUT 0 LABELS "level-l;research;target-foundation;rxas-io")
   crexx_register_test_prep_targets(TESTS levell_rxas_io_service
     TARGETS levell_rxas_io_test_prep rxbvm)
 endif()

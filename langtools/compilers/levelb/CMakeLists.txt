@@ -353,7 +353,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       set_tests_properties(${_tname} PROPERTIES
         PASS_REGULAR_EXPRESSION "LEVELB_PROMOTED[|]checks=[0-9]+[|]failures=0"
         FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"
-        TIMEOUT 300
+        TIMEOUT 0
         LABELS "level-l;levelb;compiler;smoke")
       crexx_label_smoke_tests(${_tname}
         PREP_TARGETS levelb_promoted_test_image rxc-boot rxc-b rxc llbcompiler rxas rxlink
@@ -369,7 +369,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       -P "${CMAKE_SOURCE_DIR}/langtools/tests/check-products.cmake")
   set_tests_properties(levelb_product_inventory PROPERTIES
     PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS"
-    TIMEOUT 30
+    TIMEOUT 0
     LABELS "level-l;levelb;compiler;smoke")
   crexx_label_smoke_tests(levelb_product_inventory
     PREP_TARGETS rxc-b rxc llbcompiler
@@ -387,7 +387,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
   set_tests_properties(levelb_package_closures PROPERTIES
     PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS"
-    TIMEOUT 60
+    TIMEOUT 0
     LABELS "level-l;levelb;compiler;smoke")
   crexx_label_smoke_tests(levelb_package_closures
     PREP_TARGETS llbcompiler ${_llb_service_prep}

@@ -154,7 +154,7 @@ main: procedure = .int
   call policy.set_limits(32, 16384, 1048576)
   client = .httpclient.pooled("http://127.0.0.1:" || server.port(), 2, 4, 1048576, policy)
   request_pool = .taskpool.local(3, 4)
-  request_scope = .taskscope.collectall(request_pool, 30000)
+  request_scope = .taskscope.collectall(request_pool, -1)
   gate = .byteendpoint.memory(3, 2)
   gate_reference = gate.provider_reference().encode()
   slow = request_scope.submit(task .slow_client_request(server.port(), gate_reference), .channelvalue.null_value())

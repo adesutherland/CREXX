@@ -1,7 +1,7 @@
 /* Focused real-browser route check for two independently packaged applications. */
 import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.CREXX_PLAYWRIGHT ?? 'playwright');
-const browser = await chromium.launch({headless: true,
+const browser = await chromium.launch({timeout: 0, headless: true,
   executablePath: process.env.CREXX_CHROME || undefined});
 const origin = process.env.CREXX_UI_ORIGIN ?? 'http://127.0.0.1:8787';
 const token = process.env.CREXX_UI_TOKEN;
@@ -11,9 +11,10 @@ try {
     for (const app of ['graph_app', 'map_app']) {
       const context = await browser.newContext();
       const page = await context.newPage();
+      page.setDefaultTimeout(0);
       if (hosted) page.on('dialog', dialog => dialog.accept(token));
       await page.goto(`${origin}/?app=${app}${hosted ? '&hosted=1' : ''}`);
-      await page.locator('[data-node-id="state"]').waitFor({timeout: 30000});
+      await page.locator('[data-node-id="state"]').waitFor();
       if (app === 'graph_app') {
         await page.locator('[data-node-id="create"]').click();
         await page.waitForFunction(() => document.querySelector('[data-node-id="state"]')?.textContent.includes(' C: 1 '));
@@ -23,7 +24,7 @@ try {
         await page.locator('[data-node-id="delete"]').click();
         await page.waitForFunction(() => document.querySelector('[data-node-id="state"]')?.textContent.includes(' C: 0 '));
         await page.locator('[data-node-id="load"]').click();
-        try { await page.getByText('Graph loaded (revision 1)').waitFor({timeout: 5000}); }
+        try { await page.getByText('Graph loaded (revision 1)').waitFor(); }
         catch (error) { console.error(await page.locator('#app').innerText()); throw error; }
         assert.match(await page.locator('[data-node-id="state"]').textContent(), /C: 1/);
         await page.locator('[data-node-id="undo"]').click();

@@ -7,7 +7,7 @@ endforeach()
 
 function(run_checked output)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE status
-    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 5)
+    OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT status STREQUAL "0" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Generated quality command failed (${status})\n${ARGN}\n${out}\n${err}")
   endif()

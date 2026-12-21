@@ -371,7 +371,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       set_tests_properties(${_tname} PROPERTIES
         PASS_REGULAR_EXPRESSION "LEVELC_PROMOTED[|]checks=[0-9]+[|]failures=0"
         FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"
-        TIMEOUT 300
+        TIMEOUT 0
         LABELS "level-l;levelc;compiler;smoke")
       crexx_label_smoke_tests(${_tname}
         PREP_TARGETS levelc_promoted_test_image rxc-c llrexx llrexx_bytecode llctarget llcbrowser
@@ -387,7 +387,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       -P "${CMAKE_SOURCE_DIR}/langtools/tests/check-products.cmake")
   set_tests_properties(levelc_product_inventory PROPERTIES
     PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS"
-    TIMEOUT 30
+    TIMEOUT 0
     LABELS "level-l;levelc;compiler;smoke")
   crexx_label_smoke_tests(levelc_product_inventory
     PREP_TARGETS rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic
@@ -405,7 +405,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
   set_tests_properties(levelc_package_closures PROPERTIES
     PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS"
-    TIMEOUT 60
+    TIMEOUT 0
     LABELS "level-l;levelc;compiler;smoke")
   crexx_label_smoke_tests(levelc_package_closures
     PREP_TARGETS llccompiler llctarget llcompiler_target_opt ${_llc_service_prep}

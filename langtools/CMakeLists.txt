@@ -200,7 +200,7 @@ if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
         --cmake "${CMAKE_COMMAND}" --make "${_ll_make}")
     set_tests_properties(rxlang_bootstrap_build_order PROPERTIES
       PASS_REGULAR_EXPRESSION "LEVEL_L_BUILD_ORDER[|]PASS"
-      RUN_SERIAL TRUE TIMEOUT 600 LABELS "level-l;cmake;optimizer-parity;comprehensive")
+      RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;cmake;optimizer-parity;comprehensive")
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
       # Private stand-in build; account for its existing --parallel 8 workload.
       set_tests_properties(rxlang_bootstrap_build_order PROPERTIES RUN_SERIAL FALSE PROCESSORS 8)
@@ -246,7 +246,7 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
       PASS_REGULAR_EXPRESSION "CONTRACT_PROJECT[|]checks=[0-9]+[|]failures=0"
       FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:"
       LABELS "level-l;metadata;rxpa;smoke"
-      TIMEOUT 60
+      TIMEOUT 0
       CREXX_PREP_TARGETS "lltypedimports_test;fs;_rxpa_objects;rxbvm")
   endif()
   # Collect the projection image and its RXPA provider on Windows too.

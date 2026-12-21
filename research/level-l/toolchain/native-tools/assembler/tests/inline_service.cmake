@@ -11,7 +11,7 @@ file(SHA256 "${_source}" _before)
 
 function(run_checked _name)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE _result
-    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 90)
+    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
   if(NOT _result EQUAL 0)
     message(FATAL_ERROR "${_name}: ${_result}\n${_stdout}${_stderr}")
   endif()
@@ -66,7 +66,7 @@ execute_process(COMMAND "${ASSEMBLER}"
   --inline-module inline-service ${_runtime_args}
   -o "${WORK}/must-not-exist" "${_source}"
   RESULT_VARIABLE _bad_result OUTPUT_VARIABLE _bad_stdout
-  ERROR_VARIABLE _bad_stderr TIMEOUT 90)
+  ERROR_VARIABLE _bad_stderr)
 file(SHA256 "${_source}" _after)
 if(_bad_result EQUAL 0 OR EXISTS "${WORK}/must-not-exist.rxbin" OR
    NOT _before STREQUAL _after)

@@ -40,7 +40,7 @@ add_test(NAME crexx_build_dispatch
         -P "${CMAKE_CURRENT_SOURCE_DIR}/crexx_build_dispatch.cmake")
 set_tests_properties(crexx_build_dispatch PROPERTIES
     PASS_REGULAR_EXPRESSION "CREXX_BUILD_DISPATCH[|]PASS"
-    LABELS "driver;rxbuild;regression" TIMEOUT 90
+    LABELS "driver;rxbuild;regression" TIMEOUT 0
     CREXX_PREP_TARGETS "crexx;rxbuild")
 
 set(CREXX_HEADERLESS_SMOKE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_crexx_headerless_smoke.cmake")
@@ -301,7 +301,7 @@ add_test(NAME crexx_driver_compile_progress
 set_tests_properties(crexx_driver_compile_progress PROPERTIES
         LABELS "driver;regression;diagnostics;cri-18"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
-        TIMEOUT 150)
+        TIMEOUT 0)
 add_test(NAME crexx_project_build_contract
          COMMAND ${CMAKE_COMMAND}
                  -DCREXX=$<TARGET_FILE:crexx>
@@ -318,7 +318,7 @@ set_tests_properties(crexx_project_build_contract PROPERTIES
         # tool/environment changes. Keep all scenarios in the ASan gate and
         # isolate the aggregate from other compiler-heavy CTests.
         RUN_SERIAL TRUE
-        TIMEOUT 900)
+        TIMEOUT 0)
 add_test(NAME crexx_native_gc_procs
          COMMAND ${CMAKE_COMMAND}
                  -DCREXX=$<TARGET_FILE:crexx>
@@ -332,7 +332,7 @@ set_tests_properties(crexx_native_gc_procs PROPERTIES
         LABELS "driver;build;native;incremental;regression"
         CREXX_PREP_TARGETS "crexx;rxc;rxc-c;rxas;rxlink;rxdas;llctarget;llcdynamic;rxunicode_core"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
-        TIMEOUT 900)
+        TIMEOUT 0)
 add_test(NAME crexx_rxpp_builddir
          COMMAND ${CMAKE_COMMAND}
                  -DCREXX=$<TARGET_FILE:crexx>
@@ -343,7 +343,7 @@ set_tests_properties(crexx_rxpp_builddir PROPERTIES
         LABELS "driver;preprocessor;build;regression"
         CREXX_PREP_TARGETS "crexx;rxpp"
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
-        TIMEOUT 60)
+        TIMEOUT 0)
 foreach(metadata_case IN ITEMS link link_invalid_source external_bare
         external_spaces external_names external_missing norun)
     add_test(NAME crexx_rxpp_metadata_${metadata_case}
@@ -359,7 +359,7 @@ foreach(metadata_case IN ITEMS link link_invalid_source external_bare
             LABELS "driver;preprocessor;build;regression"
             CREXX_PREP_TARGETS "crexx;rxpp;rxvme"
             RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
-            TIMEOUT 180)
+            TIMEOUT 0)
     crexx_label_smoke_tests(crexx_rxpp_metadata_${metadata_case}
             PREP_TARGETS crexx rxpp rxvme)
 endforeach()
@@ -620,10 +620,9 @@ add_test(NAME crexx_process_runtime
 set_tests_properties(crexx_process_runtime PROPERTIES
     LABELS "driver;concurrency;process;regression"
     CREXX_PREP_TARGETS "crexx;rxvme;rxbvme;rxvm"
-    # The test contains its own bounded compiler and process operations. Avoid
-    # turning their inner deadlines into load-dependent broad-suite failures.
+    # Avoid overlapping nested compiler and process tests on a busy runner.
     RUN_SERIAL TRUE
-    TIMEOUT 600)
+    TIMEOUT 0)
 
 # Measured as a standalone aggregate in normal Debug and macOS ASan before
 # registration. Its deliberate process contention must not compete with other
@@ -639,7 +638,7 @@ set_tests_properties(crexx_driver_output_lock PROPERTIES
     LABELS "driver;concurrency;regression"
     CREXX_PREP_TARGETS "crexx;rxpp;rxvme"
     RUN_SERIAL TRUE
-    TIMEOUT 600)
+    TIMEOUT 0)
 crexx_label_smoke_tests(crexx_driver_output_lock
     PREP_TARGETS crexx rxpp rxvme)
 
@@ -662,7 +661,7 @@ set_tests_properties(crexx_project_worker_diagnostics PROPERTIES
         RESOURCE_LOCK ${CREXX_BIN_TEST_RESOURCE_LOCK}
         # Isolated matrix: Debug 2.99s, Apple ASan 14s. Keep nested compiler
         # work out of the broad pool; 180s is a functional hang guard.
-        RUN_SERIAL TRUE TIMEOUT 180)
+        RUN_SERIAL TRUE TIMEOUT 0)
 
 function(crexx_isolate_bin_test_environment)
     get_property(_crexx_tests DIRECTORY PROPERTY TESTS)

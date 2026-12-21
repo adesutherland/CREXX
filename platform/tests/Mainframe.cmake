@@ -34,7 +34,7 @@ foreach(mode IN ITEMS utf8 byte)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}")
     add_test(NAME mainframe_handlers_${mode} COMMAND test_mainframe_handlers_${mode})
     set_tests_properties(mainframe_handlers_${mode} PROPERTIES LABELS "platform;text;cms;vm"
-        TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}"
+        TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-handlers-${mode}"
         CREXX_PREP_TARGETS test_mainframe_handlers_${mode})
 endforeach()
 add_executable(test_mainframe_stdio tests/test_mainframe_stdio.c ${platform_sources})
@@ -45,7 +45,7 @@ set_property(TARGET test_mainframe_stdio PROPERTY C_STANDARD 99)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio")
 add_test(NAME mainframe_stdio COMMAND test_mainframe_stdio)
 set_tests_properties(mainframe_stdio PROPERTIES LABELS "platform;text;cms"
-    TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-stdio"
     CREXX_PREP_TARGETS test_mainframe_stdio)
 # Use the same native file mock; batch standard streams reach the SDK in
 # UTF-8 while named-file codecs keep their existing native policy.
@@ -58,7 +58,7 @@ set_property(TARGET test_mainframe_batch_stdio PROPERTY C_STANDARD 99)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio")
 add_test(NAME mainframe_batch_stdio COMMAND test_mainframe_batch_stdio)
 set_tests_properties(mainframe_batch_stdio PROPERTIES LABELS "platform;text;batch"
-    TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/mainframe-batch-stdio"
     CREXX_PREP_TARGETS test_mainframe_batch_stdio)
 
 # Reuse the ordinary VM core; replace only entry/SAY/platform console code

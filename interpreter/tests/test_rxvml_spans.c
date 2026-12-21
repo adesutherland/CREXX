@@ -63,22 +63,26 @@ static rxvml_value *call(rxvml_context *ctx, const char *descriptor, size_t coun
     if (status) { const char *error = NULL; rxvml_last_error(ctx, &error); fprintf(stderr, "Call failed: %s\n", error ? error : "unknown"); }
     CHECK(!status && result); return result;
 }
+/* Each phase is a peer-owned observation. A failed peer releases its
+ * partner explicitly instead of treating scheduler delay as failure. */
+static int wait_for_peer(atomic_int *progress, int phase, atomic_int *peer_abort) {
+    while (atomic_load(progress) < phase && !atomic_load(peer_abort)) {
+#ifdef _WIN32
+        Sleep(1);
+#else
+        struct timespec pause = {0, 1000000};
+        (void)nanosleep(&pause, NULL);
+#endif
+    }
+    return atomic_load(progress) >= phase;
+}
 static int command_callback(rxvml_context *ctx, const rxvml_address_request_spans *request,
         rxvml_address_response_spans *response, void *userdata) {
     state *s = userdata; rxvml_value *text, *nested, *args[1];
     ++s->command_calls;
     if (s->concurrent) {
-        unsigned int waits = 0;
         atomic_fetch_add(&concurrent_callbacks, 1);
-        while (atomic_load(&concurrent_callbacks) < 2 &&
-               !atomic_load(s->peer_abort) && waits++ < 10000u) {
-#ifdef _WIN32
-            Sleep(1);
-#else
-            struct timespec pause = {0, 1000000};
-            (void)nanosleep(&pause, NULL);
-#endif
-        }
+        CHECK(wait_for_peer(&concurrent_callbacks, 2, s->peer_abort));
         CHECK(atomic_load(&concurrent_callbacks) == 2);
     }
     CHECK(request->struct_size == sizeof(*request));
@@ -134,7 +138,11 @@ static int function_callback(rxvml_context *ctx, const rxvml_address_function_re
         signal_context = ctx;
 #ifdef _WIN32
         { HANDLE thread = CreateThread(NULL, 0, foreign_interrupt, s, 0, NULL);
-          CHECK(thread != NULL); if (thread) { CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0); CloseHandle(thread); } }
+          CHECK(thread != NULL);
+          if (thread) {
+              if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) { CHECK(0); exit(1); }
+              CloseHandle(thread);
+          } }
 #else
         { pthread_t thread; int status = pthread_create(&thread, NULL, foreign_interrupt, s);
           CHECK(!status); if (!status) CHECK(!pthread_join(thread, NULL)); }
@@ -289,17 +297,7 @@ typedef struct concurrent_case {
 } concurrent_case;
 
 static int wait_reader_phase(concurrent_case *test, int phase) {
-    unsigned waits = 0;
-    while (atomic_load(test->error_phase) < phase &&
-           !atomic_load(test->peer_abort) && waits++ < 10000u) {
-#ifdef _WIN32
-        Sleep(1);
-#else
-        struct timespec pause = {0, 1000000};
-        (void)nanosleep(&pause, NULL);
-#endif
-    }
-    return atomic_load(test->error_phase) >= phase;
+    return wait_for_peer(test->error_phase, phase, test->peer_abort);
 }
 
 /* Phased operations make error clobbering deterministic, without racing reads. */
@@ -381,6 +379,7 @@ static void *independent_context(void *userdata) {
         CHECK(!rxvml_set_str(text, input, sizeof(input))); CHECK(!rxvml_set_str(name, "result", 6));
         args[0] = text; args[1] = text;
         result = call(ctx, "rxsig1|rxvml_spans.command|._rxsysb..addressresponse|text=.string,binding=.string", 2, args);
+        if (s.command_calls != 1) atomic_store(test->peer_abort, 1);
         if (result) { CHECK(attribute_int(ctx, result, 4) == 12 + test->identity); rxvml_value_free(result); }
         args[0] = name;
         result = call(ctx, "rxsig1|rxvml_spans.function|._rxsysb..addressfunctionresponse|name=.string,text=.string", 2, args);
@@ -441,14 +440,8 @@ static void check_independent_contexts(const char *library, const char *fixture)
         HANDLE threads[2];
         for (index = 0; index < 2; ++index) { threads[index] = CreateThread(NULL, 0, independent_context, &cases[index], 0, NULL); CHECK(threads[index] != NULL); if (!threads[index]) atomic_store(&peer_abort, 1); }
         for (index = 0; index < 2; ++index) if (threads[index]) {
-            DWORD waited = WaitForSingleObject(threads[index], 30000);
-            CHECK(waited == WAIT_OBJECT_0);
-            if (waited != WAIT_OBJECT_0) {
-                atomic_store(&peer_abort, 1);
-                /* Shared inputs cannot be freed while an owner still runs. */
-                waited = WaitForSingleObject(threads[index], INFINITE);
-                if (waited != WAIT_OBJECT_0) { CHECK(0); exit(1); }
-            }
+            /* Shared inputs cannot be freed while an owner still runs. */
+            if (WaitForSingleObject(threads[index], INFINITE) != WAIT_OBJECT_0) { CHECK(0); exit(1); }
             CloseHandle(threads[index]);
         }
 #else

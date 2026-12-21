@@ -54,7 +54,7 @@ run_case: procedure = .int
   call policy.set_timeouts(1000, 1000, 1000, 2000, 2000, 5000)
   client = .httpclient.pooled("http://127.0.0.1:" || server.port(), 1, 2, 1024, policy)
   pool = .taskpool.local(1, 2)
-  scope = .taskscope.collectall(pool, 10000)
+  scope = .taskscope.collectall(pool, -1)
   child = scope.submit(task .failure_client(client.to_channel()), .channelvalue.null_value())
   served = server.serve(target, 1)
   completion = child.wait(-1)

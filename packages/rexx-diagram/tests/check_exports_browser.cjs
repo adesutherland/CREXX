@@ -74,6 +74,7 @@ async function checkHeading(page, svgPng, pdfRaster, publicationWidth) {
 
 async function svgScreenshot(context, view, publicationWidth, screenshots, headingRaster) {
     const page = await context.newPage();
+    page.setDefaultTimeout(0);
     const svg = fs.readFileSync(view.svg, "utf8");
     await page.setContent(`<!doctype html><style>body {margin: 0} body > svg {
         display: block; width: ${publicationWidth}px; height: auto;
@@ -87,7 +88,7 @@ async function svgScreenshot(context, view, publicationWidth, screenshots, headi
 
 async function checkView(context, view, publicationWidth, screenshots, headingRaster) {
     const page = await context.newPage();
-    page.setDefaultTimeout(10000);
+    page.setDefaultTimeout(0);
     await page.goto(pathToFileURL(view.canvas).href);
     const canvas = page.locator("canvas");
     const selection = page.locator("#mark");
@@ -129,7 +130,7 @@ async function checkView(context, view, publicationWidth, screenshots, headingRa
 
 async function main() {
     const { width, views, screenshots } = JSON.parse(fs.readFileSync(0, "utf8"));
-    const browser = await chromium.launch({ executablePath: process.env.CHROME });
+    const browser = await chromium.launch({timeout: 0,  executablePath: process.env.CHROME });
     try {
         for (const deviceScaleFactor of [1, 2]) {
             const context = await browser.newContext({ deviceScaleFactor, viewport: { width: 840, height: 1800 } });

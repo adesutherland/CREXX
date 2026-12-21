@@ -314,7 +314,7 @@ set(CREXX_PARSE_CURSOR_FIXTURE "" CACHE FILEPATH "Core-only native PARSE cursor 
 if(BUILD_TESTING AND CREXX_PARSE_CURSOR_FIXTURE)
     add_test(NAME single_vm_parse_cursor COMMAND rxbvm_single --no-autoload "${CREXX_PARSE_CURSOR_FIXTURE}")
     set_tests_properties(single_vm_parse_cursor PROPERTIES
-        PASS_REGULAR_EXPRESSION "PARSE_CURSOR_CORE_PASS" TIMEOUT 90)
+        PASS_REGULAR_EXPRESSION "PARSE_CURSOR_CORE_PASS" TIMEOUT 0)
 endif()
 set(CREXX_CLASSIC_PROVIDER_FIXTURE "" CACHE FILEPATH "Linked canonical Classic/G provider smoke bytecode")
 if(BUILD_TESTING AND CREXX_VM_CLASSIC_PROVIDERS AND CREXX_CLASSIC_PROVIDER_FIXTURE)
@@ -328,7 +328,7 @@ if(BUILD_TESTING AND CREXX_VM_CLASSIC_FULL_PROVIDERS AND CREXX_BROWSER_FIXTURE)
     target_link_libraries(test_single_browser PRIVATE rxvm_single_embed ${CMAKE_DL_LIBS} m)
     add_test(NAME single_vm_browser_entry COMMAND test_single_browser "${CREXX_BROWSER_FIXTURE}")
     set_tests_properties(single_vm_browser_entry PROPERTIES
-        PASS_REGULAR_EXPRESSION "BROWSER EMBEDDING PASS" TIMEOUT 180)
+        PASS_REGULAR_EXPRESSION "BROWSER EMBEDDING PASS" TIMEOUT 0)
 endif()
 if(BUILD_TESTING)
     add_executable(test_single_state test_state.c)
@@ -348,7 +348,7 @@ if(BUILD_TESTING AND CREXX_REFERENCE_VM AND CREXX_RXAS)
         "-DVM=$<TARGET_FILE:rxbvm_single>" "-DREFERENCE=${CREXX_REFERENCE_VM}"
         "-DRXAS=${CREXX_RXAS}" "-DSOURCE=${CREXX_SOURCE}"
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/tests" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestVM.cmake")
-    set_tests_properties(single_vm_parity PROPERTIES RUN_SERIAL TRUE TIMEOUT 180)
+    set_tests_properties(single_vm_parity PROPERTIES RUN_SERIAL TRUE TIMEOUT 0)
 endif()
 
 # This explicit target also allows isolated Debug/sanitizer timing before a

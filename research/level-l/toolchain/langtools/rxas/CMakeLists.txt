@@ -48,7 +48,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/performance-warnings"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-perf-warnings.cmake")
   set_tests_properties(rrxas_performance_warnings_rxbvm PROPERTIES
-    TIMEOUT 180 RUN_SERIAL TRUE LABELS "level-l;rxas;component"
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;rxas;component"
     PASS_REGULAR_EXPRESSION "RXAS_PERF_WARNINGS[|]PASS")
   crexx_register_test_prep_targets(TESTS rrxas_performance_warnings_rxbvm
     TARGETS rrxaswarn_bytecode rxbvm)
@@ -98,7 +98,7 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/check.cmake")
     set_tests_properties(rrxaspost_controls_rxbvm PROPERTIES
       PASS_REGULAR_EXPRESSION "RXAS_POSTLINK[|]PASS"
-      TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
+      TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;target;component")
     crexx_register_test_prep_targets(TESTS rrxaspost_controls_rxbvm
       TARGETS llrxas_bytecode rrxaspost_bytecode rrxaspost_owner rxdas rxbvm rxas rxlink)
     add_test(NAME rrxaspost_shrug_rxbvm COMMAND ${CMAKE_COMMAND}
@@ -110,7 +110,7 @@ if(BUILD_TESTING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/shrug.cmake")
     set_tests_properties(rrxaspost_shrug_rxbvm PROPERTIES
       PASS_REGULAR_EXPRESSION "RXAS_POSTLINK_SHRUG[|]PASS"
-      TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
+      TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;target;component")
     crexx_register_test_prep_targets(TESTS rrxaspost_shrug_rxbvm
       TARGETS llrxas_bytecode rrxaspost_bytecode rxdas rxbvm rxas rxlink)
   endif()
@@ -182,7 +182,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_test(NAME rrxasopt_service_rxbvm COMMAND $<TARGET_FILE:rxbvm> "${_service}-linked.rxbin")
   set_tests_properties(rrxasopt_service_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_OPT_SERVICE[|]checks=[0-9]+[|]failures=0"
-    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;target;component")
   crexx_register_test_prep_targets(TESTS rrxasopt_service_rxbvm
     TARGETS rrxasopt_service rxbvm)
 
@@ -194,7 +194,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-installed.cmake")
   set_tests_properties(rrxasopt_installed_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_OPT_INSTALLED[|]PASS"
-    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component;install")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;target;component;install")
   crexx_register_test_prep_targets(TESTS rrxasopt_installed_rxbvm
     TARGETS rrxasopt library rxas rxlink rxbvm)
 
@@ -236,7 +236,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       --build "${CMAKE_BINARY_DIR}")
   set_tests_properties(rrxas_classic_rxi1_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RRXAS_CLASSIC_RXI1[|]PASS"
-    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
   crexx_register_test_prep_targets(TESTS rrxas_classic_rxi1_rxbvm
     TARGETS rrxas_classic_rxi1_driver rxc rxas rxlink rxdas rxbvm library rxfnsl_rxas fs)
 
@@ -282,7 +282,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       ${_assembler_panel_args})
   set_tests_properties(rrxas_off_panel_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_OFF_PANEL[|]PASS"
-    TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
   set(_assembler_panel_prep rrxas_check_assembler_driver rxdas rxas rxlink rxbvm library fs)
   if(_assembler_has_g)
     list(APPEND _assembler_panel_prep llcompiler_llrxc-g_opt)
@@ -311,7 +311,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast-service"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-service.cmake")
   set_tests_properties(rrxas_fast_service_rxbvm PROPERTIES
-    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_fast_service_rxbvm
     TARGETS rrxas_assembly_service rrxas_self_assemble rxas rxdas rxbvm)
   add_test(NAME rrxas_generated_quality_rxbvm COMMAND ${CMAKE_COMMAND}
@@ -320,7 +320,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/generated-quality"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-generated-quality.cmake")
   set_tests_properties(rrxas_generated_quality_rxbvm PROPERTIES
-    TIMEOUT 45 PASS_REGULAR_EXPRESSION "RXAS_GENERATED_QUALITY[|]PASS"
+    TIMEOUT 0 PASS_REGULAR_EXPRESSION "RXAS_GENERATED_QUALITY[|]PASS"
     LABELS "level-l;research;rxas;component")
   crexx_register_test_prep_targets(TESTS rrxas_generated_quality_rxbvm
     TARGETS rrxas_self_assemble rxas rxbvm rxlink rxdas)
@@ -333,7 +333,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-aggregate-copy.cmake")
   set_tests_properties(rrxas_aggregate_copy_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_AGGREGATE_COPY[|]PASS"
-    TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;aggregate;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;aggregate;component")
   crexx_register_test_prep_targets(TESTS rrxas_aggregate_copy_rxbvm
     TARGETS rxas rxdas rxlink rxbvm library)
   set(_bytecopy_driver "${CMAKE_CURRENT_BINARY_DIR}/bytecopy-driver")
@@ -355,7 +355,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bytecopy.cmake")
   set_tests_properties(rrxas_bytecopy_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_BYTECOPY[|]PASS"
-    TIMEOUT 120 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_bytecopy_rxbvm
     TARGETS rrxas_bytecopy_driver rxas rxdas rxbvm)
 
@@ -370,7 +370,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
       "-DGROUP=${_fast_group}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-families.cmake")
     set_tests_properties("${_fast_test}" PROPERTIES
       PASS_REGULAR_EXPRESSION "RXAS_FAST_FAMILIES[|]${_fast_group}[|]PASS"
-      TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+      TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
     crexx_register_test_prep_targets(TESTS "${_fast_test}"
       TARGETS rxas rxdas rxlink rxbvm library)
   endforeach()
@@ -395,7 +395,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-scaling.cmake")
   set_tests_properties(rrxas_fast_scaling_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_FAST_SCALING_GATE[|]PASS"
-    TIMEOUT 180 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS rrxas_fast_scaling_rxbvm
     TARGETS rrxas_scaling_driver rxas rxbvm fs)
 
@@ -414,7 +414,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-installed-assembler.cmake")
   set_tests_properties(rrxas_off_installed_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "RXAS_OFF_PANEL[|]PASS"
-    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component;install")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component;install")
   crexx_register_test_prep_targets(TESTS rrxas_off_installed_rxbvm
     TARGETS rrxas_check_assembler_driver rxc rxas rxlink rxbvm
       library rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute

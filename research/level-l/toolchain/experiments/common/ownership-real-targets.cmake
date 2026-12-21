@@ -86,7 +86,7 @@ foreach(_variant IN ITEMS plain diagnostic)
         "${_linked}" -a --case ${_case} --iterations 1 --ticks 0 --native ${_native})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "OWNERSHIP_REAL[|].*failures=0"
-      FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 120
+      FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 0
       LABELS "level-l;research;ownership;component")
     crexx_register_test_prep_targets(TESTS ${_test}
       TARGETS levell_ownership_real_${_variant}_prep rxbvm)

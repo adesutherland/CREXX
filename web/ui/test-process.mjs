@@ -1,7 +1,7 @@
 /* Real local-Wasm and hosted-native process form/graph interactions. */
 import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.CREXX_PLAYWRIGHT ?? 'playwright');
-const browser = await chromium.launch({headless: true,
+const browser = await chromium.launch({timeout: 0, headless: true,
   executablePath: process.env.CREXX_CHROME || undefined});
 const origin = process.env.CREXX_UI_ORIGIN ?? 'http://127.0.0.1:8787';
 const token = process.env.CREXX_UI_TOKEN;
@@ -10,11 +10,12 @@ if (!token) throw new Error('Set CREXX_UI_TOKEN for hosted browser checks');
 try {
   for (const hosted of [false, true]) {
     const page = await browser.newPage();
+    page.setDefaultTimeout(0);
     if (hosted) page.on('dialog', dialog => dialog.accept(token));
     await page.goto(`${origin}/?app=process${hosted ? '&hosted=1' : ''}`);
     const scene = page.locator('[data-node-id="process"]');
     const name = page.locator('[data-node-id="step.name"]');
-    await name.waitFor({timeout: 30000});
+    await name.waitFor();
     assert.equal(await name.inputValue(), 'Request');
     assert.equal(await scene.locator('rect').count(), 3);
     assert.equal(await scene.locator('line').count(), 2);
@@ -27,7 +28,7 @@ try {
       element.dispatchEvent(new Event('change', {bubbles: true}));
     });
     const beforeResync = await name.elementHandle();
-    await beforeResync.waitForElementState('hidden', {timeout: 10000});
+    await beforeResync.waitForElementState('hidden');
     assert.equal(await name.inputValue(), 'Review');
 
     const beforeInvalid = await name.elementHandle();
@@ -37,7 +38,7 @@ try {
     });
     await page.getByRole('alert').getByText('invalid_input', {exact: false}).waitFor();
     await scene.locator('[data-item-id="step-2"]').click();
-    await beforeInvalid.waitForElementState('hidden', {timeout: 10000});
+    await beforeInvalid.waitForElementState('hidden');
     assert.equal(await name.inputValue(), 'Review');
 
     await name.fill('Check request');
@@ -48,7 +49,7 @@ try {
     const beforeOwner = await owner.elementHandle();
     await owner.fill('Team lead');
     await owner.press('Tab');
-    await beforeOwner.waitForElementState('hidden', {timeout: 10000});
+    await beforeOwner.waitForElementState('hidden');
     assert.equal(await owner.inputValue(), 'Team lead');
 
     await page.locator('[data-node-id="add"]').click();

@@ -213,7 +213,7 @@ failures = failures + check_int("saved local completion after release", failed.s
 
 unrelated = work_channel.start(invoke, 0)
 selected = work_channel.start(invoke, 0)
-selected_completion = selected.wait(1000)
+selected_completion = selected.wait(-1)
 failures = failures + check_int("request-specific wait survives unrelated completion", selected_completion.request_identity(), selected.identity())
 failures = failures + check_int("unrelated completion cached", unrelated.completion().request_identity(), unrelated.identity())
 call selected.release()

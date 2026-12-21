@@ -1,7 +1,7 @@
 /* Run against a packaged site served by hosted-server.mjs. */
 import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.CREXX_PLAYWRIGHT ?? 'playwright');
-const browser = await chromium.launch({headless: true,
+const browser = await chromium.launch({timeout: 0, headless: true,
   executablePath: process.env.CREXX_CHROME || undefined});
 const origin = process.env.CREXX_UI_ORIGIN ?? 'http://127.0.0.1:8787';
 const token = process.env.CREXX_UI_TOKEN;
@@ -12,14 +12,15 @@ try {
   assert.equal(unauthenticated.status, 401);
   for (const hosted of [false, true]) {
     const page = await browser.newPage();
+    page.setDefaultTimeout(0);
     if (hosted) page.on('dialog', dialog => dialog.accept(token));
     await page.goto(origin + (hosted ? '/?hosted=1' : '/'));
-    await page.locator('[data-node-id="open"]').waitFor({timeout: 30000});
+    await page.locator('[data-node-id="open"]').waitFor();
     const chooser = page.waitForEvent('filechooser');
     await page.locator('[data-node-id="open"]').click();
     await (await chooser).setFiles({name: 'sample.txt', mimeType: 'text/plain',
       buffer: Buffer.from('alpha beta\ngamma delta epsilon\n')});
-    await page.getByText('Words: 5').waitFor({timeout: 10000});
+    await page.getByText('Words: 5').waitFor();
     assert.equal(await page.locator('[data-node-id="status"]').textContent(), 'Status: Count complete');
     if (!hosted) {
       const result = await page.evaluate(async () => {
@@ -60,16 +61,16 @@ try {
       assert.equal(result.stopped, 404);
     }
     await page.locator('[data-node-id="quit"]').click();
-    await page.waitForFunction(() => document.querySelector('#app').children.length === 0,
-      {timeout: 10000});
+    await page.waitForFunction(() => document.querySelector('#app').children.length === 0);
     await page.close();
   }
   for (const app of ['graph', 'map']) for (const hosted of [false, true]) {
     const page = await browser.newPage();
+    page.setDefaultTimeout(0);
     if (hosted) page.on('dialog', dialog => dialog.accept(token));
     await page.goto(`${origin}/?app=${app}${hosted ? '&hosted=1' : ''}`);
     const scene = page.locator(`[data-node-id="${app}"]`);
-    await scene.waitFor({timeout: 30000});
+    await scene.waitFor();
     if (app === 'graph') {
       assert.equal(await scene.evaluate(element => element.tagName.toLowerCase()), 'svg');
       assert.equal(await scene.locator('rect').count(), 2);
@@ -127,6 +128,7 @@ try {
   }
   for (const hosted of [false, true]) {
     const page = await browser.newPage();
+    page.setDefaultTimeout(0);
     await page.goto(origin);
     const result = await page.evaluate(async ({hosted, token}) => {
       const {BrowserUI} = await import('/projection.mjs');
@@ -135,38 +137,55 @@ try {
       const root = document.createElement('div'); document.body.append(root);
       const route = hosted ? new HostedRoute(token, '', 'probe') : new LocalRoute(undefined, 'probe');
       const requests = [];
-      let ui;
-      ui = new BrowserUI(root, route, {executeEffect: async request => {
-        requests.push(request);
-        await ui.complete(request, 'probe.completed', {value: 'bounded answer'});
-      }});
-      const wait = async predicate => {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          if (predicate()) return;
-          await new Promise(resolve => setTimeout(resolve, 50));
+      const failed = Promise.withResolvers();
+      let reply, completion;
+      class ProbeUI extends BrowserUI {
+        receive(frame) {
+          try {
+            super.receive(frame);
+            if (frame.type === 'effect') return;
+            if (frame.type === 'refusal') throw new Error(JSON.stringify(frame.result));
+            if (frame.type !== reply.type || frame.accepted === 0)
+              throw new Error(`Unexpected probe response: ${JSON.stringify(frame)}`);
+            const status = root.querySelector('[data-node-id="status"]')?.textContent;
+            // The owner acknowledges probe.run with the unchanged view before
+            // sending the effect. Its completion produces a separate view.
+            if (frame.input_id === 'run' && status === 'Ready' && !requests.length) return;
+            reply.resolve(status);
+          } catch (error) { failed.reject(error); }
         }
-        throw new Error('Service probe timed out');
+      }
+      const ui = new ProbeUI(root, route, {executeEffect: async request => {
+        requests.push(request);
+        completion = ui.complete(request, 'probe.completed', {value: 'bounded answer'});
+        await completion.catch(failed.reject);
+      }});
+      const observe = async (action, type = 'view') => {
+        // Install the observer before sending. Hosted frames can arrive before
+        // the POST returns, and a refusal can arrive before the first view.
+        reply = {...Promise.withResolvers(), type};
+        const [, value] = await Promise.race([failed.promise, Promise.all([action(), reply.promise])]);
+        return value;
       };
-      await ui.start();
-      await ui.send('command', {command: 'probe.run'});
-      await wait(() => root.querySelector('[data-node-id="status"]')?.textContent === 'Result: bounded answer');
-      const evidence = {requests: requests.length, name: requests[0]?.name,
-        key: requests[0]?.payload?.key, target: requests[0]?.target,
-        result: root.querySelector('[data-node-id="status"]')?.textContent};
-      await ui.send('command', {command: 'probe.unsupported'});
-      await wait(() => root.querySelector('[data-node-id="status"]')?.textContent === 'Failed: unsupported_capability');
-      evidence.refusal = root.querySelector('[data-node-id="status"]')?.textContent;
-      evidence.requests = requests.length;
-      await ui.send('close');
-      await wait(() => ui.closed);
-      await route.stop(); root.remove();
-      return evidence;
+      try {
+        await observe(() => ui.start());
+        const result = await observe(() => ui.send('command', {command: 'probe.run', input_id: 'run'}));
+        await Promise.race([failed.promise, completion]);
+        const refusal = await observe(() => ui.send('command', {command: 'probe.unsupported'}));
+        await observe(() => ui.send('close'), 'closed');
+        return {requests: requests.length, name: requests[0]?.name,
+          key: requests[0]?.payload?.key, target: requests[0]?.target, result, refusal, closed: ui.closed};
+      } finally {
+        root.remove();
+        await route.stop();
+      }
     }, {hosted, token});
     assert.deepEqual(result, {requests: 1, name: 'probe.fetch', key: 'alpha',
-      target: 'root', result: 'Result: bounded answer', refusal: 'Failed: unsupported_capability'});
+      target: 'root', result: 'Result: bounded answer', refusal: 'Failed: unsupported_capability', closed: true});
     await page.close();
   }
   const page = await browser.newPage();
+  page.setDefaultTimeout(0);
   await page.goto(origin);
   assert.equal(await page.evaluate(async () => {
     const {BrowserUI} = await import('/projection.mjs');

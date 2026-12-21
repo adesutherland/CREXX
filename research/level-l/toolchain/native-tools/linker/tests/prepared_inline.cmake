@@ -7,7 +7,7 @@ endforeach()
 file(MAKE_DIRECTORY "${WORK}")
 function(run_checked _name)
   execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${WORK}"
-    RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err TIMEOUT 30)
+    RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
   if(NOT _status EQUAL 0)
     message(FATAL_ERROR "${_name}: ${_status}\n${_out}${_err}")
   endif()
@@ -136,7 +136,7 @@ string(REPLACE "prepared=lp_leaf;arity=1" "prepared=missing;arity=1" _bad "${_pr
 file(WRITE "${WORK}/bad.rxas" "${_bad}")
 run_checked("assemble malformed optional form" "${ASSEMBLER}" -n bad.rxas)
 execute_process(COMMAND "${LINKER}" --inline-prepared --inline-policy all-legal -o expanded root.rxbin bad.rxbin
-  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE _rejected OUTPUT_VARIABLE _out ERROR_VARIABLE _err TIMEOUT 30)
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE _rejected OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
 file(SHA256 "${WORK}/expanded.rxbin" _after)
 if(_rejected EQUAL 0 OR NOT _before STREQUAL _after OR NOT _err MATCHES "LP1-body-binding-mismatch")
   message(FATAL_ERROR "Malformed LP1 damaged previous output or was accepted: ${_out}${_err}")

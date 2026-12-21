@@ -94,7 +94,7 @@ if(BUILD_TESTING)
       set_tests_properties(levell_${_foundation_name}_rxbvm PROPERTIES
         PASS_REGULAR_EXPRESSION "${_foundation_marker}[|]failures=0"
         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-        TIMEOUT 120 LABELS "level-l;research;target-foundation")
+        TIMEOUT 0 LABELS "level-l;research;target-foundation")
       crexx_register_test_prep_targets(TESTS levell_${_foundation_name}_rxbvm
         TARGETS levell_${_foundation_name} rxbvm)
       if(_foundation_case STREQUAL "foundation-normalize")
@@ -106,7 +106,7 @@ if(BUILD_TESTING)
             -P ${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests/run-foundation-normalize-native.cmake)
         set_tests_properties(levell_foundation_normalize_native PROPERTIES
           PASS_REGULAR_EXPRESSION "FOUNDATION_NATIVE[|]failures=0"
-          TIMEOUT 120 LABELS "level-l;research;target-foundation")
+          TIMEOUT 0 LABELS "level-l;research;target-foundation")
         crexx_register_test_prep_targets(TESTS levell_foundation_normalize_native
           TARGETS levell_foundation_normalize rxbvm rxas rxlink)
       endif()

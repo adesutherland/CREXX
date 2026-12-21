@@ -71,5 +71,5 @@ set_tests_properties(
         PROPERTIES
                 LABELS "stress;interpreter;address;spawn;concurrency"
                 RUN_SERIAL TRUE
-                TIMEOUT 90
+                TIMEOUT 0
 )

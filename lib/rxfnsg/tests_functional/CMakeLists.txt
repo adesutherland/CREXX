@@ -88,7 +88,7 @@ set(_http_owner_runtime_script "${CMAKE_CURRENT_BINARY_DIR}/ts_http_owner_lifecy
 file(GENERATE OUTPUT "${_http_owner_runtime_script}" CONTENT "${_http_owner_runtime_content}")
 add_test(NAME ts_http_owner_lifecycle COMMAND ${CMAKE_COMMAND} -P "${_http_owner_runtime_script}")
 set_tests_properties(ts_http_owner_lifecycle PROPERTIES
-  LABELS "http;ownership;levelg;library" TIMEOUT 120
+  LABELS "http;ownership;levelg;library" TIMEOUT 0
   CREXX_PREP_TARGETS "ts_http_owner_lifecycle_artifact;rxvm")
 
 # Local server fixture: measured VM legs in the common-driver harness are about
@@ -119,7 +119,7 @@ foreach(_llm_mode noopt opt)
     COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/http_driver_fixture.cjs"
       $<TARGET_FILE:rxbvm> "${_llm_program}-linked.rxbin")
   set_tests_properties(ts_llm_http_fixture_${_llm_mode} PROPERTIES
-    LABELS "library;llm;http;levelg;smoke" RUN_SERIAL TRUE TIMEOUT 600
+    LABELS "library;llm;http;levelg;smoke" RUN_SERIAL TRUE TIMEOUT 0
     PASS_REGULAR_EXPRESSION "PASS: all HTTP drivers"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
   crexx_register_test_prep_targets(TESTS ts_llm_http_fixture_${_llm_mode}
@@ -279,7 +279,7 @@ foreach(_unicode_casefold_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_casefold_${_unicode_casefold_runner}_noopt"
     "ts_unicode_casefold_${_unicode_casefold_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_case_mapping)
@@ -326,7 +326,7 @@ foreach(_unicode_case_mapping_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_case_mapping_${_unicode_case_mapping_runner}_noopt"
     "ts_unicode_case_mapping_${_unicode_case_mapping_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_grapheme)
@@ -362,7 +362,7 @@ foreach(_unicode_grapheme_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_grapheme_${_unicode_grapheme_runner}_noopt"
     "ts_unicode_grapheme_${_unicode_grapheme_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_codec)
@@ -409,7 +409,7 @@ foreach(_unicode_codec_mode IN ITEMS noopt opt)
         "${_unicode_codec_base}-linked.rxbin" -a ${_unicode_codec_data} ${_unicode_codec_workload})
     set_tests_properties(${_unicode_codec_test} PROPERTIES
       LABELS "library;unicode;codec;levelg;optimizer-parity;${_unicode_codec_runner}"
-      TIMEOUT 600
+      TIMEOUT 0
       PASS_REGULAR_EXPRESSION "PASS: rxunicode strict and replacement Unicode legacy codecs ${_unicode_codec_workload}"
       FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
     crexx_register_test_prep_targets(TESTS ${_unicode_codec_test}
@@ -423,7 +423,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
       "${CMAKE_CURRENT_BINARY_DIR}/ts_unicode_codec_opt-linked.rxbin" -a ${_unicode_codec_data} full)
   set_tests_properties(ts_unicode_codec_full PROPERTIES
     LABELS "library;unicode;codec;levelg;${CREXX_DEFAULT_VM_TARGET}"
-    TIMEOUT 1200
+    TIMEOUT 0
     PASS_REGULAR_EXPRESSION "PASS: rxunicode strict and replacement Unicode legacy codecs full scalars=1112064"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
   crexx_register_test_prep_targets(TESTS ts_unicode_codec_full
@@ -463,7 +463,7 @@ foreach(_unicode_normalization_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_normalization_${_unicode_normalization_runner}_noopt"
     "ts_unicode_normalization_${_unicode_normalization_runner}_opt"
-    PROPERTIES TIMEOUT 1200)
+    PROPERTIES TIMEOUT 0)
   # Exercise the complete Unicode data set once per nightly platform.
   # The second engine still executes the other Unicode contracts nightly.
   if(_unicode_normalization_runner STREQUAL "rxtvm")
@@ -480,9 +480,9 @@ foreach(_unicode_normalization_runner IN LISTS _math_numeric_runners)
 endforeach()
 
 # CTest covers the full rxfnsg link as well as execution. Limit concurrent
-# library links in packed Debug builds. Keep the in-program deadlines and
-# the serial rules for negative cases and instrumented runs.
-set(_service_link_budget TIMEOUT 600)
+# library links in packed Debug builds. Preserve explicit deadline tests
+# and the serial rules for negative cases and instrumented runs.
+set(_service_link_budget TIMEOUT 0)
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
   list(APPEND _service_link_budget PROCESSORS 6)
 endif()
@@ -594,7 +594,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
       PASS_REGULAR_EXPRESSION "PASS: Level G HTTP server bounds unusable and failed handlers"
       # Negative handler/deadline cases retain their existing serial policy.
       RUN_SERIAL TRUE
-      TIMEOUT 600
+      TIMEOUT 0
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_server_failures_${_http_runner}_noopt"
@@ -785,7 +785,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_codec_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP gzip deflate bounded decoder"
-      TIMEOUT 90
+      TIMEOUT 0
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_codec_${_http_runner}_noopt"

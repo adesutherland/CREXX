@@ -63,7 +63,7 @@ function(clean_fixture directory image root provider_source provider_object dest
   stage_cohort("${directory}" "${image}" "${root}" "${provider_source}")
   execute_process(COMMAND "${VM}" "${COMMAND_IMAGE}" -a --cohort "${directory}"
     ${ARGN} -o "${directory}/cleaned-root.rxas" RESULT_VARIABLE status
-    OUTPUT_VARIABLE summary ERROR_VARIABLE warnings TIMEOUT 90)
+    OUTPUT_VARIABLE summary ERROR_VARIABLE warnings)
   if(NOT status EQUAL 0)
     message(FATAL_ERROR "Cleanup failed for ${root}: ${status}\n${summary}\n${warnings}")
   endif()

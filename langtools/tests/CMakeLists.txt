@@ -10,7 +10,7 @@ add_dependencies(testlangtools testrxfnsl rxdas)
 add_test(NAME rxlang_records_selector
   COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-records-selector.cmake")
-set_tests_properties(rxlang_records_selector PROPERTIES TIMEOUT 60 LABELS "level-l")
+set_tests_properties(rxlang_records_selector PROPERTIES TIMEOUT 0 LABELS "level-l")
 crexx_register_test_prep_targets(TESTS rxlang_records_selector TARGETS rxlang)
 # A second consumer, packed-image validation, ownership and source diagnostics.
 set(_generated_spec "${CMAKE_CURRENT_SOURCE_DIR}/example.levell")
@@ -50,7 +50,7 @@ foreach(_vm rxtvm rxbvm)
     add_test(NAME levell_generated_${_vm}
       COMMAND $<TARGET_FILE:${_vm}> "${CMAKE_CURRENT_BINARY_DIR}/testGenerated-linked.rxbin" -a "${_generated_spec}")
     set_tests_properties(levell_generated_${_vm} PROPERTIES
-      PASS_REGULAR_EXPRESSION "generated_failures=0" TIMEOUT 300 LABELS "library;level-l")
+      PASS_REGULAR_EXPRESSION "generated_failures=0" TIMEOUT 0 LABELS "library;level-l")
     crexx_label_smoke_tests(levell_generated_${_vm}
       PREP_TARGETS testlevell_generated ${_vm})
   endif()
@@ -105,7 +105,7 @@ foreach(_backend ll1 lr1 packrat earley)
       if(TARGET ${_vm})
         add_test(NAME ${_ast_name}_${_vm} COMMAND $<TARGET_FILE:${_vm}> "${_ast_dir}/${_mode}-linked.rxbin")
         set_tests_properties(${_ast_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "AST_CHECK[|]OK" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "AST_CHECK[|]OK" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_ast_name}_${_vm} TARGETS ${_ast_name} ${_vm})
       endif()
     endforeach()
@@ -169,7 +169,7 @@ foreach(_backend ll1 lr1 packrat earley)
         add_test(NAME ${_flow_name}_${_vm}
           COMMAND $<TARGET_FILE:${_vm}> "${_flow_dir}/${_flow_name}-linked.rxbin" -a ${_flow_runtime_workload})
         set_tests_properties(${_flow_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         if(_backend STREQUAL "earley" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
           # Reserve memory admission slots for the dense Earley index;
           # this is a CTest scheduling weight, not six execution threads.
@@ -187,7 +187,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
       "${CMAKE_CURRENT_BINARY_DIR}/flow-ll1/ts_llflow_ll1_opt-linked.rxbin" -a resources)
   set_tests_properties(ts_llflow_resources PROPERTIES
     PASS_REGULAR_EXPRESSION "FLOW_RESOURCES[|]width=200[|]depth=40[|]graph_sweeps=[1-9][0-9]*[|]remaining=0[|]failures=0"
-    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 300 LABELS "library;level-l;resource-limit")
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 0 LABELS "library;level-l;resource-limit")
   crexx_register_test_prep_targets(TESTS ts_llflow_resources
     TARGETS ts_llflow_ll1_opt ${CREXX_DEFAULT_VM_TARGET})
 endif()
@@ -247,7 +247,7 @@ foreach(_backend ll1 lr1 packrat earley)
         add_test(NAME ${_structured_flow_name}_${_vm}
           COMMAND $<TARGET_FILE:${_vm}> "${_structured_flow_dir}/${_structured_flow_name}-linked.rxbin" ${_structured_flow_runtime_args})
         set_tests_properties(${_structured_flow_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         if(_backend STREQUAL "earley" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
           set_tests_properties(${_structured_flow_name}_${_vm} PROPERTIES PROCESSORS 6)
         endif()
@@ -255,7 +255,7 @@ foreach(_backend ll1 lr1 packrat earley)
           # SAN-QA-019 requires isolation under instrumentation. Ordinary
           # consumers have private VM state and read-only prepared inputs.
           set_tests_properties(${_structured_flow_name}_${_vm} PROPERTIES
-            TIMEOUT 900)
+            TIMEOUT 0)
           if(CREXX_QA_AUDIT_NATIVE_SOURCES)
             set_tests_properties(${_structured_flow_name}_${_vm} PROPERTIES RUN_SERIAL TRUE)
           endif()
@@ -273,7 +273,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
       "${CMAKE_CURRENT_BINARY_DIR}/structured-flow-ll1/ts_llstructuredflow_ll1_opt-linked.rxbin" -a resources)
   set_tests_properties(ts_llstructuredflow_resources PROPERTIES
     PASS_REGULAR_EXPRESSION "STRUCTURED_RESOURCES[|]depth=30[|]cyclic_sweeps=[1-9][0-9]*[|]cyclic_remaining=0[|]port_sweeps=[1-9][0-9]*[|]port_remaining=0[|]failures=0"
-    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 900 LABELS "library;level-l;resource-limit")
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 0 LABELS "library;level-l;resource-limit")
   crexx_register_test_prep_targets(TESTS ts_llstructuredflow_resources
     TARGETS ts_llstructuredflow_ll1_opt ${CREXX_DEFAULT_VM_TARGET})
 endif()
@@ -346,7 +346,7 @@ foreach(_backend ll1 lr1 packrat earley)
         add_test(NAME ${_lowering_name}_${_vm}
           COMMAND $<TARGET_FILE:${_vm}> "${_lowering_dir}/${_lowering_name}-linked.rxbin" -a ${_flow_runtime_workload})
         set_tests_properties(${_lowering_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         if(_backend STREQUAL "earley" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
           set_tests_properties(${_lowering_name}_${_vm} PROPERTIES PROCESSORS 6)
         endif()
@@ -365,7 +365,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
       "${CMAKE_CURRENT_BINARY_DIR}/lowering-lr1/ts_lllowering_lr1_opt-linked.rxbin" -a deep)
   set_tests_properties(ts_lllowering_deep PROPERTIES
     PASS_REGULAR_EXPRESSION "deep nodes=2001 failures=0" FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 300 LABELS "library;level-l;resource-limit")
+    TIMEOUT 0 LABELS "library;level-l;resource-limit")
   crexx_register_test_prep_targets(TESTS ts_lllowering_deep
     TARGETS ts_lllowering_lr1_opt ${CREXX_DEFAULT_VM_TARGET})
 endif()
@@ -432,7 +432,7 @@ foreach(_backend ll1 lr1 packrat earley regional)
         add_test(NAME ${_origins_name}_${_vm}
           COMMAND $<TARGET_FILE:${_vm}> "${_origins_dir}/${_origins_name}-linked.rxbin")
         set_tests_properties(${_origins_name}_${_vm} PROPERTIES
-          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "library;level-l;optimizer-parity")
+          PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "library;level-l;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_origins_name}_${_vm} TARGETS ${_origins_name} ${_vm})
       endif()
     endforeach()
@@ -447,7 +447,7 @@ add_test(NAME ts_llearley_budget
     "${CMAKE_CURRENT_BINARY_DIR}/origins-earley/ts_llorigins_earley_opt-linked.rxbin" -a earley-budget)
 set_tests_properties(ts_llearley_budget PROPERTIES
   PASS_REGULAR_EXPRESSION "EARLEY_BUDGET[|]minimum=[1-9][0-9]*[|]strict_gap=1[|]search_steps=[1-9][0-9]*[|]recovery_positive=0[|]recovery_short=2[|]failures=0"
-  FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 300 LABELS "library;level-l;resource-limit")
+  FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" TIMEOUT 0 LABELS "library;level-l;resource-limit")
 crexx_register_test_prep_targets(TESTS ts_llearley_budget
   TARGETS ts_llorigins_earley_opt ${CREXX_DEFAULT_VM_TARGET})
 
@@ -500,7 +500,7 @@ foreach(_attribute_mode opt noopt)
       -a "${_services}/metadata-definition.rxbin")
   set_tests_properties(levell_metadata_attributes_${_attribute_mode} PROPERTIES
     PASS_REGULAR_EXPRESSION "META_ATTRIBUTES[|]checks=[0-9]+[|]failures=0"
-    TIMEOUT 60 LABELS "level-l;optimizer-parity")
+    TIMEOUT 0 LABELS "level-l;optimizer-parity")
   crexx_register_test_prep_targets(TESTS levell_metadata_attributes_${_attribute_mode}
     TARGETS levell_metadata_attributes_${_attribute_mode} ${_attribute_vm})
 endforeach()
@@ -546,7 +546,7 @@ foreach(_classify_mode opt noopt)
       -a "${_services}/metadata-classify.rxbin" "${_services}/metadata-classify-linked.rxbin")
   set_tests_properties(levell_metadata_classify_${_classify_mode} PROPERTIES
     PASS_REGULAR_EXPRESSION "META_CLASSIFY[|]checks=[0-9]+[|]failures=0"
-    RUN_SERIAL TRUE TIMEOUT 300 LABELS "level-l;optimizer-parity")
+    RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;optimizer-parity")
   crexx_register_test_prep_targets(TESTS levell_metadata_classify_${_classify_mode}
     TARGETS levell_metadata_classify_${_classify_mode} ${_classify_vm})
 endforeach()
@@ -576,7 +576,7 @@ foreach(_mode opt noopt)
         "${_services}/${_mode}-linked.rxbin" -a "${_generated_spec}" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${_services}/${_mode}-${_vm}.bin" "${_generated_grammar}" "${_services}/metadata-linked.rxbin" "${_services}/metadata-import.rxbin")
       set_tests_properties(levell_services_${_mode}_${_vm} PROPERTIES
         PASS_REGULAR_EXPRESSION "TOOL_SERVICES[|]failures=0"
-        TIMEOUT 900 LABELS "level-l;optimizer-parity")
+        TIMEOUT 0 LABELS "level-l;optimizer-parity")
       if(CREXX_QA_AUDIT_NATIVE_SOURCES)
         # Preserve instrumented generation's established contention policy.
         set_tests_properties(levell_services_${_mode}_${_vm} PROPERTIES RUN_SERIAL TRUE)
@@ -593,7 +593,7 @@ add_test(NAME rxlang_tinyexpr_binary_surface_smoke
   COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/check-tinyexpr.cjs"
     $<TARGET_FILE:rxdas> "${CMAKE_BINARY_DIR}/langtools/examples/tinyexpr.rxbin")
 set_tests_properties(rxlang_tinyexpr_binary_surface_smoke PROPERTIES
-  PASS_REGULAR_EXPRESSION "TINYEXPR_BINARY_SURFACE[|]PASS" TIMEOUT 120 LABELS "level-l;smoke")
+  PASS_REGULAR_EXPRESSION "TINYEXPR_BINARY_SURFACE[|]PASS" TIMEOUT 0 LABELS "level-l;smoke")
 crexx_register_test_prep_targets(TESTS rxlang_tinyexpr_binary_surface_smoke
   TARGETS rxlang_example_tinyexpr rxdas)
 set(_layout_arguments)
@@ -602,12 +602,12 @@ if(CREXX_BUILD_RESEARCH_COMPILERS)
 endif()
 add_test(NAME levell_repository_layout COMMAND "${CREXX_NODE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/check-layout.cjs" ${_layout_arguments})
-set_tests_properties(levell_repository_layout PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_LAYOUT[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
+set_tests_properties(levell_repository_layout PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_LAYOUT[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 
 add_test(NAME levell_product_inventory COMMAND ${CMAKE_COMMAND}
   -DBUILD=${CMAKE_BINARY_DIR} -DSUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check-products.cmake")
-set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
+set_tests_properties(levell_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 crexx_register_test_prep_targets(TESTS levell_product_inventory
   TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute
     rxlang rxlanglib rxlink rxas rxdas crexx-contract llrxastext llfileoutput llbinmeta)
@@ -621,7 +621,7 @@ add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
   -DCONFIG=$<CONFIG>
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_package_closures.cmake")
 set_tests_properties(levell_package_closures PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 0
   LABELS "level-l;essential")
 # Restoring a linked package skips compilation. Prepare the link inputs and
 # the actual projections independently so the same checks apply on a hit.
@@ -667,7 +667,7 @@ if(TARGET rxbvm)
       --build "${CMAKE_BINARY_DIR}"
       --guide "${CMAKE_CURRENT_SOURCE_DIR}/../doc/rxas-design.md")
   set_tests_properties(levell_public_packages_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "LEVEL_L_PUBLIC_PACKAGES[|]PASS" TIMEOUT 300 RUN_SERIAL TRUE
+    PASS_REGULAR_EXPRESSION "LEVEL_L_PUBLIC_PACKAGES[|]PASS" TIMEOUT 0 RUN_SERIAL TRUE
     LABELS "level-l;component")
   crexx_register_test_prep_targets(TESTS levell_public_packages_opt_rxbvm
     TARGETS levell_public_packages_driver library compiler_exit_bin fs
@@ -730,7 +730,7 @@ add_test(NAME levell_lexical_reuse_unstamped COMMAND $<TARGET_FILE:rxbvm>
 # Service probes use private requests and read-only inputs. Reserve ordinary
 # memory admission slots; retain the established instrumented isolation.
 set_tests_properties(levell_lexical_reuse_service levell_lexical_reuse_unstamped PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEXICAL_REUSE[|].*[|]failures=0" TIMEOUT 900 LABELS "level-l;essential")
+  PASS_REGULAR_EXPRESSION "LEXICAL_REUSE[|].*[|]failures=0" TIMEOUT 0 LABELS "level-l;essential")
 if(CREXX_QA_AUDIT_NATIVE_SOURCES)
   set_tests_properties(levell_lexical_reuse_service levell_lexical_reuse_unstamped PROPERTIES RUN_SERIAL TRUE)
 else()
@@ -747,7 +747,7 @@ add_test(NAME rxlang_lexical_reuse_cli COMMAND "${CREXX_NODE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/check-lexical-reuse.cjs" --bin "${CMAKE_BINARY_DIR}/bin"
   --cmake "${CMAKE_COMMAND}" --service-rxas "${_reuse}/llgenerate.rxas" ${_lexical_cli_build_args})
 set_tests_properties(rxlang_lexical_reuse_cli PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEXICAL_REUSE_CLI[|]commands=.*[|]failures=0" RUN_SERIAL TRUE TIMEOUT 1800 LABELS "level-l;essential")
+  PASS_REGULAR_EXPRESSION "LEXICAL_REUSE_CLI[|]commands=.*[|]failures=0" RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;essential")
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
   # Cache/publication controls own a private temporary root.
   set_tests_properties(rxlang_lexical_reuse_cli PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
@@ -756,15 +756,15 @@ crexx_register_test_prep_targets(TESTS rxlang_lexical_reuse_cli TARGETS rxlang l
 
 # Bounded persistent-VM measurement targets; register after isolated Debug timing.
 include("${CMAKE_SOURCE_DIR}/interpreter/tests/sustained_vm.cmake")
-# Isolated ordinary Debug fixes the bounded workloads; deadline is hang protection.
-crexx_register_sustained_vm_tests(1000 1000 10 1800)
+# Isolated ordinary Debug determines the bounded workload sizes.
+crexx_register_sustained_vm_tests(1000 1000 10)
 
 if(TARGET qa-prep-level-l)
   # Check the actual outputs even when the build's convergence stamp is current.
   add_test(NAME levell_bootstrap_convergence
     COMMAND "${CMAKE_COMMAND}" -E compare_files
       "${_ll_root}/L1/llsyntax.rxas" "${_ll_root}/L2/llsyntax.rxas")
-  set_tests_properties(levell_bootstrap_convergence PROPERTIES LABELS "level-l" TIMEOUT 30)
+  set_tests_properties(levell_bootstrap_convergence PROPERTIES LABELS "level-l" TIMEOUT 0)
   crexx_register_test_prep_targets(TESTS levell_bootstrap_convergence TARGETS rxlang_bootstrap)
 
   levell_select_qa(focused

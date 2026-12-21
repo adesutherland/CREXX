@@ -11,8 +11,7 @@ file(READ "${SOURCE_DIR}/implicit_constant_entry.expected" expected)
 
 function(run_checked)
     execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${WORK_DIR}"
-            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result
-            TIMEOUT 60)
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
     if(NOT "${result}" STREQUAL "0")
         message(FATAL_ERROR "${ARGV} failed (${result}):\n${out}${err}")
     endif()

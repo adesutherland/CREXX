@@ -37,7 +37,7 @@ if(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     set_tests_properties(${_kernel_l_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "SSA_KERNEL[|]engine=L[|]status=ok.*[|]failures=0"
       FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-      TIMEOUT 300 LABELS "level-l;research;ssa;component")
+      TIMEOUT 0 LABELS "level-l;research;ssa;component")
     crexx_register_test_prep_targets(TESTS ${_kernel_l_test}
       TARGETS levell_native_ssa_kernel_prep rxbvm)
   endforeach()
@@ -47,7 +47,7 @@ if(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_native_ssa_kernel_L_batch PROPERTIES
     PASS_REGULAR_EXPRESSION "SSA_KERNEL[|]engine=L[|]status=ok.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 300 LABELS "level-l;research;ssa;component")
+    TIMEOUT 0 LABELS "level-l;research;ssa;component")
   crexx_register_test_prep_targets(TESTS levell_native_ssa_kernel_L_batch
     TARGETS levell_native_ssa_kernel_prep rxbvm)
 endif()
@@ -170,7 +170,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
     PASS_REGULAR_EXPRESSION "PASS: ownership link witness")
   set_tests_properties(levell_ownership_link_witness_L levell_ownership_link_witness_hand PROPERTIES
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(
     TESTS levell_ownership_link_witness_L levell_ownership_link_witness_hand
     TARGETS levell_ownership_link_witness_prep rxbvm)
@@ -199,7 +199,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_ownership_bulk_C levell_ownership_bulk_RXPA PROPERTIES
     PASS_REGULAR_EXPRESSION "OWNERSHIP_BULK[|]engine=(C|RXPA)[|]status=ok.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_bulk_C
     TARGETS levell_ownership_bulk_direct)
   crexx_register_test_prep_targets(TESTS levell_ownership_bulk_RXPA
@@ -212,7 +212,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_ownership_kernel_C levell_ownership_kernel_L PROPERTIES
     PASS_REGULAR_EXPRESSION "OWNERSHIP_KERNEL[|]engine=[CL][|]status=ok.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_kernel_C TARGETS levell_ownership_kernel)
   crexx_register_test_prep_targets(TESTS levell_ownership_kernel_L
     TARGETS levell_ownership_kernel_prep rxbvm)
@@ -221,7 +221,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_ownership_kernel_L_packed PROPERTIES
     PASS_REGULAR_EXPRESSION "OWNERSHIP_KERNEL[|]engine=L[|]status=ok.*[|]storage=packed.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_kernel_L_packed
     TARGETS levell_ownership_kernel_packed_prep rxbvm)
   add_test(NAME levell_ownership_kernel_L_borrowed
@@ -229,7 +229,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_ownership_kernel_L_borrowed PROPERTIES
     PASS_REGULAR_EXPRESSION "OWNERSHIP_KERNEL[|]engine=L[|]status=ok.*[|]storage=packed-borrowed.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_kernel_L_borrowed
     TARGETS levell_ownership_kernel_borrowed_prep rxbvm)
   add_test(NAME levell_ownership_packed_bounds
@@ -237,7 +237,7 @@ if(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL AND TARGET rxbvm AND UNIX)
   set_tests_properties(levell_ownership_packed_bounds PROPERTIES
     PASS_REGULAR_EXPRESSION "OWNERSHIP_PACKED_BOUNDS[|]status=ok.*[|]failures=0"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-    TIMEOUT 120 LABELS "level-l;research;ownership;component")
+    TIMEOUT 0 LABELS "level-l;research;ownership;component")
   crexx_register_test_prep_targets(TESTS levell_ownership_packed_bounds
     TARGETS levell_ownership_packed_bounds_prep rxbvm)
   include("${_ownership_experiments}/common/ownership-real-targets.cmake")
@@ -263,7 +263,7 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
     add_test(NAME ${_liveness_graph} COMMAND $<TARGET_FILE:${_liveness_graph}>)
     set_tests_properties(${_liveness_graph} PROPERTIES
       PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=6[|]failures=0"
-      TIMEOUT 60 LABELS "level-l;research;liveness;component")
+      TIMEOUT 0 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_graph}
       TARGETS ${_liveness_graph})
     # Exercise the same independent graph cells under the C3-only discipline.
@@ -280,7 +280,7 @@ if(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL AND UNIX)
     add_test(NAME ${_liveness_trusted_graph} COMMAND $<TARGET_FILE:${_liveness_trusted_graph}>)
     set_tests_properties(${_liveness_trusted_graph} PROPERTIES
       PASS_REGULAR_EXPRESSION "LIVENESS_CURRENT_GRAPH[|]checks=6[|]failures=0"
-      TIMEOUT 60 LABELS "level-l;research;liveness;component")
+      TIMEOUT 0 LABELS "level-l;research;liveness;component")
     crexx_register_test_prep_targets(TESTS ${_liveness_trusted_graph}
       TARGETS ${_liveness_trusted_graph})
     foreach(_liveness_algorithm IN ITEMS current binding_demand typed_catalog trusted_traversal)

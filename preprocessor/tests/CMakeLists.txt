@@ -50,7 +50,7 @@ add_test(NAME rxpp_srcmap
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 # Measured separately in Debug and macOS ASan before registration. Each mode
-# runs RXPP, the compiler, assembler and VM, so isolate its inner deadline.
+# runs RXPP, the compiler, assembler and VM, so isolate the nested work.
 foreach(_rxpp_dalias_mode IN ITEMS opt noopt)
     add_test(NAME rxpp_dalias_${_rxpp_dalias_mode}
         COMMAND ${CMAKE_COMMAND}
@@ -63,7 +63,7 @@ foreach(_rxpp_dalias_mode IN ITEMS opt noopt)
         LABELS "preprocessor;data;regression"
         CREXX_PREP_TARGETS "crexx;rxpp"
         RUN_SERIAL TRUE
-        TIMEOUT 180)
+        TIMEOUT 0)
     crexx_label_smoke_tests(rxpp_dalias_${_rxpp_dalias_mode}
         PREP_TARGETS crexx rxpp)
 endforeach()

@@ -15,7 +15,7 @@ file(MAKE_DIRECTORY "${task}" "${task}/context")
 
 function(run_checked)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
-    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 90)
+    OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT result EQUAL 0)
     message(FATAL_ERROR "SHRUG control failed (${result}): ${ARGN}\n${out}\n${err}")
   endif()

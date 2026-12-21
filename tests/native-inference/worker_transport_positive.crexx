@@ -12,7 +12,7 @@ roundtrip: task = .binary
 main: procedure = .int
   value = x2bin("000102FEFF")
   pool = .taskpool.local(2, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   do parallel using scope
     first = roundtrip(value)
     second = roundtrip(value)

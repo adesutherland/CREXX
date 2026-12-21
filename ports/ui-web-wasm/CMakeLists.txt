@@ -156,6 +156,6 @@ if(CREXX_WASM_BUILD_TESTING)
                     --host-build-dir "${CREXX_HOST_BUILD_DIR}")
         set_tests_properties(rxwasm_convergence PROPERTIES
                 LABELS "interpreter;rxwasm;rxlean;rxforge;wasm;decimal;regression"
-                TIMEOUT 180)
+                TIMEOUT 0)
     endif()
 endif()

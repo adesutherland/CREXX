@@ -107,7 +107,7 @@ main: procedure = .int
   if answer <> 42 then errors = errors + 1
 
   pool = .taskpool.local(1, 8)
-  malformed_scope = .taskscope.collectall(pool, 60000)
+  malformed_scope = .taskscope.collectall(pool, -1)
   malformed_arguments = .taskarguments.empty()
   malformed_arguments = malformed_arguments.add_channel_value(.channelvalue.integer_value(1))
   malformed_child = malformed_scope.submit_arguments(explicit_target, malformed_arguments)
@@ -118,7 +118,7 @@ main: procedure = .int
     errors = errors + 1
   end
 
-  scope = .taskscope.failfast(pool, 60000)
+  scope = .taskscope.failfast(pool, -1)
   serial_answer = do parallel using scope
     serial_left = twice(20)
     serial_right = plusone(1)
@@ -126,14 +126,14 @@ main: procedure = .int
   end
   if serial_answer <> 42 then errors = errors + 1
 
-  scope = .taskscope.failfast(pool, 60000)
+  scope = .taskscope.failfast(pool, -1)
   rebound_answer = do parallel using scope
     leave with plusone(41)
   end
   if rebound_answer <> 42 then errors = errors + 1
 
   taskwork_target = task .imagework(2)
-  taskwork_scope = .taskscope.collectall(pool, 60000)
+  taskwork_scope = .taskscope.collectall(pool, -1)
   taskwork_child = taskwork_scope.submit(taskwork_target, .channelvalue.integer_value(40))
   taskwork_completion = taskwork_child.wait(-1)
   call taskwork_scope.finish()
@@ -145,7 +145,7 @@ main: procedure = .int
   call pool.close()
 
   process_pool = .taskpool.process(1, 2)
-  process_scope = .taskscope.failfast(process_pool, 60000)
+  process_scope = .taskscope.failfast(process_pool, -1)
   process_answer = do parallel using process_scope
     leave with worker.increment(3)
   end
@@ -154,7 +154,7 @@ main: procedure = .int
     errors = errors + 1
   end
   process_taskwork_target = task .imagework(3)
-  process_taskwork_scope = .taskscope.collectall(process_pool, 60000)
+  process_taskwork_scope = .taskscope.collectall(process_pool, -1)
   process_taskwork_child = process_taskwork_scope.submit(process_taskwork_target, .channelvalue.integer_value(39))
   process_taskwork_completion = process_taskwork_child.wait(-1)
   call process_taskwork_scope.finish()

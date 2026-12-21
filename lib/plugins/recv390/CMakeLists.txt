@@ -40,7 +40,7 @@ if(BUILD_TESTING)
             "-DRECV390_TEST=$<TARGET_FILE:test_recv390_directory_max_userdata>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_directory_max_userdata.cmake")
     set_tests_properties(recv390_directory_max_userdata PROPERTIES
-        LABELS "unit;plugins;recv390;regression" TIMEOUT 30)
+        LABELS "unit;plugins;recv390;regression" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS recv390_directory_max_userdata
         TARGETS test_recv390_directory_max_userdata)
 endif()

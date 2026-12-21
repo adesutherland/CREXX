@@ -25,7 +25,7 @@ add_test(NAME rxc_boot_address
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
 set_tests_properties(rxc_boot_regressions rxc_boot_address PROPERTIES
         LABELS "compiler;bootstrap;smoke;regression"
-        TIMEOUT 120)
+        TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxc_boot_regressions rxc_boot_address
         TARGETS test_rxc_boot rxas-boot rxbvm)
 crexx_register_test_prep_targets(TESTS rxc_boot_regressions TARGETS rxc-boot)

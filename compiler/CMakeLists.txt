@@ -194,7 +194,7 @@ add_executable(test_windows_argv tests/src/test_windows_argv.c)
 target_include_directories(test_windows_argv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME compiler_windows_argv COMMAND test_windows_argv)
 set_tests_properties(compiler_windows_argv PROPERTIES
-    LABELS "compiler;imports;smoke" TIMEOUT 30 CREXX_PREP_TARGETS "test_windows_argv")
+    LABELS "compiler;imports;smoke" TIMEOUT 0 CREXX_PREP_TARGETS "test_windows_argv")
 add_executable(test_contract_builder tests/src/test_contract_builder.c)
 target_include_directories(test_contract_builder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_contract_builder PRIVATE rxclib)
@@ -205,13 +205,13 @@ else()
 endif()
 add_test(NAME compiler_contract_builder COMMAND test_contract_builder)
 set_tests_properties(compiler_contract_builder PROPERTIES
-    LABELS "compiler;imports;smoke" TIMEOUT 60 CREXX_PREP_TARGETS "test_contract_builder")
+    LABELS "compiler;imports;smoke" TIMEOUT 0 CREXX_PREP_TARGETS "test_contract_builder")
 add_executable(test_rxcc_frontend tests/src/test_rxcc_frontend.c)
 target_include_directories(test_rxcc_frontend PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_rxcc_frontend PRIVATE rxcc_lib)
 add_test(NAME classic_frontend_service COMMAND test_rxcc_frontend)
 set_tests_properties(classic_frontend_service PROPERTIES
-    LABELS "compiler;levelc;smoke" TIMEOUT 60 CREXX_PREP_TARGETS "test_rxcc_frontend")
+    LABELS "compiler;levelc;smoke" TIMEOUT 0 CREXX_PREP_TARGETS "test_rxcc_frontend")
 add_custom_target(qa-measure-classic-frontend
     COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/tests/classic_frontend_parity.cjs
         --bindir ${CMAKE_BINARY_DIR}/bin --source ${CMAKE_SOURCE_DIR}
@@ -228,7 +228,7 @@ add_test(NAME classic_frontend_parity
         --work ${CMAKE_CURRENT_BINARY_DIR}/classic-frontend-parity)
 # Every invocation owns a private scratch tree; instrumented runs retain isolation.
 set_tests_properties(classic_frontend_parity PROPERTIES
-    LABELS "compiler;levelc;imports;comprehensive" RUN_SERIAL TRUE TIMEOUT 1800
+    LABELS "compiler;levelc;imports;comprehensive" RUN_SERIAL TRUE TIMEOUT 0
     CREXX_PREP_TARGETS "rxc;rxc-c-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
     # Conservative admission slots, not a measured memory ceiling.

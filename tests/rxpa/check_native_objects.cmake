@@ -1,5 +1,5 @@
 # Explicit normal four-tool matrix. Not a nested CTest aggregate until STEP-06
-# has measured isolated sanitizer scheduling; each command has its own deadline.
+# has measured isolated sanitizer scheduling.
 foreach(required BUILD SOURCE OUTPUT)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "Missing ${required}")

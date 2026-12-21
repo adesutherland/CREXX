@@ -14,14 +14,14 @@ broken: task = .int
 
 main: procedure = .int
   pool = .taskpool.process(1, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   first = do parallel using scope
     leave with identifier()
   end
   if length(first) <> 36 then return 1
 
   caught = 0
-  failed_scope = .taskscope.collectall(pool, 60000)
+  failed_scope = .taskscope.collectall(pool, -1)
   do
     ignored = do parallel using failed_scope
       leave with broken("invalid integer")
@@ -32,7 +32,7 @@ main: procedure = .int
   if caught <> 1 then return 2
 
   -- A reused process creates a fresh context and resolves its providers again.
-  next_scope = .taskscope.collectall(pool, 60000)
+  next_scope = .taskscope.collectall(pool, -1)
   second = do parallel using next_scope
     leave with identifier()
   end

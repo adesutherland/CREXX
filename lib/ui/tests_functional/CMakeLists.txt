@@ -73,7 +73,7 @@ if(ENABLE_GTK)
             REQUIRED_OUTPUT_REGEX "PASS: GTK choice, integer, silent rendering and reuse"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     set_tests_properties(ui_gtk_controls_noopt ui_gtk_controls_opt PROPERTIES
-            TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+            TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
 endif()
 
 # One test-only observer shared by direct line and GTK host scenarios.

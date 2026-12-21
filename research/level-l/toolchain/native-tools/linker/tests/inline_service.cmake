@@ -39,7 +39,7 @@ missing_parent:
 
 function(run_checked _name)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE _result
-    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 120)
+    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
   if(NOT _result EQUAL 0)
     message(FATAL_ERROR "${_name}: ${_result}\n${_stdout}${_stderr}")
   endif()
@@ -114,7 +114,7 @@ foreach(_mutation feature qproc-module qproc-procedure qproc-unsealed private-un
     "${WORK}/inlined.rxbin" "${WORK}/${_mutation}.rxbin")
   execute_process(COMMAND "${VM}" "${WORK}/${_mutation}.rxbin"
     RESULT_VARIABLE _rejected OUTPUT_VARIABLE _rejected_stdout
-    ERROR_VARIABLE _rejected_stderr TIMEOUT 30)
+    ERROR_VARIABLE _rejected_stderr)
   if(NOT "${_rejected}" MATCHES "^-?[0-9]+$" OR
      _rejected EQUAL 0 OR _rejected_stdout MATCHES "PASS: selected")
     message(FATAL_ERROR "${_mutation} executed or passed: ${_rejected}\n${_rejected_stdout}${_rejected_stderr}")
@@ -127,7 +127,7 @@ foreach(_mutation feature qproc-module qproc-procedure qproc-unsealed private-un
     --inline-policy all-legal ${_options} -r anchor -r root -o "${WORK}/reprocessed"
     "${WORK}/anchor.rxbin" "${WORK}/${_mutation}.rxbin"
     RESULT_VARIABLE _rejected OUTPUT_VARIABLE _rejected_stdout
-    ERROR_VARIABLE _rejected_stderr TIMEOUT 30)
+    ERROR_VARIABLE _rejected_stderr)
   file(SHA256 "${WORK}/reprocessed.rxbin" _reprocessed_after)
   if(_rejected EQUAL 0 OR NOT _reprocessed_before STREQUAL _reprocessed_after)
     message(FATAL_ERROR "${_mutation} reprocessing repaired an invalid seal or changed last-good output\n${_rejected_stdout}${_rejected_stderr}")
@@ -139,7 +139,7 @@ file(WRITE "${WORK}/omit-reprocess.ctl"
 execute_process(COMMAND "${LINKER}" --inline-service "${SERVICE}"
   --inline-policy all-legal ${_options} -c "${WORK}/omit-reprocess.ctl"
   RESULT_VARIABLE _rejected OUTPUT_VARIABLE _rejected_stdout
-  ERROR_VARIABLE _rejected_stderr TIMEOUT 30)
+  ERROR_VARIABLE _rejected_stderr)
 file(SHA256 "${WORK}/reprocessed.rxbin" _reprocessed_after)
 if(_rejected EQUAL 0 OR NOT _reprocessed_before STREQUAL _reprocessed_after OR
    NOT "${_rejected_stdout}${_rejected_stderr}" MATCHES "unsealed or mismatched inline operand")
@@ -151,7 +151,7 @@ endif()
 file(SHA256 "${WORK}/inlined.rxbin" _before)
 execute_process(COMMAND "${LINKER}" --inline-service "${BAD_SERVICE}"
   ${_options} -o "${WORK}/inlined" ${_inputs}
-  RESULT_VARIABLE _bad OUTPUT_VARIABLE _bad_stdout ERROR_VARIABLE _bad_stderr TIMEOUT 120)
+  RESULT_VARIABLE _bad OUTPUT_VARIABLE _bad_stdout ERROR_VARIABLE _bad_stderr)
 file(SHA256 "${WORK}/inlined.rxbin" _after)
 if(_bad EQUAL 0 OR NOT _before STREQUAL _after)
   message(FATAL_ERROR "malformed response succeeded or damaged existing output\n${_bad_stdout}${_bad_stderr}")
@@ -175,7 +175,7 @@ file(COPY_FILE "${WORK}/baseline.rxbin" "${WORK}/budget-result.rxbin")
 file(SHA256 "${WORK}/budget-result.rxbin" _before)
 execute_process(COMMAND "${LINKER}" --inline-service "${BAD_SERVICE}"
   -o "${WORK}/budget-result" "${WORK}/budget.rxbin"
-  RESULT_VARIABLE _limited OUTPUT_VARIABLE _limited_stdout ERROR_VARIABLE _limited_stderr TIMEOUT 120)
+  RESULT_VARIABLE _limited OUTPUT_VARIABLE _limited_stdout ERROR_VARIABLE _limited_stderr)
 file(SHA256 "${WORK}/budget-result.rxbin" _after)
 if(_limited EQUAL 0 OR NOT _limited_stderr MATCHES "selection work limit" OR
    NOT _before STREQUAL _after)

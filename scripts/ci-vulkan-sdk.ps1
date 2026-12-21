@@ -4,7 +4,7 @@ $pin = Get-Content (Join-Path $PSScriptRoot '../.github/llama/vulkan-windows.jso
 $stamp = Join-Path $Root 'crexx-installer-sha256.txt'
 if (!(Test-Path $stamp) -or (Get-Content $stamp -Raw).Trim() -ne $pin.sha256) {
     $installer = Join-Path $env:RUNNER_TEMP 'crexx-vulkan-sdk.exe'
-    Invoke-WebRequest -Uri $pin.url -OutFile $installer -TimeoutSec 1800
+    Invoke-WebRequest -Uri $pin.url -OutFile $installer
     if ((Get-Item $installer).Length -ne $pin.bytes -or
         (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256) {
         throw 'Vulkan SDK installer identity mismatch'

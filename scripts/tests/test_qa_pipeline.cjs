@@ -57,7 +57,7 @@ test('source, bootstrap pin, generation and consumer edges are independent',()=>
   const host=profiles[0],env={CREXX_QA_DSL_REVISION:'a'.repeat(40)}
   const approved=(_host,k)=>k==='bootstrap-tools'?{key:hash('approved'),digest:'sha256:'+hash('seed')}:null
   const key=(k,n,pin=()=>null,p=host)=>sourceKey(k,p,n?['100644 blob '+hash('edited')+'\t'+n]:[],env,pin)
-  for(const name of ['docs/QA.md','research/level-l/compilers/PLAN.md','examples/hello.rexx'])
+  for(const name of ['docs/QA.md','research/level-l/compilers/PLAN.md','examples/hello.rexx','platform/platform_terminal_harness.c'])
     for(const k of kinds(host))assert.equal(key(k,name),key(k),k+' '+name)
   for(const name of ['compiler/boot/rxc.c','driver/main.c','lib/rxfnsg/rexx/data.rexx','interpreter/rxvm.c'])
     assert.equal(key('foundation',name),key('foundation'))
@@ -155,5 +155,9 @@ test('transitive build commands and test registrations enforce native QA',()=>{
   assert.throws(()=>audit(valid,'/usr/bin/python3.12 -c test'))
   assert.throws(()=>audit([{name:'legacy',command:['runner','script.py']}],'ninja'))
   assert.throws(()=>audit([{name:'deadline',properties:[{name:'TIMEOUT',value:10}]}],'ninja'))
+  assert.throws(()=>audit([{name:'late',properties:[{name:'TIMEOUT_AFTER_MATCH',value:'5;start'}]}],'ninja'))
+  assert.throws(()=>audit([{name:'nested',command:['/usr/bin/timeout','15','run']}],'ninja'))
+  for(const cmd of ['ctest --timeout 5','cmake -DWORKER_TIMEOUT=50 -P run.cmake','gtimeout 10 child'])
+    assert.throws(()=>audit(valid,cmd),/deadline/)
   assert.throws(()=>audit([],'ninja'))
 })

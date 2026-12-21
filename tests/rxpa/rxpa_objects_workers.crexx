@@ -19,7 +19,7 @@ main: procedure = .int
   controller = .box(100)
   controller_session = counts("session")
   pool = .taskpool.local(2, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   do parallel using scope
     first = worker_session(10)
     second = worker_session(20)

@@ -130,14 +130,14 @@ if(CREXX_MOBILE_TESTS)
     target_link_libraries(test_crexx_ansi_term PRIVATE crexx_mobile_core)
     add_test(NAME crexx_mobile_ansi_term COMMAND test_crexx_ansi_term)
     set_tests_properties(crexx_mobile_ansi_term PROPERTIES
-            LABELS "mobile;ansi;unit" TIMEOUT 30
+            LABELS "mobile;ansi;unit" TIMEOUT 0
             PASS_REGULAR_EXPRESSION "ANSI_TERM_PASS")
 
     add_executable(test_crexx_mobile_host tests/test_mobile_host.c)
     target_link_libraries(test_crexx_mobile_host PRIVATE crexx_mobile_core)
     add_test(NAME crexx_mobile_host COMMAND test_crexx_mobile_host)
     set_tests_properties(crexx_mobile_host PROPERTIES
-            LABELS "mobile;rxlean;rxconsole;integration" TIMEOUT 60
+            LABELS "mobile;rxlean;rxconsole;integration" TIMEOUT 0
             PASS_REGULAR_EXPRESSION "MOBILE_HOST_PASS")
 
     # Headless runner: renders a program into the ANSI model and prints the

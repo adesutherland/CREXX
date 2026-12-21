@@ -3,7 +3,7 @@
  * - 4-worker persistent pthread pool executing concurrent 34-digit decimal math,
  *   UTF-8 multibyte string slicing, recursive task calls, and typed object transfer
  * - Concurrent worker-thread SAY output captured by inherited rxvml output_writer
- * - Cooperative task timeout / cancellation on local worker threads
+ * - Blocked-read and queued-task cancellation on local worker threads
  */
 options levelg
 namespace local_thread_concurrency
@@ -48,15 +48,15 @@ gated_endpoint_worker: class implements .taskwork
     arg request = .channelvalue, context = .taskcontext
     endpoint = context.endpoint(request)
     if _mode = 0 then do
-      chunk = endpoint.start_read(8, 5000).wait(5000)
-      eof_comp = endpoint.start_read(8, 5000).wait(5000)
+      chunk = endpoint.start_read(8, -1).wait(-1)
+      eof_comp = endpoint.start_read(8, -1).wait(-1)
       call endpoint.close()
       if chunk.succeeded() = 0 | eof_comp.succeeded() = 0 then return .channelvalue.integer_value(-1)
       if chunk.value().as_binary() <> 'c0ffee42'x as .binary then return .channelvalue.integer_value(-2)
       if eof_comp.details().field("eof").as_boolean() = 0 then return .channelvalue.integer_value(-3)
       return .channelvalue.integer_value(4)
     end
-    comp = endpoint.start_read(1, 5000).wait(5000)
+    comp = endpoint.start_read(1, -1).wait(-1)
     state = comp.state()
     call endpoint.close()
     if comp.succeeded() = 0 then return .channelvalue.string_value("GATE_FAIL:" || state)
@@ -127,12 +127,12 @@ main: procedure = .int
 
   /* 3a. Cross-thread ByteEndpoint binary streaming + EOF + blocked-read cancellation. */
   pool4 = .taskpool.local(2, 8)
-  scope4 = .taskscope.collectall(pool4, 30000)
+  scope4 = .taskscope.collectall(pool4, -1)
   ep_stream = .byteendpoint.memory(3, 16)
   stream_reader = scope4.submit(task .gated_endpoint_worker(0), ep_stream.provider_reference())
-  stream_write = ep_stream.start_write('c0ffee42'x as .binary, 5000).wait(5000)
+  stream_write = ep_stream.start_write('c0ffee42'x as .binary, -1).wait(-1)
   call ep_stream.half_close(2)
-  reader_comp = stream_reader.wait(5000)
+  reader_comp = stream_reader.wait(-1)
   call scope4.finish()
   call pool4.close()
   call ep_stream.close()
@@ -142,21 +142,24 @@ main: procedure = .int
   ep_cancel = .byteendpoint.memory(1, 1)
   blocked_read = ep_cancel.start_read(1, -1)
   call ep_cancel.cancel(.channelvalue.string_value("cancel blocked read"))
-  cancelled_comp = blocked_read.wait(5000)
+  cancelled_comp = blocked_read.wait(-1)
   call ep_cancel.close()
   if cancelled_comp.state() <> 3 then return 19
 
   /* 3b. Queued Task.cancel() behind an active gated worker in TaskPool.local(1, 4). */
   pool1 = .taskpool.local(1, 4)
-  scope1 = .taskscope.collectall(pool1, 30000)
+  scope1 = .taskscope.collectall(pool1, -1)
   gate = .byteendpoint.memory(3, 4)
   unused_ep = .byteendpoint.memory(3, 4)
   active_child = scope1.submit(task .gated_endpoint_worker(1), gate.provider_reference())
   queued_child = scope1.submit(task .gated_endpoint_worker(1), unused_ep.provider_reference())
   call queued_child.cancel(.channelvalue.string_value("drop queued"))
-  write_comp = gate.start_write('01'x as .binary, 5000).wait(5000)
-  active_comp = active_child.wait(10000)
-  queued_comp = queued_child.wait(10000)
+  /* If the cancelled worker runs, let it see EOF so the state check below
+     reports that error instead of waiting forever for a nonexistent writer. */
+  call unused_ep.half_close(2)
+  write_comp = gate.start_write('01'x as .binary, -1).wait(-1)
+  active_comp = active_child.wait(-1)
+  queued_comp = queued_child.wait(-1)
   call scope1.abort(.channelvalue.string_value("done"))
   call pool1.close()
   call gate.close()

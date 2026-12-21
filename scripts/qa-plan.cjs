@@ -41,6 +41,7 @@ const ownership = [
   ['fixtures',/^(cmake\/CrexxQaFixtures|tools\/sanitizer-fixtures|interpreter\/tests\/(rexx\/(test_(rxvml_spans|context_output|persistent_worker_executor)|sustained_vm_)|test_initializer_lineage|sustained_vm)|tests\/rxpa\/rxpa_objects\.c|langtools\/tests\/CMakeLists)/],
   ['compiler-g0',/^research\/level-l\/compilers\/(CMakeLists|tests\/levelb\/(generation(_sources)?|nested|sdk)\.crexx)|^scripts\/qa-generation/],
   ['dependencies',/^third_party\/(lemon|re2c)\//],
+  [null,/^platform\/platform_terminal_harness\.c$/],
   ['foundation',/^interpreter\/(rxvmparse_bindings\.h|rxvminvoke\.h|rxvmparse_cursor\.c|rxvminvoke\.c)$/],
   ['product',/^examples\/(gcd\.crexx|functions\/array-formatting\/(CMakeLists\.txt|.*\.crexx))$/],
   ['product',/^examples\/fortran_iv\/grammar\/fortran4\.levell/],

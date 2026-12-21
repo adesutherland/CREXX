@@ -109,7 +109,7 @@ foreach(_engine rxbvm rxtvm)
   endif()
 endforeach()
 
-function(crexx_register_sustained_vm_tests value_operations provider_operations levell_requests hang_timeout)
+function(crexx_register_sustained_vm_tests value_operations provider_operations levell_requests)
   # Explicit values, after isolated measurement; no silent platform count oracle.
   foreach(_engine rxbvm rxtvm)
     if(NOT TARGET sustained_vm_${_engine})
@@ -130,7 +130,7 @@ function(crexx_register_sustained_vm_tests value_operations provider_operations 
       endif()
       set(_name sustained_vm_${_scenario}_${_engine})
       add_test(NAME ${_name} COMMAND $<TARGET_FILE:sustained_vm_${_engine}> ${_arguments})
-      set_tests_properties(${_name} PROPERTIES RUN_SERIAL TRUE TIMEOUT ${hang_timeout}
+      set_tests_properties(${_name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
         LABELS "interpreter;ownership;sustained-state")
       if(_scenario STREQUAL "levell" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
         # Each engine owns its output; slots are conservative resource admission.

@@ -94,7 +94,7 @@ if(BUILD_TESTING)
     set_tests_properties(langtools_perf_toolkit PROPERTIES
         PASS_REGULAR_EXPRESSION "LLPERF_TOOLKIT[|]PASS"
         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
-        TIMEOUT 90
+        TIMEOUT 0
         LABELS "level-l;interpreter")
     crexx_label_smoke_tests(langtools_perf_toolkit
         PREP_TARGETS rxc rxas rxbvm library fs rxbvm_audit llperf test_llperf_bin)

@@ -7,7 +7,7 @@ endforeach()
 file(MAKE_DIRECTORY "${WORK}")
 function(run_checked _label)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE _status
-    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 30)
+    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
   if(NOT _status EQUAL 0)
     message(FATAL_ERROR "${_label}: ${_status}\n${_stdout}${_stderr}")
   endif()

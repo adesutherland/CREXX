@@ -82,10 +82,9 @@ try {
 } finally {
     $uninstaller = Join-Path $installRoot 'Uninstall.exe'
     if (Test-Path $uninstaller) {
+        # Wait for the NSIS process tree. Check exit and leftovers independently.
         $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Uninstaller exited $($process.ExitCode)" }
-        $deadline = (Get-Date).AddSeconds(60)
-        while ((Test-Path $installRoot) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
     }
 }
 if (Test-Path $installRoot) { throw 'Uninstall left the installation directory behind' }

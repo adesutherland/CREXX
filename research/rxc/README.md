@@ -9,6 +9,8 @@ scope and any future resumption; this directory is not a second delivery plan.
 The source baseline is develop commit
 `5b1542d95461b89621632908f159b552b3f2032a`. The materialized replacement files
 come from the experiment at `1c6d3705e5cb129c15d32678dbab52bc9dd10c8d`.
+The scheduling update removes elapsed-time limits from the retained CMake
+tests while preserving the experiment's workloads and expected results.
 Paths beneath this directory have their original repository-relative layout.
 For an unchanged file, use the named baseline's file; for a materialized path,
 use the readable file here. This defines one retained source overlay rather

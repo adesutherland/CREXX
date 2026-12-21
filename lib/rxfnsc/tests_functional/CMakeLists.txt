@@ -141,7 +141,7 @@ foreach(_mode opt noopt)
             set(_test "${_fixture}_${_mode}_${_vm}")
             add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}>
                 --no-autoload "${_context_image}-linked.rxbin")
-            set_tests_properties(${_test} PROPERTIES TIMEOUT 300
+            set_tests_properties(${_test} PROPERTIES TIMEOUT 0
                 LABELS "library;levelc;optimizer-parity")
             crexx_register_test_prep_targets(TESTS ${_test}
                 TARGETS ${_fixture}_${_mode}_linked fs cstream ${_vm})

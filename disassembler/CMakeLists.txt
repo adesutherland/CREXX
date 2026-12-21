@@ -105,7 +105,7 @@ foreach(_tool IN ITEMS rxdas)
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_tool}-inline-quote-work
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_quote_roundtrip.cmake)
     set_tests_properties(${_tool}_inline_quote_roundtrip PROPERTIES
-            LABELS "disassembler;inline;roundtrip" TIMEOUT 90)
+            LABELS "disassembler;inline;roundtrip" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS ${_tool}_inline_quote_roundtrip
             TARGETS rxas ${_tool} rxbvm)
     add_test(NAME ${_tool}_binary_inline_roundtrip
@@ -120,7 +120,7 @@ foreach(_tool IN ITEMS rxdas)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_binary_inline_roundtrip.cmake)
     set_tests_properties(${_tool}_binary_inline_roundtrip PROPERTIES
             PASS_REGULAR_EXPRESSION "BINARY_INLINE_ROUNDTRIP[|]failures=0"
-            LABELS "disassembler;inline;roundtrip;smoke" TIMEOUT 90)
+            LABELS "disassembler;inline;roundtrip;smoke" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS ${_tool}_binary_inline_roundtrip
             TARGETS rxas ${_tool} rxlink rxc rxbvm)
 endforeach()

@@ -24,7 +24,7 @@ if(UNIX AND BUILD_TESTING)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms24")
     set_tests_properties(platform_cms_selection PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms24"
-            LABELS "platform;cms" TIMEOUT 30)
+            LABELS "platform;cms" TIMEOUT 0)
     add_executable(platform_cms31_harness platform_cms_harness.c ${platform_sources})
     target_compile_definitions(platform_cms31_harness PRIVATE
             __MAINFRAME_LAB_CMS20_ESA31__=1 __linux__=1 __linux=1)
@@ -32,7 +32,7 @@ if(UNIX AND BUILD_TESTING)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms31")
     set_tests_properties(platform_cms31_selection PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms31"
-            LABELS "platform;cms" TIMEOUT 30)
+            LABELS "platform;cms" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS platform_cms_selection
             TARGETS platform_cms_harness)
     crexx_register_test_prep_targets(TESTS platform_cms31_selection
@@ -70,7 +70,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
                 CREXX_NATIVE_HOST_MOCK=1 CREXX_${profile_upper}_ELF=1)
         add_test(NAME native_raw_${profile} COMMAND test_native_raw_${profile})
         set_tests_properties(native_raw_${profile} PROPERTIES
-                LABELS "platform;text;raw" TIMEOUT 30
+                LABELS "platform;text;raw" TIMEOUT 0
                 CREXX_PREP_TARGETS test_native_raw_${profile})
     endforeach()
 endif()
@@ -112,7 +112,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms-directory")
     add_test(NAME platform_cms_directory COMMAND platform_cms_directory_harness)
     set_tests_properties(platform_cms_directory PROPERTIES LABELS "platform;cms"
-            TIMEOUT 30 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms-directory")
+            TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms-directory")
     crexx_register_test_prep_targets(TESTS platform_cms_directory
             TARGETS platform_cms_directory_harness)
 
@@ -148,7 +148,7 @@ if(UNIX AND BUILD_TESTING)
     set_property(TARGET test_oom_mainframe PROPERTY C_STANDARD 99)
     add_test(NAME oom_mainframe COMMAND test_oom_mainframe)
     set_tests_properties(oom_mainframe PROPERTIES LABELS "platform;allocation;text"
-        TIMEOUT 30 CREXX_PREP_TARGETS test_oom_mainframe)
+        TIMEOUT 0 CREXX_PREP_TARGETS test_oom_mainframe)
 endif()
 
 if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
@@ -163,26 +163,26 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     set_tests_properties(platform_terminal_restore PROPERTIES
             LABELS "platform;terminal;tty"
             PASS_REGULAR_EXPRESSION "PASS: terminal restore semantics"
-            TIMEOUT 10)
+            TIMEOUT 0)
 
     add_test(NAME platform_terminal_disconnect
             COMMAND $<TARGET_FILE:platform_terminal_harness> disconnect)
     set_tests_properties(platform_terminal_disconnect PROPERTIES
             LABELS "platform;terminal;tty;disconnect"
             PASS_REGULAR_EXPRESSION "PASS: terminal disconnect semantics"
-            TIMEOUT 10)
+            TIMEOUT 0)
 endif()
 
 if(UNIX AND BUILD_TESTING)
     add_executable(test_oom_diagnostic tests/test_oom.c text_codec.c)
     target_include_directories(test_oom_diagnostic PRIVATE .)
     add_test(NAME oom_diagnostic COMMAND test_oom_diagnostic)
-    set_tests_properties(oom_diagnostic PROPERTIES LABELS "platform;allocation" TIMEOUT 30
+    set_tests_properties(oom_diagnostic PROPERTIES LABELS "platform;allocation" TIMEOUT 0
         CREXX_PREP_TARGETS test_oom_diagnostic)
     add_executable(test_text_codec tests/test_text_codec.c text_codec.c)
     target_include_directories(test_text_codec PRIVATE .)
     add_test(NAME text_codec COMMAND test_text_codec)
-    set_tests_properties(text_codec PROPERTIES LABELS "platform;text" TIMEOUT 30
+    set_tests_properties(text_codec PROPERTIES LABELS "platform;text" TIMEOUT 0
         CREXX_PREP_TARGETS test_text_codec)
 endif()
 

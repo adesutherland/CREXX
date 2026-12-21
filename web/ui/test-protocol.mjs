@@ -1,7 +1,7 @@
 /* Focused native owner-turn check; the Wasm Worker runs the same RXBIN images. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {StringDecoder} from 'node:string_decoder';
+import {observeOwner} from './test-frames.mjs';
 import {join, resolve} from 'node:path';
 
 const build = resolve(process.argv[2] ?? 'cmake-build-ui');
@@ -11,29 +11,7 @@ const images = modules.map(name => name.startsWith('text_') ?
   join(build, 'examples/ui/text-inspector', `${name}.rxbin`) : join(build, 'bin', `${name}.rxbin`));
 const child = spawn(join(build, 'bin/rxvm'), [...images, '-a', 'protocol-test'],
   {stdio: ['pipe', 'pipe', 'pipe']});
-const queue = [];
-let wake;
-let text = '';
-const decoder = new StringDecoder('utf8');
-child.stdout.on('data', bytes => {
-  text += decoder.write(bytes);
-  let end;
-  while ((end = text.indexOf('\n')) >= 0) {
-    const line = text.slice(0, end); text = text.slice(end + 1);
-    const frame = JSON.parse(line);
-    if (wake) { const resolve = wake; wake = null; resolve(frame); }
-    else queue.push(frame);
-  }
-});
-const diagnostics = [];
-child.stderr.on('data', bytes => diagnostics.push(String(bytes)));
-function next() {
-  if (queue.length) return Promise.resolve(queue.shift());
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Timed out waiting for cREXX UI frame')), 5000);
-    wake = frame => { clearTimeout(timer); resolve(frame); };
-  });
-}
+const {next, checkExit} = observeOwner(child);
 function send(type, base, fields = {}) {
   child.stdin.write(JSON.stringify({version: 1, type, session: 'protocol-test', base, ...fields}) + '\n');
 }
@@ -72,11 +50,10 @@ try {
   send('command', view.revision, {command: 'document.quit'});
   assert.equal((await next()).type, 'closed');
   child.stdin.end();
-  const code = await new Promise(resolve => child.on('exit', resolve));
-  assert.equal(code, 0, diagnostics.join(''));
+  await checkExit();
   console.log('PASS: browser UI native owner turns and correlated effects');
 } catch (error) {
   child.kill();
-  console.error(error, diagnostics.join(''));
+  console.error(error);
   process.exitCode = 1;
 }

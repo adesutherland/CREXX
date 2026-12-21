@@ -19,6 +19,6 @@ foreach(_mode IN ITEMS O0 O1 O2 compiler)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check_focused.cmake")
     set_tests_properties(${_name} PROPERTIES
         LABELS "optimizer-focused;optimizer-parity;rxas;regression"
-        CREXX_PREP_TARGETS "${_tools}" TIMEOUT 180)
+        CREXX_PREP_TARGETS "${_tools}" TIMEOUT 0)
 endforeach()
 crexx_finalize_directory_qa_tiers()

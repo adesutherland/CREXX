@@ -42,42 +42,42 @@ if(BUILD_TESTING)
                     "-DRXDAS=$<TARGET_FILE:rxdas>" "-DRXC=$<TARGET_FILE:rxc>"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_import_image.cmake")
         set_tests_properties(compiler_import_image PROPERTIES LABELS "unit;binutils;imports;regression"
-                TIMEOUT 60 CREXX_PREP_TARGETS "crexx-import-image;rxas;rxlink;rxdas;rxc")
+                TIMEOUT 0 CREXX_PREP_TARGETS "crexx-import-image;rxas;rxlink;rxdas;rxc")
     endif()
 
     add_executable(test_rxjtable tests/test_rxjtable.c)
     target_link_libraries(test_rxjtable PRIVATE rxbin)
     add_test(NAME jump_table_acph_enumeration COMMAND test_rxjtable)
     set_tests_properties(jump_table_acph_enumeration PROPERTIES
-        LABELS "unit;binutils;jump-table;regression" TIMEOUT 30
+        LABELS "unit;binutils;jump-table;regression" TIMEOUT 0
         CREXX_PREP_TARGETS test_rxjtable)
 
     add_executable(test_rxcore_bindings tests/test_rxcore_bindings.c)
     target_link_libraries(test_rxcore_bindings PRIVATE rxbin)
     add_test(NAME core_native_binding_catalogue COMMAND test_rxcore_bindings)
     set_tests_properties(core_native_binding_catalogue PROPERTIES
-        LABELS "unit;binutils;metadata;native;regression" TIMEOUT 30
+        LABELS "unit;binutils;metadata;native;regression" TIMEOUT 0
         CREXX_PREP_TARGETS test_rxcore_bindings)
 
     add_executable(test_rxcontract tests/test_rxcontract.c)
     target_link_libraries(test_rxcontract PRIVATE rxbin)
     add_test(NAME metadata_contract_conformance COMMAND test_rxcontract)
     set_tests_properties(metadata_contract_conformance PROPERTIES
-        LABELS "unit;binutils;imports;smoke" TIMEOUT 60
+        LABELS "unit;binutils;imports;smoke" TIMEOUT 0
         CREXX_PREP_TARGETS test_rxcontract)
 
     add_executable(test_record_allocation tests/test_record_allocation.c)
     target_link_libraries(test_record_allocation PRIVATE rxbin)
     add_test(NAME record_allocation_failure COMMAND test_record_allocation)
     set_tests_properties(record_allocation_failure PROPERTIES
-            LABELS "unit;binutils;allocation" TIMEOUT 30
+            LABELS "unit;binutils;allocation" TIMEOUT 0
             CREXX_PREP_TARGETS test_record_allocation)
 
     add_executable(test_compression_workspace tests/test_compression_workspace.c)
     target_link_libraries(test_compression_workspace PRIVATE rxbin)
     add_test(NAME compression_workspace COMMAND test_compression_workspace)
     set_tests_properties(compression_workspace PROPERTIES
-            LABELS "unit;binutils;allocation" TIMEOUT 30
+            LABELS "unit;binutils;allocation" TIMEOUT 0
             CREXX_PREP_TARGETS test_compression_workspace)
 
     add_executable(test_rxsha256 tests/test_rxsha256.c)

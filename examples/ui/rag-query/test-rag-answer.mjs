@@ -1,6 +1,7 @@
 /* Independent answer/source, progress, draft and cancellation owner expectations. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {observeOwner} from '../../../web/ui/test-frames.mjs';
 import {join, resolve} from 'node:path';
 const build = resolve(process.argv[2] ?? 'cmake-build-ui');
 const id = 'answer-contract';
@@ -9,21 +10,7 @@ const child = spawn(join(build, 'bin/rxvm'), [
   ...['ui_web', 'ui_scene', 'ui_contract', 'ui_catalog', 'ui', 'library'].map(name => join(build, 'bin', `${name}.rxbin`)),
   '-a', id,
 ], {stdio: ['pipe', 'pipe', 'pipe']});
-const queued = [];
-let partial = '', diagnostics = '', wake;
-child.stderr.on('data', data => { diagnostics += data; });
-child.stdout.on('data', data => {
-  partial += data;
-  let end;
-  while ((end = partial.indexOf('\n')) >= 0) {
-    const frame = JSON.parse(partial.slice(0, end)); partial = partial.slice(end + 1);
-    if (wake) { const deliver = wake; wake = null; deliver(frame); } else queued.push(frame);
-  }
-});
-const next = () => queued.length ? Promise.resolve(queued.shift()) : new Promise((resolveNext, reject) => {
-  const timer = setTimeout(() => reject(new Error(`Answer owner timed out: ${diagnostics}`)), 5000);
-  wake = frame => { clearTimeout(timer); resolveNext(frame); };
-});
+const {next, checkExit} = observeOwner(child);
 const send = (type, base, body = {}) => child.stdin.write(JSON.stringify({version: 1, session: id, base, type, ...body}) + '\n');
 const node = (frame, name) => frame.view.nodes.find(item => item.id === name);
 const outcome = (request, name, payload) => ({version: 0, direction: 'event', name,
@@ -110,6 +97,6 @@ try {
   assert.match(node(view, 'answer-status').properties, /"tone":"error"/);
   send('command', view.revision, {command: 'rag.quit'});
   assert.equal((await next()).type, 'closed'); child.stdin.end();
-  assert.equal(await new Promise(resolveExit => child.on('exit', resolveExit)), 0, diagnostics);
+  await checkExit();
   console.log('PASS: answer/source ownership, real progress, stale completions, input acknowledgement and cancellation');
 } finally { if (child.exitCode === null) child.kill(); }

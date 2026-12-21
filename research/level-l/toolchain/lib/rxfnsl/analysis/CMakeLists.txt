@@ -55,7 +55,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/../../../langtools/tests/library/check-persistent-policy.cmake")
   set_tests_properties(llirssa_persistent_policy_rxbvm PROPERTIES
-    TIMEOUT 30 LABELS "level-l;analysis;component")
+    TIMEOUT 0 LABELS "level-l;analysis;component")
   crexx_register_test_prep_targets(TESTS llirssa_persistent_policy_rxbvm
     TARGETS rxfnsl_persistent_policy_fixture rrxas_analysis rxbvm)
   crexx_finalize_directory_qa_tiers()

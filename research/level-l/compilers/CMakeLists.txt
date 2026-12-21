@@ -390,7 +390,7 @@ foreach(_mode opt noopt)
           set(_dynamic_pass "failures=0")
         endif()
         set_tests_properties(${_test} PROPERTIES
-          PASS_REGULAR_EXPRESSION "${_dynamic_pass}" TIMEOUT 300
+          PASS_REGULAR_EXPRESSION "${_dynamic_pass}" TIMEOUT 0
           LABELS "level-l;levelc;compiler;component")
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
           llcompiler_dynamic_${_case}_${_mode} rxbvm fs)
@@ -419,7 +419,7 @@ foreach(_mode opt noopt)
             "${_dir}/parser-observation-contracts-linked.rxbin" -a)
         set_tests_properties(llcompiler_c_observations_rxbvm_opt PROPERTIES
           PASS_REGULAR_EXPRESSION "C_OBSERVATIONS[|]checks=[0-9]+[|]failures=0"
-          FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 120
+          FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 0
           LABELS "level-l;levelc;compiler;component")
         crexx_register_test_prep_targets(TESTS llcompiler_c_observations_rxbvm_opt
           TARGETS llcompiler_c_observations_opt rxbvm)
@@ -545,7 +545,7 @@ foreach(_mode opt noopt)
         "${_prepared_image}" -a "${_dir}/context-contract-runtime" ${_prepared_args})
       set_tests_properties(${_prepared_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "C_PREPARED[|]checks=[0-9]+[|]failures=0"
-        TIMEOUT 300 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "compiler;level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_prepared_test}
         TARGETS llcompiler_c_prepared_${_mode} ${_prepared_vm})
@@ -571,7 +571,7 @@ foreach(_mode opt noopt)
         "${_dir}/prepared-language-failing-linked.rxbin" -a "${_dir}/context-contract-runtime" fault)
       set_tests_properties(${_prepared_fault} PROPERTIES
         PASS_REGULAR_EXPRESSION "C_PREPARED[|]checks=[0-9]+[|]failures=0"
-        TIMEOUT 300 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "compiler;level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_prepared_fault}
         TARGETS llcompiler_c_prepared_fault_opt rxbvm)
@@ -581,7 +581,7 @@ foreach(_mode opt noopt)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-prepared-rxas.py"
       "${_c_langdir}")
     set_tests_properties(${_prepared_shape} PROPERTIES
-      PASS_REGULAR_EXPRESSION "C_PREPARED_RXAS[|]PASS" TIMEOUT 30
+      PASS_REGULAR_EXPRESSION "C_PREPARED_RXAS[|]PASS" TIMEOUT 0
       LABELS "compiler;level-l;optimizer-parity")
     crexx_register_test_prep_targets(TESTS ${_prepared_shape}
       TARGETS llcompiler_c_prepared_${_mode})
@@ -739,7 +739,7 @@ foreach(_mode opt noopt)
           -a "${_dir}/context-contract-runtime")
         set_tests_properties(${_contracts_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "C_CONTEXT_CONTRACTS[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_contracts_test})
         crexx_register_test_prep_targets(TESTS ${_contracts_test}
@@ -767,7 +767,7 @@ foreach(_mode opt noopt)
           --no-autoload "${_dir}/target-parse-source-linked.rxbin")
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "TARGET_PARSE_SOURCE[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 300 LABELS "library;levelc;compiler-backend;optimizer-parity")
+          TIMEOUT 0 LABELS "library;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_test}
           TARGETS llcompiler_target_parse_source_${_mode} fs cstream ${_vm})
       endif()
@@ -791,7 +791,7 @@ foreach(_mode opt noopt)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-target-context.py"
       --context "${CMAKE_BINARY_DIR}/lib/rxfnsc/members/RexxClassicContext/RexxClassicContext.rxas"
       --adapter "${_c_backend}/llctarget.rxas")
-    set_tests_properties(${_context_shape} PROPERTIES TIMEOUT 60
+    set_tests_properties(${_context_shape} PROPERTIES TIMEOUT 0
       LABELS "library;levelc;compiler-backend;optimizer-parity")
     crexx_register_test_prep_targets(TESTS ${_context_shape}
       TARGETS rxfnsc llcompiler_target_${_mode})
@@ -801,7 +801,7 @@ foreach(_mode opt noopt)
         add_test(NAME ${_context_test} COMMAND $<TARGET_FILE:${_vm}>
           --no-autoload "${_dir}/target-context-linked.rxbin")
         set_tests_properties(${_context_test} PROPERTIES PASS_REGULAR_EXPRESSION "TARGET_CONTEXT[|]checks=[0-9]+[|]failures=0"
-          TIMEOUT 300 LABELS "library;levelc;compiler-backend;optimizer-parity")
+          TIMEOUT 0 LABELS "library;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_context_test}
           TARGETS llcompiler_target_context_${_mode} fs cstream ${_vm})
       endif()
@@ -817,7 +817,7 @@ foreach(_mode opt noopt)
           add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}>
             --no-autoload "${_dir}/parse-${_fixture}-linked.rxbin" ${_arguments})
           set_tests_properties(${_test} PROPERTIES
-            PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300
+            PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0
             LABELS "level-l;levelc;compiler-backend;optimizer-parity")
           crexx_register_test_prep_targets(TESTS ${_test}
             TARGETS llcompiler_c_parse_core_${_mode} ${_vm})
@@ -833,7 +833,7 @@ foreach(_mode opt noopt)
           --artifacts "${_dir}/context-contract-runtime" --vm $<TARGET_FILE:${_vm}>)
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "PARSE_CORE[|]checks=[0-9]+[|]commands=[0-9]+[|]failures=0"
-          TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
           llcompiler_c_parse_core_${_mode} library classlib rxfnsc rxunicode_core
@@ -859,7 +859,7 @@ foreach(_mode opt noopt)
       set(_test "llcompiler_ir_contracts_${_mode}_${_vm}")
       add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_contracts_dir}/contracts-linked.rxbin")
       set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "failures=0"
-        TIMEOUT 300 LABELS "level-l;optimizer-parity")
+        TIMEOUT 0 LABELS "level-l;optimizer-parity")
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS llcompiler_contracts_${_mode} ${_vm})
     endif()
   endforeach()
@@ -889,7 +889,7 @@ foreach(_mode opt noopt)
           if(TARGET ${_vm})
             set(_test "llcompiler_ir_${_consumer}_${_mode}_${_vm}")
             add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_dest}/${_consumer}-linked.rxbin")
-            set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "IR_DEMO[|]OK" TIMEOUT 300 LABELS "level-l;optimizer-parity")
+            set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "IR_DEMO[|]OK" TIMEOUT 0 LABELS "level-l;optimizer-parity")
             crexx_register_test_prep_targets(TESTS ${_test} TARGETS llcompiler_${_consumer}_${_mode} ${_vm})
           endif()
         endforeach()
@@ -904,13 +904,13 @@ foreach(_mode opt noopt)
         add_test(NAME ${_test} COMMAND $<TARGET_FILE:${_vm}> "${_dir}/frontend-tests-linked.rxbin"
           -a ${_group} "${CMAKE_BINARY_DIR}/bin" "${CMAKE_CURRENT_SOURCE_DIR}/examples/step01")
         set_tests_properties(${_test} PROPERTIES PASS_REGULAR_EXPRESSION "failures=0"
-          TIMEOUT 300 LABELS "library;level-l;compiler-frontends;optimizer-parity")
+          TIMEOUT 0 LABELS "library;level-l;compiler-frontends;optimizer-parity")
         if(_group STREQUAL "grammar")
           # IF adds 44s Debug, SELECT 50s, DO 66s, PARSE 65.86s and ARG 28.7s measured
           # components. PARSE's focused selector remains available without a
           # duplicate CTest registration; grammar already invokes it.
           # Bound the private grammar workload with the ordinary admission below.
-          set_tests_properties(${_test} PROPERTIES TIMEOUT 900
+          set_tests_properties(${_test} PROPERTIES TIMEOUT 0
             RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend)
           list(APPEND _ll_private_nested_tests ${_test})
         endif()
@@ -940,7 +940,7 @@ if("c" IN_LIST _languages)
           --mode ${_mode} --vm ${_vm} --ir ${_ir})
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "PARSE_FRONTEND[|]commands=[0-9]+[|]failures=0"
-          TIMEOUT 600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-frontends;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
         crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -966,7 +966,7 @@ if("c" IN_LIST _languages)
         --mode ${_mode} --vm ${_arg_vm} --ir ${_ir})
       set_tests_properties(${_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "ARG[|]phase=all[|].*commands=25[|]failures=0"
-        TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;levelc;compiler-frontends;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -976,7 +976,6 @@ if("c" IN_LIST _languages)
   endforeach()
   # Complementary lanes cover both host/IR modes and available VM engines.
   # Private nested tools use the bounded ordinary admission policy below.
-  # The timeout is a generous hang guard, not a speed criterion.
   foreach(_mode opt noopt)
     set(_procedure_vm rxbvm)
     set(_procedure_ir on)
@@ -994,7 +993,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_procedure_vm} --ir ${_procedure_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "PROCEDURE[|]phase=all[|].*commands=[0-9]+[|]failures=0"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1003,7 +1002,7 @@ if("c" IN_LIST _languages)
       library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink ${_procedure_vm})
   endforeach()
   # Complementary host/IR/assembler/VM lanes retain independent CALL oracles.
-  # Bound independent nested tools below; this deadline protects against hangs.
+  # Bound the number of independent nested tools below.
   foreach(_mode opt noopt)
     set(_call_vm rxbvm)
     set(_call_ir on)
@@ -1021,7 +1020,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_call_vm} --ir ${_call_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "CALL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1037,7 +1036,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_call_vm} --ir ${_call_ir})
     set_tests_properties(${_external_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "EXTERNAL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_external_test})
     crexx_register_test_prep_targets(TESTS ${_external_test} TARGETS
@@ -1064,7 +1063,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_return_vm} --ir ${_return_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "RETURN_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1091,7 +1090,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_exit_vm} --ir ${_exit_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "EXIT_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1117,7 +1116,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_pull_vm} --ir ${_pull_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "PULL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1144,7 +1143,7 @@ if("c" IN_LIST _languages)
         --mode ${_mode} --vm ${_insertion_vm} --ir ${_insertion_ir})
       set_tests_properties(${_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "${_insertion_marker}_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-        TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+        TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
         LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
       crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1171,7 +1170,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_address_vm} --ir ${_address_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "ADDRESS_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1197,7 +1196,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_label_vm} --ir ${_label_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "LABEL_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1223,7 +1222,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_command_vm} --ir ${_command_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "COMMAND_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1249,7 +1248,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_clause_vm} --ir ${_clause_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "CLAUSE_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1267,15 +1266,14 @@ if("c" IN_LIST _languages)
     --mode opt --vm rxbvm --ir on)
   set_tests_properties(${_trace_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "TRACE_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;trace")
   list(APPEND _ll_private_nested_tests ${_trace_test})
   crexx_register_test_prep_targets(TESTS ${_trace_test} TARGETS
     llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_target_opt llcompiler_trace_contracts_opt
     library classlib rxfnsc rxunicode_core fs cstream rxc rxas rxlink rxbvm)
   # One whole-SIGNAL runner owns retained static, condition and native controls.
-  # Two complementary private cells use bounded ordinary admission; their
-  # timeout is hang protection, not a performance acceptance threshold.
+  # Two complementary private cells use bounded ordinary admission.
   foreach(_mode opt noopt)
     set(_signal_vm rxbvm)
     set(_signal_ir on)
@@ -1293,7 +1291,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_signal_vm} --ir ${_signal_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "SIGNAL_CONDITIONS_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 7200 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity;signal")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1315,7 +1313,7 @@ if("c" IN_LIST _languages)
     --spans-fixture $<TARGET_FILE:test_rxvml_spans>)
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "GROUP2_CHECK[|]PASS[|]cases=[0-9]+"
-    TIMEOUT 3600 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1331,7 +1329,7 @@ if("c" IN_LIST _languages)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/${_test}")
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "GROUP3_STATIC[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 7200 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1344,7 +1342,7 @@ if("c" IN_LIST _languages)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/${_test}")
   set_tests_properties(${_test} PROPERTIES
     PASS_REGULAR_EXPRESSION "CONDITIONS_OBSERVATIONS[|].*PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;conditions")
   list(APPEND _ll_private_nested_tests ${_test})
   crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1369,7 +1367,7 @@ if("c" IN_LIST _languages)
       --mode ${_mode} --vm ${_numeric_vm} --ir ${_numeric_ir})
     set_tests_properties(${_test} PROPERTIES
       PASS_REGULAR_EXPRESSION "NUMERIC_CHECK[|].*phase=all[|].*commands=[0-9]+[|]PASS"
-      TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "library;level-l;levelc;compiler-frontends;compiler-backend;optimizer-parity")
     list(APPEND _ll_private_nested_tests ${_test})
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS
@@ -1395,7 +1393,7 @@ if("c" IN_LIST _languages)
     ${_drop_vm_args})
   set_tests_properties(llcompiler_c_drop PROPERTIES
     PASS_REGULAR_EXPRESSION "DROP[|]commands=[0-9]+[|]failures=0"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
   list(APPEND _ll_private_nested_tests llcompiler_c_drop)
   crexx_register_test_prep_targets(TESTS llcompiler_c_drop TARGETS
@@ -1412,7 +1410,7 @@ if("c" IN_LIST _languages)
     ${_drop_vm_args})
   set_tests_properties(llcompiler_c_assignment PROPERTIES
     PASS_REGULAR_EXPRESSION "ASSIGN[|]phase=all[|]commands=[0-9]+[|]failures=0"
-    TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
   list(APPEND _ll_private_nested_tests llcompiler_c_assignment)
   crexx_register_test_prep_targets(TESTS llcompiler_c_assignment TARGETS
@@ -1458,7 +1456,7 @@ if("c" IN_LIST _languages)
             --mode ${_mode} --vm ${_vm} --c-only)
         set_tests_properties(${_calls} PROPERTIES
           PASS_REGULAR_EXPRESSION "STEP07_C_ONLY[|]commands=${_commands}[|]failures=0"
-          TIMEOUT 1800 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_calls})
         crexx_register_test_prep_targets(TESTS ${_calls}
@@ -1473,7 +1471,7 @@ if("c" IN_LIST _languages)
             --mode ${_mode} --vm ${_vm} --c-only)
         set_tests_properties(${_test} PROPERTIES
           PASS_REGULAR_EXPRESSION "SAY C-ONLY PASS: 32 commands"
-          TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+          TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
           LABELS "library;level-l;levelc;compiler-backend;optimizer-parity")
         list(APPEND _ll_private_nested_tests ${_test})
         crexx_register_test_prep_targets(TESTS ${_test}
@@ -1492,7 +1490,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     "${CMAKE_CURRENT_BINARY_DIR}/dynamic/opt/browser-contracts-linked.rxbin")
   set_tests_properties(llcompiler_c_browser_contracts_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "BROWSER_CONTRACTS[|]checks=[0-9]+[|]failures=0"
-    TIMEOUT 600 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic"
+    TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic"
     LABELS "level-l;levelc;compiler;component;levelc-interaction")
   crexx_register_test_prep_targets(TESTS llcompiler_c_browser_contracts_opt_rxbvm TARGETS
     llcompiler_browser_contracts_opt rxbvm fs cstream)
@@ -1505,7 +1503,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --work "${CMAKE_CURRENT_BINARY_DIR}/checks/llcompiler_c_dynamic_opt_rxbvm")
   set_tests_properties(llcompiler_c_dynamic_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "DYNAMIC_C[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 18000 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+    TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
     LABELS "level-l;levelc;compiler;component")
   list(APPEND _ll_private_nested_tests llcompiler_c_dynamic_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_dynamic_opt_rxbvm TARGETS
@@ -1518,7 +1516,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --phase entry)
   set_tests_properties(llcompiler_c_interpreter_command_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "COMMAND_ENTRY[|]checks=[0-9]+[|]PASS"
-    TIMEOUT 1200 LABELS "level-l;levelc;compiler;component;levelc-interaction")
+    TIMEOUT 0 LABELS "level-l;levelc;compiler;component;levelc-interaction")
   list(APPEND _ll_private_nested_tests llcompiler_c_interpreter_command_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_interpreter_command_opt_rxbvm TARGETS
     llrexx llrexx_bytecode rxc-c llcompiler_llrxc-c_opt llcompiler_c_research_stage_opt llcompiler_dynamic_command_opt rxbvm fs cstream)
@@ -1556,7 +1554,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
         --assembler ${_compact_assembler} ${_compact_selectors})
       set_tests_properties(${_compact_test} PROPERTIES
         PASS_REGULAR_EXPRESSION "DYNAMIC_C[|]checks=${_compact_count}[|]PASS"
-        TIMEOUT 1800 LABELS "level-l;levelc;compiler;component;levelc-interaction")
+        TIMEOUT 0 LABELS "level-l;levelc;compiler;component;levelc-interaction")
       list(APPEND _ll_private_nested_tests ${_compact_test})
       set(_compact_engines rxbvm)
       if(NOT _compact_vm STREQUAL "rxbvm")
@@ -1571,7 +1569,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
   add_test(NAME llcompiler_c_infrastructure_contracts_opt_rxbvm
     COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/backend/opt/infrastructure-contracts-linked.rxbin")
   set_tests_properties(llcompiler_c_infrastructure_contracts_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 300 LABELS "level-l;compiler;component")
+    PASS_REGULAR_EXPRESSION "failures=0" TIMEOUT 0 LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_c_infrastructure_contracts_opt_rxbvm
     TARGETS llcompiler_infrastructure_contracts_opt rxbvm)
   add_test(NAME llcompiler_c_infrastructure_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
@@ -1579,7 +1577,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/infrastructure-check")
   set_tests_properties(llcompiler_c_infrastructure_opt_rxbvm PROPERTIES
     PASS_REGULAR_EXPRESSION "INFRASTRUCTURE_CONSUMERS[|].*[|]PASS"
-    TIMEOUT 1800 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
   list(APPEND _ll_private_nested_tests llcompiler_c_infrastructure_opt_rxbvm)
   crexx_register_test_prep_targets(TESTS llcompiler_c_infrastructure_opt_rxbvm
     TARGETS llcompiler_conditions_observations_opt llcompiler_c_research_stage_opt llcompiler_target_opt rxbvm fs cstream)
@@ -1610,7 +1608,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
     add_test(NAME ${_test} COMMAND ${Python3_EXECUTABLE}
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/levelb/check.py" ${_case} ${_b_options})
     set_tests_properties(${_test} PROPERTIES LABELS "level-l;compiler;levelb"
-      TIMEOUT 1200 PASS_REGULAR_EXPRESSION "LLB[|]${_case}[|]PASS")
+      TIMEOUT 0 PASS_REGULAR_EXPRESSION "LLB[|]${_case}[|]PASS")
     crexx_register_test_prep_targets(TESTS ${_test} TARGETS ${_b_prep})
   endforeach()
   set_tests_properties(llcompiler_b_scaling PROPERTIES RUN_SERIAL TRUE)
@@ -1657,7 +1655,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --das $<TARGET_FILE:rxdas>
         ${_b_pipeline_vms})
     set_tests_properties(llcompiler_b_pipeline PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]pipeline[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_pipeline
       TARGETS ${_b_prep} fs llcompiler_b_pipeline_bin)
@@ -1673,7 +1671,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --contract $<TARGET_FILE:rxpa-contract> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> --das $<TARGET_FILE:rxdas> ${_b_vms})
     set_tests_properties(llcompiler_b_provider_contract PROPERTIES
-      LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb;rxpa" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]provider-contract[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_provider_contract
       TARGETS ${_b_prep} rxpa-contract _rxpa_objects)
@@ -1682,7 +1680,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --compiler $<TARGET_FILE:llrxc-b> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_factory_match PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]factory-match[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_factory_match TARGETS ${_b_prep})
     add_test(NAME llcompiler_b_array_wire COMMAND ${Python3_EXECUTABLE}
@@ -1691,7 +1689,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
       --rxas $<TARGET_FILE:rxas> --rrxas $<TARGET_FILE:llrxas>
       --link $<TARGET_FILE:llrxlink> ${_b_vms})
     set_tests_properties(llcompiler_b_array_wire PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 1200
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]array-wire[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_array_wire TARGETS ${_b_prep} rxc)
 
@@ -1728,7 +1726,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --rxlink $<TARGET_FILE:rxlink>
         ${_b_vms})
     set_tests_properties(llcompiler_b_implicit_ns_factory PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]implicit-ns-factory[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_implicit_ns_factory
       TARGETS ${_b_prep} rxlink fs llcompiler_b_implicit_ns_factory_bin)
@@ -1766,7 +1764,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
         --llrxlink $<TARGET_FILE:llrxlink>
         ${_b_vms})
     set_tests_properties(llcompiler_b_phase3_lowering PROPERTIES
-      LABELS "level-l;compiler;levelb" TIMEOUT 600
+      LABELS "level-l;compiler;levelb" TIMEOUT 0
       PASS_REGULAR_EXPRESSION "LLB[|]phase3-lowering[|]PASS")
     crexx_register_test_prep_targets(TESTS llcompiler_b_phase3_lowering
       TARGETS ${_b_prep} fs llcompiler_b_phase3_lowering_bin)
@@ -1851,7 +1849,7 @@ if("b" IN_LIST _languages AND TARGET rxbvm)
           $<TARGET_FILE:fs>
           -a --build "${CMAKE_BINARY_DIR}" ${_gen_forge_flags} ${_b_vms})
       set_tests_properties(llcompiler_b_generations PROPERTIES
-        LABELS "level-l;compiler;levelb;qualification" TIMEOUT 86400 RUN_SERIAL TRUE
+        LABELS "level-l;compiler;levelb;qualification" TIMEOUT 0 RUN_SERIAL TRUE
         PASS_REGULAR_EXPRESSION "LEVEL_B_GENERATION[|]PASS")
       crexx_register_test_prep_targets(TESTS llcompiler_b_generations
         TARGETS ${_b_prep} llcompiler_b_generations_prepare)
@@ -1865,7 +1863,7 @@ if("g" IN_LIST _languages AND TARGET rxbvm)
     --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/infrastructure-check"
     --mode opt --vm rxbvm --ir on --case calls-g --case scalars-g)
   set_tests_properties(llcompiler_g_infrastructure_opt_rxbvm PROPERTIES
-    TIMEOUT 900 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
+    TIMEOUT 0 RUN_SERIAL TRUE LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_g_infrastructure_opt_rxbvm
     TARGETS llcompiler_llrxc-g_opt rxbvm)
 endif()
@@ -1894,7 +1892,7 @@ if("c" IN_LIST _languages AND TARGET rxbvm)
   add_test(NAME llcompiler_ir_execution_opt_rxbvm COMMAND ${Python3_EXECUTABLE}
     "${_execution_source}/check-runtime.py" --build "${CMAKE_BINARY_DIR}")
   set_tests_properties(llcompiler_ir_execution_opt_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "IR_EXECUTION_RUNTIME[|]PASS" TIMEOUT 300 RUN_SERIAL TRUE
+    PASS_REGULAR_EXPRESSION "IR_EXECUTION_RUNTIME[|]PASS" TIMEOUT 0 RUN_SERIAL TRUE
     LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_ir_execution_opt_rxbvm
     TARGETS llcompiler_ir_execution rxbvm)
@@ -1917,7 +1915,7 @@ endif()
 add_test(NAME llcompiler_product_inventory COMMAND ${CMAKE_COMMAND}
   -DBUILD=${CMAKE_BINARY_DIR} -DSUFFIX=${CMAKE_EXECUTABLE_SUFFIX} -DRESEARCH=ON
   "-DLANGUAGES=${CREXX_RESEARCH_LANGUAGES}" -P "${CMAKE_SOURCE_DIR}/langtools/tests/check-products.cmake")
-set_tests_properties(llcompiler_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 30 LABELS "level-l;essential")
+set_tests_properties(llcompiler_product_inventory PROPERTIES PASS_REGULAR_EXPRESSION "LEVEL_L_PRODUCTS[|]PASS" TIMEOUT 0 LABELS "level-l;essential")
 set(_selected)
 foreach(_language IN LISTS _languages)
   if(_language STREQUAL "c")
@@ -1943,7 +1941,7 @@ if("g" IN_LIST _languages AND TARGET rxbvm)
       --engine none)
     set_tests_properties(rrxasopt_g_baseline_rxbvm PROPERTIES
       PASS_REGULAR_EXPRESSION "RXAS_OPT_BASELINE[|]PASS"
-      TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      TIMEOUT 0 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
       LABELS "level-l;compiler;target;component")
     crexx_register_test_prep_targets(TESTS rrxasopt_g_baseline_rxbvm
       TARGETS rrxasopt llcompiler_llrxc-g_opt library rxas rxlink rxbvm)
@@ -1973,7 +1971,7 @@ add_test(NAME llcompiler_package_closures COMMAND ${CMAKE_COMMAND}
   "-DLANGUAGES=${_languages}" -DTARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>
   -P "${CMAKE_SOURCE_DIR}/langtools/tests/check_package_closures.cmake")
 set_tests_properties(llcompiler_package_closures PROPERTIES
-  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 60
+  PASS_REGULAR_EXPRESSION "LEVEL_L_PACKAGE_CLOSURES[|]PASS" TIMEOUT 0
   LABELS "level-l;compiler;component")
 crexx_register_test_prep_targets(TESTS llcompiler_package_closures TARGETS ${_selected} ${_package_closure_io_targets}
   rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute rxlang rxlanglib

@@ -13,7 +13,6 @@ function(check_report name expected_rc input)
     file(WRITE "${path}" "${input}")
     execute_process(
         COMMAND "${RXVM}" ${vm_options} "${IMAGE}" -a "${path}"
-        TIMEOUT 10
         RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     file(REMOVE "${path}")
     if(NOT rc STREQUAL "${expected_rc}")

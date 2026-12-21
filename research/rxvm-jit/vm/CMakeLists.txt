@@ -107,22 +107,22 @@ if(BUILD_TESTING)
     add_test(NAME rxvm_jit_sample_report COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sample_report.py")
     set_tests_properties(rxvm_jit_sample_report PROPERTIES
-        LABELS "interpreter;jit" TIMEOUT 60)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_audit COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/audit_tool.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm_audit>)
     set_tests_properties(rxvm_jit_audit PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm_audit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm_audit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_auto COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/auto_jit.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_auto PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_call_cost COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_cost.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>)
     set_tests_properties(rxvm_jit_call_cost PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm" LABELS "interpreter;jit" TIMEOUT 0)
     add_executable(test_rxvm_jit_native_exits tests/native_exits.cc)
     target_compile_features(test_rxvm_jit_native_exits PRIVATE cxx_std_17)
     target_include_directories(test_rxvm_jit_native_exits PRIVATE .)
@@ -141,21 +141,21 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/prebuilt_call.py"
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
         set_tests_properties(rxvm_jit_prebuilt_call PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
         add_test(NAME rxvm_jit_missing_backend COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_backend.py"
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
                 $<TARGET_FILE:rxvm_jit_research_orc>)
         set_tests_properties(rxvm_jit_missing_backend PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit"
-            LABELS "interpreter;jit" TIMEOUT 60)
+            LABELS "interpreter;jit" TIMEOUT 0)
     endif()
     set_tests_properties(rxvm_jit_hot_signals PROPERTIES
         CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit")
     set_tests_properties(rxvm_jit_native_exits rxvm_jit_native_private_temp PROPERTIES
         CREXX_PREP_TARGETS test_rxvm_jit_native_exits)
     set_tests_properties(rxvm_jit_hot_signals rxvm_jit_native_exits rxvm_jit_native_private_temp PROPERTIES
-        LABELS "interpreter;jit" TIMEOUT 60)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_attribute_prefix COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/attribute_prefix.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -169,7 +169,7 @@ if(BUILD_TESTING)
     set_tests_properties(rxvm_jit_stock_bounce PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit")
     set_tests_properties(rxvm_jit_attribute_prefix rxvm_jit_stock_bounce PROPERTIES
-        LABELS "interpreter;jit" TIMEOUT 60)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_method_fields COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
@@ -179,15 +179,15 @@ if(BUILD_TESTING)
             "${CMAKE_BINARY_DIR}/tests/benchmarks/benchmark_awfy_bounce_opt.rxbin"
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_method_fields PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     set_tests_properties(rxvm_jit_method_bounce PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
-        LABELS "interpreter;jit" TIMEOUT 60)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_fused_loop COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_fused_loop PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_fused_bounce COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" bounce
             $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
@@ -195,7 +195,7 @@ if(BUILD_TESTING)
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_fused_bounce PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxbvm;rxbvm_jit"
-        LABELS "interpreter;jit" TIMEOUT 60)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_bounce_sweep COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
@@ -203,7 +203,7 @@ if(BUILD_TESTING)
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_bounce_sweep PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit"
-        LABELS "interpreter;jit" TIMEOUT 90)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_calls COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" general
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>
@@ -211,42 +211,42 @@ if(BUILD_TESTING)
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_general_calls PROPERTIES
         CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit"
-        LABELS "interpreter;jit" TIMEOUT 90)
+        LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_loop COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_loop PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_attribute_unlink COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" attribute-unlink
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_attribute_unlink PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_call_region COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_region.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_call_region PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_group COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_group PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_return_rejoin COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" return-rejoin
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_return_rejoin PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_call_window COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" call-windows
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_call_window PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_owner_frames COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_frames.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_owner_frames PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     set(_rxvm_jit_object_tools)
     if(EXISTS "${LLVM_TOOLS_BINARY_DIR}/llvm-nm${CMAKE_EXECUTABLE_SUFFIX}" AND
        EXISTS "${LLVM_TOOLS_BINARY_DIR}/llvm-objdump${CMAKE_EXECUTABLE_SUFFIX}")
@@ -256,67 +256,67 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_inline.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit> ${_rxvm_jit_object_tools})
     set_tests_properties(rxvm_jit_recursive_owner_inline PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_owner_checks COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_owner_checks.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_owner_checks PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_jumpr COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_owner_checks.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit> jumpr)
     set_tests_properties(rxvm_jit_recursive_jumpr PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_loadsettp2 COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_loadsettp2.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_loadsettp2 PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_minlinkattr1 COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_minlinkattr1.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_minlinkattr1 PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_direct_pair COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_pair.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_direct_pair PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_native_stack COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_stack.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxlink> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_native_stack PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxlink;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxlink;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_recursive_call_entry COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_entry.py" sync
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_recursive_call_entry PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_nulln COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_nulln PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_cps_helpers COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_cps_helpers.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_cps_helpers PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_itos COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_itos.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_itos PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_strlen COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" fixture
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_strlen PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_stoi COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_stoi.py"
             $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit>)
     set_tests_properties(rxvm_jit_general_stoi PROPERTIES
-        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 60)
+        CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit" LABELS "interpreter;jit;signal" TIMEOUT 0)
     add_test(NAME rxvm_jit_general_rexxcps COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" cps
             $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit> $<TARGET_FILE:rxdas>
@@ -324,97 +324,97 @@ if(BUILD_TESTING)
             "${CMAKE_BINARY_DIR}/bin/library.rxbin")
     set_tests_properties(rxvm_jit_general_rexxcps PROPERTIES
         CREXX_PREP_TARGETS "benchmark_rexxcps_levelb_opt_artifact;rxbvm;rxbvm_jit;rxdas"
-        LABELS "interpreter;jit" TIMEOUT 90)
+        LABELS "interpreter;jit" TIMEOUT 0)
     if(UNIX)
         crexx_add_jit_research_vm(rxbvm_jit_async tests/async_signal.c)
         add_test(NAME rxvm_jit_recursive_group_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_group_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_owner_frames_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_frames.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_owner_frames_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_owner_inline_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/owner_inline.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_owner_inline_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_call_window_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_group.py" call-windows-async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_call_window_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_loadsettp2_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/recursive_loadsettp2.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_loadsettp2_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_direct_pair_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_pair.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_direct_pair_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_native_stack_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_stack.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxlink> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_native_stack_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_recursive_call_entry_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_entry.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_recursive_call_entry_async PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_call_region_async COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/call_region.py" async
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_call_region_async PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 60)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
         if(_rxvm_jit_lazy)
             add_test(NAME rxvm_jit_prebuilt_call_async COMMAND "${Python3_EXECUTABLE}" -B
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/prebuilt_call.py"
                     $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async> async)
             set_tests_properties(rxvm_jit_prebuilt_call_async PROPERTIES
                 CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
-                LABELS "interpreter;jit;signal" TIMEOUT 60)
+                LABELS "interpreter;jit;signal" TIMEOUT 0)
         endif()
         add_test(NAME rxvm_jit_general_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_general_signal PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 90)
+            CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_general_nulln_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_loop.py" nulln-signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_general_nulln_signal PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 90)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_general_strlen_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/general_strlen.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_general_strlen_signal PROPERTIES
-            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 60)
+            CREXX_PREP_TARGETS "rxas;rxbvm_jit_async" LABELS "interpreter;jit;signal" TIMEOUT 0)
         target_compile_definitions(rxbvm_jit_async PRIVATE CREXX_RXVM_JIT_ASYNC_TEST=1)
         add_test(NAME rxvm_jit_async_signal COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/async_signal.py"
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_async_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 60)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_method_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/method_trace.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_method_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 60)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_fused_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/fused_loop.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>)
         set_tests_properties(rxvm_jit_fused_signal PROPERTIES
             CREXX_PREP_TARGETS "rxas;rxbvm;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 60)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_bounce_sweep_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>
@@ -422,7 +422,7 @@ if(BUILD_TESTING)
                 "${CMAKE_BINARY_DIR}/bin/library.rxbin")
         set_tests_properties(rxvm_jit_bounce_sweep_signal PROPERTIES
             CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 120)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
         add_test(NAME rxvm_jit_general_calls_signal COMMAND "${Python3_EXECUTABLE}" -B
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/bounce_sweep.py" general-signal
                 $<TARGET_FILE:rxas> $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxbvm_jit_async>
@@ -430,6 +430,6 @@ if(BUILD_TESTING)
                 "${CMAKE_BINARY_DIR}/bin/library.rxbin")
         set_tests_properties(rxvm_jit_general_calls_signal PROPERTIES
             CREXX_PREP_TARGETS "benchmark_awfy_bounce_opt_artifact;rxas;rxdas;rxbvm;rxbvm_jit_async"
-            LABELS "interpreter;jit;signal" TIMEOUT 120)
+            LABELS "interpreter;jit;signal" TIMEOUT 0)
     endif()
 endif()

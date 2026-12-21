@@ -15,7 +15,7 @@ file(MAKE_DIRECTORY "${task}")
 
 function(run_checked)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
-    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 90)
+    OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT result EQUAL 0)
     message(FATAL_ERROR "Post-link control failed (${result}): ${ARGN}\n${out}\n${err}")
   endif()

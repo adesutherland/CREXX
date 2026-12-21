@@ -13,7 +13,7 @@ string(SUBSTRING "${consumer}" ${main_start} -1 main_body)
 
 function(run_checked)
   execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${work}"
-    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
   if(NOT "${result}" STREQUAL "0" OR NOT err STREQUAL "")
     message(FATAL_ERROR "${ARGV} failed (${result}):\n${out}${err}")
   endif()

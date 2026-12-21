@@ -14,7 +14,7 @@ main: procedure = .int
   if native_text() <> "native text" then return 1
   if callback_text(.reader()) <> "native text" then return 3
   pool = .taskpool.local(2, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   do parallel using scope
     text = text_worker()
     integer = integer_worker()

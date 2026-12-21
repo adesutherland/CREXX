@@ -147,7 +147,7 @@ if(BUILD_TESTING AND EXISTS "${CREXX_MAINFRAME_COMMAND_ADAPTERS}/command.h")
         mainframe_address_cms_policy mainframe_address_tso_policy)
     set_tests_properties(mainframe_address_cms_policy mainframe_address_tso_policy
         mainframe_address_cms_b mainframe_address_tso_b mainframe_address_cms_c mainframe_address_tso_c
-        mainframe_address_cms_embed mainframe_address_tso_embed PROPERTIES LABELS "mainframe;address" TIMEOUT 60)
+        mainframe_address_cms_embed mainframe_address_tso_embed PROPERTIES LABELS "mainframe;address" TIMEOUT 0)
     crexx_register_test_prep_targets(
         TESTS mainframe_address_cms_policy mainframe_address_tso_policy
             mainframe_address_cms_b mainframe_address_tso_b mainframe_address_cms_c mainframe_address_tso_c

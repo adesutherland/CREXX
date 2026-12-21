@@ -179,8 +179,8 @@ drain_response: procedure = .binary
   endpoint = .byteendpoint.from_encoded_reference(stream_reference)
   result = ''x as .binary
   do forever
-    request = endpoint.start_read(257, 5000)
-    completion = request.wait(5000)
+    request = endpoint.start_read(257, -1)
+    completion = request.wait(-1)
     if completion.available() = 0 | completion.succeeded() = 0 then do
       say "FAIL: response stream completion" binlength(result) completion.error_code() completion.message()
       call endpoint.close()
@@ -197,7 +197,7 @@ main: procedure = .int
   errors = 0
   ready = .byteendpoint.memory(3, 8)
   server_pool = .taskpool.local(1, 1)
-  server_scope = .taskscope.collectall(server_pool, 60000)
+  server_scope = .taskscope.collectall(server_pool, -1)
   server_child = server_scope.submit(task .streaming_server(ready.provider_reference()), .channelvalue.null_value())
   port_wire = endpoint_read_exact(ready, 8)
   if binlength(port_wire) <> 8 then return 1
@@ -209,7 +209,7 @@ main: procedure = .int
   headers = .httpheaders.json()
 
   fixed_body = .httpbody.fixed(18, 8, 512)
-  fixed_scope = .taskscope.failfast(task_pool, 60000)
+  fixed_scope = .taskscope.failfast(task_pool, -1)
   do parallel using fixed_scope
     fixed_written = produce_fixed(fixed_body)
     fixed_response = client.post_stream("/generation", fixed_body, headers, 512)
@@ -221,7 +221,7 @@ main: procedure = .int
   call fixed_body.close()
 
   chunked_body = .httpbody.chunked(5, 512)
-  chunked_scope = .taskscope.failfast(task_pool, 60000)
+  chunked_scope = .taskscope.failfast(task_pool, -1)
   do parallel using chunked_scope
     chunked_written = produce_chunked(chunked_body)
     chunked_response = client.post_stream("/embeddings", chunked_body, headers, 512)

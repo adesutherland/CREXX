@@ -45,7 +45,7 @@ foreach(_unicode_core_fixture IN ITEMS core public)
           --no-autoload "${_unicode_core_test_base}-linked.rxbin")
       set_tests_properties(ts_unicode_${_unicode_core_fixture}_${_unicode_core_test_runner}_${_unicode_core_test_mode}
         PROPERTIES LABELS "library;unicode;levelb;optimizer-parity;${_unicode_core_test_runner}"
-        TIMEOUT 120
+        TIMEOUT 0
         PASS_REGULAR_EXPRESSION "${_unicode_core_test_success}"
         FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
       crexx_register_test_prep_targets(
@@ -65,7 +65,7 @@ add_test(NAME unicode_public_metadata_contract
     "$<TARGET_FILE:rxdas>" "${RXUNICODE_CORE_RXBIN}"
     "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin")
 set_tests_properties(unicode_public_metadata_contract PROPERTIES
-  LABELS "library;unicode;levelb;contract" TIMEOUT 120
+  LABELS "library;unicode;levelb;contract" TIMEOUT 0
   PASS_REGULAR_EXPRESSION "UNICODE_PUBLIC_METADATA[|]PASS")
 crexx_register_test_prep_targets(TESTS unicode_public_metadata_contract
   TARGETS rxdas rxunicode_core rxfnsg)

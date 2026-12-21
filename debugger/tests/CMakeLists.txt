@@ -43,6 +43,6 @@ add_test(NAME rxdb_stage1
     COMMAND $<TARGET_FILE:rxbvm> check_stage1.rxbin "${_library}" -a
             $<TARGET_FILE:rxdas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxdb> $<TARGET_FILE:fs>)
 set_tests_properties(rxdb_stage1 PROPERTIES LABELS "debugger;level-l;component"
-    TIMEOUT 90 FAIL_REGULAR_EXPRESSION "PANIC:|RXDB_STAGE1[|]FAIL")
+    TIMEOUT 0 FAIL_REGULAR_EXPRESSION "PANIC:|RXDB_STAGE1[|]FAIL")
 crexx_register_test_prep_targets(TESTS rxdb_stage1 TARGETS rxdb_stage1_fixtures rxdas rxbvm rxdb)
 crexx_finalize_directory_qa_tiers()

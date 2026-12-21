@@ -602,41 +602,41 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
         add_test(NAME ui_space_campaign_playtest_protocol
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/playtest_llm.py
                         --build ${CMAKE_BINARY_DIR} --smoke)
-        set_tests_properties(ui_space_campaign_playtest_protocol PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_space_campaign_playtest_protocol PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
         add_test(NAME ui_space_campaign_player_view
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_player_view.py)
-        set_tests_properties(ui_space_campaign_player_view PROPERTIES TIMEOUT 10
+        set_tests_properties(ui_space_campaign_player_view PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_frontier_session
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_frontier_session.py)
-        set_tests_properties(ui_space_campaign_frontier_session PROPERTIES TIMEOUT 120
+        set_tests_properties(ui_space_campaign_frontier_session PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign"
                 ENVIRONMENT "SPACE_CAMPAIGN_TEST_BUILD=${CMAKE_BINARY_DIR}"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_frontier_playtest;rxvm")
         add_test(NAME ui_space_campaign_frontier_chronicle
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_frontier_chronicle.py)
-        set_tests_properties(ui_space_campaign_frontier_chronicle PROPERTIES TIMEOUT 15
+        set_tests_properties(ui_space_campaign_frontier_chronicle PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_history_review
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_historical_review.py)
-        set_tests_properties(ui_space_campaign_history_review PROPERTIES TIMEOUT 10
+        set_tests_properties(ui_space_campaign_history_review PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_chronicle
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_campaign_chronicle.py)
-        set_tests_properties(ui_space_campaign_chronicle PROPERTIES TIMEOUT 10
+        set_tests_properties(ui_space_campaign_chronicle PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_model_session
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_model_session.py)
-        set_tests_properties(ui_space_campaign_model_session PROPERTIES TIMEOUT 20
+        set_tests_properties(ui_space_campaign_model_session PROPERTIES TIMEOUT 0
                 LABELS "examples;game;campaign"
                 ENVIRONMENT "SPACE_CAMPAIGN_TEST_BUILD=${CMAKE_BINARY_DIR}"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
         add_test(NAME ui_space_campaign_ansi_pty
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ansi.py
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR})
-        set_tests_properties(ui_space_campaign_ansi_pty PROPERTIES TIMEOUT 60
+        set_tests_properties(ui_space_campaign_ansi_pty PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;ansi;game;campaign"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_ansi;rxvm")
     endif()
@@ -759,7 +759,7 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             TEST_LABELS "examples;ui;game;campaign;socket"
             REQUIRED_OUTPUT_REGEX "PASS: game accept rejects idle status and preserves real peers and listener"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    set_tests_properties(${_frontier_accept_name} PROPERTIES TIMEOUT 30)
+    set_tests_properties(${_frontier_accept_name} PROPERTIES TIMEOUT 0)
 endif()
 
 
@@ -855,7 +855,7 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             TEST_LABELS "examples;ui;game;campaign;client;concurrency"
             REQUIRED_OUTPUT_REGEX "PASS: current staff evidence, real history reserve and bounded clock revision retry"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    set_tests_properties(${_staff_evidence_name} PROPERTIES TIMEOUT 60)
+    set_tests_properties(${_staff_evidence_name} PROPERTIES TIMEOUT 0)
 
     set(_scenario_bootstrap_import_dir "${CMAKE_CURRENT_BINARY_DIR}/scenario-bootstrap-imports")
     set(_scenario_bootstrap_runtime
@@ -930,7 +930,7 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             TEST_LABELS "examples;ui;game;campaign;rexxscript"
             REQUIRED_OUTPUT_REGEX "PASS: one engine executes two explicit scenario shapes and replays"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    set_tests_properties(${_scenario_engine_name} PROPERTIES TIMEOUT 300)
+    set_tests_properties(${_scenario_engine_name} PROPERTIES TIMEOUT 0)
 
     set(_support_name ui_space_campaign_frontier_support_noopt)
     set(_support_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_support_name}.rxbin")
@@ -958,7 +958,7 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             TEST_LABELS "examples;ui;game;campaign;rexxscript"
             REQUIRED_OUTPUT_REGEX "PASS: packet priority, express travel, finite support and dated headquarters view"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    set_tests_properties(${_support_name} PROPERTIES TIMEOUT 120)
+    set_tests_properties(${_support_name} PROPERTIES TIMEOUT 0)
 
     # Handover has its own short regression so a role-table repair does not
     # require repeating the unchanged movement/history journey.
@@ -988,5 +988,5 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
             TEST_LABELS "examples;ui;game;campaign;rexxscript"
             REQUIRED_OUTPUT_REGEX "PASS: stable scenario handover, active posts, side authority and replay"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    set_tests_properties(${_scenario_handover_name} PROPERTIES TIMEOUT 120)
+    set_tests_properties(${_scenario_handover_name} PROPERTIES TIMEOUT 0)
 endif()

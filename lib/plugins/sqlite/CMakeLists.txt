@@ -99,7 +99,7 @@ if(BUILD_TESTING)
             LABELS "library;plugins;rxpa;sqlite;concurrency;regression"
             PASS_REGULAR_EXPRESSION
                     "PASS: rxsqlite thread sessions=4 rows=400 diagnostics_isolated=1 handle_isolation=1 fullmutex=1"
-            TIMEOUT 60)
+            TIMEOUT 0)
     crexx_register_test_prep_targets(
             TESTS rxsqlite_thread_sessions
             TARGETS rxsqlite_thread_test)

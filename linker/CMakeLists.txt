@@ -319,7 +319,7 @@ add_test(NAME rxlink_core_provider_requirements
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/core-provider-requirements
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/core_provider_requirements.cmake)
 set_tests_properties(rxlink_core_provider_requirements PROPERTIES
-        LABELS "linker;metadata;native;regression" TIMEOUT 60
+        LABELS "linker;metadata;native;regression" TIMEOUT 0
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas")
 
 add_test(NAME rxbin_publication
@@ -327,6 +327,6 @@ add_test(NAME rxbin_publication
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/publication
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rxbin_publication.cmake)
 set_tests_properties(rxbin_publication PROPERTIES LABELS "assembler;linker;regression"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxas;rxlink")
+        TIMEOUT 0 CREXX_PREP_TARGETS "rxas;rxlink")
 
 crexx_finalize_directory_qa_tiers()

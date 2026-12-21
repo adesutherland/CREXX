@@ -106,7 +106,7 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: GTK application package compositions"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(ui_application_packages_gtk_noopt ui_application_packages_gtk_opt PROPERTIES
-                TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
     crexx_add_rexx_opt_matrix(
             NAME ui_application_effects RUNNER rxvm

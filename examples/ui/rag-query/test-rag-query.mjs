@@ -1,6 +1,7 @@
 /* Focused owner-loop proof for local and hosted RAG effects and lifecycle. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {observeOwner} from '../../../web/ui/test-frames.mjs';
 import {join, resolve} from 'node:path';
 
 const build = resolve(process.argv[2] ?? 'cmake-build-ui');
@@ -25,26 +26,7 @@ async function route(kind) {
     .concat(modules.map(name => join(build, 'bin', `${name}.rxbin`)));
   const child = spawn(join(build, 'bin/rxvm'), [...images, '-a', id],
     {stdio: ['pipe', 'pipe', 'pipe']});
-  const frames = [];
-  let pending = '';
-  let wake;
-  let diagnostics = '';
-  child.stderr.on('data', data => { diagnostics += String(data); });
-  child.stdout.on('data', data => {
-    pending += String(data);
-    let end;
-    while ((end = pending.indexOf('\n')) >= 0) {
-      const frame = JSON.parse(pending.slice(0, end));
-      pending = pending.slice(end + 1);
-      if (wake) { const finish = wake; wake = null; finish(frame); }
-      else frames.push(frame);
-    }
-  });
-  const next = () => frames.length ? Promise.resolve(frames.shift()) :
-    new Promise((resolveNext, reject) => {
-      const timer = setTimeout(() => reject(new Error(`Timed out on ${kind}: ${diagnostics}`)), 5000);
-      wake = frame => { clearTimeout(timer); resolveNext(frame); };
-    });
+  const {next, checkExit} = observeOwner(child);
   const send = (type, base, fields = {}) => child.stdin.write(JSON.stringify({
     version: 1, session: id, base, type, ...fields,
   }) + '\n');
@@ -133,7 +115,7 @@ async function route(kind) {
     send('command', view.revision, {command: 'rag.quit'});
     assert.equal((await next()).type, 'closed');
     child.stdin.end();
-    assert.equal(await new Promise(resolveExit => child.on('exit', resolveExit)), 0, diagnostics);
+    await checkExit();
   } finally { if (child.exitCode === null) child.kill(); }
 }
 

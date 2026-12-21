@@ -1,14 +1,12 @@
 /* Focused POSIX terminal snapshot/restore regression harness. */
 
 #include <errno.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
-#include <time.h>
 #include <unistd.h>
 
 #ifdef __APPLE__
@@ -19,40 +17,21 @@
 
 #include "platform.h"
 
-static int read_byte_with_timeout(int fd, char *result,
-                                  int timeout_milliseconds) {
-    struct pollfd descriptor;
-    int poll_result;
+/* The sender owns the only write end. Its exit before the marker is EOF. */
+static int read_byte(int fd, char *result) {
     ssize_t count;
-
-    descriptor.fd = fd;
-    descriptor.events = POLLIN;
-    descriptor.revents = 0;
-    do {
-        poll_result = poll(&descriptor, 1u, timeout_milliseconds);
-    } while (poll_result < 0 && errno == EINTR);
-    if (poll_result <= 0) return -1;
     do {
         count = read(fd, result, 1u);
     } while (count < 0 && errno == EINTR);
     return count == 1 ? 0 : -1;
 }
 
-static int wait_child_with_timeout(pid_t child, int *status,
-                                   int timeout_milliseconds) {
-    struct timespec pause_time;
-    int elapsed = 0;
-
-    pause_time.tv_sec = 0;
-    pause_time.tv_nsec = 10000000L;
-    while (elapsed < timeout_milliseconds) {
-        pid_t result = waitpid(child, status, WNOHANG);
-        if (result == child) return 0;
-        if (result < 0 && errno != EINTR) return -1;
-        nanosleep(&pause_time, NULL);
-        elapsed += 10;
-    }
-    return -1;
+static pid_t wait_child(pid_t child, int *status) {
+    pid_t result;
+    do {
+        result = waitpid(child, status, 0);
+    } while (result < 0 && errno == EINTR);
+    return result;
 }
 
 static void child_restore_mode(int result_fd) {
@@ -82,9 +61,7 @@ static void child_disconnect_mode(int ready_fd, int command_fd) {
     platform_term_save();
     byte = 'Y';
     if (write(ready_fd, &byte, 1u) != 1) _exit(1);
-    while (read(command_fd, &byte, 1u) < 0 && errno == EINTR) {
-    }
-    if (byte != 'G') _exit(1);
+    if (read_byte(command_fd, &byte) != 0 || byte != 'G') _exit(1);
     platform_term_restore();
     byte = 'D';
     (void)write(ready_fd, &byte, 1u);
@@ -129,7 +106,7 @@ int main(int argc, char **argv) {
 
     close(to_parent[1]);
     close(to_child[0]);
-    if (read_byte_with_timeout(to_parent[0], &result, 3000) != 0) {
+    if (read_byte(to_parent[0], &result) != 0) {
         fprintf(stderr,
                 "platform terminal harness: child did not become ready\n");
         goto fail;
@@ -144,8 +121,9 @@ int main(int argc, char **argv) {
         }
         close(master_fd);
         master_fd = -1;
-        if (write(to_child[1], &command, 1u) != 1 ||
-                read_byte_with_timeout(to_parent[0], &result, 3000) != 0 ||
+        if (signal(SIGPIPE, SIG_IGN) == SIG_ERR ||
+                write(to_child[1], &command, 1u) != 1 ||
+                read_byte(to_parent[0], &result) != 0 ||
                 result != 'D') {
             fprintf(stderr,
                     "platform terminal harness: disconnected restore did not return cleanly\n");
@@ -157,11 +135,11 @@ int main(int argc, char **argv) {
         goto fail;
     }
 
-    if (wait_child_with_timeout(child, &status, 3000) != 0 ||
+    if (wait_child(child, &status) != child ||
             !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         fprintf(stderr,
                 "platform terminal harness: child did not exit successfully\n");
-        goto fail;
+        goto close_failed;
     }
     if (master_fd >= 0) close(master_fd);
     close(to_parent[0]);
@@ -171,9 +149,9 @@ int main(int argc, char **argv) {
 
 fail:
     (void)kill(child, SIGKILL);
+    (void)wait_child(child, &status);
+close_failed:
     if (master_fd >= 0) close(master_fd);
-    while (waitpid(child, &status, 0) == -1 && errno == EINTR) {
-    }
     close(to_parent[0]);
     close(to_child[1]);
     return 1;

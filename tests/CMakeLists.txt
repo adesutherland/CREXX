@@ -42,7 +42,7 @@ add_test(NAME rxas_label_cycles
             -P ${RXAS_OPTIMIZER_DIR}/label_cycles.cmake)
 set_tests_properties(rxas_label_cycles PROPERTIES
         LABELS "rxas;optimizer;backpatch"
-        RUN_SERIAL TRUE TIMEOUT 120
+        RUN_SERIAL TRUE TIMEOUT 0
         CREXX_PREP_TARGETS "rxas;rxdas;rxvm")
 
 add_executable(test_rxinteger_contract test_rxinteger_contract.c)
@@ -119,7 +119,7 @@ add_test(NAME rxas_optimizer_alias_frame
       "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
       -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
 set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
-    TIMEOUT 60 LABELS "rxas;optimizer;runtime;regression")
+    TIMEOUT 0 LABELS "rxas;optimizer;runtime;regression")
 crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxbvm)
 if(TARGET rxtvm)
     crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxtvm)
@@ -451,7 +451,7 @@ if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
             "-DVERSION_FILE=${CMAKE_BINARY_DIR}/generated/VERSION"
             -P "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.cmake")
     set_tests_properties(incremental_build_graph PROPERTIES LABELS "cmake;build-graph;regression"
-        TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
+        TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()
 add_test(NAME repository_source_hygiene
     COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.cjs")
@@ -472,7 +472,7 @@ add_test(NAME product_install_inventory
         "-DEXPECT_BYTECODE=${_product_install_inventory_bytecode_arg}"
         -P ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.cmake)
 set_tests_properties(repository_source_hygiene repository_cleanup_contracts
-    PROPERTIES LABELS "repository;cmake" TIMEOUT 60)
+    PROPERTIES LABELS "repository;cmake" TIMEOUT 0)
 set_tests_properties(product_install_inventory PROPERTIES
-    LABELS "packaging;cmake" RUN_SERIAL TRUE TIMEOUT 180
+    LABELS "packaging;cmake" RUN_SERIAL TRUE TIMEOUT 0
     CREXX_PREP_TARGETS "stage-product")

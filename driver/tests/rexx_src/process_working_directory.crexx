@@ -73,7 +73,7 @@ main: procedure = .int
   if rc <> 0 | lines[0] <> 1 then return 1
   base = lines[1]
   pool = .taskpool.local(2, 8)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   pair = do parallel using scope
     first = direct_child(tool, base || "/left dir")
     second = sandbox_child(tool, base || "/right dir")

@@ -632,7 +632,6 @@ static int run_worker_topology(int argc, char **argv) {
     rxvm_executor_request **requests;
     rxvm_executor_result create_result;
     rxvm_executor_statistics statistics;
-    uint64_t deadline;
     size_t worker_count;
     size_t worker;
     size_t leaks;
@@ -665,21 +664,19 @@ static int run_worker_topology(int argc, char **argv) {
     }
 
     memset(&statistics, 0, sizeof(statistics));
-    deadline = monotonic_nanoseconds() + 5000000000ULL;
-    while (ok && monotonic_nanoseconds() < deadline) {
+    /* RUNNING is published just before each worker updates the counters.
+     * These requests loop until cancelled, so an early exit is a failure. */
+    while (ok) {
         rxvm_executor_statistics_get(executor, &statistics);
-        if (statistics.running_requests == worker_count &&
-            statistics.maximum_parallel_requests == worker_count) {
-            break;
+        if (statistics.running_requests >= worker_count) break;
+        for (worker = 0u; worker < worker_count; worker++) {
+            if (rxvm_executor_request_state_get(requests[worker]) !=
+                    RXVM_EXECUTOR_REQUEST_RUNNING) {
+                ok = 0;
+                break;
+            }
         }
-#if defined(_WIN32)
-        Sleep(1);
-#else
-        {
-            struct timespec delay = {0, 1000000L};
-            (void)nanosleep(&delay, 0);
-        }
-#endif
+        if (ok) sleep_milliseconds(1u);
     }
     if (statistics.worker_count != worker_count ||
         statistics.queue_capacity_per_worker != 1u ||

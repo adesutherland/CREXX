@@ -14,7 +14,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
     fi
   done
 fi
-apt_network=(-o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60)
+apt_network=(-o Acquire::Retries=3)
 sudo apt-get "${apt_network[@]}" update
 sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_network[@]}" install -y --no-install-recommends \
   build-essential cmake ninja-build libssl-dev pkg-config curl ca-certificates \

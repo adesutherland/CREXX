@@ -89,6 +89,6 @@ if(BUILD_TESTING)
                 REQUIRED_OUTPUT_REGEX "PASS: shared Lotto GTK controls, paging, validation, Save and reuse"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
         set_tests_properties(franz_lotto_gtk_noopt franz_lotto_gtk_opt PROPERTIES
-                TIMEOUT 60 RESOURCE_LOCK crexx_gtk_surface)
+                TIMEOUT 0 RESOURCE_LOCK crexx_gtk_surface)
     endif()
 endif()

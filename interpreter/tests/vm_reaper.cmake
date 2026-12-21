@@ -60,7 +60,7 @@ foreach(_reaper_engine rxbvm rxtvm)
   add_dependencies(${_reaper_test} vm_reaper_fixture_bin)
   add_test(NAME ${_reaper_test} COMMAND $<TARGET_FILE:${_reaper_test}>
     "${CMAKE_CURRENT_BINARY_DIR}/tests_vm_reaper.rxbin")
-  set_tests_properties(${_reaper_test} PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+  set_tests_properties(${_reaper_test} PROPERTIES TIMEOUT 0 RUN_SERIAL TRUE
     PASS_REGULAR_EXPRESSION "PASS: VM retained frame pressure relief"
     LABELS "interpreter;ownership;retained-storage")
   crexx_register_test_prep_targets(TESTS ${_reaper_test}

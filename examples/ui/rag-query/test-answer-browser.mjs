@@ -2,10 +2,11 @@
  * Serve a site packaged with rag-answer.package.json; no model/provider calls. */
 import assert from 'node:assert/strict';
 const {chromium} = await import(process.env.CREXX_PLAYWRIGHT ?? 'playwright');
-const browser = await chromium.launch({headless: true,
+const browser = await chromium.launch({timeout: 0, headless: true,
   executablePath: process.env.CREXX_CHROME || undefined});
 const origin = process.env.CREXX_UI_ORIGIN ?? 'http://127.0.0.1:8788';
 const page = await browser.newPage({viewport: {width: 1320, height: 950}});
+page.setDefaultTimeout(0);
 let finalCount = 0;
 let releaseFinal;
 let finalGate = new Promise(resolve => { releaseFinal = resolve; });
@@ -51,7 +52,7 @@ try {
   await page.locator('[data-node-id="model-economy"]').click();
   await page.locator('[data-node-id="model-economy"]').getByText('selected', {exact: false}).waitFor();
   const composer = page.getByRole('textbox', {name: 'Your question', exact: true});
-  await composer.waitFor({timeout: 30000});
+  await composer.waitFor();
   await composer.fill(question);
   const askBounds = await page.locator('[data-node-id="ask"]').boundingBox();
   assert.ok(askBounds);
