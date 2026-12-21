@@ -700,6 +700,7 @@ typedef struct rxvm_context {
     struct avl_tree_node *exposed_proc_tree;
     struct avl_tree_node *exposed_reg_tree;
     char debug_mode;
+    unsigned char command_entry_pending; /* Cleared on entry to the command's main frame. */
 
     /* Extra fields for direct procedure call */
     proc_runtime *ext_proc;
@@ -769,6 +770,8 @@ rxsignal rxvm_getsignalcode(char* signalText);
 int initialz();
 int finalize();
 int run(rxvm_context *context, int argc, char *argv[]);
+/* CLI/Forge launch errors use status 2. Preserve signed results after entry. */
+int rxvm_run_command(rxvm_context *context, int argc, char *argv[]);
 int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg);
 int rxvm_register_forge_package_range(rxvm_context *context,
                                       const void *forge_pkg,

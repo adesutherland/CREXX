@@ -520,3 +520,15 @@ int rxvm_run(struct rxvm_context* ctx, int argc, char** argv) {
     if (rxvm_initialize(ctx) != 0) return -1;
     return rxvm_call(ctx, "main", argc, argv);
 }
+
+int rxvm_run_command(rxvm_context *ctx, int argc, char **argv) {
+    int rc;
+    if (!ctx || ctx->worker.execution_depth != 0u) return 2;
+    /* A valid RETURN or EXIT can narrow to any int, including the -1
+     * reported by rxvm_run for an unresolved provider or missing main. */
+    ctx->command_entry_pending = 1;
+    rc = rxvm_run(ctx, argc, argv);
+    if (ctx->command_entry_pending && rc < 0) rc = 2;
+    ctx->command_entry_pending = 0;
+    return rc;
+}

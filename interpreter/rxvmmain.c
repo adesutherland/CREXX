@@ -552,11 +552,11 @@ int main(int argc, char *argv[]) {
     if (context.debug_mode) printf("Starting Execution\n");
 #endif
 
-    rc = rxvm_run(&context, argc - i, argv + i);
+    rc = rxvm_run_command(&context, argc - i, argv + i);
 
     /* Free Memory */
     rxfremod(&context);
     clear_rxvmplugin_factories();
 
-    return rc < 0 ? 2 : rc;
+    return rc;
 }

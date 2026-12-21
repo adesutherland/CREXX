@@ -7944,6 +7944,9 @@ static RXVM_LABEL_OWNER RX_FLATTEN int rxvm_run_owned_core(
                 0, procedure->binarySpace->module->module_number,
                 procedure->start, 0, 0);
         VM_ACTIVATE_FRAME(temp_frame, RXVM_TRANSITION_EXTERNAL_ENTRY);
+        /* Initializers use ext_proc. Nested entries cannot complete a
+         * pending outer command launch. */
+        if (context->worker.execution_depth == 1u) context->command_entry_pending = 0;
         /* Arguments (passed in an array) */
         /* a0 is already set by frame_f() */
         /* a1 is the array  */

@@ -233,10 +233,10 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
             }
         }
 #endif
-        rc = rxvm_run(&context, argc - i, argv + i);
+        rc = rxvm_run_command(&context, argc - i, argv + i);
         rxfremod(&context);
         clear_rxvmplugin_factories();
-        return rc < 0 ? 2 : rc;
+        return rc;
     }
 
     for (pk = 0u; pk < pkg_count; ++pk) {
@@ -277,9 +277,9 @@ int rxvm_forge_entry_main(int argc, char **argv, uint32_t pkg_count,
         return 2;
     }
 
-    rc = rxvm_run(&context, argc - i, argv + i);
+    rc = rxvm_run_command(&context, argc - i, argv + i);
 
     rxfremod(&context);
     clear_rxvmplugin_factories();
-    return rc < 0 ? 2 : rc;
+    return rc;
 }

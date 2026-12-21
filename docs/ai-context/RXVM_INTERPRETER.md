@@ -228,6 +228,13 @@ The execution of a program within `rxvm` is handled in discrete phases (as defin
 6. **Execution**: `rxvm_run()` / `rxvm_call()` invoke a target procedure
    (typically `main`) and launch the main interpreter loop.
 
+The C API returns `-1` for a missing `main`. A program can also return that
+value, including when a wide integer narrows to a C `int`. The VM command
+and standalone Forge executables report a negative launch failure as status
+`2` until the command's `main` frame is entered. Initializer entry does
+not count. After entry they pass signed RETURN and EXIT results through to
+the host, which exposes the low eight bits on POSIX.
+
 Each module overlay carries an initializer state of `UNINITIALIZED`,
 `INITIALIZING`, `READY`, or `FAILED`. Multiple initializer records in one
 module execute in metadata/source declaration order. A failure poisons that

@@ -293,9 +293,14 @@ main() .locals=1
                     f"{name}: standalone startup failed\n{run.stdout}\n{run.stderr}")
 
 
-def check_missing_entry(rxas, vm, rxforge, work, iso, env):
+def check_command_status(rxas, vm, rxforge, work, iso, env):
+    # Successful initializer entry must not count as entering main.
     source = work / "library_only.rxas"
     source.write_text(""".globals=0
+boot() .locals=1 .expose=fixture.boot
+    .meta "fixture.boot"="b" ".void" boot() ""
+    .meta "fixture.boot"=".initializer" ".void" boot() ""
+    ret
 helper() .locals=1 .expose=fixture.helper
     say "unexpected helper entry"
     ret 0
@@ -304,10 +309,33 @@ helper() .locals=1 .expose=fixture.helper
     executable = exe_path(iso / source.stem)
     build = run_cmd([rxforge, "--no-stdlib", "-o", executable, rxbin], env)
     require(build.returncode == 0 and executable.is_file(), build.stderr)
-    for command in ([vm, "--no-autoload", rxbin], [executable]):
+    for command in ([vm, "--no-autoload", rxbin], [executable], [executable, "--no-jit"]):
         run = run_cmd(command, env, cwd=iso)
         require(run.returncode == 2 and "main() not found" in run.stderr and not run.stdout,
                 f"{command[0].name} running a library without main: {run}")
+
+    # The wide RETURN narrows to the same C int as the missing-main error.
+    source = work / "signed_result.rxas"
+    source.write_text(""".globals=0
+main() .locals=1
+    getattrs r0,a1,0
+    bne with_arg,r0,0
+    load r0,9223372036854775807
+    ret r0
+with_arg:
+    exit -7
+""", encoding="utf-8")
+    rxbin = assemble_witness(rxas, source, work, env)
+    executable = exe_path(iso / source.stem)
+    build = run_cmd([rxforge, "--no-stdlib", "-o", executable, rxbin], env)
+    require(build.returncode == 0 and executable.is_file(), build.stderr)
+    mask = 0xffffffff if os.name == "nt" else 0xff
+    for command, args in (([vm, "--no-autoload", rxbin], ["-a", "arg"]),
+                          ([executable], ["arg"]), ([executable, "--no-jit"], ["arg"])):
+        for extra, expected in (([], -1), (args, -7)):
+            run = run_cmd(command + extra, env, cwd=iso)
+            require(run.returncode == (expected & mask) and not run.stdout,
+                    f"{command + extra} expected process result {expected}: {run}")
 
 
 def check_xtime(rxas, vm, rxforge, work, iso, env):
@@ -921,7 +949,7 @@ def main() -> None:
 
         check_core_providers(rxas, rxforge, work, aot_env)
         check_native_rxpa(rxas, vm, rxforge, work, iso, jit_env, aot_env)
-        check_missing_entry(rxas, vm, rxforge, work, iso, aot_env)
+        check_command_status(rxas, vm, rxforge, work, iso, aot_env)
         check_xtime(rxas, vm, rxforge, work, iso, aot_env)
 
         # Wrapper --no-jit forces embedded RXBIN interpreter fallback even in forged executable
