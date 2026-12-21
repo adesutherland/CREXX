@@ -4486,6 +4486,7 @@ add_crexx_run_args_test(inline_binary_formal_string_conversion
 add_test(NAME inline_binary_formal_string_conversion_shape
          COMMAND ${CMAKE_COMMAND}
                  -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_binary_formal_string_conversion.crexx
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_binary_formal_string_conversion_shape_ws

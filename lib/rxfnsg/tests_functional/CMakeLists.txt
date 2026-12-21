@@ -751,6 +751,11 @@ add_test(
   NAME ts_http_policy_skipped_copy_reassignment_shape
   COMMAND ${CMAKE_COMMAND}
           -DRXAS_SOURCE=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_rxbvm_opt.rxas
+          -DRXC=$<TARGET_FILE:rxc>
+          -DRXAS=$<TARGET_FILE:rxas>
+          -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/ts_http_policy.crexx
+          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_skipped_copy_reassignment_shape_ws
           -P ${CMAKE_SOURCE_DIR}/cmake/CheckFlowSkippedCopyReassignment.cmake
 )
 set_tests_properties(
@@ -790,6 +795,6 @@ endforeach()
 
 crexx_register_test_prep_targets(
     TESTS ts_http_policy_skipped_copy_reassignment_shape
-    TARGETS ts_http_policy)
+    TARGETS ts_http_policy rxc rxas)
 
 crexx_finalize_directory_qa_tiers()

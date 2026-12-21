@@ -1,5 +1,6 @@
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/LegacyInlineFixture.cmake")
 
 # The ordinary (non-inlined) method body must also consume register.0.binary
 # directly. If it regresses to the historical detached temporary, these
@@ -26,6 +27,9 @@ foreach(shape IN ITEMS
     endif()
 endforeach()
 
+# A C-compiled BINRESIZE keeps factory setup independent of a library call
+# that would otherwise introduce its own binary copy and borrow.
+crexx_legacy_inline_imports(packed_imports MODULES rxfnsb/rexx/binary)
 foreach(mode IN ITEMS source binary)
     set(cell "${WORK}/${mode}")
     file(MAKE_DIRECTORY "${cell}")
@@ -46,7 +50,7 @@ foreach(mode IN ITEMS source binary)
 
     if(mode STREQUAL "binary")
         execute_process(
-                COMMAND "${RXC}" -i "${IMPORT_DIR}" -o inline_packed_accessors_dep
+                COMMAND "${RXC}" -x --no-exe-import -i "${packed_imports}" -o inline_packed_accessors_dep
                         "${cell}/inline_packed_accessors_dep.crexx"
                 WORKING_DIRECTORY "${cell}"
                 OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
@@ -96,7 +100,7 @@ foreach(mode IN ITEMS source binary)
     endif()
 
     execute_process(
-            COMMAND "${RXC}" -i "${cell}" -i "${IMPORT_DIR}"
+            COMMAND "${RXC}" -x --no-exe-import -i "${cell}" -i "${packed_imports}"
                     -o inline_packed_accessors_main
                     "${cell}/inline_packed_accessors_main.crexx"
             WORKING_DIRECTORY "${cell}"
@@ -148,7 +152,7 @@ foreach(mode IN ITEMS source binary)
 
     if(mode STREQUAL "source")
         execute_process(
-                COMMAND "${RXC}" -i "${IMPORT_DIR}" -o inline_packed_accessors_dep
+                COMMAND "${RXC}" -x --no-exe-import -i "${packed_imports}" -o inline_packed_accessors_dep
                         "${cell}/inline_packed_accessors_dep.crexx"
                 WORKING_DIRECTORY "${cell}"
                 OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE result)
