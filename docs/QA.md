@@ -46,6 +46,32 @@ native ownership checks for the seed, VM implementations, JIT, Forge, runtime,
 providers and native plugins. A Rexx source edit alone does not require a
 sanitized compiler rebuild.
 
+## Waiting for correct results
+
+A slow compile, link or test is still in progress. Let it finish. The
+[QA tier finalizer](../cmake/CrexxQaTiers.cmake) sets CTest `TIMEOUT 0`
+after component registration, overriding inherited limits. Tests registered
+outside that finalizer also use zero. Keep ordinary subprocesses and workflow
+steps free of elapsed-time limits. Retain the workload, expected output,
+exit status, sanitizer checks, concurrency controls and fresh-output checks.
+The strategy tests check the generated inventory and exercise a slow success
+and a genuine failure.
+
+A test of a timing contract owns its clock. For example, the LINEIN pipe and
+terminal harnesses first wait for the program's prompt. They send one line
+and hold input open, then check that the program answers without a second
+newline. Only that reply is timed. The harness must also check process exit.
+Lock refusal, cancellation, network recovery and terminal disconnect checks
+keep their protocol-specific controls.
+
+Inspect live progress, process state and logs before concluding that a job
+has hung. Preserve diagnostic work that can distinguish causes. Cancel a run
+known to have failed once no remaining job can supply needed evidence. Keep
+runs that can pass or supply a reusable package. GitHub's
+[hosted runner limit](https://docs.github.com/en/actions/reference/limits)
+still applies to each job. Split long work at a verified package or fixture
+boundary if necessary. An interrupted run never counts as a pass.
+
 ## Reusing build inputs
 
 ### Package owners
@@ -88,6 +114,27 @@ When using a relocated bootstrap, its `rxpa-contract` exports the host
 `rxfs` declarations once for the seed compiler's private imports. The seed
 linker still runs the host plugin. Building `llpublish` in a clean target
 tree must succeed before the target filesystem plugin exists.
+
+The native seed does not include the target's `library.rxbin` or
+`rxcexits.rxbin`. Even an import-free source needs both when the C compiler
+runs its default exits. Give each such rule an explicit search path and a
+dependency on the producers and their files. Use the complete runtime images
+for executable exits. Small test fixtures can share
+`crexx_fixture_exit_imports`. Reserve `-x` for intentionally exit-free input.
+
+Run `python3 scripts/qa-compiler-inputs.py BUILD_DIR` after configuring a
+Ninja core build. It reads direct compiler invocations and walks the generated
+graph for both runtime files under the declared import paths. This catches
+missing prerequisites even on a warm machine. The hosted core builds and
+Linux parity run this before compilation. Script-driven tools, native header
+dependencies and runtime behaviour still need the relocation test, Ninja
+missing-dependency audit and consumer tests.
+
+A complete installed prefix requires the Forge archives as well as the native
+and product layers. VM fixtures must match all four provider images
+(`library`, `rxcexits`, `classlib` and `rxfnsg`). A missing or mismatched
+provider makes the fixtures a miss. Keep usable layers and regenerate the
+fixtures from ordinary producers. A required reuse run fails on any miss.
 
 The Classic compiler depends on Level L. A change confined to its Level C
 sources invalidates `libraries`, `forge` and `product`. Shared compiler

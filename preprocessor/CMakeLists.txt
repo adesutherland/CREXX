@@ -74,7 +74,8 @@ crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxas> -o ${RXPP_FORTRAN_ROOT}/fortran_embedded
                 ${RXPP_FORTRAN_SERVICE_RXAS}
         DEPENDS rxlang rxlanglib rxc rxas
-                rxfnsl
+                rxfnsl library compiler_exit_bin
+                "${RXFNSB_RXBIN}" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
                 ${CMAKE_SOURCE_DIR}/examples/fortran_iv/grammar/fortran4.levell
                 ${CMAKE_CURRENT_SOURCE_DIR}/fortran_embedded.crexx
                 ${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake

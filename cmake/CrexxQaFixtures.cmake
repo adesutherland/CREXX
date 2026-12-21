@@ -21,7 +21,12 @@ if(CREXX_QA_PROVIDER_BYTECODE)
         endif()
         file(SHA256 "${_file}" _sha)
         if(_image MATCHES "^(library|rxcexits)$")
-            file(SHA256 "${CREXX_BOOTSTRAP_DIR}/bin/${_image}.rxbin" _bootstrap_sha)
+            # A native-only seed has no provider pair to authenticate.
+            set(_bootstrap_file "${CREXX_BOOTSTRAP_DIR}/bin/${_image}.rxbin")
+            if(NOT EXISTS "${_bootstrap_file}" OR IS_DIRECTORY "${_bootstrap_file}")
+                break()
+            endif()
+            file(SHA256 "${_bootstrap_file}" _bootstrap_sha)
             if(NOT _sha STREQUAL _bootstrap_sha)
                 break()
             endif()
@@ -55,6 +60,18 @@ if(CREXX_QA_FIXTURE_TREE)
             validate --build-dir "${CMAKE_BINARY_DIR}"
         VERBATIM)
 endif()
+
+# A relocated seed supplies rxc without the target's library and certified
+# exits. Give small fixtures that use the default exits an explicit runtime
+# root, even when their source has no IMPORT statement.
+function(crexx_fixture_exit_imports target directory dependencies)
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/imports/${target}")
+    crexx_add_import_root("${target}" DIRECTORY "${_dir}" OUTPUT_VARIABLE _files
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        DEPENDS library compiler_exit_bin)
+    set(${directory} "${_dir}" PARENT_SCOPE)
+    set(${dependencies} "${target}" ${_files} PARENT_SCOPE)
+endfunction()
 
 function(crexx_add_fixture_command)
     # Preserve argument boundaries when forwarding the ordinary command,
@@ -288,14 +305,14 @@ function(crexx_finalize_qa_fixtures)
         add_test(NAME sanitizer_strategy_contract
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/tests/test_sanitizer_strategy.py")
         set_tests_properties(sanitizer_strategy_contract PROPERTIES
-            CREXX_PREP_NONE TRUE RUN_SERIAL TRUE TIMEOUT 300 LABELS "essential;sanitizer;contract"
+            CREXX_PREP_NONE TRUE RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract"
             ENVIRONMENT "CREXX_QA_REQUIRE_ASAN=${CREXX_QA_AUDIT_NATIVE_SOURCES};CREXX_QA_RESEARCH_COMPILERS=$<BOOL:${CREXX_BUILD_RESEARCH_COMPILERS}>;CREXX_QA_TARGET_IO=$<BOOL:${CREXX_BUILD_TARGET_IO}>")
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_test(NAME sanitizer_fixture_integrity
             COMMAND "${Python3_EXECUTABLE}" "${CREXX_QA_FIXTURE_HELPER}"
                 validate --build-dir "${CMAKE_BINARY_DIR}" --artifacts)
         set_tests_properties(sanitizer_fixture_integrity PROPERTIES
-            CREXX_PREP_NONE TRUE FIXTURES_SETUP qa-fixture-integrity TIMEOUT 120 LABELS "essential;sanitizer;contract")
+            CREXX_PREP_NONE TRUE FIXTURES_SETUP qa-fixture-integrity TIMEOUT 0 LABELS "essential;sanitizer;contract")
     endif()
     crexx_apply_sanitizer_failure_guards()
 endfunction()

@@ -2885,12 +2885,14 @@ crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands
 # VM-RETAIN-01 focused pressure-relief correctness and Release controls.
 include(tests/vm_reaper.cmake)
 
+crexx_fixture_exit_imports(vm_fixture_exits _vm_exit_root _vm_exit_deps)
+
 # Re-entrancy Test
 crexx_add_tool_command(
         OUTPUT test_reentrancy.rxbin
-        COMMAND $<TARGET_FILE:rxc> -o test_reentrancy ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_reentrancy.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_reentrancy ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_reentrancy.crexx
         COMMAND $<TARGET_FILE:rxas> test_reentrancy
-        DEPENDS tests/rexx/test_reentrancy.crexx rxc rxas compiler_exit_bin
+        DEPENDS tests/rexx/test_reentrancy.crexx rxc rxas ${_vm_exit_deps}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling test_reentrancy.crexx ..."
 )
@@ -2914,16 +2916,16 @@ crexx_add_tool_command(
                test_initializers_linked.rxbin
                test_initializer_cycle_a.rxbin
                test_initializer_cycle_b.rxbin
-        COMMAND $<TARGET_FILE:rxc> -o test_initializer_dependency
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_initializer_dependency
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_initializer_dependency.crexx
         COMMAND $<TARGET_FILE:rxas> test_initializer_dependency
-        COMMAND $<TARGET_FILE:rxc> -o test_initializer_root
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_initializer_root
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_initializer_root.crexx
         COMMAND $<TARGET_FILE:rxas> test_initializer_root
-        COMMAND $<TARGET_FILE:rxc> -o test_initializer_late
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_initializer_late
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_initializer_late.crexx
         COMMAND $<TARGET_FILE:rxas> test_initializer_late
-        COMMAND $<TARGET_FILE:rxc> -o test_initializer_failure
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_initializer_failure
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_initializer_failure.crexx
         COMMAND $<TARGET_FILE:rxas> test_initializer_failure
         COMMAND $<TARGET_FILE:rxlink> -o test_initializers_linked
@@ -2938,7 +2940,7 @@ crexx_add_tool_command(
                 tests/rexx/test_initializer_failure.crexx
                 tests/test_initializer_cycle_a.rxas
                 tests/test_initializer_cycle_b.rxas
-                rxc rxas rxlink compiler_exit_bin
+                rxc rxas rxlink ${_vm_exit_deps}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling RCC-3 module initializer fixtures ..."
 )
@@ -3056,15 +3058,15 @@ endif()
 crexx_add_tool_command(
         OUTPUT test_program_generation_control.rxbin
                test_program_generation_late.rxbin
-        COMMAND $<TARGET_FILE:rxc> -o test_program_generation_control
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_program_generation_control
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_program_generation_control.crexx
         COMMAND $<TARGET_FILE:rxas> test_program_generation_control
-        COMMAND $<TARGET_FILE:rxc> -o test_program_generation_late
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_program_generation_late
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_program_generation_late.crexx
         COMMAND $<TARGET_FILE:rxas> test_program_generation_late
         DEPENDS tests/rexx/test_program_generation_control.crexx
                 tests/rexx/test_program_generation_late.crexx
-                rxc rxas compiler_exit_bin
+                rxc rxas ${_vm_exit_deps}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling PERF3-13 E4 program-generation controls ..."
 )

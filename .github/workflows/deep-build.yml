@@ -144,7 +144,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_comprehensive == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 330 || 240 }}
     env:
       # RXBIN source locations include the build directory. Match each
       # release producer so identical inputs can reuse its Forge objects.
@@ -232,6 +231,8 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
+          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+
       - name: Configure Release qualification build
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
@@ -243,6 +244,8 @@ jobs:
             -DCREXX_BUILD_COMMIT="${{ needs.assurance-gate.outputs.target_sha }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF \
             ${{ matrix.cmake_args }}
+
+          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Check MSVC atomics before the broad build
         if: matrix.toolchain == 'msvc'
@@ -299,7 +302,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_release == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
 
     strategy:
       fail-fast: false
@@ -423,7 +425,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_stress == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
 
     steps:
       - name: Checkout

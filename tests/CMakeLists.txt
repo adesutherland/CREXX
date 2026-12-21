@@ -11,6 +11,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_subdirectory(native_signals)
 add_subdirectory(levelb)
 add_subdirectory(benchmarks)
+crexx_fixture_exit_imports(rexx_fixture_exits _test_exit_root _test_exit_deps)
 add_subdirectory(performance)
 add_subdirectory(reference_iterators)
 add_subdirectory(rxpa)
@@ -31,8 +32,7 @@ set_tests_properties(crexx_expected_failure_contract PROPERTIES LABELS "cmake;ne
 
 set(RXAS_OPTIMIZER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rxas_optimizer)
 
-# Isolated measurement: Debug 0.04 s, Apple ASan 1.78 s (15 October 2026).
-# Deadlines are generous hang guards; serialize the small nested tool check.
+# Serialize the nested assembler and disassembler check.
 add_test(NAME rxas_label_cycles
         COMMAND ${CMAKE_COMMAND}
             -DRXAS=$<TARGET_FILE:rxas>
@@ -386,7 +386,9 @@ foreach(_san002_case IN ITEMS concat_after_wide_decimal wide_decimal_extract)
             SOURCE "${_san002_source}"
             TARGET_GROUP "${_san002_target}"
             RUNNER "${_san002_runner}"
-            DEPENDS library rxlink "${_san002_runner}"
+            IMPORT_PATHS "${_test_exit_root}"
+            RXC_FLAGS --no-exe-import
+            DEPENDS ${_test_exit_deps} rxlink "${_san002_runner}"
             RUNTIME_ARGS "${CMAKE_BINARY_DIR}/bin/library"
             TEST_LABELS
               "sanitizer;san-002;interpreter;${_san002_runner}"
@@ -418,7 +420,9 @@ foreach(_binfile ${REXXTESTBINS})
            NAME ${_basename}
            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx
            TARGET_GROUP ${_basename}
-           DEPENDS library compiler_exit_bin ${_prev_dependency}
+           IMPORT_PATHS "${_test_exit_root}"
+           RXC_FLAGS --no-exe-import
+           DEPENDS ${_test_exit_deps} ${_prev_dependency}
    )
    set(_prev_dependency ${_basename}_noopt_artifact ${_basename}_opt_artifact)
 endforeach()

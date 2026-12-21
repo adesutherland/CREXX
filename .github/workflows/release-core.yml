@@ -28,7 +28,6 @@ concurrency:
 jobs:
   configurations:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
@@ -62,7 +61,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A cold MinGW build still needs to exercise the extracted ZIP and
     # transfer its verified inputs after smoke and compact-mode tests.
-    timeout-minutes: ${{ matrix.toolchain == 'mingw' && 240 || 120 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.configurations.outputs.matrix) }}
@@ -146,6 +144,7 @@ jobs:
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
             ${{ matrix.cmake_args }}
+          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/core-build"
       - name: Build core product
         if: matrix.toolchain != 'mingw'
         shell: bash

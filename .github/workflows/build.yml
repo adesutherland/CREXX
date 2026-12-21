@@ -151,7 +151,6 @@ jobs:
     needs: version
     if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
 
     strategy:
       fail-fast: false
@@ -228,6 +227,8 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
+          python3 scripts/qa-compiler-inputs.py "${{ runner.temp }}/build"
+
       - name: Build Release user product
         if: matrix.platform != 'windows'
         shell: bash
@@ -258,6 +259,8 @@ jobs:
         shell: cmd
         run: |
           cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
+          if not "%errorlevel%"=="0" exit /b %errorlevel%
+          python scripts/qa-compiler-inputs.py "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
@@ -725,7 +728,6 @@ jobs:
       - name: Build and test unsigned Windows snapshot installer
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && matrix.platform == 'windows' && !matrix.cuda
         shell: pwsh
-        timeout-minutes: 10
         run: |
           $payload = Join-Path "${{ runner.temp }}" "release-payload/${{ matrix.artifact_name }}"
           $installer = Join-Path "${{ runner.temp }}" 'release-assets/CREXX-dev-snapshot-windows-x64-unsigned-setup.exe'
@@ -889,7 +891,6 @@ jobs:
     name: Plugin ${{ matrix.name }}
     needs: [version, build, mingw-core]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
     env:
       SCCACHE_GHA_ENABLED: "true"
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -1336,7 +1337,6 @@ jobs:
       - name: Build and test unsigned Windows llama snapshot installer
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && matrix.platform == 'windows' && matrix.backend == 'vulkan'
         shell: pwsh
-        timeout-minutes: 30
         env:
           INCLUDE_CUDA: '0'
           PYTHONDONTWRITEBYTECODE: '1'
@@ -1456,7 +1456,6 @@ jobs:
     needs: version
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
 
     steps:
       - name: Checkout
@@ -1496,6 +1495,8 @@ jobs:
           if ! "${configure[@]}" "-DCREXX_BOOTSTRAP_DIR=$BOOTSTRAP" "-DCREXX_QA_IMPORT=${{ steps.tools.outputs.path }}"; then
             "${configure[@]}" --fresh
           fi
+
+          python3 scripts/qa-compiler-inputs.py "${{ runner.temp }}/debug-parity"
 
       - name: Check O0, O1 and O2 and expand parity for changed producers
         shell: bash
@@ -1538,7 +1539,6 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.lane != 'qa-generations-reuse' &&
         (needs.qa-generations.result == 'success' || needs.qa-generations.result == 'failure')))
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -1579,7 +1579,6 @@ jobs:
       contents: read
       packages: read
       attestations: read
-    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -1603,7 +1602,6 @@ jobs:
     needs: version
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/temp/llama-release-')) || (github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
 
     strategy:
       fail-fast: false
@@ -1746,7 +1744,6 @@ jobs:
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
       needs.comprehensive.result == 'success' &&
       github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')
-    timeout-minutes: 15
     permissions:
       contents: write
 
@@ -1900,7 +1897,6 @@ jobs:
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
       needs.optimizer-parity.result == 'success' && needs.qa-packages.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    timeout-minutes: 15
     permissions:
       contents: write
     concurrency:

@@ -92,8 +92,9 @@ crexx_add_rexx_opt_matrix(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/inlining_simple.crexx
         TARGET_GROUP performance_inline
         RUNNER rxvm
-        IMPORT_PATHS ${_perf_smoke_oracle_import_root}
-        DEPENDS ${_perf_smoke_oracle_deps} library compiler_exit_bin
+        IMPORT_PATHS ${_perf_smoke_oracle_import_root} "${_test_exit_root}"
+        RXC_FLAGS --no-exe-import
+        DEPENDS ${_perf_smoke_oracle_deps} ${_test_exit_deps}
         RUNTIME_ARGS ${_perf_smoke_oracle_base}
         TEST_LABELS "performance;inlining"
         REQUIRED_OUTPUT_REGEX "PASS: simple inlining smoke"
@@ -810,8 +811,9 @@ crexx_add_rexx_opt_matrix(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/inlining_complex.crexx
         TARGET_GROUP performance_inline
         RUNNER rxvm
-        IMPORT_PATHS ${_perf_smoke_oracle_import_root}
-        DEPENDS ${_perf_smoke_oracle_deps} library compiler_exit_bin
+        IMPORT_PATHS ${_perf_smoke_oracle_import_root} "${_test_exit_root}"
+        RXC_FLAGS --no-exe-import
+        DEPENDS ${_perf_smoke_oracle_deps} ${_test_exit_deps}
         RUNTIME_ARGS ${_perf_smoke_oracle_base}
         TEST_LABELS "performance;inlining"
         REQUIRED_OUTPUT_REGEX "PASS: complex inlining smoke"
