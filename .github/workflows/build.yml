@@ -1909,7 +1909,16 @@ jobs:
 
   portable-proof:
     needs: [version, core-linux, publish-linux, publish-mac-arm, publish-mac-intel, publish-msvc, publish-mingw]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    # Publishers also depend on manual generation jobs, skipped on a push.
+    # Check the actual producers explicitly at both stages of portable QA.
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      needs.version.result == 'success' && needs.core-linux.result == 'success' &&
+      needs.publish-linux.result == 'success' &&
+      needs.publish-mac-arm.result == 'success' &&
+      needs.publish-mac-intel.result == 'success' &&
+      needs.publish-msvc.result == 'success' &&
+      needs.publish-mingw.result == 'success'
     permissions: *qa_reader
     uses: ./.github/workflows/qa-portable.yml
     with:
@@ -1918,7 +1927,9 @@ jobs:
 
   portable-save:
     needs: [core-linux, portable-proof]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      needs.core-linux.result == 'success' && needs.portable-proof.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -39,6 +39,15 @@ jobs:
       CREXX_QA_PROFILE: ${{ matrix.profile }}
       CREXX_QA_DSL_REVISION: ${{ inputs.parser }}
     steps:
+      - name: Require this push's Linux manifest and parser revision
+        if: github.event_name == 'push'
+        env:
+          DIGEST: ${{ inputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid Linux donor digest'; exit 1; }
+          [[ "$CREXX_QA_DSL_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo 'Missing or invalid parser revision'; exit 1; }
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -48,7 +57,7 @@ jobs:
           name: qa-portable-linux
           path: qa-portable
       - uses: ./.github/actions/qa-portable-restore
-        if: inputs.digest == ''
+        if: github.event_name == 'workflow_dispatch' && inputs.digest == ''
         id: prior
         with:
           token: ${{ github.token }}

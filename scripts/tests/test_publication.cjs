@@ -130,6 +130,39 @@ for (const failure of ['upload', 'digest', 'moved', 'rename', 'tag', 'offline', 
         } else assert.deepEqual(host.read(), before)
     }))
 }
+test('portable jobs accept skipped optional ancestors and require each direct producer', () => {
+    const flow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/build.yml'), 'utf8')
+    const publishers = ['publish-linux','publish-mac-arm','publish-mac-intel','publish-msvc','publish-mingw']
+    for (const [name, producers] of [
+        ['portable-proof', ['version', 'core-linux', ...publishers]],
+        ['portable-save', ['core-linux', 'portable-proof']]
+    ]) {
+        const job = flow.split('\n  ' + name + ':\n')[1].split(/\n  [\w-]+:\n/)[0]
+        const needs = job.match(/^    needs: \[(.+)\]$/m)[1].split(/,\s*/)
+        assert.deepEqual(needs.sort(), [...producers].sort(), name)
+        // A plain branch condition inherits success() across skipped GEN-01 jobs.
+        // Match the complete conjunction so no failed direct job is admitted.
+        const guard = job.match(/^    if: (.*(?:\n      .*)*)/m)[1].replace(/^>-\s*/, '')
+        const terms = guard.trim().split(/\s*&&\s*/)
+        assert.deepEqual(terms.sort(), ['!cancelled()', "github.event_name == 'push'",
+            "github.ref == 'refs/heads/develop'",
+            ...producers.map(id => "needs." + id + ".result == 'success'")].sort(), name)
+    }
+})
+test('a push cannot substitute cached bytecode when donor identity is missing', () => {
+    const flow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/qa-portable.yml'), 'utf8')
+    const preflight = flow.split('      - uses: actions/checkout')[0]
+    assert.match(preflight, /if: github.event_name == 'push'/)
+    assert.match(flow, /qa-portable-restore\s+if: github.event_name == 'workflow_dispatch' && inputs.digest == ''/)
+    const script = preflight.split('run: |')[1]
+    const run = (digest, parser) => require('node:child_process').spawnSync('bash', ['-c', script],
+        {env: {...process.env, DIGEST: digest, CREXX_QA_DSL_REVISION: parser}}).status
+    const digest = 'a'.repeat(64), parser = 'b'.repeat(40)
+    assert.equal(run(digest, parser), 0)
+    assert.equal(run('', parser), 1)
+    assert.equal(run(digest, ''), 1)
+    assert.equal(run(parser, digest), 1)
+})
 test('workflow retains the five publishers and exact-commit gates', () => {
     const flow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/build.yml'), 'utf8')
     const [release, snapshot] = flow.split('\n  release:\n')[1].split('\n  dev-snapshot:\n')
