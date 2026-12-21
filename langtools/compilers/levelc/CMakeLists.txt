@@ -398,7 +398,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_SOURCE_DIR}
       -DBUILD=${CMAKE_BINARY_DIR}
-      "-DSEED_FS_PLUGIN=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_PLUGIN>"
+      "-DSEED_FS_IMPORT=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_IMPORT>"
       "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
       -DCONFIG=$<CONFIG>
       -DLANGUAGES=c

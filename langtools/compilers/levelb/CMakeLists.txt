@@ -4,13 +4,6 @@ include("${CMAKE_SOURCE_DIR}/cmake/CrexxPackExecutable.cmake")
 if(CREXX_BOOTSTRAP_PRODUCERS)
   # Stage 0 seeds the promoted compiler. The public rxc stays with the C
   # compiler until Level G and the compatibility surface are qualified.
-  crexx_resolve_producer(_seed_fs fs)
-  if(_seed_fs STREQUAL "crexx-host-fs")
-    get_target_property(_seed_plugin ${_seed_fs} IMPORTED_LOCATION)
-  else()
-    set(_seed_plugin "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-  endif()
-
   set(_llb_seed_spec "${CMAKE_CURRENT_SOURCE_DIR}/levelb.rxl")
   set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxas.lexer"
@@ -60,7 +53,7 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
         list(APPEND _producers ${_stage_prefix}rxfnsl_analysis)
       elseif(_file STREQUAL "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin")
         list(APPEND _producers llfileoutput)
-      elseif(_file STREQUAL "${_seed_plugin}")
+      elseif(_file STREQUAL "${_seed_fs_import}")
         list(APPEND _producers ${_seed_fs})
       endif()
     endforeach()
@@ -100,9 +93,9 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     ${_s0_base})
 
   _llb_seed_compile(llbsymbols "${CMAKE_CURRENT_SOURCE_DIR}/llbsymbols.crexx"
-    ${_s0_base} "${_s0_rxas}" "${_seed_plugin}")
+    ${_s0_base} "${_s0_rxas}" "${_seed_fs_import}")
   _llb_seed_compile(llbfront "${CMAKE_CURRENT_SOURCE_DIR}/llbfront.crexx"
-    ${_s0_base} "${_s0_rxas}" "${_seed_plugin}"
+    ${_s0_base} "${_s0_rxas}" "${_seed_fs_import}"
     "${CMAKE_CURRENT_BINARY_DIR}/llbgrammar.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbsymbols.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbinmeta.rxbin"
@@ -128,7 +121,7 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     "${CMAKE_CURRENT_BINARY_DIR}/llbir.rxbin"
     "${CMAKE_CURRENT_BINARY_DIR}/llbbody.rxbin")
   _llb_seed_compile(llbcompilecli "${CMAKE_CURRENT_SOURCE_DIR}/llbcompilecli.crexx"
-    ${_s0_base} "${_s0_io}" "${_seed_plugin}"
+    ${_s0_base} "${_s0_io}" "${_seed_fs_import}"
     "${CMAKE_CURRENT_BINARY_DIR}/llbcompiler.rxbin")
   _llb_seed_compile(rxc-b "${CMAKE_CURRENT_SOURCE_DIR}/rxc-b.crexx"
     "${_stage_bin}/library.rxbin"
@@ -387,7 +380,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     COMMAND ${CMAKE_COMMAND}
       -DROOT=${CMAKE_SOURCE_DIR}
       -DBUILD=${CMAKE_BINARY_DIR}
-      "-DSEED_FS_PLUGIN=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_PLUGIN>"
+      "-DSEED_FS_IMPORT=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_IMPORT>"
       "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
       -DCONFIG=$<CONFIG>
       -DLANGUAGES=b

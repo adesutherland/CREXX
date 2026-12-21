@@ -84,6 +84,10 @@ The Level L foundation preserves the separate seed and public SDK member
 images, their matching core RXAS and the optional package link inputs.
 Tests reconstruct private import directories from those inputs. They inspect
 the same code shapes and declaration sets on a restored or a source build.
+When using a relocated bootstrap, its `rxpa-contract` exports the host
+`rxfs` declarations once for the seed compiler's private imports. The seed
+linker still runs the host plugin. Building `llpublish` in a clean target
+tree must succeed before the target filesystem plugin exists.
 
 The Classic compiler depends on Level L. A change confined to its Level C
 sources invalidates `libraries`, `forge` and `product`. Shared compiler

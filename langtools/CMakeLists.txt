@@ -149,6 +149,23 @@ add_custom_target(rxlanglib ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin
 # Keep the bootstrap's single owner before downstream Make consumers.
 add_dependencies(rxlanglib rxlang_bootstrap)
 if(NOT CREXX_LEVEL_L_STANDALONE)
+  # rxc-boot reads declarations, while the seed linker runs the plugin.
+  # A relocated host must be usable before any target provider is built.
+  crexx_resolve_producer(_seed_fs fs)
+  if(_seed_fs STREQUAL "crexx-host-fs")
+    set(_seed_fs_import "${CMAKE_CURRENT_BINARY_DIR}/seed-contracts/rxfs.rxbin")
+    add_custom_command(OUTPUT "${_seed_fs_import}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/seed-contracts"
+      COMMAND "$<TARGET_FILE:crexx-host-rxpa-contract>" --rxbin --provider rxfs
+        "$<TARGET_FILE:crexx-host-fs>" -o "${_seed_fs_import}"
+      DEPENDS crexx-host-rxpa-contract crexx-host-fs
+        "$<TARGET_FILE:crexx-host-rxpa-contract>" "$<TARGET_FILE:crexx-host-fs>"
+      VERBATIM)
+    add_custom_target(seed_fs_contract DEPENDS "${_seed_fs_import}")
+    set(_seed_fs seed_fs_contract)
+  else()
+    set(_seed_fs_import "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
+  endif()
   add_subdirectory(common)
   add_subdirectory(rxlink)
   add_subdirectory(rxas)

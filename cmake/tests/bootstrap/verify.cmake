@@ -142,6 +142,16 @@ list(JOIN programs "|" names)
 if(commands MATCHES "(^|\n|&& +| -D[A-Za-z0-9_:]+=)([.]+/)*bin/(${names})( |\n|$)")
     message(FATAL_ERROR "Target tool used as producer: ${CMAKE_MATCH_0}")
 endif()
+# Building the entire product first can hide a missing host declaration
+# behind the target plugin's post-link export.
+run("${NINJA}" -C "${target}" -j "${JOBS}" llpublish)
+require_files("${target}" langtools/common/llpublish.rxbin
+    langtools/seed-contracts/rxfs.rxbin langtools/common/llpublish-imports/rxfs.rxbin)
+if(EXISTS "${target}/bin/rxfs.rxplugin" OR EXISTS "${target}/bin/contracts/rxfs.rxbin")
+    message(FATAL_ERROR "Relocated llpublish required the target filesystem provider")
+endif()
+run("${CMAKE_COMMAND}" -E compare_files "${native}/bin/contracts/rxfs.rxbin"
+    "${target}/langtools/seed-contracts/rxfs.rxbin")
 message(STATUS "Building and installing the target product")
 run("${NINJA}" -C "${target}" -j "${JOBS}" stage-product)
 run("${CMAKE_COMMAND}" --install "${target}" --prefix "${work}/product")

@@ -2,16 +2,10 @@
 # Keep this small member independent and include it in the public I/O package.
 get_target_property(_seed_library library-unlinked CREXX_SEED_INPUTS)
 set(_publisher "${CMAKE_CURRENT_BINARY_DIR}/llpublish.rxbin")
-crexx_resolve_producer(_seed_fs fs)
-if(_seed_fs STREQUAL "crexx-host-fs")
-  get_target_property(_seed_plugin ${_seed_fs} IMPORTED_LOCATION)
-else()
-  set(_seed_plugin "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
-endif()
 crexx_add_import_root(llpublish_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
-  OUTPUT_VARIABLE _interfaces FILES "${_seed_library}" "${_seed_plugin}"
+  OUTPUT_VARIABLE _interfaces FILES "${_seed_library}" "${_seed_fs_import}"
   DEPENDS library-unlinked ${_seed_fs})
-set_property(TARGET llpublish_imports PROPERTY CREXX_SEED_FS_PLUGIN "${_seed_plugin}")
+set_property(TARGET llpublish_imports PROPERTY CREXX_SEED_FS_IMPORT "${_seed_fs_import}")
 crexx_add_tool_command(OUTPUT "${_publisher}"
   COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${CMAKE_CURRENT_BINARY_DIR}/llpublish-imports"
     -o llpublish "${CMAKE_CURRENT_SOURCE_DIR}/llpublish.crexx"
@@ -28,7 +22,7 @@ foreach(_module llfileoutput llrxastext llbinmeta)
     set(CREXX_BOOTSTRAP_PRODUCERS ON)
     set(_deps seed_library seed_rxfnsl llpublish ${_seed_fs})
     set(_files "${_stage_bin}/library.rxbin" "${_stage_bin}/rxfnsl.rxbin"
-      "${_publisher}" "${_seed_plugin}")
+      "${_publisher}" "${_seed_fs_import}")
     set(_object "${CMAKE_CURRENT_BINARY_DIR}/members/llfileoutput")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/members")
     crexx_add_tool_command(OUTPUT "${_stem}.rxbin"

@@ -616,7 +616,7 @@ crexx_register_test_prep_targets(TESTS levell_product_inventory
 add_test(NAME levell_package_closures COMMAND ${CMAKE_COMMAND}
   -DROOT=${CMAKE_SOURCE_DIR}
   -DBUILD=${CMAKE_BINARY_DIR}
-  "-DSEED_FS_PLUGIN=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_PLUGIN>"
+  "-DSEED_FS_IMPORT=$<TARGET_PROPERTY:llpublish_imports,CREXX_SEED_FS_IMPORT>"
   "-DPROJECTOR=$<$<TARGET_EXISTS:crexx-import-image>:$<TARGET_FILE:crexx-import-image>>"
   -DCONFIG=$<CONFIG>
   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_package_closures.cmake")
