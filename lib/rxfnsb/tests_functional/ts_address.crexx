@@ -20,6 +20,8 @@ path_out = .string[]
 shell_out = .string[]
 configured_shell_out = .string[]
 platform_out = .string[]
+exposed_out = .string[]
+expose_command = .string
 
 default_env = addressenv()
 if default_env.environment_name() <> "CREXX" then do
@@ -101,12 +103,21 @@ end
 
 address crexx "platform" output platform_out error err
 if platform_out.1 = "os=windows" then do
+  expose_command = "echo %crexxexposeprobe%"
   address crexx "setenv CREXX_ADDRESS_SHELL cmd.exe"
   address crexx "setenv CREXX_ADDRESS_SHELL_ARGS /D /S /C"
 end
 else do
+  expose_command = "echo $crexxexposeprobe"
   address crexx "setenv CREXX_ADDRESS_SHELL /bin/sh"
   address crexx "setenv CREXX_ADDRESS_SHELL_ARGS -c"
+end
+
+crexxexposeprobe = "SYSTEM_EXPOSE_OK"
+address system expose_command output exposed_out error err expose crexxexposeprobe
+if rc <> 0 | exposed_out.0 <> 1 | exposed_out.1 <> "SYSTEM_EXPOSE_OK" then do
+  say "ADDRESS_SYSTEM_EXPOSE" rc
+  errors=errors+1
 end
 
 address shell "echo CONFIGURED_SHELL_OK" output configured_shell_out error err

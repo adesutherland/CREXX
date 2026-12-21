@@ -53,6 +53,11 @@ to `_address_apply_response_request_stem` so updates reach the caller.
 
 ## Direct processes and borrowed byte streams
 
+An exposed scalar supplies a child environment entry under its external
+alias or, by default, its Rexx name. The override applies to that launch
+only. Only `CREXX` also receives the scalar and stem bindings for command
+anchors. Other process modes require an empty `bindings` vector.
+
 `processrun(executable, arguments, ?stdin, ?stdout, ?stderr, ?working_directory) -> .int` submits
 an exact argv vector through ADDRESS's existing child-process and byte-channel
 provider. An empty vector has no arguments; it does not reparse the executable

@@ -2310,7 +2310,12 @@ spawn_request: procedure = .addressresponse
       env_slot = env_names[0] + 1
       env_names[env_slot] = alias
       env_values[env_slot] = _address_cv_string(binding.get_value())
+    end
 
+    /* Only CREXX accepts the additional VAR/STEM vector for command anchors. */
+    if spawn_mode <> 2 then iterate
+
+    if kind = "VAR" then do
       binding_slot = binding_slot + 1
       crexx_bindings.binding_slot = "VAR"
       binding_slot = binding_slot + 1
