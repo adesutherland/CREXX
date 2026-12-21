@@ -3,9 +3,6 @@ foreach(required IN ITEMS RXC RXAS RXVM BIN_DIR LIBRARY SOURCE WORK)
         message(FATAL_ERROR "${required} is required")
     endif()
 endforeach()
-if(NOT DEFINED RXVM_TIMEOUT)
-    set(RXVM_TIMEOUT 60)
-endif()
 file(MAKE_DIRECTORY "${WORK}")
 
 function(array_trace_rxas_clause clause output)
@@ -151,7 +148,6 @@ foreach(mode IN ITEMS noopt opt)
     execute_process(
         COMMAND "${RXVM}" "${LIBRARY}" "${output_base}.rxbin" -a 1
         WORKING_DIRECTORY "${WORK}"
-        TIMEOUT "${RXVM_TIMEOUT}"
         RESULT_VARIABLE result OUTPUT_VARIABLE runtime_output ERROR_VARIABLE err)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "${mode} array TRACE execution failed (${result}):\n${runtime_output}${err}")

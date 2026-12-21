@@ -37,7 +37,7 @@ def check(binary):
             log = temp / "command.log"
             with log.open("wb") as output:
                 result = subprocess.run(list(map(str, args)), cwd=installed, env=env,
-                                        stdout=output, stderr=subprocess.STDOUT, timeout=180)
+                                        stdout=output, stderr=subprocess.STDOUT)
             text = log.read_text(encoding="utf-8", errors="replace")
             if success:
                 assert result.returncode == 0 and "Warning" not in text, text[-3500:]

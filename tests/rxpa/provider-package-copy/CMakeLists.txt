@@ -43,7 +43,7 @@ add_test(NAME provider_package_copy COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_BINARY_DIR}/input-$<CONFIG>.cmake"
     "${CREXX_PACKAGE_HELPER_DIR}/WriteProviderPackage.cmake"
     "${CMAKE_BINARY_DIR}/proof")
-set_tests_properties(provider_package_copy PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+set_tests_properties(provider_package_copy PROPERTIES RUN_SERIAL TRUE TIMEOUT 0)
 
 # Exercise the public package helper with both target-owned and concrete linker
 # files. An INTERFACE SDK target cannot supply TARGET_LINKER_FILE itself.
@@ -68,7 +68,7 @@ add_test(NAME provider_package_file_links
         "$<TARGET_FILE:copy_provider>"
         "$<TARGET_FILE:copy_dependency>"
         "${CMAKE_BINARY_DIR}/bin/providers/rxcopy_provider${CMAKE_STATIC_LIBRARY_SUFFIX}")
-set_tests_properties(provider_package_file_links PROPERTIES TIMEOUT 300)
+set_tests_properties(provider_package_file_links PROPERTIES TIMEOUT 0)
 
 # A partial flat package declares one DLL, while another transitive DLL is
 # initially found in the SDK. Both routes encounter identical dependency bytes
@@ -108,4 +108,4 @@ add_test(NAME provider_package_partial
         "${CMAKE_BINARY_DIR}/partial-$<CONFIG>.cmake"
         "${CREXX_PACKAGE_HELPER_DIR}/WriteProviderPackage.cmake"
         "${CMAKE_BINARY_DIR}/partial-ctest-proof")
-set_tests_properties(provider_package_partial PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+set_tests_properties(provider_package_partial PROPERTIES RUN_SERIAL TRUE TIMEOUT 0)

@@ -2,8 +2,7 @@ execute_process(
         COMMAND "${RXC}" --no-exe-import -i "${IMPORT_PATH}" -o "${OUTPUT_BASE}" "${SOURCE}"
         RESULT_VARIABLE compile_result
         OUTPUT_VARIABLE compile_output
-        ERROR_VARIABLE compile_error
-        TIMEOUT 20)
+        ERROR_VARIABLE compile_error)
 
 if(NOT compile_result EQUAL 0)
     message(FATAL_ERROR

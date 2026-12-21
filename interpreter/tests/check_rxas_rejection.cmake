@@ -62,7 +62,7 @@ if(stem STREQUAL "tests_jump_table_bad_numeric_key")
             message(FATAL_ERROR "-${mode} numeric control assembly failed: ${out}${err}")
         endif()
         execute_process(COMMAND "${VM}" --no-autoload "${image}"
-            RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 15)
+            RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
         string(REPLACE "\r\n" "\n" out "${out}")
         if(NOT status STREQUAL "0" OR NOT out STREQUAL "PASS: Jump Table Rexx String Ops\n" OR NOT err STREQUAL "")
             message(FATAL_ERROR "-${mode} numeric dispatch failed: ${out}${err}")

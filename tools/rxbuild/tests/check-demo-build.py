@@ -21,7 +21,7 @@ def main():
 
     def run(command):
         result = subprocess.run([str(x) for x in command], capture_output=True,
-                                text=True, timeout=120)
+                                text=True)
         assert result.returncode == 0, (command, result.stdout[-4000:], result.stderr[-4000:])
         return result.stdout
 

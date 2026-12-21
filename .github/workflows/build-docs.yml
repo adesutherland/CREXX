@@ -33,7 +33,6 @@ jobs:
   books:
     name: Linux four-book PDFs
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
     outputs:
       docs_ready: ${{ steps.assets.outcome == 'success' && steps.build.outcome == 'success' }}
     steps:

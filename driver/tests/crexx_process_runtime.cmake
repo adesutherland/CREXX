@@ -12,8 +12,7 @@ function(run_checked expected)
     endif()
     execute_process(COMMAND ${ARGN}
         WORKING_DIRECTORY "${work}"
-        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
-        TIMEOUT 60)
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     string(REPLACE "\r\n" "\n" output "${output}")
     if(NOT result STREQUAL "0" OR NOT output STREQUAL "${expected}\n")
         message(FATAL_ERROR "Process runtime regression (${ARGN}): ${result}\n${output}\n${error}")
@@ -81,13 +80,13 @@ foreach(example IN ITEMS concurrency_providers concurrency_taskwork concurrency_
         endif()
         execute_process(COMMAND "${RXC}" ${flags} -i "${BIN_DIR}" "${example}.crexx"
             WORKING_DIRECTORY "${work}" RESULT_VARIABLE result
-            OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+            OUTPUT_VARIABLE output ERROR_VARIABLE error)
         if(NOT result STREQUAL "0")
             message(FATAL_ERROR "Compile ${example}/${mode}: ${result}\n${output}\n${error}")
         endif()
         execute_process(COMMAND "${RXAS}" "${example}"
             WORKING_DIRECTORY "${work}" RESULT_VARIABLE result
-            OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 60)
+            OUTPUT_VARIABLE output ERROR_VARIABLE error)
         if(NOT result STREQUAL "0")
             message(FATAL_ERROR "Assemble ${example}/${mode}: ${result}\n${output}\n${error}")
         endif()

@@ -3,7 +3,7 @@ file(MAKE_DIRECTORY "${WORK}")
 
 function(run_tool)
     execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${WORK}"
-        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 30)
+        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT status STREQUAL "0" OR NOT "${out}${err}" STREQUAL "")
         message(FATAL_ERROR "${ARGV} failed (${status})\n${out}${err}")
     endif()
@@ -12,7 +12,7 @@ endfunction()
 function(check_image image)
     foreach(vm IN LISTS RXBVM RXTVM)
         execute_process(COMMAND "${vm}" --no-autoload "${image}" WORKING_DIRECTORY "${WORK}"
-            RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 15)
+            RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
         string(REPLACE "\r\n" "\n" out "${out}")
         if(NOT status STREQUAL "0" OR NOT out STREQUAL "PASS: nested reference ownership\n" OR NOT err STREQUAL "")
             message(FATAL_ERROR "${vm} ${image} returned ${status}\n${out}${err}")

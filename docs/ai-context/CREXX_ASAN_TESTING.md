@@ -292,47 +292,18 @@ all CTests. Both build steps are important because many tests consume generated
 `.rxbin` artifacts directly. A CTest-only run against a partially prepared tree
 can fail with missing module files and should not be treated as a code failure.
 
-CTest schedules the large `binary_global_import_types`,
-`crexx_project_build_contract`, and `crexx_process_runtime` end-to-end matrices
-with `RUN_SERIAL`. Each test launches substantial nested compiler, assembler,
-linker, or VM work; allowing these aggregates to compete with the broad pool can
-exhaust their outer or inner deadlines without a product or sanitizer failure.
-Keep them enabled in the full gate. The expanded binary-import and project-build
-matrices have 900-second outer limits to cover instrumented hosted execution.
-An explicit CTest timeout with no sanitizer diagnostic is a harness result until
-the unchanged test is checked under its declared isolated scheduling; it is not
-a sanitizer-clean result and must not be waived.
+Use the [ordinary QA scheduling policy](../QA.md#waiting-for-correct-results)
+for instrumented runs as well. Keep nested compiler, assembler, linker and VM
+work isolated where it competes for CPU or memory. An interrupted test gives
+no sanitizer-clean result. Inspect the diagnostic and rerun the affected
+case with its original assertions and inputs.
 
-For the attached SQLite and CRI-17 providers and both GLOBALV runtime
-tests, an instrumented link of the class library runs inside CTest.
-The linked variants reserve four scheduling slots and allow up to 20 minutes
-for that link. Only a successful link emits `crexx-linked-runtime-start`.
-CTest then starts the original 60-second program deadline. Ordinary builds
-and unlinked tests retain their original 60-second total limit.
-
-The 16 `ts_llstructuredflow_*` backend/optimizer/VM cells also use `RUN_SERIAL`
-and a 900-second hang backstop. Their cyclic-analysis and resource-bound matrix
-is CPU intensive despite executing prelinked bytecode without nested builds.
-Eight competing Linux ASan cells exhausted the former 300-second limit;
-isolated unchanged LL1 controls pass in Debug and Apple ASan. Keep all cells
-and their semantic/resource assertions enabled. Measurements and the repair
-disposition are recorded as SAN-QA-019 in the sanitizer worklist.
-
-The four `ts_unicode_normalization_*` cells likewise use `RUN_SERIAL`, retaining
-their 1200-second hang backstop and complete Unicode corpus. The unchanged Linux
-threaded cases pass isolated Debug in 24-25 seconds and ASan/LSan in 262-266
-seconds, after timing out at 1200 seconds in the eight-slot pool. This is a
-scheduling repair, not a reduced normalization scope; SAN-QA-020 records the
-focused and approved Linux original-producer qualification.
-
-The four `levell_services_*` cells use `RUN_SERIAL` and a 900-second functional
-hang guard. Their complete callable-generation/service/atomic-publication
-contract passes unchanged Linux isolation in 7 seconds ordinary Debug and
-118 seconds ASan/LSan, after one threaded cell exhausted the former pooled
-300-second limit. Keep all requests, independent expected results and the
-per-mode/VM output paths. SAN-QA-021 records the diagnosis and the explicitly
-approved bounded Linux qualification continuation; its focused receipt cannot
-publish a single-run broad-pass marker.
+Retain serial execution for the large instrumented import, project and
+process matrices. The linked SQLite, CRI-17 and GLOBALV cases reserve four
+slots for their instrumented links. The structured-flow, Unicode normalization
+and Level L service groups retain their serial scheduling and complete inputs.
+See SAN-QA-019 through SAN-QA-021 in the [worklist](../SANITIZER-WORKLIST.md)
+for the original scheduling diagnoses.
 
 For a stepwise full leak-clean loop after the tree is already built:
 
@@ -469,8 +440,7 @@ Legacy explicit broad profile names retain their original complete scope.
 Actual SAN findings retain their focused repair and agreed platform closure
 gates under the bounded component-memory closure policy above; a finding does
 not automatically commission a full sweep.
-The daily job has a 240-minute hang backstop for a cold source build and all
-three panels. Explicit broad jobs retain 360 minutes.
+The daily and full jobs use the hosted runner limit.
 Default manual dispatch from `master` also qualifies current `develop`, because this
 narrow rollout leaves master's released product sources unchanged. Explicit
 `source_ref`, branch-selected manual runs and version-tag source identity remain
@@ -580,8 +550,7 @@ failure/recovery (1,000) scenarios. The two Level L request counterparts (ten
 requests per batch) remain ordinary/explicit-full checks outside `daily`.
 Internal logical ownership/capacity and provider/handle counters must plateau at
 comparable boundaries; final teardown checks ownership zero. The 2 MiB bound is
-only the empty central depot reserve, not total heap or RSS. Serial 1,800-second
-limits are hang backstops.
+only the empty central depot reserve, not total heap or RSS. These cases run serially.
 
 Workflow dispatch `daily` runs both platform jobs. The optional
 `daily_platform` selector defaults to `both`. Use `linux` or `macos` only for

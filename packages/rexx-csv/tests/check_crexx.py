@@ -109,11 +109,11 @@ check_text: procedure = .void
 '''
 
 
-def run(command, directory, label, timeout=300):
+def run(command, directory, label):
     log = directory / "command.log"
     with log.open("wb") as out:
         result = subprocess.run(list(map(str, command)), cwd=directory,
-                                stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+                                stdout=out, stderr=subprocess.STDOUT)
     output = log.read_text(encoding="utf-8", errors="replace")
     if result.returncode or "Warning" in output or "FAIL" in output:
         raise RuntimeError(f"{label}: exit {result.returncode}\n" + "\n".join(output.splitlines()[:25]))
@@ -181,7 +181,7 @@ def check(binary, modes, vms, work_root=None):
                      binary / "library.rxbin"], directory, mode + " link " + module)
                 for vm in vms:
                     output = run([tool(vm), "--no-autoload", module + "-linked.rxbin"],
-                                 directory, f"{mode}/{vm}/{module}", timeout=600)
+                                 directory, f"{mode}/{vm}/{module}")
                     print(f"{mode}/{vm}: {output.strip()}", flush=True)
             # Keep readable output only during active inspection, on explicit request.
             if work_root:

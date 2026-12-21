@@ -204,7 +204,7 @@ esac
                                GITHUB_STEP_SUMMARY=str(summary), FAKE_CALLS=str(calls),
                                FAKE_SHA=response, FAKE_RC=str(status))
                     result = subprocess.run(['bash', '-c', script], env=env, capture_output=True,
-                                            text=True, timeout=10)
+                                            text=True)
                     if expected is None:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertFalse(output.exists())

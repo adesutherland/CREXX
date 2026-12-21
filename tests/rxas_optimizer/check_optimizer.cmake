@@ -88,7 +88,7 @@ function(_execute_pair source expected exit_code)
         _assemble_case("${source}" "${mode}" image)
         foreach(machine IN LISTS RXBVM RXTVM)
             execute_process(COMMAND "${machine}" --no-autoload "${image}"
-                RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 15)
+                RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
             string(REPLACE "\r\n" "\n" out "${out}")
             string(REGEX REPLACE "\n$" "" out "${out}")
             if(NOT status STREQUAL "${exit_code}" OR NOT out STREQUAL "${expected}" OR

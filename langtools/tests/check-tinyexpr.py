@@ -8,7 +8,7 @@ import tempfile
 with tempfile.TemporaryDirectory(prefix='rxlang-tinyexpr-') as directory:
     output = Path(directory) / 'tinyexpr.rxas'
     result = subprocess.run([sys.argv[1], '-o', str(output), sys.argv[2]],
-                            capture_output=True, timeout=60)
+                            capture_output=True)
     assert result.returncode == 0, result.stderr.decode(errors='replace')
     assembly = output.read_text()
     for instruction in ('bgetu8', 'bseti64', 'bcmpb'):

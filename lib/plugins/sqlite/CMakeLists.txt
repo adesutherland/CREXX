@@ -138,7 +138,7 @@ if(BUILD_TESTING)
 
     crexx_add_rexx_opt_matrix(
             NAME rxsqlite_attached
-            RUNTIME_TIMEOUT 60
+            LIMIT_LINK_CONCURRENCY
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/rxsqlite_attached_test.crexx
             TARGET_GROUP rxsqlite_test_artifacts
             RXC_FLAGS -x

@@ -10,8 +10,7 @@ import tempfile
 def profile(vm, image, output, status=0, expected_text=None):
     result = subprocess.run([vm, '--no-jit', '--no-autoload', '--profile=counts',
                              '--profile-output', output, image],
-                            input=b'check-\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            timeout=45)
+                            input=b'check-\n', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = result.stdout.decode('utf-8', errors='replace')
     if (result.returncode != status or
             re.search(r'FAIL:|BAD:|PANIC:|AddressSanitizer|LeakSanitizer', text) or
@@ -31,7 +30,7 @@ def profile(vm, image, output, status=0, expected_text=None):
 
 
 def assemble(assembler, source, stem):
-    subprocess.run([assembler, '-n', '-o', stem, source], check=True, timeout=30)
+    subprocess.run([assembler, '-n', '-o', stem, source], check=True)
     return stem
 
 

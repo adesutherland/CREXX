@@ -58,7 +58,7 @@ state.write_text(json.dumps(record))
             state.write_text(json.dumps(dict(staple=staple, validate=validate,
                                              commands=[], delays=[])))
             result = subprocess.run(['bash', str(helper), package], env=env,
-                                    capture_output=True, text=True, timeout=30)
+                                    capture_output=True, text=True)
             record = json.loads(state.read_text())
             assert result.returncode == expected, (name, result)
             expected_commands = ([['stapler', 'staple', package]] * len(staple) +
@@ -71,7 +71,7 @@ state.write_text(json.dumps(record))
         for arguments in ([], [package, package]):
             state.write_text(json.dumps(dict(commands=[], delays=[])))
             result = subprocess.run(['bash', str(helper), *arguments], env=env,
-                                    capture_output=True, text=True, timeout=30)
+                                    capture_output=True, text=True)
             assert result.returncode == 64 and 'Usage:' in result.stderr, result
             assert json.loads(state.read_text()) == dict(commands=[], delays=[])
             print('PASS: invalid argument count ' + str(len(arguments)))

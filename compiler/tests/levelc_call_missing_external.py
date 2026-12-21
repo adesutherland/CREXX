@@ -8,8 +8,7 @@ import os
 
 
 def run(command, workdir, name, expect_success=True):
-    completed = subprocess.run(command, cwd=workdir, capture_output=True,
-                               timeout=120, check=False)
+    completed = subprocess.run(command, cwd=workdir, capture_output=True, check=False)
     output = completed.stdout + completed.stderr
     (workdir / f"{name}.log").write_bytes(output)
     if (completed.returncode == 0) != expect_success:

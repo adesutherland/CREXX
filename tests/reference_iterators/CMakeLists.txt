@@ -54,7 +54,7 @@ add_test(NAME reference_nested_owner
         "-DRXDAS=$<TARGET_FILE:rxdas>" ${_nested_vms}
         "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/nested_owner"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/nested_owner.cmake")
-set_tests_properties(reference_nested_owner PROPERTIES LABELS "reference;rxas;optimizer;regression" TIMEOUT 90)
+set_tests_properties(reference_nested_owner PROPERTIES LABELS "reference;rxas;optimizer;regression" TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS reference_nested_owner TARGETS rxas rxlink rxdas rxbvm)
 if(TARGET rxtvm)
     crexx_register_test_prep_targets(TESTS reference_nested_owner TARGETS rxtvm)

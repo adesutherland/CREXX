@@ -33,8 +33,7 @@ execute_process(
             -m "${MACLIB_FILE}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
-    ERROR_VARIABLE errors
-    TIMEOUT 120)
+    ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "RXPP ##UNSET test failed with ${result}:\n${output}${errors}")
 endif()

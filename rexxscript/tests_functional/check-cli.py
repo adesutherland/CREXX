@@ -30,7 +30,7 @@ bad_utf8.write_bytes(b'say "\xff"')
 cases.append(('utf8', bad_utf8, 1, 'source bytes:'))
 results = []
 for name, path, expected_status, expected in cases:
-    run = subprocess.run([str(binary), str(path)], capture_output=True, text=True, timeout=600)
+    run = subprocess.run([str(binary), str(path)], capture_output=True, text=True)
     text = run.stdout + run.stderr
     (work / (name + '.out')).write_text(text)
     assert run.returncode == expected_status, (name, run.returncode, text)

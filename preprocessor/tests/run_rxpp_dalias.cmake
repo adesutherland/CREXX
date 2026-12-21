@@ -30,8 +30,7 @@ execute_process(
     WORKING_DIRECTORY "${WORK}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
-    ERROR_VARIABLE errors
-    TIMEOUT 120)
+    ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "RXPP alias ${MODE} failed: ${result}\n${output}\n${errors}")
 endif()
@@ -64,8 +63,7 @@ execute_process(
     WORKING_DIRECTORY "${WORK}"
     RESULT_VARIABLE literal_result
     OUTPUT_VARIABLE literal_output
-    ERROR_VARIABLE literal_errors
-    TIMEOUT 120)
+    ERROR_VARIABLE literal_errors)
 if(NOT literal_result EQUAL 0)
     message(FATAL_ERROR "RXPP default-off block macro run failed: ${literal_result}\n${literal_output}\n${literal_errors}")
 endif()
@@ -88,8 +86,7 @@ foreach(invalid_case IN ITEMS reserved malformed duplicate)
         WORKING_DIRECTORY "${WORK}"
         RESULT_VARIABLE invalid_result
         OUTPUT_VARIABLE invalid_output
-        ERROR_VARIABLE invalid_errors
-        TIMEOUT 120)
+        ERROR_VARIABLE invalid_errors)
     if(invalid_result EQUAL 0)
         message(FATAL_ERROR "Invalid DALIAS ${invalid_case} unexpectedly succeeded")
     endif()

@@ -26,7 +26,7 @@ def run(argv, expected=0, stdin=None):
     commands.append([str(x) for x in argv])
     with log.open('wb') as f:
         result = subprocess.run(commands[-1], cwd=work, stdout=f,
-                                stderr=subprocess.STDOUT, input=stdin, timeout=600)
+                                stderr=subprocess.STDOUT, input=stdin)
     output = log.read_bytes()
     if result.returncode != expected:
         raise AssertionError(f'exit {result.returncode}, expected {expected}; {log}\n'

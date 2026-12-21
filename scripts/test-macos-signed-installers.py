@@ -28,9 +28,9 @@ def main():
     args.logs.mkdir(parents=True, exist_ok=True)
     records = []
 
-    def run(label, command, expect=0, timeout=300):
+    def run(label, command, expect=0):
         with (args.logs / (label + '.log')).open('w') as log:
-            result = subprocess.run(list(map(str, command)), stdout=log, stderr=log, timeout=timeout)
+            result = subprocess.run(list(map(str, command)), stdout=log, stderr=log)
         records.append(dict(label=label, returncode=result.returncode))
         if (expect == 0 and result.returncode != 0) or (expect != 0 and result.returncode == 0):
             raise RuntimeError('Unexpected result: ' + label)

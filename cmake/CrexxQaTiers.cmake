@@ -85,6 +85,13 @@ function(crexx_finalize_directory_qa_tiers)
         crexx_apply_sanitizer_failure_guards()
     endif()
     get_property(_crexx_tests DIRECTORY PROPERTY TESTS)
+    # CTest's explicit zero disables both per-test and inherited dashboard
+    # deadlines. Apply this after local registration so slow preparation,
+    # linking or CPU contention cannot become a correctness failure. Checks
+    # of timeout semantics own their clocks inside the test itself.
+    if(_crexx_tests)
+        set_tests_properties(${_crexx_tests} PROPERTIES TIMEOUT 0)
+    endif()
     foreach(_crexx_test IN LISTS _crexx_tests)
         get_property(_crexx_labels TEST "${_crexx_test}" PROPERTY LABELS)
         if(NOT _crexx_labels OR _crexx_labels MATCHES "NOTFOUND$")

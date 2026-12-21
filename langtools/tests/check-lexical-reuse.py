@@ -45,7 +45,7 @@ CHANGED = BASE.replace('root: rule = name', 'root: rule = name+')
 def run(command, *, success=True):
     global commands
     commands += 1
-    result = subprocess.run(list(map(str, command)), capture_output=True, timeout=600)
+    result = subprocess.run(list(map(str, command)), capture_output=True)
     if success:
         assert result.returncode == 0, (command, result.returncode,
                                         result.stdout[-2000:], result.stderr[-2000:])
@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory(prefix='crexx-lexical-reuse-') as temporary:
     before = len(observed())
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: subprocess.run(list(map(str, wrapper_command())),
-                            capture_output=True, timeout=600), range(2)))
+                            capture_output=True), range(2)))
     commands += 2
     assert all(result.returncode == 0 for result in results), results
     assert len(observed()) == before + 2 and output.read_bytes() == current

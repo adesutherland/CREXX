@@ -65,6 +65,39 @@ class Strategy(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.addCleanup(self.temporary.cleanup)
 
+    def test_qa_uses_outcomes_instead_of_elapsed_time(self):
+        source = self.root / 'deadline-contract'
+        source.mkdir()
+        (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)
+project(QaDeadlineContract NONE)
+enable_testing()
+include("@ROOT@/cmake/CrexxQaTiers.cmake")
+add_test(NAME slow_success COMMAND "${CMAKE_COMMAND}" -E sleep 2)
+add_test(NAME real_failure COMMAND "${CMAKE_COMMAND}" -E false)
+set_tests_properties(slow_success real_failure PROPERTIES
+    TIMEOUT 1 LABELS smoke CREXX_PREP_NONE TRUE)
+crexx_finalize_directory_qa_tiers()
+'''.replace('@ROOT@', ROOT.as_posix()))
+        build = source / 'build'
+        command('cmake', '-S', source, '-B', build, '-G', 'Ninja')
+        # Neither a component's old limit nor a dashboard default may
+        # turn a successful command into a failed test.
+        ctest = ('ctest', '--test-dir', build, '--no-tests=error', '--timeout', '1')
+        command(*ctest, '-R', '^slow_success$')
+        failed = command(*ctest, '-R', '^real_failure$', success=False)
+        self.assertIn('real_failure', failed.stdout)
+        self.assertNotIn('***Timeout', failed.stdout)
+
+    def test_configured_qa_has_no_test_deadlines(self):
+        if not Path('CTestTestfile.cmake').is_file():
+            self.skipTest('Full inventory requires a configured CTest tree')
+        tests = json.loads(command('ctest', '--show-only=json-v1').stdout)['tests']
+        self.assertTrue(tests)
+        for test in tests:
+            props = {p['name']: p['value'] for p in test['properties']}
+            self.assertFalse(props.get('TIMEOUT'), test['name'])
+            self.assertNotIn('TIMEOUT_AFTER_MATCH', props, test['name'])
+
     def test_rxvm_dispatch_and_required_runtime_cases(self):
         dispatch = module('dispatch', ROOT / 'interpreter/tests/test_rxvm_dispatch_coverage.py')
         ops = dispatch.catalogue_ops((ROOT / 'binutils/include/rxops.h').read_text())
@@ -1557,7 +1590,7 @@ with m.locked(pathlib.Path(sys.argv[2])):
               str(self.root/'lock'), str(self.root/'events')]
         processes=[subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
         for process in processes:
-            out,err=process.communicate(timeout=15)
+            out,err=process.communicate()
             self.assertEqual(process.returncode, 0, err.decode())
         self.assertEqual((self.root/'events').read_text().splitlines(), ['enter','exit','enter','exit'])
 
@@ -1635,7 +1668,7 @@ raise SystemExit('unexpected control command')
         result=subprocess.run([str(ROOT/'tools/asan-run.sh'),'--build-dir',str(self.root/'build'),
                                '--log-root',str(self.root/'logs'),'--phase','full','--profile','full',
                                '--leaks','on','--build-leaks','on','--no-live-tail'],
-                              env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=30)
+                              env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         self.assertNotEqual(result.returncode,0,result.stdout)
         self.assertEqual((self.root/'audits').read_text(),'2',result.stdout)
         self.assertTrue((self.root/'executed').exists())

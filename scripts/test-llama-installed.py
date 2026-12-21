@@ -45,7 +45,7 @@ def main():
         for name, command in commands:
             with (args.logs / (name + '.log')).open('w') as log:
                 result = subprocess.run(list(map(str, command)), cwd=work, env=env,
-                                        stdout=log, stderr=subprocess.STDOUT, timeout=1800)
+                                        stdout=log, stderr=subprocess.STDOUT)
             output = (args.logs / (name + '.log')).read_text(errors='replace')
             if result.returncode or 'FAIL:' in output or 'PANIC:' in output:
                 raise RuntimeError(name + ': ' + output[-2000:])

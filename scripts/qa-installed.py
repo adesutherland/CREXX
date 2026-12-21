@@ -23,7 +23,7 @@ def verify(prefix, work, books_only, bootstrap):
 
     def run(tool, *args, expected=None, status=0):
         result = subprocess.run([tools / (tool + ".exe" if os.name == "nt" else tool), *args], cwd=work, env=env,
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True)
         if result.returncode != status or (expected is not None and
                                            (result.stdout != expected or result.stderr)):
             raise RuntimeError(f"{tool} {args} returned {result.returncode}, expected {status} "

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def run(*args, **kwargs):
     print('RUN:', *map(str, args), flush=True)
-    subprocess.run(list(map(str, args)), check=True, timeout=1800, **kwargs)
+    subprocess.run(list(map(str, args)), check=True, **kwargs)
 
 
 def powershell_env(**variables):

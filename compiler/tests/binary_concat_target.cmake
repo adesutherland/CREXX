@@ -23,8 +23,7 @@ endif()
 
 function(run_checked)
     execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${cell}"
-        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err
-        TIMEOUT 900)
+        RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT "${status}" STREQUAL "0")
         message(FATAL_ERROR "${ARGV} failed (${status}):\n${out}\n${err}")
     endif()

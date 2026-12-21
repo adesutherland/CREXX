@@ -25,8 +25,7 @@ execute_process(
             -o "${WORK}/assert_ok.crexx" -m "${MACLIB_FILE}"
     RESULT_VARIABLE ok_result
     OUTPUT_VARIABLE ok_output
-    ERROR_VARIABLE ok_errors
-    TIMEOUT 120)
+    ERROR_VARIABLE ok_errors)
 if(NOT ok_result EQUAL 0)
     message(FATAL_ERROR "successful assertions failed with ${ok_result}:\n${ok_output}${ok_errors}")
 endif()
@@ -53,8 +52,7 @@ execute_process(
             -o "${WORK}/assert_fail.crexx" -m "${MACLIB_FILE}"
     RESULT_VARIABLE fail_result
     OUTPUT_VARIABLE fail_output
-    ERROR_VARIABLE fail_errors
-    TIMEOUT 120)
+    ERROR_VARIABLE fail_errors)
 set(fail_text "${fail_output}${fail_errors}")
 if(NOT fail_result EQUAL 8)
     message(FATAL_ERROR "failed assertion returned ${fail_result}, expected 8:\n${fail_text}")

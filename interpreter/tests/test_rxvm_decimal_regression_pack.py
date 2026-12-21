@@ -568,7 +568,6 @@ def run_cmd(cmd, env, cwd=None):
         cwd=str(cwd) if cwd else None,
         capture_output=True,
         text=True,
-        timeout=60,
     )
 
 

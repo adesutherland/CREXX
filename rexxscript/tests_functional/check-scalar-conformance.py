@@ -17,7 +17,7 @@ source = Path(__file__).with_name('scalar-conformance.rexx').resolve()
 (work / 'oracle.crexx').write_text('options levelg numeric_common\n' + source.read_text())
 
 def run(*argv):
-    result = subprocess.run([str(x) for x in argv], capture_output=True, text=True, timeout=600)
+    result = subprocess.run([str(x) for x in argv], capture_output=True, text=True)
     with (work / 'commands.log').open('a') as log:
         log.write(' '.join(map(str, argv)) + '\n' + result.stdout + result.stderr)
     if result.returncode:

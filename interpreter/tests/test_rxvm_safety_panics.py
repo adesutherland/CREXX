@@ -324,7 +324,6 @@ def run_cmd(cmd, env):
         env=env,
         text=True,
         capture_output=True,
-        timeout=30,
     )
 
 

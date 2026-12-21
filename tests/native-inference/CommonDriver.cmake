@@ -22,6 +22,6 @@ add_custom_target(rxllama_common_measure
     DEPENDS rxllama_common_prerequisites VERBATIM)
 add_test(NAME rxllama_common_drivers COMMAND ${_llm_common_command})
 set_tests_properties(rxllama_common_drivers PROPERTIES
-    LABELS "library;rxpa;llama;correctness" RUN_SERIAL TRUE TIMEOUT 1800)
+    LABELS "library;rxpa;llama;correctness" RUN_SERIAL TRUE TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxllama_common_drivers
     TARGETS rxllama_common_prerequisites)

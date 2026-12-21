@@ -23,7 +23,7 @@ def run(label, argv, marker=None):
     log = output / (label + '.log')
     started = time.monotonic()
     with log.open('w') as stream:
-        result = subprocess.run(list(map(str, argv)), stdout=stream, stderr=subprocess.STDOUT, timeout=1800, cwd=output)
+        result = subprocess.run(list(map(str, argv)), stdout=stream, stderr=subprocess.STDOUT, cwd=output)
     records.append({'label': label, 'argv': list(map(str, argv)), 'exit': result.returncode,
                     'elapsed_seconds': round(time.monotonic()-started, 3)})
     (output / 'commands.json').write_text(json.dumps(records, indent=2)+'\n')

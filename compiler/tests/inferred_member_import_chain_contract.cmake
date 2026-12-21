@@ -7,7 +7,9 @@ foreach(required IN ITEMS RXC RXAS RXVM RXBVM LIBRARY WORK_ROOT)
 endforeach()
 
 file(REMOVE_RECURSE "${WORK_ROOT}")
-file(MAKE_DIRECTORY "${WORK_ROOT}")
+# Keep the generated provider as the only supplier outside the standard library.
+set(runtime "${WORK_ROOT}/runtime")
+file(COPY "${LIBRARY}/library.rxbin" DESTINATION "${runtime}")
 
 function(run_checked label)
   execute_process(
@@ -164,7 +166,7 @@ foreach(import_mode IN ITEMS source binary)
     if(import_mode STREQUAL "binary")
       run_checked(
         "${import_mode}/${compile_mode} provider compile"
-        "${RXC}" ${mode_flag} -x -i "${LIBRARY}" -o "${work}/chain_pkg"
+        "${RXC}" ${mode_flag} -x --no-exe-import -i "${runtime}" -o "${work}/chain_pkg"
         "${work}/chain_pkg.crexx"
       )
       run_checked(
@@ -178,7 +180,7 @@ foreach(import_mode IN ITEMS source binary)
     foreach(variant IN ITEMS inferred explicit)
       run_checked(
         "${import_mode}/${compile_mode}/${variant} compile"
-        "${RXC}" ${mode_flag} -x -i "${work}" -i "${LIBRARY}"
+        "${RXC}" ${mode_flag} -x --no-exe-import -i "${work}" -i "${runtime}"
         -o "${work}/${variant}_consumer"
         "${work}/${variant}_consumer.crexx"
       )
@@ -199,12 +201,12 @@ foreach(import_mode IN ITEMS source binary)
       # and verify missing-method diagnostics still fire without exit 255.
       run_checked(
         "binary/opt/inferred -d3 idempotency compile"
-        "${RXC}" -d3 -x -i "${work}" -i "${LIBRARY}"
+        "${RXC}" -d3 -x --no-exe-import -i "${work}" -i "${runtime}"
         -o "${work}/inferred_d3"
         "${work}/inferred_consumer.crexx"
       )
       execute_process(
-        COMMAND "${RXC}" -x -i "${work}" -i "${LIBRARY}"
+        COMMAND "${RXC}" -x --no-exe-import -i "${work}" -i "${runtime}"
                 -o "${work}/missing_method" "${work}/missing_method.crexx"
         OUTPUT_VARIABLE bad_out
         ERROR_VARIABLE bad_err
@@ -222,7 +224,7 @@ foreach(import_mode IN ITEMS source binary)
     if(import_mode STREQUAL "source")
       run_checked(
         "${import_mode}/${compile_mode} provider compile"
-        "${RXC}" ${mode_flag} -x -i "${LIBRARY}" -o "${work}/chain_pkg"
+        "${RXC}" ${mode_flag} -x --no-exe-import -i "${runtime}" -o "${work}/chain_pkg"
         "${work}/chain_pkg.crexx"
       )
       run_checked(
@@ -239,7 +241,7 @@ foreach(import_mode IN ITEMS source binary)
           COMMAND "${runner}" --no-autoload
                   "${work}/${variant}_consumer.rxbin"
                   "${work}/chain_pkg.rxbin"
-                  "${LIBRARY}/library.rxbin"
+                  "${runtime}/library.rxbin"
           WORKING_DIRECTORY "${work}"
           OUTPUT_VARIABLE out
           ERROR_VARIABLE err

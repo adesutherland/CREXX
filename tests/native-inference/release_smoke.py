@@ -91,7 +91,7 @@ def main():
                     result = child
             else:
                 result = subprocess.run(argv, cwd=cwd, env=child_env, stdout=log,
-                                        stderr=log, timeout=1800)
+                                        stderr=log)
         text = path.read_text(encoding='utf-8', errors='replace')
         records.append({'label': label, 'argv': argv, 'returncode': result.returncode,
                         'consumer_environment': consumer})

@@ -7,7 +7,7 @@ endforeach()
 # The consumer declares a foreign procedure whose linked start is inside its
 # own main body. The terminal snapshot must still keep main's local callsite.
 execute_process(COMMAND "${RUNNER}" --no-autoload "${CONSUMER}" "${PROVIDER}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE diagnostic TIMEOUT 20)
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE diagnostic)
 string(REPLACE "\r\n" "\n" stdout "${stdout}")
 if(NOT "${status}" STREQUAL "30" OR
    NOT "${stdout}" STREQUAL "import-bound PASS\n" OR

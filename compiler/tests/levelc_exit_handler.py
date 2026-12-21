@@ -12,8 +12,7 @@ from levelc_test_io import native_stdout
 
 
 def run(command, workdir, label, status=0, output=b""):
-    result = subprocess.run(command, cwd=workdir, capture_output=True,
-                            timeout=120, check=False)
+    result = subprocess.run(command, cwd=workdir, capture_output=True, check=False)
     (workdir / f"{label}.log").write_bytes(result.stdout + result.stderr)
     output = native_stdout(output)
     if result.returncode != status or result.stdout != output:

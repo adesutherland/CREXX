@@ -35,8 +35,7 @@ execute_process(
         WORKING_DIRECTORY "${_rexxcps_work}"
         RESULT_VARIABLE _rexxcps_result
         OUTPUT_VARIABLE _rexxcps_stdout
-        ERROR_VARIABLE _rexxcps_stderr
-        TIMEOUT 60)
+        ERROR_VARIABLE _rexxcps_stderr)
 
 if(NOT _rexxcps_result EQUAL 0)
     message(FATAL_ERROR
@@ -81,8 +80,7 @@ execute_process(
         WORKING_DIRECTORY "${_stress_work}"
         RESULT_VARIABLE _stress_result
         OUTPUT_VARIABLE _stress_stdout
-        ERROR_VARIABLE _stress_stderr
-        TIMEOUT 60)
+        ERROR_VARIABLE _stress_stderr)
 
 if(NOT _stress_result EQUAL 0)
     message(FATAL_ERROR

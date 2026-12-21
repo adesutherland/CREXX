@@ -138,7 +138,7 @@ check: procedure = .void expose checks failures
 
 
 def run(command: list[str], cwd: Path) -> None:
-    completed = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=600)
+    completed = subprocess.run(command, cwd=cwd, text=True, capture_output=True)
     if completed.stdout:
         print(completed.stdout, end="", flush=True)
     if completed.stderr:

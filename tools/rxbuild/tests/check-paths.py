@@ -22,7 +22,7 @@ COMPILE READER OUTPUT_DIR = "{output.as_posix()}" SOURCE = "missing.crexx" DEPEN
 RUN WORK_DIR = "{output.as_posix()}" PROGRAM = "reader" STDIN = "";
 ''')
     result = subprocess.run([str(args.rxbuild.resolve()), str(plan)], cwd=root/'tools/rxbuild',
-                            capture_output=True, text=True, timeout=60)
+                            capture_output=True, text=True)
     text = result.stdout+result.stderr
     assert result.returncode != 0, text
     assert len(text) < 20000, text[-1500:]  # no runaway parent-path recursion

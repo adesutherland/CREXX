@@ -142,7 +142,6 @@ def run_cmd(cmd: list[str | Path], env: dict[str, str]):
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
     )
     for stream in (result.stdout, result.stderr):
         if "AddressSanitizer" in stream or "LeakSanitizer" in stream:

@@ -42,7 +42,7 @@ def main(build):
                 # A raw command string preserves CMake's Windows quoting under
                 # CreateProcess. Do not POSIX-split paths or invoke a shell.
                 result = subprocess.run(actual, cwd=row['directory'], shell=False,
-                                        stdout=stream, stderr=subprocess.STDOUT, timeout=300)
+                                        stdout=stream, stderr=subprocess.STDOUT)
             result_text = log.read_text(errors='replace')
             passed = (result.returncode != 0 and 'C atomic support is not enabled' in result_text
                       if mode == 'negative' else result.returncode == 0)

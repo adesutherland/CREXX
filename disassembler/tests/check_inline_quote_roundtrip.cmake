@@ -8,7 +8,7 @@ file(MAKE_DIRECTORY "${WORK}")
 
 function(run_checked label)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
-        OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 30)
+        OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
     if(NOT result EQUAL 0 OR "${stdout}${stderr}" MATCHES "Warning in |PANIC:")
         message(FATAL_ERROR "${label}: ${result}\n${stdout}${stderr}")
     endif()

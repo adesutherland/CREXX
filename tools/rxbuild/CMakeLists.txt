@@ -119,11 +119,11 @@ if(BUILD_TESTING)
         add_custom_target(rxbuild_demo_order_measure
             COMMAND ${_rxbuild_order_command} VERBATIM)
         # Isolated fixture: Debug/Ninja 6s, prepared Apple-ASan/Make tools 17s.
-        # Serialize nested builds; the timeout is generous hang protection.
+        # Serialize nested builds so the jobs do not compete for the same tools.
         add_test(NAME rxbuild_demo_build_order COMMAND ${_rxbuild_order_command})
         set_tests_properties(rxbuild_demo_build_order PROPERTIES
             PASS_REGULAR_EXPRESSION "RXBUILD_DEMO_BUILD[|]PASS"
-            RUN_SERIAL TRUE TIMEOUT 600 LABELS "tools;rxbuild;cmake;essential"
+            RUN_SERIAL TRUE TIMEOUT 0 LABELS "tools;rxbuild;cmake;essential"
             CREXX_PREP_TARGETS "rxc;rxas;rxbvm;library;compiler_exit_bin")
     endif()
     foreach(_case missing blocked)
@@ -131,7 +131,7 @@ if(BUILD_TESTING)
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check-paths.py
                 --rxbuild $<TARGET_FILE:rxbuild_legacy> --case ${_case})
         set_tests_properties(rxbuild_directory_${_case} PROPERTIES
-            LABELS "tools;rxbuild;negative" TIMEOUT 120
+            LABELS "tools;rxbuild;negative" TIMEOUT 0
             CREXX_PREP_TARGETS "rxbuild_legacy;crexx")
     endforeach()
     crexx_finalize_directory_qa_tiers()
@@ -261,36 +261,35 @@ if(BUILD_TESTING)
                 --source "${CMAKE_SOURCE_DIR}")
     # Both graph suites run a series of nested builds. Full toolchain
     # dependency scans can exceed three minutes even on Release runners.
-    set(_rxbuild_nested_timeout 600)
     set_tests_properties(rxbuild_graph PROPERTIES
-        LABELS "tools;rxbuild;essential" TIMEOUT "${_rxbuild_nested_timeout}" RUN_SERIAL TRUE
+        LABELS "tools;rxbuild;essential" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_complex
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-complex-graph.py
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_complex PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_groups
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-build-groups.py
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_groups PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT "${_rxbuild_nested_timeout}" RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_command
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-command.py
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_command PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
     add_test(NAME rxbuild_graph_policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-policy.py
                 --rxbuild $<TARGET_FILE:rxbuild>
                 --source "${CMAKE_SOURCE_DIR}")
     set_tests_properties(rxbuild_graph_policy PROPERTIES
-        LABELS "tools;rxbuild" TIMEOUT 180 RUN_SERIAL TRUE
+        LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
 endif()

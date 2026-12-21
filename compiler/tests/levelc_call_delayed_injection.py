@@ -14,14 +14,9 @@ import os
 
 
 def run(command, cwd, log_path, expect_failure=False):
-    process = subprocess.Popen(
+    process = subprocess.run(
         command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        output, _ = process.communicate(timeout=120)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.communicate()
-        raise RuntimeError(f"timed out: {command[0]}")
+    output = process.stdout
     log_path.write_bytes(output)
     if (process.returncode != 0) != expect_failure:
         raise RuntimeError(

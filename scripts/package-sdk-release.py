@@ -145,7 +145,7 @@ endforeach()
             log.flush()
             result = subprocess.run(list(map(str, argv)), cwd=work,
                                     env=dict(env, CREXX_HOME=str(prefix)) if native else env,
-                                    stdout=log, stderr=log, timeout=1800)
+                                    stdout=log, stderr=log)
         output = (logs / (label + '.log')).read_text(errors='replace')
         if result.returncode:
             raise RuntimeError(label + ' failed: ' + output[-3000:])
@@ -214,7 +214,7 @@ def main():
     logs.mkdir(parents=True, exist_ok=True)
     with (logs / 'install.log').open('w') as log:
         result = subprocess.run(['cmake', '--install', str(build), '--prefix', str(payload)],
-                                stdout=log, stderr=log, timeout=1800)
+                                stdout=log, stderr=log)
     if result.returncode:
         raise RuntimeError('SDK install failed: ' + (logs / 'install.log').read_text()[-3000:])
     overlay_core(core, payload)

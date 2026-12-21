@@ -23,8 +23,8 @@ def main():
         [executable, "SELECT", "RACE", "SETL", "BETA", "two"],
         env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True)
-    first_output, first_error = first.communicate(timeout=40)
-    second_output, second_error = second.communicate(timeout=40)
+    first_output, first_error = first.communicate()
+    second_output, second_error = second.communicate()
 
     listing = subprocess.run(
         [executable, "SELECT", "RACE", "LIST"], env=environment,

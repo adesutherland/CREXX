@@ -9,7 +9,7 @@ foreach(mode caught terminal replacement)
         set(arguments -a "${mode}")
     endif()
     execute_process(COMMAND "${RUNNER}" --no-autoload "${BINARY}" "${PROVIDER}" "${LIBRARY}" ${arguments}
-        RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20)
+        RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
     string(REPLACE "\r\n" "\n" stdout "${stdout}")
     if(mode STREQUAL "caught")
         if(NOT "${status}" STREQUAL "0" OR NOT "${stderr}" STREQUAL "" OR

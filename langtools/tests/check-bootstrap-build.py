@@ -126,7 +126,7 @@ add_dependencies(consume rxlanglib levell_unicode_lexer)
     def run(label, command, success=True):
         started = time.monotonic()
         with (work/(label+'.log')).open('w') as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=environment, timeout=120)
+            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=environment)
         records.append(dict(label=label, status=result.returncode, seconds=round(time.monotonic()-started, 3)))
         if (result.returncode == 0) != success:
             raise AssertionError(f'{label} failed: {work/(label+".log")}\n'+(work/(label+'.log')).read_text()[-4000:])

@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
 file(REMOVE_RECURSE "${WORK}")
-file(MAKE_DIRECTORY "${WORK}")
+file(COPY "${IMPORT_DIR}/library.rxbin" "${IMPORT_DIR}/rxcexits.rxbin"
+     DESTINATION "${WORK}/imports")
 
 # The VM signal inventory defines the ordinary event set. KILL is terminal;
 # BREAKPOINT belongs to tracing rather than typed block condition handling.
@@ -38,7 +39,7 @@ foreach(mode IN ITEMS noopt opt)
         endif()
         set(output "${form}_${mode}")
         execute_process(
-                COMMAND "${RXC}" -i "${IMPORT_DIR}" ${flags} -o "${output}" "${input}"
+                COMMAND "${RXC}" --no-exe-import -i "${WORK}/imports" ${flags} -o "${output}" "${input}"
                 WORKING_DIRECTORY "${WORK}"
                 OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
         if(NOT rc EQUAL 0)

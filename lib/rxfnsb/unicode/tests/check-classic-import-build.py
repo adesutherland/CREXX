@@ -54,7 +54,7 @@ add_custom_target(rxunicode_core DEPENDS "${CMAKE_BINARY_DIR}/bin/rxunicode-core
 
     def run(argv):
         result = subprocess.run([str(value) for value in argv], capture_output=True,
-                                text=True, timeout=600)
+                                text=True)
         assert result.returncode == 0, (argv, result.returncode,
                                        result.stdout[-4000:], result.stderr[-4000:])
         return result.stdout + result.stderr

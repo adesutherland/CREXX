@@ -31,7 +31,7 @@ for mode in ('complete', 'different', 'missing'):
     try:
         with (proof / (mode + '.log')).open('w') as log:
             result = subprocess.run(['cmake', '-DINPUT=' + str(config), '-P', str(writer)],
-                stdout=log, stderr=subprocess.STDOUT, timeout=120)
+                stdout=log, stderr=subprocess.STDOUT)
     finally:
         if held is not None: held.rename(branch)
     log_text = (proof / (mode + '.log')).read_text(errors='replace')

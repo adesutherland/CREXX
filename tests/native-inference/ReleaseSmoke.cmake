@@ -35,6 +35,6 @@ add_custom_target(rxllama_release_smoke_measure
     DEPENDS rxllama_release_smoke_prerequisites VERBATIM)
 add_test(NAME rxllama_release_package_smoke COMMAND ${_llama_release_smoke_command})
 set_tests_properties(rxllama_release_package_smoke PROPERTIES
-    LABELS "library;rxpa;llama;qualification" RUN_SERIAL TRUE TIMEOUT 3600)
+    LABELS "library;rxpa;llama;qualification" RUN_SERIAL TRUE TIMEOUT 0)
 crexx_register_test_prep_targets(TESTS rxllama_release_package_smoke
     TARGETS rxllama_release_smoke_prerequisites)

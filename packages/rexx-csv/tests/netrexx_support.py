@@ -16,11 +16,11 @@ class Toolchain:
                      if java_home else Path(shutil.which('java') or 'java').resolve(strict=True))
         assert self.compiler.is_file() and self.runtime.is_file(), 'Expected a complete NetRexx SDK'
 
-    def command(self, args, directory, timeout=600):
+    def command(self, args, directory):
         log = directory / 'command.log'
         with log.open('wb') as output:
             completed = subprocess.run(list(map(str, args)), cwd=directory, stdout=output,
-                                       stderr=subprocess.STDOUT, timeout=timeout)
+                                       stderr=subprocess.STDOUT)
         text = log.read_text(encoding='utf-8', errors='replace')
         if completed.returncode or 'Warning' in text or 'FAIL' in text:
             raise RuntimeError(f'Command failed ({completed.returncode}) in {directory}: {list(map(str, args))}\n' + text[:6500])

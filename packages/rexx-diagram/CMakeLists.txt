@@ -311,11 +311,11 @@ if(REXX_DIAGRAM_PYTHON_TOOLS AND Python3_Interpreter_FOUND AND (_diagram_core_ta
     if(BUILD_TESTING)
         add_test(NAME rexx_diagram_slice
             COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}")
-        set_tests_properties(rexx_diagram_slice PROPERTIES TIMEOUT 120
+        set_tests_properties(rexx_diagram_slice PROPERTIES TIMEOUT 0
             LABELS "rxpa;diagram;component")
         add_test(NAME rexx_diagram_shared_views
             COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target rexx_diagram_shared_views)
-        set_tests_properties(rexx_diagram_shared_views PROPERTIES TIMEOUT 420 LABELS "rxpa;diagram;component")
+        set_tests_properties(rexx_diagram_shared_views PROPERTIES TIMEOUT 0 LABELS "rxpa;diagram;component")
         set_tests_properties(rexx_diagram_slice rexx_diagram_shared_views PROPERTIES RESOURCE_LOCK diagram_slice_files)
         if(COMMAND crexx_register_test_prep_targets)
             crexx_register_test_prep_targets(TESTS rexx_diagram_slice TARGETS ${_diagram_consumer_dependencies})

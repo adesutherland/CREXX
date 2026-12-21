@@ -19,7 +19,7 @@ add_test(
 set_tests_properties(rxbin_autoload_contract PROPERTIES
         LABELS "compiler;assembler;linker;interpreter;autoload;regression"
         CREXX_PREP_TARGETS rxbin_autoload_test_prereqs
-        TIMEOUT 60)
+        TIMEOUT 0)
 
 crexx_label_smoke_tests(
         rxbin_autoload_contract

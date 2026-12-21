@@ -22,7 +22,7 @@ records = []
 
 def run(name, command):
     command = list(map(str, command))
-    r = subprocess.run(command, capture_output=True, timeout=1200)
+    r = subprocess.run(command, capture_output=True)
     data = r.stdout + r.stderr
     (out / (name + '.log')).write_bytes(data)
     records.append(dict(name=name, argv=command, status=r.returncode,

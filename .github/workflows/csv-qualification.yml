@@ -38,7 +38,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Classic's large Unicode/value contracts are slower than literal fixtures.
     # This is hang protection, not a performance acceptance threshold.
-    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

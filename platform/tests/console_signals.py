@@ -18,8 +18,7 @@ count = 0
 
 def run(argv, **kwargs):
     global count
-    result = subprocess.run(argv, cwd=work, stderr=subprocess.PIPE,
-                            timeout=240, **kwargs)
+    result = subprocess.run(argv, cwd=work, stderr=subprocess.PIPE, **kwargs)
     with log.open('ab') as out:
         out.write((repr(argv) + f' rc={result.returncode}\n').encode())
         out.write(result.stdout or b'')
@@ -61,7 +60,7 @@ for name, operation in bad.items():
     result = run([a.vm, caught], stdout=subprocess.PIPE)
     assert result.returncode == 0, (name, result.returncode, result.stderr)
     decoded = subprocess.run([a.codec, 'decode'], input=result.stdout,
-                             capture_output=True, check=True, timeout=240).stdout
+                             capture_output=True, check=True).stdout
     assert decoded == b'caught\n', (name, decoded)
 
 valid = image('valid', '    say "Aé"\n' + output_operation('fwrite', '"Aé"')

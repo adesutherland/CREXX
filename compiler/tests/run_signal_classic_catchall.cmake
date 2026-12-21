@@ -23,14 +23,14 @@ execute_process(
         COMMAND "${RXC}" ${compiler_flags} -x --no-exe-import
                 -i "${WORK}/imports" -o program "${source_name}"
         WORKING_DIRECTORY "${WORK}"
-        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status TIMEOUT 60)
+        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Classic catch-all ${MODE} compilation failed (${status}):\n${out}${err}")
 endif()
 execute_process(
         COMMAND "${RXAS}" -o program.rxbin program.rxas
         WORKING_DIRECTORY "${WORK}"
-        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status TIMEOUT 60)
+        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Classic catch-all ${MODE} assembly failed (${status}):\n${out}${err}")
 endif()
@@ -40,7 +40,7 @@ endif()
 execute_process(
         COMMAND "${RXLINK}" -o linked program.rxbin imports/library.rxbin
         WORKING_DIRECTORY "${WORK}"
-        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status TIMEOUT 60)
+        OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "" OR NOT err STREQUAL "")
     message(FATAL_ERROR "Classic catch-all ${MODE} retained-source linking failed (${status}):\n${out}${err}")
 endif()
@@ -56,7 +56,7 @@ foreach(runner IN LISTS runners)
     execute_process(
             COMMAND "${runner}" "${WORK}/linked.rxbin"
             WORKING_DIRECTORY "${WORK}"
-            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status TIMEOUT 60)
+            OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE status)
     string(REPLACE "\r\n" "\n" out "${out}")
     if(NOT status EQUAL 0 OR NOT out STREQUAL expected OR NOT err STREQUAL "")
         message(FATAL_ERROR "Classic catch-all ${MODE} failed on ${runner} (${status}):\nExpected:\n${expected}\nOutput:\n${out}\nDiagnostics:\n${err}")

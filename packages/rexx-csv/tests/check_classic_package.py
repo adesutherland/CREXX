@@ -43,7 +43,7 @@ def check(runtime):
             log = temp / 'command.log'
             with log.open('wb') as out:
                 result = subprocess.run(args, cwd=installed, stdout=out,
-                                        stderr=subprocess.STDOUT, timeout=180)
+                                        stderr=subprocess.STDOUT)
             text = log.read_text(encoding='utf-8', errors='replace')
             if success:
                 assert result.returncode == 0 and marker in text, text[-2500:]

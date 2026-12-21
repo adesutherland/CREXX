@@ -56,7 +56,7 @@ for name, source in cases.items():
         if a.control_only and label == 'candidate':
             continue
         log = a.output / (name + '-' + label + '.log')
-        result = subprocess.run([str(tool.resolve()), str(path.resolve())], capture_output=True, timeout=600)
+        result = subprocess.run([str(tool.resolve()), str(path.resolve())], capture_output=True)
         data = result.stdout + result.stderr
         log.write_bytes(data)
         results.append((result.returncode, data))

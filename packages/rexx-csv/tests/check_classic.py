@@ -106,11 +106,10 @@ def constructor_source():
     return ('\n'.join(lines + ["say 'PASS: 1,024-field ROW and first excess writer coordinate'", 'exit 0', HELPERS]) + '\n').replace('rexx_csv(', "'rexx_csv'(")
 
 
-def run(runtime, source, directory, label, timeout=600, arguments=()):
+def run(runtime, source, directory, label, arguments=()):
     log = directory / 'command.log'
     started = time.monotonic()
     print(f'START: {label}', flush=True)
-    timed_out = False
     with log.open('wb') as out, log.open('rb') as progress:
         process = subprocess.Popen([str(runtime), str(source), *arguments], cwd=directory,
                                    stdout=out, stderr=subprocess.STDOUT)
@@ -118,10 +117,6 @@ def run(runtime, source, directory, label, timeout=600, arguments=()):
             while process.poll() is None:
                 for line in progress.readlines():
                     print(line.decode('utf-8', errors='replace').rstrip(), flush=True)
-                if time.monotonic() - started > timeout:
-                    timed_out = True
-                    process.kill()
-                    break
                 time.sleep(0.2)
             process.wait()
         finally:
@@ -132,9 +127,8 @@ def run(runtime, source, directory, label, timeout=600, arguments=()):
             print(line.decode('utf-8', errors='replace').rstrip(), flush=True)
     output = log.read_text(encoding='utf-8', errors='replace')
     elapsed = time.monotonic() - started
-    if timed_out or process.returncode or 'FAIL' in output or 'PASS:' not in output:
-        reason = 'timeout' if timed_out else f'exit {process.returncode}'
-        raise RuntimeError(f'{label}: {reason} after {elapsed:.1f}s\n' + output[-6500:])
+    if process.returncode or 'FAIL' in output or 'PASS:' not in output:
+        raise RuntimeError(f'{label}: exit {process.returncode} after {elapsed:.1f}s\n' + output[-6500:])
     print(f'PASS: {label} ({elapsed:.1f}s)', flush=True)
     return output
 
@@ -169,7 +163,7 @@ def main():
             shutil.copy2(ROOT / 'classic/tests/contracts.rexx', source)
             for group in args.groups:
                 run(runtime, source, directory, 'Classic contracts ' + group,
-                    timeout=1800, arguments=[group])
+                    arguments=[group])
 
 
 if __name__ == '__main__':

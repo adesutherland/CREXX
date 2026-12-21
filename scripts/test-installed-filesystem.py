@@ -33,7 +33,7 @@ def main():
                 path = args.logs / (mode + '-' + name + '.log')
                 with path.open('w') as log:
                     result = subprocess.run(list(map(str, command)), cwd=work, env=env,
-                                            stdout=log, stderr=log, timeout=1800)
+                                            stdout=log, stderr=log)
                 output = path.read_text(errors='replace')
                 if result.returncode or 'FAIL:' in output or 'PANIC:' in output:
                     raise RuntimeError(name + ': ' + output[-2000:])

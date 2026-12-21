@@ -1,6 +1,7 @@
 """Owned shared preparation for compiler value, byte-source and clock contracts."""
 from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 import os
@@ -52,14 +53,15 @@ def locked(path):
             stream.write(b'\0')
             stream.flush()
             stream.seek(0)
-            deadline = time.monotonic() + 1800
             while True:
                 try:
                     msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
                     break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError('Classic fixture preparation lock did not become available')
+                except OSError as exc:
+                    # A competing preparer owns this byte until it releases
+                    # the lock or exits. Propagate any other I/O failure.
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
                     time.sleep(0.1)
             try:
                 yield
@@ -80,8 +82,7 @@ def run(argv, cwd, expected=0, input_file=None, stderr_empty=False):
         source = open(input_file, 'rb') if input_file else None
         try:
             result = subprocess.run(list(map(str, argv)), cwd=cwd, stdin=source,
-                                    stdout=output, stderr=error if stderr_empty else subprocess.STDOUT,
-                                    timeout=900)
+                                    stdout=output, stderr=error if stderr_empty else subprocess.STDOUT)
         finally:
             if source:
                 source.close()

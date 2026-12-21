@@ -8,7 +8,7 @@ file(MAKE_DIRECTORY "${WORK}")
 
 function(run_checked label)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result
-        OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 30)
+        OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
     if(NOT result EQUAL 0 OR "${stdout}${stderr}" MATCHES "Warning in |PANIC:")
         message(FATAL_ERROR "${label}: ${result}\n${stdout}${stderr}")
     endif()
@@ -19,7 +19,7 @@ endfunction()
 set(bad_stem "${WORK}/bad_inline")
 file(WRITE "${bad_stem}.rxas" ".globals=0\n.meta \"rxi1test.callee\"=\".inline\" 0x01020304\nmain() .locals=1\n    ret 0\n")
 execute_process(COMMAND "${RXAS}" -n -o "${bad_stem}" "${bad_stem}.rxas"
-    RESULT_VARIABLE bad_rc OUTPUT_VARIABLE bad_out ERROR_VARIABLE bad_err TIMEOUT 30)
+    RESULT_VARIABLE bad_rc OUTPUT_VARIABLE bad_out ERROR_VARIABLE bad_err)
 if(bad_rc EQUAL 0 OR NOT bad_out STREQUAL "" OR NOT bad_err MATCHES "binary inline metadata requires RXI1 magic")
     message(FATAL_ERROR "Expected rxas to reject non-RXI1 binary .inline payload: rc=${bad_rc}\n${bad_out}${bad_err}")
 endif()

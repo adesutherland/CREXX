@@ -565,7 +565,6 @@ def run_cmd(cmd, env):
         capture_output=True,
         text=True,
         env=env,
-        timeout=45,
     )
     for stream in (result.stdout, result.stderr):
         if "AddressSanitizer" in stream or "LeakSanitizer" in stream:

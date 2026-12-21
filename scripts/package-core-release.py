@@ -196,7 +196,7 @@ def smoke(prefix, source, preferred_vm, logs, build):
             try:
                 result = subprocess.run(args, cwd=work,
                     env=dict(env, CREXX_HOME=str(native_prefix or prefix)) if native_build else execution,
-                    stdout=generated if generated else log, stderr=log, timeout=1800)
+                    stdout=generated if generated else log, stderr=log)
             finally:
                 if generated:
                     generated.close()

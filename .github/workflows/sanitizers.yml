@@ -144,7 +144,6 @@ jobs:
     needs: assurance-gate
     if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.profile != 'full' && 240 || 360 }}
     permissions:
       contents: read
       actions: read
@@ -486,7 +485,6 @@ jobs:
     name: Linux x64 isolated timeout diagnosis
     if: github.event_name == 'workflow_dispatch' && (inputs.qualification == 'normalization-linux' || inputs.qualification == 'services-linux')
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
     env:
       QA_DIAGNOSTIC: ${{ inputs.qualification }}
     steps:
@@ -560,7 +558,6 @@ jobs:
     name: Linux ordinary source identity diagnosis
     if: github.event_name == 'workflow_dispatch' && inputs.qualification == 'identity-linux'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
     env:
       QA_IDENTITY_TESTS: >-
         sanitizer_strategy_contract import_discovery_snapshot project_dependencies

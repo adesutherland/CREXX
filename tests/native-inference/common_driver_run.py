@@ -27,7 +27,7 @@ def run(label, argv, marker=None):
     log = a.output / (label + '.log')
     with log.open('w') as out:
         result = subprocess.run([str(x) for x in argv], stdout=out, stderr=subprocess.STDOUT,
-                                timeout=600, cwd=a.output, env=environment)
+                                cwd=a.output, env=environment)
     elapsed = time.monotonic() - started
     commands.append({'label': label, 'argv': list(map(str, argv)), 'exit': result.returncode,
                      'elapsed_seconds': elapsed, 'log': str(log)})

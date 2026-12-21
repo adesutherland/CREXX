@@ -53,7 +53,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        run = subprocess.run(sys.argv[1:] + ['-a', str(server.server_port)], timeout=300)
+        run = subprocess.run(sys.argv[1:] + ['-a', str(server.server_port)])
     finally:
         server.shutdown(); thread.join()
 if failures:

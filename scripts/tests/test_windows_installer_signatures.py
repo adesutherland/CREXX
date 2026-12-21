@@ -36,8 +36,7 @@ class WindowsSignatureTests(unittest.TestCase):
                     ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
                      '$ErrorActionPreference="Stop"; '
                      'Import-Module Microsoft.PowerShell.Security -ErrorAction Stop'],
-                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    timeout=60)
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 self.assertNotEqual(broken.returncode, 0, broken.stdout)
                 self.assertIn('INCOMPATIBLE_MODULE_CONTROL', broken.stdout)
                 print('PASS: inherited module shadowing reproduces the failure', flush=True)

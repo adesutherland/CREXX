@@ -191,17 +191,19 @@ endif()
 add_custom_target(testbifs ALL)
 add_dependencies(testbifs ts_linein_stdin_artifact)
 
+# The harnesses check both the complete conversation and the child's exit
+# status. Bound only the wait for LINEIN to return after one newline. Driver
+# compilation, prompt startup and shutdown are not performance assertions.
+set(_linein_response_ms 30000)
 add_test(
         NAME ts_linein_stdin_prompt
         COMMAND $<TARGET_FILE:linein_stdin_harness>
-                $<TARGET_FILE:rxvme> ${_linein_stdin_program} 30000
+                $<TARGET_FILE:rxvme> ${_linein_stdin_program} ${_linein_response_ms}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 set_tests_properties(ts_linein_stdin_prompt PROPERTIES
         LABELS "classlib;interpreter;stdin"
-        PASS_REGULAR_EXPRESSION "PASS: linein stdin returns after one newline"
         RESOURCE_LOCK linein_stdin_conversation
-        TIMEOUT 70
 )
 
 set(_linein_stdin_driver_workdir
@@ -216,14 +218,12 @@ add_test(
         COMMAND $<TARGET_FILE:linein_stdin_harness>
                 $<TARGET_FILE:crexx>
                 "${_linein_stdin_driver_workdir}/ts_linein_stdin.crexx"
-                30000
+                ${_linein_response_ms}
         WORKING_DIRECTORY "${_linein_stdin_driver_workdir}"
 )
 set_tests_properties(ts_linein_stdin_crexx_driver PROPERTIES
         LABELS "classlib;driver;interpreter;stdin"
-        PASS_REGULAR_EXPRESSION "PASS: linein stdin returns after one newline"
         RESOURCE_LOCK linein_stdin_conversation
-        TIMEOUT 70
 )
 
 if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -237,15 +237,12 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             COMMAND $<TARGET_FILE:linein_tty_harness>
                     $<TARGET_FILE:crexx>
                     "${_linein_tty_driver_workdir}/ts_linein_stdin.crexx"
-                    30000
+                    ${_linein_response_ms}
             WORKING_DIRECTORY "${_linein_tty_driver_workdir}"
     )
     set_tests_properties(ts_linein_stdin_crexx_tty PROPERTIES
             LABELS "classlib;driver;interpreter;stdin;tty;job-control"
-            PASS_REGULAR_EXPRESSION
-                    "PASS: linein stdin returns after one newline"
             RESOURCE_LOCK linein_stdin_conversation
-            TIMEOUT 40
     )
 endif()
 

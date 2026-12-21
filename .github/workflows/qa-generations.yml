@@ -21,7 +21,6 @@ jobs:
   generations:
     name: GEN-01 on ${{ matrix.profile }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:

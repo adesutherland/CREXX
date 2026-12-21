@@ -70,7 +70,7 @@ def run(*args):
 
 def identify(command, expected):
     result = subprocess.run(list(map(str, command)), stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, timeout=60)
+                            stderr=subprocess.STDOUT)
     text = result.stdout.decode('utf-8', errors='replace')
     if result.returncode or expected not in text:
         raise RuntimeError('Unexpected runtime identity: ' + text)
@@ -151,8 +151,8 @@ if __name__ == '__main__':
                 Get-CimInstance Win32_Process -Filter "Name = 'rxapi.exe'" |
                   Select-Object ProcessId, ExecutablePath | ConvertTo-Json -Compress
                 '''
-                data = subprocess.check_output(['powershell', '-NoProfile', '-Command', inventory],
-                                               timeout=30).decode('utf-8-sig').strip()
+                data = subprocess.check_output(
+                    ['powershell', '-NoProfile', '-Command', inventory]).decode('utf-8-sig').strip()
                 processes = json.loads(data) if data else []
                 if isinstance(processes, dict):
                     processes = [processes]

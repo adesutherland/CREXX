@@ -7,8 +7,7 @@ endif()
 function(run_command label expected)
     execute_process(COMMAND ${ARGN}
             WORKING_DIRECTORY "${WORK_ROOT}"
-            RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error
-            TIMEOUT 40)
+            RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(expected STREQUAL "success" AND NOT result EQUAL 0)
         message(FATAL_ERROR "${label} failed (${result}):\n${output}${error}")
     elseif(expected STREQUAL "failure" AND result EQUAL 0)

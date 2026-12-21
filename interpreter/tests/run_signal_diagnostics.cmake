@@ -7,7 +7,7 @@ endforeach()
 # Unknown input must be rejected before any signal body runs. This independently
 # prevents a broken argv extraction from silently exercising a default mode.
 execute_process(COMMAND "${RUNNER}" --no-autoload "${BINARY}" -a invalid-diagnostic-mode
-    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20)
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
 string(REPLACE "\r\n" "\n" stdout "${stdout}")
 if(NOT "${status}" STREQUAL "64" OR NOT "${stdout}" STREQUAL "invalid-mode REJECTED\n" OR
    NOT "${stderr}" STREQUAL "")
@@ -17,7 +17,7 @@ endif()
 function(run_case mode status stdout)
     execute_process(COMMAND "${RUNNER}" --no-autoload "${BINARY}" -a "${mode}"
         RESULT_VARIABLE actual_status OUTPUT_VARIABLE actual_stdout
-        ERROR_VARIABLE diagnostic TIMEOUT 20)
+        ERROR_VARIABLE diagnostic)
     string(REPLACE "\r\n" "\n" actual_stdout "${actual_stdout}")
     if(NOT "${actual_status}" STREQUAL "${status}" OR
        NOT "${actual_stdout}" STREQUAL "${stdout}\n")
@@ -70,7 +70,7 @@ run_case(pseudo 30 "pseudo-event PASS" "PANIC: initial interruption"
 # Valid typed/NUL/object/operand-alias requests remain silent when caught.
 # Invalid names/origins are terminal and have dedicated self-error controls.
 execute_process(COMMAND "${RUNNER}" --no-autoload "${ORIGIN_BINARY}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20)
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
 string(REPLACE "\r\n" "\n" stdout "${stdout}")
 if(NOT "${status}" STREQUAL "0" OR NOT "${stderr}" STREQUAL "" OR
    NOT "${stdout}" STREQUAL "PASS: Signal Origin Payload\n")

@@ -94,11 +94,13 @@ action. Model changes must respect the same authorisation and safety requirement
    control, ownership, state and required errors. Document accepted minor
    TRACE/presentation deviations.
 4. **Schedule nested tests.** Reuse a representative normal Debug timing or take
-   the smallest one needed. Serialize costly groups, allow generous hang protection
-   and preserve intentional concurrency, timeout/cancellation tests and Release
-   criteria. For a timeout, inspect diagnostics first. If timeout is the only
-   failure, replay the unchanged test once in isolation. If it passes, fix
-   scheduling or timeouts before wider repetition.
+   the smallest one needed. Serialize costly groups and reuse prepared inputs.
+   Follow [QA scheduling](docs/QA.md#waiting-for-correct-results). Keep ordinary
+   builds, test processes and CI jobs free of project time limits. Preserve
+   checks whose subject is timeout, cancellation, concurrency or a required
+   performance bound. Diagnose suspected hangs from process and progress
+   evidence. If an external limit interrupts a test, replay it in isolation
+   and fix scheduling or preparation before repeating the wider suite.
 5. **Qualify at the agreed stage.** Reserve broad QA for a named integration
    milestone or initiative completion. Cover the agreed compiler, modes, concrete
    VMs, platforms, delivery and sanitizers there. At a library integration or

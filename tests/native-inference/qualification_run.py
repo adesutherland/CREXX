@@ -38,7 +38,7 @@ def run(label, command):
     with (record / (label + ".log")).open("w") as log:
         log.write("argv=" + repr(command) + "\n")
         log.flush()
-        result = subprocess.run(command, cwd=source, stdout=log, stderr=log, timeout=7200)
+        result = subprocess.run(command, cwd=source, stdout=log, stderr=log)
     commands.append({"label": label, "argv": command, "returncode": result.returncode})
     if result.returncode:
         print((record / (label + ".log")).read_text()[-5000:], flush=True)

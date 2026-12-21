@@ -49,7 +49,7 @@ if(REXX_DIAGRAM_DSLSH_PARSER_TESTER OR TARGET parser_tester)
     if(BUILD_TESTING)
         add_test(NAME rexx_diagram_dslsh
             COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target rexx_diagram_dslsh_check)
-        set_tests_properties(rexx_diagram_dslsh PROPERTIES TIMEOUT 300 LABELS "diagram;dslsh;component"
+        set_tests_properties(rexx_diagram_dslsh PROPERTIES TIMEOUT 0 LABELS "diagram;dslsh;component"
             RESOURCE_LOCK diagram_slice_files)
     endif()
 endif()

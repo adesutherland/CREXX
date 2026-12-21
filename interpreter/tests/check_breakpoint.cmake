@@ -11,7 +11,7 @@ else()
 endif()
 set(expected "bp-source: say 'target'\n${event}\nbreakpoint-tests-passed\ntarget\n")
 execute_process(COMMAND "${VM}" --no-autoload "${IMAGE}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 15)
+    RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
 string(REPLACE "\r\n" "\n" out "${out}")
 if(NOT status STREQUAL "0" OR NOT out STREQUAL expected OR NOT err STREQUAL "")
     message(FATAL_ERROR "${MODE} breakpoint result ${status}\nExpected:\n${expected}Observed:\n${out}${err}")

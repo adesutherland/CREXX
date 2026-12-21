@@ -8,11 +8,6 @@ import tempfile
 import time
 
 
-# A build can scan the full installed import directory. Allow for the
-# compiler separately from the immediate refusal and lock error checks.
-COMPILE_TIMEOUT = 60
-
-
 SOURCE = """options levelb
 import rxfnsb
 import rxfs
@@ -36,14 +31,12 @@ main: procedure = .int
 """
 
 
-def wait_for(path, process, seconds=COMPILE_TIMEOUT):
-    deadline = time.monotonic() + seconds
-    while not path.exists() and time.monotonic() < deadline:
+def wait_for(path, process):
+    while not path.exists():
         if process.poll() is not None:
             out, err = process.communicate()
             raise AssertionError(f"first driver exited early: {process.returncode}\n{out}\n{err}")
         time.sleep(0.025)
-    assert path.exists(), f"timed out waiting for {path}"
 
 
 def command(crexx, flags, marker, gate, label, source="same.crexx"):
@@ -69,7 +62,7 @@ def check_scenario(crexx, root, keep, source="same.crexx"):
         refused = subprocess.run(
             command(crexx, [*flags, "--lock-timeout", "0"],
                     "refused.marker", "-", "refused", source),
-            cwd=root, capture_output=True, text=True, timeout=30)
+            cwd=root, capture_output=True, text=True)
         assert refused.returncode != 0, f"busy output accepted: {refused.stdout}"
         assert "timed out waiting for output lock" in refused.stderr, refused.stderr
         assert not (root / "refused.marker").exists()
@@ -78,7 +71,7 @@ def check_scenario(crexx, root, keep, source="same.crexx"):
             refused_reader = subprocess.run(
                 command(crexx, ["--nocompile", "--lock-timeout", "0"],
                         "reader.marker", "-", "reader", source),
-                cwd=root, capture_output=True, text=True, timeout=30)
+                cwd=root, capture_output=True, text=True)
             assert refused_reader.returncode != 0
             assert "timed out waiting for output lock" in refused_reader.stderr
             assert not (root / "reader.marker").exists()
@@ -96,8 +89,8 @@ def check_scenario(crexx, root, keep, source="same.crexx"):
             assert image.stat().st_mtime_ns == image_mtime, "second build changed live image"
             assert (root / "same.rxas").stat().st_mtime_ns == asm_mtime, "second build changed live assembly"
             (root / "release.flag").touch()
-            first_out, first_err = first.communicate(timeout=30)
-            second_out, second_err = second.communicate(timeout=COMPILE_TIMEOUT)
+            first_out, first_err = first.communicate()
+            second_out, second_err = second.communicate()
             assert first.returncode == 0, (first_out, first_err)
             assert second.returncode == 0, (second_out, second_err)
             assert "LOCK PASS first" in first_out, first_out
@@ -118,7 +111,7 @@ def check_scenario(crexx, root, keep, source="same.crexx"):
     if keep:
         reused = subprocess.run(
             command(crexx, ["--nocompile"], "reused.marker", "-", "reused", source),
-            cwd=root, capture_output=True, text=True, timeout=30)
+            cwd=root, capture_output=True, text=True)
         assert reused.returncode == 0, (reused.stdout, reused.stderr)
         assert "LOCK PASS reused" in reused.stdout
 
@@ -134,8 +127,7 @@ def check_compile_only(crexx, root):
     # compilations even when ordering and exclusion are correct.
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(
-            lambda argv: subprocess.run(argv, cwd=root, capture_output=True,
-                                        text=True, timeout=4 * COMPILE_TIMEOUT), commands))
+            lambda argv: subprocess.run(argv, cwd=root, capture_output=True, text=True), commands))
     for result in results:
         assert result.returncode == 0, (result.stdout, result.stderr)
     for name in ("left", "right"):
@@ -147,13 +139,14 @@ def check_lock_error(crexx, root):
     root.mkdir()
     (root / "unavailable.crexx").write_text(SOURCE, encoding="utf-8")
     (root / "unavailable.crexx-driver.lock").mkdir()
-    started = time.monotonic()
+    # With a zero contention budget, retrying a hard I/O failure as a busy
+    # lock would produce the timeout diagnostic checked in check_scenario.
     result = subprocess.run(
-        command(crexx, [], "marker", "-", "error", "unavailable.crexx"),
-        cwd=root, capture_output=True, text=True, timeout=10)
+        command(crexx, ["--lock-timeout", "0"], "marker", "-", "error", "unavailable.crexx"),
+        cwd=root, capture_output=True, text=True)
     assert result.returncode != 0, result.stdout
     assert "cannot acquire output lock" in result.stderr, result.stderr
-    assert time.monotonic() - started < 5, "I/O failure was treated as contention"
+    assert "timed out waiting for output lock" not in result.stderr, result.stderr
     assert not (root / "marker").exists()
 
 
@@ -163,12 +156,12 @@ def check_prebuilt(crexx, rxvme, root):
         'options levelb\nmain: procedure = .int\n  say "PREBUILT PASS"\n  return 0\n',
         encoding="utf-8")
     built = subprocess.run([str(crexx), "prebuilt.crexx", "--noexec"],
-                           cwd=root, capture_output=True, text=True, timeout=COMPILE_TIMEOUT)
+                           cwd=root, capture_output=True, text=True)
     assert built.returncode == 0, (built.stdout, built.stderr)
 
     def run(_):
         return subprocess.run([str(rxvme), "prebuilt"], cwd=root,
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(run, range(24)))

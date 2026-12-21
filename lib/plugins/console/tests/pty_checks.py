@@ -9,7 +9,6 @@ import signal
 import struct
 import subprocess
 import termios
-import time
 
 
 class Terminal:
@@ -58,13 +57,17 @@ class Terminal:
             if len(self.output) > 4 * 1024 * 1024:
                 raise AssertionError("unbounded terminal output")
 
-    def expect(self, text, timeout=20):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+    def expect(self, text):
+        while True:
             index = self.output.find(text, self.cursor)
             if index >= 0:
                 self.cursor = index + len(text)
                 return
+            # The shell stays alive for the mode-restoration handshake.
+            # A VM exit before the expected event is already a failure.
+            ended = self.output.find(b"PTY_EXIT:", self.cursor)
+            if ended >= 0 and b"\n" in self.output[ended:]:
+                break
             self.read()
             if self.process.poll() is not None:
                 self.read(0)
@@ -84,8 +87,7 @@ class Terminal:
         assert b"\x1b[?1049l" in self.output, "alternate screen not restored"
         assert b"\x1b[?25h" in self.output, "cursor not restored"
         self.send(b"\n")
-        deadline = time.monotonic() + 15
-        while self.process.poll() is None and time.monotonic() < deadline:
+        while self.process.poll() is None:
             self.read()
         assert self.process.poll() == 0, self.output[-3000:]
         self.read(0)

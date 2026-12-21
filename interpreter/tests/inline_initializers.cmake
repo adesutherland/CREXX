@@ -7,7 +7,7 @@ endforeach()
 file(MAKE_DIRECTORY "${WORK}")
 function(run_checked _name)
   execute_process(COMMAND ${ARGN} RESULT_VARIABLE _result
-    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 30)
+    OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
   if(NOT _result EQUAL 0)
     message(FATAL_ERROR "${_name}: ${_result}\n${_stdout}${_stderr}")
   endif()
@@ -136,7 +136,7 @@ boot() .locals=0
   run_checked("link failing ${_mode} ingress image" "${LINKER}" -o "${_dir}/image.rxbin"
     "${_dir}/root.rxbin" "${_dir}/provider.rxbin")
   execute_process(COMMAND "${VM}" "${_dir}/image.rxbin"
-    RESULT_VARIABLE _rejected OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr TIMEOUT 30)
+    RESULT_VARIABLE _rejected OUTPUT_VARIABLE _stdout ERROR_VARIABLE _stderr)
   if(NOT "${_rejected}" MATCHES "^-?[0-9]+$" OR _rejected EQUAL 0 OR
      NOT _stdout STREQUAL "PASS: ignored initializer failure resumes without retry" OR
      NOT _stderr MATCHES "initialization previously failed")

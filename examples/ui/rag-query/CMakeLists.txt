@@ -46,34 +46,34 @@ if(BUILD_TESTING)
         add_test(NAME ui_rag_query_effect
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/test-rag-query.mjs" "${CMAKE_BINARY_DIR}")
-        set_tests_properties(ui_rag_query_effect PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_rag_query_effect PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;rag;effects"
                 CREXX_PREP_TARGETS "example_ui_rag_query_browser;rxvm")
         add_test(NAME ui_rag_query_hosted_service
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/test-hosted-service.mjs")
-        set_tests_properties(ui_rag_query_hosted_service PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_rag_query_hosted_service PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;rag;service")
         add_test(NAME ui_rag_query_http_executor
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/test-query-http.mjs")
-        set_tests_properties(ui_rag_query_http_executor PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_rag_query_http_executor PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;rag;service")
         add_test(NAME ui_rag_answer_effect
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/test-rag-answer.mjs" "${CMAKE_BINARY_DIR}")
-        set_tests_properties(ui_rag_answer_effect PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_rag_answer_effect PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;rag;effects"
                 CREXX_PREP_TARGETS "example_ui_rag_query_browser;rxvm")
         add_test(NAME ui_rag_answer_http_executor
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${CMAKE_CURRENT_SOURCE_DIR}/test-answer-http.mjs")
-        set_tests_properties(ui_rag_answer_http_executor PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_rag_answer_http_executor PROPERTIES TIMEOUT 0
                 LABELS "examples;ui;browser;rag;service")
         add_test(NAME ui_web_semantic_contract
                 COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
                         "${PROJECT_SOURCE_DIR}/web/ui/test-semantic.mjs")
-        set_tests_properties(ui_web_semantic_contract PROPERTIES TIMEOUT 30
+        set_tests_properties(ui_web_semantic_contract PROPERTIES TIMEOUT 0
                 LABELS "ui;browser;contract")
     endif()
 endif()

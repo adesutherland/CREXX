@@ -4,7 +4,7 @@ foreach(required RUNNER BINARY INITIALIZER)
     endif()
 endforeach()
 execute_process(COMMAND "${RUNNER}" "${BINARY}" "${INITIALIZER}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 60)
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
 string(REPLACE "\r\n" "\n" stdout "${stdout}")
 string(REPLACE "\r\n" "\n" stderr "${stderr}")
 if(NOT "${status}" STREQUAL "0" OR
@@ -21,7 +21,7 @@ if(INSTRUMENTED)
         endif()
     endforeach()
     execute_process(COMMAND "${RUNNER}" "${BINARY}" "${INITIALIZER}" unavailable
-        RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr TIMEOUT 20)
+        RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
     string(REPLACE "\r\n" "\n" stdout "${stdout}")
     if(NOT "${status}" STREQUAL "0" OR
        NOT "${stdout}" STREQUAL "PASS: unavailable diagnostic preserves original signal and recovery\n" OR

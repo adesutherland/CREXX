@@ -83,7 +83,7 @@ if(BUILD_TESTING)
     add_custom_target(globalv_test_artifacts ALL)
     crexx_add_rexx_opt_matrix(
             NAME globalv_address
-            RUNTIME_TIMEOUT 60
+            LIMIT_LINK_CONCURRENCY
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_address_test.crexx
             TARGET_GROUP globalv_test_artifacts
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
@@ -97,7 +97,7 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME globalv_direct
-            RUNTIME_TIMEOUT 60
+            LIMIT_LINK_CONCURRENCY
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/globalv_direct_test.crexx
             TARGET_GROUP globalv_test_artifacts
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin

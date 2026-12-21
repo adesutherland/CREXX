@@ -12,8 +12,7 @@ from levelc_call_delayed_injection import (
 
 
 def run(command, workdir, label, success=True):
-    result = subprocess.run(command, cwd=workdir, capture_output=True,
-                            timeout=120, check=False)
+    result = subprocess.run(command, cwd=workdir, capture_output=True, check=False)
     (workdir / f"{label}.log").write_bytes(result.stdout + result.stderr)
     if (result.returncode == 0) != success:
         raise RuntimeError(f"{label}: exit {result.returncode}; see {label}.log")

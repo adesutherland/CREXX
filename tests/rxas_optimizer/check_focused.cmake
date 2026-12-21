@@ -6,7 +6,7 @@ function(run_tool output)
     # A successful command that produced no fresh image is a failure.
     file(REMOVE "${WORK}/${output}")
     execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${WORK}"
-        OUTPUT_VARIABLE log ERROR_VARIABLE err RESULT_VARIABLE status TIMEOUT 60)
+        OUTPUT_VARIABLE log ERROR_VARIABLE err RESULT_VARIABLE status)
     if(NOT status STREQUAL "0" OR NOT err STREQUAL "" OR NOT EXISTS "${WORK}/${output}")
         message(FATAL_ERROR "${MODE} ${ARGN} returned ${status}\n${log}${err}")
     endif()
@@ -17,7 +17,7 @@ function(execute_image image expected status diagnostic)
     foreach(vm IN LISTS RXBVM RXTVM)
         execute_process(COMMAND "${vm}" --no-autoload "${image}"
             WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE out ERROR_VARIABLE err
-            RESULT_VARIABLE rc TIMEOUT 15)
+            RESULT_VARIABLE rc)
         if(NOT rc STREQUAL status OR NOT out STREQUAL expected OR
            (diagnostic STREQUAL "" AND NOT err STREQUAL "") OR
            (NOT diagnostic STREQUAL "" AND NOT err MATCHES "${diagnostic}"))

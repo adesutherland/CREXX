@@ -19,21 +19,21 @@ target_include_directories(test_symbol_allocation PRIVATE ${symbol_test_includes
 target_link_libraries(test_symbol_allocation PRIVATE rxclib)
 add_test(NAME symbol_allocation_failure COMMAND test_symbol_allocation)
 set_tests_properties(symbol_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" TIMEOUT 30 CREXX_PREP_TARGETS test_symbol_allocation)
+        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_symbol_allocation)
 
 add_executable(test_ast_allocation test_ast_allocation.c)
 target_include_directories(test_ast_allocation PRIVATE ${symbol_test_includes})
 target_link_libraries(test_ast_allocation PRIVATE rxclib)
 add_test(NAME ast_allocation_failure COMMAND test_ast_allocation)
 set_tests_properties(ast_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" TIMEOUT 30 CREXX_PREP_TARGETS test_ast_allocation)
+        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_ast_allocation)
 
 add_executable(test_call_result_allocation test_call_result_allocation.c)
 target_include_directories(test_call_result_allocation PRIVATE ${symbol_test_includes})
 target_link_libraries(test_call_result_allocation PRIVATE rxclib)
 add_test(NAME call_result_allocation_failure COMMAND test_call_result_allocation)
 set_tests_properties(call_result_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation;calls" TIMEOUT 30
+        LABELS "unit;compiler;allocation;calls"
         CREXX_PREP_TARGETS test_call_result_allocation)
 
 add_executable(test_rxpa_allocation test_rxpa_allocation.c)
@@ -41,7 +41,7 @@ target_include_directories(test_rxpa_allocation PRIVATE ${symbol_test_includes})
 target_link_libraries(test_rxpa_allocation PRIVATE rxclib)
 add_test(NAME rxpa_allocation_failure COMMAND test_rxpa_allocation)
 set_tests_properties(rxpa_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation;mainframe" TIMEOUT 30
+        LABELS "unit;compiler;allocation;mainframe"
         CREXX_PREP_TARGETS test_rxpa_allocation)
 
 add_executable(test_frame_control_ast test_frame_control_ast.c)
@@ -49,7 +49,7 @@ target_include_directories(test_frame_control_ast PRIVATE ${symbol_test_includes
 target_link_libraries(test_frame_control_ast PRIVATE rxclib)
 add_test(NAME frame_control_ast COMMAND test_frame_control_ast)
 set_tests_properties(frame_control_ast PROPERTIES
-        LABELS "unit;compiler;levelc;control_flow" TIMEOUT 30
+        LABELS "unit;compiler;levelc;control_flow"
         CREXX_PREP_TARGETS test_frame_control_ast)
 
 add_executable(test_import_directory_errors test_import_directory_errors.c)
@@ -57,7 +57,7 @@ target_include_directories(test_import_directory_errors PRIVATE ${symbol_test_in
 target_link_libraries(test_import_directory_errors PRIVATE rxclib)
 add_test(NAME import_directory_errors COMMAND test_import_directory_errors)
 set_tests_properties(import_directory_errors PROPERTIES
-    LABELS "unit;compiler;imports" TIMEOUT 30 CREXX_PREP_TARGETS test_import_directory_errors)
+    LABELS "unit;compiler;imports" CREXX_PREP_TARGETS test_import_directory_errors)
 
 # The test driver itself must be compiled as strict C90
 add_executable(crexx_test_driver src/test_driver.c)
@@ -216,7 +216,7 @@ add_test(NAME source_root_namespace_order
         -P ${CMAKE_CURRENT_SOURCE_DIR}/source_root_namespace_order.cmake)
 set_tests_properties(source_root_namespace_order PROPERTIES
     LABELS "compiler;imports;regression"
-    RUN_SERIAL TRUE TIMEOUT 300
+    RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -230,7 +230,7 @@ add_custom_target(check_compiler_load_failures COMMAND ${compiler_load_failure_c
     DEPENDS rxc rxas rxbvm compiler_exit_bin library VERBATIM)
 add_test(NAME compiler_load_failures COMMAND ${compiler_load_failure_command})
 set_tests_properties(compiler_load_failures PROPERTIES
-    LABELS "compiler;imports;regression" RUN_SERIAL TRUE TIMEOUT 300
+    LABELS "compiler;imports;regression" RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin;library")
 
 add_executable(test_project_dependencies test_project_dependencies.c)
@@ -265,7 +265,7 @@ foreach(kind IN ITEMS convergence provider)
         LABELS "compiler;imports;inline;incremental;regression;smoke"
         CREXX_PREP_TARGETS "rxc;rxas;library;classlib"
         # Each test runs an isolated opt/noopt import-control matrix.
-        RUN_SERIAL TRUE TIMEOUT 300)
+        RUN_SERIAL TRUE)
 endforeach()
 
 add_test(NAME inline_return_conversions
@@ -279,8 +279,7 @@ add_test(NAME inline_return_conversions
         -P ${CMAKE_CURRENT_SOURCE_DIR}/inline_return_conversions.cmake)
 set_tests_properties(inline_return_conversions PROPERTIES
     LABELS "compiler;imports;inline;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
-    TIMEOUT 600)
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxbvm;rxvm;library;classlib")
 
 add_test(NAME global_import_types
     COMMAND ${CMAKE_COMMAND}
@@ -292,8 +291,7 @@ add_test(NAME global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/global_import_types.cmake)
 set_tests_properties(global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib"
-    TIMEOUT 240)
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxvme;library;classlib")
 
 add_test(NAME binary_global_import_types
     COMMAND ${CMAKE_COMMAND}
@@ -306,10 +304,9 @@ add_test(NAME binary_global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_global_import_types.cmake)
 set_tests_properties(binary_global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxbvm;rxvm;library;classlib"
     # Instrumented nested producers retain their established isolation.
-    RUN_SERIAL TRUE
-    TIMEOUT 900)
+    RUN_SERIAL TRUE)
 if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
     # Private outputs; six slots are conservative admission, not native threads.
     set_tests_properties(binary_global_import_types PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
@@ -333,7 +330,7 @@ add_test(NAME binary_concat_target
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_concat_target.cmake)
 set_tests_properties(binary_concat_target PROPERTIES
     LABELS "compiler;binary;regression;optimizer-parity"
-    RUN_SERIAL TRUE TIMEOUT 1800
+    RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "${_binary_concat_prep}")
 
 add_test(NAME binary_storage_selector_dependencies
@@ -528,7 +525,6 @@ add_test(NAME implicit_constant_entry_contract
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/implicit_constant_entry_contract.cmake)
 set_tests_properties(implicit_constant_entry_contract PROPERTIES
         LABELS "compiler;optimizer;correctness;regression"
-        TIMEOUT 180
         CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin")
 
 set(RXAS_INVALID_UTF8_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_utf8_string.cmake")
@@ -1483,7 +1479,6 @@ foreach(_reference_identity_mode IN ITEMS noopt opt)
                 "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_reference_identity_name}_fail.crexx")
         set_tests_properties(${_reference_identity_name}_${_reference_identity_mode}_fail PROPERTIES
                 LABELS "reference;compiler;source"
-                TIMEOUT 300
                 CREXX_PREP_TARGETS "rxc;crexx_test_driver")
     endforeach()
 endforeach()
@@ -1507,8 +1502,7 @@ execute_process(
   WORKING_DIRECTORY \"${_reference_driver_workdir}\"
   RESULT_VARIABLE result
   OUTPUT_VARIABLE output
-  ERROR_VARIABLE error
-  TIMEOUT 20)
+  ERROR_VARIABLE error)
 set(combined \"\${output}\${error}\")
 if(NOT \"\${result}\" STREQUAL \"2\")
   message(FATAL_ERROR
@@ -1523,8 +1517,7 @@ endif()
 add_test(NAME crexx_driver_reference_failure_propagation
          COMMAND ${CMAKE_COMMAND} -P "${_reference_driver_script}")
 set_tests_properties(crexx_driver_reference_failure_propagation PROPERTIES
-        LABELS "compiler;driver;negative;references"
-        TIMEOUT 30)
+        LABELS "compiler;driver;negative;references")
 
 add_crexx_compiler_fail_test(binary_memory_invalid_storage rexx_src/binary_memory_invalid_storage.crexx binary_memory_invalid_storage.txt)
 add_crexx_compiler_fail_test(binary_memory_fixed_for rexx_src/binary_memory_fixed_for.crexx binary_memory_fixed_for.txt)
@@ -2090,7 +2083,7 @@ foreach(_crexx_reference_fixture IN ITEMS reference_source_explicit reference_so
     endforeach()
 endforeach()
 set_tests_properties(reference_source_qualified_rxvm_noopt reference_source_qualified_rxvm_opt PROPERTIES
-        RUN_SERIAL TRUE TIMEOUT 300
+        RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 
 function(add_crexx_interface_import_run_test NAME MAIN_FILE DEP_FILE MODE)
@@ -2592,7 +2585,7 @@ add_test(NAME float_constant_folding_contract
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/float_constant_folding_contract.cmake)
 set_tests_properties(float_constant_folding_contract PROPERTIES
         LABELS "compiler;numeric;optimizer-parity;correctness"
-        RUN_SERIAL TRUE TIMEOUT 120
+        RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "${_float_fold_tools}")
 
 set(_numeric_constant_args ${_float_fold_args}
@@ -2610,14 +2603,14 @@ add_custom_target(qa-measure-numeric-constant-contract
         DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
         VERBATIM USES_TERMINAL)
 # Final isolated workload: Debug 1.34 s, maintained Apple ASan 25 s.
-# Serialize nested tools and allow slower hosts a generous hang backstop.
+# Serialize nested tools to avoid contention on slower hosts.
 add_test(NAME numeric_constant_contract
         COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_contract
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake)
 set_tests_properties(numeric_constant_contract PROPERTIES
         LABELS "compiler;numeric;optimizer-parity;correctness"
-        RUN_SERIAL TRUE TIMEOUT 300
+        RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "${_float_fold_tools};rxdas;mutate_rxbin_float")
 add_crexx_run_test(binary_memory_source rexx_src/binary_memory_source.crexx)
 add_crexx_run_test(binary_memory_span_oob rexx_src/binary_memory_span_oob.crexx)
@@ -2636,7 +2629,7 @@ set_tests_properties(
         reference_identity_source_import_run_noopt reference_identity_source_import_run_opt
         reference_identity_binary_import_run_noopt reference_identity_binary_import_run_opt
         PROPERTIES LABELS "reference;compiler;source"
-        RUN_SERIAL TRUE TIMEOUT 300
+        RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 add_crexx_isolated_run_test(interface_tracer rexx_src/interface_tracer.crexx)
 add_crexx_isolated_run_test(interface_runtime_dispatch_multi rexx_src/interface_runtime_dispatch_multi.crexx)
@@ -2818,8 +2811,7 @@ endforeach()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
     crexx_label_concurrency_tests(SP08 ${TEST_NAME})
 endfunction()
@@ -2929,8 +2921,7 @@ endif()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;import;method;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP03 ${TEST_NAME})
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
 endfunction()
@@ -3018,8 +3009,7 @@ endif()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;import;taskwork;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
 endfunction()
 
@@ -3217,8 +3207,7 @@ endif()
     add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND} -P "${SCRIPT}")
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-            LABELS "compiler;signals;control_flow;gate_f;${MODE};${RUNNER}"
-            TIMEOUT 60)
+            LABELS "compiler;signals;control_flow;gate_f;${MODE};${RUNNER}")
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
     crexx_label_concurrency_tests(SP08 ${TEST_NAME})
 endfunction()
@@ -3276,8 +3265,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/inferred_member_import_chain_contract.cmake
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(inferred_member_import_chain_contract PROPERTIES
-        LABELS "compiler;imports;runtime;optimizer"
-        TIMEOUT 180)
+        LABELS "compiler;imports;runtime;optimizer")
 
 add_test(
         NAME do_forever_return_contract
@@ -3292,8 +3280,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/do_forever_return_contract.cmake
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(do_forever_return_contract PROPERTIES
-        LABELS "compiler;control-flow;runtime;optimizer"
-        TIMEOUT 300)
+        LABELS "compiler;control-flow;runtime;optimizer")
 
 add_test(
         NAME parse_levelg_contract
@@ -3308,8 +3295,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/parse_levelg_contract.cmake
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(parse_levelg_contract PROPERTIES
-        LABELS "compiler;exits;parse;runtime;optimizer"
-        TIMEOUT 120)
+        LABELS "compiler;exits;parse;runtime;optimizer")
 
 set(INLINE_CROSS_FILE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_inline_cross_file_binary_opt.cmake")
 set(INLINE_CROSS_FILE_CONTENT "set(full_out \"\")\n")
@@ -4123,7 +4109,6 @@ foreach(_condition_rxc_mode IN ITEMS opt noopt)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/run_iterate_condition_cleanup.cmake)
         set_tests_properties(${_condition_name} PROPERTIES
                 LABELS "compiler;flow;inlining;optimizer-parity;correctness;regression;smoke"
-                TIMEOUT 180
                 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
     endforeach()
 endforeach()
@@ -4278,8 +4263,7 @@ add_test(NAME factory_fresh_instances_shape
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/factory_fresh_instances_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_factory_fresh_instances_shape.cmake)
 set_tests_properties(factory_fresh_instances_shape PROPERTIES
-        LABELS "compiler;factory;inlining;regression"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
+        LABELS "compiler;factory;inlining;regression" CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(san003_inline_scoped_array_actual
         rexx_src/san003_inline_scoped_array_actual.crexx)
 add_test(NAME san003_inline_scoped_array_actual_compile
@@ -4311,8 +4295,7 @@ add_test(NAME san006_import_context_lifetime
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/san006_import_context_lifetime_ws
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san006_import_context_lifetime.cmake)
 set_tests_properties(san006_import_context_lifetime PROPERTIES
-        LABELS "sanitizer;san-006;compiler;imports;regression"
-        TIMEOUT 60)
+        LABELS "sanitizer;san-006;compiler;imports;regression")
 add_test(NAME san007_imported_inline_payload_lifetime
         COMMAND ${CMAKE_COMMAND}
                 -DRXC=$<TARGET_FILE:rxc>
@@ -4321,9 +4304,7 @@ add_test(NAME san007_imported_inline_payload_lifetime
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/san007_imported_inline_payload_lifetime_ws
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san007_imported_inline_payload_lifetime.cmake)
 set_tests_properties(san007_imported_inline_payload_lifetime PROPERTIES
-        LABELS "sanitizer;san-007;compiler;imports;inlining;regression"
-        # Apple ASan compiles the full HTTP core import chain alongside other tests.
-        TIMEOUT 180)
+        LABELS "sanitizer;san-007;compiler;imports;inlining;regression")
 crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
 crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
 crexx_register_test_prep_targets(
@@ -4443,8 +4424,7 @@ add_test(NAME inline_receiver_argument_owner_shape
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_argument_owner_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_argument_owner_shape.cmake)
 set_tests_properties(inline_receiver_argument_owner_shape PROPERTIES
-        LABELS "compiler;inlining;receiver;regression"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
+        LABELS "compiler;inlining;receiver;regression" CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(array_index_live_receiver rexx_src/array_index_live_receiver.crexx)
 set_tests_properties(array_index_live_receiver_run_noopt
         array_index_live_receiver_run_opt PROPERTIES
@@ -4456,8 +4436,7 @@ add_test(NAME array_index_live_receiver_shape
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/array_index_live_receiver_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_array_index_live_receiver_shape.cmake)
 set_tests_properties(array_index_live_receiver_shape PROPERTIES
-        LABELS "compiler;register-lifetime;regression"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxc")
+        LABELS "compiler;register-lifetime;regression" CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(deferred_register_outer_if_lifetime
         rexx_src/deferred_register_outer_if_lifetime.crexx)
 add_crexx_run_test(short_circuit_linked_left
@@ -4512,7 +4491,7 @@ crexx_add_qa_runtime_case(signal_specific_catchall
 add_test(NAME signal_specific_catchall
     COMMAND ${CMAKE_COMMAND} -P "${_signal_priority_script}")
 set_tests_properties(signal_specific_catchall PROPERTIES
-    LABELS "compiler;signals;regression;levelg" TIMEOUT 60
+    LABELS "compiler;signals;regression;levelg"
     CREXX_PREP_TARGETS "${_signal_priority_target};rxvm")
 set(_seed_inline_receiver_vm rxbvm)
 if(CREXX_THREADED_VM_SUPPORTED)
@@ -4535,8 +4514,7 @@ foreach(_classic_signal_mode IN ITEMS noopt opt)
                      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_classic_catchall_${_classic_signal_mode}_ws
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_classic_catchall.cmake)
     set_tests_properties(signal_classic_catchall_run_${_classic_signal_mode} PROPERTIES
-            LABELS "compiler;signals;control_flow;correctness"
-            TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;${_seed_inline_receiver_vm};library")
+            LABELS "compiler;signals;control_flow;correctness" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;${_seed_inline_receiver_vm};library")
 endforeach()
 add_test(NAME signal_catchall_shape
          COMMAND ${CMAKE_COMMAND}
@@ -4546,8 +4524,7 @@ add_test(NAME signal_catchall_shape
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_catchall_shape_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_catchall_shape.cmake)
 set_tests_properties(signal_catchall_shape PROPERTIES
-        LABELS "compiler;signals;control_flow;correctness"
-        TIMEOUT 60 CREXX_PREP_TARGETS "rxc;library")
+        LABELS "compiler;signals;control_flow;correctness" CREXX_PREP_TARGETS "rxc;compiler_exit_bin;library")
 add_test(NAME inline_receiver_caller_field
          COMMAND ${CMAKE_COMMAND}
                  -DRXC=$<TARGET_FILE:rxc>
@@ -4558,8 +4535,7 @@ add_test(NAME inline_receiver_caller_field
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_caller_field_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_caller_field.cmake)
 set_tests_properties(inline_receiver_caller_field PROPERTIES
-        LABELS "compiler;linked_opt;receiver;regression"
-        TIMEOUT 120 CREXX_PREP_TARGETS "rxc;rxas;${_seed_inline_receiver_vm};rxbvm")
+        LABELS "compiler;linked_opt;receiver;regression" CREXX_PREP_TARGETS "rxc;rxas;${_seed_inline_receiver_vm};rxbvm")
 add_crexx_run_test(inline_test_class_methods rexx_src/inline_test_class_methods.crexx)
 
 # New Phase 2 Scoping Tests
@@ -6088,7 +6064,7 @@ function(add_levelc_runtime_syntax_signal_test NAME SOURCE_FILE EXPECTED_CODE EX
            "  message(FATAL_ERROR \"Expected Classic SYNTAX ${EXPECTED_CODE}, authored source ${EXPECTED_SOURCE_LOCATION}, and exact prior output; status=${RXAS_DIAG_DOLLAR}{status}, output=${RXAS_DIAG_DOLLAR}{output}, diagnostic=${RXAS_DIAG_DOLLAR}{diagnostic}\")\nendif()\n")
     file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
     add_test(NAME ${NAME} COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}")
-    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc" TIMEOUT 600)
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
 endfunction()
 
 add_levelc_runtime_slice_test(levelc_bare_stem_read
@@ -6695,8 +6671,7 @@ foreach(_exit_mode IN ITEMS opt noopt)
         set_tests_properties(levelc_exit_${_exit_case}_${_exit_mode} PROPERTIES
                 LABELS "compiler;levelc"
                 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
-                RUN_SERIAL TRUE
-                TIMEOUT 300)
+                RUN_SERIAL TRUE)
     endforeach()
 endforeach()
 add_levelc_runtime_slice_test(levelc_call_expression_actuals
@@ -6755,8 +6730,7 @@ foreach(_mode IN ITEMS opt noopt)
     set_tests_properties(levelc_call_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
-            RUN_SERIAL TRUE
-            TIMEOUT 300)
+            RUN_SERIAL TRUE)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_missing_external_${_mode}
@@ -6773,8 +6747,7 @@ foreach(_mode IN ITEMS opt noopt)
     set_tests_properties(levelc_call_missing_external_${_mode} PROPERTIES
             LABELS "compiler;levelc"
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
-            RUN_SERIAL TRUE
-            TIMEOUT 300)
+            RUN_SERIAL TRUE)
 endforeach()
 foreach(_mode IN ITEMS opt noopt)
     add_test(NAME levelc_call_delayed_handler_${_mode}
@@ -6789,8 +6762,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --mode ${_mode})
     set_tests_properties(levelc_call_delayed_handler_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_condition_matrix_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6804,8 +6776,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario conditions)
     set_tests_properties(levelc_call_condition_matrix_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_clause_boundaries_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6819,8 +6790,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario boundaries)
     set_tests_properties(levelc_call_clause_boundaries_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_transfer_boundaries_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6834,8 +6804,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario transfers)
     set_tests_properties(levelc_call_transfer_boundaries_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_policy_lifecycle_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6849,8 +6818,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario lifecycle)
     set_tests_properties(levelc_call_policy_lifecycle_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_buffered_halt_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6864,8 +6832,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario buffered_halt)
     set_tests_properties(levelc_call_buffered_halt_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 300)
+            RUN_SERIAL TRUE)
     add_test(NAME levelc_call_missing_delayed_handler_${_mode}
             COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_delayed_injection.py
@@ -6879,8 +6846,7 @@ foreach(_mode IN ITEMS opt noopt)
                 --scenario missing)
     set_tests_properties(levelc_call_missing_delayed_handler_${_mode} PROPERTIES
             LABELS "compiler;levelc"
-            RUN_SERIAL TRUE
-            TIMEOUT 180)
+            RUN_SERIAL TRUE)
 endforeach()
 add_levelc_runtime_slice_test(levelc_arg_static_templates
         rexx_src/levelc_arg_static_templates.rexx
@@ -6973,7 +6939,7 @@ foreach(_pull_mode IN ITEMS opt noopt)
             ${_pull_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_pull_linked_${_pull_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_push_mode IN ITEMS opt noopt)
@@ -6996,7 +6962,7 @@ foreach(_push_mode IN ITEMS opt noopt)
             ${_push_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_push_linked_${_push_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_queue_mode IN ITEMS opt noopt)
@@ -7019,7 +6985,7 @@ foreach(_queue_mode IN ITEMS opt noopt)
             ${_queue_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_queue_linked_${_queue_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_parse_mode IN ITEMS opt noopt)
@@ -7043,7 +7009,7 @@ foreach(_parse_mode IN ITEMS opt noopt)
             ${_parse_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_parse_whole_${_parse_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_parse_source_external_${_parse_mode}
             COMMAND ${CMAKE_COMMAND}
@@ -7057,7 +7023,7 @@ foreach(_parse_mode IN ITEMS opt noopt)
             ${_parse_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_parse_source_external.cmake)
     set_tests_properties(levelc_parse_source_external_${_parse_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 foreach(_address_mode IN ITEMS opt noopt)
@@ -7082,7 +7048,7 @@ foreach(_address_mode IN ITEMS opt noopt)
                 ${_address_noopt}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
         set_tests_properties(${_address_name}_${_address_mode} PROPERTIES
-                LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
                 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     add_test(NAME levelc_address_external_${_address_mode}
@@ -7098,7 +7064,7 @@ foreach(_address_mode IN ITEMS opt noopt)
             ${_address_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_address_external_${_address_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     if(UNIX)
         add_test(NAME levelc_address_input_exact_${_address_mode}
@@ -7113,7 +7079,7 @@ foreach(_address_mode IN ITEMS opt noopt)
                 ${_address_noopt}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_input_exact.cmake)
         set_tests_properties(levelc_address_input_exact_${_address_mode} PROPERTIES
-                LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
                 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endif()
 endforeach()
@@ -7142,7 +7108,7 @@ foreach(_implicit_mode IN ITEMS opt noopt)
                 ${_implicit_noopt}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
         set_tests_properties(levelc_implicit_${_implicit_case}_${_implicit_mode} PROPERTIES
-                LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
                 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
 endforeach()
@@ -7154,7 +7120,7 @@ add_test(NAME levelc_implicit_source_tree
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_implicit_source_tree.cmake)
 set_tests_properties(levelc_implicit_source_tree PROPERTIES
-        LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+        LABELS "compiler;levelc" RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
 add_test(NAME levelc_address_source_tree
         COMMAND ${CMAKE_COMMAND}
@@ -7164,7 +7130,7 @@ add_test(NAME levelc_address_source_tree
         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_source_tree.cmake)
 set_tests_properties(levelc_address_source_tree PROPERTIES
-        LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+        LABELS "compiler;levelc" RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
 add_test(NAME levelc_call_resolution_result_linked
         COMMAND ${CMAKE_COMMAND}
@@ -7471,7 +7437,7 @@ foreach(_signal_mode IN ITEMS opt noopt)
             -DNOOPT=$<STREQUAL:${_signal_mode},noopt>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_signal_event_matrix_${_signal_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 add_levelc_runtime_slice_test(levelc_slice4_procedure_missing_arg
@@ -7734,7 +7700,7 @@ add_levelc_runtime_slice_test(levelc_slice32_unbounded_control_noopt
 # LC-UNICODE normal sweep: the old 60 s limit expired under parallel host load;
 # unchanged isolated replay took 3.33 s. Protect against hangs, not host speed.
 set_tests_properties(levelc_slice32_unbounded_control
-        levelc_slice32_unbounded_control_noopt PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+        levelc_slice32_unbounded_control_noopt PROPERTIES RUN_SERIAL TRUE)
 add_levelc_runtime_slice_test(levelc_slice33_dynamic_to
         rexx_src/levelc_slice33_dynamic_to.rexx
         "fixed 1 3\nfixed 2 1\nfixed 3 1\nafter-fixed 4 1\nendpoint 10\nafter-zero 2 1\ndown 3 1\ndown 2 9\ndown 1 9\nafter-down 0 9\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\n")
@@ -7747,16 +7713,12 @@ add_levelc_runtime_slice_test(levelc_slice34_dynamic_by
 add_levelc_runtime_slice_test(levelc_slice34_dynamic_by_noopt
         rexx_src/levelc_slice34_dynamic_by.rexx
         "to 10 1\nby 10 2\nfirst-after 1 2\nby 10 1\nto 10 2\nsecond-after 1 2\nup 1 2\nup 3 1\nup 5 1\nafter-up 7 1\ndown 3 -1\ndown 2 1\ndown 1 1\nafter-down 0 1\nzero 1\nafter-zero 1\nno-to 1\nno-to 3\nno-to 5\nafter-no-to 7\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 3\n5\n" -n)
-set_tests_properties(levelc_slice34_dynamic_by
-        levelc_slice34_dynamic_by_noopt PROPERTIES TIMEOUT 60)
 add_levelc_runtime_slice_test(levelc_call_window_loop_carried
         rexx_src/levelc_call_window_loop_carried.rexx
         "first-after 1\nall 1\nall 2\nafter-all 3\n")
 add_levelc_runtime_slice_test(levelc_call_window_loop_carried_noopt
         rexx_src/levelc_call_window_loop_carried.rexx
         "first-after 1\nall 1\nall 2\nafter-all 3\n" -n)
-set_tests_properties(levelc_call_window_loop_carried
-        levelc_call_window_loop_carried_noopt PROPERTIES TIMEOUT 60)
 add_levelc_runtime_slice_test(levelc_slice35_dynamic_for
         rexx_src/levelc_slice35_dynamic_for.rexx
         "for 10 1\nto 10 2\nby 10 3\nfirst-after 1 3\nby 10 1\nto 10 2\nfor 10 3\nsecond-after 1 3\nby 10 1\nto 10 2\nfor-two 10 3\nall 1 3\nall 2 3\nafter-all 3 3\ncounted 1 3\ncounted 2 1\ncounted 3 1\nafter-counted 4 1\ndecimal 1\ndecimal 2\nafter-decimal 3\nuntil 1\nuntil 2\nafter-until 2 9\nafter-zero 1 1 0\nafter-zero-end 1 1 0\nafter-outer 3\nlocal 1\nlocal 2\n3\n")
@@ -7765,15 +7727,13 @@ add_levelc_runtime_slice_test(levelc_slice35_dynamic_for_noopt
         "for 10 1\nto 10 2\nby 10 3\nfirst-after 1 3\nby 10 1\nto 10 2\nfor 10 3\nsecond-after 1 3\nby 10 1\nto 10 2\nfor-two 10 3\nall 1 3\nall 2 3\nafter-all 3 3\ncounted 1 3\ncounted 2 1\ncounted 3 1\nafter-counted 4 1\ndecimal 1\ndecimal 2\nafter-decimal 3\nuntil 1\nuntil 2\nafter-until 2 9\nafter-zero 1 1 0\nafter-zero-end 1 1 0\nafter-outer 3\nlocal 1\nlocal 2\n3\n" -n)
 # The same sweep's unchanged isolated replay took 3.62 s (old limit: 60 s).
 set_tests_properties(levelc_slice35_dynamic_for
-        levelc_slice35_dynamic_for_noopt PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+        levelc_slice35_dynamic_for_noopt PROPERTIES RUN_SERIAL TRUE)
 add_levelc_runtime_slice_test(levelc_slice36_dynamic_start
         rexx_src/levelc_slice36_dynamic_start.rexx
         "start 10 1\nto 10 2\nby 10 3\nfor 10 4\nafter-zero 1 4\nchanged 2 2\nchanged 3 9\nafter-changed 4 9\nfractional -1.0\nfractional 0\nfractional 1\nafter-fractional 2 bad\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 2\n3\n")
 add_levelc_runtime_slice_test(levelc_slice36_dynamic_start_noopt
         rexx_src/levelc_slice36_dynamic_start.rexx
         "start 10 1\nto 10 2\nby 10 3\nfor 10 4\nafter-zero 1 4\nchanged 2 2\nchanged 3 9\nafter-changed 4 9\nfractional -1.0\nfractional 0\nfractional 1\nafter-fractional 2 bad\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 2\n3\n" -n)
-set_tests_properties(levelc_slice36_dynamic_start
-        levelc_slice36_dynamic_start_noopt PROPERTIES TIMEOUT 60)
 add_levelc_runtime_slice_test(levelc_do_compound_whole
         rexx_src/levelc_do_compound_whole.rexx
         "body=1\nafter=1|11\nmulti=1\nmulti-after=1|8\nheader-before 90 80 a\nheader-body 90 1 b\nheader-body 90 2 b\nheader-after 90 3 b\n")
@@ -9402,7 +9362,7 @@ foreach(_numeric_mode IN ITEMS opt noopt)
             ${_numeric_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
     set_tests_properties(levelc_numeric_external_${_numeric_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 add_levelc_runtime_syntax_signal_test(levelc_numeric_digits_huge
@@ -9434,7 +9394,7 @@ foreach(_trace_mode IN ITEMS opt noopt)
             ${_trace_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
     set_tests_properties(levelc_trace_values_${_trace_mode} PROPERTIES
-            LABELS "compiler;levelc" RUN_SERIAL TRUE TIMEOUT 240
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
         # Mode-specific outputs; reserve ordinary nested-tool admission slots.
@@ -9518,22 +9478,6 @@ add_test(NAME trace_event_metadata
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_event_metadata.cmake)
 set_tests_properties(trace_event_metadata PROPERTIES LABELS "compiler;stage4")
 
-set(TRACE_STEM_SUGAR_RXVM_TIMEOUT 60)
-set(_trace_stem_sugar_sanitizer_flags
-        "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS}")
-if(CMAKE_BUILD_TYPE)
-    string(TOUPPER "${CMAKE_BUILD_TYPE}" _trace_stem_sugar_build_type)
-    string(APPEND _trace_stem_sugar_sanitizer_flags
-            " ${CMAKE_C_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_CXX_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_EXE_LINKER_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_SHARED_LINKER_FLAGS_${_trace_stem_sugar_build_type}}")
-endif()
-string(FIND "${_trace_stem_sugar_sanitizer_flags}" "-fsanitize=address" _trace_stem_sugar_asan_flag)
-if(NOT _trace_stem_sugar_asan_flag EQUAL -1)
-    set(TRACE_STEM_SUGAR_RXVM_TIMEOUT 60)
-endif()
-
 add_test(NAME trace_stem_sugar
         COMMAND ${CMAKE_COMMAND}
         -DRXC=$<TARGET_FILE:rxc>
@@ -9542,7 +9486,6 @@ add_test(NAME trace_stem_sugar
         -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_stem_sugar
-        -DRXVM_TIMEOUT=${TRACE_STEM_SUGAR_RXVM_TIMEOUT}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_stem_sugar.cmake)
 set_tests_properties(trace_stem_sugar PROPERTIES LABELS "compiler;stage4")
 
@@ -9555,9 +9498,8 @@ add_test(NAME trace_array_lengths
         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library
         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/trace_array_lengths.crexx
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_array_lengths
-        -DRXVM_TIMEOUT=60
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_array_lengths.cmake)
-set_tests_properties(trace_array_lengths PROPERTIES LABELS "compiler;stage4" TIMEOUT 300)
+set_tests_properties(trace_array_lengths PROPERTIES LABELS "compiler;stage4")
 
 if (ENABLE_PARSER_MODE)
     add_test(NAME highlight_cache COMMAND test_highlight_cache)
@@ -9914,7 +9856,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_queued_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 # SOURCELINE reads retained source in direct and linked execution.
 foreach(_bif_mode IN ITEMS opt noopt)
@@ -9939,7 +9881,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_sourceline_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # WHOLE validation preserves numeric values in direct and linked execution.
@@ -9963,7 +9905,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_whole_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # ERRORTEXT uses the standard catalog in direct and linked execution.
@@ -9985,7 +9927,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_errortext_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_errortext_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
             -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
@@ -9996,7 +9938,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_errortext_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Integer limits are checked before conversion in direct and linked execution.
@@ -10018,7 +9960,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_integer_limits_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_integer_limits_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
             -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
@@ -10029,7 +9971,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_integer_limits_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Caller numeric settings are verified in direct and linked execution.
@@ -10051,7 +9993,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelc_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
             -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
@@ -10062,7 +10004,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelc_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelc" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Level B uses the same approved ANSI numeric context.
@@ -10084,7 +10026,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelb_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelb" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelb_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
             -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
@@ -10095,7 +10037,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelb_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelb" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelb" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # Level G uses the same approved ANSI numeric context.
@@ -10117,7 +10059,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelg_bif_numeric_context_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelg" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     add_test(NAME levelg_bif_numeric_context_linked_${_bif_mode}
         COMMAND ${CMAKE_COMMAND}
             -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
@@ -10128,7 +10070,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
             -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
     set_tests_properties(levelg_bif_numeric_context_linked_${_bif_mode} PROPERTIES
-        LABELS "compiler;levelg" TIMEOUT 240 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        LABELS "compiler;levelg" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
 
 # This consumer/refusal check repeatedly invokes the complete toolchain.
@@ -10137,7 +10079,7 @@ add_test(NAME contract_fixture_contract
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/contract_fixture_contract.py
         --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
 set_tests_properties(contract_fixture_contract PROPERTIES
-    LABELS "compiler;qa-fixture" RUN_SERIAL TRUE TIMEOUT 120
+    LABELS "compiler;qa-fixture" RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 
 # Ordinary consumers share preparations. Manual/instrumented commands retain
@@ -10158,7 +10100,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_clock_fixture_dir}" --prepare)
     set_tests_properties(classic_clock_contract_prepare PROPERTIES
         FIXTURES_SETUP classic-clock RUN_SERIAL ${_contract_nested_serial}
-        PROCESSORS ${_contract_nested_processors} TIMEOUT 600
+        PROCESSORS ${_contract_nested_processors}
         LABELS "compiler;levelc;comprehensive"
         CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     foreach(_source_level IN ITEMS b c g l)
@@ -10168,7 +10110,7 @@ if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
                 --fixture-dir "${_source_fixture_root}/${_source_level}" --prepare)
         set_tests_properties(source_data_contract_${_source_level}_prepare PROPERTIES
             FIXTURES_SETUP source-data-${_source_level} RUN_SERIAL ${_contract_nested_serial}
-            PROCESSORS ${_contract_nested_processors} TIMEOUT 600
+            PROCESSORS ${_contract_nested_processors}
             LABELS "compiler;source;level${_source_level};comprehensive"
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
@@ -10181,7 +10123,7 @@ add_test(NAME levelc_bif_reference_audit_prepare
         --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" --prepare)
 set_tests_properties(levelc_bif_reference_audit_prepare PROPERTIES
     FIXTURES_SETUP classic-bif-reference RUN_SERIAL ${_contract_nested_serial}
-    PROCESSORS ${_contract_nested_processors} TIMEOUT 2400
+    PROCESSORS ${_contract_nested_processors}
     LABELS "compiler;levelc;comprehensive"
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 foreach(_bif_mode IN ITEMS opt noopt)
@@ -10201,7 +10143,7 @@ foreach(_bif_mode IN ITEMS opt noopt)
                 --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" ${_bif_runtime_flags})
         set_tests_properties(${_bif_name} PROPERTIES
             FIXTURES_REQUIRED classic-bif-reference
-            LABELS "compiler;levelc" RUN_SERIAL ${_contract_nested_serial} PROCESSORS 1 TIMEOUT 600
+            LABELS "compiler;levelc" RUN_SERIAL ${_contract_nested_serial} PROCESSORS 1
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
         if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set_tests_properties(${_bif_name} PROPERTIES RESOURCE_LOCK classic-bif-reference)
@@ -10215,7 +10157,7 @@ add_test(NAME classic_expression_contract_prepare
         --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_expression_fixture_dir}" --prepare)
 set_tests_properties(classic_expression_contract_prepare PROPERTIES
     FIXTURES_SETUP classic-expression RUN_SERIAL ${_contract_nested_serial}
-    PROCESSORS ${_contract_nested_processors} TIMEOUT 2400
+    PROCESSORS ${_contract_nested_processors}
     LABELS "compiler;levelc;comprehensive"
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 
@@ -10247,19 +10189,13 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
             set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-clock)
         endif()
         set(_closeout_runtime_processors 1)
-        set(_closeout_timeout 1200)
-        if(_closeout_family STREQUAL "expression" AND _closeout_mode MATCHES "^linked_")
-            # The first consumer links every expression case in sequence.
-            # Keep the per-command hang guard in contract_fixture.py.
-            set(_closeout_timeout 3600)
-        endif()
         if(_closeout_family STREQUAL "expression" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
             set(_closeout_runtime_processors ${_contract_nested_processors})
             set_tests_properties(${_closeout_name} PROPERTIES RESOURCE_LOCK classic-expression)
         endif()
         set_tests_properties(${_closeout_name} PROPERTIES
             LABELS "compiler;levelc;comprehensive"
-            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors} TIMEOUT ${_closeout_timeout}
+            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors}
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
     endforeach()
     foreach(_source_level IN ITEMS b c g l)
@@ -10282,7 +10218,7 @@ foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
         endif()
         set_tests_properties(${_closeout_name} PROPERTIES
             LABELS "compiler;source;level${_source_level};comprehensive"
-            RUN_SERIAL ${_source_runtime_serial} TIMEOUT 600
+            RUN_SERIAL ${_source_runtime_serial}
             CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
         if(_source_level STREQUAL "c" AND _closeout_mode MATCHES "^linked_")
             # Repeated Classic library links share the fixture root lock.
@@ -10322,7 +10258,7 @@ add_test(NAME classic_unicode_contract_opt COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.py --bindir ${CMAKE_BINARY_DIR}/bin)
 set_tests_properties(classic_unicode_contract_opt PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
-    RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors} TIMEOUT 1800
+    RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors}
     CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
 
 add_executable(test_classic_stream_lifecycle src/test_classic_stream_lifecycle.c)
@@ -10336,7 +10272,7 @@ add_test(NAME classic_stream_lifecycle COMMAND test_classic_stream_lifecycle
     ${CMAKE_BINARY_DIR}/bin ${CMAKE_CURRENT_BINARY_DIR}/classic-stream-lifecycle.dat)
 set_tests_properties(classic_stream_lifecycle PROPERTIES
     LABELS "compiler;levelc;unicode;streams;comprehensive"
-    RUN_SERIAL TRUE TIMEOUT 300 CREXX_PREP_TARGETS "test_classic_stream_lifecycle")
+    RUN_SERIAL TRUE CREXX_PREP_TARGETS "test_classic_stream_lifecycle")
 
 # Include the late Classic fixtures and their producers in directory QA prep.
 crexx_force_raw_diagnostics_for_directory_tests()

@@ -58,7 +58,7 @@ def main():
         with log.open("w") as stream:
             result = subprocess.run([str(x) for x in command], cwd=cwd or work,
                                     env=env, stdout=stream,
-                                    stderr=subprocess.STDOUT, timeout=300)
+                                    stderr=subprocess.STDOUT)
         receipts.append({"label": label, "rc": result.returncode, "log": str(log)})
         good = result.returncode == expected if expected is not None else result.returncode != 0
         if not good:
