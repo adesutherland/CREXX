@@ -108,8 +108,13 @@ test('fresh Ninja replay distinguishes hits, leaf edits, changed implicit header
   write('a.c','#include "a.h"\nint a(void){return VALUE;}\n')
   write('a.h','#define VALUE 1\n')
   write('b.c','int b(void){return 2;}\n')
-  function configure(){
+  function configure(eol='\n'){
     execFileSync('cmake',['-S',root,'-B',b,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release'])
+    // Exercise a Windows-generated Ninja file even when the test runs on Linux.
+    const manifest=path.join(b,'build.ninja')
+    const source=fs.readFileSync(manifest,'utf8').replace(/\r?\n/g,eol)
+    assert.match(source,/^build .*: C_COMPILER__.* \|\| /m)
+    fs.writeFileSync(manifest,source)
     const config={}
     for(const m of fs.readFileSync(path.join(b,'CMakeCache.txt'),'utf8').matchAll(/^(CMAKE_(?:C|CXX)_COMPILER):[^=]+=(.*)$/gm))config[m[1]]=m[2]
     fs.writeFileSync(path.join(b,'qa-fixture-config.json'),JSON.stringify(config))
@@ -123,6 +128,13 @@ test('fresh Ninja replay distinguishes hits, leaf edits, changed implicit header
   const warm=buildTargets(b,2,['proof'])
   assert.equal(warm.compiled+warm.archives,0)
   fs.renameSync(b,path.join(root,'warm'))
+  assert.equal(configure('\r\n').length,3)
+  const windows=buildTargets(b,2,['proof'])
+  assert.equal(windows.compiled+windows.archives,0)
+  const overlay=fs.readFileSync(path.join(b,'qa-import.ninja'),'utf8')
+  assert.doesNotMatch(overlay,/\r\r/)
+  assert.match(overlay,/^build .*: phony \|\| cmake_object_order_depends_target_proof\r\n/m)
+  fs.renameSync(b,path.join(root,'windows'))
   write('a.h','#define VALUE 4\n')
   assert.equal(configure().length,1)
   const changed=buildTargets(b,2,['proof'])

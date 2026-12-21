@@ -28,7 +28,11 @@ function graph(build){
     const outs=files(match[1]),[main]=outs
     if(!main||match[2]==='phony'||match[2]==='RERUN_CMAKE'||!commands.get(main))continue
     const inputs=files(match[3].split('||')[0])
-    const node={outs,inputs,main,recipe:hash(commands.get(main)),rule:match[2],raw:match[0],declaration:match[1]}
+    // The input capture excludes the line terminator. Slicing the raw rule
+    // at LF would leave a second CR before the original Windows CRLF.
+    const order=match[3].indexOf(' || ')
+    const node={outs,inputs,main,recipe:hash(commands.get(main)),rule:match[2],raw:match[0],
+      declaration:match[1],orderOnly:order<0?'':match[3].slice(order)}
     for(const out of outs)edges.set(out,node)
   }
   return {edges,headers,text}
@@ -95,8 +99,7 @@ function materialize(build,dir){
   if(ready)for(const edge of new Set(g.edges.values()))if(accept(edge)){
     // Model verified files as input files. Retain order-only dependencies
     // (including generated headers and runtime providers) for other consumers.
-    const order=edge.raw.split('\n')[0].split(' || ')[1]
-    replace.set(edge.raw,'build '+edge.declaration+': phony'+(order?' || '+order:''))
+    replace.set(edge.raw,'build '+edge.declaration+': phony'+edge.orderOnly)
   }
   const overlay=g.text.replace(/^build (.+?): ([^ \r\n]+)([^\r\n]*)(?:\r?\n  [^\r\n]*)*/gm,raw=>replace.get(raw)??raw)
   fs.writeFileSync(path.join(build,'qa-import.ninja'),overlay)

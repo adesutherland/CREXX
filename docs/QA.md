@@ -269,8 +269,10 @@ product tools and format 3 contains only the seed.
 The [native action importer](../scripts/qa-actions.cjs) keeps the generated
 Ninja graph intact. It admits an object or static archive into a build-local
 overlay after authenticating the manifest and matching the compiler, expanded
-recipe, source, discovered headers, input objects and output hashes. Keep
-order-only edges. A changed dependency leaves the original Ninja rule in
+recipe, source, discovered headers, input objects and output hashes. Preserve
+order-only dependencies without copying the rule's line terminator. Exercise
+both LF and CRLF manifests with Ninja on every host running the workflow
+checks. A changed dependency leaves the original Ninja rule in
 place. Treat corrupt bytes as an error. A missed cache falls back to source
 on ordinary builds. Commands, link products and archived packages are
 separate measures of work.
