@@ -937,7 +937,9 @@ imported file, the imported declaration block is suppressed entirely.
 
 For each retained callable that was actually reconstructed from a packaged
 `.rxbin`, `rxc` also emits an `.autoload` metadata hint containing that
-package's filename stem. It deliberately emits no hint for source or RXAS
+package's filename stem. If a linked tool also bundles the same module and
+callable declaration, package discovery order determines the hint, even when
+recursive type resolution visits the tool first. It emits no hint for source or RXAS
 imports: those inputs do not prove a distributable runtime filename. The hint
 is enabled by default and can be suppressed with `--no-autoload`. It is a
 deployment convenience, not a build dependency mechanism and not an alternate

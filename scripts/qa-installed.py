@@ -48,6 +48,14 @@ def verify(prefix, work, books_only, bootstrap):
     program("public_level_g", "options levelg\nsay 6 * 7\n", "42\n")
     if bootstrap:
         return
+    # The linked Classic interpreter also contains these library modules.
+    # A consumer must remain runnable without loading the interpreter.
+    program("library_import", "options levelb\nimport rxfnsb\n"
+            "say upper(substr('abcde',2,3))\n", "BCD\n")
+    imports = (work / "library_import.rxas").read_text()
+    for symbol in ("upper", "substr"):
+        if f'"rxfnsb.{symbol}"=".autoload" "library"' not in imports:
+            raise RuntimeError(f"wrong packaged provider for rxfnsb.{symbol}")
     (work / "driver_level_g.crexx").write_text("options levelg\nsay 7 * 6\n")
     run("crexx", "driver_level_g.crexx", expected="42\n")
     (work / "levelbtut1.crexx").write_text(tutorial())

@@ -57,6 +57,7 @@
 #endif
 
 #include <stdio.h>
+#include <stdint.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -871,6 +872,43 @@ static char *packaged_rxbin_stem(const char *file_name) {
 }
 
 /* Adds a func / variable to the master context*/
+static size_t rxbin_import_order(importable_file **files, const char *stem) {
+    const size_t length = strlen(stem);
+    size_t i;
+    for (i = 0; files[i]; ++i) {
+        if (files[i]->type == RXBIN_FILE &&
+            !strncmp(files[i]->name, stem, length) &&
+            !strcasecmp(files[i]->name + length, ".rxbin")) return i;
+    }
+    return SIZE_MAX;
+}
+
+/* Resolving a class can recursively load a later package before the
+ * current package's remaining modules. When both bundle the same export,
+ * keep the first discovered package as the runtime hint. The declaration
+ * may already have live readers, so only exchange the owned hint strings. */
+static void prefer_earlier_autoload(Context *context, imported_func *current,
+                                    imported_func *candidate) {
+    importable_file **files = context->master_context->importable_file_list;
+    const char *a, *b;
+    size_t first;
+    if (!files || !current->autoload_stem || !candidate->autoload_stem ||
+        !strcmp(current->autoload_stem, candidate->autoload_stem) ||
+        safe_strcmp(current->args, candidate->args) ||
+        safe_strcmp(current->options, candidate->options)) return;
+    a = strrchr(current->file_name, '@');
+    b = strrchr(candidate->file_name, '@');
+    if (!a || !b || a - current->file_name != b - candidate->file_name ||
+        memcmp(current->file_name, candidate->file_name,
+               (size_t)(a - current->file_name))) return;
+    first = rxbin_import_order(files, current->autoload_stem);
+    if (first != SIZE_MAX && rxbin_import_order(files, candidate->autoload_stem) < first) {
+        char *later = current->autoload_stem;
+        current->autoload_stem = candidate->autoload_stem;
+        candidate->autoload_stem = later;
+    }
+}
+
 /* Returns 0 on success, 1 on duplicate
  * If it is a duplicate this function either calls freimpfc(func) or stashes it in the duplicate list
  * (the caller does not need to worry (should not worry) about freeing it if it is a duplicate) */
@@ -915,6 +953,7 @@ static int add_func(Context *context, imported_func *func) {
         }
 
         /* Otherwise, it is just a consistent duplicate - not an error */
+        prefer_earlier_autoload(context, existing_func, func);
         /* We are responsible for freeing it */
         freimpfc(func);
         return 1;
