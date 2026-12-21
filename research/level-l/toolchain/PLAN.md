@@ -226,6 +226,23 @@ context-dependent conversions. A physical register number or the contents of
 a recycled frame alone do not require an instruction. Keep observable reads,
 binding changes, real signal effects and lifetime boundaries.
 
+## First use of the Level L graph index
+
+**GRAPH-AC01 — first query.** A valid indexed query on a fresh frozen graph
+must return the same result as after a status check. For the handwritten
+constant, action, store and return graph, the successor of operation 2 is
+operation 3. The entry block is first in reverse postorder. Invalid IDs,
+expired or replaced owners and exhausted budgets must still fail with the
+existing diagnostics. Construction stays lazy and its charges remain unchanged.
+
+**GRAPH-STEP01 — locally qualified, GRAPH-AC01.** Require the index before reading
+any bound passed by value, including array counts. Share the range check and
+preserve the public checked entry point. No new traversal, analysis, state,
+ISA or proof rule is needed. Exercise independent first queries and failure
+paths in the maintained graph checks on both full VMs and check a consumer
+of the installed analysis package. The normal developer and hosted publication
+gates apply.
+
 ## RXFORGE Stage 2B — Level B procedure size
 
 Five procedures exceeded the native admission limits across three of the

@@ -16,6 +16,13 @@ bad: procedure = .void
   assembler signal "ERROR",message
   return
 
+/* Counts are passed by value. Index queries must call require() before
+ * reading a bound so that the first query sees the completed lazy index. */
+checkbound: procedure = .void
+  arg id = .int, count = .int
+  if id < 1 | id > count then call bad('LL_IR_GRAPH_ID: entity outside index')
+  return
+
 /** One index borrows one exact frozen module variable. Structural queries
  * describe its declared CFG, including both protect setup edges. Nonreturning
  * or opaque extensions do not prevent indexing. They conservatively pin the
@@ -384,116 +391,116 @@ index: class
   checkid: method = .void
     arg id = .int, count = .int
     call require()
-    if id < 1 | id > count then call bad('LL_IR_GRAPH_ID: entity outside index')
+    call checkbound(id,count)
     return
   blockfunction: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _blockfn[b]
+    call require(); call checkbound(b,_blocks); return _blockfn[b]
   functionentry: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnentry[f]
+    call require(); call checkbound(f,_functions); return _fnentry[f]
   functionblocks: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnblockcount[f]
+    call require(); call checkbound(f,_functions); return _fnblockcount[f]
   functionblock: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnblockcount[f]); return _fnblocks[_fnblockstart[f] + i - 1]
+    call require(); call checkbound(f,_functions); call checkbound(i,_fnblockcount[f]); return _fnblocks[_fnblockstart[f] + i - 1]
   functionslots: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnslotcount[f]
+    call require(); call checkbound(f,_functions); return _fnslotcount[f]
   functionslot: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnslotcount[f]); return _fnslots[_fnslotstart[f] + i - 1]
+    call require(); call checkbound(f,_functions); call checkbound(i,_fnslotcount[f]); return _fnslots[_fnslotstart[f] + i - 1]
   functionoperations: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnopcount[f]
+    call require(); call checkbound(f,_functions); return _fnopcount[f]
   functionoperation: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnopcount[f]); return _fnops[_fnopstart[f] + i - 1]
+    call require(); call checkbound(f,_functions); call checkbound(i,_fnopcount[f]); return _fnops[_fnopstart[f] + i - 1]
   opblock: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opblock[op]
+    call require(); call checkbound(op,_operations); return _opblock[op]
   opposition: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opposition[op]
+    call require(); call checkbound(op,_operations); return _opposition[op]
   opcode: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opcode[op]
+    call require(); call checkbound(op,_operations); return _opcode[op]
   opslot: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opslot[op]
+    call require(); call checkbound(op,_operations); return _opslot[op]
   firstop: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _firstop[b]
+    call require(); call checkbound(b,_blocks); return _firstop[b]
   nextop: method = .int
     arg op = .int
-    call checkid(op,_operations); return _nextop[op]
+    call require(); call checkbound(op,_operations); return _nextop[op]
   successors: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _succcount[b]
+    call require(); call checkbound(b,_blocks); return _succcount[b]
   successor: method = .int
     arg b = .int, i = .int
-    call checkid(b,_blocks); call checkid(i,_succcount[b]); return _edgeto[_succstart[b] + i - 1]
+    call require(); call checkbound(b,_blocks); call checkbound(i,_succcount[b]); return _edgeto[_succstart[b] + i - 1]
   predecessors: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _predcount[b]
+    call require(); call checkbound(b,_blocks); return _predcount[b]
   predecessor: method = .int
     arg b = .int, i = .int
-    call checkid(b,_blocks); call checkid(i,_predcount[b]); return _preds[_predstart[b] + i - 1]
+    call require(); call checkbound(b,_blocks); call checkbound(i,_predcount[b]); return _preds[_predstart[b] + i - 1]
   reachable: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _reachable[b]
+    call require(); call checkbound(b,_blocks); return _reachable[b]
   rposize: method = .int
     call require(); return _rpo[0]
   rpo: method = .int
     arg i = .int
-    call checkid(i,_rpo[0]); return _rpo[i]
+    call require(); call checkbound(i,_rpo[0]); return _rpo[i]
   idom: method = .int
     arg b = .int
-    call checkid(b,_blocks)
+    call require(); call checkbound(b,_blocks)
     if _idom[b] = b then return 0
     return _idom[b]
   dominates: method = .int
     arg a = .int, b = .int
-    call checkid(a,_blocks); call checkid(b,_blocks)
+    call require(); call checkbound(a,_blocks); call checkbound(b,_blocks)
     if _reachable[a] = 0 | _reachable[b] = 0 | _blockfn[a] <> _blockfn[b] then return 0
     return _dompre[a] <= _dompre[b] & _dompost[b] <= _dompost[a]
   definition: method = .int
     arg v = .int
-    call checkid(v,_values); return _definition[v]
+    call require(); call checkbound(v,_values); return _definition[v]
   uses: method = .int
     arg v = .int
-    call checkid(v,_values); return _usecount[v]
+    call require(); call checkbound(v,_values); return _usecount[v]
   use: method = .int
     arg v = .int, i = .int
-    call checkid(v,_values); call checkid(i,_usecount[v]); return _uses[_usestart[v] + i - 1]
+    call require(); call checkbound(v,_values); call checkbound(i,_usecount[v]); return _uses[_usestart[v] + i - 1]
   lastuse: method = .int
     arg v = .int
-    call checkid(v,_values); return _lastuse[v]
+    call require(); call checkbound(v,_values); return _lastuse[v]
   slotfunction: method = .int
     arg s = .int
-    call checkid(s,_slots); return _slotfn[s]
+    call require(); call checkbound(s,_slots); return _slotfn[s]
   slotreads: method = .int
     arg s = .int
-    call checkid(s,_slots); return _readcount[s]
+    call require(); call checkbound(s,_slots); return _readcount[s]
   slotread: method = .int
     arg s = .int, i = .int
-    call checkid(s,_slots); call checkid(i,_readcount[s]); return _reads[_readstart[s] + i - 1]
+    call require(); call checkbound(s,_slots); call checkbound(i,_readcount[s]); return _reads[_readstart[s] + i - 1]
   slotwrites: method = .int
     arg s = .int
-    call checkid(s,_slots); return _writecount[s]
+    call require(); call checkbound(s,_slots); return _writecount[s]
   slotwrite: method = .int
     arg s = .int, i = .int
-    call checkid(s,_slots); call checkid(i,_writecount[s]); return _writes[_writestart[s] + i - 1]
+    call require(); call checkbound(s,_slots); call checkbound(i,_writecount[s]); return _writes[_writestart[s] + i - 1]
   pinnedfunction: method = .int
     arg f = .int
-    call checkid(f,_functions); return _pinned[f]
+    call require(); call checkbound(f,_functions); return _pinned[f]
   pinnedslot: method = .int
     arg s = .int
-    call checkid(s,_slots); return _pinned[_slotfn[s]]
+    call require(); call checkbound(s,_slots); return _pinned[_slotfn[s]]
   pinnedvalue: method = .int
     arg v = .int
-    call checkid(v,_values); return _pinned[_blockfn[_opblock[_definition[v]]]]
+    call require(); call checkbound(v,_values); return _pinned[_blockfn[_opblock[_definition[v]]]]
   loops: method = .llirgraph..cycles
     arg work = 1000000, bytes = 67108864
     call require(); return .llirgraph..cycles(reference self,work,bytes)

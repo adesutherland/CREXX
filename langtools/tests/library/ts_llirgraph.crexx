@@ -53,6 +53,13 @@ diamond: procedure = .int
     failures = failures + check(live.valueafter(readop,read.id()) & live.valuebefore(storeop,read.id()) & live.valueafter(storeop,read.id()) = 0,'value last-use interval')
   end
   limited = .llirgraph..index(reference graph,1)
+  caught = 0
+  do
+    ignored = limited.firstop(entry.id())
+  on signal error as budget_error
+    caught = pos('LL_RESOURCE_LIMIT',budget_error.message()) > 0
+  end
+  failures = failures + check(caught,'first indexed query reports exhausted work budget')
   failures = failures + check(limited.status() = 'limit' & limited.valid() = 0,'atomic index work limit')
   caught = 0
   do; ignored = limited.blocks(); on signal; caught = 1; end
@@ -71,7 +78,11 @@ diamond: procedure = .int
   graph = llir..loadbinary(contract,saved)
   failures = failures + check(index.valid() = 0 & live.valid() = 0,'replacing owner expires index and demands')
   caught = 0
-  do; ignored = index.reachable(1); on signal; caught = 1; end
+  do
+    ignored = index.reachable(1)
+  on signal error as owner_error
+    caught = pos('LL_IR_GRAPH_OWNER',owner_error.message()) > 0
+  end
   failures = failures + check(caught,'stale query signals')
   return failures
 
@@ -134,7 +145,38 @@ effects: procedure = .int
   slot = fn.slot('a',integer); other = fn.slot('b',integer); call entry.store(slot,produced,origin); call entry.returnvoid(origin)
   graph = draft.finish(); index = .llirgraph..index(reference graph); store = dereference graph.storage()
   generator = store.get(4,first.id(),1); candidate = index.nextop(middle.id())
-  failures = 0; domain = .string; mode = .int
+  /* The only block contains constant, action, store, return. Each kind of
+   * bound must be available on first use without a preceding status call. */
+  failures = check(middle.id() = 2 & candidate = 3,'first query finds store after action')
+  work = index.usedwork(); bytes = index.usedbytes()
+  failures = failures + check(index.status() = 'ok' & index.nextop(2) = 3,'warm query finds the same store')
+  failures = failures + check(index.usedwork() = work & index.usedbytes() = bytes,'warm query does not rebuild index')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.rpo(1) = 1,'first RPO query finds entry')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.functionblock(1,1) = 1,'first function query finds entry')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.firstop(1) = 1,'first block query finds constant')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.definition(2) = 2,'first value query finds action')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.slotfunction(2) = 1,'first slot query finds owner')
+  fresh = .llirgraph..index(reference graph)
+  caught = 0
+  do
+    ignored = fresh.nextop(5)
+  on signal error as id_error
+    caught = pos('LL_IR_GRAPH_ID',id_error.message()) > 0
+  end
+  failures = failures + check(caught & fresh.nextop(2) = 3,'bad first ID rejected without poisoning index')
+  caught = 0
+  do
+    call fresh.checkid(0,4)
+  on signal error as zero_error
+    caught = pos('LL_IR_GRAPH_ID',zero_error.message()) > 0
+  end
+  failures = failures + check(caught,'public ID check rejects zero')
+  domain = .string; mode = .int
   do mode = 1 to 5
     model = .llireffects..model(reference graph,'independent.effects')
     record = .llireffects..summary(1,1); call record.operand(1,'value'); call record.result(1,'normal'); call record.control('none','none','none')
