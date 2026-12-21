@@ -32,7 +32,7 @@ target: procedure = .llast..schema
  */
 lower: procedure = .llast..tree
   arg input = reference .llast..tree, limit = 1000000
-  tree = dereference input
+  tree = dereference input; ok = .int
   pass = tree.lower(target(),limit)
   do while pass.next()
     source = pass.original()

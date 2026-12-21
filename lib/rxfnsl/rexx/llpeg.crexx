@@ -128,7 +128,7 @@ parser: class
     if _calls > _fuel then do
       _status = 2; _error = lllimits..describe('parse.work',_fuel,_calls); return
     end
-    op = _ops[clause]; a = _lefts[clause]; b = _rights[clause]
+    op = _ops[clause]; a = _lefts[clause]; b = _rights[clause]; middle = .int
     select op
       when 1 then do
         if _end[key] < 0 then call expect(at,a)
@@ -231,7 +231,7 @@ parser: class
     _work = _work + 1; _last = 0
     op = _ops[clause]; a = _lefts[clause]; b = _rights[clause]
     symbol = _input.symbol(at)
-    answer = -1; leftnode = 0; rightnode = 0; next = .int
+    answer = -1; leftnode = 0; rightnode = 0; next = .int; chosen = .int; looked = .int
     select op
       when 1 then do
         if symbol = a then answer = at + 1

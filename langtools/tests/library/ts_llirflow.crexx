@@ -138,7 +138,7 @@ emptylattice: procedure = .int
     /* Find the success boundary with at most twenty tiny analyses, without
      * depending on an internal charge count. The last disconnected block's
      * reachability fact is published after all other facts in this graph. */
-    saved = graph.binary(); low = 0; high = 1000000
+    saved = graph.binary(); low = 0; high = 1000000; bounded = .llirservices..analysis
     do attempt = 1 to 20 while high - low > 1
       midpoint = low + ((high - low) <idiv> 2)
       bounded = llirservices..analyse(reference graph,midpoint)

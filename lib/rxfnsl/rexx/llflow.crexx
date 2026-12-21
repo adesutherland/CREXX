@@ -326,6 +326,7 @@ graph: class
      * Distinct outcome ports retain short-circuit truth through nested tests.
      * No recursive builder calls and no mutable public graph escape. */
     node = .llast..node; child = .llast..node; children = .llast..children
+    condition = .llast..node; value = .llast..node
     id = .int; m = .int; op = .string; first = .int; enclosing = .int
     walk = tree.walk('parents first')
     do while walk.next() & _error = ''

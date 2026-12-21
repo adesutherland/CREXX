@@ -178,7 +178,7 @@ parser: class
       _status = 2; _error = 'LL_IMPLEMENTATION_LIMIT: recursive Pratt depth exceeds 512; a larger work budget cannot raise this implementation bound'; return 0
     end
     _depth = _depth + 1
-    symbol = _input.symbol(_at); start = _input.start(_at); node = 0
+    symbol = _input.symbol(_at); start = _input.start(_at); node = 0; inner = .int
     select
       when symbol = _ops.atom() then do
         _at = _at + 1; node = _tree.add(1,_ops.atomname(),start,_input.finish(_at),0,0)

@@ -254,7 +254,7 @@ document: class
     if _status <> 0 then return _status
     call buildlexer()
     if _status <> 0 then return _status
-    _graph = .llcore..grammar(_profile)
+    _graph = .llcore..grammar(_profile); created = .int; value = .int
     do d = 1 to _decls
       if _lexical[d] then iterate
       _at = _first[d] + 3; _end = _last[d]
@@ -1269,7 +1269,7 @@ document: class
     return result
   expressionnode: method = .int
     arg node = .int
-    child = .int; mark = .int; op = .int
+    child = .int; mark = .int; op = .int; first = .int; kind = .string
     result = 0; name = _syntax.name(node); count = _syntax.count(node)
     at = tokenfor(_syntax.start(node)); line = _line[at]; i = .int
     if _status <> 0 then return 0
@@ -1417,7 +1417,7 @@ document: class
     return 1
   resynchronize: method = .void
     arg language = .lllanguage..definition, tokens = .llcore..stream, failure = .int
-    i = .int
+    i = .int; ok = .int
     boundaries = .int[]; declaration = language.tokenid('declarationname')
     do i = 0 to tokens.size() - 1
       if tokens.symbol(i) = declaration then do

@@ -493,6 +493,7 @@ builder: class
     end
     _visiting[id] = 1; _depth = _depth + 1
     op = _graph.op(id); a = _graph.left(id); b = _graph.right(id)
+    start = .int; finish = .int; left = .int[]; right = .int[]
     select
       when op = 1 | op = 11 | op = 12 | op = 16 then do
         mask = copies('0',256)

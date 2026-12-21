@@ -21,6 +21,8 @@ level_l_gennorm2_lex: procedure = .binary expose _level_l_status _level_l_error_
 
 
   yyaccept = 0
+  yymarker = 0
+  byte = .int
   state = 0
   do forever
     select state
