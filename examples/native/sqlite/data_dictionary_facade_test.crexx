@@ -53,12 +53,12 @@ main: procedure = .int
   errors = errors + check(ddClose() = 0, "close after failed definition")
 
   if filename <> ":memory:" then do
-    dictionary = .DataDictionary()
-    errors = errors + check(dictionary.open(filename) = 0, "reopen after failure")
+    rollback_dictionary = .DataDictionary()
+    errors = errors + check(rollback_dictionary.open(filename) = 0, "reopen after failure")
     missing_id = 0
-    errors = errors + check(dictionary.getMemberId("BROKEN", missing_id) = 1, "failed member rolled back")
-    errors = errors + check(dictionary.getMemberId("BROKEN_TARGET", missing_id) = 1, "failed dummy rolled back")
-    errors = errors + check(dictionary.close() = 0, "final storage close")
+    errors = errors + check(rollback_dictionary.getMemberId("BROKEN", missing_id) = 1, "failed member rolled back")
+    errors = errors + check(rollback_dictionary.getMemberId("BROKEN_TARGET", missing_id) = 1, "failed dummy rolled back")
+    errors = errors + check(rollback_dictionary.close() = 0, "final storage close")
   end
 
   if errors <> 0 then do

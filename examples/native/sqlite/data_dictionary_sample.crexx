@@ -99,6 +99,7 @@ main: procedure = .int
     call dictionary.close()
     return 4
   end
+  i = .int
   do i = 1 to rows[0]
     say format_member_row(rows[i])
   end
@@ -163,6 +164,7 @@ format_member_row: procedure = .string
 field: procedure = .string
   arg row = .string, number = .int
   rest = row
+  separator = .int
   do i = 1 to number - 1
     separator = pos("|", rest)
     if separator = 0 then return ""

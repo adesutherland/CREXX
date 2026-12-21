@@ -56,6 +56,7 @@ DataDictionaryReport: class
     labels[3] = "Description"
     labels[4] = "Uses"
     labels[5] = "Used-by"
+    i = .int
     do i = 1 to 5
       values[i] = field(row, i)
     end
@@ -74,6 +75,7 @@ DataDictionaryReport: class
       return 0
     end
     name_width = 14
+    i = .int
     do i = 1 to rows[0]
       if fieldCount(rows[i]) <> 2 then return -2
       if length(field(rows[i], 1)) > name_width then name_width = length(field(rows[i], 1))
@@ -97,6 +99,7 @@ DataDictionaryReport: class
     detail_lines = .string[]
     rc = formatMemberDetails(details, detail_lines)
     if rc <> 0 then return rc
+    i = .int
     do i = 1 to detail_lines[0]
       lines[lines[0] + 1] = detail_lines[i]
     end
@@ -138,6 +141,7 @@ DataDictionaryReport: class
     name_width = 30
     type_width = 14
     description_width = 30
+    i = .int
     do i = 1 to rows[0]
       if fieldCount(rows[i]) <> 4 then return -2
       if length(field(rows[i], 2)) > name_width then name_width = length(field(rows[i], 2))
@@ -162,6 +166,7 @@ DataDictionaryReport: class
     end
     name_width = 30
     type_width = 14
+    i = .int
     do i = 1 to rows[0]
       if fieldCount(rows[i]) <> 3 then return -2
       if length(field(rows[i], 2)) > name_width then name_width = length(field(rows[i], 2))
@@ -183,6 +188,8 @@ DataDictionaryReport: class
       return 0
     end
     type_width = 14
+    i = .int
+    alias_type = .string
     do i = 1 to rows[0]
       if fieldCount(rows[i]) <> 2 then return -2
       if field(rows[i], 1) = "" then alias_type = "(untyped)"
@@ -208,6 +215,7 @@ DataDictionaryReport: class
     end
     name_width = 30
     type_width = 14
+    i = .int
     do i = 1 to rows[0]
       if fieldCount(rows[i]) <> 4 then return -2
       if length(field(rows[i], 2)) > name_width then name_width = length(field(rows[i], 2))
