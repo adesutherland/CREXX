@@ -13,11 +13,11 @@ branch protection, release policy and platform scope unchanged.
 | Step | Acceptance and dependencies | State |
 | --- | --- | --- |
 | M0 | Repair QA-18 first. Audit source, imported bootstrap and portable Ninja graphs before expensive work. Prove exit consumers get the library and restored providers have both installed and compatibility names. Exercise a missing copy, stale evidence and an installed native consumer. Install multilib only for the 32-bit check. Recover the five-host build and verify its snapshot. | In progress |
-| M1 | Offer read-only checkout, preflight, diagnosis, run, book, seed, retention and release checks. Test offline fixtures and live readback. Explain seed differences and require explicit selection for promotion or rollback. Keep QA-19 deployment separate. | Open |
-| M2 | After M0, separate the approved bootstrap library and its required modules from the current product library. Validate the seed interface before reuse. Prove selective invalidation, partial and corrupt input handling and source fallback. On fresh runners at the same revision, exercise the whole product and optional targets on all five hosts. Require zero compiler, archiver, linker and bytecode generation actions on unchanged inputs. Verify the installed consumers. | Open |
-| M5 | Bring laptop work forward alongside M2. Provide documentation, app, library and compiler presets. Make fetching verified tools opt-in. Show the plan and support refresh, offline operation and selected clean builds. Prove a library edit and a documentation edit leave the compiler suite untouched. Exercise a new directory, a warm directory and missing or incompatible assets. | Open |
-| M3 | After M2, compare the same portable workload on Linux x64 and Apple Silicon including queueing, transfer and consumption. Feed one validated RXBIN set to native VMs, plugins and Forge on all hosts. Select work by changed inputs and platform risks, report reasons and preserve manual, overnight, weekly and clean qualification. Require evidence for every reused and rebuilt component before snapshot publication. | Open |
-| M4 | Qualify a versioned, sealed RXBIN suite against independent expectations on each supported VM. Cover instructions, signals and unwind, sustained memory churn, RXPA, SAA, JIT and Forge as applicable. Verify Linux ASan with leak detection and Apple ARM ASan build only the affected native owners. Reject incompatible suites and prove no compiler rebuild. | Open |
+| M1 | Offer read-only checkout, preflight, diagnosis, run, book, seed, retention and release checks. Test offline fixtures and live readback. Explain seed differences and require explicit selection for promotion or rollback. Keep QA-19 deployment separate. | Implemented. Hosted acceptance open |
+| M2 | After M0, separate the approved bootstrap library and its required modules from the current product library. Validate the seed interface before reuse. Prove selective invalidation, partial and corrupt input handling and source fallback. On fresh runners at the same revision, exercise the whole product and optional targets on all five hosts. Require zero compiler, archiver, linker and bytecode generation actions on unchanged inputs. Verify the installed consumers. | Local replay passed. Hosted acceptance open |
+| M5 | Bring laptop work forward alongside M2. Provide documentation, app, library and compiler presets. Make fetching verified tools opt-in. Show the plan and support refresh, offline operation and selected clean builds. Prove a library edit and a documentation edit leave the compiler suite untouched. Exercise a new directory, a warm directory and missing or incompatible assets. | Local edit checks passed. Hosted fetch open |
+| M3 | After M2, compare the same portable workload on Linux x64 and Apple Silicon including queueing, transfer and consumption. Feed one validated RXBIN set to native VMs, plugins and Forge on all hosts. Select work by changed inputs and platform risks, report reasons and preserve manual, overnight, weekly and clean qualification. Require evidence for every reused and rebuilt component before snapshot publication. | In progress. Selection opt-in pending G3 |
+| M4 | Qualify a versioned, sealed RXBIN suite against independent expectations on each supported VM. Cover instructions, signals and unwind, sustained memory churn, RXPA, SAA, JIT and Forge as applicable. Verify Linux ASan with leak detection and Apple ARM ASan build only the affected native owners. Reject incompatible suites and prove no compiler rebuild. | In progress. Hosted qualification open |
 
 Use the last verified inputs for rollback. A failed candidate cannot replace
 an approved seed. Keep the last good snapshot until its replacement passes
@@ -37,6 +37,22 @@ the same product targets on the publisher and consumer, including MinGW.
 Check quoted Windows CMake paths during seed projection. Keep MinGW JIT
 runtime discovery separate from linking so an imported module still stages
 and verifies its DLLs and install inventory. Test a missing staged file.
+
+M2 checks installed tools and build reuse independently. Restore every
+published digest and exercise the complete installation. For the Ninja check
+reconstruct the original package selection and portable donor from the
+attested build. Installing an ELF tool can change its runtime search path.
+Replacing a build-tree tool with that copy changes its bytes. Reject missing
+or inconsistent selections and unknown compiler inputs. Check valid empty
+MSVC include records separately from missing or stale records. Use the same
+validated CMake overlay for local and registry packages, retaining the
+digest requirement for every approved pin.
+
+For M5, test the documented default example group including its UI programs
+in an empty directory. Its opt and noopt tests must use the same verified
+host VM and linker as their preparation graph. Keep the local product tools
+for ordinary builds and QA. Check that the CLI retains every requested target
+and that short build presets never invoke the default all-target build.
 
 ## 21 December 2026 — selective build and delivery
 

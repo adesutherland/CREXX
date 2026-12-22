@@ -7,8 +7,18 @@ const {spawnSync} = require('node:child_process')
 const hash = data => createHash('sha256').update(data).digest('hex')
 const digest = name => hash(fs.readFileSync(name))
 
-function fingerprint(args, build, cpu, tool) {
-  const items = args.filter((_, i) => i !== args.indexOf('-o') + 1)
+// Preserve the order and identity of each provider directory. Only a
+// verified host's exact bin directory moves with the composed prefix.
+function providerArgs(args, roots) {
+  const bins = new Set(roots.map(root => root.replaceAll('\\','/') + '/bin'))
+  return args.map((arg,i) => args[i-1] === '--provider-path'
+    ? arg.split(';').map(dir => bins.has(dir.replaceAll('\\','/')) ? '<HOST>/bin' : dir).join(';')
+    : arg)
+}
+
+function fingerprint(args, build, cpu, tool, imported) {
+  const roots = imported ? [path.join(imported,'host')] : []
+  const items = providerArgs(args, roots).filter((_, i) => i !== args.indexOf('-o') + 1)
     .map(arg => arg.endsWith('.rxbin') ? [path.basename(arg), digest(arg)]
       : arg.replaceAll('\\','/').replaceAll(build.replaceAll('\\','/') + '/', '<build>/'))
   return hash(JSON.stringify([cpu, digest(tool), ...items]))
@@ -21,7 +31,7 @@ function run(build, imported, tool, ...args) {
     (args.includes('--target') ? args[args.indexOf('--target') + 1] : 'native')
   const x64 = process.arch === 'x64' && !['wasm','wasi','wasm32'].includes(target)
   const cpu = x64 ? 'x86-64' : 'host'
-  const name = fingerprint(args, build, cpu, tool) + '.o'
+  const name = fingerprint(args, build, cpu, tool, imported) + '.o'
   const cache = path.join(imported,'forge','objects',name)
   const dir = path.join(build,'qa-forge')
   fs.mkdirSync(dir,{recursive:true})
@@ -49,4 +59,4 @@ function run(build, imported, tool, ...args) {
   if (x64) fs.writeFileSync(saved+'.json',JSON.stringify({sha256:digest(out),output:path.basename(out)}))
 }
 if (require.main === module) run(...process.argv.slice(2))
-module.exports = {fingerprint,run}
+module.exports = {fingerprint,run,providerArgs}

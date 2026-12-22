@@ -13,11 +13,12 @@ const actions = 'repos/' + repo + '/actions'
 const build = '.github/workflows/build.yml'
 const day = 86400000
 const readers = new Set([build, ...['deep-build', 'sanitizers', 'qa-generation-inputs',
-  'build-docs', 'qa-generations', 'qa-portable', 'release-core'].map(n => '.github/workflows/'+n+'.yml')])
+  'build-docs', 'qa-generations', 'qa-portable', 'qa-portable-benchmark', 'release-core'].map(n => '.github/workflows/'+n+'.yml')])
 const publish = 'Publish missing packages and verify immutable readback'
 const exchanges = new Set([publish, 'Run ./.github/actions/qa-prepare',
   'Restore verified release inputs', 'Restore verified MinGW inputs',
   'Restore compatible host tools', 'Restore compatible production tools and libraries',
+  'Restore normal uninstrumented producers and sealed fixtures',
   'Restore ordinary nightly inputs', 'Restore independently authenticated research inputs',
   'Restore compatible VM producers, libraries and sealed images'])
 // New package families stay protected until their recovery path is reviewed.

@@ -38,6 +38,15 @@ set(_stage_g_worker_rxbin
 set(_stage_g_linked_builder
   "${_stage_g_bootstrap_root}/build_stage_g_linked.rxbin")
 
+if(CREXX_BOOTSTRAP_DIR AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND
+   EXISTS "${CREXX_BOOTSTRAP_DIR}/bin/providers/rx_hash.rxplugin")
+  set(_stage_g_hash_plugin "${CREXX_BOOTSTRAP_DIR}/bin/providers/rx_hash.rxplugin")
+  set(_stage_g_hash_dep)
+else()
+  set(_stage_g_hash_plugin "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin")
+  set(_stage_g_hash_dep _hash)
+endif()
+
 crexx_add_import_root(stage_g_builder_imports
   DIRECTORY "${_stage_g_bootstrap_import_root}"
   OUTPUT_VARIABLE _stage_g_builder_import_files
@@ -45,8 +54,8 @@ crexx_add_import_root(stage_g_builder_imports
     "${CMAKE_BINARY_DIR}/bin/library.rxbin"
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
-  DEPENDS library classlib compiler_exit_bin _hash
+    "${_stage_g_hash_plugin}"
+  DEPENDS library classlib compiler_exit_bin ${_stage_g_hash_dep}
   COMMENT "Staging exact imports for the Level B Level G builder ...")
 
 crexx_add_fixture_command(

@@ -5,6 +5,8 @@ DEFAULT_FOCUSED_REGEX='^(crexx_spaced_source_smoke|inline_cross_file_.*|source_i
 
 build_dir="cmake-build-debugasan"
 vm_fixtures=""
+vm_suite=""
+vm_suite_digest=""
 require_vm_packages=0
 build_jobs=4
 test_jobs=8
@@ -40,7 +42,7 @@ Phases:
   --phase rxvm           From ordinary Ninja Debug, test ASan dispatch, then runtime and LLVM.
   --phase build          Build named targets, or prepare the selected profile.
   --phase full           Prepare and test the selected profile. Broad profiles build ALL
-                         and qa-prep; daily, components and rxvm build only their selected prerequisites.
+                         and qa-prep; daily, components, owners and rxvm build selected prerequisites.
                          Default test leaks: on.
   --phase ctest          Run selected CTests after the profile's prerequisites.
   --phase focused-lsan   Build focused dependencies, then focused LSan tests.
@@ -50,9 +52,13 @@ Phases:
 Options:
   --build-dir DIR        Build directory. Default: cmake-build-debugasan.
   --vm-fixtures DIR      Optional authenticated VM images for --phase rxvm.
+  --vm-suite DIR         Optional sealed vm-qual-rxbin-v1 directory verified inside --phase rxvm runtime.
+  --vm-suite-digest SHA  Expected SHA-256, required with --vm-suite.
   --require-vm-packages  Require verified VM inputs and skip all ordinary builds.
-  --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, or rxvm.
+  --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, owners, or rxvm.
                          components covers the remaining native owners after the RXVM pair.
+                         owners requires the exact --regex from qa-owner-asan.cjs. Use build
+                         for the ordinary fixture donor and full for its instrumented consumer.
                          Use --phase rxvm for paired RXVM runs. Use --profile rxvm only in its sub-builds.
                          Full/weekly/native/affected reject external-fixture trees.
                          Always pass this explicitly: a bare invocation selects broad full.
@@ -274,7 +280,7 @@ run_selected_build() {
         run_logged configure "$build_leaks" cmake -S "$source_dir" -B "$build_dir"
     fi
     run_logged preparation-plan "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
-        --build-dir "$build_dir" --profile "$profile" --output "$log_dir/preparation.json"
+        --build-dir "$build_dir" --profile "$profile" --regex "$regex" --output "$log_dir/preparation.json"
     local selected_targets=()
     local target
     while IFS= read -r target; do selected_targets+=("$target"); done < <(
@@ -282,7 +288,7 @@ run_selected_build() {
     [[ "${#selected_targets[@]}" -gt 0 ]] || die "empty selected prerequisite plan"
     run_cmake_build selected-build --target "${selected_targets[@]}"
     run_logged prepared-prerequisites "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
-        --build-dir "$build_dir" --profile "$profile" --verify-plan "$log_dir/preparation.json" \
+        --build-dir "$build_dir" --profile "$profile" --regex "$regex" --verify-plan "$log_dir/preparation.json" \
         --output "$build_dir/.qa-$profile-preparation.json"
 }
 
@@ -325,6 +331,11 @@ run_rxvm_pair() {
         run_selected_build configured
         verify_native native-closure "$build_leaks"
         run_ctest ctest
+        if [[ "$mode" == runtime && -n "$vm_suite" ]]; then
+            run_cmake_build vm-suite-prerequisites --target fs _hash rxpa-contract llrxascataloggen
+            run_logged vm-suite "$test_leaks" node "$script_dir/../scripts/qa-vm-suite.cjs" \
+                verify --input "$vm_suite" --digest "$vm_suite_digest" --build "$build_dir" --test-forge --test-jit
+        fi
         verify_native native-closure-after-tests "$test_leaks"
         qualify_ctest
     done
@@ -347,6 +358,9 @@ NODE
 verify_native() {
     if [[ "$profile" == rxvm ]]; then
         run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --vm-only
+    elif [[ "$profile" == owners ]]; then
+        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" \
+            --owner-plan "$build_dir/.qa-owners-preparation.json"
     else
         run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --if-sanitized
     fi
@@ -387,9 +401,10 @@ run_ctest() {
         validate --build-dir "$build_dir" --artifacts
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
-    if [[ "$phase" == full && "$profile" =~ ^(daily|components|rxvm)$ ]]; then
+    if [[ "$phase" == full && "$profile" =~ ^(daily|components|owners|rxvm)$ ]]; then
         selection_args+=(--preparation-plan "$build_dir/.qa-$profile-preparation.json")
     fi
+    if [[ "$profile" == owners ]]; then selection_args+=(--regex "$regex"); fi
     selection_args+=(-- "${args[@]}" "$@")
     run_logged selection "$test_leaks" node "$script_dir/sanitizer-policy.cjs" "${selection_args[@]}"
     run_logged "$name" "$test_leaks" ctest "${args[@]}" \
@@ -407,6 +422,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --build-dir) build_dir=${2:?}; shift 2 ;;
         --vm-fixtures) vm_fixtures=${2:?}; shift 2 ;;
+        --vm-suite) vm_suite=${2:?}; shift 2 ;;
+        --vm-suite-digest) vm_suite_digest=${2:?}; shift 2 ;;
         --require-vm-packages) require_vm_packages=1; shift ;;
         --build-jobs) build_jobs=${2:?}; shift 2 ;;
         --build-target) build_targets+=("${2:?}"); shift 2 ;;
@@ -439,8 +456,14 @@ case "$phase" in
     rxvm|build|full|ctest|focused-lsan|rerun-failed|verify-native) ;;
     *) die "unknown phase: $phase" ;;
 esac
-if [[ "$phase" != rxvm && ( -n "$vm_fixtures" || "$require_vm_packages" -eq 1 ) ]]; then
+if [[ "$phase" != rxvm && ( -n "$vm_fixtures" || -n "$vm_suite" || "$require_vm_packages" -eq 1 ) ]]; then
     die "VM package controls require --phase rxvm"
+fi
+if [[ -n "$vm_suite" || -n "$vm_suite_digest" ]]; then
+    [[ -n "$vm_suite" && "$vm_suite_digest" =~ ^[0-9a-f]{64}$ ]] ||
+        die "--vm-suite and --vm-suite-digest (64 lowercase hex digits) are required together"
+    [[ -d "$vm_suite" ]] || die "VM suite directory not found: $vm_suite"
+    vm_suite=$(cd -- "$vm_suite" && pwd -P)
 fi
 if [[ "$phase" == rxvm ]]; then
     profile=rxvm
@@ -457,6 +480,12 @@ case "$profile" in
         if [[ -f "$build_dir/.crexx-external-fixtures-used" ]]; then
             die "$profile requires a fresh original-producer tree; this tree has used external fixtures"
         fi
+        ;;
+    owners)
+        [[ "$phase" == build || "$phase" == full ]] || die "owners requires --phase build or full"
+        [[ -n "$regex" ]] || die "owners requires the planner's exact --regex"
+        [[ "${#build_targets[@]}" -eq 0 && -z "$exclude_regex$exclude_regex_file$exclude_label$ctest_index$fixture_exclude_setup$fixture_exclude_any" ]] ||
+            die "owners cannot override planned targets or tests"
         ;;
     daily|components|rxvm) ;;
     *) die "unknown profile: $profile" ;;
@@ -548,14 +577,14 @@ case "$phase" in
     build)
         if [[ "${#build_targets[@]}" -gt 0 ]]; then
             run_cmake_build build --target "${build_targets[@]}"
-        elif [[ "$profile" =~ ^(daily|components|rxvm)$ ]]; then
+        elif [[ "$profile" =~ ^(daily|components|owners|rxvm)$ ]]; then
             run_selected_build
         else
             run_cmake_build build
         fi
         ;;
     full)
-        if [[ "$profile" =~ ^(daily|components|rxvm)$ ]]; then
+        if [[ "$profile" =~ ^(daily|components|owners|rxvm)$ ]]; then
             run_selected_build
         else
             run_cmake_build build

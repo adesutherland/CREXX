@@ -5,6 +5,7 @@ const {execFileSync}=require('node:child_process')
 const {plan,profiles}=require('./qa-plan.cjs')
 const {coreJobs,select}=require('./ci-release-matrix.cjs')
 const {materialize,buildTargets}=require('./qa-actions.cjs')
+const {buildInputs}=require('./qa-reuse.cjs')
 
 function matrix(host,component,mode){
   const rows=coreJobs(select('base','workflow_dispatch','refs/heads/develop'))
@@ -23,6 +24,24 @@ function replayIdentity(identity,commit,host){
       identity.channel!==channel||!/^\d{8}T\d{6}Z$/.test(identity.timestamp))
     throw Error('missing or mismatched published build identity')
   return ['-DCREXX_BUILD_CHANNEL='+channel,'-DCREXX_BUILD_TIMESTAMP='+identity.timestamp]
+}
+// qa-prepare and qa-reuse verify the complete installed product first.
+// Recreate the producer's exact subset separately, including a source-only
+// run. Installed tools can have different bytes (for example ELF RUNPATH).
+function replayInputs(env,selection){
+  const {reused,portable,digests}=buildInputs(env.CREXX_QA_PROFILE,selection,selection?.portable)
+  if(portable&&(!env.PORTABLE_DIR||env.PORTABLE_SHA256!==portable))
+    throw Error('missing or changed portable build input')
+  const restored=JSON.parse(env.QA_DIGESTS)
+  for(const kind of reused){
+    if(restored[kind]!==digests[kind])throw Error('missing or changed verified input '+kind)
+  }
+  const root=path.join(env.RUNNER_TEMP,'qa-replay')
+  if(fs.existsSync(root))throw Error('expected a fresh replay directory')
+  require('./qa-stage.cjs').compose(env.QA_PACKAGES,root,false,digests,{selected:reused})
+  const bootstrap=['host','seed'].map(x=>path.join(root,x)).find(x=>fs.existsSync(path.join(x,'bootstrap.manifest')))
+  console.log('Replaying published inputs',reused.join(' ')||'from source','portable',portable||'none')
+  return {QA_IMPORT:root,BOOTSTRAP:bootstrap||'',PORTABLE_DIR:portable?env.PORTABLE_DIR:'',PORTABLE_SHA256:portable}
 }
 function run(env){
   const p=plan(env.CREXX_QA_PROFILE,env.COMPONENT,env.MODE)
@@ -45,14 +64,16 @@ function run(env){
     '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF','-DCREXX_NATIVE_QA=ON','-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON',
     '-DCREXX_BUILD_COMMIT='+env.GITHUB_SHA,'-DCREXX_ENABLE_JIT=ON','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
   if(!fresh){
+    let inputs=env
     if(env.PROVE==='true'){
       // qa-native verified the manifest attestation and exact source digest.
       const manifest=JSON.parse(fs.readFileSync('qa-native/actions.json','utf8'))
       args.push(...replayIdentity(manifest.identity,env.GITHUB_SHA,p.host))
+      inputs=replayInputs(env,manifest.buildInputs)
     }
-    args.push('-DCREXX_QA_IMPORT='+env.QA_IMPORT,'-DCREXX_BOOTSTRAP_DIR='+(env.BOOTSTRAP||''))
-    if(env.PORTABLE_DIR&&env.PORTABLE_SHA256){
-      args.push('-DCREXX_QA_PORTABLE_DIR='+env.PORTABLE_DIR,'-DCREXX_QA_PORTABLE_SHA256='+env.PORTABLE_SHA256)
+    args.push('-DCREXX_QA_IMPORT='+inputs.QA_IMPORT,'-DCREXX_BOOTSTRAP_DIR='+(inputs.BOOTSTRAP||''))
+    if(inputs.PORTABLE_DIR&&inputs.PORTABLE_SHA256){
+      args.push('-DCREXX_QA_PORTABLE_DIR='+inputs.PORTABLE_DIR,'-DCREXX_QA_PORTABLE_SHA256='+inputs.PORTABLE_SHA256)
     }
   }
   if(env.CREXX_QA_DSL_REVISION && env.CREXX_QA_DSL_REVISION!=='disabled')args.push('-DDSLSH_GIT_TAG='+env.CREXX_QA_DSL_REVISION)
@@ -81,4 +102,4 @@ if(require.main===module){
         ' and eligible packages '+(item.packages||'none')+'\n')
   }else run(e)
 }
-module.exports={matrix,run,replayIdentity}
+module.exports={matrix,run,replayIdentity,replayInputs}

@@ -4,6 +4,9 @@ inputs:
   token:
     description: Read-only token for GitHub attestation verification
     required: true
+  source-run:
+    description: Exact producer run for standalone revision checks
+    default: ''
 outputs:
   path:
     description: Verified donor directory or empty on a miss
@@ -21,14 +24,22 @@ runs:
         if [ "$RUNNER_OS" = Windows ]; then node scripts/qa-portable.mjs prepare; fi
         key=$(node scripts/qa-portable.mjs key)
         echo "key=$key" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@v8
+      if: inputs.source-run != ''
+      with:
+        name: qa-portable-linux
+        path: qa-portable
+        run-id: ${{ inputs.source-run }}
+        github-token: ${{ inputs.token }}
     - uses: actions/cache/restore@v5
+      if: inputs.source-run == ''
       id: restore
       with:
         path: qa-portable
         key: crexx-portable-v1-${{ steps.inputs.outputs.key }}
         enableCrossOsArchive: true
     - id: verify
-      if: steps.restore.outputs.cache-hit == 'true'
+      if: inputs.source-run != '' || steps.restore.outputs.cache-hit == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
@@ -42,6 +53,6 @@ runs:
         node scripts/qa-portable.mjs inspect --input qa-portable --digest "$digest"
         node -e 'console.log("path=" + require("node:path").resolve("qa-portable").replaceAll("\\", "/"))' >> "$GITHUB_OUTPUT"
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
-    - if: steps.restore.outputs.cache-hit != 'true'
+    - if: inputs.source-run == '' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
       run: echo "No qualified portable payload for this source key. Using host inputs." >> "$GITHUB_STEP_SUMMARY"

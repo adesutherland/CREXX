@@ -53,6 +53,18 @@ test('relocated cached headers still require the owning package to key each sour
     headers.push('<SOURCE>/driver/unknown.h');
     assert.throws(()=>audit({...request,imported}),/foundation does not key driver\/unknown\.h/);
 });
+test('replayed custom recipe metadata is distinct from compiler dependencies',()=>{
+    const request = sample();
+    request.data.edges.get('generated/catalog.h').rule = 'CUSTOM_COMMAND';
+    const headers = ['<SOURCE>/scripts/qa-forge.cjs'];
+    const imported = {'generated/catalog.h':{headers}};
+    assert.deepEqual(audit({...request,imported}),audit(request));
+    headers.push('<SOURCE>/driver/unknown.h');
+    assert.throws(()=>audit({...request,imported}),/does not key driver\/unknown.h/);
+    headers.pop();
+    request.data.headers.get('objects/rxcore.o').push('<SOURCE>/driver/missing');
+    assert.throws(()=>audit({...request,imported}),/does not key driver\/missing/);
+});
 test('missing selections fail, restored library copy boundaries have no native owner',()=>{
     const request = sample();
     assert.throws(()=>audit({...request,targets:{}}),/no package roots/);

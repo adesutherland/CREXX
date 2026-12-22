@@ -260,18 +260,23 @@ function mergeTree(src, dest) {
     }
 }
 
-function compose(packages, output, required = false, digests = process.env.QA_DIGESTS) {
+function compose(packages, output, required = false, digests = process.env.QA_DIGESTS, {selected, built = []} = {}) {
     const present = usablePackages(packages, required);
+    if (selected) {
+        if (required || selected.some(kind => !present.has(kind)))
+            throw Error('cannot reconstruct published build inputs');
+        for (const kind of present) if (!selected.includes(kind)) present.delete(kind);
+        if (present.has('fixtures')) verifyFixtureLibraries(packages, present);
+    }
     const have = (...names) => names.every(k => present.has(k));
     fresh(output);
     const restored = typeof digests === 'string' ? JSON.parse(digests || '{}') : digests;
     for (const seedKind of ['bootstrap-tools', 'bootstrap-library']) {
-        const hasPin = Boolean(seed.pinFor(profile(), seedKind));
-        if (hasPin || restored?.[seedKind] || (restored && have(seedKind))) {
-            seed.stage({profile: profile(), kind: seedKind, packages, output, digests: restored || {[seedKind]: 'sha256:' + '0'.repeat(64)}});
-        } else if (have(seedKind)) {
-            tree(join(packages, seedKind), join(output, seedKind));
-        }
+        const local = have(seedKind) && (restored == null || built.includes(seedKind));
+        if (have(seedKind) && !local && !restored[seedKind])
+            throw Error('missing registry digest for ' + seedKind);
+        if (have(seedKind) || restored?.[seedKind] || seed.pinFor(profile(), seedKind))
+            seed.stage({profile: profile(), kind: seedKind, packages, output, digests: local ? null : restored}, {local});
     }
     if (dir(join(output, 'bootstrap-library/stage0'))) {
         mergeTree(join(output, 'bootstrap-library/stage0'), join(output, 'stage0'));
@@ -379,10 +384,15 @@ function collect(build, core, output, packages) {
     } else process.env.CREXX_QA_DSL_REVISION = 'disabled';
     const hits = usablePackages(packages);
     const built = kinds().filter(k => !hits.has(k));
-    write(join(output, 'selection.json'), {reused: [...hits], built});
+    // Preserve the exact original registry inputs even on a partial hit.
+    // The local members of a mixed readback still go through seed validation.
+    const digests = JSON.parse(process.env.QA_RESTORED_DIGESTS || '{}');
+    const selection = {reused: [...hits], built, digests};
+    require('./qa-reuse.cjs').buildInputs(profile(), selection, '');
+    write(join(output, 'selection.json'), selection);
     const work = fs.mkdtempSync(join(os.tmpdir(), 'qa-stage-'));
     try {
-        if (!built.length) return compose(packages, join(work, 'test'), true);
+        if (!built.length) return compose(packages, join(work, 'test'), true, digests);
         const installed = join(work, 'installed');
         const parts = join(work, 'parts');
         const restored = join(work, 'restored');
@@ -405,7 +415,7 @@ function collect(build, core, output, packages) {
             if (!['bootstrap-tools', 'bootstrap-library'].includes(kind)) pkg.pack(kind, archive, join(parts, kind));
             pkg.unpack(kind, archive, dest);
         }
-        compose(restored, join(work, 'test'), true);
+        compose(restored, join(work, 'test'), true, digests, {built});
     } finally { fs.rmSync(work, {recursive: true}); }
 }
 

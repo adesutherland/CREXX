@@ -15,6 +15,56 @@ const compilerInputs=require('../qa-compiler-inputs.cjs')
 const missing=require('../../tools/build-system/audit/check-missingdeps.cjs')
 const repo=path.resolve(__dirname,'../..')
 
+test('exact donors require a successful develop push of the checked out commit',()=>{
+  const {sourceRun}=require('../qa-reuse.cjs')
+  const sha='1'.repeat(40)
+  const run={id:123,head_sha:sha,path:'.github/workflows/build.yml',event:'push',head_branch:'develop',conclusion:'success'}
+  assert.equal(sourceRun('latest',sha,endpoint=>{
+    assert.equal(endpoint,'workflows/build.yml/runs?event=push&branch=develop&status=success&head_sha='+sha)
+    return {workflow_runs:[run]}
+  }),'123')
+  assert.equal(sourceRun('123',sha,endpoint=>{assert.equal(endpoint,'runs/123');return run}),'123')
+  for(const wrong of [{id:122},{head_sha:'2'.repeat(40)},{path:'different.yml'},
+      {event:'workflow_dispatch'},{head_branch:'master'},{conclusion:'failure'}])
+    assert.throws(()=>sourceRun('123',sha,()=>({...run,...wrong})),/unqualified/)
+  assert.throws(()=>sourceRun('latest',sha,()=>({workflow_runs:[]})),/unqualified/)
+  assert.throws(()=>sourceRun('123/attempts',sha,()=>assert.fail('unexpected API call')),/source_run/)
+})
+
+test('relocating the imported Forge provider preserves both cache keys and provider order',()=>{
+  const {canonicalizeCommand}=require('../qa-actions.cjs')
+  const {fingerprint,providerArgs}=require('../qa-forge.cjs')
+  function keys(root,paths) {
+    const ctx={hasCMakeTree:true,bootRoots:[root+'/host'],impRoots:[root],
+      buildRoots:['/build'],srcRoots:['/src']}
+    const args=['--provider-path',paths,'-o','/build/result.o']
+    const line='node /src/scripts/qa-forge.cjs /build '+root+
+      ' /build/bin/rxforge --provider-path "'+paths+'" -o /build/result.o'
+    return [canonicalizeCommand(ctx,line),fingerprint(args,'/build','host',__filename,root)]
+  }
+  const expected=keys('/first','/build/bin;/first/host/bin')
+  assert.deepEqual(keys('/next','/build/bin;/next/host/bin'),expected)
+  assert.match(expected[0],/<BUILD>\/bin;<HOST>\/bin/)
+  for(const paths of ['/next/host/bin;/build/bin','/build/bin;/next/host/bin/extra','/build/bin;/other/bin']){
+    keys('/next',paths).forEach((key,i)=>assert.notEqual(key,expected[i]))
+  }
+  assert.deepEqual(providerArgs(['--provider-path','D:/p;C:\\qa\\host\\bin','C:/qa/host/bin'],['C:/qa/host']),
+    ['--provider-path','D:/p;<HOST>/bin','C:/qa/host/bin'])
+})
+
+test('portable VM admission always executes without counting as generation',()=>{
+  const {analyzeCustomEdge}=require('../qa-actions.cjs')
+  const sha='a'.repeat(64),stamp='portable-'+sha+'.stamp'
+  const command='cmake -E env CREXX_QA_PROFILE=linux-x86_64 node /src/scripts/qa-portable.mjs admit --input /donor --digest '+sha+
+    ' --build /tree && cmake -E touch /tree/'+stamp
+  const check=(cmd,out=stamp)=>analyzeCustomEdge('/tree',{command:cmd,main:out,outs:[out],inputs:['x']})
+  assert.equal(check(command).kind,'checks')
+  assert.equal(check(command).cacheable,false)
+  for(const changed of [command.replace(' admit ',' verify '),command+' && /tree/bin/rxc -o o x',command.replace(sha,'invalid')])
+    assert.equal(check(changed).kind,'bytecode')
+  assert.equal(check(command,'other.stamp').kind,'bytecode')
+})
+
 test('whole-product proof uses only the attested build identity for this revision and host',()=>{
   const commit='a'.repeat(40),timestamp='20261222T093019Z'
   for(const host of profiles){
@@ -212,6 +262,60 @@ test('Ninja migrates only reviewed captures and reuses actions after a renderer 
   fs.writeFileSync(compiler,'compiler')
   fs.writeFileSync(path.join(cache,'objects',hash('a.o')),'damaged')
   assert.throws(()=>replay(legacy(lf),[]),/invalid cached bytes/)
+})
+test('MSVC replay distinguishes valid zero includes from missing or stale compiler records',t=>{
+  const root=create(),cache=path.join(root,'cache')
+  const oldProfile=process.env.CREXX_QA_PROFILE
+  t.after(()=>{
+    if(oldProfile===undefined)delete process.env.CREXX_QA_PROFILE
+    else process.env.CREXX_QA_PROFILE=oldProfile
+    cleanup(root)
+  })
+  process.env.CREXX_QA_PROFILE='windows-msvc'
+  const source='#include <stdint.h>\nint main(void){return 0;}\n'
+  // Exercise Ninja's real /showIncludes filter for a system-only launcher.
+  fs.writeFileSync(path.join(root,'cl.cjs'),[
+    "require('node:fs').copyFileSync(process.argv[2],process.argv[3])",
+    "console.log('Note: including file: C:/Program Files/Microsoft Visual Studio/VC/include/stdint.h')"
+  ].join('\n'))
+  const ninja=[
+    'rule C_COMPILER__launcher','  command = node ../cl.cjs $in $out','  deps = msvc',
+    'rule C_COMPILER__unknown','  command = cmake -E copy $in $out',
+    'build valid.obj: C_COMPILER__launcher launcher.c',
+    'build stale.obj: C_COMPILER__launcher launcher.c',
+    'build absent.obj: C_COMPILER__unknown launcher.c',''
+  ].join('\r\n')
+  function tree(name,text=source) {
+    const build=path.join(root,name)
+    fs.mkdirSync(build)
+    fs.writeFileSync(path.join(build,'build.ninja'),ninja)
+    fs.writeFileSync(path.join(build,'launcher.c'),text)
+    fs.writeFileSync(path.join(build,'qa-fixture-config.json'),JSON.stringify({
+      CMAKE_HOME_DIRECTORY:root,CMAKE_C_COMPILER_ID:'MSVC',CMAKE_SYSTEM_NAME:'Windows'
+    }))
+    return build
+  }
+  const cold=tree('cold')
+  materialize(cold,cache)
+  execFileSync('ninja',[],{cwd:cold})
+  const stale=path.join(cold,'stale.obj')
+  const later=fs.statSync(stale).mtimeMs/1000+10
+  fs.utimesSync(stale,later,later)
+  const deps=execFileSync('ninja',['-t','deps'],{cwd:cold,encoding:'utf8'})
+  assert.match(deps,/valid\.obj: #deps 0, .*\(VALID\)/)
+  assert.match(deps,/stale\.obj: #deps 0, .*\(STALE\)/)
+  assert.doesNotMatch(deps,/absent\.obj:/)
+  assert.deepEqual(capture(cold,cache),['valid.obj'])
+  const record=JSON.parse(fs.readFileSync(path.join(cache,'actions.json'))).actions['valid.obj']
+  assert.deepEqual(record.inputs,['launcher.c'])
+  assert.deepEqual(record.files,{'launcher.c':hash(source)})
+  const warm=tree('warm')
+  assert.deepEqual(materialize(warm,cache),['valid.obj'])
+  assert.equal(buildTargets(warm,1,['valid.obj']).compiled,0)
+  assert.deepEqual(capture(warm,cache),['valid.obj'])
+  assert.deepEqual(materialize(tree('changed',source+'// changed\n'),cache),[])
+  process.env.CREXX_QA_PROFILE='windows-mingw'
+  assert.throws(()=>capture(cold,cache),/no native actions captured/)
 })
 test('fresh Ninja replay distinguishes hits, leaf edits, changed implicit headers and corrupt bytes',t=>{
   const root=create(), b=path.join(root,'tree'), cache=path.join(root,'cache')

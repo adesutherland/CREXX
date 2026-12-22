@@ -64,6 +64,14 @@ function(crexx_add_packed_executable TARGET_NAME)
     set(_pack_deps ${CREXX_PACK_DEPENDS})
     set(_pack_input_rxbin "${_image_rxbin}")
     set(_pack_input_stem "${_image_stem}")
+    # Only the GC and C-array writers for these sealed inputs run on the
+    # ordinary host. The compiler, runtime and static providers linked into
+    # the launcher remain the receiver's instrumented products.
+    set(_pack_host "")
+    if(CREXX_QA_OWNERS AND CREXX_QA_FIXTURE_TREE AND CREXX_QA_AUDIT_NATIVE_SOURCES
+            AND TARGET crexx-host-rxlink AND TARGET_NAME MATCHES "^(rxlink|rxas|rxdas)$")
+        set(_pack_host "crexx-host-")
+    endif()
     if(NOT CREXX_PACK_NO_GC_PROCS AND NOT CREXX_LEVEL_L_STANDALONE)
         get_filename_component(_gc_dir "${_launcher_stem}" DIRECTORY)
         if(_gc_dir)
@@ -71,15 +79,15 @@ function(crexx_add_packed_executable TARGET_NAME)
         endif()
         set(_pack_gc_stem "${_launcher_stem}-pack-gc")
         set(_pack_gc_rxbin "${_pack_gc_stem}.rxbin")
-        # rxlink bootstraps from its own *bytecode*. No installed tools
-        # participate, and only a change to the GC payload requires repacking.
+        # rxlink bootstraps from its own bytecode even when a reviewed
+        # host VM runs that bytecode. Only a changed payload needs repacking.
         set(_gc_command)
         if(TARGET_NAME STREQUAL "rxlink" AND TARGET rxbvm)
-            set(_gc_command $<TARGET_FILE:rxbvm> --no-autoload "${_image_rxbin}" $<TARGET_FILE:fs> -a)
-            set(_gc_deps rxbvm fs llrxlink_bytecode)
+            set(_gc_command $<TARGET_FILE:${_pack_host}rxbvm> --no-autoload "${_image_rxbin}" $<TARGET_FILE:${_pack_host}fs> -a)
+            set(_gc_deps ${_pack_host}rxbvm ${_pack_host}fs llrxlink_bytecode)
         elseif(TARGET rxlink AND NOT TARGET_NAME STREQUAL "rxlink")
-            set(_gc_command $<TARGET_FILE:rxlink>)
-            set(_gc_deps rxlink)
+            set(_gc_command $<TARGET_FILE:${_pack_host}rxlink>)
+            set(_gc_deps ${_pack_host}rxlink)
         endif()
         if(_gc_command)
             set(_temporary "${_pack_gc_stem}.new.rxbin")
@@ -125,9 +133,17 @@ int main(int argc, char **argv) {
 }
 ")
         set(_forge_provider_deps)
+        set(_forge_provider_path "${CMAKE_BINARY_DIR}/bin/providers\;${CMAKE_BINARY_DIR}/bin")
         foreach(_prov_target IN ITEMS fs cstream)
             if(TARGET ${_prov_target})
                 list(APPEND _forge_provider_deps ${_prov_target})
+                # A selected tool can depend on an imported provider without
+                # staging its own copy. Search the declared target's directory.
+                crexx_resolve_producer(_provider ${_prov_target})
+                get_target_property(_imported_provider ${_provider} IMPORTED)
+                if(_imported_provider)
+                    string(APPEND _forge_provider_path "\;$<TARGET_FILE_DIR:${_provider}>")
+                endif()
             endif()
         endforeach()
         set(_forge_strip_args)
@@ -142,7 +158,7 @@ int main(int argc, char **argv) {
                         -O2 ${_forge_strip_args} --no-stdlib --emit-obj
                         --package-symbol rxforge_pkg_app
                         -l "${CMAKE_BINARY_DIR}/bin"
-                        --provider-path "${CMAKE_BINARY_DIR}/bin/providers\;${CMAKE_BINARY_DIR}/bin"
+                        --provider-path "${_forge_provider_path}"
                         -o "${_forge_obj}"
                         "${_pack_input_rxbin}"
                 DEPENDS rxforge rxvm_jit_orc "${_pack_input_rxbin}"
@@ -172,9 +188,10 @@ int main(int argc, char **argv) {
     if(NOT _forge STREQUAL "1")
         crexx_add_tool_command(
                 OUTPUT "$<$<NOT:${_forge}>:${_launcher_stem}.c>"
-                COMMAND $<TARGET_FILE:rxcpack> -o "${_launcher_stem}" "${_pack_input_stem}"
-                DEPENDS rxcpack "${_pack_input_rxbin}" ${_pack_deps}
+                COMMAND $<TARGET_FILE:${_pack_host}rxcpack> -o "${_launcher_stem}" "${_pack_input_stem}"
+                DEPENDS ${_pack_host}rxcpack "${_pack_input_rxbin}" ${_pack_deps}
                 VERBATIM)
+        set_source_files_properties("${_launcher_stem}.c" PROPERTIES GENERATED TRUE)
         target_sources(${TARGET_NAME} PRIVATE "$<$<NOT:${_forge}>:${_launcher_stem}.c>")
     endif()
 endfunction()

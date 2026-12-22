@@ -156,6 +156,62 @@ test('host formats 4, 3, 2 and 1 require actual layers, preserving private image
     assert(!fs.existsSync(join(full, 'product/bin/rxc-c-command-linked.rxbin')));
 });
 
+test('the second run uses only attested build inputs and still verifies the complete distribution', t => {
+    const root = scratch(t), parts = join(root, 'parts');
+    layers(parts);
+    const {buildInputs} = require('../qa-reuse.cjs');
+    const {replayInputs} = require('../qa-component.cjs');
+    const {kinds} = require('../qa-plan.cjs');
+    const host = 'linux-x86_64', all = kinds(host);
+    const portable = 'c'.repeat(64);
+    const digests = Object.fromEntries(all.map(k => [k, 'sha256:' + '7'.repeat(64)]));
+    const env = {CREXX_QA_PROFILE: host, QA_PACKAGES: parts, QA_DIGESTS: JSON.stringify(digests),
+        PORTABLE_DIR: 'portable', PORTABLE_SHA256: portable};
+    const replay = (name, selection, extra = {}) => replayInputs({...env, RUNNER_TEMP: join(root, name), ...extra}, selection);
+    const selection = (reused, donor = '') => buildInputs(host, {reused, built: all.filter(k => !reused.includes(k)),
+        digests: Object.fromEntries(reused.map(k => [k, digests[k]]))}, donor);
+    const cold = replay('cold', selection([]));
+    assert.deepEqual(fs.readdirSync(cold.QA_IMPORT), []);
+    assert.equal(cold.PORTABLE_DIR, '');
+    assert.equal(cold.BOOTSTRAP, '');
+    const partial = replay('partial', selection(['bootstrap-tools'], portable));
+    assert.equal(partial.PORTABLE_DIR, 'portable');
+    assert.equal(partial.BOOTSTRAP, '');
+    assert.deepEqual(fs.readdirSync(partial.QA_IMPORT), ['bootstrap-tools']);
+    const full = replay('full', selection(all));
+    assert.match(fs.readFileSync(join(full.BOOTSTRAP, 'bootstrap.manifest'), 'utf8'), /^FORMAT=1\n/);
+    assert.throws(() => replay('full', selection(all)), /fresh replay/);
+    assert.throws(() => replay('absent'), /invalid published/);
+    assert.throws(() => replay('missing', selection(all), {QA_DIGESTS: '{}'}), /changed verified/);
+    assert.throws(() => replay('changed', selection(['vm']), {
+        QA_DIGESTS: JSON.stringify({...digests, vm: 'sha256:' + '1'.repeat(64)})}), /changed verified input vm/);
+    assert.throws(() => replay('array', {...selection(['vm']), digests: {vm: [digests.vm]}}), /invalid published/);
+    assert.throws(() => replay('wrong', selection([], portable), {PORTABLE_SHA256: 'd'.repeat(64)}), /portable build input/);
+    for (const bad of [[], [...all, 'vm'], [...all.slice(1), '../extra'], [...all.slice(1), 'vm']])
+        assert.throws(() => buildInputs(host, {reused: bad, built: [], digests}, ''), /invalid published/);
+});
+
+test('offline archives yield the same checked bootstrap overlay as registry hits', t => {
+    const root = scratch(t), parts = join(root, 'parts');
+    layers(parts);
+    const local = join(root, 'offline'), remote = join(root, 'registry');
+    stage.compose(parts, local, false, null);
+    const digests = {'bootstrap-tools': 'sha256:' + 'a'.repeat(64), 'bootstrap-library': 'sha256:' + 'b'.repeat(64)};
+    stage.compose(parts, remote, false, digests);
+    const manifest = 'bootstrap-tools/bootstrap.manifest';
+    const text = fs.readFileSync(join(local, manifest), 'utf8');
+    assert.equal(text, fs.readFileSync(join(remote, manifest), 'utf8'));
+    const mixed = join(root, 'mixed');
+    stage.compose(parts, mixed, false, {'bootstrap-tools': digests['bootstrap-tools']}, {built: ['bootstrap-library']});
+    assert.equal(text, fs.readFileSync(join(mixed, manifest), 'utf8'));
+    assert.equal(fs.readFileSync(join(mixed, 'stage0/bin/library.rxbin'), 'utf8'), 'private B');
+    for (const tool of ['rxas-boot', 'rxc-boot'])
+        assert.ok(text.includes('SHA256=' + digest(join(local, 'bootstrap-tools/bin', tool)) + '  bin/' + tool + '\n'));
+    assert.throws(() => stage.compose(parts, join(root, 'missing'), false, {}), /missing registry digest/);
+    put(join(parts, 'bootstrap-tools/bin/rxc-boot'), 'changed locally');
+    assert.throws(() => stage.compose(parts, join(root, 'bad'), false, null), /changed seed tool member/);
+});
+
 test('changed compiler, missing native layer and nonconverged generators cannot supply a complete product', t => {
     const root = scratch(t), parts = join(root, 'parts');
     layers(parts);

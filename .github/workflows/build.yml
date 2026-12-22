@@ -19,7 +19,15 @@ on:
         description: Manual lanes (all includes CUDA; tagged releases always require all)
         type: choice
         default: base
-        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-component, qa-reuse, qa-bootstrap, qa-generations, qa-generations-fresh, qa-generations-reuse]
+        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-component, qa-reuse, qa-bootstrap, qa-generations, qa-generations-fresh, qa-generations-reuse, qa-portable-benchmark]
+      risk_selection:
+        description: Opt-in risk-based matrix and QA selection (off by default pending Gate G3 proof)
+        type: boolean
+        default: false
+      legacy_full_matrix:
+        description: 1-flag full-matrix recovery override
+        type: boolean
+        default: false
       host:
         description: Host for qa-component
         type: choice
@@ -77,12 +85,18 @@ jobs:
       core_jobs: ${{ steps.matrix.outputs.core_jobs }}
       llama_jobs: ${{ steps.matrix.outputs.llama_jobs }}
       parser: ${{ steps.matrix.outputs.parser }}
+      selection_mode: ${{ steps.matrix.outputs.selection_mode }}
+      run_docs: ${{ steps.matrix.outputs.run_docs }}
+      run_optimizer_parity: ${{ steps.matrix.outputs.run_optimizer_parity }}
+      run_mingw: ${{ steps.matrix.outputs.run_mingw }}
+      qa_target: ${{ steps.matrix.outputs.qa_target }}
 
     steps:
       - name: Checkout version file
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          # A manual risk selection compares the dispatched revision to its parent.
+          fetch-depth: 2
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/setup-node@v6
@@ -148,8 +162,20 @@ jobs:
         shell: bash
         env:
           CREXX_CANDIDATE_LANE: ${{ inputs.lane || 'base' }}
+          CREXX_CI_RISK_SELECTION: ${{ inputs.risk_selection || false }}
+          CREXX_CI_DEFAULT_RISK_SELECTION: ${{ vars.CREXX_CI_DEFAULT_RISK_SELECTION || 'false' }}
+          CREXX_CI_LEGACY_FULL_MATRIX: ${{ inputs.legacy_full_matrix || false }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
         run: |
           set -euo pipefail
+          if [ "$CREXX_CI_LEGACY_FULL_MATRIX" != "true" ] && { [ "$CREXX_CI_RISK_SELECTION" = "true" ] || [ "$CREXX_CI_DEFAULT_RISK_SELECTION" = "true" ]; }; then
+            if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+              git fetch --no-tags --depth=50 origin "$BASE_SHA" || true
+              if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                export CREXX_CI_BASE_REF="$BASE_SHA"
+              fi
+            fi
+          fi
           node scripts/ci-release-matrix.cjs
           parser=$(git ls-remote https://github.com/adesutherland/DSL-Syntax-Highlighter.git refs/heads/develop | cut -f1)
           [[ "$parser" =~ ^[a-f0-9]{40}$ ]]
@@ -189,15 +215,20 @@ jobs:
       attestations: read
     name: Build Linux books
     needs: [version, core-linux]
-    if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.core-linux.result == 'success' ||
+       (needs.core-linux.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
+      needs.version.outputs.run_docs != 'false' &&
+      (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')))
     uses: ./.github/workflows/build-docs.yml
     with:
       commit: ${{ needs.version.outputs.commit }}
       version: ${{ needs.version.outputs.display_version }}
       channel: ${{ needs.version.outputs.channel }}
       asset_tag: ${{ github.event_name == 'create' && github.ref_name || (github.ref == 'refs/heads/develop' && 'dev-snapshot' || 'ci') }}
-      required: false
-      core: true
+      required: ${{ needs.version.outputs.selection_mode == 'risk-selected' && needs.core-linux.result == 'skipped' }}
+      core: ${{ needs.core-linux.result == 'success' }}
 
   # A matrix-wide needs edge would stall all package uploads on the last
   # platform. Use one selected row per job and keep their steps identical.
@@ -219,6 +250,7 @@ jobs:
     outputs: &qa_transfer
       artifact: ${{ steps.qa_transfer.outputs.artifact-id }}
       portable_digest: ${{ steps.donor.outputs.digest }}
+      vm_receipt: ${{ steps.suite.outputs.receipt }}
     steps: &core_steps
       - name: Checkout
         uses: actions/checkout@v5
@@ -332,7 +364,7 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} qa-smoke
+          node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
 
       - name: Configure, build and check MSVC Release product
         if: matrix.toolchain == 'msvc'
@@ -350,7 +382,7 @@ jobs:
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           node scripts/qa-audit-inputs.cjs "${{ runner.temp }}/build"
           if errorlevel 1 exit /b 1
-          node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} qa-smoke
+          node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
 
       - name: Stage release payload
@@ -648,16 +680,19 @@ jobs:
           name: qa-portable-linux
           path: ${{ runner.temp }}/qa-portable
           if-no-files-found: error
+
       - name: Collect and exercise qualified QA inputs
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         shell: bash
+        env:
+          QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
         run: |
           set -euo pipefail
           node scripts/qa-stage.cjs collect --build "$RUNNER_TEMP/build" \
             --core "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
-          node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native"
+          node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
 
       - name: Transfer QA inputs to the publisher
         id: qa_transfer
@@ -669,6 +704,31 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+
+      - uses: ./.github/actions/qa-vm-restore
+        id: prior_suite
+        if: steps.donor.outcome == 'success'
+        with:
+          token: ${{ github.token }}
+      - name: Seal one ordinary VM suite or reuse its verified copy
+        id: suite
+        if: steps.donor.outcome == 'success'
+        shell: bash
+        env:
+          RECEIPT: ${{ steps.prior_suite.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RECEIPT" ]; then
+            RECEIPT=$(node scripts/qa-vm-bundle.mjs export qa-vm-bundle "$RUNNER_TEMP/build")
+          fi
+          node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$RECEIPT"
+          echo "receipt=$RECEIPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.suite.outcome == 'success'
+        with:
+          name: qa-vm-bundle-linux
+          path: qa-vm-bundle
+          if-no-files-found: error
 
       - name: Package and smoke the installed SDK ZIP
         if: matrix.core_platform == 'windows-x64' || matrix.core_platform == 'macos-arm64' || matrix.core_platform == 'macos-x86_64'
@@ -1038,7 +1098,11 @@ jobs:
       attestations: read
     name: Windows MinGW core quality gate (no binary delivery)
     needs: version
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')) || inputs.lane == 'all' || inputs.lane == 'base'
+    if: >-
+      needs.version.outputs.run_mingw != 'false' &&
+      (github.event_name == 'push' || github.event_name == 'pull_request' ||
+       (github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')) ||
+       inputs.lane == 'all' || inputs.lane == 'base')
     uses: ./.github/workflows/release-core.yml
     with:
       commit: ${{ needs.version.outputs.commit }}
@@ -1653,7 +1717,9 @@ jobs:
   llama:
     name: Verify selected plugin results
     needs: [version, llama-linux, llama-mac-arm, llama-mac-intel, llama-msvc]
-    if: always() && !cancelled() && needs.version.result == 'success'
+    if: >-
+      always() && !cancelled() && needs.version.result == 'success' &&
+      (needs.version.outputs.selection_mode != 'risk-selected' || needs.version.outputs.llama_jobs != '{}')
     runs-on: ubuntu-24.04
     steps:
       - name: Require every selected plugin job
@@ -1678,7 +1744,11 @@ jobs:
       packages: read
       attestations: read
     needs: version
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+    if: >-
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+       (github.event_name == 'workflow_dispatch' && inputs.lane == 'base' &&
+        (needs.version.outputs.selection_mode == 'risk-selected' || needs.version.outputs.selection_mode == 'unknown-diff-full-matrix'))) &&
+      needs.version.outputs.run_optimizer_parity != 'false'
     runs-on: ubuntu-24.04
 
     steps:
@@ -1976,10 +2046,15 @@ jobs:
       needs.publish-mac-intel.result == 'success' &&
       needs.publish-msvc.result == 'success' &&
       needs.publish-mingw.result == 'success'
-    permissions: *qa_reader
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      attestations: read
     uses: ./.github/workflows/qa-portable.yml
     with:
       digest: ${{ needs.core-linux.outputs.portable_digest }}
+      vm-receipt: ${{ needs.core-linux.outputs.vm_receipt }}
       parser: ${{ needs.version.outputs.parser }}
 
   portable-save:
@@ -1998,6 +2073,7 @@ jobs:
         with:
           token: ${{ github.token }}
           digest: ${{ needs.core-linux.outputs.portable_digest }}
+          vm-receipt: ${{ needs.core-linux.outputs.vm_receipt }}
 
   qa-selection:
     if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || inputs.lane == 'qa-component')
@@ -2042,18 +2118,12 @@ jobs:
           node-version: '24'
       - if: runner.os == 'Windows' && matrix.mode == 'clean'
         run: node scripts/qa-portable.mjs prepare
-      - uses: actions/download-artifact@v8
-        if: inputs.lane == 'qa-reuse'
-        with:
-          name: verified-${{ matrix.profile }}
-          run-id: ${{ inputs.source_run }}
-          github-token: ${{ github.token }}
       - name: Resolve the exact parser used in the qualified run
         if: inputs.lane == 'qa-reuse'
-        env:
-          SOURCE_RUN: ${{ inputs.source_run }}
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/qa-reuse.cjs select
+        uses: ./.github/actions/qa-source-run
+        with:
+          run: ${{ inputs.source_run }}
+          token: ${{ github.token }}
       - uses: msys2/setup-msys2@v2
         if: matrix.toolchain == 'mingw'
         with:
@@ -2111,6 +2181,10 @@ jobs:
           QA_IMPORT: ${{ steps.reuse.outputs.path }}
           BOOTSTRAP: ${{ steps.reuse.outputs.bootstrap }}
           HITS: ${{ steps.reuse.outputs.hits }}
+          QA_PACKAGES: ${{ steps.reuse.outputs.packages }}
+          QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
+          PORTABLE_DIR: ${{ steps.portable_replay.outputs.path }}
+          PORTABLE_SHA256: ${{ steps.portable_replay.outputs.digest }}
         run: node scripts/qa-component.cjs run
       - name: Execute MinGW selection and audit actual actions
         if: matrix.toolchain == 'mingw'
@@ -2250,6 +2324,16 @@ jobs:
             --target qa-qualification \
             --parallel ${{ matrix.build_jobs }}
 
+  portable-benchmark:
+    name: Same-input Linux x64 vs Apple silicon portable RXBIN benchmark
+    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-portable-benchmark'
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      attestations: read
+    uses: ./.github/workflows/qa-portable-benchmark.yml
+
   release:
     name: Create GitHub Release
     runs-on: ubuntu-24.04
@@ -2383,6 +2467,7 @@ jobs:
       - mingw-core
       - optimizer-parity
       - portable-proof
+      - portable-save
       - publish-linux
       - publish-mac-arm
       - publish-mac-intel
@@ -2400,6 +2485,7 @@ jobs:
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
       needs.optimizer-parity.result == 'success' &&
       needs.portable-proof.result == 'success' &&
+      needs.portable-save.result == 'success' &&
       needs.publish-linux.result == 'success' &&
       needs.publish-mac-arm.result == 'success' &&
       needs.publish-mac-intel.result == 'success' &&

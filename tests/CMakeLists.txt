@@ -367,6 +367,28 @@ add_custom_target(linked_opt_sweep
 # SAN-002: retain the two allocator-poisoning manifestations as minimal Level B
 # cases under both concrete dispatch VMs and both optimized image modes.
 set(_san002_runners rxbvm)
+set(_san002_tools)
+set(_san002_root "${_test_exit_root}")
+set(_san002_deps ${_test_exit_deps} rxlink)
+set(_san002_library "${CMAKE_BINARY_DIR}/bin/library")
+if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
+  # Keep the optimized runtime link, using the same verified ordinary host
+  # that prepared the inputs. Both VM executables remain local.
+  set(_san002_tools HOST_LINKER)
+  if(CREXX_QA_PROVIDER_SHA256)
+    # The provider pair passed the host byte-identity check. Stage it in a
+    # private fixture so other tests still own the ordinary product library.
+    list(APPEND _san002_tools COMPILER_TARGET crexx-host-rxc ASSEMBLER_TARGET crexx-host-rxas)
+    set(_san002_root "${CMAKE_CURRENT_BINARY_DIR}/imports/san002")
+    set(_san002_library "${_san002_root}/library")
+    set(_san002_deps "${_san002_library}.rxbin" "${_san002_root}/rxcexits.rxbin")
+    set(_san002_inputs "${CREXX_QA_PROVIDER_BYTECODE}/bin/library.rxbin" "${CREXX_QA_PROVIDER_BYTECODE}/bin/rxcexits.rxbin")
+    crexx_add_fixture_command(OUTPUT ${_san002_deps}
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_san002_root}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_san002_inputs} "${_san002_root}"
+            DEPENDS ${_san002_inputs} VERBATIM)
+  endif()
+endif()
 if(TARGET rxtvm)
   list(APPEND _san002_runners rxtvm)
 endif()
@@ -382,14 +404,15 @@ foreach(_san002_case IN ITEMS concat_after_wide_decimal wide_decimal_extract)
   add_custom_target("${_san002_target}")
   foreach(_san002_runner IN LISTS _san002_runners)
     crexx_add_rexx_opt_matrix(
+            ${_san002_tools}
             NAME "${_san002_target}_${_san002_runner}"
             SOURCE "${_san002_source}"
             TARGET_GROUP "${_san002_target}"
             RUNNER "${_san002_runner}"
-            IMPORT_PATHS "${_test_exit_root}"
+            IMPORT_PATHS "${_san002_root}"
             RXC_FLAGS --no-exe-import
-            DEPENDS ${_test_exit_deps} rxlink "${_san002_runner}"
-            RUNTIME_ARGS "${CMAKE_BINARY_DIR}/bin/library"
+            DEPENDS ${_san002_deps} "${_san002_runner}"
+            RUNTIME_ARGS "${_san002_library}"
             TEST_LABELS
               "sanitizer;san-002;interpreter;${_san002_runner}"
             REQUIRED_OUTPUT_REGEX "${_san002_output}"

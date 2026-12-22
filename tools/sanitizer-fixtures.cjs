@@ -67,7 +67,9 @@ function dependencyIdentity(config) {
 function normalizedConfig(build, config) {
     const result = {};
     for (let [key, value] of Object.entries(config)) {
-        if (['CREXX_QA_FIXTURE_TREE', 'DSLSH_SOURCE_DIR', 'CREXX_BOOTSTRAP_DIR', 'CREXX_QA_HOST_SHA256'].includes(key))
+        // The same ordinary donor also serves the separate VM-only builds.
+        // Owner selection changes which images are copied, not their format.
+        if (['CREXX_QA_FIXTURE_TREE', 'CREXX_QA_OWNERS', 'DSLSH_SOURCE_DIR', 'CREXX_BOOTSTRAP_DIR', 'CREXX_QA_HOST_SHA256'].includes(key))
             continue;
         if (/^CMAKE_(C|CXX|EXE_LINKER|SHARED_LINKER|MODULE_LINKER)_FLAGS/.test(key))
             value = value.split(/\s+/).filter(v => v && !['-fsanitize=address', '-fno-omit-frame-pointer'].includes(v)).join(' ');
@@ -134,6 +136,15 @@ function fixturePath(root, name) {
         check(!stat(parent)?.isSymbolicLink(), 'linked fixture path: ' + name);
     return target;
 }
+function checkOwnerInputs(cfg, artifacts) {
+    if (cfg.CREXX_QA_OWNERS !== 'ON' || !cfg.CREXX_QA_PROVIDER_BYTECODE ||
+        !Object.keys(artifacts).some(name => name.startsWith('tests/san002_'))) return;
+    for (const name of ['library.rxbin', 'rxcexits.rxbin']) {
+        const host = digest(join(cfg.CREXX_BOOTSTRAP_DIR, 'bin', name));
+        check(host === digest(join(cfg.CREXX_QA_PROVIDER_BYTECODE, 'bin', name)) &&
+            host === artifacts['tests/imports/san002/' + name], 'missing or mismatched SAN-002 host input: ' + name);
+    }
+}
 function seal(build, packaged) {
     build = real(build);
     const cfg = jsonRead(join(build, CONFIG));
@@ -143,6 +154,7 @@ function seal(build, packaged) {
         if (file(join(build, name))) artifacts[name] = digest(fixturePath(build, name));
     const value = {schema: 1, identity: identity(build), artifacts, host: cfg.CREXX_QA_HOST_SHA256 || '',
         producers: producers(bootstrapPrefix(cfg) || build)};
+    checkOwnerInputs(cfg, artifacts);
     if (packaged) {
         check(equal(artifacts, packaged.files), 'prepared VM fixtures differ from authenticated package');
         value.fixture_package = packaged.key;
@@ -321,9 +333,11 @@ function commandWords(text) {
     return words;
 }
 
-function nativeClosure(build, ifSanitized = false, vmOnly = false) {
+function nativeClosure(build, ifSanitized = false, vmOnly = false, ownerPlan = '') {
     build = real(build);
     const cfg = jsonRead(join(build, CONFIG));
+    if (ownerPlan) check(!ifSanitized && !vmOnly && cfg.CREXX_QA_FIXTURE_TREE,
+        'owner audit requires a dedicated instrumented consumer');
     if (!flags(cfg, cfg.CMAKE_BUILD_TYPE?.toUpperCase()).includes('-fsanitize=address')) {
         if (ifSanitized) return console.log('Ordinary native build. No sanitizer instrumentation claim.');
         throw Error('native instrumentation verification requires an ASan build');
@@ -356,18 +370,37 @@ function nativeClosure(build, ifSanitized = false, vmOnly = false) {
         }
     }
     check(objects.size, 'empty native source instrumentation inventory');
-    const required = ['rxvm', 'rxbvm', 'rxtvm'];
-    if (vmOnly) {
-        checkVmProducers(build, objects);
-        if (cfg.CREXX_QA_LLVM_VERSION) required.push('librxvm_jit_orc.so');
-    } else required.push('rxc', 'rxas', 'rxlink', 'crexx');
     const bin = name => join(build, 'bin', name);
-    for (const name of required) {
-        check(file(bin(name)), 'missing required instrumented native product: ' + name);
-        products.add(bin(name));
+    const required = [];
+    if (ownerPlan) {
+        // A selective component tree need not contain any VM or other producer.
+        // Require its declared products and still audit every built dependency.
+        const plan = jsonRead(ownerPlan);
+        check(plan.profile === 'owners' && Array.isArray(plan.targets), 'invalid native owner plan');
+        const pending = new Set(plan.targets);
+        for (const row of lines(join(build, 'qa-build-targets.tsv'))) {
+            const [name, kind, path] = row.split('\t');
+            if (!pending.delete(name)) continue;
+            if (name === 'rxvm' || ['EXECUTABLE', 'STATIC_LIBRARY', 'SHARED_LIBRARY', 'MODULE_LIBRARY'].includes(kind)) {
+                check(path && file(path) && contained(build, real(path)), 'missing local native owner product: ' + name);
+                required.push(path);
+            }
+        }
+        check(!pending.size && required.length, 'incomplete or empty native owner targets');
+    } else {
+        required.push(bin('rxvm'), bin('rxbvm'), bin('rxtvm'));
+        if (vmOnly) {
+            checkVmProducers(build, objects);
+            if (cfg.CREXX_QA_LLVM_VERSION) required.push(bin('librxvm_jit_orc.so'));
+        } else required.push(...['rxc', 'rxas', 'rxlink', 'crexx'].map(bin));
     }
-    check([digest(bin('rxbvm')), digest(bin('rxtvm'))].includes(digest(bin('rxvm'))),
-        'product rxvm is not the configured instrumented concrete engine');
+    for (const path of required) {
+        check(file(path), 'missing required instrumented native product: ' + path);
+        products.add(path);
+    }
+    if (!ownerPlan || file(bin('rxvm')))
+        check([bin('rxbvm'), bin('rxtvm')].filter(file).map(digest).includes(digest(bin('rxvm'))),
+            'product rxvm is not the configured instrumented concrete engine');
     for (const path of ownedNativeFiles(build)) products.add(path);
     for (const name of ['crexx_native_cflags', 'crexx_native_ldflags'])
         check(read(bin(name)).includes('-fsanitize=address'), 'driver native child configuration lacks ASan: ' + name);
@@ -381,7 +414,10 @@ function nativeClosure(build, ifSanitized = false, vmOnly = false) {
             'native executable/library/provider lacks ASan instrumentation: ' + path);
         checked.add(path);
     }
-    check(checked.size && required.every(name => checked.has(real(bin(name)))), 'incomplete native instrumentation audit');
+    check(checked.size && required.every(path => checked.has(real(path))), 'incomplete native instrumentation audit');
+    if (ownerPlan) jsonWrite(join(build, '.qa-owners-native-audit.json'),
+        {objects: objects.size, products: checked.size, preparation: digest(ownerPlan),
+            required: required.map(path => relative(build, path)).sort()});
     if (vmOnly) jsonWrite(join(build, '.qa-vm-native-audit.json'),
         {objects: objects.size, products: checked.size, producers: [], llvm: cfg.CREXX_QA_LLVM_VERSION || ''});
     console.log('Verified ASan flags for', objects.size, 'built native source objects and symbols in',
@@ -451,14 +487,14 @@ function configureVm(build, output, bootstrap, counts, fixtures) {
 }
 
 module.exports = {CONFIG, MANIFEST, digest, hash, jsonRead, jsonWrite, normalizedConfig, sourceIdentity, dependencyIdentity,
-    bootstrapPrefix, checkDonor, identity, changedGitPaths, identityMismatchDetails, fixtureFiles, validate, seal, copyFiles,
+    bootstrapPrefix, checkDonor, checkOwnerInputs, identity, changedGitPaths, identityMismatchDetails, fixtureFiles, validate, seal, copyFiles,
     runtimePaths, nativeFormat, ownedNativeFiles, checkVmProducers, nativeClosure, checkVmDonor,
     stageVm, configureVm, commandWords, sourceFiles};
 
 function main() {
     const command = process.argv[2];
     const options = Object.fromEntries(['build-dir', 'build-jobs', 'profile', 'output', 'bootstrap', 'fixtures',
-        'mode', 'build-leaks', 'runner'].map(name => [name, {type: 'string'}]));
+        'mode', 'build-leaks', 'runner', 'owner-plan'].map(name => [name, {type: 'string'}]));
     for (const key of ['vm-only', 'artifacts', 'if-sanitized', 'files', 'runtime-paths']) options[key] = {type: 'boolean'};
     const {values: args, positionals} = parseArgs({args: process.argv.slice(3), options, allowPositionals: true});
     const build = real(args['build-dir']);
@@ -467,7 +503,7 @@ function main() {
     else if (command === 'seal') seal(build);
     else if (command === 'copy') { need('files'); copyFiles(build, positionals); }
     else if (command === 'runtime') { need('runner'); runtimePaths(build, args.runner, positionals); }
-    else if (command === 'native') nativeClosure(build, args['if-sanitized'], args['vm-only']);
+    else if (command === 'native') nativeClosure(build, args['if-sanitized'], args['vm-only'], args['owner-plan']);
     else if (command === 'check-vm-donor') checkVmDonor(build);
     else if (command === 'stage-vm') { need('output', 'fixtures'); stageVm(build, args.fixtures, args.output); }
     else if (command === 'configure-vm') {

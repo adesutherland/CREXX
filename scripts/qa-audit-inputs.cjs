@@ -90,7 +90,10 @@ function audit({build,root=source,host=profile(),targets=roots(host),data=graph(
                     missing.set(name,edge.main);
             }
             for (const file of edge.inputs) inspect(file,false);
-            for (const file of deps) inspect(file,true);
+            // qa-actions also uses this field for custom command helpers and
+            // Rexx imports, each checked by content. Audit these as declared
+            // inputs, retaining all native files and every compiler dependency.
+            for (const file of deps) inspect(file,edge.rule !== 'CUSTOM_COMMAND');
         }
         for (const name of names) {
             const edge = edges.get(canonical(name));
