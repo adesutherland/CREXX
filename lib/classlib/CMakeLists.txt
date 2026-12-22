@@ -407,6 +407,9 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} "-DINPUT=${_classlib_native_publish_temp}" "-DOUTPUT=${_classlib_native_publish_image}"
     -P "${CREXX_PUBLISH_SCRIPT}"
   DEPENDS "${_classlib_native_link_image}" "${CREXX_PUBLISH_SCRIPT}"
+    id _keyaccess fs _platform
+    "$<TARGET_FILE:id>" "$<TARGET_FILE:_keyaccess>"
+    "$<TARGET_FILE:fs>" "$<TARGET_FILE:_platform>"
   COMMENT "Publishing native-backed class library image ..."
   VERBATIM
 )
@@ -414,6 +417,7 @@ add_custom_command(
 add_custom_target(classlib_native ALL
   DEPENDS "${_classlib_native_publish_image}"
 )
+add_dependencies(classlib_native library id _keyaccess fs _platform)
 
 if(BUILD_TESTING)
   # SAN-006 also imports KeyDB separately. A restored aggregate skips its

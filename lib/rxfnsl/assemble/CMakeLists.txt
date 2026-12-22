@@ -23,35 +23,76 @@ set(_grammar_rxas "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxas")
 set(_grammar_stamp "${_grammar_rxas}.generation.qa-output")
 set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
   "${_grammar_rxas}.lexer" "${_grammar_rxas}.lexer.manifest" "${_grammar_rxas}.lexer.lock")
-set(_grammar_generate_args
+
+# Share source generation only when the resolved VM producer, L2 generator
+# bytecode, grammar specification and options are identical. Each stage keeps
+# its own output paths, named targets and stage-specific RXAS assembly.
+crexx_resolve_producer(_effective_ll_vm "${_ll_vm}")
+set(_canonical_ll_vm "${_effective_ll_vm}")
+if(_effective_ll_vm STREQUAL "crexx-host-${_ll_vm}")
+  set(_canonical_ll_vm "${_ll_vm}")
+endif()
+file(RELATIVE_PATH _rel_grammar_spec "${CMAKE_SOURCE_DIR}" "${_grammar_spec}")
+string(SHA256 _grammar_contract_hash
+  "vm=${_canonical_ll_vm};bytecode=langtools/bootstrap/L2/rxlang-linked.rxbin;spec=${_rel_grammar_spec};format=rxas;records=compact;limits=dfa.states=16384;reuse_lexer=ON;workers=${CREXX_LEVEL_L_LEXER_WORKERS};fixture=${CREXX_QA_FIXTURE_TREE}")
+string(SUBSTRING "${_grammar_contract_hash}" 0 16 _grammar_contract_id)
+get_property(_recorded_ll_vm GLOBAL PROPERTY "CREXX_RXAS_GRAMMAR_VM_${_grammar_contract_id}")
+if(_recorded_ll_vm AND NOT _recorded_ll_vm STREQUAL "${_effective_ll_vm}")
+  string(SHA256 _stage_vm_hash "${_grammar_contract_hash};actual_vm=${_effective_ll_vm}")
+  string(SUBSTRING "${_stage_vm_hash}" 0 16 _grammar_contract_id)
+endif()
+set_property(GLOBAL PROPERTY "CREXX_RXAS_GRAMMAR_VM_${_grammar_contract_id}" "${_effective_ll_vm}")
+set(_shared_grammar_dir "${CMAKE_BINARY_DIR}/generated/rxas-grammar-${_grammar_contract_id}")
+set(_shared_grammar_rxas "${_shared_grammar_dir}/llrxasgrammar.rxas")
+set(_shared_grammar_stamp "${_shared_grammar_rxas}.generation.qa-output")
+set(_shared_grammar_target "llrxasgrammar_shared_${_grammar_contract_id}")
+set(_shared_generate_args
   -DLEVEL_L_VM=$<TARGET_FILE:${_ll_vm}>
   -DLEVEL_L_BYTECODE=${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin
   -DSPEC=${_grammar_spec}
-  -DOUTPUT=${_grammar_rxas}
+  -DOUTPUT=${_shared_grammar_rxas}
   -DFORMAT=rxas
   -DRECORDS=compact
   -DGENERATOR_LIMITS=dfa.states=16384
   -DREUSE_LEXER=ON
   -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS})
-crexx_add_fixture_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar_rxas}"
-  COMMAND ${CMAKE_COMMAND} ${_grammar_generate_args}
-    -P "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+
+if(NOT TARGET "${_shared_grammar_target}")
+  file(MAKE_DIRECTORY "${_shared_grammar_dir}")
+  crexx_add_fixture_command(OUTPUT "${_shared_grammar_stamp}" BYPRODUCTS "${_shared_grammar_rxas}"
+    COMMAND ${CMAKE_COMMAND} ${_shared_generate_args}
+      -P "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+    COMMAND ${CMAKE_COMMAND} -E touch "${_shared_grammar_stamp}"
+    DEPENDS ${_ll_vm}
+      "${CMAKE_BINARY_DIR}/langtools/bootstrap/verified.stamp"
+      "${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin"
+      "${_grammar_spec}"
+      "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+    VERBATIM)
+  if(CMAKE_GENERATOR MATCHES "^Ninja")
+    add_custom_target("${_shared_grammar_target}" DEPENDS "${_shared_grammar_stamp}" "${_shared_grammar_rxas}")
+  else()
+    add_custom_target("${_shared_grammar_target}"
+      COMMAND ${CMAKE_COMMAND} ${_shared_generate_args}
+        -P "${CMAKE_SOURCE_DIR}/langtools/cmake/ensure-generated.cmake"
+      DEPENDS "${_shared_grammar_stamp}" VERBATIM)
+  endif()
+  add_dependencies("${_shared_grammar_target}" rxlang_bootstrap)
+endif()
+
+add_custom_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar_rxas}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_grammar_rxas}" "${_grammar_rxas}"
   COMMAND ${CMAKE_COMMAND} -E touch "${_grammar_stamp}"
-  DEPENDS ${_ll_vm}
-    "${CMAKE_BINARY_DIR}/langtools/bootstrap/verified.stamp"
-    "${CMAKE_BINARY_DIR}/langtools/bootstrap/L2/rxlang-linked.rxbin"
-    "${_grammar_spec}"
-    "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
+  DEPENDS "${_shared_grammar_target}" "${_shared_grammar_stamp}" "${_shared_grammar_rxas}"
   VERBATIM)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
-  add_custom_target(${_stage_prefix}llrxasgrammar_source DEPENDS "${_grammar_stamp}")
+  add_custom_target(${_stage_prefix}llrxasgrammar_source DEPENDS "${_grammar_stamp}" "${_grammar_rxas}")
 else()
   add_custom_target(${_stage_prefix}llrxasgrammar_source
-    COMMAND ${CMAKE_COMMAND} ${_grammar_generate_args}
-      -P "${CMAKE_SOURCE_DIR}/langtools/cmake/ensure-generated.cmake"
-    DEPENDS "${_grammar_stamp}" VERBATIM)
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_shared_grammar_rxas}" "${_grammar_rxas}"
+    DEPENDS "${_shared_grammar_target}" "${_grammar_stamp}" VERBATIM)
 endif()
-add_dependencies(${_stage_prefix}llrxasgrammar_source rxlang_bootstrap)
+add_dependencies(${_stage_prefix}llrxasgrammar_source rxlang_bootstrap "${_shared_grammar_target}")
 
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)

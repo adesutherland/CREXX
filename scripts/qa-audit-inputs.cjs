@@ -27,21 +27,37 @@ function roots(host) {
         vm:[...executables(host==='windows-msvc'?['rxbvm']:['rxbvm','rxtvm']),archive('rxvml')],
         bootstrap:[...executables(tools.bootstrap),'rxfs.rxplugin'],
         native:['rxsqlite.rxplugin','rxvector.rxplugin','rxglobalv.rxplugin'],
-        'toolchain-g0':[...executables(tools['toolchain-g0']),'library.rxbin','rxcexits.rxbin'],
-        libraries:['rxfnsg.rxbin','rxfnsc.rxbin','classlib.rxbin'],
+        'toolchain-g0':executables(tools['toolchain-g0']),
+        libraries:['library.rxbin','rxcexits.rxbin','rxfnsg.rxbin','rxfnsc.rxbin','classlib.rxbin'],
         // The native G0 prerequisites exist in ordinary production trees.
         'compiler-g0':[...executables(['rxc','rxbvm','rxas-boot']),'rxfs.rxplugin']
     };
     return Object.fromEntries(Object.entries(result).map(([kind,names])=>[kind,names.map(n=>'bin/'+n)]));
 }
 
+function realPath(target) {
+    const resolved = path.resolve(target);
+    const trail = [];
+    let current = resolved;
+    while (!fs.existsSync(current)) {
+        const parent = path.dirname(current);
+        if (parent === current) return resolved;
+        trail.unshift(path.basename(current));
+        current = parent;
+    }
+    const physical = fs.realpathSync.native(current);
+    return trail.length ? path.join(physical, ...trail) : physical;
+}
+
 function audit({build,root=source,host=profile(),targets=roots(host),data=graph(build),
                 imported={},owners=groups,sourcesOnly=false}) {
+    const physicalRoot = realPath(root);
+    const physicalBuild = realPath(build);
     const edges = new Map(), headers = new Map();
-    const relative = file => slash(path.relative(build,path.resolve(build,file)));
+    const relative = file => slash(path.relative(physicalBuild,realPath(path.resolve(physicalBuild,file))));
     for (const [name,edge] of data.edges) edges.set(canonical(relative(name)),edge);
-    for (const [name,action] of Object.entries(imported)) headers.set(canonical(name),action.headers);
-    for (const [name,files] of data.headers) headers.set(canonical(name),files);
+    for (const [name,action] of Object.entries(imported)) headers.set(canonical(relative(name)),action.headers);
+    for (const [name,files] of data.headers) headers.set(canonical(relative(name)),files);
     const errors = new Set();
     const results = {};
     for (const [kind,names] of Object.entries(targets)) {
@@ -50,10 +66,10 @@ function audit({build,root=source,host=profile(),targets=roots(host),data=graph(
         function visit(edge) {
             if (visited.has(edge)) return;
             visited.add(edge);
-            const deps = sourcesOnly ? [] : headers.get(canonical(edge.main)) || [];
+            const deps = sourcesOnly ? [] : headers.get(canonical(relative(edge.main))) || [];
             function inspect(input,implicit) {
-                const file = path.resolve(build,input);
-                const local = relative(input);
+                const file = realPath(path.resolve(physicalBuild,input));
+                const local = slash(path.relative(physicalBuild,file));
                 const producer = edges.get(canonical(local));
                 if (producer) {
                     visit(producer);
@@ -62,10 +78,8 @@ function audit({build,root=source,host=profile(),targets=roots(host),data=graph(
                 // CMake-generated headers and SDK headers belong to the
                 // action cache. Only source-tree inputs have package owners.
                 if (below(local)) return;
-                let name = slash(path.relative(root,file));
+                const name = slash(path.relative(physicalRoot,file));
                 if (!below(name) || (!implicit && !nativeFile.test(name))) return;
-                if (process.platform === 'win32' && fs.existsSync(file))
-                    name = slash(path.relative(root,fs.realpathSync.native(file)));
                 (implicit ? observed : sources).add(name);
                 const mapped = owners(name);
                 if (![...mapped].some(owner=>closure.has(owner)))

@@ -19,7 +19,7 @@ function allowed(list,e=env){
   if(e.GITHUB_EVENT_NAME==='push')return true
   if(e.GITHUB_EVENT_NAME!=='workflow_dispatch')return false
   const lane=JSON.parse(fs.readFileSync(e.GITHUB_EVENT_PATH)).inputs?.lane
-  return lane==='qa-bootstrap'?list.join(' ')==='bootstrap-tools':
+  return lane==='qa-bootstrap'?list.length>0&&list.every(k=>['bootstrap-tools','bootstrap-library'].includes(k)):
     ['qa-generations','qa-generations-fresh'].includes(lane)&&list.every(k=>generations.includes(k))
 }
 function verify(file,commit){
@@ -27,7 +27,7 @@ function verify(file,commit){
   command('gh',['attestation','verify',file,'--repo',repo,'--signer-workflow',repo+'/.github/workflows/build.yml',
     '--source-ref','refs/heads/develop',...(commit?['--source-digest',commit]:[])])
 }
-function exchange(kind,profile,dir,work,publish){
+function exchange(kind,profile,dir,work,publish,used={}){
   const pin=pinFor(profile,kind)
   const repo=env.GITHUB_REPOSITORY
   const image='ghcr.io/'+repo.toLowerCase()+'/qa-'+kind
@@ -47,9 +47,11 @@ function exchange(kind,profile,dir,work,publish){
     id=command('oras',['resolve',tag])
   }
   if(!/^sha256:[a-f0-9]{64}$/.test(id))throw Error('invalid digest')
+  // Even an interrupted verification may have read the version. Protect it.
+  used[kind]=id
   command('oras',['pull',image+'@'+id,'--output',work])
   const local=path.join(work,name)
-  const candidate=publish&&env.CREXX_QA_SEED_MODE==='candidate'&&['bootstrap-tools','compiler-g0'].includes(kind)
+  const candidate=publish&&env.CREXX_QA_SEED_MODE==='candidate'&&['bootstrap-tools','bootstrap-library','compiler-g0'].includes(kind)
   verify(local,(sent||candidate)?env.GITHUB_SHA:pin?.commit)
   if((sent||candidate)&&digest(file)!==digest(local))throw Error('readback differs')
   unpack(kind,local,publish?path.join(work,'check'):path.join(dir,kind),publish)
@@ -63,11 +65,12 @@ function main(){
   const dir=path.resolve(env.DESTINATION)
   if(!publish)fs.mkdirSync(dir)
   const temp=fs.mkdtempSync(path.join(env.RUNNER_TEMP,'qa-oci-'))
+  const used={}
   try{
     env.DOCKER_CONFIG=path.join(temp,'docker')
     fs.mkdirSync(env.DOCKER_CONFIG)
     let parser='disabled'
-    if(!(list.join(' ')==='bootstrap-tools'&&env.CREXX_QA_SEED_MODE==='candidate')&&!profile.startsWith('windows-')&&!list.every(k=>generations.includes(k))){
+    if(!(list.every(k=>['bootstrap-tools','bootstrap-library'].includes(k))&&env.CREXX_QA_SEED_MODE==='candidate')&&!profile.startsWith('windows-')&&!list.every(k=>generations.includes(k))){
       parser=publish?fs.readFileSync(path.join(dir,'parser-revision'),'utf8').trim():
         env.REQUESTED_PARSER||env.CREXX_QA_DSL_REVISION||command('git',['ls-remote',
           'https://github.com/adesutherland/DSL-Syntax-Highlighter.git','refs/heads/develop']).split(/\s/)[0]
@@ -83,7 +86,7 @@ function main(){
       let message
       try{
         if(!ready)throw Error('registry unavailable')
-        const {state,id,tag}=exchange(kind,profile,dir,path.join(temp,kind),publish)
+        const {state,id,tag}=exchange(kind,profile,dir,path.join(temp,kind),publish,used)
         results[state].push(kind)
         digests[kind]=id
         message=state+' '+tag+' at '+id
@@ -98,9 +101,15 @@ function main(){
       results.hit.length===list.length?'hit':results.hit.length?'partial':'miss',
       hits:results.hit.join(' '),path:results.hit.length?dir.replaceAll('\\','/'):'',
       published:results.published.join(' '),unchanged:results.unchanged.join(' '),parser,
-      digests:JSON.stringify(digests),seed:(list.includes('bootstrap-tools')&&pinFor(profile,'bootstrap-tools')?.digest)||'unselected'}
+      digests:JSON.stringify(digests),seed:(['bootstrap-tools','bootstrap-library'].filter(k=>list.includes(k))
+        .map(k=>pinFor(profile,k)?.digest).filter(Boolean).join(' '))||'unselected'}
     for(const [key,value] of Object.entries(output))fs.appendFileSync(env.GITHUB_OUTPUT,key+'='+value+'\n')
-  }finally{fs.rmSync(temp,{recursive:true})}
+  }finally{
+    // One record per exchange, including a complete miss. A missing record
+    // prevents cleanup. No registry write permission is needed in readers.
+    console.log('CREXX_QA_USE_V1 '+JSON.stringify({profile,publish,used}))
+    fs.rmSync(temp,{recursive:true})
+  }
 }
 if(require.main===module)main()
 module.exports={allowed,exchange}

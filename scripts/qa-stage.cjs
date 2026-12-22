@@ -1,7 +1,7 @@
 'use strict';
 
 // Split the exercised installation into independently restorable inputs.
-// The seed overlay is never used as a current distribution executable.
+// The seed overlays are never used as current distribution executables.
 const fs = require('node:fs');
 const os = require('node:os');
 const {basename, dirname, join, parse, resolve} = require('node:path');
@@ -15,7 +15,7 @@ const fixtures = require('./qa-fixtures.cjs');
 const seed = require('./qa-seed.cjs');
 
 const BASE = ['boot-runtime', 'public-rxc', 'vm', 'bootstrap'];
-const HOST = [...BASE, 'toolchain-g0', 'product'];
+const HOST = [...BASE, 'toolchain-g0', 'libraries', 'product'];
 const {G_MEMBERS} = fixtures;
 const B_COMMAND = 'langtools/stage1-levelb/rxc-b-linked.rxbin';
 const C_COMMAND = 'langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin';
@@ -45,8 +45,8 @@ function hostKind(relative) {
     if (name === 'rxc') return 'public-rxc';
     if (['rxc-boot', 'rxas-boot'].includes(name)) return 'boot-runtime';
     if (['rxbvm', 'rxtvm'].includes(name) || /^(lib)?rxvm_jit_orc\./.test(name)) return 'vm';
-    if (['rxc-b', 'rxas', 'rxlink', 'rxdas', 'rxlang', 'crexx-contract',
-         'library.rxbin', 'rxcexits.rxbin'].includes(name)) return 'toolchain-g0';
+    if (['rxc-b', 'rxas', 'rxlink', 'rxdas', 'rxlang', 'crexx-contract'].includes(name)) return 'toolchain-g0';
+    if (['library.rxbin', 'rxcexits.rxbin'].includes(name)) return 'libraries';
     if (['rxc-c', 'rxpp', 'rxvme', 'rxbvme'].includes(name) || name.endsWith('.rexx')) return 'product';
     return 'bootstrap';
 }
@@ -54,8 +54,7 @@ function hostKind(relative) {
 function installedKind(relative) {
     const name = basename(relative).replace(/\.exe$/, '');
     if (/^librxstdlib_forge.*\.a$/.test(name)) return 'forge';
-    if (name.endsWith('.rxbin'))
-        return /^(rxfnsl.*|rxlanglib|llbcompiler)\.rxbin$/.test(name) ? 'toolchain-g0' : 'libraries';
+    if (name.endsWith('.rxbin')) return 'libraries';
     // The provider directory can also contain a private copy of librxbin.
     if (dirname(relative) === 'bin') {
         const lib = /^(?:lib)?(.+)\.(?:a|lib)$/.exec(name)?.[1];
@@ -116,16 +115,29 @@ function proveIsa(build, parts, hits, packages) {
     }
 }
 
-function levelLMembers(build, dest) {
+function stage0LevelLMembers(build, dest) {
+    const retain = name => copy(join(build, name), join(dest, name));
+    for (const name of list(join(build, 'stage0/rxfnsl/rexx')).filter(n => /^ll.*\.rxbin$/.test(n))) {
+        retain('stage0/rxfnsl/rexx/' + name);
+        retain('stage0/rxfnsl/rexx/' + name.replace(/\.rxbin$/, '.rxas'));
+    }
+}
+
+function productLevelLMembers(build, dest) {
     const retain = name => copy(join(build, name), join(dest, name));
     for (const kind of ['rexx', 'rxas']) retain('lib/rxfnsb/' + kind + '/library-' + kind + '.rxbin');
-    for (const path of ['stage0/rxfnsl/rexx', 'lib/rxfnsl/rexx', 'lib/rxfnsl/analysis',
+    for (const path of ['lib/rxfnsl/rexx', 'lib/rxfnsl/analysis',
                          'lib/rxfnsl/rxas', 'lib/rxfnsl/assemble', 'lib/rxfnsl/execute']) {
-        for (const name of list(join(build, path)).filter(name => /^ll.*\.rxbin$/.test(name))) {
+        for (const name of list(join(build, path)).filter(n => /^ll.*\.rxbin$/.test(n))) {
             retain(path + '/' + name);
             if (path.endsWith('/rexx')) retain(path + '/' + name.replace(/\.rxbin$/, '.rxas'));
         }
     }
+}
+
+function levelLMembers(build, dest) {
+    stage0LevelLMembers(build, dest);
+    productLevelLMembers(build, dest);
 }
 
 function partition(build, core, installed, parts, hits, packages) {
@@ -153,19 +165,34 @@ function partition(build, core, installed, parts, hits, packages) {
         const name = 'bin/' + rel;
         if (!Object.hasOwn(members[hostKind(name)], name)) copy(join(core, name), join(parts, installedKind(name), name));
     }
+    if (!hits.has('bootstrap-library')) {
+        const root = join(parts, 'bootstrap-library');
+        const libFiles = {};
+        for (const rel of seed.BOOTSTRAP_LIBRARY_FILES) {
+            copy(join(build, rel), join(root, rel));
+            libFiles[rel] = digest(join(root, rel));
+        }
+        write(join(root, 'bootstrap-library.json'), {
+            schema: 1,
+            compatibility: seed.compatibility(profile(), 'bootstrap-library'),
+            files: libFiles
+        });
+    }
     if (!hits.has('libraries')) {
-        // Preserve exactly the outputs declared by the Level G controller.
+        // Preserve product Level B/L intermediate members and Level G/C outputs.
+        const libRoot = join(parts, 'libraries');
+        productLevelLMembers(build, libRoot);
         for (const name of [...fixtures.gMembers(), C_COMMAND])
-            copy(join(build, name), join(parts, 'libraries', name));
+            copy(join(build, name), join(libRoot, name));
     }
     if (!hits.has('toolchain-g0')) {
         const root = join(parts, 'toolchain-g0');
-        for (const name of ['library', 'rxfnsl', 'rxfnsl-rxas', 'rxfnsl-rxas-assemble', 'rxfnsl-analysis']) {
+        for (const name of ['rxfnsl', 'rxfnsl-rxas', 'rxfnsl-rxas-assemble', 'rxfnsl-analysis']) {
             const rel = 'stage0/bin/' + name + '.rxbin';
             copy(join(build, rel), join(root, rel));
         }
         copy(join(build, B_COMMAND), join(root, B_COMMAND));
-        levelLMembers(build, root);
+        stage0LevelLMembers(build, root);
         for (const step of ['L1', 'L2']) copy(join(build, 'langtools/bootstrap', step, 'llsyntax.rxas'),
             join(root, step, 'llsyntax.rxas'));
     }
@@ -186,6 +213,14 @@ function partition(build, core, installed, parts, hits, packages) {
     proveIsa(build, parts, hits, packages);
 }
 
+function locateLibraryImage(packages, name) {
+    const inLibraries = join(packages, 'libraries', name);
+    if (fs.existsSync(inLibraries)) return {file: inLibraries, owner: 'libraries'};
+    const inLegacyToolchain = join(packages, 'toolchain-g0', name);
+    if (fs.existsSync(inLegacyToolchain)) return {file: inLegacyToolchain, owner: 'toolchain-g0'};
+    throw Error('missing library image ' + name);
+}
+
 function verifyFixtureLibraries(packages, present) {
     if (![...BASE, 'toolchain-g0', 'libraries'].every(kind => present.has(kind)))
         throw Error('incomplete VM provider inputs');
@@ -195,9 +230,10 @@ function verifyFixtureLibraries(packages, present) {
         !equal(record.files, fixtures.hashes(root, fixtures.files))) throw Error('incompatible fixture files');
     const expected = {};
     for (const name of fixtures.libraries) {
-        const host = hostKind(name) === 'toolchain-g0';
-        expected[name] = digest(join(packages, host ? 'toolchain-g0' : 'libraries', name));
-        if (host && expected[name] !== record.files[name]) throw Error('incompatible fixture ' + name);
+        const located = locateLibraryImage(packages, name);
+        expected[name] = digest(located.file);
+        if (['bin/library.rxbin', 'bin/rxcexits.rxbin'].includes(name) && expected[name] !== record.files[name])
+            throw Error('incompatible fixture ' + name);
     }
     if (!equal(record.libraries, expected)) throw Error('incompatible fixture library inventory');
 }
@@ -217,13 +253,29 @@ function usablePackages(packages, required = false) {
     return present;
 }
 
+function mergeTree(src, dest) {
+    for (const rel of files(src)) {
+        const target = join(dest, rel);
+        if (!fs.existsSync(target)) copy(join(src, rel), target);
+    }
+}
+
 function compose(packages, output, required = false, digests = process.env.QA_DIGESTS) {
     const present = usablePackages(packages, required);
     const have = (...names) => names.every(k => present.has(k));
     fresh(output);
     const restored = typeof digests === 'string' ? JSON.parse(digests || '{}') : digests;
-    if (restored?.['bootstrap-tools'] || (restored && have('bootstrap-tools')))
-        seed.stage({profile: profile(), kind: 'bootstrap-tools', packages, output, digests});
+    for (const seedKind of ['bootstrap-tools', 'bootstrap-library']) {
+        const hasPin = Boolean(seed.pinFor(profile(), seedKind));
+        if (hasPin || restored?.[seedKind] || (restored && have(seedKind))) {
+            seed.stage({profile: profile(), kind: seedKind, packages, output, digests: restored || {[seedKind]: 'sha256:' + '0'.repeat(64)}});
+        } else if (have(seedKind)) {
+            tree(join(packages, seedKind), join(output, seedKind));
+        }
+    }
+    if (dir(join(output, 'bootstrap-library/stage0'))) {
+        mergeTree(join(output, 'bootstrap-library/stage0'), join(output, 'stage0'));
+    }
     for (const kind of ['dependencies', 'forge', 'fixtures', 'foundation', 'native', ...BASE])
         if (present.has(kind)) tree(join(packages, kind), join(output, kind));
     if (!have(...BASE)) return present;
@@ -231,15 +283,28 @@ function compose(packages, output, required = false, digests = process.env.QA_DI
     const layers = [...BASE];
     let format = 3;
     if (present.has('toolchain-g0')) {
-        format = 2;
         layers.push('toolchain-g0');
         const root = join(packages, 'toolchain-g0');
         if (digest(join(root, 'L1/llsyntax.rxas')) !== digest(join(root, 'L2/llsyntax.rxas')))
             throw Error('Level L generator failed to converge');
         copy(join(root, B_COMMAND), join(output, B_COMMAND));
         for (const rel of ['stage0', 'lib/rxfnsb', 'lib/rxfnsl'])
-            if (dir(join(root, rel))) tree(join(root, rel), join(output, rel));
-        if (present.has('product')) {
+            if (dir(join(root, rel))) mergeTree(join(root, rel), join(output, rel));
+
+        const g0Host = read(join(root, 'host.json'));
+        const legacyBundledRuntime = Object.hasOwn(g0Host.files || {}, 'bin/library.rxbin');
+        const hasLibrariesHost = present.has('libraries') && fs.existsSync(join(packages, 'libraries/host.json'));
+        if (hasLibrariesHost) {
+            layers.push('libraries');
+            format = 2;
+        } else if (legacyBundledRuntime) {
+            format = 2;
+        } else {
+            // FORMAT=4 exposes the Stage-1 compilers without stale library/exit
+            // runtime images so edited product libraries rebuild cleanly.
+            format = 4;
+        }
+        if ((format === 2) && present.has('product')) {
             format = 1;
             layers.push('product');
         }
@@ -256,7 +321,9 @@ function compose(packages, output, required = false, digests = process.env.QA_DI
         for (const [name, sha] of Object.entries(manifest.files)) {
             pkg.safe(name, seen);
             const src = join(root, name);
-            if (!name.startsWith('bin/') || !fs.lstatSync(src).isFile() || hostKind(name) !== kind || digest(src) !== sha)
+            const expectedOwner = hostKind(name);
+            const validOwner = expectedOwner === kind || (kind === 'toolchain-g0' && expectedOwner === 'libraries');
+            if (!name.startsWith('bin/') || !fs.lstatSync(src).isFile() || !validOwner || digest(src) !== sha)
                 throw Error('invalid bootstrap entry ' + name);
             copy(src, join(host, name));
             hashes[name] = sha;
@@ -266,22 +333,29 @@ function compose(packages, output, required = false, digests = process.env.QA_DI
     fs.writeFileSync(join(host, 'bootstrap.manifest'), ['FORMAT=' + format, ...header.slice(1), ...lines, ''].join('\n'));
     if (format === 3) return present;
     if (have('libraries')) {
-        copy(join(packages, 'libraries', C_COMMAND), join(output, C_COMMAND));
-        if (dir(join(packages, 'libraries', G_MEMBERS)))
-            tree(join(packages, 'libraries', G_MEMBERS), join(output, G_MEMBERS));
-        const full = have('product', 'native', 'foundation', 'forge');
+        const libPkg = join(packages, 'libraries');
+        for (const rel of ['lib/rxfnsb', 'lib/rxfnsl'])
+            if (dir(join(libPkg, rel))) mergeTree(join(libPkg, rel), join(output, rel));
+        copy(join(libPkg, C_COMMAND), join(output, C_COMMAND));
+        if (dir(join(libPkg, G_MEMBERS)))
+            tree(join(libPkg, G_MEMBERS), join(output, G_MEMBERS));
+        const full = format === 1 && have('product', 'native', 'foundation', 'forge');
         const prefix = join(output, full ? 'product' : 'libraries');
         if (full) tree(join(packages, 'product', 'examples'), join(prefix, 'examples'));
-        for (const kind of [...layers, 'libraries', ...(full ? ['foundation', 'native', 'forge'] : [])]) {
+        const binKinds = new Set([...layers, 'libraries', ...(full ? ['foundation', 'native', 'forge'] : [])]);
+        for (const kind of binKinds) {
             const bin = join(packages, kind, 'bin');
-            for (const name of files(bin)) copy(join(bin, name), join(prefix, 'bin', name));
+            for (const name of files(bin)) {
+                const dst = join(prefix, 'bin', name);
+                if (!fs.existsSync(dst)) copy(join(bin, name), dst);
+            }
         }
     }
     if (required) {
         for (const [name, option] of [['lemon', '-x'], ['re2c', '--version']])
             execFileSync(join(output, 'dependencies/bin', name + EXE), [option], {stdio: 'inherit'});
-        for (const [dir, option] of [[host, '--bootstrap'], [join(output, 'product'), '--books-only']])
-            execFileSync(process.execPath, [join(__dirname, 'qa-installed.cjs'), dir, option], {stdio: 'inherit'});
+        for (const [dirPath, option] of [[host, '--bootstrap'], [join(output, 'product'), '--books-only']])
+            execFileSync(process.execPath, [join(__dirname, 'qa-installed.cjs'), dirPath, option], {stdio: 'inherit'});
         console.log('Verified restored packages and consumers:', kinds().join(' '));
     }
     return present;
@@ -319,6 +393,8 @@ function collect(build, core, output, packages) {
         if (built.includes('fixtures')) fixtures.collect(build, join(parts, 'fixtures'));
         if (built.includes('bootstrap-tools'))
             seed.exportPair({profile: profile(), kind: 'bootstrap-tools', build, output, installed});
+        if (built.includes('bootstrap-library'))
+            seed.exportPair({profile: profile(), kind: 'bootstrap-library', build, output});
         for (const kind of kinds()) {
             const dest = join(restored, kind);
             if (hits.has(kind)) {
@@ -326,7 +402,7 @@ function collect(build, core, output, packages) {
                 continue;
             }
             const archive = join(output, kind + '.tar.gz');
-            if (kind !== 'bootstrap-tools') pkg.pack(kind, archive, join(parts, kind));
+            if (!['bootstrap-tools', 'bootstrap-library'].includes(kind)) pkg.pack(kind, archive, join(parts, kind));
             pkg.unpack(kind, archive, dest);
         }
         compose(restored, join(work, 'test'), true);
@@ -334,7 +410,8 @@ function collect(build, core, output, packages) {
 }
 
 module.exports = {hostKind, installedKind, compose, partition, collect, reportHits, levelLMembers,
-    usablePackages, proveIsa, verifyFixtureLibraries, B_COMMAND, C_COMMAND, G_MEMBERS};
+    stage0LevelLMembers, productLevelLMembers, usablePackages, proveIsa, verifyFixtureLibraries,
+    B_COMMAND, C_COMMAND, G_MEMBERS};
 if (require.main === module) {
     const action = process.argv[2];
     const {values} = parseArgs({args: process.argv.slice(3), options: {output: {type: 'string'},

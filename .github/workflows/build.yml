@@ -29,7 +29,7 @@ on:
         description: Target closure for qa-component
         type: choice
         default: foundation
-        options: [dependencies, foundation, boot-runtime, bootstrap-tools, public-rxc, vm, bootstrap, toolchain-g0, libraries, native, forge, product, fixtures]
+        options: [dependencies, foundation, boot-runtime, bootstrap-tools, bootstrap-library, public-rxc, vm, bootstrap, toolchain-g0, libraries, native, forge, product, fixtures]
       mode:
         description: Plan, restore available inputs, build clean from source or require packages
         type: choice
@@ -1697,7 +1697,7 @@ jobs:
         id: tools
         with:
           profile: linux-x86_64
-          kind: dependencies foundation boot-runtime bootstrap-tools public-rxc vm bootstrap toolchain-g0 product
+          kind: dependencies foundation boot-runtime bootstrap-tools bootstrap-library public-rxc vm bootstrap toolchain-g0 libraries product
           token: ${{ github.token }}
 
       - name: Configure Debug parity build
@@ -1789,7 +1789,7 @@ jobs:
           operation: publish
           profile: ${{ env.PROFILE }}
           kind: >-
-            ${{ github.event_name == 'push' && 'auto' || inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' ||
+            ${{ github.event_name == 'push' && 'auto' || inputs.lane == 'qa-bootstrap' && 'bootstrap-tools bootstrap-library' ||
               (env.PROFILE == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
           destination: ${{ github.workspace }}/qa-inputs
           token: ${{ github.token }}
@@ -1820,19 +1820,44 @@ jobs:
           key: native-v1-${{ env.PROFILE }}-${{ github.sha }}
           path: qa-native
           enableCrossOsArchive: true
-      - name: Propose a seed after readback without changing the approved seed
+      - name: Propose seed candidates after readback without changing approved seeds
         if: inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap'
+        shell: bash
         env:
-          KIND: ${{ inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' || 'compiler-g0' }}
+          LANE: ${{ inputs.lane }}
           DIGESTS: ${{ steps.published.outputs.digests }}
           CREXX_QA_PROFILE: ${{ env.PROFILE }}
           CREXX_QA_DSL_REVISION: ${{ steps.published.outputs.parser }}
-        run: node scripts/qa-seed.cjs candidate --kind "$KIND" --profile "$PROFILE" --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidate.json"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/seed-candidates"
+          if [ "$LANE" = "qa-bootstrap" ]; then
+            kinds=(bootstrap-tools bootstrap-library)
+          else
+            kinds=(compiler-g0)
+          fi
+          for kind in "${kinds[@]}"; do
+            mkdir -p "$RUNNER_TEMP/seed-candidates/$kind"
+            node scripts/qa-seed.cjs candidate --kind "$kind" --profile "$PROFILE" \
+              --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidates/$kind/seed-candidate.json"
+          done
       - uses: actions/upload-artifact@v7
-        if: inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap'
+        if: inputs.lane == 'qa-generations-fresh'
         with:
-          name: seed-candidate-${{ inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' || 'compiler-g0' }}-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/seed-candidate.json
+          name: seed-candidate-compiler-g0-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/compiler-g0/seed-candidate.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.lane == 'qa-bootstrap'
+        with:
+          name: seed-candidate-bootstrap-tools-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/bootstrap-tools/seed-candidate.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.lane == 'qa-bootstrap'
+        with:
+          name: seed-candidate-bootstrap-library-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/bootstrap-library/seed-candidate.json
           if-no-files-found: error
 
   generations-mac-arm:
@@ -2346,6 +2371,8 @@ jobs:
 
   dev-snapshot:
     name: Publish Dev Snapshot
+    outputs:
+      previous: ${{ steps.snapshot.outputs.previous }}
     runs-on: ubuntu-24.04
     needs:
       - core-linux
@@ -2486,6 +2513,7 @@ jobs:
           echo "DEV_SNAPSHOT_NOTES_PATH=$notes_file" >> "$GITHUB_ENV"
 
       - name: Publish dev snapshot release
+        id: snapshot
         if: steps.publish_target.outputs.should_publish == 'true'
         shell: bash
         env:
@@ -2497,3 +2525,28 @@ jobs:
 
           asset_dir="${{ runner.temp }}/dev-snapshot-assets"
           node scripts/publish-snapshot.cjs publish "$asset_dir" "$DEV_SNAPSHOT_NOTES_PATH"
+
+  qa-retention:
+    name: Retire unused QA package versions
+    needs: [dev-snapshot, portable-save]
+    if: >-
+      !cancelled() && github.repository == 'adesutherland/CREXX' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      needs.dev-snapshot.result == 'success' && needs.portable-save.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Protect active, current, rollback and recently used versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_PREVIOUS_SNAPSHOT: ${{ needs.dev-snapshot.outputs.previous }}
+        run: node scripts/qa-retention.cjs --apply

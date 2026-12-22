@@ -1,5 +1,46 @@
 cmake_minimum_required(VERSION 3.24)
 
+if(CREXX_BOOTSTRAP_PRODUCERS AND CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release" AND
+   NOT CREXX_QA_FIXTURE_TREE AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES AND
+   EXISTS "${CREXX_QA_IMPORT}/bootstrap-library/stage0/bin/library.rxbin")
+    set(_boot_lib_root "${CREXX_QA_IMPORT}/bootstrap-library")
+    set(_rexx_out "${CMAKE_CURRENT_BINARY_DIR}/rexx/library-rexx.rxbin")
+    set(_rxas_out "${CMAKE_CURRENT_BINARY_DIR}/rxas/library-rxas.rxbin")
+    set(_unlinked "${CMAKE_CURRENT_BINARY_DIR}/stage0/library.rxbin")
+    set(_reverse_rxas "${CMAKE_CURRENT_BINARY_DIR}/rexx/reverse.rxas")
+    set(_length_rxas "${CMAKE_CURRENT_BINARY_DIR}/rexx/length.rxas")
+    add_custom_command(OUTPUT "${_rexx_out}" BYPRODUCTS "${_reverse_rxas}" "${_length_rxas}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/rexx"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/rxfnsb/rexx/library-rexx.rxbin" "${_rexx_out}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/rxfnsb/rexx/reverse.rxas" "${_reverse_rxas}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/rxfnsb/rexx/length.rxas" "${_length_rxas}"
+            DEPENDS "${_boot_lib_root}/stage0/rxfnsb/rexx/library-rexx.rxbin"
+                    "${_boot_lib_root}/stage0/rxfnsb/rexx/reverse.rxas"
+                    "${_boot_lib_root}/stage0/rxfnsb/rexx/length.rxas"
+            COMMENT "Reusing verified bootstrap-library rexx archive" VERBATIM)
+    add_custom_target(${_stage_prefix}library-rexx DEPENDS "${_rexx_out}")
+    add_custom_command(OUTPUT "${_rxas_out}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/rxas"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/rxfnsb/rxas/library-rxas.rxbin" "${_rxas_out}"
+            DEPENDS "${_boot_lib_root}/stage0/rxfnsb/rxas/library-rxas.rxbin"
+            COMMENT "Reusing verified bootstrap-library rxas archive" VERBATIM)
+    add_custom_target(${_stage_prefix}library-rxas DEPENDS "${_rxas_out}")
+    add_custom_command(OUTPUT "${_unlinked}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/stage0"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/rxfnsb/stage0/library.rxbin" "${_unlinked}"
+            DEPENDS "${_boot_lib_root}/stage0/rxfnsb/stage0/library.rxbin" ${_stage_prefix}library-rexx ${_stage_prefix}library-rxas
+            COMMENT "Reusing verified unlinked bootstrap-library" VERBATIM)
+    add_custom_target(library-unlinked DEPENDS "${_unlinked}")
+    set_property(TARGET library-unlinked PROPERTY CREXX_SEED_INPUTS "${_unlinked}")
+    add_custom_command(OUTPUT "${_stage_bin}/library.rxbin"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_stage_bin}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_boot_lib_root}/stage0/bin/library.rxbin" "${_stage_bin}/library.rxbin"
+            DEPENDS "${_boot_lib_root}/stage0/bin/library.rxbin" library-unlinked
+            COMMENT "Reusing verified stage-0 bootstrap-library" VERBATIM)
+    add_custom_target(${_stage_prefix}library ALL DEPENDS "${_stage_bin}/library.rxbin")
+    return()
+endif()
+
 crexx_add_staged_subdirectory(rexx)
 crexx_add_staged_subdirectory(rxas)
 # add_subdirectory(native)

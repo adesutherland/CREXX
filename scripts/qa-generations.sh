@@ -37,17 +37,19 @@ prepare_build() {
   fi
 }
 if [ "${BOOTSTRAP:-false}" = true ]; then
-  test "$FRESH" = true && test "$KINDS" = bootstrap-tools || exit 1
+  test "$FRESH" = true && test "$KINDS" = "bootstrap-tools bootstrap-library" || exit 1
   prepare_build -DCREXX_BUILD_RESEARCH_COMPILERS=OFF
-  cmake --build "$build" --target stage-1-toolchain rxlang_bootstrap test_rxc_boot library --parallel 4
+  cmake --build "$build" --target stage-1-toolchain rxlang_bootstrap test_rxc_boot seed_library library-unlinked library --parallel 4
   for name in rxc_boot_regressions rxc_boot_address test_rxas_05_boot_diagnostics rxas_boot_parity; do
     ctest --test-dir "$build" --no-tests=error --output-on-failure -R "^${name}$"
   done
   mkdir "$root/gen-packages"
   echo disabled > "$root/gen-packages/parser-revision"
-  "$NODE_EXE" scripts/qa-seed.cjs export --kind bootstrap-tools --profile "$CREXX_QA_PROFILE" \
-    --build "$build" --output "$root/gen-packages"
-  echo "Stage-0 pair, production Level L convergence and bootstrap consumers passed." >> "$GITHUB_STEP_SUMMARY"
+  for seed_kind in bootstrap-tools bootstrap-library; do
+    "$NODE_EXE" scripts/qa-seed.cjs export --kind "$seed_kind" --profile "$CREXX_QA_PROFILE" \
+      --build "$build" --output "$root/gen-packages"
+  done
+  echo "Stage-0 pair, Stage-0 bootstrap library, production Level L convergence and bootstrap consumers passed." >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
 selected=$("$NODE_EXE" scripts/qa-seed.cjs select --kind compiler-g0 --profile "$CREXX_QA_PROFILE")

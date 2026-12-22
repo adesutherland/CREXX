@@ -64,7 +64,7 @@ function scenario(run, extra) {
     })
 }
 test('successful publication verifies all bytes and preserves unrelated files', () => scenario((host, start) => {
-    start()
+    assert.equal(start(), previous)
     assert.deepEqual(host.read().assets.map(item => item.name).sort(), [...files,'user-file'].sort())
     assert.deepEqual(host.read().metadata, metadata)
     assert.equal(host.read().commit, sha)
