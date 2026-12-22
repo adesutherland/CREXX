@@ -101,11 +101,29 @@ producer build. Keep wider sanitizer and release gates separate.
 ## Recover and hand back
 
 Use `node scripts/steward.cjs diagnose "$push_id"` and
-`gh run view "$run_id" --log-failed` to locate the first failure. Wait
-through slow work and inspect progress. Cancel an owned run with
-`gh run cancel "$run_id"` only on an explicit stop or a confirmed
-superseded run with no needed transfers or active publication. Check the
-terminal state and any publication already in progress before retrying.
+`gh run view "$push_id" --log-failed` to locate the first failure. Check
+progress before acting on a slow job. Preserve runs that can still pass.
+For a confirmed failed build, cancel remaining work early unless needed for
+diagnosis. Account for transfers close to completion. Never interrupt an
+active snapshot replacement. Check terminal state after cancellation.
+
+If only **Publish Dev Snapshot** failed because the GitHub connection
+dropped, check the source SHA, artifact availability and failed job ID.
+When the same candidate still heads `develop`, retry just that job.
+
+```sh
+gh run view "$push_id" --json headSha,jobs \
+  --jq '.headSha, (.jobs[] | select(.conclusion=="failure") | [.databaseId,.name])'
+test "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$sha" &&
+  gh run rerun "$push_id" --job "${job_id:?Set the failed snapshot job ID}"
+```
+
+The [publisher](../../scripts/publish-snapshot.cjs) reads the saved
+transaction before replacing assets. Leave its journal, staged files
+and backups intact. Follow the new attempt and repeat the snapshot
+checks above. Confirm that no `crexx-snapshot-` assets remain and each
+current download matches its release digest. A matching tag alone cannot
+confirm recovery.
 
 Keep strict replay failures open on missing or mismatched inputs. Recover
 through the normal producer and repeat on the verified SHA. Keep the last

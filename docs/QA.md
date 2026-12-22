@@ -165,6 +165,22 @@ targets and eligible inputs before allocating platform runners. Run the
 same plan locally with `node scripts/qa-plan.cjs macos-arm64 foundation plan`.
 Select Linux x64 or Apple Silicon for VM fixtures.
 
+Inspect the [dependency graph](../scripts/qa-plan.cjs) before deciding
+to rebuild. These commands show the declared parents, the selected
+prerequisites for a Windows VM and any reviewed seed versions.
+
+```sh
+node -p "JSON.stringify(require('./scripts/qa-plan.cjs').graph, null, 2)"
+node scripts/qa-plan.cjs windows-mingw vm plan
+node scripts/steward.cjs seeds status
+```
+
+For example, a VM needs the platform foundation and its dependencies.
+The public C compiler depends on the VM. The reverse would make a VM
+check rebuild a compiler unnecessarily. A reviewed, pinned bootstrap
+library ends dependency traversal at its digest. An unselected entry
+still follows its declared sources and prerequisites.
+
 | Mode | Work |
 | --- | --- |
 | `incremental` | Restore available parts of the selected closure. Build missing prerequisites and run the selected targets. |
