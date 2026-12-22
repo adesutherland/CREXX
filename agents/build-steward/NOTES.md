@@ -1,13 +1,123 @@
 # Operating notes
 
-| Operation | Starting point |
-| --- | --- |
-| Build the product | Use the [QA and package guide](../../docs/QA.md) and [README build instructions](../../README.md#build). The `stage-product` target prepares the toolchain. The [stage definitions](../../cmake/CrexxBuildStages.cmake) describe its prerequisites. |
-| Select a correctness check | `qa-smoke` prepares and runs essential, smoke and focused Level L checks. `qa-comprehensive` also covers the comprehensive tier. The [CMake targets](../../CMakeLists.txt) own preparation and CTest selection. |
-| Integrate or promote a revision | Follow the [checkout and release rules](../../AGENTS.md#checkout-branches-and-release-status) and the [Release 1 plan](../../docs/release-1-plan.md). Compare the local and remote tips and match hosted results to the intended commit. |
-| Publish a snapshot or release | The [build workflow](../../.github/workflows/build.yml) publishes the rolling development snapshot after a successful `develop` push build. Creating a version tag starts the release path, which checks the tag against [VERSION](../../VERSION). |
-| Check delivered packages | Use the [installation guide](../../INSTALL-RUN.md), the [versioned release notes](../../docs/releases/) and the [published assets](https://github.com/adesutherland/CREXX/releases). |
-| Verify the four books | Ordinary builds can publish binaries when book generation fails. Check that the run produced `documentation-release-asset` and that the matching release contains all four readable, version-stamped PDFs. The [book build guide](../../docs/BUILDING-DOCS.md) describes the expected filenames and diagnostic logs. |
+## Qualify the develop candidate
+
+Read the [assignment](ROADMAP.md) and its plan. Confirm the checkout window,
+publication authority and who owns each build tree in the Hub. Run the
+commands from the repository root with Node 24. Use the [local build
+instructions](../../README.md#build) for prerequisites.
+
+```sh
+pwd
+git status --short --branch
+git fetch origin develop
+git log --oneline --left-right origin/develop...HEAD
+node scripts/steward.cjs status --offline
+node scripts/steward.cjs seeds status
+```
+
+Reconcile upstream changes and account for local edits. Freeze the agreed
+`develop` commit. Reuse the Debug tree only with matching inputs. Run
+the [product stages](../../cmake/CrexxBuildStages.cmake), smoke and affected
+checks. Resolve any failure before proceeding.
+
+```sh
+sha=$(git rev-parse HEAD)
+node scripts/steward.cjs preflight
+cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build cmake-build-debug --target stage-product --parallel 10
+cmake --build cmake-build-debug --target qa-smoke --parallel 10
+```
+
+## Publish and check the snapshot
+
+Only push an authorised, qualified commit. Confirm the live branch rules
+allow a direct update. Otherwise use the required review path. A normal
+[develop push](../../.github/workflows/build.yml) runs the complete matrix.
+
+```sh
+test "$(git branch --show-current)" = develop && test "$(git rev-parse HEAD)" = "$sha" &&
+  git push origin "${sha}:refs/heads/develop"
+gh run list --branch develop --event push --commit "$sha" \
+  --json workflowName,databaseId,headSha,status,conclusion,url
+```
+
+Check the matching CodeQL push separately. Follow the **Build CREXX** push
+to completion. Missing evidence leaves the check open.
+
+```sh
+push_id=$(gh run list --workflow build.yml --branch develop --event push --commit "$sha" \
+  --json databaseId --jq '.[0].databaseId // empty')
+gh run watch "${push_id:?Wait for the push to appear}" --exit-status
+node scripts/steward.cjs verify-run "$push_id"
+git ls-remote origin refs/heads/develop refs/tags/dev-snapshot 'refs/tags/dev-snapshot^{}'
+gh release view dev-snapshot --json url,body,assets --jq '.url,.body,(.assets[].name)'
+node scripts/steward.cjs verify-books dev-snapshot
+```
+
+Require all five builds, package readbacks and portable consumers, plugin
+checks, optimizer parity, signed cache publication and snapshot success.
+Match the remote branch, tag commit (peeled if annotated), release body and
+run URL to the candidate. Check the [distribution](../../INSTALL-RUN.md)
+against the release checksums. Binaries can publish despite a book failure.
+Use Ghostscript to check all four [books](../../docs/BUILDING-DOCS.md)
+against the published version.
+
+```sh
+version=$(gh release view dev-snapshot --json body --jq .body | awk -F'`' '/^- Version:/ {print $2}')
+books=$(mktemp -d)
+gh release download dev-snapshot --pattern 'CREXX-dev-snapshot-*.pdf' --dir "$books"
+bash scripts/check-doc-pdfs.sh "$books" dev-snapshot "${version:?Set the published build version}"
+```
+
+## Diagnose a component or prove reuse
+
+For a targeted investigation, start with a [component plan](../../docs/QA.md#select-the-work).
+Repeat with `mode=incremental` to build missing inputs or `mode=clean` to
+compare with source. These manual runs leave the snapshot unchanged.
+
+```sh
+gh workflow run build.yml --ref develop -f lane=qa-component \
+  -f host=linux-x86_64 -f component=vm -f mode=plan
+```
+
+For [reuse qualification](../../docs/QA.md#consumers-and-proof), first verify
+that remote `develop` still points to `$sha` and the push succeeded. Use the
+same `push_id` for both dispatches. Follow each returned run ID with
+`gh run watch "$run_id" --exit-status` and check its SHA and job summaries.
+
+```sh
+gh workflow run build.yml --ref develop -f lane=qa-reuse -f source_run="$push_id"
+gh workflow run sanitizers.yml --ref develop -f qualification=vm-only \
+  -f daily_platform=both -f source_ref="$sha" -f source_run="$push_id"
+```
+
+Require all 67 package identities, installed consumers and five fresh
+replays with zero compilations, archive builds, links and bytecode
+generations. Report copies separately. VM-only requires the attested
+suite, fresh Linux ASan/LSan and Apple ARM64 ASan results and no ordinary
+producer build. Keep wider sanitizer and release gates separate.
+
+## Recover and hand back
+
+Use `node scripts/steward.cjs diagnose "$push_id"` and
+`gh run view "$run_id" --log-failed` to locate the first failure. Wait
+through slow work and inspect progress. Cancel an owned run with
+`gh run cancel "$run_id"` only on an explicit stop or a confirmed
+superseded run with no needed transfers or active publication. Check the
+terminal state and any publication already in progress before retrying.
+
+Keep strict replay failures open on missing or mismatched inputs. Recover
+through the normal producer and repeat on the verified SHA. Keep the last
+good snapshot and [reviewed seeds](../../docs/qa-bootstrap.md#review-a-selection).
+For selector issues run
+`gh workflow run build.yml --ref develop -f lane=base -f legacy_full_matrix=true`.
+Separate promotion or tags follow the [release rules](../../AGENTS.md#checkout-branches-and-release-status)
+and [Release 1 plan](../../docs/release-1-plan.md).
+
+Remove only task-created scratch. Recheck branch, upstream and local changes.
+Return the SHA, run links, verified gates, missing evidence, preserved edits
+and next owner to the requester. Confirm handback in the original Hub task.
 
 ## Agent Hub continuity
 

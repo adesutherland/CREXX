@@ -320,20 +320,19 @@ them.
 
 ## Working with prebuilt tools
 
-Ordinary CMake builds use the source tree. For a documentation, application
-or library change you can opt into a verified set of host tools. From the
-checkout, run `node scripts/crexx-dev.cjs fetch-tools` with GitHub CLI access to
-the build packages and ORAS installed. You can also use an existing local
-build with `node scripts/crexx-dev.cjs fetch-tools --from-build <dir>`.
+To work on your own program, put the installed core's `bin` directory on
+your `PATH` and run this in the directory containing your source file.
 
 ```sh
-node scripts/crexx-dev.cjs app-fast --plan
-node scripts/crexx-dev.cjs app-fast --run-tests
-node scripts/crexx-dev.cjs docs
-node scripts/crexx-dev.cjs lib-dev --target rxfnsg
+crexx my-program.crexx
 ```
 
-Use `--offline` with cached tools. To work on the compilers themselves, run
-`node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink`.
-See [developer builds](docs/qa-bootstrap.md#developer-builds) for CMake
-presets, refresh and cleanup.
+Replace the filename with yours. Edit, save and repeat the command. The
+installed tools compile and run your program without rebuilding the
+compiler. This works offline without a cREXX checkout or GitHub account.
+
+If you are changing the cREXX examples, books or Level B and G libraries,
+follow [Developer builds](https://github.com/adesutherland/CREXX/blob/develop/docs/qa-bootstrap.md#developer-builds)
+in a `develop` checkout. Its CMake presets use a separate host cache.
+You can populate it from a compatible local build or bootstrap installation,
+or from matching QA packages when published and accessible to your account.

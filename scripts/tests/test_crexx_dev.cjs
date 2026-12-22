@@ -135,6 +135,32 @@ test('CMakePresets.json lists all four laptop workflows while keeping plain sour
     execFileSync('cmake', ['-S', src, '-B', bld, '-G', 'Ninja'], {stdio: 'pipe'});
 });
 
+test('both laptop prefixes retain the verified MinGW runtime DLL inventory', t => {
+    const root = create();
+    t.after(() => cleanup(root));
+    const cacheRoot = path.join(root, 'cache');
+    // Exercise the install-time inventory extension on every test host.
+    const runTool = (cmd, args, opts) => {
+        const result = execFileSync(cmd, args, opts);
+        if (cmd === 'cmake' && args.includes('-B'))
+            fs.writeFileSync(path.join(args[args.indexOf('-B') + 1], 'mingw.txt'), '1');
+        return result;
+    };
+    const contract = dev.probeHostContract(REPO, {runTool});
+    const dll = 'bin/extra-runtime.dll';
+    assert.ok(!contract.files.includes(dll));
+    const {bundle} = buildSyntheticBootstrapBundle(root, {...contract, files: [...contract.files, dll].sort()});
+    dev.populateHostCacheFromBootstrap(bundle, {cacheRoot, runTool});
+    for (const name of ['current', 'current-stage1']) {
+        const prefix = path.join(cacheRoot, name);
+        assert.deepEqual(fs.readFileSync(path.join(prefix, dll)), fs.readFileSync(path.join(bundle, dll)));
+        assert.ok(dev.verifyBootstrapPrefix(prefix, {contract}).files.includes(dll));
+    }
+    fs.appendFileSync(path.join(bundle, dll), 'corrupted');
+    assert.throws(() => dev.populateHostCacheFromBootstrap(bundle, {cacheRoot, runTool}), /SHA-256 mismatch/);
+    dev.verifyBootstrapPrefix(path.join(cacheRoot, 'current'), {contract});
+});
+
 test('fetch-tools enforces provenance, complete inventory, symlink ban and Host ABI match, and rejects missing/corrupt/partial bundles', t => {
     const root = create();
     t.after(() => cleanup(root));
@@ -473,6 +499,14 @@ test('real repository docs CTest and lib-dev rxfnsg ninja -t commands exclude St
     const listing = execFileSync('ctest', ['--test-dir', app, '-N', '-L', '^qa-applications$'], {encoding: 'utf8'});
     for (const name of ['example_array_formatting', 'example_pprint_exit', 'franz_lotto_surface_opt',
         'text_inspector_core_opt', 'text_inspector_tui_opt']) assert.ok(listing.includes(name), name);
+
+    // Switch the same configured tree to source tools. Imported example
+    // targets no longer exist, so even configuration catches stale bindings.
+    dev.refreshWorkflow({root: REPO, sourceDir: REPO, buildDir: app, fromSource: 'app-fast'});
+    const sourceCache = fs.readFileSync(path.join(app, 'CMakeCache.txt'), 'utf8');
+    assert.doesNotMatch(sourceCache, /^CREXX_EXAMPLE_HOST_TOOLS:[^=]+=ON$/m);
+    assert.doesNotMatch(sourceCache, /^CREXX_(?:BOOTSTRAP_DIR|QA_IMPORT):[^=]+=.+$/m);
+    assert.throws(() => dev.refreshWorkflow({fromSource: 'docs', planOnly: true}), /Expected --from-source/);
 });
 
 test('network fetch-tools exercises real qa-package-exchange.cjs restore contract with dynamic Unix parser, private scratch, zero publication, and verified seed digests', {skip: process.platform === 'win32'}, t => {

@@ -6,6 +6,11 @@ memory qualification.
 
 ## Local work
 
+Start with [developer builds](qa-bootstrap.md#developer-builds) to choose
+tools and a target for an example, library, book snippet or compiler edit.
+Use the [source build](../README.md#build-the-product-from-source) for a
+complete product or when you have no compatible host tools.
+
 Keep the build directory between edits. For an application or library, repeat
 the same `crexx` project command with its original output and member list.
 The driver retains current members, recompiles changed inputs and relinks their
@@ -22,6 +27,33 @@ leaf edit. Changes to compiler options, imported declarations or the producer
 itself can legitimately invalidate consumers. The driver project-build contract
 checks an edited export, an untouched neighbour, the changed library, an
 immediate no-op and recovery from a damaged dependency snapshot.
+
+## Hosted builds
+
+Use the [Build Steward runbook](../agents/build-steward/NOTES.md) for the
+commands to qualify a commit, follow its jobs and verify the downloads.
+Use the same commit ID throughout. A newer branch tip can prevent an
+otherwise successful run from updating the rolling snapshot.
+
+1. **Choose the work.** A normal `develop` push runs the integration matrix.
+   For a diagnostic run, choose **Actions → Build CREXX → Run workflow**,
+   select `develop` and set `lane=qa-component`. Start with `mode=plan`,
+   then choose [how much to rebuild](#select-the-work). For example,
+   `host=windows-mingw` and `component=vm` isolate one Windows VM build.
+2. **Build and publish each host independently.** Linux x64, both Mac
+   architectures and Windows MSVC and MinGW restore compatible inputs.
+   Each host checks its native tools and installed consumers before its
+   [publisher](#package-owners) makes reusable inputs available. A later
+   failure elsewhere can leave useful packages from this run.
+3. **Check shared bytecode on each host.** Linux supplies the portable RXBIN
+   images. Consumers run them with the host's own engines, providers and
+   Forge where supported. Check the portable publication and plugin jobs,
+   optimizer parity and snapshot job separately. Also verify CodeQL and all
+   four books for the same revision.
+4. **Prove reuse.** After a successful push, supply its run ID to
+   `qa-reuse` and to the separate `vm-only` sanitizer check. Inspect the
+   [actual actions and consumer results](#consumers-and-proof). A package
+   download alone cannot show that a compiler stayed idle.
 
 ## What runs and when
 
@@ -358,7 +390,7 @@ as the product build. This keeps native launchers available during fixture
 preparation and test execution, even for an independent source build.
 Local builds opt out of package reuse by default.
 
-For a quick local edit, use the [developer presets](qa-bootstrap.md)
+For a quick local edit, use the [developer presets](qa-bootstrap.md#developer-builds)
 with a verified tool prefix. Fetching is opt-in. To exercise the hosted
 selector, dispatch **Build CREXX** on the base lane with
 `risk_selection=true`. A manual run examines the selected commit against

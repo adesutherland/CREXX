@@ -71,12 +71,43 @@ qualification limits described in the release notes.
 
 ## Build
 
+To run your own program, [install the core](INSTALL-RUN.md#working-with-prebuilt-tools)
+and run `crexx my-program.crexx`. No source checkout is required.
+
+### Work on one part of the repository
+
+From the root of a `develop` checkout, follow the [developer setup](docs/qa-bootstrap.md#developer-builds)
+for your platform. For the first three tasks, import tools once from a
+compatible local build or read them from GitHub Packages. Check them with
+`node scripts/crexx-dev.cjs fetch-tools --offline`. Then repeat the command
+for your edit. Add `--plan` to see the cache state, targets and tests first.
+
+| I changed | Command |
+| --- | --- |
+| Book examples | `node scripts/crexx-dev.cjs docs --offline` |
+| A repository example | `node scripts/crexx-dev.cjs app-fast --run-tests --offline` |
+| The Level B library | `node scripts/crexx-dev.cjs lib-dev --target library --offline` |
+| The compiler tools | `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` |
+
+The library command builds the image. Choose a [consumer test](docs/qa-bootstrap.md#edit-and-check-one-task)
+for the behaviour you changed. For PDF production see [building the books](docs/BUILDING-DOCS.md).
+
+### Build the product from source
+
+This path needs no GitHub package access. Install the [build prerequisites](docs/books/crexx_programming_guide/Building_cRexx.md#requirements)
+and run the following commands from the checkout root. Keep the build
+directory for subsequent edits. For MSVC, use an x64 Developer Command
+Prompt and add `-DENABLE_PARSER_MODE=OFF` to the configure command.
+
 ```bash
-cmake -S . -B cmake-build-debug
+cmake -S . -B cmake-build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build cmake-build-debug --target stage-product --parallel 10
 cmake --build cmake-build-debug --target qa-smoke --parallel 10
-cmake --build cmake-build-debug --target qa-comprehensive --parallel 10
 ```
+
+For broader correctness testing, run
+`cmake --build cmake-build-debug --target qa-comprehensive --parallel 10`.
+See [QA and the hosted pipeline](docs/QA.md#hosted-builds) for integration checks.
 
 The build creates the toolchain under `cmake-build-debug/bin`.
 `rxvm` is the stable product entry point: Clang and AppleClang builds link it
