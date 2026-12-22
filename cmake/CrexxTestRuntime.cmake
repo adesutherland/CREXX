@@ -1,10 +1,17 @@
 include_guard(GLOBAL)
-option(CREXX_NATIVE_QA "Require the hosted native and Node QA toolchain" "$ENV{CREXX_NATIVE_QA}")
-# Node is a harness dependency. An ordinary consumer that disables testing and
-# does not opt into package import needs neither a registry nor these tools.
+option(CREXX_NATIVE_QA "Require the hosted native QA toolchain" "$ENV{CREXX_NATIVE_QA}")
+# Product and bootstrap targets can be built without the legacy test
+# runtime. Keep tests registered so a missing prerequisite cannot turn a
+# test selection into an empty success.
 macro(crexx_developer_test_runtime)
     if(BUILD_TESTING OR CREXX_NATIVE_QA)
-        find_program(CREXX_NODE NAMES node REQUIRED)
+        find_program(CREXX_NODE NAMES node nodejs)
     endif()
 endmacro()
 crexx_developer_test_runtime()
+if(BUILD_TESTING AND NOT CREXX_NODE)
+    message(STATUS
+        "Node.js was not found. The shared CTest fixture check and legacy "
+        "test harnesses still need Node.js. Install it and reconfigure "
+        "before running those tests. See docs/qa-bootstrap.md.")
+endif()

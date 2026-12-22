@@ -40,7 +40,7 @@ if(UNIX AND BUILD_TESTING)
 endif()
 
 if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
-    find_program(CREXX_NODE NAMES node REQUIRED)
+    find_program(CREXX_NODE NAMES node nodejs)
     set(text_selector_command "${CREXX_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_text_selectors.cjs"
             --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
@@ -116,7 +116,7 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     crexx_register_test_prep_targets(TESTS platform_cms_directory
             TARGETS platform_cms_directory_harness)
 
-    find_program(CREXX_NODE NAMES node REQUIRED)
+    find_program(CREXX_NODE NAMES node nodejs)
     set(cms_text_command "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/cms_text.cjs"
             --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas-boot>
             --mock-rxc $<TARGET_FILE:rxc_cms_text_harness>

@@ -94,7 +94,15 @@ function(crexx_resolve_producer result tool)
 endfunction()
 
 if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    find_program(CREXX_NODE NAMES node REQUIRED)
+    # A laptop can import tools without asking Forge to produce an object.
+    # Keep the audited wrapper on every imported Forge production command.
+    find_program(CREXX_NODE NAMES node nodejs)
+    if(NOT CREXX_NODE)
+        message(STATUS
+            "Imported Release builds that produce Forge objects still need "
+            "Node.js for qa-forge.cjs. Install it and reconfigure before "
+            "running those targets.")
+    endif()
     set(_crexx_forge_wrapper "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.cjs"
         "${CMAKE_BINARY_DIR}" "${CREXX_QA_IMPORT}")
 endif()

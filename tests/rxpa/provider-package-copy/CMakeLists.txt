@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(provider_package_copy_control C)
 include(CTest)
-find_program(CREXX_NODE NAMES node REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 get_filename_component(CREXX_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 if(NOT DEFINED CREXX_PACKAGE_HELPER_DIR)
     set(CREXX_PACKAGE_HELPER_DIR "${CREXX_SOURCE}/rxpa")

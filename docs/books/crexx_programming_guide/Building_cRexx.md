@@ -33,7 +33,7 @@ A full source build runs on Linux, macOS, and Windows and requires:
 - CMake 3.24 or newer
 - Ninja (recommended for dependency pools and incremental builds)
 - A native C and C++ compiler supporting C11 atomics
-- Node.js (hosted CI uses Node.js 24). During the Rexx migration, the published CMake configuration still looks for Node when registering the Level C tests, even with `BUILD_TESTING=OFF`. Existing test harnesses and the developer helper also need it.
+- Node.js for the current developer helper, shared CTest fixture check, legacy test harnesses and imported Release Forge wrapper. Hosted CI uses Node.js 24. You can configure [just the product](#build-just-the-product) without it. Older checkouts that require Node even with `BUILD_TESTING=OFF` stop when registering the Level C tests.
 
 Optional build dependencies:
 

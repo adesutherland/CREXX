@@ -82,7 +82,9 @@ If you are writing your own standalone Rexx program, [install the prebuilt core]
 
 When you are contributing inside a `develop` checkout and only changing book examples, repository examples, or standard libraries, you do not need to compile the C/C++ virtual machine and bootstrap compilers from scratch either. Instead, import a verified set of compilers and VMs built for your machine (**host tools**) once into `cmake-build-host-cache/`, then rebuild only the target you touched offline.
 
-*(Transition note: `scripts/crexx-dev.cjs` and the repository test helpers currently require Node.js — hosted CI uses Node.js 24 — while repository automation is being migrated to Rexx under the [scripting rule](../AGENTS.md#scripting-language). Keep Node.js installed while using these commands.)*
+During the [Rexx migration](../AGENTS.md#scripting-language), keep Node.js available for the developer helper, the imported Release Forge wrapper and CTest. Hosted CI uses Node.js 24. You can configure the [product-only source build](books/crexx_programming_guide/Building_cRexx.md#build-just-the-product) without Node.js.
+
+If CTest reports `CREXX_NODE-NOTFOUND`, install Node.js and reconfigure the same build directory. The shared `sanitizer_fixture_integrity` check runs before ordinary tests, including documentation checks, even when the test itself uses only CMake. Keep that check enabled. A successful configure or a list of test names does not establish that the tests ran.
 
 ### Set up your terminal
 

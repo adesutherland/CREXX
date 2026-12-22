@@ -152,7 +152,7 @@ endforeach()
 
 # Isolated Debug measurements: 3.03s noopt / 3.69s opt for both VMs,
 # including scratch compilation/linking. Keep nested tool runs serialized.
-find_program(CREXX_NODE NAMES node REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 if(TARGET rxbvm)
     set(_parse_relay_vms --vm rxbvm)
     set(_parse_relay_targets rxbvm)

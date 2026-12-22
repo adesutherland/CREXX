@@ -1,6 +1,6 @@
 # Serialize the installed and relocated compile, VM and native scenarios.
 # CI also invokes this harness once against its final signed/staged payload.
-find_program(CREXX_NODE NAMES node nodejs REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tests/release-smoke-default-vm.txt"
     CONTENT "${CREXX_DEFAULT_VM_TARGET}\n")
 set(_llama_smoke_vms rxbvm)

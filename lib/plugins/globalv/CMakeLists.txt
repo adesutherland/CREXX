@@ -79,7 +79,7 @@ add_custom_target(rxglobalv_address ALL
         DEPENDS "${_globalv_address_base}.rxbin")
 
 if(BUILD_TESTING)
-    find_program(CREXX_NODE NAMES node REQUIRED)
+    find_program(CREXX_NODE NAMES node nodejs)
     add_custom_target(globalv_test_artifacts ALL)
     crexx_add_rexx_opt_matrix(
             NAME globalv_address
