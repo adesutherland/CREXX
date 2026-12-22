@@ -14,7 +14,7 @@ until the replacement is verified.
 | Step | Acceptance and dependencies | State |
 | --- | --- | --- |
 | M6.1 | Trace every project script from the developer and hosted entry points through generated build commands, CTest and invoked helpers. Distinguish project code, browser assets and external tool requirements. Identify the first usable Rexx interpreter on a clean machine. | In review |
-| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | In review |
+| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | Two repairs approved. Implementation and verification open |
 | M6.3 | Replace laptop setup and build scripts with Rexx. Use C only where the bootstrap must run before Rexx is available. Verify local source builds, prebuilt and offline inputs, task selection, preview, refresh, failure recovery and warm builds with no unwanted producer commands. | Open |
 | M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | Open |
 | M6.5 | Repeat the checks on Linux x64, Apple Silicon, Intel Mac, Windows MSVC and MinGW as applicable. Verify the full push, same-revision replay and VM-only checks. Reconcile the guides with the actual prerequisites and delivery evidence before closure. | Open |
@@ -23,7 +23,7 @@ Keep M0–M5 acceptance intact. A successful run of the existing pipeline
 provides a comparison for the migration. It cannot establish removal of
 a runtime that was available to the job.
 
-### M6.2 review and decision for Adrian
+### M6.2 approved graph repairs
 
 Keep the existing build owners. Actions schedules hosts and controls
 permissions. CMake and Ninja bring up the native prerequisites, Stage 0
@@ -35,8 +35,10 @@ the driver, Level L tools, libraries and providers are available. Keep
 `.build` compatibility in `rxbuild-legacy`. Keep package selection,
 publication and recovery in Rexx with their existing verification gates.
 
-Before using graph previews to select CI work, review these proposed
-changes with Adrian. They affect observable rebuild decisions.
+On 22 December 2026 Adrian approved both repairs and their regression
+tests. Preserve the existing plan language and command syntax. Carbon
+Developer implements the changes. The Build Steward verifies each
+through the installed commands before relying on previews for CI.
 
 1. Track planned actions separately from completed work. A current target
    must show zero planned actions. Show consumers that may need work
@@ -47,12 +49,13 @@ changes with Adrian. They affect observable rebuild decisions.
    A later timestamp on unchanged bytes must cease to schedule work.
    Preserve explicit force, interruption recovery and missing or damaged
    output checks. An input edit at a restored timestamp must still rebuild.
-3. Check both a direct command and a linked program with a prerequisite.
-   Repeat after a scoped rebuild and require zero unnecessary work.
-   Compare real producer commands with the plan on all supported hosts.
-   Treat new syntax for libraries, multiple command inputs or forging
-   linked images as separate proposals. First check whether the existing
-   driver and command rules already cover the use case.
+
+Check both a direct command and a program with a prerequisite through
+`crexx` and `rxbuild`. Cover a tool replaced at the same path, missing
+secondary output, corrupted content and a failed action. Repeat after a
+scoped rebuild and require zero unnecessary work. Verify that preview
+preserves output, state and the directory tree. Compare real producer
+commands with the plan on all supported hosts at M6.5.
 
 ## 22 December 2026 — component builds and qualification
 
