@@ -275,6 +275,36 @@ checks host ABI, RXBIN, catalogue, JIT and the expected file inventory. The
 full installed component retains format 1. Format 2 omits the extended
 product tools and format 3 contains only the seed.
 
+### Retiring unused build packages
+
+After a successful `develop` snapshot and portable cache save, the
+[retention job](../scripts/qa-retention.cjs) checks for ordinary CREXX QA
+package versions idle for 14 days. It runs on qualifying pushes. The next
+push catches up after an idle period. This policy leaves release assets,
+the development snapshot and GitHub Actions cache eviction independent.
+
+Each exchange reports the immutable digests it tried to pull, including
+publisher readback and interrupted verification. A direct download outside
+CREXX automation does not reset this clock. The job checks all attempts
+including failed and cancelled runs. It requires a complete history for
+the window and full publisher records for the current and previous
+published snapshot commits. Missing records, an active reader, a changed
+reference or an unverified registry identity stop cleanup. The initial
+observation window includes older runs without records, so cleanup waits
+until they leave the window.
+
+Run `node scripts/qa-retention.cjs --dry-run` to preview cleanup using the
+completed snapshot publisher's rollback record. An absent record leaves
+cleanup blocked. The preview never requests deletion.
+
+Preserve bootstrap tools and libraries, compiler generations, VM qualification
+images, selected digests on both `master` and `develop`, the latest two versions
+per host and component, and anything with unknown or multiple tags. Check
+the repository link, exact version, tag and digest again before removing
+up to 20 eligible versions, oldest first. Only the final publisher job can
+request deletion. A registry refusal leaves the version intact and raises
+a workflow warning. Never substitute creation time for last use.
+
 ### Native commands and bootstrap selection
 
 The [native action importer](../scripts/qa-actions.cjs) keeps the generated

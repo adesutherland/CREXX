@@ -27,7 +27,7 @@ function verify(file,commit){
   command('gh',['attestation','verify',file,'--repo',repo,'--signer-workflow',repo+'/.github/workflows/build.yml',
     '--source-ref','refs/heads/develop',...(commit?['--source-digest',commit]:[])])
 }
-function exchange(kind,profile,dir,work,publish){
+function exchange(kind,profile,dir,work,publish,used={}){
   const pin=pinFor(profile,kind)
   const repo=env.GITHUB_REPOSITORY
   const image='ghcr.io/'+repo.toLowerCase()+'/qa-'+kind
@@ -47,6 +47,8 @@ function exchange(kind,profile,dir,work,publish){
     id=command('oras',['resolve',tag])
   }
   if(!/^sha256:[a-f0-9]{64}$/.test(id))throw Error('invalid digest')
+  // Even an interrupted verification may have read the version. Protect it.
+  used[kind]=id
   command('oras',['pull',image+'@'+id,'--output',work])
   const local=path.join(work,name)
   const candidate=publish&&env.CREXX_QA_SEED_MODE==='candidate'&&['bootstrap-tools','compiler-g0'].includes(kind)
@@ -63,6 +65,7 @@ function main(){
   const dir=path.resolve(env.DESTINATION)
   if(!publish)fs.mkdirSync(dir)
   const temp=fs.mkdtempSync(path.join(env.RUNNER_TEMP,'qa-oci-'))
+  const used={}
   try{
     env.DOCKER_CONFIG=path.join(temp,'docker')
     fs.mkdirSync(env.DOCKER_CONFIG)
@@ -83,7 +86,7 @@ function main(){
       let message
       try{
         if(!ready)throw Error('registry unavailable')
-        const {state,id,tag}=exchange(kind,profile,dir,path.join(temp,kind),publish)
+        const {state,id,tag}=exchange(kind,profile,dir,path.join(temp,kind),publish,used)
         results[state].push(kind)
         digests[kind]=id
         message=state+' '+tag+' at '+id
@@ -100,7 +103,12 @@ function main(){
       published:results.published.join(' '),unchanged:results.unchanged.join(' '),parser,
       digests:JSON.stringify(digests),seed:(list.includes('bootstrap-tools')&&pinFor(profile,'bootstrap-tools')?.digest)||'unselected'}
     for(const [key,value] of Object.entries(output))fs.appendFileSync(env.GITHUB_OUTPUT,key+'='+value+'\n')
-  }finally{fs.rmSync(temp,{recursive:true})}
+  }finally{
+    // One record per exchange, including a complete miss. A missing record
+    // prevents cleanup. No registry write permission is needed in readers.
+    console.log('CREXX_QA_USE_V1 '+JSON.stringify({profile,publish,used}))
+    fs.rmSync(temp,{recursive:true})
+  }
 }
 if(require.main===module)main()
 module.exports={allowed,exchange}

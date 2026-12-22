@@ -212,6 +212,7 @@ function publish(remote, revision, metadata, directory) {
         verifyFiles(final, next.assets)
         recover(remote)
         console.log('Verified snapshot', revision, files.length, 'assets')
+        return previous.commit
     } catch (error) {
         // If the API remains unavailable, the next run resumes recovery.
         try { recover(remote) } catch (recovery) { throw new AggregateError([error, recovery], 'Snapshot recovery pending') }
@@ -233,7 +234,11 @@ if (require.main === module) {
         const body = fs.readFileSync(notes, 'utf8').trimEnd()
         assert(name && body.includes(sha))
         codeql(repo, sha, 'develop')
-        publish(github(repo, sha), sha, { name, body, prerelease: true, draft: false }, arg)
+        const previous = publish(github(repo, sha), sha, { name, body, prerelease: true, draft: false }, arg)
+        if (process.env.GITHUB_OUTPUT && /^[a-f0-9]{40}$/.test(previous)) {
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'previous=' + previous + '\n')
+            console.log('CREXX_QA_ROLLBACK_V1 ' + previous)
+        }
     }
 }
 module.exports = { codeql, publish, recover }

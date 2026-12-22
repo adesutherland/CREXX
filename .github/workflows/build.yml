@@ -2346,6 +2346,8 @@ jobs:
 
   dev-snapshot:
     name: Publish Dev Snapshot
+    outputs:
+      previous: ${{ steps.snapshot.outputs.previous }}
     runs-on: ubuntu-24.04
     needs:
       - core-linux
@@ -2486,6 +2488,7 @@ jobs:
           echo "DEV_SNAPSHOT_NOTES_PATH=$notes_file" >> "$GITHUB_ENV"
 
       - name: Publish dev snapshot release
+        id: snapshot
         if: steps.publish_target.outputs.should_publish == 'true'
         shell: bash
         env:
@@ -2497,3 +2500,28 @@ jobs:
 
           asset_dir="${{ runner.temp }}/dev-snapshot-assets"
           node scripts/publish-snapshot.cjs publish "$asset_dir" "$DEV_SNAPSHOT_NOTES_PATH"
+
+  qa-retention:
+    name: Retire unused QA package versions
+    needs: [dev-snapshot, portable-save]
+    if: >-
+      !cancelled() && github.repository == 'adesutherland/CREXX' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
+      needs.dev-snapshot.result == 'success' && needs.portable-save.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Protect active, current, rollback and recently used versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_PREVIOUS_SNAPSHOT: ${{ needs.dev-snapshot.outputs.previous }}
+        run: node scripts/qa-retention.cjs --apply
