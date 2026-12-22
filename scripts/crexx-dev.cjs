@@ -126,6 +126,7 @@ function probeHostContract(root = ROOT, {jit = false, runTool = execFileSync} = 
             `_crexx_bootstrap_inventory(${jit ? 'ON' : 'OFF'})`,
             'file(WRITE "${CMAKE_BINARY_DIR}/header.txt" "${_bootstrap_header}")',
             'file(WRITE "${CMAKE_BINARY_DIR}/files.txt" "${_bootstrap_files}")',
+            'file(WRITE "${CMAKE_BINARY_DIR}/mingw.txt" "${MINGW}")',
             'file(WRITE "${CMAKE_BINARY_DIR}/jit_rel.txt" "${_crexx_jit_file}")'
         ].join('\n') + '\n');
         runTool('cmake', ['-S', srcDir, '-B', binDir, '-G', 'Ninja'], {stdio: ['ignore', 'pipe', 'pipe']});
@@ -136,7 +137,8 @@ function probeHostContract(root = ROOT, {jit = false, runTool = execFileSync} = 
             const eq = line.indexOf('=');
             return [line.slice(0, eq), line.slice(eq + 1)];
         }));
-        return {header, headerMap, files, jitFile, versionCore};
+        const mingw = /^(1|TRUE|ON)$/i.test(fs.readFileSync(path.join(binDir, 'mingw.txt'), 'utf8').trim());
+        return {header, headerMap, files, jitFile, versionCore, mingw};
     } finally {
         fs.rmSync(tmp, {recursive: true});
     }
@@ -235,7 +237,7 @@ function verifyBootstrapPrefix(prefixDir, {root = ROOT, expectedFormat = null, c
             return !(path.posix.dirname(rel) === 'bin' && STAGE1_OMITTED_TOOLS.has(base));
         });
     }
-    if (process.platform === 'win32' && process.env.MSYSTEM) {
+    if (hostContract.mingw) {
         const binDir = path.join(resolvedPrefix, 'bin');
         if (fs.existsSync(binDir)) {
             for (const f of fs.readdirSync(binDir)) {
@@ -284,6 +286,7 @@ function verifyBootstrapPrefix(prefixDir, {root = ROOT, expectedFormat = null, c
         ok: true,
         prefix: resolvedPrefix,
         format,
+        files: expectedFiles,
         fileCount: expectedFiles.length,
         header: parsed.headerMap,
         manifestSha256: sha256(Buffer.from(canonicalLines, 'utf8'))
@@ -323,9 +326,11 @@ function populateHostCacheFromBootstrap(sourceBootstrapDir, {
         const nextStage1 = path.join(staging, 'current-stage1');
         const nextImport = path.join(staging, 'qa-import');
 
-        // 1. Stage FORMAT=1 full host prefix
+        // MinGW discovers adjacent dependency DLLs at install time. Both
+        // prefixes must use the verified inventory, including those DLLs.
+        const fullFiles = verifiedSource.files;
         const fullHashes = {};
-        for (const rel of contract.files) {
+        for (const rel of fullFiles) {
             const src = path.join(sourceBootstrapDir, rel);
             const dst = path.join(nextCurrent, rel);
             copyRegularFile(src, dst);
@@ -333,13 +338,15 @@ function populateHostCacheFromBootstrap(sourceBootstrapDir, {
         }
         const fmt1Text = [
             ...contract.header,
-            ...contract.files.map(f => `SHA256=${fullHashes[f]}  ${f}`),
+            ...fullFiles.map(f => `SHA256=${fullHashes[f]}  ${f}`),
             ''
         ].join('\n');
+        if (sha256(Buffer.from(fmt1Text, 'utf8')) !== verifiedSource.manifestSha256)
+            throw Error('Host files changed during staging');
         fs.writeFileSync(path.join(nextCurrent, 'bootstrap.manifest'), fmt1Text);
 
         // 2. Stage FORMAT=4 Stage-1 compilers-only prefix (no stale library.rxbin/rxcexits.rxbin for lib-dev!)
-        const stage1Files = stage4FilesFromFull(contract.files);
+        const stage1Files = stage4FilesFromFull(fullFiles);
         const fmt4Header = ['FORMAT=4', ...contract.header.slice(1)];
         for (const rel of stage1Files) {
             copyRegularFile(path.join(nextCurrent, rel), path.join(nextStage1, rel));
@@ -1077,7 +1084,8 @@ function refreshWorkflow({
     }
     if (fromSource) {
         const wf = WORKFLOWS[fromSource];
-        if (!wf) throw Error(`Expected --from-source <app-fast|lib-dev>, got ${fromSource}`);
+        if (!['app-fast', 'lib-dev'].includes(fromSource))
+            throw Error(`Expected --from-source <app-fast|lib-dev>, got ${fromSource}`);
         const resolvedBuild = buildDir ? path.resolve(buildDir) : path.join(root, wf.buildDirName);
         if (planOnly) {
             return {
@@ -1091,7 +1099,9 @@ function refreshWorkflow({
         }
         runTool('cmake', [
             '-S', sourceDir, '-B', resolvedBuild, '-G', 'Ninja',
-            '-UCREXX_BOOTSTRAP_DIR', '-UCREXX_QA_IMPORT'
+            // The example targets refer to imported VM and linker targets
+            // only while the verified host prefix is selected.
+            '-UCREXX_BOOTSTRAP_DIR', '-UCREXX_QA_IMPORT', '-UCREXX_EXAMPLE_HOST_TOOLS'
         ], {stdio: 'inherit'});
         return {ok: true, action: 'refresh-from-source', workflow: fromSource, buildDir: resolvedBuild};
     }
@@ -1145,13 +1155,13 @@ function main(argv = process.argv.slice(2)) {
 
     if (values.help || !positionals.length) {
         console.log([
-            'cREXX Developer Fast-Path CLI (Zero-Python)',
-            'Usage:',
+            'Build cREXX examples, libraries, documentation or compilers',
             '  node scripts/crexx-dev.cjs fetch-tools [--from-bootstrap <dir> | --from-build <dir> | --from-packages <dir>] [--offline] [--plan]',
-            '  node scripts/crexx-dev.cjs <docs|app-fast|lib-dev|compiler-debug> [--target <t>...] [--test <regex>] [--offline] [--plan]',
+            '  node scripts/crexx-dev.cjs <docs|app-fast|lib-dev|compiler-debug> [--target <t>...] [--run-tests | --test <regex>] [--offline] [--plan]',
             '  node scripts/crexx-dev.cjs refresh [--tools | --from-source <app-fast|lib-dev>] [--offline] [--plan]',
             '  node scripts/crexx-dev.cjs clean <cache|docs|app-fast|lib-dev|compiler-debug|all> [--plan]',
-            '  node scripts/crexx-dev.cjs preflight [build-dir]'
+            '  node scripts/crexx-dev.cjs preflight [build-dir]',
+            'See docs/qa-bootstrap.md for prerequisites, examples and what each preset builds.'
         ].join('\n'));
         return;
     }

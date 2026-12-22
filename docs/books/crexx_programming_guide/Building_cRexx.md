@@ -1,54 +1,61 @@
 # Building the Toolchain
 
-Most users will download and install a binary distribution for
-their platforms and will not need this information. In some cases
-when a binary distribution is unavailable, it will be beneficial to be
-able to build the cRexx system using a standard C toolchain.
+Most people can install the core for their platform, put its `bin`
+directory on `PATH` and run `crexx my-program.crexx`. Repeat that command
+after editing your program. The installed compiler and VM stay in place.
 
-This chapter aims to show all you need to know about how to build
-cRexx from scratch, and then run it. It will show what you need, what to
-do and when it is build, how to make working programs with it.
+## Choose what to build
+
+If you contribute to cREXX, work from the checkout root. For book examples,
+applications and libraries, you can reuse compatible tools built on this
+machine or download prebuilt tools for the same platform. Follow
+**Developer builds** in `docs/qa-bootstrap.md` for setup and verification.
+A user installation and a developer bootstrap have different inventories.
+
+After importing the tools, choose the command for your edit.
+
+- Run the book programs and documentation checks with
+  `node scripts/crexx-dev.cjs docs --offline`. To produce the books themselves,
+  follow `docs/BUILDING-DOCS.md`.
+- Build and test the example applications with
+  `node scripts/crexx-dev.cjs app-fast --run-tests --offline`.
+- Build the Level B library with
+  `node scripts/crexx-dev.cjs lib-dev --target library --offline`.
+  Substitute `rxfnsg` for the Level G library. The library preset omits
+  the cached product library so that edits take effect. Run a test that
+  consumes the changed library before handing it over.
+
+Append `--plan` to inspect the selected tools, targets and tests. Check
+for `VERIFIED_HIT` before relying on offline operation. Keep the build
+directory between edits. To rebuild the compiler tools from source, use
+`node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink`.
+This last command needs no imported tools.
 
 ## Requirements
 
-Currently cRexx builds on Windows, macOS and
-Linux[^linux].
-
-[^linux]: There is a separate instruction for VM/370 (and later)
-  mainframe operating systems.
-  
-You need one of those and:
-
-|Tool   |Function   |   |   |   |
-|---|---|---|---|---|
-|git   | Source code versioning  |   |   |   |
-|CMake   |Build Tool   |   |   |   |
-|gcc, clang or MSVC[^clang]   |C compiler   |   |   |   |
-|Make   |conventional build tool, or   |   |   |   |
-|Ninja   |fast build tool   |   |   |   |
-
-Table: Required tools. {#tbl:id}
-
-[^clang]: clang is a working equivalent and the default on macOS.
+The source build below works on Linux, macOS and Windows. Install Git,
+CMake 3.24 or later, a C and C++ toolchain, Ninja and Node.js for the test
+harness. Hosted checks use Node.js 24. The VM requires C11 atomics. To
+request LLVM JIT support explicitly, install the LLVM development files
+and configure with `-DCREXX_ENABLE_JIT=ON`.
 
 ## Platform specific info
 
-On Linux and macOS, this instruction is identical. For macOS, Xcode
-batch tools need to be installed, which will provide you with git, make
-and the compiler. Brew will give easy access to Cmake and Ninja-build[^regina].
-
-[^regina]: For Linux, you will need to install git (which will be there on most distributions), cmake and gcc or clang. For installing the openssl development headers if needed: sudo apt update; sudo apt install libssl-dev pkg-config}
+On macOS, install the Xcode Command Line Tools. Use the native architecture
+of your Mac for the compiler, Node.js and cached tools. On Linux, use GCC
+and G++ or Clang and install the OpenSSL development headers and
+`pkg-config` where needed. Debian and Ubuntu provide `libssl-dev`.
 
 On Windows, MSYS2 or WSL remain useful when a GNU-compatible environment is
 preferred. A native x64 build is also supported with the Visual Studio 2022 C
 toolchain. Run CMake from an x64 Visual Studio Developer Command Prompt (or
 after calling `VsDevCmd.bat`) so `cl.exe`, the Windows SDK and the linker are
-available:
+available. From the checkout root, run the following commands.
 
-```bash
-cmake -S CREXX -B crexx-build-msvc -G Ninja ^
+```bat
+cmake -S . -B crexx-build-msvc -G Ninja ^
   -DCMAKE_BUILD_TYPE=Release -DENABLE_PARSER_MODE=OFF
-cmake --build crexx-build-msvc --parallel 8
+cmake --build crexx-build-msvc --target stage-product --parallel 8
 ```
 
 MSVC builds the portable switch-dispatch VM and copies `rxbvm.exe` to the
@@ -67,73 +74,33 @@ To choose another reserve when building the tools, set
 
 ## Process
 
-Here it is assumed that all tools are installed and working, and
-available on your PATH environment variable.
+For a new development checkout, select the branch explicitly. If you
+already have the sources, open the checkout root and keep your edits.
 
-Choose or make a suitably named directory on your system to contain the
-source code. Note that the cRexx source is kept in a different directory
-on you system than where it is built in, or will run from. Now run this
-command:
-
-```bash
-git clone https://github.com/adesutherland/CREXX.git
+```sh
+git clone --branch develop https://github.com/adesutherland/CREXX.git
+cd CREXX
 ```
 
-This will give you a CREXX subdirectory in the current directory,
-containing the source of cRexx and its dependencies. This is the
-`develop' branch, which is the one you would normally want to use. All
-The sources use C90 or C99 where sufficient. The concurrency-enabled
-interpreter requires C11 atomics, which are supported by the documented GCC,
-Clang and Visual Studio 2022 toolchains.
-
-Make a new subdirectory in the current directory (not in CREXX, but in
-the one that contains it), like `crexx-build'.
-
-```bash
-mkdir crexx-build
-```
-
-and cd into that directory. Now issue the following command (we assume
-that you installed ninja, otherwise substitute `make' for the two
-<!-- instances of `ninja'): -->
+Run these commands in order. Stop and check the first error if a command
+fails. The example uses a separate Release build directory inside the
+checkout. Use the parser option shown above for MSVC.
 
 ```bash <!--buildcommand.sh-->
-cmake -S ../CREXX -B crexx-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B crexx-build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build crexx-build --target stage-product --parallel 5
 cmake --build crexx-build --target qa-smoke --parallel 5
 ```
 
-This will do a lot of things. In fact, if all goes well, you will have a
-built and tested cRexx system.
-
 ## Explaining the build process
 
-Let's zoom in a little on what we did. The first step is to tell CMake
-to validate your system environment and generate a build script (and a
-test script) for the chosen build tool. Cmake will read the file
-CmakeLists.txt and validate that your system can do what it asks it to
-do. This can yield error messages, for example if the C compiler lacks
-certain functions or header files. (When that happens, open an
-\href{https://github.com/adesutherland/CREXX/issues}{issue} and someone
-will have a look at it - or peruse
-\href{https://stackoverflow.com}{stack overflow} which is what we
-probably also will do).
-
-After CMake has successfully validated the build environment, it will
-generate a build script (a Makefile in the case of Make and a
-`build.ninja` file in the case of Ninja). This is specified after the -G
-flag. The -DCMAKE\_BUILD\_TYPE=Release flag makes sure we do an
-optimized build, which means we specify an -O3 flag to the C compiler,
-which then will spend some time optimizing the executable modules, which
-makes them run faster (they do!). The alternative is a `debug' build
-which will yield slower executables, but with more debugging information
-in them.
-
-The two ampersands (\&\&) mean we do the next part only if the previous
-step was successful. This is a `ninja` statement, which will build
-everything in the `build.ninja` specification file. These are a lot of
-parts, and the good news is, when they are built once, only the changed
-source will be built, which will be fast.
+CMake checks the tools and writes `crexx-build/build.ninja`. The
+`stage-product` target builds the product in `crexx-build/bin`.
+The `qa-smoke` target prepares its own test inputs and runs CTest.
+After an edit, repeat the relevant build command in the same directory.
+Ninja checks declared dependencies and rebuilds the affected outputs.
+For debugging, configure a separate directory with
+`-DCMAKE_BUILD_TYPE=Debug`.
 
 Ninja builds also use named resource pools for work whose memory pressure is
 not represented by the global `--parallel` value. Configure with
@@ -146,14 +113,15 @@ global job count. The limits can be overridden explicitly with
 `CREXX_VM_COMPILE_POOL_DEPTH` and `CREXX_NATIVE_LINK_POOL_DEPTH`; both must be
 positive integers.
 
-For example, Adrian's macOS development profile still permits 30 runnable
-graph actions while limiting the high-memory VM compile family separately:
+For example, on an Apple Silicon development machine, the following
+commands allow 30 parallel jobs while limiting memory-intensive VM
+compilation separately.
 
 ```sh
 cmake -S . -B cmake-build-debug -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCREXX_BUILD_RESOURCE_PROFILE=developer-fast
-cmake --build cmake-build-debug --parallel 30
+cmake --build cmake-build-debug --target stage-product --parallel 30
 ```
 
 On an unknown or smaller host, select `portable` and use five global jobs.
@@ -180,10 +148,7 @@ After the product build, select a named QA target such as `qa-smoke` or
 `qa-comprehensive`. Each target first builds the generated artifacts for its
 own test tier and then starts CTest. CTest executes tests only; it does not
 start another build.
-This knows what to do, as the tests were defined in the Cmake recipes, and will show you successes and failures. If what
-you checked out if git is not a released version, there is a 
-change that some test cases fail, but generally these should indicate
-success.
+Review the CTest summary and the first failure before running a wider tier.
 
 ### Running QA from CLion
 
