@@ -64,7 +64,7 @@ Choose the lightest workflow that fits what you want to do on your laptop:
 2. **Edit book snippets, repository examples, or standard libraries.** Reuse verified host tools in a `develop` checkout to rebuild the selected targets and their prerequisites.
 3. **Bootstrap on a clean machine or edit C/C++ runtime, VM, RXPA, or compiler internals:** run a full CMake source build.
 
-The installed core runs your Rexx programs without Node.js. Within this repository, the current developer helper (`scripts/crexx-dev.cjs`) and QA test harness still require Node.js (hosted CI uses Node.js 24) while those scripts are being migrated to Rexx. Keep Node.js installed if you run those repository commands during the transition.
+The installed core runs your Rexx programs without Node.js. For now, keep Node.js available when building from source. The published CMake configuration looks for it even with `BUILD_TESTING=OFF`. The developer helper (`scripts/crexx-dev.cjs`) and several test harnesses also use it. Hosted CI uses Node.js 24 while these scripts migrate to Rexx.
 
 ### Work on one part of the repository
 
