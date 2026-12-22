@@ -1,0 +1,243 @@
+/*
+ * Graphviz DOT export from a small sales dictionary.
+ *
+ * Demonstrates:
+ * - Two records sharing CUSTOMER_NUMBER.
+ * - An order containing multiple item records.
+ * - A link to a member that has not yet been defined.
+ * - Graphs generated from a starting member and from a selection.
+ *
+ * Run with :memory: or a fresh database.
+ */
+options levelb
+
+import data_DataDictionaryFacade
+import rxfnsb
+
+main: procedure = .int
+  arg args = .string[]
+
+  filename = ":memory:"
+  if args.0 > 0 then filename = args[1]
+  output_dir = "."
+  if args.0 > 1 then output_dir = args[2]
+  order_file = output_dir || "/order.dot"
+  shared_file = output_dir || "/shared.dot"
+  complete_file = output_dir || "/complete.dot"
+  if ddOpen(filename) <> 0 then do
+    say "Cannot open dictionary:" ddLastError()
+    return 1
+  end
+
+  /*
+   * Define the order and invoice records.
+   *
+   * CUSTOMER_NUMBER is used by both. ORDER_RECORD also contains
+   * ORDER_ITEM_RECORD, giving us a second level in the graph.
+   */
+  call ddAdd "ORDER_RECORD", "RECORD", "Sales order"
+    call ddLink "CUSTOMER_NUMBER",   "contains", 1, "customer_number"
+    call ddLink "ORDER_DATE",        "contains", 2, "order_date"
+    call ddLink "ORDER_ITEM_RECORD", "contains", 3, "order_items"
+    call ddLink "ORDER_TOTAL",       "contains", 4, "order_total"
+
+  call ddAdd "INVOICE_RECORD", "RECORD", "Sales invoice"
+    call ddLink "CUSTOMER_NUMBER", "contains", 1, "customer_number"
+    call ddLink "INVOICE_DATE",   "contains", 2, "invoice_date"
+    call ddLink "INVOICE_TOTAL",  "contains", 3, "invoice_total"
+
+  /*
+   * An order item has its own fields.
+   *
+   * PRODUCT_CODE is deliberately not defined below. It remains a
+   * dummy member and is still included in the graph.
+   */
+  call ddAdd "ORDER_ITEM_RECORD", "RECORD", "Sales order item"
+    call ddLink "PRODUCT_CODE", "contains", 1, "product_code"
+    call ddLink "QUANTITY",     "contains", 2, "quantity"
+    call ddLink "ITEM_PRICE",   "contains", 3, "item_price"
+
+  /*
+   * Complete the other forward references.
+   */
+  call ddAdd "CUSTOMER_NUMBER", "FIELD", "Customer number"
+    call ddAlias "CUST_NO", "SHORT"
+    call ddAttribute "length", "12"
+
+  call ddAdd "ORDER_DATE", "FIELD", "Date of order"
+  call ddAdd "ORDER_TOTAL", "FIELD", "Order total"
+    call ddAttribute "currency", "EUR"
+
+  call ddAdd "INVOICE_DATE", "FIELD", "Date of invoice"
+  call ddAdd "INVOICE_TOTAL", "FIELD", "Invoice total"
+    call ddAttribute "currency", "EUR"
+
+  call ddAdd "QUANTITY", "FIELD", "Number of items"
+  call ddAdd "ITEM_PRICE", "FIELD", "Price per item"
+    call ddAttribute "currency", "EUR"
+
+  if ddEnd() <> 0 then return failure("Definitions")
+
+    /*
+     * Explore the same model using dictionary reports.
+     *
+     * These reports provide a textual view of the information
+     * that will also appear in the Graphviz diagrams.
+     */
+
+    say ""
+    say "============================================================"
+    say "DATA DICTIONARY REPORTS"
+    say "============================================================"
+
+    /*
+     * List the members currently in the dictionary.
+     */
+    say ""
+    say "All dictionary members"
+
+    lines = ddList()
+    if ddRc() <> 0 then return failure("ddList")
+    call ddPrint lines
+
+    /*
+     * A BOM follows outgoing links. This shows the order record,
+     * its fields, the order item record and the item fields.
+     */
+    say ""
+    say "What does ORDER_RECORD contain?"
+
+    lines = ddBom("ORDER_RECORD", 0, "contains")
+    if ddRc() <> 0 then return failure("ddBom ORDER_RECORD")
+    call ddPrint lines
+
+    /*
+     * Where-used follows the relationships in reverse.
+     * CUSTOMER_NUMBER is used by both the order and invoice records.
+     */
+    say ""
+    say "Where is CUSTOMER_NUMBER used?"
+
+    lines = ddWhereUsed("CUSTOMER_NUMBER", 0, "contains")
+    if ddRc() <> 0 then return failure("ddWhereUsed CUSTOMER_NUMBER")
+    call ddPrint lines
+
+    /*
+     * PRODUCT_CODE was referenced but not defined. It appears as
+     * a dummy until a definition is supplied.
+     */
+    say ""
+    say "Unresolved dummy members"
+
+    lines = ddDummies()
+    if ddRc() <> 0 then return failure("ddDummies")
+    call ddPrint lines
+
+    /*
+     * Find the member associated with the typed alias CUST_NO.
+     */
+    say ""
+    say "Which member has the SHORT alias CUST_NO?"
+
+    lines = ddFindAlias("CUST_NO", "SHORT")
+    if ddRc() <> 0 then return failure("ddFindAlias CUST_NO")
+    call ddPrint lines
+
+    say ""
+    say "============================================================"
+    say "GRAPHVIZ EXPORT"
+    say "============================================================"
+
+  /*
+   * Graph 1: Follow outgoing links from ORDER_RECORD.
+   *
+   * Depth 0 means no depth limit. The resulting graph includes the
+   * order item record and its fields, including the PRODUCT_CODE dummy.
+   *
+   * INVOICE_RECORD is not included: it is not reachable by following
+   * outgoing links from ORDER_RECORD.
+   */
+  say ""
+  say "DOT graph: ORDER_RECORD and everything it contains"
+
+  dot_lines = ddGraph("ORDER_RECORD", 0, "contains")
+  if ddRc() <> 0 then return failure("ddGraph ORDER_RECORD")
+  if writeDot(order_file, dot_lines) <> 0 then return sampleFailure("write " || order_file)
+
+  /*
+   * Graph 2: Select the two records and their shared field.
+   *
+   * This makes the shared use of CUSTOMER_NUMBER visible. Only links
+   * between members in the selection are included.
+   */
+  selected = .string[]
+  selected[1] = "ORDER_RECORD"
+  selected[2] = "INVOICE_RECORD"
+  selected[3] = "CUSTOMER_NUMBER"
+
+  say ""
+  say "DOT graph: records sharing CUSTOMER_NUMBER"
+
+  selected_dot = ddGraphMembers(selected)
+  if ddRc() <> 0 then return failure("ddGraphMembers")
+  if writeDot(shared_file, selected_dot) <> 0 then return sampleFailure("write " || shared_file)
+
+  /*
+   * Graph 3: All current members, including the PRODUCT_CODE dummy.
+   *
+   * ddMemberNames supplies the selection; ddGraphMembers adds the
+   * links between its members.
+   */
+  all_members = ddMemberNames()
+  if ddRc() <> 0 then return failure("ddMemberNames")
+
+  say ""
+  say "DOT graph: complete dictionary"
+
+  all_dot = ddGraphMembers(all_members)
+  if ddRc() <> 0 then return failure("ddGraphMembers all")
+  if writeDot(complete_file, all_dot) <> 0 then return sampleFailure("write " || complete_file)
+
+  if ddClose() <> 0 then do
+    say "Cannot close dictionary:" ddLastError()
+    return 1
+  end
+
+  say "DOT files written: " || order_file || ", " || shared_file || ", " || complete_file
+  say "Graphviz rendering is provided by the graph.build COMMAND targets."
+  return 0
+
+/*
+ * Report the original error before ddClose changes the DD status.
+ */
+failure: procedure = .int
+  arg operation = .string
+
+  say "FAIL:" operation "rc=" || ddRc() "error=" || ddLastError()
+  call ddClose
+  return 1
+
+/* Write one DOT array as UTF text and close the stream. */
+writeDot: procedure = .int
+  arg filename = .string, lines = .string[]
+  rc = .int
+  do i = 1 to lines[0]
+    rc = lineout(filename, lines[i])
+    if rc <> 0 then do
+      call lineout filename
+      say "FAIL: cannot write " || filename || " line " || i || " rc=" || rc
+      return 1
+    end
+  end
+  rc = lineout(filename)
+  if rc <> 0 then do
+    say "FAIL: cannot close " || filename || " rc=" || rc
+    return 1
+  end
+  return 0
+
+sampleFailure: procedure = .int
+  arg operation = .string
+  say "FAIL: " || operation
+  call ddClose
+  return 1
