@@ -78,119 +78,102 @@ without a QA import remain independent of the registry.
 
 ## Developer builds
 
-For your own standalone program, [install the core](../INSTALL-RUN.md#working-with-prebuilt-tools)
-and run `crexx my-program.crexx` in your project. To work inside the cREXX
-checkout, you can reuse a set of compilers and VMs built for your machine
-(the **host tools**). Fetch them once, then repeat only the command for
-the example, library or documentation you change.
+If you are writing your own standalone Rexx program, [install the prebuilt core](../INSTALL-RUN.md#working-with-prebuilt-tools) and run `crexx my-program.crexx` — you do not need a cREXX checkout.
+
+When you are contributing inside a `develop` checkout and only changing book examples, repository examples, or standard libraries, you do not need to compile the C/C++ virtual machine and bootstrap compilers from scratch either. Instead, import a verified set of compilers and VMs built for your machine (**host tools**) once into `cmake-build-host-cache/`, then rebuild only the target you touched offline.
+
+*(Transition note: `scripts/crexx-dev.cjs` and the repository test helpers currently require Node.js — hosted CI uses Node.js 24 — while repository automation is being migrated to Rexx under the [scripting rule](../AGENTS.md#scripting-language). Keep Node.js installed while using these commands.)*
 
 ### Set up your terminal
 
-Run the commands from the checkout root. Use Git, Node.js (CI uses 24),
-CMake 3.24 or later, Ninja and a native C/C++ toolchain. CMake checks the
-host ABI even when you reuse a compiler.
+Run all commands from the repository root with Git, CMake 3.24 or newer, Ninja, Node.js, and a native C/C++ compiler available. Even when reusing prebuilt Rexx compilers, CMake probes your active C toolchain to confirm host ABI compatibility and compile any native RXPA providers your target uses.
 
-| Machine | Terminal and tools | Expected profile |
+| Host machine | Terminal and toolchain | Detected profile |
 | --- | --- | --- |
-| Mac | Use a native terminal, matching Node architecture and Xcode Command Line Tools. | `macos-arm64` or `macos-x86_64` |
-| Linux x64 | Use GCC/G++ and the OpenSSL development package. | `linux-x86_64` |
-| Windows x64 with MSVC | Open Visual Studio's x64 Developer PowerShell with the C++ tools available. | `windows-msvc` |
-| Windows x64 with MinGW | Use an MSYS2 MinGW shell with GCC, CMake and Ninja from the same toolchain. The helper detects `MSYSTEM`. | `windows-mingw` |
+| **Apple Silicon Mac** | Native `arm64` terminal, `arm64` Node.js, and Xcode Command Line Tools | `macos-arm64` |
+| **Intel Mac** | Native `x86_64` terminal, `x86_64` Node.js, and Xcode Command Line Tools | `macos-x86_64` |
+| **Linux x64** | GCC/G++ (or Clang), `pkg-config`, and OpenSSL development headers (`libssl-dev` on Debian/Ubuntu) | `linux-x86_64` |
+| **Windows x64 (MSVC)** | Visual Studio x64 Developer PowerShell or Command Prompt (`cl.exe` and Windows SDK on `PATH`) | `windows-msvc` |
+| **Windows x64 (MinGW)** | MSYS2 MinGW x64 shell with matching MinGW GCC, CMake, and Ninja (`crexx-dev.cjs` detects `MSYSTEM`) | `windows-mingw` |
+
+Preview the available CMake presets and your detected host profile before importing tools:
 
 ```sh
 cmake --list-presets=all
 node scripts/crexx-dev.cjs fetch-tools --plan
 ```
 
-Check the profile before fetching. `MISS` is normal on a new checkout.
-A preview shows the local cache state and the proposed source. It does
-not contact the registry or check that the proposed input exists.
+On a fresh checkout `MISS` is expected: `--plan` inspects your local cache and reports which source would be used without contacting GitHub or modifying disk.
 
-### Get the tools once
+### Import verified host tools once
 
-Choose **one** source. Replace the example paths with your own. The local
-options work without GitHub credentials. Use trusted inputs because the
-helper executes the compiler.
+Pick **one** trusted tool source for your machine (replacing example paths with yours). The first three options work completely offline without a GitHub account; because the build executes the imported compiler, use only trusted inputs:
 
-| What you have | Command |
+| Source you have available | Command |
 | --- | --- |
-| A complete, compatible CMake build with the bootstrap component already built | `node scripts/crexx-dev.cjs fetch-tools --offline --from-build cmake-build-release` |
-| An installed bootstrap directory containing `bootstrap.manifest` (`FORMAT=1`) and `bin/` | `node scripts/crexx-dev.cjs fetch-tools --offline --from-bootstrap ../crexx-host` |
-| A complete set of unpacked QA package directories for this host | `node scripts/crexx-dev.cjs fetch-tools --offline --from-packages ../qa-packages` |
-| Read access to matching published QA packages in GitHub Container Registry | `node scripts/crexx-dev.cjs fetch-tools` |
+| An existing local CMake build tree (`Release` or `Debug`) with product/bootstrap targets built | `node scripts/crexx-dev.cjs fetch-tools --offline --from-build cmake-build-release` (or `--from-build cmake-build-debug`) |
+| A previously installed bootstrap prefix containing `bootstrap.manifest` (`FORMAT=1`) and `bin/` | `node scripts/crexx-dev.cjs fetch-tools --offline --from-bootstrap ../crexx-host` |
+| Unpacked QA package directories matching your host profile | `node scripts/crexx-dev.cjs fetch-tools --offline --from-packages ../qa-packages` |
+| Authenticated read access to matching QA packages in GitHub Container Registry | `node scripts/crexx-dev.cjs fetch-tools` |
 
-For the registry option, install the GitHub CLI (`gh`, including
-`gh attestation verify`) and ORAS. Sign in
-with `gh auth login` and check `gh auth status` with an account that can
-read the repository's packages. The helper also accepts `GH_TOKEN` or
-`GITHUB_TOKEN`. Availability depends on the profile and source inputs.
-Keep the public core and SDK ZIPs for running programs and building
-native consumers. `--from-bootstrap` requires a separate bootstrap install.
+For the GitHub Container Registry route, install the GitHub CLI (`gh`, including `gh attestation verify`) and `oras`, then authenticate with `gh auth login` (or set `GH_TOKEN` / `GITHUB_TOKEN`) using an account permitted to read this repository's packages. Public release ZIPs and SDK snapshots are separate end-user distributions and cannot be passed to `--from-bootstrap`. When importing via `--from-build`, `crexx-dev.cjs` runs `cmake --install <dir> --component bootstrap` into a private staging folder; build any missing prerequisites in that source tree first.
 
-If you followed the README source build, substitute `--from-build cmake-build-debug`
-for `--from-build cmake-build-release`. The helper runs the CMake bootstrap
-install into a private directory. Build any missing prerequisites in the
-original tree first.
+#### How verification and staging work
 
-The helper checks the host, version, ABI, RXBIN format, RXAS catalogue,
-file inventory and hashes, then tries `rxc -h`. Look for `"ok": true`.
-It records the source in `cmake-build-host-cache/provenance.json`.
-Before going offline, check both cached tool sets and preview your task.
+During `fetch-tools`, the helper runs a CMake host probe against your active compiler and verifies:
+
+- host operating system, CPU architecture, compiler family, and ABI;
+- cREXX core version (`VERSION`), `RXBIN` format, and `RXAS` instruction catalogue fingerprint;
+- every expected file and SHA-256 digest in `bootstrap.manifest`; and
+- a live `rxc -h` execution check.
+
+When verification succeeds (`"ok": true`), `crexx-dev.cjs` records the source in `cmake-build-host-cache/provenance.json` and stages two isolated roots:
+
+- `cmake-build-host-cache/current` — complete host compilers, VMs, and standard libraries for documentation and application edits (`docs` and `app-fast`); and
+- `cmake-build-host-cache/current-stage1` — Stage-1 compilers (`FORMAT=4`) omitting `bin/library.rxbin`, `bin/rxcexits.rxbin`, and macro `.rexx` files so `lib-dev` compiles against your edited standard-library sources rather than a cached runtime image.
+
+Confirm that both cached sets are ready for offline work and preview an application run:
 
 ```sh
 node scripts/crexx-dev.cjs fetch-tools --offline
 node scripts/crexx-dev.cjs app-fast --run-tests --offline --plan
 ```
 
-Look for `VERIFIED_HIT`, the intended directory, targets and tests. A
-preview can exit successfully with `MISSING_CACHE` or `INVALID_CACHE`.
-The real command stops in either case. For application and library
-builds, check that `stage0Commands` and `compilerProducerCommands` are
-both zero in the helper's `commandClosure` report. Native providers
-required by your target can still compile.
+Check that `--plan` reports `VERIFIED_HIT` along with the expected build directory, targets, and tests, and that `stage0Commands` and `compilerProducerCommands` are both `0` in `commandClosure` (confirming no Stage-0 bootstrap or compiler rebuild will run). A `--plan` preview exits `0` even when reporting `MISSING_CACHE` or `INVALID_CACHE`; an actual build command halts immediately if the cache is missing or stale.
 
 ### Edit and check one task
 
-| Task | Command | Result |
+Once `fetch-tools` succeeds, run only the workflow matching what you edited. Each workflow owns its own Ninja build directory (`cmake-build-docs`, `cmake-build-app`, `cmake-build-lib`, or `cmake-build-compiler`) so keep those directories between edits:
+
+| What you changed | Command | What it builds and checks |
 | --- | --- | --- |
-| Check the book examples | `node scripts/crexx-dev.cjs docs --offline` | Runs the snippets on the available host VMs and checks the Unicode and Level B contracts in `cmake-build-docs`. |
-| Edit an example in the [application group](../examples/CMakeLists.txt) | `node scripts/crexx-dev.cjs app-fast --run-tests --offline` | Builds `crexx-examples` in `cmake-build-app` and runs the `qa-applications` tests. |
-| Edit the Level B standard library in `lib/rxfnsb/` | `node scripts/crexx-dev.cjs lib-dev --target library --offline` | Builds `cmake-build-lib/bin/library.rxbin`. |
-| Edit the Level G library in `lib/rxfnsg/` | `node scripts/crexx-dev.cjs lib-dev --target rxfnsg --offline` | Builds `cmake-build-lib/bin/rxfnsg.rxbin` and its prerequisites. |
-| Change the compiler tools themselves | `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` | Builds the selected tools from source in `cmake-build-compiler`. No host cache is needed. |
+| Book snippets and contracts | `node scripts/crexx-dev.cjs docs --offline` | Executes book programs on the host VMs and runs the Unicode and Level B bridge contract checks in `cmake-build-docs`. |
+| An application example in [`examples/CMakeLists.txt`](../examples/CMakeLists.txt) | `node scripts/crexx-dev.cjs app-fast --run-tests --offline` | Rebuilds `crexx-examples` in `cmake-build-app` and runs the `qa-applications` CTest suite. |
+| Level B standard library (`lib/rxfnsb/`) | `node scripts/crexx-dev.cjs lib-dev --target library --offline` | Rebuilds `cmake-build-lib/bin/library.rxbin` using Stage-1 host compilers. |
+| Level G standard library (`lib/rxfnsg/`) | `node scripts/crexx-dev.cjs lib-dev --target rxfnsg --offline` | Rebuilds `cmake-build-lib/bin/rxfnsg.rxbin` and its library prerequisites. |
+| Compiler, assembler, linker, or Level L tools | `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` | Compiles the selected tools from source in `cmake-build-compiler` (needs no host cache). |
 
-`docs` and `app-fast` use the full host in `current`. Test a library edit
-in `lib-dev`, which uses `current-stage1` (`FORMAT=4`) without the cached
-product library and compiler exits. Omit `--target` there to build
-`library`, `classlib`, `rxfnsg` and `rxfnsc`. A library build alone runs
-no tests.
+Notes on selecting targets and tests:
 
-For a focused check, pair the target that prepares the inputs with a
-CTest name expression. The first command checks array formatting. The
-second checks the shared Level B case-folding code and Level G Unicode
-API contract.
+- **Default `rxc` compiler:** C `rxc` remains the default compiler for ordinary builds until the pure-Rexx Level G compiler enters default production; self-hosted `rxc-b` and `rxc-c` (and bootstrap `rxc-boot`) can be built and tested explicitly in `compiler-debug` or a full source build.
+- **Library edits and consumer checks:** omitting `--target` on `lib-dev` builds `library`, `classlib`, `rxfnsg`, and `rxfnsc`. Because building a `.rxbin` image runs no tests on its own, pair your library edit with a focused `--test` regex (which replaces the default test filter and fails if no test name matches). List configured test names at any time with `ctest --test-dir cmake-build-lib -N`:
 
 ```sh
+# Focused application example check:
 node scripts/crexx-dev.cjs app-fast --offline --target example_array_formatting_artifacts --test '^example_array_formatting$'
+
+# Focused Level B / Level G Unicode and inline-preservation checks:
 node scripts/crexx-dev.cjs lib-dev --offline --target rxfnsg --test '^rxunicode_(casefold_rxas_shape|contract_surface)$'
+node scripts/crexx-dev.cjs lib-dev --offline --target rxfnsg --test '^rxfnsg_rxdas_inline_preserve_smoke$'
 ```
 
-To check the rebuilt image with the verified host disassembler, use
-`node scripts/crexx-dev.cjs lib-dev --offline --target rxfnsg --test '^rxfnsg_rxdas_inline_preserve_smoke$'`.
-If you configured this tree before host disassembly was available, run
-`cmake --preset lib-dev` once to update it. Product QA uses its own disassembler.
+*(If `cmake-build-lib` was configured before host disassembly was added, run `cmake --preset lib-dev` once to refresh the cache. Passing `--run-tests` without `--test` on `lib-dev` or `compiler-debug` runs the `essential` label — build the targets those tests require first, or see [QA.md](QA.md) for full tiers.)*
 
-`--test` replaces the default test selection and fails on an empty match.
-List available tests after configuration with `ctest --test-dir cmake-build-lib -N`.
-For `lib-dev` and `compiler-debug`, `--run-tests` selects the broader
-`essential` label. Prepare the required targets first. See [QA](QA.md)
-for the full checks.
+- **Rexx build plans (`.graph.build` and `.build`):** when working on declarative Rexx build plans or `rxbuild` targets, follow [tools/rxbuild/README.md](../tools/rxbuild/README.md).
 
-### Use CMake or an IDE
+### Use CMake presets or an IDE
 
-After fetching, choose the matching configure preset, then its build or
-test preset. The helper and [presets](../CMakePresets.json) share build
-directories. Run one build or test at a time in a given tree.
+`crexx-dev.cjs` and [`CMakePresets.json`](../CMakePresets.json) share the exact same build directories. After importing host tools once, you can drive the presets directly from CMake, CLion, or VS Code — running one build or test process at a time per directory:
 
 ```sh
 cmake --preset app-fast
@@ -198,32 +181,18 @@ cmake --build --preset app-fast
 ctest --preset app-fast
 ```
 
-For the two documentation contracts run `cmake --preset docs` and
-`ctest --preset docs`. Use the helper for the additional book programs
-and compiler build checks. The `lib-dev` and `compiler-debug` presets
-provide configure and build steps. Select a target in the IDE or use
-`cmake --build --preset lib-dev --target library` after configuring.
+`ctest --preset docs` runs the two fast documentation contract tests (use `node scripts/crexx-dev.cjs docs --offline` when you also want every extracted book snippet compiled and run). `lib-dev` and `compiler-debug` define configure and build presets (`cmake --preset lib-dev` followed by `cmake --build --preset lib-dev --target library`).
 
-### Recover or start fresh
+### Check success, clean or recover
 
-- If authentication fails or no matching packages are available, choose
-  a local source above or use the [ordinary source build](../README.md#build).
-  `--offline` requires local tools and dependencies.
-- If a hash, ABI or catalogue check fails, confirm the terminal and profile.
-  Run `node scripts/crexx-dev.cjs refresh --tools` for a new registry
-  lookup or repeat your local fetch command with a compatible input.
-- To compare with a source build, preview
-  `node scripts/crexx-dev.cjs refresh --from-source lib-dev --plan`.
-  Without `--plan` this reconfigures the selected tree without imported
-  tools. Follow it with `cmake --build cmake-build-lib --target library`.
-  For `app-fast`, use `cmake --build cmake-build-app --target crexx-examples`.
-  To switch back to the cached tools in the standard directories, run
-  `cmake --preset lib-dev` or `cmake --preset app-fast` before using the
-  helper again.
-- To reset one build after a toolchain change, stop processes using it and
-  run `node scripts/crexx-dev.cjs clean app-fast --plan`. Review
-  `wouldRemove`, save any work inside that directory and omit `--plan`
-  only when ready to remove the entire directory. Substitute `docs`,
-  `lib-dev` or `compiler-debug` as needed. These selections preserve the
-  host cache and ordinary Debug and Release builds. Cleaning `cache`
-  separately removes both host sets and requires another fetch.
+- **Confirming success:** a completed `crexx-dev.cjs` run prints `"ok": true` (or exit status `0` with all selected CTest cases passing). If `--offline` fails because tools or local dependencies are missing, import from a local build or use the [full offline source build](../README.md#build).
+- **ABI, digest, or instruction-catalogue mismatch:** occurs when your terminal architecture changed (for instance Rosetta `x86_64` vs native `arm64`) or `develop` updated the `RXAS` instruction catalogue or `RXBIN` format. Confirm your shell profile, then run `node scripts/crexx-dev.cjs refresh --tools` to pull a matching registry set, or rerun `fetch-tools --offline --from-build <dir>` after updating your local reference build.
+- **Comparing against a pure source build:** preview `node scripts/crexx-dev.cjs refresh --from-source lib-dev --plan`. Running it without `--plan` reconfigures `cmake-build-lib` (or `app-fast`) to compile its own producers from source (`cmake --build cmake-build-lib --target library`, or `--target crexx-examples` in `cmake-build-app`). Run `cmake --preset lib-dev` or `cmake --preset app-fast` to switch back to the cached host tools.
+- **Scoped cleanup:** stop any active build or test in that tree, then preview what will be deleted with `--plan`:
+
+```sh
+node scripts/crexx-dev.cjs clean app-fast --plan
+node scripts/crexx-dev.cjs clean app-fast
+```
+
+Substitute `docs`, `lib-dev`, or `compiler-debug` to reset a single workflow directory while keeping `cmake-build-host-cache/` and any `cmake-build-debug` or `cmake-build-release` trees untouched. `clean cache` removes only `cmake-build-host-cache/` (requiring a fresh `fetch-tools`), and `clean all` removes all five `crexx-dev` directories while still preserving manual `cmake-build-debug` and `cmake-build-release` builds.

@@ -23,6 +23,37 @@ Keep M0–M5 acceptance intact. A successful run of the existing pipeline
 provides a comparison for the migration. It cannot establish removal of
 a runtime that was available to the job.
 
+### M6.2 review and decision for Adrian
+
+Keep the existing build owners. Actions schedules hosts and controls
+permissions. CMake and Ninja bring up the native prerequisites, Stage 0
+and Stage 1, wire imported targets and register tests. A compatible
+installed toolchain can skip that preparation. The installed `crexx`
+driver and its worker own compilation of programs and libraries. Use
+[rxbuild](../../tools/rxbuild/README.md) for declarative Rexx graphs once
+the driver, Level L tools, libraries and providers are available. Keep
+`.build` compatibility in `rxbuild-legacy`. Keep package selection,
+publication and recovery in Rexx with their existing verification gates.
+
+Before using graph previews to select CI work, review these proposed
+changes with Adrian. They affect observable rebuild decisions.
+
+1. Track planned actions separately from completed work. A current target
+   must show zero planned actions. Show consumers that may need work
+   when an upstream result is unknown. Preview must leave files untouched.
+2. Reuse the graph reader's existing fingerprints of declared inputs,
+   dependencies, outputs and action settings. Include the identity of
+   the tools actually invoked, including replacements at the same path.
+   A later timestamp on unchanged bytes must cease to schedule work.
+   Preserve explicit force, interruption recovery and missing or damaged
+   output checks. An input edit at a restored timestamp must still rebuild.
+3. Check both a direct command and a linked program with a prerequisite.
+   Repeat after a scoped rebuild and require zero unnecessary work.
+   Compare real producer commands with the plan on all supported hosts.
+   Treat new syntax for libraries, multiple command inputs or forging
+   linked images as separate proposals. First check whether the existing
+   driver and command rules already cover the use case.
+
 ## 22 December 2026 — component builds and qualification
 
 Adrian approved M0–M5. Carbon Developer implements each step and its

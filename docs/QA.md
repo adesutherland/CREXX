@@ -190,10 +190,13 @@ still follows its declared sources and prerequisites.
 
 A component run is diagnostic. It never publishes a snapshot. Use the
 ordinary push for integration. Source-only weekly, sanitizer and generation
-jobs keep their own gates. Hosted harnesses use Node 24, native utilities,
-CMake, shell and Rexx. Configure with `CREXX_NATIVE_QA=ON` to exercise this
-route locally. It requires no Python interpreter. The ordinary developer
-build stays incremental when editing Rexx. Registry access is opt-in.
+jobs keep their own gates. Existing hosted harnesses use Node 24, native
+utilities, CMake, shell and Rexx. Configure with `CREXX_NATIVE_QA=ON` to
+exercise the component route locally. The [scripting rule](../AGENTS.md#scripting-language)
+requires Rexx for project automation. The [migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation)
+tracks remaining callers. Check the actual prerequisites of each command
+until its replacement passes with Node and Python absent. The ordinary
+developer build stays incremental when editing Rexx. Registry access is opt-in.
 Use a single owner for a Ninja tree, including configuration and testing.
 
 ### Package owners
@@ -232,9 +235,22 @@ run `qa-reuse` on the same revision to verify all 67 production inputs
 | `toolchain-g0` | Promoted `rxc-b`, its service image, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
 | `libraries` | Current Level B library and exits, class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
 | `native` | Plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
-| `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
+| `forge` | Native objects and standard library archives produced with `rxforge` and the `rxvm_jit_orc` LLVM backend. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
 | `product` | Remaining installed tools including `rxc-c` and `llrexx`, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
 | `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
+
+The `foundation` package contains native code for reading and writing
+RXBIN. Each host needs a compatible archive. The linked `.rxbin` files
+are bytecode. Once a shared image passes the portable checks, each host
+can run it on its own VM or feed it to its own `rxforge`. Native objects
+still depend on the target and ABI. Qualify a VM against prepared
+bytecode independently of rebuilding a compiler.
+
+The production `toolchain-g0` package and the research `compiler-g0`
+selection serve different purposes. Use the [generation checks](qa-bootstrap.md#what-a-generation-check-proves)
+for G1 and G2. Use the [seed review](qa-bootstrap.md#review-a-selection)
+to select an older compatible bootstrap library independently of the
+library shipped to users.
 
 The [key rules](../scripts/qa-plan.cjs) cover tracked inputs, submodule
 revisions, the external parser when enabled, package layout and runner

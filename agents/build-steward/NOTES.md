@@ -3,9 +3,16 @@
 ## Qualify the develop candidate
 
 Read the [assignment](ROADMAP.md) and its plan. Confirm the checkout window,
-publication authority and who owns each build tree in the Hub. Run the
-commands from the repository root with Node 24. Use the [local build
-instructions](../../README.md#build) for prerequisites.
+publication authority and who owns each build tree in the Hub. Use the
+[local build instructions](../../README.md#build) for prerequisites.
+
+Run the commands below from the repository root. The current `.cjs`
+commands require Node 24 during the [Rexx migration](../../docs/planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).
+Apply the [script review](AGENTS.md#script-review-and-qualification) to
+each replacement, including its callers. Verify the documented command
+from an empty directory and again with reusable inputs before retiring
+the previous command. Track the native compiler, bytecode producer and
+Forge commands that actually ran.
 
 ```sh
 pwd

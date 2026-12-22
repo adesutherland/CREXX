@@ -1,56 +1,60 @@
 # Building the Toolchain
 
-Most people can install the core for their platform, put its `bin`
-directory on `PATH` and run `crexx my-program.crexx`. Repeat that command
-after editing your program. The installed compiler and VM stay in place.
+If your goal is to write and run Rexx programs on your laptop, install a prebuilt package from [Installing and running CREXX](../../../INSTALL-RUN.md), put its `bin` directory on your `PATH`, and run `crexx my-program.crexx`. Edit your source and rerun the command; the installed compiler and virtual machine work offline with no source checkout or C++ build.
 
 ## Choose what to build
 
-If you contribute to cREXX, work from the checkout root. For book examples,
-applications and libraries, you can reuse compatible tools built on this
-machine or download prebuilt tools for the same platform. Follow
-**Developer builds** in `docs/qa-bootstrap.md` for setup and verification.
-A user installation and a developer bootstrap have different inventories.
+When working inside a `develop` checkout, pick the build route that matches what you are changing:
 
-After importing the tools, choose the command for your edit.
+| What you want to do | Recommended route |
+| --- | --- |
+| Write or package your own Rexx applications | Install the core package for `crexx program.crexx`, `--program`, `--library` or `-native`. For `--forge`, use a development snapshot containing `rxforge`. |
+| Run declarative build plans | With a current development snapshot or source build, use `crexx project.graph.build` for `rxbuild` or `crexx project.build` for the legacy runner. See [Rexx build plans](../../../tools/rxbuild/README.md). |
+| Edit book snippets, repository examples, or Level B / Level G standard libraries | Import verified host tools once into `cmake-build-host-cache/` and run scoped offline rebuilds; see [Developer builds](../../qa-bootstrap.md#developer-builds). |
+| Typeset the four cREXX book PDFs | Follow [Building and maintaining the documentation](../../BUILDING-DOCS.md). |
+| Bootstrap on a clean machine without prebuilt tools, edit C/C++ runtime/VM/RXPA/compiler internals, or qualify Windows MinGW and custom options | Run the full CMake source build documented in this chapter. |
 
-- Run the book programs and documentation checks with
-  `node scripts/crexx-dev.cjs docs --offline`. To produce the books themselves,
-  follow `docs/BUILDING-DOCS.md`.
-- Build and test the example applications with
-  `node scripts/crexx-dev.cjs app-fast --run-tests --offline`.
-- Build the Level B library with
-  `node scripts/crexx-dev.cjs lib-dev --target library --offline`.
-  Substitute `rxfnsg` for the Level G library. The library preset omits
-  the cached product library so that edits take effect. Run a test that
-  consumes the changed library before handing it over.
+With verified host tools imported (see [Developer builds](../../qa-bootstrap.md#developer-builds)), fast contributor workflows stay inside dedicated preset directories:
 
-Append `--plan` to inspect the selected tools, targets and tests. Check
-for `VERIFIED_HIT` before relying on offline operation. Keep the build
-directory between edits. To rebuild the compiler tools from source, use
-`node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink`.
-This last command needs no imported tools.
+- Check book programs and contracts: `node scripts/crexx-dev.cjs docs --offline`
+- Build and test repository examples: `node scripts/crexx-dev.cjs app-fast --run-tests --offline`
+- Rebuild standard libraries: `node scripts/crexx-dev.cjs lib-dev --target library --offline` (or `--target rxfnsg` for Level G), followed by a focused consumer test
+- Rebuild compiler, assembler, or linker tools from source: `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` (requires no imported host cache)
+
+Append `--plan` to preview cache state (`VERIFIED_HIT`), targets, and tests before going offline, and keep build directories between edits.
+
+Until the pure-Rexx Level G compiler enters default production, the C compiler remains the default `rxc` for direct calls and `crexx` builds; self-hosted `rxc-b` and `rxc-c` are available explicitly, and `rxc-boot` seeds Stage 0. Under the [repository scripting rule](../../../AGENTS.md#scripting-language), project automation is written in Rexx (with C reserved for bootstrap steps before Rexx can run); keep Node.js installed during the current transition while existing `scripts/*.cjs` helpers and QA harnesses migrate to Rexx.
 
 ## Requirements
 
-The source build below works on Linux, macOS and Windows. Install Git,
-CMake 3.24 or later, a C and C++ toolchain, Ninja and Node.js for the test
-harness. Hosted checks use Node.js 24. The VM requires C11 atomics. To
-request LLVM JIT support explicitly, install the LLVM development files
-and configure with `-DCREXX_ENABLE_JIT=ON`.
+A full source build runs on Linux, macOS, and Windows and requires:
 
-## Platform specific info
+- Git
+- CMake 3.24 or newer
+- Ninja (recommended for dependency pools and incremental builds)
+- A native C and C++ compiler supporting C11 atomics
+- Node.js (hosted CI uses Node.js 24) for the current repository test harness during the Rexx script migration
 
-On macOS, install the Xcode Command Line Tools. Use the native architecture
-of your Mac for the compiler, Node.js and cached tools. On Linux, use GCC
-and G++ or Clang and install the OpenSSL development headers and
-`pkg-config` where needed. Debian and Ubuntu provide `libssl-dev`.
+Optional build dependencies:
 
-On Windows, MSYS2 or WSL remain useful when a GNU-compatible environment is
-preferred. A native x64 build is also supported with the Visual Studio 2022 C
-toolchain. Run CMake from an x64 Visual Studio Developer Command Prompt (or
-after calling `VsDevCmd.bat`) so `cl.exe`, the Windows SDK and the linker are
-available. From the checkout root, run the following commands.
+- The **LLVM development libraries** build the `rxvm_jit_orc` plugin for JIT execution and ahead-of-time compilation. If you need `rxforge`, use `-DCREXX_ENABLE_JIT=ON` so configuration checks for LLVM. The default `AUTO` enables the plugin when the dependencies and build mode allow it. Use `OFF` for a bytecode-only development setup. The presence of the `rxforge` command alone does not establish that it can load its backend.
+- **System libraries for optional RXPA plugins:** such as ODBC or GTK when `-DENABLE_ODBC=ON` or `-DENABLE_GTK=ON` is requested.
+
+## Platform setup
+
+### macOS (Apple Silicon and Intel)
+
+Install the Xcode Command Line Tools (`xcode-select --install`). Use the native architecture of your Mac (`arm64` on Apple Silicon, `x86_64` on Intel) consistently across your terminal, C compiler, Node.js, and any cached host tools.
+
+### Linux (x64)
+
+Install GCC and G++ (or Clang), `pkg-config`, and the OpenSSL development headers (`libssl-dev` on Debian and Ubuntu). Local installation defaults to `$HOME/.local`, so `cmake --install cmake-build-release` needs no `sudo`; ELF binaries such as `crexxsaa` locate adjacent shared libraries in `bin/` via `$ORIGIN`.
+
+### Windows x64 (Visual Studio MSVC and MSYS2 MinGW)
+
+cREXX supports two Windows x64 source-build environments. On Windows, run one build or test command at a time per build tree, and stop any leftover child processes after an interrupted run before retrying.
+
+**Visual Studio (MSVC):** Open an **x64 Native Tools / Developer Command Prompt** for Visual Studio 2022 (or run `VsDevCmd.bat -arch=x64`) so `cl.exe`, the Windows SDK, and the linker are on `PATH`, then configure and build from the checkout root:
 
 ```bat
 cmake -S . -B crexx-build-msvc -G Ninja ^
@@ -58,33 +62,22 @@ cmake -S . -B crexx-build-msvc -G Ninja ^
 cmake --build crexx-build-msvc --target stage-product --parallel 8
 ```
 
-MSVC builds the portable switch-dispatch VM and copies `rxbvm.exe` to the
-stable `rxvm.exe` product path. The optional parser-mode/syntax-highlighting
-integration currently depends on POSIX DSLSH sources and is therefore disabled
-in the native MSVC command above. This does not disable normal `rxc` compiler
-operation. Run `crexx -native` from the same Developer Command Prompt; the
-driver uses the compiler family and runtime-library mode recorded by CMake.
+MSVC builds the portable switch-dispatch VM (`rxbvm.exe`) and copies it to `rxvm.exe`. `-DENABLE_PARSER_MODE=OFF` skips the optional POSIX `DSL-Syntax-Highlighter` editor bridge while leaving normal `rxc` compilation intact. Run `crexx -native` or `crexx --forge` from the same Developer Command Prompt so the driver finds the compiler family and runtime mode recorded by CMake.
 
-On Windows, executables linked by `rxforge` and `crexx -native` reserve
-8 MiB of stack by default. Calls from native code back into the interpreter
-can nest several dispatcher frames. Windows commits stack memory as needed.
-To choose another reserve when building the tools, set
-`CMAKE_EXE_LINKER_FLAGS` to include `/STACK:16777216` for MSVC or
-`-Wl,--stack,16777216` for MinGW, for example, to reserve 16 MiB.
+**MSYS2 MinGW-w64:** Open an MSYS2 MinGW x64 shell with matching MinGW GCC, CMake, and Ninja packages installed from the same `MSYSTEM` prefix. MinGW builds both the portable switch VM (`rxbvm.exe`) and the direct-threaded VM (`rxtvm.exe`, selected by `rxvm.exe`).
+
+**Windows stack reservation:** Executables linked by `rxforge` and `crexx -native` reserve 8 MiB of stack on Windows (committed on demand) so callbacks from native code into the VM can nest safely. To adjust the reserve when building tools, pass `/STACK:16777216` (MSVC) or `-Wl,--stack,16777216` (MinGW) via `CMAKE_EXE_LINKER_FLAGS`.
 
 ## Process
 
-For a new development checkout, select the branch explicitly. If you
-already have the sources, open the checkout root and keep your edits.
+For a fresh development checkout, clone the `develop` branch explicitly (or work from the root of an existing checkout):
 
 ```sh
 git clone --branch develop https://github.com/adesutherland/CREXX.git
 cd CREXX
 ```
 
-Run these commands in order. Stop and check the first error if a command
-fails. The example uses a separate Release build directory inside the
-checkout. Use the parser option shown above for MSVC.
+Configure a build directory, stage the complete product, and run the fast local smoke suite (add `-DENABLE_PARSER_MODE=OFF` on Windows MSVC):
 
 ```bash <!--buildcommand.sh-->
 cmake -S . -B crexx-build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -92,30 +85,34 @@ cmake --build crexx-build --target stage-product --parallel 5
 cmake --build crexx-build --target qa-smoke --parallel 5
 ```
 
+Stop and inspect the first diagnostic if any step fails. Keep the build directory for subsequent edits. Configure a separate directory (such as `cmake-build-debug` with `-DCMAKE_BUILD_TYPE=Debug`) when you want unoptimised C/C++ symbols alongside a Release build.
+
+### Build just the product
+
+On a machine with the native prerequisites and no existing cREXX installation, you can build from source with repository tests disabled. Start with an empty build directory and leave the hosted QA and package import options unset.
+
+```sh
+cmake -S . -B product-only -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF
+cmake --build product-only --target stage-product --parallel 10
+product-only/bin/crexx --version
+```
+
+This route builds its own tools. Repeat the build command after an edit. For smoke tests, use the test-enabled configuration above in its own directory. A successful product-only build confirms that the tools built. It provides no test results.
+
 ## Explaining the build process
 
-CMake checks the tools and writes `crexx-build/build.ninja`. The
-`stage-product` target builds the product in `crexx-build/bin`.
-The `qa-smoke` target prepares its own test inputs and runs CTest.
-After an edit, repeat the relevant build command in the same directory.
-Ninja checks declared dependencies and rebuilds the affected outputs.
-For debugging, configure a separate directory with
-`-DCMAKE_BUILD_TYPE=Debug`.
+CMake probes the host toolchain and writes `build.ninja`. Building `stage-product` compiles the bootstrap tools, standard libraries, virtual machines, drivers, and plugins into `crexx-build/bin`. Building `qa-smoke` prepares its test fixtures and runs CTest without triggering nested builds inside tests. After editing source files, repeat the relevant `cmake --build` command in the same directory so Ninja rebuilds only affected outputs.
 
-Ninja builds also use named resource pools for work whose memory pressure is
-not represented by the global `--parallel` value. Configure with
-`-DCREXX_BUILD_RESOURCE_PROFILE=developer-fast` on a capable development
-machine, `portable` on slower or unknown hosts, or `memory-constrained` when
-RAM is tight. `auto` is the default: it selects `developer-fast` on Apple ARM64
-and `portable` elsewhere. These profiles currently limit concurrent VM-core C
-compiles and native links while leaving independent graph work free to use the
-global job count. The limits can be overridden explicitly with
-`CREXX_VM_COMPILE_POOL_DEPTH` and `CREXX_NATIVE_LINK_POOL_DEPTH`; both must be
-positive integers.
+### Ninja memory and job pools
 
-For example, on an Apple Silicon development machine, the following
-commands allow 30 parallel jobs while limiting memory-intensive VM
-compilation separately.
+Compiling large VM dispatch cores and linking native executables uses much more memory per worker than ordinary C or Rexx actions. With the Ninja generator, CMake bounds those heavy steps through named job pools controlled by `-DCREXX_BUILD_RESOURCE_PROFILE=<profile>`:
+
+- `auto` (default) — selects `developer-fast` on Apple Silicon (`arm64`) and `portable` elsewhere
+- `developer-fast` — higher pool concurrency for well-equipped workstations
+- `portable` — conservative pool limits for general or shared hosts
+- `memory-constrained` — tightest pool limits when RAM is restricted
+
+You can override individual pool depths with positive integers in `-DCREXX_VM_COMPILE_POOL_DEPTH=<n>` and `-DCREXX_NATIVE_LINK_POOL_DEPTH=<n>`. On an Apple Silicon Mac, for instance, this allows 30 overall Ninja jobs while throttling concurrent VM-core compiles safely:
 
 ```sh
 cmake -S . -B cmake-build-debug -G Ninja \
@@ -124,70 +121,42 @@ cmake -S . -B cmake-build-debug -G Ninja \
 cmake --build cmake-build-debug --target stage-product --parallel 30
 ```
 
-On an unknown or smaller host, select `portable` and use five global jobs.
-Non-Ninja generators retain their own scheduling because CMake job pools are a
-Ninja facility.
+### Offline defaults, parser mode, SQLite and examples
 
-Production self-builds do not use the compiler's normal broad discovery
-defaults. CMake copies each action's declared RXBIN and RXPA metadata providers
-to a private import root and invokes `rxc --no-exe-import`. Where a source
-directory contains sibling modules or test fixtures, the primary source is
-also copied to an action-private source root. This is necessary because `rxc`
-normally considers sibling source before RXAS/RXBIN metadata and also appends
-its executable directory to the binary roots. Those defaults remain useful for
-interactive compilation, but would allow an older linked library or an
-unrelated test plugin to affect a clean or incremental self-build.
+The default product build runs completely offline:
 
-The build declarations, rather than filesystem timestamps, therefore select
-the metadata route. When adding a production `rxc` action, name its exact
-provider files in `DEPENDS`, stage only those files with
-`crexx_add_import_root`, isolate the source when it has siblings, and keep the
-resolution report as an opt-in diagnostic rather than a routine side effect.
+- **Parser mode (`DSL-Syntax-Highlighter`):** On non-MSVC hosts, CMake enables parser mode automatically when a sibling `../DSL-Syntax-Highlighter` checkout is present; otherwise `ENABLE_PARSER_MODE` defaults to `OFF`. To allow CMake to fetch the configured `DSL-Syntax-Highlighter` tag (`DSLSH_GIT_TAG`) over the network, pass `-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON` (and `-DDSLSH_PREFER_LOCAL=OFF` if you want to ignore a sibling checkout). Requesting `-DENABLE_PARSER_MODE=ON` with neither a sibling checkout nor `-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON` stops configuration with an explicit error.
+- **Bundled SQLite (`rxsqlite`):** Compiled from the checked-in SQLite amalgamation as a standard offline core component, requiring no external SQLite package or network fetch.
+- **Standalone examples and demos:** Kept out of the default product build so core builds stay lean; build them explicitly when needed (comprehensive QA also prepares the examples its tests consume):
 
-After the product build, select a named QA target such as `qa-smoke` or
-`qa-comprehensive`. Each target first builds the generated artifacts for its
-own test tier and then starts CTest. CTest executes tests only; it does not
-start another build.
-Review the CTest summary and the first failure before running a wider tier.
+```sh
+cmake --build crexx-build --target crexx-examples --parallel 5
+cmake --build crexx-build --target crexx-demos --parallel 5
+```
+
+### Hermetic self-build imports
+
+Interactive `rxc` runs search sibling source files and the compiler's own `bin/` directory for imports. Inside CMake product builds, allowing ambient discovery would let an older linked library or test plugin leak into a clean or incremental build. Product `rxc` rules therefore stage only their declared `.rxbin` and RXPA metadata dependencies into an action-private import root via `crexx_add_import_root`, isolate sources that share a folder with test fixtures, and invoke `rxc --no-exe-import` so CMake `DEPENDS` — rather than ambient files or timestamps — govern every import.
 
 ### Running QA from CLion
 
-Do not use CLion's automatically generated `All CTest` configuration for a
-normal CREXX check. It selects independently prepared correctness,
-qualification, stress and measurement tiers together.
+Avoid running CLion's auto-generated `All CTest` configuration during everyday work: it sweeps correctness, qualification, stress, and serial timing tests together without building their separate preparation targets first.
 
-The simplest CLion workflow is to select the `Release` CMake profile and build
-one of the named `qa-*` CMake targets. Use the CMake target selector or the
-CMake tool window and choose Build (the hammer), not Run:
+Instead, select your CMake profile (`Release` or `Debug`) and **Build** (hammer icon) one of the named `qa-*` targets from the CMake target selector:
 
-- Build `qa-smoke` for a quick development check.
-- Build `qa-optimizer-focused` for a small check of all three assembler modes.
-- Build `qa-nightly` for routine integration or `qa-comprehensive` for the full
-  correctness matrix.
-- Select `qa-qualification`, `qa-legacy-rxc`, `qa-optimizer-parity`,
-  `qa-stress` or `qa-measurement` for their separate checks.
+- `qa-smoke` — fast everyday verification after a change
+- `qa-optimizer-focused` — compact check across `-O0`, `-O1`, and `-O2` assembler modes
+- `qa-nightly` — routine product-wide correctness sweep
+- `qa-comprehensive` — full local correctness matrix (excluding stress and timing)
+- `qa-qualification`, `qa-legacy-rxc`, `qa-optimizer-parity`, `qa-stress`, or `qa-measurement` — specialised suites
 
-Each `qa-*` target first builds its matching `qa-prep-*` dependency closure and
-then invokes CTest with the right labels and parallelism. The results appear in
-CLion's Build panel. Moving from smoke to comprehensive may build additional
-test harnesses and generated fixtures the first time; unchanged dependencies
-are incremental and should subsequently be no-ops.
+Each `qa-*` target builds its `qa-prep-*` closure first and runs CTest with matching labels and worker counts in CLion's Build tool window.
 
-To use CLion's structured Test Runner instead, keep preparation and execution
-as two explicit steps:
+If you prefer CLion's structured Test Runner UI, separate preparation from execution:
 
-1. Select the `Release` CMake profile.
-2. Build the matching `qa-prep-*` target from the CMake target selector or
-   CMake tool window.
-3. Open **Run | Edit Configurations**, add a local **CTest Application**, and
-   give it the tier name.
-4. Set its working directory by browsing to this project's
-   `cmake-build-release` directory. Do not depend on a shared or copied
-   machine-specific path.
-5. Remove or disable its **Build** before-launch task because preparation was
-   completed explicitly in step 2.
-6. Enter the matching CTest arguments from the table below, save the local
-   configuration, and choose Run.
+1. Build the matching `qa-prep-*` target first.
+2. Under **Run | Edit Configurations**, create a local **CTest Application** whose working directory points to your build tree (for example `cmake-build-release`).
+3. Remove the **Build** before-launch step (since step 1 prepared the inputs) and supply the CTest arguments below:
 
 | Local CTest configuration | Preparation target | CTest arguments |
 | --- | --- | --- |
@@ -202,9 +171,7 @@ as two explicit steps:
 | Stress | `qa-prep-stress` | `--parallel 30 --output-on-failure --label-regex ^stress$` |
 | Measurement | `qa-prep-measurement` | `--parallel 1 --output-on-failure --label-regex ^performance-measurement$` |
 
-Run measurement only on a quiescent host. After changing source, build inputs,
-or test tier, repeat the matching preparation step before starting CTest. The
-equivalent commands can always be run in CLion's Terminal; for example:
+Run `qa-measurement` only on an otherwise idle machine. From a terminal, the two-step equivalent is:
 
 ```sh
 cmake --build cmake-build-release --target qa-prep-smoke --parallel 30
@@ -212,257 +179,94 @@ ctest --test-dir cmake-build-release --parallel 30 --output-on-failure \
   --label-regex '^(essential|smoke)$'
 ```
 
-The default product build is deliberately offline. Parser mode uses a local
-sibling `DSL-Syntax-Highlighter` checkout when it exists; otherwise parser
-mode defaults off. To permit CMake to fetch the pinned parser dependency,
-configure with `-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON`. An explicit
-`-DENABLE_PARSER_MODE=ON` without either a local checkout or that network
-permission is a configuration error.
+*(Named correctness targets default to 30 CTest workers on Apple Silicon and 5 elsewhere; override with `-DCREXX_QA_CTEST_JOBS=<n>`.)*
 
-`rxsqlite` is a normal offline core component with a source-controlled SQLite
-amalgamation. Its ADDRESS demo is an ordinary Level G consumer of the installed
-façade; neither needs a SQLite build option or network access.
+## QA tiers, recovery and hosted qualification
 
-Standalone examples and demonstrations are not members of the default product
-build. Request the documented auxiliary groups explicitly:
+Match local verification to the scope of your change:
 
-```sh
-cmake --build crexx-build --target crexx-examples --parallel 5
-cmake --build crexx-build --target crexx-demos --parallel 5
-```
-
-Comprehensive QA still prepares the example and demonstration artifacts that
-its tests consume through `qa-prep-comprehensive`; some source examples are
-therefore also visible as QA fixture inputs. Measurement preparation is
-separate and does not execute a workload. Contributions and experiments are not currently
-configured as product targets. New ones should remain explicit opt-ins rather
-than joining the default product implicitly.
-
-## QA tiers and useful system test subsets
-
-Use the workflow that matches the work being changed:
-
-| Developer | Normal build and close-out route |
+| Role | Normal build and verification route |
 | --- | --- |
-| REXX user | Install an optimized Release archive/package and run `crexx program`. |
-| REXX program/library developer | Use plain `crexx` for compile-and-run work, or installed Release `crexx --program` and `crexx --library` for maintained incremental products; prove clean, immediate no-op and changed-source behavior without requiring CMake. |
-| plugin developer | Use the installed Release SDK from an external CMake project; close with the dynamic-plugin consumer, install/autoload checks and relevant sanitizer scope. |
-| core developer | Configure a source Debug tree and build the affected target. Use focused tests, `qa-smoke` or `qa-optimizer-focused`. Expand to the relevant compiler or optimizer suite when changing its implementation. |
-| release/QA maintainer | Build a clean Release product, install/package it, and run comprehensive, qualification, separate stress, sanitizer, CodeQL and supported-platform gates for the exact SHA. |
+| Rexx user | Install a Release package and run `crexx program.crexx`. |
+| Rexx application or library author | Use `crexx` directly, or `crexx --program` / `crexx --library` for incremental multi-file builds without CMake. |
+| External RXPA plugin author | Build against a pinned Release SDK (`find_package(CREXX CONFIG REQUIRED)`), verifying dynamic loading, install layout, and native memory ownership. |
+| Core contributor | Reuse verified host tools (`docs/qa-bootstrap.md`) for leaf Rexx edits, or use a local Debug source tree with focused tests, `qa-smoke`, or `qa-optimizer-focused` for C/C++ and toolchain changes. |
+| Release / Build Steward | Qualify a clean Release build across packaging, comprehensive, sanitizer, book-PDF, CodeQL, and five-host CI gates on the exact commit SHA. |
 
-`CMAKE_BUILD_TYPE` controls native C/C++ optimization. The transitional C
-compiler `rxc` separately supports its default mode and `-n`. The production
-Rexx assembler `rxas` accepts `-O0`, `-O1` (default) and `-O2`. O0 skips
-physical optimization and automatic inline sealing. O2 requests an additional
-refinement round. Some O1 inputs also need a second round. A pass at either
-level gives no general guarantee about the other.
+`CMAKE_BUILD_TYPE` controls native C/C++ compiler optimisation. Separately, transitional C `rxc` supports its default mode and `-n`, while the pure-Rexx assembler `rxas` supports `-O0` (skips physical optimisation and automatic inline sealing), `-O1` (default), and `-O2` (extra refinement round).
 
-Every configured test has exactly one execution tier while retaining its
-topical labels. The named targets make the intended barriers visible:
-
-| Target | Purpose |
+| QA target | Scope |
 | --- | --- |
-| `qa-essential` | Smallest correctness blockers |
-| `qa-smoke` | Essential plus quick representative coverage |
-| `qa-applications` | Text Inspector, Lotto, array formatting and the Pprint exit |
-| `qa-nightly` | Routine correctness across the product, including essential and smoke |
-| `qa-comprehensive` | Full correctness sweep, including the extended matrix, excluding stress and measurement |
-| `qa-qualification` | Install, packaging, reproducibility and external-consumer proof |
-| `qa-stress` | Explicit high-load and race-oriented workloads |
-| `qa-measurement` | Performance measurement only, serially on a quiescent host |
-| `qa-optimizer-focused` | Independent RXAS expectations at O0, O1 and O2 plus a separate C compiler comparison |
-| `qa-optimizer-parity` | Focused panel plus broad optimized and non-optimized runtime matrices |
-| `qa-legacy-rxc` | Extra C frontend golden files, lowered trees, register checks and alternate compiler modes |
-| `qa-level-l` | Production Level L generator convergence and selected service and consumer checks |
-| `qa-level-l-deep` | Expanded Level L parser, library, error and delivery checks |
+| `qa-essential` | Smallest fast correctness blockers |
+| `qa-smoke` | Essential checks plus representative product coverage |
+| `qa-applications` | Text Inspector, Lotto, array formatting, and the `Pprint` compiler exit |
+| `qa-nightly` | Routine product correctness (`essential`, `smoke`, and `comprehensive` minus `extended-qa`) |
+| `qa-comprehensive` | Full correctness sweep including `extended-qa` (excluding stress and timing) |
+| `qa-qualification` | Installation, packaging, relocation, reproducibility, and external SDK consumer checks |
+| `qa-stress` | High-load and concurrency stress workloads |
+| `qa-measurement` | Serial performance benchmarks (`--parallel 1` on a quiet host) |
+| `qa-optimizer-focused` | Handwritten RXAS expectations across `-O0`, `-O1`, and `-O2` on built VM engines plus C `rxc` control |
+| `qa-optimizer-parity` | Focused optimiser panel plus broad optimised/unoptimised runtime matrices |
+| `qa-legacy-rxc` | C frontend golden files, lowered ASTs, register checks, and alternate modes |
+| `qa-level-l` / `qa-level-l-deep` | Production Level L convergence, service checks, and expanded parser/library regressions |
 
-The focused panel assembles the same handwritten inputs at each level and
-executes them on `rxbvm` and, where available, `rxtvm`. Expected results
-cover hidden call arguments, branching, changing stem keys, a terminal error
-after an alias shrinks an object, and binary reads. The binary check verifies
-immediate operands and inline metadata with `rxdas`, then runs the linked
-image. A separate Level B check varies `rxc` with the assembler fixed at O0.
+### Checking focused edits and recovering from stale state
 
-The `extended-qa` label reserves selected paired modes, repeated full Unicode
-datasets on the second VM and legacy C compiler details for broader runs.
-Nightly preparation follows the selected fixtures. Essential, smoke,
-regression, sanitizer and Level L tests keep their normal schedules.
-New comprehensive tests run nightly unless their owner explicitly assigns
-them to the extended matrix. The full suite remains available locally.
-The C compiler continues to produce bootstrap inputs and provide compatibility
-coverage. As Rexx compilers move into production, exercise their emitted code
-and runtime behaviour through their own tests. Keep native memory checks on
-the components that own the memory, including the VM and C plugins.
-
-Each target depends on its matching `qa-prep-*` closure. Comprehensive
-preparation includes smoke and essential; qualification and stress remain
-independent. The compatibility `qa-prep` target combines all non-measurement
-closures for older scripts. `qa-measurement` uses `qa-prep-measurement` and
-always selects one CTest worker. Tests carrying the topical `performance`
-label are always normalized to this serial measurement tier, even if an older
-declaration also called them smoke. Do not combine performance measurement
-with a busy correctness or stress worker pool; timings from an active host are
-only indicative.
-
-The named correctness targets use 30 CTest workers by default on Apple ARM64
-and five elsewhere. Override that independently of build parallelism with
-`-DCREXX_QA_CTEST_JOBS=<positive-number>`.
-
-Hosted pull-request and `develop` builds use the optimized Release product
-path, run `qa-smoke`, then upload one archive per supported platform. Linux
-also checks the extracted candidate with shipped applications, examples and
-programs from the manuals. The archive name and its `BUILDINFO` contain the
-exact PR-head or `develop` SHA.
-It is a user-test candidate, not a qualified or signed release.
-
-A successful core product build and appropriate functional regressions are
-sufficient for ordinary integration into `develop`. Full overnight assurance
-is intentionally allowed to find issues for remedial work the next day; it is
-not an every-publish gate. Manual deep or full sanitizer qualification before
-integration is an exception with a documented risk and agreed scope, such as
-novel native-inference work, release qualification, or closure of a known
-sanitizer finding. A request to qualify an ordinary fix does not by itself
-require every assurance lane. Reuse unchanged valid test evidence and check the
-normal automatic publication workflows without dispatching extra overnight jobs.
-
-Elapsed time is part of the QA decision: an unnecessary test run delays
-integration and user feedback and consumes runner capacity. Additional long
-checks must address a specific unresolved risk whose expected benefit justifies
-that delay. Prefer the smallest decisive check and retained valid evidence;
-more green runs are not a goal in themselves.
-
-Linux Debug runs the focused optimizer panel for PRs and `develop`, expanding
-to broad parity for changes to the toolchain or VM. Changes to the C
-compiler implementation also select `qa-legacy-rxc`. Scheduled deep QA
-uses `qa-nightly` on ordinary nights and `qa-comprehensive` plus broad Debug
-optimizer parity on Sunday. The two schedules track successful commits
-independently. Deep QA also performs install and package qualification on
-each supported platform, builds the Release graph at jobs 1,
-5 and 30, compares RXBIN manifests, checks an immediate no-op and Ninja
-generated-file dependencies, and runs stress separately. The scheduled
-sanitizer workflow similarly runs Linux ASan/LSan and macOS ASan only when the
-current `develop` SHA has not already passed. Failed scheduled runs retry the
-same SHA on the next night; explicit dispatches and version-tag sanitizer runs
-are unconditional. GitHub starts schedules from the repository's default
-branch, so the scheduled workflows explicitly resolve and check out `develop`;
-changes to the schedule itself become active when that workflow revision
-reaches the default branch. CodeQL retains its own workflow. Performance
-measurement remains an explicit `qa-measurement` run on a quiescent host, not a
-hosted parallel timing claim.
-
-For routine system validation use the nightly target. It prepares the
-product, selected test images and harnesses.
-
-```sh
-cmake --build cmake-build-debug --target qa-nightly --parallel 5
-```
-
-The equivalent direct CTest invocation needs the matching preparation and
-the same inclusion and exclusion labels.
-
-```sh
-cmake --build cmake-build-debug --target qa-prep-nightly --parallel 5
-ctest --test-dir cmake-build-debug \
-  --label-regex '^(essential|smoke|comprehensive)$' \
-  --label-exclude '^extended-qa$' --no-tests=error --output-on-failure --parallel 5
-```
-
-For a local Rexx change, keep the configured build tree and select the
-affected consumer. For example, use the stem test target to rebuild its
-inputs and exercise both normal and unoptimized paths.
+For a targeted Rexx or VM edit in a configured source tree, build only the affected target and run its matching CTest filter:
 
 ```sh
 cmake --build cmake-build-debug --target ts_stem rxvm --parallel 5
 ctest --test-dir cmake-build-debug -R '^ts_stem_(noopt|opt)$' --no-tests=error --output-on-failure
 ```
 
-If a BIF source change under `lib/rxfnsb/rexx/` causes compiler RXAS
-golden tests to fail but the corresponding runtime tests still pass, rebuild
-the linked standard-library image before judging the golden diff:
+- **When compiler RXAS goldens fail after a `lib/rxfnsb/rexx/` BIF edit** while runtime tests pass, rebuild the linked standard-library image and BIF test binary before inspecting the diff:
 
 ```sh
-cmake --build cmake-build-debug --target library
-cmake --build cmake-build-debug --target testbifs
-```
-
-Then rerun the focused compiler/runtime tests and review the generated RXAS:
-
-```sh
+cmake --build cmake-build-debug --target library testbifs
 ctest --test-dir cmake-build-debug/compiler/tests -R '13_stems' --output-on-failure
 ctest --test-dir cmake-build-debug -R '^ts_stem_(noopt|opt)$' --output-on-failure
 git diff -- compiler/tests/golden
 ```
 
-Consumer RXAS import blocks are a snapshot of the callables needed for
-linking/runtime lookup, not a copy of the full provider API. If the diff only
-adds or removes unused imported declarations, update goldens only after
-confirming that the consumer still imports the callables it actually calls.
-The maintainer testing details are in `compiler/docs/testing.md`.
+Update golden files only after confirming that changed import blocks reflect callables actually used by the consumer (see `compiler/docs/testing.md`).
 
-The `lib/rxfnsb/rexx` BIF build is a bootstrap build. It compiles most BIF
-source files with compiler exits disabled (`rxc -x`), so explicit certified
-exits such as `TRACE`, `PARSE`, and `ADDRESS` are not available inside those
-library source files during the BIF build. To debug a BIF, call it from a
-normal test fixture or scratch program compiled with exits enabled. Add
-`TRACE UNSUPPRESS NAMESPACE rxfnsb` when you need library frames in the trace.
-
-The native `system` plugin has its own smoke test:
+- **Debugging Level B BIFs:** most `lib/rxfnsb/rexx` files compile during bootstrap with compiler exits disabled (`rxc -x`), so `TRACE`, `PARSE`, and `ADDRESS` exits cannot be used inside those files directly. Exercise the BIF from a normal test program compiled with exits enabled, adding `TRACE UNSUPPRESS NAMESPACE rxfnsb` to surface library frames.
+- **Focused native `system` and `TRACE` checks:**
 
 ```sh
 ctest --test-dir cmake-build-debug -R '^test_system$' --output-on-failure
-```
-
-For TRACE/debug metadata work, combine focused TRACE and linker checks before
-the full suite:
-
-```sh
 ctest --test-dir cmake-build-debug \
   -R '^(trace_event_metadata|test_trace_|ts_trace_|rxlink_format_check|rxlink_rxdas_strip_smoke)' \
   --output-on-failure
 ```
 
+### How GitHub builds and qualifies changes
+
+The normal integration build checks Release artefacts on Linux x64, Apple Silicon, Intel Mac and Windows MSVC. The Windows MinGW job checks the source build without producing a release installer. Linux Debug optimiser tests and CodeQL run separately.
+
+On `develop`, each host can publish reusable inputs after its own checks. The rolling snapshot waits for the full set of required jobs, including portable bytecode consumers and plugins. For a diagnostic build, select `qa-component`, choose the host and component and preview with `plan`. Use `incremental` to restore matching inputs, `require` to reject missing ones or `clean` to build the selection from source in a fresh directory. Scheduled jobs cover deeper regression, installation, build dependencies and sanitizer checks.
+
+Full gate definitions, package boundaries, and no-timeout rules live in [Qualification during the compiler transition](../../QA.md#hosted-builds), and release/snapshot operator commands live in the [Build Steward operating notes](../../../agents/build-steward/NOTES.md).
+
 ## Build version and timestamp
 
-The project version is read from the top-level `VERSION` file. To change
-the cREXX version number, edit that file and use a semantic version such
-as `1.0.0`, `1.0.0-beta.3`, or `1.0.0-beta.3+build.7`.
+CMake reads the base semantic version (such as `1.0.0-beta.3`) from the top-level `VERSION` file. Local non-release builds append the build channel, short Git commit SHA, and a `dirty` suffix when tracked files are modified; reconfigure the build directory after `git pull` (`cmake -S . -B cmake-build-debug`) and rebuild before checking `rxc --version`, `rxas --version`, or `rxvm --version` (`RXVERS` inside Rexx).
 
-Local, non-release builds also include build metadata in the displayed
-version: the build channel, the short Git commit id when Git is
-available, and a `dirty` marker when the working tree has local changes.
-The commit id is the part of the local version string that identifies
-the source revision. After a `git pull`, the commit id is refreshed the
-next time CMake configures that build directory. If CMake does not
-reconfigure automatically, run the same `cmake -S ../CREXX -B .`
-configure command again before rebuilding.
-
-`CREXX_BUILD_TIMESTAMP` is recorded in `BUILDINFO` for package
-provenance, but it is not part of the displayed tool version. When it is
-not supplied, CMake creates a UTC timestamp during the first configure
-of a build directory and stores it in `CMakeCache.txt`. Release and CI
-builds should pass an explicit timestamp:
+`CREXX_BUILD_TIMESTAMP` is written to `BUILDINFO` for package provenance without altering `--version`. CMake records a UTC timestamp on initial configuration unless CI or a release build supplies one explicitly:
 
 ```sh
-cmake -DCREXX_BUILD_TIMESTAMP=20260527T120000Z -S ../CREXX -B .
+cmake -DCREXX_BUILD_TIMESTAMP=20260527T120000Z -S . -B crexx-build
 ```
 
 ## Bootstrapping without installed cREXX tools
 
-In a fresh native build, `stage-0-boot` builds the C tools needed to
-compile Level B with exits disabled and assemble with `rxas-boot`. It also
-prepares the unlinked BIFs, linker modules and command line driver.
-`stage-1-toolchain` runs that driver on `rxbvm --no-autoload` with the
-explicit module list and filesystem provider to link `rxlink`. The resulting
-linker brings up `rxlang`, `rxas`, `rxdas` and `crexx-contract` using private
-bootstrap packages. The product stage assembles the public Level B and
-Level L libraries with the new `rxas` and links them with `rxlink`. The
-private inputs do not replace installed bytecode.
+On a machine with no existing cREXX installation, a native build brings itself up in stages:
 
-To use fixed build tools while editing the compiler or VM, install the
-separate bootstrap component into an empty prefix. Move the whole directory,
-including the `rx_hash` provider used by the Unicode and Level G build
-controllers and the `rxfs` filesystem provider used by the Rexx tools,
-before configuring the consumer.
+1. **`stage-0-boot`** compiles the C bootstrap tools (`rxc` / `rxc-boot` with exits disabled and C99 `rxas-boot`) and assembles the unlinked Stage-0 BIFs, linker modules, and bootstrap driver.
+2. **`stage-1-toolchain`** runs that driver on `rxbvm --no-autoload` with an explicit module list and filesystem provider (`rxfs`) to link `rxlink`, which then brings up `rxlang`, optimising `rxas`, `rxdas`, and `crexx-contract` from private bootstrap packages.
+3. **Product staging (`stage-product`)** assembles the public Level B, Level G, Level C, and Level L libraries with the newly built `rxas` and links them with `rxlink` into `bin/` without leaking private bootstrap inputs.
+
+When actively editing the compiler or VM, you can pin a known-good set of bootstrap producers by installing the `bootstrap` component (including its `rx_hash` and `rxfs` providers and `bootstrap.manifest` SHA-256 inventory) into a separate directory and pointing `-DCREXX_BOOTSTRAP_DIR` at it:
 
 ```sh
 cmake -S . -B host -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -474,162 +278,80 @@ cmake -S . -B target -G Ninja -DCMAKE_BUILD_TYPE=Debug \
 cmake --build target --target stage-product
 ```
 
-The prefix is for a compatible native host. CMake checks the version,
-host architecture and ABI, RXBIN version, instruction catalogue fingerprint
-and SHA-256 inventory in `bootstrap.manifest`. Use a trusted bundle. The
-hashes check integrity and do not authenticate its origin. Replace the
-whole prefix if validation fails. Build commands and their dependencies
-use the pinned producers. Target executables, libraries and bytecode still
-belong to the new build. Omit `CREXX_BOOTSTRAP_DIR` in a fresh tree to
-test changed tools as producers. Ordinary installs omit the host bundle.
-
-For the isolated Ninja and dual-VM check on Unix, configure the test tree
-with `-DCREXX_TEST_BOOTSTRAP=ON` and run
-`ctest --test-dir build -R '^bootstrap_stages_relocation$' --output-on-failure`.
-This runs two nested product builds from a source copy without `research/`.
+CMake validates host architecture, ABI, core version, `RXBIN` format, instruction catalogue fingerprint, and every SHA-256 entry in `bootstrap.manifest` (use only trusted directories, and replace the entire prefix if validation fails). Target binaries and libraries in `target/bin` still compile from your edited tree; omit `CREXX_BOOTSTRAP_DIR` in a clean directory when you are ready to test your modified compiler or assembler as the producer itself. On Unix, `-DCREXX_TEST_BOOTSTRAP=ON` enables the `bootstrap_stages_relocation` CTest verifying two nested builds without `research/`.
 
 ## Incremental builds and Level L tools
 
-For a standalone Rexx application use the installed `crexx` command. For a
-source-tree change build the named target in the existing CMake profile.
-An edit to one Rexx source should rebuild its affected consumers and leave
-unrelated toolchains alone. To see why Ninja rebuilds a target, run
-`ninja -C cmake-build-debug -d explain ts_stem`. A second build with
-unchanged inputs should leave the generated images untouched. Changes to a
-public declaration, inline body or compiler exit can legitimately reach more
-consumers. See the [Level L tool guide](../../../langtools/README.md) for
-focused and extended checks.
+Editing a single Rexx file in a configured CMake tree rebuilds only affected consumers; a second build with unchanged inputs performs no work. Run `ninja -C cmake-build-debug -d explain <target>` to inspect why Ninja scheduled a rebuild. Changes to public signatures, inline bodies, or certified compiler exits intentionally recompile downstream consumers (see the [Level L tool guide](../../../langtools/README.md)).
 
-A revision-only reconfigure refreshes the display string in one native
-object. Rebuild before checking `rxc --version`, `rxas --version` or
-`rxbvm --version`. The VM reports the same build through `RXVERS`.
-Bytecode commands wait for their tools and use per-configuration stamps
-for invalidation. Compiler objects, generated scanners and parsers,
-configuration, link options and packaged code contribute to these stamps.
-Project commands that generate bytecode should use
-`crexx_add_tool_command` (or the audited `crexx_add_fixture_command`)
-with the tool target in `DEPENDS`.
+CMake rules generating bytecode use `crexx_add_tool_command` (or `crexx_add_fixture_command`) with explicit tool targets in `DEPENDS`, plus `crexx_add_import_root` to expose projected metadata-only `.rxbin` stubs (`rxcexits.rxbin` and `library.rxbin` stay complete whenever certified exits execute at compile time). Private implementation edits then relink final images without recompiling metadata-only callers.
 
-Use `crexx_add_import_root` for a private compiler search path and depend
-on its returned files. A projected RXBIN carries exported declarations,
-type and provider records and inline payloads, including RXI1. Its procedure
-stubs cannot run. The compiler exit VM actually executes `rxcexits.rxbin`
-and `library.rxbin`, so a root containing certified exits keeps both
-complete. Cross and standalone builds without the host projector copy the
-original inputs. List the full files independently in link, garbage
-collection, packaging, runtime and install rules. A change to private
-code then reaches the linker without recompiling metadata-only consumers.
+Completed `.rxbin` files are published atomically and left untouched when byte-identical. Packaged pure-Rexx CLI tools prune unreachable procedures and wrap the image either via `rxcpack` (portable C launcher, used in cross, sanitizer, or fallback builds) or via `rxforge -O2` native ahead-of-time compilation when available (`CREXX_FORGE_PRODUCTION_RXAS` and `CREXX_FORGE_DEBUG_TOOLS` default to `ON`; `CREXX_FORGE_LEVEL_L_TOOLS` and `CREXX_BOOTSTRAP_HOST_TOOLS` opt in additional tools). Keep separate directories for separate configurations rather than overlapping builds in a multi-config tree.
 
-The host assembler and linker publish a completed regular file by atomic
-replacement and leave an identical destination untouched. The package
-step consumes the resulting image after procedure garbage collection.
-Debug uses `rxcpack` by default. With LLVM available on the host, Release
-and MinSizeRel use `rxforge -O2 -s`. Use `CREXX_FORGE_DEBUG_TOOLS=ON`
-to exercise native packaging in Debug or `CREXX_FORGE_LEVEL_L_TOOLS=ON`
-to request it across configurations. `CREXX_BOOTSTRAP_HOST_TOOLS=ON`
-selects stripped host-tool packaging. Cross, standalone and instrumented
-builds and hosts without the backend use the portable packer.
-
-Multi-config builds share the product directory. Build one configuration
-at a time. Separate build directories keep multiple runnable sets.
-The `incremental_build_graph` test uses a private Ninja project to check
-invalidation, execution and recovery against a fresh build.
-
-The `stage-l-tools` target includes the pure Rexx disassembler
-[`rxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images)
-and operation exporter [`crexx-contract`](operation_contracts.md#command-line).
+The `stage-l-tools` target builds the pure-Rexx disassembler [`rxdas`](../../../langtools/doc/user-guide.md#inspecting-rxbin-008-images) and contract exporter [`crexx-contract`](operation_contracts.md#command-line).
 
 ### Bootstrap assembler
 
-The normal build installs `rxas-boot` alongside the optimising Rexx
-assembler `rxas`. To build just the non-optimising C99
-assembler in a configured tree, run
-`cmake --build build --target rxas-boot`. This target needs neither
-Lemon nor re2c. Other tools in a full build still use those generators.
+Every normal build stages the minimal non-optimising C99 bootstrap assembler `rxas-boot` alongside the optimising pure-Rexx `rxas`. Because `rxas-boot` uses neither Lemon nor `re2c`, you can build it directly in any configured tree:
 
-Run `build/bin/rxas-boot -o example.rxbin example.rxas` to produce an
-unoptimised RXBIN 008 image. The two assemblers can order constant pools
-differently. Compare execution and decoded content with `rxas -n`. Use `-l directory`
-for source lookup and `-d` for a token trace. Both `-n` and uppercase `-O`
-leave optimisation disabled on this command. Use lowercase `-o` for the
-output name. The assembler reports malformed input and leaves a previous
-output intact. Run `rxas-boot --help` for the remaining options.
+```sh
+cmake --build crexx-build --target rxas-boot
+crexx-build/bin/rxas-boot -o example.rxbin example.rxas
+```
 
-## Use of cRexx to build cRexx
+Compare its unoptimised `RXBIN 008` output against `rxas -n` (constant-pool ordering may differ while decoded semantics match). Use lowercase `-o` for the output path (`-n` and uppercase `-O` leave optimisation off), `-l <dir>` for source lookup, `-d` for token tracing, and `rxas-boot --help` for full usage.
 
-cRexx is used to build the library of built-in functions that are written in Rexx (and,
-for a very small part in Rexx Assembler) and need to be compiled (carefully observing the
-dependencies on other Rexx built-in functions) before they are added to the
-library and the cRexx executables in their binary form.
+## Use of cREXX to build cREXX
 
+cREXX compiles its own standard libraries and pure-Rexx toolchain utilities — written in Level B/G Rexx alongside a small set of inline RXAS helpers — in dependency order before linking and packaging them into the final `bin/` distribution.
 
 ## What do we have after a successful build
 
-### Native executables
+### Native executables and unified `bin/` layout
 
-When all went well, we have a set of native executables for the platform
-we built cRexx on. These are
+A completed `stage-product` build (or `cmake --install`) places all executables, `.rxbin` standard libraries, RXPA plugins, shared libraries (`libcrexxsaa`), and static archives for `crexx -native` and `crexx --forge` together in a single `bin/` directory (`crexx-build/bin` in a local build, or `<prefix>/bin` after installation). Adding that one `bin/` directory to your `PATH` makes the entire toolchain available:
 
-| Name    | Function                                        |
+| Name | Function |
 |---------|-------------------------------------------------|
-| cRexx   | cRexx compiler driver                           |
-| rxc     | cRexx compiler                                  |
-| rxas    | cRexx assembler                                 |
-| rxas-boot | Non-optimising C99 bootstrap assembler        |
-| rxlink  | cRexx linker                                    |
-| rxdas   | cRexx disassembler                              |
-| rxvm    | cRexx VM, compiler-selected product entry point |
-| rxpp    | cRexx macro preprocessor                        |
-| rxbvm   | cRexx VM, portable switch-dispatch interpreter  |
-| rxtvm   | cRexx VM, direct-threaded interpreter           |
-| rxvme   | compiler-selected VM with linked-in Rexx library |
-| rxdb    | cRexx debugger                                  |
-| rxcpack | cRexx C-generator for native executables        |
+| `crexx` | Compiler, build-plan, and native-packaging driver |
+| `rxc` | Default cREXX compiler (`rxc-b`, `rxc-c`, and `rxc-boot` accompany it on `develop`) |
+| `rxas` | Optimising cREXX assembler |
+| `rxas-boot` | Non-optimising C99 bootstrap assembler |
+| `rxlink` | Bytecode linker |
+| `rxdas` | Bytecode disassembler |
+| `rxvm` | Product virtual machine entry point |
+| `rxbvm` | Portable switch-dispatch virtual machine |
+| `rxtvm` | Direct-threaded virtual machine (GNU/Clang builds; omitted on MSVC) |
+| `rxvme` | Product virtual machine with linked-in standard library |
+| `rxpp` | Macro preprocessor |
+| `rxdb` | Experimental Rexx-authored debugger |
+| `rxcpack` | C source packer for `crexx -native` executables |
+| `rxforge` | Ahead-of-time native and WebAssembly compiler (`crexx --forge`). Requires the LLVM backend plugin at build time. |
 
 Table: Delivered products. {#tbl:id}
 
-Clang and AppleClang make `rxvm` select `rxbvm`; GCC makes it select `rxtvm`.
-MSVC builds only the switch engine and supplies `rxvm.exe` as a copy of
-`rxbvm.exe`. The `rxtvm` executable is therefore not present in an MSVC build.
-
-cRexx can compile the Rexx script into an
-executable file, that can be run standalone, for example, on a computer
-that has no cRexx and/or C compiler installed.
-
-The cRexx debugging tool `rxdb`, is written in Rexx and compiled and packaged into an
-executable file.
-
-The executables in the above table need to be on the `PATH` environment
-variable. These are to be found in the compiler, assembler,
-disassembler, debugger and cpacker directories of the cRexx-build
-directory we created earlier. It is up to you to add all these
-separately to the `PATH` environment, or to just collect them all into one
-directory that is already on the `PATH`.
+Clang and AppleClang point `rxvm` at `rxbvm`; GCC points `rxvm` at `rxtvm`; MSVC builds only `rxbvm.exe` and copies it to `rxvm.exe`. Standalone binaries produced by `crexx -native` or `crexx --forge` run on target machines of the same OS and architecture without requiring a cREXX installation or C compiler on the target machine.
 
 ### Production and debug builds
 
-Production builds are optimized, while debug builds are slower in execution time but deliver support for the analysis and debugging of problems in the code. The standard distribution is an optimized production build, while a debug build can be produced with the Debug CMake build option.
+Release builds enable C/C++ compiler optimisations and match distributed packages, while Debug builds retain full symbols and assertions for diagnosing native runtime or compiler faults:
 
-| Name    | Function                                        |
+| Name | Function |
 |---------|-------------------------------------------------|
-| -DCMAKE_BUILD_TYPE=Release  | An Optimized build (default)|
-| -DCMAKE_BUILD_TYPE=Debug    | A Debug build              |
+| `-DCMAKE_BUILD_TYPE=Release` | Optimised production build |
+| `-DCMAKE_BUILD_TYPE=Debug` | Unoptimised debug build with full symbols |
 
 Table: Debug vs Release options. {#tbl:id}
 
-### Libraries
+### Libraries and optional plugin build options
 
-We also have a set of libraries. Some are written in cRexx and others can be written in C and other programming languages.
-All executables and libraries are delivered in the `bin` directory of the distribution package.
+Standard Rexx bytecode libraries and built-in native RXPA providers (such as `rxsqlite`) build automatically into `bin/`. Plugins that depend on external host libraries default to `OFF` and are enabled explicitly at CMake configure time:
 
-### Optional libraries - build options
-
-| Name    | Function                                        |
+| Name | Function |
 |---------|-------------------------------------------------|
-| -DENABLE_ODBC=ON  | Build the ODBC Plugin               |
-| -DENABLE_GTK=ON  | Build the GTK (GUI) Plugin           |
+| `-DENABLE_ODBC=ON` | Build the ODBC database plugin |
+| `-DENABLE_GTK=ON` | Build the GTK graphical UI plugin |
 
+Table: Optional plugin build options. {#tbl:id}
 
-Table: Optional plugin build  options. {#tbl:id}
-
-Some libraries, with dependencies on installed software products, are only produced when they are opted-in with CMake build options. The defaults for these options are \code{OFF}.
+Keep optional external-dependency plugins `OFF` unless the required system headers and libraries are installed on the build host.
