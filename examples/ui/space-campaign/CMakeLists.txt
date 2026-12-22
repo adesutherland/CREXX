@@ -29,7 +29,7 @@ _sc_add_module(sc_protocol
 _sc_add_module(sc_scenario
         example_ui_sc_universe "${CMAKE_CURRENT_BINARY_DIR}/sc_universe.rxbin"
         example_ui_sc_protocol "${CMAKE_CURRENT_BINARY_DIR}/sc_protocol.rxbin")
-_sc_add_module(sc_store)
+_sc_add_module(sc_store sqlite)
 _sc_add_module(sc_llm_adapter)
 _sc_add_module(sc_platform
         example_ui_sc_universe "${CMAKE_CURRENT_BINARY_DIR}/sc_universe.rxbin"
@@ -96,6 +96,10 @@ add_custom_target(example_ui_space_campaign
                 example_ui_test_sc_protocol
                 example_ui_test_sc_platform_replay
                 example_ui_test_sc_scenarios)
+
+# The tests load the native class and stream adapters even when their
+# bytecode came from a prebuilt library and no adapter was compiled here.
+add_dependencies(example_ui_space_campaign cstream fs id _keyaccess _platform)
 
 set(_sc_base_rxbins
         "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin"
