@@ -1,0 +1,1317 @@
+/*
+ * Pure Level B Rexx implementation of cREXX QA package archiving, validation,
+ * and safe numbered-blob ustar `.tar.gz` transport (`scripts/qa-package.cjs`).
+ *
+ * Only manifest entries can become files: archives store flat numbered members
+ * (`manifest.json`, `0`, `1`, ..., `N-1`) with deterministic POSIX ustar
+ * headers, so archive member names never choose extraction paths.
+ */
+options levelb
+namespace qa_package expose safe_member platform_for_profile is_portable_kind tools_for_kind isa_members_for bootstrap_library_files host_features check_host_env inventory validate_package ustar_header pack_archive pack_archive_opts unpack_archive unpack_archive_opts
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_digits_only: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+is_semver_core: procedure = .int
+  arg s = .string
+  d1 = pos('.', s)
+  if d1 <= 1 then return 0
+  d2 = pos('.', s, d1 + 1)
+  if d2 <= d1 + 1 | d2 >= length(s) then return 0
+  if pos('.', s, d2 + 1) > 0 then return 0
+  p1 = left(s, d1 - 1)
+  p2 = substr(s, d1 + 1, d2 - d1 - 1)
+  p3 = substr(s, d2 + 1)
+  if is_digits_only(p1) = 1 & is_digits_only(p2) = 1 & is_digits_only(p3) = 1 then return 1
+  return 0
+
+platform_for_profile: procedure = .string
+  arg prof = .string
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  if left(p, 6) == 'macos-' then return 'Darwin'
+  if left(p, 8) == 'windows-' then return 'Windows'
+  return 'Linux'
+
+is_portable_kind: procedure = .int
+  arg kind = .string, prof = .string
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  if p == 'macos-arm64' then return 0
+  if kind == 'forge' | kind == 'product' | kind == 'toolchain-g0' then return 1
+  return 0
+
+bootstrap_library_files: procedure
+  arg expose out_files = .string[]
+  call arraydrop out_files
+  call arrayappend out_files, 'stage0/bin/library.rxbin'
+  call arrayappend out_files, 'stage0/rxfnsb/stage0/library.rxbin'
+  call arrayappend out_files, 'stage0/rxfnsb/rexx/library-rexx.rxbin'
+  call arrayappend out_files, 'stage0/rxfnsb/rxas/library-rxas.rxbin'
+  call arrayappend out_files, 'stage0/rxfnsb/rexx/reverse.rxas'
+  call arrayappend out_files, 'stage0/rxfnsb/rexx/length.rxas'
+  return
+
+tools_for_kind: procedure
+  arg kind = .string, expose out_tools = .string[]
+  call arraydrop out_tools
+  if kind == 'boot-runtime' | kind == 'bootstrap-tools' then do
+    call arrayappend out_tools, 'rxc-boot'
+    call arrayappend out_tools, 'rxas-boot'
+    return
+  end
+  if kind == 'dependencies' then do
+    call arrayappend out_tools, 'lemon'
+    call arrayappend out_tools, 're2c'
+    return
+  end
+  if kind == 'public-rxc' then do
+    call arrayappend out_tools, 'rxc'
+    return
+  end
+  if kind == 'vm' | kind == 'compiler-g0' then do
+    call arrayappend out_tools, 'rxbvm'
+    return
+  end
+  if kind == 'bootstrap' then do
+    call arrayappend out_tools, 'rxforge'
+    call arrayappend out_tools, 'rxcpack'
+    call arrayappend out_tools, 'llrxascataloggen'
+    call arrayappend out_tools, 'crexx-import-image'
+    call arrayappend out_tools, 'rxpa-contract'
+    call arrayappend out_tools, 'crexx-provider-package'
+    return
+  end
+  if kind == 'toolchain-g0' then do
+    call arrayappend out_tools, 'rxc-b'
+    call arrayappend out_tools, 'rxas'
+    call arrayappend out_tools, 'rxlink'
+    call arrayappend out_tools, 'rxdas'
+    call arrayappend out_tools, 'rxlang'
+    call arrayappend out_tools, 'crexx-contract'
+    return
+  end
+  if kind == 'product' then do
+    call arrayappend out_tools, 'crexx'
+    call arrayappend out_tools, 'rxc-c'
+    call arrayappend out_tools, 'llrexx'
+    call arrayappend out_tools, 'rxdb'
+    call arrayappend out_tools, 'rxbuild'
+    call arrayappend out_tools, 'rxpp'
+    call arrayappend out_tools, 'rxvme'
+    call arrayappend out_tools, 'rxbvme'
+    return
+  end
+  return
+
+find_name_idx: procedure = .int
+  arg names = .string[], target = .string
+  i = .int
+  do i = 1 to names[0]
+    if names[i] == target then return i
+  end
+  return 0
+
+isa_members_for: procedure
+  arg kind = .string, prof = .string, names = .string[], shas = .string[], expose out_members = .string[]
+  call arraydrop out_members
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  if is_portable_kind(kind, p) <> 1 then return
+  ext = ''
+  if left(p, 8) == 'windows-' then ext = '.exe'
+  wasm_idx = 0
+  wasm_sha = ''
+  i = .int
+  nm = ''
+  tlist = .string[]
+  if kind == 'forge' then do
+    wasm_idx = find_name_idx(names, 'bin/librxstdlib_forge_wasm.a')
+    if wasm_idx > 0 then wasm_sha = shas[wasm_idx]
+    do i = 1 to names[0]
+      nm = names[i]
+      if nm == 'bin/librxstdlib_forge.a' then call arrayappend out_members, nm
+      else if left(nm, 8) == 'objects/' & (wasm_sha == '' | shas[i] \== wasm_sha) then do
+        call arrayappend out_members, nm
+      end
+    end
+    return
+  end
+  if kind == 'product' then do
+    call arrayappend out_members, 'bin/llperf' || ext
+    call arrayappend out_members, 'bin/rxvme' || ext
+    call arrayappend out_members, 'bin/rxc-c' || ext
+    call arrayappend out_members, 'bin/llrexx' || ext
+    return
+  end
+  call tools_for_kind kind, tlist
+  do i = 1 to tlist[0]
+    call arrayappend out_members, 'bin/' || tlist[i] || ext
+  end
+  return
+
+host_features: procedure
+  arg prof = .string, expose out_feats = .string[]
+  call arraydrop out_feats
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  if p \== 'macos-arm64' then return
+  sargs = .string[]
+  sargs[1] = 'hw.optional'
+  sout = ''
+  serr = ''
+  rc = 1
+  if rxfs..isfile('/usr/sbin/sysctl') = 1 then rc = qa_common..run_tool_capture('/usr/sbin/sysctl', sargs, sout, serr)
+  else rc = qa_common..run_tool_capture('sysctl', sargs, sout, serr)
+  if rc <> 0 then return
+  lines = .string[]
+  call qa_common..split_lines sout, lines
+  i = .int
+  ln = ''
+  cp = 0
+  do i = 1 to lines[0]
+    ln = lines[i]
+    if length(ln) > 3 & right(ln, 3) == ': 1' then do
+      cp = pos(':', ln)
+      if cp > 1 then call arrayappend out_feats, left(ln, cp - 1)
+    end
+  end
+  call qa_common..sort_strings out_feats
+  return
+
+check_host_env: procedure = .int
+  arg prof = .string, expose err_msg = .string
+  err_msg = ''
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  if qa_plan..is_valid_profile(p) <> 1 then do
+    err_msg = 'incorrect profile'
+    return 1
+  end
+  exp_plat = platform_for_profile(p)
+  exp_arch = 'x64'
+  if right(p, 5) == 'arm64' then exp_arch = 'arm64'
+
+  act_plat = ''
+  act_arch = ''
+  uargs = .string[]
+  uout = ''; uerr = ''
+  rc = 0
+  pa_env = ''
+  if rxfs..windows() = 1 then do
+    act_plat = 'Windows'
+    pa_env = lower(strip(getenv('PROCESSOR_ARCHITECTURE')))
+    if pa_env == 'arm64' then act_arch = 'arm64'
+    else act_arch = 'x64'
+  end
+  else do
+    uargs[1] = '-s'
+    rc = qa_common..run_tool_capture('uname', uargs, uout, uerr)
+    if rc <> 0 & rxfs..isfile('/usr/bin/uname') = 1 then rc = qa_common..run_tool_capture('/usr/bin/uname', uargs, uout, uerr)
+    uout = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+    if uout == 'Darwin' then act_plat = 'Darwin'
+    else if uout == 'Linux' then act_plat = 'Linux'
+    uargs[1] = '-m'
+    rc = qa_common..run_tool_capture('uname', uargs, uout, uerr)
+    if rc <> 0 & rxfs..isfile('/usr/bin/uname') = 1 then rc = qa_common..run_tool_capture('/usr/bin/uname', uargs, uout, uerr)
+    uout = lower(strip(changestr('0a'x, changestr('0d'x, uout, ''), '')))
+    if uout == 'arm64' | uout == 'aarch64' then act_arch = 'arm64'
+    else if uout == 'x86_64' | uout == 'amd64' then act_arch = 'x64'
+  end
+
+  if act_plat \== exp_plat | act_arch \== exp_arch then do
+    err_msg = 'incorrect profile'
+    return 1
+  end
+
+  if strip(getenv('GITHUB_ACTIONS')) == '' then return 0
+
+  rel_major = ''
+  dot_p = 0
+  osrel = ''
+  oslines = .string[]
+  has_ubuntu = 0
+  has_2404 = 0
+  i = .int
+  if exp_plat == 'Darwin' then do
+    uargs[1] = '-r'
+    rc = qa_common..run_tool_capture('uname', uargs, uout, uerr)
+    if rc <> 0 & rxfs..isfile('/usr/bin/uname') = 1 then rc = qa_common..run_tool_capture('/usr/bin/uname', uargs, uout, uerr)
+    uout = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+    dot_p = pos('.', uout)
+    if dot_p > 1 then rel_major = left(uout, dot_p - 1)
+    if rel_major \== '24' then do
+      err_msg = 'expected macOS 15'
+      return 1
+    end
+  end
+  else if exp_plat == 'Linux' then do
+    if rxfs..isfile('/etc/os-release') <> 1 then do
+      err_msg = 'expected Ubuntu 24.04'
+      return 1
+    end
+    osrel = qa_common..read_text_file('/etc/os-release')
+    call qa_common..split_lines osrel, oslines
+    do i = 1 to oslines[0]
+      if oslines[i] == 'ID=ubuntu' then has_ubuntu = 1
+      if oslines[i] == 'VERSION_ID="24.04"' then has_2404 = 1
+    end
+    if has_ubuntu <> 1 | has_2404 <> 1 then do
+      err_msg = 'expected Ubuntu 24.04'
+      return 1
+    end
+  end
+  return 0
+
+safe_member: procedure = .int
+  arg name = .string, expose seen_lower = .string[], expose err_msg = .string
+  err_msg = ''
+  if name == '' then do
+    err_msg = 'unsafe package member'
+    return 1
+  end
+  if pos('\', name) > 0 | pos(':', name) > 0 then do
+    err_msg = 'unsafe package member'
+    return 1
+  end
+  nlen = length(name)
+  i = .int
+  do i = 1 to nlen
+    if c2d(substr(name, i, 1)) < 32 then do
+      err_msg = 'unsafe package member'
+      return 1
+    end
+  end
+  cur = 1
+  sl = 0
+  seg = ''
+  last_ch = ''
+  seg_low = ''
+  dot_p = 0
+  stem_low = ''
+  dch = ''
+  do while cur <= nlen
+    sl = pos('/', name, cur)
+    if sl = 0 then do
+      seg = substr(name, cur)
+      cur = nlen + 1
+    end
+    else do
+      if sl = cur then do
+        err_msg = 'unsafe package member'
+        return 1
+      end
+      seg = substr(name, cur, sl - cur)
+      cur = sl + 1
+      if cur > nlen then do
+        err_msg = 'unsafe package member'
+        return 1
+      end
+    end
+    if seg == '' | seg == '.' | seg == '..' then do
+      err_msg = 'unsafe package member'
+      return 1
+    end
+    last_ch = right(seg, 1)
+    if last_ch == '.' | last_ch == ' ' then do
+      err_msg = 'unsafe package member'
+      return 1
+    end
+    seg_low = lower(seg)
+    dot_p = pos('.', seg_low)
+    stem_low = seg_low
+    if dot_p > 0 then stem_low = left(seg_low, dot_p - 1)
+    if stem_low == 'con' | stem_low == 'prn' | stem_low == 'aux' | stem_low == 'nul' then do
+      err_msg = 'unsafe package member'
+      return 1
+    end
+    if (left(stem_low, 3) == 'com' | left(stem_low, 3) == 'lpt') & length(stem_low) = 4 then do
+      dch = right(stem_low, 1)
+      if dch >= '1' & dch <= '9' then do
+        err_msg = 'unsafe package member'
+        return 1
+      end
+    end
+  end
+  key = lower(name)
+  if qa_common..array_contains(seen_lower, key) = 1 then do
+    err_msg = 'duplicate package path'
+    return 1
+  end
+  call arrayappend seen_lower, key
+  return 0
+
+is_file_executable: procedure = .int
+  arg full_path = .string, rel_name = .string, prof = .string
+  if platform_for_profile(prof) == 'Windows' then do
+    if length(rel_name) > 4 & lower(right(rel_name, 4)) == '.exe' then return 1
+    return 0
+  end
+  targs = .string[]
+  targs[1] = '-x'
+  targs[2] = full_path
+  tout = ''; terr = ''
+  rc = 1
+  if rxfs..isfile('/bin/test') = 1 then rc = qa_common..run_tool_capture('/bin/test', targs, tout, terr)
+  else rc = qa_common..run_tool_capture('test', targs, tout, terr)
+  if rc = 0 then return 1
+  return 0
+
+scan_inventory_dir: procedure = .int
+  arg base_dir = .string, rel_prefix = .string, prof = .string, ,
+      expose seen_lower = .string[], expose out_names = .string[], expose out_modes = .int[], ,
+      expose out_shas = .string[], expose out_sizes = .int[], expose err_msg = .string
+  cur_dir = base_dir
+  if rel_prefix \== '' then cur_dir = qa_common..join_path(base_dir, rel_prefix)
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'cannot list package directory ' || cur_dir
+    return 1
+  end
+  call qa_common..sort_strings entries
+  i = .int
+  ename = ''
+  rel_name = ''
+  src_path = ''
+  pkind = 0
+  raw_b = '' as .binary
+  slot = 0
+  do i = 1 to cnt
+    ename = entries[i]
+    rel_name = rel_prefix || ename
+    if safe_member(rel_name, seen_lower, err_msg) <> 0 then return 1
+    src_path = qa_common..join_path(base_dir, rel_name)
+    pkind = rxfs..pathkind(src_path)
+    if pkind = 2 then do
+      if scan_inventory_dir(base_dir, rel_name || '/', prof, seen_lower, out_names, out_modes, out_shas, out_sizes, err_msg) <> 0 then return 1
+      iterate
+    end
+    if pkind <> 1 | rel_name == '__proto__' then do
+      err_msg = 'unexpected file kind'
+      return 1
+    end
+    raw_b = readbinary(src_path)
+    slot = out_names[0] + 1
+    out_names[slot] = rel_name
+    if is_file_executable(src_path, rel_name, prof) = 1 then out_modes[slot] = 493
+    else out_modes[slot] = 420
+    out_shas[slot] = rxhash..sha256hex(raw_b)
+    out_sizes[slot] = binlength(raw_b)
+  end
+  return 0
+
+inventory: procedure = .int
+  arg dir_path = .string, prof = .string, expose out_names = .string[], expose out_modes = .int[], ,
+      expose out_shas = .string[], expose out_sizes = .int[], expose err_msg = .string
+  call arraydrop out_names
+  call arraydrop out_shas
+  out_modes = .int[]
+  out_sizes = .int[]
+  err_msg = ''
+  if rxfs..pathkind(dir_path) <> 2 then do
+    err_msg = 'missing package directory ' || dir_path
+    return 1
+  end
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  seen_lower = .string[]
+  return scan_inventory_dir(dir_path, '', p, seen_lower, out_names, out_modes, out_shas, out_sizes, err_msg)
+
+check_exact_sha_map: procedure = .int
+  arg doc = .rxjson..jsondocument, map_node = .int, exp_names = .string[], exp_shas = .string[]
+  if map_node <= 0 then return 1
+  if doc.node_count(map_node) <> exp_names[0] then return 1
+  i = .int
+  mnode = 0
+  vstr = ''
+  do i = 1 to exp_names[0]
+    mnode = doc.member(map_node, exp_names[i])
+    if mnode <= 0 then return 1
+    if doc.node_string(mnode, vstr) <> 0 then return 1
+    if vstr \== exp_shas[i] then return 1
+  end
+  return 0
+
+validate_package: procedure = .int
+  arg repo_root = .string, kind = .string, prof = .string, dir_path = .string, ,
+      names = .string[], modes = .int[], shas = .string[], expose err_msg = .string
+  err_msg = ''
+  p = prof
+  if p == '' then p = qa_plan..current_profile()
+  ext = ''
+  if left(p, 8) == 'windows-' then ext = '.exe'
+
+  req_tools = .string[]
+  call tools_for_kind kind, req_tools
+  if (kind == 'compiler-g0' | kind == 'vm') & p \== 'windows-msvc' then do
+    call arrayappend req_tools, 'rxtvm'
+  end
+  i = .int
+  tname = ''
+  tidx = 0
+  do i = 1 to req_tools[0]
+    tname = 'bin/' || req_tools[i] || ext
+    tidx = find_name_idx(names, tname)
+    if tidx = 0 | modes[tidx] <> 493 then do
+      err_msg = 'absent or non-executable ' || req_tools[i]
+      return 1
+    end
+  end
+
+  if names[0] = 0 then do
+    err_msg = 'empty package'
+    return 1
+  end
+
+  has_rxbin_ar = 0
+  has_plugin = 0
+  bname = ''
+  l1_idx = 0
+  l2_idx = 0
+  req_libs = .string[]
+  if kind == 'foundation' then do
+    do i = 1 to names[0]
+      bname = qa_common..base_name(names[i])
+      if bname == 'rxbin.a' | bname == 'librxbin.a' | bname == 'rxbin.lib' | bname == 'librxbin.lib' then has_rxbin_ar = 1
+    end
+    if has_rxbin_ar = 0 then do
+      err_msg = 'rxbin archive missing'
+      return 1
+    end
+  end
+  if kind == 'native' then do
+    do i = 1 to names[0]
+      if length(names[i]) > 9 & right(names[i], 9) == '.rxplugin' then has_plugin = 1
+    end
+    if has_plugin = 0 then do
+      err_msg = 'providers missing'
+      return 1
+    end
+  end
+  if kind == 'toolchain-g0' then do
+    l1_idx = find_name_idx(names, 'L1/llsyntax.rxas')
+    l2_idx = find_name_idx(names, 'L2/llsyntax.rxas')
+    if l1_idx = 0 | l2_idx = 0 | shas[l1_idx] == '' | shas[l1_idx] \== shas[l2_idx] then do
+      err_msg = 'Level L convergence'
+      return 1
+    end
+  end
+  if kind == 'libraries' then do
+    req_libs[1] = 'library'; req_libs[2] = 'rxcexits'; req_libs[3] = 'classlib'
+    req_libs[4] = 'rxfnsc'; req_libs[5] = 'rxfnsg'; req_libs[6] = 'rxfnsl'
+    req_libs[7] = 'llctarget'; req_libs[8] = 'llccompiler'; req_libs[9] = 'llcdynamic'
+    req_libs[10] = 'llrexx'; req_libs[11] = 'llcbrowser'
+    do i = 1 to 11
+      if find_name_idx(names, 'bin/' || req_libs[i] || '.rxbin') = 0 then do
+        err_msg = 'library missing ' || req_libs[i]
+        return 1
+      end
+    end
+  end
+
+  bl_path = ''
+  bl_doc = .rxjson..jsondocument('{}')
+  bl_reqs = .string[]
+  act_n = .string[]
+  act_s = .string[]
+  if kind == 'bootstrap-library' then do
+    bl_path = qa_common..join_path(dir_path, 'bootstrap-library.json')
+    if rxfs..pathkind(bl_path) <> 1 then do
+      err_msg = 'missing bootstrap-library.json'
+      return 1
+    end
+    bl_doc = .rxjson..jsondocument(qa_common..read_text_file(bl_path))
+    if bl_doc.valid() <> 1 | bl_doc.type('schema') \== 'number' | bl_doc.get('schema') \== '1' | ,
+       bl_doc.get('compatibility') \== qa_plan..seed_compatibility(repo_root, p, kind) then do
+      err_msg = 'bootstrap-library interface mismatch'
+      return 1
+    end
+    call bootstrap_library_files bl_reqs
+    do i = 1 to bl_reqs[0]
+      if find_name_idx(names, bl_reqs[i]) = 0 then do
+        err_msg = 'bootstrap-library missing ' || bl_reqs[i]
+        return 1
+      end
+    end
+    do i = 1 to names[0]
+      if names[i] \== 'bootstrap-library.json' then do
+        call arrayappend act_n, names[i]
+        call arrayappend act_s, shas[i]
+      end
+    end
+    if check_exact_sha_map(bl_doc, bl_doc.find('files'), act_n, act_s) <> 0 then do
+      err_msg = 'bad bootstrap-library inventory'
+      return 1
+    end
+  end
+
+  is_host_kind = (kind == 'boot-runtime' | kind == 'bootstrap-tools' | kind == 'public-rxc' | ,
+                  kind == 'vm' | kind == 'bootstrap' | kind == 'toolchain-g0' | kind == 'libraries' | kind == 'product')
+  hj_path = ''
+  hj_doc = .rxjson..jsondocument('{}')
+  hcnt = 0
+  hkeys = .string[]
+  hvals = .string[]
+  hline = ''
+  eq_p = 0
+  hk = ''
+  hv = ''
+  v_fmt = ''; v_os = ''; v_arch = ''; v_bits = ''; v_jit = ''; v_rxbin = ''; v_cat = ''; v_ver = ''; v_abi = ''
+  norm_arch = ''
+  exp_arch = ''
+  pk = ''; pd = ''; pc = ''; perr = ''
+  pin_rc = 0
+  jit_ok = 0
+  abi_ok = 0
+  hf_node = 0
+  hf_keys = .string[]
+  hf_cnt = 0
+  hf_val = ''
+  if is_host_kind = 1 then do
+    hj_path = qa_common..join_path(dir_path, 'host.json')
+    if kind \== 'libraries' | rxfs..pathkind(hj_path) <> 0 then do
+      if rxfs..pathkind(hj_path) <> 1 then do
+        err_msg = 'bad host manifest'
+        return 1
+      end
+      hj_doc = .rxjson..jsondocument(qa_common..read_text_file(hj_path))
+      if hj_doc.valid() <> 1 | hj_doc.type('header') \== 'array' then do
+        err_msg = 'bad host manifest'
+        return 1
+      end
+      hcnt = hj_doc.count('header')
+      do i = 1 to hcnt
+        hline = hj_doc.get('header.' || i)
+        eq_p = pos('=', hline)
+        if eq_p <= 1 then do
+          err_msg = 'bad host manifest'
+          return 1
+        end
+        hk = left(hline, eq_p - 1)
+        hv = substr(hline, eq_p + 1)
+        if qa_common..array_contains(hkeys, hk) = 1 then do
+          err_msg = 'bad host manifest'
+          return 1
+        end
+        call arrayappend hkeys, hk
+        call arrayappend hvals, hv
+        if hk == 'FORMAT' then v_fmt = hv
+        else if hk == 'HOST_OS' then v_os = hv
+        else if hk == 'HOST_ARCH' then v_arch = hv
+        else if hk == 'HOST_POINTER_BITS' then v_bits = hv
+        else if hk == 'JIT' then v_jit = hv
+        else if hk == 'RXBIN' then v_rxbin = hv
+        else if hk == 'CREXX_RXAS_CATALOG_FINGERPRINT' then v_cat = hv
+        else if hk == 'CREXX_VERSION_CORE' then v_ver = hv
+        else if hk == 'HOST_ABI' then v_abi = hv
+      end
+      norm_arch = changestr('amd64', lower(v_arch), 'x86_64')
+      exp_arch = 'x86_64'
+      if right(p, 5) == 'arm64' then exp_arch = 'arm64'
+      jit_ok = (v_jit == 'ON')
+      if jit_ok = 0 & kind == 'bootstrap-tools' & v_jit == 'OFF' then do
+        if strip(getenv('CREXX_QA_SEED_MODE')) == 'candidate' then jit_ok = 1
+        else do
+          pin_rc = qa_plan..seed_pin_for(repo_root, p, kind, '', pk, pd, pc, perr)
+          if pin_rc = 1 then jit_ok = 1
+        end
+      end
+      if v_fmt \== '1' | v_os \== platform_for_profile(p) | norm_arch \== exp_arch | ,
+         v_bits \== '64' | jit_ok = 0 | is_digits_only(v_rxbin) <> 1 | ,
+         is_hex_len(v_cat, 64) <> 1 | is_semver_core(v_ver) <> 1 then do
+        err_msg = 'bad host manifest'
+        return 1
+      end
+      if p == 'windows-msvc' then abi_ok = (v_abi == 'PE-MSVC-LITTLE_ENDIAN')
+      else if p == 'windows-mingw' then abi_ok = (v_abi == 'PE-GNU-LITTLE_ENDIAN')
+      else if platform_for_profile(p) == 'Darwin' then abi_ok = (v_abi == ('MachO-LITTLE_ENDIAN-' || v_arch))
+      else abi_ok = (left(v_abi, 4) == 'ELF-' & right(v_abi, 14) == '-LITTLE_ENDIAN' & length(v_abi) > 18)
+      if abi_ok = 0 then do
+        err_msg = 'host ABI'
+        return 1
+      end
+      hf_node = hj_doc.find('files')
+      if hf_node <= 0 then do
+        err_msg = 'empty host manifest'
+        return 1
+      end
+      hf_cnt = hj_doc.members('files', hf_keys)
+      if hf_cnt <= 0 then do
+        err_msg = 'empty host manifest'
+        return 1
+      end
+      do i = 1 to hf_cnt
+        tidx = find_name_idx(names, hf_keys[i])
+        if left(hf_keys[i], 4) \== 'bin/' | tidx = 0 then do
+          err_msg = 'host digest'
+          return 1
+        end
+        if hj_doc.node_string(hj_doc.member(hf_node, hf_keys[i]), hf_val) <> 0 | hf_val \== shas[tidx] then do
+          err_msg = 'host digest'
+          return 1
+        end
+      end
+    end
+  end
+
+  is_gen = qa_plan..is_generation_kind(kind)
+  meta_file = ''
+  meta_path = ''
+  meta_doc = .rxjson..jsondocument('{}')
+  exp_gen = ''
+  exp_opt = ''
+  map_node = 0
+  if is_gen = 1 | kind == 'dependencies' | kind == 'forge' | kind == 'fixtures' then do
+    if is_gen = 1 then meta_file = 'generation.json'
+    else meta_file = kind || '.json'
+    meta_path = qa_common..join_path(dir_path, meta_file)
+    if rxfs..pathkind(meta_path) <> 1 then do
+      err_msg = 'bad package inventory'
+      return 1
+    end
+    meta_doc = .rxjson..jsondocument(qa_common..read_text_file(meta_path))
+    if meta_doc.valid() <> 1 then do
+      err_msg = 'bad package inventory'
+      return 1
+    end
+    if is_gen = 1 then do
+      exp_gen = upper(right(kind, 2))
+      if meta_doc.type('schema') \== 'number' | meta_doc.get('schema') \== '2' | meta_doc.get('generation') \== exp_gen then do
+        err_msg = 'wrong generation'
+        return 1
+      end
+      if kind == 'compiler-g0' then do
+        if meta_doc.get('compatibility') \== qa_plan..seed_compatibility(repo_root, p, kind) | ,
+           meta_doc.type('predecessor') \== 'null' then do
+          err_msg = 'seed interface mismatch'
+          return 1
+        end
+      end
+      else do
+        exp_opt = strip(getenv('CREXX_QA_GENERATION_OPT_LEVEL'))
+        if exp_opt == '' then exp_opt = '1'
+        if meta_doc.type('opt_level') \== 'number' | meta_doc.get('opt_level') \== exp_opt | ,
+           is_hex_len(meta_doc.get('predecessor'), 64) <> 1 then do
+          err_msg = 'generation options'
+          return 1
+        end
+      end
+    end
+    call arraydrop act_n
+    call arraydrop act_s
+    do i = 1 to names[0]
+      if names[i] \== meta_file & names[i] \== 'isa.json' then do
+        call arrayappend act_n, names[i]
+        call arrayappend act_s, shas[i]
+      end
+    end
+    if is_gen = 1 | kind == 'fixtures' then map_node = meta_doc.find('files')
+    else map_node = meta_doc.root()
+    if check_exact_sha_map(meta_doc, map_node, act_n, act_s) <> 0 then do
+      err_msg = 'bad package inventory'
+      return 1
+    end
+  end
+
+  isa_path = ''
+  isa_doc = .rxjson..jsondocument('{}')
+  isa_fnode = 0
+  exp_isa = .string[]
+  isa_keys = .string[]
+  isa_cnt = 0
+  isa_sha = ''
+  if (kind == 'forge' | kind == 'product' | kind == 'toolchain-g0') & right(p, 5) \== 'arm64' then do
+    isa_path = qa_common..join_path(dir_path, 'isa.json')
+    if rxfs..pathkind(isa_path) <> 1 then do
+      err_msg = 'missing x86-64 proof'
+      return 1
+    end
+    isa_doc = .rxjson..jsondocument(qa_common..read_text_file(isa_path))
+    if isa_doc.valid() <> 1 | isa_doc.get('target') \== 'x86-64' then do
+      err_msg = 'ISA target'
+      return 1
+    end
+    isa_fnode = isa_doc.find('files')
+    call isa_members_for kind, p, names, shas, exp_isa
+    if exp_isa[0] = 0 | isa_fnode <= 0 then do
+      err_msg = 'missing x86-64 proof'
+      return 1
+    end
+    do i = 1 to exp_isa[0]
+      tidx = find_name_idx(names, exp_isa[i])
+      if tidx = 0 then do
+        err_msg = 'missing x86-64 proof'
+        return 1
+      end
+      if isa_doc.node_string(isa_doc.member(isa_fnode, exp_isa[i]), isa_sha) <> 0 | isa_sha \== shas[tidx] then do
+        err_msg = 'missing x86-64 proof'
+        return 1
+      end
+    end
+    isa_cnt = isa_doc.members('files', isa_keys)
+    do i = 1 to isa_cnt
+      tidx = find_name_idx(names, isa_keys[i])
+      if tidx = 0 | isa_doc.node_string(isa_doc.member(isa_fnode, isa_keys[i]), isa_sha) <> 0 | isa_sha \== shas[tidx] then do
+        err_msg = 'wrong x86-64 proof'
+        return 1
+      end
+    end
+  end
+  return 0
+
+to_octal_nul: procedure = .string
+  arg num_val = .int, field_len = .int
+  v = .int
+  v = num_val
+  digits = ''
+  rem = .int
+  rem = 0
+  if v <= 0 then digits = '0'
+  else do
+    do while v > 0
+      rem = v % 8
+      digits = rem || digits
+      v = v / 8
+    end
+  end
+  return right(digits, field_len - 1, '0') || '00'x
+
+/* Exact 512-byte POSIX ustar header matching `qa-package.cjs` `header(name, size)` */
+ustar_header: procedure = .string
+  arg member_name = .string, size_bytes = .int
+  blk = copies('00'x, 512)
+  if member_name \== '' then blk = overlay(member_name, blk, 1, length(member_name), '00'x)
+  blk = overlay(to_octal_nul(420, 8), blk, 101, 8)
+  blk = overlay(to_octal_nul(0, 8), blk, 109, 8)
+  blk = overlay(to_octal_nul(0, 8), blk, 117, 8)
+  blk = overlay(to_octal_nul(size_bytes, 12), blk, 125, 12)
+  blk = overlay(to_octal_nul(0, 12), blk, 137, 12)
+  blk = overlay(copies(' ', 8), blk, 149, 8)
+  blk = overlay('0', blk, 157, 1)
+  blk = overlay('ustar' || '00'x || '00', blk, 258, 8)
+  csum = 0
+  i = .int
+  do i = 1 to 512
+    csum = csum + c2d(substr(blk, i, 1))
+  end
+  blk = overlay(to_octal_nul(csum, 7), blk, 149, 7)
+  return blk
+
+append_tar_member_file: procedure = .int
+  arg tar_path = .string, scratch_dir = .string, member_name = .string, payload_file = .string, payload_size = .int
+  hdr_file = qa_common..join_path(scratch_dir, 'hdr.bin')
+  pad_file = qa_common..join_path(scratch_dir, 'pad.bin')
+  hdr_str = ustar_header(member_name, payload_size)
+  if writebinary(hdr_file, hdr_str as .binary) < 0 then return 1
+  if rxfs..append(hdr_file, tar_path) < 0 then return 1
+  if payload_size > 0 then do
+    if rxfs..append(payload_file, tar_path) < 0 then return 1
+  end
+  rem512 = payload_size % 512
+  pad_len = 0
+  if rem512 > 0 then pad_len = 512 - rem512
+  if pad_len > 0 then do
+    if writebinary(pad_file, copies('00'x, pad_len) as .binary) < 0 then return 1
+    if rxfs..append(pad_file, tar_path) < 0 then return 1
+  end
+  return 0
+
+resolve_tmp_parent: procedure = .string
+  arg hint_dir = .string
+  if hint_dir \== '' & rxfs..isdir(hint_dir) = 1 then return qa_common..physical_dir_path(hint_dir)
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = '/tmp'
+  ignored = qa_common..mkdir_p(tp)
+  return qa_common..physical_dir_path(tp)
+
+pack_archive_opts: procedure = .int
+  arg repo_root = .string, kind = .string, archive_path = .string, dir_path = .string, ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, skip_host_check = .int, expose err_msg = .string
+  err_msg = ''
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+  if skip_host_check = 0 then do
+    if check_host_env(p, err_msg) <> 0 then return 1
+  end
+  if rxfs..pathkind(archive_path) <> 0 then do
+    err_msg = 'archive destination already exists: ' || archive_path
+    return 1
+  end
+  names = .string[]
+  modes = .int[]
+  shas = .string[]
+  sizes = .int[]
+  if inventory(dir_path, p, names, modes, shas, sizes, err_msg) <> 0 then return 1
+  if validate_package(repo_root, kind, p, dir_path, names, modes, shas, err_msg) <> 0 then return 1
+
+  key = ''
+  if qa_plan..source_key_opts(repo_root, kind, p, '', has_dsl_arg, dsl_arg, '', key, err_msg) <> 0 then return 1
+
+  commit_sha = strip(getenv('GITHUB_SHA'))
+  gargs = .string[]
+  gout = ''; gerr = ''
+  if commit_sha == '' then do
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+    if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+      err_msg = 'git rev-parse HEAD failed: ' || strip(gerr)
+      return 1
+    end
+    commit_sha = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+  end
+  if is_hex_len(commit_sha, 40) <> 1 then do
+    err_msg = 'invalid source commit ' || commit_sha
+    return 1
+  end
+
+  feats = .string[]
+  if skip_host_check = 0 then call host_features p, feats
+  feats_json = '['
+  i = .int
+  do i = 1 to feats[0]
+    if i > 1 then feats_json = feats_json || ','
+    feats_json = feats_json || qa_plan..json_quote_ecma(feats[i])
+  end
+  feats_json = feats_json || ']'
+
+  files_json = '{'
+  do i = 1 to names[0]
+    if i > 1 then files_json = files_json || ','
+    files_json = files_json || qa_plan..json_quote_ecma(names[i]) || ':{"mode":' || modes[i] || ,
+      ',"sha":' || qa_plan..json_quote_ecma(shas[i]) || ',"size":' || sizes[i] || '}'
+  end
+  files_json = files_json || '}'
+
+  manifest_json = '{"schema":4,"kind":' || qa_plan..json_quote_ecma(kind) || ,
+    ',"profile":' || qa_plan..json_quote_ecma(p) || ',"key":' || qa_plan..json_quote_ecma(key) || ,
+    ',"commit":' || qa_plan..json_quote_ecma(commit_sha) || ',"features":' || feats_json || ,
+    ',"files":' || files_json || '}'
+
+  if qa_common..mkdir_p(qa_common..dir_name(archive_path)) <> 0 then do
+    err_msg = 'cannot create parent directory for ' || archive_path
+    return 1
+  end
+  tmp_guard = resolve_tmp_parent(qa_common..dir_name(archive_path))
+  work_dir = qa_common..join_path(tmp_guard, 'qa-pack-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'cannot create pack scratch directory'
+    return 1
+  end
+
+  tar_file = qa_common..join_path(work_dir, 'pkg.tar')
+  man_file = qa_common..join_path(work_dir, 'manifest.json')
+  end_file = qa_common..join_path(work_dir, 'end.bin')
+  gz_file = qa_common..join_path(work_dir, 'pkg.tar.gz')
+  ignored_rm = 0
+
+  if writebinary(tar_file, '' as .binary) < 0 | writebinary(man_file, manifest_json as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'failed writing temporary manifest.json'
+    return 1
+  end
+  if append_tar_member_file(tar_file, work_dir, 'manifest.json', man_file, length(manifest_json)) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'failed appending manifest.json to tar stream'
+    return 1
+  end
+  do i = 1 to names[0]
+    if append_tar_member_file(tar_file, work_dir, (i - 1) || '', qa_common..join_path(dir_path, names[i]), sizes[i]) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'failed appending member ' || names[i] || ' to tar stream'
+      return 1
+    end
+  end
+  if writebinary(end_file, copies('00'x, 1024) as .binary) < 0 | rxfs..append(end_file, tar_file) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'failed appending tar end-of-archive marker'
+    return 1
+  end
+
+  /* Compress pkg.tar -> pkg.tar.gz with gzip -3 (fallback to cmake -E tar czf if gzip unavailable) */
+  zargs = .string[]
+  zargs[1] = '-3'
+  zargs[2] = tar_file
+  zout = ''; zerr = ''
+  zrc = qa_common..run_tool_capture('gzip', zargs, zout, zerr)
+  cmake_bin = ''
+  cargs = .string[]
+  b_idx = .int
+  if zrc <> 0 | rxfs..pathkind(gz_file) <> 1 then do
+    cmake_bin = strip(getenv('CREXX_CMAKE'))
+    if cmake_bin == '' then cmake_bin = 'cmake'
+    cargs[1] = '-E'; cargs[2] = 'tar'; cargs[3] = 'czf'; cargs[4] = gz_file; cargs[5] = '--format=ustar'; cargs[6] = 'manifest.json'
+    do b_idx = 1 to names[0]
+      if rxfs..copy(qa_common..join_path(dir_path, names[b_idx]), qa_common..join_path(work_dir, (b_idx - 1) || '')) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+        err_msg = 'failed staging tar fallback blob'
+        return 1
+      end
+      cargs[6 + b_idx] = (b_idx - 1) || ''
+    end
+    if qa_common..run_tool_capture(cmake_bin, cargs, zout, zerr, work_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'gzip compression failed: ' || strip(zerr)
+      return 1
+    end
+  end
+
+  if rxfs..pathkind(archive_path) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'archive destination already exists: ' || archive_path
+    return 1
+  end
+  if rxfs..rename(gz_file, archive_path) <> 0 then do
+    if rxfs..copy(gz_file, archive_path) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'failed publishing packed archive ' || archive_path
+      return 1
+    end
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+  return 0
+
+pack_archive: procedure = .int
+  arg repo_root = .string, kind = .string, archive_path = .string, dir_path = .string, expose err_msg = .string
+  return pack_archive_opts(repo_root, kind, archive_path, dir_path, '', 0, '', 0, err_msg)
+
+unpack_archive_opts: procedure = .int
+  arg repo_root = .string, kind = .string, archive_path = .string, dir_path = .string, is_inspect = .int, ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, skip_host_check = .int, expose err_msg = .string
+  err_msg = ''
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+  if is_inspect = 0 & skip_host_check = 0 then do
+    if check_host_env(p, err_msg) <> 0 then return 1
+  end
+  if rxfs..pathkind(archive_path) <> 1 then do
+    err_msg = 'missing package archive ' || archive_path
+    return 1
+  end
+  if is_inspect = 0 & rxfs..pathkind(dir_path) <> 0 then do
+    err_msg = 'destination exists'
+    return 1
+  end
+
+  expected_key = ''
+  if qa_plan..source_key_opts(repo_root, kind, p, '', has_dsl_arg, dsl_arg, '', expected_key, err_msg) <> 0 then return 1
+  pk = ''; pd = ''; pc = ''
+  pin_rc = qa_plan..seed_pin_for(repo_root, p, kind, '', pk, pd, pc, err_msg)
+  if pin_rc < 0 then return 1
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+
+  /* 1. Pre-inspect archive member headers before extracting any bytes */
+  tf_args = .string[]
+  tf_args[1] = '-E'; tf_args[2] = 'tar'; tf_args[3] = 'tf'; tf_args[4] = archive_path
+  tf_out = ''; tf_err = ''
+  if qa_common..run_tool_capture(cmake_bin, tf_args, tf_out, tf_err) <> 0 then do
+    err_msg = 'invalid tar member'
+    return 1
+  end
+  tlines = .string[]
+  call qa_common..split_lines tf_out, tlines
+  if tlines[0] < 1 | strip(tlines[1]) \== 'manifest.json' then do
+    err_msg = 'invalid tar member'
+    return 1
+  end
+  blob_total = tlines[0] - 1
+  i = .int
+  do i = 1 to blob_total
+    if strip(tlines[i + 1]) \== ((i - 1) || '') then do
+      err_msg = 'invalid tar member'
+      return 1
+    end
+  end
+
+  parent_hint = ''
+  ignored_mk = 0
+  ignored_ch = 0
+  if dir_path \== '' then parent_hint = qa_common..dir_name(dir_path)
+  if parent_hint \== '' then ignored_mk = qa_common..mkdir_p(parent_hint)
+  tmp_guard = resolve_tmp_parent(parent_hint)
+  work_dir = qa_common..join_path(tmp_guard, 'qa-unpack-' || time('s') || '-' || random(10000, 99999))
+  raw_dir = qa_common..join_path(work_dir, 'raw')
+  stage_dir = qa_common..join_path(work_dir, 'stage')
+  if qa_common..mkdir_p(raw_dir) <> 0 | qa_common..mkdir_p(stage_dir) <> 0 then do
+    err_msg = 'cannot create unpack scratch directory'
+    return 1
+  end
+
+  ignored_rm = 0
+  /* Verify exact tar stream byte size + ustar header when gunzip succeeds */
+  gz_copy = qa_common..join_path(work_dir, 'check.tar.gz')
+  tar_check = qa_common..join_path(work_dir, 'check.tar')
+  dargs = .string[]
+  dargs[1] = '-d'; dargs[2] = gz_copy
+  dout = ''; derr = ''
+  have_raw_tar = 0
+  if rxfs..copy(archive_path, gz_copy) = 0 then do
+    if qa_common..run_tool_capture('gzip', dargs, dout, derr) = 0 & rxfs..pathkind(tar_check) = 1 then do
+      have_raw_tar = 1
+    end
+  end
+
+  xf_args = .string[]
+  xf_args[1] = '-E'; xf_args[2] = 'tar'; xf_args[3] = 'xzf'; xf_args[4] = rxfs..abspath(archive_path)
+  xf_out = ''; xf_err = ''
+  if qa_common..run_tool_capture(cmake_bin, xf_args, xf_out, xf_err, raw_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'invalid tar member'
+    return 1
+  end
+
+  man_path = qa_common..join_path(raw_dir, 'manifest.json')
+  if rxfs..pathkind(man_path) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'invalid tar member'
+    return 1
+  end
+  man_bytes = readbinary(man_path)
+  man_len = binlength(man_bytes)
+  mdoc = .rxjson..jsondocument(man_bytes as .string)
+  if mdoc.valid() <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'invalid manifest.json'
+    return 1
+  end
+  m_commit = mdoc.get('commit')
+  if mdoc.type('schema') \== 'number' | mdoc.get('schema') \== '4' | mdoc.get('profile') \== p | ,
+     mdoc.get('kind') \== kind | mdoc.get('key') \== expected_key | is_hex_len(m_commit, 40) <> 1 | ,
+     (pin_rc = 1 & pc \== m_commit) then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'stale package'
+    return 1
+  end
+
+  avail_feats = .string[]
+  fcount = 0
+  if is_inspect = 0 & skip_host_check = 0 & p == 'macos-arm64' & (kind == 'forge' | kind == 'product' | kind == 'toolchain-g0') then do
+    call host_features p, avail_feats
+    fcount = mdoc.count('features')
+    if mdoc.type('features') \== 'array' | fcount <= 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'host features differ'
+      return 1
+    end
+    do i = 1 to fcount
+      if qa_common..array_contains(avail_feats, mdoc.get('features.' || i)) = 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+        err_msg = 'host features differ'
+        return 1
+      end
+    end
+  end
+
+  files_node = mdoc.find('files')
+  fnames = .string[]
+  fcnt = 0
+  if files_node > 0 then fcnt = mdoc.members('files', fnames)
+  if fcnt <= 0 | fcnt <> blob_total then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    err_msg = 'extra archive data'
+    return 1
+  end
+
+  seen_lower = .string[]
+  v_names = .string[]
+  v_modes = .int[]
+  v_shas = .string[]
+  man_blocks = .int
+  man_blocks = (man_len + 511) / 512
+  expected_tar_bytes = 512 + man_blocks * 512 + 1024
+  enode = 0
+  esha_s = ''
+  emode = 0
+  esize = 0
+  bpath = ''
+  bbytes = '' as .binary
+  blen = 0
+  bsha = ''
+  bblocks = .int
+  bblocks = 0
+  dst_file = ''
+  cargs = .string[]
+  cout = ''; cerr = ''
+  do i = 1 to fcnt
+    if safe_member(fnames[i], seen_lower, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      return 1
+    end
+    enode = mdoc.member(files_node, fnames[i])
+    if enode <= 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'invalid file'
+      return 1
+    end
+    if mdoc.node_int(mdoc.member(enode, 'mode'), emode) <> 0 | ,
+       mdoc.node_string(mdoc.member(enode, 'sha'), esha_s) <> 0 | ,
+       mdoc.node_int(mdoc.member(enode, 'size'), esize) <> 0 | ,
+       esize < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'invalid file'
+      return 1
+    end
+    if emode <> 420 & emode <> 493 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'invalid file'
+      return 1
+    end
+    bpath = qa_common..join_path(raw_dir, (i - 1) || '')
+    if rxfs..pathkind(bpath) <> 1 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'truncated file'
+      return 1
+    end
+    bbytes = readbinary(bpath)
+    blen = binlength(bbytes)
+    bsha = rxhash..sha256hex(bbytes)
+    if blen <> esize | bsha \== esha_s then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'invalid file'
+      return 1
+    end
+    bblocks = (blen + 511) / 512
+    expected_tar_bytes = expected_tar_bytes + 512 + bblocks * 512
+    dst_file = qa_common..join_path(stage_dir, fnames[i])
+    if qa_common..mkdir_p(qa_common..dir_name(dst_file)) <> 0 | rxfs..pathkind(dst_file) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'duplicate package path'
+      return 1
+    end
+    if writebinary(dst_file, bbytes) < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'failed writing extracted member ' || fnames[i]
+      return 1
+    end
+    if emode = 493 & rxfs..windows() = 0 then do
+      cargs[1] = '0755'; cargs[2] = dst_file
+      if qa_common..run_tool_capture('chmod', cargs, cout, cerr) <> 0 then do
+        if rxfs..isfile('/bin/chmod') = 1 then ignored_ch = qa_common..run_tool_capture('/bin/chmod', cargs, cout, cerr)
+      end
+    end
+    v_names[i] = fnames[i]
+    v_modes[i] = emode
+    v_shas[i] = bsha
+  end
+
+  if have_raw_tar = 1 then do
+    if binlength(readbinary(tar_check)) <> expected_tar_bytes then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'extra archive data'
+      return 1
+    end
+  end
+
+  if validate_package(repo_root, kind, p, stage_dir, v_names, v_modes, v_shas, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+    return 1
+  end
+
+  if is_inspect = 0 then do
+    if rxfs..pathkind(dir_path) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'destination exists'
+      return 1
+    end
+    if rxfs..rename(stage_dir, dir_path) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+      err_msg = 'failed publishing extracted directory ' || dir_path
+      return 1
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_guard, work_dir)
+  return 0
+
+unpack_archive: procedure = .int
+  arg repo_root = .string, kind = .string, archive_path = .string, dir_path = .string, is_inspect = .int, expose err_msg = .string
+  return unpack_archive_opts(repo_root, kind, archive_path, dir_path, is_inspect, '', 0, '', 0, err_msg)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 2 then do
+    call qa_common..write_stderr 'qa_package: expected <key|pack|unpack|inspect> <kind> [archive] [dir] [--repo ROOT]'
+    return 1
+  end
+  op = argv[1]
+  kind = argv[2]
+  archive_arg = ''
+  dir_arg = ''
+  repo_root = '.'
+  pos_idx = 0
+  i = 3
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--repo' & i < argv[0] then do
+      repo_root = argv[i + 1]
+      i = i + 2
+      iterate
+    end
+    pos_idx = pos_idx + 1
+    if pos_idx = 1 then archive_arg = a
+    else if pos_idx = 2 then dir_arg = a
+    else do
+      call qa_common..write_stderr 'qa_package: unexpected argument ' || a
+      return 1
+    end
+    i = i + 1
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  err = ''
+  key = ''
+  if op == 'key' then do
+    if qa_plan..source_key(repo_phys, kind, '', '', key, err) <> 0 then do
+      call qa_common..write_stderr 'qa_package: ' || err
+      return 1
+    end
+    say key
+    return 0
+  end
+  if op == 'pack' then do
+    if archive_arg == '' | dir_arg == '' then do
+      call qa_common..write_stderr 'qa_package: pack requires <kind> <archive> <dir>'
+      return 1
+    end
+    if pack_archive(repo_phys, kind, archive_arg, dir_arg, err) <> 0 then do
+      call qa_common..write_stderr 'qa_package: ' || err
+      return 1
+    end
+    return 0
+  end
+  if op == 'unpack' | op == 'inspect' then do
+    if archive_arg == '' then do
+      call qa_common..write_stderr 'qa_package: ' || op || ' requires <kind> <archive> [dir]'
+      return 1
+    end
+    if op == 'unpack' & dir_arg == '' then do
+      call qa_common..write_stderr 'qa_package: unpack requires <kind> <archive> <dir>'
+      return 1
+    end
+    if unpack_archive(repo_phys, kind, archive_arg, dir_arg, (op == 'inspect'), err) <> 0 then do
+      call qa_common..write_stderr 'qa_package: ' || err
+      return 1
+    end
+    return 0
+  end
+  call qa_common..write_stderr 'qa_package: unknown operation ' || op
+  return 1

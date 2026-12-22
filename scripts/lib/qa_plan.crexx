@@ -1,0 +1,859 @@
+/*
+ * Pure Level B Rexx implementation of QA package graph, source-tree ownership,
+ * approved seed interface compatibility, and content-addressed `source_key`
+ * planning (`scripts/qa-plan.cjs` + `scripts/qa-seed.cjs` read-only policy).
+ *
+ * `package_version('fixtures')` is 2 so `qa-fixtures` archives authenticate
+ * the sealed prebuilt Rexx validator pair (`qa-fixture-validator/` `.rxbin`)
+ * alongside the 12 VM qualification images without invalidating any of the
+ * other 15 package kinds.
+ */
+options levelb
+namespace qa_plan expose is_valid_profile is_valid_kind is_generation_kind current_profile kinds_for_host package_version targets_for_kind owner_for_path groups_for_path seed_compatibility seed_pin_for inputs_for_kind source_key source_key_opts plan_component json_quote_ecma
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+/* Exact ECMA-262 JSON string quoting (`\b`, `\t`, `\n`, `\f`, `\r`, `\"`, `\\`, `\u00xx`) */
+json_quote_ecma: procedure = .string
+  arg s = .string
+  out = '"'
+  slen = length(s)
+  i = .int
+  ch = ''
+  code = 0
+  do i = 1 to slen
+    ch = substr(s, i, 1)
+    code = c2d(ch)
+    if ch == '"' then out = out || '\"'
+    else if ch == '\' then out = out || '\\'
+    else if code = 8 then out = out || '\b'
+    else if code = 9 then out = out || '\t'
+    else if code = 10 then out = out || '\n'
+    else if code = 12 then out = out || '\f'
+    else if code = 13 then out = out || '\r'
+    else if code < 32 then out = out || '\u00' || lower(right(d2x(code), 2, '0'))
+    else out = out || ch
+  end
+  return out || '"'
+
+current_profile: procedure = .string
+  p = strip(getenv('CREXX_QA_PROFILE'))
+  if p == '' then return 'linux-x86_64'
+  return p
+
+is_valid_profile: procedure = .int
+  arg host = .string
+  if host == 'linux-x86_64' | host == 'macos-arm64' | host == 'macos-x86_64' | ,
+     host == 'windows-msvc' | host == 'windows-mingw' then return 1
+  return 0
+
+is_generation_kind: procedure = .int
+  arg kind = .string
+  if kind == 'compiler-g0' | kind == 'toolchain-g1' | kind == 'toolchain-g2' then return 1
+  return 0
+
+is_valid_kind: procedure = .int
+  arg kind = .string
+  if kind == 'dependencies' | kind == 'foundation' | kind == 'boot-runtime' | ,
+     kind == 'bootstrap-tools' | kind == 'bootstrap-library' | kind == 'public-rxc' | ,
+     kind == 'vm' | kind == 'bootstrap' | kind == 'toolchain-g0' | kind == 'libraries' | ,
+     kind == 'native' | kind == 'forge' | kind == 'product' | kind == 'fixtures' then return 1
+  if is_generation_kind(kind) = 1 then return 1
+  return 0
+
+kinds_for_host: procedure
+  arg host = .string, expose out_kinds = .string[]
+  call arraydrop out_kinds
+  h = host
+  if h == '' then h = current_profile()
+  call arrayappend out_kinds, 'dependencies'
+  call arrayappend out_kinds, 'foundation'
+  call arrayappend out_kinds, 'boot-runtime'
+  call arrayappend out_kinds, 'bootstrap-tools'
+  call arrayappend out_kinds, 'bootstrap-library'
+  call arrayappend out_kinds, 'public-rxc'
+  call arrayappend out_kinds, 'vm'
+  call arrayappend out_kinds, 'bootstrap'
+  call arrayappend out_kinds, 'toolchain-g0'
+  call arrayappend out_kinds, 'libraries'
+  call arrayappend out_kinds, 'native'
+  call arrayappend out_kinds, 'forge'
+  call arrayappend out_kinds, 'product'
+  if h == 'linux-x86_64' | h == 'macos-arm64' then do
+    call arrayappend out_kinds, 'fixtures'
+  end
+  return
+
+package_version: procedure = .int
+  arg kind = .string
+  if kind == 'toolchain-g0' then return 2
+  if kind == 'libraries' then return 2
+  if kind == 'fixtures' then return 2
+  if is_valid_kind(kind) = 1 then return 1
+  return 0
+
+graph_deps: procedure
+  arg kind = .string, expose deps = .string[]
+  call arraydrop deps
+  if kind == 'dependencies' then return
+  if kind == 'foundation' then do; call arrayappend deps, 'dependencies'; return; end
+  if kind == 'boot-runtime' then do; call arrayappend deps, 'foundation'; return; end
+  if kind == 'bootstrap-tools' then do; call arrayappend deps, 'foundation'; return; end
+  if kind == 'vm' then do; call arrayappend deps, 'foundation'; return; end
+  if kind == 'public-rxc' then do
+    call arrayappend deps, 'foundation'; call arrayappend deps, 'vm'; return
+  end
+  if kind == 'bootstrap' then do
+    call arrayappend deps, 'foundation'; call arrayappend deps, 'vm'; return
+  end
+  if kind == 'bootstrap-library' then do
+    call arrayappend deps, 'bootstrap-tools'; call arrayappend deps, 'bootstrap'; return
+  end
+  if kind == 'toolchain-g0' then do
+    call arrayappend deps, 'bootstrap-tools'; call arrayappend deps, 'bootstrap-library'
+    call arrayappend deps, 'bootstrap'; call arrayappend deps, 'public-rxc'; return
+  end
+  if kind == 'libraries' then do; call arrayappend deps, 'toolchain-g0'; return; end
+  if kind == 'native' then do
+    call arrayappend deps, 'foundation'; call arrayappend deps, 'vm'; return
+  end
+  if kind == 'forge' then do
+    call arrayappend deps, 'libraries'; call arrayappend deps, 'bootstrap'; return
+  end
+  if kind == 'product' then do
+    call arrayappend deps, 'libraries'; call arrayappend deps, 'native'
+    call arrayappend deps, 'forge'; call arrayappend deps, 'public-rxc'; return
+  end
+  if kind == 'fixtures' then do; call arrayappend deps, 'libraries'; return; end
+  if kind == 'compiler-g0' then do
+    call arrayappend deps, 'foundation'; call arrayappend deps, 'boot-runtime'
+    call arrayappend deps, 'public-rxc'; return
+  end
+  if kind == 'toolchain-g1' then do; call arrayappend deps, 'compiler-g0'; return; end
+  if kind == 'toolchain-g2' then do; call arrayappend deps, 'toolchain-g1'; return; end
+  return
+
+targets_for_kind: procedure = .int
+  arg kind = .string, host = .string, expose out_targets = .string[]
+  call arraydrop out_targets
+  if kind == 'dependencies' then do
+    call arrayappend out_targets, 'lemon'; call arrayappend out_targets, 're2c'; return 0
+  end
+  if kind == 'foundation' then do
+    call arrayappend out_targets, 'rxbin'; call arrayappend out_targets, 'platform'; return 0
+  end
+  if kind == 'vm' then do
+    call arrayappend out_targets, 'rxbvm'; call arrayappend out_targets, 'rxvm'
+    if host \== 'windows-msvc' then call arrayappend out_targets, 'rxtvm'
+    return 0
+  end
+  if kind == 'public-rxc' then do; call arrayappend out_targets, 'rxc'; return 0; end
+  if kind == 'boot-runtime' | kind == 'bootstrap-tools' then do
+    call arrayappend out_targets, 'rxc-boot'; call arrayappend out_targets, 'rxas-boot'; return 0
+  end
+  if kind == 'bootstrap-library' then do
+    call arrayappend out_targets, 'seed_library'; call arrayappend out_targets, 'library-unlinked'; return 0
+  end
+  if kind == 'bootstrap' then do
+    call arrayappend out_targets, 'stage-0-boot'; call arrayappend out_targets, 'rxforge'; return 0
+  end
+  if kind == 'toolchain-g0' then do
+    call arrayappend out_targets, 'rxc-b'; call arrayappend out_targets, 'rxlang'
+    call arrayappend out_targets, 'rxas'; call arrayappend out_targets, 'rxlink'; return 0
+  end
+  if kind == 'libraries' then do
+    call arrayappend out_targets, 'library'; call arrayappend out_targets, 'compiler_exit_bin'
+    call arrayappend out_targets, 'rxfnsg'; call arrayappend out_targets, 'rxfnsc'
+    call arrayappend out_targets, 'rxfnsl'; call arrayappend out_targets, 'classlib'
+    call arrayappend out_targets, 'classlib_native'; return 0
+  end
+  if kind == 'native' then do
+    call arrayappend out_targets, 'sqlite'; call arrayappend out_targets, 'sqlite_static'
+    call arrayappend out_targets, 'vector'; call arrayappend out_targets, 'vector_static'; return 0
+  end
+  if kind == 'forge' then do; call arrayappend out_targets, 'rxstdlib_forge'; return 0; end
+  if kind == 'product' then do
+    call arrayappend out_targets, 'stage-product'; call arrayappend out_targets, 'stage-optional'
+    call arrayappend out_targets, 'sqlite'; call arrayappend out_targets, 'sqlite_static'
+    call arrayappend out_targets, 'vector'; call arrayappend out_targets, 'vector_static'; return 0
+  end
+  if kind == 'fixtures' then do; call arrayappend out_targets, 'qa-rxvm-inputs'; return 0; end
+  return -1
+
+starts_with: procedure = .int
+  arg s = .string, prefix = .string
+  plen = length(prefix)
+  if length(s) < plen then return 0
+  if left(s, plen) == prefix then return 1
+  return 0
+
+ends_with: procedure = .int
+  arg s = .string, suffix = .string
+  slen = length(suffix)
+  if length(s) < slen then return 0
+  if right(s, slen) == suffix then return 1
+  return 0
+
+is_ignored_test_or_doc_path: procedure = .int
+  arg name = .string
+  low = lower(name)
+  if ends_with(low, '.md') = 1 | ends_with(low, '.pdf') = 1 | ,
+     ends_with(low, '.html') = 1 | ends_with(low, '.rst') = 1 then return 1
+  cur = 1
+  nlen = length(low)
+  seg = ''
+  sl = 0
+  c5 = ''
+  c6 = ''
+  do while cur <= nlen
+    sl = pos('/', low, cur)
+    if sl = 0 then do
+      seg = substr(low, cur)
+      cur = nlen + 1
+    end
+    else do
+      seg = substr(low, cur, sl - cur)
+      cur = sl + 1
+    end
+    if seg == '' then iterate
+    if left(seg, 1) == '.' then return 1
+    if seg == 'test' | seg == 'tests' | seg == 'parsingtests' | ,
+       seg == 'doc' | seg == 'docs' | seg == 'example' | seg == 'examples' | ,
+       seg == 'poc' | seg == 'pocs' | seg == 'benchmark' | seg == 'benchmarks' | ,
+       seg == 'performance' | seg == 'experiments' | seg == 'fuzz' then return 1
+    if length(seg) >= 5 & left(seg, 4) == 'test' then do
+      c5 = substr(seg, 5, 1)
+      if c5 == '.' | c5 == '_' | c5 == '-' then return 1
+    end
+    if length(seg) >= 6 & left(seg, 5) == 'tests' then do
+      c6 = substr(seg, 6, 1)
+      if c6 == '.' | c6 == '_' | c6 == '-' then return 1
+    end
+  end
+  return 0
+
+is_unicode_data_txt: procedure = .int
+  arg name = .string
+  p = 'lib/rxfnsb/unicode/data/unicode-'
+  s = '/UnicodeData.txt'
+  if starts_with(name, p) <> 1 | ends_with(name, s) <> 1 then return 0
+  mid = substr(name, length(p) + 1, length(name) - length(p) - length(s))
+  if mid == '' | pos('/', mid) > 0 then return 0
+  return 1
+
+owner_for_path: procedure = .string
+  arg name = .string
+  /* 1. fixtures (including pure-Rexx validator and VM fixture stager bytecode packaged in fixtures v2) */
+  if starts_with(name, 'cmake/CrexxQaFixtures') = 1 | ,
+     starts_with(name, 'tools/sanitizer-fixtures') = 1 | ,
+     starts_with(name, 'tools/sanitizer_fixture_integrity') = 1 | ,
+     name == 'scripts/lib/qa_common.crexx' | ,
+     name == 'scripts/lib/qa_plan.crexx' | ,
+     name == 'scripts/qa_fixtures.crexx' | ,
+     starts_with(name, 'interpreter/tests/rexx/test_rxvml_spans') = 1 | ,
+     starts_with(name, 'interpreter/tests/rexx/test_context_output') = 1 | ,
+     starts_with(name, 'interpreter/tests/rexx/test_persistent_worker_executor') = 1 | ,
+     starts_with(name, 'interpreter/tests/rexx/sustained_vm_') = 1 | ,
+     starts_with(name, 'interpreter/tests/test_initializer_lineage') = 1 | ,
+     starts_with(name, 'interpreter/tests/sustained_vm') = 1 | ,
+     name == 'tests/rxpa/rxpa_objects.c' | ,
+     starts_with(name, 'langtools/tests/CMakeLists') = 1 then return 'fixtures'
+
+  /* 2. compiler-g0 */
+  if starts_with(name, 'research/level-l/compilers/CMakeLists') = 1 | ,
+     name == 'research/level-l/compilers/tests/levelb/generation.crexx' | ,
+     name == 'research/level-l/compilers/tests/levelb/generation_sources.crexx' | ,
+     name == 'research/level-l/compilers/tests/levelb/nested.crexx' | ,
+     name == 'research/level-l/compilers/tests/levelb/sdk.crexx' | ,
+     starts_with(name, 'scripts/qa-generation') = 1 | ,
+     starts_with(name, 'scripts/qa_generation') = 1 then return 'compiler-g0'
+
+  /* 3. dependencies (lemon/re2c) */
+  if starts_with(name, 'third_party/lemon/') = 1 | starts_with(name, 'third_party/re2c/') = 1 then return 'dependencies'
+
+  /* 4. QA/pipeline/dev scripts & presets (null) */
+  if name == 'platform/platform_terminal_harness.c' | name == 'CMakePresets.json' | ,
+     starts_with(name, 'tools/bootstrap/') = 1 | ,
+     starts_with(name, 'scripts/qa-') = 1 | starts_with(name, 'scripts/qa_') = 1 | ,
+     starts_with(name, 'scripts/lib/qa_') = 1 | ,
+     starts_with(name, 'scripts/steward') = 1 | ,
+     starts_with(name, 'scripts/crexx-dev') = 1 | starts_with(name, 'scripts/crexx_dev') = 1 | ,
+     starts_with(name, 'scripts/publish-') = 1 | starts_with(name, 'scripts/publish_') = 1 | ,
+     starts_with(name, 'scripts/ci-') = 1 | starts_with(name, 'scripts/ci_') = 1 | ,
+     starts_with(name, 'scripts/collect-') = 1 | starts_with(name, 'scripts/collect_') = 1 | ,
+     starts_with(name, 'scripts/sign-') = 1 | starts_with(name, 'scripts/repackage-') = 1 | ,
+     starts_with(name, 'scripts/staple-') = 1 then return ''
+
+  /* 5. QA CMake modules (null) */
+  if name == 'cmake/CrexxQaPortable.cmake' | name == 'cmake/CrexxQaTiers.cmake' | ,
+     name == 'cmake/CrexxQaRuntimeCase.cmake' | name == 'cmake/CrexxFocusedQa.cmake' | ,
+     name == 'cmake/CrexxTestModes.cmake' | name == 'cmake/CrexxTestRuntime.cmake' | ,
+     name == 'cmake/CrexxTestAssertions.cmake' | name == 'cmake/CrexxSmokeTests.cmake' | ,
+     name == 'cmake/CrexxConcurrencyTests.cmake' | name == 'cmake/CrexxMemoryTests.cmake' | ,
+     name == 'cmake/CrexxProductionIsolation.cmake' | name == 'cmake/CrexxBuildResources.cmake' | ,
+     name == 'cmake/CrexxBuildStages.cmake' then return ''
+
+  /* 6. foundation VM parse/invoke headers */
+  if name == 'interpreter/rxvmparse_bindings.h' | name == 'interpreter/rxvminvoke.h' | ,
+     name == 'interpreter/rxvmparse_cursor.c' | name == 'interpreter/rxvminvoke.c' then return 'foundation'
+
+  /* 7 & 8. shipped product examples */
+  if name == 'examples/CMakeLists.txt' | name == 'examples/gcd.crexx' | ,
+     name == 'examples/functions/array-formatting/CMakeLists.txt' | ,
+     (starts_with(name, 'examples/functions/array-formatting/') = 1 & ends_with(name, '.crexx') = 1) | ,
+     starts_with(name, 'examples/exits/pprint/') = 1 | ,
+     starts_with(name, 'examples/franz-lotto/') = 1 | ,
+     starts_with(name, 'examples/ui/text-inspector/') = 1 | ,
+     starts_with(name, 'examples/llm/') = 1 | ,
+     starts_with(name, 'examples/native/sqlite/') = 1 | ,
+     starts_with(name, 'examples/fortran_iv/grammar/fortran4.levell') = 1 then return 'product'
+
+  /* 9. tests/docs/examples/dot-dirs (null) */
+  if is_ignored_test_or_doc_path(name) = 1 then return ''
+
+  /* 10. remaining third_party */
+  if starts_with(name, 'third_party/') = 1 then return 'dependencies'
+
+  /* 11. bootstrap-tools */
+  if starts_with(name, 'compiler/boot/') = 1 | starts_with(name, 'assembler/boot/') = 1 then return 'bootstrap-tools'
+
+  /* 12. Classic Unicode */
+  if starts_with(name, 'cmake/CrexxClassicUnicode') = 1 | is_unicode_data_txt(name) = 1 then return 'public-rxc'
+
+  /* 13. bootstrap-library */
+  if name == 'lib/rxfnsb/CMakeLists.txt' | starts_with(name, 'lib/rxfnsb/rexx/') = 1 | ,
+     starts_with(name, 'lib/rxfnsb/rxas/') = 1 then return 'bootstrap-library'
+
+  /* 14. libraries (exits & rxfnsb unicode) */
+  if starts_with(name, 'compiler/exits/') = 1 | starts_with(name, 'lib/rxfnsb/unicode/') = 1 then return 'libraries'
+
+  /* 15. toolchain-g0 */
+  if starts_with(name, 'lib/rxfnsl/') = 1 | starts_with(name, 'lib/CMakeLists') = 1 | ,
+     starts_with(name, 'tools/unicode/') = 1 | starts_with(name, 'cmake/CrexxPackExecutable') = 1 | ,
+     starts_with(name, 'cmake/CrexxImportRoots') = 1 | starts_with(name, 'cmake/CrexxPublish') = 1 then return 'toolchain-g0'
+
+  /* 16. public-rxc */
+  if starts_with(name, 'compiler/') = 1 then return 'public-rxc'
+
+  /* 17. vm */
+  if starts_with(name, 'interpreter/') = 1 | name == 'rxpa/rxpa.c' | ,
+     name == 'rxpa/rxpa.h' | name == 'rxpa/crexxpa.h' then return 'vm'
+
+  /* 18. bootstrap (rxpa) */
+  if starts_with(name, 'rxpa/') = 1 then return 'bootstrap'
+
+  /* 19. foundation */
+  if starts_with(name, 'binutils/') = 1 | starts_with(name, 'platform/') = 1 | ,
+     starts_with(name, 'messages/') = 1 | name == 'VERSION' | name == 'CMakeLists.txt' | ,
+     starts_with(name, 'cmake/CrexxVersion') = 1 | starts_with(name, 'cmake/CrexxWindowsUtf8') = 1 | ,
+     starts_with(name, 'cmake/CrexxMSVCRuntime') = 1 | starts_with(name, 'cmake/CrexxToolDependencies') = 1 | ,
+     starts_with(name, 'cmake/CrexxRxasCatalog') = 1 | starts_with(name, 'cmake/crexx_version') = 1 then return 'foundation'
+
+  /* 20. bootstrap */
+  if starts_with(name, 'assembler/') = 1 | starts_with(name, 'cpacker/') = 1 | ,
+     starts_with(name, 'linker/') = 1 | starts_with(name, 'lib/plugins/fs/') = 1 | ,
+     starts_with(name, 'lib/plugins/hash/') = 1 | starts_with(name, 'lib/plugins/llama/') = 1 then return 'bootstrap'
+
+  /* 21. forge */
+  if starts_with(name, 'langtools/perf/') = 1 then return 'forge'
+
+  /* 22. libraries */
+  if starts_with(name, 'langtools/compilers/levelc/') = 1 | starts_with(name, 'lib/classlib/') = 1 | ,
+     starts_with(name, 'lib/rxfnsg/') = 1 | starts_with(name, 'lib/rxfnsc/') = 1 | ,
+     starts_with(name, 'lib/ui/') = 1 | starts_with(name, 'rexxscript/') = 1 | ,
+     starts_with(name, 'tools/build-system/levelg/') = 1 then return 'libraries'
+
+  /* 23. toolchain-g0 */
+  if starts_with(name, 'langtools/') = 1 | starts_with(name, 'tools/generate-rxas-catalog') = 1 | ,
+     starts_with(name, 'tools/rxas-catalog-liveness') = 1 | starts_with(name, 'lib/plugins/cstream') = 1 then return 'toolchain-g0'
+
+  /* 24. native */
+  if starts_with(name, 'lib/plugins/') = 1 | starts_with(name, 'lib/veclib/') = 1 then return 'native'
+
+  /* 25. product */
+  if starts_with(name, 'preprocessor/') = 1 | starts_with(name, 'driver/') = 1 | ,
+     starts_with(name, 'debugger/') = 1 | starts_with(name, 'tools/rxbuild/') = 1 | ,
+     starts_with(name, 'cmake/CrexxInstall') = 1 then return 'product'
+
+  return ''
+
+add_unique: procedure
+  arg item = .string, expose arr = .string[]
+  if item == '' then return
+  if qa_common..array_contains(arr, item) = 0 then call arrayappend arr, item
+  return
+
+groups_for_path: procedure
+  arg name = .string, expose out_groups = .string[]
+  call arraydrop out_groups
+  if name == 'cmake/CrexxBootstrap.cmake' | name == 'cmake/CrexxBootstrapManifest.cmake' then do
+    call arrayappend out_groups, 'boot-runtime'
+    call arrayappend out_groups, 'bootstrap-tools'
+    call arrayappend out_groups, 'public-rxc'
+    call arrayappend out_groups, 'vm'
+    call arrayappend out_groups, 'bootstrap'
+    call arrayappend out_groups, 'toolchain-g0'
+    call arrayappend out_groups, 'libraries'
+    call arrayappend out_groups, 'product'
+    return
+  end
+
+  grp = owner_for_path(name)
+  if grp == '' then return
+  call arrayappend out_groups, grp
+
+  if name == 'rxpa/crexxpa.h' then call add_unique 'foundation', out_groups
+  if name == 'rxpa/CMakeLists.txt' then call add_unique 'vm', out_groups
+  if name == 'rxpa/RXPluginFunction.cmake' | name == 'rxpa/WriteProviderPackage.cmake' | ,
+     name == 'rxpa/InstallProviderPackage.cmake' | name == 'rxpa/RuntimePackagePaths.cmake' then do
+    call add_unique 'native', out_groups
+  end
+  if name == 'rxpa/crexxpa.h' | starts_with(name, 'rxpa/contract_') = 1 | starts_with(name, 'rxpa/contract.') = 1 then do
+    call add_unique 'compiler-g0', out_groups
+  end
+  if starts_with(name, 'rxpa/contract_') = 1 | starts_with(name, 'rxpa/contract.') = 1 then do
+    call add_unique 'native', out_groups
+  end
+  if name == 'assembler/rxas.h' then call add_unique 'vm', out_groups
+  if name == 'tools/generate-rxas-catalog.c' | name == 'tools/rxas-catalog-liveness.h' then do
+    call add_unique 'bootstrap', out_groups
+  end
+  if starts_with(name, 'assembler/') = 1 then call add_unique 'bootstrap-tools', out_groups
+  if qa_common..array_contains(out_groups, 'bootstrap-tools') = 1 then call add_unique 'boot-runtime', out_groups
+  if qa_common..array_contains(out_groups, 'bootstrap-library') = 1 then call add_unique 'libraries', out_groups
+  if starts_with(name, 'lib/plugins/') = 1 then call add_unique 'native', out_groups
+  if starts_with(name, 'lib/plugins/console/') = 1 | starts_with(name, 'lib/plugins/float/') = 1 | ,
+     starts_with(name, 'lib/plugins/globalv/') = 1 | starts_with(name, 'lib/plugins/id/') = 1 | ,
+     starts_with(name, 'lib/plugins/keyaccess/') = 1 | starts_with(name, 'lib/plugins/platform/') = 1 | ,
+     starts_with(name, 'lib/plugins/stats/') = 1 | starts_with(name, 'lib/plugins/vector/') = 1 | ,
+     starts_with(name, 'lib/plugins/sqlite/') = 1 | starts_with(name, 'lib/plugins/cstream/') = 1 then do
+    call add_unique 'libraries', out_groups
+  end
+
+  is_non_boot_exit_compiler = (starts_with(name, 'compiler/') = 1 & ,
+    starts_with(name, 'compiler/boot/') = 0 & starts_with(name, 'compiler/exits/') = 0)
+  if (is_non_boot_exit_compiler = 1 & (ends_with(name, '.h') = 1 | ends_with(name, '.inc') = 1)) | ,
+     (starts_with(name, 'assembler/') = 1 & ends_with(name, '.h') = 1) then do
+    call add_unique 'bootstrap-tools', out_groups
+  end
+  if starts_with(name, 'assembler/') = 1 | starts_with(name, 'cmake/CrexxClassicUnicode') = 1 | ,
+     pos('/UnicodeData.txt', name) > 0 then do
+    call add_unique 'public-rxc', out_groups
+  end
+  if starts_with(name, 'assembler/') = 1 | is_non_boot_exit_compiler = 1 | ,
+     starts_with(name, 'cmake/CrexxClassicUnicode') = 1 | pos('/UnicodeData.txt', name) > 0 then do
+    call add_unique 'native', out_groups
+  end
+  if starts_with(name, 'interpreter/') = 1 | starts_with(name, 'lib/plugins/fs/') = 1 | ,
+     starts_with(name, 'lib/plugins/hash/') = 1 | starts_with(name, 'lib/plugins/cstream/') = 1 | ,
+     (starts_with(name, 'langtools/') = 1 & starts_with(name, 'langtools/compilers/levelc') = 0) | ,
+     starts_with(name, 'lib/rxfnsb/') = 1 | starts_with(name, 'lib/rxfnsl/') = 1 | ,
+     starts_with(name, 'compiler/exits/') = 1 then do
+    call add_unique 'compiler-g0', out_groups
+  end
+  if name == 'tools/generate-rxas-catalog.c' | name == 'tools/rxas-catalog-liveness.h' then do
+    call add_unique 'compiler-g0', out_groups
+  end
+  if qa_common..array_contains(out_groups, 'compiler-g0') = 1 & starts_with(name, 'interpreter/') = 0 then do
+    call add_unique 'toolchain-g1', out_groups
+  end
+  return
+
+extract_catalog_inputs: procedure = .int
+  arg repo_root = .string, expose out_names = .string[]
+  call arraydrop out_names
+  cat_file = qa_common..join_path(repo_root, 'cmake/CrexxRxasCatalog.cmake')
+  if rxfs..isfile(cat_file) <> 1 then return -4
+  raw = qa_common..read_text_file(cat_file)
+  marker = '"${CMAKE_SOURCE_DIR}/'
+  mlen = length(marker)
+  cur = 1
+  has_rxops = 0
+  p = 0
+  q = 0
+  rel = ''
+  do forever
+    p = pos(marker, raw, cur)
+    if p = 0 then leave
+    q = pos('"', raw, p + mlen)
+    if q = 0 then leave
+    rel = substr(raw, p + mlen, q - (p + mlen))
+    call arrayappend out_names, rel
+    if rel == 'binutils/include/rxops.h' then has_rxops = 1
+    cur = q + 1
+  end
+  if has_rxops = 0 then return -8
+  return 0
+
+seed_compatibility: procedure = .string
+  arg repo_root = .string, prof = .string, kind = .string
+  if is_valid_profile(prof) <> 1 then return ''
+  if kind \== 'bootstrap-tools' & kind \== 'bootstrap-library' & kind \== 'compiler-g0' then return ''
+  names = .string[]
+  if extract_catalog_inputs(repo_root, names) <> 0 then return ''
+  call arrayappend names, 'cmake/CrexxRxasCatalog.cmake'
+  call arrayappend names, 'binutils/include/rxbin.h'
+  call arrayappend names, 'binutils/include/rxcontract.h'
+  call arrayappend names, 'binutils/include/rxsignature.h'
+  call arrayappend names, 'interpreter/rxvmparse_bindings.h'
+  call arrayappend names, 'interpreter/rxvminvoke.h'
+  call arrayappend names, 'interpreter/rxvmparse_cursor.c'
+  call arrayappend names, 'interpreter/rxvminvoke.c'
+  if kind == 'bootstrap-library' then do
+    call arrayappend names, 'lib/rxfnsb/rxas/_rxvml_address_native.rxas'
+    call arrayappend names, 'lib/rxfnsb/rxas/_elapsed.rxas'
+  end
+  else if kind == 'compiler-g0' then do
+    call arrayappend names, 'rxpa/crexxpa.h'
+    call arrayappend names, 'rxpa/contract.h'
+    call arrayappend names, 'tools/generate-rxas-catalog.c'
+    call arrayappend names, 'tools/rxas-catalog-liveness.h'
+    call arrayappend names, 'research/level-l/compilers/tests/levelb/generation.crexx'
+    call arrayappend names, 'research/level-l/compilers/tests/levelb/generation_sources.crexx'
+  end
+  call qa_common..sort_strings names
+
+  jbuf = '[' || json_quote_ecma('seed-interface-v1') || ',' || json_quote_ecma(prof) || ',' || json_quote_ecma(kind)
+  i = .int
+  fpath = ''
+  txt = ''
+  fhash = ''
+  do i = 1 to names[0]
+    fpath = qa_common..join_path(repo_root, names[i])
+    if rxfs..isfile(fpath) <> 1 then return ''
+    txt = changestr('0d0a'x, qa_common..read_text_file(fpath), '0a'x)
+    fhash = rxhash..sha256hex(txt as .binary)
+    jbuf = jbuf || ',[' || json_quote_ecma(names[i]) || ',' || json_quote_ecma(fhash) || ']'
+  end
+  jbuf = jbuf || ']'
+  return rxhash..sha256hex(jbuf as .binary)
+
+seed_pin_for: procedure = .int
+  arg repo_root = .string, prof = .string, kind = .string, seed_mode = .string, ,
+      expose pin_key = .string, expose pin_digest = .string, expose pin_commit = .string, expose err_msg = .string
+  pin_key = ''
+  pin_digest = ''
+  pin_commit = ''
+  err_msg = ''
+  mode = seed_mode
+  if mode == '' then mode = strip(getenv('CREXX_QA_SEED_MODE'))
+  if mode == '' then mode = 'approved'
+  if mode \== 'approved' & mode \== 'candidate' & mode \== 'source' then do
+    err_msg = 'invalid seed mode: ' || mode
+    return -1
+  end
+  if mode \== 'approved' then return 0
+  if kind \== 'bootstrap-tools' & kind \== 'bootstrap-library' & kind \== 'compiler-g0' then return 0
+  if is_valid_profile(prof) <> 1 then do
+    err_msg = 'unknown seed profile ' || prof
+    return -1
+  end
+
+  policy_file = qa_common..join_path(repo_root, '.github/qa/approved-seeds.json')
+  if rxfs..pathkind(policy_file) = 0 then return 0
+  if rxfs..pathkind(policy_file) <> 1 then do
+    err_msg = 'expected regular seed record at ' || policy_file
+    return -1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(policy_file))
+  if doc.valid() <> 1 | doc.type('schema') \== 'number' | doc.get('schema') \== '1' then do
+    err_msg = 'invalid seed policy'
+    return -1
+  end
+  profs_node = doc.find('profiles')
+  if profs_node <= 0 then return 0
+  p_node = doc.member(profs_node, prof)
+  if p_node <= 0 then return 0
+  k_node = doc.member(p_node, kind)
+  if k_node <= 0 then return 0
+
+  base_p = 'profiles.' || prof || '.' || kind
+  pin_key = doc.get(base_p || '.key')
+  pin_digest = doc.get(base_p || '.digest')
+  pin_commit = doc.get(base_p || '.commit')
+  pin_compat = doc.get(base_p || '.compatibility')
+
+  if is_hex_len(pin_key, 64) <> 1 | left(pin_digest, 7) \== 'sha256:' | ,
+     is_hex_len(substr(pin_digest, 8), 64) <> 1 | is_hex_len(pin_commit, 40) <> 1 | ,
+     is_hex_len(pin_compat, 64) <> 1 then do
+    err_msg = 'invalid seed identity for ' || prof || ' ' || kind
+    return -1
+  end
+  expected_compat = seed_compatibility(repo_root, prof, kind)
+  if expected_compat == '' | pin_compat \== expected_compat then do
+    err_msg = 'incompatible approved ' || kind || ' for ' || prof || ', qualify a new candidate'
+    return -1
+  end
+  return 1
+
+dfs_add_input: procedure = .int
+  arg repo_root = .string, host = .string, k = .string, use_pins = .int, seed_mode = .string, ,
+      expose seen = .string[], expose seed_kinds = .string[], expose seed_digests = .string[], expose err_msg = .string
+  if qa_common..array_contains(seen, k) = 1 | qa_common..array_contains(seed_kinds, k) = 1 then return 0
+  if is_valid_kind(k) <> 1 then do
+    err_msg = 'unknown package ' || k
+    return 1
+  end
+  pk = ''; pd = ''; pc = ''
+  prc = 0
+  if use_pins = 1 then do
+    prc = seed_pin_for(repo_root, host, k, seed_mode, pk, pd, pc, err_msg)
+    if prc < 0 then return 1
+    if prc = 1 then do
+      call arrayappend seed_kinds, k
+      call arrayappend seed_digests, pd
+      return 0
+    end
+  end
+  call arrayappend seen, k
+  deps = .string[]
+  call graph_deps k, deps
+  i = .int
+  do i = 1 to deps[0]
+    if dfs_add_input(repo_root, host, deps[i], use_pins, seed_mode, seen, seed_kinds, seed_digests, err_msg) <> 0 then return 1
+  end
+  return 0
+
+inputs_for_kind: procedure = .int
+  arg repo_root = .string, kind = .string, host = .string, use_pins = .int, seed_mode = .string, ,
+      expose seen = .string[], expose seed_kinds = .string[], expose seed_digests = .string[], expose err_msg = .string
+  call arraydrop seen
+  call arraydrop seed_kinds
+  call arraydrop seed_digests
+  err_msg = ''
+  return dfs_add_input(repo_root, host, kind, use_pins, seed_mode, seen, seed_kinds, seed_digests, err_msg)
+
+source_key_opts: procedure = .int
+  arg repo_root = .string, kind = .string, host = .string, tree_ref = .string, ,
+      has_dsl_arg = .int, dsl_arg = .string, seed_mode_arg = .string, ,
+      expose out_key = .string, expose err_msg = .string
+  out_key = ''
+  err_msg = ''
+  h = host
+  if h == '' then h = current_profile()
+  if is_valid_profile(h) <> 1 | is_valid_kind(kind) <> 1 then do
+    err_msg = 'unknown target ' || h || ' ' || kind
+    return 1
+  end
+
+  seed_mode = strip(seed_mode_arg)
+  if seed_mode == '' then seed_mode = strip(getenv('CREXX_QA_SEED_MODE'))
+  if seed_mode == '' then seed_mode = 'approved'
+  pk = ''; pd = ''; pc = ''
+  prc = seed_pin_for(repo_root, h, kind, seed_mode, pk, pd, pc, err_msg)
+  if prc < 0 then return 1
+  if prc = 1 then do
+    out_key = pk
+    return 0
+  end
+
+  seen = .string[]
+  seed_kinds = .string[]
+  seed_digests = .string[]
+  if inputs_for_kind(repo_root, kind, h, 1, seed_mode, seen, seed_kinds, seed_digests, err_msg) <> 0 then return 1
+
+  gen = is_generation_kind(kind)
+  seed_cand = ((kind == 'bootstrap-tools' | kind == 'bootstrap-library') & seed_mode == 'candidate')
+  need_parser = 0
+  if seed_cand = 0 & gen = 0 & starts_with(h, 'windows-') = 0 then do
+    if qa_common..array_contains(seen, 'bootstrap-tools') = 1 | ,
+       qa_common..array_contains(seen, 'boot-runtime') = 1 | ,
+       qa_common..array_contains(seen, 'bootstrap') = 1 | ,
+       qa_common..array_contains(seen, 'public-rxc') = 1 | ,
+       qa_common..array_contains(seen, 'native') = 1 then need_parser = 1
+  end
+  dsl_rev = ''
+  if has_dsl_arg = 1 then dsl_rev = strip(dsl_arg)
+  else dsl_rev = strip(getenv('CREXX_QA_DSL_REVISION'))
+  if need_parser = 1 & is_hex_len(dsl_rev, 40) <> 1 then do
+    err_msg = 'unresolved parser'
+    return 1
+  end
+
+  opt_level = strip(getenv('CREXX_QA_GENERATION_OPT_LEVEL'))
+  if opt_level == '' then opt_level = '1'
+  if gen = 1 & opt_level \== '0' & opt_level \== '1' & opt_level \== '2' then do
+    err_msg = 'invalid optimization'
+    return 1
+  end
+
+  sorted_seen = .string[]
+  i = .int
+  do i = 1 to seen[0]
+    sorted_seen[i] = seen[i]
+  end
+  call qa_common..sort_strings sorted_seen
+  lv_json = ''
+  pv = 0
+  do i = 1 to sorted_seen[0]
+    pv = package_version(sorted_seen[i])
+    if pv < 1 then do
+      err_msg = 'invalid package version for ' || sorted_seen[i]
+      return 1
+    end
+    if pv > 1 then do
+      if lv_json \== '' then lv_json = lv_json || ','
+      lv_json = lv_json || '[' || json_quote_ecma(sorted_seen[i]) || ',' || pv || ']'
+    end
+  end
+
+  seeds_json = '{'
+  do i = 1 to seed_kinds[0]
+    if i > 1 then seeds_json = seeds_json || ','
+    seeds_json = seeds_json || json_quote_ecma(seed_kinds[i]) || ':' || json_quote_ecma(seed_digests[i])
+  end
+  seeds_json = seeds_json || '}'
+
+  parser_json = 'null'
+  if need_parser = 1 then parser_json = json_quote_ecma(dsl_rev)
+
+  jit_label = 'Release-jit'
+  if gen = 1 | seed_cand = 1 then jit_label = 'Release-nojit'
+
+  level_json = 'null'
+  if gen = 1 & kind \== 'compiler-g0' then level_json = json_quote_ecma(opt_level)
+
+  cand_json = 'null'
+  g_sha = ''; g_rid = ''; g_att = ''
+  j_sha = 'null'; j_rid = 'null'; j_att = 'null'
+  if (qa_common..array_contains(seen, 'compiler-g0') = 1 | seed_cand = 1) & seed_mode == 'candidate' then do
+    g_sha = getenv('GITHUB_SHA'); g_rid = getenv('GITHUB_RUN_ID'); g_att = getenv('GITHUB_RUN_ATTEMPT')
+    if g_sha \== '' then j_sha = json_quote_ecma(g_sha)
+    if g_rid \== '' then j_rid = json_quote_ecma(g_rid)
+    if g_att \== '' then j_att = json_quote_ecma(g_att)
+    cand_json = '[' || j_sha || ',' || j_rid || ',' || j_att || ']'
+  end
+
+  ref_commit = tree_ref
+  if ref_commit == '' then ref_commit = 'HEAD'
+  gargv = .string[]
+  gargv[1] = '-C'; gargv[2] = repo_root; gargv[3] = 'ls-tree'; gargv[4] = '-rz'; gargv[5] = '--full-tree'; gargv[6] = ref_commit
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargv, gout, gerr) <> 0 then do
+    err_msg = 'git ls-tree failed in ' || repo_root || ': ' || strip(gerr)
+    return 1
+  end
+
+  rows = .string[]
+  call qa_common..split_nul gout, rows
+
+  state = rxhash..sha256init()
+  head_json = '[' || json_quote_ecma('crexx-qa-v4') || ',' || json_quote_ecma(kind) || ',' || ,
+    json_quote_ecma(h) || ',' || seeds_json || ',' || parser_json || ',' || ,
+    json_quote_ecma(jit_label) || ',' || level_json || ',' || cand_json
+  if lv_json \== '' then do
+    head_json = head_json || ',[' || json_quote_ecma('layout-versions') || ',[' || lv_json || ']]'
+  end
+  state = rxhash..sha256update(state, head_json as .binary)
+
+  grps = .string[]
+  row = ''
+  tab_p = 0
+  rname = ''
+  hit_g = 0
+  j = .int
+  comma_entry = ''
+  do i = 1 to rows[0]
+    row = rows[i]
+    if row == '' then iterate
+    tab_p = pos('09'x, row)
+    if tab_p = 0 then iterate
+    rname = substr(row, tab_p + 1)
+    if starts_with(h, 'windows-') = 1 & rname == 'assembler/rxas_dsl.c' then iterate
+    call groups_for_path rname, grps
+    hit_g = 0
+    do j = 1 to grps[0]
+      if qa_common..array_contains(seen, grps[j]) = 1 then do
+        hit_g = 1
+        leave
+      end
+    end
+    if hit_g = 1 then do
+      comma_entry = ',' || json_quote_ecma(row)
+      state = rxhash..sha256update(state, comma_entry as .binary)
+    end
+  end
+  state = rxhash..sha256update(state, ']' as .binary)
+  out_key = rxhash..sha256finalhex(state)
+  return 0
+
+source_key: procedure = .int
+  arg repo_root = .string, kind = .string, host = .string, tree_ref = .string, ,
+      expose out_key = .string, expose err_msg = .string
+  return source_key_opts(repo_root, kind, host, tree_ref, 0, '', '', out_key, err_msg)
+
+plan_component: procedure = .int
+  arg repo_root = .string, host = .string, component = .string, mode = .string, ,
+      expose out_json = .string, expose err_msg = .string
+  out_json = ''
+  err_msg = ''
+  if is_valid_profile(host) <> 1 | (mode \== 'plan' & mode \== 'incremental' & mode \== 'clean' & mode \== 'require') then do
+    err_msg = 'unknown profile, component or mode'
+    return 1
+  end
+  targs = .string[]
+  if targets_for_kind(component, host, targs) <> 0 then do
+    err_msg = 'unknown profile, component or mode'
+    return 1
+  end
+  host_kinds = .string[]
+  call kinds_for_host host, host_kinds
+  if component == 'fixtures' & qa_common..array_contains(host_kinds, 'fixtures') = 0 then do
+    err_msg = 'VM fixtures require Linux or Apple Silicon'
+    return 1
+  end
+
+  use_pins = 1
+  if mode == 'clean' then use_pins = 0
+  seen = .string[]
+  seed_kinds = .string[]
+  seed_digests = .string[]
+  if inputs_for_kind(repo_root, component, host, use_pins, '', seen, seed_kinds, seed_digests, err_msg) <> 0 then return 1
+
+  pkgs = .string[]
+  i = .int
+  if mode \== 'clean' then do
+    do i = 1 to seed_kinds[0]
+      call add_unique seed_kinds[i], pkgs
+    end
+    do i = seen[0] to 1 by -1
+      call add_unique seen[i], pkgs
+    end
+    if qa_common..array_contains(seen, 'toolchain-g0') = 1 | qa_common..array_contains(seen, 'bootstrap-library') = 1 then do
+      call add_unique 'boot-runtime', pkgs
+    end
+  end
+
+  t_json = '['
+  do i = 1 to targs[0]
+    if i > 1 then t_json = t_json || ','
+    t_json = t_json || json_quote_ecma(targs[i])
+  end
+  t_json = t_json || ']'
+
+  s_json = '{'
+  do i = 1 to seed_kinds[0]
+    if i > 1 then s_json = s_json || ','
+    s_json = s_json || json_quote_ecma(seed_kinds[i]) || ':' || json_quote_ecma(seed_digests[i])
+  end
+  s_json = s_json || '}'
+
+  p_json = '['
+  do i = 1 to pkgs[0]
+    if i > 1 then p_json = p_json || ','
+    p_json = p_json || json_quote_ecma(pkgs[i])
+  end
+  p_json = p_json || ']'
+
+  out_json = '{"host":' || json_quote_ecma(host) || ',"component":' || json_quote_ecma(component) || ,
+    ',"mode":' || json_quote_ecma(mode) || ',"targets":' || t_json || ',"seeds":' || s_json || ',"packages":' || p_json || '}'
+  return 0

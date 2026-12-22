@@ -1,0 +1,1776 @@
+/*
+ * Pure Level B Rexx implementation of QA installation partitioning, baseline
+ * x86-64 Forge ISA binding, seed overlay staging/export, `qa-fixtures` v2
+ * verification, installed consumer checks, and host/product composition
+ * (`scripts/qa-stage.cjs` + `qa-seed.cjs` stage/export + `qa-installed.cjs` +
+ * `qa-reuse.cjs` buildInputs).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_stage expose host_kind installed_kind validate_build_inputs verify_installed_prefix verify_fixture_libraries usable_packages compose_stage compose_stage_opts collect_stage collect_stage_opts report_hits
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_fixtures
+import qa_package
+
+b_command_rel: procedure = .string
+  return 'langtools/stage1-levelb/rxc-b-linked.rxbin'
+
+c_command_rel: procedure = .string
+  return 'langtools/compilers/levelc/backend/opt/rxc-c-command-linked.rxbin'
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_sha256_digest: procedure = .int
+  arg s = .string
+  if length(s) <> 71 | left(s, 7) \== 'sha256:' then return 0
+  return is_hex_len(substr(s, 8), 64)
+
+strip_exe_ext: procedure = .string
+  arg name = .string
+  if length(name) > 4 & lower(right(name, 4)) == '.exe' then return left(name, length(name) - 4)
+  return name
+
+host_kind: procedure = .string
+  arg relative_path = .string
+  name = strip_exe_ext(qa_common..base_name(relative_path))
+  if name == 'rxc' then return 'public-rxc'
+  if name == 'rxc-boot' | name == 'rxas-boot' then return 'boot-runtime'
+  if name == 'rxbvm' | name == 'rxtvm' | left(name, 13) == 'rxvm_jit_orc.' | left(name, 16) == 'librxvm_jit_orc.' then return 'vm'
+  if name == 'rxc-b' | name == 'rxas' | name == 'rxlink' | name == 'rxdas' | name == 'rxlang' | name == 'crexx-contract' then return 'toolchain-g0'
+  if name == 'library.rxbin' | name == 'rxcexits.rxbin' then return 'libraries'
+  if name == 'rxc-c' | name == 'rxpp' | name == 'rxvme' | name == 'rxbvme' | (length(name) > 5 & right(name, 5) == '.rexx') then return 'product'
+  return 'bootstrap'
+
+extract_archive_stem: procedure = .string
+  arg name = .string
+  stem = ''
+  if length(name) > 2 & right(name, 2) == '.a' then stem = left(name, length(name) - 2)
+  else if length(name) > 4 & right(name, 4) == '.lib' then stem = left(name, length(name) - 4)
+  else return ''
+  if length(stem) > 3 & left(stem, 3) == 'lib' then stem = substr(stem, 4)
+  return stem
+
+is_vm_runtime_artifact: procedure = .int
+  arg name = .string
+  if name == 'rxvm' | name == 'rxbvm_audit' then return 1
+  if length(name) > 11 & right(name, 11) == '.rxvmplugin' then return 1
+  ext_len = 0
+  if length(name) > 2 & right(name, 2) == '.a' then ext_len = 2
+  else if length(name) > 3 & right(name, 3) == '.so' then ext_len = 3
+  else if length(name) > 4 & (right(name, 4) == '.lib' | right(name, 4) == '.dll') then ext_len = 4
+  if ext_len = 0 then return 0
+  stem = left(name, length(name) - ext_len)
+  if length(stem) > 3 & left(stem, 3) == 'lib' then stem = substr(stem, 4)
+  if stem == 'rxvml' | stem == 'rxbvml' | stem == 'rxvmmemory' | stem == 'rxvmref' | stem == 'rxvmplugin' then return 1
+  if length(stem) > 5 & left(stem, 5) == 'rxvm_' then return 1
+  return 0
+
+installed_kind: procedure = .string
+  arg relative_path = .string
+  name = strip_exe_ext(qa_common..base_name(relative_path))
+  if length(name) >= 19 & left(name, 17) == 'librxstdlib_forge' & right(name, 2) == '.a' then return 'forge'
+  if length(name) > 6 & right(name, 6) == '.rxbin' then return 'libraries'
+  lib_stem = ''
+  if qa_common..dir_name(relative_path) == 'bin' then do
+    lib_stem = extract_archive_stem(name)
+    if lib_stem == 'rxbin' | lib_stem == 'platform' then return 'foundation'
+    if lib_stem == 'rxclib' | lib_stem == 'rxcc_lib' then return 'public-rxc'
+    if lib_stem == 'rxaslib' | lib_stem == 'rxc_boot_lib' then return 'boot-runtime'
+    if lib_stem == 'rxdaslib' then return 'bootstrap'
+    if is_vm_runtime_artifact(name) = 1 then return 'vm'
+  end
+  if name == 'crexxsaa' | name == 'rxlean' then return 'native'
+  if (length(name) > 9 & right(name, 9) == '.rxplugin') | ,
+     (length(name) > 11 & right(name, 11) == '.rxvmplugin') | ,
+     (length(name) > 4 & (right(name, 4) == '.lib' | right(name, 4) == '.dll')) | ,
+     (length(name) > 2 & right(name, 2) == '.a') | ,
+     (length(name) > 3 & right(name, 3) == '.so') | ,
+     (length(name) > 6 & right(name, 6) == '.dylib') then return 'native'
+  return 'product'
+
+copy_tree_excl: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  files = .string[]
+  syms = .string[]
+  if qa_common..list_tree_files(src_dir, files, syms) <> 0 | syms[0] > 0 then do
+    err_msg = 'cannot list tree ' || src_dir
+    return 1
+  end
+  if qa_common..mkdir_p(dst_dir) <> 0 then do
+    err_msg = 'cannot create directory ' || dst_dir
+    return 1
+  end
+  i = .int
+  do i = 1 to files[0]
+    if qa_common..copy_file_excl(qa_common..join_path(src_dir, files[i]), qa_common..join_path(dst_dir, files[i])) <> 0 then do
+      err_msg = 'copy destination already exists or copy failed: ' || files[i]
+      return 1
+    end
+  end
+  return 0
+
+merge_tree_excl: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  files = .string[]
+  syms = .string[]
+  if qa_common..list_tree_files(src_dir, files, syms) <> 0 | syms[0] > 0 then do
+    err_msg = 'cannot list merge tree ' || src_dir
+    return 1
+  end
+  i = .int
+  dst_file = ''
+  do i = 1 to files[0]
+    dst_file = qa_common..join_path(dst_dir, files[i])
+    if rxfs..pathkind(dst_file) = 0 then do
+      if qa_common..copy_file_excl(qa_common..join_path(src_dir, files[i]), dst_file) <> 0 then do
+        err_msg = 'failed merging ' || files[i]
+        return 1
+      end
+    end
+  end
+  return 0
+
+format_kv_json: procedure = .string
+  arg keys = .string[], vals = .string[]
+  out = '{'
+  i = .int
+  do i = 1 to keys[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(keys[i]) || ':' || qa_plan..json_quote_ecma(vals[i])
+  end
+  return out || '}'
+
+format_str_array_json: procedure = .string
+  arg items = .string[]
+  out = '['
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(items[i])
+  end
+  return out || ']'
+
+/* Pure-Rexx port of `qa-reuse.cjs` `buildInputs(host, selection, portable)` */
+validate_build_inputs: procedure = .int
+  arg host = .string, reused = .string[], built = .string[], dig_keys = .string[], dig_vals = .string[], portable_sha = .string, expose err_msg = .string
+  err_msg = ''
+  expected_kinds = .string[]
+  call qa_plan..kinds_for_host host, expected_kinds
+  call qa_common..sort_strings expected_kinds
+
+  combined = .string[]
+  i = .int
+  do i = 1 to reused[0]
+    call arrayappend combined, reused[i]
+  end
+  do i = 1 to built[0]
+    call arrayappend combined, built[i]
+  end
+  call qa_common..sort_strings combined
+  if combined[0] <> expected_kinds[0] then do
+    err_msg = 'invalid published build inputs'
+    return 1
+  end
+  do i = 1 to expected_kinds[0]
+    if combined[i] \== expected_kinds[i] then do
+      err_msg = 'invalid published build inputs'
+      return 1
+    end
+  end
+
+  sorted_reused = .string[]
+  sorted_dkeys = .string[]
+  do i = 1 to reused[0]
+    sorted_reused[i] = reused[i]
+  end
+  do i = 1 to dig_keys[0]
+    sorted_dkeys[i] = dig_keys[i]
+  end
+  call qa_common..sort_strings sorted_reused
+  call qa_common..sort_strings sorted_dkeys
+  if sorted_dkeys[0] <> sorted_reused[0] then do
+    err_msg = 'invalid published build inputs'
+    return 1
+  end
+  do i = 1 to sorted_dkeys[0]
+    if sorted_dkeys[i] \== sorted_reused[i] then do
+      err_msg = 'invalid published build inputs'
+      return 1
+    end
+  end
+  do i = 1 to dig_vals[0]
+    if is_sha256_digest(dig_vals[i]) <> 1 then do
+      err_msg = 'invalid published build inputs'
+      return 1
+    end
+  end
+  if portable_sha \== '' & is_hex_len(portable_sha, 64) <> 1 then do
+    err_msg = 'invalid published build inputs'
+    return 1
+  end
+  return 0
+
+extract_levelb_tutorial: procedure = .int
+  arg repo_root = .string, expose out_listing = .string, expose err_msg = .string
+  out_listing = ''
+  err_msg = ''
+  guide_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/levelb_tutorial.md')
+  if rxfs..pathkind(guide_path) <> 1 then do
+    err_msg = 'missing levelb_tutorial.md'
+    return 1
+  end
+  guide = qa_common..read_text_file(guide_path)
+  open_tag = '```rexx <!--levelbtut1.crexx-->' || '0a'x
+  close_tag = '0a'x || '```'
+  p1 = pos(open_tag, guide)
+  if p1 = 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  if pos(open_tag, guide, p1 + length(open_tag)) > 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  body_start = p1 + length(open_tag)
+  p2 = pos(close_tag, guide, body_start)
+  if p2 = 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  out_listing = substr(guide, body_start, p2 - body_start + 1)
+  return 0
+
+run_installed_tool: procedure = .int
+  arg tools_dir = .string, prefix_dir = .string, work_dir = .string, tool_name = .string, tool_args = .string[], ,
+      has_expected = .int, expected_out = .string, expected_rc = .int, expose combined_out = .string, expose err_msg = .string
+  combined_out = ''
+  err_msg = ''
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  ext = ''
+  delim = ':'
+  if rxfs..windows() = 1 then do
+    ext = '.exe'
+    delim = ';'
+  end
+  exe_path = qa_common..join_path(tools_dir, tool_name || ext)
+  new_path = qa_common..to_native_path(tools_dir) || delim || getenv('PATH')
+  argv = .string[]
+  argv[1] = '-E'
+  argv[2] = 'env'
+  argv[3] = 'CREXX_HOME=' || qa_common..to_native_path(prefix_dir)
+  argv[4] = 'PATH=' || new_path
+  argv[5] = qa_common..to_native_path(exe_path)
+  i = .int
+  do i = 1 to tool_args[0]
+    argv[5 + i] = tool_args[i]
+  end
+  sout = ''; serr = ''
+  rc = qa_common..run_tool_capture(cmake_bin, argv, sout, serr, work_dir)
+  sout = changestr('0d0a'x, sout, '0a'x)
+  serr = changestr('0d0a'x, serr, '0a'x)
+  combined_out = sout || serr
+  if rc <> expected_rc | (has_expected = 1 & (sout \== expected_out | serr \== '')) then do
+    err_msg = tool_name || ' returned ' || rc || ', expected ' || expected_rc || ': ' || combined_out
+    return 1
+  end
+  return 0
+
+run_installed_program: procedure = .int
+  arg tools_dir = .string, prefix_dir = .string, work_dir = .string, is_bootstrap = .int, ,
+      prog_name = .string, prog_source = .string, expected_out = .string, extra_flag = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_common..write_text_file(qa_common..join_path(work_dir, prog_name || '.crexx'), prog_source) <> 0 then do
+    err_msg = 'failed writing ' || prog_name || '.crexx'
+    return 1
+  end
+  cargs = .string[]
+  idx = 0
+  if extra_flag \== '' then do
+    idx = idx + 1; cargs[idx] = extra_flag
+  end
+  idx = idx + 1; cargs[idx] = '--no-exe-import'
+  idx = idx + 1; cargs[idx] = '-i'
+  idx = idx + 1; cargs[idx] = tools_dir
+  idx = idx + 1; cargs[idx] = '-o'
+  idx = idx + 1; cargs[idx] = prog_name
+  idx = idx + 1; cargs[idx] = prog_name || '.crexx'
+  comb = ''
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxc', cargs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  if rxfs..pathkind(qa_common..join_path(work_dir, prog_name || '.rxas')) <> 1 | ,
+     rxfs..pathkind(qa_common..join_path(work_dir, prog_name || '.rxbin')) <> 0 then do
+    err_msg = 'rxc must produce only the compiler stage for ' || prog_name
+    return 1
+  end
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = prog_name; aargs[3] = prog_name
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxas', aargs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  largs = .string[]
+  largs[1] = '-o'; largs[2] = prog_name || '-linked'; largs[3] = prog_name || '.rxbin'
+  largs[4] = qa_common..join_path(tools_dir, 'library.rxbin')
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxlink', largs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  vm_tool = 'rxvm'
+  if is_bootstrap = 1 then vm_tool = 'rxbvm'
+  vargs = .string[]
+  vargs[1] = prog_name || '-linked.rxbin'
+  return run_installed_tool(tools_dir, prefix_dir, work_dir, vm_tool, vargs, 1, expected_out, 0, comb, err_msg)
+
+/* Pure-Rexx port of `scripts/qa-installed.cjs` */
+verify_installed_prefix: procedure = .int
+  arg repo_root = .string, prefix_dir = .string, is_bootstrap = .int, books_only = .int, expose err_msg = .string
+  err_msg = ''
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = '/tmp'
+  if qa_common..mkdir_p(tp) <> 0 then return 1
+  tp_phys = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tp_phys, 'crexx-installed-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then return 1
+  prefix_phys = qa_common..physical_dir_path(prefix_dir)
+  tools_dir = qa_common..join_path(prefix_phys, 'bin')
+  ignored_rm = 0
+  nl = '0a'x
+
+  hello_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/examples/hello.crexx')
+  if rxfs..pathkind(hello_path) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    err_msg = 'missing hello.crexx example'
+    return 1
+  end
+  if run_installed_program(tools_dir, prefix_phys, work_dir, is_bootstrap, 'hello', qa_common..read_text_file(hello_path), 'hello cRexx world!' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  hargs = .string[]; hargs[1] = '-h'
+  comb = ''
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', hargs, 0, '', 0, comb, err_msg) <> 0 | left(comb, 14) \== 'cREXX Compiler' then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'installed rxc is not the public C compiler'
+    return 1
+  end
+
+  if run_installed_program(tools_dir, prefix_phys, work_dir, is_bootstrap, 'public_level_g', 'options levelg' || nl || 'say 6 * 7' || nl, '42' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  if is_bootstrap = 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 0
+  end
+
+  lib_src = 'options levelb' || nl || 'import rxfnsb' || nl || "say upper(substr('abcde',2,3))" || nl
+  if run_installed_program(tools_dir, prefix_phys, work_dir, 0, 'library_import', lib_src, 'BCD' || nl, '-n', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  imp_rxas = qa_common..read_text_file(qa_common..join_path(work_dir, 'library_import.rxas'))
+  if pos('"rxfnsb.upper"=".autoload" "library"', imp_rxas) = 0 | ,
+     pos('"rxfnsb.substr"=".autoload" "library"', imp_rxas) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    err_msg = 'wrong packaged provider for rxfnsb'
+    return 1
+  end
+
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'driver_level_g.crexx'), 'options levelg' || nl || 'say 7 * 6' || nl) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  dargs = .string[]; dargs[1] = 'driver_level_g.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'crexx', dargs, 1, '42' || nl, 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  tut_src = ''
+  if extract_levelb_tutorial(repo_root, tut_src, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'levelbtut1.crexx'), tut_src) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  dargs[1] = 'levelbtut1.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'crexx', dargs, 1, 'Hello Level B' || nl || 'length=4' || nl, 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'broken.crexx'), 'options levelb' || nl || 'say (' || nl) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  bargs = .string[]
+  bargs[1] = '-x'; bargs[2] = '--no-exe-import'; bargs[3] = '-o'; bargs[4] = 'broken'; bargs[5] = 'broken.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', bargs, 0, '', 2, comb, err_msg) <> 0 | ,
+     pos('#SYNTAX_ERROR', comb) = 0 | rxfs..pathkind(qa_common..join_path(work_dir, 'broken.rxas')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'expected syntax failure without output'
+    return 1
+  end
+
+  if books_only = 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 0
+  end
+
+  ex_dir = qa_common..join_path(prefix_phys, 'examples')
+  gcd_path = qa_common..join_path(ex_dir, 'gcd.crexx')
+  if rxfs..pathkind(gcd_path) <> 1 | ,
+     run_installed_program(tools_dir, prefix_phys, work_dir, 0, 'gcd', qa_common..read_text_file(gcd_path), '21' || nl || '8' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'missing examples/gcd.crexx'
+    return 1
+  end
+  af_dir = qa_common..join_path(ex_dir, 'functions/array-formatting')
+  af_out = qa_common..join_path(repo_root, 'examples/functions/array-formatting/array_formatting_example.out')
+  f_cargs = .string[]
+  f_cargs[1] = '-x'; f_cargs[2] = '--no-exe-import'; f_cargs[3] = '-i'; f_cargs[4] = tools_dir
+  f_cargs[5] = '-i'; f_cargs[6] = af_dir; f_cargs[7] = '-o'; f_cargs[8] = 'format'
+  f_cargs[9] = qa_common..join_path(af_dir, 'array_formatting_example.crexx')
+  f_aargs = .string[]; f_aargs[1] = '-o'; f_aargs[2] = 'format'; f_aargs[3] = 'format'
+  f_vargs = .string[]; f_vargs[1] = 'format.rxbin'
+  f_vargs[2] = qa_common..join_path(af_dir, 'arrayformatdemo.rxbin')
+  f_vargs[3] = qa_common..join_path(tools_dir, 'library.rxbin')
+  if rxfs..pathkind(af_out) <> 1 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', f_cargs, 0, '', 0, comb, err_msg) <> 0 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxas', f_aargs, 0, '', 0, comb, err_msg) <> 0 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxvm', f_vargs, 1, qa_common..read_text_file(af_out), 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'array formatting installed example check failed'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+  return 0
+
+locate_library_image: procedure = .int
+  arg packages_dir = .string, rel_name = .string, expose out_file = .string, expose err_msg = .string
+  out_file = ''
+  err_msg = ''
+  in_lib = qa_common..join_path(qa_common..join_path(packages_dir, 'libraries'), rel_name)
+  if rxfs..pathkind(in_lib) = 1 then do
+    out_file = in_lib
+    return 0
+  end
+  in_g0 = qa_common..join_path(qa_common..join_path(packages_dir, 'toolchain-g0'), rel_name)
+  if rxfs..pathkind(in_g0) = 1 then do
+    out_file = in_g0
+    return 0
+  end
+  err_msg = 'missing library image ' || rel_name
+  return 1
+
+verify_fixture_libraries: procedure = .int
+  arg repo_root = .string, packages_dir = .string, present = .string[], ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, expose err_msg = .string
+  err_msg = ''
+  req_k = .string[]
+  req_k[1] = 'boot-runtime'; req_k[2] = 'public-rxc'; req_k[3] = 'vm'
+  req_k[4] = 'bootstrap'; req_k[5] = 'toolchain-g0'; req_k[6] = 'libraries'
+  i = .int
+  do i = 1 to 6
+    if qa_common..array_contains(present, req_k[i]) = 0 then do
+      err_msg = 'incomplete VM provider inputs'
+      return 1
+    end
+  end
+
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+  expected_key = ''
+  if qa_plan..source_key_opts(repo_root, 'fixtures', p, '', has_dsl_arg, dsl_arg, '', expected_key, err_msg) <> 0 then return 1
+
+  fix_root = qa_common..join_path(packages_dir, 'fixtures')
+  fjson_path = qa_common..join_path(fix_root, 'fixtures.json')
+  if rxfs..pathkind(fjson_path) <> 1 then do
+    err_msg = 'incompatible fixture files'
+    return 1
+  end
+  fdoc = .rxjson..jsondocument(qa_common..read_text_file(fjson_path))
+  if fdoc.valid() <> 1 | fdoc.type('schema') \== 'number' | fdoc.get('schema') \== '1' | ,
+     fdoc.get('configuration') \== 'Release' | fdoc.get('key') \== expected_key then do
+    err_msg = 'incompatible fixture files'
+    return 1
+  end
+
+  ffiles = .string[]
+  flibs = .string[]
+  call qa_fixtures..fixture_files ffiles
+  call qa_fixtures..fixture_libraries flibs
+  fshas = .string[]
+  if qa_fixtures..fixture_hashes(fix_root, ffiles, fshas, err_msg) <> 0 then do
+    err_msg = 'incompatible fixture files'
+    return 1
+  end
+
+  files_node = fdoc.find('files')
+  libs_node = fdoc.find('libraries')
+  if files_node <= 0 | libs_node <= 0 | fdoc.node_count(files_node) <> ffiles[0] | fdoc.node_count(libs_node) <> flibs[0] then do
+    err_msg = 'incompatible fixture files'
+    return 1
+  end
+  rec_sha = ''
+  do i = 1 to ffiles[0]
+    if fdoc.node_string(fdoc.member(files_node, ffiles[i]), rec_sha) <> 0 | rec_sha \== fshas[i] then do
+      err_msg = 'incompatible fixture files'
+      return 1
+    end
+  end
+
+  loc_file = ''
+  lib_sha = ''
+  rec_fsha = ''
+  do i = 1 to flibs[0]
+    if locate_library_image(packages_dir, flibs[i], loc_file, err_msg) <> 0 then return 1
+    lib_sha = rxhash..sha256filehex(loc_file)
+    if flibs[i] == 'bin/library.rxbin' | flibs[i] == 'bin/rxcexits.rxbin' then do
+      if fdoc.node_string(fdoc.member(files_node, flibs[i]), rec_fsha) <> 0 | lib_sha \== rec_fsha then do
+        err_msg = 'incompatible fixture ' || flibs[i]
+        return 1
+      end
+    end
+    if fdoc.node_string(fdoc.member(libs_node, flibs[i]), rec_sha) <> 0 | rec_sha \== lib_sha then do
+      err_msg = 'incompatible fixture library inventory'
+      return 1
+    end
+  end
+  return 0
+
+usable_packages: procedure = .int
+  arg repo_root = .string, packages_dir = .string, is_required = .int, ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, ,
+      expose out_present = .string[], expose err_msg = .string
+  call arraydrop out_present
+  err_msg = ''
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+  all_kinds = .string[]
+  call qa_plan..kinds_for_host p, all_kinds
+  missing = .string[]
+  i = .int
+  k = ''
+  do i = 1 to all_kinds[0]
+    k = all_kinds[i]
+    if packages_dir \== '' & rxfs..pathkind(qa_common..join_path(packages_dir, k)) = 2 then do
+      call arrayappend out_present, k
+    end
+    else call arrayappend missing, k
+  end
+  if is_required = 1 & missing[0] > 0 then do
+    err_msg = 'missing packages '
+    do i = 1 to missing[0]
+      if i > 1 then err_msg = err_msg || ', '
+      err_msg = err_msg || missing[i]
+    end
+    return 1
+  end
+  ferr = ''
+  kept = .string[]
+  if qa_common..array_contains(out_present, 'fixtures') = 1 then do
+    if verify_fixture_libraries(repo_root, packages_dir, out_present, p, has_dsl_arg, dsl_arg, ferr) <> 0 then do
+      if is_required = 1 then do
+        err_msg = ferr
+        return 1
+      end
+      say 'Skipping VM fixtures: ' || ferr
+      do i = 1 to out_present[0]
+        if out_present[i] \== 'fixtures' then call arrayappend kept, out_present[i]
+      end
+      call arraydrop out_present
+      do i = 1 to kept[0]
+        out_present[i] = kept[i]
+      end
+    end
+  end
+  return 0
+
+stage_seed_overlay: procedure = .int
+  arg repo_root = .string, prof = .string, kind = .string, packages_dir = .string, output_dir = .string, ,
+      is_local = .int, has_digests = .int, restored_digest = .string, expose err_msg = .string
+  err_msg = ''
+  pk = ''; pd = ''; pc = ''
+  pin_rc = qa_plan..seed_pin_for(repo_root, prof, kind, '', pk, pd, pc, err_msg)
+  if pin_rc < 0 then return 1
+  if pin_rc = 1 & pd \== restored_digest then do
+    err_msg = 'approved ' || kind || ' was not restored'
+    return 1
+  end
+  if is_local = 0 then do
+    if restored_digest == '' then return 0
+    if is_sha256_digest(restored_digest) <> 1 then do
+      err_msg = 'invalid seed digest'
+      return 1
+    end
+  end
+  else if has_digests = 1 | pin_rc = 1 then do
+    err_msg = 'local seed requires an unpinned package without registry evidence'
+    return 1
+  end
+
+  src_dir = qa_common..join_path(packages_dir, kind)
+  if rxfs..pathkind(src_dir) <> 2 then do
+    err_msg = 'missing ' || kind
+    return 1
+  end
+  dest_dir = qa_common..join_path(output_dir, kind)
+  if rxfs..pathkind(dest_dir) <> 0 then do
+    err_msg = 'bootstrap overlay already exists'
+    return 1
+  end
+  if qa_common..mkdir_p(output_dir) <> 0 then return 1
+
+  bl_path = ''
+  bl_raw = ''
+  bl_doc = .rxjson..jsondocument('{}')
+  bl_reqs = .string[]
+  fnode = 0
+  i = .int
+  sfile = ''; dfile = ''; exp_sha = ''
+  if kind == 'bootstrap-library' then do
+    bl_path = qa_common..join_path(src_dir, 'bootstrap-library.json')
+    if rxfs..pathkind(bl_path) <> 1 then do
+      err_msg = 'expected regular seed record'
+      return 1
+    end
+    bl_raw = qa_common..read_text_file(bl_path)
+    bl_doc = .rxjson..jsondocument(bl_raw)
+    if bl_doc.valid() <> 1 | bl_doc.type('schema') \== 'number' | bl_doc.get('schema') \== '1' | ,
+       bl_doc.get('compatibility') \== qa_plan..seed_compatibility(repo_root, prof, kind) then do
+      err_msg = 'incompatible bootstrap-library manifest'
+      return 1
+    end
+    call qa_package..bootstrap_library_files bl_reqs
+    fnode = bl_doc.find('files')
+    if fnode <= 0 | bl_doc.node_count(fnode) <> bl_reqs[0] then do
+      err_msg = 'expected exact bootstrap-library file set'
+      return 1
+    end
+    do i = 1 to bl_reqs[0]
+      sfile = qa_common..join_path(src_dir, bl_reqs[i])
+      dfile = qa_common..join_path(dest_dir, bl_reqs[i])
+      if rxfs..pathkind(sfile) <> 1 | binlength(readbinary(sfile)) <= 0 | ,
+         bl_doc.node_string(bl_doc.member(fnode, bl_reqs[i]), exp_sha) <> 0 then do
+        err_msg = 'invalid bootstrap-library member ' || bl_reqs[i]
+        return 1
+      end
+      if qa_common..copy_file_excl(sfile, dfile) <> 0 | rxhash..sha256filehex(dfile) \== exp_sha then do
+        err_msg = 'changed bootstrap-library member ' || bl_reqs[i]
+        return 1
+      end
+    end
+    if qa_common..write_text_file(qa_common..join_path(dest_dir, 'bootstrap-library.json'), strip(bl_raw) || '0a'x) <> 0 then return 1
+    return 0
+  end
+
+  /* bootstrap-tools */
+  hj_path = qa_common..join_path(src_dir, 'host.json')
+  if rxfs..pathkind(qa_common..join_path(src_dir, 'bin')) <> 2 | rxfs..pathkind(hj_path) <> 1 then do
+    err_msg = 'missing bootstrap tools'
+    return 1
+  end
+  hj_doc = .rxjson..jsondocument(qa_common..read_text_file(hj_path))
+  if hj_doc.valid() <> 1 | hj_doc.type('header') \== 'array' | hj_doc.count('header') < 1 | hj_doc.get('header.1') \== 'FORMAT=1' then do
+    err_msg = 'invalid seed host header'
+    return 1
+  end
+  ext = ''
+  if left(prof, 8) == 'windows-' then ext = '.exe'
+  pair = .string[]
+  pair[1] = 'bin/rxc-boot' || ext
+  pair[2] = 'bin/rxas-boot' || ext
+  call qa_common..sort_strings pair
+  fnode = hj_doc.find('files')
+  if fnode <= 0 | hj_doc.node_count(fnode) <> 2 then do
+    err_msg = 'expected exact seed tool file set'
+    return 1
+  end
+  m_text = ''
+  do i = 1 to hj_doc.count('header')
+    m_text = m_text || hj_doc.get('header.' || i) || '0a'x
+  end
+  do i = 1 to 2
+    sfile = qa_common..join_path(src_dir, pair[i])
+    dfile = qa_common..join_path(dest_dir, pair[i])
+    if rxfs..pathkind(sfile) <> 1 | binlength(readbinary(sfile)) <= 0 | ,
+       hj_doc.node_string(hj_doc.member(fnode, pair[i]), exp_sha) <> 0 then do
+      err_msg = 'invalid seed tool member ' || pair[i]
+      return 1
+    end
+    if qa_common..copy_file_excl(sfile, dfile) <> 0 | rxhash..sha256filehex(dfile) \== exp_sha then do
+      err_msg = 'changed seed tool member ' || pair[i]
+      return 1
+    end
+    m_text = m_text || 'SHA256=' || exp_sha || '  ' || pair[i] || '0a'x
+  end
+  if qa_common..write_text_file(qa_common..join_path(dest_dir, 'bootstrap.manifest'), m_text) <> 0 then return 1
+  return 0
+
+export_seed_pair: procedure = .int
+  arg repo_root = .string, prof = .string, kind = .string, build_dir = .string, output_dir = .string, ,
+      installed_dir = .string, restored_digest = .string, skip_host_check = .int, expose err_msg = .string
+  err_msg = ''
+  pk = ''; pd = ''; pc = ''
+  pin_rc = qa_plan..seed_pin_for(repo_root, prof, kind, '', pk, pd, pc, err_msg)
+  if pin_rc < 0 then return 1
+  if pin_rc = 1 | restored_digest \== '' then do
+    if strip(getenv('CREXX_QA_SEED_MODE')) == 'candidate' then do
+      err_msg = 'candidate seed cannot be a restore'
+      return 1
+    end
+    if restored_digest \== '' & pin_rc = 1 & pd \== restored_digest then do
+      err_msg = 'wrong approved seed digest'
+      return 1
+    end
+    return 0
+  end
+
+  if qa_common..mkdir_p(output_dir) <> 0 then return 1
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = '/tmp'
+  if qa_common..mkdir_p(tp) <> 0 then return 1
+  tp_phys = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tp_phys, 'qa-seed-exp-' || time('s') || '-' || random(10000, 99999))
+  prefix_dir = qa_common..join_path(work_dir, 'export')
+  if qa_common..mkdir_p(prefix_dir) <> 0 then return 1
+  ignored_rm = 0
+
+  bl_reqs = .string[]
+  bl_shas = .string[]
+  i = .int
+  sfile = ''; dfile = ''
+  meta_json = ''
+  src_inst = ''
+  cmake_bin = ''
+  cargs = .string[]
+  cout = ''; cerr = ''
+  mlines = .string[]
+  hdr_arr = .string[]
+  ext = ''
+  t1 = ''; t2 = ''
+  pair_n = .string[]; pair_s = .string[]
+  ln = ''; sp = 0; l_sha = ''; l_rel = ''
+  if kind == 'bootstrap-library' then do
+    call qa_package..bootstrap_library_files bl_reqs
+    do i = 1 to bl_reqs[0]
+      sfile = qa_common..join_path(build_dir, bl_reqs[i])
+      dfile = qa_common..join_path(prefix_dir, bl_reqs[i])
+      if rxfs..pathkind(sfile) <> 1 | binlength(readbinary(sfile)) <= 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        err_msg = 'missing stage-0 bootstrap-library output ' || bl_reqs[i]
+        return 1
+      end
+      if qa_common..copy_file_excl(sfile, dfile) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        err_msg = 'failed exporting ' || bl_reqs[i]
+        return 1
+      end
+      bl_shas[i] = rxhash..sha256filehex(dfile)
+    end
+    meta_json = '{"schema":1,"compatibility":' || qa_plan..json_quote_ecma(qa_plan..seed_compatibility(repo_root, prof, kind)) || ,
+      ',"files":' || format_kv_json(bl_reqs, bl_shas) || '}' || '0a'x
+    if qa_common..write_text_file(qa_common..join_path(prefix_dir, 'bootstrap-library.json'), meta_json) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+  else do
+    src_inst = installed_dir
+    if src_inst == '' then do
+      src_inst = qa_common..join_path(work_dir, 'installed')
+      cmake_bin = strip(getenv('CREXX_CMAKE'))
+      if cmake_bin == '' then cmake_bin = 'cmake'
+      cargs[1] = '--install'; cargs[2] = build_dir; cargs[3] = '--component'; cargs[4] = 'qa-bootstrap-tools'; cargs[5] = '--prefix'; cargs[6] = src_inst
+      if qa_common..run_tool_capture(cmake_bin, cargs, cout, cerr) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        err_msg = 'cmake --install qa-bootstrap-tools failed: ' || strip(cerr)
+        return 1
+      end
+    end
+    call qa_common..split_lines qa_common..read_text_file(qa_common..join_path(src_inst, 'bootstrap.manifest')), mlines
+    if left(prof, 8) == 'windows-' then ext = '.exe'
+    t1 = 'bin/rxc-boot' || ext
+    t2 = 'bin/rxas-boot' || ext
+    do i = 1 to mlines[0]
+      ln = mlines[i]
+      if ln == '' then iterate
+      if left(ln, 7) \== 'SHA256=' then call arrayappend hdr_arr, ln
+      else do
+        sp = pos('  ', ln, 8)
+        if sp > 8 then do
+          l_sha = substr(ln, 8, sp - 8)
+          l_rel = substr(ln, sp + 2)
+          if l_rel == t1 | l_rel == t2 then do
+            call arrayappend pair_n, l_rel
+            call arrayappend pair_s, l_sha
+          end
+        end
+      end
+    end
+    if pair_n[0] <> 2 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      err_msg = 'expected exact seed tool file set'
+      return 1
+    end
+    do i = 1 to 2
+      if qa_common..copy_file_excl(qa_common..join_path(src_inst, pair_n[i]), qa_common..join_path(prefix_dir, pair_n[i])) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        err_msg = 'failed exporting seed tool ' || pair_n[i]
+        return 1
+      end
+    end
+    meta_json = '{"header":' || format_str_array_json(hdr_arr) || ',"files":' || format_kv_json(pair_n, pair_s) || '}' || '0a'x
+    if qa_common..write_text_file(qa_common..join_path(prefix_dir, 'host.json'), meta_json) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+
+  parser_val = 'disabled'
+  pfile = qa_common..join_path(output_dir, 'parser-revision')
+  if left(prof, 8) \== 'windows-' & strip(getenv('CREXX_QA_SEED_MODE')) \== 'candidate' & rxfs..pathkind(pfile) = 1 then do
+    parser_val = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(pfile), ''), ''))
+  end
+  prc = qa_package..pack_archive_opts(repo_root, kind, qa_common..join_path(output_dir, kind || '.tar.gz'), prefix_dir, prof, 1, parser_val, skip_host_check, err_msg)
+  ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+  return prc
+
+write_composed_fixtures_receipt: procedure = .int
+  arg output_dir = .string
+  fix_dir = qa_common..join_path(output_dir, 'fixtures')
+  fjson = qa_common..join_path(fix_dir, 'fixtures.json')
+  if rxfs..pathkind(fjson) <> 1 then return 1
+  fdoc = .rxjson..jsondocument(qa_common..read_text_file(fjson))
+  if fdoc.valid() <> 1 then return 1
+  helpers = .string[]
+  helpers[1] = 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin'
+  helpers[2] = 'qa-fixture-validator/qa_common.rxbin'
+  helpers[3] = 'qa-fixture-validator/qa_plan.rxbin'
+  helpers[4] = 'qa-fixture-validator/qa_fixtures.rxbin'
+  hshas = .string[]
+  i = .int
+  hp = ''
+  do i = 1 to 4
+    hp = qa_common..join_path(fix_dir, helpers[i])
+    if rxfs..pathkind(hp) <> 1 then return 1
+    hshas[i] = rxhash..sha256filehex(hp)
+  end
+  receipt = '{"schema":1,"key":' || qa_plan..json_quote_ecma(fdoc.get('key')) || ,
+    ',"fixtures_json_sha256":' || qa_plan..json_quote_ecma(rxhash..sha256filehex(fjson)) || ,
+    ',"helpers":' || format_kv_json(helpers, hshas) || '}' || '0a'x
+  return qa_common..write_text_file(qa_common..join_path(output_dir, '.qa-composed-fixtures.json'), receipt)
+
+compose_stage_opts: procedure = .int
+  arg repo_root = .string, packages_dir = .string, output_dir = .string, is_required = .int, ,
+      has_digests = .int, digests_json = .string, built_kinds = .string[], ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, ,
+      expose out_present = .string[], expose err_msg = .string
+  call arraydrop out_present
+  err_msg = ''
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+
+  if usable_packages(repo_root, packages_dir, is_required, p, has_dsl_arg, dsl_arg, out_present, err_msg) <> 0 then return 1
+
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'compose output directory already exists: ' || output_dir
+    return 1
+  end
+  if qa_common..mkdir_p(qa_common..dir_name(output_dir)) <> 0 | rxfs..mkdir(output_dir) <> 0 then do
+    err_msg = 'cannot create compose output directory: ' || output_dir
+    return 1
+  end
+
+  ddoc = .rxjson..jsondocument('{}')
+  if has_digests = 1 & strip(digests_json) \== '' then do
+    ddoc = .rxjson..jsondocument(digests_json)
+    if ddoc.valid() <> 1 then do
+      err_msg = 'invalid QA_DIGESTS JSON'
+      return 1
+    end
+  end
+
+  seed_k = .string[]
+  seed_k[1] = 'bootstrap-tools'; seed_k[2] = 'bootstrap-library'
+  i = .int
+  ignored_ns = 0
+  sk = ''; have_sk = 0; is_loc = 0; s_dig = ''; pk = ''; pd = ''; pc = ''; perr = ''; pin_rc = 0
+  do i = 1 to 2
+    sk = seed_k[i]
+    have_sk = qa_common..array_contains(out_present, sk)
+    is_loc = (have_sk = 1 & (has_digests = 0 | qa_common..array_contains(built_kinds, sk) = 1))
+    s_dig = ''
+    if has_digests = 1 & ddoc.member(ddoc.root(), sk) > 0 then ignored_ns = ddoc.node_string(ddoc.member(ddoc.root(), sk), s_dig)
+    if have_sk = 1 & is_loc = 0 & s_dig == '' then do
+      err_msg = 'missing registry digest for ' || sk
+      return 1
+    end
+    pin_rc = qa_plan..seed_pin_for(repo_root, p, sk, '', pk, pd, pc, perr)
+    if pin_rc < 0 then do
+      err_msg = perr
+      return 1
+    end
+    if have_sk = 1 | s_dig \== '' | pin_rc = 1 then do
+      if stage_seed_overlay(repo_root, p, sk, packages_dir, output_dir, is_loc, (is_loc = 0 & has_digests = 1), s_dig, err_msg) <> 0 then return 1
+    end
+  end
+
+  bl_stage0 = qa_common..join_path(output_dir, 'bootstrap-library/stage0')
+  if rxfs..pathkind(bl_stage0) = 2 then do
+    if merge_tree_excl(bl_stage0, qa_common..join_path(output_dir, 'stage0'), err_msg) <> 0 then return 1
+  end
+
+  direct_k = .string[]
+  direct_k[1] = 'dependencies'; direct_k[2] = 'forge'; direct_k[3] = 'fixtures'
+  direct_k[4] = 'foundation'; direct_k[5] = 'native'; direct_k[6] = 'boot-runtime'
+  direct_k[7] = 'public-rxc'; direct_k[8] = 'vm'; direct_k[9] = 'bootstrap'
+  do i = 1 to 9
+    if qa_common..array_contains(out_present, direct_k[i]) = 1 then do
+      if copy_tree_excl(qa_common..join_path(packages_dir, direct_k[i]), qa_common..join_path(output_dir, direct_k[i]), err_msg) <> 0 then return 1
+    end
+  end
+  if qa_common..array_contains(out_present, 'fixtures') = 1 then do
+    if write_composed_fixtures_receipt(output_dir) <> 0 then do
+      err_msg = 'failed writing composed fixtures integrity receipt'
+      return 1
+    end
+  end
+
+  if qa_common..array_contains(out_present, 'boot-runtime') = 0 | ,
+     qa_common..array_contains(out_present, 'public-rxc') = 0 | ,
+     qa_common..array_contains(out_present, 'vm') = 0 | ,
+     qa_common..array_contains(out_present, 'bootstrap') = 0 then return 0
+
+  layers = .string[]
+  layers[1] = 'boot-runtime'; layers[2] = 'public-rxc'; layers[3] = 'vm'; layers[4] = 'bootstrap'
+  fmt = 3
+  g0_root = ''
+  g0_hdoc = .rxjson..jsondocument('{}')
+  g0_fnode = 0
+  legacy_bundled = 0
+  has_lib_host = 0
+  rel_dirs = .string[]
+  if qa_common..array_contains(out_present, 'toolchain-g0') = 1 then do
+    call arrayappend layers, 'toolchain-g0'
+    g0_root = qa_common..join_path(packages_dir, 'toolchain-g0')
+    if rxhash..sha256filehex(qa_common..join_path(g0_root, 'L1/llsyntax.rxas')) \== ,
+       rxhash..sha256filehex(qa_common..join_path(g0_root, 'L2/llsyntax.rxas')) then do
+      err_msg = 'Level L generator failed to converge'
+      return 1
+    end
+    if qa_common..copy_file_excl(qa_common..join_path(g0_root, b_command_rel()), qa_common..join_path(output_dir, b_command_rel())) <> 0 then do
+      err_msg = 'failed staging rxc-b-linked.rxbin'
+      return 1
+    end
+    rel_dirs[1] = 'stage0'; rel_dirs[2] = 'lib/rxfnsb'; rel_dirs[3] = 'lib/rxfnsl'
+    do i = 1 to 3
+      if rxfs..pathkind(qa_common..join_path(g0_root, rel_dirs[i])) = 2 then do
+        if merge_tree_excl(qa_common..join_path(g0_root, rel_dirs[i]), qa_common..join_path(output_dir, rel_dirs[i]), err_msg) <> 0 then return 1
+      end
+    end
+    g0_hdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(g0_root, 'host.json')))
+    g0_fnode = g0_hdoc.find('files')
+    legacy_bundled = (g0_fnode > 0 & g0_hdoc.member(g0_fnode, 'bin/library.rxbin') > 0)
+    has_lib_host = (qa_common..array_contains(out_present, 'libraries') = 1 & rxfs..pathkind(qa_common..join_path(packages_dir, 'libraries/host.json')) = 1)
+    if has_lib_host = 1 then do
+      call arrayappend layers, 'libraries'
+      fmt = 2
+    end
+    else if legacy_bundled = 1 then fmt = 2
+    else fmt = 4
+    if fmt = 2 & qa_common..array_contains(out_present, 'product') = 1 then do
+      fmt = 1
+      call arrayappend layers, 'product'
+    end
+  end
+
+  host_sub = 'host'
+  if fmt = 3 then host_sub = 'seed'
+  host_out = qa_common..join_path(output_dir, host_sub)
+  seen_m = .string[]
+  h_names = .string[]
+  h_shas = .string[]
+  ref_hdr = .string[]
+  lroot = ''
+  hdoc = .rxjson..jsondocument('{}')
+  hcnt = 0
+  j = .int
+  fnode = 0
+  fkeys = .string[]
+  fcnt = 0
+  frel = ''; fsha = ''; fsrc = ''; exp_own = ''; valid_own = 0; slot = 0
+  do i = 1 to layers[0]
+    lroot = qa_common..join_path(packages_dir, layers[i])
+    hdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(lroot, 'host.json')))
+    if hdoc.valid() <> 1 | hdoc.type('header') \== 'array' then do
+      err_msg = 'mixed bootstrap headers'
+      return 1
+    end
+    hcnt = hdoc.count('header')
+    if hcnt < 1 | hdoc.get('header.1') \== 'FORMAT=1' then do
+      err_msg = 'mixed bootstrap headers'
+      return 1
+    end
+    if i = 1 then do
+      do j = 1 to hcnt
+        ref_hdr[j] = hdoc.get('header.' || j)
+      end
+    end
+    else do
+      if hcnt <> ref_hdr[0] then do
+        err_msg = 'mixed bootstrap headers'
+        return 1
+      end
+      do j = 1 to hcnt
+        if hdoc.get('header.' || j) \== ref_hdr[j] then do
+          err_msg = 'mixed bootstrap headers'
+          return 1
+        end
+      end
+    end
+    fnode = hdoc.find('files')
+    fcnt = 0
+    if fnode > 0 then fcnt = hdoc.members('files', fkeys)
+    do j = 1 to fcnt
+      frel = fkeys[j]
+      if qa_package..safe_member(frel, seen_m, err_msg) <> 0 then return 1
+      if hdoc.node_string(hdoc.member(fnode, frel), fsha) <> 0 then do
+        err_msg = 'invalid bootstrap entry ' || frel
+        return 1
+      end
+      fsrc = qa_common..join_path(lroot, frel)
+      exp_own = host_kind(frel)
+      valid_own = (exp_own == layers[i] | (layers[i] == 'toolchain-g0' & exp_own == 'libraries'))
+      if left(frel, 4) \== 'bin/' | rxfs..pathkind(fsrc) <> 1 | valid_own = 0 | rxhash..sha256filehex(fsrc) \== fsha then do
+        err_msg = 'invalid bootstrap entry ' || frel
+        return 1
+      end
+      if qa_common..copy_file_excl(fsrc, qa_common..join_path(host_out, frel)) <> 0 then do
+        err_msg = 'failed copying bootstrap entry ' || frel
+        return 1
+      end
+      slot = h_names[0] + 1
+      h_names[slot] = frel
+      h_shas[slot] = fsha
+    end
+  end
+
+  /* Sort h_names + h_shas in lockstep and write bootstrap.manifest */
+  a = .int; b = .int; kn = ''; ks = ''
+  do a = 2 to h_names[0]
+    kn = h_names[a]; ks = h_shas[a]; b = a - 1
+    do while b >= 1
+      if h_names[b] <= kn then leave
+      h_names[b + 1] = h_names[b]; h_shas[b + 1] = h_shas[b]; b = b - 1
+    end
+    h_names[b + 1] = kn; h_shas[b + 1] = ks
+  end
+  m_txt = 'FORMAT=' || fmt || '0a'x
+  do i = 2 to ref_hdr[0]
+    m_txt = m_txt || ref_hdr[i] || '0a'x
+  end
+  do i = 1 to h_names[0]
+    m_txt = m_txt || 'SHA256=' || h_shas[i] || '  ' || h_names[i] || '0a'x
+  end
+  if qa_common..write_text_file(qa_common..join_path(host_out, 'bootstrap.manifest'), m_txt) <> 0 then return 1
+  if fmt = 3 then return 0
+
+  lib_pkg = ''
+  gm_dir = qa_fixtures..g_members_dir()
+  is_full = 0
+  pref_dir = ''
+  bin_kinds = .string[]
+  bdir = ''
+  bfiles = .string[]; bsyms = .string[]
+  bdst = ''
+  if qa_common..array_contains(out_present, 'libraries') = 1 then do
+    lib_pkg = qa_common..join_path(packages_dir, 'libraries')
+    if rxfs..pathkind(qa_common..join_path(lib_pkg, 'lib/rxfnsb')) = 2 then do
+      if merge_tree_excl(qa_common..join_path(lib_pkg, 'lib/rxfnsb'), qa_common..join_path(output_dir, 'lib/rxfnsb'), err_msg) <> 0 then return 1
+    end
+    if rxfs..pathkind(qa_common..join_path(lib_pkg, 'lib/rxfnsl')) = 2 then do
+      if merge_tree_excl(qa_common..join_path(lib_pkg, 'lib/rxfnsl'), qa_common..join_path(output_dir, 'lib/rxfnsl'), err_msg) <> 0 then return 1
+    end
+    if qa_common..copy_file_excl(qa_common..join_path(lib_pkg, c_command_rel()), qa_common..join_path(output_dir, c_command_rel())) <> 0 then do
+      err_msg = 'failed staging rxc-c-command-linked.rxbin'
+      return 1
+    end
+    if rxfs..pathkind(qa_common..join_path(lib_pkg, gm_dir)) = 2 then do
+      if copy_tree_excl(qa_common..join_path(lib_pkg, gm_dir), qa_common..join_path(output_dir, gm_dir), err_msg) <> 0 then return 1
+    end
+    is_full = (fmt = 1 & qa_common..array_contains(out_present, 'product') = 1 & ,
+               qa_common..array_contains(out_present, 'native') = 1 & ,
+               qa_common..array_contains(out_present, 'foundation') = 1 & ,
+               qa_common..array_contains(out_present, 'forge') = 1)
+    if is_full = 1 then pref_dir = qa_common..join_path(output_dir, 'product')
+    else pref_dir = qa_common..join_path(output_dir, 'libraries')
+    if is_full = 1 then do
+      if copy_tree_excl(qa_common..join_path(packages_dir, 'product/examples'), qa_common..join_path(pref_dir, 'examples'), err_msg) <> 0 then return 1
+    end
+    do i = 1 to layers[0]
+      if qa_common..array_contains(bin_kinds, layers[i]) = 0 then call arrayappend bin_kinds, layers[i]
+    end
+    if qa_common..array_contains(bin_kinds, 'libraries') = 0 then call arrayappend bin_kinds, 'libraries'
+    if is_full = 1 then do
+      call arrayappend bin_kinds, 'foundation'
+      call arrayappend bin_kinds, 'native'
+      call arrayappend bin_kinds, 'forge'
+    end
+    do i = 1 to bin_kinds[0]
+      bdir = qa_common..join_path(qa_common..join_path(packages_dir, bin_kinds[i]), 'bin')
+      if rxfs..pathkind(bdir) = 2 then do
+        if qa_common..list_tree_files(bdir, bfiles, bsyms) <> 0 | bsyms[0] > 0 then do
+          err_msg = 'invalid bin tree in ' || bin_kinds[i]
+          return 1
+        end
+        do j = 1 to bfiles[0]
+          bdst = qa_common..join_path(qa_common..join_path(pref_dir, 'bin'), bfiles[j])
+          if rxfs..pathkind(bdst) = 0 then do
+            if qa_common..copy_file_excl(qa_common..join_path(bdir, bfiles[j]), bdst) <> 0 then do
+              err_msg = 'failed merging bin entry ' || bfiles[j]
+              return 1
+            end
+          end
+        end
+      end
+    end
+  end
+
+  ext = ''
+  if left(p, 8) == 'windows-' then ext = '.exe'
+  dargs = .string[]
+  all_k = .string[]
+  k_line = ''
+  if is_required = 1 then do
+    dargs[1] = '-x'
+    if qa_common..run_tool_inherit(qa_common..join_path(output_dir, 'dependencies/bin/lemon' || ext), dargs) <> 0 then do
+      err_msg = 'lemon -x verification failed'
+      return 1
+    end
+    dargs[1] = '--version'
+    if qa_common..run_tool_inherit(qa_common..join_path(output_dir, 'dependencies/bin/re2c' || ext), dargs) <> 0 then do
+      err_msg = 're2c --version verification failed'
+      return 1
+    end
+    if verify_installed_prefix(repo_root, host_out, 1, 0, err_msg) <> 0 then return 1
+    if verify_installed_prefix(repo_root, qa_common..join_path(output_dir, 'product'), 0, 1, err_msg) <> 0 then return 1
+    call qa_plan..kinds_for_host p, all_k
+    do i = 1 to all_k[0]
+      if i = 1 then k_line = all_k[i]
+      else k_line = k_line || ' ' || all_k[i]
+    end
+    say 'Verified restored packages and consumers: ' || k_line
+  end
+  return 0
+
+compose_stage: procedure = .int
+  arg repo_root = .string, packages_dir = .string, output_dir = .string, is_required = .int, ,
+      expose out_present = .string[], expose err_msg = .string
+  raw_dig = getenv('QA_DIGESTS')
+  has_dig = (raw_dig \== '')
+  empty_b = .string[]
+  return compose_stage_opts(repo_root, packages_dir, output_dir, is_required, has_dig, raw_dig, empty_b, '', 0, '', out_present, err_msg)
+
+report_hits: procedure = .int
+  arg present = .string[]
+  raw_dig = getenv('QA_DIGESTS')
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if raw_dig == '' & gh_out == '' then return 0
+  if gh_out == '' then return 0
+  ddoc = .rxjson..jsondocument('{}')
+  if strip(raw_dig) \== '' then ddoc = .rxjson..jsondocument(raw_dig)
+  if ddoc.valid() <> 1 then return 1
+  dkeys = .string[]
+  dcnt = ddoc.members('', dkeys)
+  kept_k = .string[]; kept_v = .string[]
+  hits_str = ''
+  i = .int; dv = ''
+  do i = 1 to dcnt
+    if qa_common..array_contains(present, dkeys[i]) = 1 then do
+      if ddoc.node_string(ddoc.member(ddoc.root(), dkeys[i]), dv) = 0 then do
+        call arrayappend kept_k, dkeys[i]
+        call arrayappend kept_v, dv
+        if hits_str == '' then hits_str = dkeys[i]
+        else hits_str = hits_str || ' ' || dkeys[i]
+      end
+    end
+  end
+  cur = ''
+  if rxfs..pathkind(gh_out) = 1 then cur = qa_common..read_text_file(gh_out)
+  nl = '0a'x
+  return qa_common..write_text_file(gh_out, cur || 'hits=' || hits_str || nl || 'digests=' || format_kv_json(kept_k, kept_v) || nl)
+
+copy_level_l_dir: procedure = .int
+  arg build_dir = .string, dest_dir = .string, sub_rel = .string, with_rxas = .int
+  sdir = qa_common..join_path(build_dir, sub_rel)
+  if rxfs..pathkind(sdir) <> 2 then return 0
+  entries = .string[]
+  cnt = rxfs..listdir(sdir, entries)
+  if cnt < 0 then return 1
+  call qa_common..sort_strings entries
+  i = .int; nm = ''; stem = ''
+  do i = 1 to cnt
+    nm = entries[i]
+    if length(nm) > 8 & left(nm, 2) == 'll' & right(nm, 6) == '.rxbin' then do
+      if qa_common..copy_file_excl(qa_common..join_path(build_dir, sub_rel || '/' || nm), qa_common..join_path(dest_dir, sub_rel || '/' || nm)) <> 0 then return 1
+      if with_rxas = 1 then do
+        stem = left(nm, length(nm) - 6) || '.rxas'
+        if qa_common..copy_file_excl(qa_common..join_path(build_dir, sub_rel || '/' || stem), qa_common..join_path(dest_dir, sub_rel || '/' || stem)) <> 0 then return 1
+      end
+    end
+  end
+  return 0
+
+launcher_for_forge_output: procedure = .string
+  arg out_name = .string
+  stem = qa_common..stem_name(out_name)
+  if stem == 'llrxas-launcher-forge' then return 'rxas'
+  if stem == 'llrxlink-launcher-forge' then return 'rxlink'
+  if stem == 'llrxdas-launcher-forge' then return 'rxdas'
+  if stem == 'llcrexx-contract-launcher-forge' then return 'crexx-contract'
+  if stem == 'rxlang-forge' then return 'rxlang'
+  if stem == 'llperf-launcher-forge' then return 'llperf'
+  if stem == 'rxc-b-launcher-forge' then return 'rxc-b'
+  if stem == 'rxc-c-launcher-forge' then return 'rxc-c'
+  if stem == 'llrexx-launcher-forge' then return 'llrexx'
+  return ''
+
+prove_isa_parts: procedure = .int
+  arg prof = .string, build_dir = .string, parts_dir = .string, hits = .string[], packages_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_package..is_portable_kind('forge', prof) <> 1 then return 0
+  ext = ''
+  if left(prof, 8) == 'windows-' then ext = '.exe'
+  verified = .string[]
+  ar_rel = 'bin/librxstdlib_forge.a'
+  saved_doc = .rxjson..jsondocument('{}')
+  saved_sha = ''
+  if qa_common..array_contains(hits, 'forge') = 1 then do
+    saved_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(packages_dir, 'forge/isa.json')))
+    if saved_doc.valid() = 1 & saved_doc.get('target') == 'x86-64' then do
+      if saved_doc.node_string(saved_doc.member(saved_doc.find('files'), ar_rel), saved_sha) = 0 then do
+        if rxfs..isfile(qa_common..join_path(parts_dir, 'forge/' || ar_rel)) = 1 & ,
+           saved_sha == rxhash..sha256filehex(qa_common..join_path(parts_dir, 'forge/' || ar_rel)) then do
+          call arrayappend verified, 'bin/rxvme' || ext
+        end
+      end
+    end
+  end
+
+  cache_dir = qa_common..join_path(build_dir, 'qa-forge')
+  centries = .string[]
+  ccnt = 0
+  if rxfs..pathkind(cache_dir) = 2 then do
+    ccnt = rxfs..listdir(cache_dir, centries)
+    call qa_common..sort_strings centries
+  end
+  i = .int; cf = ''; obj_rel = ''; pdoc = .rxjson..jsondocument('{}'); lnch = ''
+  do i = 1 to ccnt
+    cf = centries[i]
+    if length(cf) > 7 & right(cf, 7) == '.o.json' then do
+      obj_rel = 'objects/' || left(cf, length(cf) - 5)
+      pdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(cache_dir, cf)))
+      if pdoc.valid() <> 1 | rxfs..isfile(qa_common..join_path(parts_dir, 'forge/' || obj_rel)) <> 1 | ,
+         pdoc.get('sha256') \== rxhash..sha256filehex(qa_common..join_path(parts_dir, 'forge/' || obj_rel)) then do
+        err_msg = 'changed Forge object'
+        return 1
+      end
+      if qa_common..array_contains(verified, obj_rel) = 0 then call arrayappend verified, obj_rel
+      if pdoc.get('output') == qa_common..base_name(ar_rel) then do
+        if pdoc.get('sha256') \== rxhash..sha256filehex(qa_common..join_path(parts_dir, 'forge/' || ar_rel)) then do
+          err_msg = 'installed Forge archive differs from verified output'
+          return 1
+        end
+        if qa_common..array_contains(verified, ar_rel) = 0 then call arrayappend verified, ar_rel
+        if qa_common..array_contains(verified, 'bin/rxvme' || ext) = 0 then call arrayappend verified, 'bin/rxvme' || ext
+      end
+      else do
+        lnch = launcher_for_forge_output(pdoc.get('output'))
+        if lnch \== '' & qa_common..array_contains(verified, 'bin/' || lnch || ext) = 0 then do
+          call arrayappend verified, 'bin/' || lnch || ext
+        end
+      end
+    end
+  end
+
+  ikinds = .string[]; ikinds[1] = 'forge'; ikinds[2] = 'toolchain-g0'; ikinds[3] = 'product'
+  kroot = ''; rfiles = .string[]; rsyms = .string[]; rshas = .string[]; exp_m = .string[]; exp_s = .string[]
+  j = .int; idx = 0
+  do i = 1 to 3
+    if qa_common..array_contains(hits, ikinds[i]) = 1 then iterate
+    kroot = qa_common..join_path(parts_dir, ikinds[i])
+    if qa_common..list_tree_files(kroot, rfiles, rsyms) <> 0 | rsyms[0] > 0 then do
+      err_msg = 'missing portable tree ' || ikinds[i]
+      return 1
+    end
+    call arraydrop rshas
+    do j = 1 to rfiles[0]
+      rshas[j] = rxhash..sha256filehex(qa_common..join_path(kroot, rfiles[j]))
+    end
+    call qa_package..isa_members_for ikinds[i], prof, rfiles, rshas, exp_m
+    if ikinds[i] == 'forge' & qa_common..array_contains(exp_m, ar_rel) = 0 then do
+      err_msg = 'missing native Forge archive'
+      return 1
+    end
+    call arraydrop exp_s
+    do j = 1 to exp_m[0]
+      idx = 0
+      do a = 1 to rfiles[0]
+        if rfiles[a] == exp_m[j] then idx = a
+      end
+      if qa_common..array_contains(verified, exp_m[j]) = 0 | idx = 0 then do
+        err_msg = 'missing baseline Forge evidence for ' || exp_m[j]
+        return 1
+      end
+      exp_s[j] = rshas[idx]
+    end
+    if qa_common..write_text_file(qa_common..join_path(kroot, 'isa.json'), '{"schema":1,"target":"x86-64","files":' || format_kv_json(exp_m, exp_s) || '}' || '0a'x) <> 0 then return 1
+  end
+  return 0
+
+partition_install: procedure = .int
+  arg repo_root = .string, prof = .string, build_dir = .string, core_dir = .string, installed_dir = .string, ,
+      parts_dir = .string, hits = .string[], packages_dir = .string, expose err_msg = .string
+  err_msg = ''
+  host_k = .string[]
+  host_k[1] = 'boot-runtime'; host_k[2] = 'public-rxc'; host_k[3] = 'vm'; host_k[4] = 'bootstrap'
+  host_k[5] = 'toolchain-g0'; host_k[6] = 'libraries'; host_k[7] = 'product'
+
+  mlines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(qa_common..join_path(installed_dir, 'bootstrap.manifest')), mlines
+  hdr = .string[]
+  m_kind = .string[]; m_name = .string[]; m_sha = .string[]
+  i = .int; ln = ''; sp = 0; lsha = ''; lname = ''; seen_tmp = .string[]; hk = ''; slot = 0
+  do i = 1 to mlines[0]
+    ln = mlines[i]
+    if ln == '' then iterate
+    if left(ln, 7) \== 'SHA256=' then do
+      call arrayappend hdr, ln
+      iterate
+    end
+    sp = pos('  ', ln, 8)
+    if sp <= 8 then do
+      err_msg = 'invalid bootstrap.manifest line: ' || ln
+      return 1
+    end
+    lsha = substr(ln, 8, sp - 8)
+    lname = substr(ln, sp + 2)
+    call arraydrop seen_tmp
+    if is_hex_len(lsha, 64) <> 1 | left(lname, 4) \== 'bin/' | qa_package..safe_member(lname, seen_tmp, err_msg) <> 0 then do
+      if err_msg == '' then err_msg = 'invalid bootstrap.manifest entry ' || lname
+      return 1
+    end
+    if rxhash..sha256filehex(qa_common..join_path(installed_dir, lname)) \== lsha then do
+      err_msg = 'bootstrap changed during collection ' || lname
+      return 1
+    end
+    hk = host_kind(lname)
+    if qa_common..copy_file_excl(qa_common..join_path(installed_dir, lname), qa_common..join_path(qa_common..join_path(parts_dir, hk), lname)) <> 0 then do
+      err_msg = 'failed copying host member ' || lname
+      return 1
+    end
+    slot = m_name[0] + 1
+    m_kind[slot] = hk; m_name[slot] = lname; m_sha[slot] = lsha
+  end
+
+  j = .int; kn = .string[]; ks = .string[]
+  do i = 1 to 7
+    call arraydrop kn; call arraydrop ks
+    do j = 1 to m_name[0]
+      if m_kind[j] == host_k[i] then do
+        call arrayappend kn, m_name[j]
+        call arrayappend ks, m_sha[j]
+      end
+    end
+    if qa_common..write_text_file(qa_common..join_path(qa_common..join_path(parts_dir, host_k[i]), 'host.json'), ,
+       '{"header":' || format_str_array_json(hdr) || ',"files":' || format_kv_json(kn, ks) || '}' || '0a'x) <> 0 then return 1
+  end
+
+  ex_rels = .string[]
+  ex_rels[1] = 'gcd.crexx'
+  ex_rels[2] = 'functions/array-formatting/array_formatting_example.crexx'
+  ex_rels[3] = 'functions/array-formatting/arrayformatdemo.rxbin'
+  if qa_common..array_contains(hits, 'product') = 0 then do
+    do i = 1 to 3
+      if qa_common..copy_file_excl(qa_common..join_path(core_dir, 'examples/' || ex_rels[i]), qa_common..join_path(parts_dir, 'product/examples/' || ex_rels[i])) <> 0 then do
+        err_msg = 'failed copying product example ' || ex_rels[i]
+        return 1
+      end
+    end
+  end
+
+  cbin_files = .string[]; cbin_syms = .string[]
+  if qa_common..list_tree_files(qa_common..join_path(core_dir, 'bin'), cbin_files, cbin_syms) <> 0 | cbin_syms[0] > 0 then do
+    err_msg = 'invalid core/bin directory'
+    return 1
+  end
+  in_host = 0; ik = ''
+  do i = 1 to cbin_files[0]
+    lname = 'bin/' || cbin_files[i]
+    hk = host_kind(lname)
+    in_host = 0
+    do j = 1 to m_name[0]
+      if m_kind[j] == hk & m_name[j] == lname then in_host = 1
+    end
+    if in_host = 0 then do
+      ik = installed_kind(lname)
+      if qa_common..copy_file_excl(qa_common..join_path(core_dir, lname), qa_common..join_path(qa_common..join_path(parts_dir, ik), lname)) <> 0 then do
+        err_msg = 'failed copying installed member ' || lname
+        return 1
+      end
+    end
+  end
+
+  bl_reqs = .string[]; bl_shas = .string[]
+  if qa_common..array_contains(hits, 'bootstrap-library') = 0 then do
+    call qa_package..bootstrap_library_files bl_reqs
+    do i = 1 to bl_reqs[0]
+      if qa_common..copy_file_excl(qa_common..join_path(build_dir, bl_reqs[i]), qa_common..join_path(parts_dir, 'bootstrap-library/' || bl_reqs[i])) <> 0 then do
+        err_msg = 'failed copying bootstrap-library ' || bl_reqs[i]
+        return 1
+      end
+      bl_shas[i] = rxhash..sha256filehex(qa_common..join_path(parts_dir, 'bootstrap-library/' || bl_reqs[i]))
+    end
+    if qa_common..write_text_file(qa_common..join_path(parts_dir, 'bootstrap-library/bootstrap-library.json'), ,
+       '{"schema":1,"compatibility":' || qa_plan..json_quote_ecma(qa_plan..seed_compatibility(repo_root, prof, 'bootstrap-library')) || ,
+       ',"files":' || format_kv_json(bl_reqs, bl_shas) || '}' || '0a'x) <> 0 then return 1
+  end
+
+  lib_root = ''; gm_list = .string[]; ldirs = .string[]
+  if qa_common..array_contains(hits, 'libraries') = 0 then do
+    lib_root = qa_common..join_path(parts_dir, 'libraries')
+    if qa_common..copy_file_excl(qa_common..join_path(build_dir, 'lib/rxfnsb/rexx/library-rexx.rxbin'), qa_common..join_path(lib_root, 'lib/rxfnsb/rexx/library-rexx.rxbin')) <> 0 | ,
+       qa_common..copy_file_excl(qa_common..join_path(build_dir, 'lib/rxfnsb/rxas/library-rxas.rxbin'), qa_common..join_path(lib_root, 'lib/rxfnsb/rxas/library-rxas.rxbin')) <> 0 then do
+      err_msg = 'failed copying product rxfnsb intermediate members'
+      return 1
+    end
+    ldirs[1] = 'lib/rxfnsl/rexx'; ldirs[2] = 'lib/rxfnsl/analysis'; ldirs[3] = 'lib/rxfnsl/rxas'
+    ldirs[4] = 'lib/rxfnsl/assemble'; ldirs[5] = 'lib/rxfnsl/execute'
+    do i = 1 to 5
+      if copy_level_l_dir(build_dir, lib_root, ldirs[i], (i = 1)) <> 0 then do
+        err_msg = 'failed copying product Level L members'
+        return 1
+      end
+    end
+    if qa_fixtures..g_members(repo_root, gm_list, err_msg) <> 0 then return 1
+    do i = 1 to gm_list[0]
+      if qa_common..copy_file_excl(qa_common..join_path(build_dir, gm_list[i]), qa_common..join_path(lib_root, gm_list[i])) <> 0 then do
+        err_msg = 'failed copying Level G member ' || gm_list[i]
+        return 1
+      end
+    end
+    if qa_common..copy_file_excl(qa_common..join_path(build_dir, c_command_rel()), qa_common..join_path(lib_root, c_command_rel())) <> 0 then do
+      err_msg = 'failed copying Level C command image'
+      return 1
+    end
+  end
+
+  g0_root = ''; s0_libs = .string[]
+  if qa_common..array_contains(hits, 'toolchain-g0') = 0 then do
+    g0_root = qa_common..join_path(parts_dir, 'toolchain-g0')
+    s0_libs[1] = 'rxfnsl'; s0_libs[2] = 'rxfnsl-rxas'; s0_libs[3] = 'rxfnsl-rxas-assemble'; s0_libs[4] = 'rxfnsl-analysis'
+    do i = 1 to 4
+      lname = 'stage0/bin/' || s0_libs[i] || '.rxbin'
+      if qa_common..copy_file_excl(qa_common..join_path(build_dir, lname), qa_common..join_path(g0_root, lname)) <> 0 then do
+        err_msg = 'failed copying ' || lname
+        return 1
+      end
+    end
+    if qa_common..copy_file_excl(qa_common..join_path(build_dir, b_command_rel()), qa_common..join_path(g0_root, b_command_rel())) <> 0 | ,
+       copy_level_l_dir(build_dir, g0_root, 'stage0/rxfnsl/rexx', 1) <> 0 | ,
+       qa_common..copy_file_excl(qa_common..join_path(build_dir, 'langtools/bootstrap/L1/llsyntax.rxas'), qa_common..join_path(g0_root, 'L1/llsyntax.rxas')) <> 0 | ,
+       qa_common..copy_file_excl(qa_common..join_path(build_dir, 'langtools/bootstrap/L2/llsyntax.rxas'), qa_common..join_path(g0_root, 'L2/llsyntax.rxas')) <> 0 then do
+      err_msg = 'failed copying toolchain-g0 stage0/L1/L2 outputs'
+      return 1
+    end
+  end
+
+  ext = ''
+  if left(prof, 8) == 'windows-' then ext = '.exe'
+  dep_files = .string[]; dep_keys = .string[]; dep_shas = .string[]; dep_sub = ''
+  if qa_common..array_contains(hits, 'dependencies') = 0 then do
+    dep_files[1] = 'lemon' || ext; dep_files[2] = 'lempar.c'; dep_files[3] = 're2c' || ext
+    do i = 1 to 3
+      dep_sub = 'lemon'
+      if left(dep_files[i], 4) == 're2c' then dep_sub = 're2c'
+      dep_keys[i] = 'bin/' || dep_files[i]
+      if qa_common..copy_file_excl(qa_common..join_path(build_dir, 'third_party/' || dep_sub || '/' || dep_files[i]), qa_common..join_path(parts_dir, 'dependencies/' || dep_keys[i])) <> 0 then do
+        err_msg = 'failed copying dependency ' || dep_files[i]
+        return 1
+      end
+      dep_shas[i] = rxhash..sha256filehex(qa_common..join_path(parts_dir, 'dependencies/' || dep_keys[i]))
+    end
+    if qa_common..write_text_file(qa_common..join_path(parts_dir, 'dependencies/dependencies.json'), format_kv_json(dep_keys, dep_shas) || '0a'x) <> 0 then return 1
+  end
+
+  forge_root = qa_common..join_path(parts_dir, 'forge')
+  if qa_common..mkdir_p(forge_root) <> 0 then return 1
+  fcache = qa_common..join_path(build_dir, 'qa-forge')
+  fentries = .string[]; fcnt = 0
+  if rxfs..pathkind(fcache) = 2 then do
+    fcnt = rxfs..listdir(fcache, fentries)
+    call qa_common..sort_strings fentries
+  end
+  do i = 1 to fcnt
+    if length(fentries[i]) > 2 & right(fentries[i], 2) == '.o' then do
+      if qa_common..copy_file_excl(qa_common..join_path(fcache, fentries[i]), qa_common..join_path(forge_root, 'objects/' || fentries[i])) <> 0 then do
+        err_msg = 'failed copying Forge object ' || fentries[i]
+        return 1
+      end
+    end
+  end
+  ff_list = .string[]; ff_syms = .string[]; ff_shas = .string[]
+  if qa_common..list_tree_files(forge_root, ff_list, ff_syms) <> 0 | ff_syms[0] > 0 then return 1
+  do i = 1 to ff_list[0]
+    ff_shas[i] = rxhash..sha256filehex(qa_common..join_path(forge_root, ff_list[i]))
+  end
+  if qa_common..write_text_file(qa_common..join_path(forge_root, 'forge.json'), format_kv_json(ff_list, ff_shas) || '0a'x) <> 0 then return 1
+
+  return prove_isa_parts(prof, build_dir, parts_dir, hits, packages_dir, err_msg)
+
+collect_stage_opts: procedure = .int
+  arg repo_root = .string, build_dir = .string, core_dir = .string, output_dir = .string, packages_dir = .string, ,
+      prof_arg = .string, skip_host_check = .int, skip_consumer_check = .int, expose err_msg = .string
+  err_msg = ''
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'collect output directory already exists: ' || output_dir
+    return 1
+  end
+  if qa_common..mkdir_p(qa_common..dir_name(output_dir)) <> 0 | rxfs..mkdir(output_dir) <> 0 then do
+    err_msg = 'cannot create collect output directory: ' || output_dir
+    return 1
+  end
+
+  p = strip(prof_arg)
+  if p == '' then p = qa_plan..current_profile()
+
+  parser_rev = 'disabled'
+  dsl_src = ''
+  gargs = .string[]; gout = ''; gerr = ''
+  if left(p, 8) \== 'windows-' then do
+    if qa_fixtures..get_config_key(build_dir, 'DSLSH_SOURCE_DIR', dsl_src, err_msg) <> 0 | dsl_src == '' then do
+      if err_msg == '' then err_msg = 'missing DSLSH_SOURCE_DIR in ' || build_dir
+      return 1
+    end
+    gargs[1] = '-C'; gargs[2] = dsl_src; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+    if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+      err_msg = 'git rev-parse HEAD failed in ' || dsl_src || ': ' || strip(gerr)
+      return 1
+    end
+    parser_rev = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+    if is_hex_len(parser_rev, 40) <> 1 then do
+      err_msg = 'invalid parser revision ' || parser_rev
+      return 1
+    end
+    if qa_common..write_text_file(qa_common..join_path(output_dir, 'parser-revision'), parser_rev || '0a'x) <> 0 then return 1
+  end
+
+  hits = .string[]
+  if usable_packages(repo_root, packages_dir, 0, p, 1, parser_rev, hits, err_msg) <> 0 then return 1
+  all_k = .string[]
+  call qa_plan..kinds_for_host p, all_k
+  built = .string[]
+  i = .int
+  do i = 1 to all_k[0]
+    if qa_common..array_contains(hits, all_k[i]) = 0 then call arrayappend built, all_k[i]
+  end
+
+  raw_restored = strip(getenv('QA_RESTORED_DIGESTS'))
+  if raw_restored == '' then raw_restored = '{}'
+  rdoc = .rxjson..jsondocument(raw_restored)
+  if rdoc.valid() <> 1 then do
+    err_msg = 'invalid QA_RESTORED_DIGESTS JSON'
+    return 1
+  end
+  dig_k = .string[]; dig_v = .string[]
+  rcnt = rdoc.members('', dig_k)
+  dv = ''
+  do i = 1 to rcnt
+    if rdoc.node_string(rdoc.member(rdoc.root(), dig_k[i]), dv) <> 0 then do
+      err_msg = 'invalid published build inputs'
+      return 1
+    end
+    dig_v[i] = dv
+  end
+  if validate_build_inputs(p, hits, built, dig_k, dig_v, '', err_msg) <> 0 then return 1
+
+  sel_json = '{"reused":' || format_str_array_json(hits) || ',"built":' || format_str_array_json(built) || ,
+    ',"digests":' || format_kv_json(dig_k, dig_v) || '}' || '0a'x
+  if qa_common..write_text_file(qa_common..join_path(output_dir, 'selection.json'), sel_json) <> 0 then return 1
+
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = '/tmp'
+  if qa_common..mkdir_p(tp) <> 0 then return 1
+  tp_phys = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tp_phys, 'qa-stage-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then return 1
+  ignored_rm = 0
+  ignored_ns = 0
+  crc = 0
+  pres_tmp = .string[]
+  req_check = (skip_consumer_check = 0)
+
+  if built[0] = 0 then do
+    crc = compose_stage_opts(repo_root, packages_dir, qa_common..join_path(work_dir, 'test'), req_check, 1, raw_restored, built, p, 1, parser_rev, pres_tmp, err_msg)
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return crc
+  end
+
+  installed_dir = qa_common..join_path(work_dir, 'installed')
+  parts_dir = qa_common..join_path(work_dir, 'parts')
+  restored_dir = qa_common..join_path(work_dir, 'restored')
+  if qa_common..mkdir_p(restored_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  iargs = .string[]
+  iargs[1] = '--install'; iargs[2] = build_dir; iargs[3] = '--component'; iargs[4] = 'bootstrap'; iargs[5] = '--prefix'; iargs[6] = installed_dir
+  iout = ''; ierr = ''
+  if qa_common..run_tool_capture(cmake_bin, iargs, iout, ierr) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    err_msg = 'cmake --install bootstrap failed: ' || strip(ierr)
+    return 1
+  end
+
+  if partition_install(repo_root, p, build_dir, core_dir, installed_dir, parts_dir, hits, packages_dir, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  if qa_common..array_contains(built, 'fixtures') = 1 then do
+    if qa_fixtures..collect_fixtures_opts(repo_root, build_dir, qa_common..join_path(parts_dir, 'fixtures'), p, 1, parser_rev, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+
+  bt_rest = ''; bl_rest = ''
+  if rdoc.member(rdoc.root(), 'bootstrap-tools') > 0 then ignored_ns = rdoc.node_string(rdoc.member(rdoc.root(), 'bootstrap-tools'), bt_rest)
+  if rdoc.member(rdoc.root(), 'bootstrap-library') > 0 then ignored_ns = rdoc.node_string(rdoc.member(rdoc.root(), 'bootstrap-library'), bl_rest)
+  if qa_common..array_contains(built, 'bootstrap-tools') = 1 then do
+    if export_seed_pair(repo_root, p, 'bootstrap-tools', build_dir, output_dir, installed_dir, bt_rest, skip_host_check, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+  if qa_common..array_contains(built, 'bootstrap-library') = 1 then do
+    if export_seed_pair(repo_root, p, 'bootstrap-library', build_dir, output_dir, '', bl_rest, skip_host_check, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+
+  k = ''; dest_k = ''; arch_k = ''
+  do i = 1 to all_k[0]
+    k = all_k[i]
+    dest_k = qa_common..join_path(restored_dir, k)
+    if qa_common..array_contains(hits, k) = 1 then do
+      if copy_tree_excl(qa_common..join_path(packages_dir, k), dest_k, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        return 1
+      end
+      iterate
+    end
+    arch_k = qa_common..join_path(output_dir, k || '.tar.gz')
+    if k \== 'bootstrap-tools' & k \== 'bootstrap-library' then do
+      if qa_package..pack_archive_opts(repo_root, k, arch_k, qa_common..join_path(parts_dir, k), p, 1, parser_rev, skip_host_check, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+        return 1
+      end
+    end
+    if qa_package..unpack_archive_opts(repo_root, k, arch_k, dest_k, 0, p, 1, parser_rev, skip_host_check, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+      return 1
+    end
+  end
+
+  crc = compose_stage_opts(repo_root, restored_dir, qa_common..join_path(work_dir, 'test'), req_check, 1, raw_restored, built, p, 1, parser_rev, pres_tmp, err_msg)
+  ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+  return crc
+
+collect_stage: procedure = .int
+  arg repo_root = .string, build_dir = .string, core_dir = .string, output_dir = .string, packages_dir = .string, expose err_msg = .string
+  return collect_stage_opts(repo_root, build_dir, core_dir, output_dir, packages_dir, '', 0, 0, err_msg)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'qa_stage: expected <collect|compose> --output DIR [options]'
+    return 1
+  end
+  action = argv[1]
+  output_dir = ''
+  build_dir = ''
+  core_dir = ''
+  packages_dir = ''
+  repo_root = '.'
+  req_flag = 0
+  i = 2
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--output' & i < argv[0] then do; output_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build' & i < argv[0] then do; build_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--core' & i < argv[0] then do; core_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--packages' & i < argv[0] then do; packages_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--require' then do; req_flag = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'qa_stage: unexpected argument ' || a
+    return 1
+  end
+
+  if output_dir == '' then do
+    call qa_common..write_stderr 'qa_stage: missing --output'
+    return 1
+  end
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  out_abs = qa_common..norm_path(rxfs..abspath(output_dir))
+  err = ''
+  present = .string[]
+  if action == 'collect' then do
+    if build_dir == '' | core_dir == '' then do
+      call qa_common..write_stderr 'qa_stage: collect requires --build, --core, --output'
+      return 1
+    end
+    pkg_abs = ''
+    if packages_dir \== '' then pkg_abs = qa_common..norm_path(rxfs..abspath(packages_dir))
+    if collect_stage(repo_phys, qa_common..norm_path(rxfs..abspath(build_dir)), qa_common..norm_path(rxfs..abspath(core_dir)), out_abs, pkg_abs, err) <> 0 then do
+      call qa_common..write_stderr 'qa_stage: ' || err
+      return 1
+    end
+    return 0
+  end
+  if action == 'compose' then do
+    if packages_dir == '' then do
+      call qa_common..write_stderr 'qa_stage: compose requires --packages and --output'
+      return 1
+    end
+    if compose_stage(repo_phys, qa_common..norm_path(rxfs..abspath(packages_dir)), out_abs, req_flag, present, err) <> 0 then do
+      call qa_common..write_stderr 'qa_stage: ' || err
+      return 1
+    end
+    if report_hits(present) <> 0 then do
+      call qa_common..write_stderr 'qa_stage: failed reporting hits to GITHUB_OUTPUT'
+      return 1
+    end
+    return 0
+  end
+  call qa_common..write_stderr 'qa_stage: expected compose or collect'
+  return 1

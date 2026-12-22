@@ -1,0 +1,31 @@
+/*
+ * Pure Level B Rexx test double for the `gh` CLI, packed via `rxcpack` into
+ * a standalone native test executable (`crexx_qa_mock_gh`) for
+ * `scripts/tests/test_qa_exchange_stage_rexx.crexx`.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+main: procedure = .int
+  arg argv = .string[]
+  if strip(getenv('GH_TOKEN')) == '' then do
+    call qa_common..write_stderr 'missing GH_TOKEN in gh'
+    return 98
+  end
+  state_dir = strip(getenv('MOCK_STATE_DIR'))
+  if state_dir == '' then do
+    call qa_common..write_stderr 'mock_gh: missing MOCK_STATE_DIR'
+    return 2
+  end
+  line_text = 'gh'
+  i = .int
+  do i = 1 to argv[0]
+    line_text = line_text || ' ' || argv[i]
+  end
+  log_file = qa_common..join_path(state_dir, 'calls.log')
+  prev = ''
+  if rxfs..isfile(log_file) = 1 then prev = qa_common..read_text_file(log_file)
+  ignored = qa_common..write_text_file(log_file, prev || line_text || '0a'x)
+  return 0

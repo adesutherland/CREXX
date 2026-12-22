@@ -1,0 +1,428 @@
+/*
+ * Focused Level B Rexx regression suite for `tools/sanitizer_fixture_integrity.crexx`.
+ *
+ * Exercises ordinary non-donor pass, valid external donor + owner-receipt pass,
+ * disjoint tree guard, source/configuration mismatch rejection, bootstrap
+ * manifest digest rejection, producer digest rejection, owner seal mismatch,
+ * unaudited/escaping fixture path rejection, unowned fixture file rejection,
+ * and `fixture_package` sustained-VM coverage check.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+
+run_validator: procedure = .int
+  arg vm_exe = .string, main_rxbin = .string, common_rxbin = .string, lib_rxbin = .string, fs_plugin = .string, hash_plugin = .string, build_dir = .string, with_artifacts = .int, expose err_out = .string
+  argv = .string[]
+  argv[1] = '--no-autoload'
+  argv[2] = main_rxbin
+  argv[3] = common_rxbin
+  argv[4] = lib_rxbin
+  argv[5] = fs_plugin
+  argv[6] = hash_plugin
+  argv[7] = '-a'
+  argv[8] = 'validate'
+  argv[9] = '--build-dir'
+  argv[10] = build_dir
+  if with_artifacts = 1 then argv[11] = '--artifacts'
+  out_s = ''
+  err_out = ''
+  return qa_common..run_tool_capture(vm_exe, argv, out_s, err_out)
+
+run_sealer: procedure = .int
+  arg vm_exe = .string, main_rxbin = .string, common_rxbin = .string, lib_rxbin = .string, fs_plugin = .string, hash_plugin = .string, build_dir = .string, expose err_out = .string
+  argv = .string[]
+  argv[1] = '--no-autoload'
+  argv[2] = main_rxbin
+  argv[3] = common_rxbin
+  argv[4] = lib_rxbin
+  argv[5] = fs_plugin
+  argv[6] = hash_plugin
+  argv[7] = '-a'
+  argv[8] = 'seal'
+  argv[9] = '--build-dir'
+  argv[10] = build_dir
+  out_s = ''
+  err_out = ''
+  return qa_common..run_tool_capture(vm_exe, argv, out_s, err_out)
+
+run_copier: procedure = .int
+  arg vm_exe = .string, main_rxbin = .string, common_rxbin = .string, lib_rxbin = .string, fs_plugin = .string, hash_plugin = .string, build_dir = .string, rel_file = .string, expose err_out = .string
+  argv = .string[]
+  argv[1] = '--no-autoload'
+  argv[2] = main_rxbin
+  argv[3] = common_rxbin
+  argv[4] = lib_rxbin
+  argv[5] = fs_plugin
+  argv[6] = hash_plugin
+  argv[7] = '-a'
+  argv[8] = 'copy'
+  argv[9] = '--build-dir'
+  argv[10] = build_dir
+  argv[11] = '--files'
+  argv[12] = rel_file
+  out_s = ''
+  err_out = ''
+  return qa_common..run_tool_capture(vm_exe, argv, out_s, err_out)
+
+record_check: procedure
+  arg cond = .int, label = .string, detail = .string, expose passes = .int, expose failures = .int
+  if cond = 1 then do
+    passes = passes + 1
+    say 'PASS:' label
+    return
+  end
+  failures = failures + 1
+  call qa_common..write_stderr 'FAIL: ' || label || ' (' || detail || ')'
+  return
+
+make_git_repo: procedure = .int
+  arg repo_dir = .string
+  if qa_common..mkdir_p(repo_dir) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'src.crexx'), 'say "hello"' || '0a'x) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'README.md'), '# ignored doc' || '0a'x) <> 0 then return 1
+  g = .string[]
+  g[1] = '-C'; g[2] = repo_dir; g[3] = 'init'; g[4] = '-q'
+  o = ''; e = ''
+  if qa_common..run_tool_capture('git', g, o, e) <> 0 then return 1
+  return 0
+
+source_digest_for_src: procedure = .string
+  arg src_file = .string
+  fsha = rxhash..sha256filehex(src_file)
+  payload = 'src.crexx' || '00'x || fsha || '0a'x
+  return rxhash..sha256hex(payload as .binary)
+
+write_donor_fixture_set: procedure = .int
+  arg root_tmp = .string, repo_dir = .string, donor_dir = .string, build_dir = .string, boot_dir = .string
+  nl = '0a'x
+  if qa_common..mkdir_p(qa_common..join_path(donor_dir, 'bin')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(donor_dir, 'tests')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(build_dir, 'tests')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(build_dir, '.qa-fixture-owners')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(boot_dir, 'bin')) <> 0 then return 1
+
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  p1 = 'bin/rxc' || exe_ext
+  p2 = 'bin/rxas' || exe_ext
+  p3 = 'bin/rxlink' || exe_ext
+  if qa_common..write_text_file(qa_common..join_path(donor_dir, p1), 'rxc-bin') <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(donor_dir, p2), 'rxas-bin') <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(donor_dir, p3), 'rxlink-bin') <> 0 then return 1
+
+  if qa_common..write_text_file(qa_common..join_path(boot_dir, p1), 'rxc-bin') <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(boot_dir, p2), 'rxas-bin') <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(boot_dir, p3), 'rxlink-bin') <> 0 then return 1
+  s1 = rxhash..sha256filehex(qa_common..join_path(boot_dir, p1))
+  s2 = rxhash..sha256filehex(qa_common..join_path(boot_dir, p2))
+  s3 = rxhash..sha256filehex(qa_common..join_path(boot_dir, p3))
+
+  bman = 'FORMAT=1' || nl || 'SHA256=' || s1 || '  ' || p1 || nl || 'SHA256=' || s2 || '  ' || p2 || nl || 'SHA256=' || s3 || '  ' || p3 || nl
+  bman_path = qa_common..join_path(boot_dir, 'bootstrap.manifest')
+  if qa_common..write_text_file(bman_path, bman) <> 0 then return 1
+  host_sha = rxhash..sha256filehex(bman_path)
+
+  art_rel = 'tests/sample.rxbin'
+  if qa_common..write_text_file(qa_common..join_path(donor_dir, art_rel), 'rxbin-payload') <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(build_dir, art_rel), 'rxbin-payload') <> 0 then return 1
+  art_sha = rxhash..sha256filehex(qa_common..join_path(donor_dir, art_rel))
+
+  donor_phys = qa_common..physical_dir_path(donor_dir)
+  build_phys = qa_common..physical_dir_path(build_dir)
+  boot_phys = qa_common..physical_dir_path(boot_dir)
+  repo_phys = qa_common..physical_dir_path(repo_dir)
+  src_sha = source_digest_for_src(qa_common..join_path(repo_phys, 'src.crexx'))
+
+  donor_cfg = '{' || nl || ,
+    '  "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
+    '  "CMAKE_BINARY_DIR": ' || jsonquote(donor_phys) || ',' || nl || ,
+    '  "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
+    '  "CMAKE_C_FLAGS": "-O0 -g",' || nl || ,
+    '  "CREXX_BOOTSTRAP_DIR": ' || jsonquote(boot_phys) || ',' || nl || ,
+    '  "CREXX_QA_HOST_SHA256": ' || jsonquote(host_sha) || ',' || nl || ,
+    '  "CREXX_QA_FIXTURE_TREE": ""' || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(donor_phys, 'qa-fixture-config.json'), donor_cfg) <> 0 then return 1
+
+  build_cfg = '{' || nl || ,
+    '  "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
+    '  "CMAKE_BINARY_DIR": ' || jsonquote(build_phys) || ',' || nl || ,
+    '  "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
+    '  "CMAKE_C_FLAGS": "-O0 -g -fsanitize=address -fno-omit-frame-pointer",' || nl || ,
+    '  "CREXX_BOOTSTRAP_DIR": ' || jsonquote(boot_phys) || ',' || nl || ,
+    '  "CREXX_QA_HOST_SHA256": ' || jsonquote(host_sha) || ',' || nl || ,
+    '  "CREXX_QA_FIXTURE_TREE": ' || jsonquote(donor_phys) || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(build_phys, 'qa-fixture-config.json'), build_cfg) <> 0 then return 1
+
+  manifest = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "identity": {' || nl || ,
+    '    "source": ' || jsonquote(src_sha) || ',' || nl || ,
+    '    "configuration": {' || nl || ,
+    '      "CMAKE_HOME_DIRECTORY": ' || jsonquote(repo_phys) || ',' || nl || ,
+    '      "CMAKE_BINARY_DIR": "<BUILD>",' || nl || ,
+    '      "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
+    '      "CMAKE_C_FLAGS": "-O0 -g"' || nl || ,
+    '    },' || nl || ,
+    '    "dependencies": {}' || nl || ,
+    '  },' || nl || ,
+    '  "host": ' || jsonquote(host_sha) || ',' || nl || ,
+    '  "producers": {' || nl || ,
+    '    ' || jsonquote(p1) || ': ' || jsonquote(s1) || ',' || nl || ,
+    '    ' || jsonquote(p2) || ': ' || jsonquote(s2) || ',' || nl || ,
+    '    ' || jsonquote(p3) || ': ' || jsonquote(s3) || nl || ,
+    '  },' || nl || ,
+    '  "artifacts": {' || nl || ,
+    '    ' || jsonquote(art_rel) || ': ' || jsonquote(art_sha) || nl || ,
+    '  }' || nl || ,
+    '}' || nl
+  mpath = qa_common..join_path(donor_phys, 'qa-fixtures.json')
+  if qa_common..write_text_file(mpath, manifest) <> 0 then return 1
+  seal_sha = rxhash..sha256filehex(mpath)
+
+  owner_json = '{' || nl || ,
+    '  "seal": ' || jsonquote(seal_sha) || ',' || nl || ,
+    '  "files": [' || jsonquote(art_rel) || ']' || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(build_phys, '.qa-fixture-owners/owner1.json'), owner_json) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(build_phys, 'qa-fixture-files.txt'), art_rel || nl) <> 0 then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 6 then do
+    call qa_common..write_stderr 'usage: test_sanitizer_fixture_integrity <vm> <main.rxbin> <common.rxbin> <library.rxbin> <fs.rxplugin> <hash.rxplugin> [tmp_root]'
+    return 1
+  end
+  vm_exe = argv[1]
+  main_rxbin = argv[2]
+  common_rxbin = argv[3]
+  lib_rxbin = argv[4]
+  fs_plugin = argv[5]
+  hash_plugin = argv[6]
+  tmp_parent = ''
+  if argv[0] >= 7 then tmp_parent = strip(argv[7])
+  if tmp_parent == '' then tmp_parent = strip(getenv('TMPDIR'))
+  if tmp_parent == '' then tmp_parent = strip(getenv('TEMP'))
+  if tmp_parent == '' then tmp_parent = '/tmp'
+  if qa_common..mkdir_p(tmp_parent) <> 0 then return 1
+  tmp_parent = qa_common..physical_dir_path(tmp_parent)
+  tmp_root = qa_common..join_path(tmp_parent, 'sfi-test-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(tmp_root) <> 0 then return 1
+  tmp_root = qa_common..physical_dir_path(tmp_root)
+
+  passes = 0
+  failures = 0
+  err = ''
+
+  /* Case 1: Ordinary non-donor build passes */
+  c1_bld = qa_common..join_path(tmp_root, 'case1_plain')
+  call qa_common..mkdir_p c1_bld
+  call qa_common..write_text_file qa_common..join_path(c1_bld, 'qa-fixture-config.json'), '{"CREXX_QA_FIXTURE_TREE":""}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c1_bld, 1, err)
+  call record_check rc = 0, 'ordinary-non-donor-pass', err, passes, failures
+
+  /* Case 2: Valid external donor + artifacts + atomic .qa-validated-donor.json */
+  c2_root = qa_common..join_path(tmp_root, 'case2')
+  repo_dir = qa_common..join_path(c2_root, 'repo')
+  donor_dir = qa_common..join_path(c2_root, 'donor')
+  build_dir = qa_common..join_path(c2_root, 'build')
+  boot_dir = qa_common..join_path(c2_root, 'boot')
+  if make_git_repo(repo_dir) <> 0 | write_donor_fixture_set(c2_root, repo_dir, donor_dir, build_dir, boot_dir) <> 0 then do
+    call qa_common..write_stderr 'Failed setting up case2'
+    return 1
+  end
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  vd_exists = rxfs..isfile(qa_common..join_path(build_dir, '.qa-validated-donor.json'))
+  call record_check rc = 0 & vd_exists = 1, 'valid-external-donor-pass', err, passes, failures
+
+  /* Case 3: Disjoint tree violation fails */
+  nested_bld = qa_common..join_path(donor_dir, 'nested-bld')
+  call qa_common..mkdir_p nested_bld
+  call qa_common..write_text_file qa_common..join_path(nested_bld, 'qa-fixture-config.json'), '{"CREXX_QA_FIXTURE_TREE":' || jsonquote(qa_common..physical_dir_path(donor_dir)) || '}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, nested_bld, 0, err)
+  call record_check rc <> 0 & pos('disjoint trees', err) > 0, 'reject-nested-donor-tree', err, passes, failures
+
+  /* Case 4: Source modification fails identity check (while .md doc edit is ignored!) */
+  call qa_common..write_text_file qa_common..join_path(repo_dir, 'README.md'), '# doc edit allowed' || '0a'x
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc = 0, 'doc-only-edit-preserved', err, passes, failures
+
+  call qa_common..write_text_file qa_common..join_path(repo_dir, 'src.crexx'), 'say "tampered"' || '0a'x
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('components=source', err) > 0, 'reject-source-tamper', err, passes, failures
+  /* Restore source */
+  call qa_common..write_text_file qa_common..join_path(repo_dir, 'src.crexx'), 'say "hello"' || '0a'x
+
+  /* Case 5: Bootstrap product tamper fails */
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  call qa_common..write_text_file qa_common..join_path(boot_dir, 'bin/rxas' || exe_ext), 'tampered-rxas'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('bootstrap products changed', err) > 0, 'reject-bootstrap-product-tamper', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(boot_dir, 'bin/rxas' || exe_ext), 'rxas-bin'
+
+  /* Case 6: Unowned fixture file fails */
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'tests/unowned.rxbin'), 'extra'
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-files.txt'), 'tests/sample.rxbin' || '0a'x || 'tests/unowned.rxbin' || '0a'x
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('fixture lacks an installed owner', err) > 0, 'reject-unowned-fixture', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-files.txt'), 'tests/sample.rxbin' || '0a'x
+
+  /* Case 7: Stale owner receipt seal fails */
+  saved_owner = qa_common..read_text_file(qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'))
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), '{"seal":"0000","files":["tests/sample.rxbin"]}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('different seal', err) > 0, 'reject-stale-owner-seal', err, passes, failures
+
+  /* Case 8: Unaudited path in owner receipt fails */
+  bad_seal = .rxjson..jsondocument(saved_owner).get('seal')
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), '{"seal":' || jsonquote(bad_seal) || ',"files":["../escape.rxbin"]}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('unaudited fixture name', err) > 0, 'reject-escaping-fixture-path', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), saved_owner
+
+  /* Case 9: Untracked filename containing quote `source"new.crexx` on Unix/macOS
+   * (git ls-files -z NUL-delimited parity check; must fail on components=source, NOT fall through to producer check!) */
+  quoted_name = ''
+  quoted_path = ''
+  ignored_del = 0
+  if rxfs..windows() = 0 then do
+    quoted_name = 'source"new.crexx'
+    quoted_path = qa_common..join_path(repo_dir, quoted_name)
+    call qa_common..write_text_file quoted_path, 'say "quoted"' || '0a'x
+    call qa_common..write_text_file qa_common..join_path(boot_dir, 'bin/rxc' || exe_ext), 'tampered-producer'
+    rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+    call record_check rc <> 0 & pos('components=source', err) > 0, 'reject-quoted-untracked-filename-z', err, passes, failures
+    ignored_del = rxfs..delete(quoted_path)
+    call qa_common..write_text_file qa_common..join_path(boot_dir, 'bin/rxc' || exe_ext), 'rxc-bin'
+  end
+
+  /* Case 10: Real normalized configuration key mismatch fails */
+  saved_bcfg = qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json'))
+  bad_bcfg = changestr('"-O0 -g -fsanitize=address -fno-omit-frame-pointer"', saved_bcfg, '"-O2 -g -fsanitize=address"')
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), bad_bcfg
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('components=configuration', err) > 0 & pos('CMAKE_C_FLAGS', err) > 0, 'reject-config-flag-mismatch', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-config.json'), saved_bcfg
+
+  /* Case 11: Corrupt copied fixture content in build_dir fails */
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'tests/sample.rxbin'), 'corrupted-rxbin-bytes'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('missing or changed copied fixture owner member: tests/sample.rxbin', err) > 0, 'reject-corrupt-copied-fixture', err, passes, failures
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'tests/sample.rxbin'), 'rxbin-payload'
+
+  /* Case 12 & 13: Unsealed or partial donated validator pair rejected; complete sealed pair passes */
+  vp_main = 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin'
+  vp_comm = 'qa-fixture-validator/qa_common.rxbin'
+  call qa_common..write_text_file qa_common..join_path(donor_dir, vp_main), 'val-main-bytes'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('unsealed, partial or changed donated validator pair', err) > 0, 'reject-unsealed-or-partial-donated-validator', err, passes, failures
+
+  call qa_common..write_text_file qa_common..join_path(donor_dir, vp_comm), 'val-common-bytes'
+  call qa_common..write_text_file qa_common..join_path(build_dir, vp_main), 'val-main-bytes'
+  call qa_common..write_text_file qa_common..join_path(build_dir, vp_comm), 'val-common-bytes'
+  vp_main_sha = rxhash..sha256filehex(qa_common..join_path(donor_dir, vp_main))
+  vp_comm_sha = rxhash..sha256filehex(qa_common..join_path(donor_dir, vp_comm))
+  base_manifest = qa_common..read_text_file(qa_common..join_path(donor_dir, 'qa-fixtures.json'))
+  sealed_val_manifest = changestr('"tests/sample.rxbin":', base_manifest, jsonquote(vp_main) || ': ' || jsonquote(vp_main_sha) || ', ' || jsonquote(vp_comm) || ': ' || jsonquote(vp_comm_sha) || ', "tests/sample.rxbin":')
+  call qa_common..write_text_file qa_common..join_path(donor_dir, 'qa-fixtures.json'), sealed_val_manifest
+  val_seal = rxhash..sha256filehex(qa_common..join_path(donor_dir, 'qa-fixtures.json'))
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), '{"seal":' || jsonquote(val_seal) || ',"files":["tests/sample.rxbin"]}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc = 0, 'pass-complete-sealed-donated-validator', err, passes, failures
+
+  /* Case 14 & 15: fixture_package sustained-VM coverage requirement (fail when missing, pass when both present) */
+  saved_manifest = qa_common..read_text_file(qa_common..join_path(donor_dir, 'qa-fixtures.json'))
+  pkg_manifest_missing = changestr('"schema": 1,', saved_manifest, '"schema": 1, "fixture_package": "vm-pkg-key-1",')
+  call qa_common..write_text_file qa_common..join_path(donor_dir, 'qa-fixtures.json'), pkg_manifest_missing
+  miss_seal = rxhash..sha256filehex(qa_common..join_path(donor_dir, 'qa-fixtures.json'))
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), '{"seal":' || jsonquote(miss_seal) || ',"files":["tests/sample.rxbin"]}'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc <> 0 & pos('did not consume both packaged sustained VM fixtures', err) > 0, 'reject-incomplete-sustained-vm-package', err, passes, failures
+
+  sv1 = 'langtools/tests/sustained-vm/values-linked.rxbin'
+  sv2 = 'langtools/tests/sustained-vm/providers-linked.rxbin'
+  call qa_common..write_text_file qa_common..join_path(donor_dir, sv1), 'sv-values'
+  call qa_common..write_text_file qa_common..join_path(build_dir, sv1), 'sv-values'
+  call qa_common..write_text_file qa_common..join_path(donor_dir, sv2), 'sv-providers'
+  call qa_common..write_text_file qa_common..join_path(build_dir, sv2), 'sv-providers'
+  sv1_sha = rxhash..sha256filehex(qa_common..join_path(donor_dir, sv1))
+  sv2_sha = rxhash..sha256filehex(qa_common..join_path(donor_dir, sv2))
+  pkg_manifest_full = changestr('"tests/sample.rxbin":', pkg_manifest_missing, jsonquote(sv1) || ': ' || jsonquote(sv1_sha) || ', ' || jsonquote(sv2) || ': ' || jsonquote(sv2_sha) || ', "tests/sample.rxbin":')
+  call qa_common..write_text_file qa_common..join_path(donor_dir, 'qa-fixtures.json'), pkg_manifest_full
+  full_seal = rxhash..sha256filehex(qa_common..join_path(donor_dir, 'qa-fixtures.json'))
+  call qa_common..write_text_file qa_common..join_path(build_dir, '.qa-fixture-owners/owner1.json'), '{"seal":' || jsonquote(full_seal) || ',"files":["tests/sample.rxbin",' || jsonquote(sv1) || ',' || jsonquote(sv2) || ']}'
+  call qa_common..write_text_file qa_common..join_path(build_dir, 'qa-fixture-files.txt'), 'tests/sample.rxbin' || '0a'x || sv1 || '0a'x || sv2 || '0a'x
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, build_dir, 1, err)
+  call record_check rc = 0, 'pass-complete-sustained-vm-package', err, passes, failures
+
+  /* Case 16–19: End-to-end pure-Rexx seal + validate + copy + validate --artifacts round-trip */
+  c3_root = qa_common..join_path(tmp_root, 'case3_roundtrip')
+  c3_repo = qa_common..join_path(c3_root, 'repo')
+  c3_donor = qa_common..join_path(c3_root, 'donor')
+  c3_build = qa_common..join_path(c3_root, 'build')
+  c3_boot = qa_common..join_path(c3_root, 'boot')
+  if make_git_repo(c3_repo) <> 0 | write_donor_fixture_set(c3_root, c3_repo, c3_donor, c3_build, c3_boot) <> 0 then do
+    call qa_common..write_stderr 'Failed setting up case3_roundtrip'
+    return 1
+  end
+  ignored_del = rxfs..delete(qa_common..join_path(c3_donor, 'qa-fixtures.json'))
+  ignored_del = rxfs..delete(qa_common..join_path(c3_build, 'tests/sample.rxbin'))
+  ignored_del = rxfs..delete(qa_common..join_path(c3_build, '.qa-fixture-owners/owner1.json'))
+  call qa_common..write_text_file qa_common..join_path(c3_donor, vp_main), 'rt-val-main'
+  call qa_common..write_text_file qa_common..join_path(c3_donor, vp_comm), 'rt-val-common'
+  call qa_common..write_text_file qa_common..join_path(c3_donor, 'qa-fixture-files.txt'), vp_main || '0a'x || vp_comm || '0a'x || 'tests/sample.rxbin' || '0a'x
+
+  c3_dcfg_clean = qa_common..read_text_file(qa_common..join_path(c3_donor, 'qa-fixture-config.json'))
+  c3_dcfg_asan = changestr('"-O0 -g"', c3_dcfg_clean, '"-O0 -g -fsanitize=address"')
+  call qa_common..write_text_file qa_common..join_path(c3_donor, 'qa-fixture-config.json'), c3_dcfg_asan
+  rc = run_sealer(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_donor, err)
+  call record_check rc <> 0 & pos('ordinary, uninstrumented build', err) > 0, 'reject-instrumented-donor-seal', err, passes, failures
+
+  call qa_common..write_text_file qa_common..join_path(c3_donor, 'qa-fixture-config.json'), c3_dcfg_clean
+  rc = run_sealer(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_donor, err)
+  call record_check rc = 0 & rxfs..isfile(qa_common..join_path(c3_donor, 'qa-fixtures.json')) = 1, 'pass-pure-rexx-seal', err, passes, failures
+
+  call qa_common..write_text_file qa_common..join_path(c3_build, vp_main), 'rt-val-main'
+  call qa_common..write_text_file qa_common..join_path(c3_build, vp_comm), 'rt-val-common'
+  rc = run_copier(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 'tests/sample.rxbin', err)
+  call record_check rc <> 0 & pos('seal changed during the build', err) > 0, 'reject-copy-without-validated-donor', err, passes, failures
+
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 0, err)
+  if rc = 0 then rc = run_copier(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 'tests/sample.rxbin', err)
+  if rc = 0 then rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 1, err)
+  call record_check rc = 0 & qa_common..read_text_file(qa_common..join_path(c3_build, 'tests/sample.rxbin')) == 'rxbin-payload', 'pass-seal-validate-copy-roundtrip', err, passes, failures
+
+  /* Case 20 & 21: Admitted private validator snapshot requires matching staged & donor bytes */
+  adm_main = 'CMakeFiles/qa-admitted-validator/sanitizer_fixture_integrity.rxbin'
+  adm_comm = 'CMakeFiles/qa-admitted-validator/qa_common.rxbin'
+  call qa_common..write_text_file qa_common..join_path(c3_build, adm_main), 'rt-val-main'
+  call qa_common..write_text_file qa_common..join_path(c3_build, adm_comm), 'rt-val-common'
+  call qa_common..write_text_file qa_common..join_path(c3_build, vp_comm), 'tampered-staged-common'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 1, err)
+  call record_check rc <> 0 & pos('staged validator bytecode differs from donor seal', err) > 0, 'reject-tampered-staged-validator', err, passes, failures
+
+  ignored_del = rxfs..delete(qa_common..join_path(c3_build, vp_comm))
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 1, err)
+  call record_check rc <> 0 & pos('staged validator bytecode differs from donor seal', err) > 0, 'reject-missing-staged-validator-with-admitted', err, passes, failures
+
+  call qa_common..write_text_file qa_common..join_path(c3_build, vp_comm), 'rt-val-common'
+  rc = run_validator(vm_exe, main_rxbin, common_rxbin, lib_rxbin, fs_plugin, hash_plugin, c3_build, 1, err)
+  call record_check rc = 0, 'pass-matching-admitted-and-staged-validator', err, passes, failures
+
+  /* Cleanup temp workspace and verify complete deletion */
+  rm_rc = qa_common..remove_tree_verified(tmp_parent, tmp_root)
+  call record_check rm_rc = 0 & rxfs..pathkind(tmp_root) = 0, 'cleanup-removes-test-workspace', 'rm_rc=' || rm_rc || ' ' || tmp_root, passes, failures
+
+  if failures > 0 | passes < 23 then do
+    call qa_common..write_stderr 'SANITIZER_FIXTURE_INTEGRITY_TEST|FAIL|passes=' || passes || '|failures=' || failures
+    return 1
+  end
+  say 'SANITIZER_FIXTURE_INTEGRITY_TEST|PASS|' || passes
+  return 0

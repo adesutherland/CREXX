@@ -1,0 +1,1018 @@
+/*
+ * Pure Level B Rexx implementation of the shared CTest `qa-fixture-integrity`
+ * (`sanitizer_fixture_integrity`) and `qa-fixture-identity` validator.
+ *
+ * Replaces `tools/sanitizer-fixtures.cjs validate` in `cmake/CrexxQaFixtures.cmake`
+ * so CTest suites execute cleanly when Node.js and Python are absent while
+ * preserving 100% of external donor validation, source/configuration/dependency
+ * identity checks, bootstrap/provider digest verification, owner receipt checks,
+ * failure handling, and CTest fixture ordering.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+
+is_contained_dir: procedure = .int
+  arg root_dir = .string, candidate_path = .string
+  r = qa_common..strip_trailing_slash(root_dir)
+  c = qa_common..strip_trailing_slash(candidate_path)
+  if rxfs..windows() = 1 then do
+    r = lower(r)
+    c = lower(c)
+  end
+  if r == c then return 1
+  rp = r || '/'
+  if left(c, length(rp)) == rp then return 1
+  return 0
+
+is_tracked_source: procedure = .int
+  arg name = .string, include_docs = .int
+  if name == '' then return 0
+  low = lower(name)
+  if right(low, 4) == '.pyc' then return 0
+  if pos('/__pycache__/', '/' || low || '/') > 0 then return 0
+  if include_docs = 0 then do
+    if left(name, 5) == 'docs/' then return 0
+    if right(low, 3) == '.md' | right(low, 4) == '.tex' | right(low, 4) == '.pdf' then return 0
+  end
+  return 1
+
+/* Bit-for-bit identical SHA-256 to `sourceIdentity(root, docs)` in sanitizer-fixtures.cjs:
+ * sha256 over sorted `<name>\0<sha256(file)>\n` across git tracked + untracked files. */
+compute_source_identity: procedure = .int
+  arg root_dir = .string, include_docs = .int, expose out_digest = .string, expose err_msg = .string
+  out_digest = ''
+  err_msg = ''
+  if rxfs..isdir(root_dir) <> 1 then do
+    err_msg = 'Missing source root directory ' || root_dir
+    return 1
+  end
+
+  g1 = .string[]
+  g1[1] = '-C'; g1[2] = root_dir; g1[3] = 'ls-files'
+  g1[4] = '--cached'; g1[5] = '--recurse-submodules'; g1[6] = '-z'
+  out1 = ''; err1 = ''
+  if qa_common..run_tool_capture('git', g1, out1, err1) <> 0 then do
+    err_msg = 'git ls-files --cached -z failed in ' || root_dir || ': ' || strip(err1)
+    return 1
+  end
+
+  g2 = .string[]
+  g2[1] = '-C'; g2[2] = root_dir; g2[3] = 'ls-files'
+  g2[4] = '--others'; g2[5] = '--exclude-standard'; g2[6] = '-z'
+  out2 = ''; err2 = ''
+  if qa_common..run_tool_capture('git', g2, out2, err2) <> 0 then do
+    err_msg = 'git ls-files --others -z failed in ' || root_dir || ': ' || strip(err2)
+    return 1
+  end
+
+  lines1 = .string[]
+  lines2 = .string[]
+  call qa_common..split_nul out1, lines1
+  call qa_common..split_nul out2, lines2
+
+  all_names = .string[]
+  i = .int
+  do i = 1 to lines1[0]
+    if lines1[i] \== '' then call arrayappend all_names, lines1[i]
+  end
+  do i = 1 to lines2[0]
+    if lines2[i] \== '' then do
+      if is_tracked_source(lines2[i], include_docs) = 1 then do
+        upath = qa_common..join_path(root_dir, lines2[i])
+        if rxfs..pathkind(upath) = 0 then do
+          err_msg = 'unreadable untracked source path in ' || root_dir || ': ' || lines2[i]
+          return 1
+        end
+      end
+      call arrayappend all_names, lines2[i]
+    end
+  end
+  call qa_common..sort_strings all_names
+
+  state = rxhash..sha256init()
+  nul_bin = '00'x as .binary
+  nl_bin = '0a'x as .binary
+  prev_name = ''
+  do i = 1 to all_names[0]
+    name = all_names[i]
+    if i > 1 & name == prev_name then iterate
+    prev_name = name
+    if is_tracked_source(name, include_docs) <> 1 then iterate
+    fpath = qa_common..join_path(root_dir, name)
+    if rxfs..isfile(fpath) = 1 then do
+      fsha = rxhash..sha256filehex(fpath)
+      state = rxhash..sha256update(state, name as .binary)
+      state = rxhash..sha256update(state, nul_bin)
+      state = rxhash..sha256update(state, fsha as .binary)
+      state = rxhash..sha256update(state, nl_bin)
+    end
+  end
+  out_digest = rxhash..sha256finalhex(state)
+  return 0
+
+is_ignored_config_key: procedure = .int
+  arg k = .string
+  if k == 'CREXX_QA_FIXTURE_TREE' | k == 'CREXX_QA_OWNERS' | k == 'DSLSH_SOURCE_DIR' then return 1
+  if k == 'CREXX_BOOTSTRAP_DIR' | k == 'CREXX_QA_HOST_SHA256' then return 1
+  return 0
+
+is_cmake_flags_key: procedure = .int
+  arg k = .string
+  prefixes = .string[]
+  prefixes[1] = 'CMAKE_C_FLAGS'
+  prefixes[2] = 'CMAKE_CXX_FLAGS'
+  prefixes[3] = 'CMAKE_EXE_LINKER_FLAGS'
+  prefixes[4] = 'CMAKE_SHARED_LINKER_FLAGS'
+  prefixes[5] = 'CMAKE_MODULE_LINKER_FLAGS'
+  i = .int
+  do i = 1 to 5
+    p = prefixes[i]
+    if k == p | left(k, length(p) + 1) == (p || '_') then return 1
+  end
+  return 0
+
+strip_asan_flags: procedure = .string
+  arg val = .string
+  wcount = words(val)
+  out = ''
+  i = .int
+  do i = 1 to wcount
+    w = word(val, i)
+    if w == '-fsanitize=address' | w == '-fno-omit-frame-pointer' then iterate
+    if out == '' then out = w
+    else out = out || ' ' || w
+  end
+  return out
+
+normalize_config_value: procedure = .string
+  arg key = .string, raw_val = .string, cfg_bin_dir = .string, candidate_Native_build = .string
+  v = raw_val
+  if is_cmake_flags_key(key) = 1 then v = strip_asan_flags(v)
+  if cfg_bin_dir \== '' then v = changestr(cfg_bin_dir, v, '<BUILD>')
+  cand_native = qa_common..to_native_path(candidate_Native_build)
+  v = changestr(cand_native, v, '<BUILD>')
+  v = changestr(candidate_Native_build, v, '<BUILD>')
+  return v
+
+verify_candidate_identity: procedure = .int
+  arg candidate_dir = .string, manifest_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  cfg_path = qa_common..join_path(candidate_dir, 'qa-fixture-config.json')
+  if rxfs..isfile(cfg_path) <> 1 then do
+    err_msg = 'Missing qa-fixture-config.json in ' || candidate_dir
+    return 1
+  end
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  if cfg_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON in ' || cfg_path
+    return 1
+  end
+
+  mismatch_parts = ''
+
+  /* 1. Source identity */
+  home_dir = cfg_doc.get('CMAKE_HOME_DIRECTORY')
+  actual_src = ''
+  if compute_source_identity(home_dir, 0, actual_src, err_msg) <> 0 then return 1
+  expected_src = manifest_doc.get('identity.source')
+  if actual_src \== expected_src then do
+    mismatch_parts = 'source'
+  end
+
+  /* 2. Normalized configuration map */
+  cfg_bin = cfg_doc.get('CMAKE_BINARY_DIR')
+  cfg_keys = .string[]
+  cfg_cnt = cfg_doc.members('', cfg_keys)
+  exp_keys = .string[]
+  exp_cnt = manifest_doc.members('identity.configuration', exp_keys)
+
+  cfg_node = manifest_doc.find('identity.configuration')
+  kept_keys = .string[]
+  cfg_diff_keys = ''
+  exp_v = ''
+  i = .int
+  do i = 1 to cfg_cnt
+    k = cfg_keys[i]
+    if is_ignored_config_key(k) = 1 then iterate
+    call arrayappend kept_keys, k
+    norm_v = normalize_config_value(k, cfg_doc.get(k), cfg_bin, candidate_dir)
+    mnode = 0
+    if cfg_node > 0 then mnode = manifest_doc.member(cfg_node, k)
+    if mnode <= 0 | manifest_doc.node_string(mnode, exp_v) <> 0 then do
+      if cfg_diff_keys == '' then cfg_diff_keys = k
+      else cfg_diff_keys = cfg_diff_keys || ',' || k
+    end
+    else if norm_v \== exp_v then do
+      if cfg_diff_keys == '' then cfg_diff_keys = k
+      else cfg_diff_keys = cfg_diff_keys || ',' || k
+    end
+  end
+  do i = 1 to exp_cnt
+    ek = exp_keys[i]
+    if qa_common..array_contains(kept_keys, ek) = 0 then do
+      if cfg_diff_keys == '' then cfg_diff_keys = ek
+      else cfg_diff_keys = cfg_diff_keys || ',' || ek
+    end
+  end
+  if cfg_diff_keys \== '' then do
+    if mismatch_parts == '' then mismatch_parts = 'configuration'
+    else mismatch_parts = mismatch_parts || ',configuration'
+  end
+
+  /* 3. Dependency identity (DSLSH_SOURCE_DIR) */
+  dsl_dir = cfg_doc.get('DSLSH_SOURCE_DIR')
+  exp_dep_cnt = manifest_doc.count('identity.dependencies')
+  dep_mismatch = 0
+  if dsl_dir == '' then do
+    if exp_dep_cnt > 0 then dep_mismatch = 1
+  end
+  else do
+    if exp_dep_cnt <> 1 | manifest_doc.type('identity.dependencies.DSLSH_SOURCE_DIR') \== 'object' then do
+      dep_mismatch = 1
+    end
+    else do
+      dsl_contents = ''
+      if compute_source_identity(dsl_dir, 1, dsl_contents, err_msg) <> 0 then return 1
+      gargv = .string[]; gargv[1] = '-C'; gargv[2] = dsl_dir; gargv[3] = 'rev-parse'; gargv[4] = 'HEAD'
+      gout = ''; gerr = ''
+      if qa_common..run_tool_capture('git', gargv, gout, gerr) <> 0 then do
+        err_msg = 'git rev-parse HEAD failed in DSLSH_SOURCE_DIR ' || dsl_dir
+        return 1
+      end
+      dsl_commit = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+      if dsl_contents \== manifest_doc.get('identity.dependencies.DSLSH_SOURCE_DIR.contents') | ,
+         dsl_commit \== manifest_doc.get('identity.dependencies.DSLSH_SOURCE_DIR.commit') then do
+        dep_mismatch = 1
+      end
+    end
+  end
+  if dep_mismatch = 1 then do
+    if mismatch_parts == '' then mismatch_parts = 'dependencies'
+    else mismatch_parts = mismatch_parts || ',dependencies'
+  end
+
+  if mismatch_parts \== '' then do
+    detail = 'components=' || mismatch_parts
+    if cfg_diff_keys \== '' then detail = detail || '; configuration keys=' || cfg_diff_keys
+    err_msg = 'ordinary fixture source/configuration/dependency mismatch: ' || candidate_dir || '; ' || detail
+    return 1
+  end
+  return 0
+
+validate_bootstrap_prefix_cfg: procedure = .int
+  arg cfg_doc = .rxjson..jsondocument, expose bootstrap_root = .string, expose err_msg = .string
+  bootstrap_root = ''
+  err_msg = ''
+  root = cfg_doc.get('CREXX_BOOTSTRAP_DIR')
+  if root == '' then return 0
+
+  slash_root = qa_common..to_slash(root)
+  is_abs = (left(slash_root, 1) == '/' | qa_common..is_windows_path(slash_root) = 1)
+  manifest_path = qa_common..join_path(root, 'bootstrap.manifest')
+  if \is_abs | rxfs..pathkind(manifest_path) <> 1 then do
+    err_msg = 'bootstrap manifest changed after configuration'
+    return 1
+  end
+  if rxhash..sha256filehex(manifest_path) \== cfg_doc.get('CREXX_QA_HOST_SHA256') then do
+    err_msg = 'bootstrap manifest changed after configuration'
+    return 1
+  end
+
+  m_lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(manifest_path), m_lines
+  expected = .string[]
+  i = .int
+  do i = 1 to m_lines[0]
+    if left(m_lines[i], 7) == 'SHA256=' then call arrayappend expected, m_lines[i]
+  end
+
+  disk_files = .string[]
+  symlinks = .string[]
+  if qa_common..list_tree_files(root, disk_files, symlinks) <> 0 | symlinks[0] > 0 then do
+    err_msg = 'bootstrap contains a symlink or non-file'
+    return 1
+  end
+
+  actual = .string[]
+  do i = 1 to disk_files[0]
+    rel = disk_files[i]
+    if rel == 'bootstrap.manifest' then iterate
+    full = qa_common..join_path(root, rel)
+    if rxfs..pathkind(full) <> 1 then do
+      err_msg = 'bootstrap contains a symlink or non-file'
+      return 1
+    end
+    call arrayappend actual, 'SHA256=' || rxhash..sha256filehex(full) || '  ' || rel
+  end
+
+  call qa_common..sort_strings expected
+  call qa_common..sort_strings actual
+  if actual[0] = 0 | actual[0] <> expected[0] then do
+    err_msg = 'bootstrap products changed after configuration'
+    return 1
+  end
+  do i = 1 to actual[0]
+    if actual[i] \== expected[i] then do
+      err_msg = 'bootstrap products changed after configuration'
+      return 1
+    end
+  end
+
+  prov_bc = cfg_doc.get('CREXX_QA_PROVIDER_BYTECODE')
+  if prov_bc \== '' then do
+    imgs = .string[]
+    imgs[1] = 'library'; imgs[2] = 'rxcexits'; imgs[3] = 'classlib'; imgs[4] = 'rxfnsg'
+    joined_shas = ''
+    do i = 1 to 4
+      ip = qa_common..join_path(prov_bc, 'bin/' || imgs[i] || '.rxbin')
+      if rxfs..pathkind(ip) <> 1 then do
+        err_msg = 'provider bytecode changed after configuration'
+        return 1
+      end
+      isha = rxhash..sha256filehex(ip)
+      if i = 1 then joined_shas = isha
+      else joined_shas = joined_shas || ';' || isha
+    end
+    if rxhash..sha256hex(joined_shas as .binary) \== cfg_doc.get('CREXX_QA_PROVIDER_SHA256') then do
+      err_msg = 'provider bytecode changed after configuration'
+      return 1
+    end
+  end
+
+  bootstrap_root = root
+  return 0
+
+is_allowed_fixture_ext: procedure = .int
+  arg name = .string
+  if length(name) > 6 & right(name, 6) == '.rxbin' then return 1
+  if length(name) > 5 & right(name, 5) == '.rxas' then return 1
+  if length(name) > 6 & right(name, 6) == '.crexx' then return 1
+  if length(name) > 5 & right(name, 5) == '.rexx' then return 1
+  if length(name) > 2 & right(name, 2) == '.c' then return 1
+  if length(name) > 10 & right(name, 10) == '.qa-output' then return 1
+  return 0
+
+validate_fixture_path: procedure = .int
+  arg root_dir = .string, rel_name = .string, expose full_out = .string, expose err_msg = .string
+  full_out = ''
+  err_msg = ''
+  if rel_name == '' | pos('\', rel_name) > 0 | pos(':', rel_name) > 0 | pos('00'x, rel_name) > 0 | is_allowed_fixture_ext(rel_name) <> 1 then do
+    err_msg = 'unaudited fixture name: ' || rel_name
+    return 1
+  end
+  cur = 1
+  nlen = length(rel_name)
+  walk_p = qa_common..strip_trailing_slash(root_dir)
+  seg = ''
+  do while cur <= nlen
+    sl = pos('/', rel_name, cur)
+    if sl = 0 then do
+      seg = substr(rel_name, cur)
+      cur = nlen + 1
+    end
+    else do
+      if sl = cur then do
+        err_msg = 'unaudited fixture name: ' || rel_name
+        return 1
+      end
+      seg = substr(rel_name, cur, sl - cur)
+      cur = sl + 1
+      if cur > nlen then do
+        err_msg = 'unaudited fixture name: ' || rel_name
+        return 1
+      end
+    end
+    if seg == '' | seg == '.' | seg == '..' then do
+      err_msg = 'unaudited fixture name: ' || rel_name
+      return 1
+    end
+    walk_p = walk_p || '/' || seg
+    if rxfs..pathkind(walk_p) = -1 then do
+      err_msg = 'linked fixture path: ' || rel_name
+      return 1
+    end
+  end
+  full_out = walk_p
+  return 0
+
+lookup_json_flat_value: procedure = .string
+  arg compact_json = .string, key_name = .string
+  pat = jsonquote(key_name) || ':'
+  p = pos(pat, compact_json)
+  if p = 0 then return ''
+  rest = substr(compact_json, p + length(pat))
+  if left(rest, 1) \== '"' then return ''
+  q = pos('"', rest, 2)
+  if q = 0 then return ''
+  return substr(rest, 2, q - 2)
+
+atomic_write_json: procedure = .int
+  arg target_file = .string, json_body = .string
+  parent = qa_common..dir_name(target_file)
+  if qa_common..mkdir_p(parent) <> 0 then return -8
+  tmp_file = target_file || '.writing-' || time('s') || '-' || random(10000, 99999)
+  if qa_common..write_text_file(tmp_file, json_body) <> 0 then return -8
+  if rxfs..rename(tmp_file, target_file) <> 0 then do
+    ignored = rxfs..delete(tmp_file)
+    return -8
+  end
+  return 0
+
+validate_build: procedure = .int
+  arg build_arg = .string, check_artifacts = .int, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(build_arg) <> 1 then do
+    err_msg = 'Missing build directory: ' || build_arg
+    return 1
+  end
+  build_dir = qa_common..physical_dir_path(build_arg)
+  native_cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  if rxfs..pathkind(native_cfg_path) <> 1 then do
+    err_msg = 'Missing qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  native_cfg = .rxjson..jsondocument(qa_common..read_text_file(native_cfg_path))
+  if native_cfg.valid() <> 1 then do
+    err_msg = 'Invalid qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+
+  donor_folder = native_cfg.get('CREXX_QA_FIXTURE_TREE')
+  if donor_folder == '' then return 0
+
+  if rxfs..isdir(donor_folder) <> 1 then do
+    err_msg = 'Missing external fixture donor directory: ' || donor_folder
+    return 1
+  end
+  root_dir = qa_common..physical_dir_path(donor_folder)
+  if is_contained_dir(root_dir, build_dir) = 1 | is_contained_dir(build_dir, root_dir) = 1 then do
+    err_msg = 'ordinary donor and instrumented build must be disjoint trees'
+    return 1
+  end
+
+  manifest_path = qa_common..join_path(root_dir, 'qa-fixtures.json')
+  if rxfs..pathkind(manifest_path) <> 1 then do
+    err_msg = 'Missing donor qa-fixtures.json in ' || root_dir
+    return 1
+  end
+  raw_manifest = qa_common..read_text_file(manifest_path)
+  manifest_doc = .rxjson..jsondocument(raw_manifest)
+  if manifest_doc.valid() <> 1 | manifest_doc.type('schema') \== 'number' | manifest_doc.get('schema') \== '1' then do
+    err_msg = 'unsupported ordinary fixture seal'
+    return 1
+  end
+
+  if verify_candidate_identity(root_dir, manifest_doc, err_msg) <> 0 then return 1
+  if verify_candidate_identity(build_dir, manifest_doc, err_msg) <> 0 then return 1
+
+  root_cfg_path = qa_common..join_path(root_dir, 'qa-fixture-config.json')
+  if rxfs..pathkind(root_cfg_path) <> 1 then do
+    err_msg = 'Missing donor qa-fixture-config.json'
+    return 1
+  end
+  root_cfg = .rxjson..jsondocument(qa_common..read_text_file(root_cfg_path))
+  if root_cfg.valid() <> 1 then do
+    err_msg = 'Invalid donor qa-fixture-config.json'
+    return 1
+  end
+
+  m_host = manifest_doc.get('host')
+  r_host = root_cfg.get('CREXX_QA_HOST_SHA256')
+  n_host = native_cfg.get('CREXX_QA_HOST_SHA256')
+  if m_host \== r_host | (m_host \== '' & m_host \== n_host) then do
+    err_msg = 'ordinary bootstrap identity changed after sealing'
+    return 1
+  end
+
+  boot_root = ''
+  if validate_bootstrap_prefix_cfg(root_cfg, boot_root, err_msg) <> 0 then return 1
+  producer_root = root_dir
+  if boot_root \== '' then producer_root = boot_root
+
+  if native_cfg.get('CREXX_BOOTSTRAP_DIR') \== root_cfg.get('CREXX_BOOTSTRAP_DIR') then do
+    native_boot = ''
+    if validate_bootstrap_prefix_cfg(native_cfg, native_boot, err_msg) <> 0 then return 1
+  end
+
+  /* Check producers rxc, rxas, rxlink */
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  prods = .string[]
+  prods[1] = 'bin/rxc' || exe_ext
+  prods[2] = 'bin/rxas' || exe_ext
+  prods[3] = 'bin/rxlink' || exe_ext
+  producers_node = manifest_doc.find('producers')
+  if producers_node <= 0 | manifest_doc.node_type(producers_node) \== 'object' | manifest_doc.node_count(producers_node) <> 3 then do
+    err_msg = 'ordinary fixture producer changed after sealing'
+    return 1
+  end
+  exp_psha = ''
+  i = .int
+  do i = 1 to 3
+    pfile = qa_common..join_path(producer_root, prods[i])
+    if rxfs..pathkind(pfile) <> 1 then do
+      err_msg = 'ordinary fixture producer changed after sealing'
+      return 1
+    end
+    psha = rxhash..sha256filehex(pfile)
+    pnode = manifest_doc.member(producers_node, prods[i])
+    if pnode <= 0 | manifest_doc.node_string(pnode, exp_psha) <> 0 | exp_psha \== psha then do
+      err_msg = 'ordinary fixture producer changed after sealing'
+      return 1
+    end
+  end
+
+  artifacts_node = manifest_doc.find('artifacts')
+  v_pair = .string[]
+  v_pair[1] = 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin'
+  v_pair[2] = 'qa-fixture-validator/qa_common.rxbin'
+  v_admitted = .string[]
+  v_admitted[1] = 'CMakeFiles/qa-admitted-validator/sanitizer_fixture_integrity.rxbin'
+  v_admitted[2] = 'CMakeFiles/qa-admitted-validator/qa_common.rxbin'
+  v_admitted_dir = qa_common..join_path(build_dir, 'CMakeFiles/qa-admitted-validator')
+  v_has_admitted = (rxfs..pathkind(v_admitted_dir) <> 0)
+  v_disk_any = 0
+  v_seal_any = 0
+  v_sha = ''
+  v_donor_f = ''
+  v_build_f = ''
+  v_adm_f = ''
+  v_node = 0
+  do i = 1 to 2
+    v_donor_f = qa_common..join_path(root_dir, v_pair[i])
+    if rxfs..pathkind(v_donor_f) <> 0 then v_disk_any = 1
+    if rxfs..pathkind(qa_common..join_path(build_dir, v_admitted[i])) <> 0 then v_has_admitted = 1
+    if artifacts_node > 0 then do
+      if manifest_doc.member(artifacts_node, v_pair[i]) > 0 then v_seal_any = 1
+    end
+  end
+  if v_disk_any = 1 | v_seal_any = 1 | v_has_admitted = 1 then do
+    do i = 1 to 2
+      v_donor_f = qa_common..join_path(root_dir, v_pair[i])
+      v_node = 0
+      if artifacts_node > 0 then v_node = manifest_doc.member(artifacts_node, v_pair[i])
+      if rxfs..pathkind(v_donor_f) <> 1 | v_node <= 0 | manifest_doc.node_string(v_node, v_sha) <> 0 | ,
+         length(v_sha) <> 64 | rxhash..sha256filehex(v_donor_f) \== v_sha then do
+        err_msg = 'unsealed, partial or changed donated validator pair: ' || v_pair[i]
+        return 1
+      end
+      v_build_f = qa_common..join_path(build_dir, v_pair[i])
+      if v_has_admitted = 1 then do
+        v_adm_f = qa_common..join_path(build_dir, v_admitted[i])
+        if rxfs..pathkind(v_adm_f) <> 1 | rxhash..sha256filehex(v_adm_f) \== v_sha then do
+          err_msg = 'admitted validator bytecode differs from donor seal: ' || v_admitted[i]
+          return 1
+        end
+        if rxfs..pathkind(v_build_f) <> 1 | rxhash..sha256filehex(v_build_f) \== v_sha then do
+          err_msg = 'staged validator bytecode differs from donor seal: ' || v_pair[i]
+          return 1
+        end
+      end
+      else if rxfs..pathkind(v_build_f) <> 0 then do
+        if rxfs..pathkind(v_build_f) <> 1 | rxhash..sha256filehex(v_build_f) \== v_sha then do
+          err_msg = 'staged validator bytecode differs from donor seal: ' || v_pair[i]
+          return 1
+        end
+      end
+    end
+  end
+
+  seal_sha = rxhash..sha256filehex(manifest_path)
+  nl = '0a'x
+  donor_receipt = '{' || nl || '  "seal": ' || jsonquote(seal_sha) || nl || '}' || nl
+  if atomic_write_json(qa_common..join_path(build_dir, '.qa-validated-donor.json'), donor_receipt) <> 0 then do
+    err_msg = 'Failed writing .qa-validated-donor.json'
+    return 1
+  end
+
+  if check_artifacts = 0 then return 0
+
+  covered = .string[]
+  fname = ''
+  expected_art_sha = ''
+  receipts_dir = qa_common..join_path(build_dir, '.qa-fixture-owners')
+  if rxfs..isdir(receipts_dir) = 1 then do
+    rentries = .string[]
+    rcnt = rxfs..listdir(receipts_dir, rentries)
+    call qa_common..sort_strings rentries
+    do i = 1 to rcnt
+      rname = rentries[i]
+      if length(rname) <= 5 | right(rname, 5) \== '.json' then iterate
+      rpath = qa_common..join_path(receipts_dir, rname)
+      rdoc = .rxjson..jsondocument(qa_common..read_text_file(rpath))
+      if rdoc.valid() <> 1 | rdoc.get('seal') \== seal_sha then do
+        err_msg = 'copied fixture owner belongs to a different seal'
+        return 1
+      end
+      fcnt = rdoc.count('files')
+      j = .int
+      do j = 1 to fcnt
+        fname = rdoc.get('files.' || j)
+        dst_f = ''; src_f = ''
+        if validate_fixture_path(build_dir, fname, dst_f, err_msg) <> 0 then return 1
+        if validate_fixture_path(root_dir, fname, src_f, err_msg) <> 0 then return 1
+        if rxfs..pathkind(dst_f) <> 1 | rxfs..pathkind(src_f) <> 1 then do
+          err_msg = 'missing or changed copied fixture owner member: ' || fname
+          return 1
+        end
+        anode = 0
+        if artifacts_node > 0 then anode = manifest_doc.member(artifacts_node, fname)
+        if anode <= 0 | manifest_doc.node_string(anode, expected_art_sha) <> 0 | ,
+           expected_art_sha == '' | rxhash..sha256filehex(dst_f) \== expected_art_sha | rxhash..sha256filehex(src_f) \== expected_art_sha then do
+          err_msg = 'missing or changed copied fixture owner member: ' || fname
+          return 1
+        end
+        if qa_common..array_contains(covered, fname) = 0 then call arrayappend covered, fname
+      end
+    end
+  end
+
+  ff_path = qa_common..join_path(build_dir, 'qa-fixture-files.txt')
+  if rxfs..isfile(ff_path) = 1 then do
+    ff_lines = .string[]
+    call qa_common..split_lines qa_common..read_text_file(ff_path), ff_lines
+    do i = 1 to ff_lines[0]
+      fname = strip(ff_lines[i])
+      if fname == '' then iterate
+      if rxfs..pathkind(qa_common..join_path(build_dir, fname)) <> 0 then do
+        if qa_common..array_contains(covered, fname) = 0 then do
+          err_msg = 'fixture lacks an installed owner: ' || fname
+          return 1
+        end
+      end
+    end
+  end
+
+  if manifest_doc.type('fixture_package') == 'string' & manifest_doc.get('fixture_package') \== '' then do
+    if qa_common..array_contains(covered, 'langtools/tests/sustained-vm/values-linked.rxbin') = 0 | ,
+       qa_common..array_contains(covered, 'langtools/tests/sustained-vm/providers-linked.rxbin') = 0 then do
+      err_msg = 'the runtime panel did not consume both packaged sustained VM fixtures'
+      return 1
+    end
+  end
+  return 0
+
+seal_build: procedure = .int
+  arg build_arg = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(build_arg) <> 1 then do
+    err_msg = 'Missing build directory: ' || build_arg
+    return 1
+  end
+  build_dir = qa_common..physical_dir_path(build_arg)
+  cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  if rxfs..pathkind(cfg_path) <> 1 then do
+    err_msg = 'Missing qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  if cfg_doc.valid() <> 1 then do
+    err_msg = 'Invalid qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  if cfg_doc.get('CREXX_QA_FIXTURE_TREE') \== '' | rxfs..pathkind(qa_common..join_path(build_dir, '.crexx-external-fixtures-used')) <> 0 then do
+    err_msg = 'a fixture donor must use its original producers'
+    return 1
+  end
+  btype_up = upper(cfg_doc.get('CMAKE_BUILD_TYPE'))
+  all_flags = cfg_doc.get('CMAKE_C_FLAGS') || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS')
+  if btype_up \== '' then do
+    all_flags = all_flags || ' ' || cfg_doc.get('CMAKE_C_FLAGS_' || btype_up) || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS_' || btype_up)
+  end
+  if pos('-fsanitize=', all_flags) > 0 then do
+    err_msg = 'fixture donor must be an ordinary, uninstrumented build'
+    return 1
+  end
+
+  home_dir = cfg_doc.get('CMAKE_HOME_DIRECTORY')
+  src_sha = ''
+  if compute_source_identity(home_dir, 0, src_sha, err_msg) <> 0 then return 1
+
+  cfg_bin = cfg_doc.get('CMAKE_BINARY_DIR')
+  cfg_keys = .string[]
+  cfg_cnt = cfg_doc.members('', cfg_keys)
+  kept_keys = .string[]
+  i = .int
+  do i = 1 to cfg_cnt
+    if is_ignored_config_key(cfg_keys[i]) = 0 then call arrayappend kept_keys, cfg_keys[i]
+  end
+  call qa_common..sort_strings kept_keys
+  cfg_json = '{'
+  norm_v = ''
+  do i = 1 to kept_keys[0]
+    if i > 1 then cfg_json = cfg_json || ','
+    norm_v = normalize_config_value(kept_keys[i], cfg_doc.get(kept_keys[i]), cfg_bin, build_dir)
+    cfg_json = cfg_json || jsonquote(kept_keys[i]) || ':' || jsonquote(norm_v)
+  end
+  cfg_json = cfg_json || '}'
+
+  dep_json = '{}'
+  dsl_dir = cfg_doc.get('DSLSH_SOURCE_DIR')
+  dsl_contents = ''
+  dsl_commit = ''
+  gargv = .string[]
+  gout = ''
+  gerr = ''
+  if dsl_dir \== '' then do
+    if compute_source_identity(dsl_dir, 1, dsl_contents, err_msg) <> 0 then return 1
+    gargv[1] = '-C'; gargv[2] = dsl_dir; gargv[3] = 'rev-parse'; gargv[4] = 'HEAD'
+    if qa_common..run_tool_capture('git', gargv, gout, gerr) <> 0 then do
+      err_msg = 'git rev-parse HEAD failed in DSLSH_SOURCE_DIR ' || dsl_dir
+      return 1
+    end
+    dsl_commit = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+    dep_json = '{"DSLSH_SOURCE_DIR":{"contents":' || jsonquote(dsl_contents) || ',"commit":' || jsonquote(dsl_commit) || '}}'
+  end
+
+  ff_path = qa_common..join_path(build_dir, 'qa-fixture-files.txt')
+  if rxfs..pathkind(ff_path) <> 1 then do
+    err_msg = 'Missing qa-fixture-files.txt in ' || build_dir
+    return 1
+  end
+  ff_lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(ff_path), ff_lines
+  art_names = .string[]
+  art_shas = .string[]
+  has_san002 = 0
+  fname = ''
+  f_full = ''
+  f_sha = ''
+  slot = 0
+  do i = 1 to ff_lines[0]
+    fname = strip(ff_lines[i])
+    if fname == '' then iterate
+    if rxfs..isfile(qa_common..join_path(build_dir, fname)) = 1 then do
+      if validate_fixture_path(build_dir, fname, f_full, err_msg) <> 0 then return 1
+      f_sha = rxhash..sha256filehex(f_full)
+      slot = art_names[0] + 1
+      art_names[slot] = fname
+      art_shas[slot] = f_sha
+      if left(fname, 13) == 'tests/san002_' then has_san002 = 1
+    end
+  end
+
+  /* Check SAN-002 owner inputs when applicable */
+  san_pair = .string[]
+  san_pair[1] = 'library.rxbin'; san_pair[2] = 'rxcexits.rxbin'
+  host_s = ''
+  prov_s = ''
+  art_s = ''
+  j = .int
+  if cfg_doc.get('CREXX_QA_OWNERS') == 'ON' & cfg_doc.get('CREXX_QA_PROVIDER_BYTECODE') \== '' & has_san002 = 1 then do
+    do i = 1 to 2
+      host_s = rxhash..sha256filehex(qa_common..join_path(cfg_doc.get('CREXX_BOOTSTRAP_DIR'), 'bin/' || san_pair[i]))
+      prov_s = rxhash..sha256filehex(qa_common..join_path(cfg_doc.get('CREXX_QA_PROVIDER_BYTECODE'), 'bin/' || san_pair[i]))
+      art_s = ''
+      do j = 1 to art_names[0]
+        if art_names[j] == ('tests/imports/san002/' || san_pair[i]) then art_s = art_shas[j]
+      end
+      if host_s == '' | host_s \== prov_s | host_s \== art_s then do
+        err_msg = 'missing or mismatched SAN-002 host input: ' || san_pair[i]
+        return 1
+      end
+    end
+  end
+
+  boot_root = ''
+  if validate_bootstrap_prefix_cfg(cfg_doc, boot_root, err_msg) <> 0 then return 1
+  producer_root = build_dir
+  if boot_root \== '' then producer_root = boot_root
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  prods = .string[]
+  prods[1] = 'bin/rxc' || exe_ext
+  prods[2] = 'bin/rxas' || exe_ext
+  prods[3] = 'bin/rxlink' || exe_ext
+  prod_json = '{'
+  pfile = ''
+  do i = 1 to 3
+    pfile = qa_common..join_path(producer_root, prods[i])
+    if rxfs..pathkind(pfile) <> 1 then do
+      err_msg = 'missing producer for fixture seal: ' || prods[i]
+      return 1
+    end
+    if i > 1 then prod_json = prod_json || ','
+    prod_json = prod_json || jsonquote(prods[i]) || ':' || jsonquote(rxhash..sha256filehex(pfile))
+  end
+  prod_json = prod_json || '}'
+
+  art_json = '{'
+  do i = 1 to art_names[0]
+    if i > 1 then art_json = art_json || ','
+    art_json = art_json || jsonquote(art_names[i]) || ':' || jsonquote(art_shas[i])
+  end
+  art_json = art_json || '}'
+
+  host_sha = cfg_doc.get('CREXX_QA_HOST_SHA256')
+  nl = '0a'x
+  manifest_body = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "identity": {' || nl || ,
+    '    "source": ' || jsonquote(src_sha) || ',' || nl || ,
+    '    "configuration": ' || cfg_json || ',' || nl || ,
+    '    "dependencies": ' || dep_json || nl || ,
+    '  },' || nl || ,
+    '  "artifacts": ' || art_json || ',' || nl || ,
+    '  "host": ' || jsonquote(host_sha) || ',' || nl || ,
+    '  "producers": ' || prod_json || nl || ,
+    '}' || nl
+  if atomic_write_json(qa_common..join_path(build_dir, 'qa-fixtures.json'), manifest_body) <> 0 then do
+    err_msg = 'Failed writing qa-fixtures.json'
+    return 1
+  end
+  say 'Sealed' art_names[0] 'ordinary generated fixture files. Native files stay separate.'
+  return 0
+
+copy_fixture_files: procedure = .int
+  arg build_arg = .string, names = .string[], expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(build_arg) <> 1 then do
+    err_msg = 'Missing build directory: ' || build_arg
+    return 1
+  end
+  build_dir = qa_common..physical_dir_path(build_arg)
+  cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  if rxfs..pathkind(cfg_path) <> 1 then do
+    err_msg = 'Missing qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  donor_folder = ''
+  if cfg_doc.valid() = 1 then donor_folder = cfg_doc.get('CREXX_QA_FIXTURE_TREE')
+  if donor_folder == '' | names[0] = 0 then do
+    err_msg = 'copy requires an external ordinary fixture tree and --files'
+    return 1
+  end
+  if rxfs..isdir(donor_folder) <> 1 then do
+    err_msg = 'Missing external fixture donor directory: ' || donor_folder
+    return 1
+  end
+  root_dir = qa_common..physical_dir_path(donor_folder)
+  if is_contained_dir(root_dir, build_dir) = 1 | is_contained_dir(build_dir, root_dir) = 1 then do
+    err_msg = 'ordinary donor and instrumented build must be disjoint trees'
+    return 1
+  end
+  manifest_path = qa_common..join_path(root_dir, 'qa-fixtures.json')
+  if rxfs..pathkind(manifest_path) <> 1 then do
+    err_msg = 'Missing donor qa-fixtures.json in ' || root_dir
+    return 1
+  end
+  manifest_doc = .rxjson..jsondocument(qa_common..read_text_file(manifest_path))
+  if manifest_doc.valid() <> 1 | manifest_doc.type('schema') \== 'number' | manifest_doc.get('schema') \== '1' then do
+    err_msg = 'unsupported ordinary fixture seal'
+    return 1
+  end
+
+  dst_paths = .string[]
+  src_paths = .string[]
+  names_json = '['
+  i = .int
+  p_out = ''
+  do i = 1 to names[0]
+    if validate_fixture_path(build_dir, names[i], p_out, err_msg) <> 0 then return 1
+    dst_paths[i] = p_out
+    if i > 1 then names_json = names_json || ','
+    names_json = names_json || jsonquote(names[i])
+  end
+  names_json = names_json || ']'
+  receipt_path = qa_common..join_path(build_dir, '.qa-fixture-owners/' || rxhash..sha256hex(names_json as .binary) || '.json')
+
+  vd_path = qa_common..join_path(build_dir, '.qa-validated-donor.json')
+  seal_sha = rxhash..sha256filehex(manifest_path)
+  vd_ok = 0
+  if rxfs..pathkind(vd_path) = 1 then do
+    vd_doc = .rxjson..jsondocument(qa_common..read_text_file(vd_path))
+    if vd_doc.valid() = 1 & vd_doc.get('seal') == seal_sha then vd_ok = 1
+  end
+  if vd_ok = 0 then do
+    err_msg = 'ordinary fixture seal changed during the build'
+    return 1
+  end
+
+  artifacts_node = manifest_doc.find('artifacts')
+  exp_sha = ''
+  anode = 0
+  do i = 1 to names[0]
+    if validate_fixture_path(root_dir, names[i], p_out, err_msg) <> 0 then return 1
+    src_paths[i] = p_out
+    anode = 0
+    if artifacts_node > 0 then anode = manifest_doc.member(artifacts_node, names[i])
+    if rxfs..pathkind(p_out) <> 1 | anode <= 0 | manifest_doc.node_string(anode, exp_sha) <> 0 | ,
+       exp_sha == '' | rxhash..sha256filehex(p_out) \== exp_sha then do
+      err_msg = 'missing, partial or changed ordinary fixture: ' || names[i]
+      return 1
+    end
+  end
+
+  /* Publish complete checked group atomically or roll back all outputs */
+  fail_copy = 0
+  ignored = 0
+  tmp_dst = ''
+  do i = 1 to names[0]
+    if qa_common..mkdir_p(qa_common..dir_name(dst_paths[i])) <> 0 then do
+      fail_copy = 1; leave
+    end
+    tmp_dst = dst_paths[i] || '.copy-' || time('s') || '-' || random(10000, 99999)
+    if rxfs..copy(src_paths[i], tmp_dst) <> 0 then do
+      fail_copy = 1; leave
+    end
+    if rxfs..rename(tmp_dst, dst_paths[i]) <> 0 then do
+      ignored = rxfs..delete(tmp_dst)
+      fail_copy = 1; leave
+    end
+  end
+  if fail_copy = 0 then do
+    receipt_body = '{' || '0a'x || '  "seal": ' || jsonquote(seal_sha) || ',' || '0a'x || '  "files": ' || names_json || '0a'x || '}' || '0a'x
+    if atomic_write_json(receipt_path, receipt_body) <> 0 then fail_copy = 1
+  end
+  if fail_copy = 1 then do
+    if rxfs..pathkind(receipt_path) = 1 then ignored = rxfs..delete(receipt_path)
+    do i = 1 to dst_paths[0]
+      if rxfs..pathkind(dst_paths[i]) = 1 then ignored = rxfs..delete(dst_paths[i])
+    end
+    err_msg = 'failed publishing atomic fixture owner group'
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'sanitizer-fixtures: expected <validate|seal|copy> --build-dir <dir> [--artifacts | --files <f>...]'
+    return 1
+  end
+
+  command = argv[1]
+  build_dir = ''
+  artifacts_flag = 0
+  files_flag = 0
+  copy_names = .string[]
+  i = 2
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--build-dir' & i < argv[0] then do
+      build_dir = argv[i + 1]
+      i = i + 2
+      iterate
+    end
+    if left(a, 12) == '--build-dir=' then do
+      build_dir = substr(a, 13)
+      i = i + 1
+      iterate
+    end
+    if a == '--artifacts' then do
+      artifacts_flag = 1
+      i = i + 1
+      iterate
+    end
+    if a == '--files' then do
+      files_flag = 1
+      i = i + 1
+      iterate
+    end
+    if files_flag = 1 & left(a, 1) \== '-' then do
+      call arrayappend copy_names, a
+      i = i + 1
+      iterate
+    end
+    call qa_common..write_stderr 'sanitizer-fixtures: unexpected argument ' || a
+    return 1
+  end
+
+  if build_dir == '' then do
+    call qa_common..write_stderr 'sanitizer-fixtures: ' || command || ' requires build-dir'
+    return 1
+  end
+
+  err_msg = ''
+  if command == 'validate' then do
+    if validate_build(build_dir, artifacts_flag, err_msg) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  if command == 'seal' then do
+    if seal_build(build_dir, err_msg) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  if command == 'copy' then do
+    if files_flag = 0 | copy_names[0] = 0 then do
+      call qa_common..write_stderr 'sanitizer-fixtures: copy requires --files <relpath>...'
+      return 1
+    end
+    if copy_fixture_files(build_dir, copy_names, err_msg) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  call qa_common..write_stderr 'sanitizer-fixtures: unexpected fixture command ' || command
+  return 1

@@ -292,32 +292,101 @@ run_selected_build() {
         --output "$build_dir/.qa-$profile-preparation.json"
 }
 
+read_first_line() {
+    local file=$1 out=""
+    if [[ -f "$file" && ! -L "$file" ]]; then
+        IFS= read -r out < "$file" || true
+    fi
+    printf '%s' "${out%$'\r'}"
+}
+
+exec_rexx_qa_fixtures() {
+    local host_prefix=$1 helper_dir=$2
+    shift 2
+    local exe_ext="" hash_rel="bin/providers/rx_hash.rxplugin"
+    if [[ -f "$host_prefix/bin/rxbvm.exe" ]]; then exe_ext=".exe"; fi
+    if [[ ! -f "$host_prefix/$hash_rel" && -f "$host_prefix/bin/rx_hash.rxplugin" ]]; then
+        hash_rel="bin/rx_hash.rxplugin"
+    fi
+    "$host_prefix/bin/rxbvm${exe_ext}" --no-autoload \
+        "$helper_dir/qa_fixtures.rxbin" \
+        "$helper_dir/qa_common.rxbin" \
+        "$helper_dir/qa_plan.rxbin" \
+        "$host_prefix/bin/library.rxbin" \
+        "$host_prefix/bin/rxfs.rxplugin" \
+        "$host_prefix/$hash_rel" \
+        -a "$@"
+}
+
 run_rxvm_pair() {
-    local donor root mode bootstrap fixtures
+    local donor root mode bootstrap donor_err trusted_helpers helper_dir fixtures hash_rel
     donor=$build_dir
     root=$log_dir_abs
-    # The ordinary build owns these images. No instrumented language tool
-    # or provider is admitted into its fixture preparation.
-    run_logged ordinary-check "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" check-vm-donor --build-dir "$donor"
-    run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
-    bootstrap=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).CREXX_BOOTSTRAP_DIR || "")' "$donor/qa-fixture-config.json")
-    if [[ -n "$vm_fixtures" ]]; then
-        run_logged stage-vm "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" stage-vm \
-            --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures"
+    bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
+    donor_err=$(read_first_line "$donor/CMakeFiles/qa-vm-donor-error.txt")
+    trusted_helpers="$donor/CMakeFiles/qa-trusted-helpers"
+
+    [[ -z "$donor_err" && ! -e "$donor/.crexx-external-fixtures-used" && ! -L "$donor/.crexx-external-fixtures-used" ]] ||
+        die "${donor_err:-a fixture donor must use its original producers}"
+
+    if [[ "$require_vm_packages" -ne 0 ]]; then
+        [[ -n "$vm_fixtures" && -n "$bootstrap" && -f "$trusted_helpers/qa_fixtures.rxbin" ]] ||
+            die "verified bootstrap, libraries and VM fixtures required"
     fi
+
+    if [[ -n "$vm_fixtures" && -n "$bootstrap" && -f "$trusted_helpers/qa_fixtures.rxbin" ]]; then
+        # Verify bootstrap.manifest, composed package receipt, and all 4 prebuilt Rexx
+        # helpers using the previously verified host launcher and donor-local bytecode
+        # BEFORE rxbvm opens or executes any restored bytecode from $vm_fixtures.
+        exec_rexx_qa_fixtures "$bootstrap" "$trusted_helpers" \
+            verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
+        helper_dir="$vm_fixtures/qa-fixture-validator"
+        run_logged ordinary-check "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+            check-vm-donor --build-dir "$donor" --repo "$script_dir/.."
+        run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
+        bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
+        exec_rexx_qa_fixtures "$bootstrap" "$donor/CMakeFiles/qa-trusted-helpers" \
+            verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
+        local stage_extra=()
+        if [[ "$require_vm_packages" -ne 0 ]]; then stage_extra+=(--require); fi
+        run_logged stage-vm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+            stage-vm --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures" \
+            --repo "$script_dir/.." "${stage_extra[@]}"
+    elif [[ -n "$vm_fixtures" ]]; then
+        [[ -f "$vm_fixtures/fixtures.json" && ! -L "$vm_fixtures/fixtures.json" ]] ||
+            die "missing or invalid fixtures.json in $vm_fixtures"
+    fi
+
     if [[ -f "$root/vm-inputs/qa-fixtures.json" ]]; then
         fixtures="$root/vm-inputs"
         echo "Using verified VM package inputs. No ordinary producer build."
     else
         [[ "$require_vm_packages" -eq 0 ]] || die "verified bootstrap, libraries and VM fixtures required"
+        run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
+        donor_err=$(read_first_line "$donor/CMakeFiles/qa-vm-donor-error.txt")
+        [[ -z "$donor_err" ]] || die "$donor_err"
+        bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
         fixtures="$donor"
         run_cmake_build ordinary-inputs --target qa-rxvm-inputs
         if [[ -z "$bootstrap" ]]; then
             bootstrap="$root/host"
             run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
         fi
-        run_logged seal "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" seal --build-dir "$donor"
+        helper_dir="$donor/qa-fixture-validator"
+        run_logged ordinary-check "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+            check-vm-donor --build-dir "$donor" --repo "$script_dir/.."
+        hash_rel="bin/providers/rx_hash.rxplugin"
+        if [[ ! -f "$bootstrap/$hash_rel" && -f "$bootstrap/bin/rx_hash.rxplugin" ]]; then
+            hash_rel="bin/rx_hash.rxplugin"
+        fi
+        local exe_ext=""
+        if [[ -f "$bootstrap/bin/rxbvm.exe" ]]; then exe_ext=".exe"; fi
+        run_logged seal "$build_leaks" "$bootstrap/bin/rxbvm${exe_ext}" --no-autoload \
+            "$helper_dir/sanitizer_fixture_integrity.rxbin" "$helper_dir/qa_common.rxbin" \
+            "$bootstrap/bin/library.rxbin" "$bootstrap/bin/rxfs.rxplugin" "$bootstrap/$hash_rel" \
+            -a seal --build-dir "$donor"
     fi
+
     phase=full
     export CREXX_QA_PHASE="$phase"
     for mode in counts runtime; do
@@ -326,8 +395,9 @@ run_rxvm_pair() {
         log_dir_abs="$log_dir"
         mkdir -p "$log_dir"
         ln -sfn "$log_dir" "$root/active"
-        run_logged configure-vm "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" configure-vm \
-            --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" --mode "$mode" --fixtures "$fixtures"
+        run_logged configure-vm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+            configure-vm --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" \
+            --mode "$mode" --fixtures "$fixtures" --repo "$script_dir/.."
         run_selected_build configured
         verify_native native-closure "$build_leaks"
         run_ctest ctest
@@ -340,19 +410,21 @@ run_rxvm_pair() {
         qualify_ctest
     done
     log_dir="$root"
-    # Keep an imported bootstrap untouched. A local host only exists inside
-    # this run's private mktemp root.
-    node - "$root" <<'NODE'
-const fs = require('node:fs'), {join} = require('node:path')
-const root = fs.realpathSync(process.argv[2])
-for (const name of ['counts', 'runtime', 'host', 'vm-inputs']) {
-    const tree = join(root, name)
-    if (['host', 'vm-inputs'].includes(name) && !fs.existsSync(tree)) continue
-    if (!fs.lstatSync(tree).isDirectory() || fs.realpathSync(tree) !== tree)
-        throw Error('unexpected RXVM build directory ' + tree)
-    fs.rmSync(tree, {recursive: true})
-}
-NODE
+    log_dir_abs="$root"
+    if [[ "$bootstrap" == "$root/host" && -x "$donor/bin/rxbvm" ]]; then
+        run_logged cleanup-rxvm "$build_leaks" \
+            "$donor/bin/rxbvm" --no-autoload \
+            "$donor/qa-fixture-validator/qa_fixtures.rxbin" \
+            "$donor/qa-fixture-validator/qa_common.rxbin" \
+            "$donor/qa-fixture-validator/qa_plan.rxbin" \
+            "$donor/stage0/rxfnsb/stage0/library.rxbin" \
+            "$donor/bin/rxfs.rxplugin" \
+            "$donor/bin/rx_hash.rxplugin" \
+            -a clean-rxvm-root --root "$root"
+    else
+        run_logged cleanup-rxvm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+            clean-rxvm-root --root "$root"
+    fi
 }
 
 verify_native() {
@@ -397,8 +469,8 @@ run_ctest() {
         args+=(--fixture-exclude-any "$fixture_exclude_any")
     fi
     args+=(--parallel "$test_jobs")
-    run_logged fixture-validation "$test_leaks" node "$script_dir/sanitizer-fixtures.cjs" \
-        validate --build-dir "$build_dir" --artifacts
+    run_logged fixture-validation "$test_leaks" ctest --test-dir "$build_dir" \
+        --output-on-failure --no-tests=error -R '^sanitizer_fixture_integrity$'
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
     if [[ "$phase" == full && "$profile" =~ ^(daily|components|owners|rxvm)$ ]]; then

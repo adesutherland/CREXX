@@ -1,0 +1,146 @@
+/*
+ * Pure Level B Rexx test double for the `oras` CLI, packed via `rxcpack` into
+ * a standalone native test executable (`crexx_qa_mock_oras`) for
+ * `scripts/tests/test_qa_exchange_stage_rexx.crexx`.
+ *
+ * Verifies token stripping (`GH_TOKEN` / `GITHUB_TOKEN` absent from `oras`
+ * process environment), `--password-stdin` delivery on `login`, per-phase call
+ * counts, and `missing` / `transient` / `permanent` / post-push readback lag
+ * registry scenarios across Unix and Windows without Bash or Node.js.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+append_call_log: procedure
+  arg state_dir = .string, line_text = .string
+  log_file = qa_common..join_path(state_dir, 'calls.log')
+  prev = ''
+  if rxfs..isfile(log_file) = 1 then prev = qa_common..read_text_file(log_file)
+  ignored = qa_common..write_text_file(log_file, prev || line_text || '0a'x)
+  return
+
+bump_cmd_count: procedure = .int
+  arg state_dir = .string, cmd_name = .string
+  cnt_file = qa_common..join_path(state_dir, 'count-' || cmd_name)
+  n = 0
+  raw = ''
+  if rxfs..isfile(cnt_file) = 1 then do
+    raw = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(cnt_file), ''), ''))
+    if raw \== '' & verify(raw, '0123456789') = 0 then n = raw + 0
+  end
+  n = n + 1
+  ignored = qa_common..write_text_file(cnt_file, n || '')
+  return n
+
+main: procedure = .int
+  arg argv = .string[]
+  if getenv('GH_TOKEN') \== '' | getenv('GITHUB_TOKEN') \== '' then do
+    call qa_common..write_stderr 'LEAKED_ENV_TOKEN_TO_ORAS'
+    return 99
+  end
+
+  state_dir = strip(getenv('MOCK_STATE_DIR'))
+  scenario = strip(getenv('MOCK_SCENARIO'))
+  archive_src = strip(getenv('MOCK_ARCHIVE_SRC'))
+  archive_digest = strip(getenv('MOCK_ARCHIVE_DIGEST'))
+  fake_secret = strip(getenv('MOCK_FAKE_SECRET'))
+  if state_dir == '' | scenario == '' then do
+    call qa_common..write_stderr 'mock_oras: missing MOCK_STATE_DIR or MOCK_SCENARIO'
+    return 2
+  end
+
+  cmd = ''
+  if argv[0] >= 1 then cmd = argv[1]
+  tail = ''
+  i = .int
+  do i = 2 to argv[0]
+    if i = 2 then tail = argv[i]
+    else tail = tail || ' ' || argv[i]
+  end
+
+  n = bump_cmd_count(state_dir, cmd)
+  call append_call_log state_dir, cmd || ' ' || tail
+
+  pw = ''
+  if cmd == 'login' then do
+    pw = strip(changestr('0a'x, changestr('0d'x, linein(''), ''), ''))
+    if pw == '' then do
+      call qa_common..write_stderr 'empty stdin password'
+      return 1
+    end
+    return 0
+  end
+
+  if cmd == 'resolve' then do
+    if scenario == 'lookup_miss' then do
+      call qa_common..write_stderr 'Error response from registry: 404 Not Found: manifest unknown'
+      return 1
+    end
+    if scenario == 'lookup_transient_hit' then do
+      if n = 1 then do
+        call qa_common..write_stderr 'GET https://user:topSecretPass@ghcr.io/v2/: 503 Service Unavailable (Authorization: Bearer ' || fake_secret || ')'
+        return 1
+      end
+      say archive_digest
+      return 0
+    end
+    if scenario == 'lookup_transient_fail' then do
+      call qa_common..write_stderr 'net/http: TLS handshake timeout (token=' || fake_secret || ')'
+      return 1
+    end
+    if scenario == 'lookup_perm_fail' then do
+      call qa_common..write_stderr 'Error: 403 Forbidden: permission_denied (Authorization: Bearer ' || fake_secret || ')'
+      return 1
+    end
+    if scenario == 'pub_readback_lag_ok' then do
+      if n = 1 then do
+        call qa_common..write_stderr '404 manifest unknown'
+        return 1
+      end
+      if n = 2 then do
+        call qa_common..write_stderr '404 manifest unknown (post-push lag)'
+        return 1
+      end
+      say archive_digest
+      return 0
+    end
+    if scenario == 'pub_readback_missing_fail' then do
+      call qa_common..write_stderr 'Error: 404 manifest unknown (Bearer ' || fake_secret || ')'
+      return 1
+    end
+    call qa_common..write_stderr 'mock_oras: unknown scenario ' || scenario
+    return 2
+  end
+
+  ignored_w = 0
+  if cmd == 'push' then do
+    ignored_w = qa_common..write_text_file(qa_common..join_path(state_dir, 'pushed'), '1')
+    return 0
+  end
+
+  out_dir = ''
+  if cmd == 'pull' then do
+    i = 2
+    do while i <= argv[0]
+      if argv[i] == '--output' & i < argv[0] then do
+        out_dir = argv[i + 1]
+        i = i + 2
+        iterate
+      end
+      i = i + 1
+    end
+    if out_dir == '' | archive_src == '' then do
+      call qa_common..write_stderr 'mock_oras: pull missing --output or MOCK_ARCHIVE_SRC'
+      return 2
+    end
+    if qa_common..copy_file_overwrite(archive_src, qa_common..join_path(out_dir, 'fixtures.tar.gz')) <> 0 then do
+      call qa_common..write_stderr 'mock_oras: failed copying archive to ' || out_dir
+      return 1
+    end
+    return 0
+  end
+
+  call qa_common..write_stderr 'unexpected oras cmd ' || cmd
+  return 2
