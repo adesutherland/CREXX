@@ -15,6 +15,33 @@ const compilerInputs=require('../qa-compiler-inputs.cjs')
 const missing=require('../../tools/build-system/audit/check-missingdeps.cjs')
 const repo=path.resolve(__dirname,'../..')
 
+test('VM suite inputs retain focused parity and mixed producer edits expand it',t=>{
+  const workflow=fs.readFileSync(path.join(repo,'.github/workflows/build.yml'),'utf8')
+  const paths=workflow.split('if ! git diff --quiet "$BASE" HEAD -- ')[1].split('; then')[0]
+    .replaceAll("'",'').replaceAll('\\','').trim().split(/\s+/)
+  const cwd=create()
+  t.after(()=>cleanup(cwd))
+  const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8'}).trim()
+  git('init','-q')
+  const base=git('write-tree')
+  const add=name=>{
+    fs.mkdirSync(path.dirname(path.join(cwd,name)),{recursive:true})
+    fs.writeFileSync(path.join(cwd,name),'input\n')
+    git('add','--',name)
+  }
+  add('interpreter/tests/vm_qual/expected.json')
+  add('interpreter/tests/vm_qual/case.crexx')
+  const suite=git('write-tree')
+  const selected=()=>git('diff','--name-only',base,git('write-tree'),'--',...paths)
+  assert.equal(selected(),'')
+  for(const name of ['interpreter/rxvmintp.c','interpreter/tests/vm_qual/helper.c',
+                     'langtools/rxas/pass.crexx','compiler/rxc.c','lib/rxfnsl/parse.crexx']){
+    git('read-tree',suite)
+    add(name)
+    assert.equal(selected(),name)
+  }
+})
+
 test('exact donors require a successful develop push of the checked out commit',()=>{
   const {sourceRun}=require('../qa-reuse.cjs')
   const sha='1'.repeat(40)

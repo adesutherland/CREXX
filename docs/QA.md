@@ -38,7 +38,10 @@ immediate no-op and recovery from a damaged dependency snapshot.
 
 O0, O1 and O2 each have an independent obligation. A pass at one level cannot
 stand in for another. Check the selected transformation, observable output and
-required failures. The compiler optimization switch and assembler levels are
+required failures. Edits confined to the standalone VM suite's Rexx inputs
+or expected results retain focused parity and exercise the changed suite.
+An accompanying interpreter or producer change still expands parity.
+The compiler optimization switch and assembler levels are
 separate controls. Keep the legacy C compiler usable while it seeds the build.
 As the minimal C bootstrap and Rexx B, G and C compilers enter production,
 move language conformance and self-build checks with their owners. Retain
