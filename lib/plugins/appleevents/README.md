@@ -1,5 +1,7 @@
 # Apple Events from cREXX
 
+[Getting started with Apple Events](appleevents.md) walks through the first query, batches and editable Keynote presentations.
+
 This standalone macOS plugin runs AppleScript commands through Level G
 `ADDRESS`. The same provider handles any installed scriptable application.
 Each environment keeps its own target, pending batch, result and diagnostics.

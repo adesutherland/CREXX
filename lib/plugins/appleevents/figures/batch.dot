@@ -1,0 +1,12 @@
+digraph batch {
+  graph [rankdir=LR, bgcolor="white", nodesep=0.25, ranksep=0.40, pad=0.12]
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=15,
+        color="#305372", fontcolor="#102f49", fillcolor="#edf4fb", margin="0.18,0.12"]
+  edge [color="#365472", arrowsize=0.75, penwidth=1.5]
+  start [label="BEGIN\nStart a batch"]
+  queue [label="Queue lines\nCapture values"]
+  send [label="EXECUTE\nRun the script", fillcolor="#d9f4e9", color="#087358"]
+  discard [label="CANCEL\nDiscard the lines", fillcolor="#fff0de", color="#9d5622"]
+  start -> queue
+  queue -> {send discard}
+}
