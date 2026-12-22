@@ -17,9 +17,11 @@ before it can invoke the new reader. An existing compatible installation
 can run graph plans immediately.
 
 For a [worked example](../../tools/rxbuild/README.md), compare
-`--show-graph` with the decisions reported by `--explain`. Check real
-producer commands when qualifying reuse. A graph step can invoke a tool
-which finds its own outputs current.
+`--show-graph`, `--dry-run --explain` and an actual build with `--explain`.
+The preview counts possible work through the selected dependencies.
+Execution compares the contents of the outputs that each consumer uses.
+Check real producer commands when qualifying reuse. A graph step can
+invoke a tool which finds its own outputs current.
 
 ## Sequential compatibility builds
 

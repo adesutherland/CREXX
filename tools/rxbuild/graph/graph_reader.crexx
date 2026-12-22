@@ -314,12 +314,19 @@ execute_graph: procedure = .int
   visiting = .string[]
   completed = .string[]
   rebuilt = .string[]
+  planned = .string[]
+  planned_counts = .int[]
+  planned_counts[1] = 0
+  planned_counts[2] = 0
+  planned_counts[3] = 0
+  tool_cache_keys = .string[]
+  tool_cache_digests = .string[]
   if verbose <> 0 & jobs > 1 then do
     say 'RXBUILD SCHEDULER: workers=' || jobs
     say ''
   end
   do
-    rc = build_target(requested_target,rules,rule_resources,targets,visiting,completed,rebuilt,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,1,graph)
+    rc = build_target(requested_target,rules,rule_resources,targets,visiting,completed,rebuilt,planned,planned_counts,tool_cache_keys,tool_cache_digests,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,1,graph)
   on signal cancel as problem
     say 'RXBUILD: cancellation requested; stopping the build'
     return 130
@@ -329,20 +336,28 @@ execute_graph: procedure = .int
   end
   elapsed_us = time('us') - started
   elapsed_seconds = elapsed_us / 1000000.0
-  if rc = 0 & scheduler_task = 0 then call report_summary(completed,rebuilt,dry_run,elapsed_seconds)
+  if rc = 0 & scheduler_task = 0 then call report_summary(completed,rebuilt,planned_counts,dry_run,elapsed_seconds)
   return rc
 
 report_summary: procedure
-  arg completed = .string[], rebuilt = .string[], dry_run = .int, elapsed_seconds = .decimal
+  arg completed = .string[], rebuilt = .string[], planned_counts = .int[], dry_run = .int, elapsed_seconds = .decimal
   elapsed_seconds=format(elapsed_seconds,,3)
 
-  label = 'up-to-date'
-  if dry_run <> 0 then label = 'would build'
   say ''
   say 'RXBUILD SUMMARY'
-  say '  targets=' || completed[0]
-  say '  built=' || rebuilt[0]
-  say '  ' || label || '=' || (completed[0] - rebuilt[0])
+  if dry_run <> 0 then do
+    preview_total = planned_counts[1] + planned_counts[2] + planned_counts[3]
+    say '  targets=' || preview_total
+    say '  built=0'
+    say '  would build=' || planned_counts[1]
+    if planned_counts[2] > 0 then say '  would run=' || planned_counts[2]
+    say '  up-to-date=' || planned_counts[3]
+  end
+  else do
+    say '  targets=' || completed[0]
+    say '  built=' || rebuilt[0]
+    say '  up-to-date=' || (completed[0] - rebuilt[0])
+  end
   say '  elapsed=' || elapsed_seconds || 's'
 
 list_targets: procedure
@@ -1321,13 +1336,17 @@ clean_target: procedure = .int
   if targets[base + 2] = '__RXBUILD_GROUP__' then return 0
   rule_index_value = rule_index(rules,targets[base + 2])
   if rule_index_value = 0 then return graph_error('unknown rule ' || targets[base + 2] || ' for ' || name)
-  action = upper(rules[(rule_index_value - 1) * 3 + 2])
+  action = normalize_action_name(rules[(rule_index_value - 1) * 3 + 2])
   outputs = .string[]
   if action <> 'RUN' then outputs[1] = name
   if action = 'CREATE EXE' then outputs[1] = native_executable_path(project_path(name))
   extras = split_paths(targets[base + 11])
   do i = 1 to extras[0]
     outputs[outputs[0] + 1] = extras[i]
+  end
+  if action = 'COMPILE RXPP PROGRAM' then do
+    rxpp_intermediate = group_intermediate_path(name)
+    if member(outputs,rxpp_intermediate) = 0 then outputs[outputs[0] + 1] = rxpp_intermediate
   end
   deleted = 0
   do i = 1 to outputs[0]
@@ -1352,7 +1371,7 @@ clean_target: procedure = .int
   return 0
 
 build_target: procedure = .int
-  arg name = .string, rules = .string[], rule_resources = .string[], targets = .string[], expose visiting = .string[], expose completed = .string[], expose rebuilt = .string[], verbose = .int, dry_run = .int, explain = .int, toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[], jobs = .int, force = .int, allow_parallel = .int, graph = .string
+  arg name = .string, rules = .string[], rule_resources = .string[], targets = .string[], expose visiting = .string[], expose completed = .string[], expose rebuilt = .string[], expose planned = .string[], expose planned_counts = .int[], expose tool_cache_keys = .string[], expose tool_cache_digests = .string[], verbose = .int, dry_run = .int, explain = .int, toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[], jobs = .int, force = .int, allow_parallel = .int, graph = .string
   rc=.int
   dep = .string
   schedule_deps = .string[]
@@ -1362,6 +1381,11 @@ build_target: procedure = .int
   member_rule = .string
   member_rule_index = .int
   member_action = .string
+  planned_missing_input = .string
+  planned_dep = .string
+  rxpp_intermediate = .string
+  current_signature = .string
+  saved_signature = .string
   if member(completed,name) then return 0
   if member(visiting,name) then return graph_error('dependency cycle at ' || name)
   t = target_index(targets,name)
@@ -1371,7 +1395,7 @@ build_target: procedure = .int
   rule_name = targets[(t - 1) * 12 + 3]
   rule_i = rule_index(rules,rule_name)
   if rule_i = 0 then return graph_error('unknown rule ' || rule_name || ' for ' || name)
-  action = upper(rules[(rule_i - 1) * 3 + 2])
+  action = normalize_action_name(rules[(rule_i - 1) * 3 + 2])
   physical_deps = split_paths(targets[(t - 1) * 12 + 5])
   logical_deps = split_paths(targets[(t - 1) * 12 + 6])
   target_scope = targets[(t - 1) * 12 + 2]
@@ -1404,7 +1428,7 @@ build_target: procedure = .int
     end
     do i = 1 to logical_deps[0]
       logical_output = deps[physical_deps[0] + i]
-      rc = build_target(logical_output,rules,rule_resources,targets,visiting,completed,rebuilt,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,allow_parallel,graph)
+      rc = build_target(logical_output,rules,rule_resources,targets,visiting,completed,rebuilt,planned,planned_counts,tool_cache_keys,tool_cache_digests,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,allow_parallel,graph)
       if rc <> 0 then return rc
     end
     call arraydrop schedule_deps
@@ -1446,7 +1470,7 @@ build_target: procedure = .int
     do i = 1 to schedule_deps[0]
       dep = schedule_deps[i]
       if target_index(targets,dep) <> 0 then do
-        rc = build_target(dep,rules,rule_resources,targets,visiting,completed,rebuilt,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,0,graph)
+        rc = build_target(dep,rules,rule_resources,targets,visiting,completed,rebuilt,planned,planned_counts,tool_cache_keys,tool_cache_digests,verbose,dry_run,explain,toolchain_dir,environment_names,environment_values,unset_environment,jobs,force,0,graph)
         if rc <> 0 then return rc
       end
     end
@@ -1456,6 +1480,14 @@ build_target: procedure = .int
       do i = 1 to deps[0]
         if member(rebuilt,deps[i]) then do
           rebuilt[rebuilt[0] + 1] = name
+          leave
+        end
+      end
+    end
+    if dry_run <> 0 & member(planned,name) = 0 then do
+      do i = 1 to deps[0]
+        if member(planned,deps[i]) then do
+          planned[planned[0] + 1] = name
           leave
         end
       end
@@ -1478,23 +1510,35 @@ build_target: procedure = .int
   do i = 1 to extra_outputs[0]
     output_paths[output_paths[0] + 1] = extra_outputs[i]
   end
+  if action = 'COMPILE RXPP PROGRAM' then do
+    rxpp_intermediate = group_intermediate_path(name)
+    if member(output_paths,rxpp_intermediate) = 0 then output_paths[output_paths[0] + 1] = rxpp_intermediate
+  end
+  planned_missing_input = ''
   do i = 1 to inputs[0]
-    if .rxfs..isfile(project_path(inputs[i])) = 0 then return graph_error('missing input ' || inputs[i] || ' for ' || name)
+    if .rxfs..isfile(project_path(inputs[i])) = 0 then do
+      if dry_run <> 0 & input_from_planned_deps(inputs[i],deps,planned,rules,targets) <> 0 then do
+        if planned_missing_input = '' then planned_missing_input = inputs[i]
+      end
+      else return graph_error('missing input ' || inputs[i] || ' for ' || name)
+    end
   end
   output = project_path(name)
   if action = 'CREATE EXE' then output = native_executable_path(output)
 
   if action = 'RUN' then do
+    if inputs[0] <> 1 then return graph_error('RUN requires exactly one INPUT for ' || name)
     if explain <> 0 then say 'RXBUILD EXPLAIN: target=' || name || ' reason=run action'
     if dry_run <> 0 then do
       if verbose <> 0 then call report_target name,action,inputs,deps,workdir,argument,argument_value,stdin,runtime_args,'dry-run'
+      planned[planned[0] + 1] = name
+      planned_counts[2] = planned_counts[2] + 1
       say 'RXBUILD: would run ' || inputs[1]
       visiting[visiting[0]] = ''
       completed[completed[0] + 1] = name
       return 0
     end
     if verbose <> 0 then call report_target name,action,inputs,deps,workdir,argument,argument_value,stdin,runtime_args,'run'
-    if inputs[0] <> 1 then return graph_error('RUN requires exactly one INPUT for ' || name)
     rc = run_program(inputs[1],workdir,argument,argument_value,stdin,runtime_args,toolchain_dir,environment_names,environment_values,unset_environment)
     if rc <> 0 then return rc
     do i = 1 to output_paths[0]
@@ -1506,8 +1550,9 @@ build_target: procedure = .int
     return 0
   end
 
-  stale = .int
+  stale = 0
   reason = ''
+  planned_dep = ''
 
   if .rxfs..isfile(marker_path) <> 0 then do
     stale = 1
@@ -1519,43 +1564,36 @@ build_target: procedure = .int
       reason = 'output missing: ' || output_paths[i]
     end
   end
-  output_mtime = 0
-  if stale = 0 then do
-    output_mtime = modified(project_path(output_paths[1]))
-    do i = 2 to output_paths[0]
-      if modified(project_path(output_paths[i])) < output_mtime then output_mtime = modified(project_path(output_paths[i]))
+  if stale = 0 & action = 'CREATE EXE' then do
+    if executable_file(output) = 0 then do
+      stale = 1
+      reason = 'output is not executable: ' || output
+    end
+  end
+  if stale = 0 & dry_run <> 0 then do
+    if planned_missing_input <> '' then do
+      stale = 1
+      reason = 'dependency would produce input: ' || planned_missing_input
+    end
+    else do
+      planned_dep = first_planned_dependency(deps,planned)
+      if planned_dep <> '' then do
+        stale = 1
+        reason = 'dependency would rebuild: ' || planned_dep
+      end
     end
   end
   if stale = 0 then do
-    current_signature = target_fingerprint(action,name,inputs,deps,output_paths,workdir,argument,argument_value,stdin,runtime_args,targets,toolchain_dir,environment_names,environment_values,unset_environment)
     saved_signature = read_target_state(name)
     if saved_signature = '' then do
       stale = 1
       reason = 'state missing'
     end
-    else if saved_signature <> current_signature then do
-      stale = 1
-      reason = 'content or action changed'
-    end
-  end
-  if stale = 0 then do
-    do i = 1 to inputs[0]
-      input = project_path(inputs[i])
-      if modified(input) > output_mtime then do
+    else do
+      current_signature = target_fingerprint(action,name,inputs,deps,output_paths,workdir,argument,argument_value,stdin,runtime_args,targets,toolchain_dir,environment_names,environment_values,unset_environment,tool_cache_keys,tool_cache_digests)
+      if saved_signature <> current_signature then do
         stale = 1
-        reason = 'input newer: ' || input
-      end
-    end
-    do i = 1 to deps[0]
-      if member(rebuilt,deps[i]) then do
-        stale = 1
-        reason = 'dependency rebuilt: ' || deps[i]
-      end
-      if .rxfs..isfile(project_path(deps[i])) \= 0 then do
-        if modified(project_path(deps[i])) > output_mtime then do
-          stale = 1
-          reason = 'dependency newer: ' || deps[i]
-        end
+        reason = 'content or action changed'
       end
     end
   end
@@ -1572,6 +1610,8 @@ build_target: procedure = .int
   end
   if stale <> 0 then do
     if dry_run <> 0 then do
+      planned[planned[0] + 1] = name
+      planned_counts[1] = planned_counts[1] + 1
       say 'RXBUILD: would build ' || name
       visiting[visiting[0]] = ''
       completed[completed[0] + 1] = name
@@ -1584,14 +1624,6 @@ build_target: procedure = .int
     if inputs[0] <> 1 then return graph_error(action || ' requires exactly one INPUT for ' || name)
     dir = dirname(name)
     output_name = basename_no_suffix(name)
-    naction=word(action,1)
-    do i=2 to words(action)
-       naction=naction||" "||word(action,i)
-    end
-    action=naction
-    if dry_run <> 0 then do
-      say 'RXBUILD:'
-    end
     if action = 'COMPILE RXPP' then rc = compile_rxpp(name,inputs[1],deps,toolchain_dir,environment_names,environment_values,unset_environment)
     else if action = 'COMPILE RXPP PROGRAM' then rc = compile_rxpp_program(name,inputs[1],deps,toolchain_dir,environment_names,environment_values,unset_environment)
     else if action = 'COMMAND' then rc = run_command_action(name,workdir,argument,argument_value,runtime_args,stdin,environment_names,environment_values,unset_environment)
@@ -1611,12 +1643,15 @@ build_target: procedure = .int
     do i = 1 to output_paths[0]
       if .rxfs..isfile(project_path(output_paths[i])) = 0 then return graph_error('action did not produce ' || output_paths[i])
     end
-    if write_target_state(name,target_fingerprint(action,name,inputs,deps,output_paths,workdir,argument,argument_value,stdin,runtime_args,targets,toolchain_dir,environment_names,environment_values,unset_environment)) <> 0 then return graph_error('cannot write build state for ' || name)
+    if write_target_state(name,target_fingerprint(action,name,inputs,deps,output_paths,workdir,argument,argument_value,stdin,runtime_args,targets,toolchain_dir,environment_names,environment_values,unset_environment,tool_cache_keys,tool_cache_digests)) <> 0 then return graph_error('cannot write build state for ' || name)
     if clear_target_marker(name) <> 0 then return graph_error('cannot clear in-progress marker for ' || name)
     rebuilt[rebuilt[0] + 1] = name
     say 'RXBUILD: built ' || name
   end
-  else say 'RXBUILD: up to date ' || name
+  else do
+    if dry_run <> 0 then planned_counts[3] = planned_counts[3] + 1
+    say 'RXBUILD: up to date ' || name
+  end
   visiting[visiting[0]] = ''
   completed[completed[0] + 1] = name
   return 0
@@ -1752,7 +1787,10 @@ create_exe: procedure = .int
   if rc <> 0 then return rc
   generated = native_executable_path(without_suffix(staged_source))
   if .rxfs..isfile(generated) = 0 then return graph_error('native driver did not create ' || generated)
-  return copy_binary(generated,output)
+  /* Both paths live under the target directory. Preserve the native
+   * driver's executable mode when installing or replacing the image. */
+  if .rxfs..rename(generated,output) <> 0 then return graph_error('cannot install executable ' || output)
+  return 0
 
 run_program: procedure = .int
   arg program = .string, workdir = .string, argument = .string, argument_value = .string, stdin = .string, runtime_args = .string[], toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[]
@@ -2368,10 +2406,324 @@ write_target_state: procedure = .int
   ignored = .rxfs..delete(path)
   return .rxfs..rename(temporary,path)
 
-target_fingerprint: procedure = .string
-  arg action = .string, name = .string, inputs = .string[], deps = .string[], outputs = .string[], workdir = .string, argument = .string, argument_value = .string, stdin = .string, runtime_args = .string[], targets = .string[], toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[]
+normalize_action_name: procedure = .string
+  arg raw_action = .string
+  u = upper(raw_action)
+  if words(u) <= 1 then return strip(u)
+  out = word(u,1)
   i = .int
-  key = 'action=' || action || '|target=' || name || '|workdir=' || workdir || '|argument=' || argument || '|argument_value=' || argument_value || '|stdin=' || stdin || '|toolchain=' || project_path(toolchain_dir)
+  do i = 2 to words(u)
+    out = out || ' ' || word(u,i)
+  end
+  return out
+
+first_planned_dependency: procedure = .string
+  arg deps = .string[], planned = .string[]
+  i = .int
+  do i = 1 to deps[0]
+    if member(planned,deps[i]) <> 0 then return deps[i]
+  end
+  return ''
+
+target_declares_output_path: procedure = .int
+  arg target_idx = .int, wanted_abs = .string, rules = .string[], targets = .string[]
+  if target_idx <= 0 then return 0
+  base = (target_idx - 1) * 12 + 1
+  tname = targets[base]
+  rule_i = rule_index(rules,targets[base + 2])
+  if rule_i = 0 then return 0
+  taction = normalize_action_name(rules[(rule_i - 1) * 3 + 2])
+  if taction = '__RXBUILD_GROUP__' | taction = 'RUN' then return 0
+  primary_abs = project_path(tname)
+  if taction = 'CREATE EXE' then primary_abs = native_executable_path(primary_abs)
+  if output_equal(primary_abs,wanted_abs) <> 0 then return 1
+  extras = split_paths(targets[base + 11])
+  i = .int
+  do i = 1 to extras[0]
+    if output_equal(project_path(extras[i]),wanted_abs) <> 0 then return 1
+  end
+  if taction = 'COMPILE RXPP PROGRAM' then do
+    if output_equal(project_path(group_intermediate_path(tname)),wanted_abs) <> 0 then return 1
+  end
+  return 0
+
+input_from_planned_deps_visit: procedure = .int
+  arg dep_name = .string, wanted_abs = .string, planned = .string[], rules = .string[], targets = .string[], expose seen = .string[]
+  if member(seen,dep_name) <> 0 then return 0
+  seen[seen[0] + 1] = dep_name
+  t_idx = target_index(targets,dep_name)
+  if t_idx = 0 then return 0
+  if member(planned,dep_name) <> 0 then do
+    if target_declares_output_path(t_idx,wanted_abs,rules,targets) <> 0 then return 1
+  end
+  base = (t_idx - 1) * 12 + 1
+  phys = split_paths(targets[base + 4])
+  i = .int
+  do i = 1 to phys[0]
+    if input_from_planned_deps_visit(phys[i],wanted_abs,planned,rules,targets,seen) <> 0 then return 1
+  end
+  tscope = targets[base + 1]
+  sep = lastpos('::',tscope)
+  if sep > 0 then tscope = left(tscope,sep - 1)
+  else tscope = ''
+  log_deps = split_paths(targets[base + 5])
+  do i = 1 to log_deps[0]
+    lt = resolve_logical_target(targets,log_deps[i],tscope)
+    if lt > 0 then do
+      lout = targets[(lt - 1) * 12 + 1]
+      if input_from_planned_deps_visit(lout,wanted_abs,planned,rules,targets,seen) <> 0 then return 1
+    end
+  end
+  return 0
+
+input_from_planned_deps: procedure = .int
+  arg wanted_input = .string, deps = .string[], planned = .string[], rules = .string[], targets = .string[]
+  wanted_abs = project_path(wanted_input)
+  seen = .string[]
+  i = .int
+  do i = 1 to deps[0]
+    if input_from_planned_deps_visit(deps[i],wanted_abs,planned,rules,targets,seen) <> 0 then return 1
+  end
+  return 0
+
+cached_file_digest: procedure = .string
+  arg resolved_path = .string, expose cache_keys = .string[], expose cache_digests = .string[]
+  i = .int
+  do i = 1 to cache_keys[0]
+    if cache_keys[i] = resolved_path then return cache_digests[i]
+  end
+  digest = 'MISSING'
+  if .rxfs..isfile(resolved_path) <> 0 then digest = rxhash..sha256filehex(resolved_path)
+  idx = cache_keys[0] + 1
+  cache_keys[idx] = resolved_path
+  cache_digests[idx] = digest
+  return digest
+
+is_windows_host: procedure = .int
+  version = ''
+  assembler rxvers version
+  return upper(word(version,1)) = 'WINDOWS'
+
+effective_env_value: procedure = .string
+  arg wanted_name = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[]
+  win = is_windows_host()
+  found_override = 0
+  val = ''
+  i = .int
+  /* apply_environment processes removals last. */
+  do i = 1 to unset_environment[0]
+    if (win <> 0 & upper(unset_environment[i]) = upper(wanted_name)) | (win = 0 & unset_environment[i] = wanted_name) then return ''
+  end
+  do i = 1 to environment_names[0]
+    if (win <> 0 & upper(environment_names[i]) = upper(wanted_name)) | (win = 0 & environment_names[i] = wanted_name) then do
+      found_override = 1
+      val = environment_values[i]
+    end
+  end
+  if found_override > 0 then return val
+  host_val = ''
+  assembler getenv host_val,wanted_name
+  return host_val
+
+is_abs_fs_path: procedure = .int
+  arg p = .string
+  if left(p,1) = '/' | left(p,1) = '\' then return 1
+  if length(p) >= 2 & substr(p,2,1) = ':' then return 1
+  return 0
+
+/* Ask the command environment about an absolute candidate. On Unix
+ * a regular file without execute permission does not win a PATH search. */
+executable_file: procedure = .int
+  arg candidate = .string
+  if .rxfs..isfile(candidate) = 0 then return 0
+  if is_windows_host() <> 0 then return 1
+  matches = .string[]
+  errors = .string[]
+  address crexx "which :candidate" output matches error errors
+  return rc = 0
+
+resolve_command_executable: procedure = .string
+  arg executable = .string, workdir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[]
+  if executable = '' then return ''
+  win = is_windows_host()
+  exec_base = .rxfs..cwd()
+  if workdir <> '' then exec_base = project_path(workdir)
+  has_sep = (pos('/',executable) > 0 | pos('\',executable) > 0 | (length(executable) >= 2 & substr(executable,2,1) = ':'))
+  cand = ''
+  if has_sep <> 0 then do
+    if is_abs_fs_path(executable) <> 0 then cand = .rxfs..abspath(executable)
+    else do
+      cand = .rxfs..abspath(exec_base || '/' || executable)
+      if workdir = '' & .rxfs..isfile(cand) = 0 then do
+        alt_cand = project_path(executable)
+        if .rxfs..isfile(alt_cand) <> 0 then cand = alt_cand
+      end
+    end
+    if executable_file(cand) <> 0 then return cand
+    if win <> 0 & right(upper(cand),4) <> '.EXE' & .rxfs..isfile(cand || '.exe') <> 0 then return cand || '.exe'
+    return 'UNRESOLVED:' || cand
+  end
+
+  path_env = effective_env_value('PATH',environment_names,environment_values,unset_environment)
+  if path_env = '' then return 'UNRESOLVED:' || exec_base || ':' || executable
+  delim = ':'
+  if win <> 0 then delim = ';'
+  exts = .string[]
+  exts[1] = ''
+  if win <> 0 then do
+    exts[2] = '.exe'
+    exts[3] = '.cmd'
+    exts[4] = '.bat'
+  end
+  cur = 1
+  plen = length(path_env)
+  entry = ''
+  dir_abs = ''
+  e = .int
+  do while cur <= plen + 1
+    sep_pos = pos(delim,path_env,cur)
+    if sep_pos = 0 then do
+      entry = substr(path_env,cur)
+      cur = plen + 2
+    end
+    else do
+      entry = substr(path_env,cur,sep_pos - cur)
+      cur = sep_pos + 1
+    end
+    if entry = '' then entry = '.'
+    if is_abs_fs_path(entry) <> 0 then dir_abs = entry
+    else dir_abs = .rxfs..abspath(exec_base || '/' || entry)
+    do e = 1 to exts[0]
+      cand = .rxfs..abspath(dir_abs || '/' || executable || exts[e])
+      if executable_file(cand) <> 0 then return cand
+    end
+  end
+  return 'UNRESOLVED:' || exec_base || ':' || executable
+
+toolchain_group_digest: procedure = .string
+  arg group_kind = .string, toolchain_dir = .string, driver_bin_dir = .string, expose cache_keys = .string[], expose cache_digests = .string[]
+  tc_resolved = project_path(toolchain_dir)
+  group_key = '__TCGROUP__:' || group_kind || ':' || tc_resolved || ':' || driver_bin_dir
+  i = .int
+  do i = 1 to cache_keys[0]
+    if cache_keys[i] = group_key then return cache_digests[i]
+  end
+
+  exe_ext = ''
+  if is_windows_host() <> 0 then exe_ext = '.exe'
+  dbin = driver_bin_dir
+  if right(dbin,1) <> '/' & right(dbin,1) <> '\' then dbin = dbin || '/'
+  load_dir = .rxfs..loadpath()
+  if right(load_dir,1) <> '/' & right(load_dir,1) <> '\' then load_dir = load_dir || '/'
+
+  acc = 'group=' || group_kind
+  files_list = .string[]
+
+  /* Match driver/crexx.crexx:1921-1947 exact program/library build inputs:
+   * crexx, rxc, rxas, rxlink, and core linked runtime modules — avoiding cold
+   * reads or false invalidations from unused rxc-b, 85MB rxc-c, or VM variants. */
+  if group_kind = 'COMPILE_PROGRAM' | group_kind = 'COMPILE_GRAMMAR' | group_kind = 'COMPILE_RXPP_PROGRAM' | group_kind = 'CREATE_EXE' then do
+    call append_path files_list,tool('crexx',toolchain_dir)
+    call append_path files_list,dbin || 'rxc' || exe_ext
+    call append_path files_list,dbin || 'rxas' || exe_ext
+    call append_path files_list,dbin || 'rxlink' || exe_ext
+    call append_path files_list,dbin || 'library.rxbin'
+    call append_path files_list,dbin || 'rxcexits.rxbin'
+    call append_path files_list,dbin || 'classlib.rxbin'
+    call append_path files_list,dbin || 'rxfnsl.rxbin'
+  end
+  if group_kind = 'COMPILE_GRAMMAR' then do
+    call append_path files_list,dbin || 'rxlang' || exe_ext
+  end
+  if group_kind = 'COMPILE_RXPP' | group_kind = 'COMPILE_RXPP_PROGRAM' then do
+    call append_path files_list,tool('rxpp',toolchain_dir)
+  end
+  if group_kind = 'COMPILE_APPLICATION' then do
+    call append_path files_list,tool('rxvm',toolchain_dir)
+    call append_path files_list,tool('rxc',toolchain_dir)
+    call append_path files_list,tool('rxas',toolchain_dir)
+    call append_path files_list,load_dir || 'library.rxbin'
+    call append_path files_list,load_dir || 'rxcexits.rxbin'
+    call append_path files_list,load_dir || 'classlib.rxbin'
+    call append_path files_list,load_dir || 'rxfnsl.rxbin'
+  end
+  if group_kind = 'CREATE_EXE' then do
+    call append_path files_list,dbin || 'rxcpack' || exe_ext
+    call append_path files_list,dbin || 'crexx_native_compiler'
+    call append_path files_list,dbin || 'crexx_native_compiler_style'
+    call append_path files_list,dbin || 'crexx_native_cflags'
+    call append_path files_list,dbin || 'crexx_native_cflags_argv'
+    call append_path files_list,dbin || 'crexx_native_libs'
+    call append_path files_list,dbin || 'crexx_native_libs_argv'
+    call append_path files_list,dbin || 'crexx_native_ldflags'
+    call append_path files_list,dbin || 'crexx_native_ldflags_argv'
+    call append_path files_list,dbin || 'librxvml.a'
+    call append_path files_list,dbin || 'rxvml.lib'
+    call append_path files_list,dbin || 'librxpashim.a'
+    call append_path files_list,dbin || 'rxpashim.lib'
+    call append_path files_list,dbin || 'librxpa.a'
+    call append_path files_list,dbin || 'rxpa.lib'
+  end
+
+  do i = 1 to files_list[0]
+    fpath = .rxfs..abspath(files_list[i])
+    acc = acc || '|tool=' || fpath || ':' || cached_file_digest(fpath,cache_keys,cache_digests)
+  end
+  gdigest = rxhash..sha256hex(acc as .binary)
+  gidx = cache_keys[0] + 1
+  cache_keys[gidx] = group_key
+  cache_digests[gidx] = gdigest
+  return gdigest
+
+action_tools_fingerprint: procedure = .string
+  arg action = .string, name = .string, deps = .string[], argument = .string, workdir = .string, toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[], expose cache_keys = .string[], expose cache_digests = .string[]
+  if action = 'COMMAND' then do
+    resolved_cmd = resolve_command_executable(argument,workdir,environment_names,environment_values,unset_environment)
+    return 'cmd=' || resolved_cmd || ':' || cached_file_digest(resolved_cmd,cache_keys,cache_digests)
+  end
+
+  eff_home = effective_env_value('CREXX_HOME',environment_names,environment_values,unset_environment)
+  driver_bin_dir = dirname(tool('crexx',toolchain_dir))
+  if eff_home <> '' then driver_bin_dir = .rxfs..abspath(eff_home || '/bin')
+
+  macro_lib = ''
+  i = .int
+  if action = 'COMPILE RXPP' | action = 'COMPILE RXPP PROGRAM' then do
+    macro_lib = project_path('preprocessor/Maclib.rexx')
+    do i = 1 to deps[0]
+      if right(lower(deps[i]),11) = 'maclib.rexx' then macro_lib = project_path(deps[i])
+    end
+  end
+
+  if action = 'COMPILE PROGRAM' | action = 'COMPILE READER' then do
+    return toolchain_group_digest('COMPILE_PROGRAM',toolchain_dir,driver_bin_dir,cache_keys,cache_digests)
+  end
+  if action = 'COMPILE GRAMMAR' then do
+    return toolchain_group_digest('COMPILE_GRAMMAR',toolchain_dir,driver_bin_dir,cache_keys,cache_digests)
+  end
+  if action = 'COMPILE RXPP' then do
+    return toolchain_group_digest('COMPILE_RXPP',toolchain_dir,driver_bin_dir,cache_keys,cache_digests) || '|macro=' || macro_lib || ':' || cached_file_digest(macro_lib,cache_keys,cache_digests)
+  end
+  if action = 'COMPILE RXPP PROGRAM' then do
+    return toolchain_group_digest('COMPILE_RXPP_PROGRAM',toolchain_dir,driver_bin_dir,cache_keys,cache_digests) || '|macro=' || macro_lib || ':' || cached_file_digest(macro_lib,cache_keys,cache_digests)
+  end
+  if action = 'COMPILE APPLICATION' then do
+    compiler_rxbin = ''
+    if deps[0] >= 2 then compiler_rxbin = project_path(dirname(name)) || '/' || basename_no_suffix(deps[2]) || '.rxbin'
+    extra = ''
+    if compiler_rxbin <> '' then extra = '|app_compiler=' || compiler_rxbin || ':' || cached_file_digest(compiler_rxbin,cache_keys,cache_digests)
+    return toolchain_group_digest('COMPILE_APPLICATION',toolchain_dir,driver_bin_dir,cache_keys,cache_digests) || extra
+  end
+  if action = 'CREATE EXE' then do
+    return toolchain_group_digest('CREATE_EXE',toolchain_dir,driver_bin_dir,cache_keys,cache_digests)
+  end
+  return ''
+
+target_fingerprint: procedure = .string
+  arg action = .string, name = .string, inputs = .string[], deps = .string[], outputs = .string[], workdir = .string, argument = .string, argument_value = .string, stdin = .string, runtime_args = .string[], targets = .string[], toolchain_dir = .string, environment_names = .string[], environment_values = .string[], unset_environment = .string[], expose tool_cache_keys = .string[], expose tool_cache_digests = .string[]
+  i = .int
+  tools_sig = action_tools_fingerprint(action,name,deps,argument,workdir,toolchain_dir,environment_names,environment_values,unset_environment,tool_cache_keys,tool_cache_digests)
+  key = 'action=' || action || '|target=' || name || '|workdir=' || workdir || '|argument=' || argument || '|argument_value=' || argument_value || '|stdin=' || stdin || '|toolchain=' || project_path(toolchain_dir) || '|tools=' || tools_sig
   do i = 1 to inputs[0]
     key = key || '|input=' || inputs[i] || ':' || file_fingerprint(inputs[i])
   end

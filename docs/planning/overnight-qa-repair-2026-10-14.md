@@ -14,7 +14,7 @@ until the replacement is verified.
 | Step | Acceptance and dependencies | State |
 | --- | --- | --- |
 | M6.1 | Trace every project script from the developer and hosted entry points through generated build commands, CTest and invoked helpers. Distinguish project code, browser assets and external tool requirements. Identify the first usable Rexx interpreter on a clean machine. | In review |
-| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | Two repairs approved. Implementation and verification open |
+| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | Both repairs verified with the installed tools on Apple Silicon. Shared fixture migration remains at M6.4 and hosted checks at M6.5 |
 | M6.3 | Replace laptop setup and build scripts with Rexx. Use C only where the bootstrap must run before Rexx is available. Verify local source builds, prebuilt and offline inputs, task selection, preview, refresh, failure recovery and warm builds with no unwanted producer commands. | Open |
 | M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | Open |
 | M6.5 | Repeat the checks on Linux x64, Apple Silicon, Intel Mac, Windows MSVC and MinGW as applicable. Verify the full push, same-revision replay and VM-only checks. Reconcile the guides with the actual prerequisites and delivery evidence before closure. | Open |
@@ -56,6 +56,12 @@ secondary output, corrupted content and a failed action. Repeat after a
 scoped rebuild and require zero unnecessary work. Verify that preview
 preserves output, state and the directory tree. Compare real producer
 commands with the plan on all supported hosts at M6.5.
+
+The maintained [graph regression](../../tools/rxbuild/graph/README.md#check-the-reader)
+also covers executable selection under the action's working directory.
+A non-executable Unix file must not hide the actual command in a later
+search directory. Native output must remain executable after installation
+and a rebuild must repair lost execute permission.
 
 ## 22 December 2026 — component builds and qualification
 

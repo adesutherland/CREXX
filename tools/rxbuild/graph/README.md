@@ -12,6 +12,22 @@ graph declarations. Both formats use the same scheduler and build actions.
 See [GRAPH_BUILD.md](GRAPH_BUILD.md) for the complete syntax and supported
 behavior of both formats.
 
+## Check the reader
+
+From the repository root, use a test-enabled Release tree with the product
+already built. The native executable check also needs the host C compiler.
+The shared CTest fixture check still needs Node.js until its Rexx
+replacement is installed. See the [build prerequisites](../../../README.md).
+
+```text
+cmake --build cmake-build-release --target rxbuild rxbuild_graph_rexx_test_bin
+ctest --test-dir cmake-build-release -R "^rxbuild_graph_rexx$" --no-tests=error --output-on-failure
+```
+
+The Rexx test runs both `rxbuild` and `crexx`. It checks preview counts,
+unchanged repeats, changes to inputs and tools, recovery after an
+interrupted action, parallel jobs and cleanup in a temporary directory.
+
 ## Preferred entry point: compact `steps` plans
 
 For a small hand-written plan, the optional Steps format can be selected with
@@ -57,8 +73,8 @@ It supports the typed `COMPILE PROGRAM`,
 `COMPILE RXPP`,
 `COMPILE GRAMMAR`, `COMPILE READER`, `COMPILE APPLICATION`, `CREATE EXE`, and
 `RUN` actions. It resolves dependencies recursively, detects
-cycles and missing declarations, and skips a target when its output is newer
-than its inputs and dependencies.
+cycles and missing declarations, and skips a completed build target when
+its saved state still matches.
 Dependency cycles and duplicate dependency references are rejected during
 graph validation before any action is executed.
 
@@ -224,7 +240,7 @@ Use `BUILD_NAME` to give a target a stable logical name, then refer to it with
 `DEPENDS_ON_BUILD` or `DEFAULT_BUILD`. Existing `DEPENDS_ON` and `DEFAULT`
 forms remain supported.
 
-The PHP graph example is [`examples/php/setup.graph.build`](../../examples/php/setup.graph.build).
+The PHP graph example is [`examples/php/setup.graph.build`](../../../examples/php/setup.graph.build).
 It builds the PHP grammar, reader, runtime module, and four application RXBINs,
 then runs the applications through its default target.
 
@@ -281,8 +297,11 @@ that need multiple runtime modules after the program RXBIN.
 Use `--dry-run` (or `-n`) to perform graph-level checks and traverse a selected
 dependency closure without executing actions or creating outputs. With
 `--verbose`, stale targets are shown with `state=dry-run` and announced as
-`would build`; run targets are announced as `would run`. Some action-specific
-execution checks are deferred until the action would actually run.
+`would build`. Run targets are announced as `would run`. A current build
+target adds nothing to the planned work. If a prerequisite needs work,
+the preview includes its consumers. The real build can skip a consumer
+once it knows the prerequisite produced the same bytes. Some action-specific
+execution checks are deferred until the action runs.
 
 Independent dependency targets may execute concurrently. The default worker
 limit is four; use `--jobs N` to select another positive limit, or `--jobs 1`
@@ -302,13 +321,15 @@ retain their in-progress markers for recovery on the next invocation. This
 does not forcibly terminate an external process tree.
 
 Use `--explain` (or `-why`) to print why each visited target is rebuilt or
-skipped, such as `output missing`, `input newer`, `dependency rebuilt`, or
+skipped, such as `output missing`, `content or action changed`, or
 `up to date`.
 
 Successful non-`RUN` targets retain a sidecar `<primary-output>.rxbuild-state`
-containing a SHA-256 fingerprint of their inputs, dependencies, outputs, and
-action attributes. A missing or changed fingerprint causes a rebuild even when
-file timestamps are unchanged.
+containing a SHA-256 fingerprint of their declared inputs, dependency
+outputs, all declared outputs, action settings and tools. A missing or
+changed fingerprint causes a rebuild even when file timestamps are
+unchanged. Replacing a tool at the same path counts as a change.
+Touching an unchanged input alone leaves the target current.
 
 While a target action is running, `rxbuild` creates an adjacent
 `.rxbuild-state.in-progress` marker. If the process is interrupted, the next

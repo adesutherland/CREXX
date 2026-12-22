@@ -13,15 +13,28 @@ following commands from the repository root.
 
 ```sh
 crexx tools/rxbuild/graph/example.graph.build
+rxbuild tools/rxbuild/graph/example.graph.build --dry-run --explain
 rxbuild tools/rxbuild/graph/example.graph.build --explain
 rxbuild tools/rxbuild/graph/example.graph.build --show-graph .crexx-build/graph/reader.rxbin
 ```
 
 The first command creates two images in `.crexx-build/graph`. On a clean
-checkout expect `built=2`. With unchanged inputs the second command should
-report `built=0`. The third shows the prerequisite tree without building.
+checkout expect `built=2`. With unchanged inputs and tools, the preview
+should report `would build=0` and the next build should report `built=0`.
+The last command shows the prerequisite tree without building.
 Put the plan before the requested output. See the [graph guide](graph/README.md)
 for target selection, parallel jobs and scoped cleanup.
+
+To rebuild just the prerequisite in this example and check the next
+decision, run
+
+```sh
+rxbuild tools/rxbuild/graph/example.graph.build --rebuild .crexx-build/graph/grammar.rxbin
+rxbuild tools/rxbuild/graph/example.graph.build --dry-run --explain
+```
+
+If the regenerated image is identical and the other inputs are unchanged,
+the preview should still report `would build=0`.
 
 ## Sequential Level L example
 

@@ -1,0 +1,495 @@
+/*
+ * Shared Level B Rexx helpers for cREXX build, developer, and QA automation.
+ *
+ * Compiles with Stage-0 `rxc-boot` + `rxas-boot` (as well as public `rxc`)
+ * against `rxfnsb` (`library-unlinked` or `library.rxbin`), `rxfs`, and
+ * `rxhash` using the maintained `_rxsysb..processrun` child-process owner.
+ * Zero Certified Exit (`rxcexits`), Node.js, Python, or shell dependency.
+ */
+options levelb
+namespace qa_common expose write_stderr to_slash to_native_path is_windows_path strip_trailing_slash join_path base_name dir_name stem_name norm_path physical_dir_path rel_path is_subpath mkdir_p copy_file_excl copy_file_overwrite remove_tree_verified list_tree_files detect_local_profile default_ctest_jobs default_build_jobs run_tool_capture run_tool_inherit run_tool_stdin read_text_file write_text_file split_lines split_nul sort_strings array_contains json_get_string
+import rxfnsb
+import rxjson
+import _rxsysb
+import rxfs
+
+write_stderr: procedure = .void
+  arg message = .string
+  fileid = 0
+  target = "stderr"
+  mode = "w"
+  nl = '0a'x
+  assembler fopen fileid,target,mode
+  if fileid = 0 then do
+    say message
+    return
+  end
+  assembler fwrite fileid,message
+  assembler fwrite fileid,nl
+  return
+
+to_slash: procedure = .string
+  arg p = .string
+  return changestr('\', p, '/')
+
+is_windows_path: procedure = .int
+  arg p = .string
+  if length(p) >= 2 & substr(p, 2, 1) == ':' then return 1
+  if length(p) >= 2 & left(p, 2) == '//' then return 1
+  if length(p) >= 2 & left(p, 2) == '\\' then return 1
+  return 0
+
+to_native_path: procedure = .string
+  arg p = .string
+  if rxfs..windows() = 1 then return changestr('/', p, '\')
+  return changestr('\', p, '/')
+
+strip_trailing_slash: procedure = .string
+  arg p = .string
+  s = to_slash(p)
+  do while length(s) > 1 & right(s, 1) == '/'
+    if length(s) = 3 & substr(s, 2, 1) == ':' then leave
+    s = left(s, length(s) - 1)
+  end
+  return s
+
+norm_path: procedure = .string
+  arg raw_path = .string
+  s = to_slash(raw_path)
+  if s == '' then return '.'
+  prefix = ''
+  rest = s
+  if length(s) >= 2 & substr(s, 2, 1) == ':' then do
+    prefix = left(s, 2)
+    rest = substr(s, 3)
+    if left(rest, 1) == '/' then do
+      prefix = prefix || '/'
+      rest = substr(rest, 2)
+    end
+  end
+  else if left(s, 1) == '/' then do
+    prefix = '/'
+    do while left(rest, 1) == '/'
+      rest = substr(rest, 2)
+    end
+  end
+
+  segs = .string[]
+  top = 0
+  pos_cur = 1
+  len_rest = length(rest)
+  part = ''
+  do while pos_cur <= len_rest
+    slash_idx = pos('/', rest, pos_cur)
+    if slash_idx = 0 then do
+      part = substr(rest, pos_cur)
+      pos_cur = len_rest + 1
+    end
+    else do
+      part = substr(rest, pos_cur, slash_idx - pos_cur)
+      pos_cur = slash_idx + 1
+    end
+    if part == '' | part == '.' then iterate
+    if part == '..' then do
+      if top > 0 & segs[top] \== '..' then do
+        top = top - 1
+      end
+      else if prefix == '' then do
+        top = top + 1
+        segs[top] = '..'
+      end
+    end
+    else do
+      top = top + 1
+      segs[top] = part
+    end
+  end
+
+  out = ''
+  i = .int
+  do i = 1 to top
+    if i = 1 then out = segs[i]
+    else out = out || '/' || segs[i]
+  end
+  if prefix \== '' then do
+    if right(prefix, 1) == '/' | out == '' then return prefix || out
+    return prefix || '/' || out
+  end
+  if out == '' then return '.'
+  return out
+
+/* Resolve OS directory symlinks (such as /var -> /private/var on macOS)
+ * using rxfs chdir + cwd without spawning a subprocess. */
+physical_dir_path: procedure = .string
+  arg target_dir = .string
+  abs_p = norm_path(rxfs..abspath(target_dir))
+  if rxfs..isdir(abs_p) <> 1 then return abs_p
+  saved_cwd = rxfs..cwd()
+  if rxfs..chdir(abs_p) = 0 then do
+    phys = norm_path(rxfs..cwd())
+    ignored = rxfs..chdir(saved_cwd)
+    return phys
+  end
+  return abs_p
+
+join_path: procedure = .string
+  arg base_part = .string, child_part = .string
+  if child_part == '' then return norm_path(base_part)
+  c_slash = to_slash(child_part)
+  if left(c_slash, 1) == '/' | is_windows_path(c_slash) = 1 then return norm_path(c_slash)
+  if base_part == '' | base_part == '.' then return norm_path(c_slash)
+  return norm_path(strip_trailing_slash(base_part) || '/' || c_slash)
+
+base_name: procedure = .string
+  arg p = .string
+  s = strip_trailing_slash(p)
+  idx = lastpos('/', s)
+  if idx = 0 then return s
+  return substr(s, idx + 1)
+
+stem_name: procedure = .string
+  arg p = .string
+  b = base_name(p)
+  dot = lastpos('.', b)
+  if dot <= 1 then return b
+  return left(b, dot - 1)
+
+dir_name: procedure = .string
+  arg p = .string
+  s = strip_trailing_slash(p)
+  idx = lastpos('/', s)
+  if idx = 0 then return '.'
+  if idx = 1 then return '/'
+  if idx = 3 & substr(s, 2, 1) == ':' then return left(s, 3)
+  return left(s, idx - 1)
+
+rel_path: procedure = .string
+  arg from_dir = .string, target_path = .string
+  f = norm_path(rxfs..abspath(from_dir))
+  t = norm_path(rxfs..abspath(target_path))
+  f_cmp = f
+  t_cmp = t
+  if rxfs..windows() = 1 then do
+    f_cmp = lower(f)
+    t_cmp = lower(t)
+  end
+  if f_cmp == t_cmp then return '.'
+  f_prefix = strip_trailing_slash(f_cmp) || '/'
+  if left(t_cmp, length(f_prefix)) == f_prefix then do
+    return substr(t, length(f_prefix) + 1)
+  end
+  return t
+
+is_subpath: procedure = .int
+  arg parent_dir = .string, candidate_path = .string
+  rel = rel_path(parent_dir, candidate_path)
+  if rel == '.' | rel == '' then return 0
+  if left(rel, 1) == '/' | is_windows_path(rel) = 1 then return 0
+  if rel == '..' | left(rel, 3) == '../' then return 0
+  return 1
+
+mkdir_p: procedure = .int
+  arg target_dir = .string
+  s = norm_path(target_dir)
+  if s == '' | s == '.' | s == '/' then return 0
+  if length(s) = 2 & substr(s, 2, 1) == ':' then return 0
+  if length(s) = 3 & substr(s, 2, 2) == ':/' then return 0
+  if rxfs..isdir(s) = 1 then return 0
+  parent = dir_name(s)
+  if parent \== s & parent \== '.' then do
+    prc = mkdir_p(parent)
+    if prc <> 0 then return prc
+  end
+  mrc = rxfs..mkdir(s)
+  if mrc = 0 | rxfs..isdir(s) = 1 then return 0
+  return mrc
+
+copy_file_excl: procedure = .int
+  arg src = .string, dst = .string
+  if rxfs..pathkind(src) <> 1 then return -4
+  if mkdir_p(dir_name(dst)) <> 0 then return -8
+  return rxfs..copy(src, dst)
+
+copy_file_overwrite: procedure = .int
+  arg src = .string, dst = .string
+  if rxfs..pathkind(src) <> 1 then return -4
+  if mkdir_p(dir_name(dst)) <> 0 then return -8
+  if rxfs..pathkind(dst) = 1 then do
+    drc = rxfs..delete(dst)
+    if drc <> 0 then return drc
+  end
+  return rxfs..copy(src, dst)
+
+/* Recursively remove a verified task-created or managed directory without
+ * invoking shell rm -rf or following directory symlinks (AGENTS.md). */
+remove_tree_verified: procedure = .int
+  arg root_guard = .string, target_dir = .string
+  eff_guard = root_guard
+  phys_guard = ''
+  if is_subpath(eff_guard, target_dir) <> 1 then do
+    if rxfs..isdir(root_guard) = 1 then do
+      phys_guard = physical_dir_path(root_guard)
+      if is_subpath(phys_guard, target_dir) = 1 then eff_guard = phys_guard
+      else return -3
+    end
+    else return -3
+  end
+  kind = rxfs..pathkind(target_dir)
+  if kind = 0 then return 0
+  if kind = 1 | kind = -1 then return rxfs..delete(target_dir)
+  if kind <> 2 then return -8
+
+  entries = .string[]
+  cnt = rxfs..listdir(target_dir, entries)
+  if cnt < 0 then return cnt
+  i = .int
+  child = ''
+  ckind = 0
+  crc = 0
+  drc = 0
+  do i = 1 to cnt
+    child = join_path(target_dir, entries[i])
+    ckind = rxfs..pathkind(child)
+    if ckind = 2 then do
+      crc = remove_tree_verified(eff_guard, child)
+      if crc <> 0 then return crc
+    end
+    else if ckind <> 0 then do
+      drc = rxfs..delete(child)
+      if drc <> 0 then return drc
+    end
+  end
+  return rxfs..rmdir(target_dir)
+
+sort_strings: procedure = .void
+  arg expose items = .string[]
+  n = items[0]
+  if n <= 1 then return
+  i = .int
+  j = .int
+  do i = 2 to n
+    key = items[i]
+    j = i - 1
+    do while j >= 1
+      if items[j] <= key then leave
+      items[j + 1] = items[j]
+      j = j - 1
+    end
+    items[j + 1] = key
+  end
+  return
+
+array_contains: procedure = .int
+  arg items = .string[], needle = .string
+  i = .int
+  do i = 1 to items[0]
+    if items[i] == needle then return 1
+  end
+  return 0
+
+walk_tree_internal: procedure = .int
+  arg root_dir = .string, cur_rel = .string, expose files = .string[], expose symlinks = .string[]
+  cur_dir = root_dir
+  if cur_rel \== '' then cur_dir = join_path(root_dir, cur_rel)
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then return cnt
+  i = .int
+  do i = 1 to cnt
+    name = entries[i]
+    rel = name
+    if cur_rel \== '' then rel = cur_rel || '/' || name
+    full = join_path(root_dir, rel)
+    kind = rxfs..pathkind(full)
+    if kind = -1 then do
+      call arrayappend symlinks, rel
+    end
+    else if kind = 2 then do
+      wrc = walk_tree_internal(root_dir, rel, files, symlinks)
+      if wrc <> 0 then return wrc
+    end
+    else if kind = 1 then do
+      call arrayappend files, rel
+    end
+  end
+  return 0
+
+list_tree_files: procedure = .int
+  arg root_dir = .string, expose files = .string[], expose symlinks = .string[]
+  call arraydrop files
+  call arraydrop symlinks
+  if rxfs..pathkind(root_dir) <> 2 then return -4
+  rc = walk_tree_internal(root_dir, '', files, symlinks)
+  if rc <> 0 then return rc
+  call sort_strings files
+  call sort_strings symlinks
+  return 0
+
+run_tool_capture: procedure = .int
+  arg exe = .string, argv = .string[], expose stdout_text = .string, expose stderr_text = .string, cwd = ''
+  stdout_text = ''
+  stderr_text = ''
+  out_buf = ''
+  err_buf = ''
+  out_redir = _rxsysb.._redir2string(reference out_buf)
+  err_redir = _rxsysb.._redir2string(reference err_buf)
+  in_redir = _rxsysb.._noredir()
+  rc = .int
+  do
+    if cwd == '' then rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir)
+    else rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir, cwd)
+  on signal channel_error
+    return 127
+  end
+  stdout_text = out_buf
+  stderr_text = err_buf
+  return rc
+
+run_tool_inherit: procedure = .int
+  arg exe = .string, argv = .string[], cwd = ''
+  in_redir = _rxsysb.._noredir()
+  out_redir = _rxsysb.._noredir()
+  err_redir = _rxsysb.._noredir()
+  rc = .int
+  do
+    if cwd == '' then rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir)
+    else rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir, cwd)
+  on signal channel_error
+    return 127
+  end
+  return rc
+
+run_tool_stdin: procedure = .int
+  arg exe = .string, argv = .string[], stdin_payload = .string, expose stdout_text = .string, expose stderr_text = .string, cwd = ''
+  stdout_text = ''
+  stderr_text = ''
+  out_buf = ''
+  err_buf = ''
+  in_redir = _rxsysb.._string2redir(stdin_payload)
+  out_redir = _rxsysb.._redir2string(reference out_buf)
+  err_redir = _rxsysb.._redir2string(reference err_buf)
+  rc = .int
+  do
+    if cwd == '' then rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir)
+    else rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir, cwd)
+  on signal channel_error
+    return 127
+  end
+  stdout_text = out_buf
+  stderr_text = err_buf
+  return rc
+
+detect_local_profile: procedure = .string
+  explicit_prof = strip(getenv('CREXX_QA_PROFILE'))
+  if explicit_prof \== '' then return explicit_prof
+  if rxfs..windows() = 1 then do
+    if strip(getenv('MSYSTEM')) \== '' then return 'windows-mingw'
+    return 'windows-msvc'
+  end
+  uargs = .string[]
+  uargs[1] = '-s'
+  sys_out = ''
+  sys_err = ''
+  rc = run_tool_capture('uname', uargs, sys_out, sys_err)
+  if rc <> 0 & rxfs..isfile('/usr/bin/uname') = 1 then rc = run_tool_capture('/usr/bin/uname', uargs, sys_out, sys_err)
+  os_name = lower(strip(changestr('0a'x, changestr('0d'x, sys_out, ''), '')))
+  uargs[1] = '-m'
+  arch_out = ''
+  rc = run_tool_capture('uname', uargs, arch_out, sys_err)
+  if rc <> 0 & rxfs..isfile('/usr/bin/uname') = 1 then rc = run_tool_capture('/usr/bin/uname', uargs, arch_out, sys_err)
+  arch_name = lower(strip(changestr('0a'x, changestr('0d'x, arch_out, ''), '')))
+  if pos('darwin', os_name) > 0 then do
+    if arch_name == 'arm64' | arch_name == 'aarch64' then return 'macos-arm64'
+    return 'macos-x86_64'
+  end
+  return 'linux-x86_64'
+
+default_ctest_jobs: procedure = .int
+  prof = detect_local_profile()
+  if prof == 'macos-arm64' then return 30
+  if left(prof, 8) == 'windows-' then return 4
+  return 8
+
+default_build_jobs: procedure = .int
+  prof = detect_local_profile()
+  if left(prof, 8) == 'windows-' then return 4
+  return 8
+
+read_text_file: procedure = .string
+  arg p = .string
+  raw = readbinary(p) as .string
+  return changestr('0d0a'x, raw, '0a'x)
+
+write_text_file: procedure = .int
+  arg p = .string, content = .string
+  if mkdir_p(dir_name(p)) <> 0 then return -8
+  written = writebinary(p, content as .binary)
+  if written < 0 then return -8
+  return 0
+
+split_lines: procedure = .void
+  arg text = .string, expose lines_out = .string[]
+  call arraydrop lines_out
+  norm = changestr('0d0a'x, text, '0a'x)
+  norm = changestr('0d'x, norm, '0a'x)
+  total = length(norm)
+  if total = 0 then return
+  if right(norm, 1) == '0a'x then do
+    norm = left(norm, total - 1)
+    total = total - 1
+  end
+  if total = 0 then do
+    lines_out[1] = ''
+    return
+  end
+  cur = 1
+  idx = 0
+  do forever
+    nl = pos('0a'x, norm, cur)
+    idx = idx + 1
+    if nl = 0 then do
+      lines_out[idx] = substr(norm, cur)
+      leave
+    end
+    lines_out[idx] = substr(norm, cur, nl - cur)
+    cur = nl + 1
+    if cur > total then do
+      idx = idx + 1
+      lines_out[idx] = ''
+      leave
+    end
+  end
+  return
+
+split_nul: procedure = .void
+  arg text = .string, expose items_out = .string[]
+  call arraydrop items_out
+  total = length(text)
+  if total = 0 then return
+  cur = 1
+  idx = 0
+  part = ''
+  do while cur <= total
+    nul_pos = pos('00'x, text, cur)
+    if nul_pos = 0 then do
+      part = substr(text, cur)
+      if part \== '' then do
+        idx = idx + 1
+        items_out[idx] = part
+      end
+      leave
+    end
+    part = substr(text, cur, nul_pos - cur)
+    if part \== '' then do
+      idx = idx + 1
+      items_out[idx] = part
+    end
+    cur = nul_pos + 1
+  end
+  return
+
+json_get_string: procedure = .string
+  arg doc = .rxjson..jsondocument, key_path = .string
+  if doc.valid() <> 1 then return ''
+  if doc.type(key_path) \== 'string' then return ''
+  return doc.get(key_path)
