@@ -413,6 +413,17 @@ test('repository Ninja graph deduplicates identical rxas.rxl grammar generation 
         assert.ok(dot.includes(`label="${requiredPlugin}"`), `imported library graph missing runtime provider ${requiredPlugin}`);
     }
 
+    // The same six files must have actual Ninja producers on both routes.
+    // A cold compile can leave an undeclared file that disappears on replay.
+    execFileSync('cmake', ['-S', REPO, '-B', buildDir, '-UCREXX_QA_IMPORT'], {stdio: 'pipe'});
+    const sourceGraph = actions.graph(buildDir);
+    for (const file of seed.BOOTSTRAP_LIBRARY_FILES) {
+        assert.ok(g.edges.has(file), 'missing imported seed member ' + file);
+        assert.ok(sourceGraph.edges.has(file), 'missing source seed member ' + file);
+        if (file.endsWith('.rxas'))
+            assert.equal(sourceGraph.edges.get(file), sourceGraph.edges.get(file.replace(/\.rxas$/, '.rxbin')));
+    }
+
     // 4. Verify CrexxBootstrap.cmake accepts FORMAT=4 host manifest (Stage-1 compilers without library.rxbin/rxcexits.rxbin)
     const fmt4Test = path.join(root, 'fmt4');
     fs.mkdirSync(fmt4Test, {recursive: true});
@@ -668,6 +679,14 @@ test('real repository Ninja graph classifies cat bundles, re2c bootstrap copies 
     assert.ok(!restoredKeys.includes('bin/dyn.rxbin'), 'unverified dynamic -P script must fail closed on restore');
 });
 
+test('seed projection preserves quoted Windows CMake paths and rejects other commands', () => {
+    for (const binary of ['"C:/Program Files/CMake/bin/cmake.exe"', 'C:/tools/cmake.exe', '/usr/bin/cmake']) {
+        const command = 'cd /D <BUILD>/langtools && ' + binary + ' -E make_directory <BUILD>/imports';
+        assert.equal(actions.stagingCmake(command), binary);
+        assert.equal(actions.stagingCmake(command.replace('cmake', 'fakecmake')), null);
+        assert.equal(actions.stagingCmake(command.replace('make_directory', 'remove_directory')), null);
+    }
+});
 test('symlinked build-root aliases and Stage-0 rxfs seed-contract projection enforce strict canonical recipe and bijective input closure', t => {
     const root = create();
     t.after(() => cleanup(root));

@@ -604,6 +604,14 @@ function analyzeCustomEdge(build,edge,g=null){
       }
       const scriptAbs=joinPath(segCwd,inner[pIdx+1])
       const scriptRel=relToBuild(effectiveBuild,scriptAbs)
+      // This step always resolves and stages the current SDK DLLs. Never
+      // cache the machine-specific paths written into its install inventory.
+      if(scriptAbs.endsWith('/interpreter/jit/StageMinGWRuntime.cmake')&&
+          defs.backend&&defs.objdump&&defs.llvm_bin&&defs.compiler_bin&&defs.inventory&&
+          declaredOuts.has(canonPath(relToBuild(effectiveBuild,joinPath(segCwd,defs.inventory)),ci))){
+        cacheable=false
+        continue
+      }
       if(scriptAbs.endsWith('/cmake/CrexxPublish.cmake')){
         if(!defs.INPUT||!defs.OUTPUT){cacheable=false;continue}
         const inRel=relToBuild(effectiveBuild,joinPath(segCwd,defs.INPUT)),inCanon=canonPath(inRel,ci)
@@ -1235,6 +1243,11 @@ function resolveDiskPathForKey(ctx,key,edgeInputsMap){
   return path.resolve(ctx.build,key)
 }
 
+// Retain the exact spelling for the subsequent whole-recipe comparison.
+function stagingCmake(command){
+  const match=/^cd [^&]+ && ("[^"]+"|[^\s"&]+) -E make_directory /.exec(command)
+  return match&&toolBase(match[1].replaceAll('"',''))==='cmake'?match[1]:null
+}
 function materialize(build,dir){
   dir=path.resolve(dir)
   const g=graph(build),ctx=readCMakeContext(build,g),imported={},valid=new Map(),seen=new Set()
@@ -1392,9 +1405,8 @@ function materialize(build,dir){
     // project ONLY `<BUILD>/bin/crexx-import-image <BUILD>/langtools/seed-contracts/rxfs.rxbin <BUILD>/<importDir>/rxfs.rxbin`
     // back to `<CMAKE> -E copy_if_different <BUILD>/bin/rxfs.rxplugin <BUILD>/<importDir>/rxfs.rxplugin` and require exact `prior.recipe` match!
     if(!seedRec.projectedOutput)return false
-    const cmakeMatch=/^cd [^&]+ && ([^ ]+cmake(?:\.exe)?) -E make_directory /.exec(canonCmd)
-    if(!cmakeMatch)return false
-    const cmakeBin=cmakeMatch[1]
+    const cmakeBin=stagingCmake(canonCmd)
+    if(!cmakeBin)return false
     const exeSuffix=canonInputs.some(k=>k.endsWith('.exe'))?'.exe':''
     const targetSeg=`<BUILD>/bin/crexx-import-image${exeSuffix} <BUILD>/langtools/seed-contracts/rxfs.rxbin <BUILD>/${curFsRel}`
     const replSeg=`${cmakeBin} -E copy_if_different <BUILD>/bin/rxfs.rxplugin <BUILD>/${priorFsRel}`
@@ -1871,5 +1883,5 @@ module.exports={
   inputPolicy,materialize,capture,graph,buildTargets,proveReuse,classifyEdge,analyzeCustomEdge,
   nativeRule,linkerRule,sideEffectErrors,linkerSideEffectErrors,bindings,
   slash,isWindowsPath,isAbsPath,normPath,joinPath,canonPath,relToBuild,
-  unwrapCmd,hasUnsafeShellSyntax,tokenizeCommand,isNoopHook,toolBase,isOutput
+  unwrapCmd,hasUnsafeShellSyntax,tokenizeCommand,isNoopHook,toolBase,isOutput,stagingCmake
 }

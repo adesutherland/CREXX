@@ -34,6 +34,9 @@ in the attested action manifest. A fresh same-revision replay must use those
 values, check the revision and audit the original source headers in the new
 checkout. A different revision must retain its own build identity. Require
 the same product targets on the publisher and consumer, including MinGW.
+Check quoted Windows CMake paths during seed projection. Keep MinGW JIT
+runtime discovery separate from linking so an imported module still stages
+and verifies its DLLs and install inventory. Test a missing staged file.
 
 ## 21 December 2026 — selective build and delivery
 

@@ -165,7 +165,8 @@ The development snapshot still requires all five hosts, their five
 publisher results, the plugin builds and optimizer parity. A successful
 package upload alone cannot qualify a snapshot. After changing these
 dependencies, compare producer and publisher timestamps on a push, then
-run `qa-reuse` on the same revision to verify all 62 production inputs.
+run `qa-reuse` on the same revision to verify all 67 production inputs
+(13 per host plus the two VM fixture packages).
 
 | Package | Contents and rebuild boundary |
 | --- | --- |
@@ -173,11 +174,12 @@ run `qa-reuse` on the same revision to verify all 62 production inputs.
 | `foundation` | RXBIN and platform static archives for this host and ABI. Reuse requires matching compilation inputs. |
 | `boot-runtime` | Current distribution copies of the two boot tools and their native libraries. |
 | `bootstrap-tools` | Qualified executors for generating subsequent tools. An approved pin survives compatible changes to candidate sources. |
+| `bootstrap-library` | Six Level B seed members used by the bootstrap. A compatible approved pin allows the product library to advance independently. |
 | `public-rxc` | Public C compiler, parser and compatibility libraries. Check compiler, Unicode, VM and ABI dependencies. |
 | `vm` | Concrete dispatch engines and JIT for the target. MSVC uses the switch engine. |
 | `bootstrap` | Native helpers, catalog generator, packer, Forge executable and required providers. |
-| `toolchain-g0` | Promoted `rxc-b`, its service image, Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
-| `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
+| `toolchain-g0` | Promoted `rxc-b`, its service image, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
+| `libraries` | Current Level B library and exits, class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
 | `native` | Plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
 | `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
 | `product` | Remaining installed tools including `rxc-c` and `llrexx`, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
@@ -360,10 +362,15 @@ publishers’ verified readbacks and pins the parser revision from that run.
 All five hosts must restore every applicable package, exercise the installed
 tools and run the attested Linux bytecode from the portable cache. Each
 runner must retrieve the native action manifest for this exact commit.
-A fallback to an earlier revision fails the proof. Requesting RXBIN and
-platform through Ninja must produce zero compiles and zero archive builds.
-This proves native reuse for those targets and installed consumption for the
-remaining packages. It does not claim every product command is cacheable. Run **Sanitizer QA** with
+A fallback to an earlier revision fails the proof. Replay the original
+channel and timestamp from the attested action manifest to reproduce the
+same build identity. Request `stage-product`, `stage-optional` and the
+dynamic and static SQLite and vector targets from Ninja. The second run
+must execute zero compilations, archive builds, links or bytecode generators.
+Report copies separately. Audit source headers from restored objects and
+run a consumer using the newly assembled prefix.
+
+Run **Sanitizer QA** with
 `qualification=vm-only` and `daily_platform=both` for fresh native VM
 checks using the four prepared inputs. A missing package, reused test
 result or ordinary producer build fails this proof. The

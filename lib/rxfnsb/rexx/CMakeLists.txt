@@ -162,6 +162,12 @@ set(REXX_IMPORT_RXAS
 unset(_prev_target)
 foreach(_binfile ${REXXBINS})
 	get_filename_component(_basename ${_binfile} NAME_WE)
+	# The seed package also ships these two assembly interfaces. Ninja must
+	# restore them with the corresponding bytecode on a cache hit.
+	set(_seed_outputs)
+	if(CREXX_BOOTSTRAP_PRODUCERS AND _basename MATCHES "^(length|reverse)$")
+		set(_seed_outputs BYPRODUCTS "${_basename}.rxas")
+	endif()
 	crexx_add_fixture_command(
 		  # A library self-build must not import the previous library image next
 		  # to rxc. Current sibling sources and the explicit RXAS root are the
@@ -170,6 +176,7 @@ foreach(_binfile ${REXXBINS})
 		  COMMAND $<TARGET_FILE:rxas> ${_basename}
 		  DEPENDS rxas rxc-b ${_stage_prefix}library-rxas ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx ${REXX_IMPORT_RXAS} ${_prev_target}
 		  OUTPUT ${_binfile}
+		  ${_seed_outputs}
 		  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 		  COMMENT "cREXX compile and assemble ${_basename} ..."
 	)
