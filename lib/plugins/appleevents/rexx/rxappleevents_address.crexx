@@ -1,0 +1,149 @@
+options levelg comments_dash
+namespace rxappleevents_address expose appleeventsenvironment
+import _rxsysb
+import rxfnsb
+import rxappleevents
+
+appleeventsenvironment: class implements .addressenvironment .addressinstance .addressfunctionenvironment
+  _name = .string
+  _id = .string
+  _bundle = .string
+  _result = .string
+  _error = .string
+  _status = .int
+  _pending = .int
+  _invalid = .int
+  _lines = .int
+
+  *: match
+    arg env_name = .string
+    name = _address_normalize_environment_name(env_name)
+    if name == "APPLEEVENTS" | name == "KEYNOTE" | name == "PAGES" | name == "NUMBERS" then return 100
+    return 0
+
+  *: factory
+    arg env_name = .string
+    _name = _address_normalize_environment_name(env_name)
+    _id = "rexx:" || _name
+    _pending = 0
+    _invalid = 0
+    _status = 0
+    _lines = 0
+    _bundle = ""
+    _error = ""
+    _result = ""
+    return
+
+  bind_environment: method = .void
+    arg env_name = .string, instance_id = .string
+    _name = _address_normalize_environment_name(env_name)
+    _id = instance_id
+    return
+
+  environment_name: method = .string
+    return _name
+
+  environment_id: method = .string
+    return _id
+
+  invoke: method = .addressfunctionresponse
+    arg request = .addressfunctionrequest
+    name = _address_normalize_environment_name(request.get_function_name())
+    if name == "STATUS" | name == "ERRORNUMBER" then return .addressfunctionresponse(0, "" || _status)
+    if name == "ERROR" then return .addressfunctionresponse(0, _error)
+    if name == "RESULT" then return .addressfunctionresponse(0, _result)
+    if name == "BUNDLEID" then return .addressfunctionresponse(0, _bundle)
+    if name == "VERSION" then return .addressfunctionresponse(0, "1.0")
+    return .addressfunctionresponse(-30001, "Unknown Apple Events query")
+
+  execute: method = .addressresponse
+    arg request = .addressrequest
+    source = request.get_command()
+    control = upper(strip(source))
+    verb = word(control, 1)
+    bindings = .string[]
+    binding = .addressbinding
+    _status = 0
+    _error = ""
+    _result = ""
+    if _invalid == 1 & control \== "CANCEL" then return _fail(request, "Invalid batch requires CANCEL")
+    if control == "" then return _fail(request, "Empty command")
+    operation = "RUN"
+    if verb == "APPLICATION" then do
+      if _pending == 1 | _name \== "APPLEEVENTS" then return _fail(request, "Cannot change target here")
+      if words(control) < 2 then return _fail(request, "Missing application")
+      operation = "NAME"
+      if word(control, 2) == "ID" then do
+        if words(control) \== 3 then return _fail(request, "Expected APPLICATION ID bundle-id")
+        operation = "ID"
+        source = word(source, 3)
+      end
+      else source = strip(substr(source, wordindex(source, 2)))
+    end
+    else if control == "CANCEL" then do
+      if _pending == 0 then return _fail(request, "No pending batch")
+      operation = "CANCEL"
+      _pending = 0
+      _invalid = 0
+    end
+    else if control == "EXECUTE" then do
+      if _pending == 0 | _lines == 0 then return _fail(request, "No nonempty batch")
+      operation = "EXECUTE"
+      _pending = 0
+    end
+    else do
+      if _name == "APPLEEVENTS" & _bundle == "" then return _fail(request, "Select an application first")
+      if control == "BEGIN" then do
+        if _pending == 1 then return _fail(request, "Batch already started")
+        _pending = 1
+        _lines = 0
+        return .addressresponse(0)
+      end
+      if verb == "SCRIPT" then do
+        if words(control) < 2 then return _fail(request, "Missing script")
+        source = substr(source, wordindex(source, 1) + 7)
+      end
+      if _pending == 1 then operation = "QUEUE"
+      j = 0
+      do i = 1 to request.get_binding_count()
+        binding = request.get_binding(i)
+        if upper(binding.get_kind()) == "VAR" then do
+          j = j + 1
+          bindings[j] = binding.get_internal_name()
+          j = j + 1
+          bindings[j] = binding.get_value()
+          if binding.get_external_alias() \== "" then do
+            j = j + 1
+            bindings[j] = binding.get_external_alias()
+            j = j + 1
+            bindings[j] = binding.get_value()
+          end
+        end
+      end
+    end
+    _status = aecommand(_name, operation, source, bindings, _bundle, _result, _error)
+    if _status <> 0 then do
+      if operation == "QUEUE" then _invalid = 1
+      return _failure(request)
+    end
+    if operation == "QUEUE" then _lines = _lines + 1
+    if length(_result) > 0 then do
+      output = request.get_stdout_endpoint()
+      if output.native_emit(_result) == 1 then call request.set_stdout_endpoint(output)
+      else say _result
+    end
+    return .addressresponse(0)
+
+  _fail: method = .addressresponse
+    arg request = .addressrequest, message = .string
+    _status = -30001
+    _error = message
+    return _failure(request)
+
+  _failure: method = .addressresponse
+    arg request = .addressrequest
+    response = .addressresponse(_status, "FAILURE")
+    call response.add_diagnostic(_error)
+    errors = request.get_stderr_endpoint()
+    if errors.native_emit(_error || "0a"x) == 1 then call request.set_stderr_endpoint(errors)
+    return response

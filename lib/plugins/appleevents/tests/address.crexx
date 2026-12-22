@@ -1,0 +1,103 @@
+options levelg comments_dash
+import rxfnsb
+out = .string
+address appleevents "return 1" output out
+if rc <> -30001 then return 1
+address appleevents "APPLICATION Test"
+if rc <> 0 then return 2
+address appleevents "APPLICATION Unknown"
+if rc <> -30006 | addresscall("appleevents","bundleid") \== "test.local" then return 3
+address appleevents "6 * 7" output out
+if rc <> 0 | out \== "42" then return 4
+out = ""
+address appleevents "return false" output out
+if rc <> 0 | out \== "0" then return 5
+out = ""
+address appleevents "return 1.25" output out
+if rc <> 0 | out \== "1.25" then return 6
+out = ""
+address appleevents "return missing value" output out
+if rc <> 0 | out \== "" then return 7
+address appleevents 'return ""' output out
+if rc <> 0 | out \== "" then return 8
+address keynote "BEGIN"
+if rc <> 0 then return 9
+address keynote "BEGIN"
+if rc <> -30001 then return 10
+address keynote "EXECUTE"
+if rc <> -30001 then return 11
+address keynote "APPLICATION Test"
+if rc <> -30001 then return 12
+heading = .string
+expected = ""
+address keynote 'set combined to ""'
+if rc <> 0 then return 13
+do i = 1 to 3
+  heading = 'René " \ 🙂' || "0a"x || 'return 99' || i
+  expected = expected || heading
+  address keynote "set combined to combined & ${heading}"
+  if rc <> 0 then return 14
+end
+address appleevents "BEGIN"
+if rc <> 0 then return 15
+address appleevents "return 88"
+if rc <> 0 then return 16
+address keynote "(* outer (* inner *)"
+if rc <> 0 then return 17
+literal = "never substituted"
+address keynote "${literal} *)"
+if rc <> 0 then return 18
+address keynote 'return combined & "${literal}" -- ${literal}'
+if rc <> 0 then return 19
+address keynote "EXECUTE" output out
+if rc <> 0 | out \== expected || '${literal}' then do
+  say "Batch failed" rc addresscall("keynote","error") out
+  return 20
+end
+if addresscall("keynote","result") \== out then return 21
+address appleevents "CANCEL"
+if rc <> 0 then return 22
+address appleevents "EXECUTE"
+if rc <> -30001 then return 23
+address keynote "BEGIN"
+missing = "$" || "{absent}"
+address keynote missing
+if rc <> -30002 then return 24
+address keynote "return 1"
+if rc <> -30001 then return 25
+address keynote "CANCEL"
+if rc <> 0 then return 26
+address keynote "BEGIN"
+address keynote "deny"
+address keynote "EXECUTE"
+if rc <> -1743 then return 27
+msg = addresscall("keynote","error")
+if msg == "" | addresscall("keynote","error") \== msg then return 28
+address keynote "EXECUTE"
+if rc <> -30001 then return 29
+address keynote "timeout"
+if rc <> -1712 then return 30
+address keynote "return {1, 2}"
+if rc <> -30003 then return 31
+address keynote "return ("
+if rc == 0 | pos("compile",addresscall("keynote","error")) == 0 then return 32
+out = ""
+address keynote "SCRIPT return 0" output out
+if rc <> 0 | out \== "0" | addresscall("keynote","error") \== "" then return 33
+blank = ""
+out = ""
+address keynote 'return "a" & ${blank} & "b"' output out
+if rc <> 0 | out \== "ab" then return 34
+address keynote "BEGIN"
+if rc <> 0 then return 35
+address keynote "SCRIPT BEGIN"
+if rc <> 0 then return 36
+address keynote "CANCEL"
+if rc <> 0 then return 37
+address keynote "return 1" output out
+if rc <> 0 | out \== "ab1" then return 38
+address keynote "return ("
+if rc == 0 | addresscall("keynote","result") \== "" then return 39
+if addresscall("keynote","errornumber") \== addresscall("keynote","status") then return 40
+say "ADDRESS Apple Events passed"
+return 0

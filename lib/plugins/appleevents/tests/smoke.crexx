@@ -1,0 +1,19 @@
+options levelg comments_dash
+out = .string
+address appleevents "count documents" output out
+if rc <> -30001 then return 1
+address keynote "BEGIN"
+if rc <> 0 then return 2
+heading = "René"
+address keynote "return ${heading}"
+if rc <> 0 then return 3
+address keynote "CANCEL"
+if rc <> 0 then return 4
+address pages "BEGIN"
+if rc <> 0 then return 5
+address numbers "CANCEL"
+if rc <> -30001 then return 6
+address appleevents "APPLICATION ID invalid.invalid.missing"
+if rc <> -30006 then return 7
+say "Provider smoke passed"
+return 0

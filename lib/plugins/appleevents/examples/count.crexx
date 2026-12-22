@@ -1,0 +1,10 @@
+options levelg comments_dash
+total = .string
+address appleevents "APPLICATION Keynote"
+if rc == 0 then address appleevents "count documents" output total
+if rc <> 0 then do
+  say addresscall("appleevents", "error")
+  return 1
+end
+say "Open Keynote presentations" total
+return 0

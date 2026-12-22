@@ -1,0 +1,11 @@
+options levelg comments_dash
+appName = .string
+address appleevents "APPLICATION ID com.apple.finder"
+if rc == 0 then address appleevents "get name" output appName
+if rc <> 0 then do
+  say addresscall("appleevents","error")
+  return 1
+end
+if appName == "" then return 2
+say "Finder returned" appName
+return 0

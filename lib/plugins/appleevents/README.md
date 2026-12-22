@@ -1,0 +1,124 @@
+# Apple Events from cREXX
+
+This standalone macOS plugin runs AppleScript commands through Level G
+`ADDRESS`. The same provider handles any installed scriptable application.
+The `KEYNOTE`, `PAGES` and `NUMBERS` environments select their target on
+first execution. Each environment keeps its own batch and diagnostics.
+
+## Build and run
+
+Use CMake 3.24 or newer, the macOS command line tools and a matching
+cREXX **build tree**. Put its `bin` on PATH. The build uses the sibling
+`generated` headers, this checkout's RXPA headers and the tools on PATH.
+Run these commands from `lib/plugins/appleevents`.
+
+```sh
+cmake -S . -B build
+cmake --build build -j4
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix "$PWD/build/stage"
+AE_LIB="$PWD/build/stage/bin" ./run.sh tests/smoke.crexx
+AE_NATIVE=1 ./run.sh tests/smoke.crexx
+```
+
+The parent build and driver have no dependency on this directory. Use
+`./run.sh program.crexx [arguments...]` to compile, assemble, link and run
+against the local module. The runner uses `build/run` as its working
+directory. Set `AE_WORK` to an absolute, separate scratch directory for
+a concurrent run. Native mode uses rxcpack, the static provider archive
+and explicit macOS framework flags in run.sh. The installed archive alone
+does not teach the parent driver those flags.
+
+## Query and create presentations
+
+```rexx
+options levelg comments_dash
+total = .string
+address keynote "count documents" output total
+if rc <> 0 then do
+  say addresscall("keynote", "error")
+  return 1
+end
+say "Open presentations" total
+```
+
+The following commands send real events. Choose an unused absolute path
+in a directory you control. The example checks for an existing file or
+directory before sending the batch. This check cannot reserve the path.
+
+```sh
+./run.sh examples/count.crexx
+./run.sh examples/keynote.crexx "$HOME/Documents/cREXX.key"
+./run.sh examples/loop.crexx
+```
+
+The two-slide example keeps the document reference returned by Keynote.
+The loop creates five slides in a new unsaved deck. Both leave the deck
+open by default. They assume a new document starts with a slide and the
+chosen theme provides title and body placeholders.
+
+## Commands and bindings
+
+* Select a target with `address appleevents "APPLICATION Keynote"` or
+  `address appleevents "APPLICATION ID com.apple.iWork.Keynote"`.
+  Selection persists across commands. A failed selection leaves the
+  previous target intact. Lookup combines Launch Services and standard
+  application directories and rejects detected duplicates. It cannot
+  enumerate every unregistered copy outside these directories.
+* Use a separate explicit `address keynote` clause for each line. Adjacent
+  quoted clauses in this compiler can join a preceding expression.
+  `BEGIN` starts a batch, `EXECUTE` consumes it, and `CANCEL` discards it.
+  Empty execution and nested starts fail without losing queued lines.
+  A binding error requires cancellation. Prefix a line with `SCRIPT ` to
+  pass a control word through as AppleScript.
+* In `address keynote "set x to ${title}"`, the provider snapshots the
+  current scalar as a text argument. Initialize variables explicitly.
+  The compiler auto-exposes anchors in literals before AppleScript parsing.
+  It can supply an uninitialized variable's own name as its value, which
+  the provider cannot distinguish from intentional text. A placeholder
+  absent from the request fails. Strings, quoted identifiers and comments
+  suppress substitution. Only trusted scripts should be executed.
+* Check `rc` after every command. Retrieve `status`, `errornumber`, `error`,
+  `result`, `bundleid` or `version` with `addresscall(env, query)`.
+  Queries preserve state. Save diagnostics before cancelling. A fresh
+  command clears the previous result. A string OUTPUT destination appends,
+  so clear it before reuse. Boolean values become 1 or 0. Empty text and
+  missing values add no characters. Failure has nonzero RC.
+* Return a scalar explicitly after commands that create objects. Lists,
+  records and object references produce a decode error. Earlier changes
+  can persist after failure. Events have a 60-second AppleScript timeout.
+  It does not bound arbitrary script execution. A timeout leaves the
+  outcome uncertain. The provider never retries a mutation.
+
+AppleScript failures retain their signed codes, including -1743 for
+Automation denial and -1712 for timeout. Local errors use -30001 for
+control operations, -30002 for bindings or invalid input, -30003 for
+unsupported replies, -30004 for an unspecified script error, -30005 for
+off-main execution and -30006 for target or batch lookup.
+
+## Verification and permissions
+
+Default tests use a separate test provider with a local AppleScript
+handler and simulated denial and timeout. The real provider smoke tests
+exercise registration, cancellation and lookup in interpreted, native
+and staged configurations. The session test creates independent engine
+instances and verifies worker rejection. No iWork applications are needed.
+
+Enable the following checks only in an interactive macOS session with
+Keynote and Finder available. Keynote verification creates a private
+directory, saves and reopens its deck, reads both titles and the author
+from editable text objects, closes its deck and removes the successful
+fixture. Inspect the reported directory if a run fails.
+
+```sh
+cmake -S . -B build -DAPPLEEVENTS_LIVE=ON
+ctest --test-dir build -L interactive --output-on-failure
+cmake -S . -B build -DAPPLEEVENTS_LIVE=OFF
+```
+
+On first use macOS may ask whether the responsible host, such as Terminal,
+may control the target. Review access in System Settings → Privacy &
+Security → Automation. For packaged hosts include an
+[Apple Events usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappleeventsusagedescription)
+and enable the Apple Events entitlement for hardened runtime hosts that
+send these events. No Accessibility-based GUI scripting is used.
