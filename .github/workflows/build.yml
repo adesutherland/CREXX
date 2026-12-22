@@ -349,17 +349,6 @@ jobs:
         if: matrix.platform != 'windows'
         run: node scripts/qa-audit-inputs.cjs "${{ runner.temp }}/build"
 
-      - name: Check portable RXBIN with a 32-bit reader and writer
-        if: matrix.platform == 'linux' && !matrix.cuda
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! printf 'int main(void){return 0;}\n' | gcc -m32 -x c - -o /dev/null 2>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y gcc-multilib
-          fi
-          CC=gcc CFLAGS=-m32 tools/check-rxbin-width.sh \
-            "${{ runner.temp }}/build/bin/rxas" "${{ runner.temp }}/rxbin-ilp32"
-
       - name: Run fast candidate QA
         if: matrix.platform != 'windows'
         shell: bash
@@ -693,6 +682,19 @@ jobs:
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
           node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
+
+      # Installing multilib can upgrade the native GCC and G++ binaries.
+      # Capture their original digests above, then gate transfer on this check.
+      - name: Check portable RXBIN with a 32-bit reader and writer
+        if: matrix.platform == 'linux' && !matrix.cuda
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! printf 'int main(void){return 0;}\n' | gcc -m32 -x c - -o /dev/null 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y gcc-multilib
+          fi
+          CC=gcc CFLAGS=-m32 tools/check-rxbin-width.sh \
+            "${{ runner.temp }}/build/bin/rxas" "${{ runner.temp }}/rxbin-ilp32"
 
       - name: Transfer QA inputs to the publisher
         id: qa_transfer
