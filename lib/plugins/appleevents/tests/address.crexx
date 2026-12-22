@@ -100,5 +100,29 @@ if rc <> 0 | out \== "ab1" then return 38
 address keynote "return ("
 if rc == 0 | addresscall("keynote","result") \== "" then return 39
 if addresscall("keynote","errornumber") \== addresscall("keynote","status") then return 40
+address keynoteclassic "BEGIN"
+if rc <> 0 then return 42
+address keynoteclassic "return 123"
+if rc <> 0 then return 43
+address keynotestudio "return 456" output out
+if rc <> 0 | addresscall("keynotestudio","result") \== "456" then return 44
+address keynoteclassic "EXECUTE" output out
+if rc <> 0 | addresscall("keynoteclassic","result") \== "123" then return 45
+if addresscall("keynoteclassic","bundleid") \== "com.apple.iWork.Keynote" then return 46
+if addresscall("keynotestudio","bundleid") \== "com.apple.Keynote" then return 47
+address keynotestudio "APPLICATION Test"
+if rc <> -30001 then return 48
+address pages "return 1" output out
+if rc <> 0 | addresscall("pages","bundleid") \== "com.apple.iWork.Pages" then return 49
+address pagesclassic "return 1" output out
+if rc <> 0 | addresscall("pagesclassic","bundleid") \== "com.apple.iWork.Pages" then return 50
+address pagesstudio "return 1" output out
+if rc <> 0 | addresscall("pagesstudio","bundleid") \== "com.apple.Pages" then return 51
+address numbers "return 1" output out
+if rc <> 0 | addresscall("numbers","bundleid") \== "com.apple.iWork.Numbers" then return 52
+address numbersclassic "return 1" output out
+if rc <> 0 | addresscall("numbersclassic","bundleid") \== "com.apple.iWork.Numbers" then return 53
+address numbersstudio "return 1" output out
+if rc <> 0 | addresscall("numbersstudio","bundleid") \== "com.apple.Numbers" then return 54
 say "ADDRESS Apple Events passed"
 return 0

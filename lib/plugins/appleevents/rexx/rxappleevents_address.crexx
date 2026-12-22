@@ -18,7 +18,10 @@ appleeventsenvironment: class implements .addressenvironment .addressinstance .a
   *: match
     arg env_name = .string
     name = _address_normalize_environment_name(env_name)
-    if name == "APPLEEVENTS" | name == "KEYNOTE" | name == "PAGES" | name == "NUMBERS" then return 100
+    if name == "APPLEEVENTS" then return 100
+    if name == "KEYNOTE" | name == "KEYNOTECLASSIC" | name == "KEYNOTESTUDIO" then return 100
+    if name == "PAGES" | name == "PAGESCLASSIC" | name == "PAGESSTUDIO" then return 100
+    if name == "NUMBERS" | name == "NUMBERSCLASSIC" | name == "NUMBERSSTUDIO" then return 100
     return 0
 
   *: factory

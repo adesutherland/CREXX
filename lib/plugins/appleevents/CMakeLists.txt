@@ -56,9 +56,11 @@ option(APPLEEVENTS_LIVE "Send Apple Events to Finder and Keynote" OFF)
 if(BUILD_TESTING AND APPLEEVENTS_LIVE)
   add_test(NAME finder COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/run.sh"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/finder.crexx")
-  add_test(NAME keynote COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
-    "-DWORK=${CMAKE_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/keynote.cmake")
-  set_tests_properties(finder keynote PROPERTIES LABELS interactive RUN_SERIAL TRUE
+  foreach(edition classic studio)
+    add_test(NAME keynote_${edition} COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+      "-DWORK=${CMAKE_BINARY_DIR}" "-DEDITION=${edition}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/keynote.cmake")
+  endforeach()
+  set_tests_properties(finder keynote_classic keynote_studio PROPERTIES LABELS interactive RUN_SERIAL TRUE
     ENVIRONMENT "AE_LIB=${CMAKE_BINARY_DIR}/bin;AE_WORK=${CMAKE_BINARY_DIR}/live")
 endif()
 if(BUILD_TESTING)

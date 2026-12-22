@@ -73,7 +73,9 @@ static void emit(Output out, int index, NSString *value) {
 
 static NSString *resolve(NSString *target, BOOL byID) {
 #ifdef RXAE_TEST
-    if (byID && [target isEqual:@"com.apple.iWork.Keynote"]) return target;
+    const char *missing = getenv("RXAE_TEST_MISSING");
+    if (missing && [target isEqualToString:[NSString stringWithUTF8String:missing]]) return nil;
+    if (byID && [target hasPrefix:@"com.apple."]) return target;
     if ([target caseInsensitiveCompare:@"Test"] == NSOrderedSame ||
         [target caseInsensitiveCompare:@"Keynote"] == NSOrderedSame) return @"test.local";
     return nil;
@@ -197,7 +199,14 @@ int ae_command(void *engine, Text environment, Text operation, Text source,
     @autoreleasepool {
         NSMutableDictionary *sessions = (__bridge NSMutableDictionary *)engine;
         NSString *name = decode(environment), *op = decode(operation), *line = decode(source);
-        if (![@[@"APPLEEVENTS", @"KEYNOTE", @"NUMBERS", @"PAGES"] containsObject:name] ||
+        NSString *application = name;
+        BOOL classic = [name hasSuffix:@"CLASSIC"];
+        BOOL studio = [name hasSuffix:@"STUDIO"];
+        if (classic || studio)
+            application = [name substringToIndex:name.length - (classic ? @"CLASSIC".length : @"STUDIO".length)];
+        BOOL generic = [name isEqual:@"APPLEEVENTS"];
+        if ((!generic && ![@[@"KEYNOTE", @"NUMBERS", @"PAGES"] containsObject:application]) ||
+            (!generic && ([op isEqual:@"NAME"] || [op isEqual:@"ID"])) ||
             ![@[@"RUN", @"QUEUE", @"EXECUTE", @"CANCEL", @"NAME", @"ID"] containsObject:op])
             return -30001;
         NSMutableDictionary *state = sessions[name];
@@ -235,12 +244,12 @@ int ae_command(void *engine, Text environment, Text operation, Text source,
                 } else if (queue) state[@"batch"] = batch;
             }
             if (!status && !queue) {
-                if (!bundle && ![name isEqual:@"APPLEEVENTS"]) {
-                    // Creator Studio may claim the same Launch Services name.
-                    // Give the KEYNOTE alias a stable identity on dual installs.
-                    if ([name isEqual:@"KEYNOTE"])
-                        bundle = resolve(@"com.apple.iWork.Keynote", YES);
-                    if (!bundle) bundle = resolve(name.capitalizedString, NO);
+                if (!bundle && !generic) {
+                    // Explicit aliases must never send a command to another edition.
+                    NSString *app = application.capitalizedString;
+                    if (!studio) bundle = resolve([@"com.apple.iWork." stringByAppendingString:app], YES);
+                    if (!bundle && !classic) bundle = resolve([@"com.apple." stringByAppendingString:app], YES);
+                    if (!bundle && !classic && !studio) bundle = resolve(app, NO);
                     if (bundle) state[@"bundle"] = bundle;
                 }
                 if (!bundle || !batch) { error = @"resolve missing or ambiguous target or batch"; status = -30006; }

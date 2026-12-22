@@ -2,11 +2,33 @@
 
 This standalone macOS plugin runs AppleScript commands through Level G
 `ADDRESS`. The same provider handles any installed scriptable application.
-The `KEYNOTE`, `PAGES` and `NUMBERS` environments select their target on
-first execution. When both Keynote editions are installed, KEYNOTE prefers
-`com.apple.iWork.Keynote`. To select Creator Studio explicitly use
-`address appleevents "APPLICATION ID com.apple.Keynote"`. Generic
-display-name selection rejects ambiguous matches. Each environment keeps its own batch and diagnostics.
+Each environment keeps its own target, pending batch, result and diagnostics.
+
+| Automatic | Original iWork edition | Creator Studio |
+| --- | --- | --- |
+| `KEYNOTE` | `KEYNOTECLASSIC` | `KEYNOTESTUDIO` |
+| `PAGES` | `PAGESCLASSIC` | `PAGESSTUDIO` |
+| `NUMBERS` | `NUMBERSCLASSIC` | `NUMBERSSTUDIO` |
+
+Automatic aliases look up the original edition first, then Creator Studio,
+then the application name. Explicit aliases use only their edition's
+bundle ID. If that edition is missing or ambiguous, the command returns
+-30006. Use the same alias throughout a batch and for its diagnostics.
+
+```rexx
+options levelg comments_dash
+total = .string
+address keynotestudio "count documents" output total
+if rc <> 0 then do
+  say addresscall("keynotestudio", "error")
+  return 1
+end
+say addresscall("keynotestudio", "bundleid") total
+```
+
+For example, `KEYNOTECLASSIC` selects `com.apple.iWork.Keynote` and
+`KEYNOTESTUDIO` selects `com.apple.Keynote`. Generic display-name selection
+rejects ambiguous matches.
 
 ## Build and run
 
@@ -108,7 +130,8 @@ and staged configurations. The session test creates independent engine
 instances and verifies worker rejection. No iWork applications are needed.
 
 Enable the following checks only in an interactive macOS session with
-Keynote and Finder available. Keynote verification creates a private
+Finder and both Keynote editions available. Use `-R "^keynote_classic$"` or
+`-R "^keynote_studio$"` to test one installed edition. Each test creates a private
 directory, saves and reopens its deck, reads both titles and the author
 from editable text objects, closes its deck and removes the successful
 fixture. Inspect the reported directory if a run fails.

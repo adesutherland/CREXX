@@ -38,6 +38,17 @@ int main(void) {
         Text bad = {"a\0b",3};
         if (ae_command(first, text("APPLEEVENTS"), text("RUN"), bad, NULL, 0,
                        (Output){(__bridge void *)fields, capture}) != -30002) return 9;
+        // Simulate a Studio-only installation, then a Classic-only one.
+        Output output = {(__bridge void *)fields, capture};
+        setenv("RXAE_TEST_MISSING", "com.apple.iWork.Pages", 1);
+        if (ae_command(first, text("PAGESCLASSIC"), text("RUN"), text("return 1"),
+                       NULL, 0, output) != -30006 || ![fields[0] isEqual:@""]) return 10;
+        if (ae_command(first, text("PAGES"), text("RUN"), text("return 1"),
+                       NULL, 0, output) || ![fields[0] isEqual:@"com.apple.Pages"]) return 11;
+        setenv("RXAE_TEST_MISSING", "com.apple.Numbers", 1);
+        if (ae_command(first, text("NUMBERSSTUDIO"), text("RUN"), text("return 1"),
+                       NULL, 0, output) != -30006 || ![fields[0] isEqual:@""]) return 12;
+        unsetenv("RXAE_TEST_MISSING");
         ae_destroy(first);
         return 0;
     }
