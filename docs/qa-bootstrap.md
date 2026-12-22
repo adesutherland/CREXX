@@ -175,6 +175,11 @@ node scripts/crexx-dev.cjs app-fast --offline --target example_array_formatting_
 node scripts/crexx-dev.cjs lib-dev --offline --target rxfnsg --test '^rxunicode_(casefold_rxas_shape|contract_surface)$'
 ```
 
+To check the rebuilt image with the verified host disassembler, use
+`node scripts/crexx-dev.cjs lib-dev --offline --target rxfnsg --test '^rxfnsg_rxdas_inline_preserve_smoke$'`.
+If you configured this tree before host disassembly was available, run
+`cmake --preset lib-dev` once to update it. Product QA uses its own disassembler.
+
 `--test` replaces the default test selection and fails on an empty match.
 List available tests after configuration with `ctest --test-dir cmake-build-lib -N`.
 For `lib-dev` and `compiler-debug`, `--run-tests` selects the broader
