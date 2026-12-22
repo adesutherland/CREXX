@@ -60,7 +60,7 @@ endif()
 # These are the plugins that are additionally built for macOS
 #
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-#  add_subdirectory(console) probably misses xwindows libs
+    add_subdirectory(appleevents)
 endif()
 
 #

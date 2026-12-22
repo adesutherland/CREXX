@@ -2,7 +2,7 @@
 
 [Getting started with Apple Events](appleevents.md) walks through the first query, batches and editable Keynote presentations.
 
-This standalone macOS plugin runs AppleScript commands through Level G
+This macOS plugin runs AppleScript commands through Level G
 `ADDRESS`. The same provider handles any installed scriptable application.
 Each environment keeps its own target, pending batch, result and diagnostics.
 
@@ -34,27 +34,47 @@ rejects ambiguous matches.
 
 ## Build and run
 
-Use CMake 3.24 or newer, the macOS command line tools and a matching
-cREXX **build tree**. Put its `bin` on PATH. The build uses the sibling
-`generated` headers, this checkout's RXPA headers and the tools on PATH.
-Run these commands from `lib/plugins/appleevents`.
+The main cREXX build includes Apple Events automatically when the target
+system is Darwin (macOS). The normal install includes the Level G module,
+the dynamic provider, its declarations and the static archive for native
+programs. Other targets skip this plugin and its Objective-C requirements.
+
+From the repository root, use your normal build directory in place of
+`build`. The following commands install into a private staging directory.
+
+```sh
+cmake -S . -B build
+cmake --build build -j4
+ctest --test-dir build -R '^rxappleevents_' --output-on-failure
+cmake --install build --prefix "$PWD/build/stage"
+export PATH="$PWD/build/stage/bin:$PATH"
+```
+
+With the installed tools on PATH, run a program in your working directory
+or package it as a native executable.
+
+```sh
+crexx -l rxappleevents_address program.crexx
+crexx -native -l rxappleevents_address program.crexx
+./program
+```
+
+### Standalone development
+
+To build just this plugin against an existing cREXX build tree, put that
+tree's `bin` on PATH. The standalone build needs its sibling `generated`
+headers and this checkout's RXPA headers. From `lib/plugins/appleevents` run
 
 ```sh
 cmake -S . -B build
 cmake --build build -j4
 ctest --test-dir build --output-on-failure
-cmake --install build --prefix "$PWD/build/stage"
-AE_LIB="$PWD/build/stage/bin" ./run.sh tests/smoke.crexx
+./run.sh tests/smoke.crexx
 AE_NATIVE=1 ./run.sh tests/smoke.crexx
 ```
 
-The parent build and driver have no dependency on this directory. Use
-`./run.sh program.crexx [arguments...]` to compile, assemble, link and run
-against the local module. The runner uses `build/run` as its working
-directory. Set `AE_WORK` to an absolute, separate scratch directory for
-a concurrent run. Native mode uses rxcpack, the static provider archive
-and explicit macOS framework flags in run.sh. The installed archive alone
-does not teach the parent driver those flags.
+The standalone runner uses `build/run` as its working directory. Set
+`AE_WORK` to an absolute, separate scratch directory for a concurrent run.
 
 ## Query and create presentations
 
@@ -69,14 +89,14 @@ end
 say "Open presentations" total
 ```
 
-The following commands send real events. Choose an unused absolute path
+From `lib/plugins/appleevents`, the following commands send real events. Choose an unused absolute path
 in a directory you control. The example checks for an existing file or
 directory before sending the batch. This check cannot reserve the path.
 
 ```sh
-./run.sh examples/count.crexx
-./run.sh examples/keynote.crexx "$HOME/Documents/cREXX.key"
-./run.sh examples/loop.crexx
+crexx -l rxappleevents_address examples/count.crexx
+crexx -l rxappleevents_address examples/keynote.crexx -args "$HOME/Documents/cREXX.key"
+crexx -l rxappleevents_address examples/loop.crexx
 ```
 
 The two-slide example keeps the document reference returned by Keynote.
@@ -132,15 +152,15 @@ and staged configurations. The session test creates independent engine
 instances and verifies worker rejection. No iWork applications are needed.
 
 Enable the following checks only in an interactive macOS session with
-Finder and both Keynote editions available. Use `-R "^keynote_classic$"` or
-`-R "^keynote_studio$"` to test one installed edition. Each test creates a private
+Finder and both Keynote editions available. Use `-R "^rxappleevents_keynote_classic$"` or
+`-R "^rxappleevents_keynote_studio$"` to test one installed edition. Each test creates a private
 directory, saves and reopens its deck, reads both titles and the author
 from editable text objects, closes its deck and removes the successful
 fixture. Inspect the reported directory if a run fails.
 
 ```sh
 cmake -S . -B build -DAPPLEEVENTS_LIVE=ON
-ctest --test-dir build -L interactive --output-on-failure
+ctest --test-dir build -R '^rxappleevents_' -L interactive --output-on-failure
 cmake -S . -B build -DAPPLEEVENTS_LIVE=OFF
 ```
 

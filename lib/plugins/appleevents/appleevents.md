@@ -18,35 +18,28 @@ some text to Keynote, make a presentation and check what was saved.
 \index{rxappleevents!building the package}
 
 You need a Mac with Keynote for the exercises. Either the original edition
-or Creator Studio will do. You also need the macOS command line tools,
-CMake 3.24 or later and a built copy of cREXX matching your source tree.
-
-Open Terminal in the top directory of the cREXX source tree. Check that
-the shell can find the tools.
+or Creator Studio will do. Apple Events comes with the normal macOS build
+of cREXX. If you already have that build installed, open Terminal and
+check that the shell can find it.
 
 ```sh
-command -v rxc rxas rxlink rxvm
+command -v crexx
 ```
 
-You should see four paths in the same build's `bin` directory. If any
-are missing, add that directory to your shell's `PATH` before continuing.
-For example, if you built cREXX in a directory called `crexx-build` in
-your home directory, use `export PATH="$HOME/crexx-build/bin:$PATH"`.
-
-Build the Apple Events package separately. Stay in its directory for the
-rest of this chapter.
+You should see a path ending in `bin/crexx`. If you are building from
+source, follow the [build instructions](README.md#build-and-run) first.
+For the exercises, change to `lib/plugins/appleevents` in the source tree
+so you can use the examples supplied with the package.
 
 ```sh
 cd lib/plugins/appleevents
-cmake -S . -B build
-cmake --build build -j4
-./run.sh tests/smoke.crexx
+crexx -l rxappleevents_address tests/smoke.crexx
 ```
 
 Look for `Provider smoke passed`. This checks that cREXX can load the
-package without opening a presentation. The supplied `run.sh` compiles,
-assembles, links and runs your program. You can use it again each time
-you edit a source file.
+package without opening a presentation. The option `-l rxappleevents_address`
+loads the library that understands Apple Events. Keep this option when
+you run your own programs.
 
 ## Ask Keynote a question
 
@@ -55,7 +48,7 @@ you edit a source file.
 \index{RC!checking an Apple Events command}
 
 Save the following program as a plain text file called `howmany.crexx`
-beside `run.sh`.
+in the current directory.
 
 ```rexx
 options levelg comments_dash
@@ -73,7 +66,7 @@ return 0
 Run it from Terminal.
 
 ```sh
-./run.sh howmany.crexx
+crexx -l rxappleevents_address howmany.crexx
 ```
 
 \index{macOS!Automation permissions}
@@ -168,7 +161,7 @@ say reply
 return 0
 ```
 
-Run `./run.sh greeting.crexx`. You should get back
+Run `crexx -l rxappleevents_address greeting.crexx`. You should get back
 `René says "Welcome"`, including the quotation marks. Here `return` inside
 the command sends text back from AppleScript. The last `return 0` ends
 the cREXX program successfully.
@@ -229,7 +222,7 @@ cancel_batch: procedure = .int
   return 1
 ```
 
-Run `./run.sh topics.crexx`. Before you look at the answer, consider
+Run `crexx -l rxappleevents_address topics.crexx`. Before you look at the answer, consider
 what happens when the program assigns a second value to `topic`.
 
 ```text
@@ -260,12 +253,13 @@ Run it with a new filename in a directory you control. The following
 command assumes that your Documents directory exists.
 
 ```sh
-./run.sh examples/keynote.crexx "$HOME/Documents/My first talk.key"
+crexx -l rxappleevents_address examples/keynote.crexx -args \
+  "$HOME/Documents/My first talk.key"
 ```
 
+The `-args` option passes the remaining arguments to your program.
 The shell expands `$HOME` to your home directory. The quotation marks
-keep the spaces in the filename together. Use an absolute path because
-the runner changes its working directory. The example refuses an existing
+keep the spaces in the filename together. The example requires an absolute path. The example refuses an existing
 file or directory. Pick a fresh name for each run.
 
 Look for `Slides saved 2`. The example leaves the new presentation open.
@@ -294,7 +288,8 @@ To check the saved file automatically, run the example again with a fresh
 path and the optional verification argument.
 
 ```sh
-./run.sh examples/keynote.crexx "$HOME/Documents/Checked talk.key" --verify
+crexx -l rxappleevents_address examples/keynote.crexx -args \
+  "$HOME/Documents/Checked talk.key" --verify
 ```
 
 This time the program closes its new presentation, reopens it, reads both
@@ -305,7 +300,7 @@ closes the verified presentation. The saved file remains on disk.
 
 \index{Keynote!generating slides in a loop}
 
-Run `./run.sh examples/loop.crexx`. The [loop example](examples/loop.crexx)
+Run `crexx -l rxappleevents_address examples/loop.crexx`. The [loop example](examples/loop.crexx)
 leaves a new, unsaved presentation open. Its five titles come from this
 line inside a cREXX loop.
 
@@ -332,7 +327,7 @@ the slide count.
 Use the general `APPLEEVENTS` environment for an application without a
 built-in alias. The first command selects the application. Later commands
 use that selection until you change it. Save this example as `finder.crexx`
-and run `./run.sh finder.crexx`.
+and run `crexx -l rxappleevents_address finder.crexx`.
 
 ```rexx
 options levelg comments_dash
