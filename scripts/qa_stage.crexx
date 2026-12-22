@@ -966,6 +966,14 @@ compose_stage_opts: procedure = .int
   if qa_common..array_contains(out_present, 'toolchain-g0') = 1 then do
     call arrayappend layers, 'toolchain-g0'
     g0_root = qa_common..join_path(packages_dir, 'toolchain-g0')
+    if rxfs..pathkind(qa_common..join_path(g0_root, 'L1/llsyntax.rxas')) <> 1 then do
+      err_msg = 'missing L1/llsyntax.rxas in toolchain-g0'
+      return 1
+    end
+    if rxfs..pathkind(qa_common..join_path(g0_root, 'L2/llsyntax.rxas')) <> 1 then do
+      err_msg = 'missing L2/llsyntax.rxas in toolchain-g0'
+      return 1
+    end
     if rxhash..sha256filehex(qa_common..join_path(g0_root, 'L1/llsyntax.rxas')) \== ,
        rxhash..sha256filehex(qa_common..join_path(g0_root, 'L2/llsyntax.rxas')) then do
       err_msg = 'Level L generator failed to converge'
@@ -1054,7 +1062,11 @@ compose_stage_opts: procedure = .int
       fsrc = qa_common..join_path(lroot, frel)
       exp_own = host_kind(frel)
       valid_own = (exp_own == layers[i] | (layers[i] == 'toolchain-g0' & exp_own == 'libraries'))
-      if left(frel, 4) \== 'bin/' | rxfs..pathkind(fsrc) <> 1 | valid_own = 0 | rxhash..sha256filehex(fsrc) \== fsha then do
+      if left(frel, 4) \== 'bin/' | rxfs..pathkind(fsrc) <> 1 | valid_own = 0 then do
+        err_msg = 'invalid bootstrap entry ' || frel
+        return 1
+      end
+      if rxhash..sha256filehex(fsrc) \== fsha then do
         err_msg = 'invalid bootstrap entry ' || frel
         return 1
       end

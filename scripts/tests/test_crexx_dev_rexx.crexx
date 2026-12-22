@@ -1,0 +1,286 @@
+/*
+ * Pure Level B Rexx regression suite for M6.3 `crexx_dev.crexx` + `qa_ninja_audit.crexx`.
+ *
+ * Verifies:
+ *   1. Zero-touch `--plan` previews across `fetch-tools`, `docs`, `app-fast`,
+ *      `lib-dev`, `compiler-debug`, `refresh`, and `clean` (no files created).
+ *   2. Synthetic FORMAT=1 -> FORMAT=1 (`current`) + FORMAT=4 (`current-stage1`)
+ *      host cache staging, MinGW `.dll` preservation, and SHA-256 tamper rejection.
+ *   3. Offline refusal when host cache is missing (no surprise compiler rebuild)
+ *      and offline reuse when verified host cache is present.
+ *   4. Ninja `.ninja_log` & `build.ninja` action classification (`qa_ninja_audit`)
+ *      and compiler/Stage-0 command violation detection.
+ *   5. Managed directory `clean` guardrails.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_ninja_audit
+
+assert_true: procedure = .int
+  arg cond = .int, label = .string, expose pass_cnt = .int, expose fail_cnt = .int
+  if cond = 1 then do
+    pass_cnt = pass_cnt + 1
+    return 0
+  end
+  fail_cnt = fail_cnt + 1
+  call qa_common..write_stderr 'FAIL: ' || label
+  return 1
+
+run_crexx_dev: procedure = .int
+  arg vm_bin = .string, main_rxbin = .string, audit_rxbin = .string, stage_rxbin = .string, ,
+      exch_rxbin = .string, pkg_rxbin = .string, fix_rxbin = .string, plan_rxbin = .string, ,
+      comm_rxbin = .string, lib_rxbin = .string, fs_plug = .string, hash_plug = .string, ,
+      user_args = .string[], expose out_str = .string, expose err_str = .string
+  vargs = .string[]
+  vargs[1] = '--no-autoload'
+  vargs[2] = main_rxbin
+  vargs[3] = audit_rxbin
+  vargs[4] = stage_rxbin
+  vargs[5] = exch_rxbin
+  vargs[6] = pkg_rxbin
+  vargs[7] = fix_rxbin
+  vargs[8] = plan_rxbin
+  vargs[9] = comm_rxbin
+  vargs[10] = lib_rxbin
+  vargs[11] = fs_plug
+  vargs[12] = hash_plug
+  vargs[13] = '-a'
+  i = .int
+  do i = 1 to user_args[0]
+    vargs[13 + i] = user_args[i]
+  end
+  out_str = ''
+  err_str = ''
+  return qa_common..run_tool_capture(vm_bin, vargs, out_str, err_str)
+
+build_synthetic_bootstrap: procedure = .int
+  arg repo_root = .string, work_dir = .string, extra_dll = .string, expose bundle_dir = .string
+  bundle_dir = qa_common..join_path(work_dir, 'boot-src')
+  if qa_common..mkdir_p(bundle_dir) <> 0 then return 1
+
+  /* Probe exact current host contract via CMake */
+  ver_core = '1.0.0'
+  vraw = strip(qa_common..read_text_file(qa_common..join_path(repo_root, 'VERSION')))
+  vraw = changestr('0a'x, vraw, '')
+  dp = pos('-', vraw); pp = pos('+', vraw); cp = 0
+  if dp > 0 then cp = dp
+  if pp > 0 & (cp = 0 | pp < cp) then cp = pp
+  if cp > 1 then ver_core = left(vraw, cp - 1)
+  else if vraw \== '' then ver_core = vraw
+
+  msg_dir = qa_common..join_path(repo_root, 'messages')
+  mentries = .string[]; mfiles = .string[]
+  mcnt = rxfs..listdir(msg_dir, mentries)
+  i = .int
+  do i = 1 to mcnt
+    if length(mentries[i]) > 4 & right(mentries[i], 4) == '.msg' then call arrayappend mfiles, mentries[i]
+  end
+  call qa_common..sort_strings mfiles
+  cat_list = ''
+  do i = 1 to mfiles[0]
+    fm = qa_common..to_slash(qa_common..join_path(msg_dir, mfiles[i]))
+    if cat_list == '' then cat_list = fm
+    else cat_list = cat_list || ';' || fm
+  end
+
+  threaded = 'ON'
+  if rxfs..windows() = 1 & strip(getenv('MSYSTEM')) == '' then threaded = 'OFF'
+  probe_src = qa_common..join_path(work_dir, 'probe-src')
+  probe_bin = qa_common..join_path(work_dir, 'probe-bin')
+  root_slash = qa_common..to_slash(rxfs..abspath(repo_root))
+  nl = '0a'x
+  csrc = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+         'project(p C)' || nl || ,
+         'set(CREXX_VERSION_CORE [[' || ver_core || ']])' || nl || ,
+         'set(CREXX_THREADED_VM_SUPPORTED ' || threaded || ')' || nl || ,
+         'set(CREXX_MESSAGE_CATALOGS [[' || cat_list || ']])' || nl || ,
+         'set(CMAKE_SOURCE_DIR [[' || root_slash || ']])' || nl || ,
+         'include([[' || root_slash || '/cmake/CrexxRxasCatalog.cmake]])' || nl || ,
+         'include([[' || root_slash || '/cmake/CrexxBootstrapManifest.cmake]])' || nl || ,
+         'include([[' || root_slash || '/cmake/CrexxToolDependencies.cmake]])' || nl || ,
+         'include([[' || root_slash || '/cmake/CrexxBootstrap.cmake]])' || nl || ,
+         '_crexx_bootstrap_inventory(OFF)' || nl || ,
+         'file(WRITE "${CMAKE_BINARY_DIR}/header.txt" "${_bootstrap_header}")' || nl || ,
+         'file(WRITE "${CMAKE_BINARY_DIR}/files.txt" "${_bootstrap_files}")' || nl
+  if qa_common..write_text_file(qa_common..join_path(probe_src, 'CMakeLists.txt'), csrc) <> 0 then return 1
+  cargs = .string[]
+  cargs[1] = '-S'; cargs[2] = probe_src; cargs[3] = '-B'; cargs[4] = probe_bin; cargs[5] = '-G'; cargs[6] = 'Ninja'
+  co = ''; ce = ''
+  if qa_common..run_tool_capture('cmake', cargs, co, ce) <> 0 then return 1
+
+  h_raw = qa_common..read_text_file(qa_common..join_path(probe_bin, 'header.txt'))
+  f_raw = qa_common..read_text_file(qa_common..join_path(probe_bin, 'files.txt'))
+
+  hdrs = .string[]; files = .string[]
+  cur = 1; hlen = length(h_raw); semi = 0; part = ''
+  do while cur <= hlen
+    semi = pos(';', h_raw, cur)
+    if semi = 0 then do; part = substr(h_raw, cur); cur = hlen + 1; end
+    else do; part = substr(h_raw, cur, semi - cur); cur = semi + 1; end
+    if part \== '' then call arrayappend hdrs, part
+  end
+  cur = 1; flen = length(f_raw)
+  do while cur <= flen
+    semi = pos(';', f_raw, cur)
+    if semi = 0 then do; part = substr(f_raw, cur); cur = flen + 1; end
+    else do; part = substr(f_raw, cur, semi - cur); cur = semi + 1; end
+    if part \== '' then call arrayappend files, part
+  end
+  if extra_dll \== '' then call arrayappend files, extra_dll
+  call qa_common..sort_strings files
+
+  mtxt = ''
+  do i = 1 to hdrs[0]
+    mtxt = mtxt || hdrs[i] || nl
+  end
+  rel = ''; dst = ''; sha = ''
+  do i = 1 to files[0]
+    rel = files[i]
+    dst = qa_common..join_path(bundle_dir, rel)
+    if qa_common..write_text_file(dst, 'synthetic-payload-' || rel || nl) <> 0 then return 1
+    sha = rxhash..sha256filehex(dst)
+    mtxt = mtxt || 'SHA256=' || sha || '  ' || rel || nl
+  end
+  if qa_common..write_text_file(qa_common..join_path(bundle_dir, 'bootstrap.manifest'), mtxt) <> 0 then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 13 then do
+    call qa_common..write_stderr 'usage: test_crexx_dev_rexx <repo> <vm> <crexx_dev> <audit> <stage> <exchange> <pkg> <fix> <plan> <common> <lib> <fs> <hash>'
+    return 1
+  end
+  repo_root = argv[1]
+  vm_bin = argv[2]
+  main_rx = argv[3]
+  audit_rx = argv[4]
+  stage_rx = argv[5]
+  exch_rx = argv[6]
+  pkg_rx = argv[7]
+  fix_rx = argv[8]
+  plan_rx = argv[9]
+  comm_rx = argv[10]
+  lib_rx = argv[11]
+  fs_plug = argv[12]
+  hash_plug = argv[13]
+
+  sys_tmp = strip(getenv('RUNNER_TEMP'))
+  if sys_tmp == '' then sys_tmp = strip(getenv('TMPDIR'))
+  if sys_tmp == '' then sys_tmp = strip(getenv('TEMP'))
+  if sys_tmp == '' then sys_tmp = '/tmp'
+  tmp_parent = qa_common..physical_dir_path(sys_tmp)
+  ws = qa_common..join_path(tmp_parent, 'test-crexx-dev-rexx-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(ws) <> 0 then return 1
+
+  pass_cnt = 0
+  fail_cnt = 0
+  ignored = 0
+  nl = '0a'x
+
+  cache_dir = qa_common..join_path(ws, 'host-cache')
+  app_bld = qa_common..join_path(ws, 'app-bld')
+  comp_bld = qa_common..join_path(ws, 'comp-bld')
+
+  /* 1. Zero-touch `--plan` preview before cache exists */
+  uargs = .string[]
+  uargs[1] = 'app-fast'; uargs[2] = '--plan'; uargs[3] = '--json'
+  uargs[4] = '--root'; uargs[5] = repo_root
+  uargs[6] = '--cache-dir'; uargs[7] = cache_dir
+  uargs[8] = '--build-dir'; uargs[9] = app_bld
+  sout = ''; serr = ''
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  ignored = assert_true(rc = 0, 'app-fast --plan exits 0', pass_cnt, fail_cnt)
+  pdoc = .rxjson..jsondocument(sout)
+  ignored = assert_true(pdoc.valid() = 1, 'app-fast --plan emits valid JSON', pass_cnt, fail_cnt)
+  ignored = assert_true(pdoc.get('sections.downloadsAndHostTools.state') == 'MISSING_CACHE', 'app-fast --plan reports MISSING_CACHE', pass_cnt, fail_cnt)
+  ignored = assert_true(rxfs..pathkind(cache_dir) = 0 & rxfs..pathkind(app_bld) = 0, 'app-fast --plan leaves cache and build dirs untouched', pass_cnt, fail_cnt)
+
+  /* 2. Target list preservation on compiler-debug --plan */
+  call arraydrop uargs
+  uargs[1] = 'compiler-debug'; uargs[2] = '--target'; uargs[3] = 'rxc'; uargs[4] = 'rxas'; uargs[5] = 'rxlink'
+  uargs[6] = '--plan'; uargs[7] = '--json'; uargs[8] = '--root'; uargs[9] = repo_root; uargs[10] = '--build-dir'; uargs[11] = comp_bld
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  cdoc = .rxjson..jsondocument(sout)
+  ignored = assert_true(rc = 0 & cdoc.valid() = 1 & cdoc.count('sections.cmakeAndNinjaTargets.targets') = 3, 'compiler-debug --plan retains all 3 targets', pass_cnt, fail_cnt)
+  ignored = assert_true(rxfs..pathkind(comp_bld) = 0, 'compiler-debug --plan leaves build dir untouched', pass_cnt, fail_cnt)
+
+  /* 3. Offline refusal without surprise compiler build when cache is missing */
+  call arraydrop uargs
+  uargs[1] = 'app-fast'; uargs[2] = '--offline'; uargs[3] = '--root'; uargs[4] = repo_root
+  uargs[5] = '--cache-dir'; uargs[6] = cache_dir; uargs[7] = '--build-dir'; uargs[8] = app_bld
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  ignored = assert_true(rc <> 0 & pos('Verified host tools missing', serr) > 0, 'app-fast refuses missing host cache without surprise build', pass_cnt, fail_cnt)
+
+  /* 4. Stage synthetic FORMAT=1 host prefix -> FORMAT=1 (current) + FORMAT=4 (current-stage1) + tamper rejection */
+  bundle_dir = ''
+  ignored = assert_true(build_synthetic_bootstrap(repo_root, ws, '', bundle_dir) = 0, 'built synthetic FORMAT=1 bootstrap prefix', pass_cnt, fail_cnt)
+  call arraydrop uargs
+  uargs[1] = 'fetch-tools'; uargs[2] = '--from-bootstrap'; uargs[3] = bundle_dir; uargs[4] = '--no-smoke-exec'
+  uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = cache_dir
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  fdoc = .rxjson..jsondocument(sout)
+  ignored = assert_true(rc = 0 & fdoc.valid() = 1, 'fetch-tools --from-bootstrap succeeds', pass_cnt, fail_cnt)
+  ignored = assert_true(rxfs..isfile(qa_common..join_path(cache_dir, 'current/bin/library.rxbin')) = 1, 'FORMAT=1 current retains library.rxbin', pass_cnt, fail_cnt)
+  ignored = assert_true(rxfs..pathkind(qa_common..join_path(cache_dir, 'current-stage1/bin/library.rxbin')) = 0, 'FORMAT=4 current-stage1 omits library.rxbin for lib-dev isolation', pass_cnt, fail_cnt)
+
+  /* Verify --plan now reports VERIFIED_HIT and offline fetch-tools reuses cache */
+  call arraydrop uargs
+  uargs[1] = 'lib-dev'; uargs[2] = '--plan'; uargs[3] = '--json'; uargs[4] = '--offline'
+  uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = cache_dir
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  ldoc = .rxjson..jsondocument(sout)
+  ignored = assert_true(rc = 0 & ldoc.get('sections.downloadsAndHostTools.state') == 'VERIFIED_HIT' & ldoc.get('sections.downloadsAndHostTools.format') == 'FORMAT=4', 'lib-dev --plan reports FORMAT=4 VERIFIED_HIT', pass_cnt, fail_cnt)
+
+  /* Corrupt a byte in bundle_dir and verify SHA-256 mismatch rejection */
+  ignored = qa_common..write_text_file(qa_common..join_path(bundle_dir, 'bin/library.rxbin'), 'tampered-bytes' || nl)
+  call arraydrop uargs
+  uargs[1] = 'fetch-tools'; uargs[2] = '--from-bootstrap'; uargs[3] = bundle_dir; uargs[4] = '--no-smoke-exec'
+  uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = qa_common..join_path(ws, 'bad-cache')
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  ignored = assert_true(rc <> 0 & pos('SHA-256 mismatch', serr) > 0, 'tampered bootstrap file rejected with SHA-256 mismatch', pass_cnt, fail_cnt)
+
+  /* 5. Direct unit check of qa_ninja_audit classification */
+  nbld = qa_common..join_path(ws, 'ninja-unit')
+  ignored = qa_common..mkdir_p(nbld)
+  nfile = 'rule C_COMPILER__foo' || nl || '  command = cc -c $in -o $out' || nl || ,
+          'rule CUSTOM_COMMAND' || nl || '  command = $COMMAND' || nl || ,
+          'build a.o: C_COMPILER__foo a.c' || nl || ,
+          'build b.rxbin: CUSTOM_COMMAND b.crexx' || nl || ,
+          '  COMMAND = /host/bin/rxc -o b b.crexx' || nl || ,
+          'build c.rxbin: CUSTOM_COMMAND b.rxbin' || nl || ,
+          '  COMMAND = cmake -E copy_if_different b.rxbin c.rxbin' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(nbld, 'build.ninja'), nfile)
+  tab = '09'x
+  nlog = '# ninja log v5' || nl || ,
+         '0' || tab || '10' || tab || '1' || tab || 'a.o' || tab || 'aaa' || nl || ,
+         '10' || tab || '20' || tab || '1' || tab || 'b.rxbin' || tab || 'bbb' || nl || ,
+         '20' || tab || '30' || tab || '1' || tab || 'c.rxbin' || tab || 'ccc' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(nbld, '.ninja_log'), nlog)
+  louts = .string[]
+  call qa_ninja_audit..read_ninja_log_outputs nbld, louts
+  cc = 0; ca = 0; cl = 0; cb = 0; ccp = 0
+  call qa_ninja_audit..classify_executed_outputs nbld, louts, cc, ca, cl, cb, ccp
+  ignored = assert_true(cc = 1 & ca = 0 & cl = 0 & cb = 1 & ccp = 1, 'qa_ninja_audit classifies compile, bytecode, and copy edges', pass_cnt, fail_cnt)
+
+  /* 6. Managed clean check in isolated fake repo root */
+  fake_repo = qa_common..join_path(ws, 'fake-repo')
+  ignored = qa_common..mkdir_p(qa_common..join_path(fake_repo, 'cmake-build-app'))
+  ignored = qa_common..write_text_file(qa_common..join_path(fake_repo, 'VERSION'), '1.0.0' || nl)
+  call arraydrop uargs
+  uargs[1] = 'clean'; uargs[2] = 'app-fast'; uargs[3] = '--root'; uargs[4] = fake_repo
+  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  ignored = assert_true(rc = 0 & rxfs..pathkind(qa_common..join_path(fake_repo, 'cmake-build-app')) = 0, 'clean app-fast removes only managed build dir', pass_cnt, fail_cnt)
+
+  rm_rc = qa_common..remove_tree_verified(tmp_parent, ws)
+  ignored = assert_true(rm_rc = 0, 'cleaned temporary test workspace', pass_cnt, fail_cnt)
+
+  if fail_cnt > 0 then do
+    say 'CREXX_DEV_REXX_TEST|FAIL|' || pass_cnt || '|' || fail_cnt
+    return 1
+  end
+  say 'CREXX_DEV_REXX_TEST|PASS|' || pass_cnt
+  return 0

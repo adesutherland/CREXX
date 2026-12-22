@@ -7,7 +7,7 @@
  * Zero Certified Exit (`rxcexits`), Node.js, Python, or shell dependency.
  */
 options levelb
-namespace qa_common expose write_stderr to_slash to_native_path is_windows_path strip_trailing_slash join_path base_name dir_name stem_name norm_path physical_dir_path rel_path is_subpath mkdir_p copy_file_excl copy_file_overwrite remove_tree_verified list_tree_files detect_local_profile default_ctest_jobs default_build_jobs run_tool_capture run_tool_inherit run_tool_stdin read_text_file write_text_file split_lines split_nul sort_strings array_contains json_get_string
+namespace qa_common expose write_stderr to_slash to_native_path is_windows_path strip_trailing_slash join_path base_name dir_name stem_name norm_path physical_dir_path rel_path is_subpath mkdir_p copy_file_excl copy_file_overwrite remove_tree_verified list_tree_files detect_local_profile default_ctest_jobs default_build_jobs run_tool_capture run_tool_capture_lines run_tool_inherit run_tool_stdin read_text_file read_lines_file write_text_file split_lines split_nul sort_strings array_contains bsearch_contains json_get_string
 import rxfnsb
 import rxjson
 import _rxsysb
@@ -263,21 +263,29 @@ remove_tree_verified: procedure = .int
 
 sort_strings: procedure = .void
   arg expose items = .string[]
-  n = items[0]
-  if n <= 1 then return
-  i = .int
-  j = .int
-  do i = 2 to n
-    key = items[i]
-    j = i - 1
-    do while j >= 1
-      if items[j] <= key then leave
-      items[j + 1] = items[j]
-      j = j - 1
-    end
-    items[j + 1] = key
-  end
+  if items[0] <= 1 then return
+  ignored = arraysort(items)
   return
+
+bsearch_contains: procedure = .int
+  arg items = .string[], needle = .string
+  lo = 1
+  hi = items[0]
+  sum = 0
+  mid = 0
+  v = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    v = items[mid]
+    if v == needle then return 1
+    is_lt = 0
+    assembler slt is_lt,v,needle
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  return 0
 
 array_contains: procedure = .int
   arg items = .string[], needle = .string
@@ -342,6 +350,24 @@ run_tool_capture: procedure = .int
     return 127
   end
   stdout_text = out_buf
+  stderr_text = err_buf
+  return rc
+
+run_tool_capture_lines: procedure = .int
+  arg exe = .string, argv = .string[], expose out_lines = .string[], expose stderr_text = .string, cwd = ''
+  call arraydrop out_lines
+  stderr_text = ''
+  err_buf = ''
+  out_redir = _rxsysb.._redir2array(reference out_lines)
+  err_redir = _rxsysb.._redir2string(reference err_buf)
+  in_redir = _rxsysb.._noredir()
+  rc = .int
+  do
+    if cwd == '' then rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir)
+    else rc = _rxsysb..processrun(exe, argv, in_redir, out_redir, err_redir, cwd)
+  on signal channel_error
+    return 127
+  end
   stderr_text = err_buf
   return rc
 
@@ -420,6 +446,28 @@ read_text_file: procedure = .string
   raw = readbinary(p) as .string
   return changestr('0d0a'x, raw, '0a'x)
 
+read_lines_file: procedure = .int
+  arg p = .string, expose lines_out = .string[]
+  call arraydrop lines_out
+  fileid = 0
+  rmode = 'r'
+  assembler fopen fileid,p,rmode
+  if fileid = 0 then return -4
+  eof = 0
+  idx = 0
+  line = ''
+  do while eof = 0
+    line = ''
+    assembler freadline line,fileid
+    assembler feof eof,fileid
+    if eof > 0 & line == '' then leave
+    idx = idx + 1
+    lines_out[idx] = line
+  end
+  close_rc = 0
+  assembler fclose close_rc,fileid
+  return close_rc
+
 write_text_file: procedure = .int
   arg p = .string, content = .string
   if mkdir_p(dir_name(p)) <> 0 then return -8
@@ -427,64 +475,116 @@ write_text_file: procedure = .int
   if written < 0 then return -8
   return 0
 
+/* O(N) byte-sliced line splitter avoiding O(N^2) UTF-8 codepoint scans on large buffers */
 split_lines: procedure = .void
   arg text = .string, expose lines_out = .string[]
   call arraydrop lines_out
-  norm = changestr('0d0a'x, text, '0a'x)
-  norm = changestr('0d'x, norm, '0a'x)
-  total = length(norm)
-  if total = 0 then return
-  if right(norm, 1) == '0a'x then do
-    norm = left(norm, total - 1)
-    total = total - 1
+  raw = text as .binary
+  byte_count = 0
+  assembler blen byte_count,raw
+  if byte_count = 0 then return
+
+  last_b = 0
+  prev_b = 0
+  last_off = byte_count - 1
+  assembler getbyte last_b,raw,last_off
+  if last_b = 10 then do
+    byte_count = byte_count - 1
+    if byte_count > 0 then do
+      last_off = byte_count - 1
+      assembler getbyte prev_b,raw,last_off
+      if prev_b = 13 then byte_count = byte_count - 1
+    end
   end
-  if total = 0 then do
+  else if last_b = 13 then do
+    byte_count = byte_count - 1
+  end
+
+  if byte_count = 0 then do
     lines_out[1] = ''
     return
   end
-  cur = 1
+
+  start = 0
+  offset = 0
   idx = 0
-  do forever
-    nl = pos('0a'x, norm, cur)
-    idx = idx + 1
-    if nl = 0 then do
-      lines_out[idx] = substr(norm, cur)
-      leave
-    end
-    lines_out[idx] = substr(norm, cur, nl - cur)
-    cur = nl + 1
-    if cur > total then do
+  cur_b = 0
+  next_b = 0
+  next_off = 0
+  seg_len = 0
+  seg_bin = .binary
+  do while offset < byte_count
+    cur_b = 0
+    assembler getbyte cur_b,raw,offset
+    if cur_b = 10 | cur_b = 13 then do
       idx = idx + 1
-      lines_out[idx] = ''
-      leave
+      seg_len = offset - start
+      if seg_len > 0 then do
+        assembler bslice seg_bin,raw,start,seg_len
+        lines_out[idx] = seg_bin as .string
+      end
+      else do
+        lines_out[idx] = ''
+      end
+      if cur_b = 13 & offset + 1 < byte_count then do
+        next_off = offset + 1
+        next_b = 0
+        assembler getbyte next_b,raw,next_off
+        if next_b = 10 then offset = offset + 1
+      end
+      offset = offset + 1
+      start = offset
+      if start = byte_count then do
+        idx = idx + 1
+        lines_out[idx] = ''
+        leave
+      end
     end
+    else do
+      offset = offset + 1
+    end
+  end
+  if start < byte_count then do
+    idx = idx + 1
+    seg_len = byte_count - start
+    assembler bslice seg_bin,raw,start,seg_len
+    lines_out[idx] = seg_bin as .string
   end
   return
 
+/* O(N) byte-sliced NUL splitter */
 split_nul: procedure = .void
   arg text = .string, expose items_out = .string[]
   call arraydrop items_out
-  total = length(text)
-  if total = 0 then return
-  cur = 1
+  raw = text as .binary
+  byte_count = 0
+  assembler blen byte_count,raw
+  if byte_count = 0 then return
+  start = 0
+  offset = 0
   idx = 0
-  part = ''
-  do while cur <= total
-    nul_pos = pos('00'x, text, cur)
-    if nul_pos = 0 then do
-      part = substr(text, cur)
-      if part \== '' then do
+  cur_b = 0
+  seg_len = 0
+  seg_bin = .binary
+  do while offset < byte_count
+    cur_b = 0
+    assembler getbyte cur_b,raw,offset
+    if cur_b = 0 then do
+      seg_len = offset - start
+      if seg_len > 0 then do
+        assembler bslice seg_bin,raw,start,seg_len
         idx = idx + 1
-        items_out[idx] = part
+        items_out[idx] = seg_bin as .string
       end
-      leave
+      start = offset + 1
     end
-    part = substr(text, cur, nul_pos - cur)
-    if part \== '' then do
-      idx = idx + 1
-      items_out[idx] = part
-    end
-    cur = nul_pos + 1
+    offset = offset + 1
+  end
+  if start < byte_count then do
+    seg_len = byte_count - start
+    assembler bslice seg_bin,raw,start,seg_len
+    idx = idx + 1
+    items_out[idx] = seg_bin as .string
   end
   return
 

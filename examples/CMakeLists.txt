@@ -36,6 +36,9 @@ add_dependencies(crexx-examples
         example_pprint_exit_artifacts
         example_franz_lotto_artifacts
         example_text_inspector_artifacts)
+if(CREXX_ENABLE_SPACE_CAMPAIGN_TESTS AND TARGET example_ui_space_campaign)
+    add_dependencies(crexx-examples example_ui_space_campaign)
+endif()
 
 if(BUILD_TESTING)
     add_custom_target(qa-prep-examples)
@@ -48,6 +51,9 @@ if(BUILD_TESTING)
             example_pprint_exit_artifacts
             example_franz_lotto_artifacts
             example_text_inspector_artifacts)
+    if(CREXX_ENABLE_SPACE_CAMPAIGN_TESTS AND TARGET example_ui_space_campaign)
+        add_dependencies(qa-prep-examples example_ui_space_campaign)
+    endif()
 endif()
 
 # Install source demonstrations alongside their category documentation. Built

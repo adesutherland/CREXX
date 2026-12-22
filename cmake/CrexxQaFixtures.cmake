@@ -365,6 +365,10 @@ function(crexx_add_fixture_command)
             "$<TARGET_FILE:_hash>"
             -a copy --build-dir "${CMAKE_BINARY_DIR}" --files ${_files})
         list(APPEND _depends rxbvm library-unlinked "${_qfv_copy_lib}" fs _hash)
+    elseif(NOT EXISTS "${CMAKE_SOURCE_DIR}/interpreter/CMakeLists.txt")
+        # Isolated synthetic CMake macro graph tests (project(... NONE)) emit
+        # Ninja dependency edges without configuring interpreter/CMakeLists.txt.
+        set(_qfv_copy_cmd "${CMAKE_COMMAND}" -E true)
     else()
         message(FATAL_ERROR "Cannot resolve Rexx VM runtime for checked QA fixture copy")
     endif()
@@ -440,6 +444,9 @@ function(crexx_finalize_qa_fixtures)
     set(_qfv_exchange_rxbin "${_qfv_dir}/qa_package_exchange.rxbin")
     set(_qfv_stage_rxbin "${_qfv_dir}/qa_stage.rxbin")
     set(_qfv_exchange_stage_test_rxbin "${_qfv_dir}/test_qa_exchange_stage_rexx.rxbin")
+    set(_qfv_ninja_audit_rxbin "${_qfv_dir}/qa_ninja_audit.rxbin")
+    set(_qfv_crexx_dev_rxbin "${_qfv_dir}/crexx_dev.rxbin")
+    set(_qfv_crexx_dev_test_rxbin "${_qfv_dir}/test_crexx_dev_rexx.rxbin")
 
     if(BUILD_TESTING OR CREXX_QA_FIXTURE_TREE)
         set(_qfv_vm "")
@@ -735,6 +742,44 @@ function(crexx_finalize_qa_fixtures)
             add_custom_target(crexx_qa_exchange_stage_rexx_test_bin
                 DEPENDS "${_qfv_package_rxbin}" "${_qfv_exchange_rxbin}" "${_qfv_stage_rxbin}"
                         "${_qfv_exchange_stage_test_rxbin}" crexx_qa_fixtures_tool_bin)
+
+            add_custom_command(
+                OUTPUT "${_qfv_ninja_audit_rxbin}" "${_qfv_crexx_dev_rxbin}" "${_qfv_crexx_dev_test_rxbin}"
+                BYPRODUCTS
+                    "${_qfv_dir}/qa_ninja_audit.rxas"
+                    "${_qfv_dir}/crexx_dev.rxas"
+                    "${_qfv_dir}/test_crexx_dev_rexx.rxas"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxc}" -x --no-exe-import
+                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
+                        -o qa_ninja_audit "${CMAKE_SOURCE_DIR}/scripts/lib/qa_ninja_audit.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxas}" -o qa_ninja_audit qa_ninja_audit
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxc}" -x --no-exe-import
+                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
+                        -o crexx_dev "${CMAKE_SOURCE_DIR}/scripts/crexx_dev.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxas}" -o crexx_dev crexx_dev
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxc}" -x --no-exe-import
+                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
+                        -o test_crexx_dev_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_crexx_dev_rexx.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxas}" -o test_crexx_dev_rexx test_crexx_dev_rexx
+                DEPENDS crexx_qa_exchange_stage_rexx_test_bin
+                        "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_fixtures_rxbin}"
+                        "${_qfv_package_rxbin}" "${_qfv_exchange_rxbin}" "${_qfv_stage_rxbin}"
+                        "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
+                        ${_qfv_deps}
+                        "${CMAKE_SOURCE_DIR}/scripts/lib/qa_ninja_audit.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/crexx_dev.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/tests/test_crexx_dev_rexx.crexx"
+                COMMENT "Compiling pure-Rexx crexx-dev laptop orchestrator and regression suite"
+                VERBATIM)
+            add_custom_target(crexx_dev_rexx_test_bin
+                DEPENDS "${_qfv_ninja_audit_rxbin}" "${_qfv_crexx_dev_rxbin}"
+                        "${_qfv_crexx_dev_test_rxbin}" crexx_qa_exchange_stage_rexx_test_bin)
 
             set(_qfv_rxcpack "")
             set(_qfv_rxcpack_dep "")
@@ -1065,6 +1110,30 @@ function(crexx_finalize_qa_fixtures)
                 PASS_REGULAR_EXPRESSION "QA_EXCHANGE_STAGE_REXX_TEST[|]PASS"
                 FIXTURES_REQUIRED qa-fixture-integrity
                 CREXX_PREP_TARGETS "${_qfv_exstage_prep}"
+                RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx")
+        endif()
+        if(TARGET crexx_dev_rexx_test_bin)
+            foreach(_qa_tier_prep IN ITEMS qa-prep-essential qa-prep-smoke qa-prep-nightly qa-prep-comprehensive)
+                if(TARGET ${_qa_tier_prep})
+                    add_dependencies(${_qa_tier_prep} crexx_dev_rexx_test_bin)
+                endif()
+            endforeach()
+            add_test(NAME crexx_dev_rexx
+                COMMAND "${_qfv_vm}" --no-autoload
+                    "${_qfv_crexx_dev_test_rxbin}"
+                    "${_qfv_ninja_audit_rxbin}"
+                    "${_qfv_common_rxbin}"
+                    "${_qfv_lib_rxbin}"
+                    "${_qfv_fs_plugin}"
+                    "${_qfv_hash_plugin}"
+                    -a "${CMAKE_SOURCE_DIR}" "${_qfv_vm}" "${_qfv_crexx_dev_rxbin}"
+                       "${_qfv_ninja_audit_rxbin}" "${_qfv_stage_rxbin}" "${_qfv_exchange_rxbin}"
+                       "${_qfv_package_rxbin}" "${_qfv_fixtures_rxbin}" "${_qfv_plan_rxbin}"
+                       "${_qfv_common_rxbin}" "${_qfv_lib_rxbin}" "${_qfv_fs_plugin}" "${_qfv_hash_plugin}")
+            set_tests_properties(crexx_dev_rexx PROPERTIES
+                PASS_REGULAR_EXPRESSION "CREXX_DEV_REXX_TEST[|]PASS"
+                FIXTURES_REQUIRED qa-fixture-integrity
+                CREXX_PREP_TARGETS "crexx_dev_rexx_test_bin"
                 RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx")
         endif()
     endif()

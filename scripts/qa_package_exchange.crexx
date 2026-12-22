@@ -13,7 +13,7 @@
  *     with zero tokens, Authorization headers, or passwords.
  */
 options levelb
-namespace qa_package_exchange expose sanitize_diagnostic classify_registry_failure allowed_publish exchange_kind run_exchange
+namespace qa_package_exchange expose sanitize_diagnostic classify_registry_failure allowed_publish exchange_kind run_exchange restore_host_packages
 import rxfnsb
 import rxjson
 import rxfs
@@ -797,6 +797,144 @@ run_exchange: procedure = .int
   ignored_app = append_text_if_set(gh_output_file, out_block)
 
   call emit_use_record prof, is_publish, used_kinds, used_digests
+  ignored_rm = qa_common..remove_tree_verified(rtemp_phys, temp_dir)
+  return 0
+
+/* Authenticated laptop GHCR restore for `crexx_dev` using the same ORAS +
+ * attestation owner without passing credentials in child process argv. */
+restore_host_packages: procedure = .int
+  arg repo_root = .string, prof = .string, gh_repo_in = .string, target_sha = .string, ,
+      requested_parser = .string, dest_dir_in = .string, expose digests_json = .string, expose err_msg = .string
+  digests_json = '{}'
+  err_msg = ''
+  if qa_plan..is_valid_profile(prof) <> 1 then do
+    err_msg = 'unsupported host profile ' || prof
+    return 1
+  end
+  if is_hex_len(target_sha, 40) <> 1 then do
+    err_msg = 'Unable to resolve a 40-character source commit SHA for QA package restore'
+    return 1
+  end
+  gh_repo = strip(gh_repo_in)
+  if gh_repo == '' then gh_repo = 'adesutherland/CREXX'
+  gh_server = strip(getenv('GITHUB_SERVER_URL'))
+  if gh_server == '' then gh_server = 'https://github.com'
+
+  /* Verify gh and oras CLIs are available */
+  probe_args = .string[]; probe_out = ''; probe_err = ''
+  probe_args[1] = '--version'
+  if qa_common..run_tool_capture('gh', probe_args, probe_out, probe_err) <> 0 then do
+    err_msg = 'Network host-tool restore requires installed `gh` and `oras` CLIs (or use `--offline`, `--from-build`, or `--from-bootstrap`).'
+    return 1
+  end
+  probe_args[1] = 'version'
+  if qa_common..run_tool_capture('oras', probe_args, probe_out, probe_err) <> 0 then do
+    err_msg = 'Network host-tool restore requires installed `gh` and `oras` CLIs (or use `--offline`, `--from-build`, or `--from-bootstrap`).'
+    return 1
+  end
+
+  token = strip(getenv('GH_TOKEN'))
+  if token == '' then token = strip(getenv('GITHUB_TOKEN'))
+  tok_args = .string[]; tok_out = ''; tok_err = ''
+  if token == '' then do
+    tok_args[1] = 'auth'; tok_args[2] = 'token'
+    if qa_common..run_tool_capture('gh', tok_args, tok_out, tok_err) = 0 then do
+      token = strip(changestr('0a'x, changestr('0d'x, tok_out, ''), ''))
+    end
+  end
+  if token == '' then do
+    err_msg = 'No GitHub token available for GHCR package restore (`gh auth login` or set GH_TOKEN).'
+    return 1
+  end
+
+  parser_rev = 'disabled'
+  ls_args = .string[]; ls_out = ''; ls_err = ''
+  dsl_url = strip(getenv('CREXX_QA_DSL_REMOTE_URL'))
+  if dsl_url == '' then dsl_url = 'https://github.com/adesutherland/DSL-Syntax-Highlighter.git'
+  if left(prof, 8) \== 'windows-' then do
+    parser_rev = strip(requested_parser)
+    if parser_rev == '' then parser_rev = strip(getenv('CREXX_QA_DSL_REVISION'))
+    if parser_rev == '' then do
+      ls_args[1] = 'ls-remote'; ls_args[2] = dsl_url; ls_args[3] = 'refs/heads/develop'
+      if run_exchange_proc('git', ls_args, '', '', '', '', ls_out, ls_err) = 0 & words(ls_out) >= 1 then do
+        parser_rev = word(ls_out, 1)
+      end
+    end
+    if is_hex_len(parser_rev, 40) <> 1 then do
+      err_msg = 'invalid parser revision'
+      return 1
+    end
+  end
+
+  dest_dir = qa_common..norm_path(rxfs..abspath(dest_dir_in))
+  if qa_common..mkdir_p(dest_dir) <> 0 then do
+    err_msg = 'cannot create restore destination ' || dest_dir
+    return 1
+  end
+
+  rtemp = strip(getenv('RUNNER_TEMP'))
+  if rtemp == '' then rtemp = strip(getenv('TMPDIR'))
+  if rtemp == '' then rtemp = strip(getenv('TEMP'))
+  if rtemp == '' then rtemp = '/tmp'
+  if qa_common..mkdir_p(rtemp) <> 0 then do
+    err_msg = 'cannot create temp directory'
+    return 1
+  end
+  rtemp_phys = qa_common..physical_dir_path(rtemp)
+  temp_dir = qa_common..join_path(rtemp_phys, 'qa-laptop-oci-' || time('s') || '-' || random(10000, 99999))
+  docker_cfg = qa_common..join_path(temp_dir, 'docker')
+  if qa_common..mkdir_p(docker_cfg) <> 0 then do
+    err_msg = 'cannot create private DOCKER_CONFIG'
+    return 1
+  end
+
+  gh_actor = strip(getenv('GITHUB_ACTOR'))
+  if gh_actor == '' then gh_actor = 'x-access-token'
+  login_args = .string[]
+  login_args[1] = 'login'; login_args[2] = 'ghcr.io'; login_args[3] = '-u'; login_args[4] = gh_actor; login_args[5] = '--password-stdin'
+  login_out = ''; login_cls = ''; login_err = ''
+  ignored_rm = 0
+  if run_registry_phase('oras login', 'ghcr.io', 'oras', login_args, docker_cfg, token, '', token, 0, 0, 1, login_out, login_cls, login_err) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(rtemp_phys, temp_dir)
+    err_msg = sanitize_diagnostic(login_err, token)
+    return 1
+  end
+
+  kinds = .string[]
+  kinds[1] = 'bootstrap-tools'; kinds[2] = 'bootstrap-library'
+  kinds[3] = 'boot-runtime'; kinds[4] = 'public-rxc'; kinds[5] = 'vm'; kinds[6] = 'bootstrap'
+  kinds[7] = 'toolchain-g0'; kinds[8] = 'libraries'; kinds[9] = 'product'
+  kinds[10] = 'foundation'; kinds[11] = 'native'; kinds[12] = 'forge'
+  req_flag = .int[]
+  req_flag[1] = 1; req_flag[2] = 1; req_flag[3] = 1; req_flag[4] = 1; req_flag[5] = 1
+  req_flag[6] = 1; req_flag[7] = 1; req_flag[8] = 1; req_flag[9] = 1
+  req_flag[10] = 0; req_flag[11] = 0; req_flag[12] = 0
+
+  dig_kinds = .string[]; dig_vals = .string[]
+  used_k = .string[]; used_d = .string[]
+  k_state = ''; k_id = ''; k_tag = ''; k_err = ''
+  i = .int
+  k = ''
+  do i = 1 to 12
+    k = kinds[i]
+    k_err = ''
+    if exchange_kind(repo_root, k, prof, dest_dir, qa_common..join_path(temp_dir, k), 0, 1, parser_rev, 0, gh_repo, gh_server, target_sha, 'approved', docker_cfg, token, used_k, used_d, k_state, k_id, k_tag, k_err) = 0 then do
+      call arrayappend dig_kinds, k
+      call arrayappend dig_vals, k_id
+    end
+    else if req_flag[i] = 1 then do
+      ignored_rm = qa_common..remove_tree_verified(rtemp_phys, temp_dir)
+      err_msg = 'required ' || prof || ' ' || k || ' restore failed: ' || sanitize_diagnostic(k_err, token)
+      return 1
+    end
+  end
+
+  digests_json = '{'
+  do i = 1 to dig_kinds[0]
+    if i > 1 then digests_json = digests_json || ','
+    digests_json = digests_json || qa_plan..json_quote_ecma(dig_kinds[i]) || ':' || qa_plan..json_quote_ecma(dig_vals[i])
+  end
+  digests_json = digests_json || '}'
   ignored_rm = qa_common..remove_tree_verified(rtemp_phys, temp_dir)
   return 0
 

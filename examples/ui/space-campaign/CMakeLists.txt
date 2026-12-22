@@ -97,9 +97,9 @@ add_custom_target(example_ui_space_campaign
                 example_ui_test_sc_platform_replay
                 example_ui_test_sc_scenarios)
 
-# The tests load the native class and stream adapters even when their
+# The tests load the native class, stream, and console adapters even when their
 # bytecode came from a prebuilt library and no adapter was compiled here.
-add_dependencies(example_ui_space_campaign cstream fs id _keyaccess _platform)
+add_dependencies(example_ui_space_campaign cstream fs id _keyaccess _platform console)
 
 set(_sc_base_rxbins
         "${CMAKE_BINARY_DIR}/bin/rexxscript.rxbin"
@@ -122,7 +122,7 @@ set(_sc_ui_rxbins
 if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
     foreach(_suite IN ITEMS test_sc_universe test_sc_language test_sc_protocol)
         add_test(NAME sc_${_suite}
-                COMMAND $<TARGET_FILE:rxtvm>
+                COMMAND "${CREXX_RXVM_EXECUTABLE}"
                         "${CMAKE_CURRENT_BINARY_DIR}/${_suite}.rxbin"
                         "${CMAKE_CURRENT_BINARY_DIR}/sc_scenario.rxbin"
                         "${CMAKE_CURRENT_BINARY_DIR}/sc_protocol.rxbin"
@@ -131,12 +131,14 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
                         ${_sc_base_rxbins}
                         -a "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(sc_${_suite} PROPERTIES
-                LABELS "examples;ui;space-campaign"
-                CREXX_PREP_TARGETS "example_ui_space_campaign;rxtvm")
+                WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+                ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin"
+                LABELS "examples;ui;space-campaign;qa-applications"
+                CREXX_PREP_TARGETS "example_ui_space_campaign;${CREXX_TEST_VM_TARGET}")
     endforeach()
 
     add_test(NAME sc_test_sc_platform_replay
-            COMMAND $<TARGET_FILE:rxtvm>
+            COMMAND "${CREXX_RXVM_EXECUTABLE}"
                     "${CMAKE_CURRENT_BINARY_DIR}/test_sc_platform_replay.rxbin"
                     "${CMAKE_CURRENT_BINARY_DIR}/sc_platform.rxbin"
                     "${CMAKE_CURRENT_BINARY_DIR}/sc_store.rxbin"
@@ -148,11 +150,13 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
                     ${_sc_base_rxbins}
                     -a "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(sc_test_sc_platform_replay PROPERTIES
-            LABELS "examples;ui;space-campaign"
-            CREXX_PREP_TARGETS "example_ui_space_campaign;rxtvm")
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin"
+            LABELS "examples;ui;space-campaign;qa-applications"
+            CREXX_PREP_TARGETS "example_ui_space_campaign;${CREXX_TEST_VM_TARGET}")
 
     add_test(NAME sc_test_sc_scenarios
-            COMMAND $<TARGET_FILE:rxtvm>
+            COMMAND "${CREXX_RXVM_EXECUTABLE}"
                     "${CMAKE_CURRENT_BINARY_DIR}/test_sc_scenarios.rxbin"
                     "${CMAKE_CURRENT_BINARY_DIR}/sc_ui_ansi.rxbin"
                     "${CMAKE_CURRENT_BINARY_DIR}/sc_platform.rxbin"
@@ -166,6 +170,8 @@ if(BUILD_TESTING AND CREXX_ENABLE_SPACE_CAMPAIGN_TESTS)
                     ${_sc_base_rxbins}
                     -a "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(sc_test_sc_scenarios PROPERTIES
-            LABELS "examples;ui;space-campaign"
-            CREXX_PREP_TARGETS "example_ui_space_campaign;rxtvm")
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin"
+            LABELS "examples;ui;space-campaign;qa-applications"
+            CREXX_PREP_TARGETS "example_ui_space_campaign;${CREXX_TEST_VM_TARGET}")
 endif()

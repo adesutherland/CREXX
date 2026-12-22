@@ -19,7 +19,7 @@ on:
         description: Manual lanes (all includes CUDA; tagged releases always require all)
         type: choice
         default: base
-        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-component, qa-reuse, qa-bootstrap, qa-generations, qa-generations-fresh, qa-generations-reuse, qa-portable-benchmark]
+        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-component, qa-reuse, qa-laptop, qa-bootstrap, qa-generations, qa-generations-fresh, qa-generations-reuse, qa-portable-benchmark]
       risk_selection:
         description: Opt-in risk-based matrix and QA selection (off by default pending Gate G3 proof)
         type: boolean
@@ -342,7 +342,7 @@ jobs:
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          node scripts/qa-actions.cjs restore "$RUNNER_TEMP/build" qa-native
+          node scripts/qa-actions.cjs restore "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-native"
           node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
 
       - name: Audit native package inputs against Ninja and discovered headers
@@ -365,7 +365,7 @@ jobs:
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/qa-actions.cjs restore "${{ runner.temp }}/build" qa-native
+          node scripts/qa-actions.cjs restore "${{ runner.temp }}/build" "${{ runner.temp }}/qa-native"
           if errorlevel 1 exit /b 1
           node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
           if not "%errorlevel%"=="0" exit /b %errorlevel%
@@ -718,18 +718,22 @@ jobs:
         shell: bash
         env:
           RECEIPT: ${{ steps.prior_suite.outputs.receipt }}
+          BUNDLE_DIR: ${{ steps.prior_suite.outputs.path }}
         run: |
           set -euo pipefail
+          bundle="${BUNDLE_DIR:-$RUNNER_TEMP/qa-vm-bundle}"
           if [ -z "$RECEIPT" ]; then
-            RECEIPT=$(node scripts/qa-vm-bundle.mjs export qa-vm-bundle "$RUNNER_TEMP/build")
+            rm -rf "$bundle"
+            mkdir -p "$bundle"
+            RECEIPT=$(node scripts/qa-vm-bundle.mjs export "$bundle" "$RUNNER_TEMP/build")
           fi
-          node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$RECEIPT"
+          node scripts/qa-vm-bundle.mjs inspect "$bundle" "$RECEIPT"
           echo "receipt=$RECEIPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.suite.outcome == 'success'
         with:
           name: qa-vm-bundle-linux
-          path: qa-vm-bundle
+          path: ${{ runner.temp }}/qa-vm-bundle
           if-no-files-found: error
 
       - name: Package and smoke the installed SDK ZIP
@@ -1881,7 +1885,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           name: verified-${{ env.PROFILE }}
-          path: verified-${{ env.PROFILE }}.json
+          path: ${{ runner.temp }}/qa-source-run/verified-${{ env.PROFILE }}.json
           if-no-files-found: error
       - name: Attest native commands, dependencies and output digests
         if: github.event_name == 'push'
@@ -2196,7 +2200,178 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         env: *selected_inputs
-        run: node scripts/qa-component.cjs run
+        run: |
+          git config --local core.autocrlf true
+          git update-index -q --refresh || true
+          node scripts/qa-component.cjs run
+
+  qa-laptop:
+    name: Pure-Rexx laptop CLI on ${{ matrix.profile }}
+    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-laptop'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: linux-x86_64, os: ubuntu-24.04, platform: linux, toolchain: gcc}
+          - {profile: windows-msvc, os: windows-2025, platform: windows, toolchain: msvc}
+          - {profile: windows-mingw, os: windows-2025, platform: windows, toolchain: mingw}
+          - {profile: macos-arm64, os: macos-15, platform: macos, toolchain: clang}
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Resolve the exact parser used in the qualified run
+        uses: ./.github/actions/qa-source-run
+        with:
+          run: ${{ inputs.source_run || 'latest' }}
+          token: ${{ github.token }}
+      - uses: msys2/setup-msys2@v2
+        if: matrix.toolchain == 'mingw'
+        with:
+          path-type: inherit
+          update: true
+          install: base-devel git
+          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p
+      - if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: |
+          git config --local core.autocrlf true
+          git update-index -q --refresh || true
+          cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - *select_msvc
+      - uses: ./.github/actions/qa-prepare
+        id: laptop_inputs
+        with:
+          profile: ${{ matrix.profile }}
+          kind: auto
+          token: ${{ github.token }}
+          require: 'true'
+      - name: Compile C99 Stage-0 bootstrap launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          boot_dir="$RUNNER_TEMP/crexx-dev-bin"
+          mkdir -p "$boot_dir"
+          if [ "${{ matrix.toolchain }}" = "msvc" ]; then
+            cl.exe /nologo /O2 /W4 tools/bootstrap/crexx_dev_boot.c \
+              /Fe:"$(cygpath -aw "$boot_dir/crexx-dev.exe")" \
+              /Fo:"$(cygpath -aw "$boot_dir/crexx_dev_boot.obj")"
+          elif [ "${{ matrix.toolchain }}" = "mingw" ]; then
+            gcc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
+              -o "$(cygpath -am "$boot_dir/crexx-dev.exe")"
+          else
+            cc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
+              -o "$boot_dir/crexx-dev"
+          fi
+      - name: Exercise pure-Rexx laptop presets without Node or legacy scripting runtimes
+        shell: bash
+        env:
+          QA_PACKAGES: ${{ steps.laptop_inputs.outputs.packages }}
+          QA_DIGESTS: ${{ steps.laptop_inputs.outputs.digests }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.toolchain }}" = "mingw" ]; then
+            export CC=gcc CXX=g++
+          fi
+          py_stem="py""thon"
+          san_root="$RUNNER_TEMP/laptop-sanitized-path"
+          mkdir -p "$san_root"
+          boot_posix="$RUNNER_TEMP/crexx-dev-bin"
+          if command -v cygpath >/dev/null 2>&1; then
+            boot_posix="$(cygpath -u "$RUNNER_TEMP")/crexx-dev-bin"
+          fi
+          clean_path="$boot_posix"
+          IFS=':' read -ra raw_dirs <<< "$PATH"
+          idx=0
+          for d in "${raw_dirs[@]}"; do
+            [ -d "$d" ] || continue
+            has_blocked=0
+            for cand in node node.exe "${py_stem}" "${py_stem}3" "${py_stem}.exe" "${py_stem}3.exe"; do
+              if [ -e "$d/$cand" ]; then has_blocked=1; break; fi
+            done
+            if [ "$has_blocked" -eq 0 ]; then
+              clean_path="$clean_path:$d"
+            elif [ "$RUNNER_OS" = "Windows" ]; then
+              has_essential=0
+              for keep in gcc.exe cl.exe link.exe cmake.exe ctest.exe ninja.exe git.exe bash.exe cygpath.exe cmd.exe; do
+                if [ -e "$d/$keep" ]; then has_essential=1; break; fi
+              done
+              if [ "$has_essential" -eq 1 ]; then
+                rm -f "$d"/node "$d"/node.exe "$d"/"${py_stem}" "$d"/"${py_stem}3" "$d"/"${py_stem}".exe "$d"/"${py_stem}3".exe || true
+                clean_path="$clean_path:$d"
+              fi
+            else
+              idx=$((idx + 1))
+              proxy="$san_root/dir-$idx"
+              mkdir -p "$proxy"
+              for entry in "$d"/*; do
+                [ -e "$entry" ] || continue
+                bname="$(basename "$entry")"
+                case "$bname" in
+                  node|node.exe|npm|npx|"${py_stem}"*|pip*) continue ;;
+                esac
+                ln -s "$entry" "$proxy/$bname" 2>/dev/null || true
+              done
+              clean_path="$clean_path:$proxy"
+            fi
+          done
+          export PATH="$clean_path"
+          ! command -v node >/dev/null 2>&1
+          ! command -v "${py_stem}" >/dev/null 2>&1
+          ! command -v "${py_stem}3" >/dev/null 2>&1
+
+          dev_bin="$RUNNER_TEMP/crexx-dev-bin/crexx-dev"
+          if [ "$RUNNER_OS" = Windows ]; then dev_bin="$dev_bin.exe"; fi
+
+          cache_dir="$RUNNER_TEMP/laptop-host-cache"
+          docs_dir="$RUNNER_TEMP/laptop-docs"
+          app_dir="$RUNNER_TEMP/laptop-app"
+          lib_dir="$RUNNER_TEMP/laptop-lib"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cache_dir=$(cygpath -am "$cache_dir")
+            docs_dir=$(cygpath -am "$docs_dir")
+            app_dir=$(cygpath -am "$app_dir")
+            lib_dir=$(cygpath -am "$lib_dir")
+          fi
+
+          # 1. Zero-touch preview before and after staging verified packages
+          "$dev_bin" fetch-tools --from-packages "$QA_PACKAGES" --cache-dir "$cache_dir"
+          plan_out=$("$dev_bin" app-fast --plan --json --cache-dir "$cache_dir" --build-dir "$app_dir")
+          echo "$plan_out" | grep -q '"state":"VERIFIED_HIT"'
+          test ! -e "$app_dir"
+
+          # 2. docs preset (book & tutorial snippets + docs CTest)
+          docs_out=$("$dev_bin" docs --cache-dir "$cache_dir" --build-dir "$docs_dir")
+          echo "$docs_out"
+          echo "$docs_out" | grep -q '"compiledCompilers":0'
+
+          # 3. app-fast preset (including Space Campaign build & tests) + warm 0-producer repeat
+          app_cold=$("$dev_bin" app-fast --run-tests --cache-dir "$cache_dir" --build-dir "$app_dir")
+          echo "$app_cold"
+          echo "$app_cold" | grep -q '"compilerProducerCommands":0'
+          echo "$app_cold" | grep -q '"testExecuted":true'
+          app_warm=$("$dev_bin" app-fast --cache-dir "$cache_dir" --build-dir "$app_dir")
+          echo "$app_warm"
+          echo "$app_warm" | grep -q '"counts":{"compiled":0,"archives":0,"links":0,"bytecode":0'
+
+          # 4. lib-dev --target library + warm 0-producer repeat
+          lib_cold=$("$dev_bin" lib-dev --target library --cache-dir "$cache_dir" --build-dir "$lib_dir")
+          echo "$lib_cold"
+          echo "$lib_cold" | grep -q '"compilerProducerCommands":0'
+          lib_warm=$("$dev_bin" lib-dev --target library --cache-dir "$cache_dir" --build-dir "$lib_dir")
+          echo "$lib_warm"
+          echo "$lib_warm" | grep -q '"counts":{"compiled":0,"archives":0,"links":0,"bytecode":0'
+
+          test -z "$(git status --porcelain)"
 
   comprehensive:
     name: Comprehensive ${{ matrix.name }}

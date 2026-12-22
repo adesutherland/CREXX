@@ -38,7 +38,8 @@
         "ENABLE_LLAMA": "OFF",
         "ENABLE_PARSER_MODE": "OFF",
         "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF",
-        "CREXX_EXAMPLE_HOST_TOOLS": "ON"
+        "CREXX_EXAMPLE_HOST_TOOLS": "ON",
+        "CREXX_ENABLE_SPACE_CAMPAIGN_TESTS": "ON"
       }
     },
     {
@@ -70,6 +71,22 @@
         "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
         "ENABLE_LLAMA": "OFF",
         "CREXX_QA_CTEST_JOBS": "10"
+      }
+    },
+    {
+      "name": "bootstrap",
+      "displayName": "Minimal Stage-0 Bootstrap Runtime (Pre-Rexx Cold Bring-Up)",
+      "description": "Builds only Stage-0 C bootstrap tools (rxbvm, rxc-boot, rxas-boot, rxpa-contract, library-unlinked, fs, _hash) on a clean machine without cREXX.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-bootstrap",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "CREXX_ENABLE_JIT": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "ENABLE_PARSER_MODE": "OFF",
+        "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF"
       }
     }
   ],
