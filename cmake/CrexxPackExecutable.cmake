@@ -175,6 +175,7 @@ int main(int argc, char **argv) {
                 COMMAND $<TARGET_FILE:rxcpack> -o "${_launcher_stem}" "${_pack_input_stem}"
                 DEPENDS rxcpack "${_pack_input_rxbin}" ${_pack_deps}
                 VERBATIM)
+        set_source_files_properties("${_launcher_stem}.c" PROPERTIES GENERATED TRUE)
         target_sources(${TARGET_NAME} PRIVATE "$<$<NOT:${_forge}>:${_launcher_stem}.c>")
     endif()
 endfunction()

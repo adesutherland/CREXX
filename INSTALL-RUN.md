@@ -317,3 +317,23 @@ crexx examples/hello.crexx -native
 Native executables and user-built native plugins may have platform-specific
 runtime dependencies. Test them on the target platform before distributing
 them.
+
+## Working with prebuilt tools
+
+Ordinary CMake builds use the source tree. For a documentation, application
+or library change you can opt into a verified set of host tools. From the
+checkout, run `node scripts/crexx-dev.cjs fetch-tools` with GitHub CLI access to
+the build packages and ORAS installed. You can also use an existing local
+build with `node scripts/crexx-dev.cjs fetch-tools --from-build <dir>`.
+
+```sh
+node scripts/crexx-dev.cjs app-fast --plan
+node scripts/crexx-dev.cjs app-fast --run-tests
+node scripts/crexx-dev.cjs docs
+node scripts/crexx-dev.cjs lib-dev --target rxfnsg
+```
+
+Use `--offline` with cached tools. To work on the compilers themselves, run
+`node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink`.
+See [developer builds](docs/qa-bootstrap.md#developer-builds) for CMake
+presets, refresh and cleanup.

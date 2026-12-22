@@ -48,6 +48,12 @@ MSVC include records separately from missing or stale records. Use the same
 validated CMake overlay for local and registry packages, retaining the
 digest requirement for every approved pin.
 
+For M5, test the documented default example group including its UI programs
+in an empty directory. Its opt and noopt tests must use the same verified
+host VM and linker as their preparation graph. Keep the local product tools
+for ordinary builds and QA. Check that the CLI retains every requested target
+and that short build presets never invoke the default all-target build.
+
 ## 21 December 2026 — selective build and delivery
 
 Adrian approved the revised pipeline for Linux x64, both Mac architectures
