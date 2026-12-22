@@ -2009,7 +2009,7 @@ jobs:
       - id: plan
         env:
           HOST: ${{ inputs.lane == 'qa-reuse' && 'all' || inputs.host }}
-          COMPONENT: ${{ inputs.lane == 'qa-reuse' && 'foundation' || inputs.component }}
+          COMPONENT: ${{ inputs.lane == 'qa-reuse' && 'product' || inputs.component }}
           MODE: ${{ inputs.lane == 'qa-reuse' && 'require' || inputs.mode }}
         run: node scripts/qa-component.cjs matrix
 

@@ -80,6 +80,9 @@ function groups(name) {
     return new Set(['boot-runtime','bootstrap-tools','public-rxc','vm','bootstrap','toolchain-g0','libraries','product'])
   const group=owner(name), list=new Set(group?[group]:[])
   if(!group)return list
+  // rxbin compiles the checked invocation declarations from rxvminvoke.c.
+  // Their RXPA ABI is a foundation input even in a compiler-only build.
+  if(name==='rxpa/crexxpa.h')list.add('foundation')
   if(name==='rxpa/CMakeLists.txt')list.add('vm')
   if(/^rxpa\/(RXPluginFunction|WriteProviderPackage|InstallProviderPackage|RuntimePackagePaths)\.cmake$/.test(name))
     list.add('native')

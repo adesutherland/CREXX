@@ -67,8 +67,9 @@ Routine preprocessing notices default to off. `-VERBOSE 1` enables them and
 owns the editor `CodeBuffer`, writes the active `.rxpp` buffer to a temp file,
 runs RXPP, parses the generated CREXX through the compiler parser, and maps
 diagnostics back to the authored buffer. The wrapper honors `RXPP_SH_RXPP` and
-`RXPP_SH_MACLIB`; without them it uses build-tree paths when present and then
-falls back to `rxpp`/`maclib.rexx` lookup.
+`RXPP_SH_MACLIB` independently. For each unset override it checks beside the
+running executable, then falls back to `rxpp` on PATH or `maclib.rexx` in the
+working directory. Keep these companions together when moving a build.
 
 The wrapper emits authoritative shallow RXPP tokens on the original editor
 buffer, then overlays generated compiler diagnostics mapped through RXPP source
@@ -402,7 +403,7 @@ remapping, and the double-processing guard.
 editor `.rxpp` buffer and maps a generated compiler diagnostic back to the
 original macro argument span, including overlay onto the authored RXPP token.
 `rxpp_sh_default_lookup` checks the same wrapper path without environment
-overrides, covering the build-tree RXPP/maclib discovery.
+overrides using a relocated RXPP and a macro unique to its adjacent library.
 `rxpp_sh_tokens` checks RXPP directive, macro identifier, macro variable, and
 macro constant token emission on the authored buffer.
 `rxpp_diagnostics` checks raw/localized RXPP diagnostic rendering.
