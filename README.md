@@ -95,6 +95,9 @@ cmake --build cmake-build-debug --target qa-smoke --parallel 10
 
 ### Hosted builds and qualification
 
+See [How cREXX builds and reuses components](docs/BUILD-PIPELINE.md) for the
+laptop options, package boundaries and what each GitHub check proves.
+
 The normal `develop` build checks Linux x64, Apple Silicon, Intel Mac and Windows with MSVC and MinGW. MinGW is a quality check only. Each host can publish verified build inputs after its own checks. The [snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot) waits for the full delivery checks. Linux Debug optimiser tests and CodeQL run separately.
 
 For a single component, choose `qa-component` in **Build CREXX** and preview with `mode=plan`. See [Hosted builds](docs/QA.md#hosted-builds) for reusable packages, clean builds and overnight coverage. The [Build Steward runbook](agents/build-steward/NOTES.md) explains how to verify a deployment.
