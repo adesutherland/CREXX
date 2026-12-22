@@ -38,6 +38,14 @@ Check quoted Windows CMake paths during seed projection. Keep MinGW JIT
 runtime discovery separate from linking so an imported module still stages
 and verifies its DLLs and install inventory. Test a missing staged file.
 
+For M2 on Linux, capture the native actions before the 32-bit RXBIN
+check installs multilib. That installation can replace the host compilers.
+The recorded compiler digests must describe the tools that produced the
+objects. Keep the width check mandatory before transferring the inputs
+to the publisher. Verify the order in the workflow, then require a fresh
+Ubuntu runner to reuse both native archives and execute the unchanged
+product and optional targets without rebuilding.
+
 M2 checks installed tools and build reuse independently. Restore every
 published digest and exercise the complete installation. For the Ninja check
 reconstruct the original package selection and portable donor from the
