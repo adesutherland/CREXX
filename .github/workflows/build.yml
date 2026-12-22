@@ -651,13 +651,15 @@ jobs:
       - name: Collect and exercise qualified QA inputs
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         shell: bash
+        env:
+          QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
         run: |
           set -euo pipefail
           node scripts/qa-stage.cjs collect --build "$RUNNER_TEMP/build" \
             --core "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
-          node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native"
+          node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
 
       - name: Transfer QA inputs to the publisher
         id: qa_transfer
@@ -2111,6 +2113,10 @@ jobs:
           QA_IMPORT: ${{ steps.reuse.outputs.path }}
           BOOTSTRAP: ${{ steps.reuse.outputs.bootstrap }}
           HITS: ${{ steps.reuse.outputs.hits }}
+          QA_PACKAGES: ${{ steps.reuse.outputs.packages }}
+          QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
+          PORTABLE_DIR: ${{ steps.portable_replay.outputs.path }}
+          PORTABLE_SHA256: ${{ steps.portable_replay.outputs.digest }}
         run: node scripts/qa-component.cjs run
       - name: Execute MinGW selection and audit actual actions
         if: matrix.toolchain == 'mingw'

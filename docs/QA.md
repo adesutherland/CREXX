@@ -364,7 +364,12 @@ tools and run the attested Linux bytecode from the portable cache. Each
 runner must retrieve the native action manifest for this exact commit.
 A fallback to an earlier revision fails the proof. Replay the original
 channel and timestamp from the attested action manifest to reproduce the
-same build identity. Request `stage-product`, `stage-optional` and the
+same build identity. The signed action manifest also records the publisher's
+input packages and portable RXBIN digest, if used. Reconstruct that selection
+in a second prefix for the Ninja check. For example, a source build must reuse
+its original build-tree executables because installation can change Linux
+runtime search paths. Keep the full installed-prefix check even for a source
+build. Request `stage-product`, `stage-optional` and the
 dynamic and static SQLite and vector targets from Ninja. The second run
 must execute zero compilations, archive builds, links or bytecode generators.
 Report copies separately. Audit source headers from restored objects and

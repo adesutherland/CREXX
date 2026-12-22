@@ -235,16 +235,20 @@ function copyPair(source, output, profile, files) {
     copyVerifiedSet(source, output, tools(profile), files, 'seed tool');
 }
 
-// Consume only authenticated, extracted packages. The standalone seed
-// overlays are never nested in a target product or the full host inventory.
+// Local unpinned archives have member hashes but no registry digest. Both
+// sources need the same checked overlay and CMake bootstrap manifest.
 function stage({profile, kind, packages, output, digests}, options = {}) {
     if (!['bootstrap-tools', 'bootstrap-library'].includes(kind))
         throw Error('only production seeds use a CMake overlay');
     const pin = pinFor(profile, kind, options);
     const digest = restored(digests, kind);
     if (pin && pin.digest !== digest) throw Error('approved ' + kind + ' was not restored');
-    if (!digest) return;
-    if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw Error('invalid seed digest');
+    if (options.local !== true) {
+        if (!digest) return;
+        if (!/^sha256:[a-f0-9]{64}$/.test(digest)) throw Error('invalid seed digest');
+    } else if (digests != null || pin) {
+        throw Error('local seed requires an unpinned package without registry evidence');
+    }
     const source = path.join(packages, kind);
     if (!stat(source)?.isDirectory()) throw Error('missing ' + kind);
     const dest = path.join(output, kind);

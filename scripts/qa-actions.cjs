@@ -279,10 +279,11 @@ function graph(build){
   const headers=new Map()
   let deps
   for(const line of ninja('deps').split(/\r?\n/)){
-    const match=line.match(/^(.+): #deps \d+, .* \(VALID\)$/)
-    if(match){deps=[];headers.set(slash(match[1]),deps)}
-    else if(line.startsWith('    ')&&deps)deps.push(slash(line.trim()))
+    const match=line.match(/^(.+): #deps (\d+), .* \(VALID\)$/)
+    if(match)deps={name:slash(match[1]),count:Number(match[2]),files:[]}
+    else if(line.startsWith('    ')&&deps)deps.files.push(slash(line.trim()))
     else deps=null
+    if(deps&&deps.files.length===deps.count)headers.set(deps.name,deps.files)
   }
   const text=read(path.join(build,'build.ninja'))
   const edges=new Map(), phonies=new Map()
@@ -485,7 +486,7 @@ function analyzeCustomEdge(build,edge,g=null){
     return {kind:'bytecode',cacheable:false,requiredFiles:[],extraMetaFiles:[],importDirs:{sourceDirs:[],buildDirs:[]}}
   }
   let cwd=normPath(effectiveBuild)
-  let hasProducer=false,cacheable=Boolean(edge.inputs&&edge.inputs.length)&&edge.outs.every(isCacheableArtifactPath)
+  let hasProducer=false,admission=false,cacheable=Boolean(edge.inputs&&edge.inputs.length)&&edge.outs.every(isCacheableArtifactPath)
   const stagedWrites=new Set()
   const requiredFiles=new Set()
   const extraMetaFiles=new Set()
@@ -524,6 +525,17 @@ function analyzeCustomEdge(build,edge,g=null){
     if(!inner.length){hasProducer=true;cacheable=false;continue}
     const base=toolBase(inner[0])
     const stripped=stripProducerPrefix(base)
+    // This exact admission runs the existing images on the receiving VMs.
+    // Run it on every host. The separate "verify" path compiles a consumer.
+    if(!redir&&base==='node'&&inner.length===9&&joinPath(segCwd,inner[1]).endsWith('/scripts/qa-portable.mjs')&&
+        inner[2]==='admit'&&inner[3]==='--input'&&inner[5]==='--digest'&&
+        /^[0-9a-f]{64}$/.test(inner[6])&&inner[7]==='--build'&&
+        canonPath(joinPath(segCwd,inner[8]),ci)===canonPath(effectiveBuild,ci)&&
+        declaredOuts.size===1&&declaredOuts.has('portable-'+inner[6]+'.stamp')){
+      admission=true
+      cacheable=false
+      continue
+    }
     if(FORBIDDEN_TOOLS.has(stripped)||/^python3?\./.test(stripped)||
        inner.some(t=>t==='--install'||t==='--build'||/qa-(?:runtime-audit|compiler-inputs|audit-inputs|preflight|retention|reuse)/.test(t))){
       hasProducer=true;cacheable=false;continue
@@ -892,7 +904,7 @@ function analyzeCustomEdge(build,edge,g=null){
   }
 
   const res={
-    kind:hasProducer?'bytecode':'copies',
+    kind:hasProducer?'bytecode':admission?'checks':'copies',
     cacheable,
     requiredFiles:[...requiredFiles],
     extraMetaFiles:[...extraMetaFiles],
@@ -974,7 +986,8 @@ function readCMakeContext(build,g=null){
   const impRoots=[...new Set(pair(impRaw))].sort((a,b)=>b.length-a.length)
   const bootRoots=[...new Set(pair(bootRaw))].sort((a,b)=>b.length-a.length)
   const buildRoots=[...new Set([bAbs,bReal,...pair(cacheFileDir),...pair(cfgBinDir)])].sort((a,b)=>b.length-a.length)
-  return {hasCMakeTree,build,bAbs,bReal,buildRoots,srcRoots,impRoots,bootRoots,cfg,g,realCache,normCache:new Map()}
+  return {hasCMakeTree,build,bAbs,bReal,buildRoots,srcRoots,impRoots,bootRoots,cfg,g,realCache,
+    portable:cacheVar('CREXX_QA_PORTABLE_SHA256'),normCache:new Map()}
 }
 
 function relToContextBuild(ctx,abs,phys){
@@ -1542,7 +1555,7 @@ function materialize(build,dir){
   return Object.keys(imported)
 }
 
-function capture(build,dir){
+function capture(build,dir,selectionFile){
   const g=graph(build),ctx=readCMakeContext(build,g),actions={},fingerprints=new Map()
   const imported=JSON.parse(read(path.join(build,'qa-import.json'))).imported
   const executed=new Set(log(build))
@@ -1575,7 +1588,16 @@ function capture(build,dir){
       const ch=collectCustomHeaders(ctx,edge,g,analysis)
       headers=[...new Set([...ch.sourceImports,...ch.extraMeta,...ch.buildImports])].sort()
     }else{
-      const rawHeaders=g.headers.get(main)??imported[main]?.headers??[]
+      // MSVC /showIncludes omits the source and Ninja filters system headers.
+      // Normalize a valid zero-include record to the source-inclusive depfile
+      // convention. Missing or stale records still cannot authorize a compile.
+      let recorded=g.headers.get(main)
+      if(recorded?.length===0&&profile()==='windows-msvc'){
+        const lang=/^(C|CXX)_COMPILER__/.exec(rule)?.[1]
+        if(lang&&ctx.cfg[`CMAKE_${lang}_COMPILER_ID`]==='MSVC'&&/\.(c|cc|cpp|cxx)$/i.test(inputs[0]))
+          recorded=[inputs[0]]
+      }
+      const rawHeaders=recorded??imported[main]?.headers??[]
       headers=ctx.hasCMakeTree?[...new Set(rawHeaders.map(h=>normalizeInputEntry(ctx,h).key))].sort():rawHeaders
     }
     if(!eligibleEdge(build,edge,headers,inputPolicy,g))continue
@@ -1616,6 +1638,8 @@ function capture(build,dir){
     const config=JSON.parse(read(path.join(build,'qa-fixture-config.json')))
     payload.identity={commit:config.CREXX_BUILD_COMMIT,channel:config.CREXX_BUILD_CHANNEL,
       timestamp:config.CREXX_BUILD_TIMESTAMP}
+    if(selectionFile)
+      payload.buildInputs=require('./qa-reuse.cjs').buildInputs(profile(),JSON.parse(read(selectionFile)),ctx.portable)
     // Capture transitive source-tree input closures for Stage-0 `rxfs` seed-contract adaptation
     const memo=new Map()
     const sourceClosure=edge=>{
@@ -1722,7 +1746,7 @@ function verifyImportedOutputs(build,imported){
   }
 }
 function coldTargetCounts(build,g,targets){
-  const counts={compiled:0,archives:0,links:0,bytecode:0,copies:0}
+  const counts={compiled:0,archives:0,links:0,bytecode:0,copies:0,checks:0}
   if(targets&&targets.length&&targets.every(t=>g.edges.has(t)||g.phonies.has(t))){
     const seenNodes=new Set(),seenEdges=new Set(),stack=[...targets]
     while(stack.length){
@@ -1754,7 +1778,7 @@ function buildTargets(build,jobs,targets){
   const before=log(build).length, start=Date.now()
   const r=spawnSync('ninja',['-C',build,'-f',overlay,'-j',String(jobs),...targets],{stdio:'inherit'})
   const actual=log(build).slice(before)
-  const executedEdges=new Set(), counts={compiled:0,archives:0,links:0,bytecode:0,copies:0}
+  const executedEdges=new Set(), counts={compiled:0,archives:0,links:0,bytecode:0,copies:0,checks:0}
   for(const out of actual){
     const rel=internal(build,out)
     const edge=g.edges.get(rel)||g.edges.get(out)
@@ -1777,7 +1801,8 @@ function buildTargets(build,jobs,targets){
     archives:counts.archives,
     links:counts.links,
     bytecode:counts.bytecode,
-    copies:counts.copies
+    copies:counts.copies,
+    checks:counts.checks
   }
   if(actual.some(n=>Object.hasOwn(meta.imported,internal(build,n))||Object.hasOwn(meta.imported,n)))
     throw Error('imported output rebuilt')
@@ -1876,7 +1901,8 @@ if(require.main===module){
   const [op,b,d,...targets]=process.argv.slice(2)
   if(op==='build')buildTargets(b,d,targets)
   else if(op==='prove')proveReuse(b,d,targets.length?targets:undefined)
-  else if(op==='restore'||op==='save')console.log(op,(op==='restore'?materialize:capture)(b,d).length,'actions')
+  else if(op==='restore')console.log(op,materialize(b,d).length,'actions')
+  else if(op==='save')console.log(op,capture(b,d,targets[0]).length,'actions')
   else throw Error('unknown operation')
 }
 module.exports={

@@ -247,11 +247,12 @@ jobs:
         shell: msys2 {0}
         env:
           CREXX_QA_PROFILE: windows-mingw
+          QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
         run: |
           "$(cygpath -u "$NODE_EXE")" scripts/qa-stage.cjs collect --build "${{ runner.temp }}/core-build" \
             --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-mingw" \
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "${{ runner.temp }}/qa-inputs"
-          "$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs save "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-inputs/qa-native"
+          "$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs save "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-inputs/qa-native" "${{ runner.temp }}/qa-inputs/selection.json"
       - name: Transfer MinGW inputs to the publisher
         if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v7

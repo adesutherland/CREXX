@@ -38,6 +38,16 @@ Check quoted Windows CMake paths during seed projection. Keep MinGW JIT
 runtime discovery separate from linking so an imported module still stages
 and verifies its DLLs and install inventory. Test a missing staged file.
 
+M2 checks installed tools and build reuse independently. Restore every
+published digest and exercise the complete installation. For the Ninja check
+reconstruct the original package selection and portable donor from the
+attested build. Installing an ELF tool can change its runtime search path.
+Replacing a build-tree tool with that copy changes its bytes. Reject missing
+or inconsistent selections and unknown compiler inputs. Check valid empty
+MSVC include records separately from missing or stale records. Use the same
+validated CMake overlay for local and registry packages, retaining the
+digest requirement for every approved pin.
+
 ## 21 December 2026 — selective build and delivery
 
 Adrian approved the revised pipeline for Linux x64, both Mac architectures
