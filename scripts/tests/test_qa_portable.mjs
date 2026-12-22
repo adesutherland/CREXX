@@ -28,7 +28,8 @@ function fixture(dir, build) {
 test('the key tracks catalogue, selected fixtures and seed but excludes unrelated leaves and research', () => {
     const key = (path, seed = null) => sourceKey('100644 blob abc\t' + path + '\0', seed)
     const empty = key('docs/QA.md')
-    for (const path of ['driver/driver.c', 'research/level-l/file.crexx', 'compiler/tests/a.crexx',
+    for (const path of ['scripts/qa-actions.cjs', 'scripts/qa-retention.cjs', 'cmake/tests/scheduling.cmake',
+                        'driver/driver.c', 'research/level-l/file.crexx', 'compiler/tests/a.crexx',
                         'lib/rxfnsg/rexx/unicode.md', 'interpreter/rxvm.c']) assert.equal(key(path), empty, path)
     for (const path of ['interpreter/rxvalue.h', 'compiler/exits/CMakeLists.txt', 'binutils/include/rxbin.h',
                         'lib/plugins/fs/fs.c', 'lib/rxfnsg/rexx/unicode.crexx',

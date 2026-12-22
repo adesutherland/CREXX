@@ -9,7 +9,9 @@ const {matrix}=require('../qa-component.cjs')
 const {verify}=require('../qa-reuse.cjs')
 const {select}=require('../ci-core-qa-matrix.cjs')
 const {safe,pack,unpack}=require('../qa-package.cjs')
-const {materialize,capture,buildTargets}=require('../qa-actions.cjs')
+const {materialize,capture,buildTargets,sideEffectErrors}=require('../qa-actions.cjs')
+const {checkSideEffects,checkPrerequisites}=require('../qa-preflight.cjs')
+const compilerInputs=require('../qa-compiler-inputs.cjs')
 const missing=require('../../tools/build-system/audit/check-missingdeps.cjs')
 const repo=path.resolve(__dirname,'../..')
 
@@ -57,6 +59,12 @@ test('source, bootstrap pin, generation and consumer edges are independent',()=>
   const host=profiles[0],env={CREXX_QA_DSL_REVISION:'a'.repeat(40)}
   const approved=(_host,k)=>k==='bootstrap-tools'?{key:hash('approved'),digest:'sha256:'+hash('seed')}:null
   const key=(k,n,pin=()=>null,p=host)=>sourceKey(k,p,n?['100644 blob '+hash('edited')+'\t'+n]:[],env,pin)
+  for(const p of profiles)for(const k of kinds(p)) {
+    for(const name of ['scripts/qa-actions.cjs','scripts/qa-package-exchange.cjs','scripts/qa-retention.cjs',
+      'cmake/tests/scheduling.cmake','.github/workflows/build.yml'])
+      assert.equal(key(k,name,undefined,p),key(k,null,undefined,p),p+' '+k+' '+name)
+    if(k!=='dependencies')assert.notEqual(key(k,'binutils/CMakeLists.txt',undefined,p),key(k,null,undefined,p))
+  }
   for(const name of ['docs/QA.md','research/level-l/compilers/PLAN.md','examples/hello.rexx','platform/platform_terminal_harness.c'])
     for(const k of kinds(host))assert.equal(key(k,name),key(k),k+' '+name)
   for(const name of ['compiler/boot/rxc.c','driver/main.c','lib/rxfnsg/rexx/data.rexx','interpreter/rxvm.c'])
@@ -99,6 +107,96 @@ test('archive identities reject corruption, path aliases and traversal',t=>{
   const rejected=path.join(root,'rejected')
   assert.throws(()=>unpack('foundation',archive,rejected))
   assert.ok(!fs.existsSync(rejected))
+})
+test('Ninja migrates only reviewed captures and reuses actions after a renderer edit',t=>{
+  const root=create(), cache=path.join(root,'cache'), compiler=path.join(root,'cc')
+  t.after(()=>cleanup(root))
+  fs.mkdirSync(path.join(cache,'objects'),{recursive:true})
+  fs.writeFileSync(compiler,'compiler')
+  const config={CMAKE_C_COMPILER:compiler,CMAKE_CXX_COMPILER:compiler,CMAKE_SYSTEM_NAME:'test'}
+  const inputs=[process.env.CREXX_QA_PROFILE||'linux-x86_64',process.arch,Object.entries(config).sort(),
+    [hash('compiler'),hash('compiler')],process.env.ImageOS]
+  // Independent schema-1 fingerprints of scripts/qa-actions.cjs at 3649312e6.
+  const lf='127633fddea9dec4f4cd9f260d8e8a78a8740f9c96a3b79f24c910d39af10cd9'
+  const crlf='48fba354f503b79d6fb47445d2adc84c50774cfa7dc2f040b8cc764d1918ab26'
+  const output=name=>{
+    const sha=hash(name), file=path.join(cache,'objects',sha)
+    fs.writeFileSync(file,name)
+    return {[name]:{sha,mode:fs.statSync(file).mode&0o777}}
+  }
+  const actions={
+    'a.o':{recipe:hash('cc -c a.c -o a.o'),inputs:['a.c'],headers:['a.h'],
+      files:{'a.c':hash('source'),'a.h':hash('header')},outputs:output('a.o')},
+    'liba.a':{recipe:hash('ar rcs liba.a a.o'),inputs:['a.o'],headers:[],
+      files:{'a.o':hash('a.o')},outputs:output('liba.a')}
+  }
+  const legacy=script=>({schema:1,toolchain:hash(JSON.stringify([...inputs,script])),actions})
+  const ninja=['rule C_COMPILER__a','  command = cc -c $in -o $out',
+    'rule C_STATIC_LIBRARY_LINKER__a','  command = ar rcs $out $in','build order: phony',
+    'build a.o: C_COMPILER__a a.c || order','  FLAGS =','build liba.a: C_STATIC_LIBRARY_LINKER__a a.o','']
+  let count=0
+  function replay(db,expected,restore=materialize,system=config.CMAKE_SYSTEM_NAME){
+    const build=path.join(root,'build'+count++)
+    fs.mkdirSync(build)
+    fs.writeFileSync(path.join(cache,'actions.json'),JSON.stringify(db))
+    fs.writeFileSync(path.join(build,'qa-fixture-config.json'),JSON.stringify({...config,CMAKE_SYSTEM_NAME:system}))
+    fs.writeFileSync(path.join(build,'a.c'),'source')
+    fs.writeFileSync(path.join(build,'a.h'),'header')
+    fs.writeFileSync(path.join(build,'build.ninja'),ninja.join('\r\n'))
+    assert.deepEqual(restore(build,cache),expected)
+    for(const name of Object.keys(actions))assert.equal(fs.existsSync(path.join(build,name)),expected.includes(name))
+    return build
+  }
+  const both=Object.keys(actions)
+  replay(legacy(lf),both)
+  const tree=replay(legacy(crlf),both)
+  assert.deepEqual(capture(tree,cache),both)
+  const current=JSON.parse(fs.readFileSync(path.join(cache,'actions.json')))
+  assert.equal(current.schema,2)
+  assert.equal(current.inputPolicy,1)
+  assert.equal(current.toolchain,hash(JSON.stringify(inputs)))
+  assert.deepEqual(current.actions,actions)
+
+  // Change the actual emitter in a private copy. Verify the alternate output
+  // was used, and that rewriting the script did not force a cold build.
+  for(const name of ['qa-plan','qa-package','qa-seed'])
+    fs.copyFileSync(require.resolve('../'+name+'.cjs'),path.join(root,name+'.cjs'))
+  const modulePath=path.join(root,'qa-actions.cjs')
+  const original=fs.readFileSync(require.resolve('../qa-actions.cjs'),'utf8')
+  fs.writeFileSync(modulePath,original.replace("': phony'", "':  phony'"))
+  const edited=replay(current,both,require(modulePath).materialize)
+  assert.match(fs.readFileSync(path.join(edited,'qa-import.ninja'),'utf8'),/^build a\.o:  phony \|\| order\r\n/m)
+  const result=buildTargets(edited,2,['liba.a'])
+  assert.equal(result.compiled+result.archives,0)
+
+  replay(legacy(hash('unknown capture')),[])
+  replay({...current,inputPolicy:2},[])
+  replay({...current,schema:3},[])
+  for(const db of [legacy(lf),current]){
+    replay(db,[],materialize,'different system')
+    const incomplete=structuredClone(db)
+    incomplete.actions['a.o'].headers=[]
+    delete incomplete.actions['a.o'].files['a.h']
+    replay(incomplete,[])
+    const changed=structuredClone(db)
+    changed.actions['a.o'].recipe=hash('different command')
+    replay(changed,[])
+    const stale=structuredClone(db)
+    stale.actions['a.o'].files['a.h']=hash('different header')
+    replay(stale,[])
+    const missing=structuredClone(db)
+    delete missing.actions['a.o'].files['a.c']
+    replay(missing,[])
+    const badMode=structuredClone(db)
+    badMode.actions['a.o'].outputs['a.o'].mode=0o1777
+    assert.throws(()=>replay(badMode,[]),/invalid cached mode/)
+  }
+  fs.writeFileSync(compiler,'updated compiler')
+  replay(legacy(crlf),[])
+  replay(current,[])
+  fs.writeFileSync(compiler,'compiler')
+  fs.writeFileSync(path.join(cache,'objects',hash('a.o')),'damaged')
+  assert.throws(()=>replay(legacy(lf),[]),/invalid cached bytes/)
 })
 test('fresh Ninja replay distinguishes hits, leaf edits, changed implicit headers and corrupt bytes',t=>{
   const root=create(), b=path.join(root,'tree'), cache=path.join(root,'cache')
@@ -172,4 +270,258 @@ test('transitive build commands and test registrations enforce native QA',()=>{
   for(const cmd of ['ctest --timeout 5','cmake -DWORKER_TIMEOUT=50 -P run.cmake','gtimeout 10 child'])
     assert.throws(()=>audit(valid,cmd),/deadline/)
   assert.throws(()=>audit([],'ninja'))
+})
+
+test('exit-enabled compiler rules reject missing library.rxbin edges and pass when wired',t=>{
+  const root=create()
+  t.after(()=>cleanup(root))
+  const donor=path.join(root,'donor'), src=path.join(root,'src')
+  fs.mkdirSync(donor,{recursive:true})
+  fs.mkdirSync(src,{recursive:true})
+  fs.writeFileSync(path.join(donor,'rxcexits.rxbin'),'exit-bundle')
+  fs.writeFileSync(path.join(donor,'library.rxbin'),'library-bundle')
+  fs.writeFileSync(path.join(src,'tool.c'),'int main(void){return 0;}\n')
+  fs.writeFileSync(path.join(src,'consumer.rexx'),'say "ok"\n')
+
+  function writeProject(includeLibraryDep){
+    const libDep=includeLibraryDep?'library "${CMAKE_BINARY_DIR}/bin/library.rxbin"':''
+    fs.writeFileSync(path.join(src,'CMakeLists.txt'),[
+      'cmake_minimum_required(VERSION 3.24)',
+      'project(exit_dep_audit C)',
+      'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")',
+      'add_executable(rxc tool.c)',
+      'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/library.rxbin"',
+      '  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${DONOR_DIR}/library.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"',
+      '  DEPENDS "${DONOR_DIR}/library.rxbin" VERBATIM)',
+      'add_custom_target(library DEPENDS "${CMAKE_BINARY_DIR}/bin/library.rxbin")',
+      'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"',
+      '  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${DONOR_DIR}/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"',
+      '  DEPENDS "${DONOR_DIR}/rxcexits.rxbin" '+libDep+' VERBATIM)',
+      'add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")',
+      'add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/consumer.rxas"',
+      '  COMMAND "$<TARGET_FILE:rxc>" -i "${CMAKE_BINARY_DIR}/bin" -o "${CMAKE_BINARY_DIR}/consumer.rxas" "${CMAKE_CURRENT_SOURCE_DIR}/consumer.rexx"',
+      '  DEPENDS rxc compiler_exit_bin "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" '+libDep+' "${CMAKE_CURRENT_SOURCE_DIR}/consumer.rexx"',
+      '  VERBATIM)',
+      'add_custom_target(consumer_all ALL DEPENDS "${CMAKE_BINARY_DIR}/consumer.rxas")'
+    ].join('\n')+'\n')
+  }
+
+  const badBuild=path.join(root,'bad-build')
+  writeProject(false)
+  execFileSync('cmake',['-S',src,'-B',badBuild,'-G','Ninja','-DDONOR_DIR='+donor.replaceAll('\\','/')])
+  assert.throws(()=>compilerInputs.check(badBuild),/no dependency on library\.rxbin/)
+
+  const goodBuild=path.join(root,'good-build')
+  writeProject(true)
+  execFileSync('cmake',['-S',src,'-B',goodBuild,'-G','Ninja','-DDONOR_DIR='+donor.replaceAll('\\','/')])
+  compilerInputs.check(goodBuild)
+  checkPrerequisites(repo)
+})
+
+test('the private Lemon template must be a link input and cannot excuse other outputs',()=>{
+  const src='/source/third_party/lemon/lempar.c', main='third_party/lemon/lemon'
+  const edge={main,outs:[main],inputs:[src],rule:'C_EXECUTABLE_LINKER__lemon_Release',
+    raw:'  PRE_LINK = cd /work/third_party/lemon && cmake -E copy '+src+' /work/third_party/lemon/lempar.c'}
+  const check=()=>checkSideEffects('/work',{edges:new Map([[main,edge]])})
+  check()
+  edge.inputs=[]
+  assert.throws(check,/undeclared PRE_LINK copy output/)
+  edge.inputs=[src]
+  edge.raw+='opy'
+  assert.throws(check,/undeclared PRE_LINK copy output/)
+})
+
+test('all core hosts audit generated rules before native replay and install graph tools before testing',()=>{
+  const workflow=fs.readFileSync(path.join(repo,'.github/workflows/build.yml'),'utf8')
+  const mingw=fs.readFileSync(path.join(repo,'.github/workflows/release-core.yml'),'utf8')
+  const install=workflow.indexOf('apt-get install -y cmake ninja-build')
+  assert.ok(install>=0&&install<workflow.indexOf('node --test scripts/tests/test_windows'))
+  assert.equal(workflow.match(/scripts\/qa-preflight\.cjs --build /g)?.length,2)
+  const audit=mingw.indexOf('scripts/qa-preflight.cjs --build ')
+  assert.ok(audit>=0&&audit<mingw.indexOf('scripts/qa-actions.cjs restore '))
+})
+
+test('side-effect audit fails closed on undeclared copies, Windows cmd hooks and unknown commands',t=>{
+  const root=create(), cache=path.join(root,'cache'), compiler=path.join(root,'cc')
+  t.after(()=>cleanup(root))
+  fs.writeFileSync(compiler,'compiler')
+  const config={CMAKE_C_COMPILER:compiler,CMAKE_CXX_COMPILER:compiler,CMAKE_SYSTEM_NAME:'Windows'}
+
+  // Windows cmd.exe /C CRLF static archive edge with an undeclared POST_BUILD copy
+  const winEdge={
+    outs:['sub/rx_hash_static.lib'],
+    inputs:['sub/a.obj'],
+    main:'sub/rx_hash_static.lib',
+    rule:'C_STATIC_LIBRARY_LINKER___hash_static_Release',
+    command:'C:\\Windows\\system32\\cmd.exe /C "cd . && C:\\MSVC\\lib.exe /nologo /out:sub\\rx_hash_static.lib sub\\a.obj && cd /D C:\\work\\build\\sub && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash.lib"',
+    raw:[
+      'build sub/rx_hash_static.lib: C_STATIC_LIBRARY_LINKER___hash_static_Release sub/a.obj',
+      '  POST_BUILD = C:\\Windows\\system32\\cmd.exe /C "cd /D C:\\work\\build\\sub && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash.lib"'
+    ].join('\r\n')
+  }
+  assert.match(sideEffectErrors('C:/work/build',winEdge).join('\n'),/undeclared POST_BUILD output bin\/providers\/rx_hash\.lib/)
+
+  // When both canonical and compatibility copies are declared in Ninja outputs, sideEffectErrors passes
+  const declaredPost='C:\\Windows\\system32\\cmd.exe /C "cd /D C:\\work\\build\\sub && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E make_directory C:/work/build/bin/providers && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash.lib && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash_static.lib"'
+  const declaredWinEdge={
+    ...winEdge,
+    outs:['sub/rx_hash_static.lib','bin/providers/rx_hash.lib','bin/providers/rx_hash_static.lib'],
+    command:'C:\\Windows\\system32\\cmd.exe /C "cd . && C:\\MSVC\\lib.exe /nologo /out:sub\\rx_hash_static.lib sub\\a.obj && cd /D C:\\work\\build\\sub && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E make_directory C:/work/build/bin/providers && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash.lib && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E copy_if_different C:/work/build/sub/rx_hash_static.lib C:/work/build/bin/providers/rx_hash_static.lib"',
+    raw:[
+      'build sub/rx_hash_static.lib | bin/providers/rx_hash.lib bin/providers/rx_hash_static.lib: C_STATIC_LIBRARY_LINKER___hash_static_Release sub/a.obj',
+      '  POST_BUILD = '+declaredPost
+    ].join('\r\n')
+  }
+  assert.deepEqual(sideEffectErrors('C:/work/build',declaredWinEdge),[])
+
+  // Unknown POST_BUILD tool and non-noop PRE_LINK fail closed
+  const opaqueEdge={
+    ...declaredWinEdge,
+    raw:[
+      'build sub/rx_hash_static.lib: C_STATIC_LIBRARY_LINKER___hash_static_Release sub/a.obj',
+      '  PRE_LINK = custom-helper --mutate',
+      '  POST_BUILD = custom-script sub/rx_hash_static.lib'
+    ].join('\r\n')
+  }
+  const opaqueErrors=sideEffectErrors('C:/work/build',opaqueEdge).join('\n')
+  assert.match(opaqueErrors,/unverified PRE_LINK hook/)
+  assert.match(opaqueErrors,/unverified side-effect command custom-script/)
+
+  // Real CMake+Ninja graph with undeclared POST_BUILD copies on static + dynamic targets is refused
+  const src=path.join(root,'undeclared-src'), b=path.join(root,'undeclared-build')
+  fs.mkdirSync(src,{recursive:true})
+  fs.writeFileSync(path.join(src,'p.c'),'int plug(void){return 7;}\n')
+  fs.writeFileSync(path.join(src,'CMakeLists.txt'),[
+    'cmake_minimum_required(VERSION 3.24)',
+    'project(undeclared_side_effect C)',
+    'add_library(bad_static STATIC p.c)',
+    'add_custom_command(TARGET bad_static POST_BUILD',
+    '  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin/providers"',
+    '  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:bad_static>" "${CMAKE_BINARY_DIR}/bin/providers/bad.a"',
+    '  VERBATIM)',
+    'add_library(bad_dyn MODULE p.c)',
+    'add_custom_command(TARGET bad_dyn POST_BUILD',
+    '  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin/providers"',
+    '  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:bad_dyn>" "${CMAKE_BINARY_DIR}/bin/providers/bad.rxplugin"',
+    '  VERBATIM)'
+  ].join('\n')+'\n')
+  execFileSync('cmake',['-S',src,'-B',b,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release'])
+  assert.throws(()=>checkSideEffects(b),/undeclared POST_BUILD/)
+  const realCfg={}
+  for(const m of fs.readFileSync(path.join(b,'CMakeCache.txt'),'utf8').matchAll(/^(CMAKE_(?:C|CXX)_COMPILER):[^=]+=(.*)$/gm))realCfg[m[1]]=m[2]
+  if(!realCfg.CMAKE_CXX_COMPILER)realCfg.CMAKE_CXX_COMPILER=realCfg.CMAKE_C_COMPILER
+  fs.writeFileSync(path.join(b,'qa-fixture-config.json'),JSON.stringify({...config,...realCfg}))
+  materialize(b,cache)
+  buildTargets(b,2,['bad_static'])
+  const captured=capture(b,cache)
+  assert.ok(!captured.some(out=>out.endsWith('.a')||out.endsWith('.lib')),'must refuse capturing archive with undeclared POST_BUILD copy')
+})
+
+test('RXPluginFunction declares static and dynamic provider copies across Ninja restore and Unix Makefiles',t=>{
+  const root=create(), src=path.join(root,'rxpa-src'), cache=path.join(root,'cache')
+  t.after(()=>cleanup(root))
+  fs.mkdirSync(src,{recursive:true})
+  const rxpaCMake=path.join(repo,'rxpa/RXPluginFunction.cmake').replaceAll('\\','/')
+  const rxpaInclude=path.join(repo,'rxpa').replaceAll('\\','/')
+  fs.writeFileSync(path.join(src,'plug.c'),'int rxpa_dummy_symbol(void){return 42;}\n')
+  fs.writeFileSync(path.join(src,'CMakeLists.txt'),[
+    'cmake_minimum_required(VERSION 3.24)',
+    'project(rxpa_provider_restore C)',
+    'add_library(crexx_rxpa_sdk INTERFACE)',
+    'target_include_directories(crexx_rxpa_sdk INTERFACE "'+rxpaInclude+'")',
+    'include("'+rxpaCMake+'")',
+    'add_dynamic_plugin_target(_hash PROVIDER_ID rx_hash NO_CONTRACT plug.c)',
+    'add_static_plugin_target(_hash PROVIDER_ID rx_hash plug.c)',
+    'add_rxpa_provider_package(_hash PROVIDER_ID rx_hash INSTALL)',
+    'add_dynamic_plugin_target(demo NO_CONTRACT plug.c)',
+    'add_static_plugin_target(demo plug.c)',
+    'add_rxpa_provider_package(demo INSTALL)'
+  ].join('\n')+'\n')
+
+  function configureNinja(buildDir){
+    execFileSync('cmake',['-S',src,'-B',buildDir,'-G','Ninja','-DCMAKE_BUILD_TYPE=Release'])
+    const cfg={}
+    for(const m of fs.readFileSync(path.join(buildDir,'CMakeCache.txt'),'utf8').matchAll(/^(CMAKE_(?:C|CXX)_COMPILER):[^=]+=(.*)$/gm))cfg[m[1]]=m[2]
+    if(!cfg.CMAKE_CXX_COMPILER)cfg.CMAKE_CXX_COMPILER=cfg.CMAKE_C_COMPILER
+    fs.writeFileSync(path.join(buildDir,'qa-fixture-config.json'),JSON.stringify(cfg))
+    checkSideEffects(buildDir)
+    return materialize(buildDir,cache)
+  }
+
+  const b=path.join(root,'tree')
+  assert.equal(configureNinja(b).length,0)
+  const coldBuild=buildTargets(b,2,['_hash_provider_package','demo_provider_package'])
+  assert.ok(coldBuild.compiled>=4&&coldBuild.archives>=2)
+  const staticExt=process.platform==='win32'&&fs.existsSync(path.join(b,'bin/providers/rx_hash.lib'))?'.lib':'.a'
+  const expectedProviders=[
+    'bin/providers/rx_hash.rxplugin',
+    'bin/providers/rx_hash'+staticExt,
+    'bin/providers/rx_hash_static'+staticExt,
+    'bin/providers/rxdemo.rxplugin',
+    'bin/providers/rxdemo'+staticExt
+  ]
+  for(const rel of expectedProviders)assert.ok(fs.existsSync(path.join(b,rel)),'cold missing '+rel)
+  const saved=capture(b,cache)
+  assert.ok(saved.length>=6)
+  fs.renameSync(b,path.join(root,'cold'))
+
+  // Warm restore in a fresh Ninja tree materializes canonical and compatibility provider archives
+  assert.equal(configureNinja(b).length,saved.length)
+  for(const rel of expectedProviders.filter(p=>!p.endsWith('.rxplugin')))
+    assert.ok(fs.existsSync(path.join(b,rel)),'materialize missing '+rel)
+  const warmBuild=buildTargets(b,2,['_hash_provider_package','demo_provider_package'])
+  assert.equal(warmBuild.compiled,0)
+  assert.equal(warmBuild.archives,0)
+  for(const rel of expectedProviders)assert.ok(fs.existsSync(path.join(b,rel)),'warm missing '+rel)
+
+  // Disappeared or tampered declared copy on Ninja overlay is rejected
+  const lostCopy=path.join(b,'bin/providers/rx_hash'+staticExt)
+  const backupBytes=fs.readFileSync(lostCopy)
+  fs.unlinkSync(lostCopy)
+  assert.throws(()=>buildTargets(b,2,['_hash_provider_package']),/missing imported output bin\/providers\/rx_hash/)
+  fs.writeFileSync(lostCopy,Buffer.concat([backupBytes,Buffer.from('corrupt')]))
+  assert.throws(()=>buildTargets(b,2,['_hash_provider_package']),/modified imported output bin\/providers\/rx_hash/)
+  fs.writeFileSync(lostCopy,backupBytes)
+  fs.renameSync(b,path.join(root,'warm'))
+
+  // Incomplete older manifest (1 archive output without provider copies) preserves .o actions and rebuilds archive + copies
+  const dbPath=path.join(cache,'actions.json')
+  const db=JSON.parse(fs.readFileSync(dbPath,'utf8'))
+  for(const [main,action] of Object.entries(db.actions)){
+    if(main.endsWith(staticExt)){
+      action.outputs={[main]:action.outputs[main]}
+    }
+  }
+  fs.writeFileSync(dbPath,JSON.stringify(db))
+  const restoredObjs=configureNinja(b)
+  assert.ok(restoredObjs.length>=2&&restoredObjs.every(n=>/\.(?:o|obj)$/.test(n)))
+  const migratedBuild=buildTargets(b,2,['_hash_provider_package','demo_provider_package'])
+  assert.equal(migratedBuild.compiled,0)
+  assert.ok(migratedBuild.archives>=2)
+  for(const rel of expectedProviders)assert.ok(fs.existsSync(path.join(b,rel)),'migrated missing '+rel)
+  fs.renameSync(b,path.join(root,'migrated'))
+
+  // Unix Makefiles generator restores a moved declared provider copy under parallel build
+  if(process.platform!=='win32'){
+    let hasMake=true
+    try{execFileSync('make',['--version'],{stdio:'ignore'})}catch{hasMake=false}
+    if(hasMake){
+      const makeDir=path.join(root,'make-build')
+      execFileSync('cmake',['-S',src,'-B',makeDir,'-G','Unix Makefiles','-DCMAKE_BUILD_TYPE=Release'])
+      execFileSync('cmake',['--build',makeDir,'--parallel','5','--target','_hash_provider_package','demo_provider_package'])
+      for(const rel of expectedProviders)assert.ok(fs.existsSync(path.join(makeDir,rel)),'make cold missing '+rel)
+      const moved=path.join(makeDir,'bin/providers/rx_hash'+staticExt)
+      fs.unlinkSync(moved)
+      assert.ok(!fs.existsSync(moved))
+      execFileSync('cmake',['--build',makeDir,'--parallel','5','--target','_hash_provider_package'])
+      assert.ok(fs.existsSync(moved),'Unix Makefiles must repair missing bin/providers/rx_hash'+staticExt)
+
+      const makeIndiv=path.join(root,'make-individual')
+      execFileSync('cmake',['-S',src,'-B',makeIndiv,'-G','Unix Makefiles','-DCMAKE_BUILD_TYPE=Release'])
+      execFileSync('cmake',['--build',makeIndiv,'--target','_hash','_hash_static'])
+      assert.ok(fs.existsSync(path.join(makeIndiv,'bin/providers/rx_hash.rxplugin')))
+      assert.ok(fs.existsSync(path.join(makeIndiv,'bin/providers/rx_hash'+staticExt)))
+      assert.ok(fs.existsSync(path.join(makeIndiv,'bin/providers/rx_hash_static'+staticExt)))
+    }
+  }
 })

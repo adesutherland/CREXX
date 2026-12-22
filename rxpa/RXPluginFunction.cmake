@@ -188,6 +188,28 @@ function(add_static_plugin_target plugin_name)
     endif()
 endfunction()
 
+function(_crexx_target_artifact_filename out_var target default_prefix default_suffix)
+    get_property(_has_prefix TARGET ${target} PROPERTY PREFIX SET)
+    if(_has_prefix)
+        get_property(_prefix TARGET ${target} PROPERTY PREFIX)
+    else()
+        set(_prefix "${default_prefix}")
+    endif()
+    get_property(_has_name TARGET ${target} PROPERTY OUTPUT_NAME SET)
+    if(_has_name)
+        get_property(_name TARGET ${target} PROPERTY OUTPUT_NAME)
+    else()
+        set(_name "${target}")
+    endif()
+    get_property(_has_suffix TARGET ${target} PROPERTY SUFFIX SET)
+    if(_has_suffix)
+        get_property(_suffix TARGET ${target} PROPERTY SUFFIX)
+    else()
+        set(_suffix "${default_suffix}")
+    endif()
+    set(${out_var} "${_prefix}${_name}${_suffix}" PARENT_SCOPE)
+endfunction()
+
 # Publish a dynamic/static RXPA pair as one declarative provider.  The stable
 # provider ID is both the PLUGIN_ID compiled into the targets and the canonical
 # artifact stem: <id>.rxplugin for dynamic loading and <id>.a/.lib for native
@@ -208,13 +230,24 @@ function(add_rxpa_provider_package plugin_name)
     else()
         set(_crexx_provider_dir "${CMAKE_BINARY_DIR}/bin/providers")
     endif()
-    set(_crexx_provider_static
-            "${_crexx_provider_dir}/${_crexx_provider_id}${CMAKE_STATIC_LIBRARY_SUFFIX}")
 
     if(NOT TARGET ${_crexx_dynamic_target} OR
        NOT TARGET ${_crexx_static_target})
         message(FATAL_ERROR
                 "add_rxpa_provider_package(${plugin_name}) requires both dynamic and static targets")
+    endif()
+
+    _crexx_target_artifact_filename(_crexx_dynamic_filename ${_crexx_dynamic_target}
+            "${CMAKE_SHARED_MODULE_PREFIX}" "${CMAKE_SHARED_MODULE_SUFFIX}")
+    _crexx_target_artifact_filename(_crexx_static_filename ${_crexx_static_target}
+            "${CMAKE_STATIC_LIBRARY_PREFIX}" "${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    set(_crexx_provider_dynamic "${_crexx_provider_dir}/${_crexx_dynamic_filename}")
+    set(_crexx_provider_static
+            "${_crexx_provider_dir}/${_crexx_provider_id}${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    set(_crexx_provider_static_compat "${_crexx_provider_dir}/${_crexx_static_filename}")
+    set(_crexx_provider_static_outputs "${_crexx_provider_static}")
+    if(NOT _crexx_provider_static_compat STREQUAL _crexx_provider_static)
+        list(APPEND _crexx_provider_static_outputs "${_crexx_provider_static_compat}")
     endif()
 
     file(MAKE_DIRECTORY "${_crexx_provider_dir}")
@@ -223,20 +256,37 @@ function(add_rxpa_provider_package plugin_name)
     # accidentally republish the retired discovery mechanism.
     file(REMOVE "${_crexx_provider_dir}/${_crexx_provider_id}.rxprovider")
     add_custom_command(TARGET ${_crexx_dynamic_target} POST_BUILD
+            BYPRODUCTS "${_crexx_provider_dynamic}"
             COMMAND ${CMAKE_COMMAND} -E make_directory
                     "${_crexx_provider_dir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "$<TARGET_FILE:${_crexx_dynamic_target}>"
-                    "${_crexx_provider_dir}/$<TARGET_FILE_NAME:${_crexx_dynamic_target}>")
-    add_custom_command(TARGET ${_crexx_static_target} POST_BUILD
+                    "${_crexx_provider_dynamic}"
+            VERBATIM)
+    set(_crexx_static_copy_commands
             COMMAND ${CMAKE_COMMAND} -E make_directory
                     "${_crexx_provider_dir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "$<TARGET_FILE:${_crexx_static_target}>"
-                    "${_crexx_provider_static}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "$<TARGET_FILE:${_crexx_static_target}>"
-                    "${_crexx_provider_dir}/$<TARGET_FILE_NAME:${_crexx_static_target}>")
+                    "${_crexx_provider_static}")
+    if(NOT _crexx_provider_static_compat STREQUAL _crexx_provider_static)
+        list(APPEND _crexx_static_copy_commands
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "$<TARGET_FILE:${_crexx_static_target}>"
+                        "${_crexx_provider_static_compat}")
+    endif()
+    add_custom_command(TARGET ${_crexx_static_target} POST_BUILD
+            BYPRODUCTS ${_crexx_provider_static_outputs}
+            ${_crexx_static_copy_commands}
+            VERBATIM)
+    set_property(TARGET ${_crexx_dynamic_target} PROPERTY
+            CREXX_RXPA_PROVIDER_DYNAMIC "${_crexx_provider_dynamic}")
+    set_property(TARGET ${_crexx_static_target} PROPERTY
+            CREXX_RXPA_PROVIDER_STATIC "${_crexx_provider_static}")
+    set_property(TARGET ${_crexx_static_target} PROPERTY
+            CREXX_RXPA_PROVIDER_STATIC_COMPAT "${_crexx_provider_static_compat}")
+    set_property(TARGET ${_crexx_static_target} PROPERTY
+            CREXX_RXPA_PROVIDER_FILES "${_crexx_provider_dynamic};${_crexx_provider_static_outputs}")
     if(RXPA_PROVIDER_LINK_TARGETS OR RXPA_PROVIDER_LINK_FILES OR RXPA_PROVIDER_RUNTIME_TARGETS)
         set(_package_input "${CMAKE_CURRENT_BINARY_DIR}/${_crexx_provider_id}-package-$<CONFIG>.cmake")
         set(_package_content "set(provider \"${_crexx_provider_id}\")\nset(output \"${_crexx_provider_dir}\")\nset(platform \"${CMAKE_SYSTEM_NAME}\")\nset(arch \"${CMAKE_SYSTEM_PROCESSOR}\")\nset(engine \"${RXPA_PROVIDER_ENGINE_ID}\")\n")
@@ -280,17 +330,51 @@ function(add_rxpa_provider_package plugin_name)
         foreach(_target IN LISTS RXPA_PROVIDER_RUNTIME_TARGETS RXPA_PROVIDER_BACKEND_TARGETS)
             list(APPEND _package_files "$<TARGET_FILE:${_target}>")
         endforeach()
+        set(_package_provider_file_deps)
+        if(CMAKE_GENERATOR MATCHES "^Ninja")
+            set(_package_provider_file_deps
+                "${_crexx_provider_dynamic}" ${_crexx_provider_static_outputs})
+        endif()
         add_custom_command(OUTPUT ${_package_outputs}
             COMMAND ${CMAKE_COMMAND} "-DINPUT=${_package_input}"
                 -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProviderPackage.cmake"
             DEPENDS "${_package_input}" ${_package_files}
                 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteProviderPackage.cmake"
                 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/RuntimePackagePaths.cmake"
+                ${_package_provider_file_deps}
                 ${_crexx_dynamic_target} ${_crexx_static_target}
                 ${RXPA_PROVIDER_LINK_TARGETS} ${RXPA_PROVIDER_RUNTIME_TARGETS}
             VERBATIM
             COMMENT "Generating ${_crexx_provider_id} provider package metadata")
         add_custom_target(${plugin_name}_runtime_package ALL DEPENDS ${_package_outputs})
+    endif()
+    if(CMAKE_GENERATOR MATCHES "^Ninja")
+        add_custom_target(${plugin_name}_provider_package
+            DEPENDS ${_crexx_dynamic_target} ${_crexx_static_target}
+                    "${_crexx_provider_dynamic}" ${_crexx_provider_static_outputs}
+                    ${_package_outputs})
+    else()
+        # Makefile and multi-config IDE generators do not create file rules from
+        # POST_BUILD BYPRODUCTS. Order strictly after both library targets so
+        # there is never a concurrent writer, then repair any missing copy.
+        add_custom_target(${plugin_name}_provider_package
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "${_crexx_provider_dir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:${_crexx_dynamic_target}>"
+                    "${_crexx_provider_dynamic}"
+            ${_crexx_static_copy_commands}
+            DEPENDS ${_package_outputs}
+            VERBATIM)
+        add_dependencies(${plugin_name}_provider_package
+            ${_crexx_dynamic_target} ${_crexx_static_target})
+    endif()
+    if(TARGET ${plugin_name}_runtime_package)
+        add_dependencies(${plugin_name}_provider_package ${plugin_name}_runtime_package)
+        if(NOT CMAKE_GENERATOR MATCHES "^Ninja")
+            add_dependencies(${plugin_name}_runtime_package
+                ${_crexx_dynamic_target} ${_crexx_static_target})
+        endif()
     endif()
     if(RXPA_PROVIDER_INSTALL)
         get_target_property(contract "${_crexx_dynamic_target}" CREXX_RXPA_CONTRACT)
@@ -303,6 +387,8 @@ function(add_rxpa_provider_package plugin_name)
             "$<TARGET_FILE:${_crexx_static_target}>" DESTINATION bin/providers)
         install(FILES "$<TARGET_FILE:${_crexx_static_target}>"
             DESTINATION bin/providers RENAME "${_crexx_provider_id}${CMAKE_STATIC_LIBRARY_SUFFIX}")
+        set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS
+            "${plugin_name}_provider_package")
         if(_package_outputs)
             set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS
                 "${plugin_name}_runtime_package")

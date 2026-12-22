@@ -141,6 +141,10 @@ function(crexx_add_rexx_opt_matrix)
     if(CREXX_COMPILER_TARGET STREQUAL "rxc")
         list(APPEND _crexx_compile_depends compiler_exit_bin
                 "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+        if(NOT "-x" IN_LIST CREXX_RXC_FLAGS AND TARGET library)
+            list(APPEND _crexx_compile_depends library
+                    "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+        endif()
     endif()
 
     foreach(_crexx_mode IN ITEMS noopt opt)

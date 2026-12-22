@@ -62,6 +62,10 @@ jobs:
           (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) }}
     name: Determine Version Metadata
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
     outputs:
       version: ${{ steps.metadata.outputs.version }}
       channel: ${{ steps.metadata.outputs.channel }}
@@ -80,6 +84,10 @@ jobs:
         with:
           fetch-depth: 1
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
 
       - name: Determine metadata
         id: metadata
@@ -147,8 +155,32 @@ jobs:
           [[ "$parser" =~ ^[a-f0-9]{40}$ ]]
           echo "parser=$parser" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare the Ninja graph and regression test tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+
       - name: Validate release selection, installers, packaging, publication and rollback
         run: node --test scripts/tests/test_windows*.cjs scripts/tests/test_llama_release_pipeline.cjs scripts/tests/test_publication.cjs scripts/tests/test_split_release.mjs scripts/tests/test_qa*.cjs scripts/tests/test_qa_portable.mjs
+
+      - uses: ./.github/actions/qa-portable-restore
+        id: portable
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        with:
+          token: ${{ github.token }}
+
+      - name: Preflight source and imported Ninja graphs and side effects
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--skip-unit-tests)
+          if [ -n "${{ steps.portable.outputs.path }}" ] && [ -n "${{ steps.portable.outputs.digest }}" ]; then
+            args+=(--portable-dir "${{ steps.portable.outputs.path }}" --portable-sha256 "${{ steps.portable.outputs.digest }}")
+          fi
+          node scripts/qa-preflight.cjs "${args[@]}"
 
   documents:
     permissions:
@@ -214,7 +246,6 @@ jobs:
           set -euo pipefail
           if [ "${{ matrix.platform }}" = "linux" ]; then
             llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
-            sudo apt-get install -y gcc-multilib
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
           elif [ "${{ matrix.platform }}" = "macos" ]; then
             llvm_dir=$(bash scripts/ci-macos-llvm.sh "${{ matrix.core_platform }}")
@@ -273,8 +304,7 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/build"
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/build"
+          node scripts/qa-preflight.cjs --build "${{ runner.temp }}/build" --skip-package-inputs
 
       - name: Build Release user product
         if: matrix.platform != 'windows'
@@ -291,6 +321,10 @@ jobs:
         if: matrix.platform == 'linux' && !matrix.cuda
         shell: bash
         run: |
+          set -euo pipefail
+          if ! printf 'int main(void){return 0;}\n' | gcc -m32 -x c - -o /dev/null 2>/dev/null; then
+            sudo apt-get update && sudo apt-get install -y gcc-multilib
+          fi
           CC=gcc CFLAGS=-m32 tools/check-rxbin-width.sh \
             "${{ runner.temp }}/build/bin/rxas" "${{ runner.temp }}/rxbin-ilp32"
 
@@ -306,9 +340,7 @@ jobs:
         run: |
           cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/build"
-          if errorlevel 1 exit /b 1
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/build"
+          node scripts/qa-preflight.cjs --build "${{ runner.temp }}/build" --skip-package-inputs
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%

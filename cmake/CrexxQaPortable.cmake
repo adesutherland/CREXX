@@ -39,7 +39,8 @@ endfunction()
 # Keep each existing output and its byproducts under a single Ninja rule.
 # A changed G member list must fail here, never silently fall back to source.
 function(crexx_portable_copy image output)
-    set(_byproducts ${ARGN})
+    cmake_parse_arguments(PORTABLE "" "" "DEPENDS" ${ARGN})
+    set(_byproducts ${PORTABLE_UNPARSED_ARGUMENTS})
     set(_inputs "${CREXX_QA_PORTABLE_DIR}/${image}")
     set(_copies)
     if(NOT image IN_LIST CREXX_QA_PORTABLE_FILES OR "${output}" MATCHES ";")
@@ -57,6 +58,6 @@ function(crexx_portable_copy image output)
     add_custom_command(OUTPUT "${output}" BYPRODUCTS ${_byproducts}
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CREXX_QA_PORTABLE_DIR}/${image}" "${output}"
         ${_copies}
-        DEPENDS qa-portable-admission "${_portable_stamp}" ${_inputs}
+        DEPENDS qa-portable-admission "${_portable_stamp}" ${_inputs} ${PORTABLE_DEPENDS}
         COMMENT "Reusing portable ${image}" VERBATIM)
 endfunction()

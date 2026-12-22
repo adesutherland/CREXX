@@ -3171,7 +3171,8 @@ if(BUILD_TESTING AND
                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_persistent_worker_executor.crexx
                 COMMAND $<TARGET_FILE:rxas> test_persistent_worker_executor
                 DEPENDS tests/rexx/test_persistent_worker_executor.crexx
-                        rxc rxas compiler_exit_bin _e5native
+                        rxc rxas library compiler_exit_bin _e5native
+                        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
                         "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 COMMENT "Compiling PERF3-13 E5 native-doorbell control ...")
