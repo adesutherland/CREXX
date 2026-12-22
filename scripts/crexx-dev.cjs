@@ -980,6 +980,7 @@ function executeWorkflow(workflowName, {
             cfgArgs.push('-DENABLE_PARSER_MODE=OFF');
         }
         if (workflowName === 'app-fast') cfgArgs.push('-DCREXX_EXAMPLE_HOST_TOOLS=ON');
+        if (workflowName === 'lib-dev') cfgArgs.push('-DCREXX_LIBRARY_HOST_TOOLS=ON');
         if (offline || workflowName !== 'compiler-debug') {
             cfgArgs.push('-DCREXX_ALLOW_NETWORK_DOWNLOADS=OFF');
         }
@@ -1099,9 +1100,10 @@ function refreshWorkflow({
         }
         runTool('cmake', [
             '-S', sourceDir, '-B', resolvedBuild, '-G', 'Ninja',
-            // The example targets refer to imported VM and linker targets
-            // only while the verified host prefix is selected.
-            '-UCREXX_BOOTSTRAP_DIR', '-UCREXX_QA_IMPORT', '-UCREXX_EXAMPLE_HOST_TOOLS'
+            // Example and library tests can use imported executables only
+            // while the verified host prefix is selected.
+            '-UCREXX_BOOTSTRAP_DIR', '-UCREXX_QA_IMPORT',
+            '-UCREXX_EXAMPLE_HOST_TOOLS', '-UCREXX_LIBRARY_HOST_TOOLS'
         ], {stdio: 'inherit'});
         return {ok: true, action: 'refresh-from-source', workflow: fromSource, buildDir: resolvedBuild};
     }

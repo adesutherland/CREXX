@@ -463,12 +463,19 @@ test('real repository docs CTest and lib-dev rxfnsg ninja -t commands exclude St
         '-DCMAKE_BUILD_TYPE=Debug',
         '-DBUILD_TESTING=ON',
         '-DCREXX_FORGE_DEBUG_TOOLS=OFF',
+        '-DCREXX_LIBRARY_HOST_TOOLS=ON',
         '-DCREXX_BOOTSTRAP_DIR=' + path.join(cacheRoot, 'current-stage1').replaceAll('\\', '/'),
         '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF',
         '-DENABLE_LLAMA=OFF',
         '-DENABLE_PARSER_MODE=OFF',
         '-DCREXX_ALLOW_NETWORK_DOWNLOADS=OFF'
     ], {stdio: 'pipe'});
+    const inlineCheck = JSON.parse(execFileSync('ctest', ['--test-dir', libBuild,
+        '--show-only=json-v1', '-R', '^rxfnsg_rxdas_inline_preserve_smoke$'], {encoding: 'utf8'}))
+        .tests.find(t => t.name === 'rxfnsg_rxdas_inline_preserve_smoke');
+    const disassembler = inlineCheck.command.find(arg => arg.startsWith('-DRXDAS=')).slice('-DRXDAS='.length);
+    assert.equal(fs.realpathSync(disassembler), fs.realpathSync(path.join(cacheRoot, 'current-stage1',
+        'bin', process.platform === 'win32' ? 'rxdas.exe' : 'rxdas')));
     const nonForgeRxlangCmds = execFileSync('ninja', ['-C', libBuild, '-t', 'commands', 'rxlang'], {encoding: 'utf8'});
     assert.match(nonForgeRxlangCmds, /rxcpack.*rxlang/, 'non-Forge branch must invoke rxcpack for rxlang.c');
     assert.doesNotMatch(nonForgeRxlangCmds, /rxlang-forge\.o/, 'non-Forge branch must not emit rxlang-forge.o');

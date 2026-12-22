@@ -29,10 +29,19 @@ add_test(
 set_tests_properties(rxunicode_contract_surface PROPERTIES
   LABELS "library;unicode;levelg;contract")
 
+# A library-only build supplies the disassembler from the verified host.
+# Product and sanitizer tests must exercise the build's own disassembler.
+set(_rxfnsg_test_rxdas rxdas)
+if(CREXX_LIBRARY_HOST_TOOLS)
+  if(NOT TARGET crexx-host-rxdas)
+    message(FATAL_ERROR "Library checks require a verified host disassembler")
+  endif()
+  set(_rxfnsg_test_rxdas crexx-host-rxdas)
+endif()
 add_test(
   NAME rxfnsg_rxdas_inline_preserve_smoke
   COMMAND ${CMAKE_COMMAND}
-    -DRXDAS=$<TARGET_FILE:rxdas>
+    -DRXDAS=$<TARGET_FILE:${_rxfnsg_test_rxdas}>
     -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
     -DINPUT_RXBIN=${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin
     -DOUTPUT_RXAS=${CMAKE_CURRENT_BINARY_DIR}/rxfnsg_inline_check.rxas

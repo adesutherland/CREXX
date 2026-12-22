@@ -51,6 +51,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "BUILD_TESTING": "ON",
         "CREXX_BOOTSTRAP_DIR": "${sourceDir}/cmake-build-host-cache/current-stage1",
+        "CREXX_LIBRARY_HOST_TOOLS": "ON",
         "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
         "ENABLE_LLAMA": "OFF",
         "ENABLE_PARSER_MODE": "OFF",
