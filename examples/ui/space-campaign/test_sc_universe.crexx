@@ -1,0 +1,237 @@
+/* Behavioral Verification for Steps 1 & 2:
+ *  - RexxScript protocol and scenario sandboxed loaders & schema rejection
+ *  - Universe 6-stage deterministic physics (First Prospect tick 2/3/11/13/21
+ *    timeline, tick-11 screened combat, express packet boat jump math,
+ *    survey/mining/haul/refit)
+ *  - 1-tick in-system radio vs. multi-tick physical courier custody & sealed bodies
+ *  - Strict fog-of-war RoleView hidden-state invariance
+ */
+options levelg
+import sc_universe
+import sc_protocol
+import sc_scenario
+
+check: procedure = .int
+  arg ok = .int, label = .string
+  if ok = 1 then return 0
+  say "FAIL:" label
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  failures = .int
+  bad_proto = .sc_military_protocol
+  fp = .sc_loaded_campaign
+  tc = .sc_loaded_campaign
+  w = .sc_universe_state
+  plan = .sc_tick_plan
+  t = .int
+  fp2 = .sc_loaded_campaign
+  w2 = .sc_universe_state
+  pkt = .sc_packet
+  v_courier = .sc_role_view
+  v_hq_before = .sc_role_view
+  v_hq_after = .sc_role_view
+  tc_a = .sc_loaded_campaign
+  tc_b = .sc_loaded_campaign
+  va = .sc_role_view
+  vb = .sc_role_view
+  va_scout = .sc_role_view
+  vb_scout = .sc_role_view
+  wa = .sc_universe_state
+  wb = .sc_universe_state
+  h_tmp = .sc_hull
+  s_tmp = .sc_system
+  idx = .int
+
+  base_dir = "."
+  if argv[0] >= 1 then base_dir = argv[1]
+  failures = 0
+
+  /* 1. RexxScript protocol & scenario validation + sandbox rejection */
+  bad_proto = load_protocol_source("say linein('/etc/passwd');", "bad-cap.rxs")
+  failures = failures + check(bad_proto.ok() = 0, "sandbox blocks host file capability in .rxs")
+
+  bad_proto = load_protocol_source("do forever; nop; end", "fuel-bomb.rxs")
+  failures = failures + check(bad_proto.ok() = 0, "sandbox fuel bound stops endless loop in .rxs")
+
+  bad_proto = load_protocol_source('say "protocol id=x title=T version=1 unknown_key=7";', "bad-key.rxs")
+  failures = failures + check(bad_proto.ok() = 0, "kv schema validator rejects unknown key")
+
+  fp = load_campaign_from_files(base_dir || "/scenarios/first-prospect.rxs", base_dir)
+  failures = failures + check(fp.ok() = 1, "load first-prospect.rxs: " || fp.error())
+  failures = failures + check(fp.protocol_for_side(1).id() = "mission-command", "First Prospect Side 1 default protocol")
+  failures = failures + check(fp.protocol_for_side(2).id() = "centralized-control", "First Prospect Side 2 default protocol")
+
+  tc = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir)
+  failures = failures + check(tc.ok() = 1, "load three-claims.rxs: " || tc.error())
+  failures = failures + check(tc.world().hull_count() = 20 & tc.world().monitor_count() = 6, "Three Claims roster counts")
+
+  /* 2. Hand-played First Prospect unopposed carrier timeline:
+   *    Outer at tick 2, jump starts tick 3, arrives Kestrel outer at tick 11,
+   *    reaches inner Zone 1 at tick 13, activates monitor 10 at tick 21 -> Union wins.
+   */
+  w = fp.world()
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "move", 2))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.tick() = 1 & w.hull_at(w.find_hull_index(2)).zone() = 2, "carrier zone 2 at tick 1")
+
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "move", 3))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.tick() = 2 & w.hull_at(w.find_hull_index(2)).zone() = 3, "carrier outer zone 3 at tick 2")
+
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "jump", 2))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.tick() = 3 & w.hull_at(w.find_hull_index(2)).zone() = 0 & w.hull_at(w.find_hull_index(2)).fuel() = 1, "carrier jump starts at tick 3")
+
+  do t = 4 to 10
+    call w.resolve_tick(.sc_tick_plan())
+  end
+  failures = failures + check(w.tick() = 10 & w.hull_at(w.find_hull_index(2)).zone() = 0, "carrier still jumping at tick 10")
+
+  call w.resolve_tick(.sc_tick_plan())
+  failures = failures + check(w.tick() = 11 & w.hull_at(w.find_hull_index(2)).system() = 2 & w.hull_at(w.find_hull_index(2)).zone() = 3, "carrier arrives Kestrel outer at tick 11")
+
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "move", 2))
+  call w.resolve_tick(plan)
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "move", 1))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.tick() = 13 & w.hull_at(w.find_hull_index(2)).zone() = 1, "carrier inner zone 1 at tick 13")
+
+  do t = 14 to 20
+    plan = .sc_tick_plan()
+    call plan.add_action(.sc_hull_action(2, "build_monitor", 0))
+    call w.resolve_tick(plan)
+  end
+  failures = failures + check(w.tick() = 20 & w.winner_side() = 0, "monitor still assembling at tick 20")
+
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(2, "build_monitor", 0))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.tick() = 21 & w.winner_side() = 1, "monitor activates at tick 21 for Union win")
+
+  /* 3. Screened arrival at tick 11: Raider arrives Kestrel outer first (tick 10),
+   *    Escort (hull 1, screen) and Carrier (hull 2) arrive together at tick 11;
+   *    Raider shot damages Escort (damage=1) while Carrier stays undamaged (damage=0).
+   */
+  fp2 = load_campaign_from_files(base_dir || "/scenarios/first-prospect.rxs", base_dir)
+  w2 = fp2.world()
+  /* Place Raider (hull 4) already in Vey outer zone 3 so it jumps on tick 2 -> arrives tick 10 */
+  idx = w2.find_hull_index(4)
+  h_tmp = w2.hull_at(idx)
+  call h_tmp.set_location(3, 3)
+  call w2.set_hull_at(idx, h_tmp)
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(1, "move", 2))
+  call plan.add_action(.sc_hull_action(2, "move", 2))
+  call w2.resolve_tick(plan)
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(1, "move", 3))
+  call plan.add_action(.sc_hull_action(2, "move", 3))
+  call plan.add_action(.sc_hull_action(4, "jump", 2))
+  call w2.resolve_tick(plan)
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(1, "jump", 2))
+  call plan.add_action(.sc_hull_action(2, "jump", 2))
+  call w2.resolve_tick(plan)
+  do t = 4 to 10
+    call w2.resolve_tick(.sc_tick_plan())
+  end
+  failures = failures + check(w2.hull_at(w2.find_hull_index(4)).system() = 2 & w2.hull_at(w2.find_hull_index(4)).zone() = 3, "raider waiting in Kestrel outer at tick 10")
+
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(1, "screen", 2))
+  call plan.add_action(.sc_hull_action(4, "engage", 0))
+  call w2.resolve_tick(plan)
+  failures = failures + check(w2.tick() = 11 & w2.hull_at(w2.find_hull_index(1)).damage() = 1 & w2.hull_at(w2.find_hull_index(2)).damage() = 0, "escort absorbs raider hit on tick 11 arrival")
+
+  /* 4. Express packet boat jump math & sealed physical courier custody + survey propagation */
+  w = tc.world()
+  /* Move Scout Farwatch (hull 3) and Packet Boat Dispatch (hull 19) to Kestrel (route 1->2 is 4 ticks; packet boat takes 2 ticks, costs 2 fuel!) */
+  idx = w.find_hull_index(3)
+  h_tmp = w.hull_at(idx)
+  call h_tmp.set_location(2, 1)
+  call w.set_hull_at(idx, h_tmp)
+  idx = w.find_hull_index(19)
+  h_tmp = w.hull_at(idx)
+  call h_tmp.set_location(2, 3)
+  call w.set_hull_at(idx, h_tmp)
+  /* Scout surveys Kestrel for 2 ticks */
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(3, "survey", 0))
+  call w.resolve_tick(plan)
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(3, "survey", 0))
+  call w.resolve_tick(plan)
+
+  /* At tick 2, Scout knows Kestrel yield=2, but HQ at Aster does NOT know it yet */
+  va_scout = w.project_role_view("hull:3")
+  v_hq_before = w.project_role_view("hq-1")
+  failures = failures + check(va_scout.site_at(2).known() = 1 & va_scout.site_at(2).yield() = 2, "surveying scout knows Kestrel yield locally")
+  failures = failures + check(v_hq_before.site_at(2).known() = 0, "HQ at Aster does not yet know remote Kestrel survey")
+
+  /* Scout authors sealed report to hq-1 citing its survey fact and hands it to Packet Boat Dispatch (hull 19) */
+  pkt = .sc_packet(w.next_packet_id(1), 1, "report", "urgent", "hull:3", "hq-1", w.tick(), w.tick(), "Kestrel surveyed: yield 2, hazard 0.")
+  call pkt.set_cites(va_scout.fact_at(va_scout.fact_count()).id())
+  plan = .sc_tick_plan()
+  call plan.add_packet(pkt)
+  call w.resolve_tick(plan)
+
+  plan = .sc_tick_plan()
+  call plan.add_transfer("hull:3", pkt.id(), "hull:19")
+  call w.resolve_tick(plan)
+
+  /* Packet boat carries the packet, but its body MUST be [SEALED] in hull:19's RoleView! */
+  v_courier = w.project_role_view("hull:19")
+  failures = failures + check(v_courier.carried_count() = 1 & v_courier.carried_at(1).body() = "[SEALED]", "courier captain sees routing header but body is [SEALED]")
+
+  /* Packet boat jumps Kestrel (2) -> Aster (1): 4-tick route takes ceil(4/2)=2 ticks and spends 2 fuel */
+  plan = .sc_tick_plan()
+  call plan.add_action(.sc_hull_action(19, "jump", 1))
+  call w.resolve_tick(plan)
+  failures = failures + check(w.hull_at(w.find_hull_index(19)).fuel() = 2 & w.hull_at(w.find_hull_index(19)).zone() = 0, "express packet boat spent 2 fuel to jump")
+  call w.resolve_tick(.sc_tick_plan())
+  call w.resolve_tick(.sc_tick_plan())
+  failures = failures + check(w.hull_at(w.find_hull_index(19)).system() = 1 & w.hull_at(w.find_hull_index(19)).zone() = 3, "express packet boat arrived home in 2 ticks instead of 4")
+
+  /* Packet boat transmits carried report by 1-tick in-system radio to hq-1 */
+  plan = .sc_tick_plan()
+  call plan.add_transfer("hull:19", pkt.id(), "radio")
+  call w.resolve_tick(plan)
+  call w.resolve_tick(.sc_tick_plan())
+  v_hq_after = w.project_role_view("hq-1")
+  failures = failures + check(v_hq_after.inbox_count() = 1 & v_hq_after.site_at(2).known() = 1 & v_hq_after.site_at(2).yield() = 2, "HQ learns Kestrel survey upon physical courier delivery + 1-tick radio")
+
+  /* 5. Strict Hidden-State Invariance:
+   *    Mutating unseen enemy ships, unsurveyed site yields/hazards, and Side 2's
+   *    military protocol leaves Union HQ and Union Scout RoleViews byte-identical!
+   */
+  tc_a = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir, base_dir || "/protocols/mission-command.rxs", base_dir || "/protocols/centralized-control.rxs")
+  tc_b = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir, base_dir || "/protocols/mission-command.rxs", base_dir || "/protocols/mission-command.rxs")
+  /* Mutate hidden League fleet positions/damage at Vey and hidden Nadir/Hallow yields in world B */
+  wa = tc_a.world()
+  wb = tc_b.world()
+  idx = wb.find_hull_index(7)
+  h_tmp = wb.hull_at(idx)
+  call h_tmp.set_location(4, 2)
+  call h_tmp.set_damage(2)
+  call wb.set_hull_at(idx, h_tmp)
+  idx = wb.find_system_index(3)
+  s_tmp = wb.system_at(idx)
+  call s_tmp.set_yield_hazard(99, 9)
+  call wb.set_system_at(idx, s_tmp)
+  va = wa.project_role_view("hq-1")
+  vb = wb.project_role_view("hq-1")
+  failures = failures + check(va.digest() = vb.digest(), "Union HQ RoleView is byte-identical under unseen enemy/site/protocol mutations")
+  va_scout = wa.project_role_view("hull:3")
+  vb_scout = wb.project_role_view("hull:3")
+  failures = failures + check(va_scout.digest() = vb_scout.digest(), "Union Captain RoleView is byte-identical under unseen enemy/site/protocol mutations")
+
+  if failures = 0 then say "PASS: sc_universe, sc_protocol loader, and sc_scenario checks"
+  return failures <> 0

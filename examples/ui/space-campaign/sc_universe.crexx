@@ -1,0 +1,3053 @@
+/* Layer 2: Universe Entities, Deterministic Physics, Communications Custody,
+ * and Strict Fog-of-War RoleView Projection.
+ *
+ * All immutable rules of the game universe live in this module. It has zero
+ * dependencies on scenarios, player military protocols, SQLite, LLMs, or UI.
+ */
+options levelg
+namespace sc_universe expose sc_kv sc_quote sc_is_int sc_to_int sc_zone_label sc_system sc_route sc_side sc_formation sc_officer sc_hull sc_site_monitor sc_standing_order sc_packet sc_fact sc_victory_spec sc_hull_action sc_tick_plan sc_contact_view sc_hull_intel sc_site_intel sc_role_view sc_universe_state jump_cost_for_role jump_ticks_for_role
+import rxfnsb
+
+/** Format an in-system zone integer with its human-readable name (`inner(1)`, `patrol(2)`, `outer(3)`). */
+sc_zone_label: procedure = .string
+  arg z = .int
+  if z = 0 then return "jump_transit(0)"
+  if z = 1 then return "inner(1)"
+  if z = 2 then return "patrol(2)"
+  if z = 3 then return "outer(3)"
+  return "zone(" || z || ")"
+
+/** Check whether a text string is a valid signed decimal integer. */
+sc_is_int: procedure = .int
+  arg text = .string
+  s = .string
+  s = strip(text)
+  if s = "" then return 0
+  if left(s, 1) = "-" | left(s, 1) = "+" then s = substr(s, 2)
+  if s = "" then return 0
+  if verify(s, "0123456789") <> 0 then return 0
+  return 1
+
+/** Convert a validated decimal string to .int (returns fallback if invalid). */
+sc_to_int: procedure = .int
+  arg text = .string, fallback = 0
+  s = .string
+  neg = .int
+  acc = .int
+  i = .int
+  d = .int
+  ch = .string
+  if sc_is_int(text) = 0 then return fallback
+  s = strip(text)
+  neg = 0
+  if left(s, 1) = "-" then do
+    neg = 1
+    s = substr(s, 2)
+  end
+  else if left(s, 1) = "+" then s = substr(s, 2)
+  acc = 0
+  do i = 1 to length(s)
+    ch = substr(s, i, 1)
+    d = pos(ch, "0123456789") - 1
+    acc = acc * 10 + d
+  end
+  if neg = 1 then return -acc
+  return acc
+
+/** Quote a string with double quotes, escaping backslashes and quotes. */
+sc_quote: procedure = .string
+  arg text = .string
+  out = .string
+  i = .int
+  ch = .string
+  out = '"'
+  do i = 1 to length(text)
+    ch = substr(text, i, 1)
+    if ch = '\' then out = out || '\\'
+    else if ch = '"' then out = out || '\"'
+    else if ch = '0a'x then out = out || '\n'
+    else if ch = '0d'x then nop
+    else out = out || ch
+  end
+  return out || '"'
+
+/** Line-oriented `verb key=value key2="quoted text"` parser and schema checker. */
+sc_kv: class
+  _verb = .string
+  _keys = .string[]
+  _vals = .string[]
+  _count = .int
+  _error = .string
+
+  *: factory
+    arg line = .string
+    s = .string
+    n = .int
+    idx = .int
+    start = .int
+    eq_pos = .int
+    ch = .string
+    k = .string
+    v = .string
+    closed = .int
+    j = .int
+    _verb = ""
+    _count = 0
+    _error = ""
+    s = strip(line)
+    if s = "" | left(s, 1) = "#" then return
+    n = length(s)
+    idx = 1
+    do while idx <= n
+      ch = substr(s, idx, 1)
+      if ch = " " | ch = '09'x then leave
+      idx = idx + 1
+    end
+    _verb = lower(substr(s, 1, idx - 1))
+    do while idx <= n
+      do while idx <= n
+        ch = substr(s, idx, 1)
+        if ch <> " " & ch <> '09'x then leave
+        idx = idx + 1
+      end
+      if idx > n then leave
+      start = idx
+      eq_pos = 0
+      do while idx <= n
+        ch = substr(s, idx, 1)
+        if ch = "=" then do
+          eq_pos = idx
+          leave
+        end
+        if ch = " " | ch = '09'x then leave
+        idx = idx + 1
+      end
+      if eq_pos = 0 | eq_pos = start then do
+        _error = "Expected key=value in '" || _verb || "'"
+        return
+      end
+      k = lower(substr(s, start, eq_pos - start))
+      do j = 1 to _count
+        if _keys[j] = k then do
+          _error = "Duplicate key '" || k || "' in '" || _verb || "'"
+          return
+        end
+      end
+      idx = eq_pos + 1
+      v = ""
+      if idx <= n & substr(s, idx, 1) = '"' then do
+        idx = idx + 1
+        closed = 0
+        do while idx <= n
+          ch = substr(s, idx, 1)
+          if ch = '\' then do
+            if idx + 1 > n then do
+              _error = "Trailing escape in key '" || k || "'"
+              return
+            end
+            idx = idx + 1
+            ch = substr(s, idx, 1)
+            if ch = "n" then v = v || '0a'x
+            else v = v || ch
+            idx = idx + 1
+          end
+          else if ch = '"' then do
+            closed = 1
+            idx = idx + 1
+            leave
+          end
+          else do
+            v = v || ch
+            idx = idx + 1
+          end
+        end
+        if closed = 0 then do
+          _error = "Unterminated quote for key '" || k || "'"
+          return
+        end
+        if idx <= n then do
+          ch = substr(s, idx, 1)
+          if ch <> " " & ch <> '09'x then do
+            _error = "Unexpected text after closing quote for key '" || k || "'"
+            return
+          end
+        end
+      end
+      else do
+        start = idx
+        do while idx <= n
+          ch = substr(s, idx, 1)
+          if ch = " " | ch = '09'x then leave
+          idx = idx + 1
+        end
+        v = substr(s, start, idx - start)
+      end
+      _count = _count + 1
+      _keys[_count] = k
+      _vals[_count] = v
+    end
+    return
+
+  empty: method = .int
+    return _verb = "" & _error = ""
+  ok: method = .int
+    return _error = ""
+  error: method = .string
+    return _error
+  verb: method = .string
+    return _verb
+  count: method = .int
+    return _count
+  key_at: method = .string
+    arg i = .int
+    if i < 1 | i > _count then return ""
+    return _keys[i]
+  has: method = .int
+    arg key = .string
+    i = .int
+    k = .string
+    k = lower(key)
+    do i = 1 to _count
+      if _keys[i] = k then return 1
+    end
+    return 0
+  get: method = .string
+    arg key = .string, fallback = ""
+    i = .int
+    k = .string
+    k = lower(key)
+    do i = 1 to _count
+      if _keys[i] = k then return _vals[i]
+    end
+    return fallback
+  get_int: method = .int
+    arg key = .string, fallback = 0
+    raw = .string
+    if has(key) = 0 then return fallback
+    raw = get(key, "")
+    return sc_to_int(raw, fallback)
+  require_keys: method = .string
+    arg required_words = .string, allowed_words = .string
+    i = .int
+    n = .int
+    w = .string
+    n = words(required_words)
+    do i = 1 to n
+      w = lower(word(required_words, i))
+      if has(w) = 0 then return "Missing required key '" || w || "' for '" || _verb || "'"
+    end
+    if allowed_words <> "*" then do
+      do i = 1 to _count
+        if wordpos(_keys[i], lower(allowed_words)) = 0 then
+          return "Unknown key '" || _keys[i] || "' for '" || _verb || "'"
+      end
+    end
+    return ""
+  require_int_keys: method = .string
+    arg int_words = .string
+    i = .int
+    n = .int
+    w = .string
+    n = words(int_words)
+    do i = 1 to n
+      w = lower(word(int_words, i))
+      if has(w) = 1 then do
+        if sc_is_int(get(w, "")) = 0 then
+          return "Key '" || w || "' on '" || _verb || "' requires an integer"
+      end
+    end
+    return ""
+
+/** Jump catalyst cost by hull role (express packet boats spend 2; others 1). */
+jump_cost_for_role: procedure = .int
+  arg role = .string
+  if lower(role) = "packet" then return 2
+  return 1
+
+/** Jump duration by hull role (express packet boats take ceil(base_ticks / 2)). */
+jump_ticks_for_role: procedure = .int
+  arg base_ticks = .int, role = .string
+  if base_ticks <= 0 then return 0
+  if lower(role) = "packet" then return (base_ticks + 1) <idiv> 2
+  return base_ticks
+
+/** Star system and optional Zone 1 frontier catalyst deposit site. */
+sc_system: class
+  _id = .int
+  _name = .string
+  _has_site = .int
+  _yield = .int
+  _hazard = .int
+  _monitor_build_ticks = .int
+  _surveyed_s1 = .int
+  _surveyed_s2 = .int
+  _mine_side = .int
+  _mine_active = .int
+  _stock = .int
+  _work_hull_id = .int
+  _work_kind = .string
+  _work_ticks = .int
+
+  *: factory
+    arg id = .int, name = .string
+    _id = id
+    _name = name
+    _has_site = 0
+    _yield = 0
+    _hazard = 0
+    _monitor_build_ticks = 4
+    _surveyed_s1 = 0
+    _surveyed_s2 = 0
+    _mine_side = 0
+    _mine_active = 0
+    _stock = 0
+    _work_hull_id = 0
+    _work_kind = ""
+    _work_ticks = 0
+    return
+
+  id: method = .int; return _id
+  name: method = .string; return _name
+  has_site: method = .int; return _has_site
+  yield: method = .int; return _yield
+  hazard: method = .int; return _hazard
+  monitor_build_ticks: method = .int; return _monitor_build_ticks
+  mine_side: method = .int; return _mine_side
+  mine_active: method = .int; return _mine_active
+  stock: method = .int; return _stock
+  work_hull_id: method = .int; return _work_hull_id
+  work_kind: method = .string; return _work_kind
+  work_ticks: method = .int; return _work_ticks
+
+  configure_site: method = .void
+    arg yield_val = .int, hazard_val = .int, build_ticks = .int, surveyed_by = .int
+    _has_site = 1
+    _yield = yield_val
+    _hazard = hazard_val
+    _monitor_build_ticks = build_ticks
+    if surveyed_by = 1 then _surveyed_s1 = 1
+    if surveyed_by = 2 then _surveyed_s2 = 1
+    if surveyed_by = 3 then do
+      _surveyed_s1 = 1
+      _surveyed_s2 = 1
+    end
+    return
+  is_surveyed_by: method = .int
+    arg side_id = .int
+    if side_id = 1 then return _surveyed_s1
+    if side_id = 2 then return _surveyed_s2
+    return 0
+  set_surveyed_by: method = .void
+    arg side_id = .int, val = .int
+    if side_id = 1 then _surveyed_s1 = val
+    if side_id = 2 then _surveyed_s2 = val
+    return
+  set_yield_hazard: method = .void
+    arg y = .int, h = .int
+    _yield = y
+    _hazard = h
+    return
+  set_mine: method = .void
+    arg side_id = .int, active_flag = .int
+    _mine_side = side_id
+    _mine_active = active_flag
+    return
+  set_stock: method = .void
+    arg val = .int
+    _stock = val
+    return
+  set_work: method = .void
+    arg hull_id = .int, kind = .string, ticks = .int
+    _work_hull_id = hull_id
+    _work_kind = kind
+    _work_ticks = ticks
+    return
+
+/** Undirected interstellar jump route between two systems. */
+sc_route: class
+  _from_sys = .int
+  _to_sys = .int
+  _ticks = .int
+
+  *: factory
+    arg from_sys = .int, to_sys = .int, ticks = .int
+    _from_sys = from_sys
+    _to_sys = to_sys
+    _ticks = ticks
+    return
+
+  from_sys: method = .int; return _from_sys
+  to_sys: method = .int; return _to_sys
+  ticks: method = .int; return _ticks
+  connects: method = .int
+    arg a = .int, b = .int
+    if (_from_sys = a & _to_sys = b) | (_from_sys = b & _to_sys = a) then return 1
+    return 0
+
+/** Playable side, home port finite stocks, and bound military protocol ID. */
+sc_side: class
+  _id = .int
+  _name = .string
+  _home_system = .int
+  _hq_office = .string
+  _staff_officer = .string
+  _protocol_id = .string
+  _fuel = .int
+  _ammo = .int
+  _repair = .int
+  _refit = .int
+  _delivered_catalyst = .int
+
+  *: factory
+    arg id = .int, name = .string, home_sys = .int, hq = .string, staff = .string, proto = .string, fuel = .int, ammo = .int, repair = .int, refit = .int
+    _id = id
+    _name = name
+    _home_system = home_sys
+    _hq_office = hq
+    _staff_officer = staff
+    _protocol_id = proto
+    _fuel = fuel
+    _ammo = ammo
+    _repair = repair
+    _refit = refit
+    _delivered_catalyst = 0
+    return
+
+  id: method = .int; return _id
+  name: method = .string; return _name
+  home_system: method = .int; return _home_system
+  hq_office: method = .string; return _hq_office
+  staff_officer: method = .string; return _staff_officer
+  protocol_id: method = .string; return _protocol_id
+  fuel: method = .int; return _fuel
+  ammo: method = .int; return _ammo
+  repair: method = .int; return _repair
+  refit: method = .int; return _refit
+  delivered_catalyst: method = .int; return _delivered_catalyst
+  set_protocol_id: method = .void; arg p = .string; _protocol_id = p; return
+  set_fuel: method = .void; arg v = .int; _fuel = v; return
+  set_ammo: method = .void; arg v = .int; _ammo = v; return
+  set_repair: method = .void; arg v = .int; _repair = v; return
+  set_refit: method = .void; arg v = .int; _refit = v; return
+  set_delivered_catalyst: method = .void; arg v = .int; _delivered_catalyst = v; return
+
+/** Squadron formation and delivered HQ mission summary. */
+sc_formation: class
+  _id = .int
+  _name = .string
+  _side = .int
+  _commodore_id = .string
+  _flagship_hull_id = .int
+  _mission = .string
+  _dest_system = .int
+  _rendezvous_system = .int
+  _reserve_ammo = .int
+  _preserve_at = .int
+  _order_id = .string
+  _order_tick = .int
+  _last_routine_tick = .int
+
+  *: factory
+    arg id = .int, name = .string, side_id = .int, commodore = .string, flagship = .int, home_sys = .int
+    _id = id
+    _name = name
+    _side = side_id
+    _commodore_id = commodore
+    _flagship_hull_id = flagship
+    _mission = "hold"
+    _dest_system = home_sys
+    _rendezvous_system = home_sys
+    _reserve_ammo = 1
+    _preserve_at = 1
+    _order_id = "init"
+    _order_tick = 0
+    _last_routine_tick = 0
+    return
+
+  id: method = .int; return _id
+  name: method = .string; return _name
+  side: method = .int; return _side
+  commodore_id: method = .string; return _commodore_id
+  flagship_hull_id: method = .int; return _flagship_hull_id
+  mission: method = .string; return _mission
+  dest_system: method = .int; return _dest_system
+  rendezvous_system: method = .int; return _rendezvous_system
+  reserve_ammo: method = .int; return _reserve_ammo
+  preserve_at: method = .int; return _preserve_at
+  order_id: method = .string; return _order_id
+  order_tick: method = .int; return _order_tick
+  last_routine_tick: method = .int; return _last_routine_tick
+  office_id: method = .string; return "formation:" || _id
+
+  apply_order: method = .void
+    arg ord_id = .string, tick = .int, mission = .string, dest = .int, rdv = .int, res_ammo = .int, pres_at = .int
+    _order_id = ord_id
+    _order_tick = tick
+    if mission <> "" then _mission = mission
+    if dest > 0 then _dest_system = dest
+    if rdv > 0 then _rendezvous_system = rdv
+    if res_ammo >= 0 then _reserve_ammo = res_ammo
+    if pres_at >= 1 then _preserve_at = pres_at
+    return
+  set_last_routine_tick: method = .void
+    arg t = .int
+    _last_routine_tick = t
+    return
+
+/** Named officer, current office appointment, private working note, and alert obligation. */
+sc_officer: class
+  _id = .string
+  _name = .string
+  _rank = .string
+  _side = .int
+  _office_id = .string
+  _note = .string
+  _next_review_tick = .int
+  _pending_alert = .int
+  _pending_alert_reason = .string
+
+  *: factory
+    arg id = .string, name = .string, rank = .string, side_id = .int
+    _id = id
+    _name = name
+    _rank = rank
+    _side = side_id
+    _office_id = ""
+    _note = ""
+    _next_review_tick = 0
+    _pending_alert = 0
+    _pending_alert_reason = ""
+    return
+
+  id: method = .string; return _id
+  name: method = .string; return _name
+  rank: method = .string; return _rank
+  side: method = .int; return _side
+  office_id: method = .string; return _office_id
+  note: method = .string; return _note
+  next_review_tick: method = .int; return _next_review_tick
+  pending_alert: method = .int; return _pending_alert
+  pending_alert_reason: method = .string; return _pending_alert_reason
+
+  set_office_id: method = .void; arg o = .string; _office_id = o; return
+  set_note: method = .void; arg n = .string; _note = n; return
+  set_next_review_tick: method = .void; arg t = .int; _next_review_tick = t; return
+  raise_alert: method = .void
+    arg reason = .string
+    _pending_alert = 1
+    if _pending_alert_reason = "" then _pending_alert_reason = reason
+    else if pos(reason, _pending_alert_reason) = 0 then _pending_alert_reason = _pending_alert_reason || "; " || reason
+    return
+  clear_alert: method = .void
+    _pending_alert = 0
+    _pending_alert_reason = ""
+    return
+
+/** Mobile starship hull. */
+sc_hull: class
+  _id = .int
+  _name = .string
+  _side = .int
+  _formation_id = .int
+  _captain_id = .string
+  _role = .string
+  _system = .int
+  _zone = .int
+  _jump_from = .int
+  _jump_to = .int
+  _jump_arrival_tick = .int
+  _move_progress = .int
+  _fuel = .int
+  _max_fuel = .int
+  _ammo = .int
+  _max_ammo = .int
+  _damage = .int
+  _cargo = .int
+  _endurance = .int
+  _max_endurance = .int
+  _rig = .int
+  _monitor_kit = .int
+  _supply_fuel = .int
+  _supply_ammo = .int
+  _posture = .string
+  _screen_target_id = .int
+  _just_arrived = .int
+  _just_damaged = .int
+  _just_completed_work = .string
+  _inability_reason = .string
+  _last_routine_tick = .int
+
+  *: factory
+    arg id = .int, name = .string, side_id = .int, form_id = .int, captain = .string, role = .string, sys_id = .int, zone_id = .int, fuel = .int, ammo = .int, dmg = .int, cargo = .int, endur = .int, rig = .int, kit = .int, sup_fuel = .int, sup_ammo = .int
+    _id = id
+    _name = name
+    _side = side_id
+    _formation_id = form_id
+    _captain_id = captain
+    _role = lower(role)
+    _system = sys_id
+    _zone = zone_id
+    _jump_from = 0
+    _jump_to = 0
+    _jump_arrival_tick = 0
+    _move_progress = 0
+    _fuel = fuel
+    _max_fuel = intmax(fuel, 4)
+    _ammo = ammo
+    _max_ammo = ammo
+    _damage = dmg
+    _cargo = cargo
+    _endurance = endur
+    _max_endurance = intmax(endur, 1)
+    _rig = rig
+    _monitor_kit = kit
+    _supply_fuel = sup_fuel
+    _supply_ammo = sup_ammo
+    _posture = "quiet"
+    _screen_target_id = 0
+    _just_arrived = 0
+    _just_damaged = 0
+    _just_completed_work = ""
+    _inability_reason = ""
+    _last_routine_tick = 0
+    return
+
+  id: method = .int; return _id
+  name: method = .string; return _name
+  side: method = .int; return _side
+  formation_id: method = .int; return _formation_id
+  captain_id: method = .string; return _captain_id
+  role: method = .string; return _role
+  office_id: method = .string; return "hull:" || _id
+  system: method = .int; return _system
+  zone: method = .int; return _zone
+  jump_from: method = .int; return _jump_from
+  jump_to: method = .int; return _jump_to
+  jump_arrival_tick: method = .int; return _jump_arrival_tick
+  move_progress: method = .int; return _move_progress
+  fuel: method = .int; return _fuel
+  max_fuel: method = .int; return _max_fuel
+  ammo: method = .int; return _ammo
+  max_ammo: method = .int; return _max_ammo
+  damage: method = .int; return _damage
+  cargo: method = .int; return _cargo
+  endurance: method = .int; return _endurance
+  max_endurance: method = .int; return _max_endurance
+  rig: method = .int; return _rig
+  monitor_kit: method = .int; return _monitor_kit
+  supply_fuel: method = .int; return _supply_fuel
+  supply_ammo: method = .int; return _supply_ammo
+  posture: method = .string; return _posture
+  screen_target_id: method = .int; return _screen_target_id
+  just_arrived: method = .int; return _just_arrived
+  just_damaged: method = .int; return _just_damaged
+  just_completed_work: method = .string; return _just_completed_work
+  inability_reason: method = .string; return _inability_reason
+  last_routine_tick: method = .int; return _last_routine_tick
+
+  is_armed: method = .int
+    if _role = "flagship" | _role = "escort" | _role = "raider" then return 1
+    return 0
+  can_screen: method = .int
+    if (_role = "flagship" | _role = "escort") & _damage < 2 then return 1
+    return 0
+  is_work_hull: method = .int
+    if _role = "transport" | _role = "auxiliary" | _role = "packet" | _role = "scout" then return 1
+    return 0
+  packet_capacity: method = .int
+    if _role = "packet" | _role = "scout" then return 2
+    return 1
+
+  clear_tick_events: method = .void
+    _just_arrived = 0
+    _just_damaged = 0
+    _just_completed_work = ""
+    _inability_reason = ""
+    return
+  set_location: method = .void
+    arg sys_id = .int, zone_id = .int
+    _system = sys_id
+    _zone = zone_id
+    _move_progress = 0
+    return
+  start_jump: method = .void
+    arg dest_sys = .int, arrival_tick = .int, cost = .int
+    _jump_from = _system
+    _jump_to = dest_sys
+    _jump_arrival_tick = arrival_tick
+    _zone = 0
+    _move_progress = 0
+    _fuel = _fuel - cost
+    _posture = "quiet"
+    return
+  complete_jump: method = .void
+    _system = _jump_to
+    _zone = 3
+    _jump_from = 0
+    _jump_to = 0
+    _jump_arrival_tick = 0
+    _move_progress = 0
+    _just_arrived = 1
+    return
+  restore_jump: method = .void
+    arg jfrom = .int, jto = .int, jarr = .int, mprog = .int
+    _jump_from = jfrom
+    _jump_to = jto
+    _jump_arrival_tick = jarr
+    _move_progress = mprog
+    return
+  set_move_progress: method = .void; arg v = .int; _move_progress = v; return
+  set_fuel: method = .void; arg v = .int; _fuel = v; return
+  set_max_fuel: method = .void; arg v = .int; _max_fuel = v; return
+  set_ammo: method = .void; arg v = .int; _ammo = v; return
+  set_max_ammo: method = .void; arg v = .int; _max_ammo = v; return
+  set_damage: method = .void; arg v = .int; _damage = intmin(3, intmax(0, v)); return
+  set_cargo: method = .void; arg v = .int; _cargo = v; return
+  set_endurance: method = .void; arg v = .int; _endurance = intmax(0, v); return
+  set_max_endurance: method = .void; arg v = .int; _max_endurance = v; return
+  set_rig: method = .void; arg v = .int; _rig = v; return
+  set_monitor_kit: method = .void; arg v = .int; _monitor_kit = v; return
+  set_supply_fuel: method = .void; arg v = .int; _supply_fuel = v; return
+  set_supply_ammo: method = .void; arg v = .int; _supply_ammo = v; return
+  set_posture: method = .void
+    arg p = .string, screen_id = 0
+    _posture = lower(p)
+    _screen_target_id = screen_id
+    return
+  set_just_arrived: method = .void; arg v = .int; _just_arrived = v; return
+  set_just_damaged: method = .void; arg v = .int; _just_damaged = v; return
+  set_just_completed_work: method = .void; arg w = .string; _just_completed_work = w; return
+  set_inability: method = .void; arg r = .string; _inability_reason = r; return
+  set_last_routine_tick: method = .void; arg t = .int; _last_routine_tick = t; return
+
+/** Non-jumping inner-zone site defence monitor (assembled from a monitor kit). */
+sc_site_monitor: class
+  _id = .int
+  _system = .int
+  _side = .int
+  _active = .int
+  _damage = .int
+  _ammo = .int
+
+  *: factory
+    arg id = .int, sys_id = .int, side_id = .int, active = .int, dmg = .int, ammo = .int
+    _id = id
+    _system = sys_id
+    _side = side_id
+    _active = active
+    _damage = dmg
+    _ammo = ammo
+    return
+
+  id: method = .int; return _id
+  system: method = .int; return _system
+  side: method = .int; return _side
+  active: method = .int; return _active
+  damage: method = .int; return _damage
+  ammo: method = .int; return _ammo
+  set_active: method = .void; arg v = .int; _active = v; return
+  set_damage: method = .void; arg v = .int; _damage = intmin(3, intmax(0, v)); return
+  set_ammo: method = .void; arg v = .int; _ammo = intmax(0, v); return
+
+/** Hull standing order (Layer 3 data attached to each hull). */
+sc_standing_order: class
+  _hull_id = .int
+  _duty = .string
+  _dest_system = .int
+  _target_zone = .int
+  _rendezvous_system = .int
+  _protect_hull_id = .int
+  _reserve_ammo = .int
+  _preserve_at = .int
+  _source_order_id = .string
+  _effective_tick = .int
+
+  *: factory
+    arg hull_id = .int, duty = .string, dest = .int, rdv = .int
+    _hull_id = hull_id
+    _duty = lower(duty)
+    _dest_system = dest
+    _target_zone = 1
+    _rendezvous_system = rdv
+    _protect_hull_id = 0
+    _reserve_ammo = 1
+    _preserve_at = 1
+    _source_order_id = "init"
+    _effective_tick = 0
+    return
+
+  hull_id: method = .int; return _hull_id
+  duty: method = .string; return _duty
+  dest_system: method = .int; return _dest_system
+  target_zone: method = .int; return _target_zone
+  rendezvous_system: method = .int; return _rendezvous_system
+  protect_hull_id: method = .int; return _protect_hull_id
+  reserve_ammo: method = .int; return _reserve_ammo
+  preserve_at: method = .int; return _preserve_at
+  source_order_id: method = .string; return _source_order_id
+  effective_tick: method = .int; return _effective_tick
+
+  configure: method = .void
+    arg duty = .string, dest = .int, tzone = .int, rdv = .int, prot = .int, res_ammo = .int, pres_at = .int, src = .string, tick = .int
+    if duty <> "" then _duty = lower(duty)
+    if dest > 0 then _dest_system = dest
+    if tzone >= 1 & tzone <= 3 then _target_zone = tzone
+    if rdv > 0 then _rendezvous_system = rdv
+    if prot >= 0 then _protect_hull_id = prot
+    if res_ammo >= 0 then _reserve_ammo = res_ammo
+    if pres_at >= 1 then _preserve_at = pres_at
+    if src <> "" then _source_order_id = src
+    _effective_tick = tick
+    return
+
+/** Sealed physical message or radio transmission (orders, reports, dispatches, inquiries). */
+sc_packet: class
+  _id = .string
+  _side = .int
+  _kind = .string
+  _priority = .string
+  _from_office = .string
+  _to_office = .string
+  _observed_tick = .int
+  _authored_tick = .int
+  _dispatched_tick = .int
+  _received_tick = .int
+  _custody_kind = .string
+  _carrier_hull_id = .int
+  _prev_carrier_hull_id = .int
+  _radio_system = .int
+  _radio_due_tick = .int
+  _mission = .string
+  _dest_system = .int
+  _rendezvous_system = .int
+  _reserve_ammo = .int
+  _preserve_at = .int
+  _cites = .string
+  _body = .string
+  _handled = .int
+  _snap_hull_id = .int
+  _snap_sys = .int
+  _snap_zone = .int
+  _snap_fuel = .int
+  _snap_ammo = .int
+  _snap_dmg = .int
+  _snap_cargo = .int
+  _snap_rig = .int
+  _snap_kit = .int
+
+  *: factory
+    arg id = .string, side_id = .int, kind = .string, prio = .string, from_off = .string, to_off = .string, obs_t = .int, auth_t = .int, body = .string
+    _id = id
+    _side = side_id
+    _kind = lower(kind)
+    _priority = lower(prio)
+    _from_office = from_off
+    _to_office = to_off
+    _observed_tick = obs_t
+    _authored_tick = auth_t
+    _dispatched_tick = auth_t
+    _received_tick = -1
+    _custody_kind = "office_outbox"
+    _carrier_hull_id = 0
+    _prev_carrier_hull_id = 0
+    _radio_system = 0
+    _radio_due_tick = 0
+    _mission = ""
+    _dest_system = 0
+    _rendezvous_system = 0
+    _reserve_ammo = -1
+    _preserve_at = -1
+    _cites = ""
+    _body = body
+    _handled = 0
+    _snap_hull_id = 0
+    _snap_sys = 0
+    _snap_zone = 0
+    _snap_fuel = 0
+    _snap_ammo = 0
+    _snap_dmg = 0
+    _snap_cargo = 0
+    _snap_rig = 0
+    _snap_kit = 0
+    return
+
+  id: method = .string; return _id
+  side: method = .int; return _side
+  kind: method = .string; return _kind
+  priority: method = .string; return _priority
+  from_office: method = .string; return _from_office
+  to_office: method = .string; return _to_office
+  observed_tick: method = .int; return _observed_tick
+  authored_tick: method = .int; return _authored_tick
+  dispatched_tick: method = .int; return _dispatched_tick
+  received_tick: method = .int; return _received_tick
+  custody_kind: method = .string; return _custody_kind
+  carrier_hull_id: method = .int; return _carrier_hull_id
+  prev_carrier_hull_id: method = .int; return _prev_carrier_hull_id
+  radio_system: method = .int; return _radio_system
+  radio_due_tick: method = .int; return _radio_due_tick
+  mission: method = .string; return _mission
+  dest_system: method = .int; return _dest_system
+  rendezvous_system: method = .int; return _rendezvous_system
+  reserve_ammo: method = .int; return _reserve_ammo
+  preserve_at: method = .int; return _preserve_at
+  cites: method = .string; return _cites
+  body: method = .string; return _body
+  handled: method = .int; return _handled
+  snap_hull_id: method = .int; return _snap_hull_id
+  snap_sys: method = .int; return _snap_sys
+  snap_zone: method = .int; return _snap_zone
+  snap_fuel: method = .int; return _snap_fuel
+  snap_ammo: method = .int; return _snap_ammo
+  snap_dmg: method = .int; return _snap_dmg
+  snap_cargo: method = .int; return _snap_cargo
+  snap_rig: method = .int; return _snap_rig
+  snap_kit: method = .int; return _snap_kit
+
+  set_sender_snapshot: method = .void
+    arg hid = .int, sys_id = .int, zone_id = .int, fuel = .int, ammo = .int, dmg = .int, cargo = .int, rig = .int, kit = .int
+    _snap_hull_id = hid
+    _snap_sys = sys_id
+    _snap_zone = zone_id
+    _snap_fuel = fuel
+    _snap_ammo = ammo
+    _snap_dmg = dmg
+    _snap_cargo = cargo
+    _snap_rig = rig
+    _snap_kit = kit
+    return
+  set_prev_carrier: method = .void; arg hid = .int; _prev_carrier_hull_id = hid; return
+  set_order_payload: method = .void
+    arg mission = .string, dest = .int, rdv = .int, res_ammo = .int, pres_at = .int
+    _mission = lower(mission)
+    _dest_system = dest
+    _rendezvous_system = rdv
+    _reserve_ammo = res_ammo
+    _preserve_at = pres_at
+    return
+  set_cites: method = .void; arg c = .string; _cites = c; return
+  send_radio: method = .void
+    arg sys_id = .int, due_tick = .int, disp_tick = .int
+    if _carrier_hull_id > 0 then _prev_carrier_hull_id = _carrier_hull_id
+    _custody_kind = "radio"
+    _carrier_hull_id = 0
+    _radio_system = sys_id
+    _radio_due_tick = due_tick
+    _dispatched_tick = disp_tick
+    return
+  load_onto_hull: method = .void
+    arg hull_id = .int, disp_tick = .int
+    if _carrier_hull_id > 0 & _carrier_hull_id <> hull_id then
+      _prev_carrier_hull_id = _carrier_hull_id
+    _custody_kind = "hull"
+    _carrier_hull_id = hull_id
+    _radio_system = 0
+    _radio_due_tick = 0
+    if _dispatched_tick <= 0 then _dispatched_tick = disp_tick
+    return
+  hold_in_outbox: method = .void
+    _custody_kind = "office_outbox"
+    _carrier_hull_id = 0
+    _radio_system = 0
+    _radio_due_tick = 0
+    return
+  mark_delivered: method = .void
+    arg tick = .int
+    _custody_kind = "delivered"
+    _carrier_hull_id = 0
+    _radio_system = 0
+    _radio_due_tick = 0
+    _received_tick = tick
+    return
+  mark_lost: method = .void
+    _custody_kind = "lost"
+    _carrier_hull_id = 0
+    return
+  set_handled: method = .void; arg v = .int; _handled = v; return
+  restore_state: method = .void
+    arg disp_t = .int, recv_t = .int, cust = .string, carrier = .int, rsys = .int, rdue = .int, hnd = .int
+    _dispatched_tick = disp_t
+    _received_tick = recv_t
+    _custody_kind = cust
+    _carrier_hull_id = carrier
+    _radio_system = rsys
+    _radio_due_tick = rdue
+    _handled = hnd
+    return
+
+/** Immutable dated observation/event record with explicit principal access grants. */
+sc_fact: class
+  _id = .string
+  _tick = .int
+  _observed_tick = .int
+  _category = .string
+  _system = .int
+  _zone = .int
+  _subject = .string
+  _summary = .string
+  _grants = .string
+
+  *: factory
+    arg id = .string, tick = .int, obs_tick = .int, cat = .string, sys_id = .int, zone_id = .int, subj = .string, summary = .string, grants = .string
+    _id = id
+    _tick = tick
+    _observed_tick = obs_tick
+    _category = cat
+    _system = sys_id
+    _zone = zone_id
+    _subject = subj
+    _summary = summary
+    _grants = " " || space(grants) || " "
+    return
+
+  id: method = .string; return _id
+  tick: method = .int; return _tick
+  observed_tick: method = .int; return _observed_tick
+  category: method = .string; return _category
+  system: method = .int; return _system
+  zone: method = .int; return _zone
+  subject: method = .string; return _subject
+  summary: method = .string; return _summary
+  grants: method = .string; return strip(_grants)
+  add_grant: method = .void
+    arg principal = .string
+    p = .string
+    p = strip(principal)
+    if p = "" then return
+    if pos(" " || p || " ", _grants) = 0 then _grants = _grants || p || " "
+    return
+  visible_to: method = .int
+    arg principal = .string, cutoff_tick = .int
+    if _tick > cutoff_tick then return 0
+    if principal = "" then return 0
+    if pos(" " || strip(principal) || " ", _grants) > 0 then return 1
+    return 0
+
+/** Scenario victory or score horizon rule. */
+sc_victory_spec: class
+  _kind = .string
+  _monitor_id = .int
+  _winner_if_active = .int
+  _winner_on_cutoff = .int
+  _cutoff_tick = .int
+  _weight_catalyst = .int
+  _weight_sites = .int
+  _weight_hulls = .int
+
+  *: factory
+    _kind = "open_or_scored"
+    _monitor_id = 0
+    _winner_if_active = 0
+    _winner_on_cutoff = 0
+    _cutoff_tick = 0
+    _weight_catalyst = 5
+    _weight_sites = 3
+    _weight_hulls = 2
+    return
+
+  kind: method = .string; return _kind
+  monitor_id: method = .int; return _monitor_id
+  winner_if_active: method = .int; return _winner_if_active
+  winner_on_cutoff: method = .int; return _winner_on_cutoff
+  cutoff_tick: method = .int; return _cutoff_tick
+  weight_catalyst: method = .int; return _weight_catalyst
+  weight_sites: method = .int; return _weight_sites
+  weight_hulls: method = .int; return _weight_hulls
+
+  configure_monitor: method = .void
+    arg mon_id = .int, win_act = .int, win_cut = .int, cutoff = .int
+    _kind = "monitor_by_cutoff"
+    _monitor_id = mon_id
+    _winner_if_active = win_act
+    _winner_on_cutoff = win_cut
+    _cutoff_tick = cutoff
+    return
+  configure_scored: method = .void
+    arg cutoff = .int, w_cat = .int, w_site = .int, w_hull = .int
+    _kind = "open_or_scored"
+    _cutoff_tick = cutoff
+    _weight_catalyst = w_cat
+    _weight_sites = w_site
+    _weight_hulls = w_hull
+    return
+
+/** Single hull's admitted tactical action for one tick. */
+sc_hull_action: class
+  _hull_id = .int
+  _do_verb = .string
+  _target_val = .int
+  _reason = .string
+
+  *: factory
+    arg hull_id = .int, do_verb = .string, target_val = 0, reason = ""
+    _hull_id = hull_id
+    _do_verb = lower(do_verb)
+    _target_val = target_val
+    _reason = reason
+    return
+
+  hull_id: method = .int; return _hull_id
+  do_verb: method = .string; return _do_verb
+  target_val: method = .int; return _target_val
+  reason: method = .string; return _reason
+
+/** Complete set of admitted decisions entering one deterministic Universe tick. */
+sc_tick_plan: class
+  _actions = .sc_hull_action[]
+  _action_count = .int
+  _standings = .sc_standing_order[]
+  _standing_count = .int
+  _packets = .sc_packet[]
+  _packet_count = .int
+  _xfer_packet_ids = .string[]
+  _xfer_targets = .string[]
+  _xfer_offices = .string[]
+  _xfer_count = .int
+  _note_offices = .string[]
+  _note_texts = .string[]
+  _note_count = .int
+  _review_offices = .string[]
+  _review_ticks = .int[]
+  _review_count = .int
+
+  *: factory
+    _action_count = 0
+    _standing_count = 0
+    _packet_count = 0
+    _xfer_count = 0
+    _note_count = 0
+    _review_count = 0
+    return
+
+  add_action: method = .void
+    arg act = .sc_hull_action
+    i = .int
+    do i = 1 to _action_count
+      if _actions[i].hull_id() = act.hull_id() then do
+        _actions[i] = act
+        return
+      end
+    end
+    _action_count = _action_count + 1
+    _actions[_action_count] = act
+    return
+  action_count: method = .int; return _action_count
+  action_at: method = .sc_hull_action; arg i = .int; return _actions[i]
+  find_action: method = .sc_hull_action
+    arg hull_id = .int
+    i = .int
+    do i = 1 to _action_count
+      if _actions[i].hull_id() = hull_id then return _actions[i]
+    end
+    return .sc_hull_action(hull_id, "hold", 0, "default hold")
+
+  add_standing: method = .void
+    arg st = .sc_standing_order
+    _standing_count = _standing_count + 1
+    _standings[_standing_count] = st
+    return
+  standing_count: method = .int; return _standing_count
+  standing_at: method = .sc_standing_order; arg i = .int; return _standings[i]
+
+  add_packet: method = .void
+    arg pkt = .sc_packet
+    _packet_count = _packet_count + 1
+    _packets[_packet_count] = pkt
+    return
+  packet_count: method = .int; return _packet_count
+  packet_at: method = .sc_packet; arg i = .int; return _packets[i]
+
+  add_transfer: method = .void
+    arg office_id = .string, packet_id = .string, via_target = .string
+    _xfer_count = _xfer_count + 1
+    _xfer_offices[_xfer_count] = office_id
+    _xfer_packet_ids[_xfer_count] = packet_id
+    _xfer_targets[_xfer_count] = lower(via_target)
+    return
+  transfer_count: method = .int; return _xfer_count
+  transfer_office_at: method = .string; arg i = .int; return _xfer_offices[i]
+  transfer_packet_at: method = .string; arg i = .int; return _xfer_packet_ids[i]
+  transfer_target_at: method = .string; arg i = .int; return _xfer_targets[i]
+
+  add_note: method = .void
+    arg office_id = .string, note_text = .string
+    _note_count = _note_count + 1
+    _note_offices[_note_count] = office_id
+    _note_texts[_note_count] = note_text
+    return
+  note_count: method = .int; return _note_count
+  note_office_at: method = .string; arg i = .int; return _note_offices[i]
+  note_text_at: method = .string; arg i = .int; return _note_texts[i]
+
+  add_review: method = .void
+    arg office_id = .string, next_tick = .int
+    _review_count = _review_count + 1
+    _review_offices[_review_count] = office_id
+    _review_ticks[_review_count] = next_tick
+    return
+  review_count: method = .int; return _review_count
+  review_office_at: method = .string; arg i = .int; return _review_offices[i]
+  review_tick_at: method = .int; arg i = .int; return _review_ticks[i]
+
+/** Lawful contact entry inside a frozen RoleView. */
+sc_contact_view: class
+  _confirmed = .int
+  _hull_id = .int
+  _name = .string
+  _side = .int
+  _role = .string
+  _system = .int
+  _zone = .int
+  _damage = .int
+  _emitting = .int
+
+  *: factory
+    arg confirmed = .int, hull_id = .int, name = .string, side_id = .int, role = .string, sys_id = .int, zone_id = .int, dmg = .int, emit = .int
+    _confirmed = confirmed
+    _hull_id = hull_id
+    _name = name
+    _side = side_id
+    _role = role
+    _system = sys_id
+    _zone = zone_id
+    _damage = dmg
+    _emitting = emit
+    return
+
+  confirmed: method = .int; return _confirmed
+  hull_id: method = .int; return _hull_id
+  name: method = .string; return _name
+  side: method = .int; return _side
+  role: method = .string; return _role
+  system: method = .int; return _system
+  zone: method = .int; return _zone
+  damage: method = .int; return _damage
+  emitting: method = .int; return _emitting
+
+/** Lawful friendly hull disposition entry inside a frozen RoleView. */
+sc_hull_intel: class
+  _hull_id = .int
+  _name = .string
+  _role = .string
+  _formation_id = .int
+  _live = .int
+  _observed_tick = .int
+  _system = .int
+  _zone = .int
+  _jumping_to = .int
+  _fuel = .int
+  _ammo = .int
+  _damage = .int
+  _cargo = .int
+  _endurance = .int
+  _rig = .int
+  _monitor_kit = .int
+  _duty = .string
+
+  *: factory
+    arg hid = .int, name = .string, role = .string, fid = .int, live = .int, obs_t = .int, sys_id = .int, zone_id = .int, jto = .int, fuel = .int, ammo = .int, dmg = .int, cargo = .int, endur = .int, rig = .int, kit = .int, duty = .string
+    _hull_id = hid
+    _name = name
+    _role = role
+    _formation_id = fid
+    _live = live
+    _observed_tick = obs_t
+    _system = sys_id
+    _zone = zone_id
+    _jumping_to = jto
+    _fuel = fuel
+    _ammo = ammo
+    _damage = dmg
+    _cargo = cargo
+    _endurance = endur
+    _rig = rig
+    _monitor_kit = kit
+    _duty = duty
+    return
+
+  hull_id: method = .int; return _hull_id
+  name: method = .string; return _name
+  role: method = .string; return _role
+  formation_id: method = .int; return _formation_id
+  live: method = .int; return _live
+  observed_tick: method = .int; return _observed_tick
+  system: method = .int; return _system
+  zone: method = .int; return _zone
+  jumping_to: method = .int; return _jumping_to
+  fuel: method = .int; return _fuel
+  ammo: method = .int; return _ammo
+  damage: method = .int; return _damage
+  cargo: method = .int; return _cargo
+  endurance: method = .int; return _endurance
+  rig: method = .int; return _rig
+  monitor_kit: method = .int; return _monitor_kit
+  duty: method = .string; return _duty
+
+/** Lawful site knowledge entry inside a frozen RoleView (hides unsurveyed yields). */
+sc_site_intel: class
+  _system_id = .int
+  _system_name = .string
+  _has_site = .int
+  _known = .int
+  _yield = .int
+  _hazard = .int
+  _mine_side = .int
+  _stock = .int
+  _monitor_active = .int
+
+  *: factory
+    arg sid = .int, sname = .string, has_s = .int, known = .int, y = .int, h = .int, mside = .int, stk = .int, mon = .int
+    _system_id = sid
+    _system_name = sname
+    _has_site = has_s
+    _known = known
+    _yield = y
+    _hazard = h
+    _mine_side = mside
+    _stock = stk
+    _monitor_active = mon
+    return
+
+  system_id: method = .int; return _system_id
+  system_name: method = .string; return _system_name
+  has_site: method = .int; return _has_site
+  known: method = .int; return _known
+  yield: method = .int; return _yield
+  hazard: method = .int; return _hazard
+  mine_side: method = .int; return _mine_side
+  stock: method = .int; return _stock
+  monitor_active: method = .int; return _monitor_active
+
+/** Immutable, fog-of-war-filtered snapshot projected for one office at one tick. */
+sc_role_view: class
+  _tick = .int
+  _office_id = .string
+  _role_kind = .string
+  _officer_id = .string
+  _officer_name = .string
+  _officer_rank = .string
+  _note = .string
+  _next_review_tick = .int
+  _pending_alert = .int
+  _pending_alert_reason = .string
+  _side_id = .int
+  _side_name = .string
+  _home_system = .int
+  _port_fuel = .int
+  _port_ammo = .int
+  _port_repair = .int
+  _port_refit = .int
+  _delivered_catalyst = .int
+  _formation_id = .int
+  _hull_id = .int
+  _self_system = .int
+  _self_zone = .int
+  _self_jumping_to = .int
+  _self_jump_remaining = .int
+  _self_just_arrived = .int
+  _self_just_damaged = .int
+  _self_just_completed_work = .string
+  _self_inability = .string
+  _self_last_routine_tick = .int
+  _objective_brief = .string
+  _standing = .sc_standing_order
+  _form_ids = .int[]
+  _form_names = .string[]
+  _form_flags = .int[]
+  _form_count = .int
+  _routes = .sc_route[]
+  _route_count = .int
+  _sites = .sc_site_intel[]
+  _site_count = .int
+  _hulls = .sc_hull_intel[]
+  _hull_count = .int
+  _contacts = .sc_contact_view[]
+  _contact_count = .int
+  _inbox = .sc_packet[]
+  _inbox_count = .int
+  _outbox = .sc_packet[]
+  _outbox_count = .int
+  _carried = .sc_packet[]
+  _carried_count = .int
+  _facts = .sc_fact[]
+  _fact_count = .int
+  _total_inbox_count = .int
+  _total_outbox_count = .int
+  _total_fact_count = .int
+
+  *: factory
+    arg tick = .int, office_id = .string, role_kind = .string
+    _tick = tick
+    _office_id = office_id
+    _role_kind = role_kind
+    _officer_id = ""
+    _officer_name = ""
+    _officer_rank = ""
+    _note = ""
+    _next_review_tick = 0
+    _pending_alert = 0
+    _pending_alert_reason = ""
+    _side_id = 0
+    _side_name = ""
+    _home_system = 0
+    _port_fuel = 0
+    _port_ammo = 0
+    _port_repair = 0
+    _port_refit = 0
+    _delivered_catalyst = 0
+    _formation_id = 0
+    _hull_id = 0
+    _self_system = 0
+    _self_zone = 0
+    _self_jumping_to = 0
+    _self_jump_remaining = 0
+    _self_just_arrived = 0
+    _self_just_damaged = 0
+    _self_just_completed_work = ""
+    _self_inability = ""
+    _self_last_routine_tick = 0
+    _objective_brief = ""
+    _standing = .sc_standing_order(0, "hold", 0, 0)
+    _form_count = 0
+    _route_count = 0
+    _site_count = 0
+    _hull_count = 0
+    _contact_count = 0
+    _inbox_count = 0
+    _outbox_count = 0
+    _carried_count = 0
+    _fact_count = 0
+    _total_inbox_count = 0
+    _total_outbox_count = 0
+    _total_fact_count = 0
+    return
+
+  tick: method = .int; return _tick
+  office_id: method = .string; return _office_id
+  role_kind: method = .string; return _role_kind
+  officer_id: method = .string; return _officer_id
+  officer_name: method = .string; return _officer_name
+  officer_rank: method = .string; return _officer_rank
+  note: method = .string; return _note
+  next_review_tick: method = .int; return _next_review_tick
+  pending_alert: method = .int; return _pending_alert
+  pending_alert_reason: method = .string; return _pending_alert_reason
+  side_id: method = .int; return _side_id
+  side_name: method = .string; return _side_name
+  home_system: method = .int; return _home_system
+  port_fuel: method = .int; return _port_fuel
+  port_ammo: method = .int; return _port_ammo
+  port_repair: method = .int; return _port_repair
+  port_refit: method = .int; return _port_refit
+  delivered_catalyst: method = .int; return _delivered_catalyst
+  formation_id: method = .int; return _formation_id
+  hull_id: method = .int; return _hull_id
+  self_system: method = .int; return _self_system
+  self_zone: method = .int; return _self_zone
+  self_jumping_to: method = .int; return _self_jumping_to
+  self_jump_remaining: method = .int; return _self_jump_remaining
+  self_just_arrived: method = .int; return _self_just_arrived
+  self_just_damaged: method = .int; return _self_just_damaged
+  self_just_completed_work: method = .string; return _self_just_completed_work
+  self_inability: method = .string; return _self_inability
+  self_last_routine_tick: method = .int; return _self_last_routine_tick
+  objective_brief: method = .string; return _objective_brief
+  standing: method = .sc_standing_order; return _standing
+  total_inbox_count: method = .int; return _total_inbox_count
+  total_outbox_count: method = .int; return _total_outbox_count
+  total_fact_count: method = .int; return _total_fact_count
+
+  set_objective_brief: method = .void; arg b = .string; _objective_brief = b; return
+  set_history_totals: method = .void
+    arg in_tot = .int, out_tot = .int, fact_tot = .int
+    _total_inbox_count = in_tot
+    _total_outbox_count = out_tot
+    _total_fact_count = fact_tot
+    return
+  add_formation_info: method = .void
+    arg fid = .int, fname = .string, flag_hid = .int
+    _form_count = _form_count + 1
+    _form_ids[_form_count] = fid
+    _form_names[_form_count] = fname
+    _form_flags[_form_count] = flag_hid
+    return
+  formation_count: method = .int; return _form_count
+  formation_id_at: method = .int; arg i = .int; return _form_ids[i]
+  formation_name_at: method = .string; arg i = .int; return _form_names[i]
+  formation_flagship_at: method = .int; arg i = .int; return _form_flags[i]
+
+  system_label: method = .string
+    arg sys_id = .int
+    i = .int
+    s = .sc_site_intel
+    if sys_id <= 0 then return "none(0)"
+    do i = 1 to _site_count
+      s = _sites[i]
+      if s.system_id() = sys_id then return s.system_name() || "(#" || sys_id || ")"
+    end
+    return "System(#" || sys_id || ")"
+
+  formation_label: method = .string
+    arg fid = .int
+    i = .int
+    if fid <= 0 then return "detached(0)"
+    do i = 1 to _form_count
+      if _form_ids[i] = fid then return _form_names[i] || "(formation:" || fid || ")"
+    end
+    return "formation:" || fid
+
+  office_label: method = .string
+    arg off = .string
+    i = .int
+    id_num = .int
+    h = .sc_hull_intel
+    if off = "hq-" || _side_id then return _side_name || " HQ(" || off || ")"
+    if left(off, 10) = "formation:" then do
+      id_num = sc_to_int(substr(off, 11), 0)
+      return formation_label(id_num)
+    end
+    if left(off, 5) = "hull:" then do
+      id_num = sc_to_int(substr(off, 6), 0)
+      do i = 1 to _hull_count
+        h = _hulls[i]
+        if h.hull_id() = id_num then return h.name() || "(" || off || ")"
+      end
+      return off
+    end
+    return off
+
+  set_principal: method = .void
+    arg off_id = .string, off_name = .string, off_rank = .string, note = .string, rev_t = .int, alert = .int, alert_r = .string, side_id = .int, side_name = .string, home_sys = .int
+    _officer_id = off_id
+    _officer_name = off_name
+    _officer_rank = off_rank
+    _note = note
+    _next_review_tick = rev_t
+    _pending_alert = alert
+    _pending_alert_reason = alert_r
+    _side_id = side_id
+    _side_name = side_name
+    _home_system = home_sys
+    return
+  set_port_stocks: method = .void
+    arg fuel = .int, ammo = .int, rep = .int, ref = .int, cat = .int
+    _port_fuel = fuel
+    _port_ammo = ammo
+    _port_repair = rep
+    _port_refit = ref
+    _delivered_catalyst = cat
+    return
+  set_self_hull: method = .void
+    arg fid = .int, hid = .int, sys_id = .int, zone_id = .int, jto = .int, jrem = .int, arr = .int, dmg = .int, wrk = .string, inab = .string, rout_t = .int, st = .sc_standing_order
+    _formation_id = fid
+    _hull_id = hid
+    _self_system = sys_id
+    _self_zone = zone_id
+    _self_jumping_to = jto
+    _self_jump_remaining = jrem
+    _self_just_arrived = arr
+    _self_just_damaged = dmg
+    _self_just_completed_work = wrk
+    _self_inability = inab
+    _self_last_routine_tick = rout_t
+    _standing = st
+    return
+
+  add_route: method = .void; arg r = .sc_route; _route_count = _route_count + 1; _routes[_route_count] = r; return
+  route_count: method = .int; return _route_count
+  route_at: method = .sc_route; arg i = .int; return _routes[i]
+
+  add_site: method = .void; arg s = .sc_site_intel; _site_count = _site_count + 1; _sites[_site_count] = s; return
+  site_count: method = .int; return _site_count
+  site_at: method = .sc_site_intel; arg i = .int; return _sites[i]
+
+  add_hull: method = .void; arg h = .sc_hull_intel; _hull_count = _hull_count + 1; _hulls[_hull_count] = h; return
+  hull_count: method = .int; return _hull_count
+  hull_at: method = .sc_hull_intel; arg i = .int; return _hulls[i]
+
+  add_contact: method = .void; arg c = .sc_contact_view; _contact_count = _contact_count + 1; _contacts[_contact_count] = c; return
+  contact_count: method = .int; return _contact_count
+  contact_at: method = .sc_contact_view; arg i = .int; return _contacts[i]
+
+  add_inbox: method = .void; arg p = .sc_packet; _inbox_count = _inbox_count + 1; _inbox[_inbox_count] = p; return
+  inbox_count: method = .int; return _inbox_count
+  inbox_at: method = .sc_packet; arg i = .int; return _inbox[i]
+
+  add_outbox: method = .void; arg p = .sc_packet; _outbox_count = _outbox_count + 1; _outbox[_outbox_count] = p; return
+  outbox_count: method = .int; return _outbox_count
+  outbox_at: method = .sc_packet; arg i = .int; return _outbox[i]
+
+  add_carried: method = .void; arg p = .sc_packet; _carried_count = _carried_count + 1; _carried[_carried_count] = p; return
+  carried_count: method = .int; return _carried_count
+  carried_at: method = .sc_packet; arg i = .int; return _carried[i]
+
+  add_fact: method = .void; arg f = .sc_fact; _fact_count = _fact_count + 1; _facts[_fact_count] = f; return
+  fact_count: method = .int; return _fact_count
+  fact_at: method = .sc_fact; arg i = .int; return _facts[i]
+
+  /** Deterministic text digest of the entire lawful view (used for invariance proof & show commands). */
+  digest: method = .string
+    lines = .string
+    i = .int
+    s = .sc_site_intel
+    h = .sc_hull_intel
+    c = .sc_contact_view
+    p = .sc_packet
+    f = .sc_fact
+    lines = "VIEW office=" || _office_id || " role=" || _role_kind || " tick=" || _tick || " side=" || _side_id || " totals=" || _total_inbox_count || "/" || _total_outbox_count || "/" || _total_fact_count || '0a'x
+    if _role_kind = "hq" then
+      lines = lines || "PORT fuel=" || _port_fuel || " ammo=" || _port_ammo || " repair=" || _port_repair || " refit=" || _port_refit || " catalyst=" || _delivered_catalyst || '0a'x
+    do i = 1 to _site_count
+      s = _sites[i]
+      if s.known() = 1 then
+        lines = lines || "SITE sys=" || s.system_id() || " name=" || sc_quote(s.system_name()) || " yield=" || s.yield() || " hazard=" || s.hazard() || " mine=" || s.mine_side() || " stock=" || s.stock() || " mon=" || s.monitor_active() || '0a'x
+      else
+        lines = lines || "SITE sys=" || s.system_id() || " name=" || sc_quote(s.system_name()) || " known=0" || '0a'x
+    end
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      lines = lines || "HULL id=" || h.hull_id() || " name=" || sc_quote(h.name()) || " live=" || h.live() || " obs=" || h.observed_tick() || " sys=" || h.system() || " zone=" || h.zone() || " jto=" || h.jumping_to() || " fuel=" || h.fuel() || " ammo=" || h.ammo() || " dmg=" || h.damage() || " cargo=" || h.cargo() || " duty=" || h.duty() || '0a'x
+    end
+    do i = 1 to _contact_count
+      c = _contacts[i]
+      lines = lines || "CONTACT conf=" || c.confirmed() || " id=" || c.hull_id() || " side=" || c.side() || " role=" || c.role() || " sys=" || c.system() || " zone=" || c.zone() || " dmg=" || c.damage() || " emit=" || c.emitting() || '0a'x
+    end
+    do i = 1 to _inbox_count
+      p = _inbox[i]
+      lines = lines || "INBOX id=" || p.id() || " from=" || p.from_office() || " kind=" || p.kind() || " obs=" || p.observed_tick() || " auth=" || p.authored_tick() || " recv=" || p.received_tick() || " body=" || sc_quote(p.body()) || '0a'x
+    end
+    do i = 1 to _carried_count
+      p = _carried[i]
+      lines = lines || "CARRIED id=" || p.id() || " from=" || p.from_office() || " to=" || p.to_office() || " body=" || sc_quote(p.body()) || '0a'x
+    end
+    do i = 1 to _fact_count
+      f = _facts[i]
+      lines = lines || "FACT id=" || f.id() || " tick=" || f.tick() || " obs=" || f.observed_tick() || " cat=" || f.category() || " sum=" || sc_quote(f.summary()) || '0a'x
+    end
+    return lines
+
+/** Authoritative Universe State and Deterministic 6-Stage Referee Engine. */
+sc_universe_state: class
+  _scenario_id = .string
+  _title = .string
+  _seed = .int
+  _tick = .int
+  _winner_side = .int
+  _terminal_reason = .string
+  _systems = .sc_system[]
+  _sys_count = .int
+  _routes = .sc_route[]
+  _route_count = .int
+  _sides = .sc_side[]
+  _side_count = .int
+  _formations = .sc_formation[]
+  _form_count = .int
+  _officers = .sc_officer[]
+  _officer_count = .int
+  _hulls = .sc_hull[]
+  _hull_count = .int
+  _monitors = .sc_site_monitor[]
+  _monitor_count = .int
+  _standings = .sc_standing_order[]
+  _standing_count = .int
+  _packets = .sc_packet[]
+  _packet_count = .int
+  _active_pkts = .int[]
+  _active_pkt_count = .int
+  _facts = .sc_fact[]
+  _fact_count = .int
+  _survey_facts = .int[]
+  _survey_fact_count = .int
+  _next_pkt_seq_s1 = .int
+  _next_pkt_seq_s2 = .int
+  _next_fact_seq = .int
+  _victory = .sc_victory_spec
+  /* Per-side last-confirmed HQ tracking for friendly hulls (updated only by port radio or delivered reports) */
+  _hq_known_tick_s1 = .int[]
+  _hq_known_sys_s1 = .int[]
+  _hq_known_zone_s1 = .int[]
+  _hq_known_jto_s1 = .int[]
+  _hq_known_fuel_s1 = .int[]
+  _hq_known_ammo_s1 = .int[]
+  _hq_known_dmg_s1 = .int[]
+  _hq_known_cargo_s1 = .int[]
+  _hq_known_rig_s1 = .int[]
+  _hq_known_kit_s1 = .int[]
+  _hq_known_tick_s2 = .int[]
+  _hq_known_sys_s2 = .int[]
+  _hq_known_zone_s2 = .int[]
+  _hq_known_jto_s2 = .int[]
+  _hq_known_fuel_s2 = .int[]
+  _hq_known_ammo_s2 = .int[]
+  _hq_known_dmg_s2 = .int[]
+  _hq_known_cargo_s2 = .int[]
+  _hq_known_rig_s2 = .int[]
+  _hq_known_kit_s2 = .int[]
+
+  *: factory
+    arg scenario_id = .string, title = .string, seed = 0
+    _scenario_id = scenario_id
+    _title = title
+    _seed = seed
+    _tick = 0
+    _winner_side = 0
+    _terminal_reason = ""
+    _sys_count = 0
+    _route_count = 0
+    _side_count = 0
+    _form_count = 0
+    _officer_count = 0
+    _hull_count = 0
+    _monitor_count = 0
+    _standing_count = 0
+    _packet_count = 0
+    _active_pkt_count = 0
+    _fact_count = 0
+    _survey_fact_count = 0
+    _next_pkt_seq_s1 = 0
+    _next_pkt_seq_s2 = 0
+    _next_fact_seq = 0
+    _victory = .sc_victory_spec()
+    return
+
+  scenario_id: method = .string; return _scenario_id
+  title: method = .string; return _title
+  seed: method = .int; return _seed
+  tick: method = .int; return _tick
+  winner_side: method = .int; return _winner_side
+  terminal_reason: method = .string; return _terminal_reason
+  victory: method = .sc_victory_spec; return _victory
+  set_victory: method = .void; arg v = .sc_victory_spec; _victory = v; return
+
+  add_system: method = .void; arg s = .sc_system; _sys_count = _sys_count + 1; _systems[_sys_count] = s; return
+  system_count: method = .int; return _sys_count
+  system_at: method = .sc_system; arg i = .int; return _systems[i]
+  set_system_at: method = .void; arg i = .int, s = .sc_system; _systems[i] = s; return
+  find_system_index: method = .int
+    arg sys_id = .int
+    i = .int
+    do i = 1 to _sys_count
+      if _systems[i].id() = sys_id then return i
+    end
+    return 0
+  system_label: method = .string
+    arg sys_id = .int
+    idx = .int
+    if sys_id <= 0 then return "none(0)"
+    idx = find_system_index(sys_id)
+    if idx > 0 then return _systems[idx].name() || "(#" || sys_id || ")"
+    return "System(#" || sys_id || ")"
+
+  add_route: method = .void; arg r = .sc_route; _route_count = _route_count + 1; _routes[_route_count] = r; return
+  route_count: method = .int; return _route_count
+  route_at: method = .sc_route; arg i = .int; return _routes[i]
+  route_ticks: method = .int
+    arg sys_a = .int, sys_b = .int
+    i = .int
+    do i = 1 to _route_count
+      if _routes[i].connects(sys_a, sys_b) = 1 then return _routes[i].ticks()
+    end
+    return 0
+
+  /** Shortest jump-tick distance between two systems (BFS/Bellman-Ford over systems). */
+  shortest_hop_next: method = .int
+    arg from_sys = .int, goal_sys = .int, role = "flagship"
+    dist = .int[]
+    first_step = .int[]
+    i = .int
+    pass = .int
+    r = .sc_route
+    a_idx = .int
+    b_idx = .int
+    w = .int
+    goal_idx = .int
+    from_idx = .int
+    if from_sys = goal_sys then return from_sys
+    from_idx = find_system_index(from_sys)
+    goal_idx = find_system_index(goal_sys)
+    if from_idx = 0 | goal_idx = 0 then return 0
+    do i = 1 to _sys_count
+      dist[i] = 999999
+      first_step[i] = 0
+    end
+    dist[from_idx] = 0
+    do pass = 1 to _sys_count
+      do i = 1 to _route_count
+        r = _routes[i]
+        a_idx = find_system_index(r.from_sys())
+        b_idx = find_system_index(r.to_sys())
+        w = jump_ticks_for_role(r.ticks(), role)
+        if dist[a_idx] + w < dist[b_idx] then do
+          dist[b_idx] = dist[a_idx] + w
+          if a_idx = from_idx then first_step[b_idx] = r.to_sys()
+          else first_step[b_idx] = first_step[a_idx]
+        end
+        if dist[b_idx] + w < dist[a_idx] then do
+          dist[a_idx] = dist[b_idx] + w
+          if b_idx = from_idx then first_step[a_idx] = r.from_sys()
+          else first_step[a_idx] = first_step[b_idx]
+        end
+      end
+    end
+    return first_step[goal_idx]
+
+  add_side: method = .void; arg s = .sc_side; _side_count = _side_count + 1; _sides[_side_count] = s; return
+  side_count: method = .int; return _side_count
+  side_at: method = .sc_side; arg i = .int; return _sides[i]
+  set_side_at: method = .void; arg i = .int, s = .sc_side; _sides[i] = s; return
+  find_side_index: method = .int
+    arg side_id = .int
+    i = .int
+    do i = 1 to _side_count
+      if _sides[i].id() = side_id then return i
+    end
+    return 0
+
+  add_formation: method = .void; arg f = .sc_formation; _form_count = _form_count + 1; _formations[_form_count] = f; return
+  formation_count: method = .int; return _form_count
+  formation_at: method = .sc_formation; arg i = .int; return _formations[i]
+  set_formation_at: method = .void; arg i = .int, f = .sc_formation; _formations[i] = f; return
+  find_formation_index: method = .int
+    arg form_id = .int
+    i = .int
+    do i = 1 to _form_count
+      if _formations[i].id() = form_id then return i
+    end
+    return 0
+
+  add_officer: method = .void; arg o = .sc_officer; _officer_count = _officer_count + 1; _officers[_officer_count] = o; return
+  officer_count: method = .int; return _officer_count
+  officer_at: method = .sc_officer; arg i = .int; return _officers[i]
+  set_officer_at: method = .void; arg i = .int, o = .sc_officer; _officers[i] = o; return
+  find_officer_index: method = .int
+    arg off_id = .string
+    i = .int
+    do i = 1 to _officer_count
+      if _officers[i].id() = off_id then return i
+    end
+    return 0
+  find_officer_by_office: method = .int
+    arg office_id = .string
+    i = .int
+    do i = 1 to _officer_count
+      if _officers[i].office_id() = office_id then return i
+    end
+    return 0
+
+  add_hull: method = .void
+    arg h = .sc_hull
+    idx = .int
+    _hull_count = _hull_count + 1
+    idx = _hull_count
+    _hulls[idx] = h
+    _hq_known_tick_s1[idx] = 0
+    _hq_known_sys_s1[idx] = h.system()
+    _hq_known_zone_s1[idx] = h.zone()
+    _hq_known_jto_s1[idx] = 0
+    _hq_known_fuel_s1[idx] = h.fuel()
+    _hq_known_ammo_s1[idx] = h.ammo()
+    _hq_known_dmg_s1[idx] = h.damage()
+    _hq_known_cargo_s1[idx] = h.cargo()
+    _hq_known_rig_s1[idx] = h.rig()
+    _hq_known_kit_s1[idx] = h.monitor_kit()
+    _hq_known_tick_s2[idx] = 0
+    _hq_known_sys_s2[idx] = h.system()
+    _hq_known_zone_s2[idx] = h.zone()
+    _hq_known_jto_s2[idx] = 0
+    _hq_known_fuel_s2[idx] = h.fuel()
+    _hq_known_ammo_s2[idx] = h.ammo()
+    _hq_known_dmg_s2[idx] = h.damage()
+    _hq_known_cargo_s2[idx] = h.cargo()
+    _hq_known_rig_s2[idx] = h.rig()
+    _hq_known_kit_s2[idx] = h.monitor_kit()
+    return
+  hull_count: method = .int; return _hull_count
+  hull_at: method = .sc_hull; arg i = .int; return _hulls[i]
+  set_hull_at: method = .void; arg i = .int, h = .sc_hull; _hulls[i] = h; return
+  find_hull_index: method = .int
+    arg hull_id = .int
+    i = .int
+    do i = 1 to _hull_count
+      if _hulls[i].id() = hull_id then return i
+    end
+    return 0
+
+  add_monitor: method = .void; arg m = .sc_site_monitor; _monitor_count = _monitor_count + 1; _monitors[_monitor_count] = m; return
+  monitor_count: method = .int; return _monitor_count
+  monitor_at: method = .sc_site_monitor; arg i = .int; return _monitors[i]
+  set_monitor_at: method = .void; arg i = .int, m = .sc_site_monitor; _monitors[i] = m; return
+  find_monitor_index: method = .int
+    arg mon_id = .int
+    i = .int
+    do i = 1 to _monitor_count
+      if _monitors[i].id() = mon_id then return i
+    end
+    return 0
+
+  add_standing: method = .void
+    arg st = .sc_standing_order
+    i = .int
+    do i = 1 to _standing_count
+      if _standings[i].hull_id() = st.hull_id() then do
+        _standings[i] = st
+        return
+      end
+    end
+    _standing_count = _standing_count + 1
+    _standings[_standing_count] = st
+    return
+  standing_count: method = .int; return _standing_count
+  standing_at: method = .sc_standing_order; arg i = .int; return _standings[i]
+  find_standing: method = .sc_standing_order
+    arg hull_id = .int
+    i = .int
+    do i = 1 to _standing_count
+      if _standings[i].hull_id() = hull_id then return _standings[i]
+    end
+    return .sc_standing_order(hull_id, "hold", 0, 0)
+
+  next_packet_id: method = .string
+    arg side_id = .int
+    if side_id = 1 then do
+      _next_pkt_seq_s1 = _next_pkt_seq_s1 + 1
+      return "s1-pkt-" || _next_pkt_seq_s1
+    end
+    _next_pkt_seq_s2 = _next_pkt_seq_s2 + 1
+    return "s2-pkt-" || _next_pkt_seq_s2
+
+  packet_count: method = .int; return _packet_count
+  packet_at: method = .sc_packet; arg i = .int; return _packets[i]
+  find_packet_index: method = .int
+    arg pkt_id = .string
+    i = .int
+    do i = 1 to _packet_count
+      if _packets[i].id() = pkt_id then return i
+    end
+    return 0
+  carried_count_on_hull: method = .int
+    arg hull_id = .int
+    i = .int
+    pidx = .int
+    c = .int
+    c = 0
+    do i = 1 to _active_pkt_count
+      pidx = _active_pkts[i]
+      if _packets[pidx].custody_kind() = "hull" & _packets[pidx].carrier_hull_id() = hull_id then c = c + 1
+    end
+    return c
+
+  compact_active_packets: method = .void
+    i = .int
+    pidx = .int
+    ck = .string
+    keep_n = .int
+    keep_n = 0
+    do i = 1 to _active_pkt_count
+      pidx = _active_pkts[i]
+      ck = _packets[pidx].custody_kind()
+      if ck <> "delivered" & ck <> "lost" then do
+        keep_n = keep_n + 1
+        _active_pkts[keep_n] = pidx
+      end
+    end
+    _active_pkt_count = keep_n
+    return
+
+  mark_routine_reported: method = .void
+    arg office_id = .string, tick_val = .int
+    fidx = .int
+    hidx = .int
+    f_obj = .sc_formation
+    h_obj = .sc_hull
+    if left(office_id, 10) = "formation:" then do
+      fidx = find_formation_index(sc_to_int(substr(office_id, 11), 0))
+      if fidx > 0 then do
+        f_obj = _formations[fidx]
+        call f_obj.set_last_routine_tick(tick_val)
+        _formations[fidx] = f_obj
+      end
+    end
+    else if left(office_id, 5) = "hull:" then do
+      hidx = find_hull_index(sc_to_int(substr(office_id, 6), 0))
+      if hidx > 0 then do
+        h_obj = _hulls[hidx]
+        call h_obj.set_last_routine_tick(tick_val)
+        _hulls[hidx] = h_obj
+      end
+    end
+    return
+
+  record_fact: method = .string
+    arg tick_val = .int, obs_tick = .int, cat = .string, sys_id = .int, zone_id = .int, subj = .string, summary = .string, grants = .string
+    fid = .string
+    _next_fact_seq = _next_fact_seq + 1
+    fid = "fact-" || _next_fact_seq
+    _fact_count = _fact_count + 1
+    _facts[_fact_count] = .sc_fact(fid, tick_val, obs_tick, cat, sys_id, zone_id, subj, summary, grants)
+    if cat = "survey" then do
+      _survey_fact_count = _survey_fact_count + 1
+      _survey_facts[_survey_fact_count] = _fact_count
+    end
+    return fid
+  fact_count: method = .int; return _fact_count
+  fact_at: method = .sc_fact; arg i = .int; return _facts[i]
+
+  /** Resolve which star system an office currently occupies (0 if jumping/destroyed/invalid). */
+  office_current_system: method = .int
+    arg office_id = .string
+    i = .int
+    fid = .int
+    fidx = .int
+    hid = .int
+    hidx = .int
+    h = .sc_hull
+    do i = 1 to _side_count
+      if _sides[i].hq_office() = office_id | _sides[i].staff_officer() = office_id then
+        return _sides[i].home_system()
+    end
+    if left(office_id, 10) = "formation:" then do
+      fid = sc_to_int(substr(office_id, 11), 0)
+      fidx = find_formation_index(fid)
+      if fidx = 0 then return 0
+      hidx = find_hull_index(_formations[fidx].flagship_hull_id())
+      if hidx = 0 then return 0
+      h = _hulls[hidx]
+      if h.damage() >= 3 | h.zone() = 0 then return 0
+      return h.system()
+    end
+    if left(office_id, 5) = "hull:" then do
+      hid = sc_to_int(substr(office_id, 6), 0)
+      hidx = find_hull_index(hid)
+      if hidx = 0 then return 0
+      h = _hulls[hidx]
+      if h.damage() >= 3 | h.zone() = 0 then return 0
+      return h.system()
+    end
+    return 0
+
+  /** Resolve side ID owning an office. */
+  office_side: method = .int
+    arg office_id = .string
+    i = .int
+    id_num = .int
+    idx = .int
+    do i = 1 to _side_count
+      if _sides[i].hq_office() = office_id | _sides[i].staff_officer() = office_id then
+        return _sides[i].id()
+    end
+    if left(office_id, 10) = "formation:" then do
+      id_num = sc_to_int(substr(office_id, 11), 0)
+      idx = find_formation_index(id_num)
+      if idx > 0 then return _formations[idx].side()
+    end
+    if left(office_id, 5) = "hull:" then do
+      id_num = sc_to_int(substr(office_id, 6), 0)
+      idx = find_hull_index(id_num)
+      if idx > 0 then return _hulls[idx].side()
+    end
+    return 0
+
+  update_hq_known_hull: method = .void
+    arg side_id = .int, hidx = .int, obs_tick = .int, sys_id = .int, zone_id = .int, jto = .int, fuel = .int, ammo = .int, dmg = .int, cargo = .int, rig = -1, kit = -1
+    if side_id = 1 then do
+      if obs_tick >= _hq_known_tick_s1[hidx] then do
+        _hq_known_tick_s1[hidx] = obs_tick
+        _hq_known_sys_s1[hidx] = sys_id
+        _hq_known_zone_s1[hidx] = zone_id
+        _hq_known_jto_s1[hidx] = jto
+        _hq_known_fuel_s1[hidx] = fuel
+        _hq_known_ammo_s1[hidx] = ammo
+        _hq_known_dmg_s1[hidx] = dmg
+        _hq_known_cargo_s1[hidx] = cargo
+        if rig >= 0 then _hq_known_rig_s1[hidx] = rig
+        if kit >= 0 then _hq_known_kit_s1[hidx] = kit
+      end
+    end
+    else if side_id = 2 then do
+      if obs_tick >= _hq_known_tick_s2[hidx] then do
+        _hq_known_tick_s2[hidx] = obs_tick
+        _hq_known_sys_s2[hidx] = sys_id
+        _hq_known_zone_s2[hidx] = zone_id
+        _hq_known_jto_s2[hidx] = jto
+        _hq_known_fuel_s2[hidx] = fuel
+        _hq_known_ammo_s2[hidx] = ammo
+        _hq_known_dmg_s2[hidx] = dmg
+        _hq_known_cargo_s2[hidx] = cargo
+        if rig >= 0 then _hq_known_rig_s2[hidx] = rig
+        if kit >= 0 then _hq_known_kit_s2[hidx] = kit
+      end
+    end
+    return
+
+  /** Admit a newly authored packet into physical custody or 1-tick in-system radio. */
+  admit_packet: method = .void
+    arg pkt = .sc_packet, current_tick = .int
+    src_sys = .int
+    dst_sys = .int
+    from_off = .string
+    hid = .int
+    hidx = .int
+    fidx = .int
+    h_snap = .sc_hull
+    _packet_count = _packet_count + 1
+    _active_pkt_count = _active_pkt_count + 1
+    _active_pkts[_active_pkt_count] = _packet_count
+    from_off = pkt.from_office()
+    /* Snapshot sender hull's state as of authorship tick so remote HQ updates dated obs@tick on delivery */
+    if pkt.snap_hull_id() = 0 then do
+      hid = 0
+      if left(from_off, 5) = "hull:" then hid = sc_to_int(substr(from_off, 6), 0)
+      else if left(from_off, 10) = "formation:" then do
+        fidx = find_formation_index(sc_to_int(substr(from_off, 11), 0))
+        if fidx > 0 then hid = _formations[fidx].flagship_hull_id()
+      end
+      if hid > 0 then do
+        hidx = find_hull_index(hid)
+        if hidx > 0 then do
+          h_snap = _hulls[hidx]
+          call pkt.set_sender_snapshot(hid, h_snap.system(), h_snap.zone(), h_snap.fuel(), h_snap.ammo(), h_snap.damage(), h_snap.cargo(), h_snap.rig(), h_snap.monitor_kit())
+        end
+      end
+    end
+    src_sys = office_current_system(from_off)
+    dst_sys = office_current_system(pkt.to_office())
+    if src_sys > 0 & dst_sys = src_sys then do
+      call pkt.send_radio(src_sys, current_tick + 1, current_tick)
+      _packets[_packet_count] = pkt
+      return
+    end
+    if left(from_off, 5) = "hull:" then do
+      hid = sc_to_int(substr(from_off, 6), 0)
+      hidx = find_hull_index(hid)
+      if hidx > 0 then call pkt.load_onto_hull(hid, current_tick)
+      else call pkt.hold_in_outbox()
+    end
+    else if left(from_off, 10) = "formation:" then do
+      fidx = find_formation_index(sc_to_int(substr(from_off, 11), 0))
+      if fidx > 0 then call pkt.load_onto_hull(_formations[fidx].flagship_hull_id(), current_tick)
+      else call pkt.hold_in_outbox()
+    end
+    else call pkt.hold_in_outbox()
+    _packets[_packet_count] = pkt
+    return
+
+  /** Deliver due 1-tick radio packets and apply delivered order/report effects (Stage 1). */
+  deliver_due_packets: method = .void
+    arg new_tick = .int
+    ai = .int
+    i = .int
+    p = .sc_packet
+    dst_sys = .int
+    to_off = .string
+    off_idx = .int
+    fidx = .int
+    f_obj = .sc_formation
+    hidx = .int
+    st = .sc_standing_order
+    cite_idx = .int
+    c_tok = .string
+    ci = .int
+    any_delivered = .int
+    f_cite = .sc_fact
+    s_cite_idx = .int
+    any_delivered = 0
+    do ai = 1 to _active_pkt_count
+      i = _active_pkts[ai]
+      p = _packets[i]
+      if p.custody_kind() <> "radio" then iterate
+      if p.radio_due_tick() > new_tick then iterate
+      to_off = p.to_office()
+      dst_sys = office_current_system(to_off)
+      if dst_sys > 0 & dst_sys = p.radio_system() then do
+        call p.mark_delivered(new_tick)
+        _packets[i] = p
+        any_delivered = 1
+        off_idx = find_officer_by_office(to_off)
+        if off_idx > 0 then call _officers[off_idx].raise_alert("packet_delivered:" || p.id())
+        /* Propagate cited facts (e.g. survey observations) to recipient office upon lawful delivery */
+        do ci = 1 to words(p.cites())
+          c_tok = word(p.cites(), ci)
+          cite_idx = 0
+          if left(c_tok, 5) = "fact-" & sc_is_int(substr(c_tok, 6)) = 1 then do
+            cite_idx = sc_to_int(substr(c_tok, 6), 0)
+            if cite_idx < 1 | cite_idx > _fact_count then cite_idx = 0
+          end
+          if cite_idx > 0 then do
+            f_cite = _facts[cite_idx]
+            if f_cite.id() = c_tok & f_cite.visible_to(p.from_office(), new_tick) = 1 then do
+              call f_cite.add_grant(to_off)
+              _facts[cite_idx] = f_cite
+              if f_cite.category() = "survey" & (to_off = "hq-1" | to_off = "hq-2") then do
+                s_cite_idx = find_system_index(f_cite.system())
+                if s_cite_idx > 0 then call _systems[s_cite_idx].set_surveyed_by(p.side(), 1)
+              end
+            end
+          end
+        end
+        /* If delivered to HQ from a hull/formation, update HQ's dated disposition record from sender snapshot */
+        if (to_off = "hq-1" | to_off = "hq-2") & p.snap_hull_id() > 0 then do
+          hidx = find_hull_index(p.snap_hull_id())
+          if hidx > 0 then
+            call update_hq_known_hull(p.side(), hidx, p.observed_tick(), p.snap_sys(), p.snap_zone(), 0, p.snap_fuel(), p.snap_ammo(), p.snap_dmg(), p.snap_cargo(), p.snap_rig(), p.snap_kit())
+        end
+        /* Apply delivered structured order to recipient formation or hull */
+        if p.kind() = "order" & p.mission() <> "" then do
+          if left(to_off, 10) = "formation:" then do
+            fidx = find_formation_index(sc_to_int(substr(to_off, 11), 0))
+            if fidx > 0 then do
+              f_obj = _formations[fidx]
+              call f_obj.apply_order(p.id(), new_tick, p.mission(), p.dest_system(), p.rendezvous_system(), p.reserve_ammo(), p.preserve_at())
+              _formations[fidx] = f_obj
+              /* Also align co-located formation hulls still on 'init' standing order so squadrons move coherently */
+              do ci = 1 to _hull_count
+                if _hulls[ci].formation_id() = _formations[fidx].id() & _hulls[ci].zone() > 0 & _hulls[ci].system() = dst_sys then do
+                  st = find_standing(_hulls[ci].id())
+                  if st.source_order_id() = "init" then do
+                    if _hulls[ci].role() = "packet" then
+                      call st.configure("courier", p.dest_system(), 1, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    else if _hulls[ci].role() = "scout" & p.mission() = "survey" then
+                      call st.configure("survey", p.dest_system(), 1, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    else if _hulls[ci].monitor_kit() > 0 & p.mission() = "build_monitor" then
+                      call st.configure("build_monitor", p.dest_system(), 1, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    else if _hulls[ci].rig() > 0 & p.mission() = "mine" then
+                      call st.configure("mine", p.dest_system(), 1, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    else if _hulls[ci].is_armed() = 1 then
+                      call st.configure("escort", p.dest_system(), 2, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    else
+                      call st.configure("transit", p.dest_system(), 2, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+                    call add_standing(st)
+                  end
+                end
+              end
+            end
+          end
+          else if left(to_off, 5) = "hull:" then do
+            hidx = find_hull_index(sc_to_int(substr(to_off, 6), 0))
+            if hidx > 0 then do
+              st = find_standing(_hulls[hidx].id())
+              call st.configure(p.mission(), p.dest_system(), 1, p.rendezvous_system(), -1, p.reserve_ammo(), p.preserve_at(), p.id(), new_tick)
+              call add_standing(st)
+            end
+          end
+        end
+      end
+      else do
+        /* Radio transmission unacknowledged: hold in outbox */
+        call p.hold_in_outbox()
+        _packets[i] = p
+      end
+    end
+    if any_delivered = 1 then call compact_active_packets()
+    return
+
+  /** Execute one complete deterministic 6-stage Universe tick (T -> T + 1). */
+  resolve_tick: method = .void
+    arg plan = .sc_tick_plan
+    new_tick = .int
+    i = .int
+    j = .int
+    h = .sc_hull
+    other = .sc_hull
+    act = .sc_hull_action
+    verb = .string
+    tval = .int
+    off_idx = .int
+    pkt = .sc_packet
+    pidx = .int
+    target_str = .string
+    src_off = .string
+    src_sys = .int
+    thid = .int
+    thidx = .int
+    rticks = .int
+    jcost = .int
+    jticks = .int
+    sidx = .int
+    sys = .sc_system
+    side_obj = .sc_side
+    side_idx = .int
+    hull_hits = .int[]
+    mon_hits = .int[]
+    mon = .sc_site_monitor
+    best_idx = .int
+    best_prio = .int
+    prio = .int
+    screener_idx = .int
+    mon_target_idx = .int
+    contested = .int
+    take = .int
+    fid = .string
+    grants = .string
+    v_win = .int
+
+    if _winner_side > 0 then return
+    do i = 1 to _hull_count
+      call _hulls[i].clear_tick_events()
+      hull_hits[i] = 0
+    end
+    do i = 1 to _monitor_count
+      mon_hits[i] = 0
+    end
+
+    /* Pre-tick stage: record any newly submitted packets, transfers, standing updates, notes, reviews at _tick */
+    do i = 1 to plan.standing_count()
+      call add_standing(plan.standing_at(i))
+    end
+    do i = 1 to plan.note_count()
+      off_idx = find_officer_by_office(plan.note_office_at(i))
+      if off_idx > 0 then call _officers[off_idx].set_note(plan.note_text_at(i))
+    end
+    do i = 1 to plan.review_count()
+      off_idx = find_officer_by_office(plan.review_office_at(i))
+      if off_idx > 0 then call _officers[off_idx].set_next_review_tick(plan.review_tick_at(i))
+    end
+    do i = 1 to plan.packet_count()
+      pkt = plan.packet_at(i)
+      call admit_packet(pkt, _tick)
+    end
+    do i = 1 to plan.transfer_count()
+      src_off = plan.transfer_office_at(i)
+      pidx = find_packet_index(plan.transfer_packet_at(i))
+      target_str = plan.transfer_target_at(i)
+      if pidx > 0 then do
+        pkt = _packets[pidx]
+        src_sys = office_current_system(src_off)
+        if src_sys > 0 then do
+          if target_str = "radio" then do
+            if pkt.custody_kind() = "hull" | pkt.custody_kind() = "office_outbox" then do
+              call pkt.send_radio(src_sys, _tick + 1, _tick)
+              _packets[pidx] = pkt
+            end
+          end
+          else if left(target_str, 5) = "hull:" then do
+            thid = sc_to_int(substr(target_str, 6), 0)
+            thidx = find_hull_index(thid)
+            if thidx > 0 & thid <> pkt.carrier_hull_id() & thid <> pkt.prev_carrier_hull_id() then do
+              other = _hulls[thidx]
+              if other.side() = pkt.side() & other.damage() < 3 & other.zone() > 0 & other.system() = src_sys then do
+                if carried_count_on_hull(thid) < other.packet_capacity() then do
+                  call pkt.load_onto_hull(thid, _tick)
+                  _packets[pidx] = pkt
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    /* Advance authoritative clock to T + 1 */
+    new_tick = _tick + 1
+    _tick = new_tick
+
+    /* STAGE 1: Deliver due 1-tick in-system radio & post home-port traffic observations */
+    call deliver_due_packets(new_tick)
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      side_idx = find_side_index(h.side())
+      if side_idx > 0 then do
+        if h.zone() > 0 & h.system() = _sides[side_idx].home_system() then
+          call update_hq_known_hull(h.side(), i, new_tick, h.system(), h.zone(), 0, h.fuel(), h.ammo(), h.damage(), h.cargo(), h.rig(), h.monitor_kit())
+      end
+    end
+
+    /* STAGE 2 & 3: Admit hull postures/actions and resolve Movement & Jump transitions */
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      if h.damage() >= 3 then iterate
+      if h.zone() = 0 then do
+        /* Currently in jump transit */
+        if h.jump_arrival_tick() <= new_tick then do
+          call h.complete_jump()
+          grants = h.office_id() || " " || h.captain_id()
+          fid = record_fact(new_tick, new_tick, "movement", h.system(), 3, h.name(), h.name() || " emerged from jump at " || system_label(h.system()) || " outer(3).", grants)
+          /* Apply arrival posture if an action was pre-staged (e.g. escort screening on arrival) */
+          act = plan.find_action(h.id())
+          verb = act.do_verb()
+          if verb = "screen" | verb = "scan" | verb = "quiet" | verb = "engage" | verb = "evade" then
+            call h.set_posture(verb, act.target_val())
+          _hulls[i] = h
+        end
+        iterate
+      end
+
+      act = plan.find_action(h.id())
+      verb = act.do_verb()
+      tval = act.target_val()
+      /* Interrupt ongoing site work if hull stopped working that task */
+      sidx = find_system_index(h.system())
+      if sidx > 0 then do
+        sys = _systems[sidx]
+        if sys.work_hull_id() = h.id() & sys.work_kind() <> verb then do
+          call sys.set_work(0, "", 0)
+          _systems[sidx] = sys
+        end
+      end
+
+      if verb = "move" then do
+        call h.set_posture("quiet", 0)
+        if h.damage() >= 2 then call h.set_inability("hull disabled; cannot move")
+        else if tval >= 1 & tval <= 3 & intabs(tval - h.zone()) = 1 then do
+          if h.damage() = 1 then do
+            if h.move_progress() < 1 then call h.set_move_progress(1)
+            else call h.set_location(h.system(), tval)
+          end
+          else call h.set_location(h.system(), tval)
+        end
+        else if tval <> h.zone() then call h.set_inability("adjacent zone 1..3 required")
+      end
+      else if verb = "jump" then do
+        if h.damage() >= 2 then call h.set_inability("hull disabled; cannot jump")
+        else if h.zone() <> 3 then call h.set_inability("must reach outer zone 3 to jump")
+        else do
+          rticks = route_ticks(h.system(), tval)
+          jcost = jump_cost_for_role(h.role())
+          if rticks <= 0 then call h.set_inability("no jump route to system " || tval)
+          else if h.fuel() < jcost then call h.set_inability("insufficient jump fuel")
+          else do
+            jticks = jump_ticks_for_role(rticks, h.role())
+            /* Home station observes outbound jump departure 1 tick later (recorded immediately for home system) */
+            side_idx = find_side_index(h.side())
+            if side_idx > 0 & h.system() = _sides[side_idx].home_system() then
+              call update_hq_known_hull(h.side(), i, new_tick, h.system(), 0, tval, h.fuel() - jcost, h.ammo(), h.damage(), h.cargo(), h.rig(), h.monitor_kit())
+            call h.start_jump(tval, new_tick + jticks, jcost)
+          end
+        end
+      end
+      else if verb = "scan" | verb = "quiet" | verb = "screen" | verb = "engage" | verb = "evade" then do
+        call h.set_posture(verb, tval)
+      end
+      else do
+        /* Work / logistics / hold postures run quiet sensors while performing Zone 1 tasks */
+        call h.set_posture("quiet", 0)
+      end
+      _hulls[i] = h
+    end
+
+    /* STAGE 4: Simultaneous Same-Zone Combat & Screening */
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      if h.damage() >= 2 | h.zone() = 0 | h.is_armed() = 0 | h.ammo() <= 0 | h.posture() <> "engage" then iterate
+      best_idx = 0
+      best_prio = 999
+      mon_target_idx = 0
+      do j = 1 to _hull_count
+        other = _hulls[j]
+        if other.side() = h.side() | other.damage() >= 3 | other.zone() <> h.zone() | other.system() <> h.system() then iterate
+        prio = 10
+        if other.role() = "transport" then prio = 1
+        else if other.is_work_hull() = 1 then prio = 2
+        if prio < best_prio | (prio = best_prio & other.id() < _hulls[best_idx].id()) then do
+          best_prio = prio
+          best_idx = j
+        end
+      end
+      if best_idx = 0 & h.zone() = 1 then do
+        do j = 1 to _monitor_count
+          mon = _monitors[j]
+          if mon.active() = 1 & mon.damage() < 3 & mon.system() = h.system() & mon.side() <> h.side() then do
+            mon_target_idx = j
+            leave
+          end
+        end
+      end
+      if best_idx > 0 then do
+        call h.set_ammo(h.ammo() - 1)
+        other = _hulls[best_idx]
+        screener_idx = 0
+        if other.is_work_hull() = 1 then do
+          do j = 1 to _hull_count
+            if _hulls[j].side() = other.side() & _hulls[j].system() = other.system() & _hulls[j].zone() = other.zone() & _hulls[j].can_screen() = 1 & _hulls[j].posture() = "screen" then do
+              if _hulls[j].screen_target_id() = 0 | _hulls[j].screen_target_id() = other.id() then do
+                screener_idx = j
+                leave
+              end
+            end
+          end
+        end
+        if screener_idx > 0 then do
+          hull_hits[screener_idx] = hull_hits[screener_idx] + 1
+          grants = h.office_id() || " " || h.captain_id() || " " || other.office_id() || " " || other.captain_id() || " " || _hulls[screener_idx].office_id() || " " || _hulls[screener_idx].captain_id()
+          fid = record_fact(new_tick, new_tick, "combat", h.system(), h.zone(), _hulls[screener_idx].name(), _hulls[screener_idx].name() || " screened " || other.name() || " from " || h.name() || " fire in " || system_label(h.system()) || " " || sc_zone_label(h.zone()) || ".", grants)
+        end
+        else do
+          hull_hits[best_idx] = hull_hits[best_idx] + 1
+          grants = h.office_id() || " " || h.captain_id() || " " || other.office_id() || " " || other.captain_id()
+          fid = record_fact(new_tick, new_tick, "combat", h.system(), h.zone(), other.name(), h.name() || " hit " || other.name() || " in " || system_label(h.system()) || " " || sc_zone_label(h.zone()) || ".", grants)
+        end
+      end
+      else if mon_target_idx > 0 then do
+        call h.set_ammo(h.ammo() - 1)
+        mon_hits[mon_target_idx] = mon_hits[mon_target_idx] + 1
+      end
+      _hulls[i] = h
+    end
+
+    /* Active site monitors also fire simultaneously in Zone 1 */
+    do i = 1 to _monitor_count
+      mon = _monitors[i]
+      if mon.active() = 0 | mon.damage() >= 2 | mon.ammo() <= 0 then iterate
+      best_idx = 0
+      do j = 1 to _hull_count
+        other = _hulls[j]
+        if other.side() <> mon.side() & other.damage() < 3 & other.system() = mon.system() & other.zone() = 1 then do
+          best_idx = j
+          leave
+        end
+      end
+      if best_idx > 0 then do
+        call mon.set_ammo(mon.ammo() - 1)
+        _monitors[i] = mon
+        hull_hits[best_idx] = hull_hits[best_idx] + 1
+        other = _hulls[best_idx]
+        grants = other.office_id() || " " || other.captain_id()
+        fid = record_fact(new_tick, new_tick, "combat", mon.system(), 1, other.name(), "Site monitor " || mon.id() || " hit " || other.name() || ".", grants)
+      end
+    end
+
+    /* Apply all combat damage simultaneously */
+    do i = 1 to _hull_count
+      if hull_hits[i] > 0 then do
+        h = _hulls[i]
+        call h.set_damage(h.damage() + hull_hits[i])
+        call h.set_just_damaged(1)
+        off_idx = find_officer_index(h.captain_id())
+        if off_idx > 0 then call _officers[off_idx].raise_alert("combat_damage")
+        if h.damage() >= 3 then do
+          do j = 1 to _active_pkt_count
+            pidx = _active_pkts[j]
+            if _packets[pidx].custody_kind() = "hull" & _packets[pidx].carrier_hull_id() = h.id() then
+              call _packets[pidx].mark_lost()
+          end
+          call compact_active_packets()
+        end
+        sidx = find_system_index(h.system())
+        if sidx > 0 then do
+          sys = _systems[sidx]
+          if sys.work_hull_id() = h.id() then do
+            if sys.work_kind() = "build_monitor" then
+              call sys.set_work(h.id(), "build_monitor", intmax(0, sys.work_ticks() - 4))
+            else call sys.set_work(0, "", 0)
+            _systems[sidx] = sys
+          end
+        end
+        _hulls[i] = h
+      end
+    end
+    do i = 1 to _monitor_count
+      if mon_hits[i] > 0 then
+        call _monitors[i].set_damage(_monitors[i].damage() + mon_hits[i])
+    end
+
+    /* STAGE 5: Site Operations, Mining Output, Logistics, Refit & Endurance */
+    do i = 1 to _sys_count
+      sys = _systems[i]
+      if sys.has_site() = 1 & sys.mine_active() = 1 & sys.mine_side() > 0 then do
+        contested = 0
+        do j = 1 to _hull_count
+          other = _hulls[j]
+          if other.side() <> sys.mine_side() & other.damage() < 2 & other.is_armed() = 1 & other.system() = sys.id() & other.zone() = 1 then
+            contested = 1
+        end
+        if contested = 0 then do
+          call sys.set_stock(sys.stock() + sys.yield())
+          _systems[i] = sys
+        end
+      end
+    end
+
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      if h.damage() >= 3 | h.zone() = 0 then iterate
+      side_idx = find_side_index(h.side())
+      side_obj = _sides[side_idx]
+      sidx = find_system_index(h.system())
+      sys = _systems[sidx]
+      act = plan.find_action(h.id())
+      verb = act.do_verb()
+      tval = act.target_val()
+
+      /* Endurance drain outside home port */
+      if h.system() <> side_obj.home_system() then do
+        take = 1
+        if h.zone() = 1 & sys.has_site() = 1 & sys.hazard() > 0 then take = 1 + sys.hazard()
+        call h.set_endurance(h.endurance() - take)
+      end
+
+      if h.damage() < 2 & h.zone() = 1 then do
+        if verb = "survey" & h.role() = "scout" & sys.has_site() = 1 then do
+          if sys.work_hull_id() <> h.id() | sys.work_kind() <> "survey" then
+            call sys.set_work(h.id(), "survey", 1)
+          else call sys.set_work(h.id(), "survey", sys.work_ticks() + 1)
+          if sys.work_ticks() >= 2 then do
+            call sys.set_work(0, "", 0)
+            call h.set_just_completed_work("survey")
+            grants = h.office_id() || " " || h.captain_id()
+            fid = record_fact(new_tick, new_tick, "survey", sys.id(), 1, sys.name(), "Surveyed " || sys.name() || ": yield=" || sys.yield() || " hazard=" || sys.hazard(), grants)
+            off_idx = find_officer_index(h.captain_id())
+            if off_idx > 0 then call _officers[off_idx].raise_alert("survey_complete:" || fid)
+          end
+        end
+        else if verb = "mine" & h.rig() > 0 & sys.has_site() = 1 & sys.mine_active() = 0 then do
+          if sys.work_hull_id() <> h.id() | sys.work_kind() <> "mine" then
+            call sys.set_work(h.id(), "mine", 1)
+          else call sys.set_work(h.id(), "mine", sys.work_ticks() + 1)
+          if sys.work_ticks() >= 3 then do
+            call sys.set_work(0, "", 0)
+            call h.set_rig(h.rig() - 1)
+            call sys.set_mine(h.side(), 1)
+            call h.set_just_completed_work("mine")
+            grants = h.office_id() || " " || h.captain_id()
+            fid = record_fact(new_tick, new_tick, "site", sys.id(), 1, sys.name(), "Mining rig activated at " || system_label(sys.id()) || " inner(1) (yield=" || sys.yield() || "/tick).", grants)
+            off_idx = find_officer_index(h.captain_id())
+            if off_idx > 0 then call _officers[off_idx].raise_alert("mine_activated:" || fid)
+          end
+        end
+        else if verb = "build_monitor" & h.monitor_kit() > 0 & sys.has_site() = 1 then do
+          mon_target_idx = 0
+          do j = 1 to _monitor_count
+            if _monitors[j].system() = sys.id() & _monitors[j].side() = h.side() & _monitors[j].active() = 0 then do
+              mon_target_idx = j
+              leave
+            end
+          end
+          if mon_target_idx > 0 then do
+            if sys.work_hull_id() <> h.id() | sys.work_kind() <> "build_monitor" then
+              call sys.set_work(h.id(), "build_monitor", 1)
+            else call sys.set_work(h.id(), "build_monitor", sys.work_ticks() + 1)
+            if sys.work_ticks() >= sys.monitor_build_ticks() then do
+              call sys.set_work(0, "", 0)
+              call h.set_monitor_kit(h.monitor_kit() - 1)
+              call _monitors[mon_target_idx].set_active(1)
+              call h.set_just_completed_work("build_monitor")
+              grants = h.office_id() || " " || h.captain_id()
+              fid = record_fact(new_tick, new_tick, "site", sys.id(), 1, sys.name(), "Defence monitor #" || _monitors[mon_target_idx].id() || " activated at " || system_label(sys.id()) || " inner(1).", grants)
+              off_idx = find_officer_index(h.captain_id())
+              if off_idx > 0 then call _officers[off_idx].raise_alert("monitor_activated:" || fid)
+            end
+          end
+        end
+        else if verb = "load" & h.role() = "transport" & sys.stock() > 0 then do
+          take = intmin(6 - h.cargo(), sys.stock())
+          if take > 0 then do
+            call h.set_cargo(h.cargo() + take)
+            call sys.set_stock(sys.stock() - take)
+            call h.set_just_completed_work("load")
+          end
+        end
+        else if verb = "unload" & h.system() = side_obj.home_system() & h.cargo() > 0 then do
+          call side_obj.set_delivered_catalyst(side_obj.delivered_catalyst() + h.cargo())
+          call h.set_cargo(0)
+          call h.set_just_completed_work("unload")
+        end
+        else if verb = "refit" & h.system() = side_obj.home_system() then do
+          if h.fuel() < h.max_fuel() & side_obj.fuel() > 0 then do
+            take = intmin(h.max_fuel() - h.fuel(), side_obj.fuel())
+            call h.set_fuel(h.fuel() + take)
+            call side_obj.set_fuel(side_obj.fuel() - take)
+          end
+          if h.ammo() < h.max_ammo() & side_obj.ammo() > 0 then do
+            take = intmin(h.max_ammo() - h.ammo(), side_obj.ammo())
+            call h.set_ammo(h.ammo() + take)
+            call side_obj.set_ammo(side_obj.ammo() - take)
+          end
+          if h.damage() > 0 & side_obj.repair() > 0 then do
+            call h.set_damage(h.damage() - 1)
+            call side_obj.set_repair(side_obj.repair() - 1)
+          end
+          if h.endurance() < h.max_endurance() & side_obj.refit() > 0 then do
+            call h.set_endurance(h.max_endurance())
+            call side_obj.set_refit(side_obj.refit() - 1)
+          end
+          call h.set_just_completed_work("refit")
+        end
+      end
+
+      /* Field resupply by co-located auxiliary tender */
+      if verb = "resupply" & h.role() = "auxiliary" & h.damage() < 2 then do
+        thidx = find_hull_index(tval)
+        if thidx > 0 then do
+          other = _hulls[thidx]
+          if other.side() = h.side() & other.damage() < 3 & other.system() = h.system() & other.zone() = h.zone() then do
+            if other.fuel() < other.max_fuel() & h.supply_fuel() > 0 then do
+              take = intmin(other.max_fuel() - other.fuel(), h.supply_fuel())
+              call other.set_fuel(other.fuel() + take)
+              call h.set_supply_fuel(h.supply_fuel() - take)
+            end
+            if other.ammo() < other.max_ammo() & h.supply_ammo() > 0 then do
+              take = intmin(other.max_ammo() - other.ammo(), h.supply_ammo())
+              call other.set_ammo(other.ammo() + take)
+              call h.set_supply_ammo(h.supply_ammo() - take)
+            end
+            call h.set_just_completed_work("resupply")
+            _hulls[thidx] = other
+          end
+        end
+      end
+      _hulls[i] = h
+      _systems[sidx] = sys
+      _sides[side_idx] = side_obj
+    end
+
+    /* STAGE 6: Sensor Sweeps, Hostile Contact Facts & Victory Check */
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      if h.damage() >= 3 | h.zone() = 0 then iterate
+      do j = 1 to _hull_count
+        other = _hulls[j]
+        if other.side() = h.side() | other.damage() >= 3 | other.zone() = 0 | other.system() <> h.system() then iterate
+        if other.zone() = h.zone() then do
+          grants = h.office_id() || " " || h.captain_id()
+          fid = record_fact(new_tick, new_tick, "contact", h.system(), h.zone(), other.name(), "Confirmed hostile " || other.role() || " " || other.name() || "(hull:" || other.id() || ") in " || system_label(h.system()) || " " || sc_zone_label(h.zone()) || ".", grants)
+          off_idx = find_officer_index(h.captain_id())
+          if off_idx > 0 then call _officers[off_idx].raise_alert("hostile_contact:" || fid)
+        end
+        else if intabs(other.zone() - h.zone()) = 1 & (h.posture() = "scan" | other.posture() = "scan") then do
+          grants = h.office_id() || " " || h.captain_id()
+          fid = record_fact(new_tick, new_tick, "contact", h.system(), other.zone(), "unknown", "Unconfirmed contact signature in " || system_label(h.system()) || " " || sc_zone_label(other.zone()) || ".", grants)
+          off_idx = find_officer_index(h.captain_id())
+          if off_idx > 0 then call _officers[off_idx].raise_alert("sensor_signature:" || fid)
+        end
+      end
+    end
+
+    /* Refresh home-port observations after tick movement/refit */
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      side_idx = find_side_index(h.side())
+      if side_idx > 0 then do
+        if h.zone() > 0 & h.system() = _sides[side_idx].home_system() then
+          call update_hq_known_hull(h.side(), i, new_tick, h.system(), h.zone(), 0, h.fuel(), h.ammo(), h.damage(), h.cargo(), h.rig(), h.monitor_kit())
+      end
+    end
+
+    /* Evaluate Scenario Victory Rule */
+    if _victory.kind() = "monitor_by_cutoff" then do
+      j = find_monitor_index(_victory.monitor_id())
+      if j > 0 then do
+        if _monitors[j].active() = 1 & _monitors[j].damage() < 3 then do
+          _winner_side = _victory.winner_if_active()
+          _terminal_reason = "Monitor " || _victory.monitor_id() || " activated at tick " || new_tick
+          return
+        end
+      end
+      if _victory.cutoff_tick() > 0 & new_tick >= _victory.cutoff_tick() then do
+        _winner_side = _victory.winner_on_cutoff()
+        _terminal_reason = "Cutoff tick " || _victory.cutoff_tick() || " reached before monitor activation"
+        return
+      end
+    end
+    else if _victory.kind() = "open_or_scored" & _victory.cutoff_tick() > 0 & new_tick >= _victory.cutoff_tick() then do
+      v_win = leading_score_side()
+      _winner_side = v_win
+      _terminal_reason = "Scored cutoff reached at tick " || new_tick
+    end
+    return
+
+  /** Compute current campaign score for a side under the victory weights. */
+  side_score: method = .int
+    arg side_id = .int
+    sidx = .int
+    score = .int
+    i = .int
+    sidx = find_side_index(side_id)
+    if sidx = 0 then return 0
+    score = _sides[sidx].delivered_catalyst() * _victory.weight_catalyst()
+    do i = 1 to _sys_count
+      if _systems[i].mine_active() = 1 & _systems[i].mine_side() = side_id then
+        score = score + _victory.weight_sites()
+    end
+    do i = 1 to _monitor_count
+      if _monitors[i].active() = 1 & _monitors[i].damage() < 3 & _monitors[i].side() = side_id then
+        score = score + _victory.weight_sites()
+    end
+    do i = 1 to _hull_count
+      if _hulls[i].side() = side_id & _hulls[i].damage() < 3 then
+        score = score + _victory.weight_hulls()
+    end
+    return score
+
+  leading_score_side: method = .int
+    s1 = .int
+    s2 = .int
+    s1 = side_score(1)
+    s2 = side_score(2)
+    if s1 > s2 then return 1
+    if s2 > s1 then return 2
+    return 0
+
+  /** Project a strictly fog-of-war-filtered RoleView for `office_id` at current `_tick`. */
+  project_role_view: method = .sc_role_view
+    arg office_id = .string
+    canonical_office = .string
+    role_kind = .string
+    side_id = .int
+    side_idx = .int
+    side_obj = .sc_side
+    off_idx = .int
+    off_id = .string
+    off_name = .string
+    off_rank = .string
+    off_note = .string
+    off_rev = .int
+    off_alert = .int
+    off_alert_r = .string
+    view = .sc_role_view
+    self_hid = .int
+    self_hidx = .int
+    self_fid = .int
+    self_fidx = .int
+    self_sys = .int
+    self_zone = .int
+    self_h = .sc_hull
+    i = .int
+    sys = .sc_system
+    site_known = .int
+    mon_act = .int
+    j = .int
+    h = .sc_hull
+    st = .sc_standing_order
+    pkt = .sc_packet
+    sealed_copy = .sc_packet
+    f = .sc_fact
+    in_buf = .int[]
+    in_n = .int
+    in_tot = .int
+    out_buf = .int[]
+    out_n = .int
+    out_tot = .int
+    fact_buf = .int[]
+    fact_n = .int
+    fact_tot = .int
+    pidx = .int
+    mon_idx = .int
+    mon_sys_lbl = .string
+    obj_txt = .string
+
+    canonical_office = office_id
+    role_kind = "captain"
+    do i = 1 to _side_count
+      if _sides[i].staff_officer() = office_id then canonical_office = _sides[i].hq_office()
+      if _sides[i].hq_office() = canonical_office then role_kind = "hq"
+    end
+    if left(canonical_office, 10) = "formation:" then role_kind = "commodore"
+
+    side_id = office_side(canonical_office)
+    side_idx = find_side_index(side_id)
+    view = .sc_role_view(_tick, canonical_office, role_kind)
+    if side_idx = 0 then return view
+    side_obj = _sides[side_idx]
+
+    off_idx = find_officer_by_office(office_id)
+    if off_idx = 0 then off_idx = find_officer_by_office(canonical_office)
+    off_id = ""
+    off_name = ""
+    off_rank = ""
+    off_note = ""
+    off_rev = 0
+    off_alert = 0
+    off_alert_r = ""
+    if off_idx > 0 then do
+      off_id = _officers[off_idx].id()
+      off_name = _officers[off_idx].name()
+      off_rank = _officers[off_idx].rank()
+      off_note = _officers[off_idx].note()
+      off_rev = _officers[off_idx].next_review_tick()
+      off_alert = _officers[off_idx].pending_alert()
+      off_alert_r = _officers[off_idx].pending_alert_reason()
+    end
+    call view.set_principal(off_id, off_name, off_rank, off_note, off_rev, off_alert, off_alert_r, side_id, side_obj.name(), side_obj.home_system())
+
+    /* Public campaign objective brief & friendly formation roster */
+    if _victory.kind() = "monitor_by_cutoff" then do
+      mon_idx = find_monitor_index(_victory.monitor_id())
+      mon_sys_lbl = "target site"
+      if mon_idx > 0 then mon_sys_lbl = system_label(_monitors[mon_idx].system())
+      if side_id = _victory.winner_if_active() then
+        obj_txt = "Escort monitor-kit carrier (monitor_kit=1) to " || mon_sys_lbl || " inner(1) and complete 'act do=build_monitor' before cutoff tick " || _victory.cutoff_tick() || "."
+      else
+        obj_txt = "Intercept or disrupt enemy monitor assembly at " || mon_sys_lbl || " inner(1) until cutoff tick " || _victory.cutoff_tick() || "."
+    end
+    else do
+      obj_txt = "Survey frontier sites, install mining rigs (rig=1) & defence monitors (monitor_kit=1) in inner(1), haul mined catalyst home to " || system_label(side_obj.home_system()) || " inner(1) & unload, and preserve ships (score weights: catalyst=" || _victory.weight_catalyst() || ", active_mine_or_monitor=" || _victory.weight_sites() || ", surviving_hull=" || _victory.weight_hulls() || ")."
+    end
+    call view.set_objective_brief(obj_txt)
+
+    do i = 1 to _form_count
+      if _formations[i].side() = side_id then
+        call view.add_formation_info(_formations[i].id(), _formations[i].name(), _formations[i].flagship_hull_id())
+    end
+
+    if role_kind = "hq" then do
+      call view.set_port_stocks(side_obj.fuel(), side_obj.ammo(), side_obj.repair(), side_obj.refit(), side_obj.delivered_catalyst())
+      self_sys = side_obj.home_system()
+      self_zone = 1
+    end
+    else if role_kind = "commodore" then do
+      self_fid = sc_to_int(substr(canonical_office, 11), 0)
+      self_fidx = find_formation_index(self_fid)
+      if self_fidx > 0 then do
+        self_hid = _formations[self_fidx].flagship_hull_id()
+        self_hidx = find_hull_index(self_hid)
+        if self_hidx > 0 then do
+          self_h = _hulls[self_hidx]
+          self_sys = self_h.system()
+          self_zone = self_h.zone()
+          st = find_standing(self_hid)
+          call view.set_self_hull(self_fid, self_hid, self_sys, self_zone, self_h.jump_to(), intmax(0, self_h.jump_arrival_tick() - _tick), self_h.just_arrived(), self_h.just_damaged(), self_h.just_completed_work(), self_h.inability_reason(), _formations[self_fidx].last_routine_tick(), st)
+        end
+      end
+    end
+    else do
+      self_hid = sc_to_int(substr(canonical_office, 6), 0)
+      self_hidx = find_hull_index(self_hid)
+      if self_hidx > 0 then do
+        self_h = _hulls[self_hidx]
+        self_fid = self_h.formation_id()
+        self_sys = self_h.system()
+        self_zone = self_h.zone()
+        st = find_standing(self_hid)
+        call view.set_self_hull(self_fid, self_hid, self_sys, self_zone, self_h.jump_to(), intmax(0, self_h.jump_arrival_tick() - _tick), self_h.just_arrived(), self_h.just_damaged(), self_h.just_completed_work(), self_h.inability_reason(), self_h.last_routine_tick(), st)
+      end
+    end
+
+    /* Public route chart */
+    do i = 1 to _route_count
+      call view.add_route(_routes[i])
+    end
+
+    /* Site intelligence: yield/hazard revealed ONLY if scenario pre-surveyed for this side OR a survey fact is granted to this principal */
+    do i = 1 to _sys_count
+      sys = _systems[i]
+      site_known = 0
+      if sys.has_site() = 1 then do
+        if role_kind = "hq" & sys.is_surveyed_by(side_id) = 1 then site_known = 1
+        do j = 1 to _survey_fact_count
+          f = _facts[_survey_facts[j]]
+          if f.system() = sys.id() then do
+            if f.visible_to(canonical_office, _tick) = 1 | (off_id <> "" & f.visible_to(off_id, _tick) = 1) then
+              site_known = 1
+          end
+        end
+      end
+      mon_act = 0
+      if site_known = 1 | (self_zone > 0 & self_sys = sys.id()) then do
+        do j = 1 to _monitor_count
+          if _monitors[j].system() = sys.id() & _monitors[j].side() = side_id & _monitors[j].active() = 1 & _monitors[j].damage() < 3 then
+            mon_act = 1
+        end
+      end
+      if site_known = 1 then do
+        if self_zone > 0 & self_sys = sys.id() then
+          call view.add_site(.sc_site_intel(sys.id(), sys.name(), sys.has_site(), 1, sys.yield(), sys.hazard(), sys.mine_side(), sys.stock(), mon_act))
+        else
+          call view.add_site(.sc_site_intel(sys.id(), sys.name(), sys.has_site(), 1, sys.yield(), sys.hazard(), 0, 0, mon_act))
+      end
+      else call view.add_site(.sc_site_intel(sys.id(), sys.name(), sys.has_site(), 0, 0, 0, 0, 0, 0))
+    end
+
+    /* Friendly hull dispositions (live only if same non-jumping system or own hull; otherwise last-confirmed HQ record) */
+    do i = 1 to _hull_count
+      h = _hulls[i]
+      if h.side() <> side_id then iterate
+      st = find_standing(h.id())
+      if h.id() = self_hid | (self_zone > 0 & h.zone() > 0 & h.system() = self_sys) then do
+        call view.add_hull(.sc_hull_intel(h.id(), h.name(), h.role(), h.formation_id(), 1, _tick, h.system(), h.zone(), h.jump_to(), h.fuel(), h.ammo(), h.damage(), h.cargo(), h.endurance(), h.rig(), h.monitor_kit(), st.duty()))
+      end
+      else if role_kind = "hq" then do
+        if side_id = 1 then
+          call view.add_hull(.sc_hull_intel(h.id(), h.name(), h.role(), h.formation_id(), 0, _hq_known_tick_s1[i], _hq_known_sys_s1[i], _hq_known_zone_s1[i], _hq_known_jto_s1[i], _hq_known_fuel_s1[i], _hq_known_ammo_s1[i], _hq_known_dmg_s1[i], _hq_known_cargo_s1[i], h.max_endurance(), _hq_known_rig_s1[i], _hq_known_kit_s1[i], "unknown"))
+        else
+          call view.add_hull(.sc_hull_intel(h.id(), h.name(), h.role(), h.formation_id(), 0, _hq_known_tick_s2[i], _hq_known_sys_s2[i], _hq_known_zone_s2[i], _hq_known_jto_s2[i], _hq_known_fuel_s2[i], _hq_known_ammo_s2[i], _hq_known_dmg_s2[i], _hq_known_cargo_s2[i], h.max_endurance(), _hq_known_rig_s2[i], _hq_known_kit_s2[i], "unknown"))
+      end
+    end
+
+    /* Local hostile contacts in current star system (same-zone confirmed; adjacent-zone signature only on scan) */
+    if self_zone > 0 then do
+      do i = 1 to _hull_count
+        h = _hulls[i]
+        if h.side() = side_id | h.damage() >= 3 | h.zone() = 0 | h.system() <> self_sys then iterate
+        if h.zone() = self_zone then
+          call view.add_contact(.sc_contact_view(1, h.id(), h.name(), h.side(), h.role(), h.system(), h.zone(), h.damage(), h.posture() = "scan"))
+        else if intabs(h.zone() - self_zone) = 1 then do
+          if (self_hidx > 0 & _hulls[self_hidx].posture() = "scan") | h.posture() = "scan" then
+            call view.add_contact(.sc_contact_view(0, 0, "unconfirmed contact", 0, "unknown", h.system(), h.zone(), 0, h.posture() = "scan"))
+        end
+      end
+      if self_zone = 1 then do
+        do i = 1 to _monitor_count
+          if _monitors[i].system() = self_sys & _monitors[i].side() <> side_id & _monitors[i].active() = 1 & _monitors[i].damage() < 3 then
+            call view.add_contact(.sc_contact_view(1, _monitors[i].id(), "Defence Monitor " || _monitors[i].id(), _monitors[i].side(), "monitor", self_sys, 1, _monitors[i].damage(), 0))
+        end
+      end
+    end
+
+    /* Active carried packets (O(active_packets)) */
+    if self_hid > 0 then do
+      do i = 1 to _active_pkt_count
+        pidx = _active_pkts[i]
+        pkt = _packets[pidx]
+        if pkt.custody_kind() = "hull" & pkt.carrier_hull_id() = self_hid then do
+          if pkt.from_office() = canonical_office | pkt.to_office() = canonical_office then
+            call view.add_carried(pkt)
+          else do
+            sealed_copy = .sc_packet(pkt.id(), pkt.side(), pkt.kind(), pkt.priority(), pkt.from_office(), pkt.to_office(), pkt.observed_tick(), pkt.authored_tick(), "[SEALED]")
+            call sealed_copy.load_onto_hull(self_hid, pkt.dispatched_tick())
+            call sealed_copy.set_prev_carrier(pkt.prev_carrier_hull_id())
+            call view.add_carried(sealed_copy)
+          end
+        end
+      end
+    end
+
+    /* Bounded chronological window for delivered inbox (latest 24) and authored outbox (latest 16) */
+    in_n = 0
+    in_tot = 0
+    out_n = 0
+    out_tot = 0
+    do i = _packet_count to 1 by -1
+      pkt = _packets[i]
+      if pkt.to_office() = canonical_office & pkt.custody_kind() = "delivered" then do
+        in_tot = in_tot + 1
+        if in_n < 24 then do
+          in_n = in_n + 1
+          in_buf[in_n] = i
+        end
+      end
+      if pkt.from_office() = canonical_office then do
+        out_tot = out_tot + 1
+        if out_n < 16 then do
+          out_n = out_n + 1
+          out_buf[out_n] = i
+        end
+      end
+    end
+    do i = in_n to 1 by -1
+      call view.add_inbox(_packets[in_buf[i]])
+    end
+    do i = out_n to 1 by -1
+      pkt = _packets[out_buf[i]]
+      /* Do not leak remote delivery status to sender across systems */
+      sealed_copy = .sc_packet(pkt.id(), pkt.side(), pkt.kind(), pkt.priority(), pkt.from_office(), pkt.to_office(), pkt.observed_tick(), pkt.authored_tick(), pkt.body())
+      call sealed_copy.set_order_payload(pkt.mission(), pkt.dest_system(), pkt.rendezvous_system(), pkt.reserve_ammo(), pkt.preserve_at())
+      call view.add_outbox(sealed_copy)
+    end
+
+    /* Bounded chronological window for lawfully granted immutable facts (latest 24 visible facts) */
+    fact_n = 0
+    fact_tot = 0
+    do i = _fact_count to 1 by -1
+      f = _facts[i]
+      if f.visible_to(canonical_office, _tick) = 1 | (off_id <> "" & f.visible_to(off_id, _tick) = 1) then do
+        fact_tot = fact_tot + 1
+        if fact_n < 24 then do
+          fact_n = fact_n + 1
+          fact_buf[fact_n] = i
+        end
+      end
+    end
+    do i = fact_n to 1 by -1
+      call view.add_fact(_facts[fact_buf[i]])
+    end
+    call view.set_history_totals(in_tot, out_tot, fact_tot)
+    return view

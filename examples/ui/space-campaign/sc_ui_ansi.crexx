@@ -1,0 +1,424 @@
+/* Layer 1: Coloured ANSI Headquarters UI & Campaign CLI Entry (`sc_ui_ansi`).
+ *
+ * Implements the shared `lib/ui` `.uicomponent` interface so the exact same
+ * side-bound headquarters view runs interactively in the coloured full-screen
+ * `ui_ansi` terminal host, in scripted `ui_tui` conformance tests, or in a
+ * future browser/GTK host — plus a clean `--headless` / `--replay` CLI mode.
+ */
+options levelg
+namespace sc_ui_ansi expose sc_hq_ui_component make_campaign_ui_session run_space_campaign_cli
+import rxfnsb
+import ui
+import ui_contract
+import ui_ansi
+import sc_universe
+import sc_language
+import sc_protocol
+import sc_scenario
+import sc_store
+import sc_llm_adapter
+import sc_platform
+
+/** Build a configured `.uisession` bound to an `sc_campaign_platform` instance. */
+make_campaign_ui_session: procedure = .uisession
+  arg session_id = .string, caps = .uicapabilities, plat = .sc_campaign_platform, initial_seat = "hq-1"
+  session = .uisession
+  has_text = .int
+  rc = .int
+  session = .uisession(session_id, caps)
+  has_text = caps.has("ui.text")
+  rc = session.add_component("root", .sc_hq_ui_component(plat, initial_seat, has_text))
+  if rc < 0 then return session
+
+  rc = session.register_event("sc.tick.step")
+  rc = session.register_event("sc.tick.day")
+  rc = session.register_event("sc.staff.consult")
+  rc = session.register_event("sc.proposal.approve")
+  rc = session.register_event("sc.proposal.discard")
+  rc = session.register_event("sc.seat.switch")
+  rc = session.register_event("sc.seat.takeover")
+
+  rc = session.register_command(.uicommand("sc.step", "Next tick (+6h)", "root", "sc.tick.step", "n"))
+  rc = session.register_command(.uicommand("sc.day", "Advance day (+24h)", "root", "sc.tick.day", "d"))
+  rc = session.register_command(.uicommand("sc.consult", "Consult Staff / Draft", "root", "sc.staff.consult", "c"))
+  rc = session.register_command(.uicommand("sc.approve", "Approve Proposal", "root", "sc.proposal.approve", "a"))
+  rc = session.register_command(.uicommand("sc.discard", "Discard Proposal", "root", "sc.proposal.discard", "x"))
+  rc = session.register_command(.uicommand("sc.switch", "Switch HQ Side", "root", "sc.seat.switch", "s"))
+  rc = session.register_command(.uicommand("sc.takeover", "Toggle Human/AI Seat", "root", "sc.seat.takeover", "t"))
+  rc = session.register_command(.uicommand("sc.quit", "Quit", "root", "ui.close.requested", "q"))
+  return session
+
+/** Side-bound Headquarters UI Component (`lib/ui` logical view + semantic update loop). */
+sc_hq_ui_component: class implements .uicomponent
+  _plat = .sc_campaign_platform
+  _active_seat = .string
+  _has_text_inputs = .int
+  _composer_intent = .string
+  _composer_commands = .string
+  _preset_mission = .string
+  _status_msg = .string
+
+  *: factory
+    arg plat = .sc_campaign_platform, initial_seat = "hq-1", has_text = 1
+    _plat = plat
+    _active_seat = initial_seat
+    _has_text_inputs = has_text
+    _composer_intent = "Send first squadron to survey nearest frontier claim and establish packet circuit."
+    _composer_commands = ""
+    _preset_mission = "survey_nearest"
+    _status_msg = "Campaign paused at tick 0. Review intelligence, draft orders, or advance the clock."
+    return
+
+  active_seat: method = .string; return _active_seat
+  status_msg: method = .string; return _status_msg
+
+  /** Generate clean default order commands for the selected quick-mission preset. */
+  preset_command_block: method = .string
+    arg side_id = .int, preset = .string
+    form_id = .int
+    near_sys = .int
+    mid_sys = .int
+    scout_id = .int
+    pkt_id = .int
+    w = .sc_universe_state
+    w = _plat.world()
+    if w.scenario_id() = "first-prospect" then do
+      if side_id = 1 then
+        return 'order to=hull:1 mission=escort dest=2 rendezvous=2 text="Escort Resolute to Kestrel."' || '0a'x || 'order to=hull:2 mission=build_monitor dest=2 rendezvous=2 text="Deliver and assemble Kestrel monitor."' || '0a'x || 'submit reason="Launch Kestrel monitor convoy."'
+      return 'order to=hull:4 mission=patrol dest=2 rendezvous=2 text="Intercept Union carrier at Kestrel."' || '0a'x || 'submit reason="Dispatch raider to Kestrel."'
+    end
+    if side_id = 1 then do
+      form_id = 1; near_sys = 2; mid_sys = 3; scout_id = 3; pkt_id = 19
+    end
+    else do
+      form_id = 3; near_sys = 4; mid_sys = 3; scout_id = 9; pkt_id = 23
+    end
+    if preset = "survey_two" then
+      return 'order to=hull:' || scout_id || ' mission=survey dest=' || near_sys || ' rendezvous=' || near_sys || ' text="Survey nearest claim."' || '0a'x || 'order to=formation:' || (form_id + 1) || ' mission=survey dest=' || mid_sys || ' rendezvous=' || mid_sys || ' text="Reconnoitre central claim."' || '0a'x || 'submit reason="Two-claim opening reconnaissance."'
+    if preset = "hold_reserve" then
+      return 'pass review_in=4 reason="Holding fleet in reserve awaiting courier dispatches."'
+    return 'order to=formation:' || form_id || ' mission=survey dest=' || near_sys || ' rendezvous=' || near_sys || ' text="Advance to nearest claim and protect survey."' || '0a'x || 'order to=hull:' || scout_id || ' mission=survey dest=' || near_sys || ' rendezvous=' || near_sys || ' text="Survey inner zone deposit."' || '0a'x || 'order to=hull:' || pkt_id || ' mission=courier dest=' || near_sys || ' rendezvous=' || near_sys || ' text="Maintain continuous packet shuttle."' || '0a'x || 'submit reason="Deploy lead squadron and packet shuttle to nearest claim."'
+
+  update: method = .uieffects
+    arg event = .uimessage
+    effects = .uieffects
+    ename = .string
+    node = .string
+    val = .string
+    items = .string[]
+    side_id = .int
+    g = .sc_seat_grant
+    prop = .sc_order_proposal
+    rev = .int
+    rep = .sc_cmd_reply
+    cmds = .string
+    new_kind = .string
+    new_gen = .int
+    w = .sc_universe_state
+
+    effects = .uieffects()
+    ename = event.name()
+    side_id = 1
+    if _active_seat = "hq-2" then side_id = 2
+
+    if ename = "ui.close.requested" then do
+      call effects.add(.uimessage("ui.close", .uipayload(), "root", "effect"))
+      return effects
+    end
+
+    if ename = "widget.value.changed" | ename = "widget.value.committed" then do
+      node = event.body().text("node")
+      val = event.body().text("value")
+      if node = "intent-input" then _composer_intent = val
+      else if node = "cmd-input" then _composer_commands = val
+      return effects
+    end
+
+    if ename = "widget.selection.changed" then do
+      node = event.body().text("node")
+      items = event.body().texts("items")
+      if node = "preset-choice" & items[0] >= 1 then _preset_mission = items[1]
+      return effects
+    end
+
+    if ename = "sc.tick.step" then do
+      w = _plat.world()
+      if w.winner_side() > 0 then
+        _status_msg = "Campaign concluded: Side " || w.winner_side() || " (" || w.terminal_reason() || ")"
+      else do
+        call _plat.step_tick()
+        w = _plat.world()
+        _status_msg = "Resolved tick " || w.tick() || " (wakes=" || _plat.woken_calls() || ", sleeping_skips=" || _plat.sleeping_skips() || ")."
+      end
+      return effects
+    end
+
+    if ename = "sc.tick.day" then do
+      call _plat.step_ticks(4)
+      w = _plat.world()
+      _status_msg = "Advanced to tick " || w.tick() || " (Day " || (w.tick() <idiv> 4) || ")."
+      return effects
+    end
+
+    if ename = "sc.seat.switch" then do
+      if _active_seat = "hq-1" then _active_seat = "hq-2"
+      else _active_seat = "hq-1"
+      _status_msg = "Viewing " || _active_seat || " exclusively under its lawful fog-of-war projection."
+      return effects
+    end
+
+    if ename = "sc.seat.takeover" then do
+      g = _plat.seat_grant(_active_seat)
+      if g.controller_kind() = "human" then new_kind = "ai"
+      else new_kind = "human"
+      new_gen = _plat.handover_seat(_active_seat, g.generation(), new_kind, "ui-" || new_kind)
+      _status_msg = "Handed " || _active_seat || " to " || new_kind || " controller (generation " || new_gen || ")."
+      return effects
+    end
+
+    if ename = "sc.staff.consult" then do
+      g = _plat.seat_grant(_active_seat)
+      if g.controller_kind() <> "human" then do
+        _status_msg = _active_seat || " is currently under AI control; toggle takeover ('t') to issue human drafts."
+        return effects
+      end
+      cmds = strip(_composer_commands)
+      if cmds = "" then cmds = preset_command_block(side_id, _preset_mission)
+      rev = _plat.draft_hq_proposal(_active_seat, g.generation(), _composer_intent, cmds)
+      if rev > 0 then _status_msg = "Prepared proposal revision " || rev || " for " || _active_seat || ". Approve ('a') to dispatch."
+      else _status_msg = "Draft failed: " || _plat.last_error()
+      return effects
+    end
+
+    if ename = "sc.proposal.approve" then do
+      g = _plat.seat_grant(_active_seat)
+      prop = _plat.proposal_for_seat(_active_seat)
+      rep = _plat.approve_hq_proposal(_active_seat, g.generation(), prop.revision())
+      if rep.ok() = 1 then _status_msg = "Orders admitted for " || _active_seat || ": " || rep.output()
+      else _status_msg = "Approval refused [" || rep.code() || "]: " || rep.output()
+      return effects
+    end
+
+    if ename = "sc.proposal.discard" then do
+      call _plat.discard_hq_proposal(_active_seat)
+      _status_msg = "Discarded unapproved draft for " || _active_seat || "."
+      return effects
+    end
+
+    return effects
+
+  view: method = .uiview
+    w = .sc_universe_state
+    camp = .sc_loaded_campaign
+    side_id = .int
+    rv = .sc_role_view
+    proto = .sc_military_protocol
+    g = .sc_seat_grant
+    prop = .sc_order_proposal
+    res = .uiview_impl
+    i = .int
+    s = .sc_site_intel
+    h = .sc_hull_intel
+    p = .sc_packet
+    opt_ids = .string[]
+    opt_lbls = .string[]
+    start_i = .int
+    line_txt = .string
+
+    w = _plat.world()
+    side_id = 1
+    if _active_seat = "hq-2" then side_id = 2
+    rv = w.project_role_view(_active_seat)
+    camp = _plat.campaign()
+    proto = camp.protocol_for_side(side_id)
+    g = _plat.seat_grant(_active_seat)
+    prop = _plat.proposal_for_seat(_active_seat)
+
+    res = .uiview_impl(w.title() || " — " || rv.side_name() || " Headquarters (" || _active_seat || ")")
+    call res.add_label("hdr", "Tick " || rv.tick() || " (Day " || (rv.tick() <idiv> 4) || ", +" || ((rv.tick() <mod> 4) * 6) || "h) | Seat: " || _active_seat || " [" || g.controller_kind() || " gen=" || g.generation() || "] | Protocol: " || proto.title() || " (" || proto.delegation() || ")")
+    call res.add_label("port", "Home Port Reserves — Fuel: " || rv.port_fuel() || " | Ammo: " || rv.port_ammo() || " | Repair: " || rv.port_repair() || " | Refit: " || rv.port_refit() || " | Delivered Catalyst: " || rv.delivered_catalyst())
+    if w.winner_side() > 0 then
+      call res.add_label("victory", "*** CAMPAIGN OUTCOME: Side " || w.winner_side() || " Victorious — " || w.terminal_reason() || " ***")
+
+    call res.add_line("sep-sites")
+    call res.add_label("sites-hdr", "Star Systems & Known Deposit Intelligence:")
+    do i = 1 to rv.site_count()
+      s = rv.site_at(i)
+      if s.has_site() = 0 then line_txt = "  [" || s.system_id() || "] " || s.system_name() || " (Home Port)"
+      else if s.known() = 1 then line_txt = "  [" || s.system_id() || "] " || s.system_name() || " — Yield=" || s.yield() || ", Hazard=" || s.hazard() || ", Monitor=" || s.monitor_active()
+      else line_txt = "  [" || s.system_id() || "] " || s.system_name() || " — Unsurveyed lead (yield & hazard unknown)"
+      call res.add_label("site-" || i, line_txt)
+    end
+
+    call res.add_line("sep-fleet")
+    call res.add_label("fleet-hdr", "Friendly Fleet Dispositions (Live in Home System / Dated Frontier Assessments):")
+    do i = 1 to rv.hull_count()
+      h = rv.hull_at(i)
+      if h.live() = 1 then line_txt = "  #" || h.hull_id() || " " || h.name() || " (" || h.role() || ", " || rv.formation_label(h.formation_id()) || ") [LIVE] sys=" || rv.system_label(h.system()) || " z=" || sc_zone_label(h.zone()) || " fuel=" || h.fuel() || " ammo=" || h.ammo() || " dmg=" || h.damage() || " rig=" || h.rig() || " kit=" || h.monitor_kit() || " duty=" || h.duty()
+      else line_txt = "  #" || h.hull_id() || " " || h.name() || " (" || h.role() || ", " || rv.formation_label(h.formation_id()) || ") [obs@T" || h.observed_tick() || "] sys=" || rv.system_label(h.system()) || " z=" || sc_zone_label(h.zone()) || " jump_to=" || rv.system_label(h.jumping_to()) || " fuel=" || h.fuel() || " dmg=" || h.damage() || " rig=" || h.rig() || " kit=" || h.monitor_kit()
+      call res.add_label("hull-" || i, line_txt)
+    end
+
+    call res.add_line("sep-inbox")
+    call res.add_label("inbox-hdr", "Received Reports & Dispatches (" || rv.total_inbox_count() || " total delivered):")
+    if rv.inbox_count() = 0 then
+      call res.add_label("inbox-empty", "  No dispatches delivered to " || _active_seat || " yet.")
+    else do
+      start_i = intmax(1, rv.inbox_count() - 3)
+      do i = start_i to rv.inbox_count()
+        p = rv.inbox_at(i)
+        call res.add_label("in-" || i, "  [" || p.id() || " from " || rv.office_label(p.from_office()) || " obs@T" || p.observed_tick() || " recv@T" || p.received_tick() || "] " || p.body())
+      end
+    end
+
+    call res.add_line("sep-orders")
+    opt_ids[1] = "survey_nearest"; opt_lbls[1] = "Deploy lead squadron & courier to nearest claim"
+    opt_ids[2] = "survey_two"; opt_lbls[2] = "Two-claim opening reconnaissance"
+    opt_ids[3] = "hold_reserve"; opt_lbls[3] = "Pass / hold reserve for 4 ticks"
+    call res.add_choice("preset-choice", opt_ids, opt_lbls, _preset_mission)
+
+    if _has_text_inputs = 1 then do
+      call res.add_input("intent-input", _composer_intent)
+      call res.add_textarea("cmd-input", _composer_commands)
+    end
+
+    if prop.active() = 1 then do
+      call res.add_label("prop-hdr", "Pending Proposal (rev " || prop.revision() || "): " || prop.staff_advice())
+      call res.add_label("prop-body", "  Commands: " || changestr('0a'x, prop.command_block(), " ; "))
+    end
+    else call res.add_label("prop-none", "Pending Proposal: none")
+
+    call res.add_button("btn-consult", "Consult/Draft", "sc.consult", "c")
+    call res.add_button("btn-approve", "Approve Draft", "sc.approve", "a")
+    call res.add_button("btn-discard", "Discard Draft", "sc.discard", "x")
+    call res.add_button("btn-step", "Next Tick (+6h)", "sc.step", "n")
+    call res.add_button("btn-day", "Advance Day (+24h)", "sc.day", "d")
+    call res.add_button("btn-switch", "Switch HQ Side", "sc.switch", "s")
+    call res.add_button("btn-takeover", "Toggle Human/AI", "sc.takeover", "t")
+    call res.add_button("btn-quit", "Quit", "sc.quit", "q")
+    call res.add_statusbar("status", _status_msg)
+    return res
+
+/** CLI runner supporting interactive ANSI UI, `--headless` batch trials, and `--replay`. */
+run_space_campaign_cli: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  scen_path = .string
+  p1_path = .string
+  p2_path = .string
+  db_path = .string
+  replay_path = .string
+  provider = .string
+  model = .string
+  s1_provider = .string
+  s1_model = .string
+  s2_provider = .string
+  s2_model = .string
+  verbose = .int
+  headless = .int
+  ticks = .int
+  s1_ctrl = .string
+  s2_ctrl = .string
+  i = .int
+  a = .string
+  store = .sc_campaign_store
+  replayed = .sc_loaded_campaign
+  rep_err = .string
+  camp = .sc_loaded_campaign
+  plat = .sc_campaign_platform
+  session = .uisession
+  driver = .ansidriver
+  rc = .int
+
+  base_dir = "examples/ui/space-campaign"
+  scen_path = ""
+  p1_path = ""
+  p2_path = ""
+  db_path = ":memory:"
+  replay_path = ""
+  provider = "heuristic"
+  model = "gemma4:latest"
+  s1_provider = ""
+  s1_model = ""
+  s2_provider = ""
+  s2_model = ""
+  verbose = 0
+  headless = 0
+  ticks = 16
+  s1_ctrl = "human"
+  s2_ctrl = "ai"
+
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    if a = "--base-dir" & i < argv[0] then do; i = i + 1; base_dir = argv[i]; end
+    else if a = "--scenario" & i < argv[0] then do; i = i + 1; scen_path = argv[i]; end
+    else if a = "--side1-protocol" & i < argv[0] then do; i = i + 1; p1_path = argv[i]; end
+    else if a = "--side2-protocol" & i < argv[0] then do; i = i + 1; p2_path = argv[i]; end
+    else if a = "--db" & i < argv[0] then do; i = i + 1; db_path = argv[i]; end
+    else if a = "--replay" & i < argv[0] then do; i = i + 1; replay_path = argv[i]; end
+    else if a = "--provider" & i < argv[0] then do; i = i + 1; provider = argv[i]; end
+    else if a = "--model" & i < argv[0] then do; i = i + 1; model = argv[i]; end
+    else if a = "--side1-provider" & i < argv[0] then do; i = i + 1; s1_provider = argv[i]; end
+    else if a = "--side1-model" & i < argv[0] then do; i = i + 1; s1_model = argv[i]; end
+    else if a = "--side2-provider" & i < argv[0] then do; i = i + 1; s2_provider = argv[i]; end
+    else if a = "--side2-model" & i < argv[0] then do; i = i + 1; s2_model = argv[i]; end
+    else if a = "--ticks" & i < argv[0] then do; i = i + 1; ticks = sc_to_int(argv[i], 16); end
+    else if a = "--verbose" then verbose = 1
+    else if a = "--headless" then do; headless = 1; s1_ctrl = "ai"; s2_ctrl = "ai"; end
+    i = i + 1
+  end
+
+  if replay_path <> "" then do
+    store = .sc_campaign_store(replay_path)
+    if store.ok() = 0 then do
+      say "ERROR opening replay database:" store.error()
+      return 1
+    end
+    replayed = replay_campaign_store(store, rep_err)
+    call store.close()
+    if replayed.ok() = 0 then do
+      say "REPLAY FAILED:" rep_err
+      return 1
+    end
+    say "REPLAY OK scenario=" || replayed.world().scenario_id() || " tick=" || replayed.world().tick() || " score_s1=" || replayed.world().side_score(1) || " score_s2=" || replayed.world().side_score(2)
+    return 0
+  end
+
+  if scen_path = "" then scen_path = base_dir || "/scenarios/three-claims.rxs"
+  camp = load_campaign_from_files(scen_path, base_dir, p1_path, p2_path)
+  if camp.ok() = 0 then do
+    say "ERROR loading campaign:" camp.error()
+    return 1
+  end
+
+  store = .sc_campaign_store(db_path)
+  if store.ok() = 0 then do
+    say "ERROR opening campaign store:" store.error()
+    return 1
+  end
+
+  if s1_provider = "" then s1_provider = provider
+  if s1_model = "" then s1_model = model
+  if s2_provider = "" then s2_provider = provider
+  if s2_model = "" then s2_model = model
+
+  plat = .sc_campaign_platform(camp, store, .sc_llm_config(s1_provider, s1_model), s1_ctrl, s2_ctrl)
+  call plat.set_side_llm_config(2, .sc_llm_config(s2_provider, s2_model))
+  call plat.set_verbose(verbose)
+  if headless = 1 then do
+    call plat.step_ticks(ticks)
+    say "HEADLESS OK scenario=" || plat.world().scenario_id() || " p1=" || camp.protocol_for_side(1).id() || "(" || s1_provider || "/" || s1_model || ") p2=" || camp.protocol_for_side(2).id() || "(" || s2_provider || "/" || s2_model || ") tick=" || plat.world().tick() || " winner=" || plat.world().winner_side() || " wakes=" || plat.woken_calls() || " skips=" || plat.sleeping_skips() || " fallbacks=" || plat.fallback_count() || " score1=" || plat.world().side_score(1) || " score2=" || plat.world().side_score(2)
+    call store.close()
+    return 0
+  end
+
+  session = make_campaign_ui_session("space-campaign-hq", ui_ansi..capabilities(), plat, "hq-1")
+  driver = .ansidriver()
+  rc = driver.run(session)
+  call store.close()
+  return rc
+
+main: procedure = .int
+  arg argv = .string[]
+  return run_space_campaign_cli(argv)

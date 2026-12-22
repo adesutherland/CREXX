@@ -1,0 +1,664 @@
+/* Layer 3: Per-Player Military Protocols, Doctrine & Standing Orders (`sc_protocol`).
+ *
+ * Each human or LLM player binds their own `sc_military_protocol` profile
+ * (loaded from `protocols/<id>.rxs` via `rexxscript`, with zero `rxfnsl` bootstrap
+ * dependency). Owns:
+ *  - `sc_eval_rxs`: bounded RexxScript `.rxs` evaluation
+ *  - `sc_military_protocol`: per-player doctrine, reporting cadence, courier
+ *    circuit habits, combat/preservation thresholds, and side-private charters
+ *  - `check_wake`: fast pure-cREXX wake gate (evaluated before any prompt build)
+ *  - `evaluate_standing_order`: deterministic Universe command block for
+ *    sleeping seats and safe LLM timeout fallbacks
+ *  - `compose_role_prompt`: concise, side-private officer/staff prompt builder
+ */
+options levelg
+namespace sc_protocol expose sc_eval_rxs sc_military_protocol load_protocol_source load_protocol_file sc_wake_decision check_wake evaluate_standing_order compose_role_prompt
+import rxfnsb
+import rexxscript
+import sc_universe
+import sc_language
+
+/** Evaluate a `.rxs` profile safely using `rexxscript` (no host file I/O or unbounded loops). */
+sc_eval_rxs: procedure = .string
+  arg source_text = .string, script_label = .string, expose out_lines = .string[]
+  raw_res = .string[]
+  norm = .string
+  script_status = .string
+  out_lines = .string[]
+  if strip(script_label) = "" then return "Missing script label"
+  if length(source_text) > 65536 then return "RexxScript '" || script_label || "' exceeds 64 KiB limit"
+  norm = " " || lower(translate(source_text, "   ", '090a0d'x || ";()")) || " "
+  if pos(" do forever ", norm) > 0 | pos(" do while ", norm) > 0 | pos(" do until ", norm) > 0 then
+    return "Unbounded loop disallowed in declarative .rxs profile '" || script_label || "'"
+  if pos(" linein ", norm) > 0 | pos(" lineout ", norm) > 0 | pos(" charin ", norm) > 0 | pos(" charout ", norm) > 0 then
+    return "Host file capability disallowed in .rxs profile '" || script_label || "'"
+
+  REXXSCRIPT source_text OUTPUT out_lines RESULT raw_res
+  if raw_res[0] < 1 | raw_res[1] <> "OK" then do
+    if raw_res[0] >= 1 then return "RexxScript error in '" || script_label || "': " || raw_res[1]
+    return "RexxScript error in '" || script_label || "': " || script_status
+  end
+  return ""
+
+/** Typed per-player Military Protocol (Layer 3). */
+sc_military_protocol: class
+  _id = .string
+  _title = .string
+  _version = .int
+  _source_text = .string
+  _delegation = .string
+  _courier_circuit = .string
+  _routine_cadence_ticks = .int
+  _urgent_triggers = .string
+  _reserve_ammo = .int
+  _combat_preserve_at = .int
+  _support_preserve_at = .int
+  _screen_priority = .string
+  _signal_format = .string
+  _hq_charter = .string
+  _staff_charter = .string
+  _commodore_charter = .string
+  _captain_charter = .string
+  _error = .string
+
+  *: factory
+    _id = ""
+    _title = ""
+    _version = 1
+    _source_text = ""
+    _delegation = "mission_command"
+    _courier_circuit = "continuous_shuttle"
+    _routine_cadence_ticks = 12
+    _urgent_triggers = "contact damage inability survey_done arrival"
+    _reserve_ammo = 1
+    _combat_preserve_at = 2
+    _support_preserve_at = 1
+    _screen_priority = "transport"
+    _signal_format = ""
+    _hq_charter = ""
+    _staff_charter = ""
+    _commodore_charter = ""
+    _captain_charter = ""
+    _error = ""
+    return
+
+  ok: method = .int; return _id <> "" & _error = ""
+  error: method = .string; return _error
+  id: method = .string; return _id
+  title: method = .string; return _title
+  version: method = .int; return _version
+  source_text: method = .string; return _source_text
+  delegation: method = .string; return _delegation
+  courier_circuit: method = .string; return _courier_circuit
+  routine_cadence_ticks: method = .int; return _routine_cadence_ticks
+  urgent_triggers: method = .string; return _urgent_triggers
+  reserve_ammo: method = .int; return _reserve_ammo
+  combat_preserve_at: method = .int; return _combat_preserve_at
+  support_preserve_at: method = .int; return _support_preserve_at
+  screen_priority: method = .string; return _screen_priority
+  signal_format: method = .string; return _signal_format
+  charter_for: method = .string
+    arg role_kind = .string
+    rk = .string
+    rk = lower(role_kind)
+    if rk = "hq" then return _hq_charter
+    if rk = "staff" then return _staff_charter
+    if rk = "commodore" then return _commodore_charter
+    return _captain_charter
+  has_urgent_trigger: method = .int
+    arg tag = .string
+    if wordpos(lower(tag), _urgent_triggers) > 0 then return 1
+    return 0
+
+  set_error: method = .void; arg msg = .string; _error = msg; return
+  configure_header: method = .void
+    arg id = .string, title = .string, ver = .int, src = .string
+    _id = id
+    _title = title
+    _version = ver
+    _source_text = src
+    return
+  configure_command: method = .void
+    arg deleg = .string, circuit = .string
+    _delegation = lower(deleg)
+    _courier_circuit = lower(circuit)
+    return
+  configure_reporting: method = .void
+    arg cadence = .int, triggers = .string
+    _routine_cadence_ticks = cadence
+    _urgent_triggers = lower(space(triggers))
+    return
+  configure_thresholds: method = .void
+    arg res_ammo = .int, c_pres = .int, s_pres = .int, scr_prio = .string
+    _reserve_ammo = res_ammo
+    _combat_preserve_at = c_pres
+    _support_preserve_at = s_pres
+    _screen_priority = lower(scr_prio)
+    return
+  set_signal_format: method = .void; arg txt = .string; _signal_format = txt; return
+  set_charter: method = .void
+    arg role_kind = .string, txt = .string
+    rk = .string
+    rk = lower(role_kind)
+    if rk = "hq" then _hq_charter = txt
+    else if rk = "staff" then _staff_charter = txt
+    else if rk = "commodore" then _commodore_charter = txt
+    else if rk = "captain" then _captain_charter = txt
+    return
+
+/** Parse and validate a MilitaryProtocol from RexxScript `.rxs` source text. */
+load_protocol_source: procedure = .sc_military_protocol
+  arg source_text = .string, label = "protocol.rxs"
+  proto = .sc_military_protocol
+  lines = .string[]
+  err = .string
+  i = .int
+  kv = .sc_kv
+  v = .string
+  role_name = .string
+  deleg = .string
+  circuit = .string
+  cadence = .int
+  res_a = .int
+  cp = .int
+  sp = .int
+
+  proto = .sc_military_protocol()
+  if strip(source_text) = "" then do
+    call proto.set_error("Empty protocol source for '" || label || "'")
+    return proto
+  end
+  err = sc_eval_rxs(source_text, label, lines)
+  if err <> "" then do
+    call proto.set_error(err)
+    return proto
+  end
+
+  do i = 1 to lines[0]
+    kv = .sc_kv(lines[i])
+    if kv.ok() = 0 then do
+      call proto.set_error("Line " || i || " in '" || label || "': " || kv.error())
+      return proto
+    end
+    if kv.empty() = 1 then iterate
+    v = kv.verb()
+    if v = "protocol" then do
+      err = kv.require_keys("id title version", "id title version")
+      if err = "" then err = kv.require_int_keys("version")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      if kv.get_int("version", 0) < 1 then do
+        call proto.set_error("Protocol version must be >= 1")
+        return proto
+      end
+      call proto.configure_header(kv.get("id", ""), kv.get("title", ""), kv.get_int("version", 1), source_text)
+    end
+    else if v = "command" then do
+      err = kv.require_keys("delegation courier_circuit", "delegation courier_circuit")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      deleg = lower(kv.get("delegation", ""))
+      circuit = lower(kv.get("courier_circuit", ""))
+      if wordpos(deleg, "mission_command centralized") = 0 then do
+        call proto.set_error("Unsupported delegation mode: " || deleg)
+        return proto
+      end
+      if wordpos(circuit, "continuous_shuttle on_demand") = 0 then do
+        call proto.set_error("Unsupported courier_circuit mode: " || circuit)
+        return proto
+      end
+      call proto.configure_command(deleg, circuit)
+    end
+    else if v = "reporting" then do
+      err = kv.require_keys("routine_cadence_ticks urgent_triggers", "routine_cadence_ticks urgent_triggers")
+      if err = "" then err = kv.require_int_keys("routine_cadence_ticks")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      cadence = kv.get_int("routine_cadence_ticks", 0)
+      if cadence < 1 | cadence > 64 then do
+        call proto.set_error("routine_cadence_ticks must be in 1..64")
+        return proto
+      end
+      call proto.configure_reporting(cadence, kv.get("urgent_triggers", ""))
+    end
+    else if v = "thresholds" then do
+      err = kv.require_keys("reserve_ammo combat_preserve_at support_preserve_at screen_priority", "reserve_ammo combat_preserve_at support_preserve_at screen_priority")
+      if err = "" then err = kv.require_int_keys("reserve_ammo combat_preserve_at support_preserve_at")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      res_a = kv.get_int("reserve_ammo", -1)
+      cp = kv.get_int("combat_preserve_at", 0)
+      sp = kv.get_int("support_preserve_at", 0)
+      if res_a < 0 | res_a > 6 | cp < 1 | cp > 2 | sp < 1 | sp > 2 then do
+        call proto.set_error("Invalid thresholds range in protocol")
+        return proto
+      end
+      call proto.configure_thresholds(res_a, cp, sp, kv.get("screen_priority", "transport"))
+    end
+    else if v = "signal_format" then do
+      err = kv.require_keys("text", "text")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      call proto.set_signal_format(kv.get("text", ""))
+    end
+    else if v = "charter" then do
+      err = kv.require_keys("role text", "role text")
+      if err <> "" then do; call proto.set_error(err); return proto; end
+      role_name = lower(kv.get("role", ""))
+      if wordpos(role_name, "hq staff commodore captain") = 0 then do
+        call proto.set_error("Unknown charter role: " || role_name)
+        return proto
+      end
+      call proto.set_charter(role_name, kv.get("text", ""))
+    end
+    else do
+      call proto.set_error("Unknown protocol directive '" || v || "' in '" || label || "'")
+      return proto
+    end
+  end
+
+  if proto.id() = "" then call proto.set_error("Protocol '" || label || "' is missing 'protocol id=...' header")
+  else if proto.charter_for("hq") = "" | proto.charter_for("captain") = "" then
+    call proto.set_error("Protocol '" || proto.id() || "' must define at least hq and captain charters")
+  return proto
+
+/** Load and validate a MilitaryProtocol from a `.rxs` file path. */
+load_protocol_file: procedure = .sc_military_protocol
+  arg file_path = .string
+  raw = .binary
+  txt = .string
+  p = .sc_military_protocol
+  raw = readbinary(file_path)
+  txt = raw as .string
+  if txt = "" then do
+    p = .sc_military_protocol()
+    call p.set_error("Could not read protocol file: " || file_path)
+    return p
+  end
+  return load_protocol_source(txt, file_path)
+
+/** Wake-Gate decision value returned by `check_wake` before any prompt construction. */
+sc_wake_decision: class
+  _wake = .int
+  _reasons = .string
+
+  *: factory
+    arg wake = 0, reasons = ""
+    _wake = wake
+    _reasons = reasons
+    return
+
+  wake: method = .int; return _wake
+  reasons: method = .string; return _reasons
+
+append_reason: procedure = .string
+  arg current = .string, item = .string
+  if current = "" then return item
+  return current || "; " || item
+
+/** Find own hull entry inside a frozen RoleView. */
+find_view_self_hull: procedure = .sc_hull_intel
+  arg view = .sc_role_view
+  i = .int
+  h = .sc_hull_intel
+  do i = 1 to view.hull_count()
+    h = view.hull_at(i)
+    if h.hull_id() = view.hull_id() then return h
+  end
+  return .sc_hull_intel(0, "", "", 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, "hold")
+
+/** Shortest next-hop system on a frozen RoleView public route chart. */
+next_hop_on_view: procedure = .int
+  arg view = .sc_role_view, from_sys = .int, goal_sys = .int, role_name = .string
+  sess = .sc_command_session
+  rep = .sc_cmd_reply
+  pos_nh = .int
+  tail = .string
+  if from_sys = goal_sys | goal_sys <= 0 then return from_sys
+  sess = .sc_command_session(view)
+  rep = sess.execute_line("calc kind=route from=" || from_sys || " to=" || goal_sys || " role=" || role_name)
+  if rep.ok() = 0 then return 0
+  pos_nh = pos("next_hop=", rep.output())
+  if pos_nh = 0 then return 0
+  tail = strip(substr(rep.output(), pos_nh + 9))
+  return sc_to_int(word(tail, 1), 0)
+
+/** Fast pure-cREXX Wake Gate (`0` = sleep and run standing order; `1` = wake LLM officer). */
+check_wake: procedure = .sc_wake_decision
+  arg view = .sc_role_view, proto = .sc_military_protocol
+  reasons = .string
+  rk = .string
+  h = .sc_hull_intel
+
+  rk = view.role_kind()
+  if rk <> "hq" then do
+    if view.self_zone() = 0 then return .sc_wake_decision(0, "")
+    h = find_view_self_hull(view)
+    if h.damage() >= 3 then return .sc_wake_decision(0, "")
+  end
+
+  reasons = ""
+  if view.pending_alert() = 1 then
+    reasons = append_reason(reasons, "pending_alert:" || view.pending_alert_reason())
+  if view.contact_count() > 0 & proto.has_urgent_trigger("contact") = 1 then
+    reasons = append_reason(reasons, "hostile_contact")
+  if view.self_just_damaged() = 1 & proto.has_urgent_trigger("damage") = 1 then
+    reasons = append_reason(reasons, "hull_damaged")
+  if view.self_inability() <> "" & proto.has_urgent_trigger("inability") = 1 then
+    reasons = append_reason(reasons, "inability:" || view.self_inability())
+  if view.self_just_completed_work() = "survey" & proto.has_urgent_trigger("survey_done") = 1 then
+    reasons = append_reason(reasons, "survey_complete")
+  if view.self_just_completed_work() = "mine" then
+    reasons = append_reason(reasons, "mine_activated")
+  if view.self_just_completed_work() = "build_monitor" & proto.has_urgent_trigger("monitor_active") = 1 then
+    reasons = append_reason(reasons, "monitor_activated")
+  if view.self_just_arrived() = 1 & proto.has_urgent_trigger("arrival") = 1 & view.self_system() = view.standing().dest_system() then
+    reasons = append_reason(reasons, "arrived_destination")
+  if view.next_review_tick() > 0 & view.tick() >= view.next_review_tick() then
+    reasons = append_reason(reasons, "scheduled_review")
+
+  /* Detached commodores and HQ wake on protocol routine cadence */
+  if rk = "commodore" & view.self_system() <> view.home_system() & view.tick() > 0 then do
+    if (view.tick() - view.self_last_routine_tick()) >= proto.routine_cadence_ticks() then
+      reasons = append_reason(reasons, "routine_cadence")
+  end
+  if rk = "hq" & view.tick() = 0 & view.outbox_count() = 0 then
+    reasons = append_reason(reasons, "opening_deployment")
+
+  if reasons <> "" then return .sc_wake_decision(1, reasons)
+  return .sc_wake_decision(0, "")
+
+/** Deterministic standing-order evaluator for sleeping seats and safe LLM fallbacks.
+ * Returns a valid multi-line `sc_language` command block ending with `submit` or `pass`.
+ */
+evaluate_standing_order: procedure = .string
+  arg view = .sc_role_view, proto = .sc_military_protocol
+  rk = .string
+  h = .sc_hull_intel
+  st = .sc_standing_order
+  cmds = .string
+  i = .int
+  p = .sc_packet
+  to_off = .string
+  can_deliver = .int
+  j = .int
+  pres_lim = .int
+  nhop = .int
+  jcost = .int
+  duty = .string
+  dest = .int
+  rdv = .int
+  site_known = .int
+  site_stock = .int
+  has_work_friend = .int
+  has_homebound_pkt = .int
+  need_hid = .int
+  f_id = .string
+
+  rk = view.role_kind()
+  if rk = "hq" then
+    return 'pass reason="Standing HQ watch."'
+
+  if view.self_zone() = 0 then
+    return 'submit reason="In interstellar jump transit."'
+
+  h = find_view_self_hull(view)
+  if h.damage() >= 3 then
+    return 'submit reason="Hull destroyed."'
+
+  if rk = "commodore" then
+    return 'submit reason="Commodore monitoring squadron execution."'
+
+  st = view.standing()
+  duty = st.duty()
+  dest = st.dest_system()
+  if dest <= 0 then dest = view.self_system()
+  rdv = st.rendezvous_system()
+  if rdv <= 0 then rdv = dest
+  jcost = jump_cost_for_role(h.role())
+  cmds = ""
+
+  /* 1. Deliver any carried packets whose addressee is present in the current star system */
+  do i = 1 to view.carried_count()
+    p = view.carried_at(i)
+    to_off = p.to_office()
+    can_deliver = 0
+    if to_off = "hq-" || view.side_id() & view.self_system() = view.home_system() then can_deliver = 1
+    if left(to_off, 5) = "hull:" then do
+      do j = 1 to view.hull_count()
+        if "hull:" || view.hull_at(j).hull_id() = to_off & view.hull_at(j).live() = 1 & view.hull_at(j).system() = view.self_system() then
+          can_deliver = 1
+      end
+    end
+    if left(to_off, 10) = "formation:" then do
+      do j = 1 to view.hull_count()
+        if "formation:" || view.hull_at(j).formation_id() = to_off & view.hull_at(j).role() = "flagship" & view.hull_at(j).live() = 1 & view.hull_at(j).system() = view.self_system() then
+          can_deliver = 1
+      end
+    end
+    if can_deliver = 1 then
+      cmds = cmds || "transfer packet=" || p.id() || " via=radio" || '0a'x
+  end
+
+  /* 2. Protocol hull-preservation check when under hostile contact */
+  pres_lim = st.preserve_at()
+  if view.contact_count() > 0 & h.damage() >= pres_lim then do
+    if h.damage() < 2 then do
+      if view.self_zone() < 3 then
+        return cmds || "act do=move zone=" || (view.self_zone() + 1) || '0a'x || 'submit reason="Withdrawing outward under preservation threshold."'
+      nhop = next_hop_on_view(view, view.self_system(), view.home_system(), h.role())
+      if nhop > 0 & nhop <> view.self_system() & h.fuel() >= jcost then
+        return cmds || "act do=jump to=" || nhop || '0a'x || 'submit reason="Jumping toward home port under preservation threshold."'
+    end
+    return cmds || "act do=evade" || '0a'x || 'submit reason="Evading hostile contact at preservation threshold."'
+  end
+
+  /* 3. Courier duty: `continuous_shuttle` vs. `on_demand` */
+  if duty = "courier" then do
+    has_homebound_pkt = 0
+    do i = 1 to view.carried_count()
+      p = view.carried_at(i)
+      if p.to_office() = "hq-" || view.side_id() then has_homebound_pkt = 1
+    end
+    if has_homebound_pkt = 1 & view.self_system() <> view.home_system() then do
+      /* Carry dispatches back to home port */
+      if h.damage() < 2 then do
+        if view.self_zone() < 3 then
+          return cmds || "act do=move zone=" || (view.self_zone() + 1) || '0a'x || 'submit reason="Courier moving to outer zone for homebound jump."'
+        nhop = next_hop_on_view(view, view.self_system(), view.home_system(), h.role())
+        if nhop > 0 & nhop <> view.self_system() & h.fuel() >= jcost then
+          return cmds || "act do=jump to=" || nhop || '0a'x || 'submit reason="Courier jumping home with dispatches."'
+      end
+    end
+    if view.self_system() = view.home_system() then do
+      if h.fuel() < 4 | h.damage() > 0 then do
+        if view.self_zone() > 1 & h.damage() < 2 then
+          return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Courier entering home port for replenishment."'
+        if view.self_zone() = 1 & h.damage() < 2 then
+          return cmds || "act do=refit" || '0a'x || 'submit reason="Courier replenishing fuel at home port."'
+      end
+      if proto.courier_circuit() = "continuous_shuttle" & rdv <> view.home_system() & h.fuel() >= jcost & h.damage() < 2 then do
+        if view.self_zone() < 3 then
+          return cmds || "act do=move zone=" || (view.self_zone() + 1) || '0a'x || 'submit reason="Shuttle courier departing outward toward rendezvous."'
+        nhop = next_hop_on_view(view, view.self_system(), rdv, h.role())
+        if nhop > 0 & nhop <> view.self_system() then
+          return cmds || "act do=jump to=" || nhop || '0a'x || 'submit reason="Shuttle courier jumping to squadron rendezvous."'
+      end
+      return cmds || "act do=hold" || '0a'x || 'submit reason="Courier holding at home station."'
+    end
+    if view.self_system() <> rdv & h.damage() < 2 then do
+      if view.self_zone() < 3 then
+        return cmds || "act do=move zone=" || (view.self_zone() + 1) || '0a'x || 'submit reason="Courier moving outward toward rendezvous."'
+      nhop = next_hop_on_view(view, view.self_system(), rdv, h.role())
+      if nhop > 0 & nhop <> view.self_system() & h.fuel() >= jcost then
+        return cmds || "act do=jump to=" || nhop || '0a'x || 'submit reason="Courier jumping to rendezvous."'
+    end
+    return cmds || "act do=hold" || '0a'x || 'submit reason="Courier on station at rendezvous."'
+  end
+
+  /* 4. Haul duty with loaded cargo returns to home port first */
+  if duty = "haul" & h.cargo() > 0 then dest = view.home_system()
+  if duty = "refit" | duty = "withdraw" then dest = view.home_system()
+
+  /* 5. Multi-tick interstellar transit when not yet at `dest` */
+  if view.self_system() <> dest & h.damage() < 2 then do
+    if view.self_zone() < 3 then
+      return cmds || "act do=move zone=" || (view.self_zone() + 1) || '0a'x || 'submit reason="Advancing to outer jump zone."'
+    nhop = next_hop_on_view(view, view.self_system(), dest, h.role())
+    if nhop > 0 & nhop <> view.self_system() & h.fuel() >= jcost then
+      return cmds || "act do=jump to=" || nhop || '0a'x || 'submit reason="Jumping along route toward destination."'
+    return cmds || "act do=hold" || '0a'x || 'submit reason="Holding at jump point (awaiting fuel or route)."'
+  end
+
+  /* 6. In-system execution at destination */
+  site_known = 0
+  site_stock = 0
+  do i = 1 to view.site_count()
+    if view.site_at(i).system_id() = view.self_system() then do
+      site_known = view.site_at(i).known()
+      site_stock = view.site_at(i).stock()
+    end
+  end
+
+  if duty = "survey" & h.role() = "scout" & h.damage() < 2 then do
+    if site_known = 0 then do
+      if view.self_zone() > 1 then
+        return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Approaching inner deposit zone for survey."'
+      return cmds || "act do=survey" || '0a'x || 'submit reason="Surveying frontier deposit."'
+    end
+    if view.self_just_completed_work() = "survey" & view.fact_count() > 0 then do
+      f_id = view.fact_at(view.fact_count()).id()
+      cmds = cmds || 'send to=hq-' || view.side_id() || ' kind=report priority=urgent cites=' || f_id || ' text="Survey completed at system ' || view.self_system() || '."' || '0a'x
+    end
+    return cmds || "act do=scan" || '0a'x || 'submit reason="Survey complete; maintaining local sensor watch."'
+  end
+
+  if duty = "mine" & h.rig() > 0 & h.damage() < 2 then do
+    if view.self_zone() > 1 then
+      return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Moving mining rig to inner zone."'
+    return cmds || "act do=mine" || '0a'x || 'submit reason="Installing mining rig in inner zone."'
+  end
+
+  if duty = "build_monitor" & h.monitor_kit() > 0 & h.damage() < 2 then do
+    if view.self_zone() > 1 then
+      return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Moving monitor kit to inner zone."'
+    return cmds || "act do=build_monitor" || '0a'x || 'submit reason="Assembling site defence monitor."'
+  end
+
+  if duty = "haul" & h.role() = "transport" & h.damage() < 2 then do
+    if view.self_zone() > 1 then
+      return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Entering inner zone for cargo transfer."'
+    if view.self_system() = view.home_system() & h.cargo() > 0 then
+      return cmds || "act do=unload" || '0a'x || 'submit reason="Unloading catalyst at home port."'
+    if site_stock > 0 & h.cargo() < 6 then
+      return cmds || "act do=load" || '0a'x || 'submit reason="Loading mined catalyst."'
+    return cmds || "act do=hold" || '0a'x || 'submit reason="Awaiting mined catalyst stock."'
+  end
+
+  if duty = "refit" & view.self_system() = view.home_system() & h.damage() < 2 then do
+    if view.self_zone() > 1 then
+      return cmds || "act do=move zone=" || (view.self_zone() - 1) || '0a'x || 'submit reason="Entering home port inner zone for refit."'
+    return cmds || "act do=refit" || '0a'x || 'submit reason="Servicing hull at home port."'
+  end
+
+  if duty = "resupply" & h.role() = "auxiliary" & h.damage() < 2 then do
+    need_hid = 0
+    do i = 1 to view.hull_count()
+      if view.hull_at(i).hull_id() <> h.hull_id() & view.hull_at(i).live() = 1 & view.hull_at(i).system() = view.self_system() & view.hull_at(i).zone() = view.self_zone() then do
+        if view.hull_at(i).fuel() < 2 | (view.hull_at(i).role() = "flagship" & view.hull_at(i).ammo() < 3) then do
+          need_hid = view.hull_at(i).hull_id()
+          leave
+        end
+      end
+    end
+    if need_hid > 0 then
+      return cmds || "act do=resupply target=" || need_hid || '0a'x || 'submit reason="Transferring field supplies to co-located hull."'
+    return cmds || "act do=hold" || '0a'x || 'submit reason="Auxiliary standing by with field reserves."'
+  end
+
+  /* Escort / Patrol / Combat default for armed warships */
+  if (h.role() = "flagship" | h.role() = "escort" | h.role() = "raider") & h.damage() < 2 then do
+    has_work_friend = 0
+    do i = 1 to view.hull_count()
+      if view.hull_at(i).hull_id() <> h.hull_id() & view.hull_at(i).live() = 1 & view.hull_at(i).system() = view.self_system() & view.hull_at(i).zone() = view.self_zone() then do
+        if view.hull_at(i).role() = "transport" | view.hull_at(i).role() = "auxiliary" | view.hull_at(i).role() = "packet" | view.hull_at(i).role() = "scout" then
+          has_work_friend = 1
+      end
+    end
+    if (duty = "escort" | has_work_friend = 1) & (h.role() = "flagship" | h.role() = "escort") & view.contact_count() > 0 then
+      return cmds || "act do=screen target=" || st.protect_hull_id() || '0a'x || 'submit reason="Screening friendly work hulls in contested zone."'
+    if view.contact_count() > 0 & h.ammo() > st.reserve_ammo() then
+      return cmds || "act do=engage" || '0a'x || 'submit reason="Engaging hostile contact in zone."'
+    if duty = "patrol" | duty = "escort" then
+      return cmds || "act do=scan" || '0a'x || 'submit reason="Maintaining active patrol scan."'
+  end
+
+  return cmds || "act do=hold" || '0a'x || 'submit reason="Holding station per standing orders."'
+
+/** Compose a concise, side-private prompt combining role view, side protocol charter, wake event, and CLI grammar. */
+compose_role_prompt: procedure = .string
+  arg view = .sc_role_view, proto = .sc_military_protocol, wake = .sc_wake_decision, extra_query = ""
+  sess = .sc_command_session
+  st_rep = .sc_cmd_reply
+  si_rep = .sc_cmd_reply
+  ct_rep = .sc_cmd_reply
+  in_rep = .sc_cmd_reply
+  hi_rep = .sc_cmd_reply
+  rk = .string
+  charter_role = .string
+  prompt = .string
+  def_cmd = .string
+  routes_txt = .string
+  i = .int
+  rt = .sc_route
+
+  rk = view.role_kind()
+  charter_role = rk
+  if left(extra_query, 19) = "STAFF_CONSULTATION:" then charter_role = "staff"
+
+  sess = .sc_command_session(view)
+  st_rep = sess.execute_line("show view=status")
+  si_rep = sess.execute_line("show view=sites")
+  ct_rep = sess.execute_line("show view=contacts")
+  in_rep = sess.execute_line("show view=inbox since=" || intmax(0, view.tick() - 16) || " limit=8")
+  hi_rep = sess.execute_line("show view=history limit=6")
+  def_cmd = evaluate_standing_order(view, proto)
+  routes_txt = ""
+  do i = 1 to view.route_count()
+    rt = view.route_at(i)
+    routes_txt = routes_txt || "ROUTE from=" || view.system_label(rt.from_sys()) || " to=" || view.system_label(rt.to_sys()) || " base_ticks=" || rt.ticks() || " packet_ticks=" || jump_ticks_for_role(rt.ticks(), "packet") || '0a'x
+  end
+
+  prompt = "FICTIONAL SPACE CAMPAIGN COMMAND TURN" || '0a'x
+  prompt = prompt || "ROLE=" || charter_role || " OFFICE=" || view.office_label(view.office_id()) || " OFFICER=" || sc_quote(view.officer_name()) || " SIDE=" || sc_quote(view.side_name()) || "(#" || view.side_id() || ") HOME=" || view.system_label(view.home_system()) || " TICK=" || view.tick() || '0a'x
+  prompt = prompt || "PROTOCOL=" || sc_quote(proto.title()) || " DELEGATION=" || proto.delegation() || " ROUTINE_CADENCE=" || proto.routine_cadence_ticks() || '0a'x
+  prompt = prompt || "CHARTER: " || proto.charter_for(charter_role) || '0a'x
+  if proto.signal_format() <> "" then
+    prompt = prompt || "SIGNAL_FORMAT: " || proto.signal_format() || '0a'x
+  prompt = prompt || 'REPORT_DETAIL_GUIDE: Begin text="..." with structured facts (unit, system/zone, obs@tick, fuel/ammo/dmg), and add 1-2 sentences of plain English tactical context, assessment, or intent (or optional detail="...") when helpful.' || '0a'x
+  prompt = prompt || "WAKE_REASONS=" || sc_quote(wake.reasons()) || '0a'x
+  if extra_query <> "" then
+    prompt = prompt || extra_query || '0a'x
+  prompt = prompt || "--- STAR SYSTEMS & SITES ---" || '0a'x || si_rep.output() || '0a'x
+  prompt = prompt || "--- JUMP ROUTES (must reach zone=outer(3) before 'act do=jump') ---" || '0a'x || strip(routes_txt, "T", '0a'x) || '0a'x
+  prompt = prompt || "--- LAWFUL STATUS ---" || '0a'x || st_rep.output() || '0a'x
+  prompt = prompt || "--- CONTACTS ---" || '0a'x || ct_rep.output() || '0a'x
+  prompt = prompt || "--- RECENT INBOX & CARRIED CUSTODY (bounded window) ---" || '0a'x || in_rep.output() || '0a'x
+  prompt = prompt || "--- RECENT OBSERVATIONS & NOTES ---" || '0a'x || hi_rep.output() || '0a'x
+  prompt = prompt || "--- ALLOWED DOMAIN COMMANDS (names or numeric IDs both accepted) ---" || '0a'x
+  if rk = "hq" then do
+    prompt = prompt || '1) order to=<formation:id|"Squadron Name"> mission=<survey|mine|build_monitor|escort|patrol|haul|courier|withdraw|hold> dest=<Name|sys_id> rendezvous=<Name|sys_id> text="<directive + English intent>"' || '0a'x
+    prompt = prompt || '2) order to=<hull:id|"Ship Name"> mission=<survey|mine|build_monitor|escort|patrol|haul|courier|resupply|refit|hold> dest=<Name|sys_id> rendezvous=<Name|sys_id> text="<directive + English intent>"' || '0a'x
+    prompt = prompt || '3) note text="<working assessment>"' || '0a'x
+    prompt = prompt || '4) End turn with EITHER: submit reason="<why>" OR pass review_in=6 reason="<why>"' || '0a'x
+  end
+  else if rk = "commodore" then do
+    prompt = prompt || '1) order to=<hull:id|"Ship Name"> mission=<survey|mine|build_monitor|escort|patrol|haul|courier|resupply|refit|hold> dest=<Name|sys_id> rendezvous=<Name|sys_id> text="<directive + English detail>"' || '0a'x
+    prompt = prompt || '2) send to=hq-' || view.side_id() || ' kind=report priority=<urgent|routine> [cites=fact-<n>] text="<structured report + English assessment>"' || '0a'x
+    prompt = prompt || '3) End turn with: submit reason="<why>"' || '0a'x
+  end
+  else do
+    prompt = prompt || '1) act do=<hold|move|jump|scan|quiet|screen|engage|evade|survey|mine|build_monitor|load|unload|resupply|refit> [zone=<inner|patrol|outer|1..3>] [to=<SystemName|sys_id>] [target=<ShipName|hull_id>]' || '0a'x
+    prompt = prompt || '   NOTE: move changes zones inside your current star system (inner<->patrol<->outer); jump travels to another star system from outer(3); refit replenishes at home port inner(1); resupply is ONLY for auxiliary tenders.' || '0a'x
+    prompt = prompt || '2) send to=<hq-' || view.side_id() || '|formation:' || view.formation_id() || '> kind=report priority=<urgent|routine> [cites=fact-<n>] text="<structured report + English detail>"' || '0a'x
+    prompt = prompt || '3) transfer packet=<pkt_id> via=<radio|hull:id>  (ONLY for existing CARRIED packets; never bounce back to prev_carrier)' || '0a'x
+    prompt = prompt || '4) End turn with: submit reason="<why>"' || '0a'x
+  end
+  prompt = prompt || "STRICT OUTPUT RULE: Output ONLY valid command lines from above (no markdown bullets, no numbering, no commentary outside double-quoted strings), ending with submit or pass." || '0a'x
+  prompt = prompt || "SUGGESTED_DEFAULT:" || '0a'x || def_cmd || '0a'x || "END_SUGGESTED_DEFAULT"
+  return prompt

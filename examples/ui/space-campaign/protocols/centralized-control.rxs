@@ -1,0 +1,20 @@
+/* Layer 3 Military Protocol: Centralized Expeditionary Control */
+/* Pure RexxScript (.rxs) — tighter HQ control, higher ammo reserve, and shorter reporting cadence. */
+
+say 'protocol id=centralized-control title="Centralized Expeditionary Control" version=1';
+
+/* Command latitude & controlled courier release */
+say 'command delegation=centralized courier_circuit=on_demand';
+
+/* Tighter 8-tick (2-day) routine reporting cadence */
+say 'reporting routine_cadence_ticks=8 urgent_triggers="contact damage inability survey_done"';
+
+/* Conservative ammo floor and early hull preservation across all classes */
+say 'thresholds reserve_ammo=2 combat_preserve_at=1 support_preserve_at=1 screen_priority=transport';
+
+/* Side-private role charters and signal format */
+say 'signal_format text="Report strictly by directive reference: order_id, system/zone, observed@tick, ammo/fuel state, and compliance or inability."';
+say 'charter role=hq text="Retain central control of system commitments and rig/monitor deployment. Commit mining rigs only after confirmed survey receipts and maintain a 2-round ammunition reserve."';
+say 'charter role=staff text="Audit exact fuel, ammo, and port reserves before proposing movements. Track directive compliance and schedule 8-tick consolidated check-ins for every detached formation."';
+say 'charter role=commodore text="Execute the assigned system objective strictly as ordered. Do not redeploy to a different star system without delivered HQ authorization unless withdrawal is essential to prevent loss of the squadron. Release couriers on the 8-tick schedule or immediate hostile contact."';
+say 'charter role=captain text="Hold assigned formation station and conserve at least 2 ammunition charges for withdrawal defence. Break off engagement if damaged and report inability immediately to your commodore."';

@@ -1,0 +1,174 @@
+/* Layer 1: Thin External LLM Provider Adapter (`sc_llm_adapter`).
+ *
+ * Wraps `rxfnsg` LLM clients (`ollama`, `openai`, `anthropic`, `gemini`) behind
+ * one simple stateless procedure + task-safe primitive interface, alongside a
+ * deterministic built-in `"heuristic"` tactical officer driver (for offline play
+ * without API keys) and a `"fail"` fault-injection driver (for timeout/failure
+ * fallback verification). Zero `rxjson` imports in campaign code.
+ */
+options levelg
+namespace sc_llm_adapter expose sc_llm_config sc_llm_call sc_strip_code_fences
+import rxfnsb
+import rxfnsg
+
+/** Strip optional Markdown triple-backtick fences around model command blocks. */
+sc_strip_code_fences: procedure = .string
+  arg raw = .string
+  s = .string
+  nl = .int
+  line = .string
+  out = .string
+  s = changestr('0d'x, strip(raw), "")
+  out = ""
+  do while s <> ""
+    nl = pos('0a'x, s)
+    if nl = 0 then do
+      line = s
+      s = ""
+    end
+    else do
+      line = substr(s, 1, nl - 1)
+      s = substr(s, nl + 1)
+    end
+    if left(strip(line), 3) = "```" then iterate
+    if out <> "" then out = out || '0a'x
+    out = out || line
+  end
+  return strip(out)
+
+/** Immutable model provider configuration for seats using LLM controllers. */
+sc_llm_config: class
+  _provider = .string
+  _model = .string
+  _host = .string
+  _port = .int
+  _timeout_ms = .int
+
+  *: factory
+    arg provider = "heuristic", model = "gemma4:latest", host = "127.0.0.1", port = 11434, timeout_ms = 60000
+    _provider = lower(strip(provider))
+    _model = strip(model)
+    _host = strip(host)
+    _port = port
+    _timeout_ms = timeout_ms
+    return
+
+  provider: method = .string; return _provider
+  model: method = .string; return _model
+  host: method = .string; return _host
+  port: method = .int; return _port
+  timeout_ms: method = .int; return _timeout_ms
+
+/** Built-in offline tactical responder used when `provider="heuristic"`.
+ * Reads structured header hints in the role prompt and returns valid domain CLI commands.
+ */
+heuristic_respond: procedure = .string
+  arg prompt = .string
+  p_line = .string
+  nl = .int
+  s = .string
+  role_k = .string
+  deleg = .string
+  tick_v = .string
+  if pos("SUGGESTED_DEFAULT:", prompt) > 0 then do
+    s = substr(prompt, pos("SUGGESTED_DEFAULT:", prompt) + 18)
+    nl = pos("END_SUGGESTED_DEFAULT", s)
+    if nl > 0 then s = substr(s, 1, nl - 1)
+    return strip(s)
+  end
+  s = prompt
+  role_k = "captain"
+  deleg = "mission_command"
+  tick_v = "0"
+  do while s <> ""
+    nl = pos('0a'x, s)
+    if nl = 0 then do; p_line = s; s = ""; end
+    else do; p_line = substr(s, 1, nl - 1); s = substr(s, nl + 1); end
+    if pos("ROLE=hq", p_line) > 0 then role_k = "hq"
+    else if pos("ROLE=staff", p_line) > 0 then role_k = "staff"
+    else if pos("ROLE=commodore", p_line) > 0 then role_k = "commodore"
+    if pos("DELEGATION=centralized", p_line) > 0 then deleg = "centralized"
+  end
+  if role_k = "staff" then
+    return 'ADVICE: Recommend surveying nearest frontier claim while holding reserve fuel.' || '0a'x || 'pass review_in=4 reason="Staff advisory complete."'
+  if role_k = "hq" then
+    return 'pass review_in=4 reason="Maintaining current strategic dispositions."'
+  return 'submit reason="Continuing assigned duty under ' || deleg || ' protocol."'
+
+/** Stateless LLM invocation suitable for both controller and `taskpool` workers.
+ * Returns `0` on success (setting `reply_out`), or non-zero on failure (setting `err_out`).
+ */
+sc_llm_call: procedure = .int
+  arg provider = .string, model = .string, host = .string, port = .int, timeout_ms = .int, prompt = .string, expose reply_out = .string, expose err_out = .string
+  prov = .string
+  ol = .rxfnsg..ollama
+  oa = .rxfnsg..openai
+  an = .rxfnsg..anthropic
+  ge = .rxfnsg..gemini
+  gkey = .string
+  st = .int
+  reply_out = ""
+  err_out = ""
+  prov = lower(strip(provider))
+
+  if prov = "heuristic" then do
+    reply_out = heuristic_respond(prompt)
+    return 0
+  end
+  if prov = "fail" then do
+    err_out = "Simulated LLM provider timeout/failure"
+    return -1
+  end
+  if prov = "ollama" then do
+    ol = .rxfnsg..ollama(model, host, port, timeout_ms)
+    reply_out = sc_strip_code_fences(ol.generate(prompt))
+    st = ol.status()
+    err_out = ol.error()
+    call ol.close()
+    if st <> 0 | reply_out = "" then do
+      if err_out = "" then err_out = "Empty Ollama response"
+      return -2
+    end
+    return 0
+  end
+  if prov = "openai" then do
+    oa = .rxfnsg..openai(model, "", timeout_ms)
+    reply_out = sc_strip_code_fences(oa.generate(prompt))
+    st = oa.status()
+    err_out = oa.error()
+    call oa.close()
+    if st <> 0 | reply_out = "" then do
+      if err_out = "" then err_out = "Empty OpenAI response"
+      return -2
+    end
+    return 0
+  end
+  if prov = "anthropic" then do
+    an = .rxfnsg..anthropic(model, "", timeout_ms)
+    reply_out = sc_strip_code_fences(an.generate(prompt))
+    st = an.status()
+    err_out = an.error()
+    call an.close()
+    if st <> 0 | reply_out = "" then do
+      if err_out = "" then err_out = "Empty Anthropic response"
+      return -2
+    end
+    return 0
+  end
+  else if prov = "gemini" then do
+    gkey = getenv("GEMINI_API_KEY")
+    if gkey = "" then gkey = getenv("GOOGLE_API_KEY")
+    ge = .rxfnsg..gemini(model, gkey, timeout_ms)
+    reply_out = sc_strip_code_fences(ge.generate(prompt))
+    st = ge.status()
+    err_out = ge.error()
+    call ge.close()
+    if st <> 0 | reply_out = "" then do
+      if err_out = "" then err_out = "Empty Gemini response"
+      return -2
+    end
+    return 0
+  end
+
+  err_out = "Unknown LLM provider: " || prov
+  return -3
