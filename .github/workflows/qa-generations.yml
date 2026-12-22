@@ -38,7 +38,7 @@ jobs:
       CREXX_QA_SEED_MODE: ${{ inputs.fresh && 'candidate' || 'approved' }}
       CREXX_QA_GENERATION_OPT_LEVEL: '1'
       CREXX_QA_DSL_REVISION: disabled
-      KINDS: ${{ inputs.bootstrap && 'bootstrap-tools' || inputs.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2' }}
+      KINDS: ${{ inputs.bootstrap && 'bootstrap-tools bootstrap-library' || inputs.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2' }}
       FRESH: ${{ inputs.fresh }}
       BOOTSTRAP: ${{ inputs.bootstrap }}
       REQUIRE_HITS: ${{ inputs.require-hits }}

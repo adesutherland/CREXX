@@ -7,6 +7,7 @@ const {tmpdir} = require('node:os');
 const stage = require('../qa-stage.cjs');
 const fixtures = require('../qa-fixtures.cjs');
 const pkg = require('../qa-package.cjs');
+const seed = require('../qa-seed.cjs');
 const {digest} = pkg;
 
 function put(path, value) {
@@ -39,13 +40,23 @@ function base(root) {
 }
 function host(root) {
     base(root);
-    layer(root, 'toolchain-g0', ['bin/library.rxbin', 'bin/rxcexits.rxbin', 'bin/rxas']);
+    const bootFiles = {};
+    for (const rel of seed.BOOTSTRAP_LIBRARY_FILES) {
+        put(join(root, 'bootstrap-library', rel), rel === 'stage0/bin/library.rxbin' ? 'private B' : 'boot-' + rel);
+        bootFiles[rel] = digest(join(root, 'bootstrap-library', rel));
+    }
+    put(join(root, 'bootstrap-library/bootstrap-library.json'), {
+        schema: 1,
+        compatibility: seed.compatibility('linux-x86_64', 'bootstrap-library'),
+        files: bootFiles
+    });
+    layer(root, 'toolchain-g0', ['bin/rxas']);
     for (const name of ['L1', 'L2']) put(join(root, 'toolchain-g0', name, 'llsyntax.rxas'), 'converged');
     put(join(root, 'toolchain-g0', stage.B_COMMAND), 'linked B');
-    put(join(root, 'toolchain-g0/stage0/bin/library.rxbin'), 'private B');
 }
 function layers(root) {
     host(root);
+    layer(root, 'libraries', ['bin/library.rxbin', 'bin/rxcexits.rxbin']);
     layer(root, 'product', ['bin/rxc-c']);
     put(join(root, 'product/examples/gcd.crexx'), 'gcd fixture');
     put(join(root, 'libraries', stage.C_COMMAND), 'linked C');
@@ -56,11 +67,15 @@ function layers(root) {
     layer(root, 'bootstrap-tools', ['bin/rxc-boot', 'bin/rxas-boot']);
     const libraries = {};
     for (const name of fixtures.libraries) {
-        const layer = stage.hostKind(name) === 'toolchain-g0' ? 'toolchain-g0' : 'libraries';
-        put(join(root, layer, name), layer + name);
-        libraries[name] = digest(join(root, layer, name));
+        if (!fs.existsSync(join(root, 'libraries', name))) put(join(root, 'libraries', name), 'libraries' + name);
+        libraries[name] = digest(join(root, 'libraries', name));
     }
-    for (const name of fixtures.files) put(join(root, 'fixtures', name), 'toolchain-g0' + name);
+    for (const name of fixtures.files) {
+        const content = ['bin/library.rxbin', 'bin/rxcexits.rxbin'].includes(name)
+            ? fs.readFileSync(join(root, 'libraries', name), 'utf8')
+            : 'libraries' + name;
+        put(join(root, 'fixtures', name), content);
+    }
     const data = {schema: 1, configuration: 'Release', key: pkg.sourceKey('fixtures'), libraries,
         files: fixtures.hashes(join(root, 'fixtures'), fixtures.files)};
     put(join(root, 'fixtures/fixtures.json'), data);
@@ -73,9 +88,11 @@ test('partition preserves independent runtime, public compiler and private nativ
             rxc: 'public-rxc', 'rxc-b': 'toolchain-g0', 'rxc-c': 'product', rxtvm: 'vm', rxbvm: 'vm', rxforge: 'bootstrap'}))
             assert.equal(stage.hostKind('bin/' + name + ext), expected);
     }
+    assert.equal(stage.hostKind('bin/library.rxbin'), 'libraries');
+    assert.equal(stage.hostKind('bin/rxcexits.rxbin'), 'libraries');
     for (const [name, expected] of Object.entries({'librxbin.a': 'foundation', 'platform.lib': 'foundation',
         'librxclib.a': 'public-rxc', 'rxaslib.lib': 'boot-runtime', 'librxbvml.a': 'vm', 'providers/librxbin.a': 'native',
-        'llbcompiler.rxbin': 'toolchain-g0', 'llcdynamic.rxbin': 'libraries', 'librxstdlib_forge.a': 'forge'}))
+        'llbcompiler.rxbin': 'libraries', 'llcdynamic.rxbin': 'libraries', 'librxstdlib_forge.a': 'forge'}))
         assert.equal(stage.installedKind('bin/' + name), expected, name);
 });
 
@@ -105,25 +122,35 @@ test('boot-runtime and approved pair independently survive qa-package transport'
     }
 });
 
-test('host formats 3, 2 and 1 require actual layers, preserving private images and pinned tools', t => {
+test('host formats 4, 3, 2 and 1 require actual layers, preserving private images and pinned tools', t => {
     const root = scratch(t), parts = join(root, 'parts');
     base(parts);
     stage.compose(parts, join(root, 'seed'));
     assert.match(fs.readFileSync(join(root, 'seed/seed/bootstrap.manifest'), 'utf8'), /^FORMAT=3\n/);
     assert.throws(() => stage.compose(parts, join(root, 'bad'), true), /missing packages/);
     host(parts);
+    stage.compose(parts, join(root, 'g0-only'));
+    assert.match(fs.readFileSync(join(root, 'g0-only/host/bootstrap.manifest'), 'utf8'), /^FORMAT=4\n/);
+    assert.equal(fs.readFileSync(join(root, 'g0-only/stage0/bin/library.rxbin'), 'utf8'), 'private B');
+    assert.equal(fs.readFileSync(join(root, 'g0-only', stage.B_COMMAND), 'utf8'), 'linked B');
+    assert(!fs.existsSync(join(root, 'g0-only/host/bin/library.rxbin')));
+    assert(!fs.existsSync(join(root, 'g0-only/product')));
+    layer(parts, 'libraries', ['bin/library.rxbin', 'bin/rxcexits.rxbin']);
+    put(join(parts, 'libraries', stage.C_COMMAND), 'linked C');
     stage.compose(parts, join(root, 'partial'));
     assert.match(fs.readFileSync(join(root, 'partial/host/bootstrap.manifest'), 'utf8'), /^FORMAT=2\n/);
-    assert.equal(fs.readFileSync(join(root, 'partial/stage0/bin/library.rxbin'), 'utf8'), 'private B');
-    assert.equal(fs.readFileSync(join(root, 'partial', stage.B_COMMAND), 'utf8'), 'linked B');
-    assert(!fs.existsSync(join(root, 'partial/product')));
+    assert(fs.existsSync(join(root, 'partial/host/bin/library.rxbin')));
     layers(parts);
     const full = join(root, 'complete');
-    const hits = stage.compose(parts, full, false, JSON.stringify({'bootstrap-tools': 'sha256:' + 'a'.repeat(64)}));
+    const hits = stage.compose(parts, full, false, JSON.stringify({
+        'bootstrap-tools': 'sha256:' + 'a'.repeat(64),
+        'bootstrap-library': 'sha256:' + 'b'.repeat(64)
+    }));
     assert(hits.has('fixtures'));
     assert.match(fs.readFileSync(join(full, 'host/bootstrap.manifest'), 'utf8'), /^FORMAT=1\n/);
     assert.equal(fs.readFileSync(join(full, 'product/bin/rxc-boot'), 'utf8'), 'boot-runtimebin/rxc-boot');
     assert.equal(fs.readFileSync(join(full, 'bootstrap-tools/bin/rxc-boot'), 'utf8'), 'bootstrap-toolsbin/rxc-boot');
+    assert.equal(fs.readFileSync(join(full, 'bootstrap-library/stage0/bin/library.rxbin'), 'utf8'), 'private B');
     assert.equal(fs.readFileSync(join(full, 'product/examples/gcd.crexx'), 'utf8'), 'gcd fixture');
     assert.equal(fs.readFileSync(join(full, stage.C_COMMAND), 'utf8'), 'linked C');
     assert(!fs.existsSync(join(full, 'product/bin/rxc-c-command-linked.rxbin')));

@@ -7,7 +7,7 @@ const z = require('node:zlib')
 const {execFileSync} = require('node:child_process')
 const {isDeepStrictEqual:equal} = require('node:util')
 const {profile,profiles,hash,sourceKey,generations} = require('./qa-plan.cjs')
-const {pinFor,compatibility} = require('./qa-seed.cjs')
+const {pinFor,compatibility,BOOTSTRAP_LIBRARY_FILES} = require('./qa-seed.cjs')
 const read = file => JSON.parse(fs.readFileSync(file))
 const digest = file => hash(fs.readFileSync(file))
 const assert = (condition, message) => {if(!condition)throw Error(message)}
@@ -50,20 +50,30 @@ function validate(kind,dir,files) {
   if(kind==='foundation')assert(names.some(n=>/(?:lib)?rxbin\.(a|lib)$/.test(n)),'rxbin archive missing')
   if(kind==='native')assert(names.some(n=>n.endsWith('.rxplugin')),'providers missing')
   if(kind==='toolchain-g0')assert(files['L1/llsyntax.rxas']?.sha && files['L1/llsyntax.rxas'].sha===files['L2/llsyntax.rxas']?.sha,'Level L convergence')
-  if(kind==='libraries')for(const name of ['classlib','rxfnsc','rxfnsg','llctarget','llccompiler','llcdynamic','llrexx','llcbrowser'])
+  if(kind==='libraries')for(const name of ['library','rxcexits','classlib','rxfnsc','rxfnsg','rxfnsl','llctarget','llccompiler','llcdynamic','llrexx','llcbrowser'])
     assert(files['bin/'+name+'.rxbin'],'library missing '+name)
-  if(['boot-runtime','bootstrap-tools','public-rxc','vm','bootstrap','toolchain-g0','product'].includes(kind)){
-    const manifest=read(path.join(dir,'host.json'))
-    const h=Object.fromEntries(manifest.header.map(l=>l.split('=')))
-    assert(Object.keys(h).length===manifest.header.length && h.FORMAT==='1' && h.HOST_OS===platform() &&
-      h.HOST_ARCH.toLowerCase().replace('amd64','x86_64')===(p.endsWith('arm64')?'arm64':'x86_64') &&
-      h.HOST_POINTER_BITS==='64' && (h.JIT==='ON'||kind==='bootstrap-tools'&&h.JIT==='OFF'&&(process.env.CREXX_QA_SEED_MODE==='candidate'||pinFor(p,kind))) && /^\d+$/.test(h.RXBIN) &&
-      /^[0-9a-f]{64}$/.test(h.CREXX_RXAS_CATALOG_FINGERPRINT) && /^\d+\.\d+\.\d+$/.test(h.CREXX_VERSION_CORE),'bad host manifest')
-    const abi=p==='windows-msvc'?'PE-MSVC-LITTLE_ENDIAN':p==='windows-mingw'?'PE-GNU-LITTLE_ENDIAN':
-      platform()==='Darwin'?'MachO-LITTLE_ENDIAN-'+h.HOST_ARCH:null
-    assert(abi?h.HOST_ABI===abi:/^ELF-.*-LITTLE_ENDIAN$/.test(h.HOST_ABI),'host ABI')
-    assert(Object.keys(manifest.files).length>0,'empty host manifest')
-    for(const [n,v] of Object.entries(manifest.files))assert(n.startsWith('bin/')&&files[n]?.sha===v,'host digest')
+  if(kind==='bootstrap-library'){
+    const m=read(path.join(dir,'bootstrap-library.json'))
+    assert(m.schema===1 && m.compatibility===compatibility(p,kind),'bootstrap-library interface mismatch')
+    for(const req of BOOTSTRAP_LIBRARY_FILES)assert(files[req],'bootstrap-library missing '+req)
+    const actual=Object.fromEntries(names.filter(n=>n!=='bootstrap-library.json').map(n=>[n,files[n].sha]))
+    assert(equal(actual,m.files),'bad bootstrap-library inventory')
+  }
+  if(['boot-runtime','bootstrap-tools','public-rxc','vm','bootstrap','toolchain-g0','libraries','product'].includes(kind)){
+    const manifestPath=path.join(dir,'host.json')
+    if(kind!=='libraries'||fs.existsSync(manifestPath)){
+      const manifest=read(manifestPath)
+      const h=Object.fromEntries(manifest.header.map(l=>l.split('=')))
+      assert(Object.keys(h).length===manifest.header.length && h.FORMAT==='1' && h.HOST_OS===platform() &&
+        h.HOST_ARCH.toLowerCase().replace('amd64','x86_64')===(p.endsWith('arm64')?'arm64':'x86_64') &&
+        h.HOST_POINTER_BITS==='64' && (h.JIT==='ON'||kind==='bootstrap-tools'&&h.JIT==='OFF'&&(process.env.CREXX_QA_SEED_MODE==='candidate'||pinFor(p,kind))) && /^\d+$/.test(h.RXBIN) &&
+        /^[0-9a-f]{64}$/.test(h.CREXX_RXAS_CATALOG_FINGERPRINT) && /^\d+\.\d+\.\d+$/.test(h.CREXX_VERSION_CORE),'bad host manifest')
+      const abi=p==='windows-msvc'?'PE-MSVC-LITTLE_ENDIAN':p==='windows-mingw'?'PE-GNU-LITTLE_ENDIAN':
+        platform()==='Darwin'?'MachO-LITTLE_ENDIAN-'+h.HOST_ARCH:null
+      assert(abi?h.HOST_ABI===abi:/^ELF-.*-LITTLE_ENDIAN$/.test(h.HOST_ABI),'host ABI')
+      assert(Object.keys(manifest.files).length>0,'empty host manifest')
+      for(const [n,v] of Object.entries(manifest.files))assert(n.startsWith('bin/')&&files[n]?.sha===v,'host digest')
+    }
   }
   if(generations.includes(kind)||['dependencies','forge','fixtures'].includes(kind)){
     const gen=generations.includes(kind), file=(gen?'generation':kind)+'.json'

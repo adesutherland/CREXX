@@ -29,7 +29,7 @@ on:
         description: Target closure for qa-component
         type: choice
         default: foundation
-        options: [dependencies, foundation, boot-runtime, bootstrap-tools, public-rxc, vm, bootstrap, toolchain-g0, libraries, native, forge, product, fixtures]
+        options: [dependencies, foundation, boot-runtime, bootstrap-tools, bootstrap-library, public-rxc, vm, bootstrap, toolchain-g0, libraries, native, forge, product, fixtures]
       mode:
         description: Plan, restore available inputs, build clean from source or require packages
         type: choice
@@ -1697,7 +1697,7 @@ jobs:
         id: tools
         with:
           profile: linux-x86_64
-          kind: dependencies foundation boot-runtime bootstrap-tools public-rxc vm bootstrap toolchain-g0 product
+          kind: dependencies foundation boot-runtime bootstrap-tools bootstrap-library public-rxc vm bootstrap toolchain-g0 libraries product
           token: ${{ github.token }}
 
       - name: Configure Debug parity build
@@ -1789,7 +1789,7 @@ jobs:
           operation: publish
           profile: ${{ env.PROFILE }}
           kind: >-
-            ${{ github.event_name == 'push' && 'auto' || inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' ||
+            ${{ github.event_name == 'push' && 'auto' || inputs.lane == 'qa-bootstrap' && 'bootstrap-tools bootstrap-library' ||
               (env.PROFILE == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
           destination: ${{ github.workspace }}/qa-inputs
           token: ${{ github.token }}
@@ -1820,19 +1820,44 @@ jobs:
           key: native-v1-${{ env.PROFILE }}-${{ github.sha }}
           path: qa-native
           enableCrossOsArchive: true
-      - name: Propose a seed after readback without changing the approved seed
+      - name: Propose seed candidates after readback without changing approved seeds
         if: inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap'
+        shell: bash
         env:
-          KIND: ${{ inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' || 'compiler-g0' }}
+          LANE: ${{ inputs.lane }}
           DIGESTS: ${{ steps.published.outputs.digests }}
           CREXX_QA_PROFILE: ${{ env.PROFILE }}
           CREXX_QA_DSL_REVISION: ${{ steps.published.outputs.parser }}
-        run: node scripts/qa-seed.cjs candidate --kind "$KIND" --profile "$PROFILE" --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidate.json"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/seed-candidates"
+          if [ "$LANE" = "qa-bootstrap" ]; then
+            kinds=(bootstrap-tools bootstrap-library)
+          else
+            kinds=(compiler-g0)
+          fi
+          for kind in "${kinds[@]}"; do
+            mkdir -p "$RUNNER_TEMP/seed-candidates/$kind"
+            node scripts/qa-seed.cjs candidate --kind "$kind" --profile "$PROFILE" \
+              --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidates/$kind/seed-candidate.json"
+          done
       - uses: actions/upload-artifact@v7
-        if: inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap'
+        if: inputs.lane == 'qa-generations-fresh'
         with:
-          name: seed-candidate-${{ inputs.lane == 'qa-bootstrap' && 'bootstrap-tools' || 'compiler-g0' }}-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/seed-candidate.json
+          name: seed-candidate-compiler-g0-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/compiler-g0/seed-candidate.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.lane == 'qa-bootstrap'
+        with:
+          name: seed-candidate-bootstrap-tools-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/bootstrap-tools/seed-candidate.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.lane == 'qa-bootstrap'
+        with:
+          name: seed-candidate-bootstrap-library-${{ env.PROFILE }}
+          path: ${{ runner.temp }}/seed-candidates/bootstrap-library/seed-candidate.json
           if-no-files-found: error
 
   generations-mac-arm:

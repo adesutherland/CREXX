@@ -74,14 +74,18 @@ if(CREXX_BOOTSTRAP_DIR)
     set(_full_tools "${CREXX_BOOTSTRAP_TOOLS}")
     set(_full_runtime "${_crexx_runtime}")
     file(STRINGS "${CREXX_BOOTSTRAP_DIR}/bootstrap.manifest" _format LIMIT_COUNT 1)
-    if(_format MATCHES "^FORMAT=[23]$")
+    if(_format MATCHES "^FORMAT=[234]$")
         # The promoted Classic compiler is built from Rexx after the B/L
         # toolchain. Only a complete product host supplies it.
         list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-c rxpp rxvme rxbvme)
         list(REMOVE_ITEM _crexx_runtime maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
+        if(_format MATCHES "^FORMAT=[34]$")
+            # FORMAT=4 supplies the Stage-1 toolchain without stale product
+            # library.rxbin/rxcexits.rxbin when rebuilding product libraries.
+            set(_crexx_runtime "")
+        endif()
         if(_format STREQUAL "FORMAT=3")
             list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-b rxas rxlink rxdas rxlang crexx-contract)
-            set(_crexx_runtime "")
         endif()
     else()
         set(_format "FORMAT=1")

@@ -2,6 +2,8 @@
 
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const {groups} = require('../qa-plan.cjs');
 const {audit,roots} = require('../qa-audit-inputs.cjs');
@@ -55,4 +57,32 @@ test('MSVC, MinGW and Unix tool and archive spellings stay distinct',()=>{
     assert(roots('windows-mingw').vm.includes('bin/rxtvm.exe'));
     assert(roots('windows-mingw').foundation.includes('bin/librxbin.a'));
     assert(roots('macos-arm64').vm.includes('bin/rxtvm'));
+});
+test('symlinked and physical source/build aliases (/var vs /private/var) resolve consistently',t=>{
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'crexx-audit-realpath-'));
+    t.after(()=>fs.rmSync(scratch,{recursive:true}));
+    const physicalRoot = path.join(fs.realpathSync.native(scratch),'physical-src');
+    const aliasRoot = path.join(scratch,'alias-src');
+    const buildDir = path.join(scratch,'build');
+    fs.mkdirSync(path.join(physicalRoot,'binutils/include'),{recursive:true});
+    fs.mkdirSync(path.join(physicalRoot,'interpreter'),{recursive:true});
+    fs.mkdirSync(buildDir,{recursive:true});
+    fs.writeFileSync(path.join(physicalRoot,'binutils/rxcore_bindings.c'),'int x;\n');
+    fs.writeFileSync(path.join(physicalRoot,'binutils/include/rxops.h'),'/* ops */\n');
+    fs.writeFileSync(path.join(physicalRoot,'interpreter/rxvminvoke.h'),'/* invoke */\n');
+    fs.symlinkSync(physicalRoot,aliasRoot,'dir');
+
+    const name = 'bin/librxbin.a', unit = 'objects/rxcore.o';
+    const edges = new Map([
+        [name,{main:name,inputs:[unit]}],
+        [unit,{main:unit,inputs:[path.join(aliasRoot,'binutils/rxcore_bindings.c')]}]
+    ]);
+    const headers = new Map([[unit,[
+        path.join(aliasRoot,'binutils/include/rxops.h'),
+        path.join(aliasRoot,'interpreter/rxvminvoke.h')
+    ]]]);
+    assert.deepEqual(audit({root:physicalRoot,build:buildDir,data:{edges,headers},targets:{foundation:[name]}}),
+        {foundation:{edges:2,sources:1,dependencies:2}});
+    assert.deepEqual(audit({root:aliasRoot,build:fs.realpathSync.native(buildDir),data:{edges,headers},targets:{foundation:[name]}}),
+        {foundation:{edges:2,sources:1,dependencies:2}});
 });

@@ -53,7 +53,7 @@ test('an independent second run requires every digest and the source commit',()=
     const {foundation,...partial}=digests
     assert.throws(()=>verify(r,host,commit,partial))
   }
-  assert.equal(total,62)
+  assert.equal(total,67)
 })
 test('source, bootstrap pin, generation and consumer edges are independent',()=>{
   const host=profiles[0],env={CREXX_QA_DSL_REVISION:'a'.repeat(40)}
@@ -76,7 +76,8 @@ test('source, bootstrap pin, generation and consumer edges are independent',()=>
     ['compiler-g0','compiler/rxc.c'],['product','examples/functions/array-formatting/arrayformat.crexx']])
     assert.notEqual(key(k,input),key(k),input)
   assert.notEqual(key('public-rxc','cmake/CrexxClassicUnicode.cmake'),key('public-rxc'))
-  assert.notEqual(key('toolchain-g0','compiler/exits/exit.crexx'),key('toolchain-g0'))
+  assert.equal(key('toolchain-g0','compiler/exits/exit.crexx'),key('toolchain-g0'))
+  assert.notEqual(key('libraries','compiler/exits/exit.crexx'),key('libraries'))
   assert.notEqual(key('compiler-g0','tools/generate-rxas-catalog.c'),key('compiler-g0'))
   assert.notEqual(key('boot-runtime','compiler/boot/rxc.c',approved),key('boot-runtime',null,approved))
   assert.equal(key('toolchain-g0','compiler/boot/rxc.c',approved),key('toolchain-g0',null,approved))
