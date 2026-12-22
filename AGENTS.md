@@ -119,6 +119,25 @@ action. Model changes must respect the same authorisation and safety requirement
    in conversation. Local commits do not trigger publication gates or CI-status
    commits. Explicit user, performance-verdict and sanitizer gates still apply.
 
+## Scripting language
+
+Write project scripts in **Rexx**. This covers local development, code
+generation, build and CI automation, QA harnesses and fixtures, packaging,
+installation, publication, maintenance and documentation tooling. Use C
+only for a bootstrap step that must run before Rexx is available. Document
+why that step runs early and where it hands control to Rexx.
+
+Do not introduce Python, JavaScript, Node.js or another scripting runtime
+for this work. Apply the rule to inline code, wrappers, generated scripts
+and tools reached indirectly. Keep CMake and workflow files focused on
+declaring dependencies and invoking tools. Put project logic in Rexx.
+Keep current prerequisites documented while migrating existing callers.
+A wrapper that still launches Node.js leaves the migration open.
+
+The [Build Steward](agents/build-steward/AGENTS.md) enforces this rule
+during review, qualification and publication. Verify the commands that
+actually run, including the first build on a machine without cREXX.
+
 ## Working and documentation rules
 
 Group findings by reproduced cause, component, repair, approval path or
@@ -133,9 +152,10 @@ receipts or hash bundles in Git or elsewhere. Preserve maintained fixtures,
 oracles, referenced examples, licensed data and build inputs. Check references
 before deleting assets. Capture verbose builds, `rxc -d*` and traces in
 `mktemp` files, inspect diagnostics and delete scratch after diagnosis.
-For shell cleanup, use `Path(path).unlink(missing_ok=True)` for exact task-created
-files and `shutil.rmtree` only on a verified task-created directory. Avoid
-`rm -f`, `rm -rf`, globs and suppression of other errors.
+For cleanup, remove only exact task-created files. Verify the path and
+ownership of a task-created directory before removing its contents. Treat
+an already absent file as clean. Avoid `rm -f`, `rm -rf`, globs and
+suppression of other errors.
 
 Preserve RexxDoc `/** ... */` blocks, parameters, returns, authors, examples
 and notes for surviving APIs. Update changed signatures and behaviour in the

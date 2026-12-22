@@ -74,6 +74,11 @@ qualification limits described in the release notes.
 To run your own program, [install the core](INSTALL-RUN.md#working-with-prebuilt-tools)
 and run `crexx my-program.crexx`. No source checkout is required.
 
+The installed core runs your Rexx programs without Node.js. The current
+developer helper and repository test harness still require Node.js
+(CI uses version 24). We are moving these scripts to Rexx. Keep Node.js
+available if you use those commands during the transition.
+
 ### Work on one part of the repository
 
 From the root of a `develop` checkout, follow the [developer setup](docs/qa-bootstrap.md#developer-builds)
@@ -214,6 +219,12 @@ is searched for same-extension imports.
   direction, and history. It is not the current technical reference.
 
 ## Contributing
+
+Write project scripts in **Rexx**, including build, test, packaging and
+documentation tools. Use C only for bootstrapping before Rexx can run.
+The [scripting rule](AGENTS.md#scripting-language) also covers scripts
+called indirectly. The Build Steward checks these dependencies before
+integration.
 
 For the source-directory ownership map, see [DOCS_MAP.md](docs/DOCS_MAP.md#source-ownership).
 
