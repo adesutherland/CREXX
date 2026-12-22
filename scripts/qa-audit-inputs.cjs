@@ -68,7 +68,11 @@ function audit({build,root=source,host=profile(),targets=roots(host),data=graph(
             visited.add(edge);
             const deps = sourcesOnly ? [] : headers.get(canonical(relative(edge.main))) || [];
             function inspect(input,implicit) {
-                const file = realPath(path.resolve(physicalBuild,input));
+                // Cached source headers are relative to the publisher's
+                // checkout. Resolve their portable names in this checkout.
+                const file = realPath(input.startsWith('<SOURCE>/')
+                    ? path.resolve(physicalRoot,input.slice('<SOURCE>/'.length))
+                    : path.resolve(physicalBuild,input));
                 const local = slash(path.relative(physicalBuild,file));
                 const producer = edges.get(canonical(local));
                 if (producer) {

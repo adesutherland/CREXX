@@ -5,7 +5,7 @@ const path=require('node:path')
 const {execFileSync}=require('node:child_process')
 const {create,cleanup}=require('../../tools/qa_workspace.cjs')
 const {profiles,plan,sourceKey,kinds,hash}=require('../qa-plan.cjs')
-const {matrix}=require('../qa-component.cjs')
+const {matrix,replayIdentity}=require('../qa-component.cjs')
 const {verify}=require('../qa-reuse.cjs')
 const {select}=require('../ci-core-qa-matrix.cjs')
 const {safe,pack,unpack}=require('../qa-package.cjs')
@@ -14,6 +14,19 @@ const {checkSideEffects,checkPrerequisites}=require('../qa-preflight.cjs')
 const compilerInputs=require('../qa-compiler-inputs.cjs')
 const missing=require('../../tools/build-system/audit/check-missingdeps.cjs')
 const repo=path.resolve(__dirname,'../..')
+
+test('whole-product proof uses only the attested build identity for this revision and host',()=>{
+  const commit='a'.repeat(40),timestamp='20261222T093019Z'
+  for(const host of profiles){
+    const channel=host==='windows-mingw'?'local':'dev-snapshot'
+    const identity={channel,commit,timestamp}
+    assert.deepEqual(replayIdentity(identity,commit,host),
+      ['-DCREXX_BUILD_CHANNEL='+channel,'-DCREXX_BUILD_TIMESTAMP='+timestamp])
+    for(const bad of [undefined,{}, {...identity,channel:'release'}, {...identity,timestamp:'bad'},
+        {...identity,commit:'b'.repeat(40)}])
+      assert.throws(()=>replayIdentity(bad,commit,host),/build identity/)
+  }
+})
 
 test('scheduled assurance stays complete and a manual retry is scoped',()=>{
   assert.equal(select('windows','books','schedule').core_matrix.include.length,5)
@@ -154,7 +167,7 @@ test('Ninja migrates only reviewed captures and reuses actions after a renderer 
   assert.deepEqual(capture(tree,cache),both)
   const current=JSON.parse(fs.readFileSync(path.join(cache,'actions.json')))
   assert.equal(current.schema,2)
-  assert.equal(current.inputPolicy,1)
+  assert.equal(current.inputPolicy,2)
   assert.equal(current.toolchain,hash(JSON.stringify(inputs)))
   assert.deepEqual(current.actions,actions)
 
@@ -171,7 +184,8 @@ test('Ninja migrates only reviewed captures and reuses actions after a renderer 
   assert.equal(result.compiled+result.archives,0)
 
   replay(legacy(hash('unknown capture')),[])
-  replay({...current,inputPolicy:2},[])
+  replay({...current,inputPolicy:1},both)
+  replay({...current,inputPolicy:99},[])
   replay({...current,schema:3},[])
   for(const db of [legacy(lf),current]){
     replay(db,[],materialize,'different system')
@@ -527,7 +541,7 @@ test('RXPluginFunction declares static and dynamic provider copies across Ninja 
   }
   fs.writeFileSync(dbPath,JSON.stringify(db))
   const restoredObjs=configureNinja(b)
-  assert.ok(restoredObjs.length>=2&&restoredObjs.every(n=>/\.(?:o|obj)$/.test(n)))
+  assert.ok(restoredObjs.length>=2&&restoredObjs.some(n=>/\.(?:o|obj)$/.test(n))&&restoredObjs.every(n=>!n.endsWith(staticExt)))
   const migratedBuild=buildTargets(b,2,['_hash_provider_package','demo_provider_package'])
   assert.equal(migratedBuild.compiled,0)
   assert.ok(migratedBuild.archives>=2)

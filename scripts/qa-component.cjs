@@ -17,6 +17,13 @@ function matrix(host,component,mode){
   })
   return {include}
 }
+function replayIdentity(identity,commit,host){
+  const channel=host==='windows-mingw'?'local':'dev-snapshot'
+  if(!identity||!(/^[a-f0-9]{40}$/.test(commit))||identity.commit!==commit||
+      identity.channel!==channel||!/^\d{8}T\d{6}Z$/.test(identity.timestamp))
+    throw Error('missing or mismatched published build identity')
+  return ['-DCREXX_BUILD_CHANNEL='+channel,'-DCREXX_BUILD_TIMESTAMP='+identity.timestamp]
+}
 function run(env){
   const p=plan(env.CREXX_QA_PROFILE,env.COMPONENT,env.MODE)
   if(p.mode==='plan')throw Error('plan is read-only')
@@ -37,15 +44,28 @@ function run(env){
   const args=['-G','Ninja','-B',build,'-S','.', '-DCMAKE_BUILD_TYPE=Release','-DENABLE_LLAMA=OFF',
     '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF','-DCREXX_NATIVE_QA=ON','-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON',
     '-DCREXX_BUILD_COMMIT='+env.GITHUB_SHA,'-DCREXX_ENABLE_JIT=ON','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
-  if(!fresh)args.push('-DCREXX_QA_IMPORT='+env.QA_IMPORT,'-DCREXX_BOOTSTRAP_DIR='+(env.BOOTSTRAP||''))
+  if(!fresh){
+    if(env.PROVE==='true'){
+      // qa-native verified the manifest attestation and exact source digest.
+      const manifest=JSON.parse(fs.readFileSync('qa-native/actions.json','utf8'))
+      args.push(...replayIdentity(manifest.identity,env.GITHUB_SHA,p.host))
+    }
+    args.push('-DCREXX_QA_IMPORT='+env.QA_IMPORT,'-DCREXX_BOOTSTRAP_DIR='+(env.BOOTSTRAP||''))
+    if(env.PORTABLE_DIR&&env.PORTABLE_SHA256){
+      args.push('-DCREXX_QA_PORTABLE_DIR='+env.PORTABLE_DIR,'-DCREXX_QA_PORTABLE_SHA256='+env.PORTABLE_SHA256)
+    }
+  }
   if(env.CREXX_QA_DSL_REVISION && env.CREXX_QA_DSL_REVISION!=='disabled')args.push('-DDSLSH_GIT_TAG='+env.CREXX_QA_DSL_REVISION)
   for(const flags of [env.CREXX_CI_LLVM_CMAKE_ARGS,env.EXTRA_ARGS])
     if(flags)args.push(...flags.trim().split(/\s+/))
   execFileSync('cmake',args,{stdio:'inherit'})
+  execFileSync(process.execPath,[path.join(__dirname,'qa-preflight.cjs'),'--build',build,'--skip-package-inputs'],{stdio:'inherit'})
   const restored=materialize(build,fresh?path.join(build,'no-cache'):'qa-native')
-  console.log('Admitted native outputs',restored.length)
-  if(env.PROVE==='true'||(p.mode==='require'&&p.component==='foundation')){
-    execFileSync(process.execPath,[path.join(__dirname,'qa-actions.cjs'),'prove',build,env.JOBS],{stdio:'inherit'})
+  console.log('Admitted cached outputs',restored.length)
+  if(env.PROVE==='true'||(p.mode==='require'&&(p.component==='foundation'||p.component==='product'))){
+    execFileSync(process.execPath,[path.join(__dirname,'qa-actions.cjs'),'prove',build,env.JOBS,...p.targets],{stdio:'inherit'})
+    if(p.component==='product')
+      execFileSync(process.execPath,[path.join(__dirname,'qa-audit-inputs.cjs'),build],{stdio:'inherit'})
     return
   }
   buildTargets(build,env.JOBS,p.targets)
@@ -61,4 +81,4 @@ if(require.main===module){
         ' and eligible packages '+(item.packages||'none')+'\n')
   }else run(e)
 }
-module.exports={matrix,run}
+module.exports={matrix,run,replayIdentity}

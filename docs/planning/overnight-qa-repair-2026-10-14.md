@@ -29,6 +29,12 @@ environment overrides. The default-lookup test must resolve a macro unique to
 the relocated copy, map its diagnostic and leave the original install alone.
 Check that a change of build directory alone requires no recompilation.
 
+For M2 the publisher records the configured revision, channel and timestamp
+in the attested action manifest. A fresh same-revision replay must use those
+values, check the revision and audit the original source headers in the new
+checkout. A different revision must retain its own build identity. Require
+the same product targets on the publisher and consumer, including MinGW.
+
 ## 21 December 2026 — selective build and delivery
 
 Adrian approved the revised pipeline for Linux x64, both Mac architectures

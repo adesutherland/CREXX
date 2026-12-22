@@ -43,6 +43,16 @@ test('admitted native objects retain their recorded headers when Ninja did no wo
     imported['objects/rxcore.o'].headers.push(path.join(request.root,'driver/unknown.h'));
     assert.throws(()=>audit({...request,imported}),/foundation does not key driver\/unknown\.h/);
 });
+test('relocated cached headers still require the owning package to key each source',()=>{
+    const request = sample();
+    request.data.headers.clear();
+    const headers = ['<SOURCE>/interpreter/rxvminvoke.h','<SOURCE>/rxpa/crexxpa.h','generated/catalog.h'];
+    const imported = {'objects/rxcore.o':{headers}};
+    assert.deepEqual(audit({...request,imported}).foundation,{edges:3,sources:2,dependencies:2});
+    assert.ok(!groups('rxpa/RXPluginFunction.cmake').has('foundation'));
+    headers.push('<SOURCE>/driver/unknown.h');
+    assert.throws(()=>audit({...request,imported}),/foundation does not key driver\/unknown\.h/);
+});
 test('missing selections fail, restored library copy boundaries have no native owner',()=>{
     const request = sample();
     assert.throws(()=>audit({...request,targets:{}}),/no package roots/);

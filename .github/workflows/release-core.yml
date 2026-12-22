@@ -199,7 +199,7 @@ jobs:
       - name: Build core product (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: '"$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs build "${{ runner.temp }}/core-build" 2 stage-product stage-optional'
+        run: '"$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs build "${{ runner.temp }}/core-build" 2 stage-product stage-optional sqlite sqlite_static vector vector_static'
       - name: Check core correctness
         if: matrix.toolchain != 'mingw'
         shell: bash
