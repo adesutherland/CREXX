@@ -182,6 +182,8 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
+          git config --local core.autocrlf true
+          git update-index -q --refresh || true
           cmake -S . -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -G Ninja -B "${{ runner.temp }}/core-build" \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LLAMA=OFF \
             -DCREXX_ENABLE_JIT=ON \
@@ -191,7 +193,7 @@ jobs:
             ${{ matrix.cmake_args }}
           node_bin=$(cygpath -u "$NODE_EXE")
           "$node_bin" scripts/qa-preflight.cjs --build "${{ runner.temp }}/core-build" --skip-package-inputs
-          "$node_bin" scripts/qa-actions.cjs restore "${{ runner.temp }}/core-build" qa-native
+          "$node_bin" scripts/qa-actions.cjs restore "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-native"
       - name: Build core product
         if: matrix.toolchain != 'mingw'
         shell: bash

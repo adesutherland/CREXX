@@ -297,7 +297,7 @@ jobs:
           command=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm
             --build-jobs 4 --test-jobs 8 --no-live-tail)
           if [ -n "${QA_VM_FIXTURES:-}" ]; then command+=(--vm-fixtures "$QA_VM_FIXTURES"); fi
-          if [ -n "$digest" ]; then command+=(--vm-suite qa-vm-bundle/suite --vm-suite-digest "$digest"); fi
+          if [ -n "$digest" ]; then command+=(--vm-suite "$RUNNER_TEMP/qa-vm-bundle/suite" --vm-suite-digest "$digest"); fi
           if [ "${QA_PROFILE:-}" = vm-only ]; then
             test -n "$digest" || { echo 'Missing qualified VM suite'; exit 1; }
             command+=(--require-vm-packages)
@@ -659,7 +659,7 @@ jobs:
             fi
             echo "OWNER_VM_FIXTURES=$vm_fixtures" >> "$GITHUB_ENV"
             if [ -z "$SUITE_DIGEST" ]; then
-              test ! -e qa-vm-bundle || { echo 'Unverified VM suite'; exit 1; }
+              test ! -e qa-vm-bundle && test ! -e "$RUNNER_TEMP/qa-vm-bundle" || { echo 'Unverified VM suite'; exit 1; }
               # The suite exporter runs before the paired runner. Prepare just its
               # missing inputs here. Ninja reuses them in qa-rxvm-inputs later.
               targets=()
@@ -710,7 +710,7 @@ jobs:
               args+=(--vm-fixtures "$OWNER_VM_FIXTURES" --require-vm-packages)
             fi
             if [ -n "$SUITE_DIGEST" ]; then
-              args+=(--vm-suite qa-vm-bundle/suite --vm-suite-digest "$SUITE_DIGEST")
+              args+=(--vm-suite "$RUNNER_TEMP/qa-vm-bundle/suite" --vm-suite-digest "$SUITE_DIGEST")
             else
               if [ -d "$QA_IMPORT/product" ]; then args+=(--host-dir "$QA_IMPORT/product"); fi
               args+=(--export-vm-suite "$RUNNER_TEMP/owner-vm-suite")

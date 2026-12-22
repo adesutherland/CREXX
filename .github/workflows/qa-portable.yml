@@ -66,7 +66,7 @@ jobs:
         if: inputs.digest != ''
         with:
           name: qa-portable-linux
-          path: qa-portable
+          path: ${{ runner.temp }}/qa-portable
       - uses: ./.github/actions/qa-portable-restore
         if: github.event_name == 'workflow_dispatch' && inputs.digest == ''
         id: prior
@@ -77,7 +77,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           name: qa-vm-bundle-linux
-          path: qa-vm-bundle
+          path: ${{ runner.temp }}/qa-vm-bundle
       - uses: ./.github/actions/qa-vm-restore
         if: github.event_name == 'workflow_dispatch'
         id: prior_suite
@@ -109,13 +109,21 @@ jobs:
           DIGEST: ${{ inputs.digest || steps.prior.outputs.digest }}
           EXACT: ${{ inputs.digest != '' || inputs.same-revision }}
           VM_RECEIPT: ${{ inputs.vm-receipt || steps.prior_suite.outputs.receipt }}
+          PORTABLE_DIR: ${{ steps.prior.outputs.path }}
+          VM_BUNDLE_DIR: ${{ steps.prior_suite.outputs.path }}
         run: |
           set -euo pipefail
           test -n "$DIGEST" && test -n "$BUILD" || exit 1
-          args=(verify --build "$BUILD" --input qa-portable --digest "$DIGEST")
+          portable_in="${PORTABLE_DIR:-$RUNNER_TEMP/qa-portable}"
+          vm_bundle_in="${VM_BUNDLE_DIR:-$RUNNER_TEMP/qa-vm-bundle}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            portable_in=$(cygpath -am "$portable_in")
+            vm_bundle_in=$(cygpath -am "$vm_bundle_in")
+          fi
+          args=(verify --build "$BUILD" --input "$portable_in" --digest "$DIGEST")
           if [ "$EXACT" = true ]; then args+=(--same-revision); fi
           node scripts/qa-portable.mjs "${args[@]}"
-          suite_sha=$(node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$VM_RECEIPT")
-          node scripts/qa-vm-suite.cjs verify --input qa-vm-bundle/suite --digest "$suite_sha" \
+          suite_sha=$(node scripts/qa-vm-bundle.mjs inspect "$vm_bundle_in" "$VM_RECEIPT")
+          node scripts/qa-vm-suite.cjs verify --input "$vm_bundle_in/suite" --digest "$suite_sha" \
             --build "$BUILD" --profile "$CREXX_QA_PROFILE" --test-jit --test-forge
           echo "Verified Linux bytecode $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"

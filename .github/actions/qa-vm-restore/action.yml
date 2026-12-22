@@ -5,6 +5,9 @@ inputs:
     required: true
     description: Read token for the build attestation
 outputs:
+  path:
+    description: Verified VM qualification bundle directory under RUNNER_TEMP
+    value: ${{ steps.verify.outputs.path }}
   receipt:
     description: Trusted receipt digest on a hit
     value: ${{ steps.verify.outputs.receipt }}
@@ -16,7 +19,11 @@ runs:
   steps:
     - id: key
       shell: bash
-      run: echo "key=$(node scripts/qa-vm-bundle.mjs key)" >> "$GITHUB_OUTPUT"
+      run: |
+        set -euo pipefail
+        test ! -e qa-vm-bundle && test ! -L qa-vm-bundle
+        rm -rf "$RUNNER_TEMP/qa-vm-bundle"
+        echo "key=$(node scripts/qa-vm-bundle.mjs key)" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v5
       with:
@@ -30,11 +37,19 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
-        gh attestation verify qa-vm-bundle/receipt.json --repo "$GITHUB_REPOSITORY" \
+        dest="$RUNNER_TEMP/qa-vm-bundle"
+        if [ "$RUNNER_OS" = Windows ]; then
+          dest=$(cygpath -am "$dest")
+        fi
+        if [ -e qa-vm-bundle ] || [ -L qa-vm-bundle ]; then
+          mv qa-vm-bundle "$dest"
+        fi
+        gh attestation verify "$dest/receipt.json" --repo "$GITHUB_REPOSITORY" \
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop
-        receipt=$(node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync('qa-vm-bundle/receipt.json')).digest('hex'))")
-        digest=$(node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$receipt")
+        receipt=$(node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex'))" "$dest/receipt.json")
+        digest=$(node scripts/qa-vm-bundle.mjs inspect "$dest" "$receipt")
         {
+          echo "path=$dest"
           echo "receipt=$receipt"
           echo "digest=$digest"
         } >> "$GITHUB_OUTPUT"

@@ -60,6 +60,8 @@ function run(env){
   }
   const build=path.join(env.RUNNER_TEMP,p.host==='windows-mingw'?'core-build':'build')
   if(fs.existsSync(build))throw Error('expected a fresh build directory')
+  const slash=s=>String(s||'').replaceAll('\\','/')
+  const nativeDir=env.QA_NATIVE_DIR||(env.RUNNER_TEMP?path.join(env.RUNNER_TEMP,'qa-native'):'qa-native')
   const args=['-G','Ninja','-B',build,'-S','.', '-DCMAKE_BUILD_TYPE=Release','-DENABLE_LLAMA=OFF',
     '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF','-DCREXX_NATIVE_QA=ON','-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON',
     '-DCREXX_BUILD_COMMIT='+env.GITHUB_SHA,'-DCREXX_ENABLE_JIT=ON','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
@@ -67,13 +69,13 @@ function run(env){
     let inputs=env
     if(env.PROVE==='true'){
       // qa-native verified the manifest attestation and exact source digest.
-      const manifest=JSON.parse(fs.readFileSync('qa-native/actions.json','utf8'))
+      const manifest=JSON.parse(fs.readFileSync(path.join(nativeDir,'actions.json'),'utf8'))
       args.push(...replayIdentity(manifest.identity,env.GITHUB_SHA,p.host))
       inputs=replayInputs(env,manifest.buildInputs)
     }
-    args.push('-DCREXX_QA_IMPORT='+inputs.QA_IMPORT,'-DCREXX_BOOTSTRAP_DIR='+(inputs.BOOTSTRAP||''))
+    args.push('-DCREXX_QA_IMPORT='+slash(inputs.QA_IMPORT),'-DCREXX_BOOTSTRAP_DIR='+slash(inputs.BOOTSTRAP||''))
     if(inputs.PORTABLE_DIR&&inputs.PORTABLE_SHA256){
-      args.push('-DCREXX_QA_PORTABLE_DIR='+inputs.PORTABLE_DIR,'-DCREXX_QA_PORTABLE_SHA256='+inputs.PORTABLE_SHA256)
+      args.push('-DCREXX_QA_PORTABLE_DIR='+slash(inputs.PORTABLE_DIR),'-DCREXX_QA_PORTABLE_SHA256='+inputs.PORTABLE_SHA256)
     }
   }
   if(env.CREXX_QA_DSL_REVISION && env.CREXX_QA_DSL_REVISION!=='disabled')args.push('-DDSLSH_GIT_TAG='+env.CREXX_QA_DSL_REVISION)
@@ -81,7 +83,7 @@ function run(env){
     if(flags)args.push(...flags.trim().split(/\s+/))
   execFileSync('cmake',args,{stdio:'inherit'})
   execFileSync(process.execPath,[path.join(__dirname,'qa-preflight.cjs'),'--build',build,'--skip-package-inputs'],{stdio:'inherit'})
-  const restored=materialize(build,fresh?path.join(build,'no-cache'):'qa-native')
+  const restored=materialize(build,fresh?path.join(build,'no-cache'):nativeDir)
   console.log('Admitted cached outputs',restored.length)
   if(env.PROVE==='true'||(p.mode==='require'&&(p.component==='foundation'||p.component==='product'))){
     execFileSync(process.execPath,[path.join(__dirname,'qa-actions.cjs'),'prove',build,env.JOBS,...p.targets],{stdio:'inherit'})

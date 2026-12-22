@@ -41,11 +41,13 @@ function sourceRun(id,sha,api){
 }
 function main(){
   const env=process.env, p=profile()
-  const manifest='verified-'+p+'.json'
+  const manifestDir=env.QA_SOURCE_RUN_DIR||(env.RUNNER_TEMP?path.join(env.RUNNER_TEMP,'qa-source-run'):'.')
+  const manifest=path.join(manifestDir,'verified-'+p+'.json')
   const digests=JSON.parse(env.QA_DIGESTS||'{}')
   if(process.argv[2]==='publish'){
     const receipt={host:p,commit:env.GITHUB_SHA,parser:env.CREXX_QA_DSL_REVISION,digests}
     verify(receipt,p,env.GITHUB_SHA,digests)
+    fs.mkdirSync(path.dirname(manifest),{recursive:true})
     fs.writeFileSync(manifest,JSON.stringify(receipt))
     return
   }

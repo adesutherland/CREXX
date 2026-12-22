@@ -10,11 +10,18 @@ inputs:
   token:
     description: Read attestations
     required: true
+outputs:
+  path:
+    description: Verified native action cache directory under RUNNER_TEMP
+    value: ${{ steps.verify.outputs.path }}
 runs:
   using: composite
   steps:
     - shell: bash
-      run: test ! -e qa-native && test ! -L qa-native
+      run: |
+        set -euo pipefail
+        test ! -e qa-native && test ! -L qa-native
+        rm -rf "$RUNNER_TEMP/qa-native"
     - uses: actions/cache/restore@v5
       id: previous
       with:
@@ -23,20 +30,39 @@ runs:
         restore-keys: |
           native-v1-${{ inputs.profile }}-
         enableCrossOsArchive: true
-    - shell: bash
+    - id: verify
+      shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
         EXACT: ${{ inputs.exact }}
         HIT: ${{ steps.previous.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        dest="$RUNNER_TEMP/qa-native"
+        if [ "$RUNNER_OS" = Windows ]; then
+          dest=$(cygpath -am "$dest")
+        fi
+        if [ -e qa-native ] || [ -L qa-native ]; then
+          mv qa-native "$dest"
+        fi
         proof=()
         if [ "$EXACT" = true ]; then
-          test "$HIT" = true && test -f qa-native/actions.json || { echo 'Missing exact native cache'; exit 1; }
+          if [ "$HIT" != true ] || [ ! -f "$dest/actions.json" ]; then
+            rm -rf "$dest"
+            echo 'Missing exact native cache'
+            exit 1
+          fi
           proof+=(--source-digest "$GITHUB_SHA")
-        elif [ ! -e qa-native ]; then
+        elif [ ! -e "$dest" ]; then
           exit 0
         fi
-        test -f qa-native/actions.json
-        gh attestation verify qa-native/actions.json --repo "$GITHUB_REPOSITORY" \
-          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop ${proof[@]+"${proof[@]}"}
+        if [ ! -f "$dest/actions.json" ]; then
+          rm -rf "$dest"
+          exit 1
+        fi
+        if ! gh attestation verify "$dest/actions.json" --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop ${proof[@]+"${proof[@]}"}; then
+          rm -rf "$dest"
+          exit 1
+        fi
+        echo "path=$dest" >> "$GITHUB_OUTPUT"

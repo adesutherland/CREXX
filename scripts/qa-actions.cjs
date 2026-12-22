@@ -327,14 +327,26 @@ function toolchainInputs(build){
   const compilers=[config.CMAKE_C_COMPILER,config.CMAKE_CXX_COMPILER].filter(Boolean).map(file=>digest(file))
   return [profile(),process.arch,tools,compilers,process.env.ImageOS]
 }
-function compatible(build,db){
-  if(db.schema===2)return (db.inputPolicy===inputPolicy||db.inputPolicy===1)&&db.toolchain===hash(JSON.stringify(toolchainInputs(build)))
-  if(db.schema!==1||Object.hasOwn(db,'inputPolicy'))return false
+function compatibilityError(build,db){
+  if(!db)return 'missing actions.json'
+  if(db.schema===2){
+    if(db.inputPolicy!==inputPolicy&&db.inputPolicy!==1)
+      return `unsupported actions.json inputPolicy ${db.inputPolicy} (expected 1 or ${inputPolicy})`
+    const curInputs=toolchainInputs(build),curHash=hash(JSON.stringify(curInputs))
+    if(db.toolchain!==curHash)
+      return `toolchain mismatch (cached=${db.toolchain}, current=${curHash}, profile=${curInputs[0]}, arch=${curInputs[1]}, ImageOS=${curInputs[4]||''})`
+    return null
+  }
+  if(db.schema!==1||Object.hasOwn(db,'inputPolicy'))return `unsupported actions.json schema ${db.schema}`
   const inputs=toolchainInputs(build)
   return legacyScripts.some(script=>db.toolchain===hash(JSON.stringify([...inputs,script])))
+    ?null:`legacy schema 1 toolchain mismatch (cached=${db.toolchain})`
+}
+function compatible(build,db){
+  return compatibilityError(build,db)===null
 }
 function nativeRule(rule){
-  return /^(?:C|CXX|ASM)_(?:COMPILER|STATIC_LIBRARY_LINKER)__/.test(rule)
+  return /^(?:C|CXX|ASM|RC)_(?:COMPILER|STATIC_LIBRARY_LINKER)__/.test(rule)
 }
 function linkerRule(rule){
   return /_(?:EXECUTABLE|SHARED_LIBRARY|MODULE_LIBRARY)_LINKER__/.test(rule)
@@ -916,8 +928,8 @@ function analyzeCustomEdge(build,edge,g=null){
 
 function classifyEdge(edge,build=null,g=null){
   if(!edge)return 'copies'
-  if(/^(?:C|CXX|ASM)_COMPILER__/.test(edge.rule))return 'compiled'
-  if(/^(?:C|CXX|ASM)_STATIC_LIBRARY_LINKER__/.test(edge.rule))return 'archives'
+  if(/^(?:C|CXX|ASM|RC)_COMPILER__/.test(edge.rule))return 'compiled'
+  if(/^(?:C|CXX|ASM|RC)_STATIC_LIBRARY_LINKER__/.test(edge.rule))return 'archives'
   if(linkerRule(edge.rule))return 'links'
   if(edge.rule==='CUSTOM_COMMAND')return analyzeCustomEdge(build,edge,g).kind
   return 'copies'
@@ -981,13 +993,26 @@ function readCMakeContext(build,g=null){
   const cacheFileDir=cacheVar('CMAKE_CACHEFILE_DIR')||''
   const cfgBinDir=cfg.CMAKE_BINARY_DIR||''
   const hasCMakeTree=Boolean(srcRaw||cacheTxt)
-  const pair=p=>p?[normPath(path.resolve(build,p)).replace(/\/+$/,''),normPath(realPath(path.resolve(build,p),realCache)).replace(/\/+$/,'')]:[]
+  const withDriveCases=p=>isWindowsPath(p)?[p[0].toUpperCase()+p.slice(1),p[0].toLowerCase()+p.slice(1)]:[p]
+  const pair=p=>{
+    if(!p)return []
+    const a=normPath(path.resolve(build,p)).replace(/\/+$/,'')
+    const r=normPath(realPath(path.resolve(build,p),realCache)).replace(/\/+$/,'')
+    return [...withDriveCases(a),...withDriveCases(r)]
+  }
   const srcRoots=[...new Set(pair(srcRaw))].sort((a,b)=>b.length-a.length)
   const impRoots=[...new Set(pair(impRaw))].sort((a,b)=>b.length-a.length)
   const bootRoots=[...new Set(pair(bootRaw))].sort((a,b)=>b.length-a.length)
-  const buildRoots=[...new Set([bAbs,bReal,...pair(cacheFileDir),...pair(cfgBinDir)])].sort((a,b)=>b.length-a.length)
+  const buildRoots=[...new Set([...withDriveCases(bAbs),...withDriveCases(bReal),...pair(cacheFileDir),...pair(cfgBinDir)])].sort((a,b)=>b.length-a.length)
   return {hasCMakeTree,build,bAbs,bReal,buildRoots,srcRoots,impRoots,bootRoots,cfg,g,realCache,
     portable:cacheVar('CREXX_QA_PORTABLE_SHA256'),normCache:new Map()}
+}
+
+function startsWithRootPrefix(candidate,prefix){
+  if(isWindowsPath(candidate)&&isWindowsPath(prefix)){
+    return candidate.toLowerCase().startsWith(prefix.toLowerCase())
+  }
+  return candidate.startsWith(prefix)
 }
 
 function relToContextBuild(ctx,abs,phys){
@@ -1011,8 +1036,8 @@ function normalizeKnownGeneratedInput(ctx,key,diskPath){
       const rel=relToContextBuild(ctx,abs,phys)
       if(isOutput(rel))return '<BUILD>/'+rel
       for(const sr of ctx.srcRoots){
-        if(phys.startsWith(sr+'/')||abs.startsWith(sr+'/')){
-          const sub=phys.startsWith(sr+'/')?phys.slice(sr.length+1):abs.slice(sr.length+1)
+        if(startsWithRootPrefix(phys,sr+'/')||startsWithRootPrefix(abs,sr+'/')){
+          const sub=startsWithRootPrefix(phys,sr+'/')?phys.slice(sr.length+1):abs.slice(sr.length+1)
           return '<SOURCE>/'+sub
         }
       }
@@ -1088,8 +1113,8 @@ function normalizeInputEntry(ctx,input){
     const abs=normPath(path.resolve(ctx.build,input))
     const phys=normPath(realPath(abs,ctx.realCache))
     for(const br of ctx.bootRoots){
-      if(abs.startsWith(br+'/bin/')||phys.startsWith(br+'/bin/')){
-        const sub=(abs.startsWith(br+'/bin/')?abs.slice(br.length+1):phys.slice(br.length+1))
+      if(startsWithRootPrefix(abs,br+'/bin/')||startsWithRootPrefix(phys,br+'/bin/')){
+        const sub=(startsWithRootPrefix(abs,br+'/bin/')?abs.slice(br.length+1):phys.slice(br.length+1))
         return {key:sub,diskPath:abs,isBuildLocal:false,isExternalTool:true}
       }
     }
@@ -1099,8 +1124,8 @@ function normalizeInputEntry(ctx,input){
         ['/dependencies/bin/lemon','third_party/lemon/lemon'],
         ['/dependencies/bin/re2c','third_party/re2c/re2c']
       ]){
-        if(abs.startsWith(ir+prefix)||phys.startsWith(ir+prefix)){
-          const tail=abs.startsWith(ir+prefix)?abs.slice((ir+prefix).length):phys.slice((ir+prefix).length)
+        if(startsWithRootPrefix(abs,ir+prefix)||startsWithRootPrefix(phys,ir+prefix)){
+          const tail=startsWithRootPrefix(abs,ir+prefix)?abs.slice((ir+prefix).length):phys.slice((ir+prefix).length)
           return {key:mapped+tail,diskPath:abs,isBuildLocal:false,isExternalTool:true}
         }
       }
@@ -1120,13 +1145,13 @@ function normalizeInputEntry(ctx,input){
           }
         }
         const diskNorm=normPath(disk)
-        return {key:toolRel,diskPath:disk,isBuildLocal:ctx.buildRoots.some(br=>diskNorm.startsWith(br+'/'))}
+        return {key:toolRel,diskPath:disk,isBuildLocal:ctx.buildRoots.some(br=>startsWithRootPrefix(diskNorm,br+'/'))}
       }
       return {key:rel,diskPath:path.join(ctx.build,rel),isBuildLocal:true}
     }
     for(const sr of ctx.srcRoots){
-      if(phys.startsWith(sr+'/')||abs.startsWith(sr+'/')){
-        const sub=phys.startsWith(sr+'/')?phys.slice(sr.length+1):abs.slice(sr.length+1)
+      if(startsWithRootPrefix(phys,sr+'/')||startsWithRootPrefix(abs,sr+'/')){
+        const sub=startsWithRootPrefix(phys,sr+'/')?phys.slice(sr.length+1):abs.slice(sr.length+1)
         return {key:'<SOURCE>/'+sub,diskPath:abs,isBuildLocal:false}
       }
     }
@@ -1268,7 +1293,9 @@ function materialize(build,dir){
   const g=graph(build),ctx=readCMakeContext(build,g),imported={},valid=new Map(),seen=new Set()
   const file=path.join(dir,'actions.json')
   const db=fs.existsSync(file)?JSON.parse(read(file)):null
-  const ready=db&&compatible(build,db)
+  const rejectReason=db?compatibilityError(build,db):null
+  if(rejectReason)console.warn('Action cache rejected:',rejectReason)
+  const ready=Boolean(db&&!rejectReason)
   const dbPolicy=db?.schema===2?db.inputPolicy:1
   const fileHashes=new Map()
   function fileSha(p){
@@ -1346,8 +1373,11 @@ function materialize(build,dir){
     //     under strict canonical recipe equality and bijective 1-to-1 input/header closure.
     if(!ctx.bootRoots.length)return false
 
+    const hasExeKey=k=>typeof k==='string'&&k.toLowerCase().endsWith('.exe')
+    const cmdHasExe=/\.exe(?:[\s"']|$)/i.test(canonCmd)
+
     if(edge.main==='langtools/bootstrap/source/llgenerate.crexx'){
-      const exeSuffix=canonInputs.some(k=>k.endsWith('.exe'))?'.exe':''
+      const exeSuffix=(cmdHasExe||canonInputs.some(hasExeKey)||(prior.inputs||[]).some(hasExeKey)||Object.keys(prior.files||{}).some(hasExeKey))?'.exe':''
       const linkerKey='bin/rxlink'+exeSuffix
       const payloadRel='langtools/rxlink/llrxlink-launcher-pack-gc.rxbin'
       if(!canonCmd.includes(' -DLINKER_PAYLOAD= '))return false
@@ -1422,7 +1452,7 @@ function materialize(build,dir){
     if(!seedRec.projectedOutput)return false
     const cmakeBin=stagingCmake(canonCmd)
     if(!cmakeBin)return false
-    const exeSuffix=canonInputs.some(k=>k.endsWith('.exe'))?'.exe':''
+    const exeSuffix=(/<BUILD>\/bin\/crexx-import-image\.exe\b/i.test(canonCmd)||cmdHasExe||canonInputs.some(hasExeKey)||(prior.inputs||[]).some(hasExeKey)||Object.keys(seedRec.tools||{}).some(hasExeKey))?'.exe':''
     const targetSeg=`<BUILD>/bin/crexx-import-image${exeSuffix} <BUILD>/langtools/seed-contracts/rxfs.rxbin <BUILD>/${curFsRel}`
     const replSeg=`${cmakeBin} -E copy_if_different <BUILD>/bin/rxfs.rxplugin <BUILD>/${priorFsRel}`
     if(!canonCmd.includes(targetSeg))return false
@@ -1553,7 +1583,7 @@ function materialize(build,dir){
   }
   const overlay=renderOverlay(g.text,g.edges,imported)
   fs.writeFileSync(path.join(build,'qa-import.ninja'),overlay)
-  fs.writeFileSync(path.join(build,'qa-import.json'),JSON.stringify({imported,base:hash(g.text)}))
+  fs.writeFileSync(path.join(build,'qa-import.json'),JSON.stringify({imported,base:hash(g.text),...(rejectReason?{rejectReason}:{})}))
   return Object.keys(imported)
 }
 
@@ -1598,6 +1628,19 @@ function capture(build,dir,selectionFile){
         const lang=/^(C|CXX)_COMPILER__/.exec(rule)?.[1]
         if(lang&&ctx.cfg[`CMAKE_${lang}_COMPILER_ID`]==='MSVC'&&/\.(c|cc|cpp|cxx)$/i.test(inputs[0]))
           recorded=[inputs[0]]
+      }else if(recorded?.length===0&&/^RC_COMPILER__/.test(rule)&&/\.rc$/i.test(inputs[0]||'')){
+        // windres / rc emits `#deps 0 ... (VALID)`; admit only when every
+        // quoted resource path in the .rc source is already declared in `inputs`.
+        const rcDisk=path.resolve(build,inputs[0])
+        if(fs.statSync(rcDisk,{throwIfNoEntry:false})?.isFile()){
+          const rcDir=normPath(path.dirname(rcDisk))
+          const strippedRc=read(rcDisk).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm,'')
+          const refs=[...strippedRc.matchAll(/"([^"\r\n]+)"/g)].map(m=>m[1])
+          const ci=process.platform==='win32'||isWindowsPath(rcDir)
+          const declaredAbs=new Set(inputs.map(i=>canonPath(normPath(path.resolve(build,i)),ci)))
+          if(refs.every(ref=>declaredAbs.has(canonPath(joinPath(rcDir,ref),ci))))
+            recorded=[inputs[0]]
+        }
       }
       const rawHeaders=recorded??imported[main]?.headers??[]
       headers=ctx.hasCMakeTree?[...new Set(rawHeaders.map(h=>normalizeInputEntry(ctx,h).key))].sort():rawHeaders
@@ -1887,10 +1930,12 @@ function verifyBuiltConsumers(build,targets){
   }
 }
 function proveReuse(build,jobs,targets=['stage-product','stage-optional','sqlite','sqlite_static','vector','vector_static']){
-  const restored=JSON.parse(read(path.join(build,'qa-import.json'))).imported
+  const importMeta=JSON.parse(read(path.join(build,'qa-import.json')))
+  const restored=importMeta.imported
   for(const name of ['rxbin','platform']){
     const pattern=new RegExp('(?:^|/)(?:lib)?'+name+'\\.(a|lib)$','i')
-    if(!Object.keys(restored).some(n=>pattern.test(n)))throw Error('no authenticated archive for '+name)
+    if(!Object.keys(restored).some(n=>pattern.test(n)))
+      throw Error('no authenticated archive for '+name+(importMeta.rejectReason?' ('+importMeta.rejectReason+')':''))
   }
   const result=buildTargets(build,jobs,targets)
   if(result.compiled||result.archives||result.links||result.bytecode){
@@ -1909,7 +1954,7 @@ if(require.main===module){
 }
 module.exports={
   inputPolicy,materialize,capture,graph,buildTargets,proveReuse,classifyEdge,analyzeCustomEdge,canonicalizeCommand,
-  nativeRule,linkerRule,sideEffectErrors,linkerSideEffectErrors,bindings,
+  compatibilityError,compatible,nativeRule,linkerRule,sideEffectErrors,linkerSideEffectErrors,bindings,
   slash,isWindowsPath,isAbsPath,normPath,joinPath,canonPath,relToBuild,
   unwrapCmd,hasUnsafeShellSyntax,tokenizeCommand,isNoopHook,toolBase,isOutput,stagingCmake
 }

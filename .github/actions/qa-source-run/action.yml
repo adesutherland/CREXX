@@ -23,6 +23,7 @@ runs:
     - uses: actions/download-artifact@v8
       with:
         name: verified-${{ env.CREXX_QA_PROFILE }}
+        path: ${{ runner.temp }}/qa-source-run
         run-id: ${{ steps.source.outputs.run }}
         github-token: ${{ inputs.token }}
     - shell: bash

@@ -836,3 +836,189 @@ test('symlinked build-root aliases and Stage-0 rxfs seed-contract projection enf
     assert.ok(!impRestored.includes('langtools/common/llpublish-imports/library.rxbin'), 'added import member must reject llpublish-imports');
     assert.ok(!impRestored.includes('langtools/common/llpublish.rxbin'), 'added import member must reject llpublish.rxbin');
 });
+
+test('Windows IMPORTED crexx-import-image.exe projection, RC_COMPILER__ utf8 manifest, drive-letter casing, and toolchain mismatch diagnostics', t => {
+    const root = create();
+    t.after(() => cleanup(root));
+    const exe = process.platform === 'win32' ? '.exe' : '';
+
+    // Part A: Windows `crexx-import-image.exe` in command string when Ninja `edge.inputs` only lists `.rxbin` files
+    // (because `crexx-host-crexx-import-image` is an IMPORTED executable target in CrexxImportRoots.cmake),
+    // PLUS mixed Windows drive-letter casing (`D:/` vs `d:/`).
+    const ctxWin = {
+        hasCMakeTree: true,
+        build: 'D:/a/_temp/core-build',
+        bAbs: 'D:/a/_temp/core-build',
+        bReal: 'D:/a/_temp/core-build',
+        buildRoots: ['D:/a/_temp/core-build', 'd:/a/_temp/core-build'],
+        srcRoots: ['D:/a/CREXX/CREXX', 'd:/a/CREXX/CREXX'],
+        impRoots: ['D:/a/_temp/qa-replay', 'd:/a/_temp/qa-replay'],
+        bootRoots: ['D:/a/_temp/qa-replay/host', 'd:/a/_temp/qa-replay/host'],
+        cfg: {},
+        g: null,
+        realCache: new Map(),
+        normCache: new Map()
+    };
+    const rawWinCmd = 'cmd.exe /C "cd /D d:\\a\\_temp\\core-build && "C:\\Program Files\\CMake\\bin\\cmake.exe" -E make_directory d:/a/_temp/core-build/langtools/common/llpublish-imports && D:/a/_temp/qa-replay/host/bin/crexx-import-image.exe d:/a/_temp/core-build/stage0/bin/library.rxbin D:/a/_temp/core-build/langtools/common/llpublish-imports/library.rxbin && d:/a/_temp/qa-replay/host/bin/crexx-import-image.exe D:/a/_temp/core-build/langtools/seed-contracts/rxfs.rxbin d:/a/_temp/core-build/langtools/common/llpublish-imports/rxfs.rxbin"';
+    const canonWinCmd = actions.canonicalizeCommand(ctxWin, rawWinCmd);
+    assert.match(canonWinCmd, /<BUILD>\/bin\/crexx-import-image\.exe <BUILD>\/langtools\/seed-contracts\/rxfs\.rxbin <BUILD>\/langtools\/common\/llpublish-imports\/rxfs\.rxbin/);
+
+    // Simulate a cold Windows `.exe` capture + warm IMPORTED `.exe` replay where `edge.inputs` has ONLY `.rxbin` inputs (zero `.exe` inputs!)
+    const winSrc = path.join(root, 'win-src');
+    const winCold = path.join(root, 'win-cold');
+    const winWarm = path.join(root, 'win-warm');
+    const winBoot = path.join(root, 'win-boot');
+    const winCache = path.join(root, 'win-cache');
+    fs.mkdirSync(path.join(winSrc, 'langtools/common'), {recursive: true});
+    fs.mkdirSync(winCold, {recursive: true});
+    fs.mkdirSync(winWarm, {recursive: true});
+    fs.mkdirSync(path.join(winBoot, 'bin'), {recursive: true});
+
+    // Build real helper binary named with explicit `.exe` suffix even on Unix to exercise exact `.exe` command tokens!
+    const helperC = path.join(root, 'helper.c');
+    const helperBld = path.join(root, 'helper-bld');
+    fs.writeFileSync(helperC, [
+        '#include <stdio.h>',
+        '#include <string.h>',
+        'int main(int argc, char **argv){',
+        '  const char *out = NULL;',
+        '  for(int i = 1; i < argc; i++){ if(strcmp(argv[i], "-o") == 0 && i + 1 < argc) out = argv[++i]; }',
+        '  if(!out && argc >= 3) out = argv[argc - 1];',
+        '  if(!out) return 2;',
+        '  FILE *f = fopen(out, "wb"); if(!f) return 3; fprintf(f, "WINEXE:%d\\n", argc); fclose(f);',
+        '  return 0;',
+        '}'
+    ].join('\n') + '\n');
+    fs.writeFileSync(path.join(root, 'CMakeLists.txt'), 'cmake_minimum_required(VERSION 3.24)\nproject(h C)\nadd_executable(h helper.c)\n');
+    execFileSync('cmake', ['-S', root, '-B', helperBld, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release'], {stdio: 'pipe'});
+    execFileSync('ninja', ['-C', helperBld, 'h'], {stdio: 'pipe'});
+    const helperBin = path.join(helperBld, 'h' + exe);
+
+    for (const dir of [path.join(winCold, 'bin'), path.join(winBoot, 'bin')]) {
+        fs.mkdirSync(dir, {recursive: true});
+        for (const name of ['crexx-import-image.exe', 'rxpa-contract.exe']) {
+            const dst = path.join(dir, name);
+            fs.copyFileSync(helperBin, dst);
+            fs.chmodSync(dst, 0o755);
+        }
+        fs.writeFileSync(path.join(dir, 'rxfs.rxplugin'), 'PLUGIN_BYTES\n');
+    }
+    for (const bDir of [winCold, winWarm]) {
+        fs.mkdirSync(path.join(bDir, 'stage0/bin'), {recursive: true});
+        fs.writeFileSync(path.join(bDir, 'stage0/bin/library.rxbin'), 'LIB_BYTES\n');
+    }
+
+    const cmakeBin = 'cmake';
+    const writeWinNinja = (bDir, useImportedBoot) => {
+        const bootSlash = winBoot.replaceAll('\\', '/');
+        const bSlash = bDir.replaceAll('\\', '/');
+        const lines = [
+            'rule CUSTOM_COMMAND',
+            '  command = $COMMAND',
+            '  description = $DESC',
+            ''
+        ];
+        if (!useImportedBoot) {
+            lines.push(
+                'build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxplugin: CUSTOM_COMMAND stage0/bin/library.rxbin bin/rxfs.rxplugin bin/crexx-import-image.exe',
+                `  COMMAND = cd ${bSlash} && ${cmakeBin} -E make_directory ${bSlash}/langtools/common/llpublish-imports && ${bSlash}/bin/crexx-import-image.exe ${bSlash}/stage0/bin/library.rxbin ${bSlash}/langtools/common/llpublish-imports/library.rxbin && ${cmakeBin} -E copy_if_different ${bSlash}/bin/rxfs.rxplugin ${bSlash}/langtools/common/llpublish-imports/rxfs.rxplugin`,
+                ''
+            );
+        } else {
+            // Notice: just like CMake Ninja with IMPORTED `crexx-host-crexx-import-image` (`CrexxImportRoots.cmake`),
+            // `crexx-import-image.exe` is ONLY in `||` (`orderInputs`), NOT in `edge.inputs` (`canonInputs`)!
+            lines.push(
+                `build langtools/seed-contracts/rxfs.rxbin: CUSTOM_COMMAND ${bootSlash}/bin/rxpa-contract.exe ${bootSlash}/bin/rxfs.rxplugin`,
+                `  COMMAND = cd ${bSlash} && ${cmakeBin} -E make_directory ${bSlash}/langtools/seed-contracts && ${bootSlash}/bin/rxpa-contract.exe --rxbin --provider rxfs ${bootSlash}/bin/rxfs.rxplugin -o ${bSlash}/langtools/seed-contracts/rxfs.rxbin`,
+                `build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxbin: CUSTOM_COMMAND stage0/bin/library.rxbin langtools/seed-contracts/rxfs.rxbin || ${bootSlash}/bin/crexx-import-image.exe`,
+                `  COMMAND = cd ${bSlash} && ${cmakeBin} -E make_directory ${bSlash}/langtools/common/llpublish-imports && ${bootSlash}/bin/crexx-import-image.exe ${bSlash}/stage0/bin/library.rxbin ${bSlash}/langtools/common/llpublish-imports/library.rxbin && ${bootSlash}/bin/crexx-import-image.exe ${bSlash}/langtools/seed-contracts/rxfs.rxbin ${bSlash}/langtools/common/llpublish-imports/rxfs.rxbin`,
+                ''
+            );
+        }
+        fs.writeFileSync(path.join(bDir, 'build.ninja'), lines.join('\n'));
+        fs.writeFileSync(path.join(bDir, 'CMakeCache.txt'), [
+            `CMAKE_HOME_DIRECTORY:INTERNAL=${winSrc.replaceAll('\\', '/')}`,
+            `CMAKE_CACHEFILE_DIR:INTERNAL=${bSlash}`,
+            ...(useImportedBoot ? [`CREXX_BOOTSTRAP_DIR:PATH=${bootSlash}`] : [])
+        ].join('\n') + '\n');
+        fs.writeFileSync(path.join(bDir, 'qa-fixture-config.json'), JSON.stringify({
+            CMAKE_HOME_DIRECTORY: winSrc,
+            CMAKE_C_COMPILER: helperBin,
+            CMAKE_CXX_COMPILER: helperBin,
+            ...(useImportedBoot ? {CREXX_BOOTSTRAP_DIR: winBoot} : {})
+        }));
+    };
+
+    const savedProfile = process.env.CREXX_QA_PROFILE;
+    t.after(() => {
+        if (savedProfile === undefined) delete process.env.CREXX_QA_PROFILE;
+        else process.env.CREXX_QA_PROFILE = savedProfile;
+    });
+    process.env.CREXX_QA_PROFILE = 'windows-mingw';
+
+    writeWinNinja(winCold, false);
+    actions.materialize(winCold, winCache);
+    execFileSync('ninja', ['-C', winCold], {stdio: 'pipe'});
+    const winCaptured = actions.capture(winCold, winCache);
+    assert.ok(winCaptured.includes('langtools/common/llpublish-imports/library.rxbin'));
+
+    writeWinNinja(winWarm, true);
+    const winAdmitted = actions.materialize(winWarm, winCache);
+    assert.ok(winAdmitted.includes('langtools/seed-contracts/rxfs.rxbin'), 'seed contract must admit on Windows');
+    assert.ok(
+        winAdmitted.includes('langtools/common/llpublish-imports/library.rxbin'),
+        'Windows crexx-import-image.exe import-root rule MUST admit even when edge.inputs has only .rxbin files'
+    );
+
+    // Part B: MinGW `RC_COMPILER__` (`windows-utf8.rc` + `windows-utf8.manifest` with `#deps 0 (VALID)`)
+    const rcCold = path.join(root, 'rc-cold');
+    const rcWarm = path.join(root, 'rc-warm');
+    const rcCache = path.join(root, 'rc-cache');
+    fs.mkdirSync(rcCold, {recursive: true});
+    fs.mkdirSync(rcWarm, {recursive: true});
+    fs.writeFileSync(path.join(winSrc, 'windows-utf8.rc'), '/* manifest */\n1 24 "windows-utf8.manifest"\n');
+    fs.writeFileSync(path.join(winSrc, 'windows-utf8.manifest'), '<assembly/>\n');
+    fs.writeFileSync(path.join(winSrc, 'undeclared.rc'), '1 24 "secret.manifest"\n');
+    fs.writeFileSync(path.join(root, 'fake-windres.cjs'), [
+        'const fs = require("node:fs");',
+        'const [dep, src, out] = process.argv.slice(2);',
+        'fs.writeFileSync(dep, out + ": \\n");',
+        'fs.writeFileSync(out, "COFF:" + fs.readFileSync(src, "utf8"));'
+    ].join('\n'));
+    const writeRcNinja = bDir => {
+        const sSlash = winSrc.replaceAll('\\', '/');
+        const rSlash = root.replaceAll('\\', '/');
+        fs.writeFileSync(path.join(bDir, 'build.ninja'), [
+            'rule RC_COMPILER__rxc_Release',
+            '  depfile = $DEP_FILE',
+            '  deps = gcc',
+            `  command = "${process.execPath.replaceAll('\\', '/')}" ${rSlash}/fake-windres.cjs $DEP_FILE $in $out`,
+            `build windows-utf8.rc.obj: RC_COMPILER__rxc_Release ${sSlash}/windows-utf8.rc | ${sSlash}/windows-utf8.manifest`,
+            '  DEP_FILE = windows-utf8.rc.obj.d',
+            `build undeclared.rc.obj: RC_COMPILER__rxc_Release ${sSlash}/undeclared.rc`,
+            '  DEP_FILE = undeclared.rc.obj.d',
+            ''
+        ].join('\n'));
+        fs.writeFileSync(path.join(bDir, 'CMakeCache.txt'), `CMAKE_HOME_DIRECTORY:INTERNAL=${sSlash}\n`);
+        fs.writeFileSync(path.join(bDir, 'qa-fixture-config.json'), JSON.stringify({
+            CMAKE_HOME_DIRECTORY: winSrc, CMAKE_C_COMPILER: helperBin, CMAKE_CXX_COMPILER: helperBin
+        }));
+    };
+    writeRcNinja(rcCold);
+    actions.materialize(rcCold, rcCache);
+    execFileSync('ninja', ['-C', rcCold], {stdio: 'pipe'});
+    const rcCaptured = actions.capture(rcCold, rcCache);
+    assert.deepEqual(rcCaptured, ['windows-utf8.rc.obj'], 'declared RC_COMPILER__ object must capture while undeclared .rc resource fails closed');
+    writeRcNinja(rcWarm);
+    assert.deepEqual(actions.materialize(rcWarm, rcCache), ['windows-utf8.rc.obj']);
+    assert.equal(actions.buildTargets(rcWarm, 1, ['windows-utf8.rc.obj']).compiled, 0);
+
+    // Part C: Explicit toolchain mismatch diagnostic in qa-import.json and proveReuse
+    fs.writeFileSync(path.join(rcWarm, 'qa-fixture-config.json'), JSON.stringify({
+        CMAKE_HOME_DIRECTORY: winSrc, CMAKE_C_COMPILER: helperBin, CMAKE_CXX_COMPILER: helperBin, CMAKE_SYSTEM_NAME: 'MismatchedOS'
+    }));
+    assert.deepEqual(actions.materialize(rcWarm, rcCache), []);
+    const importMeta = JSON.parse(fs.readFileSync(path.join(rcWarm, 'qa-import.json'), 'utf8'));
+    assert.match(importMeta.rejectReason, /toolchain mismatch/);
+    assert.throws(() => actions.proveReuse(rcWarm, 1, ['windows-utf8.rc.obj']), /no authenticated archive for rxbin \(toolchain mismatch/);
+});
