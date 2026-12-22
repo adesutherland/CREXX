@@ -149,7 +149,15 @@ function sideEffectErrors(build,edge){
   }
   const post=vars.get('POST_BUILD')
   if(!isNoopHook(post))errors.push(...verifyHookChain(build,edge,post,declared,ci,false))
-  const cmd=edge.command||''
+  let cmd=edge.command||''
+  if(edge.rule.includes('_STATIC_LIBRARY_LINKER__')&&post&&unwrapCmd(post)!==post){
+    // CMake wraps both the archive rule and a multi-command POST_BUILD in
+    // cmd.exe /C. Ninja substitutes the latter verbatim before the last quote.
+    // Flatten only that exact, separately checked suffix. Keep all commands
+    // and quotes around executable paths for the expanded rule audit.
+    const body=unwrapCmd(cmd)
+    if(body.endsWith(' && '+post))cmd=body.slice(0,-post.length)+unwrapCmd(post)
+  }
   if(edge.rule.includes('_COMPILER__')){
     const body=unwrapCmd(cmd)
     if(hasUnsafeShellSyntax(body)||/\s+&&\s+/.test(body))

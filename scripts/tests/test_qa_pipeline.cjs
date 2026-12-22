@@ -341,6 +341,38 @@ test('all core hosts audit generated rules before native replay and install grap
   assert.ok(audit>=0&&audit<mingw.indexOf('scripts/qa-actions.cjs restore '))
 })
 
+test('Ninja expands the Windows POST_BUILD cmd chain inside the archive command',t=>{
+  const dir=create()
+  t.after(()=>cleanup(dir))
+  const cmd='C:\\Windows\\system32\\cmd.exe /C '
+  const cmake='"C:\\Program Files\\CMake\\bin\\cmake.exe" -E '
+  const dest='C:/work/build/bin/providers'
+  for(const [ext,archive] of [
+    ['lib','C:\\MSVC\\lib.exe /nologo /out:bin\\rx_hash_static.lib sub\\hash.obj'],
+    ['a',cmake+'rm -f bin/rx_hash_static.a && C:\\mingw\\bin\\ar.exe qc bin/rx_hash_static.a sub/hash.obj && C:\\mingw\\bin\\ranlib.exe bin/rx_hash_static.a']
+  ]){
+    const main='bin/rx_hash_static.'+ext,copy='bin/providers/rx_hash.'+ext
+    const post=cmd+'"cd /D C:\\work\\build\\sub && '+cmake+'make_directory '+dest+
+      ' && '+cmake+'copy_if_different C:/work/build/'+main+' C:/work/build/'+copy+'"'
+    const ninja=[
+      'rule C_STATIC_LIBRARY_LINKER__hash_Release',
+      '  command = '+cmd+'"$PRE_LINK && '+archive+' && $POST_BUILD"',
+      'build '+main+' | '+copy+': C_STATIC_LIBRARY_LINKER__hash_Release sub/hash.obj',
+      '  PRE_LINK = cd .',
+      '  POST_BUILD = '+post,''
+    ].join('\r\n')
+    fs.writeFileSync(path.join(dir,'build.ninja'),ninja)
+    const edge=require('../qa-actions.cjs').graph(dir).edges.get(main)
+    assert.ok(edge.command.endsWith(' && '+post+'"'))
+    const errors=e=>sideEffectErrors('C:/work/build',e)
+    assert.deepEqual(errors(edge),[])
+    assert.match(errors({...edge,outs:[main]}).join('\n'),/undeclared POST_BUILD output/)
+    assert.ok(errors({...edge,command:edge.command.replace('cd . &&','cd . && unknown-tool &&')}).length)
+    assert.ok(errors({...edge,command:edge.command.replace('rx_hash.'+ext,'foreign.'+ext)}).length)
+    assert.ok(errors({...edge,command:edge.command.slice(0,-1)}).length)
+  }
+})
+
 test('side-effect audit fails closed on undeclared copies, Windows cmd hooks and unknown commands',t=>{
   const root=create(), cache=path.join(root,'cache'), compiler=path.join(root,'cc')
   t.after(()=>cleanup(root))
