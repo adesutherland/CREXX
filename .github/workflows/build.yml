@@ -1800,8 +1800,12 @@ jobs:
         run: |
           set -euo pipefail
           build="$RUNNER_TEMP/debug-parity"
+          # The standalone VM suite is consumer input. Any accompanying
+          # change to an engine, compiler or generator still expands parity.
           if ! git diff --quiet "$BASE" HEAD -- assembler binutils interpreter linker \
-              lib/rxfnsl langtools/rxas langtools/rxlink compiler; then
+              lib/rxfnsl langtools/rxas langtools/rxlink compiler \
+              ':(exclude,glob)interpreter/tests/vm_qual/*.crexx' \
+              ':!interpreter/tests/vm_qual/expected.json'; then
             cmake --build "$build" --target qa-optimizer-parity --parallel 2
           else
             cmake --build "$build" --target qa-optimizer-focused --parallel 2
