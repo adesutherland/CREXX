@@ -1,5 +1,28 @@
 # Overnight QA repair — 14 October 2026
 
+## 22 December 2026 — Rexx build automation
+
+Adrian requires [Rexx for project scripts](../../AGENTS.md#scripting-language).
+Carbon Developer owns implementation and the review of `rxbuild`. The
+Build Steward owns the dependency audit, independent qualification and
+publication. The writing agent owns user guidance. Existing Node.js
+callers remain migration work, including the laptop helper, CMake test
+registration, graph test harnesses, package exchange, workflow actions,
+book checks, publishing and recovery. Keep their requirements visible
+until the replacement is verified.
+
+| Step | Acceptance and dependencies | State |
+| --- | --- | --- |
+| M6.1 | Trace every project script from the developer and hosted entry points through generated build commands, CTest and invoked helpers. Distinguish project code, browser assets and external tool requirements. Identify the first usable Rexx interpreter on a clean machine. | In review |
+| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | In review |
+| M6.3 | Replace laptop setup and build scripts with Rexx. Use C only where the bootstrap must run before Rexx is available. Verify local source builds, prebuilt and offline inputs, task selection, preview, refresh, failure recovery and warm builds with no unwanted producer commands. | Open |
+| M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | Open |
+| M6.5 | Repeat the checks on Linux x64, Apple Silicon, Intel Mac, Windows MSVC and MinGW as applicable. Verify the full push, same-revision replay and VM-only checks. Reconcile the guides with the actual prerequisites and delivery evidence before closure. | Open |
+
+Keep M0–M5 acceptance intact. A successful run of the existing pipeline
+provides a comparison for the migration. It cannot establish removal of
+a runtime that was available to the job.
+
 ## 22 December 2026 — component builds and qualification
 
 Adrian approved M0–M5. Carbon Developer implements each step and its

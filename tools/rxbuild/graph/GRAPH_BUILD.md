@@ -105,7 +105,9 @@ visited by the selected build. Reasons include a missing output, a newer input
 or dependency, a dependency rebuilt during the same invocation, and `up to
 date`.
 
-The graph can also be queried without running actions. `--list-targets` prints
+For a query, put the plan before the requested target, for example
+`rxbuild tools/rxbuild/graph/composed/main.graph.build --show-dependencies main_program`.
+The graph can be queried without running actions. `--list-targets` prints
 resolved outputs with their logical names and source graphs;
 `--show-dependencies <target>` prints transitive prerequisites; and
 `--reverse-dependencies <target>` prints the transitive consumers. The
@@ -308,7 +310,7 @@ defines that name; ambiguous names are diagnosed. The command line accepts
 either a logical name or a physical output path:
 
 ```powershell
-.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\example.graph.build reader
+.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\example.graph.build .crexx-build/graph/reader.rxbin
 ```
 
 `DEPENDS_ON` and `DEPENDS_ON_BUILD` may both occur in one declaration. They
@@ -555,21 +557,19 @@ application RXBINs when the default target is selected. Individual
 Build the separate command with the repository's configured toolchain:
 
 ```powershell
-cmake --build cmake-build-release --target rxbuild --parallel 10
+cmake --build cmake-build-release --target rxbuild rxbuild_legacy crexx rxvm --parallel 10
 ```
 
-Run the focused graph test and the unchanged legacy `rxbuild` tests:
+Run the graph and compatibility checks after preparing the tools.
 
 ```powershell
-ctest --test-dir cmake-build-release --parallel 1 --output-on-failure -R "^(rxbuild_graph|rxbuild_)"
+ctest --test-dir cmake-build-release --parallel 1 --output-on-failure --no-tests=error -R "^rxbuild_"
 ```
 
-The focused test is implemented by
-[`tests/check-graph-build.py`](tests/check-graph-build.py). It is only a CTest
-harness: it creates temporary graph files, invokes canonical `rxbuild`, checks
-diagnostics and incremental behavior, and removes its temporary outputs. The
-graph implementation itself remains `graph.levell` plus
-`graph_reader.crexx`.
+The current [CTest registration](../CMakeLists.txt) uses Node.js for
+the [graph harness](tests/check-graph-build.cjs) during the Rexx migration.
+Running the built `rxbuild` command itself needs no Node.js. A plan can
+still require external tools for the actions it declares.
 
 After a normal build, the root invocation prints a summary such as:
 
@@ -582,7 +582,8 @@ RXBUILD SUMMARY
 
 The summary is emitted only by the root invocation. Parallel child tasks and
 read-only graph queries do not print duplicate summaries. With `DRY_RUN` or
-`--dry-run`, the final count is reported as `would build`.
+`--dry-run`, inspect each target's decision with `--explain`. The current
+`would build` total can include targets already reported as up to date.
 
 ## Future planned work
 

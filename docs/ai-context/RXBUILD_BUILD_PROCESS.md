@@ -1,6 +1,29 @@
 # rxbuild process
 
-`rxbuild` is the direct build-plan command for cREXX language examples and
+The [driver](../../driver/crexx.crexx) checks the longer suffix first.
+`crexx plan.graph.build` runs `rxbuild`. A plain `crexx plan.build` runs
+`rxbuild-legacy`. Both readers are built from Rexx. Use the
+[graph guide](../../tools/rxbuild/graph/README.md) for new plans.
+
+## Graph builds
+
+The `rxbuild` CMake target packages the Level L graph grammar,
+[`graph_reader.crexx`](../../tools/rxbuild/graph/graph_reader.crexx) and
+[`graph_worker.crexx`](../../tools/rxbuild/graph/graph_worker.crexx).
+The [build rules](../../tools/rxbuild/CMakeLists.txt) require a working
+compiler, assembler, linker, Level L tools, libraries, providers and
+`rxcpack`. A first build from source must supply those prerequisites
+before it can invoke the new reader. An existing compatible installation
+can run graph plans immediately.
+
+For a [worked example](../../tools/rxbuild/README.md), compare
+`--show-graph` with the decisions reported by `--explain`. Check real
+producer commands when qualifying reuse. A graph step can invoke a tool
+which finds its own outputs current.
+
+## Sequential compatibility builds
+
+`rxbuild-legacy` is the direct build-plan command for older cREXX language examples and
 other small Level-L-hosted tools. Its input is a `.build` file. The `.build`
 file is read at runtime and is not preprocessed or wrapped as `.rxpp`.
 
@@ -8,7 +31,7 @@ file is read at runtime and is not preprocessed or wrapped as `.rxpp`.
 
 The process has two separate parts:
 
-1. CMake packages the `rxbuild` command with its Level L grammar and Level B
+1. CMake packages the `rxbuild-legacy` command with its Level L grammar and Level B
    reader.
 2. The command reads a `.build` plan and performs its declared phases:
    grammar compilation, reader/RXPP/program compilation, application compilation,
@@ -20,7 +43,7 @@ this path.
 
 ## Packaging flow
 
-Building the `rxbuild` CMake target produces the native command under the
+Building the `rxbuild_legacy` CMake target produces the native command under the
 configured build tree's `bin` directory:
 
 ```text
@@ -37,7 +60,7 @@ build_reader.crexx + rxbuildgrammar.rxbin
 rxbuild.rxbin + rxbuildgrammar.rxbin + runtime modules
     -> rxlink
     -> rxcpack
-    -> bin/rxbuild[.exe]
+    -> bin/rxbuild-legacy[.exe]
 ```
 
 The packaged command contains the grammar, reader, Level L runtime modules,
@@ -52,15 +75,10 @@ provide clean-build ordering; file edges rebuild consumers when imports change.
 The `rxbuild_example` target must therefore build from a clean tree on its own,
 without depending on another product target to happen to prepare its imports.
 
-The main `crexx` driver also recognizes a single `.build` input and delegates
-it to the sibling `rxbuild` executable. This is an editor/terminal convenience
-only; `rxbuild` remains the implementation of the build-plan language and the
-normal `.crexx`, `.rxpp`, and `.levell` dispatch paths are unchanged.
-
-Build the command with:
+To build the sequential reader, use a configured Release directory.
 
 ```powershell
-cmake --build cmake-build-release --target rxbuild --parallel 1
+cmake --build cmake-build-release --target rxbuild_legacy --parallel 1
 ```
 
 Use the appropriate configured build directory and parallelism for other
@@ -68,7 +86,8 @@ platforms.
 
 ## Runtime flow
 
-For `rxbuild tools/rxbuild/example.build`, the reader:
+When you run `rxbuild-legacy tools/rxbuild/example.build`, the reader
+performs the following steps.
 
 1. reads the file as binary input;
 2. creates an `lllanguage` request from `rxbuildgrammar`;
@@ -91,7 +110,7 @@ For `rxbuild tools/rxbuild/example.build`, the reader:
 13. returns the first failing phase status.
 
 Relative paths in a plan are resolved from the repository root discovered by
-the reader. The command tools are resolved beside `rxbuild`, so the process
+the reader. The command tools are resolved beside `rxbuild-legacy`, so the process
 uses the same product installation that supplied the command.
 
 ## Plan shape
@@ -132,7 +151,7 @@ COMPILE GRAMMAR OUTPUT_DIR = "${BUILD_DIR}"
 
 Assignments are evaluated in order and should precede the statements that use
 them. Undefined variables and malformed `${...}` references are reported by
-`rxbuild` before any compiler or runtime tool is started. File selection and
+`rxbuild-legacy` before any compiler or runtime tool is started. File selection and
 iteration are supported as a separate expansion layer:
 
 ```text
@@ -157,7 +176,7 @@ are created as needed. Missing directories and empty selections stop the plan
 before tools are invoked. The complete example is
 [`tools/rxbuild/selection.build`](../../tools/rxbuild/selection.build).
 
-For each expanded action, `rxbuild` also prints an `RXBUILD RESOLVED` line
+For each expanded action, `rxbuild-legacy` also prints an `RXBUILD RESOLVED` line
 showing the absolute output, source, dependency, or program paths that will be
 used. The original statement remains visible so variable-based input can be
 compared with the resolved action.
@@ -179,7 +198,7 @@ The complete working example is in
 [`tools/rxbuild`](../../tools/rxbuild):
 
 ```powershell
-& .\cmake-build-release\bin\rxbuild.exe `
+& .\cmake-build-release\bin\rxbuild-legacy.exe `
   tools\rxbuild\example.build
 ```
 
@@ -187,12 +206,12 @@ The same pattern is used by the MiniBASIC plan at
 [`examples/minibasic/BUILD/build-minibasic.build`](../../examples/minibasic/BUILD/build-minibasic.build).
 
 The build example packages `build_demo.crexx` as a separate bytecode program;
-its `RUN` phase proves that the plan does not recursively invoke the `rxbuild`
+its `RUN` phase proves that the plan does not recursively invoke the `rxbuild-legacy`
 reader itself.
 
 `COMPILE APPLICATION` is the source-language boundary. `COMPILER` names a
 previously compiled `.rxbin` compiler, which receives the source path and a
-generated cREXX output path after `-a`. rxbuild then compiles that generated
+generated cREXX output path after `-a`. The reader then compiles that generated
 source with `rxc` and assembles it with `rxas`. The published application is a
 single `<OUTPUT>.rxbin`; grammar and compiler modules are build-time inputs and
 are not linked into that application image. `CREATE EXE` must name a preceding

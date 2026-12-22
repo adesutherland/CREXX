@@ -48,7 +48,7 @@ Run it from the repository root with:
 & .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\steps.example.graph.build
 ```
 
-See [the complete Steps reference](GRAPH_BUILD.md#compact-steps-plans) for
+See [the complete Steps reference](GRAPH_BUILD.md#preferred-entry-point-compact-steps-plans) for
 supported actions, references and diagnostics.
 
 The graph language accepts rules, build targets, physical and logical
@@ -333,8 +333,8 @@ actions:
 
 ```powershell
 & .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --list-targets
-& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --show-dependencies parent
-& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --reverse-dependencies child
+& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --show-dependencies main_program
+& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --reverse-dependencies nested_program
 & .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\composed\main.graph.build --show-graph main_program
 ```
 
