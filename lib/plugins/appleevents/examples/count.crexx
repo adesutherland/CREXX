@@ -1,6 +1,6 @@
 options levelg comments_dash
 total = .string
-address appleevents "APPLICATION Keynote"
+address appleevents "APPLICATION ID com.apple.iWork.Keynote"
 if rc == 0 then address appleevents "count documents" output total
 if rc <> 0 then do
   say addresscall("appleevents", "error")

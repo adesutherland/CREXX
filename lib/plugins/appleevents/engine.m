@@ -73,7 +73,7 @@ static void emit(Output out, int index, NSString *value) {
 
 static NSString *resolve(NSString *target, BOOL byID) {
 #ifdef RXAE_TEST
-    (void)byID;
+    if (byID && [target isEqual:@"com.apple.iWork.Keynote"]) return target;
     if ([target caseInsensitiveCompare:@"Test"] == NSOrderedSame ||
         [target caseInsensitiveCompare:@"Keynote"] == NSOrderedSame) return @"test.local";
     return nil;
@@ -236,7 +236,11 @@ int ae_command(void *engine, Text environment, Text operation, Text source,
             }
             if (!status && !queue) {
                 if (!bundle && ![name isEqual:@"APPLEEVENTS"]) {
-                    bundle = resolve(name.capitalizedString, NO);
+                    // Creator Studio may claim the same Launch Services name.
+                    // Give the KEYNOTE alias a stable identity on dual installs.
+                    if ([name isEqual:@"KEYNOTE"])
+                        bundle = resolve(@"com.apple.iWork.Keynote", YES);
+                    if (!bundle) bundle = resolve(name.capitalizedString, NO);
                     if (bundle) state[@"bundle"] = bundle;
                 }
                 if (!bundle || !batch) { error = @"resolve missing or ambiguous target or batch"; status = -30006; }

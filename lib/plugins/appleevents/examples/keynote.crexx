@@ -43,7 +43,7 @@ if rc <> 0 then return failed(1)
 if verify == 1 then do
   address keynote "close deckRef saving no"
   if rc <> 0 then return failed(1)
-  address keynote "set reopenedDeck to open (POSIX file ${destination})"
+  address keynote "set reopenedDeck to open (POSIX file ${destination} as alias)"
   if rc <> 0 then return failed(1)
   address keynote "tell reopenedDeck"
   if rc <> 0 then return failed(1)

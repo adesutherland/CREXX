@@ -3,7 +3,10 @@
 This standalone macOS plugin runs AppleScript commands through Level G
 `ADDRESS`. The same provider handles any installed scriptable application.
 The `KEYNOTE`, `PAGES` and `NUMBERS` environments select their target on
-first execution. Each environment keeps its own batch and diagnostics.
+first execution. When both Keynote editions are installed, KEYNOTE prefers
+`com.apple.iWork.Keynote`. To select Creator Studio explicitly use
+`address appleevents "APPLICATION ID com.apple.Keynote"`. Generic
+display-name selection rejects ambiguous matches. Each environment keeps its own batch and diagnostics.
 
 ## Build and run
 

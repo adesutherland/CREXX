@@ -54,6 +54,7 @@ if rc <> 0 | out \== expected || '${literal}' then do
   say "Batch failed" rc addresscall("keynote","error") out
   return 20
 end
+if addresscall("keynote","bundleid") \== "com.apple.iWork.Keynote" then return 41
 if addresscall("keynote","result") \== out then return 21
 address appleevents "CANCEL"
 if rc <> 0 then return 22
