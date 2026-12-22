@@ -190,9 +190,8 @@ jobs:
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
             ${{ matrix.cmake_args }}
           node_bin=$(cygpath -u "$NODE_EXE")
+          "$node_bin" scripts/qa-preflight.cjs --build "${{ runner.temp }}/core-build" --skip-package-inputs
           "$node_bin" scripts/qa-actions.cjs restore "${{ runner.temp }}/core-build" qa-native
-          "$node_bin" scripts/qa-runtime-audit.cjs "${{ runner.temp }}/core-build"
-          "$node_bin" scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/core-build"
       - name: Build core product
         if: matrix.toolchain != 'mingw'
         shell: bash

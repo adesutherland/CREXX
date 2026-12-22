@@ -213,6 +213,17 @@ dependency on the producers and their files. Use the complete runtime images
 for executable exits. Small test fixtures can share
 `crexx_fixture_exit_imports`. Reserve `-x` for intentionally exit-free input.
 
+Before pushing a build change, run `node scripts/qa-preflight.cjs` at the
+repository root with CMake, Ninja, Node and the native build tools available.
+It checks a fresh Release graph. Supply `--portable-dir DIR` with the
+authenticated `--portable-sha256 DIGEST` to check the imported graph too.
+Use `--import-dir DIR` and `--bootstrap-dir DIR` for composed host inputs.
+These checks inspect dependencies. Verify execution separately by building
+the affected targets and running their consumers.
+Run `node scripts/qa-preflight.cjs --build BUILD_DIR` to audit a particular
+configuration. On Linux, only the RXBIN width check needs a working 32-bit
+compiler and runtime. The workflow probes that capability at the check.
+
 The [runtime check](../scripts/qa-runtime-audit.cjs) inspects expanded
 Ninja commands and CTest registrations for unsupported interpreters and
 deadlines. After the build, run `node scripts/qa-audit-inputs.cjs BUILD_DIR`
@@ -269,13 +280,27 @@ product tools and format 3 contains only the seed.
 The [native action importer](../scripts/qa-actions.cjs) keeps the generated
 Ninja graph intact. It admits an object or static archive into a build-local
 overlay after authenticating the manifest and matching the compiler, expanded
-recipe, source, discovered headers, input objects and output hashes. Preserve
+recipe, source, discovered headers, input objects and output hashes. A
+provider's canonical archive and compatibility copy must be declared in
+the graph. Reject an action whose build hooks could leave undeclared files.
+Recheck the admitted outputs around each Ninja invocation so a lost copy
+cannot pass as a successful no-op. Preserve
 order-only dependencies without copying the rule's line terminator. Exercise
 both LF and CRLF manifests with Ninja on every host running the workflow
 checks. A changed dependency leaves the original Ninja rule in
 place. Treat corrupt bytes as an error. A missed cache falls back to source
 on ordinary builds. Commands, link products and archived packages are
 separate measures of work.
+
+Native manifest schema 2 records the input policy separately from the
+importer implementation. Bump the policy when old captures cannot establish
+a required fact. A logging or Ninja rendering fix alone can reuse existing
+evidence. The importer rechecks legacy records from the reviewed LF and CRLF
+writers at `3649312e6` against the current recipe and all declared outputs.
+The attestation and exact-revision checks still
+apply. Keep test scheduling in the directory QA finalizer or a test-only
+include under `cmake/tests/`. Mixed product CMake files remain inputs to
+the affected package keys.
 
 Follow the [bootstrap and GEN-01 procedure](qa-bootstrap.md). Use `qa-bootstrap` to qualify a new pair without changing the selected pair.
 Use the [seed tool](../scripts/qa-seed.cjs) to review a candidate from a

@@ -159,9 +159,16 @@ function(crexx_add_fixture_command)
             foreach(_root IN ITEMS . product libraries host)
                 set(_cached "${CREXX_QA_IMPORT}/${_root}/${_image}")
                 if(_image AND EXISTS "${_cached}")
+                    set(_paired_inputs ${_inputs})
+                    if(_image STREQUAL "bin/rxcexits.rxbin")
+                        list(APPEND _paired_inputs "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+                        if(TARGET library)
+                            list(APPEND _paired_inputs library)
+                        endif()
+                    endif()
                     add_custom_command(OUTPUT ${FIX_OUTPUT} BYPRODUCTS ${FIX_BYPRODUCTS}
                         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_cached}" "${FIX_OUTPUT}"
-                        ${_copies} DEPENDS "${_cached}" ${_inputs}
+                        ${_copies} DEPENDS "${_cached}" ${_paired_inputs}
                         COMMENT "Reusing verified ${_image}" VERBATIM)
                     return()
                 endif()

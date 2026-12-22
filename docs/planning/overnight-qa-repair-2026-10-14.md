@@ -1,5 +1,28 @@
 # Overnight QA repair — 14 October 2026
 
+## 22 December 2026 — component builds and qualification
+
+Adrian approved M0–M5. Carbon Developer implements each step and its
+regressions. The Build Steward coordinates checkout windows, independently
+qualifies changes and owns publication and rollback. Apply the constraints of
+QA-11 through QA-19 below. Retain the C `rxc` default, offline source builds
+and production independence from research. Keep ordinary work free of elapsed
+cutoffs. Use timings to select producers and diagnose delays. Leave `master`,
+branch protection, release policy and platform scope unchanged.
+
+| Step | Acceptance and dependencies | State |
+| --- | --- | --- |
+| M0 | Repair QA-18 first. Audit source, imported bootstrap and portable Ninja graphs before expensive work. Prove exit consumers get the library and restored providers have both installed and compatibility names. Exercise a missing copy, stale evidence and an installed native consumer. Install multilib only for the 32-bit check. Recover the five-host build and verify its snapshot. | In progress |
+| M1 | Offer read-only checkout, preflight, diagnosis, run, book, seed, retention and release checks. Test offline fixtures and live readback. Explain seed differences and require explicit selection for promotion or rollback. Keep QA-19 deployment separate. | Open |
+| M2 | After M0, separate the approved bootstrap library and its required modules from the current product library. Validate the seed interface before reuse. Prove selective invalidation, partial and corrupt input handling and source fallback. On fresh runners at the same revision, exercise the whole product and optional targets on all five hosts. Require zero compiler, archiver, linker and bytecode generation actions on unchanged inputs. Verify the installed consumers. | Open |
+| M5 | Bring laptop work forward alongside M2. Provide documentation, app, library and compiler presets. Make fetching verified tools opt-in. Show the plan and support refresh, offline operation and selected clean builds. Prove a library edit and a documentation edit leave the compiler suite untouched. Exercise a new directory, a warm directory and missing or incompatible assets. | Open |
+| M3 | After M2, compare the same portable workload on Linux x64 and Apple Silicon including queueing, transfer and consumption. Feed one validated RXBIN set to native VMs, plugins and Forge on all hosts. Select work by changed inputs and platform risks, report reasons and preserve manual, overnight, weekly and clean qualification. Require evidence for every reused and rebuilt component before snapshot publication. | Open |
+| M4 | Qualify a versioned, sealed RXBIN suite against independent expectations on each supported VM. Cover instructions, signals and unwind, sustained memory churn, RXPA, SAA, JIT and Forge as applicable. Verify Linux ASan with leak detection and Apple ARM ASan build only the affected native owners. Reject incompatible suites and prove no compiler rebuild. | Open |
+
+Use the last verified inputs for rollback. A failed candidate cannot replace
+an approved seed. Keep the last good snapshot until its replacement passes
+the delivery checks. A package hit alone proves neither execution nor reuse.
+
 ## 21 December 2026 — selective build and delivery
 
 Adrian approved the revised pipeline for Linux x64, both Mac architectures
@@ -14,14 +37,16 @@ independent developer and research tools outside the pipeline.
 
 | Step | Observable acceptance and dependency | State |
 | --- | --- | --- |
-| QA-11 | Slow successful work completes. Parser, signal, generation and installer harnesses propagate actual errors, drain output and clean up. Empty mandatory selections fail. | Implemented, hosted acceptance open |
-| QA-11a | Trace supervision into test programs, editor workers, native and browser harnesses and installer helpers. Remove ordinary elapsed cutoffs at source. Check delayed completion, child failure and cleanup, preserve deliberate timeout API tests and diagnostic sampling, and reject regressions before the host build. | Implemented, hosted acceptance open |
-| QA-12 | Plan selected hosts and components before building. Check actual Ninja prerequisites and producer actions, including generated Unicode, compiler exits, declarations and executable inputs. Distinguish restores, executed work and consumer tests. Exercise invalidation and missing inputs. | Implemented, hosted acceptance open |
-| QA-13 | Reuse qualified native foundations, bootstrap tools, public compiler, VMs, providers, Forge and Rexx outputs independently. Require compatible source, recipe, ABI, target, compiler and payload. Verify local cold, warm, leaf edit, partial miss and corruption paths after QA-12. | Implemented, hosted acceptance open |
-| QA-14 | Select approved seeds independently of current candidate sources. Candidate failure preserves the approved selection. Require fresh GEN-01 G1 and G2 comparison and consumers where supported, MSVC through G1, and separate production Level L convergence. Promotion requires a reviewed compatible digest. | Implemented, hosted acceptance open |
-| QA-15 | Qualify one Linux-produced portable payload with native consumers on all five targets. Use only validated portable outputs, preserving platform-specific fallback and native launchers. Follow QA-13 with independent relocation and provider checks. | Implemented, hosted acceptance open |
-| QA-16 | Separate selected component, clean source, integration, memory, distribution and publication jobs. Transfer qualified outputs independently. Require revision-specific publication checks, recoverable snapshot updates, installed examples, books and plugins. Preserve independent deep, weekly and release gates. | Implemented, hosted acceptance open |
-| QA-17 | After local qualification, verify the develop push and snapshot, then require another run on independent hosts at that SHA. Compare actual product actions and payload digests, with no silent rebuild. Require VM-only sanitizer execution with ordinary inputs and native command audit on Linux and Apple Silicon. | Open |
+| QA-11 | Slow successful work completes. Parser, signal, generation and installer harnesses propagate actual errors, drain output and clean up. Empty mandatory selections fail. | Hosted QA passed |
+| QA-11a | Trace supervision into test programs, editor workers, native and browser harnesses and installer helpers. Remove ordinary elapsed cutoffs at source. Check delayed completion, child failure and cleanup, preserve deliberate timeout API tests and diagnostic sampling, and reject regressions before the host build. | Hosted QA passed |
+| QA-12 | Plan selected hosts and components before building. Check actual Ninja prerequisites and producer actions, including generated Unicode, compiler exits, declarations and executable inputs. Distinguish restores, executed work and consumer tests. Exercise invalidation and missing inputs. | Hosted QA passed |
+| QA-13 | Reuse qualified native foundations, bootstrap tools, public compiler, VMs, providers, Forge and Rexx outputs independently. Require compatible source, recipe, ABI, target, compiler and payload. Verify local cold, warm, leaf edit, partial miss and corruption paths after QA-12. | Hosted QA passed |
+| QA-14 | Select approved seeds independently of current candidate sources. Candidate failure preserves the approved selection. Require fresh GEN-01 G1 and G2 comparison and consumers where supported, MSVC through G1, and separate production Level L convergence. Promotion requires a reviewed compatible digest. | Hosted QA passed |
+| QA-15 | Qualify one Linux-produced portable payload with native consumers on all five targets. Use only validated portable outputs, preserving platform-specific fallback and native launchers. Follow QA-13 with independent relocation and provider checks. | Hosted QA passed |
+| QA-16 | Separate selected component, clean source, integration, memory, distribution and publication jobs. Transfer qualified outputs independently. Require revision-specific publication checks, recoverable snapshot updates, installed examples, books and plugins. Preserve independent deep, weekly and release gates. | Hosted QA passed |
+| QA-17 | After local qualification, verify the develop push and snapshot, then require another run on independent hosts at that SHA. Compare actual product actions and payload digests, with no silent rebuild. Require VM-only sanitizer execution with ordinary inputs and native command audit on Linux and Apple Silicon. | Foundation replay and VM checks passed. Full product proof remains open in M2 |
+| QA-18 | Preserve native reuse across importer-only edits. Version the required capture evidence independently of Ninja rendering. Revalidate the reviewed previous format and reject incompatible evidence, toolchains, recipes, inputs and payloads. Verify LF and CRLF, cold and warm builds, consumer archives and exact-revision replay on all QA-13 hosts. | Reopened in M0 after a restored provider lost its archive copies |
+| QA-19 | Retire only CREXX internal QA package versions after 14 days without recorded automated use, as approved by Adrian. Manual downloads do not extend this period. Protect current versions, approved and candidate seeds, rollback versions and active jobs. Incomplete evidence must prevent deletion. Exercise the eligibility boundary, missing records, protection and the exact deletion scope before enabling it. Keep releases, snapshots and Actions caches independent. | Local checks passed, deployment pending |
 
 ## 18 December 2026 — QA for the self-hosted transition
 

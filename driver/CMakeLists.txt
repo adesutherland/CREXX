@@ -181,10 +181,13 @@ configure_linker_for_static_lib(crexx _hash)
 target_link_libraries(crexx rxvml rxpashim)
 
 add_dependencies(crexx crexx-provider-package rxforge rxvme rxvml rxpa avl_tree rxbin platform
-        fs fs_static _platform _platform_static _hash _hash_static float float_static
+        fs fs_static fs_provider_package
+        _platform _platform_static _platform_provider_package
+        _hash _hash_static _hash_provider_package
+        float float_static float_provider_package
         _treemap _treemap_static
         _llist _llist_static
-        _keyaccess _keyaccess_static)
+        _keyaccess _keyaccess_static _keyaccess_provider_package)
 if(TARGET rxstdlib_forge)
     add_dependencies(crexx rxstdlib_forge)
 endif()
