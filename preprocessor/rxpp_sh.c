@@ -41,7 +41,7 @@
 #include "dslsyntax_log.h"
 #include "dslsyntax_parser.h"
 #include "rxcp_highlight_controller.h"
-#include "rxpp_sh_config.h"
+#include "platform.h"
 
 typedef struct RxppShNameList {
     char **items;
@@ -1057,12 +1057,26 @@ static int rxpp_sh_file_is_executable(const char *path) {
     return path && path[0] && access(path, X_OK) == 0;
 }
 
+/* Initialise once before starting the parser. A restored or installed wrapper
+ * must never pick up tools from the machine that built it. */
+static char sibling_rxpp[MAXFILEPATH + sizeof("/" RXPP_SH_TOOL_NAME)];
+static char sibling_maclib[MAXFILEPATH + sizeof("/maclib.rexx")];
+
+static void rxpp_sh_init_paths(void) {
+    char *dir = exepath();
+    if (dir && *dir) {
+        snprintf(sibling_rxpp, sizeof(sibling_rxpp), "%s/" RXPP_SH_TOOL_NAME, dir);
+        snprintf(sibling_maclib, sizeof(sibling_maclib), "%s/maclib.rexx", dir);
+    }
+    free(dir);
+}
+
 static const char *rxpp_sh_select_rxpp(void) {
     const char *rxpp_bin;
 
     rxpp_bin = getenv("RXPP_SH_RXPP");
     if (rxpp_bin && rxpp_bin[0]) return rxpp_bin;
-    if (rxpp_sh_file_is_executable(RXPP_SH_BUILD_RXPP)) return RXPP_SH_BUILD_RXPP;
+    if (rxpp_sh_file_is_executable(sibling_rxpp)) return sibling_rxpp;
     return "rxpp";
 }
 
@@ -1071,8 +1085,7 @@ static const char *rxpp_sh_select_maclib(void) {
 
     maclib_path = getenv("RXPP_SH_MACLIB");
     if (maclib_path && maclib_path[0]) return maclib_path;
-    if (rxpp_sh_file_is_readable(RXPP_SH_BUILD_MACLIB)) return RXPP_SH_BUILD_MACLIB;
-    if (rxpp_sh_file_is_readable(RXPP_SH_SOURCE_MACLIB)) return RXPP_SH_SOURCE_MACLIB;
+    if (rxpp_sh_file_is_readable(sibling_maclib)) return sibling_maclib;
     return "maclib.rexx";
 }
 
@@ -1226,6 +1239,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    rxpp_sh_init_paths();
     if (debug_mode) cb_log_init("rxpp-sh.log");
 
     rxpp_config =

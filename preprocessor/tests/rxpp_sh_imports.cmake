@@ -1,6 +1,6 @@
 # The editor indexes bytecode beside the parser for every new document.
-# These fixtures need the standard runtime and its exits. Keep the actual
-# RXPP executable and maclib lookup unchanged, including default lookup.
+# These fixtures need the standard runtime and its exits. The default-lookup
+# case also places its own RXPP executable and macro library beside the parser.
 get_filename_component(_bin "${RXPP_SH_BIN}" DIRECTORY)
 get_filename_component(_name "${RXPP_SH_BIN}" NAME)
 file(MAKE_DIRECTORY "${WORK}/parser")

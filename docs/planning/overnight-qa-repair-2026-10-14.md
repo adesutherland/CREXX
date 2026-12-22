@@ -23,6 +23,12 @@ Use the last verified inputs for rollback. A failed candidate cannot replace
 an approved seed. Keep the last good snapshot until its replacement passes
 the delivery checks. A package hit alone proves neither execution nor reuse.
 
+M2 relocation covers the parser-enabled `rxpp-sh` executable. Discover its
+companion tools relative to the running executable after checking the existing
+environment overrides. The default-lookup test must resolve a macro unique to
+the relocated copy, map its diagnostic and leave the original install alone.
+Check that a change of build directory alone requires no recompilation.
+
 ## 21 December 2026 — selective build and delivery
 
 Adrian approved the revised pipeline for Linux x64, both Mac architectures

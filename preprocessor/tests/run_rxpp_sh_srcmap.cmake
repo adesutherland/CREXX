@@ -24,7 +24,18 @@ endif()
 file(MAKE_DIRECTORY "${WORK}")
 include("${CMAKE_CURRENT_LIST_DIR}/rxpp_sh_imports.cmake")
 set(input_file "${WORK}/rxpp_sh_srcmap.rxpp")
-file(WRITE "${input_file}" "say SQUARE(totl + 1)\n")
+set(macro_name SQUARE)
+if(NOT RXPP_SH_USE_ENV)
+    # An equal-length name keeps the diagnostic span fixed and distinguishes
+    # the relocated library from the one in the original build directory.
+    unset(ENV{RXPP_SH_RXPP})
+    unset(ENV{RXPP_SH_MACLIB})
+    get_filename_component(rxpp_name "${RXPP_BIN}" NAME)
+    file(COPY_FILE "${RXPP_BIN}" "${WORK}/parser/${rxpp_name}" ONLY_IF_DIFFERENT)
+    set(macro_name SQHERE)
+    file(WRITE "${WORK}/parser/maclib.rexx" "##define ${macro_name}(x) {x*x}\n")
+endif()
+file(WRITE "${input_file}" "say ${macro_name}(totl + 1)\n")
 
 if(RXPP_SH_USE_ENV)
     execute_process(
