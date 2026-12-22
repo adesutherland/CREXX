@@ -1,0 +1,274 @@
+name: Portable RXBIN Producer Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Optional exact commit or branch to benchmark (defaults to current ref)
+        type: string
+        default: ''
+      use_seeds:
+        description: Require verified bootstrap-tools and bootstrap-library packages on both hosts
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      source_ref:
+        description: Optional exact commit or branch to benchmark
+        type: string
+        default: ''
+      use_seeds:
+        description: Require verified bootstrap-tools and bootstrap-library packages on both hosts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+  attestations: read
+
+jobs:
+  inputs:
+    name: Pin shared commit and Unix parser revision
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+      parser: ${{ steps.pin.outputs.parser }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          ref: ${{ inputs.source_ref || github.sha }}
+      - name: Resolve exact source commit and Unix parser SHA
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          parser=$(git ls-remote https://github.com/adesutherland/DSL-Syntax-Highlighter.git refs/heads/develop | cut -f1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$parser" =~ ^[0-9a-f]{40}$ ]]
+          {
+            echo "commit=$commit"
+            echo "parser=$parser"
+          } >> "$GITHUB_OUTPUT"
+
+  produce:
+    name: Portable benchmark ${{ matrix.profile }}
+    needs: inputs
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {profile: linux-x86_64, os: ubuntu-24.04}
+          - {profile: macos-arm64, os: macos-15}
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.profile }}
+      CREXX_QA_DSL_REVISION: ${{ needs.inputs.outputs.parser }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          persist-credentials: false
+          ref: ${{ needs.inputs.outputs.commit }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Select the production LLVM toolchain
+        id: llvm
+        shell: bash
+        run: |
+          set -euo pipefail
+          t0=$(node -p 'Date.now()')
+          if [ "$RUNNER_OS" = Linux ]; then
+            llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
+          else
+            llvm_dir=$(bash scripts/ci-macos-llvm.sh macos-arm64)
+          fi
+          echo "dir=$llvm_dir" >> "$GITHUB_OUTPUT"
+          echo "seconds=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "$t0")" >> "$GITHUB_OUTPUT"
+
+      - name: Start seed restore timer
+        id: seeds
+        if: inputs.use_seeds
+        shell: bash
+        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/qa-prepare
+        id: prepare
+        if: inputs.use_seeds
+        with:
+          profile: ${{ matrix.profile }}
+          kind: bootstrap-tools bootstrap-library
+          token: ${{ github.token }}
+
+      - name: Measure seed restore duration
+        id: seed_time
+        shell: bash
+        env:
+          USE_SEEDS: ${{ inputs.use_seeds }}
+          SEED_T0: ${{ steps.seeds.outputs.t0 }}
+        run: |
+          set -euo pipefail
+          if [ "$USE_SEEDS" = "true" ] && [ -n "$SEED_T0" ]; then
+            secs=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "$SEED_T0")
+          else
+            secs=0
+          fi
+          echo "seconds=$secs" >> "$GITHUB_OUTPUT"
+
+      - name: Produce and verify portable RXBIN cohort (excluding installers, signing, books, and optional plugins)
+        id: bench
+        shell: bash
+        env:
+          QA_IMPORT: ${{ steps.prepare.outputs.path }}
+          USE_SEEDS: ${{ inputs.use_seeds }}
+          LLVM_DIR: ${{ steps.llvm.outputs.dir }}
+        run: |
+          set -euo pipefail
+          args=(produce --build "$RUNNER_TEMP/portable-build" --output "$RUNNER_TEMP/qa-portable" \
+            --receipt "$RUNNER_TEMP/receipt-${{ matrix.profile }}.json" \
+            --profile "${{ matrix.profile }}" \
+            --commit "${{ needs.inputs.outputs.commit }}" \
+            --dsl-tag "${{ needs.inputs.outputs.parser }}" \
+            --llvm-dir "$LLVM_DIR" \
+            --llvm-setup-seconds "${{ steps.llvm.outputs.seconds }}" \
+            --seed-restore-seconds "${{ steps.seed_time.outputs.seconds }}")
+          if [ "$USE_SEEDS" = true ]; then
+            if [ ! -f "$QA_IMPORT/bootstrap-tools/bootstrap.manifest" ] || [ ! -f "$QA_IMPORT/bootstrap-library/stage0/bin/library.rxbin" ]; then
+              echo "Both seed packages are required. Use the unseeded benchmark for a source comparison." >&2
+              exit 1
+            fi
+            args+=(--qa-import "$QA_IMPORT")
+          fi
+          node scripts/qa-portable-benchmark.cjs "${args[@]}"
+
+      - name: Start upload transfer timer
+        id: up_start
+        shell: bash
+        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload portable RXBIN payload
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-benchmark-payload-${{ matrix.profile }}
+          path: ${{ runner.temp }}/qa-portable
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Record upload transfer timing and upload host receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          up_secs=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.up_start.outputs.t0 }}")
+          node -e '
+            const fs = require("node:fs");
+            const p = process.argv[1];
+            const r = JSON.parse(fs.readFileSync(p, "utf8"));
+            r.timings.uploadTransferSeconds = Number(process.argv[2]);
+            fs.writeFileSync(p, JSON.stringify(r, null, 2) + "\n");
+          ' "$RUNNER_TEMP/receipt-${{ matrix.profile }}.json" "$up_secs"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portable-benchmark-receipt-${{ matrix.profile }}
+          path: ${{ runner.temp }}/receipt-${{ matrix.profile }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    name: Compare Linux x64 vs Apple silicon portable producer receipts
+    needs: [inputs, produce]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: ${{ needs.inputs.outputs.commit }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Prepare the common native receiver outside the timed comparison
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -G Ninja -B "$RUNNER_TEMP/receiver" -DCMAKE_BUILD_TYPE=Release \
+            -DCREXX_ENABLE_JIT=OFF -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF
+          cmake --build "$RUNNER_TEMP/receiver" --target rxbvm rxtvm fs rxpa-contract llrxascataloggen --parallel 4
+
+      - name: Start Linux payload download timer
+        id: dl_linux_t0
+        shell: bash
+        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: portable-benchmark-payload-linux-x86_64
+          path: ${{ runner.temp }}/dl-linux
+
+      - name: Record Linux download and start macOS download timer
+        id: dl_mac_t0
+        shell: bash
+        run: |
+          {
+            echo "linux_dl=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.dl_linux_t0.outputs.t0 }}")"
+            echo "t0=$(node -p 'Date.now()')"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: portable-benchmark-payload-macos-arm64
+          path: ${{ runner.temp }}/dl-macos
+
+      - name: Stop macOS payload download timer
+        id: dl_mac
+        shell: bash
+        run: echo "seconds=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.dl_mac_t0.outputs.t0 }}")" >> "$GITHUB_OUTPUT"
+
+      - name: Download both producer receipts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: portable-benchmark-receipt-*
+          path: ${{ runner.temp }}/receipts
+          merge-multiple: true
+
+      - name: Compare queue, transfer, build, and byte/contract parity while holding linux-x86_64 default
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mac_dl="${{ steps.dl_mac.outputs.seconds }}"
+          linux_dl="${{ steps.dl_mac_t0.outputs.linux_dl }}"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/jobs-api.json"
+          node -e '
+            const fs = require("node:fs");
+            fs.writeFileSync(process.argv[1], JSON.stringify({
+              "linux-x86_64": {downloadSeconds: parseFloat(process.argv[2])},
+              "macos-arm64": {downloadSeconds: parseFloat(process.argv[3])}
+            }, null, 2) + "\n");
+          ' "$RUNNER_TEMP/transfer.json" "$linux_dl" "$mac_dl"
+
+          node scripts/qa-portable-benchmark.cjs compare \
+            --commit "${{ needs.inputs.outputs.commit }}" --dsl-tag "${{ needs.inputs.outputs.parser }}" \
+            --receiver "$RUNNER_TEMP/receiver" \
+            --linux-payload "$RUNNER_TEMP/dl-linux" --macos-payload "$RUNNER_TEMP/dl-macos" \
+            --linux "$RUNNER_TEMP/receipts/receipt-linux-x86_64.json" \
+            --macos "$RUNNER_TEMP/receipts/receipt-macos-arm64.json" \
+            --transfer-json "$RUNNER_TEMP/transfer.json" \
+            --jobs-json "$RUNNER_TEMP/jobs-api.json" \
+            --output "$RUNNER_TEMP/portable-benchmark-comparison.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portable-benchmark-comparison
+          path: ${{ runner.temp }}/portable-benchmark-comparison.json
+          if-no-files-found: error
+          retention-days: 30

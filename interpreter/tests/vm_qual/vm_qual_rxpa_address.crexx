@@ -1,0 +1,14 @@
+options levelb
+namespace vm_qual_rxpa_address
+import rxfnsb
+import rxfs
+import rxhash
+
+main: procedure = .int
+  state = rxhash..sha256init()
+  state = rxhash..sha256update(state, "abc" as .binary)
+  abc_sha = lower(rxhash..sha256finalhex(state))
+  has_lib = rxfs..isfile("library.rxbin")
+  missing_file = rxfs..isfile("definitely-absent-vm-qual-file.rxbin")
+  say "VM_QUAL_RXPA|sha256_abc=" || abc_sha || "|has_lib=" || has_lib || "|missing=" || missing_file
+  return 0

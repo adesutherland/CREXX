@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "suite": "vm-qual-rxbin-v1",
+  "oraclePolicy": "handwritten-independent-contract-expectations",
+  "forbiddenDiagnosticPatterns": [
+    "ERROR: AddressSanitizer:",
+    "ERROR: LeakSanitizer:",
+    "SUMMARY: AddressSanitizer:",
+    "SUMMARY: LeakSanitizer:",
+    "AddressSanitizer:DEADLYSIGNAL",
+    "PANIC:"
+  ],
+  "cases": [
+    {
+      "id": "opcodes_types_unlinked",
+      "category": "opcodes-types-references",
+      "mode": "unlinked",
+      "entry": "vm_qual_opcodes_types.rxbin",
+      "modules": ["library.rxbin"],
+      "plugins": [],
+      "exitCode": 0,
+      "stdout": "VM_QUAL_OPCODES|int=5050|float=50.25|dec=3000000000000000000000000000003:34|restored=18|str=BETA|arr=68|ref=47:7:47|obj=box=42\n",
+      "stderr": ""
+    },
+    {
+      "id": "opcodes_types_linked",
+      "category": "opcodes-types-references",
+      "mode": "linked",
+      "entry": "vm_qual_opcodes_types-linked.rxbin",
+      "modules": [],
+      "plugins": [],
+      "forgeEligible": true,
+      "exitCode": 0,
+      "stdout": "VM_QUAL_OPCODES|int=5050|float=50.25|dec=3000000000000000000000000000003:34|restored=18|str=BETA|arr=68|ref=47:7:47|obj=box=42\n",
+      "stderr": ""
+    },
+    {
+      "id": "memory_lifetime_linked",
+      "category": "long-lived-memory-recycler-endlife",
+      "mode": "linked",
+      "entry": "vm_qual_memory_lifetime-linked.rxbin",
+      "modules": [],
+      "plugins": [],
+      "exitCode": 0,
+      "stdout": "VM_QUAL_MEMORY|iters=1200|tally=730293|last=1209|clean=1\n",
+      "stderr": ""
+    },
+    {
+      "id": "signals_unwind_linked",
+      "category": "signals-unwind-numeric-restore",
+      "mode": "linked",
+      "entry": "vm_qual_signals_unwind-linked.rxbin",
+      "modules": [],
+      "plugins": [],
+      "exitCode": 0,
+      "stdout": "VM_QUAL_SIGNALS|before=18|caught=1:15:15|normal=0:1015:15|after=18\n",
+      "stderr": ""
+    },
+    {
+      "id": "rxpa_providers_unlinked",
+      "category": "rxpa-native-providers",
+      "mode": "unlinked",
+      "entry": "vm_qual_rxpa_address.rxbin",
+      "modules": ["library.rxbin"],
+      "plugins": ["rxfs", "rx_hash"],
+      "exitCode": 0,
+      "stdout": "VM_QUAL_RXPA|sha256_abc=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad|has_lib=1|missing=0\n",
+      "stderr": ""
+    },
+    {
+      "id": "saa_private_context_isolation",
+      "category": "saa-context-isolation",
+      "mode": "unlinked",
+      "entry": "test_context_output.rxbin",
+      "modules": ["library.rxbin"],
+      "plugins": [],
+      "exitCode": 0,
+      "stdout": "SAA_PRIVATE\n",
+      "stderr": "SAA_ERROR_PRIVATE"
+    },
+    {
+      "id": "module_initializer_lineage",
+      "category": "initializer-lineage",
+      "mode": "unlinked",
+      "entry": "test_initializer_lineage.rxbin",
+      "modules": [],
+      "plugins": [],
+      "exitCode": 0,
+      "stdout": "probe",
+      "stderr": ""
+    }
+  ]
+}

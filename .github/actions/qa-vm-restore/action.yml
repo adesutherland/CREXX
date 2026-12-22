@@ -1,0 +1,40 @@
+name: Restore VM qualification bytecode
+description: Accept a shared suite only from a qualified develop build
+inputs:
+  token:
+    required: true
+    description: Read token for the build attestation
+outputs:
+  receipt:
+    description: Trusted receipt digest on a hit
+    value: ${{ steps.verify.outputs.receipt }}
+  digest:
+    description: Expected digest of vm-qual-manifest.json on a hit
+    value: ${{ steps.verify.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: echo "key=$(node scripts/qa-vm-bundle.mjs key)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@v5
+      with:
+        path: qa-vm-bundle
+        key: crexx-vm-suite-v1-${{ steps.key.outputs.key }}
+        enableCrossOsArchive: true
+    - id: verify
+      if: steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        gh attestation verify qa-vm-bundle/receipt.json --repo "$GITHUB_REPOSITORY" \
+          --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop
+        receipt=$(node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync('qa-vm-bundle/receipt.json')).digest('hex'))")
+        digest=$(node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$receipt")
+        {
+          echo "receipt=$receipt"
+          echo "digest=$digest"
+        } >> "$GITHUB_OUTPUT"

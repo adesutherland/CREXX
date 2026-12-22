@@ -17,7 +17,7 @@ const config = build => jsonRead(join(build, F.CONFIG));
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const BROAD = new Set(['full', 'weekly', 'native', 'affected']);
 const COMPONENT = new Set(['daily', 'components']);
-const PROFILES = new Set([...BROAD, ...COMPONENT, 'rxvm']);
+const PROFILES = new Set([...BROAD, ...COMPONENT, 'rxvm', 'owners']);
 const policy = jsonRead(join(__dirname, 'sanitizer-memory-tests.json'));
 const MEMORY_TESTS = new Set(), MEMORY_REGRESSIONS = policy.regressions, MEMORY_REQUIRED = new Set(policy.required);
 check(policy.schema === 1, 'unsupported sanitizer membership policy');
@@ -52,8 +52,8 @@ function ctestInventory(args) {
 const discovery = build => ctestInventory(['--test-dir', build, '-LE', '^performance-measurement$']);
 function included(profile, build, pattern = '') {
     if (BROAD.has(profile)) return pattern;
-    const names = profileNames(build, profile);
-    if (pattern) {
+    const names = profileNames(build, profile, undefined, pattern);
+    if (pattern && profile !== 'owners') {
         const [, matched] = ctestInventory(['--test-dir', build, '-R', pattern]);
         for (const name of names) if (!matched.has(name)) names.delete(name);
     }
@@ -98,7 +98,7 @@ function resultIdentity(build) {
     return value;
 }
 
-function canonicalInput(build, profile, execution = env(EXECUTION), nativeOnly = false) {
+function canonicalInput(build, profile, execution = env(EXECUTION), nativeOnly = false, pattern = '') {
     const cfg = config(build);
     const source = cfg.CMAKE_HOME_DIRECTORY;
     const replacements = [[resolve(build), '<BUILD>'], [fs.realpathSync(build), '<BUILD>'],
@@ -128,6 +128,7 @@ function canonicalInput(build, profile, execution = env(EXECUTION), nativeOnly =
     else if (process.env.CREXX_QA_PACKAGE_DIGESTS) value.packages = JSON.parse(process.env.CREXX_QA_PACKAGE_DIGESTS);
     if (!nativeOnly) Object.assign(value, {profile: BROAD.has(profile) ? 'broad' : profile,
         preparation: preparationMode(cfg), source: F.sourceIdentity(source)});
+    if (!nativeOnly && profile === 'owners') value.owner_tests = sorted(ownerTests(pattern));
     return hash(canonical(value));
 }
 
@@ -153,6 +154,26 @@ function dailyPanels() {
     const setup = 'sanitizer_fixture_integrity';
     return {'rxvm-counts': new Set([setup, 'rxvm_dispatch_coverage']),
         'rxvm-runtime': new Set([setup, ...runtime]), components: minus(MEMORY_TESTS, runtime)};
+}
+// Only accept the planner's canonical literal alternatives. These name whole
+// owner panels before CTest adds setup and cleanup for their fixtures.
+function ownerTests(pattern = '') {
+    const allowed = dailyPanels().components;
+    const tokens = new Set(pattern.slice(2, -2).split('|'));
+    const names = new Set([...allowed].filter(name => tokens.has(escape(name))));
+    check(names.size && pattern === '^(' + sorted(names).map(escape).join('|') + ')$',
+        'owners requires exact anchored component names from qa-owner-asan.cjs');
+    const controls = policy.panels.assurance.tests;
+    check(names.size > controls.length && controls.every(test => names.has(test)),
+        'owners requires assurance controls and a native test panel');
+    for (const [id, panel] of Object.entries(policy.panels)) {
+        if (id === 'vm') continue; // Remaining non-runtime VM cases belong to the assembler.
+        const tests = id === 'assembler' ? [...panel.tests, ...policy.panels.vm.tests] : panel.tests;
+        const component = tests.filter(test => allowed.has(test));
+        if (component.some(test => names.has(test)))
+            check(component.every(test => names.has(test)), 'incomplete owner panel: ' + id);
+    }
+    return names;
 }
 function combined(counts, runtime, components) {
     const baseline = (components ?? runtime).identity;
@@ -199,11 +220,12 @@ const combinedVm = (counts, runtime) => combined(counts, runtime);
 
 const props = test => Object.fromEntries(test.properties.map(item => [item.name, item.value]));
 const list = value => typeof value === 'string' ? value.split(';').filter(Boolean) : value || [];
-function profileNames(build, profile, definitions = discovery(build)[0]) {
+function profileNames(build, profile, definitions = discovery(build)[0], pattern = '') {
     const properties = new Map(definitions.tests.map(test => [test.name, props(test)]));
     let kept = new Set(properties.keys());
     if (profile === 'daily') kept = new Set([...kept].filter(name => MEMORY_TESTS.has(name)));
     if (profile === 'components') kept = dailyPanels().components;
+    if (profile === 'owners') kept = ownerTests(pattern);
     if (profile === 'rxvm') kept = config(build).CREXX_VM_PROFILING === 'ON' ?
         new Set(['rxvm_dispatch_coverage']) : rxvmRuntimeTests();
     const missing = minus(kept, properties);
@@ -217,33 +239,67 @@ function profileNames(build, profile, definitions = discovery(build)[0]) {
         if (size === kept.size) return kept;
     }
 }
-function preparationPlan(build, profile) {
-    check(COMPONENT.has(profile) || profile === 'rxvm', 'selective preparation is reserved for runtime scopes');
+function preparationPlan(build, profile, pattern = '') {
+    check(COMPONENT.has(profile) || profile === 'rxvm' || profile === 'owners',
+        'selective preparation is reserved for runtime scopes');
     const [definitions] = discovery(build);
-    const selected = profileNames(build, profile, definitions);
+    const selected = profileNames(build, profile, definitions, pattern);
     const targets = new Map();
     for (const line of fs.readFileSync(join(build, 'qa-build-targets.tsv'), 'utf8').split(/\r?\n/).filter(Boolean)) {
         const [name, kind] = line.split('\t');
         check(kind && !targets.has(name), 'invalid or duplicate configured build target: ' + name);
         targets.set(name, kind);
     }
-    const required = new Set(['rxvm', 'rxbvm', 'rxtvm']);
+    const required = preparationTargets(profile, definitions, selected, targets, config(build));
+    return {profile, selected: sorted(selected), targets: sorted(required), configuration: F.identity(fs.realpathSync(build)),
+        ...(profile === 'owners' ? {pattern} : {})};
+}
+function preparationTargets(profile, definitions, selected, targets, cfg, execution = env(EXECUTION)) {
+    check(cfg.CREXX_QA_OWNERS !== 'ON' || profile === 'owners', 'owner-only tree cannot qualify other sanitizer profiles');
+    const required = new Set(profile === 'owners' ? [] : ['rxvm', 'rxbvm', 'rxtvm']);
+    const donor = profile === 'owners' && cfg.CREXX_QA_OWNERS === 'ON' && cfg.CREXX_BOOTSTRAP_DIR && !cfg.CREXX_QA_FIXTURE_TREE;
     for (const test of definitions.tests) {
         if (!selected.has(test.name)) continue;
         const p = props(test);
         const declared = list((profile === 'rxvm' ? p.CREXX_RXVM_PREP_TARGETS : p.CREXX_DAILY_PREP_TARGETS) ?? p.CREXX_PREP_TARGETS);
         check(declared.length || [true, 1, 'TRUE', 'ON', '1'].includes(p.CREXX_PREP_NONE),
             'selected tests have no declared prerequisite owner: ' + test.name);
-        for (const name of declared) required.add(name);
+        for (const name of declared) {
+            // A sealed launcher input is sufficient. Build the instrumented
+            // executable only on the receiver, including the two SAN-002 VMs.
+            if (donor && policy.panels.vm_regressions.tests.includes(test.name) && ['rxbvm', 'rxtvm'].includes(name)) continue;
+            if (donor && ['rxlink', 'rxas', 'rxdas'].includes(name)) required.add('ll' + name + '_bytecode');
+            else required.add(name);
+        }
     }
     if (COMPONENT.has(profile)) {
         for (const [name, kind] of targets) if (['MODULE_LIBRARY', 'SHARED_LIBRARY'].includes(kind)) required.add(name);
         for (const name of ['rxc', 'rxas', 'rxlink', 'crexx', 'library', 'classlib', 'rxfnsc', 'rxfnsg']) required.add(name);
+    } else if (profile === 'owners') {
+        check(required.size, 'empty native owner prerequisite plan');
+        if (donor) {
+            // A host command takes the place of a local producer in the
+            // ordinary graph. These panels also use the resulting bytecode
+            // inside other native tools on the instrumented side.
+            const needs = panel => policy.panels[panel].tests.some(name => selected.has(name));
+            const compiler = needs('compiler'), precomp = needs('native_precomp'), providers = needs('providers');
+            if (compiler || precomp || providers) required.add('rxc_b_bytecode');
+            if (compiler || providers) required.add('rxlanglib');
+            if (compiler || precomp) required.add('llrxas_bytecode').add('llrxlink_bytecode');
+            if (providers) required.add('classlib_native').add('rexxscript');
+        }
+        if (execution.CREXX_QA_PHASE === 'full')
+            check(cfg.CREXX_QA_FIXTURE_TREE && supported(cfg, execution),
+                'owners requires ASan with an ordinary fixture donor and supported leak settings');
+        // The ordinary seal hashes all three producers, including for a panel
+        // that only needs one. An installed bootstrap already supplies them.
+        if (!cfg.CREXX_QA_FIXTURE_TREE && !cfg.CREXX_BOOTSTRAP_DIR)
+            for (const name of ['rxc', 'rxas', 'rxlink']) required.add(name);
     } else check(!['rxc', 'rxas', 'rxlink', 'crexx'].some(name => required.has(name)), 'RXVM tests need the installed bootstrap host tools');
     for (const name of required) check(targets.has(name) && !['all', 'ALL', 'qa-prep', 'qa-prep-all'].includes(name),
         'invalid selected prerequisite targets: ' + name);
     check(selected.size, 'empty selected prerequisite plan');
-    return {profile, selected: sorted(selected), targets: sorted(required), configuration: F.identity(fs.realpathSync(build))};
+    return required;
 }
 
 function checkExecution(tests) {
@@ -252,11 +308,12 @@ function checkExecution(tests) {
     check(!blocked.length, 'unavailable or unsupported sanitizer test commands: ' +
         blocked.map(test => test.name).join(', '));
 }
-function inventory(build, profile, args, output, preparation) {
+function inventory(build, profile, args, output, preparation, pattern = '') {
+    check(config(build).CREXX_QA_OWNERS !== 'ON' || profile === 'owners', 'owner-only tree cannot qualify other sanitizer profiles');
     const [universeDefinitions, universe] = discovery(build);
     const [definitions, selected] = ctestInventory(args);
     check(selected.size, 'empty sanitizer selection');
-    if (process.env.CREXX_NATIVE_QA === 'ON') {
+    if (process.env.CREXX_NATIVE_QA === 'ON' || profile === 'owners') {
         checkExecution(definitions.tests);
         const limited = universeDefinitions.tests.filter(test => Number(props(test).TIMEOUT) > 0);
         check(!limited.length, 'positive CTest deadlines in sanitizer configuration: ' +
@@ -267,12 +324,16 @@ function inventory(build, profile, args, output, preparation) {
         check(!missing.size, 'required memory contracts are missing from discovery: ' + sorted(missing).join(', '));
     }
     const prepared = preparation ? jsonRead(preparation) : null;
-    if (preparation) check(equal(prepared, preparationPlan(build, profile)), 'selected prerequisite build does not match current inputs');
+    if (preparation) check(equal(prepared, preparationPlan(build, profile, pattern)), 'selected prerequisite build does not match current inputs');
+    const expected = sorted(profileNames(build, profile, universeDefinitions, pattern));
+    if (profile === 'owners') check(prepared && equal(expected, sorted(selected)) && equal(expected, prepared.selected),
+        'owner selection does not match the entire prepared panel');
     jsonWrite(output, {profile, universe: sorted(universe), selected: sorted(selected),
-        profile_selected: sorted(profileNames(build, profile, universeDefinitions)),
+        profile_selected: expected,
         affected_tests: COMPONENT.has(profile) ? parseAffected() : [], identity: resultIdentity(build),
         selected_definitions: definitions.tests, daily_preparation: prepared,
-        reusable_input_key: canonicalInput(build, profile), native_configuration_key: canonicalInput(build, 'full', undefined, true)});
+        reusable_input_key: canonicalInput(build, profile, undefined, false, pattern),
+        native_configuration_key: canonicalInput(build, 'full', undefined, true)});
     console.log(profile, 'selected', selected.size, 'of', universe.size, 'non-measurement CTests');
 }
 
@@ -341,6 +402,15 @@ function supported(cfg, execution) {
         !options.some(v => /^detect_leaks=/.test(v) && v !== 'detect_leaks=1'));
 }
 
+function checkOwnerReceipt(before, names, plan, audit, preparationDigest) {
+    check(audit.objects > 0 && audit.products > 0 && audit.required?.length &&
+        audit.preparation === preparationDigest, 'missing or inconsistent native owner audit');
+    check(supported(before.identity.configuration, before.identity.execution) &&
+        before.identity.preparation === 'external-ordinary-fixtures' && equal(before.daily_preparation, plan) &&
+        equal(before.profile_selected, plan.selected) && equal(sorted(names), plan.selected),
+        'incomplete or unsupported owner qualification');
+}
+
 function complete(build, selection, junit, output) {
     const before = jsonRead(selection);
     F.validate(build, true);
@@ -378,6 +448,15 @@ function complete(build, selection, junit, output) {
         before.vm_native_audit = jsonRead(join(build, '.qa-vm-native-audit.json'));
         if (scope === 'rxvm-counts') console.log(cases.find(c => c.name === 'rxvm_dispatch_coverage').text.trim());
     }
+    if (profile === 'owners') {
+        const plan = preparationPlan(build, profile, before.daily_preparation?.pattern);
+        const prepared = join(build, '.qa-owners-preparation.json');
+        const audit = jsonRead(join(build, '.qa-owners-native-audit.json'));
+        check(equal(jsonRead(prepared), plan), 'owner preparation changed during qualification');
+        checkOwnerReceipt(before, names, plan, audit, digest(prepared));
+        before.owner_native_audit = audit;
+        scope = 'owners';
+    }
     const key = hash(canonical({profile, identity: after, definitions: before.selected_definitions || []}));
     jsonWrite(output, {...before, identity: after, scope, complete: true, executed: names.size, qualified_input_identity: key});
     console.log('Qualified', scope, 'scope with', names.size, 'executed and', after.preparation);
@@ -399,16 +478,16 @@ function main() {
         const execution = {ASAN_OPTIONS: ['detect_leaks=' + (args.leaks === 'off' ? '0' : '1'), ...options].join(':'),
             LSAN_OPTIONS: process.env.LSAN_OPTIONS || '', CREXX_QA_BUILD_LEAKS: args['build-leaks'] || 'on',
             CREXX_QA_PHASE: 'full', CREXX_QA_AFFECTED_TESTS: JSON.stringify(parseAffected())};
-        console.log(canonicalInput(build, profile, execution, command === 'native-key'));
+        console.log(canonicalInput(build, profile, execution, command === 'native-key', args.regex));
     } else if (command === 'include') console.log(included(profile, build, args.regex));
     else if (command === 'decide')
         console.log(JSON.stringify(decide(args.event || 'manual', args.activated === 'on', Number(args.weekday || '1'), profile)));
     else if (command === 'prep') {
-        const value = preparationPlan(build, profile);
+        const value = preparationPlan(build, profile, args.regex);
         if (args['verify-plan']) check(equal(value, jsonRead(args['verify-plan'])), 'selected preparation inputs changed during build');
         jsonWrite(args.output, value);
         console.log('Selected', value.targets.length, 'targets for', value.selected.length, 'tests');
-    } else if (command === 'inventory') inventory(build, profile, extra, args.output, args['preparation-plan']);
+    } else if (command === 'inventory') inventory(build, profile, extra, args.output, args['preparation-plan'], args.regex);
     else if (command === 'complete') complete(build, args.selection, args.junit, args.output);
     else throw Error('unexpected policy command ' + command);
 }
@@ -418,4 +497,4 @@ if (require.main === module) {
 
 module.exports = {MEMORY_TESTS, MEMORY_REGRESSIONS, MEMORY_REQUIRED, parseAffected, decide, ctestInventory, included,
     resultIdentity, canonicalInput, rxvmRuntimeTests, dailyPanels, combinedDaily, combinedVm, profileNames, preparationPlan,
-    inventory, escape, complete, junitCases, supported, checkExecution};
+    ownerTests, preparationTargets, checkOwnerReceipt, inventory, escape, complete, junitCases, supported, checkExecution};

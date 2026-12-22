@@ -1064,6 +1064,8 @@ function canonicalizeCommand(ctx,rawCommand){
           toks=tokens.slice(sIdx+3)
         }
       }
+      if(toolBase(toks[0])==='rxforge' && toks.includes('--provider-path'))
+        toks=require('./qa-forge.cjs').providerArgs(toks,ctx.bootRoots)
       const rendered=toks.map(t=>/\s/.test(t)?'"'+t+'"':t).join(' ')
       return redir?rendered+' > '+(/\s/.test(redir)?'"'+redir+'"':redir):rendered
     }).join(' && ')
@@ -1906,7 +1908,7 @@ if(require.main===module){
   else throw Error('unknown operation')
 }
 module.exports={
-  inputPolicy,materialize,capture,graph,buildTargets,proveReuse,classifyEdge,analyzeCustomEdge,
+  inputPolicy,materialize,capture,graph,buildTargets,proveReuse,classifyEdge,analyzeCustomEdge,canonicalizeCommand,
   nativeRule,linkerRule,sideEffectErrors,linkerSideEffectErrors,bindings,
   slash,isWindowsPath,isAbsPath,normPath,joinPath,canonPath,relToBuild,
   unwrapCmd,hasUnsafeShellSyntax,tokenizeCommand,isNoopHook,toolBase,isOutput,stagingCmake

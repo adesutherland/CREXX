@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 # An ordinary donor is deliberately opt-in. Original/full builds retain every
 # instrumented producer invocation. Only audited callers use this helper.
 set(CREXX_QA_FIXTURE_TREE "" CACHE PATH "Prepared ordinary bytecode donor for runtime sanitizer QA")
+option(CREXX_QA_OWNERS "Prepare only the selected sanitizer owners with an installed bootstrap" OFF)
 set(CREXX_QA_PROVIDER_BYTECODE "" CACHE PATH "Verified product prefix for the sustained VM provider fixture")
 set(CREXX_QA_PROVIDER_SHA256 "")
 if(CREXX_QA_PROVIDER_BYTECODE)
@@ -185,6 +186,21 @@ function(crexx_add_fixture_command)
     # TARGET_FILE creates implicit native prerequisites in the original rule.
     # Retain those prerequisites even though the execution is now a copy.
     string(REGEX MATCHALL "\\$<TARGET_FILE:[A-Za-z0-9_.+-]+>" _tools "${ARGN}")
+    # In the dedicated owner build these are complete sealed inputs. Their
+    # original producers and import roots belong to the donor. The receiving
+    # tree still compiles and links the selected native launchers and VMs.
+    if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
+        list(GET _files 0 _primary)
+        if(_primary MATCHES "^tests/memory/[^/]+[.]rxbin$" OR
+           _primary MATCHES "^langtools/(rxlink|rxas|rxdas)/ll(rxlink|rxas|rxdas)-linked[.]rxbin$" OR
+           _primary STREQUAL "bin/library.rxbin")
+            set(_tools)
+            set(FIX_DEPENDS)
+        elseif(_primary MATCHES "^tests/san002_[^/]+[.]rxbin$" AND NOT CREXX_QA_PROVIDER_SHA256)
+            set(_tools)
+            set(FIX_DEPENDS library)
+        endif()
+    endif()
     # A focused VM build consumes these sealed, self-contained images.
     # Their original link/import prerequisites belong to the donor. The
     # instrumented harnesses link their own native providers independently.
@@ -289,6 +305,9 @@ function(crexx_finalize_qa_fixtures)
     file(GENERATE OUTPUT "${_native_inventory}" CONTENT "${_native_text}\n")
 
     set(_config "{}")
+    if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
+        string(JSON _config SET "${_config}" CREXX_QA_OWNERS "\"ON\"")
+    endif()
     set(CREXX_QA_LLVM_VERSION "")
     if(TARGET rxvm_jit_orc)
         get_directory_property(CREXX_QA_LLVM_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/interpreter"

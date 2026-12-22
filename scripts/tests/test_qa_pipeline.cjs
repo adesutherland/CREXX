@@ -15,6 +15,43 @@ const compilerInputs=require('../qa-compiler-inputs.cjs')
 const missing=require('../../tools/build-system/audit/check-missingdeps.cjs')
 const repo=path.resolve(__dirname,'../..')
 
+test('exact donors require a successful develop push of the checked out commit',()=>{
+  const {sourceRun}=require('../qa-reuse.cjs')
+  const sha='1'.repeat(40)
+  const run={id:123,head_sha:sha,path:'.github/workflows/build.yml',event:'push',head_branch:'develop',conclusion:'success'}
+  assert.equal(sourceRun('latest',sha,endpoint=>{
+    assert.equal(endpoint,'workflows/build.yml/runs?event=push&branch=develop&status=success&head_sha='+sha)
+    return {workflow_runs:[run]}
+  }),'123')
+  assert.equal(sourceRun('123',sha,endpoint=>{assert.equal(endpoint,'runs/123');return run}),'123')
+  for(const wrong of [{id:122},{head_sha:'2'.repeat(40)},{path:'different.yml'},
+      {event:'workflow_dispatch'},{head_branch:'master'},{conclusion:'failure'}])
+    assert.throws(()=>sourceRun('123',sha,()=>({...run,...wrong})),/unqualified/)
+  assert.throws(()=>sourceRun('latest',sha,()=>({workflow_runs:[]})),/unqualified/)
+  assert.throws(()=>sourceRun('123/attempts',sha,()=>assert.fail('unexpected API call')),/source_run/)
+})
+
+test('relocating the imported Forge provider preserves both cache keys and provider order',()=>{
+  const {canonicalizeCommand}=require('../qa-actions.cjs')
+  const {fingerprint,providerArgs}=require('../qa-forge.cjs')
+  function keys(root,paths) {
+    const ctx={hasCMakeTree:true,bootRoots:[root+'/host'],impRoots:[root],
+      buildRoots:['/build'],srcRoots:['/src']}
+    const args=['--provider-path',paths,'-o','/build/result.o']
+    const line='node /src/scripts/qa-forge.cjs /build '+root+
+      ' /build/bin/rxforge --provider-path "'+paths+'" -o /build/result.o'
+    return [canonicalizeCommand(ctx,line),fingerprint(args,'/build','host',__filename,root)]
+  }
+  const expected=keys('/first','/build/bin;/first/host/bin')
+  assert.deepEqual(keys('/next','/build/bin;/next/host/bin'),expected)
+  assert.match(expected[0],/<BUILD>\/bin;<HOST>\/bin/)
+  for(const paths of ['/next/host/bin;/build/bin','/build/bin;/next/host/bin/extra','/build/bin;/other/bin']){
+    keys('/next',paths).forEach((key,i)=>assert.notEqual(key,expected[i]))
+  }
+  assert.deepEqual(providerArgs(['--provider-path','D:/p;C:\\qa\\host\\bin','C:/qa/host/bin'],['C:/qa/host']),
+    ['--provider-path','D:/p;<HOST>/bin','C:/qa/host/bin'])
+})
+
 test('portable VM admission always executes without counting as generation',()=>{
   const {analyzeCustomEdge}=require('../qa-actions.cjs')
   const sha='a'.repeat(64),stamp='portable-'+sha+'.stamp'

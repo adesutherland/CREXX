@@ -110,7 +110,7 @@ function(_crexx_register_runtime_test)
 endfunction()
 
 function(crexx_add_rexx_opt_matrix)
-    set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES LIMIT_LINK_CONCURRENCY)
+    set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES LIMIT_LINK_CONCURRENCY HOST_LINKER)
     set(oneValueArgs NAME SOURCE WORKING_DIRECTORY TARGET_GROUP RUNNER COMPILER_TARGET ASSEMBLER_TARGET
             EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION)
     set(multiValueArgs DEPENDS IMPORT_PATHS RXC_ENV RXC_FLAGS RXAS_FLAGS RUNTIME_ARGS TEST_LABELS
@@ -119,6 +119,9 @@ function(crexx_add_rexx_opt_matrix)
 
     if(NOT CREXX_NAME OR NOT CREXX_SOURCE)
         message(FATAL_ERROR "crexx_add_rexx_opt_matrix requires NAME and SOURCE")
+    endif()
+    if(CREXX_HOST_LINKER)
+        set(CREXX_TEST_LINKER_TARGET crexx-host-rxlink)
     endif()
 
     if(NOT CREXX_WORKING_DIRECTORY)
@@ -214,7 +217,7 @@ function(crexx_add_rexx_opt_matrix)
         elseif(NOT "${CREXX_RUNNER}" MATCHES "^\\$<" AND TARGET ${CREXX_RUNNER})
             list(APPEND _crexx_prep_targets ${CREXX_RUNNER})
         endif()
-        if(CREXX_LINKED_ALL_MODES OR _crexx_mode STREQUAL "opt")
+        if(NOT CREXX_HOST_LINKER AND (CREXX_LINKED_ALL_MODES OR _crexx_mode STREQUAL "opt"))
             list(APPEND _crexx_prep_targets ${CREXX_TEST_LINKER_TARGET})
         endif()
         # A named test-family target is an executable fixture boundary, not

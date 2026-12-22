@@ -94,6 +94,30 @@ a failed instrumented build, use `node tools/sanitizer-policy.cjs include
 For the LLVM tree, `node tools/sanitizer-fixtures.cjs validate --artifacts
 --build-dir <instrumented-tree>` checks copied bytes against the sealed donor.
 
+The hosted VM-only check requires the same sealed bytecode that passed on
+all five receiving hosts. For a local replay add `--vm-suite DIR` and
+`--vm-suite-digest SHA256` to the command above. Use the expected digest
+of `vm-qual-manifest.json` from the verified publisher receipt. The runner
+checks the receiver's catalogue and providers and requires native execution
+evidence for JIT and Forge before it removes the instrumented trees.
+
+For a targeted native change, dispatch **Sanitizer QA** with
+`qualification=owner-only`. Supply comma-separated repository paths in
+`changed_files`, or use the diff from develop, falling back to the prior
+commit on develop itself. Inspect the planned owners and selected tests
+before interpreting results. The `owners` profile prepares the chosen tests
+and their fixture dependencies and checks those same cases at completion.
+VM and provider selections also run the VM pair. Pure Rexx or documentation
+changes alone need no instrumented compiler build. A focused result leaves
+the daily and release obligations in force.
+
+For a new native change, `owner-only` can prepare missing ordinary fixtures
+from source and export a local suite if the signed suite is absent. It never
+publishes those inputs. A bad receipt or incompatible restored fixture fails
+the check. For a published revision, set `source_run` to the matching
+successful develop push to use its parser revision. Only the strict
+`vm-only` run proves reuse without ordinary preparation.
+
 The RXVM run directory
 holds both trees and their logs. It defaults to a sibling of the ordinary build
 (`cmake-build-debug-asan-logs/` above). Keep any explicit `--log-root` outside

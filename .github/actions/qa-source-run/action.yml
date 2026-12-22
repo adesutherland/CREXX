@@ -1,0 +1,32 @@
+name: Resolve the qualified develop build
+description: Bind consumer packages to the parser revision used by this commit's successful push
+inputs:
+  run:
+    description: Successful push run ID or latest for the checked-out revision
+    required: true
+  token:
+    description: Read access to workflow runs and receipts
+    required: true
+outputs:
+  run:
+    description: Validated source run ID
+    value: ${{ steps.source.outputs.run }}
+runs:
+  using: composite
+  steps:
+    - id: source
+      shell: bash
+      env:
+        SOURCE_RUN: ${{ inputs.run }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: node scripts/qa-reuse.cjs resolve
+    - uses: actions/download-artifact@v8
+      with:
+        name: verified-${{ env.CREXX_QA_PROFILE }}
+        run-id: ${{ steps.source.outputs.run }}
+        github-token: ${{ inputs.token }}
+    - shell: bash
+      env:
+        SOURCE_RUN: ${{ steps.source.outputs.run }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: node scripts/qa-reuse.cjs select

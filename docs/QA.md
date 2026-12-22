@@ -355,6 +355,24 @@ as the product build. This keeps native launchers available during fixture
 preparation and test execution, even for an independent source build.
 Local builds opt out of package reuse by default.
 
+For a quick local edit, use the [developer presets](qa-bootstrap.md)
+with a verified tool prefix. Fetching is opt-in. To exercise the hosted
+selector, dispatch **Build CREXX** on the base lane with
+`risk_selection=true`. A manual run examines the selected commit against
+its first parent. The summary explains each selected platform and test.
+An unavailable or empty diff selects the full matrix. Use
+`legacy_full_matrix=true` to force it. Develop pushes retain every snapshot
+prerequisite including plugin checks, optimizer parity and release smoke.
+Keep selection opt-in until a clean build, a fresh replay and a leaf edit
+show the expected work on the relevant runners.
+
+The `qa-portable-benchmark` lane measures Linux x64 and Apple Silicon on
+the same source and parser revision. The unseeded comparison includes
+queueing, transfers and a common Linux consumer check. A standalone
+benchmark can require both verified bootstrap packages. Keep Linux as
+the producer until the measured comparison and cross-host checks support
+a change.
+
 After a successful develop publication, run the **Build CREXX** manual
 `qa-reuse` lane on the same revision with `source_run` set to the successful
 `develop` push run ID. It compares all package digests with the originating
@@ -375,9 +393,25 @@ must execute zero compilations, archive builds, links or bytecode generators.
 Report copies separately. Audit source headers from restored objects and
 run a consumer using the newly assembled prefix.
 
+Linux also exports the [VM qualification suite](../interpreter/tests/vm_qual/expected.json)
+once. All five hosts receive the same RXBIN images. They check local provider
+contracts and run the applicable concrete engines, JIT and Forge. The Linux
+job transfers its other packages before this step. After all five receivers
+pass, the publisher attests the suite receipt and saves a separate cache
+keyed by the portable inputs and the suite sources, including its oracle.
+Changing a suite case leaves the product packages reusable. Snapshot
+publication waits for the five hosts and the signed portable publication
+step. For an exact standalone **Portable RXBIN consumers** check, select
+the desired revision on develop. The workflow reads the Linux artifact
+and host parser receipts from the matching successful push. A compatible
+cache entry from an earlier commit is suitable only when the exact
+revision option is off.
+
 Run **Sanitizer QA** with
 `qualification=vm-only` and `daily_platform=both` for fresh native VM
-checks using the four prepared inputs. A missing package, reused test
+checks using the prepared inputs and the attested VM suite. Set `source_run`
+to the successful build run ID to retain its exact parser revision even
+if the upstream parser has advanced. A missing package, reused test
 result or ordinary producer build fails this proof. The
 [ASan guide](ai-context/CREXX_ASAN_TESTING.md) owns the remaining daily
 and release obligations.
