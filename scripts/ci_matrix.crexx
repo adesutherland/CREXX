@@ -8,7 +8,7 @@
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace ci_matrix expose classify_risk_file plan_risk_selection select_core_row_json run_release_matrix run_core_qa_matrix run_release_core_matrix run_risk_plan run_msvc_atomics_preflight
+namespace ci_matrix expose classify_risk_file plan_risk_selection select_core_row_json tokenize_msvc_argv run_release_matrix run_core_qa_matrix run_release_core_matrix run_risk_plan run_msvc_atomics_preflight
 import rxfnsb
 import rxjson
 import rxfs
@@ -1055,6 +1055,72 @@ count_occurrences: procedure = .int
   end
   return cnt
 
+tokenize_msvc_argv: procedure = .int
+  arg cmd = .string, expose out_exe = .string, expose out_args = .string[]
+  out_exe = ''
+  call arraydrop out_args
+  clen = length(cmd)
+  toks = .string[]
+  i = 1
+  ch = ''
+  in_q = 0
+  cur = ''
+  has_tok = 0
+  bs = 0
+  two = 2
+  half_bs = 0
+  odd_bs = 0
+  do while i <= clen
+    do while i <= clen & (substr(cmd, i, 1) == ' ' | substr(cmd, i, 1) == '09'x)
+      i = i + 1
+    end
+    if i > clen then leave
+    in_q = 0
+    cur = ''
+    has_tok = 0
+    bs = 0
+    do while i <= clen
+      ch = substr(cmd, i, 1)
+      if ch == '\' then do
+        bs = bs + 1
+        has_tok = 1
+        i = i + 1
+        iterate
+      end
+      if ch == '"' then do
+        has_tok = 1
+        half_bs = 0
+        if bs > 0 then assembler idiv half_bs,bs,two
+        odd_bs = bs - (half_bs * 2)
+        if half_bs > 0 then cur = cur || copies('\', half_bs)
+        if odd_bs = 1 then cur = cur || '"'
+        else in_q = 1 - in_q
+        bs = 0
+        i = i + 1
+        iterate
+      end
+      if in_q = 0 & (ch == ' ' | ch == '09'x) then do
+        if bs > 0 then cur = cur || copies('\', bs)
+        bs = 0
+        leave
+      end
+      if bs > 0 then cur = cur || copies('\', bs)
+      bs = 0
+      cur = cur || ch
+      has_tok = 1
+      i = i + 1
+    end
+    if bs > 0 then cur = cur || copies('\', bs)
+    if has_tok = 1 then call arrayappend toks, cur
+  end
+  if toks[0] = 0 then return 1
+  out_exe = toks[1]
+  j = .int
+  do j = 2 to toks[0]
+    call arrayappend out_args, toks[j]
+  end
+  return 0
+
 run_msvc_atomics_preflight: procedure = .int
   arg build_dir = .string, expose err_msg = .string
   err_msg = ''
@@ -1145,8 +1211,12 @@ run_msvc_atomics_preflight: procedure = .int
       act_cmd = iso_cmd
       if mode_s == 'negative' then act_cmd = changestr('/experimental:c11atomics', iso_cmd, '')
       log_p = qa_common..join_path(folder, i || '-' || mode_s || '.log')
-      cargs[1] = '/d'; cargs[2] = '/s'; cargs[3] = '/c'; cargs[4] = '"' || act_cmd || '"'
-      rc = qa_common..run_tool_capture('cmd.exe', cargs, sout, serr, row_dirs[i])
+      cl_exe = ''
+      if tokenize_msvc_argv(act_cmd, cl_exe, cargs) <> 0 | cl_exe == '' then do
+        err_msg = 'cannot tokenize MSVC command for target ' || i
+        return 1
+      end
+      rc = qa_common..run_tool_capture(cl_exe, cargs, sout, serr, row_dirs[i])
       combined_log = sout || serr
       ignored_w = qa_common..write_text_file(log_p, combined_log)
       passed = 0

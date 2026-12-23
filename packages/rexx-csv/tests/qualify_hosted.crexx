@@ -219,10 +219,10 @@ qualify_in_dir: procedure = .int
       expose out_oorexx_exe = .string, expose err_msg = .string
   err_msg = ''
   out_oorexx_exe = ''
-  prof = qa_plan..current_profile()
+  prof = qa_common..detect_local_profile()
   sys_name = ''
-  if prof == 'linux-x64' then sys_name = 'linux'
-  else if prof == 'windows-x64' | prof == 'windows-mingw' then sys_name = 'windows'
+  if prof == 'linux-x86_64' | prof == 'linux-x64' then sys_name = 'linux'
+  else if rxfs..windows() = 1 | prof == 'windows-msvc' | prof == 'windows-mingw' | prof == 'windows-x64' then sys_name = 'windows'
   else do
     err_msg = 'This bootstrap supports Linux/Windows x64 hosted runners only (got profile ' || prof || ')'
     return 1

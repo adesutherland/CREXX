@@ -586,7 +586,20 @@ main: procedure = .int
 
   /* =========================================================================
    * 6. Multi-chunk >16 MiB child stdout capture regression (_address_byte_start_drain)
+   *    + MSVC CommandLineToArgvW direct-cl.exe tokenizer check
    * ========================================================================= */
+  msvc_exe = ''; msvc_argv = .string[]
+  sample_msvc = '"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44\bin\Hostx64\x64\cl.exe" /nologo -DCREXX_VERSION=\"1.0.0\" -I"D:\a\CREXX\with spaces\\" /Fo"D:\a\_temp\build\atomics-preflight\1.obj" /c "D:\a\CREXX\test.c"'
+  if ci_matrix..tokenize_msvc_argv(sample_msvc, msvc_exe, msvc_argv) <> 0 | ,
+     msvc_exe \== 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Tools\MSVC\14.44\bin\Hostx64\x64\cl.exe' | ,
+     msvc_argv[0] <> 6 | ,
+     msvc_argv[2] \== '-DCREXX_VERSION="1.0.0"' | ,
+     msvc_argv[3] \== '-ID:\a\CREXX\with spaces\' | ,
+     msvc_argv[4] \== '/FoD:\a\_temp\build\atomics-preflight\1.obj' | ,
+     msvc_argv[6] \== 'D:\a\CREXX\test.c' then do
+    return fail_cleanup(tmp_phys, work, 'tokenize_msvc_argv MSVCRT parsing mismatch: exe=' || msvc_exe || ' argc=' || msvc_argv[0])
+  end
+
   chunk_p = qa_common..join_path(work, 'chunk1m.txt')
   row128 = copies('0123456789abcdef', 8) || '0a'x
   block64k = copies(row128, 512)
