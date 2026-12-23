@@ -539,7 +539,7 @@ function analyzeCustomEdge(build,edge,g=null){
     const stripped=stripProducerPrefix(base)
     // This exact admission runs the existing images on the receiving VMs.
     // Run it on every host. The separate "verify" path compiles a consumer.
-    if(!redir&&base==='node'&&inner.length===9&&joinPath(segCwd,inner[1]).endsWith('/scripts/qa-portable.mjs')&&
+    if(!redir&&(base==='node'||base==='crexx-qa')&&inner.length===9&&(joinPath(segCwd,inner[1]).endsWith('/scripts/qa-portable.mjs')||joinPath(segCwd,inner[1]).endsWith('/scripts/qa_portable.crexx'))&&
         inner[2]==='admit'&&inner[3]==='--input'&&inner[5]==='--digest'&&
         /^[0-9a-f]{64}$/.test(inner[6])&&inner[7]==='--build'&&
         canonPath(joinPath(segCwd,inner[8]),ci)===canonPath(effectiveBuild,ci)&&
@@ -738,11 +738,11 @@ function analyzeCustomEdge(build,edge,g=null){
       continue
     }
 
-    if(base==='node'){
+    if(base==='node'||base==='crexx-qa'){
       if(redir){hasProducer=true;cacheable=false;continue}
       const scriptIdx=inner.findIndex((t,i)=>i>0&&!t.startsWith('-'))
       const scriptAbs=scriptIdx>0?joinPath(segCwd,inner[scriptIdx]):''
-      if(scriptAbs.endsWith('/scripts/qa-forge.cjs')&&inner.length>=scriptIdx+5){
+      if((scriptAbs.endsWith('/scripts/qa-forge.cjs')||scriptAbs.endsWith('/scripts/qa_forge.crexx'))&&inner.length>=scriptIdx+5){
         if(!(build&&forgeCacheHit(inner,segCwd)))hasProducer=true
         const forgeTool=joinPath(segCwd,inner[scriptIdx+3])
         addReq(forgeTool)
@@ -1083,9 +1083,9 @@ function canonicalizeCommand(ctx,rawCommand){
     cmd=segments.map(({tokens,redir})=>{
       const base=toolBase(tokens[0])
       let toks=tokens
-      if(base==='node'){
+      if(base==='node'||base==='crexx-qa'){
         const sIdx=tokens.findIndex((t,i)=>i>0&&!t.startsWith('-'))
-        if(sIdx>0&&slash(tokens[sIdx]).endsWith('/scripts/qa-forge.cjs')&&tokens.length>=sIdx+5){
+        if(sIdx>0&&(slash(tokens[sIdx]).endsWith('/scripts/qa-forge.cjs')||slash(tokens[sIdx]).endsWith('/scripts/qa_forge.crexx'))&&tokens.length>=sIdx+5){
           toks=tokens.slice(sIdx+3)
         }
       }

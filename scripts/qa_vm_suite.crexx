@@ -1,0 +1,1265 @@
+/*
+ * Pure Level B Rexx implementation of the versioned, sealed, portable RXBIN
+ * VM qualification suite (`vm-qual-rxbin-v1`, Stage M4, `scripts/qa-vm-suite.cjs`).
+ *
+ * Built once by normal uninstrumented producers, scanned for `cReXx008` magic
+ * and zero embedded host build/source paths, bound to the handwritten oracle
+ * `interpreter/tests/vm_qual/expected.json`, and executed across concrete VMs
+ * (`rxbvm`/`rxtvm`, plus JIT and `rxforge` AOT where requested) with ZERO
+ * compiler, assembler, or linker invocations on the consumer.
+ */
+options levelb
+namespace qa_vm_suite expose load_handwritten_oracle scan_portable_rxbin export_suite inspect_suite verify_suite
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+json_bool: procedure = .string
+  arg flag = .int
+  if flag = 1 then return 'true'
+  return 'false'
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+required_suite_entries: procedure
+  arg expose out_entries = .string[]
+  call arraydrop out_entries
+  out_entries[1] = 'test_context_output.rxbin'
+  out_entries[2] = 'test_initializer_lineage.rxbin'
+  out_entries[3] = 'vm_qual_opcodes_types.rxbin'
+  out_entries[4] = 'vm_qual_opcodes_types-linked.rxbin'
+  out_entries[5] = 'vm_qual_memory_lifetime-linked.rxbin'
+  out_entries[6] = 'vm_qual_signals_unwind-linked.rxbin'
+  out_entries[7] = 'vm_qual_rxpa_address.rxbin'
+  return
+
+required_suite_files: procedure
+  arg expose out_files = .string[]
+  call required_suite_entries out_files
+  call arrayappend out_files, 'library.rxbin'
+  call qa_common..sort_strings out_files
+  return
+
+concrete_engines_for_profile: procedure = .int
+  arg prof = .string, expose out_engines = .string[], expose err_msg = .string
+  call arraydrop out_engines
+  err_msg = ''
+  if prof \== 'linux-x86_64' & prof \== 'macos-arm64' & prof \== 'macos-x86_64' & ,
+     prof \== 'windows-msvc' & prof \== 'windows-mingw' then do
+    err_msg = 'Unknown QA profile: ' || prof
+    return 1
+  end
+  det = qa_common..detect_local_profile()
+  ok = 0
+  if prof == 'linux-x86_64' & det == 'linux-x86_64' then ok = 1
+  else if prof == 'macos-arm64' & det == 'macos-arm64' then ok = 1
+  else if prof == 'macos-x86_64' & det == 'macos-x86_64' then ok = 1
+  else if (prof == 'windows-msvc' | prof == 'windows-mingw') & rxfs..windows() = 1 then ok = 1
+  if ok = 0 then do
+    err_msg = 'Profile ' || prof || ' incompatible with current little-endian host ' || det
+    return 1
+  end
+  call arrayappend out_engines, 'rxbvm'
+  if prof \== 'windows-msvc' then call arrayappend out_engines, 'rxtvm'
+  return 0
+
+is_int_string: procedure = .int
+  arg s = .string
+  v = strip(s)
+  if v == '' then return 0
+  if left(v, 1) == '-' | left(v, 1) == '+' then v = substr(v, 2)
+  if v == '' then return 0
+  if verify(v, '0123456789') <> 0 then return 0
+  return 1
+
+load_handwritten_oracle: procedure = .int
+  arg oracle_path = .string, expose out_doc = .rxjson..jsondocument, expose out_sha256 = .string, expose err_msg = .string
+  out_doc = .rxjson..jsondocument('{}')
+  out_sha256 = ''
+  err_msg = ''
+  if rxfs..pathkind(oracle_path) <> 1 then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+  raw = changestr('0d0a'x, qa_common..read_text_file(oracle_path), '0a'x)
+  out_doc = .rxjson..jsondocument(raw)
+  if out_doc.valid() <> 1 then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+  if out_doc.type('schema') \== 'number' | out_doc.get('schema') \== '1' | ,
+     out_doc.get('suite') \== 'vm-qual-rxbin-v1' | ,
+     out_doc.get('oraclePolicy') \== 'handwritten-independent-contract-expectations' then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+  cnode = out_doc.find('cases')
+  fnode = out_doc.find('forbiddenDiagnosticPatterns')
+  if cnode <= 0 | out_doc.node_type(cnode) \== 'array' | ,
+     fnode <= 0 | out_doc.node_type(fnode) \== 'array' then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+  fchildren = .int[]
+  if out_doc.children(fnode, fchildren) <= 0 then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+
+  req_e = .string[]
+  call required_suite_entries req_e
+  call qa_common..sort_strings req_e
+
+  cchildren = .int[]
+  ccnt = out_doc.children(cnode, cchildren)
+  if ccnt <> req_e[0] then do
+    err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+    return 1
+  end
+
+  got_entries = .string[]
+  got_ids = .string[]
+  i = .int; j = .int
+  tc = 0
+  cid = ''; cent = ''; cso = ''; cse = ''; cec = ''
+  mnode = 0; pnode = 0
+  mchildren = .int[]; mcnt = 0; mv = ''
+  do i = 1 to ccnt
+    tc = cchildren[i]
+    cid = ''; cent = ''; cso = ''; cse = ''; cec = ''
+    if out_doc.node_string(out_doc.member(tc, 'id'), cid) <> 0 | cid == '' then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+    if qa_common..array_contains(got_ids, cid) = 1 then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+    call arrayappend got_ids, cid
+
+    if out_doc.node_string(out_doc.member(tc, 'entry'), cent) <> 0 | cent == '' then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+    call arrayappend got_entries, cent
+
+    mnode = out_doc.member(tc, 'modules')
+    pnode = out_doc.member(tc, 'plugins')
+    if mnode <= 0 | out_doc.node_type(mnode) \== 'array' | ,
+       pnode <= 0 | out_doc.node_type(pnode) \== 'array' then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+    mcnt = out_doc.children(mnode, mchildren)
+    do j = 1 to mcnt
+      mv = ''
+      if out_doc.node_string(mchildren[j], mv) <> 0 | mv \== 'library.rxbin' then do
+        err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+        return 1
+      end
+    end
+
+    if out_doc.node_type(out_doc.member(tc, 'stdout')) \== 'string' | ,
+       out_doc.node_type(out_doc.member(tc, 'stderr')) \== 'string' | ,
+       out_doc.node_type(out_doc.member(tc, 'exitCode')) \== 'number' then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+    ignored_so = out_doc.node_string(out_doc.member(tc, 'stdout'), cso)
+    ignored_se = out_doc.node_string(out_doc.member(tc, 'stderr'), cse)
+    cec = out_doc.node_get(out_doc.member(tc, 'exitCode'))
+    if is_int_string(cec) <> 1 then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+  end
+
+  call qa_common..sort_strings got_entries
+  do i = 1 to req_e[0]
+    if got_entries[i] \== req_e[i] then do
+      err_msg = 'Malformed or unauthorized VM qualification oracle: ' || oracle_path
+      return 1
+    end
+  end
+
+  out_sha256 = rxhash..sha256hex(raw as .binary)
+  return 0
+
+find_plugin_path: procedure = .string
+  arg root_dir = .string, plugin_file = .string
+  c1 = qa_common..join_path(root_dir, 'bin/' || plugin_file)
+  if rxfs..isfile(c1) = 1 then return c1
+  c2 = qa_common..join_path(root_dir, 'bin/providers/' || plugin_file)
+  if rxfs..isfile(c2) = 1 then return c2
+  return ''
+
+assert_uninstrumented_producer: procedure = .int
+  arg prod_dir = .string, expose err_msg = .string
+  err_msg = ''
+  cfg_p = qa_common..join_path(prod_dir, 'qa-fixture-config.json')
+  if rxfs..isfile(cfg_p) <> 1 then return 0
+  doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_p))
+  if doc.valid() <> 1 then return 0
+  flags = doc.get('CMAKE_C_FLAGS') || ' ' || doc.get('CMAKE_CXX_FLAGS') || ' ' || ,
+    doc.get('CMAKE_C_FLAGS_RELEASE') || ' ' || doc.get('CMAKE_C_FLAGS_DEBUG')
+  if pos('-fsanitize=', flags) > 0 then do
+    err_msg = 'vm-qual-rxbin-v1 must be produced by normal uninstrumented producers, not an ASan tree'
+    return 1
+  end
+  return 0
+
+binary_contains_ascii: procedure = .int
+  arg hay_b = .binary, needle_s = .string
+  if needle_s == '' then return 0
+  needle_b = needle_s as .binary
+  hlen = 0; nlen = 0
+  assembler blen hlen,hay_b
+  assembler blen nlen,needle_b
+  if nlen = 0 | hlen < nlen then return 0
+  z0 = 0
+  first_b = 0
+  assembler getbyte first_b,needle_b,z0
+  limit = hlen - nlen
+  off = 0
+  hb = 0
+  j = 0
+  nb = 0
+  off_j = 0
+  matched = 0
+  do while off <= limit
+    assembler getbyte hb,hay_b,off
+    if hb = first_b then do
+      matched = 1
+      j = 1
+      do while j < nlen
+        off_j = off + j
+        assembler getbyte hb,hay_b,off_j
+        assembler getbyte nb,needle_b,j
+        if hb <> nb then do
+          matched = 0
+          leave
+        end
+        j = j + 1
+      end
+      if matched = 1 then return 1
+    end
+    off = off + 1
+  end
+  return 0
+
+scan_portable_rxbin: procedure = .int
+  arg file_path = .string, rel_name = .string, extra_forb = .string[], expose out_sha = .string, expose err_msg = .string
+  out_sha = ''
+  err_msg = ''
+  if rxfs..pathkind(file_path) <> 1 then do
+    err_msg = 'Portable VM suite member must be a regular non-symlink file: ' || rel_name
+    return 1
+  end
+  raw_b = readbinary(file_path)
+  blen = 0
+  assembler blen blen,raw_b
+  hdr_b = '' as .binary
+  z0 = 0; l8 = 8
+  if blen < 16 then do
+    err_msg = 'Invalid or incompatible RXBIN008 header in ' || rel_name
+    return 1
+  end
+  assembler bslice hdr_b,raw_b,z0,l8
+  if (hdr_b as .string) \== 'cReXx008' then do
+    err_msg = 'Invalid or incompatible RXBIN008 header in ' || rel_name
+    return 1
+  end
+
+  leaks = .string[]
+  leaks[1] = '/home/runner/'
+  leaks[2] = '/Users/'
+  leaks[3] = '/private/var/folders/'
+  leaks[4] = 'D:\a\'
+  leaks[5] = 'D:/a/'
+  leaks[6] = 'C:\Users\'
+  i = .int
+  do i = 1 to extra_forb[0]
+    if length(extra_forb[i]) >= 6 then call arrayappend leaks, extra_forb[i]
+  end
+  do i = 1 to leaks[0]
+    if binary_contains_ascii(raw_b, leaks[i]) = 1 then do
+      err_msg = 'Non-portable embedded host path (' || leaks[i] || ') detected in ' || rel_name
+      return 1
+    end
+  end
+
+  out_sha = rxhash..sha256hex(raw_b)
+  return 0
+
+run_suite_process: procedure = .int
+  arg full_exe = .string, cwd = .string, crexx_home = .string, env_extra = .string[], tool_args = .string[], ,
+      expose out_rc = .int, expose out_stdout = .string, expose out_stderr = .string
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargs = .string[]
+  cargs[1] = '-E'; cargs[2] = 'env'
+  cargs[3] = '--unset=RXCP_IMPORT_PATH'
+  cargs[4] = '--unset=RXCP_DEBUG'
+  cargs[5] = '--unset=CREXX_RXVM_JIT'
+  cargs[6] = '--unset=CREXX_RXVM_JIT_AUTO_STATS'
+  cargs[7] = '--unset=CREXX_RXVM_JIT_HOT_THRESHOLD'
+  cargs[8] = '--unset=CREXX_RXVM_JIT_ASYNC'
+  cargs[9] = '--unset=CREXX_RXVM_JIT_CACHE'
+  cargs[10] = 'CREXX_HOME=' || crexx_home
+  idx = 10
+  i = .int
+  do i = 1 to env_extra[0]
+    idx = idx + 1
+    cargs[idx] = env_extra[i]
+  end
+  idx = idx + 1
+  cargs[idx] = full_exe
+  do i = 1 to tool_args[0]
+    idx = idx + 1
+    cargs[idx] = tool_args[i]
+  end
+  out_rc = qa_common..run_tool_capture(cmake_bin, cargs, out_stdout, out_stderr, cwd)
+  return 0
+
+run_tool_checked: procedure = .int
+  arg bin_dir = .string, cwd = .string, crexx_home = .string, tool_name = .string, tool_args = .string[], env_extra = .string[], expose err_msg = .string
+  err_msg = ''
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  full_exe = qa_common..join_path(bin_dir, tool_name || ext)
+  rc = 0; sout = ''; serr = ''
+  ignored_r = run_suite_process(full_exe, cwd, crexx_home, env_extra, tool_args, rc, sout, serr)
+  if rc <> 0 then do
+    err_msg = tool_name || ' failed (' || rc || '): ' || sout || serr
+    return 1
+  end
+  return 0
+
+compute_suite_contracts: procedure = .int
+  arg cat_root = .string, contract_root = .string, plugin_root = .string, work_dir = .string, ,
+      expose out_cat = .string, expose out_rxfs = .string, expose out_rxhash = .string, expose err_msg = .string
+  out_cat = ''; out_rxfs = ''; out_rxhash = ''; err_msg = ''
+  empty_e = .string[]
+  cat_out = qa_common..join_path(work_dir, 'catalogue.crexx')
+  a = .string[]; a[1] = cat_out
+  if run_tool_checked(qa_common..join_path(cat_root, 'bin'), work_dir, work_dir, 'llrxascataloggen', a, empty_e, err_msg) <> 0 then return 1
+  out_cat = rxhash..sha256filehex(cat_out)
+
+  cbin = qa_common..join_path(contract_root, 'bin')
+  p_fs = find_plugin_path(plugin_root, 'rxfs.rxplugin')
+  if p_fs == '' then do
+    err_msg = 'Missing required native plugin rxfs.rxplugin under ' || plugin_root
+    return 1
+  end
+  fs_out = qa_common..join_path(work_dir, 'rxfs-contract.rxbin')
+  call arraydrop a
+  a[1] = '--rxbin'; a[2] = '--provider'; a[3] = 'rxfs'; a[4] = p_fs; a[5] = '-o'; a[6] = fs_out
+  if run_tool_checked(cbin, work_dir, work_dir, 'rxpa-contract', a, empty_e, err_msg) <> 0 then return 1
+  out_rxfs = rxhash..sha256filehex(fs_out)
+
+  p_hash = find_plugin_path(plugin_root, 'rx_hash.rxplugin')
+  if p_hash == '' then do
+    err_msg = 'Missing required native plugin rx_hash.rxplugin under ' || plugin_root
+    return 1
+  end
+  hash_out = qa_common..join_path(work_dir, 'rxhash-contract.rxbin')
+  a[3] = 'rxhash'; a[4] = p_hash; a[6] = hash_out
+  if run_tool_checked(cbin, work_dir, work_dir, 'rxpa-contract', a, empty_e, err_msg) <> 0 then return 1
+  out_rxhash = rxhash..sha256filehex(hash_out)
+  return 0
+
+strip_rxas_src_paths: procedure = .string
+  arg rxas_raw = .string
+  lines = .string[]
+  call qa_common..split_lines rxas_raw, lines
+  nl = '0a'x
+  out = ''
+  i = .int
+  ln = ''; tr = ''; q1 = 0; q2 = 0; inner = ''; sl1 = 0; sl2 = 0; last_sl = 0; bname = ''
+  do i = 1 to lines[0]
+    ln = lines[i]
+    tr = strip(ln, 'L')
+    if left(tr, 4) == '.src' & length(tr) > 6 then do
+      if substr(tr, 5, 1) == ' ' | substr(tr, 5, 1) == '09'x then do
+        q1 = pos('"', ln)
+        if q1 > 0 then q2 = pos('"', ln, q1 + 1)
+        else q2 = 0
+        if q1 > 0 & q2 > q1 then do
+          inner = substr(ln, q1 + 1, q2 - q1 - 1)
+          sl1 = lastpos('/', inner)
+          sl2 = lastpos('\', inner)
+          last_sl = sl1
+          if sl2 > last_sl then last_sl = sl2
+          if last_sl > 0 & last_sl < length(inner) then do
+            bname = substr(inner, last_sl + 1)
+            ln = left(ln, q1) || bname || substr(ln, q2)
+          end
+        end
+      end
+    end
+    if i = 1 then out = ln
+    else out = out || nl || ln
+  end
+  if right(rxas_raw, 1) == nl & right(out, 1) \== nl then out = out || nl
+  return out
+
+resolve_temp_parent: procedure = .string
+  t = strip(getenv('RUNNER_TEMP'))
+  if t == '' then t = strip(getenv('TMPDIR'))
+  if t == '' then t = strip(getenv('TEMP'))
+  if t == '' then t = strip(getenv('TMP'))
+  if t == '' then do
+    if rxfs..windows() = 1 then t = 'C:/Temp'
+    else t = '/tmp'
+  end
+  return qa_common..norm_path(t)
+
+inspect_suite: procedure = .int
+  arg suite_dir = .string, exp_digest = .string, oracle_path = .string, ,
+      expose out_manifest_doc = .rxjson..jsondocument, expose out_digest = .string, ,
+      expose out_oracle_doc = .rxjson..jsondocument, expose err_msg = .string
+  out_manifest_doc = .rxjson..jsondocument('{}')
+  out_oracle_doc = .rxjson..jsondocument('{}')
+  out_digest = ''
+  err_msg = ''
+
+  resolved_suite = qa_common..norm_path(rxfs..abspath(suite_dir))
+  if rxfs..pathkind(resolved_suite) <> 2 then do
+    err_msg = 'VM suite directory is missing or a symlink: ' || resolved_suite
+    return 1
+  end
+  mpath = qa_common..join_path(resolved_suite, 'vm-qual-manifest.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'Missing or symlinked vm-qual-manifest.json in ' || resolved_suite
+    return 1
+  end
+  act_dig = rxhash..sha256filehex(mpath)
+  if exp_digest \== '' & act_dig \== exp_digest then do
+    err_msg = 'Untrusted VM suite manifest digest: expected ' || exp_digest || ', got ' || act_dig
+    return 1
+  end
+  out_manifest_doc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+  if out_manifest_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON in ' || mpath
+    return 1
+  end
+  oracle_sha = ''
+  if load_handwritten_oracle(oracle_path, out_oracle_doc, oracle_sha, err_msg) <> 0 then return 1
+
+  if out_manifest_doc.type('schema') \== 'number' | out_manifest_doc.get('schema') \== '1' | ,
+     out_manifest_doc.get('suite') \== 'vm-qual-rxbin-v1' | out_manifest_doc.get('rxbin') \== '008' then do
+    err_msg = 'Incompatible VM suite schema/version in ' || mpath
+    return 1
+  end
+  if out_manifest_doc.get('oracleSha256') \== oracle_sha then do
+    err_msg = 'VM suite oracle mismatch: suite sealed for ' || out_manifest_doc.get('oracleSha256') || ', current handwritten oracle is ' || oracle_sha
+    return 1
+  end
+
+  req_files = .string[]
+  call required_suite_files req_files
+  fnode = out_manifest_doc.find('files')
+  fkeys = .string[]
+  fcnt = 0
+  if fnode > 0 & out_manifest_doc.node_type(fnode) == 'object' then fcnt = out_manifest_doc.members('files', fkeys)
+  call qa_common..sort_strings fkeys
+  i = .int
+  same_req = (fcnt = req_files[0])
+  if same_req = 1 then do
+    do i = 1 to fcnt
+      if fkeys[i] \== req_files[i] then same_req = 0
+    end
+  end
+  if same_req = 0 then do
+    err_msg = 'Incomplete or unexpected VM suite inventory'
+    return 1
+  end
+
+  cnode = out_manifest_doc.find('contracts')
+  ckeys = .string[]
+  ccnt = 0
+  if cnode > 0 & out_manifest_doc.node_type(cnode) == 'object' then ccnt = out_manifest_doc.members('contracts', ckeys)
+  call qa_common..sort_strings ckeys
+  if is_hex_len(out_manifest_doc.get('catalogue'), 64) <> 1 | ccnt <> 2 | ,
+     ckeys[1] \== 'rxfs' | ckeys[2] \== 'rxhash' | ,
+     is_hex_len(out_manifest_doc.get('contracts.rxfs'), 64) <> 1 | ,
+     is_hex_len(out_manifest_doc.get('contracts.rxhash'), 64) <> 1 then do
+    err_msg = 'Missing or invalid catalogue or RXPA contracts in VM suite manifest'
+    return 1
+  end
+
+  raw_disk = .string[]
+  dcnt = rxfs..listdir(resolved_suite, raw_disk)
+  disk_files = .string[]
+  do i = 1 to dcnt
+    if raw_disk[i] \== 'vm-qual-manifest.json' then call arrayappend disk_files, raw_disk[i]
+  end
+  call qa_common..sort_strings disk_files
+  if disk_files[0] <> fkeys[0] then do
+    err_msg = 'VM suite member mismatch'
+    return 1
+  end
+  do i = 1 to fkeys[0]
+    if disk_files[i] \== fkeys[i] then do
+      err_msg = 'VM suite member mismatch'
+      return 1
+    end
+  end
+
+  empty_forb = .string[]
+  act_sha = ''; exp_fsha = ''
+  do i = 1 to fkeys[0]
+    if length(fkeys[i]) <= 6 | right(fkeys[i], 6) \== '.rxbin' then do
+      err_msg = 'Forbidden non-RXBIN file in VM suite: ' || fkeys[i]
+      return 1
+    end
+    if scan_portable_rxbin(qa_common..join_path(resolved_suite, fkeys[i]), fkeys[i], empty_forb, act_sha, err_msg) <> 0 then return 1
+    exp_fsha = ''
+    ignored_fs = out_manifest_doc.node_string(out_manifest_doc.member(fnode, fkeys[i]), exp_fsha)
+    if act_sha \== exp_fsha then do
+      err_msg = 'Corrupt VM suite member ' || fkeys[i] || ': expected ' || exp_fsha || ', got ' || act_sha
+      return 1
+    end
+  end
+
+  out_digest = act_dig
+  return 0
+
+is_asan_build_tree: procedure = .int
+  arg build_dir = .string
+  cfg_p = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  doc = .rxjson..jsondocument('{}')
+  flags = ''
+  if rxfs..isfile(cfg_p) = 1 then do
+    doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_p))
+    if doc.valid() = 1 then do
+      flags = doc.get('CMAKE_C_FLAGS') || ' ' || doc.get('CMAKE_CXX_FLAGS') || ' ' || ,
+        doc.get('CMAKE_C_FLAGS_DEBUG') || ' ' || doc.get('CMAKE_EXE_LINKER_FLAGS')
+      if pos('-fsanitize=address', flags) > 0 then return 1
+    end
+  end
+  files = .string[]
+  files[1] = 'crexx_native_cflags'
+  files[2] = 'crexx_native_cflags_argv'
+  files[3] = 'crexx_native_ldflags'
+  files[4] = 'crexx_native_ldflags_argv'
+  i = .int
+  fp = ''
+  do i = 1 to 4
+    fp = qa_common..join_path(build_dir, 'bin/' || files[i])
+    if rxfs..isfile(fp) = 1 then do
+      if pos('-fsanitize=address', qa_common..read_text_file(fp)) > 0 then return 1
+    end
+  end
+  return 0
+
+has_jit_backend: procedure = .int
+  arg root_dir = .string
+  if root_dir == '' then return 0
+  cands = .string[]
+  cands[1] = 'librxvm_jit_orc.so'
+  cands[2] = 'rxvm_jit_orc.so'
+  cands[3] = 'librxvm_jit_orc.dylib'
+  cands[4] = 'librxvm_jit_orc.dll'
+  cands[5] = 'rxvm_jit_orc.dll'
+  i = .int
+  do i = 1 to 5
+    if rxfs..isfile(qa_common..join_path(root_dir, 'bin/' || cands[i])) = 1 then return 1
+  end
+  return 0
+
+has_receiver_vm_link_archives: procedure = .int
+  arg build_dir = .string
+  bdir = qa_common..join_path(build_dir, 'bin')
+  if rxfs..isfile(qa_common..join_path(bdir, 'librxvml.a')) = 1 & ,
+     rxfs..isfile(qa_common..join_path(bdir, 'librxpashim.a')) = 1 then return 1
+  if rxfs..isfile(qa_common..join_path(bdir, 'rxvml.lib')) = 1 & ,
+     rxfs..isfile(qa_common..join_path(bdir, 'rxpashim.lib')) = 1 then return 1
+  return 0
+
+is_pos_int_str: procedure = .int
+  arg s = .string
+  if s == '' | left(s, 1) == '0' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+lookup_stat_kv: procedure = .string
+  arg stats_line = .string, key_name = .string
+  wcnt = words(stats_line)
+  pref = key_name || '='
+  plen = length(pref)
+  i = .int
+  w = ''
+  do i = 1 to wcnt
+    w = word(stats_line, i)
+    if left(w, plen) == pref then return substr(w, plen + 1)
+  end
+  return ''
+
+check_case_execution: procedure = .int
+  arg act_rc = .int, raw_stdout = .string, raw_stderr = .string, ,
+      case_id = .string, exp_rc = .int, exp_stdout = .string, exp_stderr = .string, ,
+      forbidden = .string[], label = .string, mode = .string, ,
+      expose out_evidence_json = .string, expose err_msg = .string
+  out_evidence_json = 'null'
+  err_msg = ''
+  sout = changestr('0d0a'x, raw_stdout, '0a'x)
+  serr = changestr('0d0a'x, raw_stderr, '0a'x)
+  i = .int
+  do i = 1 to forbidden[0]
+    if pos(forbidden[i], sout) > 0 | pos(forbidden[i], serr) > 0 then do
+      err_msg = "Forbidden diagnostic '" || forbidden[i] || "' on " || label || ' case ' || case_id || ': ' || left(serr, 600)
+      return 1
+    end
+  end
+
+  nl = '0a'x
+  marker = '[rxvm_jit_auto] '
+  m_pos = 0
+  nl_pos = 0
+  s_body = ''
+  s_full = ''
+  v_rc = ''; v_fb = ''; v_pr = ''; v_ba = ''; v_aot = ''
+  entered = 0
+  proc_v = ''
+  if mode \== '' then do
+    if left(serr, 16) == marker then m_pos = 1
+    else do
+      m_pos = pos(nl || marker, serr)
+      if m_pos > 0 then m_pos = m_pos + 1
+    end
+    if m_pos > 0 then nl_pos = pos(nl, serr, m_pos + 16)
+    if m_pos = 0 | nl_pos = 0 then do
+      err_msg = 'No ' || mode || ' execution statistics on ' || label || ' case ' || case_id || ': ' || left(serr, 600)
+      return 1
+    end
+    s_body = substr(serr, m_pos + 16, nl_pos - (m_pos + 16))
+    s_full = substr(serr, m_pos, nl_pos - m_pos + 1)
+    v_rc = lookup_stat_kv(s_body, 'root_calls')
+    v_fb = lookup_stat_kv(s_body, 'failed_batches')
+    v_pr = lookup_stat_kv(s_body, 'procs')
+    v_ba = lookup_stat_kv(s_body, 'batches')
+    v_aot = lookup_stat_kv(s_body, 'aot_procs')
+    if mode == 'JIT' then do
+      entered = (is_pos_int_str(v_rc) = 1 & v_fb == '0' & is_pos_int_str(v_pr) = 1 & is_pos_int_str(v_ba) = 1 & v_aot == '0')
+      proc_v = v_pr
+    end
+    else do
+      entered = (is_pos_int_str(v_rc) = 1 & v_fb == '0' & is_pos_int_str(v_aot) = 1 & v_ba == '0')
+      proc_v = v_aot
+    end
+    if entered = 0 then do
+      err_msg = 'No successful ' || mode || ' native entry on ' || label || ' case ' || case_id || ': ' || s_body
+      return 1
+    end
+    out_evidence_json = '{"case":' || qa_plan..json_quote_ecma(case_id) || ,
+      ',"rootCalls":' || v_rc || ',"procedures":' || proc_v || ',"batches":' || v_ba || '}'
+    serr = left(serr, m_pos - 1) || substr(serr, m_pos + length(s_full))
+  end
+
+  if act_rc <> exp_rc | sout \== exp_stdout | serr \== exp_stderr then do
+    err_msg = 'Oracle mismatch on ' || label || ' case ' || case_id || ': status=' || act_rc || ,
+      ' (expected ' || exp_rc || '), stdout=' || qa_plan..json_quote_ecma(left(sout, 300)) || ,
+      ' (expected ' || qa_plan..json_quote_ecma(exp_stdout) || '), stderr=' || ,
+      qa_plan..json_quote_ecma(left(serr, 300)) || ' (expected ' || qa_plan..json_quote_ecma(exp_stderr) || ')'
+    return 1
+  end
+  return 0
+
+verify_suite: procedure = .int
+  arg suite_dir = .string, build_dir = .string, contract_tools_dir = .string, exp_digest = .string, ,
+      oracle_path = .string, prof = .string, test_jit = .int, test_forge = .int, ,
+      expose out_result_json = .string, expose out_summary_json = .string, expose err_msg = .string
+  out_result_json = ''; out_summary_json = ''; err_msg = ''
+  if exp_digest == '' then do
+    err_msg = 'VM suite verification requires the expected manifest digest'
+    return 1
+  end
+
+  mdoc = .rxjson..jsondocument('{}')
+  odoc = .rxjson..jsondocument('{}')
+  ver_dig = ''
+  if inspect_suite(suite_dir, exp_digest, oracle_path, mdoc, ver_dig, odoc, err_msg) <> 0 then return 1
+
+  res_build = qa_common..physical_dir_path(build_dir)
+  engines = .string[]
+  if concrete_engines_for_profile(prof, engines, err_msg) <> 0 then return 1
+
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  vm_shas = .string[]
+  i = .int
+  vp = ''; vs = ''
+  do i = 1 to engines[0]
+    vp = qa_common..join_path(res_build, 'bin/' || engines[i] || ext)
+    if rxfs..isfile(vp) <> 1 then do
+      err_msg = 'Missing concrete VM binary ' || vp
+      return 1
+    end
+    vs = rxhash..sha256filehex(vp)
+    if qa_common..array_contains(vm_shas, vs) = 1 then do
+      err_msg = 'Expected distinct concrete VM binaries in ' || res_build
+      return 1
+    end
+    call arrayappend vm_shas, vs
+  end
+
+  jit_avail = has_jit_backend(res_build)
+  cchildren = .int[]
+  ccnt = odoc.children(odoc.find('cases'), cchildren)
+  native_tc = 0
+  fe_s = ''; fm_s = ''
+  ignored_1 = 0; ignored_2 = 0
+  do i = 1 to ccnt
+    fe_s = odoc.node_get(odoc.member(cchildren[i], 'forgeEligible'))
+    fm_s = ''
+    ignored_2 = odoc.node_string(odoc.member(cchildren[i], 'mode'), fm_s)
+    if fe_s == 'true' & fm_s == 'linked' then do
+      native_tc = cchildren[i]
+      leave
+    end
+  end
+  if test_jit = 1 | test_forge = 1 then do
+    if jit_avail = 0 then do
+      err_msg = 'Missing required receiver rxvm_jit_orc backend'
+      return 1
+    end
+    if native_tc <= 0 then do
+      err_msg = 'Missing linked VM suite workload for JIT or Forge'
+      return 1
+    end
+  end
+
+  recv_asan = is_asan_build_tree(res_build)
+  fallback_tools = ''
+  if recv_asan = 0 & contract_tools_dir \== '' then fallback_tools = qa_common..physical_dir_path(contract_tools_dir)
+  if recv_asan = 1 then do
+    if find_plugin_path(res_build, 'rxfs.rxplugin') == '' then do
+      err_msg = 'ASan receiver build ' || res_build || ' is missing instrumented rxfs.rxplugin (normal plugin substitution is forbidden)'
+      return 1
+    end
+    if find_plugin_path(res_build, 'rx_hash.rxplugin') == '' then do
+      err_msg = 'ASan receiver build ' || res_build || ' is missing instrumented rx_hash.rxplugin (normal plugin substitution is forbidden)'
+      return 1
+    end
+    if rxfs..isfile(qa_common..join_path(res_build, 'bin/llrxascataloggen' || ext)) <> 1 then do
+      err_msg = 'ASan receiver build ' || res_build || ' is missing instrumented llrxascataloggen'
+      return 1
+    end
+    if rxfs..isfile(qa_common..join_path(res_build, 'bin/rxpa-contract' || ext)) <> 1 then do
+      err_msg = 'ASan receiver build ' || res_build || ' is missing instrumented rxpa-contract'
+      return 1
+    end
+  end
+
+  cat_root = ''
+  if rxfs..isfile(qa_common..join_path(res_build, 'bin/llrxascataloggen' || ext)) = 1 then cat_root = res_build
+  else if fallback_tools \== '' then do
+    if rxfs..isfile(qa_common..join_path(fallback_tools, 'bin/llrxascataloggen' || ext)) = 1 then cat_root = fallback_tools
+  end
+  con_root = ''
+  if rxfs..isfile(qa_common..join_path(res_build, 'bin/rxpa-contract' || ext)) = 1 then con_root = res_build
+  else if fallback_tools \== '' then do
+    if rxfs..isfile(qa_common..join_path(fallback_tools, 'bin/rxpa-contract' || ext)) = 1 then con_root = fallback_tools
+  end
+  if cat_root == '' | con_root == '' then do
+    err_msg = 'VM suite requires llrxascataloggen and rxpa-contract to verify receiver compatibility'
+    return 1
+  end
+
+  tmp_parent = resolve_temp_parent()
+  if qa_common..mkdir_p(tmp_parent) <> 0 then return 1
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  tmp_dir = qa_common..join_path(tmp_phys, 'crexx-vm-qual-run-' || time('s') || '-' || random(10000, 99999))
+  cwork = qa_common..join_path(tmp_dir, 'contracts')
+  rwork = qa_common..join_path(tmp_dir, 'receiver')
+  if qa_common..mkdir_p(cwork) <> 0 | qa_common..mkdir_p(rwork) <> 0 then return 1
+
+  rc = 0
+  live_cat = ''; live_fs = ''; live_hash = ''
+  rc = compute_suite_contracts(cat_root, con_root, res_build, cwork, live_cat, live_fs, live_hash, err_msg)
+  if rc = 0 & live_cat \== mdoc.get('catalogue') then do
+    err_msg = 'Incompatible RXAS catalogue contract: suite=' || mdoc.get('catalogue') || ', receiver=' || live_cat
+    rc = 1
+  end
+  if rc = 0 & live_fs \== mdoc.get('contracts.rxfs') then do
+    err_msg = 'Incompatible RXPA rxfs contract: suite=' || mdoc.get('contracts.rxfs') || ', receiver=' || live_fs
+    rc = 1
+  end
+  if rc = 0 & live_hash \== mdoc.get('contracts.rxhash') then do
+    err_msg = 'Incompatible RXPA rxhash contract: suite=' || mdoc.get('contracts.rxhash') || ', receiver=' || live_hash
+    rc = 1
+  end
+
+  fkeys = .string[]
+  ignored_fk = mdoc.members('files', fkeys)
+  if rc = 0 then do
+    do i = 1 to fkeys[0]
+      if qa_common..copy_file_overwrite(qa_common..join_path(suite_dir, fkeys[i]), qa_common..join_path(rwork, fkeys[i])) <> 0 then do
+        err_msg = 'failed staging suite member ' || fkeys[i]
+        rc = 1; leave
+      end
+    end
+  end
+
+  staged_fs = ''; staged_hash = ''
+  p_src = ''
+  if rc = 0 then do
+    p_src = find_plugin_path(res_build, 'rxfs.rxplugin')
+    if p_src \== '' then do
+      staged_fs = qa_common..join_path(rwork, 'rxfs.rxplugin')
+      if qa_common..copy_file_overwrite(p_src, staged_fs) <> 0 then rc = 1
+    end
+    p_src = find_plugin_path(res_build, 'rx_hash.rxplugin')
+    if p_src \== '' then do
+      staged_hash = qa_common..join_path(rwork, 'rx_hash.rxplugin')
+      if qa_common..copy_file_overwrite(p_src, staged_hash) <> 0 then rc = 1
+    end
+  end
+
+  forbidden = .string[]
+  fchildren = .int[]
+  fcnt = odoc.children(odoc.find('forbiddenDiagnosticPatterns'), fchildren)
+  fv = ''
+  do i = 1 to fcnt
+    fv = ''
+    if odoc.node_string(fchildren[i], fv) = 0 then call arrayappend forbidden, fv
+  end
+
+  exec_cases = .string[]
+  jit_json = '{'
+  jit_cnt = 0
+  tc = 0
+  cid = ''; cent = ''; cso = ''; cse = ''; cec_s = ''; exp_ec = 0
+  mchildren = .int[]; mcnt = 0; pchildren = .int[]; pcnt = 0
+  j = .int; e_idx = .int
+  vm_base = .string[]; vm_call = .string[]; empty_env = .string[]; jit_env = .string[]
+  jit_env[1] = 'CREXX_RXVM_JIT_AUTO_STATS=1'
+  jit_env[2] = 'CREXX_RXVM_JIT_HOT_THRESHOLD=1'
+  jit_env[3] = 'CREXX_RXVM_JIT_ASYNC=0'
+  jit_env[4] = 'CREXX_RXVM_JIT_CACHE=off'
+  act_rc = 0; act_o = ''; act_e = ''; ev_j = ''
+  pname = ''; resolved_plug = ''; eng_exe = ''
+
+  if rc = 0 then do
+    do i = 1 to ccnt
+      tc = cchildren[i]
+      cid = ''; cent = ''; cso = ''; cse = ''; cec_s = ''
+      ignored_1 = odoc.node_string(odoc.member(tc, 'id'), cid)
+      ignored_2 = odoc.node_string(odoc.member(tc, 'entry'), cent)
+      ignored_1 = odoc.node_string(odoc.member(tc, 'stdout'), cso)
+      ignored_2 = odoc.node_string(odoc.member(tc, 'stderr'), cse)
+      cec_s = odoc.node_get(odoc.member(tc, 'exitCode'))
+      exp_ec = cec_s as .int
+
+      call arraydrop vm_base
+      vm_base[1] = '--no-autoload'
+      vm_base[2] = cent
+      mcnt = odoc.children(odoc.member(tc, 'modules'), mchildren)
+      do j = 1 to mcnt
+        fv = ''
+        if odoc.node_string(mchildren[j], fv) = 0 then call arrayappend vm_base, fv
+      end
+      pcnt = odoc.children(odoc.member(tc, 'plugins'), pchildren)
+      do j = 1 to pcnt
+        pname = ''
+        ignored_2 = odoc.node_string(pchildren[j], pname)
+        resolved_plug = ''
+        if pname == 'rxfs' then resolved_plug = staged_fs
+        else if pname == 'rx_hash' then resolved_plug = staged_hash
+        if resolved_plug == '' then do
+          err_msg = 'Case ' || cid || ' requires native plugin ' || pname || ' in receiver build'
+          rc = 1; leave
+        end
+        call arrayappend vm_base, resolved_plug
+      end
+      if rc <> 0 then leave
+
+      do e_idx = 1 to engines[0]
+        eng_exe = qa_common..join_path(res_build, 'bin/' || engines[e_idx] || ext)
+        call arraydrop vm_call
+        vm_call[1] = '--no-jit'
+        do j = 1 to vm_base[0]; vm_call[1 + j] = vm_base[j]; end
+        ignored_1 = run_suite_process(eng_exe, rwork, rwork, empty_env, vm_call, act_rc, act_o, act_e)
+        if check_case_execution(act_rc, act_o, act_e, cid, exp_ec, cso, cse, forbidden, engines[e_idx], '', ev_j, err_msg) <> 0 then do
+          rc = 1; leave
+        end
+        if test_jit = 1 & tc = native_tc then do
+          vm_call[1] = '--jit'
+          ignored_1 = run_suite_process(eng_exe, rwork, rwork, jit_env, vm_call, act_rc, act_o, act_e)
+          if check_case_execution(act_rc, act_o, act_e, cid, exp_ec, cso, cse, forbidden, engines[e_idx], 'JIT', ev_j, err_msg) <> 0 then do
+            rc = 1; leave
+          end
+          jit_cnt = jit_cnt + 1
+          if jit_cnt > 1 then jit_json = jit_json || ','
+          jit_json = jit_json || qa_plan..json_quote_ecma(engines[e_idx]) || ':' || ev_j
+        end
+      end
+      if rc <> 0 then leave
+      call arrayappend exec_cases, cid
+    end
+  end
+  jit_json = jit_json || '}'
+
+  forge_json = '{"executed":false,"reason":"not requested"}'
+  f_bin = ''; f_out_exe = ''; f_args = .string[]; f_aot_env = .string[]
+  if rc = 0 & test_forge = 1 then do
+    f_bin = qa_common..join_path(res_build, 'bin')
+    if rxfs..isfile(qa_common..join_path(f_bin, 'rxforge' || ext)) <> 1 then do
+      err_msg = 'Missing required receiver rxforge executable'
+      rc = 1
+    end
+    else if has_receiver_vm_link_archives(res_build) <> 1 then do
+      err_msg = 'Missing required receiver VM static link archives (rxvml/rxpashim)'
+      rc = 1
+    end
+    else do
+      cid = ''; cent = ''; cso = ''; cse = ''; cec_s = ''
+      ignored_1 = odoc.node_string(odoc.member(native_tc, 'id'), cid)
+      ignored_2 = odoc.node_string(odoc.member(native_tc, 'entry'), cent)
+      ignored_1 = odoc.node_string(odoc.member(native_tc, 'stdout'), cso)
+      ignored_2 = odoc.node_string(odoc.member(native_tc, 'stderr'), cse)
+      cec_s = odoc.node_get(odoc.member(native_tc, 'exitCode'))
+      exp_ec = cec_s as .int
+      f_out_exe = qa_common..join_path(rwork, 'forge_qual_bin' || ext)
+      f_args[1] = '-O2'; f_args[2] = '--no-stdlib'; f_args[3] = '-o'; f_args[4] = f_out_exe; f_args[5] = qa_common..join_path(rwork, cent)
+      rc = run_tool_checked(f_bin, rwork, res_build, 'rxforge', f_args, empty_env, err_msg)
+      if rc = 0 then do
+        f_aot_env[1] = 'CREXX_RXVM_JIT_AUTO_STATS=1'
+        call arraydrop f_args
+        ignored_1 = run_suite_process(f_out_exe, rwork, rwork, f_aot_env, f_args, act_rc, act_o, act_e)
+        if check_case_execution(act_rc, act_o, act_e, cid, exp_ec, cso, cse, forbidden, 'rxforge', 'AOT', ev_j, err_msg) <> 0 then rc = 1
+        else do
+          forge_json = '{"executed":true,"asanInstrumented":' || json_bool(recv_asan) || ,
+            ',"linkedAgainstReceiverBin":' || qa_plan..json_quote_ecma(f_bin) || ',' || substr(ev_j, 2)
+        end
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, tmp_dir)
+  if rc <> 0 then return 1
+
+  eng_json = '['
+  do i = 1 to engines[0]
+    if i > 1 then eng_json = eng_json || ','
+    eng_json = eng_json || qa_plan..json_quote_ecma(engines[i])
+  end
+  eng_json = eng_json || ']'
+
+  cases_json = '['
+  do i = 1 to exec_cases[0]
+    if i > 1 then cases_json = cases_json || ','
+    cases_json = cases_json || qa_plan..json_quote_ecma(exec_cases[i])
+  end
+  cases_json = cases_json || ']'
+
+  out_result_json = '{"ok":true,"suite":"vm-qual-rxbin-v1","profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"digest":' || qa_plan..json_quote_ecma(ver_dig) || ',"engines":' || eng_json || ,
+    ',"jitAvailable":' || json_bool(jit_avail) || ',"jit":' || jit_json || ,
+    ',"contractsVerified":true,"compilerInvocationsOnConsumer":0,"executedCases":' || cases_json || ,
+    ',"forgeAot":' || forge_json || '}'
+
+  out_summary_json = '{"kind":"vm-qual-verify","suite":"vm-qual-rxbin-v1","profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"engines":' || eng_json || ',"digest":' || qa_plan..json_quote_ecma(ver_dig) || ,
+    ',"contractsVerified":true,"jit":' || jit_json || ',"forgeAot":' || json_bool(test_forge) || ,
+    ',"executedCases":' || exec_cases[0] || ',"compilerInvocationsOnConsumer":0}'
+  return 0
+
+copy_tree_excl: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  err_msg = ''
+  files = .string[]; syms = .string[]
+  if qa_common..list_tree_files(src_dir, files, syms) <> 0 | syms[0] > 0 then do
+    err_msg = 'failed listing staged VM suite'
+    return 1
+  end
+  i = .int
+  do i = 1 to files[0]
+    if qa_common..copy_file_excl(qa_common..join_path(src_dir, files[i]), qa_common..join_path(dst_dir, files[i])) <> 0 then do
+      err_msg = 'failed copying ' || files[i]
+      return 1
+    end
+  end
+  return 0
+
+export_suite: procedure = .int
+  arg repo_root = .string, producer_dir = .string, library_dir = .string, donor_dir = .string, output_dir = .string, ,
+      oracle_path = .string, source_dir = .string, prof = .string, verify_after = .int, ,
+      expose out_digest = .string, expose out_result_json = .string, expose out_summary_json = .string, expose err_msg = .string
+  out_digest = ''; out_result_json = ''; out_summary_json = ''; err_msg = ''
+  if producer_dir == '' | output_dir == '' then do
+    err_msg = 'exportSuite requires producerDir and outputDir'
+    return 1
+  end
+  res_prod = qa_common..physical_dir_path(producer_dir)
+  if assert_uninstrumented_producer(res_prod, err_msg) <> 0 then return 1
+  res_lib = res_prod
+  if library_dir \== '' then res_lib = qa_common..physical_dir_path(library_dir)
+  res_donor = res_prod
+  if donor_dir \== '' then res_donor = qa_common..physical_dir_path(donor_dir)
+  res_out = qa_common..norm_path(rxfs..abspath(output_dir))
+  if rxfs..pathkind(res_out) <> 0 then do
+    err_msg = 'Output directory already exists: ' || res_out
+    return 1
+  end
+
+  odoc = .rxjson..jsondocument('{}')
+  oracle_sha = ''
+  if load_handwritten_oracle(oracle_path, odoc, oracle_sha, err_msg) <> 0 then return 1
+
+  tool_bin = qa_common..join_path(res_prod, 'bin')
+  lib_rxbin = qa_common..join_path(res_lib, 'bin/library.rxbin')
+  exits_rxbin = qa_common..join_path(res_lib, 'bin/rxcexits.rxbin')
+  if rxfs..isfile(lib_rxbin) <> 1 then do
+    err_msg = 'Missing library.rxbin at ' || lib_rxbin
+    return 1
+  end
+
+  tmp_parent = resolve_temp_parent()
+  if qa_common..mkdir_p(tmp_parent) <> 0 then return 1
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  tmp_dir = qa_common..join_path(tmp_phys, 'crexx-vm-qual-build-' || time('s') || '-' || random(10000, 99999))
+  work = qa_common..join_path(tmp_dir, 'work')
+  stage = qa_common..join_path(tmp_dir, 'stage')
+  cwork = qa_common..join_path(tmp_dir, 'contracts')
+  if qa_common..mkdir_p(work) <> 0 | qa_common..mkdir_p(stage) <> 0 | qa_common..mkdir_p(cwork) <> 0 then return 1
+
+  rc = 0
+  dfix = .string[]; dfix[1] = 'test_context_output.rxbin'; dfix[2] = 'test_initializer_lineage.rxbin'
+  i = .int; cand = ''
+  do i = 1 to 2
+    cand = qa_common..join_path(res_donor, 'interpreter/' || dfix[i])
+    if rxfs..pathkind(cand) <> 1 then do
+      err_msg = 'Missing required VM donor fixture ' || cand
+      rc = 1; leave
+    end
+    if qa_common..copy_file_overwrite(cand, qa_common..join_path(stage, dfix[i])) <> 0 then do; rc = 1; leave; end
+  end
+
+  pfiles = .string[]; pfiles[1] = 'rxfs.rxplugin'; pfiles[2] = 'rx_hash.rxplugin'
+  psrc = ''
+  if rc = 0 then do
+    if qa_common..copy_file_overwrite(lib_rxbin, qa_common..join_path(work, 'library.rxbin')) <> 0 then rc = 1
+    if rc = 0 & rxfs..isfile(exits_rxbin) = 1 then do
+      if qa_common..copy_file_overwrite(exits_rxbin, qa_common..join_path(work, 'rxcexits.rxbin')) <> 0 then rc = 1
+    end
+    do i = 1 to 2
+      if rc <> 0 then leave
+      psrc = find_plugin_path(res_prod, pfiles[i])
+      if psrc == '' then psrc = find_plugin_path(res_donor, pfiles[i])
+      if psrc == '' then do
+        err_msg = 'Missing ' || pfiles[i] || ' in producer ' || res_prod
+        rc = 1; leave
+      end
+      if qa_common..copy_file_overwrite(psrc, qa_common..join_path(work, pfiles[i])) <> 0 then rc = 1
+    end
+    if rc = 0 then do
+      if qa_common..copy_file_overwrite(lib_rxbin, qa_common..join_path(stage, 'library.rxbin')) <> 0 then rc = 1
+    end
+  end
+
+  stems = .string[]
+  stems[1] = 'vm_qual_opcodes_types'
+  stems[2] = 'vm_qual_memory_lifetime'
+  stems[3] = 'vm_qual_signals_unwind'
+  stems[4] = 'vm_qual_rxpa_address'
+  do_link = .int[]; do_link[1] = 1; do_link[2] = 1; do_link[3] = 1; do_link[4] = 0
+  keep_un = .int[]; keep_un[1] = 1; keep_un[2] = 0; keep_un[3] = 0; keep_un[4] = 1
+  empty_e = .string[]; a = .string[]
+  stem = ''; rxas_p = ''
+  if rc = 0 then do
+    do i = 1 to 4
+      stem = stems[i]
+      if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, stem || '.crexx'), qa_common..join_path(work, stem || '.crexx')) <> 0 then do
+        err_msg = 'failed copying ' || stem || '.crexx'
+        rc = 1; leave
+      end
+      call arraydrop a
+      a[1] = '--no-exe-import'; a[2] = '-i'; a[3] = '.'; a[4] = '-o'; a[5] = stem; a[6] = stem || '.crexx'
+      if run_tool_checked(tool_bin, work, work, 'rxc', a, empty_e, err_msg) <> 0 then do; rc = 1; leave; end
+      rxas_p = qa_common..join_path(work, stem || '.rxas')
+      if qa_common..write_text_file(rxas_p, strip_rxas_src_paths(qa_common..read_text_file(rxas_p))) <> 0 then do; rc = 1; leave; end
+      call arraydrop a
+      a[1] = '-o'; a[2] = stem; a[3] = stem
+      if run_tool_checked(tool_bin, work, work, 'rxas', a, empty_e, err_msg) <> 0 then do; rc = 1; leave; end
+      if keep_un[i] = 1 then do
+        if qa_common..copy_file_overwrite(qa_common..join_path(work, stem || '.rxbin'), qa_common..join_path(stage, stem || '.rxbin')) <> 0 then do; rc = 1; leave; end
+      end
+      if do_link[i] = 1 then do
+        call arraydrop a
+        a[1] = '-s'; a[2] = '-o'; a[3] = stem || '-linked'; a[4] = stem || '.rxbin'; a[5] = 'library.rxbin'
+        if run_tool_checked(tool_bin, work, work, 'rxlink', a, empty_e, err_msg) <> 0 then do; rc = 1; leave; end
+        if qa_common..copy_file_overwrite(qa_common..join_path(work, stem || '-linked.rxbin'), qa_common..join_path(stage, stem || '-linked.rxbin')) <> 0 then do; rc = 1; leave; end
+      end
+    end
+  end
+
+  cat_sha = ''; fs_sha = ''; hash_sha = ''
+  if rc = 0 then rc = compute_suite_contracts(res_prod, res_prod, res_prod, cwork, cat_sha, fs_sha, hash_sha, err_msg)
+
+  forb = .string[]
+  call arrayappend forb, res_prod; call arrayappend forb, qa_common..to_native_path(res_prod)
+  call arrayappend forb, res_lib; call arrayappend forb, qa_common..to_native_path(res_lib)
+  call arrayappend forb, res_donor; call arrayappend forb, qa_common..to_native_path(res_donor)
+  call arrayappend forb, repo_root; call arrayappend forb, qa_common..to_native_path(repo_root)
+  call arrayappend forb, tmp_dir; call arrayappend forb, qa_common..to_native_path(tmp_dir)
+  call arrayappend forb, tmp_phys; call arrayappend forb, qa_common..to_native_path(tmp_phys)
+
+  sentries = .string[]; scnt = 0
+  files_json = '{'
+  fsha = ''
+  m_json = ''; m_path = qa_common..join_path(stage, 'vm-qual-manifest.json')
+  vres_j = ''; vsum_j = ''
+  if rc = 0 then do
+    scnt = rxfs..listdir(stage, sentries)
+    call qa_common..sort_strings sentries
+    do i = 1 to scnt
+      if length(sentries[i]) <= 6 | right(sentries[i], 6) \== '.rxbin' then do
+        err_msg = 'Unexpected non-RXBIN member in portable VM suite: ' || sentries[i]
+        rc = 1; leave
+      end
+      if scan_portable_rxbin(qa_common..join_path(stage, sentries[i]), sentries[i], forb, fsha, err_msg) <> 0 then do
+        rc = 1; leave
+      end
+      if i > 1 then files_json = files_json || ','
+      files_json = files_json || qa_plan..json_quote_ecma(sentries[i]) || ':' || qa_plan..json_quote_ecma(fsha)
+    end
+    files_json = files_json || '}'
+  end
+
+  if rc = 0 then do
+    m_json = '{"schema":1,"suite":"vm-qual-rxbin-v1","rxbin":"008","producerProfile":' || qa_plan..json_quote_ecma(prof) || ,
+      ',"oracleSha256":' || qa_plan..json_quote_ecma(oracle_sha) || ',"catalogue":' || qa_plan..json_quote_ecma(cat_sha) || ,
+      ',"contracts":{"rxfs":' || qa_plan..json_quote_ecma(fs_sha) || ',"rxhash":' || qa_plan..json_quote_ecma(hash_sha) || '}' || ,
+      ',"files":' || files_json || '}'
+    if qa_common..write_text_file(m_path, m_json || '0a'x) <> 0 then do
+      err_msg = 'failed writing vm-qual-manifest.json'
+      rc = 1
+    end
+    else out_digest = rxhash..sha256filehex(m_path)
+  end
+
+  if rc = 0 & verify_after = 1 then do
+    rc = verify_suite(stage, res_prod, res_prod, out_digest, oracle_path, prof, 0, 0, vres_j, vsum_j, err_msg)
+  end
+  if rc = 0 then do
+    if qa_common..mkdir_p(qa_common..dir_name(res_out)) <> 0 then rc = 1
+    else rc = copy_tree_excl(stage, res_out, err_msg)
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, tmp_dir)
+  if rc <> 0 then return 1
+
+  out_result_json = '{"ok":true,"suite":"vm-qual-rxbin-v1","outputDir":' || qa_plan..json_quote_ecma(res_out) || ,
+    ',"digest":' || qa_plan..json_quote_ecma(out_digest) || ',"manifest":' || m_json || '}'
+  out_summary_json = '{"kind":"vm-qual-export","suite":"vm-qual-rxbin-v1","profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"digest":' || qa_plan..json_quote_ecma(out_digest) || ',"files":' || scnt || '}'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  prod_opt = ''; lib_opt = ''; donor_opt = ''; bld_opt = ''; ctools_opt = ''
+  in_opt = ''; out_opt = ''; dig_opt = ''; oracle_opt = ''
+  prof_opt = qa_common..detect_local_profile()
+  t_jit = 0; t_forge = 0; skip_self = 0
+  pos_args = .string[]
+
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--producer' & i < argv[0] then do; prod_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--producer=' then do; prod_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--library' & i < argv[0] then do; lib_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--library=' then do; lib_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--donor' & i < argv[0] then do; donor_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--donor=' then do; donor_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--build' & i < argv[0] then do; bld_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--build=' then do; bld_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--contract-tools' & i < argv[0] then do; ctools_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 17) == '--contract-tools=' then do; ctools_opt = substr(a, 18); i = i + 1; iterate; end
+    if a == '--input' & i < argv[0] then do; in_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--input=' then do; in_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--output' & i < argv[0] then do; out_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--output=' then do; out_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--digest' & i < argv[0] then do; dig_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--digest=' then do; dig_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--oracle' & i < argv[0] then do; oracle_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--oracle=' then do; oracle_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--profile' & i < argv[0] then do; prof_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--profile=' then do; prof_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--test-jit' then do; t_jit = 1; i = i + 1; iterate; end
+    if a == '--test-forge' then do; t_forge = 1; i = i + 1; iterate; end
+    if a == '--skip-self-verify' then do; skip_self = 1; i = i + 1; iterate; end
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'qa-vm-suite failed: unknown option ' || a
+      return 1
+    end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  suite_src_dir = qa_common..join_path(repo_phys, 'interpreter/tests/vm_qual')
+  if oracle_opt == '' then oracle_opt = qa_common..join_path(suite_src_dir, 'expected.json')
+
+  cmd = ''
+  if pos_args[0] >= 1 then cmd = pos_args[1]
+  err = ''; dig = ''; res_j = ''; sum_j = ''
+  eff_prod = prod_opt; if eff_prod == '' then eff_prod = bld_opt
+  eff_donor = donor_opt
+  if eff_donor == '' then eff_donor = bld_opt
+  if eff_donor == '' then eff_donor = prod_opt
+
+  if cmd == 'export' | cmd == 'build-suite' then do
+    if export_suite(repo_phys, eff_prod, lib_opt, eff_donor, out_opt, oracle_opt, suite_src_dir, prof_opt, (skip_self = 0), dig, res_j, sum_j, err) <> 0 then do
+      call qa_common..write_stderr 'qa-vm-suite failed: ' || err
+      return 1
+    end
+    ignored_o = append_text_file(strip(getenv('GITHUB_OUTPUT')), 'digest=' || dig || '0a'x)
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    say res_j
+    return 0
+  end
+
+  mdoc = .rxjson..jsondocument('{}'); odoc = .rxjson..jsondocument('{}')
+  if cmd == 'inspect' then do
+    if inspect_suite(in_opt, dig_opt, oracle_opt, mdoc, dig, odoc, err) <> 0 then do
+      call qa_common..write_stderr 'qa-vm-suite failed: ' || err
+      return 1
+    end
+    say strip(qa_common..read_text_file(qa_common..join_path(in_opt, 'vm-qual-manifest.json')))
+    return 0
+  end
+
+  if cmd == 'verify' | cmd == 'run' then do
+    if verify_suite(in_opt, bld_opt, ctools_opt, dig_opt, oracle_opt, prof_opt, t_jit, t_forge, res_j, sum_j, err) <> 0 then do
+      call qa_common..write_stderr 'qa-vm-suite failed: ' || err
+      return 1
+    end
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    say res_j
+    return 0
+  end
+
+  call qa_common..write_stderr 'qa-vm-suite failed: Expected subcommand: export (build-suite), inspect, or verify (run)'
+  return 1

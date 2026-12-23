@@ -1,0 +1,1181 @@
+/*
+ * Pure Level B Rexx implementation of same-input portable RXBIN producer
+ * benchmarking and receipt parity comparison (`scripts/qa-portable-benchmark.cjs`,
+ * Stage M3, Decision D2).
+ *
+ * Holds canonical production host selection at `linux-x86_64` until Build
+ * Steward compares live receipts. Executes with zero Node.js and zero Python.
+ */
+options levelb
+namespace qa_portable_benchmark expose benchmark_targets export_and_verify_payload produce_benchmark consume_payload compare_receipts render_comparison_markdown
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_portable
+import qa_actions
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+json_bool: procedure = .string
+  arg flag = .int
+  if flag = 1 then return 'true'
+  return 'false'
+
+format_num3: procedure = .string
+  arg val = .float
+  scaled = format(val, , 3)
+  /* Trim trailing zeros after decimal point for clean JSON numbers matching JS */
+  if pos('.', scaled) > 0 then do
+    do while right(scaled, 1) == '0'
+      scaled = left(scaled, length(scaled) - 1)
+    end
+    if right(scaled, 1) == '.' then scaled = left(scaled, length(scaled) - 1)
+  end
+  return strip(scaled)
+
+now_seconds: procedure = .float
+  us = 0
+  assembler time us
+  return (us as .float) / 1000000.0
+
+/* Parse ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS[.sss]Z` to Unix epoch seconds */
+iso8601_to_epoch: procedure = .int
+  arg ts = .string, expose out_sec = .float
+  out_sec = 0.0
+  s = strip(ts)
+  if length(s) < 20 then return 1
+  if substr(s, 5, 1) \== '-' | substr(s, 8, 1) \== '-' | substr(s, 11, 1) \== 'T' | ,
+     substr(s, 14, 1) \== ':' | substr(s, 17, 1) \== ':' | right(s, 1) \== 'Z' then return 1
+  ys = substr(s, 1, 4); ms = substr(s, 6, 2); ds = substr(s, 9, 2)
+  hs = substr(s, 12, 2); mins = substr(s, 15, 2); secs = substr(s, 18, length(s) - 18)
+  if verify(ys || ms || ds || hs || mins, '0123456789') <> 0 | datatype(secs, 'N') <> 1 then return 1
+  y = ys as .int; m = ms as .int; d = ds as .int
+  hh = hs as .int; mm = mins as .int; ss = secs as .float
+
+  /* Howard Hinnant civil-from-days inverse (`days_from_civil`) */
+  if m <= 2 then y = y - 1
+  era_y = y
+  if era_y < 0 then era_y = era_y - 399
+  era = 0
+  assembler idiv era,era_y,400
+  yoe = y - era * 400
+  mp = m - 3
+  if m <= 2 then mp = m + 9
+  doy_num = 153 * mp + 2
+  doy = 0
+  assembler idiv doy,doy_num,5
+  doy = doy + d - 1
+  y4 = 0; y100 = 0
+  assembler idiv y4,yoe,4
+  assembler idiv y100,yoe,100
+  doe = yoe * 365 + y4 - y100 + doy
+  days = era * 146097 + doe - 719468
+  out_sec = (days as .float) * 86400.0 + (hh as .float) * 3600.0 + (mm as .float) * 60.0 + ss
+  return 0
+
+benchmark_targets: procedure
+  arg expose out_targets = .string[]
+  call arraydrop out_targets
+  out_targets[1] = 'library'
+  out_targets[2] = 'compiler_exit_bin'
+  out_targets[3] = 'classlib'
+  out_targets[4] = 'rxfnsg'
+  out_targets[5] = 'test_rxvml_spans_bin'
+  out_targets[6] = 'test_context_output_bin'
+  out_targets[7] = 'test_initializer_lineage_bin'
+  out_targets[8] = 'llrxascataloggen'
+  out_targets[9] = 'rxpa-contract'
+  out_targets[10] = 'fs'
+  out_targets[11] = 'rxc'
+  out_targets[12] = 'rxas'
+  out_targets[13] = 'rxlink'
+  out_targets[14] = 'rxbvm'
+  out_targets[15] = 'rxtvm'
+  return
+
+excluded_costs_json: procedure = .string
+  return '[' || ,
+    qa_plan..json_quote_ecma('Apple Developer ID signing, notarization, and .pkg stapling') || ',' || ,
+    qa_plan..json_quote_ecma('Debian .deb, Windows NSIS/ZIP, and SDK archive packaging') || ',' || ,
+    qa_plan..json_quote_ecma('Optional native plugins (llama, sqlite, vector, gtk)') || ',' || ,
+    qa_plan..json_quote_ecma('Linux LaTeX 4-book PDF typesetting') || ',' || ,
+    qa_plan..json_quote_ecma('Linux apt-get gcc-multilib mirror download (tracked separately from producer build)') || ',' || ,
+    qa_plan..json_quote_ecma('25-minute qa-smoke CTest regression sweep') || ']'
+
+excluded_costs_prose: procedure = .string
+  return 'Apple Developer ID signing, notarization, and .pkg stapling; ' || ,
+    'Debian .deb, Windows NSIS/ZIP, and SDK archive packaging; ' || ,
+    'Optional native plugins (llama, sqlite, vector, gtk); ' || ,
+    'Linux LaTeX 4-book PDF typesetting; ' || ,
+    'Linux apt-get gcc-multilib mirror download (tracked separately from producer build); ' || ,
+    '25-minute qa-smoke CTest regression sweep'
+
+run_checked_tool: procedure = .int
+  arg build_dir = .string, work_dir = .string, tool_name = .string, tool_args = .string[], ,
+      check_out = .int, exp_out = .string, check_err = .int, exp_err = .string, expose err_msg = .string
+  err_msg = ''
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  tool_exe = qa_common..join_path(build_dir, 'bin/' || tool_name || ext)
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargs = .string[]
+  cargs[1] = '-E'; cargs[2] = 'env'
+  cargs[3] = '--unset=RXCP_IMPORT_PATH'
+  cargs[4] = '--unset=RXCP_DEBUG'
+  cargs[5] = 'CREXX_HOME=' || work_dir
+  cargs[6] = tool_exe
+  i = .int
+  do i = 1 to tool_args[0]
+    cargs[6 + i] = tool_args[i]
+  end
+  sout = ''; serr = ''
+  rc = qa_common..run_tool_capture(cmake_bin, cargs, sout, serr, work_dir)
+  norm_o = changestr('0d0a'x, sout, '0a'x)
+  norm_e = changestr('0d0a'x, serr, '0a'x)
+  if rc <> 0 | (check_out = 1 & norm_o \== exp_out) | (check_err = 1 & norm_e \== exp_err) then do
+    err_msg = tool_name || ' exited ' || rc || ': stdout=' || qa_plan..json_quote_ecma(left(norm_o, 300)) || ,
+      ' stderr=' || qa_plan..json_quote_ecma(left(norm_e, 300))
+    return 1
+  end
+  return 0
+
+resolve_temp_parent: procedure = .string
+  t = strip(getenv('RUNNER_TEMP'))
+  if t == '' then t = strip(getenv('TMPDIR'))
+  if t == '' then t = strip(getenv('TEMP'))
+  if t == '' then t = strip(getenv('TMP'))
+  if t == '' then do
+    if rxfs..windows() = 1 then t = 'C:/Temp'
+    else t = '/tmp'
+  end
+  return qa_common..norm_path(t)
+
+copy_tree_recursive: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  err_msg = ''
+  files = .string[]; syms = .string[]
+  if qa_common..list_tree_files(src_dir, files, syms) <> 0 | syms[0] > 0 then do
+    err_msg = 'failed listing stage directory ' || src_dir
+    return 1
+  end
+  i = .int
+  do i = 1 to files[0]
+    if qa_common..copy_file_excl(qa_common..join_path(src_dir, files[i]), qa_common..join_path(dst_dir, files[i])) <> 0 then do
+      err_msg = 'failed copying ' || files[i]
+      return 1
+    end
+  end
+  return 0
+
+export_and_verify_payload: procedure = .int
+  arg repo_root = .string, build_dir = .string, output_dir = .string, prof = .string, commit_sha = .string, ,
+      expose out_digest = .string, expose out_fcount = .int, expose out_bytes = .int, ,
+      expose out_cat = .string, expose out_rxfs = .string, ,
+      expose out_fnames = .string[], expose out_fshas = .string[], expose err_msg = .string
+  out_digest = ''; out_fcount = 0; out_bytes = 0; out_cat = ''; out_rxfs = ''; err_msg = ''
+  call arraydrop out_fnames
+  call arraydrop out_fshas
+
+  if prof \== 'linux-x86_64' & prof \== 'macos-arm64' then do
+    err_msg = 'Unsupported portable benchmark profile ' || qa_plan..json_quote_ecma(prof) || ' (expected linux-x86_64 or macos-arm64)'
+    return 1
+  end
+  resolved_build = qa_common..physical_dir_path(build_dir)
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'Benchmark payload output directory already exists: ' || output_dir
+    return 1
+  end
+  if qa_common..mkdir_p(qa_common..dir_name(output_dir)) <> 0 then do
+    err_msg = 'cannot create output parent directory'
+    return 1
+  end
+
+  tmp_parent = resolve_temp_parent()
+  if qa_common..mkdir_p(tmp_parent) <> 0 then return 1
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  tmp_dir = qa_common..join_path(tmp_phys, 'crexx-port-bench-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(tmp_dir) <> 0 then return 1
+
+  stage_dir = qa_common..join_path(tmp_dir, 'payload')
+  flist = .string[]
+  call qa_portable..portable_files repo_root, flist
+
+  raw_names = .string[]; raw_shas = .string[]
+  total_b = 0
+  rc = 0
+  i = .int
+  rel = ''; src_p = ''; dst_p = ''
+  raw_b = '' as .binary
+  blen = 0
+  hdr_b = '' as .binary
+  z_off = 0; m_len = 8
+
+  do i = 1 to flist[0]
+    rel = flist[i]
+    src_p = qa_common..join_path(resolved_build, rel)
+    if rxfs..pathkind(src_p) <> 1 then do
+      err_msg = 'Missing or symlinked portable producer output: ' || rel
+      rc = 1; leave
+    end
+    raw_b = readbinary(src_p)
+    blen = binlength(raw_b)
+    if blen = 0 then do
+      err_msg = 'Empty or invalid RXBIN008 magic in ' || rel
+      rc = 1; leave
+    end
+    if length(rel) > 6 & right(rel, 6) == '.rxbin' then do
+      if blen < 8 then do; err_msg = 'Empty or invalid RXBIN008 magic in ' || rel; rc = 1; leave; end
+      assembler bslice hdr_b,raw_b,z_off,m_len
+      if (hdr_b as .string) \== 'cReXx008' then do
+        err_msg = 'Empty or invalid RXBIN008 magic in ' || rel
+        rc = 1; leave
+      end
+    end
+    dst_p = qa_common..join_path(stage_dir, rel)
+    if qa_common..mkdir_p(qa_common..dir_name(dst_p)) <> 0 | writebinary(dst_p, raw_b) < 0 then do
+      err_msg = 'failed writing ' || dst_p
+      rc = 1; leave
+    end
+    call arrayappend raw_names, rel
+    call arrayappend raw_shas, rxhash..sha256hex(raw_b)
+    total_b = total_b + blen
+  end
+
+  cwork = qa_common..join_path(tmp_dir, 'contracts')
+  a = .string[]
+  if rc = 0 then do
+    if qa_common..mkdir_p(cwork) <> 0 then rc = 1
+  end
+  if rc = 0 then do
+    call arraydrop a; a[1] = 'catalogue.crexx'
+    rc = run_checked_tool(resolved_build, cwork, 'llrxascataloggen', a, 1, '', 1, '', err_msg)
+  end
+  if rc = 0 then do
+    call arraydrop a
+    a[1] = '--rxbin'; a[2] = '--provider'; a[3] = 'rxfs'
+    a[4] = qa_common..join_path(resolved_build, 'bin/rxfs.rxplugin'); a[5] = '-o'; a[6] = 'rxfs.rxbin'
+    rc = run_checked_tool(resolved_build, cwork, 'rxpa-contract', a, 1, '', 1, '', err_msg)
+  end
+  if rc = 0 then do
+    out_cat = rxhash..sha256filehex(qa_common..join_path(cwork, 'catalogue.crexx'))
+    out_rxfs = rxhash..sha256filehex(qa_common..join_path(cwork, 'rxfs.rxbin'))
+  end
+
+  vwork = qa_common..join_path(tmp_dir, 'verify')
+  nl = '0a'x
+  probe_src = 'options levelb' || nl || 'import rxfnsb' || nl || 'import data' || nl || ,
+    'import rxint' || nl || 'import rxfs' || nl || 'import rxvml_spans' || nl || ,
+    'items = .arraylist()' || nl || ,
+    "say upper(rxvml_spans..identity('mix')) items.size() rxint..gcd(84, 30) rxfs..isfile('classlib.rxbin')" || nl
+  bins = .string[]; bins[1] = 'library.rxbin'; bins[2] = 'classlib.rxbin'; bins[3] = 'rxfnsg.rxbin'; bins[4] = 'rxcexits.rxbin'
+  fixs = .string[]; fixs[1] = 'test_rxvml_spans.rxbin'; fixs[2] = 'test_context_output.rxbin'; fixs[3] = 'test_initializer_lineage.rxbin'
+  plugin_p = qa_common..join_path(vwork, 'rxfs.rxplugin')
+  if rc = 0 then do
+    if qa_common..mkdir_p(vwork) <> 0 then rc = 1
+    do i = 1 to 4
+      if rc = 0 & qa_common..copy_file_overwrite(qa_common..join_path(stage_dir, 'bin/' || bins[i]), qa_common..join_path(vwork, bins[i])) <> 0 then rc = 1
+    end
+    do i = 1 to 3
+      if rc = 0 & qa_common..copy_file_overwrite(qa_common..join_path(stage_dir, 'interpreter/' || fixs[i]), qa_common..join_path(vwork, fixs[i])) <> 0 then rc = 1
+    end
+    if rc = 0 & qa_common..copy_file_overwrite(qa_common..join_path(resolved_build, 'bin/rxfs.rxplugin'), plugin_p) <> 0 then rc = 1
+    if rc = 0 & qa_common..write_text_file(qa_common..join_path(vwork, 'consumer.crexx'), probe_src) <> 0 then rc = 1
+  end
+  if rc = 0 then do
+    call arraydrop a
+    a[1] = '-n'; a[2] = '--no-exe-import'; a[3] = '-i'; a[4] = '.'; a[5] = '-o'; a[6] = 'consumer'; a[7] = 'consumer.crexx'
+    rc = run_checked_tool(resolved_build, vwork, 'rxc', a, 1, '', 1, '', err_msg)
+  end
+  if rc = 0 then do
+    call arraydrop a; a[1] = '-n'; a[2] = '-o'; a[3] = 'consumer'; a[4] = 'consumer'
+    rc = run_checked_tool(resolved_build, vwork, 'rxas', a, 1, '', 1, '', err_msg)
+  end
+  if rc = 0 then do
+    raw_b = readbinary(qa_common..join_path(vwork, 'consumer.rxbin'))
+    if writebinary(qa_common..join_path(stage_dir, 'probe.rxbin'), raw_b) < 0 then rc = 1
+    else do
+      call arrayappend raw_names, 'probe.rxbin'
+      call arrayappend raw_shas, rxhash..sha256hex(raw_b)
+      total_b = total_b + binlength(raw_b)
+    end
+  end
+
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  vms = .string[]; vms[1] = 'rxbvm'; vms[2] = 'rxtvm'
+  if rc = 0 then do
+    if rxhash..sha256filehex(qa_common..join_path(resolved_build, 'bin/rxbvm' || ext)) == ,
+       rxhash..sha256filehex(qa_common..join_path(resolved_build, 'bin/rxtvm' || ext)) then do
+      err_msg = 'Expected distinct concrete rxbvm and rxtvm binaries on benchmark producer'
+      rc = 1
+    end
+  end
+  v1 = .string[]; v2 = .string[]; v3 = .string[]; la = .string[]; vj = .string[]
+  if rc = 0 then do
+    v1[1] = '--no-autoload'; v1[2] = 'consumer.rxbin'; v1[3] = 'library.rxbin'
+    v1[4] = 'classlib.rxbin'; v1[5] = 'rxfnsg.rxbin'; v1[6] = 'test_rxvml_spans.rxbin'; v1[7] = plugin_p
+    v2[1] = '--no-autoload'; v2[2] = 'test_context_output.rxbin'; v2[3] = 'library.rxbin'
+    v3[1] = '--no-autoload'; v3[2] = 'test_initializer_lineage.rxbin'
+    do i = 1 to 2
+      if run_checked_tool(resolved_build, vwork, vms[i], v1, 1, 'MIX 0 6 1' || nl, 1, '', err_msg) <> 0 then do; rc = 1; leave; end
+      if run_checked_tool(resolved_build, vwork, vms[i], v2, 1, 'SAA_PRIVATE' || nl, 1, 'SAA_ERROR_PRIVATE', err_msg) <> 0 then do; rc = 1; leave; end
+      if run_checked_tool(resolved_build, vwork, vms[i], v3, 1, 'probe', 1, '', err_msg) <> 0 then do; rc = 1; leave; end
+    end
+  end
+  if rc = 0 then do
+    la[1] = '-o'; la[2] = 'joined'; la[3] = 'consumer.rxbin'; la[4] = 'library.rxbin'
+    la[5] = 'classlib.rxbin'; la[6] = 'rxfnsg.rxbin'; la[7] = 'test_rxvml_spans.rxbin'
+    rc = run_checked_tool(resolved_build, vwork, 'rxlink', la, 1, '', 1, '', err_msg)
+  end
+  if rc = 0 then do
+    vj[1] = '--no-autoload'; vj[2] = 'joined.rxbin'; vj[3] = plugin_p
+    do i = 1 to 2
+      if run_checked_tool(resolved_build, vwork, vms[i], vj, 1, 'MIX 0 6 1' || nl, 1, '', err_msg) <> 0 then do; rc = 1; leave; end
+    end
+  end
+
+  /* Sort raw_names/raw_shas by filename */
+  tab = '09'x
+  packed = .string[]
+  p = 0; idx = 0
+  files_json = '{'
+  m_json = ''
+  m_path = qa_common..join_path(stage_dir, 'portable.json')
+  if rc = 0 then do
+    do i = 1 to raw_names[0]
+      packed[i] = raw_names[i] || tab || i
+    end
+    call arraysort packed
+    do i = 1 to packed[0]
+      p = pos(tab, packed[i])
+      idx = substr(packed[i], p + 1) as .int
+      out_fnames[i] = raw_names[idx]
+      out_fshas[i] = raw_shas[idx]
+      if i > 1 then files_json = files_json || ','
+      files_json = files_json || qa_plan..json_quote_ecma(out_fnames[i]) || ':' || qa_plan..json_quote_ecma(out_fshas[i])
+    end
+    files_json = files_json || '}'
+    m_json = '{"schema":1,"benchmark":true,"producer":' || qa_plan..json_quote_ecma(prof) || ,
+      ',"commit":' || qa_plan..json_quote_ecma(commit_sha) || ',"files":' || files_json || ,
+      ',"catalogue":' || qa_plan..json_quote_ecma(out_cat) || ',"rxfs":' || qa_plan..json_quote_ecma(out_rxfs) || '}' || nl
+    if qa_common..write_text_file(m_path, m_json) <> 0 then do
+      err_msg = 'failed writing benchmark portable.json'
+      rc = 1
+    end
+    else do
+      out_digest = rxhash..sha256filehex(m_path)
+      out_fcount = out_fnames[0]
+      out_bytes = total_b
+      rc = copy_tree_recursive(stage_dir, output_dir, err_msg)
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, tmp_dir)
+  return rc
+
+read_ninja_log_targets: procedure
+  arg build_dir = .string, expose out_targs = .string[]
+  call arraydrop out_targs
+  lpath = qa_common..join_path(build_dir, '.ninja_log')
+  if rxfs..pathkind(lpath) <> 1 then return
+  lines = .string[]
+  if qa_common..read_lines_file(lpath, lines) <> 0 then return
+  tab = '09'x
+  i = .int
+  ln = ''; p1 = 0; p2 = 0; p3 = 0; p4 = 0; col4 = ''
+  do i = 2 to lines[0]
+    ln = lines[i]
+    p1 = pos(tab, ln); if p1 = 0 then iterate
+    p2 = pos(tab, ln, p1 + 1); if p2 = 0 then iterate
+    p3 = pos(tab, ln, p2 + 1); if p3 = 0 then iterate
+    p4 = pos(tab, ln, p3 + 1)
+    if p4 = 0 then col4 = substr(ln, p3 + 1)
+    else col4 = substr(ln, p3 + 1, p4 - p3 - 1)
+    if col4 \== '' then call arrayappend out_targs, qa_common..to_slash(col4)
+  end
+  return
+
+map_lookup_int: procedure = .int
+  arg map_k = .string[], map_v = .int[], target = .string
+  lo = 1
+  hi = map_k[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = map_k[mid]
+    if mv == target then return map_v[mid]
+    if mv < target then lo = mid + 1
+    else hi = mid - 1
+  end
+  return 0
+
+produce_benchmark: procedure = .int
+  arg repo_root = .string, build_dir = .string, output_dir = .string, receipt_path = .string, ,
+      prof = .string, jobs_str = .string, commit_arg = .string, qa_imp = .string, dsl_tag = .string, ,
+      llvm_dir = .string, disable_parser = .int, has_queue = .int, queue_sec = .float, ,
+      seed_sec = .float, llvm_sec = .float, skip_build = .int, ,
+      expose out_receipt_json = .string, expose out_summary_json = .string, expose err_msg = .string
+  out_receipt_json = ''; out_summary_json = ''; err_msg = ''
+
+  if prof \== 'linux-x86_64' & prof \== 'macos-arm64' then do
+    err_msg = 'Benchmark requires linux-x86_64 or macos-arm64, got ' || prof
+    return 1
+  end
+
+  res_commit = strip(commit_arg)
+  gargs = .string[]; gout = ''; gerr = ''
+  if res_commit == '' then do
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+    if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+      err_msg = 'git rev-parse HEAD failed: ' || strip(gerr)
+      return 1
+    end
+    res_commit = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+  end
+
+  res_build = qa_common..norm_path(rxfs..abspath(build_dir))
+  extra_cfg = .string[]
+  if llvm_dir \== '' then do
+    call arrayappend extra_cfg, '-DCREXX_ENABLE_JIT=ON'
+    call arrayappend extra_cfg, '-DLLVM_DIR=' || llvm_dir
+  end
+  res_imp = ''
+  if qa_imp \== '' then do
+    res_imp = qa_common..norm_path(rxfs..abspath(qa_imp))
+    if rxfs..pathkind(res_imp) = 0 then do
+      err_msg = '--qa-import directory does not exist: ' || res_imp
+      return 1
+    end
+    call arrayappend extra_cfg, '-DCREXX_QA_IMPORT=' || qa_common..to_slash(res_imp)
+  end
+  if disable_parser = 1 then do
+    call arrayappend extra_cfg, '-DENABLE_PARSER_MODE=OFF'
+  end
+  else if dsl_tag \== '' then do
+    if is_hex_len(dsl_tag, 40) <> 1 then do
+      err_msg = 'Expected 40-character parser SHA for --dsl-tag, got ' || qa_plan..json_quote_ecma(dsl_tag)
+      return 1
+    end
+    call arrayappend extra_cfg, '-DENABLE_PARSER_MODE=ON'
+    call arrayappend extra_cfg, '-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON'
+    call arrayappend extra_cfg, '-DDSLSH_PREFER_LOCAL=OFF'
+    call arrayappend extra_cfg, '-DDSLSH_GIT_TAG=' || dsl_tag
+  end
+
+  ninja_p = qa_common..join_path(res_build, 'build.ninja')
+  if skip_build = 0 & rxfs..pathkind(ninja_p) <> 0 then do
+    err_msg = 'Expected a fresh benchmark producer build'
+    return 1
+  end
+
+  cfg_sec = 0.0
+  t0 = 0.0
+  cargs = .string[]
+  i = .int
+  if rxfs..pathkind(ninja_p) = 0 then do
+    t0 = now_seconds()
+    cargs[1] = '-S'; cargs[2] = repo_root
+    cargs[3] = '-B'; cargs[4] = res_build
+    cargs[5] = '-G'; cargs[6] = 'Ninja'
+    cargs[7] = '-DCMAKE_BUILD_TYPE=Release'
+    cargs[8] = '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF'
+    cargs[9] = '-DENABLE_LLAMA=OFF'
+    cargs[10] = '-DCREXX_BUILD_COMMIT=' || res_commit
+    do i = 1 to extra_cfg[0]
+      cargs[10 + i] = extra_cfg[i]
+    end
+    if qa_common..run_tool_inherit('cmake', cargs) <> 0 then do
+      err_msg = 'cmake benchmark configure failed'
+      return 1
+    end
+    cfg_sec = now_seconds() - t0
+    if cfg_sec < 0.0 then cfg_sec = 0.0
+  end
+
+  targs = .string[]
+  call benchmark_targets targs
+  bld_sec = 0.0
+  c_comp = 0; c_arch = 0; c_link = 0; c_bc = 0; c_copy = 0; c_chk = 0
+  before_l = .string[]; after_l = .string[]; n_args = .string[]; seen_e = .string[]
+  g_lines = .string[]; g_sha = ''
+  e_main = .string[]; e_rule = .string[]; e_cmd = .string[]; e_rec = .string[]
+  e_decl = .string[]; e_oo = .string[]; e_ls = .int[]; e_le = .int[]
+  e_os = .int[]; e_oc = .int[]; p_outs = .string[]
+  e_is = .int[]; e_ic = .int[]; p_ins = .string[]
+  e_ors = .int[]; e_orc = .int[]; p_ords = .string[]
+  om_k = .string[]; om_v = .int[]; pm_k = .string[]; pm_v = .int[]; ps = .int[]; pc = .int[]; p_ph = .string[]
+  hm_k = .string[]; hm_v = .int[]; hs = .int[]; hc = .int[]; p_hdrs = .string[]
+  gerr = ''; out_entry = ''; rel_e = ''; e_idx = 0; e_key = ''; knd = ''
+
+  if skip_build = 0 then do
+    call read_ninja_log_targets res_build, before_l
+    n_args[1] = '-C'; n_args[2] = res_build; n_args[3] = '-j'; n_args[4] = jobs_str
+    do i = 1 to targs[0]
+      n_args[4 + i] = targs[i]
+    end
+    t0 = now_seconds()
+    if qa_common..run_tool_inherit('ninja', n_args) <> 0 then do
+      err_msg = 'ninja benchmark build failed'
+      return 1
+    end
+    bld_sec = now_seconds() - t0
+    if bld_sec < 0.0 then bld_sec = 0.0
+    call read_ninja_log_targets res_build, after_l
+    if rxfs..pathkind(ninja_p) <> 0 then do
+      if qa_actions..load_ninja_graph(res_build, g_lines, g_sha, e_main, e_rule, e_cmd, e_rec, e_decl, e_oo, ,
+         e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, e_ors, e_orc, p_ords, ,
+         om_k, om_v, pm_k, pm_v, ps, pc, p_ph, hm_k, hm_v, hs, hc, p_hdrs, gerr) = 0 then do
+        do i = before_l[0] + 1 to after_l[0]
+          out_entry = after_l[i]
+          rel_e = qa_actions..rel_to_build(res_build, qa_actions..join_any_path(res_build, out_entry))
+          e_idx = map_lookup_int(om_k, om_v, rel_e)
+          if e_idx = 0 then e_idx = map_lookup_int(om_k, om_v, out_entry)
+          if e_idx > 0 then e_key = e_main[e_idx]
+          else e_key = rel_e
+          if qa_common..array_contains(seen_e, e_key) = 1 then iterate
+          call arrayappend seen_e, e_key
+          if e_idx > 0 then do
+            knd = qa_actions..classify_edge_idx(e_idx, res_build, e_rule, e_cmd, e_os, e_oc, p_outs, e_is, e_ic, p_ins, e_ors, e_orc, p_ords, om_k, om_v, pm_k, pm_v, ps, pc, p_ph)
+            if knd == 'compiled' then c_comp = c_comp + 1
+            else if knd == 'archives' then c_arch = c_arch + 1
+            else if knd == 'links' then c_link = c_link + 1
+            else if knd == 'bytecode' then c_bc = c_bc + 1
+            else if knd == 'checks' then c_chk = c_chk + 1
+            else c_copy = c_copy + 1
+          end
+        end
+      end
+    end
+  end
+
+  t0 = now_seconds()
+  m_dig = ''; f_cnt = 0; art_b = 0; cat_s = ''; rxfs_s = ''
+  fnames = .string[]; fshas = .string[]
+  if export_and_verify_payload(repo_root, res_build, qa_common..norm_path(rxfs..abspath(output_dir)), prof, res_commit, ,
+     m_dig, f_cnt, art_b, cat_s, rxfs_s, fnames, fshas, err_msg) <> 0 then return 1
+  exp_sec = now_seconds() - t0
+  if exp_sec < 0.0 then exp_sec = 0.0
+
+  parser_s = dsl_tag
+  if disable_parser = 1 then parser_s = ''
+  q_json = 'null'
+  if has_queue = 1 then q_json = format_num3(queue_sec)
+
+  t_json = '['
+  do i = 1 to targs[0]
+    if i > 1 then t_json = t_json || ','
+    t_json = t_json || qa_plan..json_quote_ecma(targs[i])
+  end
+  t_json = t_json || ']'
+
+  files_json = '{'
+  do i = 1 to fnames[0]
+    if i > 1 then files_json = files_json || ','
+    files_json = files_json || qa_plan..json_quote_ecma(fnames[i]) || ':' || qa_plan..json_quote_ecma(fshas[i])
+  end
+  files_json = files_json || '}'
+
+  timings_json = '{"jobStartedAtUtc":null,"queueSeconds":' || q_json || ,
+    ',"seedRestoreSeconds":' || format_num3(seed_sec) || ,
+    ',"llvmSetupSecondsExcludedFromCore":' || format_num3(llvm_sec) || ,
+    ',"configureSeconds":' || format_num3(cfg_sec) || ,
+    ',"producerBuildSeconds":' || format_num3(bld_sec) || ,
+    ',"exportAndVerifySeconds":' || format_num3(exp_sec) || ,
+    ',"uploadTransferSeconds":null,"downloadTransferSeconds":null}'
+
+  counts_json = '{"compiled":' || c_comp || ',"archives":' || c_arch || ',"links":' || c_link || ,
+    ',"bytecode":' || c_bc || ',"copies":' || c_copy || ',"checks":' || c_chk || '}'
+
+  out_receipt_json = '{"schema":1,"kind":"portable-producer-benchmark-receipt","profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"commit":' || qa_plan..json_quote_ecma(res_commit) || ',"parser":' || qa_plan..json_quote_ecma(parser_s) || ,
+    ',"seeded":' || json_bool(qa_imp \== '') || ',"defaultHostHeld":"linux-x86_64","targets":' || t_json || ,
+    ',"excludedFixedPlatformCosts":' || excluded_costs_json() || ',"timings":' || timings_json || ,
+    ',"actionCounts":' || counts_json || ',"payload":{"manifestDigest":' || qa_plan..json_quote_ecma(m_dig) || ,
+    ',"fileCount":' || f_cnt || ',"artifactBytes":' || art_b || ',"catalogue":' || qa_plan..json_quote_ecma(cat_s) || ,
+    ',"rxfs":' || qa_plan..json_quote_ecma(rxfs_s) || ',"files":' || files_json || '}}'
+
+  out_summary_json = '{"kind":"portable-benchmark-produce","profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"defaultHostHeld":"linux-x86_64","timings":' || timings_json || ,
+    ',"fileCount":' || f_cnt || ',"artifactBytes":' || art_b || '}'
+
+  rec_abs = ''
+  if receipt_path \== '' then do
+    rec_abs = qa_common..norm_path(rxfs..abspath(receipt_path))
+    if qa_common..mkdir_p(qa_common..dir_name(rec_abs)) <> 0 | ,
+       qa_common..write_text_file(rec_abs, out_receipt_json || '0a'x) <> 0 then do
+      err_msg = 'failed writing receipt ' || rec_abs
+      return 1
+    end
+  end
+  return 0
+
+json_read_float_member: procedure = .int
+  arg doc = .rxjson..jsondocument, obj_node = .int, key_s = .string, expose out_val = .float
+  out_val = 0.0
+  if obj_node <= 0 then return 1
+  m = doc.member(obj_node, key_s)
+  if m <= 0 then return 1
+  if doc.node_type(m) \== 'number' then return 1
+  s = doc.node_get(m)
+  if datatype(s, 'N') <> 1 then return 1
+  out_val = s as .float
+  if out_val < 0.0 then return 1
+  return 0
+
+resolve_queue_seconds: procedure = .int
+  arg rdoc = .rxjson..jsondocument, prof = .string, has_jobs = .int, jdoc = .rxjson..jsondocument, ,
+      expose out_q = .float, expose err_msg = .string
+  out_q = 0.0; err_msg = ''
+  if json_read_float_member(rdoc, rdoc.find('timings'), 'queueSeconds', out_q) = 0 then return 0
+  jnode = 0
+  jchildren = .int[]
+  jcnt = 0
+  i = .int
+  ignored_1 = 0; ignored_2 = 0; ignored_3 = 0
+  jn = ''; c_at = ''; s_at = ''; t_c = 0.0; t_s = 0.0
+  suff = 'Portable benchmark ' || prof
+  if has_jobs = 1 & jdoc.valid() = 1 then do
+    jnode = jdoc.find('jobs')
+    if jnode > 0 & jdoc.node_type(jnode) == 'array' then do
+      jcnt = jdoc.children(jnode, jchildren)
+      do i = 1 to jcnt
+        jn = ''; c_at = ''; s_at = ''
+        ignored_1 = jdoc.node_string(jdoc.member(jchildren[i], 'name'), jn)
+        ignored_2 = jdoc.node_string(jdoc.member(jchildren[i], 'created_at'), c_at)
+        ignored_3 = jdoc.node_string(jdoc.member(jchildren[i], 'started_at'), s_at)
+        if length(jn) >= length(suff) & right(jn, length(suff)) == suff & c_at \== '' & s_at \== '' then do
+          if iso8601_to_epoch(c_at, t_c) = 0 & iso8601_to_epoch(s_at, t_s) = 0 then do
+            if t_s >= t_c then do
+              out_q = t_s - t_c
+              return 0
+            end
+          end
+        end
+      end
+    end
+  end
+  err_msg = 'Missing queue time for ' || prof
+  return 1
+
+extract_sorted_kv: procedure = .int
+  arg doc = .rxjson..jsondocument, path_s = .string, expose out_k = .string[], expose out_v = .string[]
+  call arraydrop out_k
+  call arraydrop out_v
+  node = doc.find(path_s)
+  if node <= 0 | doc.node_type(node) \== 'object' then return -1
+  keys = .string[]
+  cnt = doc.members(path_s, keys)
+  call qa_common..sort_strings keys
+  i = .int; v = ''
+  do i = 1 to cnt
+    if doc.node_string(doc.member(node, keys[i]), v) <> 0 then return -1
+    out_k[i] = keys[i]
+    out_v[i] = v
+  end
+  return cnt
+
+consume_payload: procedure = .int
+  arg repo_root = .string, dir_path = .string, receiver_build = .string, rdoc = .rxjson..jsondocument, ,
+      expose out_sec = .float, expose err_msg = .string
+  out_sec = 0.0; err_msg = ''
+  t0 = now_seconds()
+  mpath = qa_common..join_path(dir_path, 'portable.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'Invalid benchmark manifest'
+    return 1
+  end
+  act_dig = rxhash..sha256filehex(mpath)
+  exp_dig = rdoc.get('payload.manifestDigest')
+  mdoc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+  if act_dig \== exp_dig | mdoc.valid() <> 1 then do
+    err_msg = 'Downloaded benchmark payload differs from receipt'
+    return 1
+  end
+  if mdoc.get('schema') \== '1' | mdoc.get('benchmark') \== 'true' | ,
+     mdoc.get('producer') \== rdoc.get('profile') | mdoc.get('commit') \== rdoc.get('commit') | ,
+     mdoc.get('catalogue') \== rdoc.get('payload.catalogue') | mdoc.get('rxfs') \== rdoc.get('payload.rxfs') then do
+    err_msg = 'Downloaded benchmark payload differs from receipt'
+    return 1
+  end
+
+  rk = .string[]; rv = .string[]
+  mk = .string[]; mv = .string[]
+  ik = .string[]; iv = .string[]
+  if extract_sorted_kv(rdoc, 'payload.files', rk, rv) < 0 | extract_sorted_kv(mdoc, 'files', mk, mv) < 0 then do
+    err_msg = 'Downloaded benchmark payload differs from receipt'
+    return 1
+  end
+  if qa_portable..portable_inventory(repo_root, dir_path, ik, iv, err_msg) <> 0 then do
+    err_msg = 'Downloaded benchmark payload differs from receipt'
+    return 1
+  end
+  if rk[0] <> mk[0] | rk[0] <> ik[0] then do
+    err_msg = 'Downloaded benchmark payload differs from receipt'
+    return 1
+  end
+  i = .int
+  do i = 1 to rk[0]
+    if rk[i] \== mk[i] | rv[i] \== mv[i] | rk[i] \== ik[i] | rv[i] \== iv[i] then do
+      err_msg = 'Downloaded benchmark payload differs from receipt'
+      return 1
+    end
+  end
+
+  if qa_portable..portable_prove(dir_path, receiver_build, rdoc.get('commit'), rdoc.get('payload.catalogue'), ,
+     rdoc.get('payload.rxfs'), rk[0], 'linux-x86_64', 1, err_msg) <> 0 then return 1
+
+  out_sec = now_seconds() - t0
+  if out_sec < 0.0 then out_sec = 0.0
+  return 0
+
+validate_receipt_doc: procedure = .int
+  arg repo_root = .string, rdoc = .rxjson..jsondocument, exp_prof = .string, ,
+      expose out_fk = .string[], expose out_fv = .string[], expose err_msg = .string
+  call arraydrop out_fk; call arraydrop out_fv; err_msg = ''
+  if rdoc.valid() <> 1 | rdoc.get('profile') \== exp_prof then do
+    err_msg = 'Expected ' || exp_prof || ' receipt'
+    return 1
+  end
+  exp_t = .string[]
+  call benchmark_targets exp_t
+  tnode = rdoc.find('targets')
+  tchildren = .int[]
+  tcnt = 0
+  if tnode > 0 then tcnt = rdoc.children(tnode, tchildren)
+  if rdoc.get('schema') \== '1' | rdoc.get('kind') \== 'portable-producer-benchmark-receipt' | ,
+     rdoc.type('seeded') \== 'boolean' | tcnt <> exp_t[0] then do
+    err_msg = 'Unexpected benchmark producer or targets for ' || exp_prof
+    return 1
+  end
+  i = .int; tv = ''
+  do i = 1 to tcnt
+    if rdoc.node_string(tchildren[i], tv) <> 0 | tv \== exp_t[i] then do
+      err_msg = 'Unexpected benchmark producer or targets for ' || exp_prof
+      return 1
+    end
+  end
+
+  members = .string[]
+  call qa_portable..portable_files repo_root, members
+  call arrayappend members, 'probe.rxbin'
+  call qa_common..sort_strings members
+  if extract_sorted_kv(rdoc, 'payload.files', out_fk, out_fv) <> members[0] | ,
+     rdoc.get('payload.fileCount') \== (members[0] || '') then do
+    err_msg = 'Incomplete portable inventory for ' || exp_prof
+    return 1
+  end
+  if is_hex_len(rdoc.get('payload.catalogue'), 64) <> 1 | ,
+     is_hex_len(rdoc.get('payload.rxfs'), 64) <> 1 | ,
+     is_hex_len(rdoc.get('payload.manifestDigest'), 64) <> 1 then do
+    err_msg = 'Incomplete portable inventory for ' || exp_prof
+    return 1
+  end
+  do i = 1 to members[0]
+    if out_fk[i] \== members[i] | is_hex_len(out_fv[i], 64) <> 1 then do
+      err_msg = 'Incomplete portable inventory for ' || exp_prof
+      return 1
+    end
+  end
+  return 0
+
+summarize_host_receipt: procedure = .int
+  arg rdoc = .rxjson..jsondocument, prof = .string, has_tr = .int, tr_doc = .rxjson..jsondocument, ,
+      has_cons = .int, cons_override = .float, has_jobs = .int, jdoc = .rxjson..jsondocument, ,
+      expose out_host_json = .string, expose out_net_sec = .float, expose err_msg = .string
+  out_host_json = ''; out_net_sec = 0.0; err_msg = ''
+  q_sec = 0.0
+  if resolve_queue_seconds(rdoc, prof, has_jobs, jdoc, q_sec, err_msg) <> 0 then return 1
+
+  tnode = rdoc.find('timings')
+  tr_node = 0
+  if has_tr = 1 & tr_doc.valid() = 1 then tr_node = tr_doc.member(tr_doc.root(), prof)
+
+  up_sec = 0.0
+  if json_read_float_member(tr_doc, tr_node, 'uploadSeconds', up_sec) <> 0 then do
+    if json_read_float_member(rdoc, tnode, 'uploadTransferSeconds', up_sec) <> 0 then do
+      err_msg = 'Missing or invalid benchmark timing for ' || prof
+      return 1
+    end
+  end
+  dl_sec = 0.0
+  if json_read_float_member(tr_doc, tr_node, 'downloadSeconds', dl_sec) <> 0 then do
+    if json_read_float_member(rdoc, tnode, 'downloadTransferSeconds', dl_sec) <> 0 then do
+      err_msg = 'Missing or invalid benchmark timing for ' || prof
+      return 1
+    end
+  end
+  cons_sec = cons_override
+  if has_cons = 0 then do
+    if json_read_float_member(tr_doc, tr_node, 'consumerSeconds', cons_sec) <> 0 then do
+      err_msg = 'Missing or invalid benchmark timing for ' || prof
+      return 1
+    end
+  end
+
+  seed_s = 0.0; cfg_s = 0.0; bld_s = 0.0; exp_s = 0.0; llvm_s = 0.0
+  if json_read_float_member(rdoc, tnode, 'seedRestoreSeconds', seed_s) <> 0 | ,
+     json_read_float_member(rdoc, tnode, 'configureSeconds', cfg_s) <> 0 | ,
+     json_read_float_member(rdoc, tnode, 'producerBuildSeconds', bld_s) <> 0 | ,
+     json_read_float_member(rdoc, tnode, 'exportAndVerifySeconds', exp_s) <> 0 then do
+    err_msg = 'Missing or invalid benchmark timing for ' || prof
+    return 1
+  end
+  ignored_l = json_read_float_member(rdoc, tnode, 'llvmSetupSecondsExcludedFromCore', llvm_s)
+
+  xfer_s = up_sec + dl_sec
+  out_net_sec = q_sec + seed_s + cfg_s + bld_s + exp_s + xfer_s + cons_sec
+
+  ac_node = rdoc.find('actionCounts')
+  ac_json = '{"compiled":' || rdoc.get('actionCounts.compiled') || ,
+    ',"archives":' || rdoc.get('actionCounts.archives') || ,
+    ',"links":' || rdoc.get('actionCounts.links') || ,
+    ',"bytecode":' || rdoc.get('actionCounts.bytecode') || ,
+    ',"copies":' || rdoc.get('actionCounts.copies') || ,
+    ',"checks":' || rdoc.get('actionCounts.checks') || '}'
+  if ac_node <= 0 then ac_json = 'null'
+
+  out_host_json = '{"profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"queueSeconds":' || format_num3(q_sec) || ,
+    ',"seedRestoreSeconds":' || format_num3(seed_s) || ,
+    ',"configureSeconds":' || format_num3(cfg_s) || ,
+    ',"producerBuildSeconds":' || format_num3(bld_s) || ,
+    ',"exportAndVerifySeconds":' || format_num3(exp_s) || ,
+    ',"uploadSeconds":' || format_num3(up_sec) || ,
+    ',"downloadSeconds":' || format_num3(dl_sec) || ,
+    ',"transferSeconds":' || format_num3(xfer_s) || ,
+    ',"consumerSeconds":' || format_num3(cons_sec) || ,
+    ',"netComparableSeconds":' || format_num3(out_net_sec) || ,
+    ',"excludedLlvmSetupSeconds":' || format_num3(llvm_s) || ,
+    ',"artifactBytes":' || rdoc.get('payload.artifactBytes') || ,
+    ',"actionCounts":' || ac_json || '}'
+  return 0
+
+compare_receipts: procedure = .int
+  arg repo_root = .string, ldoc = .rxjson..jsondocument, mdoc = .rxjson..jsondocument, ,
+      has_tr = .int, tr_doc = .rxjson..jsondocument, has_cons = .int, l_cons = .float, m_cons = .float, ,
+      has_jobs = .int, jdoc = .rxjson..jsondocument, ,
+      expose out_cmp_json = .string, expose out_summary_json = .string, expose err_msg = .string
+  out_cmp_json = ''; out_summary_json = ''; err_msg = ''
+
+  lfk = .string[]; lfv = .string[]
+  mfk = .string[]; mfv = .string[]
+  if validate_receipt_doc(repo_root, ldoc, 'linux-x86_64', lfk, lfv, err_msg) <> 0 then return 1
+  if validate_receipt_doc(repo_root, mdoc, 'macos-arm64', mfk, mfv, err_msg) <> 0 then return 1
+
+  l_commit = ldoc.get('commit')
+  m_commit = mdoc.get('commit')
+  if is_hex_len(l_commit, 40) <> 1 | l_commit \== m_commit then do
+    err_msg = 'Same-input benchmark requires identical commit: Linux=' || l_commit || ' vs macOS=' || m_commit
+    return 1
+  end
+  if ldoc.get('parser') \== mdoc.get('parser') | ldoc.get('seeded') \== mdoc.get('seeded') then do
+    err_msg = 'Benchmark producers used different parser or seed selections'
+    return 1
+  end
+
+  exact_m = 0
+  diff_json = '['
+  diff_cnt = 0
+  i = .int
+  do i = 1 to lfk[0]
+    if lfv[i] == mfv[i] then exact_m = exact_m + 1
+    else do
+      diff_cnt = diff_cnt + 1
+      if diff_cnt > 1 then diff_json = diff_json || ','
+      diff_json = diff_json || '{"file":' || qa_plan..json_quote_ecma(lfk[i]) || ,
+        ',"linuxSha256":' || qa_plan..json_quote_ecma(lfv[i]) || ,
+        ',"macosSha256":' || qa_plan..json_quote_ecma(mfv[i]) || '}'
+    end
+  end
+  diff_json = diff_json || ']'
+
+  cat_match = (ldoc.get('payload.catalogue') == mdoc.get('payload.catalogue'))
+  rxfs_match = (ldoc.get('payload.rxfs') == mdoc.get('payload.rxfs'))
+  byte_id = (diff_cnt = 0 & cat_match = 1 & rxfs_match = 1)
+
+  l_host_j = ''; l_net = 0.0
+  m_host_j = ''; m_net = 0.0
+  if summarize_host_receipt(ldoc, 'linux-x86_64', has_tr, tr_doc, has_cons, l_cons, has_jobs, jdoc, l_host_j, l_net, err_msg) <> 0 then return 1
+  if summarize_host_receipt(mdoc, 'macos-arm64', has_tr, tr_doc, has_cons, m_cons, has_jobs, jdoc, m_host_j, m_net, err_msg) <> 0 then return 1
+
+  delta = l_net - m_net
+  rec = 'retain-linux-x86_64'
+  if byte_id = 1 & delta >= 300.0 then rec = 'consider-macos-arm64-for-steward-review'
+
+  out_cmp_json = '{"schema":1,"kind":"portable-producer-benchmark-comparison","commit":' || qa_plan..json_quote_ecma(l_commit) || ,
+    ',"defaultHostHeld":"linux-x86_64","switchMarginThresholdSeconds":300,"candidateRecommendation":' || qa_plan..json_quote_ecma(rec) || ,
+    ',"excludedFixedPlatformCosts":' || excluded_costs_json() || ,
+    ',"parity":{"byteIdentical":' || json_bool(byte_id) || ',"catalogueMatch":' || json_bool(cat_match) || ,
+    ',"rxfsContractMatch":' || json_bool(rxfs_match) || ',"totalFiles":' || lfk[0] || ,
+    ',"exactByteMatches":' || exact_m || ',"differingFiles":' || diff_json || '}' || ,
+    ',"hosts":{"linux-x86_64":' || l_host_j || ',"macos-arm64":' || m_host_j || '}' || ,
+    ',"deltaSecondsLinuxMinusMacos":' || format_num3(delta) || '}'
+
+  out_summary_json = '{"kind":"portable-benchmark-compare","commit":' || qa_plan..json_quote_ecma(l_commit) || ,
+    ',"defaultHostHeld":"linux-x86_64","recommendation":' || qa_plan..json_quote_ecma(rec) || ,
+    ',"linuxSeconds":' || format_num3(l_net) || ',"macosSeconds":' || format_num3(m_net) || ,
+    ',"byteIdentical":' || json_bool(byte_id) || '}'
+  return 0
+
+render_comparison_markdown: procedure = .string
+  arg cmp_doc = .rxjson..jsondocument
+  nl = '0a'x
+  lp = 'hosts.linux-x86_64.'
+  mp = 'hosts.macos-arm64.'
+  md = '### Same-Input Portable RXBIN Producer Benchmark (`' || left(cmp_doc.get('commit'), 12) || '`)' || nl || nl || ,
+    '- **Default Production Host (Held Unchanged):** `' || cmp_doc.get('defaultHostHeld') || '`' || nl || ,
+    '- **Benchmark Recommendation (Threshold `' || cmp_doc.get('switchMarginThresholdSeconds') || 's`):** `' || cmp_doc.get('candidateRecommendation') || '` (`linux - macos = ' || cmp_doc.get('deltaSecondsLinuxMinusMacos') || 's`)' || nl || ,
+    '- **Contract & Payload Parity:** `catalogue=' || cmp_doc.get('parity.catalogueMatch') || '`, `rxfs=' || cmp_doc.get('parity.rxfsContractMatch') || '`, `byteMatches=' || cmp_doc.get('parity.exactByteMatches') || '/' || cmp_doc.get('parity.totalFiles') || '`' || nl || nl || ,
+    '| Phase (Unrelated Platform Costs Excluded) | `linux-x86_64` | `macos-arm64` |' || nl || ,
+    '| --- | ---: | ---: |' || nl || ,
+    '| Runner Queue | `' || cmp_doc.get(lp || 'queueSeconds') || 's` | `' || cmp_doc.get(mp || 'queueSeconds') || 's` |' || nl || ,
+    '| Seed Restore (`qa-prepare`) | `' || cmp_doc.get(lp || 'seedRestoreSeconds') || 's` | `' || cmp_doc.get(mp || 'seedRestoreSeconds') || 's` |' || nl || ,
+    '| CMake Configure | `' || cmp_doc.get(lp || 'configureSeconds') || 's` | `' || cmp_doc.get(mp || 'configureSeconds') || 's` |' || nl || ,
+    '| Portable Producer Build | `' || cmp_doc.get(lp || 'producerBuildSeconds') || 's` | `' || cmp_doc.get(mp || 'producerBuildSeconds') || 's` |' || nl || ,
+    '| Export + `rxbvm`/`rxtvm` Receipt Verify | `' || cmp_doc.get(lp || 'exportAndVerifySeconds') || 's` | `' || cmp_doc.get(mp || 'exportAndVerifySeconds') || 's` |' || nl || ,
+    '| Artifact Transfer (Upload + Download) | `' || cmp_doc.get(lp || 'transferSeconds') || 's` (`' || cmp_doc.get(lp || 'uploadSeconds') || 's + ' || cmp_doc.get(lp || 'downloadSeconds') || 's`) | `' || cmp_doc.get(mp || 'transferSeconds') || 's` (`' || cmp_doc.get(mp || 'uploadSeconds') || 's + ' || cmp_doc.get(mp || 'downloadSeconds') || 's`) |' || nl || ,
+    '| Linux receiver verification | ' || cmp_doc.get(lp || 'consumerSeconds') || 's | ' || cmp_doc.get(mp || 'consumerSeconds') || 's |' || nl || ,
+    '| **Net Comparable End-to-End** | **`' || cmp_doc.get(lp || 'netComparableSeconds') || 's`** | **`' || cmp_doc.get(mp || 'netComparableSeconds') || 's`** |' || nl || ,
+    '| Payload Bytes | `' || cmp_doc.get(lp || 'artifactBytes') || '` B | `' || cmp_doc.get(mp || 'artifactBytes') || '` B |' || nl || nl || ,
+    '> **Excluded unrelated fixed platform costs:** ' || excluded_costs_prose() || '.' || nl
+  return md
+
+record_upload_seconds: procedure = .int
+  arg receipt_file = .string, sec_str = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..pathkind(receipt_file) <> 1 | datatype(sec_str, 'N') <> 1 then do
+    err_msg = 'record-upload requires valid receipt file and numeric seconds'
+    return 1
+  end
+  raw = qa_common..read_text_file(receipt_file)
+  needle = '"uploadTransferSeconds":null'
+  if pos(needle, raw) = 0 then needle = '"uploadTransferSeconds": null'
+  if pos(needle, raw) = 0 then do
+    err_msg = 'uploadTransferSeconds field not found in ' || receipt_file
+    return 1
+  end
+  updated = changestr(needle, raw, '"uploadTransferSeconds":' || format_num3(sec_str as .float))
+  return qa_common..write_text_file(receipt_file, updated)
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  bld_opt = ''; out_opt = ''; rec_opt = ''
+  prof_opt = strip(getenv('CREXX_QA_PROFILE'))
+  if prof_opt == '' then prof_opt = 'linux-x86_64'
+  jobs_opt = '4'; commit_opt = ''; imp_opt = ''; dsl_opt = ''; llvm_opt = ''
+  l_pay = ''; m_pay = ''; recv_opt = ''
+  dis_parser = 0; q_opt = ''; seed_opt = '0'; llvm_s_opt = '0'; skip_b = 0
+  linux_opt = ''; l_rec_opt = ''; macos_opt = ''; m_rec_opt = ''
+  xfer_opt = ''; jobs_j_opt = ''
+  up_sec_opt = ''; l_dl_opt = ''; m_dl_opt = ''
+  pos_args = .string[]
+
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--build' & i < argv[0] then do; bld_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--build=' then do; bld_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--output' & i < argv[0] then do; out_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--output=' then do; out_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--receipt' & i < argv[0] then do; rec_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--receipt=' then do; rec_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--profile' & i < argv[0] then do; prof_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--profile=' then do; prof_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--jobs' & i < argv[0] then do; jobs_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--jobs=' then do; jobs_opt = substr(a, 8); i = i + 1; iterate; end
+    if a == '--commit' & i < argv[0] then do; commit_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--commit=' then do; commit_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--qa-import' & i < argv[0] then do; imp_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--qa-import=' then do; imp_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--dsl-tag' & i < argv[0] then do; dsl_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--dsl-tag=' then do; dsl_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--llvm-dir' & i < argv[0] then do; llvm_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--llvm-dir=' then do; llvm_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--linux-payload' & i < argv[0] then do; l_pay = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--linux-payload=' then do; l_pay = substr(a, 17); i = i + 1; iterate; end
+    if a == '--macos-payload' & i < argv[0] then do; m_pay = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--macos-payload=' then do; m_pay = substr(a, 17); i = i + 1; iterate; end
+    if a == '--receiver' & i < argv[0] then do; recv_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--receiver=' then do; recv_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--disable-parser' then do; dis_parser = 1; i = i + 1; iterate; end
+    if a == '--queue-seconds' & i < argv[0] then do; q_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--queue-seconds=' then do; q_opt = substr(a, 17); i = i + 1; iterate; end
+    if a == '--seed-restore-seconds' & i < argv[0] then do; seed_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 23) == '--seed-restore-seconds=' then do; seed_opt = substr(a, 24); i = i + 1; iterate; end
+    if a == '--llvm-setup-seconds' & i < argv[0] then do; llvm_s_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 21) == '--llvm-setup-seconds=' then do; llvm_s_opt = substr(a, 22); i = i + 1; iterate; end
+    if a == '--skip-build' then do; skip_b = 1; i = i + 1; iterate; end
+    if a == '--linux' & i < argv[0] then do; linux_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--linux=' then do; linux_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--linux-receipt' & i < argv[0] then do; l_rec_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--linux-receipt=' then do; l_rec_opt = substr(a, 17); i = i + 1; iterate; end
+    if a == '--macos' & i < argv[0] then do; macos_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--macos=' then do; macos_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--macos-receipt' & i < argv[0] then do; m_rec_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--macos-receipt=' then do; m_rec_opt = substr(a, 17); i = i + 1; iterate; end
+    if a == '--transfer-json' & i < argv[0] then do; xfer_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--transfer-json=' then do; xfer_opt = substr(a, 17); i = i + 1; iterate; end
+    if a == '--jobs-json' & i < argv[0] then do; jobs_j_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--jobs-json=' then do; jobs_j_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--seconds' & i < argv[0] then do; up_sec_opt = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--linux-download' & i < argv[0] then do; l_dl_opt = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--macos-download' & i < argv[0] then do; m_dl_opt = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: unknown option ' || a
+      return 1
+    end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  cmd = ''
+  if pos_args[0] >= 1 then cmd = pos_args[1]
+  targs = .string[]
+  joined = ''
+  if cmd == 'targets' then do
+    call benchmark_targets targs
+    do i = 1 to targs[0]
+      if i = 1 then joined = targs[i]
+      else joined = joined || ' ' || targs[i]
+    end
+    say joined
+    return 0
+  end
+
+  err = ''
+  if cmd == 'record-upload' then do
+    if rec_opt == '' & pos_args[0] >= 2 then rec_opt = pos_args[2]
+    if up_sec_opt == '' & pos_args[0] >= 3 then up_sec_opt = pos_args[3]
+    if record_upload_seconds(rec_opt, up_sec_opt, err) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: ' || err
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'write-transfer' then do
+    if out_opt == '' & pos_args[0] >= 2 then out_opt = pos_args[2]
+    if l_dl_opt == '' & pos_args[0] >= 3 then l_dl_opt = pos_args[3]
+    if m_dl_opt == '' & pos_args[0] >= 4 then m_dl_opt = pos_args[4]
+    if out_opt == '' | datatype(l_dl_opt, 'N') <> 1 | datatype(m_dl_opt, 'N') <> 1 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: write-transfer requires <output> <linux-download> <macos-download>'
+      return 1
+    end
+    if qa_common..mkdir_p(qa_common..dir_name(out_opt)) <> 0 | ,
+       qa_common..write_text_file(out_opt, '{"linux-x86_64":{"downloadSeconds":' || format_num3(l_dl_opt as .float) || '},"macos-arm64":{"downloadSeconds":' || format_num3(m_dl_opt as .float) || '}}' || '0a'x) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: cannot write ' || out_opt
+      return 1
+    end
+    return 0
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  rec_j = ''; sum_j = ''
+  has_q = (q_opt \== '')
+  qv = 0.0
+  if has_q = 1 then qv = q_opt as .float
+  if cmd == 'produce' then do
+    if bld_opt == '' | out_opt == '' then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: produce requires --build <dir> and --output <dir>'
+      return 1
+    end
+    if produce_benchmark(repo_phys, bld_opt, out_opt, rec_opt, prof_opt, jobs_opt, commit_opt, imp_opt, dsl_opt, ,
+       llvm_opt, dis_parser, has_q, qv, seed_opt as .float, llvm_s_opt as .float, skip_b, rec_j, sum_j, err) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: ' || err
+      return 1
+    end
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    say rec_j
+    return 0
+  end
+
+  l_arg = linux_opt
+  if l_arg == '' then l_arg = l_rec_opt
+  m_arg = macos_opt
+  if m_arg == '' then m_arg = m_rec_opt
+  ldoc = .rxjson..jsondocument('{}')
+  mdoc = .rxjson..jsondocument('{}')
+  tr_doc = .rxjson..jsondocument('{}')
+  jdoc = .rxjson..jsondocument('{}')
+  has_tr = 0; has_jobs = 0
+  l_csec = 0.0; m_csec = 0.0
+  cmp_j = ''; cmp_doc = .rxjson..jsondocument('{}')
+  if cmd == 'compare' then do
+    if l_arg == '' | m_arg == '' then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: compare requires --linux <receipt.json> and --macos <receipt.json>'
+      return 1
+    end
+    if recv_opt == '' | l_pay == '' | m_pay == '' then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: Comparison requires both downloaded payloads and a Linux receiver'
+      return 1
+    end
+    ldoc = .rxjson..jsondocument(qa_common..read_text_file(l_arg))
+    mdoc = .rxjson..jsondocument(qa_common..read_text_file(m_arg))
+    if xfer_opt \== '' then do
+      tr_doc = .rxjson..jsondocument(qa_common..read_text_file(xfer_opt))
+      has_tr = 1
+    end
+    if jobs_j_opt \== '' then do
+      jdoc = .rxjson..jsondocument(qa_common..read_text_file(jobs_j_opt))
+      has_jobs = 1
+    end
+    if ldoc.get('commit') \== commit_opt | ldoc.get('parser') \== dsl_opt | ,
+       has_tr = 0 | tr_doc.member(tr_doc.root(), ldoc.get('profile')) <= 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: Unexpected benchmark input for linux'
+      return 1
+    end
+    if mdoc.get('commit') \== commit_opt | mdoc.get('parser') \== dsl_opt | ,
+       has_tr = 0 | tr_doc.member(tr_doc.root(), mdoc.get('profile')) <= 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: Unexpected benchmark input for macos'
+      return 1
+    end
+    if consume_payload(repo_phys, l_pay, recv_opt, ldoc, l_csec, err) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: ' || err
+      return 1
+    end
+    if consume_payload(repo_phys, m_pay, recv_opt, mdoc, m_csec, err) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: ' || err
+      return 1
+    end
+    if compare_receipts(repo_phys, ldoc, mdoc, has_tr, tr_doc, 1, l_csec, m_csec, has_jobs, jdoc, cmp_j, sum_j, err) <> 0 then do
+      call qa_common..write_stderr 'qa-portable-benchmark failed: ' || err
+      return 1
+    end
+    if out_opt \== '' then do
+      if qa_common..mkdir_p(qa_common..dir_name(out_opt)) <> 0 | ,
+         qa_common..write_text_file(out_opt, cmp_j || '0a'x) <> 0 then do
+        call qa_common..write_stderr 'qa-portable-benchmark failed: cannot write ' || out_opt
+        return 1
+      end
+    end
+    cmp_doc = .rxjson..jsondocument(cmp_j)
+    ignored_s = append_text_file(strip(getenv('GITHUB_STEP_SUMMARY')), render_comparison_markdown(cmp_doc))
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    say cmp_j
+    return 0
+  end
+
+  call qa_common..write_stderr 'qa-portable-benchmark failed: Expected subcommand: targets, produce, or compare'
+  return 1

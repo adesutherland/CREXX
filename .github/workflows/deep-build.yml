@@ -78,10 +78,8 @@ jobs:
       - name: Read the exact candidate QA matrix
         uses: actions/checkout@v5
         with:
+          fetch-depth: 1
           ref: ${{ steps.target.outputs.target_sha }}
-          sparse-checkout: |
-            .github/qa
-            scripts
 
       - name: Select core configurations
         id: matrix
@@ -89,7 +87,12 @@ jobs:
         env:
           SELECTED_PLATFORM: ${{ inputs.platform || 'all' }}
           SELECTED_JOB_FAMILY: ${{ inputs.job_family || 'all' }}
-        run: node scripts/ci-core-qa-matrix.cjs
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx core-qa-matrix
 
       - name: Select the overnight or weekly test set
         id: depth
@@ -186,10 +189,9 @@ jobs:
             ninja:p
             openssl:p
             pkgconf:p
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
+      - if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
 
       - name: Select product LLVM for Linux and Intel macOS
         id: product-llvm
@@ -232,8 +234,8 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx runtime-audit "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx compiler-inputs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Configure Release qualification build
         if: matrix.toolchain == 'mingw'
@@ -247,14 +249,14 @@ jobs:
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx runtime-audit "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx compiler-inputs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Check MSVC atomics before the broad build
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx msvc-atomics "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'

@@ -1,0 +1,538 @@
+/*
+ * Pure Level B Rexx implementation of hosted Sanitizer QA workflow matrix
+ * selection, bounded continuation inventory checks, VM package digest checks,
+ * paired daily/VM assurance proof consolidation, and source-identity probes
+ * (`tools/sanitizer-ci.cjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace sanitizer_ci expose run_ci_matrix run_continuation check_vm_packages run_proof run_identity_probe
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import sanitizer_fixture_integrity
+import sanitizer_policy
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+gh_output: procedure
+  arg k = .string, v = .string
+  ignored_o = append_text_file(strip(getenv('GITHUB_OUTPUT')), k || '=' || v || '0a'x)
+  return
+
+gh_summary: procedure
+  arg msg = .string
+  ignored_s = append_text_file(strip(getenv('GITHUB_STEP_SUMMARY')), msg || '0a'x)
+  return
+
+names_digest: procedure = .string
+  arg sorted_names = .string[]
+  nl = '0a'x
+  buf = ''
+  i = .int
+  do i = 1 to sorted_names[0]
+    buf = buf || sorted_names[i] || nl
+  end
+  return rxhash..sha256hex(buf as .binary)
+
+atomic_write_text: procedure = .int
+  arg target_file = .string, body = .string
+  parent = qa_common..dir_name(target_file)
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  tmp_file = target_file || '.writing-' || time('s') || '-' || random(10000, 99999)
+  if qa_common..write_text_file(tmp_file, body) <> 0 then return 1
+  if rxfs..rename(tmp_file, target_file) <> 0 then do
+    ignored_d = rxfs..delete(tmp_file)
+    return 1
+  end
+  return 0
+
+run_ci_matrix: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  gargs = .string[]; gout = ''; gerr = ''
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git rev-parse HEAD failed: ' || strip(gerr)
+    return 1
+  end
+  head_sha = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+
+  ref = getenv('GITHUB_REF')
+  ev_name = getenv('GITHUB_EVENT_NAME')
+  event = 'manual'
+  if left(ref, 10) == 'refs/tags/' then event = 'tag'
+  else if ev_name == 'schedule' then event = 'schedule'
+
+  scope = getenv('REQUESTED_SCOPE')
+  requested = 'full'
+  if scope == '' | scope == 'daily' | scope == 'vm-only' then requested = 'daily'
+
+  activated = (getenv('SANITIZER_DAILY_ACTIVATED') == 'true')
+  dec_prof = ''; dec_rsn = ''
+  if sanitizer_policy..decide_scope(event, activated, 1, requested, dec_prof, dec_rsn, err_msg) <> 0 then return 1
+
+  r_name = .string[]; r_os = .string[]; r_plat = .string[]; r_prof = .string[]
+  if scope == 'vm-only' then do
+    if event \== 'manual' then do
+      err_msg = 'VM-only execution requires a manual dispatch'
+      return 1
+    end
+    dec_prof = 'vm-only'
+    dec_rsn = 'Fresh dispatch and LLVM execution with required package inputs.'
+    r_name[1] = 'Linux x64 ASan/LSan VM-only'; r_os[1] = 'ubuntu-24.04'; r_plat[1] = 'linux'; r_prof[1] = 'vm-only'
+    r_name[2] = 'macOS arm64 ASan VM-only'; r_os[2] = 'macos-15'; r_plat[2] = 'macos'; r_prof[2] = 'vm-only'
+  end
+  else if scope == 'candidate' then do
+    r_name[1] = 'Linux original full qualification'; r_os[1] = 'ubuntu-24.04'; r_plat[1] = 'linux'; r_prof[1] = 'full'
+    r_name[2] = 'Linux separated daily qualification'; r_os[2] = 'ubuntu-24.04'; r_plat[2] = 'linux'; r_prof[2] = 'daily'
+    r_name[3] = 'Apple separated daily qualification'; r_os[3] = 'macos-15'; r_plat[3] = 'macos'; r_prof[3] = 'daily'
+  end
+  else if scope == 'continuation-linux' then do
+    r_name[1] = 'Linux bounded original-producer continuation'; r_os[1] = 'ubuntu-24.04'; r_plat[1] = 'linux'; r_prof[1] = 'full'
+  end
+  else do
+    r_name[1] = 'Linux x64 ASan/LSan'; r_os[1] = 'ubuntu-24.04'; r_plat[1] = 'linux'; r_prof[1] = dec_prof
+    r_name[2] = 'macOS arm64 ASan'; r_os[2] = 'macos-15'; r_plat[2] = 'macos'; r_prof[2] = dec_prof
+  end
+
+  dplat = getenv('DAILY_PLATFORM')
+  if dplat == '' then dplat = 'both'
+  if dplat \== 'both' then do
+    if (dplat \== 'linux' & dplat \== 'macos') | event \== 'manual' | (scope \== 'daily' & scope \== 'vm-only') then do
+      err_msg = 'Platform selection requires a manual daily or VM-only dispatch'
+      return 1
+    end
+  end
+
+  m_json = '{"include":['
+  kept = 0
+  i = .int
+  do i = 1 to r_name[0]
+    if dplat \== 'both' & r_plat[i] \== dplat then iterate
+    kept = kept + 1
+    if kept > 1 then m_json = m_json || ','
+    m_json = m_json || '{"name":' || qa_plan..json_quote_ecma(r_name[i]) || ,
+      ',"os":' || qa_plan..json_quote_ecma(r_os[i]) || ,
+      ',"platform":' || qa_plan..json_quote_ecma(r_plat[i]) || ,
+      ',"profile":' || qa_plan..json_quote_ecma(r_prof[i]) || '}'
+  end
+  m_json = m_json || ']}'
+
+  call gh_output 'target_sha', head_sha
+  call gh_output 'profile', dec_prof
+  call gh_output 'matrix', m_json
+
+  lbl = dec_prof
+  if scope == 'continuation-linux' then lbl = 'bounded focused proof'
+  call gh_summary 'Selected **' || lbl || '**. ' || dec_rsn
+  return 0
+
+check_selection_bounds: procedure = .int
+  arg sel_sorted = .string[], univ_sorted = .string[], key_val = .string, expose err_msg = .string
+  err_msg = ''
+  if key_val == '' | key_val \== getenv('QA_EXPECTED_NATIVE_KEY') then do
+    err_msg = 'Prior platform/toolchain/dependency configuration differs'
+    return 1
+  end
+  exp_t = getenv('QA_EXPECTED_TESTS')
+  exp_u = getenv('QA_EXPECTED_UNIVERSE')
+  if datatype(exp_t, 'W') <> 1 | datatype(exp_u, 'W') <> 1 then do
+    err_msg = 'Continuation inventory differs from the reviewed scope'
+    return 1
+  end
+  if sel_sorted[0] <= 0 | sel_sorted[0] >= univ_sorted[0] | ,
+     sel_sorted[0] <> (exp_t as .int) | univ_sorted[0] <> (exp_u as .int) then do
+    err_msg = 'Continuation inventory differs from the reviewed scope'
+    return 1
+  end
+  i = .int
+  do i = 1 to sel_sorted[0]
+    if qa_common..bsearch_contains(univ_sorted, sel_sorted[i]) = 0 then do
+      err_msg = 'Continuation inventory differs from the reviewed scope'
+      return 1
+    end
+  end
+  if names_digest(sel_sorted) \== getenv('QA_EXPECTED_NAMES_SHA256') | ,
+     names_digest(univ_sorted) \== getenv('QA_EXPECTED_UNIVERSE_SHA256') then do
+    err_msg = 'Continuation names differ from the reviewed exact inventory'
+    return 1
+  end
+  return 0
+
+run_continuation: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  pat = getenv('QA_CONTINUATION_REGEX')
+  if pat == '' then do
+    err_msg = 'Continuation requires an explicit selector'
+    return 1
+  end
+  bld = qa_common..join_path(getenv('RUNNER_TEMP'), 'debugasan')
+  uargs = .string[]
+  uargs[1] = '--test-dir'; uargs[2] = bld; uargs[3] = '-LE'; uargs[4] = '^performance-measurement$'
+  udoc = .rxjson..jsondocument('{}'); univ = .string[]
+  if sanitizer_policy..ctest_inventory(uargs, udoc, univ, err_msg) <> 0 then return 1
+
+  sargs = .string[]
+  sargs[1] = '--test-dir'; sargs[2] = bld; sargs[3] = '-LE'; sargs[4] = '^performance-measurement$'
+  sargs[5] = '-R'; sargs[6] = pat
+  sdoc = .rxjson..jsondocument('{}'); sel = .string[]
+  if sanitizer_policy..ctest_inventory(sargs, sdoc, sel, err_msg) <> 0 then return 1
+
+  if check_selection_bounds(sel, univ, getenv('QA_NATIVE_KEY'), err_msg) <> 0 then return 1
+  say 'Matched prior native configuration with bounded selection ' || sel[0] || ' of ' || univ[0]
+  return 0
+
+check_vm_packages: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  raw = strip(getenv('CREXX_QA_PACKAGE_DIGESTS'))
+  if raw == '' then raw = strip(getenv('QA_DIGESTS'))
+  if raw == '' then raw = '{}'
+  doc = .rxjson..jsondocument(raw)
+  if doc.valid() <> 1 then do
+    err_msg = 'Invalid VM package digest'
+    return 1
+  end
+  got_k = .string[]
+  cnt = doc.members('', got_k)
+  call qa_common..sort_strings got_k
+
+  exp_k = .string[]
+  call qa_plan..kinds_for_host '', exp_k
+  call qa_common..sort_strings exp_k
+
+  if cnt <> exp_k[0] then do
+    err_msg = 'Missing verified VM package digests'
+    return 1
+  end
+  i = .int; dv = ''
+  do i = 1 to cnt
+    if got_k[i] \== exp_k[i] then do
+      err_msg = 'Missing verified VM package digests'
+      return 1
+    end
+    dv = ''
+    if doc.node_string(doc.member(doc.root(), got_k[i]), dv) <> 0 | length(dv) <> 71 | ,
+       left(dv, 7) \== 'sha256:' | is_hex_len(substr(dv, 8), 64) <> 1 then do
+      err_msg = 'Invalid VM package digest'
+      return 1
+    end
+  end
+  return 0
+
+extract_str_array: procedure
+  arg doc = .rxjson..jsondocument, path_s = .string, expose out_arr = .string[]
+  call arraydrop out_arr
+  node = doc.find(path_s)
+  if node <= 0 | doc.node_type(node) \== 'array' then return
+  children = .int[]
+  cnt = doc.children(node, children)
+  i = .int; sv = ''
+  do i = 1 to cnt
+    sv = ''
+    if doc.node_string(children[i], sv) = 0 then out_arr[i] = sv
+  end
+  return
+
+run_proof: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  pdoc = .rxjson..jsondocument('{}')
+  mem_t = .string[]; req_t = .string[]; reg_t = .string[]
+  if sanitizer_policy..load_sanitizer_policy(repo_root, pdoc, mem_t, req_t, reg_t, err_msg) <> 0 then return 1
+
+  prof = getenv('QA_PROFILE')
+  plat = getenv('QA_PLATFORM')
+  paired = (prof == 'daily' | prof == 'vm-only')
+  vm_only = (prof == 'vm-only')
+  scope = 'broad'
+  if paired = 1 then scope = prof
+  out_path = qa_common..join_path('.ci-assurance', plat || '-' || scope || '.json')
+  reused = (getenv('QA_REUSED') == 'true')
+  if vm_only = 1 & reused = 1 then do
+    err_msg = 'VM-only proof must run fresh'
+    return 1
+  end
+
+  rtemp = getenv('RUNNER_TEMP')
+  rdoc = .rxjson..jsondocument('{}')
+  if reused = 1 then rdoc = .rxjson..jsondocument(qa_common..read_text_file(out_path))
+  else if vm_only = 0 then rdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(rtemp, 'debugasan/asan-logs/latest/result.json')))
+
+  logs_dir = ''; cdoc = .rxjson..jsondocument('{}'); rtdoc = .rxjson..jsondocument('{}')
+  comb_j = ''; pkg_raw = ''; pkg_doc = .rxjson..jsondocument('{}')
+  p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
+  exp_exec = 0
+  if paired = 1 then do
+    if reused = 0 then do
+      logs_dir = qa_common..join_path(rtemp, 'ordinary-asan-logs/latest')
+      cdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(logs_dir, 'counts-logs/result.json')))
+      rtdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(logs_dir, 'runtime-logs/result.json')))
+      if vm_only = 1 then do
+        if sanitizer_policy..combined_vm(pdoc, mem_t, cdoc, rtdoc, comb_j, err_msg) <> 0 then return 1
+        rdoc = .rxjson..jsondocument(comb_j)
+        if rdoc.get('fixture_package') == '' | rdoc.get('provider_images') == '' | ,
+           rxfs..pathkind(qa_common..join_path(rtemp, 'ordinary/.ninja_log')) <> 0 | ,
+           rxfs..pathkind(qa_common..join_path(logs_dir, 'ordinary-inputs.log')) <> 0 then do
+          err_msg = 'VM-only proof requires verified packages without ordinary producer builds'
+          return 1
+        end
+        if check_vm_packages(err_msg) <> 0 then return 1
+      end
+      else do
+        if sanitizer_policy..combined_daily(pdoc, mem_t, rdoc, cdoc, rtdoc, comb_j, err_msg) <> 0 then return 1
+        rdoc = .rxjson..jsondocument(comb_j)
+      end
+      pkg_raw = strip(getenv('CREXX_QA_PACKAGE_DIGESTS'))
+      if pkg_raw == '' then pkg_raw = '{}'
+      pkg_doc = .rxjson..jsondocument(pkg_raw)
+      if pkg_doc.valid() <> 1 then do
+        err_msg = 'Invalid CREXX_QA_PACKAGE_DIGESTS JSON'
+        return 1
+      end
+      comb_j = left(comb_j, length(comb_j) - 1) || ',"packages":' || sanitizer_policy..canonical_json_node(pkg_doc, pkg_doc.root()) || '}'
+      rdoc = .rxjson..jsondocument(comb_j)
+    end
+
+    call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, p_comp
+    exp_exec = p_cnt[0] + p_rt[0]
+    if vm_only = 0 then exp_exec = exp_exec + p_comp[0]
+    if rdoc.get('panels.rxvm-counts') \== (p_cnt[0] || '') | ,
+       rdoc.get('panels.rxvm-runtime') \== (p_rt[0] || '') | ,
+       (vm_only = 0 & rdoc.get('panels.components') \== (p_comp[0] || '')) | ,
+       (vm_only = 1 & rdoc.find('panels.components') > 0) | ,
+       rdoc.get('executed') \== (exp_exec || '') then do
+      err_msg = 'Incomplete RXVM or native component proof'
+      return 1
+    end
+  end
+
+  r_sel = .string[]; r_univ = .string[]
+  if getenv('QA_QUALIFICATION') == 'continuation-linux' then do
+    call extract_str_array rdoc, 'selected', r_sel
+    call extract_str_array rdoc, 'universe', r_univ
+    call qa_common..sort_strings r_sel
+    call qa_common..sort_strings r_univ
+    if rdoc.get('complete') \== 'true' | rdoc.get('scope') \== 'focused' | ,
+       rdoc.get('identity.preparation') \== 'original-producers' | ,
+       rdoc.get('executed') \== (r_sel[0] || '') then do
+      err_msg = 'Continuation cannot certify complete broad assurance'
+      return 1
+    end
+    if check_selection_bounds(r_sel, r_univ, rdoc.get('native_configuration_key'), err_msg) <> 0 then return 1
+    call gh_summary 'Original-producer continuation ran ' || rdoc.get('executed') || ' tests. Only focused scope was checked.'
+    return 0
+  end
+
+  exec_s = rdoc.get('executed')
+  if rdoc.get('complete') \== 'true' | rdoc.get('scope') \== scope | datatype(exec_s, 'W') <> 1 then do
+    err_msg = 'Incomplete/focused result cannot certify selected scope'
+    return 1
+  end
+  if (exec_s as .int) <= 0 then do
+    err_msg = 'Incomplete/focused result cannot certify selected scope'
+    return 1
+  end
+
+  compact_j = '{"complete":true,"scope":' || qa_plan..json_quote_ecma(scope) || ,
+    ',"executed":' || exec_s || ',"platform":' || qa_plan..json_quote_ecma(plat) || ,
+    ',"profile":' || qa_plan..json_quote_ecma(prof) || ',"requested_head":' || qa_plan..json_quote_ecma(getenv('QA_TARGET'))
+
+  if vm_only = 0 then do
+    if rdoc.get('reusable_input_key') == '' | rdoc.get('reusable_input_key') \== getenv('QA_INPUT_KEY') then do
+      err_msg = 'Qualified input key changed'
+      return 1
+    end
+    compact_j = compact_j || ',"reusable_input_key":' || qa_plan..json_quote_ecma(rdoc.get('reusable_input_key')) || ,
+      ',"native_configuration_key":' || qa_plan..json_quote_ecma(rdoc.get('native_configuration_key'))
+  end
+
+  fix_lbl = 'ordinary source'
+  if paired = 1 then do
+    compact_j = compact_j || ',"panels":' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('panels')) || ,
+      ',"native_audit":' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('native_audit')) || ,
+      ',"fixture_package":' || qa_plan..json_quote_ecma(rdoc.get('fixture_package')) || ,
+      ',"host_manifest":' || qa_plan..json_quote_ecma(rdoc.get('host_manifest')) || ,
+      ',"provider_images":' || qa_plan..json_quote_ecma(rdoc.get('provider_images')) || ,
+      ',"packages":' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('packages'))
+  end
+  compact_j = compact_j || '}'
+
+  if paired = 1 then do
+    say 'VM native audit and input evidence ' || compact_j
+    if rdoc.get('fixture_package') \== '' then fix_lbl = 'packaged'
+    call gh_summary 'VM panels ' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('panels')) || ,
+      ' with ' || fix_lbl || ' fixtures. Native audit ' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('native_audit'))
+  end
+
+  if atomic_write_text(out_path, compact_j || '0a'x) <> 0 then do
+    err_msg = 'failed writing ' || out_path
+    return 1
+  end
+
+  if reused = 1 then call gh_summary plat || ' ' || prof || ' reused qualified inputs (' || scope || ')'
+  else call gh_summary plat || ' ' || prof || ' ' || exec_s || ' tests executed (' || scope || ')'
+  return 0
+
+run_identity_probe: procedure = .int
+  arg repo_root = .string, is_prepare = .int, expose err_msg = .string
+  err_msg = ''
+  bld = qa_common..join_path(getenv('RUNNER_TEMP'), 'debug')
+  raw_tests = strip(getenv('QA_IDENTITY_TESTS'))
+  names = .string[]
+  wcnt = words(raw_tests)
+  i = .int
+  pat = '^('
+  do i = 1 to wcnt
+    names[i] = word(raw_tests, i)
+    if i > 1 then pat = pat || '|'
+    pat = pat || sanitizer_policy..escape_regex(names[i])
+  end
+  pat = pat || ')$'
+
+  iargs = .string[]
+  iargs[1] = '--test-dir'; iargs[2] = bld; iargs[3] = '-R'; iargs[4] = pat
+  idoc = .rxjson..jsondocument('{}'); sel = .string[]
+  if sanitizer_policy..ctest_inventory(iargs, idoc, sel, err_msg) <> 0 then return 1
+
+  exp_sel = .string[]
+  do i = 1 to names[0]; exp_sel[i] = names[i]; end
+  call arrayappend exp_sel, 'sanitizer_fixture_integrity'
+  call qa_common..sort_strings exp_sel
+  if sel[0] <> exp_sel[0] then do
+    err_msg = 'Source probe selection changed'
+    return 1
+  end
+  do i = 1 to sel[0]
+    if sel[i] \== exp_sel[i] then do; err_msg = 'Source probe selection changed'; return 1; end
+  end
+
+  runner = qa_common..join_path(repo_root, 'tools/asan-run.sh')
+  targs = .string[]; tchildren = .int[]; tcnt = 0; pnode = 0; pchildren = .int[]; pcnt = 0
+  j = .int; k = .int; pn = ''; pv = ''; slen = 0; cur = 1; sp = 0; seg = ''
+  exp_t = .string[]; rargs = .string[]
+  if is_prepare = 1 then do
+    targs[1] = 'test_import_discovery_snapshot'; targs[2] = 'test_import_resolution_report'
+    targs[3] = 'rxc'; targs[4] = 'rxas'; targs[5] = 'rxvm'; targs[6] = 'library'
+    tcnt = idoc.children(idoc.find('tests'), tchildren)
+    do i = 1 to tcnt
+      pnode = idoc.member(tchildren[i], 'properties')
+      if pnode <= 0 then iterate
+      pcnt = idoc.children(pnode, pchildren)
+      do j = 1 to pcnt
+        pn = ''; pv = ''
+        ignored_1 = idoc.node_string(idoc.member(pchildren[j], 'name'), pn)
+        if pn == 'CREXX_PREP_TARGETS' then do
+          ignored_2 = idoc.node_string(idoc.member(pchildren[j], 'value'), pv)
+          slen = length(pv); cur = 1
+          do while cur <= slen
+            sp = pos(';', pv, cur)
+            if sp = 0 then do; seg = substr(pv, cur); cur = slen + 1; end
+            else do; seg = substr(pv, cur, sp - cur); cur = sp + 1; end
+            if seg \== '' & qa_common..array_contains(targs, seg) = 0 then call arrayappend targs, seg
+          end
+        end
+      end
+    end
+    call qa_common..sort_strings targs
+    exp_t[1] = 'classlib'; exp_t[2] = 'library'; exp_t[3] = 'rxas'; exp_t[4] = 'rxc'
+    exp_t[5] = 'rxfnsc'; exp_t[6] = 'rxvm'; exp_t[7] = 'test_import_discovery_snapshot'
+    exp_t[8] = 'test_import_resolution_report'; exp_t[9] = 'test_project_dependencies'
+    if targs[0] <> 9 then do; err_msg = 'Review changed source-probe producer ownership before running'; return 1; end
+    do i = 1 to 9
+      if targs[i] \== exp_t[i] then do; err_msg = 'Review changed source-probe producer ownership before running'; return 1; end
+    end
+    rargs[1] = runner; rargs[2] = '--build-dir'; rargs[3] = bld; rargs[4] = '--phase'; rargs[5] = 'build'
+    k = 5
+    do i = 1 to targs[0]
+      k = k + 1; rargs[k] = '--build-target'
+      k = k + 1; rargs[k] = targs[i]
+    end
+    k = k + 1; rargs[k] = '--build-jobs'; k = k + 1; rargs[k] = '4'
+    k = k + 1; rargs[k] = '--build-leaks'; k = k + 1; rargs[k] = 'on'
+    k = k + 1; rargs[k] = '--no-live-tail'
+    if qa_common..run_tool_inherit('bash', rargs) <> 0 then do
+      err_msg = 'asan-run.sh prepare-identity failed'
+      return 1
+    end
+    return 0
+  end
+
+  base_id = ''; before_id = ''; after_id = ''; rc = 0
+  if sanitizer_fixture_integrity..compute_build_identity_json(bld, base_id, err_msg) <> 0 then return 1
+  do i = 1 to names[0]
+    if sanitizer_fixture_integrity..compute_build_identity_json(bld, before_id, err_msg) <> 0 then return 1
+    if before_id \== base_id then do
+      err_msg = 'Input drift between owning tests'
+      return 1
+    end
+    call arraydrop rargs
+    rargs[1] = runner; rargs[2] = '--build-dir'; rargs[3] = bld; rargs[4] = '--phase'; rargs[5] = 'ctest'
+    rargs[6] = '--regex'; rargs[7] = '^' || sanitizer_policy..escape_regex(names[i]) || '$'
+    rargs[8] = '--test-jobs'; rargs[9] = '1'; rargs[10] = '--build-leaks'; rargs[11] = 'on'
+    rargs[12] = '--leaks'; rargs[13] = 'on'; rargs[14] = '--no-live-tail'
+    rc = qa_common..run_tool_inherit('bash', rargs)
+    if sanitizer_fixture_integrity..compute_build_identity_json(bld, after_id, err_msg) <> 0 then return 1
+    say 'SOURCE_IDENTITY_PROBE {"test":' || qa_plan..json_quote_ecma(names[i]) || ',"status":' || rc || ',"changed":' || (before_id \== after_id) || '}'
+    if rc <> 0 | before_id \== after_id then do
+      call gh_output 'failed_owner', names[i]
+      err_msg = 'Owning test failed or changed inputs: ' || names[i]
+      return 1
+    end
+  end
+  say 'All ' || names[0] || ' owning tests preserve exact inputs. No daily or broad assurance published.'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  cmd = ''
+  if argv[0] >= 1 then cmd = argv[1]
+  err = ''
+  if cmd == 'matrix' then do
+    if run_ci_matrix(repo_phys, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'continuation' then do
+    if run_continuation(err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'proof' then do
+    if run_proof(repo_phys, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'packages' then do
+    if check_vm_packages(err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'prepare-identity' then do
+    if run_identity_probe(repo_phys, 1, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'identity' then do
+    if run_identity_probe(repo_phys, 0, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+
+  call qa_common..write_stderr 'unknown sanitizer CI command'
+  return 1

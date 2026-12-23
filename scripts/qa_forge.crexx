@@ -1,0 +1,331 @@
+/*
+ * Pure Level B Rexx implementation of profile-specific Forge native/WebAssembly
+ * object caching and x86-64 baseline ISA verification (`scripts/qa-forge.cjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_forge expose host_cpu_arch provider_args forge_fingerprint run_forge
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+host_cpu_arch: procedure = .string
+  pa = ''
+  uargs = .string[]
+  uout = ''
+  uerr = ''
+  rc = 0
+  if rxfs..windows() = 1 then do
+    pa = lower(strip(getenv('PROCESSOR_ARCHITECTURE')))
+    if pa == 'arm64' then return 'arm64'
+    return 'x64'
+  end
+  uargs[1] = '-m'
+  rc = qa_common..run_tool_capture('uname', uargs, uout, uerr)
+  if rc <> 0 then do
+    if rxfs..isfile('/usr/bin/uname') = 1 then rc = qa_common..run_tool_capture('/usr/bin/uname', uargs, uout, uerr)
+  end
+  uout = lower(strip(changestr('0a'x, changestr('0d'x, uout, ''), '')))
+  if uout == 'arm64' | uout == 'aarch64' then return 'arm64'
+  return 'x64'
+
+/* Preserve order and identity of each provider directory; replace verified
+ * host `<root>/bin` entries with `<HOST>/bin`. */
+provider_args: procedure
+  arg in_args = .string[], roots = .string[], expose out_args = .string[]
+  call arraydrop out_args
+  bins = .string[]
+  i = .int
+  r_sl = ''
+  do i = 1 to roots[0]
+    if roots[i] \== '' then do
+      r_sl = qa_common..strip_trailing_slash(qa_common..to_slash(roots[i])) || '/bin'
+      if qa_common..array_contains(bins, r_sl) = 0 then call arrayappend bins, r_sl
+    end
+  end
+
+  cur = ''
+  rebuilt = ''
+  p = 1
+  alen = 0
+  semi = 0
+  seg = ''
+  seg_sl = ''
+  first_seg = 1
+  do i = 1 to in_args[0]
+    cur = in_args[i]
+    if i > 1 then do
+      if in_args[i - 1] == '--provider-path' then do
+        rebuilt = ''
+        p = 1
+        alen = length(cur)
+        first_seg = 1
+        do while p <= alen + 1
+          if p > alen then do
+            seg = ''
+            p = alen + 2
+          end
+          else do
+            semi = pos(';', cur, p)
+            if semi = 0 then do
+              seg = substr(cur, p)
+              p = alen + 2
+            end
+            else do
+              seg = substr(cur, p, semi - p)
+              p = semi + 1
+              if p = alen + 1 then do
+                /* Trailing semicolon produces one final empty segment */
+                seg_sl = qa_common..strip_trailing_slash(qa_common..to_slash(seg))
+                if qa_common..array_contains(bins, seg_sl) = 1 then seg = '<HOST>/bin'
+                if first_seg = 1 then rebuilt = seg || ';'
+                else rebuilt = rebuilt || ';' || seg || ';'
+                first_seg = 0
+                leave
+              end
+            end
+          end
+          seg_sl = qa_common..strip_trailing_slash(qa_common..to_slash(seg))
+          if qa_common..array_contains(bins, seg_sl) = 1 then seg = '<HOST>/bin'
+          if first_seg = 1 then do
+            rebuilt = seg
+            first_seg = 0
+          end
+          else rebuilt = rebuilt || ';' || seg
+          if alen = 0 then leave
+        end
+        out_args[i] = rebuilt
+        iterate
+      end
+    end
+    out_args[i] = cur
+  end
+  return
+
+forge_fingerprint: procedure = .int
+  arg in_args = .string[], build_dir = .string, cpu = .string, tool_exe = .string, ,
+      imported_dir = .string, cwd_base = .string, expose out_fp = .string, expose err_msg = .string
+  out_fp = ''
+  err_msg = ''
+  if rxfs..pathkind(tool_exe) <> 1 then do
+    err_msg = 'Missing Forge executable ' || tool_exe
+    return 1
+  end
+  roots = .string[]
+  if imported_dir \== '' then roots[1] = qa_common..join_path(imported_dir, 'host')
+  pargs = .string[]
+  call provider_args in_args, roots, pargs
+
+  o_idx = 0
+  i = .int
+  do i = 1 to in_args[0]
+    if in_args[i] == '-o' then do
+      o_idx = i
+      leave
+    end
+  end
+  if o_idx = 0 | o_idx >= in_args[0] then do
+    err_msg = 'Forge output missing'
+    return 1
+  end
+
+  bld_prefix = qa_common..strip_trailing_slash(qa_common..to_slash(build_dir)) || '/'
+  jbuf = '[' || qa_plan..json_quote_ecma(cpu) || ',' || qa_plan..json_quote_ecma(rxhash..sha256filehex(tool_exe))
+  cur = ''
+  rx_path = ''
+  norm_a = ''
+  do i = 1 to pargs[0]
+    if i = o_idx + 1 then iterate
+    cur = pargs[i]
+    if length(cur) > 6 & right(cur, 6) == '.rxbin' then do
+      rx_path = cur
+      if cwd_base \== '' then rx_path = qa_common..join_path(cwd_base, cur)
+      if rxfs..pathkind(rx_path) <> 1 then do
+        err_msg = 'Missing Forge RXBIN input ' || rx_path
+        return 1
+      end
+      jbuf = jbuf || ',[' || qa_plan..json_quote_ecma(qa_common..base_name(cur)) || ',' || ,
+        qa_plan..json_quote_ecma(rxhash..sha256filehex(rx_path)) || ']'
+    end
+    else do
+      norm_a = changestr(bld_prefix, qa_common..to_slash(cur), '<build>/')
+      jbuf = jbuf || ',' || qa_plan..json_quote_ecma(norm_a)
+    end
+  end
+  jbuf = jbuf || ']'
+  out_fp = rxhash..sha256hex(jbuf as .binary)
+  return 0
+
+run_forge: procedure = .int
+  arg build_dir = .string, imported_dir = .string, tool_exe = .string, forge_args = .string[], expose err_msg = .string
+  err_msg = ''
+  o_idx = 0
+  t_idx = 0
+  target_name = 'native'
+  has_emit_lib = 0
+  rxbin_count = 0
+  i = .int
+  v = ''
+  do i = 1 to forge_args[0]
+    v = forge_args[i]
+    if o_idx = 0 & v == '-o' then o_idx = i
+    if left(v, 9) == '--target=' then target_name = substr(v, 10)
+    else if t_idx = 0 & v == '--target' then t_idx = i
+    if v == '--emit-lib' then has_emit_lib = 1
+    if length(v) > 6 & right(v, 6) == '.rxbin' then rxbin_count = rxbin_count + 1
+  end
+  if o_idx = 0 | o_idx >= forge_args[0] then do
+    err_msg = 'Forge output missing'
+    return 1
+  end
+  if t_idx > 0 & t_idx < forge_args[0] & target_name == 'native' then do
+    target_name = forge_args[t_idx + 1]
+  end
+  out_file = forge_args[o_idx + 1]
+
+  is_x64 = 0
+  if host_cpu_arch() == 'x64' then do
+    if target_name \== 'wasm' & target_name \== 'wasi' & target_name \== 'wasm32' then is_x64 = 1
+  end
+  cpu = 'host'
+  if is_x64 = 1 then cpu = 'x86-64'
+
+  fp = ''
+  if forge_fingerprint(forge_args, build_dir, cpu, tool_exe, imported_dir, '', fp, err_msg) <> 0 then return 1
+  obj_name = fp || '.o'
+  cache_path = ''
+  if imported_dir \== '' then cache_path = qa_common..join_path(imported_dir, 'forge/objects/' || obj_name)
+  forge_dir = qa_common..join_path(build_dir, 'qa-forge')
+  if qa_common..mkdir_p(forge_dir) <> 0 then do
+    err_msg = 'Failed creating ' || forge_dir
+    return 1
+  end
+  saved_path = qa_common..join_path(forge_dir, obj_name)
+
+  isa_path = ''
+  isa_doc = .rxjson..jsondocument('{}')
+  f_node = 0
+  m_node = 0
+  isa_sha = ''
+  cargs = .string[]
+  fout = ''
+  ferr = ''
+  frc = 0
+  err_lines = .string[]
+  evidence = 'CREXX_QA_FORGE_CPU=x86-64'
+  ev_count = 0
+  exp_count = 1
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+
+  if cache_path \== '' & rxfs..pathkind(cache_path) = 1 then do
+    if is_x64 = 1 then do
+      isa_path = qa_common..join_path(imported_dir, 'forge/isa.json')
+      if rxfs..pathkind(isa_path) <> 1 then do
+        err_msg = 'Forge ISA mismatch'
+        return 1
+      end
+      isa_doc = .rxjson..jsondocument(qa_common..read_text_file(isa_path))
+      if isa_doc.valid() <> 1 | isa_doc.get('target') \== cpu then do
+        err_msg = 'Forge ISA mismatch'
+        return 1
+      end
+      f_node = isa_doc.find('files')
+      m_node = 0
+      if f_node > 0 then m_node = isa_doc.member(f_node, 'objects/' || obj_name)
+      if m_node <= 0 then do
+        err_msg = 'Forge ISA mismatch'
+        return 1
+      end
+      if isa_doc.node_string(m_node, isa_sha) <> 0 | isa_sha \== rxhash..sha256filehex(cache_path) then do
+        err_msg = 'Forge ISA mismatch'
+        return 1
+      end
+    end
+    if qa_common..copy_file_overwrite(cache_path, out_file) <> 0 then do
+      err_msg = 'Failed copying cached Forge output to ' || out_file
+      return 1
+    end
+    say 'Reused Forge output' qa_common..base_name(out_file)
+  end
+  else do
+    if is_x64 = 1 then do
+      cargs[1] = '-E'
+      cargs[2] = 'env'
+      cargs[3] = 'CREXX_QA_FORGE_CPU=' || cpu
+      cargs[4] = tool_exe
+      do i = 1 to forge_args[0]
+        cargs[4 + i] = forge_args[i]
+      end
+      frc = qa_common..run_tool_capture(cmake_bin, cargs, fout, ferr)
+    end
+    else do
+      frc = qa_common..run_tool_capture(tool_exe, forge_args, fout, ferr)
+    end
+    if fout \== '' then say strip(fout, 'T', '0a'x)
+    call qa_common..split_lines ferr, err_lines
+    ev_count = 0
+    do i = 1 to err_lines[0]
+      if err_lines[i] == evidence then ev_count = ev_count + 1
+      else if err_lines[i] \== '' | i < err_lines[0] then call qa_common..write_stderr err_lines[i]
+    end
+    if frc <> 0 then do
+      err_msg = 'Forge failed ' || frc
+      return 1
+    end
+    if has_emit_lib = 1 then exp_count = rxbin_count
+    else exp_count = 1
+    if is_x64 = 1 then do
+      if exp_count = 0 | ev_count <> exp_count then do
+        err_msg = 'Missing x86-64 proof'
+        return 1
+      end
+    end
+  end
+
+  if rxfs..pathkind(out_file) <> 1 then do
+    err_msg = 'Forge output missing on disk: ' || out_file
+    return 1
+  end
+  tmp_saved = saved_path || '.' || time('s') || '-' || random(10000, 99999)
+  if qa_common..copy_file_overwrite(out_file, tmp_saved) <> 0 then do
+    err_msg = 'Failed staging Forge output ' || tmp_saved
+    return 1
+  end
+  if rxfs..pathkind(saved_path) = 1 then ignored_del = rxfs..delete(saved_path)
+  if rxfs..rename(tmp_saved, saved_path) <> 0 then do
+    ignored_del = rxfs..delete(tmp_saved)
+    err_msg = 'Failed publishing Forge output ' || saved_path
+    return 1
+  end
+  if is_x64 = 1 then do
+    meta_json = '{"sha256":' || qa_plan..json_quote_ecma(rxhash..sha256filehex(out_file)) || ,
+      ',"output":' || qa_plan..json_quote_ecma(qa_common..base_name(out_file)) || '}'
+    if qa_common..write_text_file(saved_path || '.json', meta_json) <> 0 then do
+      err_msg = 'Failed writing Forge ISA metadata ' || saved_path || '.json'
+      return 1
+    end
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 4 then do
+    call qa_common..write_stderr 'qa_forge: expected <build_dir> <imported_dir> <rxforge_exe> <args...>'
+    return 1
+  end
+  fargs = .string[]
+  i = .int
+  do i = 4 to argv[0]
+    fargs[i - 3] = argv[i]
+  end
+  err = ''
+  if run_forge(argv[1], argv[2], argv[3], fargs, err) <> 0 then do
+    call qa_common..write_stderr 'qa_forge: ' || err
+    return 1
+  end
+  return 0

@@ -1,0 +1,903 @@
+/*
+ * Pure Level B Rexx implementation of Linux Release RXBIN donor export and
+ * cross-host admission/verification (`scripts/qa-portable.mjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_portable expose portable_files portable_source_key portable_prepare portable_inventory portable_inspect portable_prove portable_collect
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_fixtures
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+extract_catalogue_inputs: procedure = .int
+  arg repo_root = .string, expose out_paths = .string[], expose err_msg = .string
+  call arraydrop out_paths
+  err_msg = ''
+  cat_file = qa_common..join_path(repo_root, 'cmake/CrexxRxasCatalog.cmake')
+  if rxfs..pathkind(cat_file) <> 1 then do
+    err_msg = 'missing cmake/CrexxRxasCatalog.cmake'
+    return 1
+  end
+  raw = qa_common..read_text_file(cat_file)
+  marker = '"${CMAKE_SOURCE_DIR}/'
+  mlen = length(marker)
+  cur = 1
+  has_rxops = 0
+  p = 0
+  q = 0
+  rel = ''
+  do forever
+    p = pos(marker, raw, cur)
+    if p = 0 then leave
+    q = pos('"', raw, p + mlen)
+    if q = 0 then leave
+    rel = substr(raw, p + mlen, q - (p + mlen))
+    call arrayappend out_paths, rel
+    if rel == 'binutils/include/rxops.h' then has_rxops = 1
+    cur = q + 1
+  end
+  if has_rxops = 0 then do
+    err_msg = 'review catalogue inputs'
+    return 1
+  end
+  return 0
+
+/* Normalize CRLF -> LF on indexed catalogue headers on Windows checkouts if
+ * git blob matches CRLF-normalized disk bytes. */
+portable_prepare: procedure = .int
+  arg repo_root = .string, expose restored_count = .int, expose err_msg = .string
+  restored_count = 0
+  err_msg = ''
+  paths = .string[]
+  if extract_catalogue_inputs(repo_root, paths, err_msg) <> 0 then return 1
+
+  write_paths = .string[]
+  write_blobs = .binary[]
+  w_cnt = 0
+  i = .int
+  rel = ''
+  full = ''
+  raw_b = '' as .binary
+  norm_b = '' as .binary
+  gargs = .string[]
+  gout = ''
+  gerr = ''
+  orig_b = '' as .binary
+  do i = 1 to paths[0]
+    rel = paths[i]
+    full = qa_common..join_path(repo_root, rel)
+    if rxfs..pathkind(full) <> 1 then do
+      err_msg = 'linked catalogue input ' || rel
+      return 1
+    end
+    raw_b = readbinary(full)
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'show'; gargs[4] = 'HEAD:' || rel
+    if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+      err_msg = 'git show HEAD:' || rel || ' failed: ' || strip(gerr)
+      return 1
+    end
+    orig_b = gout as .binary
+    if rxhash..sha256hex(raw_b) == rxhash..sha256hex(orig_b) then iterate
+    norm_b = changestr('0d0a'x, raw_b as .string, '0a'x) as .binary
+    if rxhash..sha256hex(norm_b) \== rxhash..sha256hex(orig_b) then do
+      err_msg = 'unexpected catalogue edit ' || rel
+      return 1
+    end
+    w_cnt = w_cnt + 1
+    write_paths[w_cnt] = full
+    write_blobs[w_cnt] = orig_b
+  end
+
+  do i = 1 to w_cnt
+    if writebinary(write_paths[i], write_blobs[i]) < 0 then do
+      err_msg = 'failed restoring catalogue input ' || write_paths[i]
+      return 1
+    end
+  end
+  restored_count = w_cnt
+  return 0
+
+is_portable_source_prefix: procedure = .int
+  arg name = .string
+  if left(name, 10) == 'assembler/' | left(name, 9) == 'binutils/' | ,
+     left(name, 9) == 'compiler/' | left(name, 6) == 'cmake/' | ,
+     left(name, 10) == 'langtools/' | left(name, 9) == 'platform/' | ,
+     left(name, 5) == 'rxpa/' | left(name, 12) == 'third_party/' | ,
+     left(name, 11) == 'lib/rxfnsb/' | left(name, 11) == 'lib/rxfnsg/' | ,
+     left(name, 11) == 'lib/rxfnsl/' | left(name, 13) == 'lib/classlib/' | ,
+     left(name, 15) == 'lib/plugins/fs/' | left(name, 17) == 'lib/plugins/hash/' | ,
+     left(name, 20) == 'lib/plugins/cstream/' | ,
+     left(name, 26) == 'tools/build-system/levelg/' | ,
+     left(name, 14) == 'tools/unicode/' then return 1
+  return 0
+
+is_portable_unrelated: procedure = .int
+  arg name = .string
+  if left(name, 27) == 'langtools/compilers/levelc/' then return 1
+  low = lower(name)
+  if right(low, 3) == '.md' | right(low, 4) == '.rst' | ,
+     right(low, 4) == '.pdf' | right(low, 5) == '.html' then return 1
+  cur = 1
+  nlen = length(name)
+  sl = 0
+  seg = ''
+  do while cur <= nlen
+    sl = pos('/', name, cur)
+    if sl = 0 then leave
+    seg = substr(name, cur, sl - cur)
+    cur = sl + 1
+    if seg == 'test' | seg == 'tests' | left(seg, 5) == 'test_' | left(seg, 6) == 'tests_' | ,
+       seg == 'doc' | seg == 'docs' | seg == 'example' | seg == 'examples' | ,
+       seg == 'perf' | seg == 'benchmark' | seg == 'benchmarks' then return 1
+  end
+  return 0
+
+portable_source_key: procedure = .int
+  arg repo_root = .string, expose out_key = .string, expose err_msg = .string
+  out_key = ''
+  err_msg = ''
+  pk = ''; pd = ''; pc = ''
+  prc = qa_plan..seed_pin_for(repo_root, 'linux-x86_64', 'bootstrap-tools', '', pk, pd, pc, err_msg)
+  if prc < 0 then return 1
+  seed_json = 'null'
+  if prc = 1 then do
+    seed_json = '{"key":' || qa_plan..json_quote_ecma(pk) || ',"digest":' || ,
+      qa_plan..json_quote_ecma(pd) || ',"commit":' || qa_plan..json_quote_ecma(pc) || '}'
+  end
+
+  exact = .string[]
+  if extract_catalogue_inputs(repo_root, exact, err_msg) <> 0 then return 1
+  call arrayappend exact, 'VERSION'
+  call arrayappend exact, 'CMakeLists.txt'
+  call arrayappend exact, 'lib/CMakeLists.txt'
+  call arrayappend exact, 'scripts/qa-portable.mjs'
+  call arrayappend exact, 'scripts/qa-fixtures.cjs'
+  call arrayappend exact, 'tools/generate-rxas-catalog.c'
+  call arrayappend exact, 'tools/rxas-catalog-liveness.h'
+  call arrayappend exact, 'interpreter/CMakeLists.txt'
+  call arrayappend exact, 'interpreter/tests/test_initializer_lineage.rxas'
+  call arrayappend exact, 'interpreter/tests/rexx/test_rxvml_spans.crexx'
+  call arrayappend exact, 'interpreter/tests/rexx/test_context_output.crexx'
+  call qa_common..sort_strings exact
+
+  gargs = .string[]
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'ls-tree'; gargs[4] = '-rz'; gargs[5] = '--full-tree'; gargs[6] = 'HEAD'
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git ls-tree failed: ' || strip(gerr)
+    return 1
+  end
+  rows = .string[]
+  call qa_common..split_nul gout, rows
+
+  state = rxhash..sha256init()
+  state = rxhash..sha256update(state, 'CREXX-portable-v1:linux-x86_64:Release:008' as .binary)
+  state = rxhash..sha256update(state, seed_json as .binary)
+  nul_b = '00'x as .binary
+  i = .int
+  row = ''
+  tab_p = 0
+  rname = ''
+  keep = 0
+  do i = 1 to rows[0]
+    row = rows[i]
+    if row == '' then iterate
+    tab_p = pos('09'x, row)
+    if tab_p = 0 then iterate
+    rname = substr(row, tab_p + 1)
+    keep = 0
+    if qa_common..bsearch_contains(exact, rname) = 1 then keep = 1
+    else if is_portable_source_prefix(rname) = 1 then do
+      if is_portable_unrelated(rname) = 0 then keep = 1
+    end
+    if keep = 1 then do
+      state = rxhash..sha256update(state, nul_b)
+      state = rxhash..sha256update(state, row as .binary)
+    end
+  end
+  out_key = rxhash..sha256finalhex(state)
+  return 0
+
+portable_files: procedure
+  arg repo_root = .string, expose out_files = .string[]
+  call arraydrop out_files
+  call arrayappend out_files, 'bin/library.rxbin'
+  call arrayappend out_files, 'bin/classlib.rxbin'
+  call arrayappend out_files, 'bin/rxfnsg.rxbin'
+  call arrayappend out_files, 'bin/rxcexits.rxbin'
+  call arrayappend out_files, 'interpreter/test_rxvml_spans.rxbin'
+  call arrayappend out_files, 'interpreter/test_context_output.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_lineage.rxbin'
+  gm = .string[]
+  gerr = ''
+  ignored_gm = qa_fixtures..g_members(repo_root, gm, gerr)
+  i = .int
+  do i = 1 to gm[0]
+    call arrayappend out_files, gm[i]
+  end
+  call qa_common..sort_strings out_files
+  return
+
+scan_portable_dir: procedure = .int
+  arg root_dir = .string, rel_prefix = .string, req_sorted = .string[], ,
+      expose seen_sorted = .string[], expose out_names = .string[], expose out_shas = .string[], expose err_msg = .string
+  cur_dir = root_dir
+  if rel_prefix \== '' then cur_dir = qa_common..join_path(root_dir, rel_prefix)
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'cannot read portable directory ' || cur_dir
+    return 1
+  end
+  call qa_common..sort_strings entries
+  i = .int
+  ename = ''
+  rel_name = ''
+  full = ''
+  pk = 0
+  raw_b = '' as .binary
+  blen = 0
+  slot = 0
+  do i = 1 to cnt
+    ename = entries[i]
+    rel_name = rel_prefix || ename
+    full = qa_common..join_path(root_dir, rel_name)
+    pk = rxfs..pathkind(full)
+    if pk = 2 then do
+      if scan_portable_dir(root_dir, rel_name || '/', req_sorted, seen_sorted, out_names, out_shas, err_msg) <> 0 then return 1
+      iterate
+    end
+    if pk <> 1 then do
+      err_msg = 'linked portable member ' || rel_name
+      return 1
+    end
+    if rel_name == 'portable.json' then iterate
+    if qa_common..bsearch_contains(req_sorted, rel_name) <> 1 | qa_common..array_contains(seen_sorted, rel_name) = 1 then do
+      err_msg = 'unexpected portable member ' || rel_name
+      return 1
+    end
+    raw_b = readbinary(full)
+    blen = binlength(raw_b)
+    if blen = 0 then do
+      err_msg = 'empty or incompatible RXBIN ' || rel_name
+      return 1
+    end
+    if length(rel_name) > 6 & right(rel_name, 6) == '.rxbin' then do
+      if blen < 8 then do
+        err_msg = 'empty or incompatible RXBIN ' || rel_name
+        return 1
+      end
+      hdr_b = '' as .binary
+      z_off = 0
+      m_len = 8
+      assembler bslice hdr_b,raw_b,z_off,m_len
+      if (hdr_b as .string) \== 'cReXx008' then do
+        err_msg = 'empty or incompatible RXBIN ' || rel_name
+        return 1
+      end
+    end
+    call arrayappend seen_sorted, rel_name
+    slot = out_names[0] + 1
+    out_names[slot] = rel_name
+    out_shas[slot] = rxhash..sha256hex(raw_b)
+  end
+  return 0
+
+portable_inventory: procedure = .int
+  arg repo_root = .string, dir_path = .string, expose out_names = .string[], expose out_shas = .string[], expose err_msg = .string
+  call arraydrop out_names
+  call arraydrop out_shas
+  err_msg = ''
+  if rxfs..pathkind(dir_path) <> 2 then do
+    err_msg = 'linked portable directory'
+    return 1
+  end
+  req = .string[]
+  call portable_files repo_root, req
+  call arrayappend req, 'probe.rxbin'
+  call qa_common..sort_strings req
+
+  seen = .string[]
+  if scan_portable_dir(dir_path, '', req, seen, out_names, out_shas, err_msg) <> 0 then return 1
+  if seen[0] <> req[0] then do
+    miss = ''
+    i = .int
+    do i = 1 to req[0]
+      if qa_common..array_contains(seen, req[i]) = 0 then do
+        if miss == '' then miss = req[i]
+        else miss = miss || ', ' || req[i]
+      end
+    end
+    err_msg = 'missing portable members ' || miss
+    return 1
+  end
+  return 0
+
+head_revision: procedure = .int
+  arg repo_root = .string, expose out_sha = .string, expose err_msg = .string
+  out_sha = ''
+  err_msg = ''
+  gargs = .string[]
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git rev-parse HEAD failed: ' || strip(gerr)
+    return 1
+  end
+  out_sha = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+  return 0
+
+portable_inspect: procedure = .int
+  arg repo_root = .string, dir_path = .string, exp_digest = .string, same_rev = .int, ,
+      expose out_commit = .string, expose out_cat = .string, expose out_rxfs = .string, ,
+      expose out_names = .string[], expose out_shas = .string[], expose err_msg = .string
+  out_commit = ''; out_cat = ''; out_rxfs = ''; err_msg = ''
+  call arraydrop out_names
+  call arraydrop out_shas
+  mpath = qa_common..join_path(dir_path, 'portable.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'invalid portable manifest'
+    return 1
+  end
+  act_digest = rxhash..sha256filehex(mpath)
+  if exp_digest == '' | act_digest \== exp_digest then do
+    err_msg = 'untrusted portable manifest digest'
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid portable manifest'
+    return 1
+  end
+  commit_s = doc.get('commit')
+  rxfs_s = doc.get('rxfs')
+  cat_s = doc.get('catalogue')
+  head_s = ''
+  if is_hex_len(commit_s, 40) <> 1 then do
+    err_msg = 'unexpected portable revision'
+    return 1
+  end
+  if same_rev = 1 then do
+    if head_revision(repo_root, head_s, err_msg) <> 0 then return 1
+    if commit_s \== head_s then do
+      err_msg = 'unexpected portable revision'
+      return 1
+    end
+  end
+  if is_hex_len(rxfs_s, 64) <> 1 | is_hex_len(cat_s, 64) <> 1 then do
+    err_msg = 'incompatible portable source, producer or files'
+    return 1
+  end
+  src_key = ''
+  if portable_source_key(repo_root, src_key, err_msg) <> 0 then return 1
+  if portable_inventory(repo_root, dir_path, out_names, out_shas, err_msg) <> 0 then return 1
+
+  top_keys = .string[]
+  if doc.members('', top_keys) <> 7 then do
+    err_msg = 'incompatible portable source, producer or files'
+    return 1
+  end
+  if doc.type('schema') \== 'number' | doc.get('schema') \== '1' | ,
+     doc.get('producer') \== 'linux-x86_64' | doc.get('key') \== src_key then do
+    err_msg = 'incompatible portable source, producer or files'
+    return 1
+  end
+  fnode = doc.find('files')
+  if fnode <= 0 | doc.node_count(fnode) <> out_names[0] then do
+    err_msg = 'incompatible portable source, producer or files'
+    return 1
+  end
+  i = .int
+  mnode = 0
+  vsha = ''
+  do i = 1 to out_names[0]
+    mnode = doc.member(fnode, out_names[i])
+    if mnode <= 0 then do
+      err_msg = 'incompatible portable source, producer or files'
+      return 1
+    end
+    if doc.node_string(mnode, vsha) <> 0 | vsha \== out_shas[i] then do
+      err_msg = 'incompatible portable source, producer or files'
+      return 1
+    end
+  end
+  out_commit = commit_s
+  out_cat = cat_s
+  out_rxfs = rxfs_s
+  return 0
+
+portable_engines: procedure = .int
+  arg prof = .string, expose out_runners = .string[], expose err_msg = .string
+  call arraydrop out_runners
+  err_msg = ''
+  det = qa_common..detect_local_profile()
+  ok = 0
+  if prof == 'linux-x86_64' & det == 'linux-x86_64' then ok = 1
+  else if prof == 'macos-arm64' & det == 'macos-arm64' then ok = 1
+  else if prof == 'macos-x86_64' & det == 'macos-x86_64' then ok = 1
+  else if (prof == 'windows-msvc' | prof == 'windows-mingw') & rxfs..windows() = 1 then ok = 1
+  if ok = 0 then do
+    err_msg = 'unsupported portable execution host'
+    return 1
+  end
+  call arrayappend out_runners, 'rxbvm'
+  if prof \== 'windows-msvc' then call arrayappend out_runners, 'rxtvm'
+  return 0
+
+portable_execute: procedure = .int
+  arg build_dir = .string, work_dir = .string, tool_name = .string, tool_args = .string[], ,
+      exp_out = .string, exp_err = .string, expose err_msg = .string
+  err_msg = ''
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  tool_exe = qa_common..join_path(build_dir, 'bin/' || tool_name || ext)
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargs = .string[]
+  cargs[1] = '-E'
+  cargs[2] = 'env'
+  cargs[3] = '--unset=RXCP_IMPORT_PATH'
+  cargs[4] = '--unset=RXCP_DEBUG'
+  cargs[5] = 'CREXX_HOME=' || work_dir
+  cargs[6] = tool_exe
+  i = .int
+  do i = 1 to tool_args[0]
+    cargs[6 + i] = tool_args[i]
+  end
+  sout = ''
+  serr = ''
+  rc = qa_common..run_tool_capture(cmake_bin, cargs, sout, serr, work_dir)
+  norm_out = changestr('0d0a'x, sout, '0a'x)
+  norm_err = changestr('0d0a'x, serr, '0a'x)
+  if rc <> 0 | norm_out \== exp_out | norm_err \== exp_err then do
+    err_msg = tool_name || ' returned ' || rc || ', output ' || ,
+      qa_plan..json_quote_ecma(left(norm_out, 400)) || ', errors ' || ,
+      qa_plan..json_quote_ecma(left(norm_err, 400))
+    return 1
+  end
+  return 0
+
+compute_contracts: procedure = .int
+  arg build_dir = .string, work_dir = .string, expose out_cat = .string, expose out_rxfs = .string, expose err_msg = .string
+  out_cat = ''; out_rxfs = ''; err_msg = ''
+  a1 = .string[]; a1[1] = 'catalogue.crexx'
+  if portable_execute(build_dir, work_dir, 'llrxascataloggen', a1, '', '', err_msg) <> 0 then return 1
+  a2 = .string[]
+  a2[1] = '--rxbin'; a2[2] = '--provider'; a2[3] = 'rxfs'
+  a2[4] = qa_common..join_path(build_dir, 'bin/rxfs.rxplugin')
+  a2[5] = '-o'; a2[6] = 'rxfs.rxbin'
+  if portable_execute(build_dir, work_dir, 'rxpa-contract', a2, '', '', err_msg) <> 0 then return 1
+  out_cat = rxhash..sha256filehex(qa_common..join_path(work_dir, 'catalogue.crexx'))
+  out_rxfs = rxhash..sha256filehex(qa_common..join_path(work_dir, 'rxfs.rxbin'))
+  return 0
+
+relocate_portable: procedure = .int
+  arg dir_path = .string, build_dir = .string, work_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'failed creating receiver work dir ' || work_dir
+    return 1
+  end
+  bins = .string[]
+  bins[1] = 'library.rxbin'; bins[2] = 'classlib.rxbin'; bins[3] = 'rxfnsg.rxbin'; bins[4] = 'rxcexits.rxbin'
+  fixs = .string[]
+  fixs[1] = 'test_rxvml_spans.rxbin'; fixs[2] = 'test_context_output.rxbin'; fixs[3] = 'test_initializer_lineage.rxbin'
+  i = .int
+  do i = 1 to 4
+    if qa_common..copy_file_overwrite(qa_common..join_path(dir_path, 'bin/' || bins[i]), qa_common..join_path(work_dir, bins[i])) <> 0 then do
+      err_msg = 'failed relocating ' || bins[i]
+      return 1
+    end
+  end
+  do i = 1 to 3
+    if qa_common..copy_file_overwrite(qa_common..join_path(dir_path, 'interpreter/' || fixs[i]), qa_common..join_path(work_dir, fixs[i])) <> 0 then do
+      err_msg = 'failed relocating ' || fixs[i]
+      return 1
+    end
+  end
+  if qa_common..copy_file_overwrite(qa_common..join_path(build_dir, 'bin/rxfs.rxplugin'), qa_common..join_path(work_dir, 'rxfs.rxplugin')) <> 0 then do
+    err_msg = 'failed relocating rxfs.rxplugin'
+    return 1
+  end
+  return 0
+
+compile_probe: procedure = .int
+  arg build_dir = .string, work_dir = .string, expose err_msg = .string
+  err_msg = ''
+  nl = '0a'x
+  probe_src = 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import data' || nl || ,
+    'import rxint' || nl || ,
+    'import rxfs' || nl || ,
+    'import rxvml_spans' || nl || ,
+    'items = .arraylist()' || nl || ,
+    "say upper(rxvml_spans..identity('mix')) items.size() rxint..gcd(84, 30) rxfs..isfile('classlib.rxbin')" || nl
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'consumer.crexx'), probe_src) <> 0 then do
+    err_msg = 'failed writing consumer.crexx'
+    return 1
+  end
+  ra = .string[]
+  ra[1] = '-n'; ra[2] = '--no-exe-import'; ra[3] = '-i'; ra[4] = '.'; ra[5] = '-o'; ra[6] = 'consumer'; ra[7] = 'consumer.crexx'
+  if portable_execute(build_dir, work_dir, 'rxc', ra, '', '', err_msg) <> 0 then return 1
+  aa = .string[]
+  aa[1] = '-n'; aa[2] = '-o'; aa[3] = 'consumer'; aa[4] = 'consumer'
+  if portable_execute(build_dir, work_dir, 'rxas', aa, '', '', err_msg) <> 0 then return 1
+  return 0
+
+resolve_temp_parent: procedure = .string
+  t = strip(getenv('RUNNER_TEMP'))
+  if t == '' then t = strip(getenv('TMPDIR'))
+  if t == '' then t = strip(getenv('TEMP'))
+  if t == '' then t = strip(getenv('TMP'))
+  if t == '' then do
+    if rxfs..windows() = 1 then t = 'C:/Temp'
+    else t = '/tmp'
+  end
+  return qa_common..norm_path(t)
+
+portable_prove: procedure = .int
+  arg dir_path = .string, build_dir = .string, exp_commit = .string, exp_cat = .string, ,
+      exp_rxfs = .string, file_count = .int, prof = .string, is_admit = .int, expose err_msg = .string
+  err_msg = ''
+  runners = .string[]
+  if portable_engines(prof, runners, err_msg) <> 0 then return 1
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  vm_shas = .string[]
+  i = .int
+  vp = ''
+  vs = ''
+  do i = 1 to runners[0]
+    vp = qa_common..join_path(build_dir, 'bin/' || runners[i] || ext)
+    if rxfs..pathkind(vp) <> 1 then do
+      err_msg = 'missing concrete VM ' || vp
+      return 1
+    end
+    vs = rxhash..sha256filehex(vp)
+    if qa_common..array_contains(vm_shas, vs) = 1 then do
+      err_msg = 'expected distinct concrete VMs'
+      return 1
+    end
+    call arrayappend vm_shas, vs
+  end
+
+  tmp_parent = resolve_temp_parent()
+  tmp_dir = qa_common..join_path(tmp_parent, 'crexx interchange ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(tmp_dir) <> 0 then do
+    err_msg = 'failed creating temporary interchange directory ' || tmp_dir
+    return 1
+  end
+
+  act_cat = ''; act_rxfs = ''
+  rc = compute_contracts(build_dir, tmp_dir, act_cat, act_rxfs, err_msg)
+  if rc = 0 & exp_cat \== act_cat then do
+    err_msg = 'incompatible catalogue contract'
+    rc = 1
+  end
+  if rc = 0 & exp_rxfs \== act_rxfs then do
+    err_msg = 'incompatible rxfs contract'
+    rc = 1
+  end
+
+  work = qa_common..join_path(tmp_dir, 'receiver')
+  if rc = 0 then rc = relocate_portable(dir_path, build_dir, work, err_msg)
+  plugin_p = qa_common..join_path(work, 'rxfs.rxplugin')
+  if rc = 0 then do
+    if qa_common..copy_file_overwrite(qa_common..join_path(dir_path, 'probe.rxbin'), qa_common..join_path(work, 'probe.rxbin')) <> 0 then do
+      err_msg = 'failed staging probe.rxbin'
+      rc = 1
+    end
+  end
+
+  nl = '0a'x
+  v1 = .string[]; v2 = .string[]; v3 = .string[]; la = .string[]; vj = .string[]
+  if rc = 0 then do
+    v1[1] = '--no-autoload'; v1[2] = 'probe.rxbin'; v1[3] = 'library.rxbin'
+    v1[4] = 'classlib.rxbin'; v1[5] = 'rxfnsg.rxbin'; v1[6] = 'test_rxvml_spans.rxbin'; v1[7] = plugin_p
+    v2[1] = '--no-autoload'; v2[2] = 'test_context_output.rxbin'; v2[3] = 'library.rxbin'
+    v3[1] = '--no-autoload'; v3[2] = 'test_initializer_lineage.rxbin'
+    do i = 1 to runners[0]
+      if portable_execute(build_dir, work, runners[i], v1, 'MIX 0 6 1' || nl, '', err_msg) <> 0 then do; rc = 1; leave; end
+      if portable_execute(build_dir, work, runners[i], v2, 'SAA_PRIVATE' || nl, 'SAA_ERROR_PRIVATE', err_msg) <> 0 then do; rc = 1; leave; end
+      if portable_execute(build_dir, work, runners[i], v3, 'probe', '', err_msg) <> 0 then do; rc = 1; leave; end
+    end
+  end
+
+  if rc = 0 & is_admit = 0 then do
+    rc = compile_probe(build_dir, work, err_msg)
+    if rc = 0 then do
+      la[1] = '-o'; la[2] = 'joined'; la[3] = 'consumer.rxbin'; la[4] = 'library.rxbin'
+      la[5] = 'classlib.rxbin'; la[6] = 'rxfnsg.rxbin'; la[7] = 'test_rxvml_spans.rxbin'
+      rc = portable_execute(build_dir, work, 'rxlink', la, '', '', err_msg)
+    end
+    if rc = 0 then do
+      vj[1] = '--no-autoload'; vj[2] = 'joined.rxbin'; vj[3] = plugin_p
+      do i = 1 to runners[0]
+        if portable_execute(build_dir, work, runners[i], vj, 'MIX 0 6 1' || nl, '', err_msg) <> 0 then do; rc = 1; leave; end
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+  if rc <> 0 then return 1
+
+  rlist = ''
+  do i = 1 to runners[0]
+    if i = 1 then rlist = runners[i]
+    else rlist = rlist || ', ' || runners[i]
+  end
+  label = 'consumer'
+  if is_admit = 1 then label = 'admission'
+  say 'Portable RXBIN ' || label || ' passed on ' || prof || ' with ' || rlist || ' from ' || exp_commit || ' (' || file_count || ' files)'
+  return 0
+
+portable_collect: procedure = .int
+  arg repo_root = .string, build_dir = .string, output_dir = .string, prof = .string, ,
+      expose out_digest = .string, expose err_msg = .string
+  out_digest = ''; err_msg = ''
+  if prof \== 'linux-x86_64' then do
+    err_msg = 'Linux x86_64 is the canonical producer'
+    return 1
+  end
+  runners = .string[]
+  if portable_engines(prof, runners, err_msg) <> 0 then return 1
+
+  cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  if rxfs..pathkind(cfg_path) <> 1 then do
+    err_msg = 'ordinary Linux Release at current revision required'
+    return 1
+  end
+  cfg = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  head_s = ''
+  if head_revision(repo_root, head_s, err_msg) <> 0 then return 1
+  flags_s = cfg.get('CMAKE_C_FLAGS') || ' ' || cfg.get('CMAKE_CXX_FLAGS') || ' ' || ,
+    cfg.get('CMAKE_C_FLAGS_RELEASE') || ' ' || cfg.get('CMAKE_CXX_FLAGS_RELEASE')
+  if cfg.valid() <> 1 | cfg.get('CMAKE_BUILD_TYPE') \== 'Release' | ,
+     cfg.get('CMAKE_SYSTEM_NAME') \== 'Linux' | cfg.get('CREXX_BUILD_COMMIT') \== head_s | ,
+     cfg.get('CREXX_QA_FIXTURE_TREE') \== '' | pos('-fsanitize=', flags_s) > 0 then do
+    err_msg = 'ordinary Linux Release at current revision required'
+    return 1
+  end
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'portable output already exists'
+    return 1
+  end
+  out_parent = qa_common..dir_name(output_dir)
+  if qa_common..mkdir_p(out_parent) <> 0 then do
+    err_msg = 'cannot create parent directory ' || out_parent
+    return 1
+  end
+
+  tmp_dir = qa_common..join_path(out_parent, 'crexx interchange ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(tmp_dir) <> 0 then do
+    err_msg = 'cannot create temporary directory ' || tmp_dir
+    return 1
+  end
+  stage_dir = qa_common..join_path(tmp_dir, 'new')
+  flist = .string[]
+  call portable_files repo_root, flist
+  rc = 0
+  i = .int
+  src_f = ''
+  do i = 1 to flist[0]
+    src_f = qa_common..join_path(build_dir, flist[i])
+    if rxfs..pathkind(src_f) <> 1 then do
+      err_msg = 'linked Linux input ' || flist[i]
+      rc = 1
+      leave
+    end
+    if qa_common..copy_file_overwrite(src_f, qa_common..join_path(stage_dir, flist[i])) <> 0 then do
+      err_msg = 'failed copying ' || flist[i]
+      rc = 1
+      leave
+    end
+  end
+
+  work_p = qa_common..join_path(tmp_dir, 'producer')
+  if rc = 0 then rc = relocate_portable(stage_dir, build_dir, work_p, err_msg)
+  if rc = 0 then rc = compile_probe(build_dir, work_p, err_msg)
+  if rc = 0 then do
+    if qa_common..copy_file_overwrite(qa_common..join_path(work_p, 'consumer.rxbin'), qa_common..join_path(stage_dir, 'probe.rxbin')) <> 0 then do
+      err_msg = 'failed copying probe.rxbin'
+      rc = 1
+    end
+  end
+
+  src_key = ''; cat_sha = ''; rxfs_sha = ''
+  inv_n = .string[]; inv_s = .string[]
+  if rc = 0 then rc = portable_source_key(repo_root, src_key, err_msg)
+  if rc = 0 then rc = portable_inventory(repo_root, stage_dir, inv_n, inv_s, err_msg)
+  if rc = 0 then rc = compute_contracts(build_dir, tmp_dir, cat_sha, rxfs_sha, err_msg)
+
+  files_json = '{'
+  m_json = ''
+  m_path = qa_common..join_path(stage_dir, 'portable.json')
+  ic = ''; icat = ''; irx = ''
+  in2 = .string[]; is2 = .string[]
+  if rc = 0 then do
+    do i = 1 to inv_n[0]
+      if i > 1 then files_json = files_json || ','
+      files_json = files_json || qa_plan..json_quote_ecma(inv_n[i]) || ':' || qa_plan..json_quote_ecma(inv_s[i])
+    end
+    files_json = files_json || '}'
+    m_json = '{"schema":1,"producer":"linux-x86_64","commit":' || qa_plan..json_quote_ecma(head_s) || ,
+      ',"key":' || qa_plan..json_quote_ecma(src_key) || ',"files":' || files_json || ,
+      ',"catalogue":' || qa_plan..json_quote_ecma(cat_sha) || ',"rxfs":' || qa_plan..json_quote_ecma(rxfs_sha) || '}' || '0a'x
+    if qa_common..write_text_file(m_path, m_json) <> 0 then do
+      err_msg = 'failed writing portable.json'
+      rc = 1
+    end
+  end
+  if rc = 0 then do
+    out_digest = rxhash..sha256filehex(m_path)
+    rc = portable_inspect(repo_root, stage_dir, out_digest, 1, ic, icat, irx, in2, is2, err_msg)
+  end
+  if rc = 0 then rc = portable_prove(stage_dir, build_dir, ic, icat, irx, in2[0], prof, 0, err_msg)
+  if rc = 0 then do
+    if rxfs..rename(stage_dir, output_dir) <> 0 then do
+      err_msg = 'failed publishing portable output ' || output_dir
+      rc = 1
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(out_parent, tmp_dir)
+  return rc
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'Portable RXBIN rejected: expected export, inspect, verify, admit, key or prepare'
+    return 1
+  end
+  cmd = argv[1]
+  in_dir = ''
+  out_dir = ''
+  bld_dir = ''
+  dig_val = ''
+  same_rev = 0
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  i = 2
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--input' & i < argv[0] then do; in_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--input=' then do; in_dir = substr(a, 9); i = i + 1; iterate; end
+    if a == '--output' & i < argv[0] then do; out_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--output=' then do; out_dir = substr(a, 10); i = i + 1; iterate; end
+    if a == '--build' & i < argv[0] then do; bld_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--build=' then do; bld_dir = substr(a, 9); i = i + 1; iterate; end
+    if a == '--digest' & i < argv[0] then do; dig_val = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--digest=' then do; dig_val = substr(a, 10); i = i + 1; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--repo=' then do; repo_root = substr(a, 8); i = i + 1; iterate; end
+    if a == '--same-revision' then do; same_rev = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'Portable RXBIN rejected: unexpected arguments'
+    return 1
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  prof = strip(getenv('CREXX_QA_PROFILE'))
+  err = ''
+  key_s = ''
+  cnt = 0
+  dig_out = ''
+  gh_out = ''
+  flist = .string[]
+  joined_f = ''
+  ic = ''; icat = ''; irx = ''
+  in_n = .string[]; in_s = .string[]
+
+  if cmd == 'key' then do
+    if portable_source_key(repo_phys, key_s, err) <> 0 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: ' || err
+      return 1
+    end
+    say key_s
+    return 0
+  end
+  if cmd == 'commit' then do
+    if in_dir == '' then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: missing --input'
+      return 1
+    end
+    c_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(in_dir, 'portable.json')))
+    if c_doc.valid() <> 1 | is_hex_len(c_doc.get('commit'), 40) <> 1 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: invalid portable.json commit'
+      return 1
+    end
+    say c_doc.get('commit')
+    return 0
+  end
+  if cmd == 'sha256' then do
+    if in_dir == '' | rxfs..pathkind(in_dir) <> 1 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: missing --input file'
+      return 1
+    end
+    say rxhash..sha256filehex(in_dir)
+    return 0
+  end
+  if cmd == 'resolve-path' then do
+    if in_dir == '' | rxfs..isdir(in_dir) <> 1 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: missing --input directory'
+      return 1
+    end
+    say qa_common..to_slash(qa_common..physical_dir_path(in_dir))
+    return 0
+  end
+  if cmd == 'prepare' then do
+    if strip(getenv('GITHUB_ACTIONS')) \== 'true' | strip(getenv('RUNNER_OS')) \== 'Windows' then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: prepare is for Windows Actions checkouts only'
+      return 1
+    end
+    if portable_prepare(repo_phys, cnt, err) <> 0 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: ' || err
+      return 1
+    end
+    say 'Restored ' || cnt || ' indexed catalogue inputs'
+    return 0
+  end
+  if cmd == 'export' then do
+    if bld_dir == '' | out_dir == '' then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: export requires --build and --output'
+      return 1
+    end
+    if portable_collect(repo_phys, qa_common..physical_dir_path(bld_dir), qa_common..norm_path(rxfs..abspath(out_dir)), prof, dig_out, err) <> 0 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: ' || err
+      return 1
+    end
+    gh_out = strip(getenv('GITHUB_OUTPUT'))
+    if gh_out \== '' then ignored_ap = append_text_file(gh_out, 'digest=' || dig_out || '0a'x)
+    say 'Portable RXBIN manifest ' || dig_out
+    return 0
+  end
+  if cmd == 'inspect' | cmd == 'verify' | cmd == 'admit' then do
+    if in_dir == '' then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: missing --input'
+      return 1
+    end
+    if portable_inspect(repo_phys, qa_common..norm_path(rxfs..abspath(in_dir)), dig_val, same_rev, ic, icat, irx, in_n, in_s, err) <> 0 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: ' || err
+      return 1
+    end
+    if cmd == 'inspect' then do
+      call portable_files repo_phys, flist
+      do i = 1 to flist[0]
+        if i = 1 then joined_f = flist[i]
+        else joined_f = joined_f || ';' || flist[i]
+      end
+      say joined_f
+      return 0
+    end
+    if bld_dir == '' then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: missing --build'
+      return 1
+    end
+    if portable_prove(qa_common..norm_path(rxfs..abspath(in_dir)), qa_common..norm_path(rxfs..abspath(bld_dir)), ic, icat, irx, in_n[0], prof, (cmd == 'admit'), err) <> 0 then do
+      call qa_common..write_stderr 'Portable RXBIN rejected: ' || err
+      return 1
+    end
+    return 0
+  end
+
+  call qa_common..write_stderr 'Portable RXBIN rejected: expected export, inspect, verify, admit, key or prepare'
+  return 1

@@ -7,12 +7,15 @@ if(NOT CREXX_QA_PORTABLE_DIR OR NOT CREXX_QA_PORTABLE_SHA256 OR
    CREXX_BUILD_RESEARCH_COMPILERS OR CREXX_LEVEL_L_NOOPT OR CREXX_E5_TEST_RXBIN)
     message(FATAL_ERROR "Portable RXBIN requires a pinned ordinary native Release cohort")
 endif()
-find_program(CREXX_QA_NODE node REQUIRED)
+if(NOT COMMAND crexx_ensure_qa_bootstrap_launcher)
+    include("${CMAKE_CURRENT_LIST_DIR}/CrexxToolDependencies.cmake")
+endif()
+crexx_ensure_qa_bootstrap_launcher(_crexx_qa_portable_launcher)
 cmake_path(ABSOLUTE_PATH CREXX_QA_PORTABLE_DIR NORMALIZE)
-set(_portable_tool "${CMAKE_CURRENT_LIST_DIR}/../scripts/qa-portable.mjs")
+cmake_path(SET _portable_tool NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../scripts/qa_portable.crexx")
 set(_portable_args --input "${CREXX_QA_PORTABLE_DIR}" --digest "${CREXX_QA_PORTABLE_SHA256}")
 set(_portable_profile "$ENV{CREXX_QA_PROFILE}")
-execute_process(COMMAND "${CREXX_QA_NODE}" "${_portable_tool}" inspect ${_portable_args}
+execute_process(COMMAND "${_crexx_qa_portable_launcher}" "${_portable_tool}" inspect ${_portable_args}
     OUTPUT_VARIABLE CREXX_QA_PORTABLE_FILES OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
 file(GLOB_RECURSE _portable_inputs CONFIGURE_DEPENDS "${CREXX_QA_PORTABLE_DIR}/*")
@@ -26,9 +29,12 @@ function(crexx_portable_admission)
     if(TARGET rxtvm)
         list(APPEND _native rxtvm)
     endif()
+    if(TARGET _hash)
+        list(APPEND _native _hash)
+    endif()
     add_custom_command(OUTPUT "${_portable_stamp}"
         COMMAND "${CMAKE_COMMAND}" -E env "CREXX_QA_PROFILE=${_portable_profile}"
-            "${CREXX_QA_NODE}" "${_portable_tool}" admit ${_portable_args}
+            "${_crexx_qa_portable_launcher}" "${_portable_tool}" admit ${_portable_args}
             --build "${CMAKE_BINARY_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E touch "${_portable_stamp}"
         DEPENDS ${_native} ${_portable_inputs} "${_portable_tool}"

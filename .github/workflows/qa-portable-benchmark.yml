@@ -75,29 +75,25 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.inputs.outputs.commit }}
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
       - name: Select the production LLVM toolchain
         id: llvm
         shell: bash
         run: |
           set -euo pipefail
-          t0=$(node -p 'Date.now()')
+          t0=$(bash scripts/crexx-qa.sh --now-ms)
           if [ "$RUNNER_OS" = Linux ]; then
             llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
           else
             llvm_dir=$(bash scripts/ci-macos-llvm.sh macos-arm64)
           fi
           echo "dir=$llvm_dir" >> "$GITHUB_OUTPUT"
-          echo "seconds=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "$t0")" >> "$GITHUB_OUTPUT"
+          echo "seconds=$(bash scripts/crexx-qa.sh --elapsed-s "$t0")" >> "$GITHUB_OUTPUT"
 
       - name: Start seed restore timer
         id: seeds
         if: inputs.use_seeds
         shell: bash
-        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+        run: echo "t0=$(bash scripts/crexx-qa.sh --now-ms)" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/qa-prepare
         id: prepare
@@ -116,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$USE_SEEDS" = "true" ] && [ -n "$SEED_T0" ]; then
-            secs=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "$SEED_T0")
+            secs=$(bash scripts/crexx-qa.sh --elapsed-s "$SEED_T0")
           else
             secs=0
           fi
@@ -146,12 +142,12 @@ jobs:
             fi
             args+=(--qa-import "$QA_IMPORT")
           fi
-          node scripts/qa-portable-benchmark.cjs "${args[@]}"
+          bash scripts/crexx-qa.sh scripts/qa_portable_benchmark.crexx "${args[@]}"
 
       - name: Start upload transfer timer
         id: up_start
         shell: bash
-        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+        run: echo "t0=$(bash scripts/crexx-qa.sh --now-ms)" >> "$GITHUB_OUTPUT"
 
       - name: Upload portable RXBIN payload
         uses: actions/upload-artifact@v7
@@ -165,14 +161,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          up_secs=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.up_start.outputs.t0 }}")
-          node -e '
-            const fs = require("node:fs");
-            const p = process.argv[1];
-            const r = JSON.parse(fs.readFileSync(p, "utf8"));
-            r.timings.uploadTransferSeconds = Number(process.argv[2]);
-            fs.writeFileSync(p, JSON.stringify(r, null, 2) + "\n");
-          ' "$RUNNER_TEMP/receipt-${{ matrix.profile }}.json" "$up_secs"
+          up_secs=$(bash scripts/crexx-qa.sh --elapsed-s "${{ steps.up_start.outputs.t0 }}")
+          bash scripts/crexx-qa.sh scripts/qa_portable_benchmark.crexx record-upload \
+            "$RUNNER_TEMP/receipt-${{ matrix.profile }}.json" "$up_secs"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -191,22 +182,18 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.inputs.outputs.commit }}
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
       - name: Prepare the common native receiver outside the timed comparison
         shell: bash
         run: |
           set -euo pipefail
           cmake -S . -G Ninja -B "$RUNNER_TEMP/receiver" -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_ENABLE_JIT=OFF -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF
-          cmake --build "$RUNNER_TEMP/receiver" --target rxbvm rxtvm fs rxpa-contract llrxascataloggen --parallel 4
+          cmake --build "$RUNNER_TEMP/receiver" --target rxbvm rxtvm rxc-boot rxas-boot library-unlinked fs _hash rxpa-contract llrxascataloggen --parallel 4
 
       - name: Start Linux payload download timer
         id: dl_linux_t0
         shell: bash
-        run: echo "t0=$(node -p 'Date.now()')" >> "$GITHUB_OUTPUT"
+        run: echo "t0=$(bash scripts/crexx-qa.sh --now-ms)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
         with:
@@ -218,8 +205,8 @@ jobs:
         shell: bash
         run: |
           {
-            echo "linux_dl=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.dl_linux_t0.outputs.t0 }}")"
-            echo "t0=$(node -p 'Date.now()')"
+            echo "linux_dl=$(bash scripts/crexx-qa.sh --elapsed-s "${{ steps.dl_linux_t0.outputs.t0 }}")"
+            echo "t0=$(bash scripts/crexx-qa.sh --now-ms)"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
@@ -230,7 +217,7 @@ jobs:
       - name: Stop macOS payload download timer
         id: dl_mac
         shell: bash
-        run: echo "seconds=$(node -p '((Date.now() - Number(process.argv[1])) / 1000).toFixed(3)' "${{ steps.dl_mac_t0.outputs.t0 }}")" >> "$GITHUB_OUTPUT"
+        run: echo "seconds=$(bash scripts/crexx-qa.sh --elapsed-s "${{ steps.dl_mac_t0.outputs.t0 }}")" >> "$GITHUB_OUTPUT"
 
       - name: Download both producer receipts
         uses: actions/download-artifact@v8
@@ -248,15 +235,11 @@ jobs:
           mac_dl="${{ steps.dl_mac.outputs.seconds }}"
           linux_dl="${{ steps.dl_mac_t0.outputs.linux_dl }}"
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" > "$RUNNER_TEMP/jobs-api.json"
-          node -e '
-            const fs = require("node:fs");
-            fs.writeFileSync(process.argv[1], JSON.stringify({
-              "linux-x86_64": {downloadSeconds: parseFloat(process.argv[2])},
-              "macos-arm64": {downloadSeconds: parseFloat(process.argv[3])}
-            }, null, 2) + "\n");
-          ' "$RUNNER_TEMP/transfer.json" "$linux_dl" "$mac_dl"
+          export CREXX_STAGE0_BUILD_DIR="$RUNNER_TEMP/receiver"
+          bash scripts/crexx-qa.sh scripts/qa_portable_benchmark.crexx write-transfer \
+            "$RUNNER_TEMP/transfer.json" "$linux_dl" "$mac_dl"
 
-          node scripts/qa-portable-benchmark.cjs compare \
+          bash scripts/crexx-qa.sh scripts/qa_portable_benchmark.crexx compare \
             --commit "${{ needs.inputs.outputs.commit }}" --dsl-tag "${{ needs.inputs.outputs.parser }}" \
             --receiver "$RUNNER_TEMP/receiver" \
             --linux-payload "$RUNNER_TEMP/dl-linux" --macos-payload "$RUNNER_TEMP/dl-macos" \

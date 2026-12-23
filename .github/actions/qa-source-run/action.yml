@@ -19,7 +19,7 @@ runs:
       env:
         SOURCE_RUN: ${{ inputs.run }}
         GH_TOKEN: ${{ inputs.token }}
-      run: node scripts/qa-reuse.cjs resolve
+      run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx resolve
     - uses: actions/download-artifact@v8
       with:
         name: verified-${{ env.CREXX_QA_PROFILE }}
@@ -30,4 +30,4 @@ runs:
       env:
         SOURCE_RUN: ${{ steps.source.outputs.run }}
         GH_TOKEN: ${{ inputs.token }}
-      run: node scripts/qa-reuse.cjs select
+      run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx select

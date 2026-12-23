@@ -1,0 +1,1235 @@
+/*
+ * Pure Level B Rexx implementation of CI matrix selection, risk-based change
+ * planning, Deep Build core matrix filtering, and MSVC C11 atomics preflight
+ * (`scripts/ci-release-matrix.cjs` + `scripts/ci-core-qa-matrix.cjs` +
+ * `scripts/qa-risk-plan.cjs` + `scripts/ci-msvc-atomics-preflight.cjs` +
+ * `.github/workflows/release-core.yml` matrix selector).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace ci_matrix expose classify_risk_file plan_risk_selection select_core_row_json run_release_matrix run_core_qa_matrix run_release_core_matrix run_risk_plan run_msvc_atomics_preflight
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+parse_bool_flag: procedure = .int
+  arg raw_val = .string
+  v = lower(strip(raw_val))
+  if v == '1' | v == 'true' | v == 'yes' | v == 'on' then return 1
+  return 0
+
+json_bool: procedure = .string
+  arg flag = .int
+  if flag = 1 then return 'true'
+  return 'false'
+
+json_str_array: procedure = .string
+  arg items = .string[]
+  out = '['
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(items[i])
+  end
+  return out || ']'
+
+add_unique_str: procedure
+  arg val = .string, expose arr = .string[]
+  if val == '' then return
+  if qa_common..array_contains(arr, val) = 0 then call arrayappend arr, val
+  return
+
+is_hard_invalidator: procedure = .int
+  arg p = .string
+  if p == 'VERSION' | p == 'cmake/CrexxRxasCatalog.cmake' | ,
+     p == 'binutils/include/rxbin.h' | p == 'binutils/include/rxops.h' | ,
+     p == 'binutils/include/rxcontract.h' | p == 'binutils/include/rxsignature.h' | ,
+     p == 'tools/generate-rxas-catalog.c' | p == 'tools/rxas-catalog-liveness.h' | ,
+     p == 'rxpa/crexxpa.h' | p == 'rxpa/contract.h' | ,
+     p == 'interpreter/rxvmparse_bindings.h' | p == 'interpreter/rxvminvoke.h' | ,
+     p == 'interpreter/rxvalue.h' then return 1
+  return 0
+
+is_docs_only_path: procedure = .int
+  arg p = .string
+  low = lower(p)
+  if p == 'CMakeLists.txt' | right(p, 15) == '/CMakeLists.txt' then return 0
+  if left(low, 5) == 'docs/' then return 1
+  if right(low, 3) == '.md' | right(low, 4) == '.rst' | right(low, 4) == '.pdf' | ,
+     right(low, 4) == '.tex' | right(low, 5) == '.html' then return 1
+  return 0
+
+is_llama_trigger_path: procedure = .int
+  arg p = .string
+  if left(p, 18) == 'lib/plugins/llama/' | left(p, 14) == '.github/llama/' | ,
+     left(p, 13) == 'examples/llm/' | left(p, 5) == 'rxpa/' | ,
+     left(p, 25) == 'scripts/ci-release-matrix' | left(p, 17) == 'scripts/ci_matrix' | ,
+     left(p, 18) == 'scripts/repackage-' | left(p, 13) == 'scripts/sign-' | ,
+     left(p, 30) == 'scripts/collect-release-assets' then return 1
+  return 0
+
+classify_risk_file: procedure = .string
+  arg raw_path = .string
+  norm = qa_common..to_slash(strip(raw_path))
+  if left(norm, 2) == './' then norm = substr(norm, 3)
+  if norm == '' then return ''
+  if is_hard_invalidator(norm) = 1 then return 'hard-invalidator'
+  if is_docs_only_path(norm) = 1 then return 'docs-only'
+  if norm == 'CMakePresets.json' | left(norm, 11) == 'scripts/qa-' | ,
+     left(norm, 11) == 'scripts/qa_' | left(norm, 15) == 'scripts/lib/qa_' | ,
+     left(norm, 15) == 'scripts/steward' | left(norm, 17) == 'scripts/crexx-dev' | ,
+     left(norm, 17) == 'scripts/crexx_dev' | left(norm, 14) == 'scripts/tests/' | ,
+     left(norm, 14) == 'tools/steward/' | left(norm, 16) == 'tools/bootstrap/' then return 'importer-ci'
+  if left(norm, 9) == 'examples/' then return 'examples'
+  if left(norm, 11) == 'lib/rxfnsb/' | left(norm, 11) == 'lib/rxfnsg/' | ,
+     left(norm, 11) == 'lib/rxfnsc/' | left(norm, 13) == 'lib/classlib/' | ,
+     left(norm, 7) == 'lib/ui/' | left(norm, 15) == 'compiler/exits/' | ,
+     left(norm, 11) == 'rexxscript/' | left(norm, 27) == 'langtools/compilers/levelc/' | ,
+     left(norm, 26) == 'tools/build-system/levelg/' then return 'libraries'
+  if left(norm, 12) == 'interpreter/' then return 'vm-only'
+  if left(norm, 12) == 'lib/plugins/' | left(norm, 11) == 'lib/veclib/' | ,
+     left(norm, 5) == 'rxpa/' | left(norm, 8) == 'cpacker/' then return 'native-plugins'
+  if (left(norm, 9) == 'compiler/' & left(norm, 15) \== 'compiler/exits/') | ,
+     left(norm, 24) == 'cmake/CrexxClassicUnicode' then return 'compiler-c'
+  if (left(norm, 10) == 'langtools/' & left(norm, 27) \== 'langtools/compilers/levelc/') | ,
+     left(norm, 11) == 'lib/rxfnsl/' | left(norm, 10) == 'assembler/' | ,
+     left(norm, 7) == 'linker/' | left(norm, 14) == 'tools/unicode/' then return 'toolchain-level-l'
+  return 'build-and-driver'
+
+detect_changed_files: procedure
+  arg repo_root = .string, explicit_csv = .string, base_ref = .string, head_ref = .string, ,
+      event_name = .string, event_path = .string, expose out_files = .string[]
+  call arraydrop out_files
+  cur = 1
+  clen = 0
+  cm = 0
+  seg = ''
+  if strip(explicit_csv) \== '' then do
+    clen = length(explicit_csv)
+    do while cur <= clen
+      cm = pos(',', explicit_csv, cur)
+      if cm = 0 then do
+        seg = strip(substr(explicit_csv, cur))
+        cur = clen + 1
+      end
+      else do
+        seg = strip(substr(explicit_csv, cur, cm - cur))
+        cur = cm + 1
+      end
+      seg = qa_common..to_slash(seg)
+      if seg \== '' then call add_unique_str seg, out_files
+    end
+    call qa_common..sort_strings out_files
+    return
+  end
+
+  res_base = strip(base_ref)
+  res_head = strip(head_ref)
+  if res_head == '' then res_head = 'HEAD'
+  edoc = .rxjson..jsondocument('{}')
+  b_sha = ''
+  a_sha = ''
+  if res_base == '' & event_path \== '' then do
+    if rxfs..pathkind(event_path) = 1 then do
+      edoc = .rxjson..jsondocument(qa_common..read_text_file(event_path))
+      if edoc.valid() = 1 then do
+        if event_name == 'pull_request' then do
+          b_sha = edoc.get('pull_request.base.sha')
+          a_sha = edoc.get('pull_request.head.sha')
+          if b_sha \== '' & a_sha \== '' then do
+            res_base = b_sha
+            res_head = a_sha
+          end
+        end
+        else if event_name == 'push' then do
+          b_sha = edoc.get('before')
+          a_sha = edoc.get('after')
+          if b_sha \== '' & verify(b_sha, '0') <> 0 & a_sha \== '' then do
+            res_base = b_sha
+            res_head = a_sha
+          end
+        end
+      end
+      else return
+    end
+  end
+
+  if res_base == '' & (event_name == 'push' | event_name == 'pull_request') then return
+  from_ref = res_base
+  if from_ref == '' then from_ref = res_head || '^1'
+  gargs = .string[]
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'diff'; gargs[4] = '--no-renames'
+  gargs[5] = '--name-only'; gargs[6] = '-z'; gargs[7] = from_ref; gargs[8] = res_head; gargs[9] = '--'
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then return
+  raw_items = .string[]
+  call qa_common..split_nul gout, raw_items
+  i = .int
+  do i = 1 to raw_items[0]
+    seg = qa_common..to_slash(strip(raw_items[i]))
+    if seg \== '' then call add_unique_str seg, out_files
+  end
+  call qa_common..sort_strings out_files
+  return
+
+compute_invalidated_packages: procedure
+  arg repo_root = .string, changed_files = .string[], expose direct_out = .string[], ,
+      expose inv_out = .string[], expose reused_out = .string[]
+  call arraydrop direct_out
+  call arraydrop inv_out
+  call arraydrop reused_out
+  host = 'linux-x86_64'
+  all_kinds = .string[]
+  call qa_plan..kinds_for_host host, all_kinds
+  grps = .string[]
+  pk = ''; pd = ''; pc = ''; perr = ''
+  i = .int
+  j = .int
+  g = ''
+  do i = 1 to changed_files[0]
+    call qa_plan..groups_for_path changed_files[i], grps
+    do j = 1 to grps[0]
+      g = grps[j]
+      if qa_common..array_contains(all_kinds, g) = 1 then do
+        if qa_plan..seed_pin_for(repo_root, host, g, '', pk, pd, pc, perr) <> 1 then do
+          call add_unique_str g, direct_out
+        end
+      end
+    end
+  end
+  call qa_common..sort_strings direct_out
+
+  inv_set = .string[]
+  do i = 1 to direct_out[0]
+    inv_set[i] = direct_out[i]
+  end
+
+  seen = .string[]
+  sk = .string[]
+  sd = .string[]
+  k = ''
+  hit_dep = 0
+  do i = 1 to all_kinds[0]
+    k = all_kinds[i]
+    if qa_common..array_contains(inv_set, k) = 1 then iterate
+    if qa_plan..seed_pin_for(repo_root, host, k, '', pk, pd, pc, perr) = 1 then iterate
+    if qa_plan..inputs_for_kind(repo_root, k, host, 1, '', seen, sk, sd, perr) = 0 then do
+      hit_dep = 0
+      do j = 1 to seen[0]
+        if qa_common..array_contains(inv_set, seen[j]) = 1 then do
+          hit_dep = 1
+          leave
+        end
+      end
+      if hit_dep = 1 then call add_unique_str k, inv_set
+    end
+  end
+
+  do i = 1 to all_kinds[0]
+    k = all_kinds[i]
+    if qa_common..array_contains(inv_set, k) = 1 then call arrayappend inv_out, k
+    else call arrayappend reused_out, k
+  end
+  return
+
+plan_risk_selection: procedure
+  arg repo_root = .string, raw_files = .string[], lane_in = .string, event_in = .string, ,
+      ref_in = .string, enable_risk = .int, legacy_full = .int, ,
+      expose sel_mode = .string, expose policy_reason = .string, expose selected_cores = .string[], ,
+      expose skipped_cores = .string[], expose categories = .string[], ,
+      expose run_docs = .int, expose run_opt_parity = .int, expose run_llama = .int, ,
+      expose run_vm_asan = .int, expose run_owner_asan = .int, expose qa_target = .string, ,
+      expose out_plan_json = .string, expose out_md = .string
+
+  call arraydrop selected_cores
+  call arraydrop skipped_cores
+  call arraydrop categories
+
+  norm_files = .string[]
+  i = .int
+  f = ''
+  cat = ''
+  do i = 1 to raw_files[0]
+    f = qa_common..to_slash(strip(raw_files[i]))
+    if f \== '' then call add_unique_str f, norm_files
+  end
+  call qa_common..sort_strings norm_files
+
+  do i = 1 to norm_files[0]
+    cat = classify_risk_file(norm_files[i])
+    if cat \== '' then call add_unique_str cat, categories
+  end
+  call qa_common..sort_strings categories
+
+  pkg_direct = .string[]; pkg_inv = .string[]; pkg_reused = .string[]
+  call compute_invalidated_packages repo_root, norm_files, pkg_direct, pkg_inv, pkg_reused
+
+  all_cores = .string[]
+  all_cores[1] = 'linux-x64'; all_cores[2] = 'macos-arm64'; all_cores[3] = 'macos-x86_64'
+  all_cores[4] = 'windows-x64'; all_cores[5] = 'windows-mingw'
+
+  lane = lane_in
+  if lane == '' then lane = 'base'
+  is_delivery = 0
+  if (event_in == 'push' & ref_in == 'refs/heads/develop') | left(ref_in, 11) == 'refs/tags/v' | ,
+     ref_in == 'refs/heads/master' | lane == 'all' | lane == 'cuda' | right(lane, 5) == '-cuda' then is_delivery = 1
+  is_single_host = (lane == 'linux' | lane == 'windows' | lane == 'macos-arm64' | lane == 'macos-intel')
+
+  sel_mode = 'risk-selected'
+  policy_reason = ''
+  if legacy_full = 1 then do
+    sel_mode = 'legacy-recovery-full-matrix'
+    policy_reason = '1-flag recovery (`legacy_full_matrix=true`) forced full matrix execution'
+  end
+  else if is_delivery = 1 then do
+    sel_mode = 'delivery-gate-full-matrix'
+    policy_reason = 'Delivery gate (' || ref_in || ', lane=' || lane || ') requires full platform qualification'
+  end
+  else if is_single_host = 1 then do
+    sel_mode = 'explicit-host-lane'
+    policy_reason = "Manual single-host lane '" || lane || "' requested"
+  end
+  else if enable_risk = 0 then do
+    sel_mode = 'opt-in-disabled-full-matrix'
+    policy_reason = 'Risk selection is off pending Gate G3 proof. Run the full matrix.'
+  end
+  else if norm_files[0] = 0 then do
+    sel_mode = 'unknown-diff-full-matrix'
+    policy_reason = 'The diff is empty or unavailable. Run the full matrix.'
+  end
+
+  has_vm = qa_common..array_contains(categories, 'vm-only')
+  has_hard = qa_common..array_contains(categories, 'hard-invalidator')
+  has_docs = qa_common..array_contains(categories, 'docs-only')
+  has_nat = qa_common..array_contains(categories, 'native-plugins')
+  has_comp_c = qa_common..array_contains(categories, 'compiler-c')
+  core_set = .string[]
+  has_ex_win = 0
+  cats_joined = ''
+
+  if sel_mode \== 'risk-selected' then do
+    if is_single_host = 1 then do
+      if lane == 'linux' then call arrayappend selected_cores, 'linux-x64'
+      else if lane == 'windows' then call arrayappend selected_cores, 'windows-x64'
+      else if lane == 'macos-arm64' then call arrayappend selected_cores, 'macos-arm64'
+      else if lane == 'macos-intel' then call arrayappend selected_cores, 'macos-x86_64'
+    end
+    else do
+      do i = 1 to 5; selected_cores[i] = all_cores[i]; end
+    end
+    run_docs = 1; run_opt_parity = 1; run_llama = 1
+    run_vm_asan = (has_vm = 1 | has_hard = 1)
+    run_owner_asan = (has_vm = 1 | has_nat = 1 | has_comp_c = 1 | has_hard = 1)
+    qa_target = 'qa-smoke'
+  end
+  else if has_hard = 1 then do
+    policy_reason = 'ABI, catalogue or version changes require all five hosts.'
+    do i = 1 to 5; selected_cores[i] = all_cores[i]; end
+    run_docs = 1; run_opt_parity = 1; run_llama = 1
+    run_vm_asan = 1; run_owner_asan = 1
+    qa_target = 'qa-smoke'
+  end
+  else if categories[0] = 1 & has_docs = 1 then do
+    policy_reason = 'Only documentation changed. Run book verification.'
+    run_docs = 1; run_opt_parity = 0; run_llama = 0
+    run_vm_asan = 0; run_owner_asan = 0
+    qa_target = 'qa-essential'
+  end
+  else do
+    run_docs = has_docs
+    run_opt_parity = 0
+    run_llama = 0
+    do i = 1 to norm_files[0]
+      if is_llama_trigger_path(norm_files[i]) = 1 then run_llama = 1
+      if left(norm_files[i], 16) == 'examples/native/' | left(norm_files[i], 13) == 'examples/llm/' | ,
+         left(norm_files[i], 12) == 'examples/ui/' then has_ex_win = 1
+    end
+    run_vm_asan = 0
+    run_owner_asan = 0
+    qa_target = 'qa-essential'
+
+    do i = 1 to categories[0]
+      cat = categories[i]
+      if cat == 'importer-ci' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+      end
+      else if cat == 'examples' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        if has_ex_win = 1 then call add_unique_str 'windows-x64', core_set
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'libraries' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+        run_docs = 1
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'vm-only' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+        call add_unique_str 'windows-mingw', core_set
+        run_vm_asan = 1
+        run_owner_asan = 1
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'native-plugins' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+        call add_unique_str 'windows-mingw', core_set
+        run_owner_asan = 1
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'compiler-c' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+        run_opt_parity = 1
+        run_owner_asan = 1
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'toolchain-level-l' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'windows-x64', core_set
+        call add_unique_str 'windows-mingw', core_set
+        run_opt_parity = 1
+        qa_target = 'qa-smoke'
+      end
+      else if cat == 'build-and-driver' then do
+        call add_unique_str 'linux-x64', core_set
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'macos-x86_64', core_set
+        call add_unique_str 'windows-x64', core_set
+        call add_unique_str 'windows-mingw', core_set
+        qa_target = 'qa-smoke'
+      end
+    end
+
+    do i = 1 to 5
+      if qa_common..array_contains(core_set, all_cores[i]) = 1 then call arrayappend selected_cores, all_cores[i]
+    end
+    do i = 1 to categories[0]
+      if i = 1 then cats_joined = categories[i]
+      else cats_joined = cats_joined || ', ' || categories[i]
+    end
+    policy_reason = 'Risk-selected ' || selected_cores[0] || '/5 core host(s) for categories [' || cats_joined || ']'
+  end
+
+  do i = 1 to 5
+    if qa_common..array_contains(selected_cores, all_cores[i]) = 0 then call arrayappend skipped_cores, all_cores[i]
+  end
+
+  capped_files = .string[]
+  cap_n = norm_files[0]
+  if cap_n > 50 then cap_n = 50
+  do i = 1 to cap_n
+    capped_files[i] = norm_files[i]
+  end
+
+  switch_path = 'Set repository variable CREXX_CI_DEFAULT_RISK_SELECTION=true or flip DEFAULT_RISK_SELECTION=true in scripts/ci_matrix.crexx; set legacy_full_matrix=true for 1-click full-matrix recovery'
+  out_plan_json = '{"schema":1,"selectionMode":' || qa_plan..json_quote_ecma(sel_mode) || ,
+    ',"policyReason":' || qa_plan..json_quote_ecma(policy_reason) || ,
+    ',"defaultRiskSelection":false,"defaultSwitchPath":' || qa_plan..json_quote_ecma(switch_path) || ,
+    ',"defaultSwitchReady":true,"portableProducer":"linux-x86_64","changedFileCount":' || norm_files[0] || ,
+    ',"changedFiles":' || json_str_array(capped_files) || ,
+    ',"categories":' || json_str_array(categories) || ,
+    ',"packages":{"direct":' || json_str_array(pkg_direct) || ',"invalidated":' || json_str_array(pkg_inv) || ,
+    ',"reused":' || json_str_array(pkg_reused) || '}' || ,
+    ',"selectedCores":' || json_str_array(selected_cores) || ,
+    ',"skippedCores":' || json_str_array(skipped_cores) || ,
+    ',"lanes":{"docs":' || json_bool(run_docs) || ',"optimizerParity":' || json_bool(run_opt_parity) || ,
+    ',"llama":' || json_bool(run_llama) || ',"vmAsanPanel":' || json_bool(run_vm_asan) || ,
+    ',"ownerAsan":' || json_bool(run_owner_asan) || ',"qaTarget":' || qa_plan..json_quote_ecma(qa_target) || '}}'
+
+  nl = '0a'x
+  out_md = '### cREXX Risk-Based QA Selection (`' || sel_mode || '`)' || nl || nl || ,
+    policy_reason || nl || nl || 'The portable producer remains `linux-x86_64`.' || nl
+  if norm_files[0] > 0 then do
+    out_md = out_md || nl || '| Input assessment for ' || norm_files[0] || ' changed files | Groups |' || nl || ,
+      '| --- | --- |' || nl || ,
+      '| Change categories | ' || fmt_md_ticks(categories) || ' |' || nl || ,
+      '| Linux packages invalidated by source changes | ' || fmt_md_ticks(pkg_inv) || ' |' || nl || ,
+      '| Linux packages eligible for reuse after verification | ' || fmt_md_ticks(pkg_reused) || ' |' || nl
+  end
+  out_md = out_md || nl || '| Lane / Host | Decision | QA Tier / Reason |' || nl || '| --- | --- | --- |' || nl
+  on_flag = 0
+  dec_lbl = ''
+  rsn_lbl = ''
+  do i = 1 to 5
+    on_flag = qa_common..array_contains(selected_cores, all_cores[i])
+    if on_flag = 1 then do
+      dec_lbl = 'SELECTED'
+      rsn_lbl = '`' || qa_target || '`'
+    end
+    else do
+      dec_lbl = 'SKIPPED'
+      rsn_lbl = 'Unaffected by changed mechanisms (covered in T3/T4)'
+    end
+    out_md = out_md || '| `core:' || all_cores[i] || '` | **' || dec_lbl || '** | ' || rsn_lbl || ' |' || nl
+  end
+  is_full_m = (sel_mode \== 'risk-selected' | has_hard = 1)
+  if run_docs = 1 then dec_lbl = 'SELECTED'; else dec_lbl = 'SKIPPED'
+  if is_full_m = 1 then rsn_lbl = 'Full matrix'
+  else if run_docs = 1 then rsn_lbl = 'Documentation or public library change'
+  else rsn_lbl = 'No documentation or library change'
+  out_md = out_md || '| `documents` (4 Linux book PDFs) | **' || dec_lbl || '** | ' || rsn_lbl || ' |' || nl
+
+  if run_opt_parity = 1 then dec_lbl = 'SELECTED'; else dec_lbl = 'SKIPPED'
+  if is_full_m = 1 then rsn_lbl = 'Full matrix'
+  else if run_opt_parity = 1 then rsn_lbl = 'Compiler or Level L change'
+  else rsn_lbl = 'No compiler or optimizer change'
+  out_md = out_md || '| `optimizer-parity` | **' || dec_lbl || '** | ' || rsn_lbl || ' |' || nl
+
+  if run_llama = 1 then do; dec_lbl = 'SELECTED'; rsn_lbl = 'Plugin/RXPA/delivery lane selected'; end
+  else do; dec_lbl = 'SKIPPED'; rsn_lbl = 'No llama/RXPA changes'; end
+  out_md = out_md || '| `llama` plugins | **' || dec_lbl || '** | ' || rsn_lbl || ' |' || nl
+
+  if run_owner_asan = 1 then dec_lbl = 'RECOMMENDED'; else dec_lbl = 'SKIPPED'
+  if run_vm_asan = 1 then rsn_lbl = 'VM body changed (run prebuilt vm-qual-rxbin ASan/LSan)'
+  else if run_owner_asan = 1 then rsn_lbl = 'Native owner changed'
+  else rsn_lbl = 'No native C/C++ fault owner changed'
+  out_md = out_md || '| `vm-asan-panel` / `owner-asan` | **' || dec_lbl || '** | ' || rsn_lbl || ' |' || nl
+  return
+
+fmt_md_ticks: procedure = .string
+  arg items = .string[]
+  if items[0] = 0 then return '_none_'
+  out = ''
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ', '
+    out = out || '`' || items[i] || '`'
+  end
+  return out
+
+serialize_llama_row: procedure = .string
+  arg doc = .rxjson..jsondocument, rnode = .int, as_core = .int
+  rid = doc.get('include.' || rnode || '.id')
+  rname = doc.get('include.' || rnode || '.name')
+  ros = doc.get('include.' || rnode || '.os')
+  rplat = doc.get('include.' || rnode || '.platform')
+  rtc = doc.get('include.' || rnode || '.toolchain')
+  rart = doc.get('include.' || rnode || '.artifact_name')
+  rbj = doc.get('include.' || rnode || '.build_jobs')
+  rtj = doc.get('include.' || rnode || '.test_jobs')
+  rbk = doc.get('include.' || rnode || '.backends')
+  rcuda = doc.get('include.' || rnode || '.cuda')
+  rcmake = doc.get('include.' || rnode || '.cmake_args')
+  rcore = doc.get('include.' || rnode || '.core_platform')
+  rbe = doc.get('include.' || rnode || '.backend')
+  pref_vm = ''
+
+  if as_core = 1 then do
+    rart = 'CREXX-' || rcore
+    rname = 'Core ' || rcore
+    rcuda = 'false'
+    rbk = ''
+    if rtc == 'msvc' then rcmake = '-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DENABLE_PARSER_MODE=OFF'
+    else if rplat == 'macos' then rcmake = '-DCMAKE_OSX_ARCHITECTURES=' || substr(rcore, 7)
+    else rcmake = ''
+    if rplat == 'linux' then pref_vm = 'rxtvm'
+    else pref_vm = 'rxbvm'
+  end
+
+  j = '{"id":' || qa_plan..json_quote_ecma(rid) || ,
+    ',"name":' || qa_plan..json_quote_ecma(rname) || ,
+    ',"os":' || qa_plan..json_quote_ecma(ros) || ,
+    ',"platform":' || qa_plan..json_quote_ecma(rplat) || ,
+    ',"toolchain":' || qa_plan..json_quote_ecma(rtc) || ,
+    ',"artifact_name":' || qa_plan..json_quote_ecma(rart) || ,
+    ',"build_jobs":' || rbj || ',"test_jobs":' || rtj || ,
+    ',"backends":' || qa_plan..json_quote_ecma(rbk) || ,
+    ',"cuda":' || rcuda || ,
+    ',"cmake_args":' || qa_plan..json_quote_ecma(rcmake) || ,
+    ',"core_platform":' || qa_plan..json_quote_ecma(rcore) || ,
+    ',"backend":' || qa_plan..json_quote_ecma(rbe)
+  if as_core = 1 then j = j || ',"preferred_vm":' || qa_plan..json_quote_ecma(pref_vm)
+  return j || '}'
+
+select_core_row_json: procedure = .int
+  arg repo_root = .string, host_prof = .string, expose out_row_json = .string, expose err_msg = .string
+  out_row_json = ''
+  err_msg = ''
+  if host_prof == 'windows-mingw' then do
+    out_row_json = '{"toolchain":"mingw","os":"windows-2025","platform":"windows","build_jobs":2,"cmake_args":"-DCREXX_FORCE_SYSTEM_OPENSSL=ON -DENABLE_PARSER_MODE=OFF"}'
+    return 0
+  end
+  want_core = host_prof
+  if host_prof == 'windows-msvc' then want_core = 'windows-x64'
+  else if host_prof == 'linux-x86_64' then want_core = 'linux-x64'
+
+  mpath = qa_common..join_path(repo_root, '.github/llama/release-matrix.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'missing ' || mpath
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid JSON in ' || mpath
+    return 1
+  end
+  cnt = doc.count('include')
+  i = .int
+  do i = 1 to cnt
+    if doc.get('include.' || i || '.cuda') == 'false' & doc.get('include.' || i || '.core_platform') == want_core then do
+      out_row_json = serialize_llama_row(doc, i, 1)
+      return 0
+    end
+  end
+  err_msg = 'unknown core row for ' || host_prof
+  return 1
+
+group_rows_by_core: procedure = .string
+  arg row_cores = .string[], row_jsons = .string[]
+  distinct_cores = .string[]
+  i = .int
+  j = .int
+  c = ''
+  do i = 1 to row_cores[0]
+    call add_unique_str row_cores[i], distinct_cores
+  end
+  out = '{'
+  first_item = 1
+  do i = 1 to distinct_cores[0]
+    c = distinct_cores[i]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(c) || ':{"include":['
+    first_item = 1
+    do j = 1 to row_cores[0]
+      if row_cores[j] == c then do
+        if first_item = 0 then out = out || ','
+        out = out || row_jsons[j]
+        first_item = 0
+      end
+    end
+    out = out || ']}'
+  end
+  return out || '}'
+
+run_release_matrix: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  mpath = qa_common..join_path(repo_root, '.github/llama/release-matrix.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'missing ' || mpath
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid ' || mpath
+    return 1
+  end
+
+  lane = strip(getenv('CREXX_CANDIDATE_LANE'))
+  event = strip(getenv('GITHUB_EVENT_NAME'))
+  ref = strip(getenv('GITHUB_REF'))
+  eff_lane = lane
+  if (event == 'create' | event == 'workflow_dispatch') & left(ref, 11) == 'refs/tags/v' then eff_lane = 'all'
+  else if event \== 'workflow_dispatch' | eff_lane == '' | left(eff_lane, 3) == 'qa-' then eff_lane = 'base'
+
+  cnt = doc.count('include')
+  sel_indices = .int[]
+  i = .int
+  rid = ''
+  rcuda = ''
+  keep = 0
+  do i = 1 to cnt
+    rid = doc.get('include.' || i || '.id')
+    rcuda = doc.get('include.' || i || '.cuda')
+    keep = 0
+    if eff_lane == 'all' then keep = 1
+    else if rid == eff_lane then keep = 1
+    else if eff_lane == 'base' & rcuda == 'false' then keep = 1
+    else if eff_lane == 'cuda' & rcuda == 'true' then keep = 1
+    if keep = 1 then sel_indices[sel_indices[0] + 1] = i
+  end
+  if sel_indices[0] = 0 then do
+    err_msg = 'Unknown release lane'
+    return 1
+  end
+
+  legacy_full = (strip(getenv('CREXX_CI_LEGACY_FULL_MATRIX')) == 'true')
+  opt_in = (strip(getenv('CREXX_CI_RISK_SELECTION')) == 'true')
+  def_sw = (strip(getenv('CREXX_CI_DEFAULT_RISK_SELECTION')) == 'true')
+  enable_risk = (legacy_full = 0 & (opt_in = 1 | def_sw = 1))
+
+  changed = .string[]
+  if enable_risk = 1 then do
+    call detect_changed_files repo_root, getenv('CREXX_CI_CHANGED_FILES'), getenv('CREXX_CI_BASE_REF'), ,
+      getenv('CREXX_CI_HEAD_REF'), event, getenv('GITHUB_EVENT_PATH'), changed
+  end
+
+  sel_mode = ''; pol_rsn = ''; sel_cores = .string[]; skip_cores = .string[]; cats = .string[]
+  r_docs = 1; r_opt = 1; r_llama = 1; r_vmasan = 0; r_ownasan = 0; q_tgt = 'qa-smoke'
+  plan_json = ''; plan_md = ''
+  lane_for_plan = lane
+  if lane_for_plan == '' then lane_for_plan = 'base'
+  call plan_risk_selection repo_root, changed, lane_for_plan, event, ref, enable_risk, legacy_full, ,
+    sel_mode, pol_rsn, sel_cores, skip_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, q_tgt, plan_json, plan_md
+
+  seen_core = .string[]
+  core_c = .string[]
+  core_j = .string[]
+  llama_c = .string[]
+  llama_j = .string[]
+  idx = 0
+  cp = ''
+  allowed = 0
+  do i = 1 to sel_indices[0]
+    idx = sel_indices[i]
+    cp = doc.get('include.' || idx || '.core_platform')
+    allowed = 1
+    if sel_mode == 'risk-selected' then do
+      if cp == 'windows-mingw' | qa_common..array_contains(sel_cores, cp) = 0 then allowed = 0
+    end
+    if allowed = 1 then do
+      if qa_common..array_contains(seen_core, cp) = 0 then do
+        call arrayappend seen_core, cp
+        call arrayappend core_c, cp
+        call arrayappend core_j, serialize_llama_row(doc, idx, 1)
+      end
+      if sel_mode \== 'risk-selected' | r_llama = 1 then do
+        call arrayappend llama_c, cp
+        call arrayappend llama_j, serialize_llama_row(doc, idx, 0)
+      end
+    end
+  end
+
+  matrix_json = '{"include":['
+  do i = 1 to llama_j[0]
+    if i > 1 then matrix_json = matrix_json || ','
+    matrix_json = matrix_json || llama_j[i]
+  end
+  matrix_json = matrix_json || ']}'
+  core_jobs_str = group_rows_by_core(core_c, core_j)
+  llama_jobs_str = group_rows_by_core(llama_c, llama_j)
+
+  out_docs = 1; out_opt = 1; out_qt = 'qa-smoke'
+  if sel_mode == 'risk-selected' then do
+    out_docs = r_docs; out_opt = r_opt; out_qt = q_tgt
+  end
+  out_mingw = qa_common..array_contains(sel_cores, 'windows-mingw')
+
+  nl = '0a'x
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  out_lines = 'matrix=' || matrix_json || nl || ,
+    'core_jobs=' || core_jobs_str || nl || ,
+    'llama_jobs=' || llama_jobs_str || nl || ,
+    'selection_mode=' || sel_mode || nl || ,
+    'run_docs=' || json_bool(out_docs) || nl || ,
+    'run_optimizer_parity=' || json_bool(out_opt) || nl || ,
+    'run_mingw=' || json_bool(out_mingw) || nl || ,
+    'qa_target=' || out_qt || nl
+  if gh_out \== '' then do
+    if append_text_file(gh_out, out_lines) <> 0 then do
+      err_msg = 'failed writing GITHUB_OUTPUT'
+      return 1
+    end
+  end
+  else say strip(out_lines, 'T', nl)
+
+  gh_sum = strip(getenv('GITHUB_STEP_SUMMARY'))
+  if gh_sum \== '' then do
+    if sel_mode == 'risk-selected' | sel_mode == 'unknown-diff-full-matrix' | sel_mode == 'delivery-gate-full-matrix' then do
+      ignored_s = append_text_file(gh_sum, plan_md || nl)
+    end
+  end
+  return 0
+
+run_core_qa_matrix: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  cpath = qa_common..join_path(repo_root, '.github/qa/core-matrix.json')
+  if rxfs..pathkind(cpath) <> 1 then do
+    err_msg = 'missing ' || cpath
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(cpath))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid ' || cpath
+    return 1
+  end
+
+  plat = strip(getenv('SELECTED_PLATFORM'))
+  if plat == '' then plat = 'all'
+  fam = strip(getenv('SELECTED_JOB_FAMILY'))
+  if fam == '' then fam = 'all'
+  event = strip(getenv('GITHUB_EVENT_NAME'))
+  if event \== 'workflow_dispatch' then do
+    plat = 'all'
+    fam = 'all'
+  end
+
+  cnt = doc.count('')
+  kept = .string[]
+  i = .int
+  sel_v = ''
+  pl_v = ''
+  tc_v = ''
+  rjson = ''
+  do i = 1 to cnt
+    sel_v = doc.get(i || '.selection')
+    pl_v = doc.get(i || '.platform')
+    if plat == 'all' | sel_v == plat | (plat == 'windows' & pl_v == 'windows') then do
+      tc_v = doc.get(i || '.toolchain')
+      rjson = '{"selection":' || qa_plan..json_quote_ecma(sel_v) || ,
+        ',"name":' || qa_plan..json_quote_ecma(doc.get(i || '.name'))
+      rjson = rjson || ',"os":' || qa_plan..json_quote_ecma(doc.get(i || '.os')) || ,
+        ',"platform":' || qa_plan..json_quote_ecma(pl_v)
+      if tc_v \== '' then rjson = rjson || ',"toolchain":' || qa_plan..json_quote_ecma(tc_v)
+      rjson = rjson || ',"build_jobs":' || doc.get(i || '.build_jobs') || ,
+        ',"test_jobs":' || doc.get(i || '.test_jobs') || ,
+        ',"cmake_args":' || qa_plan..json_quote_ecma(doc.get(i || '.cmake_args')) || '}'
+      call arrayappend kept, rjson
+    end
+  end
+
+  if kept[0] = 0 | (fam \== 'all' & fam \== 'comprehensive' & fam \== 'release' & fam \== 'books') then do
+    err_msg = 'Unknown platform or job family'
+    return 1
+  end
+  if (fam == 'release' | fam == 'books') & plat \== 'all' then do
+    err_msg = 'Release and books require all platforms'
+    return 1
+  end
+
+  full_g = (plat == 'all' & fam == 'all')
+  run_comp = (fam == 'all' | fam == 'comprehensive')
+  run_rel = (full_g = 1 | fam == 'release')
+  run_bks = (full_g = 1 | fam == 'books')
+  run_str = full_g
+
+  cm_json = '{"include":['
+  do i = 1 to kept[0]
+    if i > 1 then cm_json = cm_json || ','
+    cm_json = cm_json || kept[i]
+  end
+  cm_json = cm_json || ']}'
+
+  nl = '0a'x
+  out_txt = 'core_matrix=' || cm_json || nl || ,
+    'full_gate=' || json_bool(full_g) || nl || ,
+    'run_comprehensive=' || json_bool(run_comp) || nl || ,
+    'run_release=' || json_bool(run_rel) || nl || ,
+    'run_books=' || json_bool(run_bks) || nl || ,
+    'run_stress=' || json_bool(run_str) || nl
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if gh_out \== '' then ignored_o = append_text_file(gh_out, out_txt)
+  else say strip(out_txt, 'T', nl)
+
+  gh_sum = strip(getenv('GITHUB_STEP_SUMMARY'))
+  sum_line = 'Selected retry only.' || nl
+  if full_g = 1 then sum_line = 'Complete core QA gate.' || nl
+  if gh_sum \== '' then ignored_s = append_text_file(gh_sum, sum_line)
+  return 0
+
+run_release_core_matrix: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  plat = strip(getenv('SELECTED_PLATFORM'))
+  if plat == '' then plat = 'all'
+  rows_p = .string[]; rows_j = .string[]
+  rows_p[1] = 'linux-x64'
+  rows_j[1] = '{"platform":"linux-x64","os":"ubuntu-24.04","toolchain":"gcc","vm":"rxtvm","cmake_args":""}'
+  rows_p[2] = 'windows-x64'
+  rows_j[2] = '{"platform":"windows-x64","os":"windows-2025","toolchain":"msvc","vm":"rxbvm","cmake_args":"-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DENABLE_PARSER_MODE=OFF"}'
+  rows_p[3] = 'windows-mingw'
+  rows_j[3] = '{"platform":"windows-mingw","os":"windows-2025","toolchain":"mingw","vm":"rxtvm","cmake_args":"-DCREXX_FORCE_SYSTEM_OPENSSL=ON -DENABLE_PARSER_MODE=OFF"}'
+  rows_p[4] = 'macos-arm64'
+  rows_j[4] = '{"platform":"macos-arm64","os":"macos-15","toolchain":"clang","vm":"rxbvm","cmake_args":"-DCMAKE_OSX_ARCHITECTURES=arm64"}'
+  rows_p[5] = 'macos-x86_64'
+  rows_j[5] = '{"platform":"macos-x86_64","os":"macos-15-intel","toolchain":"clang","vm":"rxbvm","cmake_args":"-DCMAKE_OSX_ARCHITECTURES=x86_64"}'
+
+  kept = .string[]
+  i = .int
+  do i = 1 to 5
+    if plat == 'all' | plat == rows_p[i] then call arrayappend kept, rows_j[i]
+  end
+  if kept[0] = 0 then do
+    err_msg = 'unknown platform'
+    return 1
+  end
+  mjson = '{"include":['
+  do i = 1 to kept[0]
+    if i > 1 then mjson = mjson || ','
+    mjson = mjson || kept[i]
+  end
+  mjson = mjson || ']}'
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if gh_out \== '' then ignored_o = append_text_file(gh_out, 'matrix=' || mjson || '0a'x)
+  else say 'matrix=' || mjson
+  return 0
+
+run_risk_plan: procedure = .int
+  arg repo_root = .string, argv = .string[], start_idx = .int, expose err_msg = .string
+  err_msg = ''
+  base_ref = ''
+  head_ref = 'HEAD'
+  files_csv = ''
+  lane = strip(getenv('CREXX_CANDIDATE_LANE'))
+  if lane == '' then lane = 'base'
+  event = strip(getenv('GITHUB_EVENT_NAME'))
+  if event == '' then event = 'pull_request'
+  ref = strip(getenv('GITHUB_REF'))
+  if ref == '' then ref = 'refs/heads/develop'
+  cli_enable = 0
+  cli_legacy = 0
+  want_md = 0
+
+  i = start_idx
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--base' & i < argv[0] then do; base_ref = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--base=' then do; base_ref = substr(a, 8); i = i + 1; iterate; end
+    if a == '--head' & i < argv[0] then do; head_ref = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--head=' then do; head_ref = substr(a, 8); i = i + 1; iterate; end
+    if a == '--files' & i < argv[0] then do; files_csv = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--files=' then do; files_csv = substr(a, 9); i = i + 1; iterate; end
+    if a == '--lane' & i < argv[0] then do; lane = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--lane=' then do; lane = substr(a, 8); i = i + 1; iterate; end
+    if a == '--event' & i < argv[0] then do; event = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--event=' then do; event = substr(a, 9); i = i + 1; iterate; end
+    if a == '--ref' & i < argv[0] then do; ref = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 6) == '--ref=' then do; ref = substr(a, 7); i = i + 1; iterate; end
+    if a == '--enable-risk-selection' then do; cli_enable = 1; i = i + 1; iterate; end
+    if a == '--legacy-full-matrix' then do; cli_legacy = 1; i = i + 1; iterate; end
+    if a == '--markdown' then do; want_md = 1; i = i + 1; iterate; end
+    err_msg = 'unexpected risk-plan option ' || a
+    return 1
+  end
+
+  env_def = parse_bool_flag(getenv('CREXX_CI_DEFAULT_RISK_SELECTION'))
+  raw_opt = strip(getenv('CREXX_CI_RISK_SELECTION'))
+  enable_risk = env_def
+  if cli_enable = 1 then enable_risk = 1
+  else if raw_opt \== '' then enable_risk = parse_bool_flag(raw_opt)
+  legacy_full = (cli_legacy = 1 | parse_bool_flag(getenv('CREXX_CI_LEGACY_FULL_MATRIX')) = 1)
+
+  changed = .string[]
+  call detect_changed_files repo_root, files_csv, base_ref, head_ref, event, getenv('GITHUB_EVENT_PATH'), changed
+
+  sel_mode = ''; pol_rsn = ''; sel_cores = .string[]; skip_cores = .string[]; cats = .string[]
+  r_docs = 0; r_opt = 0; r_llama = 0; r_vmasan = 0; r_ownasan = 0; q_tgt = ''
+  plan_json = ''; plan_md = ''
+  call plan_risk_selection repo_root, changed, lane, event, ref, enable_risk, legacy_full, ,
+    sel_mode, pol_rsn, sel_cores, skip_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, q_tgt, plan_json, plan_md
+
+  gh_sum = strip(getenv('GITHUB_STEP_SUMMARY'))
+  if gh_sum \== '' then ignored_s = append_text_file(gh_sum, plan_md)
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  nl = '0a'x
+  if gh_out \== '' then do
+    ignored_o = append_text_file(gh_out, ,
+      'selection_mode=' || sel_mode || nl || ,
+      'selected_cores=' || json_str_array(sel_cores) || nl || ,
+      'run_docs=' || json_bool(r_docs) || nl || ,
+      'run_optimizer_parity=' || json_bool(r_opt) || nl || ,
+      'run_llama=' || json_bool(r_llama) || nl || ,
+      'run_vm_asan=' || json_bool(r_vmasan) || nl || ,
+      'qa_target=' || q_tgt || nl)
+  end
+
+  call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 {"kind":"risk-plan","selectionMode":' || ,
+    qa_plan..json_quote_ecma(sel_mode) || ',"categories":' || json_str_array(cats) || ,
+    ',"selectedCores":' || json_str_array(sel_cores) || ',"skippedCores":' || json_str_array(skip_cores) || '}'
+  if want_md = 1 then say strip(plan_md, 'T', nl)
+  else say plan_json
+  return 0
+
+/* Replace the single `/Fo...` or `-Fo...` object destination on a generated MSVC compile command */
+isolate_msvc_object: procedure = .int
+  arg cmd = .string, out_obj = .string, expose isolated_cmd = .string, expose err_msg = .string
+  isolated_cmd = ''
+  err_msg = ''
+  clen = length(cmd)
+  i = 1
+  hits = 0
+  hit_start = 0
+  hit_end = 0
+  hit_opt = ''
+  ch = ''
+  at_boundary = 0
+  c3 = ''
+  j = 0
+  do while i <= clen
+    ch = substr(cmd, i, 1)
+    at_boundary = (i = 1)
+    if i > 1 then do
+      if substr(cmd, i - 1, 1) == ' ' | substr(cmd, i - 1, 1) == '09'x then at_boundary = 1
+    end
+    if at_boundary = 1 then do
+      if ch == '"' & i + 3 <= clen then do
+        c3 = substr(cmd, i + 1, 3)
+        if c3 == '/Fo' | c3 == '-Fo' then do
+          j = pos('"', cmd, i + 4)
+          if j > 0 then do
+            if j = clen | substr(cmd, j + 1, 1) == ' ' | substr(cmd, j + 1, 1) == '09'x then do
+              hits = hits + 1
+              hit_start = i
+              hit_end = j
+              hit_opt = c3
+              i = j + 1
+              iterate
+            end
+          end
+        end
+      end
+      else if i + 2 <= clen then do
+        c3 = substr(cmd, i, 3)
+        if c3 == '/Fo' | c3 == '-Fo' then do
+          j = i + 3
+          do while j <= clen & (substr(cmd, j, 1) == ' ' | substr(cmd, j, 1) == '09'x)
+            j = j + 1
+          end
+          if j <= clen then do
+            if substr(cmd, j, 1) == '"' then do
+              j = pos('"', cmd, j + 1)
+              if j > 0 then do
+                if j = clen | substr(cmd, j + 1, 1) == ' ' | substr(cmd, j + 1, 1) == '09'x then do
+                  hits = hits + 1
+                  hit_start = i
+                  hit_end = j
+                  hit_opt = c3
+                  i = j + 1
+                  iterate
+                end
+              end
+            end
+            else do
+              do while j <= clen & substr(cmd, j, 1) \== ' ' & substr(cmd, j, 1) \== '09'x & substr(cmd, j, 1) \== '"'
+                j = j + 1
+              end
+              hits = hits + 1
+              hit_start = i
+              hit_end = j - 1
+              hit_opt = c3
+              i = j
+              iterate
+            end
+          end
+        end
+      end
+    end
+    i = i + 1
+  end
+
+  if hits <> 1 then do
+    err_msg = 'expected one generated /Fo object destination'
+    return 1
+  end
+  prefix_s = ''
+  if hit_start > 1 then prefix_s = left(cmd, hit_start - 1)
+  suffix_s = ''
+  if hit_end < clen then suffix_s = substr(cmd, hit_end + 1)
+  isolated_cmd = prefix_s || hit_opt || '"' || out_obj || '"' || suffix_s
+  return 0
+
+count_occurrences: procedure = .int
+  arg haystack = .string, needle = .string
+  cnt = 0
+  cur = 1
+  p = 0
+  nlen = length(needle)
+  do forever
+    p = pos(needle, haystack, cur)
+    if p = 0 then leave
+    cnt = cnt + 1
+    cur = p + nlen
+  end
+  return cnt
+
+run_msvc_atomics_preflight: procedure = .int
+  arg build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..windows() <> 1 then do
+    err_msg = 'MSVC preflight requires Windows'
+    return 1
+  end
+  cc_path = qa_common..join_path(build_dir, 'compile_commands.json')
+  if rxfs..pathkind(cc_path) <> 1 then do
+    err_msg = 'missing ' || cc_path
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(cc_path))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid ' || cc_path
+    return 1
+  end
+
+  folder = qa_common..join_path(build_dir, 'atomics-preflight')
+  if qa_common..mkdir_p(folder) <> 0 then do
+    err_msg = 'cannot create ' || folder
+    return 1
+  end
+
+  total = doc.count('')
+  row_cmds = .string[]; row_dirs = .string[]; row_files = .string[]
+  cnt_cri = 0; cnt_sus = 0
+  i = .int
+  f_val = ''
+  b_val = ''
+  do i = 1 to total
+    f_val = doc.get(i || '.file')
+    b_val = qa_common..base_name(f_val)
+    if b_val == 'cri17_attached_provider_control.c' | b_val == 'test_sustained_vm.c' then do
+      if b_val == 'cri17_attached_provider_control.c' then cnt_cri = cnt_cri + 1
+      else cnt_sus = cnt_sus + 1
+      call arrayappend row_files, f_val
+      call arrayappend row_cmds, doc.get(i || '.command')
+      call arrayappend row_dirs, doc.get(i || '.directory')
+    end
+  end
+  if cnt_cri <> 2 then do
+    err_msg = 'expected 2 compile commands for cri17_attached_provider_control.c'
+    return 1
+  end
+  if cnt_sus <> 1 then do
+    err_msg = 'expected 1 compile commands for test_sustained_vm.c'
+    return 1
+  end
+
+  nl = '0a'x
+  cc_out = '['
+  do i = 1 to row_cmds[0]
+    if i > 1 then cc_out = cc_out || ','
+    cc_out = cc_out || '{"directory":' || qa_plan..json_quote_ecma(row_dirs[i]) || ,
+      ',"command":' || qa_plan..json_quote_ecma(row_cmds[i]) || ,
+      ',"file":' || qa_plan..json_quote_ecma(row_files[i]) || '}'
+  end
+  cc_out = cc_out || ']' || nl
+  ignored_w = qa_common..write_text_file(qa_common..join_path(folder, 'compile-commands.json'), cc_out)
+
+  summary_entries = .string[]
+  cmd_str = ''
+  iso_cmd = ''
+  obj_dst = ''
+  m_idx = .int
+  modes = .string[]
+  modes[1] = 'negative'; modes[2] = 'positive'
+  mode_s = ''
+  act_cmd = ''
+  log_p = ''
+  cargs = .string[]
+  sout = ''; serr = ''
+  rc = 0
+  combined_log = ''
+  passed = 0
+  do i = 1 to row_cmds[0]
+    cmd_str = row_cmds[i]
+    if (pos('/std:c11', cmd_str) = 0 & pos('-std:c11', cmd_str) = 0) | ,
+       count_occurrences(cmd_str, '/experimental:c11atomics') <> 1 then do
+      err_msg = 'generated command must declare both C11 and MSVC atomics'
+      return 1
+    end
+    obj_dst = qa_common..to_native_path(rxfs..abspath(qa_common..join_path(folder, i || '.obj')))
+    if isolate_msvc_object(cmd_str, obj_dst, iso_cmd, err_msg) <> 0 then return 1
+    do m_idx = 1 to 2
+      mode_s = modes[m_idx]
+      act_cmd = iso_cmd
+      if mode_s == 'negative' then act_cmd = changestr('/experimental:c11atomics', iso_cmd, '')
+      log_p = qa_common..join_path(folder, i || '-' || mode_s || '.log')
+      cargs[1] = '/d'; cargs[2] = '/s'; cargs[3] = '/c'; cargs[4] = '"' || act_cmd || '"'
+      rc = qa_common..run_tool_capture('cmd.exe', cargs, sout, serr, row_dirs[i])
+      combined_log = sout || serr
+      ignored_w = qa_common..write_text_file(log_p, combined_log)
+      passed = 0
+      if mode_s == 'negative' then do
+        if rc <> 0 & pos('C atomic support is not enabled', combined_log) > 0 then passed = 1
+      end
+      else do
+        if rc = 0 then passed = 1
+      end
+      call arrayappend summary_entries, '{"index":' || i || ',"mode":' || qa_plan..json_quote_ecma(mode_s) || ,
+        ',"returncode":' || rc || ',"passed":' || json_bool(passed) || '}'
+      ignored_w = qa_common..write_text_file(qa_common..join_path(folder, 'summary.json'), ,
+        '[' || join_csv(summary_entries) || ']' || nl)
+      if passed = 0 then do
+        err_msg = i || '-' || mode_s || ' failed; inspect ' || log_p
+        return 1
+      end
+      say 'PASS: target' i mode_s 'MSVC atomics control'
+    end
+  end
+  return 0
+
+join_csv: procedure = .string
+  arg arr = .string[]
+  out = ''
+  i = .int
+  do i = 1 to arr[0]
+    if i > 1 then out = out || ','
+    out = out || arr[i]
+  end
+  return out
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'ci_matrix: expected <release-matrix|core-qa-matrix|release-core-matrix|risk-plan|msvc-atomics-preflight>'
+    return 1
+  end
+  sub = argv[1]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  err = ''
+
+  if sub == 'release-matrix' then do
+    if run_release_matrix(repo_phys, err) <> 0 then do
+      call qa_common..write_stderr 'ci_matrix: ' || err
+      return 1
+    end
+    return 0
+  end
+  if sub == 'core-qa-matrix' then do
+    if run_core_qa_matrix(repo_phys, err) <> 0 then do
+      call qa_common..write_stderr 'ci_matrix: ' || err
+      return 1
+    end
+    return 0
+  end
+  if sub == 'release-core-matrix' then do
+    if run_release_core_matrix(err) <> 0 then do
+      call qa_common..write_stderr 'ci_matrix: ' || err
+      return 1
+    end
+    return 0
+  end
+  if sub == 'risk-plan' then do
+    if run_risk_plan(repo_phys, argv, 2, err) <> 0 then do
+      call qa_common..write_stderr 'qa-risk-plan failed: ' || err
+      return 1
+    end
+    return 0
+  end
+  if sub == 'msvc-atomics-preflight' then do
+    if argv[0] < 2 then do
+      call qa_common..write_stderr 'ci_matrix: msvc-atomics-preflight requires <build_dir>'
+      return 1
+    end
+    if run_msvc_atomics_preflight(qa_common..norm_path(rxfs..abspath(argv[2])), err) <> 0 then do
+      call qa_common..write_stderr 'ci_matrix: ' || err
+      return 1
+    end
+    return 0
+  end
+
+  call qa_common..write_stderr 'ci_matrix: unknown subcommand ' || sub
+  return 1

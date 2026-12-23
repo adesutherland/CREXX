@@ -8,7 +8,7 @@
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace qa_stage expose host_kind installed_kind validate_build_inputs verify_installed_prefix verify_fixture_libraries usable_packages compose_stage compose_stage_opts collect_stage collect_stage_opts report_hits
+namespace qa_stage expose host_kind installed_kind validate_build_inputs verify_installed_prefix verify_fixture_libraries usable_packages compose_stage compose_stage_opts compose_stage_selected collect_stage collect_stage_opts report_hits
 import rxfnsb
 import rxjson
 import rxfs
@@ -873,9 +873,9 @@ write_composed_fixtures_receipt: procedure = .int
     ',"helpers":' || format_kv_json(helpers, hshas) || '}' || '0a'x
   return qa_common..write_text_file(qa_common..join_path(output_dir, '.qa-composed-fixtures.json'), receipt)
 
-compose_stage_opts: procedure = .int
+compose_stage_selected: procedure = .int
   arg repo_root = .string, packages_dir = .string, output_dir = .string, is_required = .int, ,
-      has_digests = .int, digests_json = .string, built_kinds = .string[], ,
+      has_digests = .int, digests_json = .string, built_kinds = .string[], selected_kinds = .string[], ,
       prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, ,
       expose out_present = .string[], expose err_msg = .string
   call arraydrop out_present
@@ -883,7 +883,19 @@ compose_stage_opts: procedure = .int
   p = strip(prof_arg)
   if p == '' then p = qa_plan..current_profile()
 
-  if usable_packages(repo_root, packages_dir, is_required, p, has_dsl_arg, dsl_arg, out_present, err_msg) <> 0 then return 1
+  raw_present = .string[]
+  if usable_packages(repo_root, packages_dir, is_required, p, has_dsl_arg, dsl_arg, raw_present, err_msg) <> 0 then return 1
+  fi = .int
+  if selected_kinds[0] > 0 then do
+    do fi = 1 to raw_present[0]
+      if qa_common..array_contains(selected_kinds, raw_present[fi]) = 1 then call arrayappend out_present, raw_present[fi]
+    end
+  end
+  else do
+    do fi = 1 to raw_present[0]
+      call arrayappend out_present, raw_present[fi]
+    end
+  end
 
   if rxfs..pathkind(output_dir) <> 0 then do
     err_msg = 'compose output directory already exists: ' || output_dir
@@ -1187,6 +1199,14 @@ compose_stage_opts: procedure = .int
     say 'Verified restored packages and consumers: ' || k_line
   end
   return 0
+
+compose_stage_opts: procedure = .int
+  arg repo_root = .string, packages_dir = .string, output_dir = .string, is_required = .int, ,
+      has_digests = .int, digests_json = .string, built_kinds = .string[], ,
+      prof_arg = .string, has_dsl_arg = .int, dsl_arg = .string, ,
+      expose out_present = .string[], expose err_msg = .string
+  empty_sel = .string[]
+  return compose_stage_selected(repo_root, packages_dir, output_dir, is_required, has_digests, digests_json, built_kinds, empty_sel, prof_arg, has_dsl_arg, dsl_arg, out_present, err_msg)
 
 compose_stage: procedure = .int
   arg repo_root = .string, packages_dir = .string, output_dir = .string, is_required = .int, ,

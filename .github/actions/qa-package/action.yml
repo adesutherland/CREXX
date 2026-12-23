@@ -47,9 +47,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v6
-      with:
-        node-version: '24'
     - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
       id: oras
       continue-on-error: ${{ inputs.operation == 'restore' }}
@@ -69,4 +66,4 @@ runs:
       run: |
         set -euo pipefail
         if [ "$RUNNER_OS" = Windows ]; then DESTINATION=$(cygpath -am "$DESTINATION"); fi
-        node scripts/qa-package-exchange.cjs
+        bash scripts/crexx-qa.sh scripts/qa_package_exchange.crexx

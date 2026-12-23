@@ -115,7 +115,10 @@ jobs:
           DAILY_PLATFORM: ${{ inputs.daily_platform || 'both' }}
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs matrix
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx matrix
 
   sanitizer:
     name: ${{ matrix.name }}
@@ -205,7 +208,7 @@ jobs:
               elif [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
             fi
             if [ "$QA_PROFILE" = vm-only ]; then
-              node tools/sanitizer-ci.cjs packages
+              bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx packages
               test -d "$QA_IMPORT/host" && test -d "$QA_IMPORT/product" && test -d "$QA_IMPORT/fixtures" || exit 1
             fi
             donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
@@ -234,7 +237,7 @@ jobs:
               echo 'profile=vm-only' >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            dependency=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).DSLSH_SOURCE_DIR)' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
+            dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
             configure+=("-DDSLSH_LOCAL_DIR=$dependency")
             configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary")
           fi
@@ -246,8 +249,8 @@ jobs:
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
           if [ "$QA_QUALIFICATION" = continuation-linux ]; then
             export QA_NATIVE_KEY
-            QA_NATIVE_KEY=$(node tools/sanitizer-policy.cjs native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
-            node tools/sanitizer-ci.cjs continuation
+            QA_NATIVE_KEY=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
+            bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx continuation
           fi
           echo "profile=$QA_PROFILE" >> "$GITHUB_OUTPUT"
 
@@ -266,7 +269,7 @@ jobs:
           fi
           profile=$QA_PROFILE
           if [ "$profile" = daily ]; then profile=components; fi
-          key=$(node tools/sanitizer-policy.cjs key --build-dir "$RUNNER_TEMP/debugasan" \
+          key=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx key --build-dir "$RUNNER_TEMP/debugasan" \
             --profile "$profile" --leaks "$leaks" --build-leaks "$leaks")
           echo "key=$key" >> "$GITHUB_OUTPUT"
           scope=broad; if [ "$QA_PROFILE" = daily ]; then scope=daily; fi
@@ -317,7 +320,7 @@ jobs:
           # The legacy explicit three-job candidate includes full ordinary
           # correctness; revised manual daily qualification reuses that proof.
           if [ "$QA_QUALIFICATION" = candidate ] && [ "$QA_PLATFORM" = linux ]; then preparation_profile=full; fi
-          node tools/sanitizer-fixtures.cjs prepare --build-dir "$RUNNER_TEMP/ordinary" \
+          bash scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx prepare --build-dir "$RUNNER_TEMP/ordinary" \
             --profile "$preparation_profile" --build-jobs 4 --build-leaks "$leaks"
 
       - name: Candidate ordinary correctness (Linux donor)
@@ -368,7 +371,7 @@ jobs:
           QA_EXPECTED_UNIVERSE_SHA256: ${{ inputs.expected_universe_sha256 }}
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs proof
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx proof
 
       - name: Retain independently qualified platform scope
         if: matrix.profile != 'vm-only' && steps.execution.outcome == 'success' && inputs.qualification != 'continuation-linux'
@@ -496,13 +499,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs prepare-identity
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx prepare-identity
       - name: Stop at the first per-test input drift
         id: probe
         shell: bash
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs identity
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx identity
       - name: Upload failing owning-test diagnostics
         if: failure() && steps.probe.outputs.failed_owner != ''
         uses: actions/upload-artifact@v7
@@ -575,10 +578,10 @@ jobs:
             echo "OWNER_BASE=$base" >> "$GITHUB_ENV"
             args+=(--base-ref "$base" --head-ref HEAD)
           fi
-          node scripts/qa-owner-asan.cjs "${args[@]}" > "$RUNNER_TEMP/owner-asan-plan.json"
-          req=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).requiresNativeAsan)' "$RUNNER_TEMP/owner-asan-plan.json")
-          rxvm=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).useRxvmPhase)' "$RUNNER_TEMP/owner-asan-plan.json")
-          comp=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).componentTestCount)' "$RUNNER_TEMP/owner-asan-plan.json")
+          bash scripts/crexx-qa.sh scripts/qa_owner_asan.crexx "${args[@]}" > "$RUNNER_TEMP/owner-asan-plan.json"
+          req=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" requiresNativeAsan)
+          rxvm=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" useRxvmPhase)
+          comp=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" componentTestCount)
           {
             echo "requires_native=$req"
             echo "use_rxvm=$rxvm"
@@ -652,8 +655,7 @@ jobs:
             # Failed composition or a rejected member cannot become a cache miss.
             test -n "$QA_PACKAGES" && test -n "$QA_IMPORT" || { echo 'Rejected QA package composition'; exit 1; }
             if [ -d "$QA_IMPORT/host" ] && { [ -d "$QA_IMPORT/product" ] || [ -d "$QA_IMPORT/libraries" ]; }; then
-              node -e 'if (!require(process.argv[1]).CREXX_QA_PROVIDER_BYTECODE) throw Error("Rejected VM libraries")' \
-                "$RUNNER_TEMP/ordinary/qa-fixture-config.json"
+              bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" CREXX_QA_PROVIDER_BYTECODE --require >/dev/null
               if [ -d "$QA_IMPORT/fixtures" ]; then vm_fixtures=$QA_IMPORT/fixtures
               elif [ -e "$QA_PACKAGES/fixtures" ]; then echo 'Rejected restored VM fixtures'; exit 1; fi
             fi
@@ -675,15 +677,15 @@ jobs:
             fi
           fi
           if [ "${COMPONENT_COUNT:-0}" -gt 0 ]; then
-            pattern=$(node -p 'require(process.argv[1]).componentRegex' "$RUNNER_TEMP/owner-asan-plan.json")
+            pattern=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" componentRegex)
             tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --profile owners \
               --regex "$pattern" --build-jobs 4 --build-leaks "$leaks" --no-live-tail
             # On a VM package miss, the paired runner finishes and seals this
             # same donor before it starts either instrumented qualification.
             if [ "$USE_VM" != true ] || [ -n "$vm_fixtures" ]; then
-              node tools/sanitizer-fixtures.cjs seal --build-dir "$RUNNER_TEMP/ordinary"
+              bash scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx seal --build-dir "$RUNNER_TEMP/ordinary"
             fi
-            dependency=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).DSLSH_SOURCE_DIR)' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
+            dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
             cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}" \
               "-DDSLSH_LOCAL_DIR=$dependency" "-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary" \
               -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
@@ -721,7 +723,7 @@ jobs:
           else
             args+=(--base-ref "$OWNER_BASE" --head-ref HEAD)
           fi
-          node scripts/qa-owner-asan.cjs "${args[@]}"
+          bash scripts/crexx-qa.sh scripts/qa_owner_asan.crexx "${args[@]}"
 
       - name: Upload owner-only ASan logs and plan receipt
         if: always() && steps.filter.outputs.active == 'true'

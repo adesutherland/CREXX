@@ -426,7 +426,7 @@ test('M3 benchmark and activation workflow arguments match the CLI', () => {
         '--transfer-json', '--jobs-json', '--llvm-dir', '--receiver', '--linux-payload', '--macos-payload'
     ]);
     for (const block of wfText.split(/\r?\n/)) {
-        if (!block.includes('qa-portable-benchmark.cjs') && !block.includes('args+=') && !block.includes('args=(') && !/^\s*--[a-z-]+/.test(block)) {
+        if (!block.includes('qa-portable-benchmark.cjs') && !block.includes('qa_portable_benchmark.crexx') && !block.includes('args+=') && !block.includes('args=(') && !/^\s*--[a-z-]+/.test(block)) {
             continue;
         }
         for (const m of block.matchAll(/--[a-z][a-z0-9-]*/g)) {

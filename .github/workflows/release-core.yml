@@ -36,53 +36,20 @@ jobs:
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          ref: ${{ inputs.commit || github.sha }}
       - id: select
         env:
           SELECTED_PLATFORM: ${{ inputs.platform || 'all' }}
         shell: bash
         run: |
-          node <<'JS'
-          const rows = [
-            {
-              "platform": "linux-x64",
-              "os": "ubuntu-24.04",
-              "toolchain": "gcc",
-              "vm": "rxtvm",
-              "cmake_args": ""
-            },
-            {
-              "platform": "windows-x64",
-              "os": "windows-2025",
-              "toolchain": "msvc",
-              "vm": "rxbvm",
-              "cmake_args": "-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DENABLE_PARSER_MODE=OFF"
-            },
-            {
-              "platform": "windows-mingw",
-              "os": "windows-2025",
-              "toolchain": "mingw",
-              "vm": "rxtvm",
-              "cmake_args": "-DCREXX_FORCE_SYSTEM_OPENSSL=ON -DENABLE_PARSER_MODE=OFF"
-            },
-            {
-              "platform": "macos-arm64",
-              "os": "macos-15",
-              "toolchain": "clang",
-              "vm": "rxbvm",
-              "cmake_args": "-DCMAKE_OSX_ARCHITECTURES=arm64"
-            },
-            {
-              "platform": "macos-x86_64",
-              "os": "macos-15-intel",
-              "toolchain": "clang",
-              "vm": "rxbvm",
-              "cmake_args": "-DCMAKE_OSX_ARCHITECTURES=x86_64"
-            }
-          ]
-          const include=rows.filter(r=>['all',r.platform].includes(process.env.SELECTED_PLATFORM))
-          if (!include.length) throw Error('unknown platform')
-          require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'matrix='+JSON.stringify({include})+'\n')
-          JS
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx release-core-matrix
   core:
     needs: configurations
     env:
@@ -106,6 +73,14 @@ jobs:
           path-type: inherit
           install: base-devel git
           pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p
+      - if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.toolchain == 'msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -117,11 +92,6 @@ jobs:
         if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
         with:
           token: ${{ github.token }}
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.toolchain == 'msvc'
-        with:
-          arch: x64
-          toolset: '14.44'
       - name: Install LLVM for RXVM JIT and AOT
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -191,9 +161,8 @@ jobs:
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
             ${{ matrix.cmake_args }}
-          node_bin=$(cygpath -u "$NODE_EXE")
-          "$node_bin" scripts/qa-preflight.cjs --build "${{ runner.temp }}/core-build" --skip-package-inputs
-          "$node_bin" scripts/qa-actions.cjs restore "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-native"
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx --build "${{ runner.temp }}/core-build" --skip-package-inputs
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-native"
       - name: Build core product
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -201,7 +170,7 @@ jobs:
       - name: Build core product (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: '"$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs build "${{ runner.temp }}/core-build" 2 stage-product stage-optional sqlite sqlite_static vector vector_static'
+        run: 'bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 stage-product stage-optional sqlite sqlite_static vector vector_static'
       - name: Check core correctness
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -209,7 +178,7 @@ jobs:
       - name: Check core correctness (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: '"$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs build "${{ runner.temp }}/core-build" 2 qa-smoke'
+        run: 'bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 qa-smoke'
       - name: Check focused KeyAccess modes
         if: matrix.toolchain == 'msvc'
         shell: bash
@@ -221,13 +190,13 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          "$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs build "${{ runner.temp }}/core-build" 2 keyaccess_test keyaccess_compact_failure_test
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 keyaccess_test keyaccess_compact_failure_test
           ctest --no-tests=error --test-dir "${{ runner.temp }}/core-build" -R '^keyaccess_(test_(opt|noopt)|compact_failure)$' --parallel 1 --output-on-failure
 
       - name: Audit MinGW package owners against compiler inputs
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: '"$(cygpath -u "$NODE_EXE")" scripts/qa-audit-inputs.cjs "${{ runner.temp }}/core-build"'
+        run: 'bash scripts/crexx-qa.sh scripts/qa_audit_inputs.crexx "${{ runner.temp }}/core-build"'
       - name: Package and test the actual core ZIP
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -251,10 +220,10 @@ jobs:
           CREXX_QA_PROFILE: windows-mingw
           QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
         run: |
-          "$(cygpath -u "$NODE_EXE")" scripts/qa-stage.cjs collect --build "${{ runner.temp }}/core-build" \
+          bash scripts/crexx-qa.sh scripts/qa_stage.crexx collect --build "${{ runner.temp }}/core-build" \
             --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-mingw" \
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "${{ runner.temp }}/qa-inputs"
-          "$(cygpath -u "$NODE_EXE")" scripts/qa-actions.cjs save "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-inputs/qa-native" "${{ runner.temp }}/qa-inputs/selection.json"
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx save "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-inputs/qa-native" "${{ runner.temp }}/qa-inputs/selection.json"
       - name: Transfer MinGW inputs to the publisher
         if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
         uses: actions/upload-artifact@v7

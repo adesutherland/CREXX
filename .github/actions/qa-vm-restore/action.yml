@@ -23,7 +23,7 @@ runs:
         set -euo pipefail
         test ! -e qa-vm-bundle && test ! -L qa-vm-bundle
         rm -rf "$RUNNER_TEMP/qa-vm-bundle"
-        echo "key=$(node scripts/qa-vm-bundle.mjs key)" >> "$GITHUB_OUTPUT"
+        echo "key=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx key)" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v5
       with:
@@ -46,8 +46,8 @@ runs:
         fi
         gh attestation verify "$dest/receipt.json" --repo "$GITHUB_REPOSITORY" \
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" --source-ref refs/heads/develop
-        receipt=$(node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex'))" "$dest/receipt.json")
-        digest=$(node scripts/qa-vm-bundle.mjs inspect "$dest" "$receipt")
+        receipt=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx sha256 "$dest/receipt.json")
+        digest=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx inspect "$dest" "$receipt")
         {
           echo "path=$dest"
           echo "receipt=$receipt"

@@ -1,0 +1,172 @@
+/*
+ * Pure Level B Rexx implementation of VM qualification bundle key computation,
+ * receipt inspection, and Linux x86_64 producer export (`scripts/qa-vm-bundle.mjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_vm_bundle expose vm_bundle_key vm_bundle_inspect vm_bundle_export
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_portable
+import qa_vm_suite
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+vm_bundle_key: procedure = .int
+  arg repo_root = .string, portable_key_override = .string, sources_override = .string, has_sources_override = .int, ,
+      expose out_key = .string, expose err_msg = .string
+  out_key = ''
+  err_msg = ''
+  pkey = portable_key_override
+  if pkey == '' then do
+    if qa_portable..portable_source_key(repo_root, pkey, err_msg) <> 0 then return 1
+  end
+  sources = sources_override
+  gargs = .string[]; gerr = ''
+  if has_sources_override = 0 then do
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'ls-tree'; gargs[4] = '-rz'
+    gargs[5] = 'HEAD'; gargs[6] = '--'; gargs[7] = 'interpreter/tests/vm_qual'
+    if qa_common..run_tool_capture('git', gargs, sources, gerr) <> 0 then do
+      err_msg = 'git ls-tree vm_qual failed: ' || strip(gerr)
+      return 1
+    end
+  end
+  if sources == '' | is_hex_len(pkey, 64) <> 1 then do
+    err_msg = 'missing VM suite inputs'
+    return 1
+  end
+  state = rxhash..sha256init()
+  state = rxhash..sha256update(state, ('vm-qual-rxbin-v1:' || pkey || '00'x) as .binary)
+  state = rxhash..sha256update(state, sources as .binary)
+  out_key = rxhash..sha256finalhex(state)
+  return 0
+
+vm_bundle_inspect: procedure = .int
+  arg repo_root = .string, root_dir = .string, exp_digest = .string, input_key_override = .string, ,
+      expose out_suite_digest = .string, expose err_msg = .string
+  out_suite_digest = ''
+  err_msg = ''
+  ikey = input_key_override
+  if ikey == '' then do
+    if vm_bundle_key(repo_root, '', '', 0, ikey, err_msg) <> 0 then return 1
+  end
+  rec_path = qa_common..join_path(root_dir, 'receipt.json')
+  if is_hex_len(exp_digest, 64) <> 1 | rxfs..pathkind(root_dir) <> 2 | rxfs..pathkind(rec_path) <> 1 then do
+    err_msg = 'invalid VM receipt'
+    return 1
+  end
+  if rxhash..sha256filehex(rec_path) \== exp_digest then do
+    err_msg = 'untrusted VM receipt'
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(rec_path))
+  if doc.valid() <> 1 then do
+    err_msg = 'incompatible VM receipt'
+    return 1
+  end
+  sdig = doc.get('digest')
+  if doc.type('schema') \== 'number' | doc.get('schema') \== '1' | ,
+     doc.get('key') \== ikey | is_hex_len(sdig, 64) <> 1 then do
+    err_msg = 'incompatible VM receipt'
+    return 1
+  end
+  oracle_p = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual/expected.json')
+  mdoc = .rxjson..jsondocument('{}'); odoc = .rxjson..jsondocument('{}'); vdig = ''
+  if qa_vm_suite..inspect_suite(qa_common..join_path(root_dir, 'suite'), sdig, oracle_p, mdoc, vdig, odoc, err_msg) <> 0 then return 1
+  if mdoc.get('producerProfile') \== 'linux-x86_64' then do
+    err_msg = 'unexpected VM producer'
+    return 1
+  end
+  out_suite_digest = sdig
+  return 0
+
+vm_bundle_export: procedure = .int
+  arg repo_root = .string, root_dir = .string, input_build_dir = .string, ,
+      expose out_receipt_digest = .string, expose err_msg = .string
+  out_receipt_digest = ''
+  err_msg = ''
+  if strip(getenv('CREXX_QA_PROFILE')) \== 'linux-x86_64' | qa_common..detect_local_profile() \== 'linux-x86_64' then do
+    err_msg = 'expected Linux x64 producer'
+    return 1
+  end
+  suite_src = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual')
+  oracle_p = qa_common..join_path(suite_src, 'expected.json')
+  sdig = ''; res_j = ''; sum_j = ''
+  if qa_vm_suite..export_suite(repo_root, input_build_dir, '', input_build_dir, qa_common..join_path(root_dir, 'suite'), ,
+     oracle_p, suite_src, 'linux-x86_64', 1, sdig, res_j, sum_j, err_msg) <> 0 then return 1
+  bkey = ''
+  if vm_bundle_key(repo_root, '', '', 0, bkey, err_msg) <> 0 then return 1
+  rec_path = qa_common..join_path(root_dir, 'receipt.json')
+  if rxfs..pathkind(rec_path) <> 0 then do
+    err_msg = 'VM bundle receipt already exists: ' || rec_path
+    return 1
+  end
+  rec_body = '{"schema":1,"key":' || qa_plan..json_quote_ecma(bkey) || ',"digest":' || qa_plan..json_quote_ecma(sdig) || '}' || '0a'x
+  if qa_common..write_text_file(rec_path, rec_body) <> 0 then do
+    err_msg = 'failed writing VM bundle receipt'
+    return 1
+  end
+  out_receipt_digest = rxhash..sha256filehex(rec_path)
+  chk_sdig = ''
+  if vm_bundle_inspect(repo_root, root_dir, out_receipt_digest, bkey, chk_sdig, err_msg) <> 0 then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  cmd = ''
+  if argv[0] >= 1 then cmd = argv[1]
+  root_arg = ''
+  if argv[0] >= 2 then root_arg = argv[2]
+  in_arg = ''
+  if argv[0] >= 3 then in_arg = argv[3]
+
+  err = ''
+  out_s = ''
+  if cmd == 'key' then do
+    if vm_bundle_key(repo_phys, '', '', 0, out_s, err) <> 0 then do
+      call qa_common..write_stderr 'qa_vm_bundle: ' || err
+      return 1
+    end
+    say out_s
+    return 0
+  end
+  if cmd == 'sha256' then do
+    if root_arg == '' | rxfs..pathkind(root_arg) <> 1 then do
+      call qa_common..write_stderr 'qa_vm_bundle: missing file for sha256'
+      return 1
+    end
+    say rxhash..sha256filehex(root_arg)
+    return 0
+  end
+  if cmd == 'inspect' then do
+    if vm_bundle_inspect(repo_phys, root_arg, in_arg, '', out_s, err) <> 0 then do
+      call qa_common..write_stderr 'qa_vm_bundle: ' || err
+      return 1
+    end
+    say out_s
+    return 0
+  end
+  if cmd == 'export' then do
+    if vm_bundle_export(repo_phys, root_arg, in_arg, out_s, err) <> 0 then do
+      call qa_common..write_stderr 'qa_vm_bundle: ' || err
+      return 1
+    end
+    say out_s
+    return 0
+  end
+
+  call qa_common..write_stderr 'qa_vm_bundle: expected export, inspect or key'
+  return 1

@@ -1,0 +1,559 @@
+/*
+ * Hermetic pure Level B Rexx end-to-end regression suite for Wave 2A (`M6.4` / `W2A-4`).
+ *
+ * Verifies with zero Node.js and zero Python on PATH:
+ *   1. Warm 0-rebuild native action replay (`qa_actions` build -> save -> fresh restore -> prove
+ *      with compiled=0, archives=0, links=0, bytecode=0) + `qa_forge` fingerprinted object cache hit.
+ *   2. Changed-compiler / toolchain digest mismatch rejection with explicit `rejectReason` surfaced by `prove`.
+ *   3. Windows drive-letter case-insensitive normalization (`D:/` vs `d:\`), `RC_COMPILER__` `.rc` -> `.res`
+ *      capture/restore, and Windows `IMPORTED` `crexx-import-image.exe` seed-contract projection.
+ *   4. `qa_preflight` (`audit_runtime_lines`, `check_side_effects`), `qa_audit_inputs`, and `ci_matrix`
+ *      (`plan_risk_selection`, `run_release_core_matrix`).
+ *   5. `qa_portable` + `qa_vm_bundle` keys and `qa_vm_suite` (`export_suite` -> `inspect_suite` -> `verify_suite`
+ *      with `cReXx008` + zero-host-path scan and `compilerInvocationsOnConsumer=0` when full producers exist).
+ *   6. `qa_owner_asan` (`requiresNativeAsan=false` for pure-Rexx/docs edits, mandatory Linux `leaks=on`
+ *      enforcement, and native owner anchored regex accepted by `sanitizer_policy..owner_tests`).
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_forge
+import qa_portable
+import ci_matrix
+import qa_actions
+import qa_audit_inputs
+import qa_preflight
+import qa_vm_suite
+import qa_vm_bundle
+import sanitizer_fixture_integrity
+import sanitizer_policy
+import qa_owner_asan
+
+resolve_temp_parent: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' then return e
+  e = strip(getenv('TMPDIR'))
+  if e \== '' then return e
+  e = strip(getenv('TEMP'))
+  if e \== '' then return e
+  e = strip(getenv('TMP'))
+  if e \== '' then return e
+  if rxfs..windows() = 1 then return 'C:\Temp'
+  return '/tmp'
+
+make_exec: procedure
+  arg fpath = .string
+  if rxfs..windows() = 1 then return
+  c_bin = 'chmod'
+  if rxfs..isfile('/bin/chmod') = 1 then c_bin = '/bin/chmod'
+  cargs = .string[]; cargs[1] = '+x'; cargs[2] = fpath
+  co = ''; ce = ''
+  ignored_ch = qa_common..run_tool_capture(c_bin, cargs, co, ce)
+  return
+
+/* Environment helpers use `_rxsysb` `getenv` */
+
+find_c_compiler: procedure = .string
+  cands = .string[]
+  cands[1] = '/usr/bin/cc'
+  cands[2] = '/usr/bin/clang'
+  cands[3] = '/usr/bin/gcc'
+  cands[4] = 'cc'
+  cands[5] = 'gcc'
+  cands[6] = 'clang'
+  i = .int
+  args = .string[]; args[1] = '--version'
+  out_s = ''; err_s = ''
+  do i = 1 to cands[0]
+    if left(cands[i], 1) == '/' then do
+      if rxfs..pathkind(cands[i]) = 1 then return cands[i]
+    end
+    else do
+      if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then return cands[i]
+    end
+  end
+  return ''
+
+find_cmake_bin: procedure = .string
+  cands = .string[]
+  cands[1] = '/opt/homebrew/bin/cmake'
+  cands[2] = '/usr/local/bin/cmake'
+  cands[3] = '/usr/bin/cmake'
+  cands[4] = 'cmake'
+  i = .int
+  args = .string[]; args[1] = '--version'
+  out_s = ''; err_s = ''
+  do i = 1 to cands[0]
+    if left(cands[i], 1) == '/' then do
+      if rxfs..pathkind(cands[i]) = 1 then return cands[i]
+    end
+    else do
+      if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then return cands[i]
+    end
+  end
+  return ''
+
+write_cmake_cache: procedure = .int
+  arg bld_dir = .string, src_dir = .string, cc_bin = .string, boot_dir = .string, imp_dir = .string, sys_name = .string
+  if sys_name == '' then sys_name = 'Darwin'
+  nl = '0a'x
+  txt = 'CMAKE_HOME_DIRECTORY:INTERNAL=' || qa_common..to_slash(src_dir) || nl || ,
+    'CMAKE_CACHEFILE_DIR:INTERNAL=' || qa_common..to_slash(bld_dir) || nl || ,
+    'CMAKE_C_COMPILER:FILEPATH=' || qa_common..to_slash(cc_bin) || nl || ,
+    'CMAKE_C_COMPILER_ID:INTERNAL=Clang' || nl || ,
+    'CMAKE_BUILD_TYPE:STRING=Release' || nl
+  if boot_dir \== '' then txt = txt || 'CREXX_BOOTSTRAP_DIR:PATH=' || qa_common..to_slash(boot_dir) || nl
+  if imp_dir \== '' then txt = txt || 'CREXX_QA_IMPORT:PATH=' || qa_common..to_slash(imp_dir) || nl
+  if qa_common..write_text_file(qa_common..join_path(bld_dir, 'CMakeCache.txt'), txt) <> 0 then return 1
+  cfg_j = '{"CMAKE_HOME_DIRECTORY":' || qa_plan..json_quote_ecma(qa_common..to_slash(src_dir)) || ,
+    ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(qa_common..to_slash(bld_dir)) || ,
+    ',"CMAKE_C_COMPILER":' || qa_plan..json_quote_ecma(qa_common..to_slash(cc_bin)) || ,
+    ',"CMAKE_C_COMPILER_ID":"Clang","CMAKE_BUILD_TYPE":"Release","CMAKE_SYSTEM_NAME":' || qa_plan..json_quote_ecma(sys_name)
+  if boot_dir \== '' then cfg_j = cfg_j || ',"CREXX_BOOTSTRAP_DIR":' || qa_plan..json_quote_ecma(qa_common..to_slash(boot_dir))
+  cfg_j = cfg_j || '}' || nl
+  return qa_common..write_text_file(qa_common..join_path(bld_dir, 'qa-fixture-config.json'), cfg_j)
+
+write_mini_c_ninja: procedure = .int
+  arg bld_dir = .string, src_dir = .string, cc_bin = .string
+  nl = '0a'x
+  s_sl = qa_common..to_slash(src_dir)
+  c_sl = qa_common..to_slash(cc_bin)
+  ar_bin = 'ar'
+  if rxfs..isfile('/usr/bin/ar') = 1 then ar_bin = '/usr/bin/ar'
+  ninja = 'ninja_required_version = 1.5' || nl || ,
+    'rule C_COMPILER__hello_Release' || nl || ,
+    '  depfile = $DEP_FILE' || nl || ,
+    '  deps = gcc' || nl || ,
+    '  command = ' || c_sl || ' -MMD -MT $out -MF $DEP_FILE -O2 -c $in -o $out' || nl || ,
+    'rule C_STATIC_LIBRARY_LINKER__lib_Release' || nl || ,
+    '  command = ' || ar_bin || ' qc $out $in' || nl || ,
+    'rule C_EXECUTABLE_LINKER__hello_Release' || nl || ,
+    '  command = ' || c_sl || ' $in -o $out' || nl || ,
+    'build CMakeFiles/hello.dir/main.c.o: C_COMPILER__hello_Release ' || s_sl || '/main.c' || nl || ,
+    '  DEP_FILE = CMakeFiles/hello.dir/main.c.o.d' || nl || ,
+    'build bin/librxbin.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
+    'build bin/libplatform.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
+    'build bin/hello: C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.o | bin/librxbin.a bin/libplatform.a' || nl || ,
+    'build hello: phony bin/hello bin/librxbin.a bin/libplatform.a' || nl || ,
+    'default hello' || nl
+  if qa_common..mkdir_p(qa_common..join_path(bld_dir, 'CMakeFiles/hello.dir')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(bld_dir, 'bin')) <> 0 then return 1
+  if write_cmake_cache(bld_dir, src_dir, cc_bin, '', '', '') <> 0 then return 1
+  return qa_common..write_text_file(qa_common..join_path(bld_dir, 'build.ninja'), ninja)
+
+fail_cleanup: procedure = .int
+  arg tmp_phys = .string, work_dir = .string, msg = .string
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, work_dir)
+  call qa_common..write_stderr 'FAIL qa_wave2a_rexx: ' || msg
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = '.'
+  if argv[0] >= 1 & argv[1] \== '' then repo_root = argv[1]
+  else if strip(getenv('CREXX_REPO_ROOT')) \== '' then repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  prod_bld = ''
+  if argv[0] >= 2 & argv[2] \== '' then do
+    if rxfs..isdir(argv[2]) = 1 then prod_bld = qa_common..physical_dir_path(argv[2])
+  end
+
+  tmp_parent = resolve_temp_parent()
+  ignored_mk = qa_common..mkdir_p(tmp_parent)
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  work = qa_common..join_path(tmp_phys, 'crexx-w2a-test-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    call qa_common..write_stderr 'FAIL qa_wave2a_rexx: cannot create scratch ' || work
+    return 1
+  end
+
+  nl = '0a'x
+  err = ''
+
+  /* =========================================================================
+   * 1. Warm 0-rebuild native action replay + changed-compiler rejection
+   *    + qa_forge fingerprinted object cache hit
+   * ========================================================================= */
+  cc_bin = find_c_compiler()
+  cmake_bin = find_cmake_bin()
+  if cc_bin == '' | cmake_bin == '' then do
+    return fail_cleanup(tmp_phys, work, 'missing C compiler or cmake on PATH')
+  end
+
+  src1 = qa_common..join_path(work, 'src1')
+  bld1 = qa_common..join_path(work, 'bld1')
+  bld2 = qa_common..join_path(work, 'bld2')
+  bld3 = qa_common..join_path(work, 'bld3')
+  cache1 = qa_common..join_path(work, 'qa-native-1')
+  if qa_common..mkdir_p(src1) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir src1')
+  ignored_w = qa_common..write_text_file(qa_common..join_path(src1, 'hdr.h'), '#define ANSWER 42' || nl)
+  ignored_w = qa_common..write_text_file(qa_common..join_path(src1, 'main.c'), '#include "hdr.h"' || nl || 'int main(void){return ANSWER - 42;}' || nl)
+
+  if write_mini_c_ninja(bld1, src1, cc_bin) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld1')
+  rest0 = 0
+  if qa_actions..materialize_actions(bld1, cache1, rest0, err) <> 0 | rest0 <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'cold materialize_actions failed: ' || err)
+  end
+  targs = .string[]; targs[1] = 'hello'
+  c_comp = 0; c_arch = 0; c_link = 0; c_bc = 0; res_j = ''
+  if qa_actions..build_targets(bld1, '2', targs, c_comp, c_arch, c_link, c_bc, res_j, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'cold build_targets failed: ' || err)
+  end
+  if c_comp <> 1 | c_arch <> 2 | c_link <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'expected cold compiled=1, archives=2, links=1, got ' || c_comp || '/' || c_arch || '/' || c_link)
+  end
+
+  cap_cnt = 0
+  if qa_actions..capture_actions(bld1, cache1, '', cap_cnt, err) <> 0 | cap_cnt < 2 then do
+    return fail_cleanup(tmp_phys, work, 'capture_actions failed (' || cap_cnt || '): ' || err)
+  end
+
+  /* Warm replay into fresh bld2 -> 0 compiled, 0 links, prove_reuse passes! */
+  if write_mini_c_ninja(bld2, src1, cc_bin) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld2')
+  rest_cnt = 0
+  if qa_actions..materialize_actions(bld2, cache1, rest_cnt, err) <> 0 | rest_cnt < 2 then do
+    return fail_cleanup(tmp_phys, work, 'materialize_actions warm hit failed (' || rest_cnt || '): ' || err)
+  end
+  if qa_actions..prove_reuse(bld2, '2', targs, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'prove_reuse warm hit failed: ' || err)
+  end
+
+  /* Changed-compiler rejection: mutate compiler executable bytes -> restore rejects + prove fails closed with reason */
+  fake_cc_dir = qa_common..join_path(work, 'fake-cc')
+  fake_cc = qa_common..join_path(fake_cc_dir, 'cc')
+  if qa_common..mkdir_p(fake_cc_dir) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir fake_cc_dir')
+  ignored_w = qa_common..write_text_file(fake_cc, '#!/bin/sh' || nl || 'exec "' || cc_bin || '" "$@"' || nl)
+  call make_exec fake_cc
+  if write_mini_c_ninja(bld3, src1, fake_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld3')
+  rest3 = 0
+  if qa_actions..materialize_actions(bld3, cache1, rest3, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'materialize_actions should soft-miss on changed compiler: ' || err)
+  end
+  if rest3 <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'changed compiler must restore 0 actions, got ' || rest3)
+  end
+  if qa_actions..prove_reuse(bld3, '2', targs, err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'prove_reuse must fail closed when compiler digest changed')
+  end
+  if pos('toolchain', lower(err)) = 0 & pos('compiler', lower(err)) = 0 & pos('rejected', lower(err)) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'prove_reuse did not surface explicit rejection reason: ' || err)
+  end
+
+  /* qa_forge object cache hit without invoking rxforge */
+  f_bld = qa_common..join_path(work, 'forge-bld')
+  f_imp = qa_common..join_path(work, 'forge-imp')
+  f_tool = qa_common..join_path(f_bld, 'bin/rxforge')
+  f_in = qa_common..join_path(f_bld, 'in.rxbin')
+  f_out = qa_common..join_path(f_bld, 'out.o')
+  if qa_common..mkdir_p(qa_common..join_path(f_bld, 'bin')) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(f_imp, 'forge/objects')) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'mkdir forge dirs')
+  end
+  /* Executable that exits 99 if invoked — cache hit MUST NOT execute it! */
+  ignored_w = qa_common..write_text_file(f_tool, '#!/bin/sh' || nl || 'exit 99' || nl)
+  call make_exec f_tool
+  ignored_w = qa_common..write_text_file(f_in, 'cReXx008-dummy-payload')
+  f_args = .string[]
+  f_args[1] = '--emit-obj'; f_args[2] = '-o'; f_args[3] = f_out; f_args[4] = f_in
+  fp_err = ''; fp_name = ''
+  f_cpu = 'host'
+  if qa_forge..host_cpu_arch() == 'x64' then f_cpu = 'x86-64'
+  if qa_forge..forge_fingerprint(f_args, f_bld, f_cpu, f_tool, f_imp, '', fp_name, fp_err) <> 0 | fp_name == '' then do
+    return fail_cleanup(tmp_phys, work, 'forge_fingerprint: ' || fp_err)
+  end
+  f_cached_obj = qa_common..join_path(f_imp, 'forge/objects/' || fp_name || '.o')
+  ignored_w = qa_common..write_text_file(f_cached_obj, 'CACHED_FORGE_OBJ_BYTES')
+  ignored_w = qa_common..write_text_file(qa_common..join_path(f_imp, 'forge/isa.json'), ,
+    '{"target":' || qa_plan..json_quote_ecma(f_cpu) || ',"files":{"objects/' || fp_name || '.o":' || ,
+    qa_plan..json_quote_ecma(rxhash..sha256filehex(f_cached_obj)) || '}}' || nl)
+  if qa_forge..run_forge(f_bld, f_imp, f_tool, f_args, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'qa_forge cache hit failed: ' || err)
+  end
+  if qa_common..read_text_file(f_out) \== 'CACHED_FORGE_OBJ_BYTES' then do
+    return fail_cleanup(tmp_phys, work, 'qa_forge cache hit wrote wrong bytes')
+  end
+
+  /* =========================================================================
+   * 2. Windows drive-letter case insensitivity, RC_COMPILER__ .rc -> .res,
+   *    and Windows IMPORTED crexx-import-image.exe projection
+   * ========================================================================= */
+  if qa_actions..canon_any_path('D:\Work\Build\bin\crexx-import-image.exe', 1) \== ,
+     qa_actions..canon_any_path('d:/work/build/bin/crexx-import-image.exe', 1) then do
+    return fail_cleanup(tmp_phys, work, 'Windows drive-letter / case-insensitive canonicalization mismatch')
+  end
+
+  if prod_bld \== '' then do
+    p_contract = qa_common..join_path(prod_bld, 'bin/rxpa-contract')
+    p_import_img = qa_common..join_path(prod_bld, 'bin/crexx-import-image')
+    p_rxfs_plug = qa_common..join_path(prod_bld, 'bin/rxfs.rxplugin')
+    p_lib_rxbin = qa_common..join_path(prod_bld, 'bin/library.rxbin')
+    if rxfs..pathkind(p_lib_rxbin) <> 1 then p_lib_rxbin = qa_common..join_path(prod_bld, 'stage0/rxfnsb/stage0/library.rxbin')
+    if rxfs..pathkind(p_contract) = 1 & rxfs..pathkind(p_import_img) = 1 & rxfs..pathkind(p_rxfs_plug) = 1 & rxfs..pathkind(p_lib_rxbin) = 1 then do
+      win_src = qa_common..join_path(work, 'win-src')
+      win_donor = qa_common..join_path(work, 'win-donor')
+      win_cons = qa_common..join_path(work, 'win-cons')
+      win_host = qa_common..join_path(work, 'win-host')
+      win_store = qa_common..join_path(work, 'win-store')
+      if qa_common..mkdir_p(win_src) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_donor, 'bin')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_donor, 'CMakeFiles/app.dir')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_donor, 'stage0/bin')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_donor, 'langtools/common/llpublish-imports')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_host, 'bin')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_cons, 'CMakeFiles/app.dir')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_cons, 'stage0/bin')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_cons, 'langtools/seed-contracts')) <> 0 | ,
+         qa_common..mkdir_p(qa_common..join_path(win_cons, 'langtools/common/llpublish-imports')) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'mkdir win projection dirs')
+      end
+
+      /* Stage real binaries under Windows `.exe` filenames in donor & IMPORTED host */
+      if qa_common..copy_file_overwrite(p_contract, qa_common..join_path(win_donor, 'bin/rxpa-contract.exe')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_import_img, qa_common..join_path(win_donor, 'bin/crexx-import-image.exe')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_rxfs_plug, qa_common..join_path(win_donor, 'bin/rxfs.rxplugin')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_lib_rxbin, qa_common..join_path(win_src, 'seed_lib.rxbin')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_contract, qa_common..join_path(win_host, 'bin/rxpa-contract.exe')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_import_img, qa_common..join_path(win_host, 'bin/crexx-import-image.exe')) <> 0 | ,
+         qa_common..copy_file_overwrite(p_rxfs_plug, qa_common..join_path(win_host, 'bin/rxfs.rxplugin')) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'copy win projection tools')
+      end
+      call make_exec qa_common..join_path(win_donor, 'bin/rxpa-contract.exe')
+      call make_exec qa_common..join_path(win_donor, 'bin/crexx-import-image.exe')
+      call make_exec qa_common..join_path(win_host, 'bin/rxpa-contract.exe')
+      call make_exec qa_common..join_path(win_host, 'bin/crexx-import-image.exe')
+
+      rc_tool = qa_common..join_path(work, 'fake-windres.exe')
+      ignored_w = qa_common..write_text_file(rc_tool, '#!/bin/sh' || nl || 'printf "%s: %s %s\n" "$2" "$1" "$4" > "$3"' || nl || 'cat "$1" > "$2"' || nl)
+      call make_exec rc_tool
+      ignored_w = qa_common..write_text_file(qa_common..join_path(win_src, 'ver.h'), '#define VER 1' || nl)
+      ignored_w = qa_common..write_text_file(qa_common..join_path(win_src, 'app.rc'), '#include "ver.h"' || nl || '1 ICON "app.ico"' || nl)
+
+      wd_sl = qa_common..to_slash(win_donor)
+      wc_sl = qa_common..to_slash(win_cons)
+      wh_sl = qa_common..to_slash(win_host)
+      ws_sl = qa_common..to_slash(win_src)
+      cm_sl = qa_common..to_slash(cmake_bin)
+      rc_sl = qa_common..to_slash(rc_tool)
+
+      donor_ninja = 'ninja_required_version = 1.5' || nl || ,
+        'rule RC_COMPILER__app_Release' || nl || ,
+        '  depfile = $DEP_FILE' || nl || ,
+        '  deps = gcc' || nl || ,
+        '  command = ' || rc_sl || ' $in $out $DEP_FILE ' || ws_sl || '/ver.h' || nl || ,
+        'rule CUSTOM_COMMAND' || nl || ,
+        '  command = $COMMAND' || nl || ,
+        'build CMakeFiles/app.dir/app.rc.res: RC_COMPILER__app_Release ' || ws_sl || '/app.rc' || nl || ,
+        '  DEP_FILE = CMakeFiles/app.dir/app.rc.res.d' || nl || ,
+        'build stage0/bin/library.rxbin: CUSTOM_COMMAND ' || ws_sl || '/seed_lib.rxbin' || nl || ,
+        '  COMMAND = cd ' || wd_sl || ' && ' || cm_sl || ' -E copy_if_different ' || ws_sl || '/seed_lib.rxbin ' || wd_sl || '/stage0/bin/library.rxbin' || nl || ,
+        'build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxplugin: CUSTOM_COMMAND stage0/bin/library.rxbin bin/rxfs.rxplugin || bin/crexx-import-image.exe bin/rxfs.rxplugin' || nl || ,
+        '  COMMAND = cd ' || wd_sl || ' && ' || cm_sl || ' -E make_directory ' || wd_sl || '/langtools/common/llpublish-imports && ' || wd_sl || '/bin/crexx-import-image.exe ' || wd_sl || '/stage0/bin/library.rxbin ' || wd_sl || '/langtools/common/llpublish-imports/library.rxbin && ' || cm_sl || ' -E copy_if_different ' || wd_sl || '/bin/rxfs.rxplugin ' || wd_sl || '/langtools/common/llpublish-imports/rxfs.rxplugin' || nl || ,
+        'build win_all: phony CMakeFiles/app.dir/app.rc.res langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxplugin' || nl
+      ignored_w = write_cmake_cache(win_donor, win_src, cc_bin, '', '', 'Windows')
+      ignored_w = qa_common..write_text_file(qa_common..join_path(win_donor, 'build.ninja'), donor_ninja)
+
+      w_rest0 = 0
+      if qa_actions..materialize_actions(win_donor, win_store, w_rest0, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'Windows donor cold materialize_actions failed: ' || err)
+      end
+      w_targs = .string[]; w_targs[1] = 'win_all'
+      wc1 = 0; wa1 = 0; wl1 = 0; wb1 = 0; wj1 = ''
+      if qa_actions..build_targets(win_donor, '2', w_targs, wc1, wa1, wl1, wb1, wj1, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'Windows donor build_targets failed: ' || err)
+      end
+      w_cap = 0
+      if qa_actions..capture_actions(win_donor, win_store, '', w_cap, err) <> 0 | w_cap < 3 then do
+        return fail_cleanup(tmp_phys, work, 'Windows donor capture_actions failed (' || w_cap || '): ' || err)
+      end
+
+      /* Consumer uses IMPORTED host rxpa-contract.exe + crexx-import-image.exe (explicit file inputs in consumer vs order-only target in donor!) */
+      cons_ninja = 'ninja_required_version = 1.5' || nl || ,
+        'rule RC_COMPILER__app_Release' || nl || ,
+        '  depfile = $DEP_FILE' || nl || ,
+        '  deps = gcc' || nl || ,
+        '  command = ' || rc_sl || ' $in $out $DEP_FILE ' || ws_sl || '/ver.h' || nl || ,
+        'rule CUSTOM_COMMAND' || nl || ,
+        '  command = $COMMAND' || nl || ,
+        'build CMakeFiles/app.dir/app.rc.res: RC_COMPILER__app_Release ' || ws_sl || '/app.rc' || nl || ,
+        '  DEP_FILE = CMakeFiles/app.dir/app.rc.res.d' || nl || ,
+        'build stage0/bin/library.rxbin: CUSTOM_COMMAND ' || ws_sl || '/seed_lib.rxbin' || nl || ,
+        '  COMMAND = cd ' || wc_sl || ' && ' || cm_sl || ' -E copy_if_different ' || ws_sl || '/seed_lib.rxbin ' || wc_sl || '/stage0/bin/library.rxbin' || nl || ,
+        'build langtools/seed-contracts/rxfs.rxbin: CUSTOM_COMMAND ' || wh_sl || '/bin/rxpa-contract.exe ' || wh_sl || '/bin/rxfs.rxplugin' || nl || ,
+        '  COMMAND = cd ' || wc_sl || ' && ' || cm_sl || ' -E make_directory ' || wc_sl || '/langtools/seed-contracts && ' || wh_sl || '/bin/rxpa-contract.exe --rxbin --provider rxfs ' || wh_sl || '/bin/rxfs.rxplugin -o ' || wc_sl || '/langtools/seed-contracts/rxfs.rxbin' || nl || ,
+        'build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxbin: CUSTOM_COMMAND ' || wh_sl || '/bin/crexx-import-image.exe stage0/bin/library.rxbin langtools/seed-contracts/rxfs.rxbin' || nl || ,
+        '  COMMAND = cd ' || wc_sl || ' && ' || cm_sl || ' -E make_directory ' || wc_sl || '/langtools/common/llpublish-imports && ' || wh_sl || '/bin/crexx-import-image.exe ' || wc_sl || '/stage0/bin/library.rxbin ' || wc_sl || '/langtools/common/llpublish-imports/library.rxbin && ' || wh_sl || '/bin/crexx-import-image.exe ' || wc_sl || '/langtools/seed-contracts/rxfs.rxbin ' || wc_sl || '/langtools/common/llpublish-imports/rxfs.rxbin' || nl
+      ignored_w = write_cmake_cache(win_cons, win_src, cc_bin, win_host, '', 'Windows')
+      ignored_w = qa_common..write_text_file(qa_common..join_path(win_cons, 'build.ninja'), cons_ninja)
+
+      w_rest = 0
+      if qa_actions..materialize_actions(win_cons, win_store, w_rest, err) <> 0 | w_rest <> 4 then do
+        return fail_cleanup(tmp_phys, work, 'Windows IMPORTED crexx-import-image.exe projection + RC restore expected 4 restored edges, got ' || w_rest || ': ' || err)
+      end
+
+      if rxfs..pathkind(qa_common..join_path(win_cons, 'CMakeFiles/app.dir/app.rc.res')) <> 1 | ,
+         rxfs..pathkind(qa_common..join_path(win_cons, 'langtools/seed-contracts/rxfs.rxbin')) <> 1 | ,
+         rxfs..pathkind(qa_common..join_path(win_cons, 'langtools/common/llpublish-imports/rxfs.rxbin')) <> 1 then do
+        return fail_cleanup(tmp_phys, work, 'Windows restored outputs missing on disk')
+      end
+    end
+  end
+
+  /* =========================================================================
+   * 3. qa_preflight (runtime-audit, check_side_effects) & ci_matrix
+   * ========================================================================= */
+  ok_ctest = .rxjson..jsondocument('{"tests":[{"name":"smoke_1","command":["/tmp/bin/rxbvm","t.rxbin"],"properties":[{"name":"TIMEOUT","value":0}]}]}')
+  bad_py_ctest = .rxjson..jsondocument('{"tests":[{"name":"py_test","command":["python3","run.py"],"properties":[]}]}')
+  bad_to_ctest = .rxjson..jsondocument('{"tests":[{"name":"to_test","command":["/tmp/bin/rxbvm"],"properties":[{"name":"TIMEOUT","value":30}]}]}')
+  ok_lines = .string[]; ok_lines[1] = '/tmp/bin/rxc -o t t.crexx'
+  bad_lines = .string[]; bad_lines[1] = 'python3 gen.py'
+  t_cnt = 0
+  if qa_preflight..audit_runtime_lines(ok_ctest, ok_lines, t_cnt, err) <> 0 | t_cnt <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'audit_runtime_lines clean case failed: ' || err)
+  end
+  if qa_preflight..audit_runtime_lines(bad_py_ctest, ok_lines, t_cnt, err) = 0 | ,
+     qa_preflight..audit_runtime_lines(ok_ctest, bad_lines, t_cnt, err) = 0 | ,
+     qa_preflight..audit_runtime_lines(bad_to_ctest, ok_lines, t_cnt, err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'audit_runtime_lines must reject python3 and positive TIMEOUT')
+  end
+
+  se_bld = qa_common..join_path(work, 'se-bld')
+  if qa_common..mkdir_p(se_bld) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir se_bld')
+  bad_se_ninja = 'rule C_EXECUTABLE_LINKER__x_Release' || nl || ,
+    '  command = $PRE_LINK && ' || qa_common..to_slash(cc_bin) || ' $in -o $out' || nl || ,
+    'build bin/x: C_EXECUTABLE_LINKER__x_Release a.o' || nl || ,
+    '  PRE_LINK = cd ' || qa_common..to_slash(se_bld) || '/third_party/lemon && cmake -E copy /src/lempar.c ' || qa_common..to_slash(se_bld) || '/third_party/lemon/lempar.c' || nl
+  ignored_w = qa_common..write_text_file(qa_common..join_path(se_bld, 'build.ninja'), bad_se_ninja)
+  if qa_preflight..check_side_effects(se_bld, err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'check_side_effects must reject undeclared PRE_LINK copy')
+  end
+  audit_lines = .string[]
+  if prod_bld \== '' & rxfs..pathkind(qa_common..join_path(prod_bld, 'build.ninja')) = 1 then do
+    if qa_audit_inputs..audit_build_inputs(repo_phys, prod_bld, qa_common..detect_local_profile(), 1, audit_lines, err) <> 0 then do
+      return fail_cleanup(tmp_phys, work, 'qa_audit_inputs sources-only check on build tree failed: ' || err)
+    end
+  end
+  if qa_audit_inputs..audit_build_inputs(repo_phys, bld2, '', 0, audit_lines, err) = 0 | pos('does not key hdr.h', err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'qa_audit_inputs must reject unkeyed hdr.h in synthetic foundation archive')
+  end
+  cw_tmp = .string[]
+  if sanitizer_fixture_integrity..command_words('cc -I"a b" -c x.c', cw_tmp, err) <> 0 | cw_tmp[0] <> 4 then do
+    return fail_cleanup(tmp_phys, work, 'sanitizer_fixture_integrity..command_words failed: ' || err)
+  end
+  if rxhash..sha256hex('abc' as .binary) == '' then do
+    return fail_cleanup(tmp_phys, work, 'rxhash..sha256hex failed')
+  end
+  if qa_plan..json_quote_ecma('a"b') \== '"a\"b"' then do
+    return fail_cleanup(tmp_phys, work, 'qa_plan..json_quote_ecma failed')
+  end
+
+  docs_files = .string[]; docs_files[1] = 'docs/QA.md'
+  sel_mode = ''; pol_rsn = ''; sel_cores = .string[]; sk_cores = .string[]; cats = .string[]
+  r_docs = 0; r_opt = 0; r_llama = 0; r_vmasan = 0; r_ownasan = 0; qa_tgt = ''; p_json = ''; p_md = ''
+  call ci_matrix..plan_risk_selection repo_phys, docs_files, 'base', 'pull_request', 'refs/heads/develop', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'risk-selected' | r_docs <> 1 | sel_cores[0] <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix docs-only risk selection mismatch: ' || sel_mode || ' cores=' || sel_cores[0])
+  end
+
+  /* =========================================================================
+   * 4. qa_portable + qa_vm_bundle keys & qa_vm_suite sealed RXBIN export/verify
+   * ========================================================================= */
+  pkey = ''; vkey = ''
+  if qa_portable..portable_source_key(repo_phys, pkey, err) <> 0 | length(pkey) <> 64 then do
+    return fail_cleanup(tmp_phys, work, 'portable_source_key failed: ' || err)
+  end
+  if qa_vm_bundle..vm_bundle_key(repo_phys, pkey, '', 0, vkey, err) <> 0 | length(vkey) <> 64 then do
+    return fail_cleanup(tmp_phys, work, 'vm_bundle_key failed: ' || err)
+  end
+
+  if prod_bld \== '' then do
+    if rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxc')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxas')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxlink')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxbvm')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/library.rxbin')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'interpreter/tests/test_context_output.rxbin')) = 1 & ,
+       rxfs..pathkind(qa_common..join_path(prod_bld, 'interpreter/rxvmplugin/rxvmme/tests/test_initializer_lineage.rxbin')) = 1 then do
+      suite_out = qa_common..join_path(work, 'vm-suite')
+      oracle_p = qa_common..join_path(repo_phys, 'interpreter/tests/vm_qual/expected.json')
+      suite_src = qa_common..join_path(repo_phys, 'interpreter/tests/vm_qual')
+      s_dig = ''; s_res = ''; s_sum = ''
+      if qa_vm_suite..export_suite(repo_phys, prod_bld, '', prod_bld, suite_out, oracle_p, suite_src, ,
+         qa_common..detect_local_profile(), 1, s_dig, s_res, s_sum, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'qa_vm_suite export_suite failed: ' || err)
+      end
+      mdoc = .rxjson..jsondocument('{}'); odoc = .rxjson..jsondocument('{}'); idig = ''
+      if qa_vm_suite..inspect_suite(suite_out, s_dig, oracle_p, mdoc, idig, odoc, err) <> 0 | idig \== s_dig then do
+        return fail_cleanup(tmp_phys, work, 'qa_vm_suite inspect_suite failed: ' || err)
+      end
+      v_res = ''; v_sum = ''
+      if qa_vm_suite..verify_suite(suite_out, prod_bld, prod_bld, s_dig, oracle_p, qa_common..detect_local_profile(), 0, 0, v_res, v_sum, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'qa_vm_suite verify_suite failed: ' || err)
+      end
+      vdoc = .rxjson..jsondocument(v_sum)
+      if vdoc.node_get(vdoc.find('compilerInvocationsOnConsumer')) \== '0' then do
+        return fail_cleanup(tmp_phys, work, 'qa_vm_suite compilerInvocationsOnConsumer must be 0')
+      end
+    end
+  end
+
+  /* =========================================================================
+   * 5. qa_owner_asan + sanitizer_policy..owner_tests contract
+   * ========================================================================= */
+  o_plat = ''; o_leaks = ''; o_bleaks = ''; o_lim = ''
+  if qa_owner_asan..resolve_leak_policy('linux', 'off', '', o_plat, o_leaks, o_bleaks, o_lim, err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'Linux LeakSanitizer must reject leaks=off')
+  end
+  rexx_only = .string[]; rexx_only[1] = 'scripts/qa_actions.crexx'; rexx_only[2] = 'docs/QA.md'
+  empty_own = .string[]; sel_own = .string[]
+  op_j = ''; os_j = ''; o_md = ''; req_a = 0; use_vm = 0; run_vmq = 0; comp_n = 0; comp_rx = ''
+  if qa_owner_asan..plan_owner_asan(repo_phys, 0, empty_own, rexx_only, 'linux', '', '', ,
+     op_j, os_j, o_md, req_a, use_vm, run_vmq, comp_n, comp_rx, o_plat, o_leaks, o_bleaks, sel_own, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'plan_owner_asan pure-Rexx failed: ' || err)
+  end
+  if req_a <> 0 | o_leaks \== 'on' then do
+    return fail_cleanup(tmp_phys, work, 'pure-Rexx edits must have requiresNativeAsan=0 and Linux leaks=on')
+  end
+
+  native_chg = .string[]; native_chg[1] = 'compiler/rxcp_main.c'; native_chg[2] = 'interpreter/rxvm_int.c'
+  if qa_owner_asan..plan_owner_asan(repo_phys, 0, empty_own, native_chg, 'linux', '', '', ,
+     op_j, os_j, o_md, req_a, use_vm, run_vmq, comp_n, comp_rx, o_plat, o_leaks, o_bleaks, sel_own, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'plan_owner_asan native C failed: ' || err)
+  end
+  if req_a <> 1 | use_vm <> 1 | comp_n <= 0 | comp_rx == '' then do
+    return fail_cleanup(tmp_phys, work, 'native compiler+vm edit must require owner ASan + RXVM phase + component regex')
+  end
+  pdoc = .rxjson..jsondocument('{}'); mem_t = .string[]; req_t = .string[]; reg_t = .string[]; own_names = .string[]
+  if sanitizer_policy..load_sanitizer_policy(repo_phys, pdoc, mem_t, req_t, reg_t, err) <> 0 | ,
+     sanitizer_policy..owner_tests(pdoc, mem_t, comp_rx, own_names, err) <> 0 | own_names[0] <> comp_n then do
+    return fail_cleanup(tmp_phys, work, 'sanitizer_policy..owner_tests rejected qa_owner_asan componentRegex: ' || err)
+  end
+
+  /* =========================================================================
+   * 6. Multi-chunk >16 MiB child stdout capture regression (_address_byte_start_drain)
+   * ========================================================================= */
+  chunk_p = qa_common..join_path(work, 'chunk1m.txt')
+  row128 = copies('0123456789abcdef', 8) || '0a'x
+  block64k = copies(row128, 512)
+  if qa_common..write_text_file(chunk_p, copies(block64k, 17)) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'failed writing 1.06 MiB chunk fixture')
+  end
+  cat_args = .string[]
+  cat_args[1] = '-E'; cat_args[2] = 'cat'
+  do ci_b = 1 to 17
+    cat_args[2 + ci_b] = chunk_p
+  end
+  big_lines = .string[]; big_err = ''
+  if qa_common..run_tool_capture_lines(cmake_bin, cat_args, big_lines, big_err) <> 0 | ,
+     big_lines[0] <> (512 * 17 * 17) then do
+    return fail_cleanup(tmp_phys, work, 'multi-chunk >16 MiB stdout capture failed: lines=' || big_lines[0] || ' err=' || big_err)
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+  say 'QA_WAVE2A_REXX_TEST|PASS'
+  return 0

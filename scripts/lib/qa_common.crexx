@@ -268,7 +268,7 @@ sort_strings: procedure = .void
   return
 
 bsearch_contains: procedure = .int
-  arg items = .string[], needle = .string
+  arg expose items = .string[], needle = .string
   lo = 1
   hi = items[0]
   sum = 0
@@ -288,7 +288,7 @@ bsearch_contains: procedure = .int
   return 0
 
 array_contains: procedure = .int
-  arg items = .string[], needle = .string
+  arg expose items = .string[], needle = .string
   i = .int
   do i = 1 to items[0]
     if items[i] == needle then return 1

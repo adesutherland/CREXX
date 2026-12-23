@@ -23,8 +23,8 @@ runs:
         set -euo pipefail
         test ! -e qa-portable && test ! -L qa-portable
         rm -rf "$RUNNER_TEMP/qa-portable"
-        if [ "$RUNNER_OS" = Windows ]; then node scripts/qa-portable.mjs prepare; fi
-        key=$(node scripts/qa-portable.mjs key)
+        if [ "$RUNNER_OS" = Windows ]; then bash scripts/crexx-qa.sh scripts/qa_portable.crexx prepare; fi
+        key=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx key)
         echo "key=$key" >> "$GITHUB_OUTPUT"
     - uses: actions/download-artifact@v8
       if: inputs.source-run != ''
@@ -54,16 +54,16 @@ runs:
         if [ -e qa-portable ] || [ -L qa-portable ]; then
           mv qa-portable "$dest"
         fi
-        source_sha=$(node -e 'const {commit}=JSON.parse(require("node:fs").readFileSync(process.argv[1])); if (!/^[a-f0-9]{40}$/.test(commit)) process.exit(1); console.log(commit)' "$dest/portable.json")
+        source_sha=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx commit --input "$dest")
         if ! gh attestation verify "$dest/portable.json" --repo "$GITHUB_REPOSITORY" \
           --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build.yml" \
           --source-ref refs/heads/develop --source-digest "$source_sha"; then
           rm -rf "$dest"
           exit 1
         fi
-        digest=$(node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex'))" "$dest/portable.json")
-        node scripts/qa-portable.mjs inspect --input "$dest" --digest "$digest"
-        node -e 'console.log("path=" + require("node:path").resolve(process.argv[1]).replaceAll("\\", "/"))' "$dest" >> "$GITHUB_OUTPUT"
+        digest=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx sha256 --input "$dest/portable.json")
+        bash scripts/crexx-qa.sh scripts/qa_portable.crexx inspect --input "$dest" --digest "$digest"
+        echo "path=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx resolve-path --input "$dest")" >> "$GITHUB_OUTPUT"
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
     - if: inputs.source-run == '' && steps.restore.outputs.cache-hit != 'true'
       shell: bash

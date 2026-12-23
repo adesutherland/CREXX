@@ -219,12 +219,24 @@ test('owner workflow preserves a verified suite on package misses and exports on
             const shell = `
 cmake() { echo "$*" >> configures; }
 git() { echo abc; }
-node() {
-    case "$1" in
-      tools/sanitizer-fixtures.cjs) echo "$*" >> builds ;;
-      scripts/qa-owner-asan.cjs) shift; command node "$PLANNER" "$@" --dry-run ;;
-      *) command node "$@" ;;
-    esac
+bash() {
+    if [ "$1" = "scripts/crexx-qa.sh" ]; then
+      shift
+      case "$1" in
+        tools/sanitizer_fixture_integrity.crexx) echo "$*" >> builds ;;
+        scripts/qa_owner_asan.crexx) shift; command node "$PLANNER" "$@" --dry-run ;;
+        tools/sanitizer_policy.crexx)
+          if [ "$2" = "json-get" ]; then
+            command node -e 'const v = JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"))[process.argv[2]] ?? ""; if (process.argv[3]==="--require" && !v) { console.error("Rejected " + process.argv[2]); process.exit(1); } console.log(v);' "$3" "$4" "\${5:-}"
+          else
+            command bash "$@"
+          fi
+          ;;
+        *) command bash "$@" ;;
+      esac
+    else
+      command bash "$@"
+    fi
 }
 ${prepare}
 source "$GITHUB_ENV"

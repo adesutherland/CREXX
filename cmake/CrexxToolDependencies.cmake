@@ -93,17 +93,50 @@ function(crexx_resolve_producer result tool)
     set(${result} "${tool}" PARENT_SCOPE)
 endfunction()
 
-if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    # A laptop can import tools without asking Forge to produce an object.
-    # Keep the audited wrapper on every imported Forge production command.
-    find_program(CREXX_NODE NAMES node nodejs)
-    if(NOT CREXX_NODE)
-        message(STATUS
-            "Imported Release builds that produce Forge objects still need "
-            "Node.js for qa-forge.cjs. Install it and reconfigure before "
-            "running those targets.")
+# Compile the single-file ISO C99 Stage-0 launcher (`tools/bootstrap/crexx_dev_boot.c`)
+# into the build tree so CMake/Ninja rules execute pure Level B Rexx tools (`qa_forge.crexx`,
+# `qa_portable.crexx`) without Node.js, Python, or bash on any host (MSVC, MinGW, Linux, macOS).
+function(crexx_ensure_qa_bootstrap_launcher out_var)
+    cmake_path(SET _boot_repo NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
+    set(_boot_src "${_boot_repo}/tools/bootstrap/crexx_dev_boot.c")
+    set(_boot_dir "${CMAKE_BINARY_DIR}/CMakeFiles/crexx-qa-boot")
+    set(_exe_ext "${CMAKE_EXECUTABLE_SUFFIX}")
+    if(WIN32 AND "${_exe_ext}" STREQUAL "")
+        set(_exe_ext ".exe")
     endif()
-    set(_crexx_forge_wrapper "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.cjs"
+    set(_boot_exe "${_boot_dir}/crexx-qa${_exe_ext}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_boot_src}")
+    if(NOT EXISTS "${_boot_exe}" OR "${_boot_src}" IS_NEWER_THAN "${_boot_exe}")
+        file(MAKE_DIRECTORY "${_boot_dir}")
+        set(_cc "${CMAKE_C_COMPILER}")
+        if(NOT _cc)
+            find_program(_cc NAMES cc clang gcc cl REQUIRED)
+        endif()
+        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC" OR _cc MATCHES "(^|[/\\\\])(cl|clang-cl)([.]exe)?$")
+            execute_process(
+                COMMAND "${_cc}" /nologo /O2 "${_boot_src}"
+                        "/Fe:${_boot_exe}" "/Fo:${_boot_dir}/crexx_dev_boot.obj"
+                RESULT_VARIABLE _boot_rc
+                OUTPUT_VARIABLE _boot_out
+                ERROR_VARIABLE _boot_err)
+        else()
+            execute_process(
+                COMMAND "${_cc}" -std=c99 -O2 "${_boot_src}" -o "${_boot_exe}"
+                RESULT_VARIABLE _boot_rc
+                OUTPUT_VARIABLE _boot_out
+                ERROR_VARIABLE _boot_err)
+        endif()
+        if(NOT _boot_rc EQUAL 0 OR NOT EXISTS "${_boot_exe}")
+            message(FATAL_ERROR "Failed compiling C99 Stage-0 QA bootstrap launcher (${_cc}): ${_boot_out}\n${_boot_err}")
+        endif()
+    endif()
+    set(${out_var} "${_boot_exe}" PARENT_SCOPE)
+endfunction()
+
+if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    # Keep the audited pure-Rexx wrapper on every imported Forge production command.
+    crexx_ensure_qa_bootstrap_launcher(_crexx_qa_boot_exe)
+    set(_crexx_forge_wrapper "${_crexx_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/qa_forge.crexx"
         "${CMAKE_BINARY_DIR}" "${CREXX_QA_IMPORT}")
 endif()
 

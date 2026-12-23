@@ -157,6 +157,14 @@ jobs:
             echo "release_name=${release_name}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Prepare the Ninja graph and regression test tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+
       - name: Select candidate package lanes
         id: matrix
         shell: bash
@@ -176,18 +184,10 @@ jobs:
               fi
             fi
           fi
-          node scripts/ci-release-matrix.cjs
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx release-matrix
           parser=$(git ls-remote https://github.com/adesutherland/DSL-Syntax-Highlighter.git refs/heads/develop | cut -f1)
           [[ "$parser" =~ ^[a-f0-9]{40}$ ]]
           echo "parser=$parser" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare the Ninja graph and regression test tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
-            sudo apt-get update && sudo apt-get install -y cmake ninja-build
-          fi
 
       - name: Validate release selection, installers, packaging, publication and rollback
         run: node --test scripts/tests/test_windows*.cjs scripts/tests/test_llama_release_pipeline.cjs scripts/tests/test_publication.cjs scripts/tests/test_split_release.mjs scripts/tests/test_qa*.cjs scripts/tests/test_qa_portable.mjs
@@ -206,7 +206,7 @@ jobs:
           if [ -n "${{ steps.portable.outputs.path }}" ] && [ -n "${{ steps.portable.outputs.digest }}" ]; then
             args+=(--portable-dir "${{ steps.portable.outputs.path }}" --portable-sha256 "${{ steps.portable.outputs.digest }}")
           fi
-          node scripts/qa-preflight.cjs "${args[@]}"
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx "${args[@]}"
 
   documents:
     permissions:
@@ -336,24 +336,24 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-preflight.cjs --build "${{ runner.temp }}/build" --skip-package-inputs
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx --build "${{ runner.temp }}/build" --skip-package-inputs
 
       - name: Build Release user product
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          node scripts/qa-actions.cjs restore "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-native"
-          node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-native"
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
 
       - name: Audit native package inputs against Ninja and discovered headers
         if: matrix.platform != 'windows'
-        run: node scripts/qa-audit-inputs.cjs "${{ runner.temp }}/build"
+        run: bash scripts/crexx-qa.sh scripts/qa_audit_inputs.crexx "${{ runner.temp }}/build"
 
       - name: Run fast candidate QA
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
 
       - name: Configure, build and check MSVC Release product
         if: matrix.toolchain == 'msvc'
@@ -361,17 +361,22 @@ jobs:
         run: |
           cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/qa-preflight.cjs --build "${{ runner.temp }}/build" --skip-package-inputs
+          if not exist "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" (
+            mkdir "${{ runner.temp }}\crexx-qa-bin" 2>nul
+            cl.exe /nologo /O2 tools\bootstrap\crexx_dev_boot.c /Fe:"${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" /Fo:"${{ runner.temp }}\crexx-qa-bin\crexx_dev_boot.obj"
+            if not "%errorlevel%"=="0" exit /b %errorlevel%
+          )
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_preflight.crexx --build "${{ runner.temp }}/build" --skip-package-inputs
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/build"
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/ci_matrix.crexx msvc-atomics "${{ runner.temp }}/build"
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/qa-actions.cjs restore "${{ runner.temp }}/build" "${{ runner.temp }}/qa-native"
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx restore "${{ runner.temp }}/build" "${{ runner.temp }}/qa-native"
           if errorlevel 1 exit /b 1
-          node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
           if not "%errorlevel%"=="0" exit /b %errorlevel%
-          node scripts/qa-audit-inputs.cjs "${{ runner.temp }}/build"
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_audit_inputs.crexx "${{ runner.temp }}/build"
           if errorlevel 1 exit /b 1
-          node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
+          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
 
       - name: Stage release payload
@@ -653,7 +658,7 @@ jobs:
 
       - name: Prepare ordinary VM fixture images
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && (matrix.platform == 'linux' || matrix.core_platform == 'macos-arm64') && (!steps.inputs.outputs.packages || !contains(steps.inputs.outputs.hits, 'fixtures'))
-        run: node scripts/qa-actions.cjs build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} qa-rxvm-inputs
+        run: bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} qa-rxvm-inputs
 
       - name: Export the tested Linux images and declarations
         if: matrix.platform == 'linux' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
@@ -661,8 +666,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/qa-actions.cjs build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} test_rxvml_spans_bin test_context_output_bin test_initializer_lineage_bin
-          node scripts/qa-portable.mjs export --build "$RUNNER_TEMP/build" --output "$RUNNER_TEMP/qa-portable"
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} test_rxvml_spans_bin test_context_output_bin test_initializer_lineage_bin
+          bash scripts/crexx-qa.sh scripts/qa_portable.crexx export --build "$RUNNER_TEMP/build" --output "$RUNNER_TEMP/qa-portable"
       - uses: actions/upload-artifact@v7
         if: steps.donor.outcome == 'success'
         with:
@@ -677,11 +682,11 @@ jobs:
           QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
         run: |
           set -euo pipefail
-          node scripts/qa-stage.cjs collect --build "$RUNNER_TEMP/build" \
+          bash scripts/crexx-qa.sh scripts/qa_stage.crexx collect --build "$RUNNER_TEMP/build" \
             --core "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
             --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
 
-          node scripts/qa-actions.cjs save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
 
       # Installing multilib can upgrade the native GCC and G++ binaries.
       # Capture their original digests above, then gate transfer on this check.
@@ -725,9 +730,9 @@ jobs:
           if [ -z "$RECEIPT" ]; then
             rm -rf "$bundle"
             mkdir -p "$bundle"
-            RECEIPT=$(node scripts/qa-vm-bundle.mjs export "$bundle" "$RUNNER_TEMP/build")
+            RECEIPT=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx export "$bundle" "$RUNNER_TEMP/build")
           fi
-          node scripts/qa-vm-bundle.mjs inspect "$bundle" "$RECEIPT"
+          bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx inspect "$bundle" "$RECEIPT"
           echo "receipt=$RECEIPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.suite.outcome == 'success'
@@ -1797,7 +1802,7 @@ jobs:
             "${configure[@]}" --fresh
           fi
 
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/debug-parity"
+          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx compiler-inputs "${{ runner.temp }}/debug-parity"
 
       - name: Check O0, O1 and O2 and expand parity for changed producers
         shell: bash
@@ -1880,7 +1885,7 @@ jobs:
           CREXX_QA_PROFILE: ${{ env.PROFILE }}
           CREXX_QA_DSL_REVISION: ${{ steps.published.outputs.parser }}
           QA_DIGESTS: ${{ steps.published.outputs.digests }}
-        run: node scripts/qa-reuse.cjs publish
+        run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx publish
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
@@ -2093,11 +2098,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - id: plan
+        shell: bash
         env:
           HOST: ${{ inputs.lane == 'qa-reuse' && 'all' || inputs.host }}
           COMPONENT: ${{ inputs.lane == 'qa-reuse' && 'product' || inputs.component }}
           MODE: ${{ inputs.lane == 'qa-reuse' && 'require' || inputs.mode }}
-        run: node scripts/qa-component.cjs matrix
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh scripts/qa_component.crexx matrix
 
   qa-reuse:
     needs: qa-selection
@@ -2123,17 +2134,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - if: runner.os == 'Windows' && matrix.mode == 'clean'
-        run: node scripts/qa-portable.mjs prepare
-      - name: Resolve the exact parser used in the qualified run
-        if: inputs.lane == 'qa-reuse'
-        uses: ./.github/actions/qa-source-run
-        with:
-          run: ${{ inputs.source_run }}
-          token: ${{ github.token }}
+      - *select_msvc
       - uses: msys2/setup-msys2@v2
         if: matrix.toolchain == 'mingw'
         with:
@@ -2144,6 +2145,15 @@ jobs:
       - if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+      - if: runner.os == 'Windows' && matrix.mode == 'clean'
+        shell: bash
+        run: bash scripts/crexx-qa.sh scripts/qa_portable.crexx prepare
+      - name: Resolve the exact parser used in the qualified run
+        if: inputs.lane == 'qa-reuse'
+        uses: ./.github/actions/qa-source-run
+        with:
+          run: ${{ inputs.source_run }}
+          token: ${{ github.token }}
       - uses: ./.github/actions/qa-prepare
         id: reuse
         if: matrix.mode != 'clean'
@@ -2154,12 +2164,13 @@ jobs:
           require: ${{ inputs.lane == 'qa-reuse' && 'true' || 'false' }}
       - name: Require the same qualified payload and run installed consumers
         if: inputs.lane == 'qa-reuse'
+        shell: bash
         env:
           QA_PRODUCT: ${{ steps.reuse.outputs.product }}
           QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
           SOURCE_RUN: ${{ inputs.source_run }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qa-reuse.cjs verify
+        run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx verify
       - uses: ./.github/actions/qa-portable-restore
         id: portable_replay
         if: inputs.lane == 'qa-reuse'
@@ -2175,9 +2186,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$PORTABLE" && test -n "$DIGEST" || { echo 'Missing qualified portable payload'; exit 1; }
-          node scripts/qa-portable.mjs verify --input "$PORTABLE" --build "$PRODUCT" --digest "$DIGEST"
+          bash scripts/crexx-qa.sh scripts/qa_portable.crexx verify --input "$PORTABLE" --build "$PRODUCT" --digest "$DIGEST"
           echo "Reused portable payload $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"
-      - *select_msvc
       - *install_llvm
       - uses: ./.github/actions/qa-native
         if: matrix.mode != 'clean'
@@ -2187,6 +2197,7 @@ jobs:
           token: ${{ github.token }}
       - name: Execute the selected build and audit actual actions
         if: matrix.toolchain != 'mingw'
+        shell: bash
         env: &selected_inputs
           QA_IMPORT: ${{ steps.reuse.outputs.path }}
           BOOTSTRAP: ${{ steps.reuse.outputs.bootstrap }}
@@ -2195,7 +2206,7 @@ jobs:
           QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
           PORTABLE_DIR: ${{ steps.portable_replay.outputs.path }}
           PORTABLE_SHA256: ${{ steps.portable_replay.outputs.digest }}
-        run: node scripts/qa-component.cjs run
+        run: bash scripts/crexx-qa.sh scripts/qa_component.crexx run
       - name: Execute MinGW selection and audit actual actions
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
@@ -2203,7 +2214,7 @@ jobs:
         run: |
           git config --local core.autocrlf true
           git update-index -q --refresh || true
-          node scripts/qa-component.cjs run
+          bash scripts/crexx-qa.sh scripts/qa_component.crexx run
 
   qa-laptop:
     name: Pure-Rexx laptop CLI on ${{ matrix.profile }}

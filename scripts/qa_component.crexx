@@ -1,0 +1,442 @@
+/*
+ * Pure Level B Rexx implementation of selected component closure matrix
+ * generation and fresh-runner replay execution (`scripts/qa-component.cjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_component expose component_matrix replay_identity replay_inputs run_component
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import qa_stage
+import qa_reuse
+import qa_actions
+import qa_preflight
+import qa_audit_inputs
+import ci_matrix
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_timestamp_utc: procedure = .int
+  arg s = .string
+  if length(s) <> 16 then return 0
+  if substr(s, 9, 1) \== 'T' | substr(s, 16, 1) \== 'Z' then return 0
+  if verify(left(s, 8), '0123456789') <> 0 then return 0
+  if verify(substr(s, 10, 6), '0123456789') <> 0 then return 0
+  return 1
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+strip_outer_braces: procedure = .string
+  arg obj_json = .string
+  s = strip(obj_json)
+  if length(s) >= 2 & left(s, 1) == '{' & right(s, 1) == '}' then do
+    return substr(s, 2, length(s) - 2)
+  end
+  return s
+
+component_matrix: procedure = .int
+  arg repo_root = .string, host_arg = .string, component = .string, mode = .string, ,
+      expose out_json = .string, expose out_summary = .string, expose err_msg = .string
+  out_json = ''
+  out_summary = ''
+  err_msg = ''
+
+  profs = .string[]
+  if host_arg == 'all' then do
+    profs[1] = 'linux-x86_64'
+    profs[2] = 'macos-arm64'
+    profs[3] = 'macos-x86_64'
+    profs[4] = 'windows-msvc'
+    profs[5] = 'windows-mingw'
+  end
+  else profs[1] = host_arg
+
+  inc_json = '['
+  nl = '0a'x
+  i = .int
+  prof = ''
+  req_json = ''
+  row_json = ''
+  rdoc = .rxjson..jsondocument('{}')
+  pkgs_node = 0
+  pchildren = .int[]
+  pcnt = 0
+  j = .int
+  pv = ''
+  pkgs_str = ''
+  tnode = 0
+  tchildren = .int[]
+  tcnt = 0
+  tv = ''
+  targs_str = ''
+  merged_row = ''
+
+  do i = 1 to profs[0]
+    prof = profs[i]
+    if qa_plan..plan_component(repo_root, prof, component, mode, req_json, err_msg) <> 0 then return 1
+    if ci_matrix..select_core_row_json(repo_root, prof, row_json, err_msg) <> 0 then return 1
+    rdoc = .rxjson..jsondocument(req_json)
+    if rdoc.valid() <> 1 then do
+      err_msg = 'invalid plan_component JSON'
+      return 1
+    end
+
+    pkgs_str = ''
+    pkgs_node = rdoc.find('packages')
+    if pkgs_node > 0 then do
+      pcnt = rdoc.children(pkgs_node, pchildren)
+      do j = 1 to pcnt
+        pv = ''
+        if rdoc.node_string(pchildren[j], pv) = 0 then do
+          if pkgs_str == '' then pkgs_str = pv
+          else pkgs_str = pkgs_str || ' ' || pv
+        end
+      end
+    end
+
+    targs_str = ''
+    tnode = rdoc.find('targets')
+    if tnode > 0 then do
+      tcnt = rdoc.children(tnode, tchildren)
+      do j = 1 to tcnt
+        tv = ''
+        if rdoc.node_string(tchildren[j], tv) = 0 then do
+          if targs_str == '' then targs_str = tv
+          else targs_str = targs_str || ', ' || tv
+        end
+      end
+    end
+
+    merged_row = '{' || strip_outer_braces(row_json) || ',' || strip_outer_braces(req_json) || ,
+      ',"profile":' || qa_plan..json_quote_ecma(prof) || ,
+      ',"packages":' || qa_plan..json_quote_ecma(pkgs_str) || '}'
+    if i > 1 then inc_json = inc_json || ','
+    inc_json = inc_json || merged_row
+
+    if pkgs_str == '' then pkgs_str = 'none'
+    out_summary = out_summary || '- ' || prof || ' ' || mode || ' targets ' || targs_str || ,
+      ' and eligible packages ' || pkgs_str || nl
+  end
+  inc_json = inc_json || ']'
+  out_json = '{"include":' || inc_json || '}'
+  return 0
+
+replay_identity: procedure = .int
+  arg doc = .rxjson..jsondocument, id_node = .int, commit_sha = .string, host = .string, ,
+      expose out_cmake_args = .string[], expose err_msg = .string
+  call arraydrop out_cmake_args
+  err_msg = ''
+  channel = 'dev-snapshot'
+  if host == 'windows-mingw' then channel = 'local'
+  if id_node <= 0 | doc.node_type(id_node) \== 'object' | is_hex_len(commit_sha, 40) <> 1 then do
+    err_msg = 'missing or mismatched published build identity'
+    return 1
+  end
+  id_c = ''; id_ch = ''; id_ts = ''
+  if doc.node_string(doc.member(id_node, 'commit'), id_c) <> 0 | ,
+     doc.node_string(doc.member(id_node, 'channel'), id_ch) <> 0 | ,
+     doc.node_string(doc.member(id_node, 'timestamp'), id_ts) <> 0 then do
+    err_msg = 'missing or mismatched published build identity'
+    return 1
+  end
+  if id_c \== commit_sha | id_ch \== channel | is_timestamp_utc(id_ts) <> 1 then do
+    err_msg = 'missing or mismatched published build identity'
+    return 1
+  end
+  out_cmake_args[1] = '-DCREXX_BUILD_CHANNEL=' || channel
+  out_cmake_args[2] = '-DCREXX_BUILD_TIMESTAMP=' || id_ts
+  return 0
+
+replay_inputs: procedure = .int
+  arg repo_root = .string, mdoc = .rxjson..jsondocument, ,
+      expose out_import = .string, expose out_boot = .string, ,
+      expose out_pdir = .string, expose out_psha = .string, expose err_msg = .string
+  out_import = ''; out_boot = ''; out_pdir = ''; out_psha = ''; err_msg = ''
+
+  prof = strip(getenv('CREXX_QA_PROFILE'))
+  port_dir = strip(getenv('PORTABLE_DIR'))
+  port_sha = strip(getenv('PORTABLE_SHA256'))
+  raw_rest = strip(getenv('QA_DIGESTS'))
+  pkg_dir = strip(getenv('QA_PACKAGES'))
+  rtemp = strip(getenv('RUNNER_TEMP'))
+
+  reused = .string[]; built = .string[]; dk = .string[]; dv = .string[]
+  portable = ''; bjson = ''
+  if qa_reuse..parse_build_inputs_doc(prof, mdoc, 'buildInputs', '', 0, reused, built, dk, dv, portable, bjson, err_msg) <> 0 then return 1
+
+  if portable \== '' & (port_dir == '' | port_sha \== portable) then do
+    err_msg = 'missing or changed portable build input'
+    return 1
+  end
+
+  rdoc = .rxjson..jsondocument(raw_rest)
+  if rdoc.valid() <> 1 then do
+    err_msg = 'invalid QA_DIGESTS JSON'
+    return 1
+  end
+  i = .int; j = .int
+  ignored_ns = 0
+  rk = ''; exp_d = ''; act_d = ''
+  do i = 1 to reused[0]
+    rk = reused[i]
+    exp_d = ''
+    do j = 1 to dk[0]
+      if dk[j] == rk then do; exp_d = dv[j]; leave; end
+    end
+    act_d = ''
+    if rdoc.member(rdoc.root(), rk) > 0 then ignored_ns = rdoc.node_string(rdoc.member(rdoc.root(), rk), act_d)
+    if act_d == '' | act_d \== exp_d then do
+      err_msg = 'missing or changed verified input ' || rk
+      return 1
+    end
+  end
+
+  replay_root = qa_common..join_path(rtemp, 'qa-replay')
+  if rxfs..pathkind(replay_root) <> 0 then do
+    err_msg = 'expected a fresh replay directory'
+    return 1
+  end
+
+  dig_json = '{'
+  do i = 1 to dk[0]
+    if i > 1 then dig_json = dig_json || ','
+    dig_json = dig_json || qa_plan..json_quote_ecma(dk[i]) || ':' || qa_plan..json_quote_ecma(dv[i])
+  end
+  dig_json = dig_json || '}'
+
+  empty_b = .string[]
+  pres = .string[]
+  if qa_stage..compose_stage_selected(repo_root, pkg_dir, replay_root, 0, 1, dig_json, empty_b, reused, prof, 0, '', pres, err_msg) <> 0 then return 1
+
+  if rxfs..isfile(qa_common..join_path(replay_root, 'host/bootstrap.manifest')) = 1 then out_boot = qa_common..join_path(replay_root, 'host')
+  else if rxfs..isfile(qa_common..join_path(replay_root, 'seed/bootstrap.manifest')) = 1 then out_boot = qa_common..join_path(replay_root, 'seed')
+
+  reused_str = 'from source'
+  do i = 1 to reused[0]
+    if i = 1 then reused_str = reused[i]
+    else reused_str = reused_str || ' ' || reused[i]
+  end
+  port_label = 'none'
+  if portable \== '' then port_label = portable
+  say 'Replaying published inputs ' || reused_str || ' portable ' || port_label
+
+  out_import = replay_root
+  if portable \== '' then do
+    out_pdir = port_dir
+    out_psha = portable
+  end
+  return 0
+
+run_component: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  prof = strip(getenv('CREXX_QA_PROFILE'))
+  comp = strip(getenv('COMPONENT'))
+  mode = strip(getenv('MODE'))
+
+  pjson = ''
+  if qa_plan..plan_component(repo_root, prof, comp, mode, pjson, err_msg) <> 0 then return 1
+  pdoc = .rxjson..jsondocument(pjson)
+  if pdoc.valid() <> 1 then do
+    err_msg = 'invalid plan_component JSON'
+    return 1
+  end
+
+  if mode == 'plan' then do
+    err_msg = 'plan is read-only'
+    return 1
+  end
+
+  pkgs = .string[]
+  pchildren = .int[]
+  pcnt = pdoc.children(pdoc.find('packages'), pchildren)
+  i = .int; pv = ''
+  do i = 1 to pcnt
+    if pdoc.node_string(pchildren[i], pv) = 0 then call arrayappend pkgs, pv
+  end
+
+  targets = .string[]
+  tchildren = .int[]
+  tcnt = pdoc.children(pdoc.find('targets'), tchildren)
+  do i = 1 to tcnt
+    if pdoc.node_string(tchildren[i], pv) = 0 then call arrayappend targets, pv
+  end
+
+  hits_raw = strip(getenv('HITS'))
+  hits_arr = .string[]
+  wcnt = words(hits_raw)
+  do i = 1 to wcnt
+    call arrayappend hits_arr, word(hits_raw, i)
+  end
+
+  if mode == 'require' then do
+    do i = 1 to pkgs[0]
+      if qa_common..array_contains(hits_arr, pkgs[i]) = 0 then do
+        err_msg = 'missing ' || pkgs[i]
+        return 1
+      end
+    end
+  end
+
+  fresh = (mode == 'clean')
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  dargs = .string[]
+  dep_bin = ''
+  if fresh = 0 & comp == 'dependencies' & qa_common..array_contains(hits_arr, 'dependencies') = 1 then do
+    dep_bin = qa_common..join_path(getenv('QA_IMPORT'), 'dependencies/bin')
+    dargs[1] = '-x'
+    if qa_common..run_tool_inherit(qa_common..join_path(dep_bin, 'lemon' || ext), dargs) <> 0 then do
+      err_msg = 'lemon -x failed'
+      return 1
+    end
+    dargs[1] = '--version'
+    if qa_common..run_tool_inherit(qa_common..join_path(dep_bin, 're2c' || ext), dargs) <> 0 then do
+      err_msg = 're2c --version failed'
+      return 1
+    end
+    say 'Validated restored generators without rebuilding'
+    return 0
+  end
+
+  rtemp = strip(getenv('RUNNER_TEMP'))
+  bsub = 'build'
+  if prof == 'windows-mingw' then bsub = 'core-build'
+  build_dir = qa_common..join_path(rtemp, bsub)
+  if rxfs..pathkind(build_dir) <> 0 then do
+    err_msg = 'expected a fresh build directory'
+    return 1
+  end
+
+  native_dir = strip(getenv('QA_NATIVE_DIR'))
+  if native_dir == '' then do
+    if rtemp \== '' then native_dir = qa_common..join_path(rtemp, 'qa-native')
+    else native_dir = 'qa-native'
+  end
+
+  gh_sha = strip(getenv('GITHUB_SHA'))
+  cargs = .string[]
+  cargs[1] = '-G'; cargs[2] = 'Ninja'
+  cargs[3] = '-B'; cargs[4] = build_dir
+  cargs[5] = '-S'; cargs[6] = '.'
+  cargs[7] = '-DCMAKE_BUILD_TYPE=Release'
+  cargs[8] = '-DENABLE_LLAMA=OFF'
+  cargs[9] = '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF'
+  cargs[10] = '-DCREXX_NATIVE_QA=ON'
+  cargs[11] = '-DCREXX_ALLOW_NETWORK_DOWNLOADS=ON'
+  cargs[12] = '-DCREXX_BUILD_COMMIT=' || gh_sha
+  cargs[13] = '-DCREXX_ENABLE_JIT=ON'
+  cargs[14] = '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
+
+  eff_imp = strip(getenv('QA_IMPORT'))
+  eff_boot = strip(getenv('BOOTSTRAP'))
+  eff_pdir = strip(getenv('PORTABLE_DIR'))
+  eff_psha = strip(getenv('PORTABLE_SHA256'))
+  prove_flag = (strip(getenv('PROVE')) == 'true')
+  mdoc = .rxjson..jsondocument('{}')
+  id_args = .string[]
+  if fresh = 0 then do
+    if prove_flag = 1 then do
+      mdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(native_dir, 'actions.json')))
+      if mdoc.valid() <> 1 then do
+        err_msg = 'invalid actions.json in ' || native_dir
+        return 1
+      end
+      if replay_identity(mdoc, mdoc.find('identity'), gh_sha, prof, id_args, err_msg) <> 0 then return 1
+      do i = 1 to id_args[0]
+        call arrayappend cargs, id_args[i]
+      end
+      if replay_inputs(repo_root, mdoc, eff_imp, eff_boot, eff_pdir, eff_psha, err_msg) <> 0 then return 1
+    end
+    call arrayappend cargs, '-DCREXX_QA_IMPORT=' || qa_common..to_slash(eff_imp)
+    call arrayappend cargs, '-DCREXX_BOOTSTRAP_DIR=' || qa_common..to_slash(eff_boot)
+    if eff_pdir \== '' & eff_psha \== '' then do
+      call arrayappend cargs, '-DCREXX_QA_PORTABLE_DIR=' || qa_common..to_slash(eff_pdir)
+      call arrayappend cargs, '-DCREXX_QA_PORTABLE_SHA256=' || eff_psha
+    end
+  end
+
+  dsl_rev = strip(getenv('CREXX_QA_DSL_REVISION'))
+  if dsl_rev \== '' & dsl_rev \== 'disabled' then call arrayappend cargs, '-DDSLSH_GIT_TAG=' || dsl_rev
+
+  llvm_args = strip(getenv('CREXX_CI_LLVM_CMAKE_ARGS'))
+  do i = 1 to words(llvm_args)
+    call arrayappend cargs, word(llvm_args, i)
+  end
+  extra_args = strip(getenv('EXTRA_ARGS'))
+  do i = 1 to words(extra_args)
+    call arrayappend cargs, word(extra_args, i)
+  end
+
+  if qa_common..run_tool_inherit('cmake', cargs) <> 0 then do
+    err_msg = 'cmake configure failed'
+    return 1
+  end
+
+  def_pf_targs = .string[]
+  def_pf_targs[1] = 'stage-product'; def_pf_targs[2] = 'qa-smoke'
+  if qa_preflight..audit_build_graph(repo_root, build_dir, def_pf_targs, 1, 0, 0, prof, err_msg) <> 0 then return 1
+  say 'Verified Ninja graph preflight (runtime, compiler inputs, and side effects) for ' || qa_common..norm_path(rxfs..abspath(build_dir))
+
+  cache_src = native_dir
+  if fresh = 1 then cache_src = qa_common..join_path(build_dir, 'no-cache')
+  restored_cnt = 0
+  if qa_actions..materialize_actions(build_dir, cache_src, restored_cnt, err_msg) <> 0 then return 1
+  say 'Admitted cached outputs ' || restored_cnt
+
+  jobs_s = strip(getenv('JOBS'))
+  if jobs_s == '' then jobs_s = '4'
+  alines = .string[]
+  if prove_flag = 1 | (mode == 'require' & (comp == 'foundation' | comp == 'product')) then do
+    if qa_actions..prove_reuse(build_dir, jobs_s, targets, err_msg) <> 0 then return 1
+    if comp == 'product' then do
+      if qa_audit_inputs..audit_build_inputs(repo_root, build_dir, prof, 0, alines, err_msg) <> 0 then return 1
+      do i = 1 to alines[0]
+        say alines[i]
+      end
+    end
+    return 0
+  end
+
+  cc = 0; ca = 0; cl = 0; cb = 0; rj = ''
+  return qa_actions..build_targets(build_dir, jobs_s, targets, cc, ca, cl, cb, rj, err_msg)
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  op = ''
+  if argv[0] >= 1 then op = argv[1]
+  err = ''
+  mjson = ''; msum = ''
+  if op == 'matrix' then do
+    if component_matrix(repo_phys, strip(getenv('HOST')), strip(getenv('COMPONENT')), strip(getenv('MODE')), mjson, msum, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    say mjson
+    ignored_o = append_text_file(strip(getenv('GITHUB_OUTPUT')), 'matrix=' || mjson || '0a'x)
+    ignored_s = append_text_file(strip(getenv('GITHUB_STEP_SUMMARY')), msum)
+    return 0
+  end
+
+  if run_component(repo_phys, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

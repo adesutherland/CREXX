@@ -31,10 +31,10 @@ runs:
         test "$GITHUB_EVENT_NAME" = push
         test "$GITHUB_REF" = refs/heads/develop
         test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/build.yml@refs/heads/develop"
-        node scripts/qa-portable.mjs inspect --input qa-portable --digest "$DIGEST" --same-revision
-        node scripts/qa-vm-bundle.mjs inspect qa-vm-bundle "$VM_RECEIPT"
-        echo "vm_key=$(node scripts/qa-vm-bundle.mjs key)" >> "$GITHUB_OUTPUT"
-        key=$(node scripts/qa-portable.mjs key)
+        bash scripts/crexx-qa.sh scripts/qa_portable.crexx inspect --input qa-portable --digest "$DIGEST" --same-revision
+        bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx inspect qa-vm-bundle "$VM_RECEIPT"
+        echo "vm_key=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx key)" >> "$GITHUB_OUTPUT"
+        key=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx key)
         echo "key=$key" >> "$GITHUB_OUTPUT"
     - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
       with:

@@ -57,7 +57,7 @@ Options:
   --require-vm-packages  Require verified VM inputs and skip all ordinary builds.
   --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, owners, or rxvm.
                          components covers the remaining native owners after the RXVM pair.
-                         owners requires the exact --regex from qa-owner-asan.cjs. Use build
+                         owners requires the exact --regex from qa_owner_asan.crexx. Use build
                          for the ordinary fixture donor and full for its instrumented consumer.
                          Use --phase rxvm for paired RXVM runs. Use --profile rxvm only in its sub-builds.
                          Full/weekly/native/affected reject external-fixture trees.
@@ -275,19 +275,21 @@ run_cmake_build() {
 
 run_selected_build() {
     local source_dir
-    source_dir=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).CMAKE_HOME_DIRECTORY)' "$build_dir/qa-fixture-config.json")
+    source_dir=$(bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" \
+        config-home --build-dir "$build_dir")
     if [[ "${1:-}" != configured ]]; then
         run_logged configure "$build_leaks" cmake -S "$source_dir" -B "$build_dir"
     fi
-    run_logged preparation-plan "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
+    run_logged preparation-plan "$build_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" prep \
         --build-dir "$build_dir" --profile "$profile" --regex "$regex" --output "$log_dir/preparation.json"
     local selected_targets=()
     local target
     while IFS= read -r target; do selected_targets+=("$target"); done < <(
-        node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).targets.join("\n"))' "$log_dir/preparation.json")
+        bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" \
+            prep-targets --input "$log_dir/preparation.json")
     [[ "${#selected_targets[@]}" -gt 0 ]] || die "empty selected prerequisite plan"
     run_cmake_build selected-build --target "${selected_targets[@]}"
-    run_logged prepared-prerequisites "$build_leaks" node "$script_dir/sanitizer-policy.cjs" prep \
+    run_logged prepared-prerequisites "$build_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" prep \
         --build-dir "$build_dir" --profile "$profile" --regex "$regex" --verify-plan "$log_dir/preparation.json" \
         --output "$build_dir/.qa-$profile-preparation.json"
 }
@@ -403,7 +405,7 @@ run_rxvm_pair() {
         run_ctest ctest
         if [[ "$mode" == runtime && -n "$vm_suite" ]]; then
             run_cmake_build vm-suite-prerequisites --target fs _hash rxpa-contract llrxascataloggen
-            run_logged vm-suite "$test_leaks" node "$script_dir/../scripts/qa-vm-suite.cjs" \
+            run_logged vm-suite "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/../scripts/qa_vm_suite.crexx" \
                 verify --input "$vm_suite" --digest "$vm_suite_digest" --build "$build_dir" --test-forge --test-jit
         fi
         verify_native native-closure-after-tests "$test_leaks"
@@ -429,12 +431,12 @@ run_rxvm_pair() {
 
 verify_native() {
     if [[ "$profile" == rxvm ]]; then
-        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --vm-only
+        run_logged "$1" "$2" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_fixture_integrity.crexx" native --build-dir "$build_dir" --vm-only
     elif [[ "$profile" == owners ]]; then
-        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" \
+        run_logged "$1" "$2" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_fixture_integrity.crexx" native --build-dir "$build_dir" \
             --owner-plan "$build_dir/.qa-owners-preparation.json"
     else
-        run_logged "$1" "$2" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir" --if-sanitized
+        run_logged "$1" "$2" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_fixture_integrity.crexx" native --build-dir "$build_dir" --if-sanitized
     fi
 }
 
@@ -445,7 +447,7 @@ run_ctest() {
     # after that regeneration, never from the pre-build inventory.
     local effective_exclude="$exclude_regex"
     local effective_regex
-    effective_regex=$(node "$script_dir/sanitizer-policy.cjs" include --profile "$profile" --build-dir "$build_dir" --regex "$regex")
+    effective_regex=$(bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" include --profile "$profile" --build-dir "$build_dir" --regex "$regex")
     local args=(--test-dir "$build_dir" --output-on-failure --no-tests=error)
     if [[ "$stop_on_failure" -eq 1 ]]; then
         args+=(--stop-on-failure)
@@ -469,8 +471,8 @@ run_ctest() {
         args+=(--fixture-exclude-any "$fixture_exclude_any")
     fi
     args+=(--parallel "$test_jobs")
-    run_logged fixture-validation "$test_leaks" ctest --test-dir "$build_dir" \
-        --output-on-failure --no-tests=error -R '^sanitizer_fixture_integrity$'
+    run_logged fixture-validation "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_fixture_integrity.crexx" \
+        validate --build-dir "$build_dir" --artifacts
     local selection_args=(inventory --build-dir "$build_dir" --profile "$profile"
         --output "$log_dir/selection.json")
     if [[ "$phase" == full && "$profile" =~ ^(daily|components|owners|rxvm)$ ]]; then
@@ -478,14 +480,14 @@ run_ctest() {
     fi
     if [[ "$profile" == owners ]]; then selection_args+=(--regex "$regex"); fi
     selection_args+=(-- "${args[@]}" "$@")
-    run_logged selection "$test_leaks" node "$script_dir/sanitizer-policy.cjs" "${selection_args[@]}"
+    run_logged selection "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" "${selection_args[@]}"
     run_logged "$name" "$test_leaks" ctest "${args[@]}" \
         --output-junit "$log_dir_abs/ctest.xml" "$@"
     if [[ "$phase" != "full" ]]; then qualify_ctest; fi
 }
 
 qualify_ctest() {
-    run_logged qualification "$test_leaks" node "$script_dir/sanitizer-policy.cjs" \
+    run_logged qualification "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_policy.crexx" \
         complete --build-dir "$build_dir" --selection "$log_dir/selection.json" \
         --junit "$log_dir/ctest.xml" --output "$log_dir/result.json"
 }
@@ -679,7 +681,7 @@ case "$phase" in
         run_ctest rerun-failed --rerun-failed
         ;;
     verify-native)
-        run_logged native-closure "$build_leaks" node "$script_dir/sanitizer-fixtures.cjs" native --build-dir "$build_dir"
+        run_logged native-closure "$build_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/sanitizer_fixture_integrity.crexx" native --build-dir "$build_dir"
         ;;
 esac
 

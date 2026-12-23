@@ -1,0 +1,1484 @@
+/*
+ * Pure Level B Rexx implementation of configure-time Ninja graph preflight,
+ * CTest/Ninja runtime command & deadline auditing, exit-enabled compiler
+ * runtime prerequisite verification, and POST_BUILD/linker side-effect checks
+ * (`scripts/qa-preflight.cjs` + `scripts/qa-runtime-audit.cjs` +
+ * `scripts/qa-compiler-inputs.cjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_preflight expose has_legacy_python_token has_deadline_token audit_runtime_lines check_runtime_audit extract_compiler_roots check_compiler_inputs check_loaded_side_effects check_side_effects check_prerequisites audit_build_graph run_full_preflight
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_actions
+import qa_audit_inputs
+
+is_ws_char: procedure = .int
+  arg ch = .string
+  if ch == ' ' | ch == '09'x | ch == '0a'x | ch == '0d'x then return 1
+  return 0
+
+is_word_char: procedure = .int
+  arg ch = .string
+  if ch == '' then return 0
+  if verify(lower(ch), 'abcdefghijklmnopqrstuvwxyz0123456789_') = 0 then return 1
+  return 0
+
+is_digit_char: procedure = .int
+  arg ch = .string
+  if ch == '' then return 0
+  if verify(ch, '0123456789') = 0 then return 1
+  return 0
+
+is_legacy_lead_boundary: procedure = .int
+  arg ch = .string
+  if ch == '' then return 1
+  if is_ws_char(ch) = 1 | ch == '=' | ch == ';' | ch == '\' | ch == '/' | ch == '"' then return 1
+  return 0
+
+is_legacy_tail_boundary: procedure = .int
+  arg ch = .string
+  if ch == '' then return 1
+  if is_ws_char(ch) = 1 | ch == ';' | ch == '"' then return 1
+  return 0
+
+/* Exact port of `/(?:^|[\s=;\\/"])(?:python(?:\d+(?:\.\d+)*)?(?:\.exe)?)(?=[\s;"]|$)|\.py(?=[\s;"]|$)/i` */
+has_legacy_python_token: procedure = .int
+  arg raw_s = .string
+  low = lower(raw_s)
+  slen = length(low)
+  if slen < 3 then return 0
+
+  /* 1. Check `.py` followed by end or `[\s;"]` */
+  cur = 1
+  p = 0
+  tch = ''
+  do while cur <= slen
+    p = pos('.py', low, cur)
+    if p = 0 then leave
+    tch = ''
+    if p + 3 <= slen then tch = substr(low, p + 3, 1)
+    if is_legacy_tail_boundary(tch) = 1 then return 1
+    cur = p + 1
+  end
+
+  /* 2. Check `python(\d+(\.\d+)*)?(\.exe)?` with lead/tail boundaries */
+  cur = 1
+  lch = ''
+  idx = 0
+  valid_ver = 1
+  do while cur <= slen
+    p = pos('python', low, cur)
+    if p = 0 then leave
+    lch = ''
+    if p > 1 then lch = substr(low, p - 1, 1)
+    if is_legacy_lead_boundary(lch) = 1 then do
+      idx = p + 6
+      valid_ver = 1
+      if idx <= slen then do
+        if is_digit_char(substr(low, idx, 1)) = 1 then do
+          do while idx <= slen
+            if is_digit_char(substr(low, idx, 1)) = 0 then leave
+            idx = idx + 1
+          end
+          do while idx <= slen
+            if substr(low, idx, 1) \== '.' then leave
+            if idx + 1 > slen then do; valid_ver = 0; leave; end
+            if is_digit_char(substr(low, idx + 1, 1)) = 0 then do; valid_ver = 0; leave; end
+            idx = idx + 1
+            do while idx <= slen
+              if is_digit_char(substr(low, idx, 1)) = 0 then leave
+              idx = idx + 1
+            end
+          end
+        end
+      end
+      if valid_ver = 1 then do
+        if idx + 3 <= slen then do
+          if substr(low, idx, 4) == '.exe' then idx = idx + 4
+        end
+        tch = ''
+        if idx <= slen then tch = substr(low, idx, 1)
+        if is_legacy_tail_boundary(tch) = 1 then return 1
+      end
+    end
+    cur = p + 1
+  end
+  return 0
+
+is_deadline_lead_boundary: procedure = .int
+  arg ch = .string
+  if ch == '' then return 1
+  if is_ws_char(ch) = 1 | ch == ';' | ch == '\' | ch == '/' | ch == '"' | ch == "'" then return 1
+  return 0
+
+/* Exact port of `/(?:^|[\s;\\/"'])(?:g?timeout(?:\.exe)?["']?(?:\s|$)|--(?:timeout|max-time|stop-time)(?:[=\s"']|$)|-TimeoutSec\b|-D\w*TIMEOUT(?::\w+)?=["']?[1-9])/i` */
+has_deadline_token: procedure = .int
+  arg raw_s = .string
+  low = lower(raw_s)
+  slen = length(low)
+  if slen < 7 then return 0
+
+  /* 1. `g?timeout(?:\.exe)?["']?(?:\s|$)` */
+  cur = 1
+  p = 0
+  start_p = 0
+  lch = ''
+  idx = 0
+  ch = ''
+  do while cur <= slen
+    p = pos('timeout', low, cur)
+    if p = 0 then leave
+    start_p = p
+    if p > 1 then do
+      if substr(low, p - 1, 1) == 'g' then start_p = p - 1
+    end
+    lch = ''
+    if start_p > 1 then lch = substr(low, start_p - 1, 1)
+    if is_deadline_lead_boundary(lch) = 1 then do
+      idx = p + 7
+      if idx + 3 <= slen then do
+        if substr(low, idx, 4) == '.exe' then idx = idx + 4
+      end
+      if idx <= slen then do
+        ch = substr(low, idx, 1)
+        if ch == '"' | ch == "'" then idx = idx + 1
+      end
+      if idx > slen then return 1
+      if is_ws_char(substr(low, idx, 1)) = 1 then return 1
+    end
+    cur = p + 1
+  end
+
+  /* 2. `--(timeout|max-time|stop-time)([=\s"']|$)` */
+  flags = .string[]
+  flags[1] = '--timeout'
+  flags[2] = '--max-time'
+  flags[3] = '--stop-time'
+  fi = .int
+  fl = 0
+  do fi = 1 to 3
+    fl = length(flags[fi])
+    cur = 1
+    do while cur <= slen
+      p = pos(flags[fi], low, cur)
+      if p = 0 then leave
+      lch = ''
+      if p > 1 then lch = substr(low, p - 1, 1)
+      if is_deadline_lead_boundary(lch) = 1 then do
+        idx = p + fl
+        if idx > slen then return 1
+        ch = substr(low, idx, 1)
+        if ch == '=' | ch == '"' | ch == "'" | is_ws_char(ch) = 1 then return 1
+      end
+      cur = p + 1
+    end
+  end
+
+  /* 3. `-timeoutsec\b` */
+  cur = 1
+  do while cur <= slen
+    p = pos('-timeoutsec', low, cur)
+    if p = 0 then leave
+    lch = ''
+    if p > 1 then lch = substr(low, p - 1, 1)
+    if is_deadline_lead_boundary(lch) = 1 then do
+      idx = p + 11
+      if idx > slen then return 1
+      if is_word_char(substr(low, idx, 1)) = 0 then return 1
+    end
+    cur = p + 1
+  end
+
+  /* 4. `-d\w*timeout(?::\w+)?=["']?[1-9]` */
+  cur = 1
+  ok_t = 0
+  do while cur <= slen
+    p = pos('-d', low, cur)
+    if p = 0 then leave
+    lch = ''
+    if p > 1 then lch = substr(low, p - 1, 1)
+    if is_deadline_lead_boundary(lch) = 1 then do
+      idx = p + 2
+      do while idx <= slen
+        if is_word_char(substr(low, idx, 1)) = 0 then leave
+        idx = idx + 1
+      end
+      /* Word starting at p+2 ends at idx-1; check if it ends with `timeout` */
+      if idx - (p + 2) >= 7 then do
+        if substr(low, idx - 7, 7) == 'timeout' then do
+          ok_t = 1
+          if idx <= slen then do
+            if substr(low, idx, 1) == ':' then do
+              idx = idx + 1
+              if idx > slen then ok_t = 0
+              else if is_word_char(substr(low, idx, 1)) = 0 then ok_t = 0
+              else do
+                do while idx <= slen
+                  if is_word_char(substr(low, idx, 1)) = 0 then leave
+                  idx = idx + 1
+                end
+              end
+            end
+          end
+          if ok_t = 1 & idx <= slen then do
+            if substr(low, idx, 1) == '=' then do
+              idx = idx + 1
+              if idx <= slen then do
+                ch = substr(low, idx, 1)
+                if ch == '"' | ch == "'" then idx = idx + 1
+              end
+              if idx <= slen then do
+                ch = substr(low, idx, 1)
+                if verify(ch, '123456789') = 0 then return 1
+              end
+            end
+          end
+        end
+      end
+    end
+    cur = p + 1
+  end
+
+  return 0
+
+audit_runtime_lines: procedure = .int
+  arg ctest_doc = .rxjson..jsondocument, cmd_lines = .string[], expose out_test_count = .int, expose err_msg = .string
+  out_test_count = 0
+  err_msg = ''
+  if ctest_doc.valid() <> 1 then do
+    err_msg = 'invalid ctest --show-only=json-v1 output'
+    return 1
+  end
+  tnode = ctest_doc.find('tests')
+  if tnode <= 0 | ctest_doc.node_type(tnode) \== 'array' then do
+    err_msg = 'empty QA command inventory'
+    return 1
+  end
+  tchildren = .int[]
+  tcnt = ctest_doc.children(tnode, tchildren)
+  has_nonempty_cmd = 0
+  i = .int
+  do i = 1 to cmd_lines[0]
+    if strip(cmd_lines[i]) \== '' then do
+      has_nonempty_cmd = 1
+      leave
+    end
+  end
+  if tcnt = 0 | has_nonempty_cmd = 0 then do
+    err_msg = 'empty QA command inventory'
+    return 1
+  end
+
+  blocked = .string[]
+  tc = 0
+  tname = ''
+  ignored_n = 0
+  ignored_pn = 0
+  ignored_pv = 0
+  cnode = 0
+  cchildren = .int[]
+  ccnt = 0
+  j = .int
+  arg_s = ''
+  is_bad = 0
+  pnode = 0
+  pchildren = .int[]
+  pcnt = 0
+  pname = ''
+  pval_node = 0
+  pval_s = ''
+  pval_num = 0.0
+  do i = 1 to tcnt
+    tc = tchildren[i]
+    tname = ''
+    ignored_n = ctest_doc.node_string(ctest_doc.member(tc, 'name'), tname)
+    is_bad = 0
+
+    cnode = ctest_doc.member(tc, 'command')
+    if cnode > 0 & ctest_doc.node_type(cnode) == 'array' then do
+      ccnt = ctest_doc.children(cnode, cchildren)
+      do j = 1 to ccnt
+        arg_s = ''
+        if ctest_doc.node_string(cchildren[j], arg_s) = 0 then do
+          if has_legacy_python_token(arg_s) = 1 | has_deadline_token(arg_s) = 1 then do
+            is_bad = 1
+            leave
+          end
+        end
+      end
+    end
+
+    if is_bad = 0 then do
+      pnode = ctest_doc.member(tc, 'properties')
+      if pnode > 0 & ctest_doc.node_type(pnode) == 'array' then do
+        pcnt = ctest_doc.children(pnode, pchildren)
+        do j = 1 to pcnt
+          pname = ''
+          ignored_pn = ctest_doc.node_string(ctest_doc.member(pchildren[j], 'name'), pname)
+          if pname == 'TIMEOUT_AFTER_MATCH' then do
+            is_bad = 1
+            leave
+          end
+          if pname == 'TIMEOUT' then do
+            pval_node = ctest_doc.member(pchildren[j], 'value')
+            if pval_node > 0 then do
+              pval_s = ctest_doc.node_get(pval_node)
+              if datatype(pval_s, 'N') = 1 then do
+                pval_num = pval_s as .float
+                if pval_num > 0 then do
+                  is_bad = 1
+                  leave
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+
+    if is_bad = 1 then call arrayappend blocked, tname
+  end
+
+  if blocked[0] > 0 then do
+    joined_b = ''
+    do i = 1 to blocked[0]
+      if i = 1 then joined_b = blocked[i]
+      else joined_b = joined_b || ', ' || blocked[i]
+    end
+    err_msg = 'unsupported command or test deadline: ' || joined_b
+    return 1
+  end
+
+  do i = 1 to cmd_lines[0]
+    if has_legacy_python_token(cmd_lines[i]) = 1 then do
+      err_msg = 'unsupported interpreter at ninja -t commands line ' || i
+      return 1
+    end
+  end
+  do i = 1 to cmd_lines[0]
+    if has_deadline_token(cmd_lines[i]) = 1 then do
+      err_msg = 'elapsed deadline at ninja -t commands line ' || i
+      return 1
+    end
+  end
+
+  out_test_count = tcnt
+  return 0
+
+check_runtime_audit: procedure = .int
+  arg build_dir = .string, in_targets = .string[], expose err_msg = .string
+  err_msg = ''
+  targets = .string[]
+  i = .int
+  if in_targets[0] > 0 then do
+    do i = 1 to in_targets[0]; targets[i] = in_targets[i]; end
+  end
+  else do
+    targets[1] = 'stage-product'
+    targets[2] = 'qa-smoke'
+  end
+
+  cargs = .string[]
+  cargs[1] = '--test-dir'; cargs[2] = build_dir; cargs[3] = '--show-only=json-v1'
+  cout = ''; cerr = ''
+  if qa_common..run_tool_capture('ctest', cargs, cout, cerr) <> 0 then do
+    err_msg = 'ctest --show-only=json-v1 failed: ' || strip(cerr)
+    return 1
+  end
+  cdoc = .rxjson..jsondocument(cout)
+
+  nargs = .string[]
+  nargs[1] = '-C'; nargs[2] = build_dir; nargs[3] = '-t'; nargs[4] = 'commands'
+  do i = 1 to targets[0]
+    nargs[4 + i] = targets[i]
+  end
+  cmd_lines = .string[]
+  nerr = ''
+  if qa_common..run_tool_capture_lines('ninja', nargs, cmd_lines, nerr) <> 0 then do
+    err_msg = 'ninja -t commands failed: ' || strip(nerr)
+    return 1
+  end
+
+  tcnt = 0
+  if audit_runtime_lines(cdoc, cmd_lines, tcnt, err_msg) <> 0 then return 1
+
+  joined_t = ''
+  do i = 1 to targets[0]
+    if i = 1 then joined_t = targets[i]
+    else joined_t = joined_t || ', ' || targets[i]
+  end
+  say 'Checked ' || tcnt || ' CTest registrations and build commands for ' || joined_t
+  return 0
+
+/* Port of `compilerRoots(command)` in `scripts/qa-compiler-inputs.cjs` */
+has_standalone_flag: procedure = .int
+  arg args_s = .string, flag_s = .string, require_trailing_ws = .int
+  alen = length(args_s)
+  flen = length(flag_s)
+  cur = 1
+  p = 0
+  l_ok = 0
+  r_ok = 0
+  do while cur <= alen
+    p = pos(flag_s, args_s, cur)
+    if p = 0 then leave
+    l_ok = (p = 1)
+    if p > 1 then l_ok = is_ws_char(substr(args_s, p - 1, 1))
+    if l_ok = 1 then do
+      if p + flen > alen then r_ok = (require_trailing_ws = 0)
+      else r_ok = is_ws_char(substr(args_s, p + flen, 1))
+      if r_ok = 1 then return 1
+    end
+    cur = p + 1
+  end
+  return 0
+
+extract_compiler_roots: procedure = .int
+  arg cmd_raw = .string, expose call_s = .int[], expose call_c = .int[], expose roots_pool = .string[]
+  call_s = .int[]
+  call_c = .int[]
+  call arraydrop roots_pool
+
+  norm = changestr('\', changestr('\;', cmd_raw, ';'), '/')
+  nlen = length(norm)
+  cur = 1
+  sep_p = 0
+  part = ''
+  low_p = ''
+  r_pos = 0
+  after_idx = 0
+  plen = 0
+  args_s = ''
+  call_cnt = 0
+  toks = .string[]
+  tcnt = 0
+  ti = .int
+  ival = ''
+  sc_cur = 1
+  ilen = 0
+  sc_p = 0
+  seg = ''
+  added = 0
+
+  do while cur <= nlen
+    sep_p = pos(' && ', norm, cur)
+    if sep_p = 0 then do
+      part = substr(norm, cur)
+      cur = nlen + 1
+    end
+    else do
+      part = substr(norm, cur, sep_p - cur)
+      cur = sep_p + 4
+    end
+
+    low_p = lower(part)
+    plen = length(part)
+    r_pos = pos('/bin/rxc', low_p)
+    do while r_pos > 0
+      after_idx = r_pos + 8
+      if after_idx + 3 <= plen then do
+        if substr(low_p, after_idx, 4) == '.exe' then after_idx = after_idx + 4
+      end
+      if after_idx <= plen then do
+        if substr(part, after_idx, 1) == '"' then after_idx = after_idx + 1
+      end
+      if after_idx <= plen then do
+        if is_ws_char(substr(part, after_idx, 1)) = 1 then do
+          args_s = strip(substr(part, after_idx + 1))
+          if args_s \== '' & has_standalone_flag(args_s, '-o', 1) = 1 & has_standalone_flag(args_s, '-x', 0) = 0 then do
+            call_cnt = call_cnt + 1
+            call_s[call_cnt] = roots_pool[0] + 1
+            added = 0
+            tcnt = qa_actions..tokenize_cmd(args_s, toks)
+            ti = 1
+            do while ti < tcnt
+              if toks[ti] == '-i' then do
+                ival = changestr('"', toks[ti + 1], '')
+                ilen = length(ival)
+                sc_cur = 1
+                do while sc_cur <= ilen
+                  sc_p = pos(';', ival, sc_cur)
+                  if sc_p = 0 then do
+                    seg = substr(ival, sc_cur)
+                    sc_cur = ilen + 1
+                  end
+                  else do
+                    seg = substr(ival, sc_cur, sc_p - sc_cur)
+                    sc_cur = sc_p + 1
+                  end
+                  if seg \== '' then do
+                    call arrayappend roots_pool, seg
+                    added = added + 1
+                  end
+                end
+                ti = ti + 2
+                iterate
+              end
+              ti = ti + 1
+            end
+            call_c[call_cnt] = added
+          end
+          leave
+        end
+      end
+      r_pos = pos('/bin/rxc', low_p, r_pos + 1)
+    end
+  end
+  return call_cnt
+
+normalize_graph_label: procedure = .string
+  arg raw_name = .string
+  if rxfs..windows() = 1 then return lower(qa_common..norm_path(raw_name))
+  return raw_name
+
+build_sorted_str_map: procedure
+  arg keys = .string[], vals = .string[], expose map_k = .string[], expose map_v = .string[]
+  call arraydrop map_k
+  call arraydrop map_v
+  n = keys[0]
+  if n = 0 then return
+  tab = '09'x
+  packed = .string[]
+  i = .int
+  do i = 1 to n
+    packed[i] = keys[i] || tab || i
+  end
+  call arraysort packed
+  p = 0
+  k = ''
+  orig_idx = 0
+  out_n = 0
+  do i = 1 to n
+    p = pos(tab, packed[i])
+    k = left(packed[i], p - 1)
+    orig_idx = substr(packed[i], p + 1) as .int
+    if out_n > 0 then do
+      if map_k[out_n] == k then do
+        map_v[out_n] = vals[orig_idx]
+        iterate
+      end
+    end
+    out_n = out_n + 1
+    map_k[out_n] = k
+    map_v[out_n] = vals[orig_idx]
+  end
+  return
+
+map_lookup_str: procedure = .string
+  arg expose map_k = .string[], expose map_v = .string[], target = .string
+  lo = 1
+  hi = map_k[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = map_k[mid]
+    if mv == target then return map_v[mid]
+    is_lt = 0
+    assembler slt is_lt,mv,target
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  return ''
+
+build_parent_adj: procedure
+  arg edge_to = .string[], edge_from = .string[], ,
+      expose adj_k = .string[], expose adj_s = .int[], expose adj_c = .int[], expose adj_pool = .string[]
+  call arraydrop adj_k
+  adj_s = .int[]
+  adj_c = .int[]
+  call arraydrop adj_pool
+  n = edge_to[0]
+  if n = 0 then return
+  tab = '09'x
+  packed = .string[]
+  i = .int
+  do i = 1 to n
+    packed[i] = edge_to[i] || tab || edge_from[i]
+  end
+  call arraysort packed
+  p = 0
+  tk = ''
+  fk = ''
+  cur_idx = 0
+  prev_fk = ''
+  do i = 1 to n
+    p = pos(tab, packed[i])
+    tk = left(packed[i], p - 1)
+    fk = substr(packed[i], p + 1)
+    if cur_idx = 0 | adj_k[cur_idx] \== tk then do
+      cur_idx = cur_idx + 1
+      adj_k[cur_idx] = tk
+      adj_s[cur_idx] = adj_pool[0] + 1
+      adj_c[cur_idx] = 1
+      call arrayappend adj_pool, fk
+      prev_fk = fk
+    end
+    else if fk \== prev_fk then do
+      adj_c[cur_idx] = adj_c[cur_idx] + 1
+      call arrayappend adj_pool, fk
+      prev_fk = fk
+    end
+  end
+  return
+
+lookup_adj_idx: procedure = .int
+  arg expose adj_k = .string[], target = .string
+  lo = 1
+  hi = adj_k[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = adj_k[mid]
+    if mv == target then return mid
+    is_lt = 0
+    assembler slt is_lt,mv,target
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  return 0
+
+build_sorted_int_map_local: procedure
+  arg keys = .string[], vals = .int[], expose map_k = .string[], expose map_v = .int[]
+  call arraydrop map_k
+  map_v = .int[]
+  n = keys[0]
+  if n = 0 then return
+  tab = '09'x
+  packed = .string[]
+  i = .int
+  do i = 1 to n
+    packed[i] = keys[i] || tab || i
+  end
+  call arraysort packed
+  p = 0
+  k = ''
+  orig_idx = 0
+  out_n = 0
+  do i = 1 to n
+    p = pos(tab, packed[i])
+    k = left(packed[i], p - 1)
+    orig_idx = substr(packed[i], p + 1) as .int
+    if out_n > 0 then do
+      if map_k[out_n] == k then do
+        map_v[out_n] = vals[orig_idx]
+        iterate
+      end
+    end
+    out_n = out_n + 1
+    map_k[out_n] = k
+    map_v[out_n] = vals[orig_idx]
+  end
+  return
+
+map_lookup_int_local: procedure = .int
+  arg expose map_k = .string[], expose map_v = .int[], target = .string
+  lo = 1
+  hi = map_k[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = map_k[mid]
+    if mv == target then return map_v[mid]
+    is_lt = 0
+    assembler slt is_lt,mv,target
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  return 0
+
+check_loaded_compiler_inputs: procedure = .int
+  arg build_dir = .string, build_abs = .string, ,
+      expose e_main = .string[], expose e_rule = .string[], expose e_cmd = .string[], ,
+      expose e_is = .int[], expose e_ic = .int[], expose p_ins = .string[], ,
+      expose e_ors = .int[], expose e_orc = .int[], expose p_ords = .string[], ,
+      expose om_k = .string[], expose om_v = .int[], ,
+      expose pm_k = .string[], expose pm_v = .int[], expose ps = .int[], expose pc = .int[], expose p_ph = .string[], ,
+      expose err_msg = .string
+  err_msg = ''
+  build_norm = qa_actions..norm_any_path(build_dir)
+  has_raw_abs = qa_actions..is_abs_any(build_norm)
+
+  cons_eidx = .int[]
+  cons_targets = .string[]
+  cons_call_s = .int[]
+  cons_call_c = .int[]
+  all_call_rs = .int[]
+  all_call_rc = .int[]
+  all_roots = .string[]
+  total_calls = 0
+
+  e_cnt = e_main[0]
+  p_cnt = ps[0]
+  i = .int
+  cs = .int[]; cc = .int[]; rpool = .string[]
+  ccnt = 0
+  t_idx = 0
+  k = .int; m = .int
+  r_val = ''; rel_r = ''; rel_alt = ''
+  added_r = 0
+
+  do i = 1 to e_cnt
+    if e_rule[i] \== 'CUSTOM_COMMAND' then iterate
+    ccnt = extract_compiler_roots(e_cmd[i], cs, cc, rpool)
+    if ccnt <= 0 then iterate
+
+    t_idx = cons_targets[0] + 1
+    cons_eidx[t_idx] = i
+    cons_targets[t_idx] = e_main[i]
+    cons_call_s[t_idx] = total_calls + 1
+    cons_call_c[t_idx] = 0
+
+    do k = 1 to ccnt
+      total_calls = total_calls + 1
+      cons_call_c[t_idx] = cons_call_c[t_idx] + 1
+      all_call_rs[total_calls] = all_roots[0] + 1
+      added_r = 0
+      do m = 1 to cc[k]
+        r_val = rpool[cs[k] + m - 1]
+        if qa_actions..is_abs_any(r_val) = 1 then do
+          rel_r = qa_actions..rel_to_build(build_abs, r_val)
+          if left(rel_r, 3) == '../' & has_raw_abs = 1 then do
+            rel_alt = qa_actions..rel_to_build(build_norm, r_val)
+            if left(rel_alt, 3) \== '../' then rel_r = rel_alt
+          end
+          call arrayappend all_roots, rel_r
+          added_r = added_r + 1
+        end
+      end
+      all_call_rc[total_calls] = added_r
+    end
+  end
+
+  if total_calls = 0 then do
+    err_msg = 'No exit-enabled compiler rules found in the core build'
+    return 1
+  end
+
+  is_win = rxfs..windows()
+  norm_ok = .string[]; norm_ov = .int[]
+  norm_pk = .string[]; norm_pv = .int[]
+  if is_win = 1 then do
+    raw_nok = .string[]; raw_nov = .int[]
+    do i = 1 to om_k[0]
+      raw_nok[i] = normalize_graph_label(om_k[i])
+      raw_nov[i] = om_v[i]
+    end
+    call build_sorted_int_map_local raw_nok, raw_nov, norm_ok, norm_ov
+
+    raw_npk = .string[]; raw_npv = .int[]
+    do i = 1 to pm_k[0]
+      raw_npk[i] = normalize_graph_label(pm_k[i])
+      raw_npv[i] = pm_v[i]
+    end
+    call build_sorted_int_map_local raw_npk, raw_npv, norm_pk, norm_pv
+  end
+  else do
+    norm_ok = om_k
+    norm_ov = om_v
+    norm_pk = pm_k
+    norm_pv = pm_v
+  end
+
+  rt_names = .string[]
+  rt_names[1] = 'library.rxbin'
+  rt_names[2] = 'rxcexits.rxbin'
+
+  raw_leaf = .string[]
+  rti = .int
+  joined_rt = ''
+  n_rt = ''
+  do i = 1 to all_roots[0]
+    do rti = 1 to 2
+      joined_rt = qa_common..join_path(all_roots[i], rt_names[rti])
+      if all_roots[i] == '.' | all_roots[i] == '' then joined_rt = rt_names[rti]
+      n_rt = normalize_graph_label(joined_rt)
+      if map_lookup_int_local(norm_ok, norm_ov, n_rt) = 0 & map_lookup_int_local(norm_pk, norm_pv, n_rt) = 0 then do
+        call arrayappend raw_leaf, n_rt
+      end
+    end
+  end
+  leaf_k = .string[]
+  l_cnt = 0
+  if raw_leaf[0] > 0 then do
+    call arraysort raw_leaf
+    do i = 1 to raw_leaf[0]
+      if l_cnt = 0 | leaf_k[l_cnt] \== raw_leaf[i] then do
+        l_cnt = l_cnt + 1
+        leaf_k[l_cnt] = raw_leaf[i]
+      end
+    end
+  end
+
+  v_cnt = e_cnt + p_cnt + l_cnt
+  adj_ready = .int[]; adj_s = .int[]; adj_c = .int[]; adj_pool = .int[]
+  seen_epoch = .int[]
+  wanted_epoch = .int[]
+  do i = 1 to v_cnt
+    adj_ready[i] = 0
+    adj_s[i] = 0
+    adj_c[i] = 0
+    seen_epoch[i] = 0
+    wanted_epoch[i] = 0
+  end
+
+  pool_top = 0
+  c_here = 0
+  dep_n = ''
+  oe = 0; op = 0; ol = 0; pid = 0
+  p_idx = 0
+
+  errors = .string[]
+  bi = .int
+  out_id = 0
+  ci = .int
+  call_idx = 0
+  ri = .int
+  r_path = ''
+  lid = 0
+  rem_wanted = 0
+  pending = .int[]
+  top = 0
+  cur_id = 0
+  s_off = 0
+  c_len = 0
+  satisfied = 0
+  roots_str = ''
+
+  do bi = 1 to cons_targets[0]
+    out_id = cons_eidx[bi]
+    rem_wanted = 0
+    do ci = 1 to cons_call_c[bi]
+      call_idx = cons_call_s[bi] + ci - 1
+      do ri = 1 to all_call_rc[call_idx]
+        r_path = all_roots[all_call_rs[call_idx] + ri - 1]
+        do rti = 1 to 2
+          joined_rt = qa_common..join_path(r_path, rt_names[rti])
+          if r_path == '.' | r_path == '' then joined_rt = rt_names[rti]
+          n_rt = normalize_graph_label(joined_rt)
+          lid = map_lookup_int_local(norm_ok, norm_ov, n_rt)
+          if lid = 0 then do
+            op = map_lookup_int_local(norm_pk, norm_pv, n_rt)
+            if op > 0 then lid = e_cnt + op
+            else if l_cnt > 0 then do
+              ol = lookup_adj_idx(leaf_k, n_rt)
+              if ol > 0 then lid = e_cnt + p_cnt + ol
+            end
+          end
+          if lid > 0 & wanted_epoch[lid] <> bi then do
+            wanted_epoch[lid] = bi
+            rem_wanted = rem_wanted + 1
+          end
+        end
+      end
+    end
+
+    pending[1] = out_id
+    seen_epoch[out_id] = bi
+    if wanted_epoch[out_id] = bi then do
+      wanted_epoch[out_id] = 0
+      rem_wanted = rem_wanted - 1
+    end
+    top = 1
+    do while top > 0 & rem_wanted > 0
+      cur_id = pending[top]
+      top = top - 1
+      if adj_ready[cur_id] = 0 then do
+        adj_ready[cur_id] = 1
+        adj_s[cur_id] = pool_top + 1
+        c_here = 0
+        if cur_id <= e_cnt then do
+          do k = 1 to e_ic[cur_id]
+            dep_n = normalize_graph_label(p_ins[e_is[cur_id] + k - 1])
+            oe = map_lookup_int_local(norm_ok, norm_ov, dep_n)
+            if oe > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = oe; c_here = c_here + 1; end
+            op = map_lookup_int_local(norm_pk, norm_pv, dep_n)
+            if op > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + op; c_here = c_here + 1; end
+            if oe = 0 & op = 0 & l_cnt > 0 then do
+              ol = lookup_adj_idx(leaf_k, dep_n)
+              if ol > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + p_cnt + ol; c_here = c_here + 1; end
+            end
+          end
+          do k = 1 to e_orc[cur_id]
+            dep_n = normalize_graph_label(p_ords[e_ors[cur_id] + k - 1])
+            oe = map_lookup_int_local(norm_ok, norm_ov, dep_n)
+            if oe > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = oe; c_here = c_here + 1; end
+            op = map_lookup_int_local(norm_pk, norm_pv, dep_n)
+            if op > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + op; c_here = c_here + 1; end
+            if oe = 0 & op = 0 & l_cnt > 0 then do
+              ol = lookup_adj_idx(leaf_k, dep_n)
+              if ol > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + p_cnt + ol; c_here = c_here + 1; end
+            end
+          end
+        end
+        else if cur_id <= e_cnt + p_cnt then do
+          p_idx = cur_id - e_cnt
+          do k = 1 to pc[p_idx]
+            dep_n = normalize_graph_label(p_ph[ps[p_idx] + k - 1])
+            oe = map_lookup_int_local(norm_ok, norm_ov, dep_n)
+            if oe > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = oe; c_here = c_here + 1; end
+            op = map_lookup_int_local(norm_pk, norm_pv, dep_n)
+            if op > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + op; c_here = c_here + 1; end
+            if oe = 0 & op = 0 & l_cnt > 0 then do
+              ol = lookup_adj_idx(leaf_k, dep_n)
+              if ol > 0 then do; pool_top = pool_top + 1; adj_pool[pool_top] = e_cnt + p_cnt + ol; c_here = c_here + 1; end
+            end
+          end
+        end
+        adj_c[cur_id] = c_here
+      end
+
+      c_len = adj_c[cur_id]
+      if c_len > 0 then do
+        s_off = adj_s[cur_id]
+        do k = 0 to c_len - 1
+          pid = adj_pool[s_off + k]
+          if pid > 0 & seen_epoch[pid] <> bi then do
+            seen_epoch[pid] = bi
+            if wanted_epoch[pid] = bi then do
+              wanted_epoch[pid] = 0
+              rem_wanted = rem_wanted - 1
+            end
+            top = top + 1
+            pending[top] = pid
+          end
+        end
+      end
+    end
+
+    do ci = 1 to cons_call_c[bi]
+      call_idx = cons_call_s[bi] + ci - 1
+      do rti = 1 to 2
+        satisfied = 0
+        roots_str = ''
+        do ri = 1 to all_call_rc[call_idx]
+          r_path = all_roots[all_call_rs[call_idx] + ri - 1]
+          if ri = 1 then roots_str = r_path
+          else roots_str = roots_str || ', ' || r_path
+          joined_rt = qa_common..join_path(r_path, rt_names[rti])
+          if r_path == '.' | r_path == '' then joined_rt = rt_names[rti]
+          n_rt = normalize_graph_label(joined_rt)
+          lid = map_lookup_int_local(norm_ok, norm_ov, n_rt)
+          if lid = 0 then do
+            op = map_lookup_int_local(norm_pk, norm_pv, n_rt)
+            if op > 0 then lid = e_cnt + op
+            else if l_cnt > 0 then do
+              ol = lookup_adj_idx(leaf_k, n_rt)
+              if ol > 0 then lid = e_cnt + p_cnt + ol
+            end
+          end
+          if lid > 0 & seen_epoch[lid] = bi then satisfied = 1
+        end
+        if satisfied = 0 then do
+          call arrayappend errors, (cons_targets[bi] || ': no dependency on ' || rt_names[rti] || ' in -i roots ' || roots_str)
+        end
+      end
+    end
+  end
+
+  if errors[0] > 0 then do
+    nl = '0a'x
+    err_msg = errors[0] || ' missing inputs in ' || total_calls || ' compiler invocations'
+    do i = 1 to errors[0]
+      err_msg = err_msg || nl || errors[i]
+    end
+    return 1
+  end
+
+  say 'Verified library and exit dependencies for ' || total_calls || ' compiler invocations in ' || cons_targets[0] || ' rules'
+  return 0
+
+check_compiler_inputs: procedure = .int
+  arg build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  build_abs = qa_actions..norm_any_path(rxfs..abspath(build_dir))
+  g_lines = .string[]; g_sha = ''
+  e_main = .string[]; e_rule = .string[]; e_cmd = .string[]; e_recipe = .string[]
+  e_decl = .string[]; e_ord_only = .string[]
+  e_ls = .int[]; e_le = .int[]
+  e_os = .int[]; e_oc = .int[]; p_outs = .string[]
+  e_is = .int[]; e_ic = .int[]; p_ins = .string[]
+  e_ors = .int[]; e_orc = .int[]; p_ords = .string[]
+  om_k = .string[]; om_v = .int[]
+  pm_k = .string[]; pm_v = .int[]; ps = .int[]; pc = .int[]; p_ph = .string[]
+  hm_k = .string[]; hm_v = .int[]; hs = .int[]; hc = .int[]; p_hdrs = .string[]
+  if qa_actions..load_ninja_graph(build_abs, g_lines, g_sha, e_main, e_rule, e_cmd, e_recipe, e_decl, e_ord_only, ,
+     e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, e_ors, e_orc, p_ords, ,
+     om_k, om_v, pm_k, pm_v, ps, pc, p_ph, hm_k, hm_v, hs, hc, p_hdrs, err_msg) <> 0 then return 1
+  return check_loaded_compiler_inputs(build_dir, build_abs, e_main, e_rule, e_cmd, ,
+     e_is, e_ic, p_ins, e_ors, e_orc, p_ords, om_k, om_v, pm_k, pm_v, ps, pc, p_ph, err_msg)
+
+split_hook_and_and: procedure
+  arg text = .string, expose out_segs = .string[]
+  call arraydrop out_segs
+  tlen = length(text)
+  quoted = 0
+  cur = ''
+  i = 1
+  ch = ''; pch = ''; nch = ''
+  prev_ws = 0; next_ws = 0
+  do while i <= tlen
+    ch = substr(text, i, 1)
+    if ch == '"' then do
+      quoted = 1 - quoted
+      cur = cur || ch
+      i = i + 1
+      iterate
+    end
+    if quoted = 0 & ch == '&' & i + 1 <= tlen then do
+      if substr(text, i + 1, 1) == '&' then do
+        prev_ws = (i = 1)
+        if i > 1 then do
+          pch = substr(text, i - 1, 1)
+          if pch == ' ' | pch == '09'x then prev_ws = 1
+        end
+        next_ws = 0
+        if i + 2 <= tlen then do
+          nch = substr(text, i + 2, 1)
+          if nch == ' ' | nch == '09'x then next_ws = 1
+        end
+        if prev_ws = 1 & next_ws = 1 then do
+          if strip(cur) \== '' then call arrayappend out_segs, strip(cur)
+          cur = ''
+          i = i + 2
+          iterate
+        end
+      end
+    end
+    cur = cur || ch
+    i = i + 1
+  end
+  if strip(cur) \== '' then call arrayappend out_segs, strip(cur)
+  return
+
+/* Exact port of `checkSideEffects(build, g)` in `scripts/qa-preflight.cjs` */
+check_loaded_side_effects: procedure = .int
+  arg build_p = .string, expose g_lines = .string[], expose e_main = .string[], expose e_rule = .string[], expose e_cmd = .string[], ,
+      expose e_lstart = .int[], expose e_lend = .int[], expose e_out_s = .int[], expose e_out_c = .int[], expose pool_outs = .string[], ,
+      expose e_in_s = .int[], expose e_in_c = .int[], expose pool_ins = .string[], expose err_msg = .string
+  err_msg = ''
+  errors = .string[]
+  ci = (rxfs..windows() = 1 | qa_actions..is_windows_drive_path(qa_common..to_slash(build_p)) = 1)
+
+  hooks = .string[]
+  hooks[1] = 'PRE_BUILD'; hooks[2] = 'PRE_LINK'; hooks[3] = 'POST_BUILD'
+
+  e = .int
+  k = .int
+  outs = .string[]
+  e_errs = .string[]
+  r = ''
+  main_rel = ''
+  decl = .string[]
+  hi = .int
+  htxt = ''
+  cwd = ''
+  segs = .string[]
+  si = .int
+  toks = .string[]
+  tcnt = 0
+  d_arg = ''
+  dst = ''; dst_can = ''; src_can = ''
+  is_lemon = 0
+  has_link_inp = 0
+
+  do e = 1 to e_main[0]
+    r = e_rule[e]
+    call arraydrop outs
+    do k = 1 to e_out_c[e]
+      outs[k] = pool_outs[e_out_s[e] + k - 1]
+    end
+    if qa_actions..is_native_rule(r) = 1 then do
+      call qa_actions..side_effect_errors build_p, e_main[e], r, e_cmd[e], outs, g_lines, e_lstart[e], e_lend[e], e_errs
+      do k = 1 to e_errs[0]
+        call arrayappend errors, e_errs[k]
+      end
+      iterate
+    end
+    if pos('_EXECUTABLE_LINKER__', r) = 0 & pos('_MODULE_LIBRARY_LINKER__', r) = 0 & pos('_SHARED_LIBRARY_LINKER__', r) = 0 then iterate
+
+    main_rel = qa_actions..canon_any_path(qa_actions..rel_to_build(build_p, e_main[e]), ci)
+    call arraydrop decl
+    do k = 1 to outs[0]
+      call arrayappend decl, qa_actions..canon_any_path(qa_actions..rel_to_build(build_p, outs[k]), ci)
+    end
+
+    do hi = 1 to 3
+      htxt = qa_actions..edge_binding(g_lines, e_lstart[e], e_lend[e], hooks[hi])
+      if qa_actions..is_noop_hook(htxt) = 1 then iterate
+      cwd = qa_actions..norm_any_path(build_p)
+      call split_hook_and_and qa_actions..unwrap_cmd(htxt), segs
+      do si = 1 to segs[0]
+        if qa_actions..is_noop_hook(segs[si]) = 1 then iterate
+        tcnt = qa_actions..tokenize_cmd(segs[si], toks)
+        if tcnt <= 0 then do
+          call arrayappend errors, ('malformed ' || hooks[hi] || ' command on ' || e_main[e])
+          iterate
+        end
+        if lower(toks[1]) == 'cd' then do
+          if tcnt >= 3 & lower(toks[2]) == '/d' then d_arg = toks[3]
+          else if tcnt >= 2 then d_arg = toks[2]
+          else d_arg = ''
+          if d_arg \== '' & d_arg \== '.' then cwd = qa_actions..join_any_path(cwd, d_arg)
+          iterate
+        end
+        if qa_actions..tool_base_name(toks[1]) == 'cmake' & tcnt >= 5 then do
+          if toks[2] == '-E' & (toks[3] == 'copy_if_different' | toks[3] == 'copy') then do
+            dst = qa_actions..rel_to_build(build_p, qa_actions..join_any_path(cwd, toks[tcnt]))
+            dst_can = qa_actions..canon_any_path(dst, ci)
+            src_can = qa_actions..canon_any_path(qa_actions..join_any_path(cwd, toks[4]), ci)
+            has_link_inp = 0
+            do k = 1 to e_in_c[e]
+              if qa_actions..canon_any_path(qa_actions..join_any_path(build_p, pool_ins[e_in_s[e] + k - 1]), ci) == src_can then do
+                has_link_inp = 1
+                leave
+              end
+            end
+            is_lemon = (dst_can == 'third_party/lemon/lempar.c' & ,
+                        (main_rel == 'third_party/lemon/lemon' | main_rel == 'third_party/lemon/lemon.exe') & ,
+                        tcnt = 5 & right(src_can, 27) == '/third_party/lemon/lempar.c' & has_link_inp = 1)
+            if qa_actions..is_output_rel(dst) = 1 & is_lemon = 0 & qa_common..array_contains(decl, dst_can) = 0 then do
+              call arrayappend errors, ('undeclared ' || hooks[hi] || ' copy output ' || dst || ' on ' || e_main[e])
+            end
+          end
+        end
+      end
+    end
+  end
+
+  if errors[0] > 0 then do
+    nl = '0a'x
+    err_msg = errors[0] || ' undeclared or unverified build side effects:'
+    do e = 1 to errors[0]
+      err_msg = err_msg || nl || errors[e]
+    end
+    return 1
+  end
+  return 0
+
+check_side_effects: procedure = .int
+  arg build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  build_abs = qa_actions..norm_any_path(rxfs..abspath(build_dir))
+
+  g_lines = .string[]; g_sha = ''
+  e_main = .string[]; e_rule = .string[]; e_cmd = .string[]; e_recipe = .string[]
+  e_decl = .string[]; e_ord_only = .string[]
+  e_ls = .int[]; e_le = .int[]
+  e_os = .int[]; e_oc = .int[]; p_outs = .string[]
+  e_is = .int[]; e_ic = .int[]; p_ins = .string[]
+  e_ors = .int[]; e_orc = .int[]; p_ords = .string[]
+  om_k = .string[]; om_v = .int[]
+  pm_k = .string[]; pm_v = .int[]; ps = .int[]; pc = .int[]; p_ph = .string[]
+  hm_k = .string[]; hm_v = .int[]; hs = .int[]; hc = .int[]; p_hdrs = .string[]
+
+  if qa_actions..load_ninja_graph(build_abs, g_lines, g_sha, e_main, e_rule, e_cmd, e_recipe, e_decl, e_ord_only, ,
+     e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, e_ors, e_orc, p_ords, ,
+     om_k, om_v, pm_k, pm_v, ps, pc, p_ph, hm_k, hm_v, hs, hc, p_hdrs, err_msg) <> 0 then return 1
+
+  return check_loaded_side_effects(build_abs, g_lines, e_main, e_rule, e_cmd, e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, err_msg)
+
+check_prerequisites: procedure = .int
+  arg repo_root = .string, expose err_msg = .string
+  err_msg = ''
+  vargs = .string[]
+  vargs[1] = '--version'
+  vout = ''; verr = ''
+  if qa_common..run_tool_capture('cmake', vargs, vout, verr) <> 0 then do
+    err_msg = 'Preflight requires `cmake` on PATH'
+    return 1
+  end
+  if qa_common..run_tool_capture('ninja', vargs, vout, verr) <> 0 then do
+    err_msg = 'Preflight requires `ninja` on PATH'
+    return 1
+  end
+
+  reqs = .string[]
+  reqs[1] = 'VERSION'
+  reqs[2] = 'CMakeLists.txt'
+  reqs[3] = 'cmake/CrexxRxasCatalog.cmake'
+  reqs[4] = 'cmake/CrexxBuildStages.cmake'
+  reqs[5] = 'cmake/CrexxQaFixtures.cmake'
+  reqs[6] = 'cmake/CrexxQaPortable.cmake'
+  reqs[7] = 'cmake/CrexxTestModes.cmake'
+  reqs[8] = 'rxpa/RXPluginFunction.cmake'
+  reqs[9] = 'rxpa/CMakeLists.txt'
+  reqs[10] = 'compiler/CMakeLists.txt'
+  reqs[11] = 'compiler/exits/CMakeLists.txt'
+  reqs[12] = 'interpreter/CMakeLists.txt'
+  reqs[13] = 'driver/CMakeLists.txt'
+  reqs[14] = 'third_party/lemon/CMakeLists.txt'
+  reqs[15] = 'third_party/re2c/CMakeLists.txt'
+  reqs[16] = 'third_party/avl_tree/CMakeLists.txt'
+  reqs[17] = 'third_party/utf8/utf.h'
+
+  miss = ''
+  i = .int
+  do i = 1 to 17
+    if rxfs..isfile(qa_common..join_path(repo_root, reqs[i])) <> 1 then do
+      if miss == '' then miss = reqs[i]
+      else miss = miss || ', ' || reqs[i]
+    end
+  end
+  if miss \== '' then do
+    err_msg = 'Preflight missing required local checkout inputs: ' || miss
+    return 1
+  end
+  return 0
+
+audit_build_graph: procedure = .int
+  arg repo_root = .string, build_dir = .string, targets = .string[], ,
+      skip_pkg = .int, skip_rt = .int, skip_comp = .int, host_arg = .string, expose err_msg = .string
+  err_msg = ''
+  resolved = qa_actions..norm_any_path(rxfs..abspath(build_dir))
+  host = strip(host_arg)
+  if host == '' then host = qa_common..detect_local_profile()
+
+  if skip_rt = 0 then do
+    if check_runtime_audit(resolved, targets, err_msg) <> 0 then return 1
+  end
+
+  g_lines = .string[]; g_sha = ''
+  e_main = .string[]; e_rule = .string[]; e_cmd = .string[]; e_recipe = .string[]
+  e_decl = .string[]; e_ord_only = .string[]
+  e_ls = .int[]; e_le = .int[]
+  e_os = .int[]; e_oc = .int[]; p_outs = .string[]
+  e_is = .int[]; e_ic = .int[]; p_ins = .string[]
+  e_ors = .int[]; e_orc = .int[]; p_ords = .string[]
+  om_k = .string[]; om_v = .int[]
+  pm_k = .string[]; pm_v = .int[]; ps = .int[]; pc = .int[]; p_ph = .string[]
+  hm_k = .string[]; hm_v = .int[]; hs = .int[]; hc = .int[]; p_hdrs = .string[]
+
+  if qa_actions..load_ninja_graph(resolved, g_lines, g_sha, e_main, e_rule, e_cmd, e_recipe, e_decl, e_ord_only, ,
+     e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, e_ors, e_orc, p_ords, ,
+     om_k, om_v, pm_k, pm_v, ps, pc, p_ph, hm_k, hm_v, hs, hc, p_hdrs, err_msg) <> 0 then return 1
+
+  if skip_comp = 0 then do
+    if check_loaded_compiler_inputs(build_dir, resolved, e_main, e_rule, e_cmd, ,
+       e_is, e_ic, p_ins, e_ors, e_orc, p_ords, om_k, om_v, pm_k, pm_v, ps, pc, p_ph, err_msg) <> 0 then return 1
+  end
+
+  if check_loaded_side_effects(resolved, g_lines, e_main, e_rule, e_cmd, e_ls, e_le, e_os, e_oc, p_outs, e_is, e_ic, p_ins, err_msg) <> 0 then return 1
+
+  empty_doc = .rxjson..jsondocument('{}')
+  alines = .string[]
+  if skip_pkg = 0 then do
+    if qa_audit_inputs..audit_loaded_graph(repo_root, resolved, host, 1, 0, empty_doc, ,
+       e_main, e_rule, e_os, e_oc, p_outs, e_is, e_ic, p_ins, hm_k, hm_v, hs, hc, p_hdrs, alines, err_msg) <> 0 then return 1
+  end
+  return 0
+
+configure_preflight_tree: procedure = .int
+  arg source_dir = .string, build_dir = .string, extra_args = .string[], expose err_msg = .string
+  err_msg = ''
+  cargs = .string[]
+  cargs[1] = '-S'; cargs[2] = source_dir
+  cargs[3] = '-B'; cargs[4] = build_dir
+  cargs[5] = '-G'; cargs[6] = 'Ninja'
+  cargs[7] = '-DCMAKE_BUILD_TYPE=Release'
+  cargs[8] = '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF'
+  cargs[9] = '-DENABLE_LLAMA=OFF'
+  cargs[10] = '-DENABLE_PARSER_MODE=OFF'
+  cargs[11] = '-DCREXX_ENABLE_JIT=OFF'
+  cargs[12] = '-DCREXX_ALLOW_NETWORK_DOWNLOADS=OFF'
+  i = .int
+  do i = 1 to extra_args[0]
+    cargs[12 + i] = extra_args[i]
+  end
+  if qa_common..run_tool_inherit('cmake', cargs) <> 0 then do
+    err_msg = 'cmake preflight configure failed for ' || build_dir
+    return 1
+  end
+  return 0
+
+resolve_temp_parent: procedure = .string
+  t = strip(getenv('RUNNER_TEMP'))
+  if t == '' then t = strip(getenv('TMPDIR'))
+  if t == '' then t = strip(getenv('TEMP'))
+  if t == '' then t = strip(getenv('TMP'))
+  if t == '' then do
+    if rxfs..windows() = 1 then t = 'C:/Temp'
+    else t = '/tmp'
+  end
+  return qa_common..norm_path(t)
+
+run_full_preflight: procedure = .int
+  arg repo_root = .string, skip_unit_tests = .int, portable_dir = .string, portable_sha256 = .string, ,
+      import_dir = .string, bootstrap_dir = .string, expose err_msg = .string
+  err_msg = ''
+  ignored_u = skip_unit_tests
+  if check_prerequisites(repo_root, err_msg) <> 0 then return 1
+  if (portable_dir \== '' & portable_sha256 == '') | (portable_dir == '' & portable_sha256 \== '') then do
+    err_msg = 'Both --portable-dir and --portable-sha256 are required when auditing a portable donor'
+    return 1
+  end
+
+  host = qa_common..detect_local_profile()
+  tmp_parent = resolve_temp_parent()
+  if qa_common..mkdir_p(tmp_parent) <> 0 then do
+    err_msg = 'cannot create temp root ' || tmp_parent
+    return 1
+  end
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  scratch = qa_common..join_path(tmp_phys, 'crexx-preflight-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(scratch) <> 0 then do
+    err_msg = 'cannot create preflight scratch ' || scratch
+    return 1
+  end
+
+  def_targs = .string[]
+  def_targs[1] = 'stage-product'; def_targs[2] = 'qa-smoke'
+  empty_extra = .string[]
+  src_bld = qa_common..join_path(scratch, 'source-build')
+  say 'Preflight [source graph]: configuring fresh Release Ninja graph (graph-only check, no binaries executed)...'
+  rc = configure_preflight_tree(repo_root, src_bld, empty_extra, err_msg)
+  if rc = 0 then rc = audit_build_graph(repo_root, src_bld, def_targs, 0, 0, 0, host, err_msg)
+
+  has_port = (portable_dir \== '' & portable_sha256 \== '')
+  has_imp = (import_dir \== '' | bootstrap_dir \== '')
+  imp_bld = ''
+  extra = .string[]
+  if rc = 0 then do
+    if has_port = 1 | has_imp = 1 then do
+      imp_bld = qa_common..join_path(scratch, 'imported-build')
+      if has_port = 1 then do
+        call arrayappend extra, '-DCREXX_QA_PORTABLE_DIR=' || qa_common..norm_path(rxfs..abspath(portable_dir))
+        call arrayappend extra, '-DCREXX_QA_PORTABLE_SHA256=' || portable_sha256
+      end
+      if import_dir \== '' then call arrayappend extra, '-DCREXX_QA_IMPORT=' || qa_common..norm_path(rxfs..abspath(import_dir))
+      if bootstrap_dir \== '' then call arrayappend extra, '-DCREXX_BOOTSTRAP_DIR=' || qa_common..norm_path(rxfs..abspath(bootstrap_dir))
+      say 'Preflight [imported graph]: configuring imported Release Ninja graph (graph-only check)...'
+      rc = configure_preflight_tree(repo_root, imp_bld, extra, err_msg)
+      if rc = 0 then rc = audit_build_graph(repo_root, imp_bld, def_targs, 0, 0, 0, host, err_msg)
+    end
+    else do
+      say 'Preflight [imported graph]: no attested portable/import directory supplied; imported CMake rules covered by unit fixture regressions.'
+    end
+  end
+
+  if rc = 0 then do
+    say 'Preflight PASS: Ninja graph prerequisites, compiler inputs, runtime rules, package source closures, and POST_BUILD side effects verified.'
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, scratch)
+  return rc
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  /* Standalone subcommands replacing `qa-runtime-audit.cjs` and `qa-compiler-inputs.cjs` */
+  err = ''
+  sub_targs = .string[]
+  i = .int
+  if argv[0] >= 1 then do
+    if argv[1] == 'runtime-audit' then do
+      if argv[0] < 2 then do
+        call qa_common..write_stderr 'qa_preflight runtime-audit: expected BUILD_DIR [targets...]'
+        return 1
+      end
+      do i = 3 to argv[0]
+        sub_targs[i - 2] = argv[i]
+      end
+      if check_runtime_audit(argv[2], sub_targs, err) <> 0 then do
+        call qa_common..write_stderr err
+        return 1
+      end
+      return 0
+    end
+    if argv[1] == 'compiler-inputs' then do
+      if argv[0] < 2 then do
+        call qa_common..write_stderr 'qa_preflight compiler-inputs: expected BUILD_DIR'
+        return 1
+      end
+      if check_compiler_inputs(argv[2], err) <> 0 then do
+        call qa_common..write_stderr err
+        return 1
+      end
+      return 0
+    end
+  end
+
+  build_opt = ''
+  port_dir = ''
+  port_sha = ''
+  imp_dir = ''
+  boot_dir = ''
+  skip_unit = 0
+  skip_pkg = 0
+  skip_rt = 0
+  skip_comp = 0
+  pos_args = .string[]
+
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--build' & i < argv[0] then do; build_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--build=' then do; build_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--portable-dir' & i < argv[0] then do; port_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 15) == '--portable-dir=' then do; port_dir = substr(a, 16); i = i + 1; iterate; end
+    if a == '--portable-sha256' & i < argv[0] then do; port_sha = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 18) == '--portable-sha256=' then do; port_sha = substr(a, 19); i = i + 1; iterate; end
+    if a == '--import-dir' & i < argv[0] then do; imp_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 13) == '--import-dir=' then do; imp_dir = substr(a, 14); i = i + 1; iterate; end
+    if a == '--bootstrap-dir' & i < argv[0] then do; boot_dir = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 16) == '--bootstrap-dir=' then do; boot_dir = substr(a, 17); i = i + 1; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 7) == '--repo=' then do; repo_root = substr(a, 8); i = i + 1; iterate; end
+    if a == '--skip-unit-tests' then do; skip_unit = 1; i = i + 1; iterate; end
+    if a == '--skip-package-inputs' then do; skip_pkg = 1; i = i + 1; iterate; end
+    if a == '--skip-runtime-audit' then do; skip_rt = 1; i = i + 1; iterate; end
+    if a == '--skip-compiler-inputs' then do; skip_comp = 1; i = i + 1; iterate; end
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'qa_preflight: unknown option ' || a
+      return 1
+    end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  build_dir = build_opt
+  targs = .string[]
+  if build_dir \== '' then do
+    do i = 1 to pos_args[0]; targs[i] = pos_args[i]; end
+  end
+  else if pos_args[0] >= 1 then do
+    build_dir = pos_args[1]
+    do i = 2 to pos_args[0]; targs[i - 1] = pos_args[i]; end
+  end
+
+  if build_dir \== '' then do
+    if targs[0] = 0 then do
+      targs[1] = 'stage-product'
+      targs[2] = 'qa-smoke'
+    end
+    if audit_build_graph(repo_phys, build_dir, targs, skip_pkg, skip_rt, skip_comp, '', err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    say 'Verified Ninja graph preflight (runtime, compiler inputs, and side effects) for ' || qa_common..norm_path(rxfs..abspath(build_dir))
+    return 0
+  end
+
+  if run_full_preflight(repo_phys, skip_unit, port_dir, port_sha, imp_dir, boot_dir, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

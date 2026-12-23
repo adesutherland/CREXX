@@ -482,9 +482,9 @@ test('all core hosts audit generated rules before native replay and install grap
   const mingw=fs.readFileSync(path.join(repo,'.github/workflows/release-core.yml'),'utf8')
   const install=workflow.indexOf('apt-get install -y cmake ninja-build')
   assert.ok(install>=0&&install<workflow.indexOf('node --test scripts/tests/test_windows'))
-  assert.equal(workflow.match(/scripts\/qa-preflight\.cjs --build /g)?.length,2)
-  const audit=mingw.indexOf('scripts/qa-preflight.cjs --build ')
-  assert.ok(audit>=0&&audit<mingw.indexOf('scripts/qa-actions.cjs restore '))
+  assert.equal(workflow.match(/scripts\/qa_preflight\.crexx --build /g)?.length,2)
+  const audit=mingw.indexOf('scripts/qa_preflight.crexx --build ')
+  assert.ok(audit>=0&&audit<mingw.indexOf('scripts/qa_actions.crexx restore '))
 })
 
 test('Ninja expands the Windows POST_BUILD cmd chain inside the archive command',t=>{
