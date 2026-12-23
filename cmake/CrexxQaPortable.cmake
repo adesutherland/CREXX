@@ -61,6 +61,23 @@ function(crexx_portable_copy image output)
         list(APPEND _inputs "${_src}")
         list(APPEND _copies COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_src}" "${_file}")
     endforeach()
+    if(image STREQUAL "bin/rxfnsg.rxbin")
+        # rxfnsg.rxbin (and rxfnsc.rxbin) autoload bin/rxunicode-core.rxbin at
+        # runtime and during rxforge stdlib archive linking; preserve LevelGBuilder's
+        # runtime prerequisites when reusing the portable rxfnsg image.
+        list(APPEND PORTABLE_DEPENDS
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/classlib.rxbin")
+        if(TARGET library)
+            list(APPEND PORTABLE_DEPENDS library)
+        endif()
+        if(TARGET classlib)
+            list(APPEND PORTABLE_DEPENDS classlib)
+        endif()
+        if(TARGET rxunicode_core)
+            list(APPEND PORTABLE_DEPENDS rxunicode_core "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
+        endif()
+    endif()
     add_custom_command(OUTPUT "${output}" BYPRODUCTS ${_byproducts}
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CREXX_QA_PORTABLE_DIR}/${image}" "${output}"
         ${_copies}
