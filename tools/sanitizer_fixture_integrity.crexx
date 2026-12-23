@@ -1195,7 +1195,8 @@ native_file: procedure = .int
 is_omitted_walk_dir: procedure = .int
   arg dname = .string
   if dname == 'CompilerIdC' | dname == 'CompilerIdCXX' | dname == 'CMakeScratch' | ,
-     dname == 'CMakeTmp' | dname == '.git' | dname == '__pycache__' | dname == 'asan-logs' then return 1
+     dname == 'CMakeTmp' | dname == 'crexx-qa-boot' | dname == '.git' | ,
+     dname == '__pycache__' | dname == 'asan-logs' then return 1
   return 0
 
 walk_native_tree: procedure

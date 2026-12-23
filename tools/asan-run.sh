@@ -320,6 +320,24 @@ exec_rexx_qa_fixtures() {
         -a "$@"
 }
 
+run_logged_rexx_qa_fixtures() {
+    local step_name=$1 leaks_val=$2 host_prefix=$3 helper_dir=$4
+    shift 4
+    local exe_ext="" hash_rel="bin/providers/rx_hash.rxplugin"
+    if [[ -f "$host_prefix/bin/rxbvm.exe" ]]; then exe_ext=".exe"; fi
+    if [[ ! -f "$host_prefix/$hash_rel" && -f "$host_prefix/bin/rx_hash.rxplugin" ]]; then
+        hash_rel="bin/rx_hash.rxplugin"
+    fi
+    run_logged "$step_name" "$leaks_val" "$host_prefix/bin/rxbvm${exe_ext}" --no-autoload \
+        "$helper_dir/qa_fixtures.rxbin" \
+        "$helper_dir/qa_common.rxbin" \
+        "$helper_dir/qa_plan.rxbin" \
+        "$host_prefix/bin/library.rxbin" \
+        "$host_prefix/bin/rxfs.rxplugin" \
+        "$host_prefix/$hash_rel" \
+        -a "$@"
+}
+
 run_rxvm_pair() {
     local donor root mode bootstrap donor_err trusted_helpers helper_dir fixtures hash_rel
     donor=$build_dir
@@ -343,7 +361,7 @@ run_rxvm_pair() {
         exec_rexx_qa_fixtures "$bootstrap" "$trusted_helpers" \
             verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
         helper_dir="$vm_fixtures/qa-fixture-validator"
-        run_logged ordinary-check "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+        run_logged_rexx_qa_fixtures ordinary-check "$build_leaks" "$bootstrap" "$helper_dir" \
             check-vm-donor --build-dir "$donor" --repo "$script_dir/.."
         run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
         bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
@@ -351,7 +369,7 @@ run_rxvm_pair() {
             verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
         local stage_extra=()
         if [[ "$require_vm_packages" -ne 0 ]]; then stage_extra+=(--require); fi
-        run_logged stage-vm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+        run_logged_rexx_qa_fixtures stage-vm "$build_leaks" "$bootstrap" "$helper_dir" \
             stage-vm --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures" \
             --repo "$script_dir/.." "${stage_extra[@]}"
     elif [[ -n "$vm_fixtures" ]]; then
@@ -375,7 +393,7 @@ run_rxvm_pair() {
             run_logged bootstrap "$build_leaks" cmake --install "$donor" --component bootstrap --prefix "$bootstrap"
         fi
         helper_dir="$donor/qa-fixture-validator"
-        run_logged ordinary-check "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+        run_logged_rexx_qa_fixtures ordinary-check "$build_leaks" "$bootstrap" "$helper_dir" \
             check-vm-donor --build-dir "$donor" --repo "$script_dir/.."
         hash_rel="bin/providers/rx_hash.rxplugin"
         if [[ ! -f "$bootstrap/$hash_rel" && -f "$bootstrap/bin/rx_hash.rxplugin" ]]; then
@@ -397,7 +415,7 @@ run_rxvm_pair() {
         log_dir_abs="$log_dir"
         mkdir -p "$log_dir"
         ln -sfn "$log_dir" "$root/active"
-        run_logged configure-vm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+        run_logged_rexx_qa_fixtures configure-vm "$build_leaks" "$bootstrap" "$helper_dir" \
             configure-vm --build-dir "$donor" --output "$build_dir" --bootstrap "$bootstrap" \
             --mode "$mode" --fixtures "$fixtures" --repo "$script_dir/.."
         run_selected_build configured
@@ -424,7 +442,7 @@ run_rxvm_pair() {
             "$donor/bin/rx_hash.rxplugin" \
             -a clean-rxvm-root --root "$root"
     else
-        run_logged cleanup-rxvm "$build_leaks" exec_rexx_qa_fixtures "$bootstrap" "$helper_dir" \
+        run_logged_rexx_qa_fixtures cleanup-rxvm "$build_leaks" "$bootstrap" "$helper_dir" \
             clean-rxvm-root --root "$root"
     fi
 }

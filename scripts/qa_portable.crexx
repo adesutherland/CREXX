@@ -62,6 +62,7 @@ portable_prepare: procedure = .int
   paths = .string[]
   if extract_catalogue_inputs(repo_root, paths, err_msg) <> 0 then return 1
 
+  write_rels = .string[]
   write_paths = .string[]
   write_blobs = .binary[]
   w_cnt = 0
@@ -95,14 +96,64 @@ portable_prepare: procedure = .int
       return 1
     end
     w_cnt = w_cnt + 1
+    write_rels[w_cnt] = rel
     write_paths[w_cnt] = full
     write_blobs[w_cnt] = orig_b
   end
 
+  if w_cnt = 0 then return 0
+
+  /* Mark normalized catalogue inputs `text eol=lf` in untracked `.git/info/attributes`
+   * and re-checkout them so Git clears CRLF index flags (`git status --porcelain`
+   * stays empty on Windows `core.autocrlf=true` runners). */
+  attr_p = ''
+  attr_body = ''
+  attr_line = ''
+  nl = '0a'x
+  ignored_d = 0
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = '--git-path'; gargs[5] = 'info/attributes'
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) = 0 then do
+    attr_p = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+    if attr_p \== '' then do
+      if left(qa_common..to_slash(attr_p), 1) \== '/' & qa_common..is_windows_path(attr_p) = 0 then do
+        attr_p = qa_common..join_path(repo_root, attr_p)
+      end
+      if qa_common..mkdir_p(qa_common..dir_name(attr_p)) = 0 then do
+        if rxfs..pathkind(attr_p) = 1 then attr_body = qa_common..read_text_file(attr_p)
+        if attr_body \== '' & right(attr_body, 1) \== nl then attr_body = attr_body || nl
+        do i = 1 to w_cnt
+          attr_line = '/' || write_rels[i] || ' text eol=lf'
+          if pos(attr_line || nl, attr_body) = 0 then attr_body = attr_body || attr_line || nl
+        end
+        ignored_d = qa_common..write_text_file(attr_p, attr_body)
+      end
+    end
+  end
+
   do i = 1 to w_cnt
-    if writebinary(write_paths[i], write_blobs[i]) < 0 then do
-      err_msg = 'failed restoring catalogue input ' || write_paths[i]
-      return 1
+    ignored_d = rxfs..delete(write_paths[i])
+  end
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'checkout'; gargs[4] = '--'
+  do i = 1 to w_cnt
+    gargs[4 + i] = write_rels[i]
+  end
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    do i = 1 to w_cnt
+      if writebinary(write_paths[i], write_blobs[i]) < 0 then do
+        err_msg = 'failed restoring catalogue input ' || write_paths[i]
+        return 1
+      end
+    end
+  end
+  do i = 1 to w_cnt
+    if rxfs..pathkind(write_paths[i]) <> 1 | ,
+       rxhash..sha256filehex(write_paths[i]) \== rxhash..sha256hex(write_blobs[i]) then do
+      if writebinary(write_paths[i], write_blobs[i]) < 0 then do
+        err_msg = 'failed restoring catalogue input ' || write_paths[i]
+        return 1
+      end
     end
   end
   restored_count = w_cnt

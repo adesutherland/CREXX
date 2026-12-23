@@ -693,6 +693,83 @@ main: procedure = .int
     return fail_cleanup(tmp_phys, work, 'vm_bundle_key failed: ' || err)
   end
 
+  /* 4b. portable_prepare under core.autocrlf=true must restore LF bytes AND keep `git status --porcelain` empty */
+  crlf_repo = qa_common..join_path(work, 'crlf-repo')
+  if qa_common..mkdir_p(qa_common..join_path(crlf_repo, 'cmake')) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(crlf_repo, 'binutils/include')) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'mkdir crlf-repo failed')
+  end
+  lf_rxops = '/* rxops */' || '0a'x || '#define RXOP_NOP 0' || '0a'x
+  if qa_common..write_text_file(qa_common..join_path(crlf_repo, 'cmake/CrexxRxasCatalog.cmake'), ,
+       'set(CAT "${CMAKE_SOURCE_DIR}/binutils/include/rxops.h")' || '0a'x) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(crlf_repo, 'binutils/include/rxops.h'), lf_rxops) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(crlf_repo, 'untouched.crexx'), 'say 1' || '0a'x) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'writing crlf-repo files failed')
+  end
+  ga = .string[]; go = ''; ge = ''
+  ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'init'; ga[4] = '-q'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git init crlf-repo failed: ' || ge)
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'config'; ga[4] = 'user.email'; ga[5] = 'qa@example.com'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git config email failed')
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'config'; ga[4] = 'user.name'; ga[5] = 'QA'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git config name failed')
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'add'; ga[4] = '.'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git add crlf-repo failed')
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'commit'; ga[4] = '-qm'; ga[5] = 'seed'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git commit crlf-repo failed')
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'config'; ga[4] = 'core.autocrlf'; ga[5] = 'true'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git config autocrlf failed')
+  ignored_del = rxfs..delete(qa_common..join_path(crlf_repo, 'binutils/include/rxops.h'))
+  ignored_del = rxfs..delete(qa_common..join_path(crlf_repo, 'untouched.crexx'))
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'checkout'; ga[4] = '--'; ga[5] = 'binutils/include/rxops.h'; ga[6] = 'untouched.crexx'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 then return fail_cleanup(tmp_phys, work, 'git checkout autocrlf failed')
+  prep_rest = 0
+  if qa_portable..portable_prepare(crlf_repo, prep_rest, err) <> 0 | prep_rest <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'portable_prepare autocrlf failed: count=' || prep_rest || ' err=' || err)
+  end
+  if rxhash..sha256filehex(qa_common..join_path(crlf_repo, 'binutils/include/rxops.h')) \== rxhash..sha256hex(lf_rxops as .binary) then do
+    return fail_cleanup(tmp_phys, work, 'portable_prepare did not restore exact LF bytes')
+  end
+  call arraydrop ga; ga[1] = '-C'; ga[2] = crlf_repo; ga[3] = 'status'; ga[4] = '--porcelain'
+  if qa_common..run_tool_capture('git', ga, go, ge) <> 0 | strip(go) \== '' then do
+    return fail_cleanup(tmp_phys, work, 'portable_prepare left dirty git status: ' || strip(go))
+  end
+
+  /* 4c. Multi-output edge referenced through a phony target must retain ALL sibling outputs in analyze_custom_edge */
+  mo_dir = qa_common..join_path(work, 'multi-out-phony')
+  if qa_common..mkdir_p(qa_common..join_path(mo_dir, 'bin')) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir multi-out-phony failed')
+  if qa_common..write_text_file(qa_common..join_path(mo_dir, 'a.txt'), 'A' || '0a'x) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(mo_dir, 'b.txt'), 'B' || '0a'x) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(mo_dir, 'in.txt'), 'IN' || '0a'x) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'write multi-out-phony inputs failed')
+  end
+  mo_sl = qa_common..to_slash(mo_dir)
+  cm_sl = qa_common..to_slash(cmake_bin)
+  mo_ninja = 'rule CUSTOM_COMMAND' || '0a'x || '  command = $COMMAND' || '0a'x || ,
+    'build bin/first.txt bin/second.txt: CUSTOM_COMMAND a.txt b.txt' || '0a'x || ,
+    '  COMMAND = "' || cm_sl || '" -E copy_if_different "' || mo_sl || '/a.txt" "' || mo_sl || '/b.txt" "' || mo_sl || '/bin"' || '0a'x || ,
+    'build support_phony: phony bin/first.txt bin/second.txt' || '0a'x || ,
+    'build out.bundle: CUSTOM_COMMAND in.txt || support_phony' || '0a'x || ,
+    '  COMMAND = "' || cm_sl || '" -E cat "' || mo_sl || '/bin/first.txt" "' || mo_sl || '/in.txt" > "' || mo_sl || '/out.bundle"' || '0a'x
+  if qa_common..write_text_file(qa_common..join_path(mo_dir, 'build.ninja'), mo_ninja) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'write multi-out-phony build.ninja failed')
+  end
+  g_l = .string[]; g_sha = ''; em = .string[]; er = .string[]; ec = .string[]; erec = .string[]; ed = .string[]; eoo = .string[]
+  els = .int[]; ele = .int[]; eos = .int[]; eoc = .int[]; po = .string[]; eis = .int[]; eic = .int[]; pi = .string[]
+  eurs = .int[]; eurc = .int[]; pu = .string[]; omk = .string[]; omv = .int[]; pmk = .string[]; pmv = .int[]
+  phs = .int[]; phc = .int[]; pph = .string[]; hmk = .string[]; hmv = .int[]; hs = .int[]; hc = .int[]; phd = .string[]
+  if qa_actions..load_ninja_graph(mo_dir, g_l, g_sha, em, er, ec, erec, ed, eoo, els, ele, eos, eoc, po, eis, eic, pi, eurs, eurc, pu, omk, omv, pmk, pmv, phs, phc, pph, hmk, hmv, hs, hc, phd, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'load_ninja_graph multi-out-phony failed: ' || err)
+  end
+  mo_outs = .string[]; mo_outs[1] = 'out.bundle'
+  mo_inps = .string[]; mo_inps[1] = 'in.txt'
+  mo_ords = .string[]; mo_ords[1] = 'support_phony'
+  mo_knd = ''; mo_cach = 0; mo_reqs = .string[]; mo_metas = .string[]; mo_sd = .string[]; mo_bd = .string[]
+  call qa_actions..analyze_custom_edge mo_dir, 1, ec[2], mo_outs, mo_inps, mo_ords, omk, omv, pmk, pmv, phs, phc, pph, mo_knd, mo_cach, mo_reqs, mo_metas, mo_sd, mo_bd
+  if mo_cach <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'analyze_custom_edge dropped first output of multi-output phony edge')
+  end
+
   if prod_bld \== '' then do
     if rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxc')) = 1 & ,
        rxfs..pathkind(qa_common..join_path(prod_bld, 'bin/rxas')) = 1 & ,

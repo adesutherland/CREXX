@@ -299,6 +299,25 @@ main: procedure = .int
     call qa_common..write_stderr 'FAIL command_words unclosed quote must fail'
     return 1
   end
+
+  /* Configure-time Stage-0 C99 bootstrap helper under CMakeFiles/crexx-qa-boot must be omitted from owned_native_files */
+  elf_hdr = ('7f454c4602010100000000000000000002003e00010000000000000000000000'x) as .binary
+  ignored_d = rxfs..delete(qa_common..join_path(work, 'bin/rxas' || ext))
+  if qa_common..mkdir_p(qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot')) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(work, 'bin')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL mkdir crexx-qa-boot test fixture'
+    return 1
+  end
+  call writebinary qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot/crexx-qa' || ext), elf_hdr
+  call writebinary qa_common..join_path(work, 'bin/rxbvm' || ext), elf_hdr
+  owned_out = .string[]
+  call sanitizer_fixture_integrity..owned_native_files work, owned_out
+  if owned_out[0] <> 1 | right(qa_common..to_slash(owned_out[1]), length('bin/rxbvm' || ext)) \== ('bin/rxbvm' || ext) then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL owned_native_files should skip CMakeFiles/crexx-qa-boot (count=' || owned_out[0] || ')'
+    return 1
+  end
   ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
 
   /* 6. JUnit XML entity decoding, late ASan/LSan diagnostic rejection, and malformed/skipped rejection */
