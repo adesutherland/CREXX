@@ -220,7 +220,7 @@ verify_payload_signatures: procedure = .int
     hdr = read_first_4_bytes(fp)
     bl = binlength(hdr)
     if is_win = 1 & bl >= 2 then do
-      if (binsubstr(hdr, 1, 2) as .string) == 'MZ' then do
+      if lower(bin2x(binsubstr(hdr, 1, 2))) == '4d5a' then do
         call arraydrop vargs
         vargs[1] = 'verify'; vargs[2] = '-in'; vargs[3] = fp
         if qa_common..run_tool_capture('osslsigncode', vargs, so, se) <> 0 then do
@@ -230,7 +230,7 @@ verify_payload_signatures: procedure = .int
       end
     end
     else if is_win = 0 & bl = 4 then do
-      hex4 = lower(c2x(hdr as .string))
+      hex4 = lower(bin2x(hdr))
       if is_macho_magic_hex(hex4) = 1 then do
         call arraydrop vargs
         vargs[1] = '--verify'; vargs[2] = '--strict'; vargs[3] = '-R'; vargs[4] = '=anchor apple generic'; vargs[5] = fp

@@ -246,23 +246,30 @@ test_retention_and_seeds: procedure = .int
     return fail_msg('Invalid schema=2 seed policy should have been rejected')
   end
 
-  /* 3b. Steward verify-books offline directory check (`%PDF-` + `%%EOF` vs truncated PDF) */
+  /* 3b. Steward verify-books offline directory check (`%PDF-` + high-bit binary comment + `%%EOF` vs truncated PDF) */
   books_dir = qa_common..join_path(work_dir, 'books-check')
   if qa_common..mkdir_p(books_dir) <> 0 then return fail_msg('mkdir books-check')
   slugs = .string[]
   slugs[1] = 'language-reference'; slugs[2] = 'programming-guide'
   slugs[3] = 'vm-specification';   slugs[4] = 'library-reference'
   i = .int
-  valid_pdf = '%PDF-1.7' || '0a'x || '1 0 obj << >> endobj' || '0a'x || '%%EOF' || '0a'x
+  valid_pdf_b = binconcat(('%PDF-1.7' || '0a'x || '%') as .binary, ,
+    binconcat('80e9cffa'x as .binary, ('0a'x || '1 0 obj << >> endobj' || '0a'x || '%%EOF' || '0a'x) as .binary))
   do i = 1 to 4
-    if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-' || slugs[i] || '.pdf'), valid_pdf as .binary) < 0 then do
+    if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-' || slugs[i] || '.pdf'), valid_pdf_b) < 0 then do
       return fail_msg('write valid book pdf')
     end
   end
   s_argv = .string[]
   s_argv[1] = 'verify-books'; s_argv[2] = '--dir'; s_argv[3] = books_dir; s_argv[4] = '--json'
   if steward..run_steward_cli(repo_root, s_argv) <> 0 then do
-    return fail_msg('steward verify-books rejected valid PDFs')
+    return fail_msg('steward verify-books rejected valid binary PDFs')
+  end
+  non_utf8_probe = qa_common..join_path(work_dir, 'macho-non-utf8.bin')
+  if writebinary(non_utf8_probe, 'cffaedfe80e90001'x as .binary) < 0 then return fail_msg('write macho-non-utf8.bin')
+  if qa_generations..starts_with_rxbin_magic(non_utf8_probe) <> 0 | ,
+     binbyte(readbinary(non_utf8_probe), 5) <> 128 | binbyte(readbinary(non_utf8_probe), 6) <> 233 then do
+    return fail_msg('non-UTF-8 binary magic/byte inspection failed')
   end
   if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-vm-specification.pdf'), ('%PDF-1.7 truncated without eof') as .binary) < 0 then do
     return fail_msg('write truncated book pdf')

@@ -29,7 +29,7 @@ starts_with_rxbin_magic: procedure = .int
   raw = readbinary(fpath)
   if binlength(raw) < 8 then return 0
   hdr = binsubstr(raw, 1, 8)
-  if (hdr as .string) == 'cReXx008' then return 1
+  if lower(bin2x(hdr)) == '6352655878303038' then return 1
   return 0
 
 host_os_tag: procedure = .string

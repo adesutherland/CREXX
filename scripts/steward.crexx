@@ -440,13 +440,13 @@ verify_books_internal: procedure = .int
         bl = binlength(raw_b)
         if bl < 16 then do; b_ok = 0; reason = 'invalid %PDF- magic header'; end
         else do
-          head_b = binsubstr(raw_b, 1, 8)
-          if left(head_b as .string, 5) \== '%PDF-' then do; b_ok = 0; reason = 'invalid %PDF- magic header'; end
+          head_b = binsubstr(raw_b, 1, 5)
+          if lower(bin2x(head_b)) \== '255044462d' then do; b_ok = 0; reason = 'invalid %PDF- magic header'; end
           else do
             tail_len = 2048; if bl < 2048 then tail_len = bl
             tail_off = bl - tail_len
             tail_b = binsubstr(raw_b, tail_off + 1, tail_len)
-            if pos('%%EOF', tail_b as .string) = 0 then do; b_ok = 0; reason = 'missing %%EOF trailer'; end
+            if binpos('%%EOF' as .binary, tail_b) = 0 then do; b_ok = 0; reason = 'missing %%EOF trailer'; end
           end
         end
       end
@@ -463,7 +463,16 @@ verify_books_internal: procedure = .int
           else do; b_ok = 0; reason = 'wrong title or Build Version stamp in PDF page 1'; end
         end
         else if gs_rc = 127 then do
-          comp_pdf = lower(changestr(' ', changestr('(', changestr(')', changestr('\', raw_b as .string, ''), ''), ''), ''))
+          comp_pdf = ''
+          scan_lim = bl
+          if scan_lim > 262144 then scan_lim = 262144
+          bi = .int; bv = 0
+          do bi = 1 to scan_lim
+            bv = binbyte(raw_b, bi)
+            if bv <= 32 | bv >= 127 | bv = 40 | bv = 41 | bv = 92 then iterate
+            if bv >= 65 & bv <= 90 then bv = bv + 32
+            comp_pdf = comp_pdf || d2c(bv)
+          end
           if pos(want_title, comp_pdf) > 0 & pos(want_ver, comp_pdf) > 0 then vstamp = 'VERIFIED_STREAM'
           else if pos('buildversion:', comp_pdf) > 0 then do; b_ok = 0; reason = 'wrong title or Build Version stamp in PDF stream'; end
           else do; b_ok = 0; vstamp = 'UNAVAILABLE_NO_GS'; reason = 'Ghostscript unavailable for compressed PDF stream'; end

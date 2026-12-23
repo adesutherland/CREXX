@@ -440,19 +440,19 @@ fetch_attempt_zip_usage_lines: procedure = .int
     err_msg = 'failed downloading attempt logs ' || endpoint
     return 1
   end
-  /* If mock gh wrote plain text instead of a PK zip, read it directly; otherwise unpack via cmake -E tar */
+  /* If mock gh wrote plain text instead of a PK zip / gzip archive, read it directly; otherwise unpack via cmake -E tar */
   raw_hdr = readbinary(zfile)
   bl = binlength(raw_hdr)
-  hdr2 = ''
+  hdr2_hex = ''
   if bl >= 2 then do
-    hdr2 = binsubstr(raw_hdr, 1, 2) as .string
+    hdr2_hex = lower(bin2x(binsubstr(raw_hdr, 1, 2)))
   end
   entries = .string[]; ecnt = 0; i = .int; j = .int; fn = ''; flines = .string[]
   cargs = .string[]
   cmake_bin = strip(getenv('CREXX_CMAKE'))
   if cmake_bin == '' then cmake_bin = 'cmake'
   nl = '0a'x
-  if hdr2 \== 'PK' then do
+  if hdr2_hex \== '504b' & hdr2_hex \== '1f8b' then do
     out_lines_text = qa_common..read_text_file(zfile)
     ignored_rm = qa_common..remove_tree_verified(tp_phys, work)
     return 0

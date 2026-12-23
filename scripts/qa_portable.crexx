@@ -282,7 +282,7 @@ scan_portable_dir: procedure = .int
       z_off = 0
       m_len = 8
       assembler bslice hdr_b,raw_b,z_off,m_len
-      if (hdr_b as .string) \== 'cReXx008' then do
+      if lower(bin2x(hdr_b)) \== '6352655878303038' then do
         err_msg = 'empty or incompatible RXBIN ' || rel_name
         return 1
       end

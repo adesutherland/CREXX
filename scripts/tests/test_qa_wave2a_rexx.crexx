@@ -57,26 +57,62 @@ make_exec: procedure
 
 /* Environment helpers use `_rxsysb` `getenv` */
 
-find_c_compiler: procedure = .string
-  cands = .string[]
-  cands[1] = '/usr/bin/cc'
-  cands[2] = '/usr/bin/clang'
-  cands[3] = '/usr/bin/gcc'
-  cands[4] = 'cc'
-  cands[5] = 'gcc'
-  cands[6] = 'clang'
-  i = .int
-  args = .string[]; args[1] = '--version'
-  out_s = ''; err_s = ''
-  do i = 1 to cands[0]
-    if left(cands[i], 1) == '/' then do
-      if rxfs..isfile(cands[i]) = 1 then return cands[i]
-    end
-    else do
-      if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then return cands[i]
+ninja_escape_path: procedure = .string
+  arg p = .string
+  out = changestr('$', qa_common..to_slash(p), '$$')
+  out = changestr(' ', out, '$ ')
+  out = changestr(':', out, '$:')
+  return out
+
+quote_cmd_path: procedure = .string
+  arg p = .string
+  sl = qa_common..to_slash(p)
+  if pos(' ', sl) > 0 then return '"' || sl || '"'
+  return sl
+
+find_c_toolchain: procedure = .int
+  arg expose cc_bin = .string, expose ar_bin = .string, expose link_bin = .string, expose is_msvc = .int
+  cc_bin = ''; ar_bin = ''; link_bin = ''; is_msvc = 0
+  if rxfs..windows() = 1 then do
+    cl_p = qa_actions..resolve_compiler_binary('cl.exe')
+    lib_p = qa_actions..resolve_compiler_binary('lib.exe')
+    lnk_p = qa_actions..resolve_compiler_binary('link.exe')
+    if cl_p \== '' & lib_p \== '' & lnk_p \== '' then do
+      cc_bin = cl_p; ar_bin = lib_p; link_bin = lnk_p; is_msvc = 1
+      return 0
     end
   end
-  return ''
+  ar_cand = ''
+  if rxfs..isfile('/usr/bin/ar') = 1 then ar_cand = '/usr/bin/ar'
+  else ar_cand = qa_actions..resolve_compiler_binary('ar')
+  if ar_cand == '' then ar_cand = qa_actions..resolve_compiler_binary('llvm-ar')
+  if ar_cand \== '' then do
+    cands = .string[]
+    cands[1] = '/usr/bin/cc'
+    cands[2] = '/usr/bin/clang'
+    cands[3] = '/usr/bin/gcc'
+    cands[4] = 'cc'
+    cands[5] = 'gcc'
+    cands[6] = 'clang'
+    i = .int
+    args = .string[]; args[1] = '--version'
+    out_s = ''; err_s = ''
+    do i = 1 to cands[0]
+      if left(cands[i], 1) == '/' then do
+        if rxfs..isfile(cands[i]) = 1 then do
+          cc_bin = cands[i]; ar_bin = ar_cand; link_bin = cands[i]; is_msvc = 0
+          return 0
+        end
+      end
+      else do
+        if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then do
+          cc_bin = cands[i]; ar_bin = ar_cand; link_bin = cands[i]; is_msvc = 0
+          return 0
+        end
+      end
+    end
+  end
+  return 1
 
 find_cmake_bin: procedure = .string
   cands = .string[]
@@ -98,13 +134,18 @@ find_cmake_bin: procedure = .string
   return ''
 
 write_cmake_cache: procedure = .int
-  arg bld_dir = .string, src_dir = .string, cc_bin = .string, boot_dir = .string, imp_dir = .string, sys_name = .string
-  if sys_name == '' then sys_name = 'Darwin'
+  arg bld_dir = .string, src_dir = .string, cc_bin = .string, boot_dir = .string, imp_dir = .string, sys_name = .string, is_msvc = .int
+  if sys_name == '' then do
+    if rxfs..windows() = 1 then sys_name = 'Windows'
+    else sys_name = 'Darwin'
+  end
+  comp_id = 'Clang'
+  if is_msvc = 1 then comp_id = 'MSVC'
   nl = '0a'x
   txt = 'CMAKE_HOME_DIRECTORY:INTERNAL=' || qa_common..to_slash(src_dir) || nl || ,
     'CMAKE_CACHEFILE_DIR:INTERNAL=' || qa_common..to_slash(bld_dir) || nl || ,
     'CMAKE_C_COMPILER:FILEPATH=' || qa_common..to_slash(cc_bin) || nl || ,
-    'CMAKE_C_COMPILER_ID:INTERNAL=Clang' || nl || ,
+    'CMAKE_C_COMPILER_ID:INTERNAL=' || comp_id || nl || ,
     'CMAKE_BUILD_TYPE:STRING=Release' || nl
   if boot_dir \== '' then txt = txt || 'CREXX_BOOTSTRAP_DIR:PATH=' || qa_common..to_slash(boot_dir) || nl
   if imp_dir \== '' then txt = txt || 'CREXX_QA_IMPORT:PATH=' || qa_common..to_slash(imp_dir) || nl
@@ -112,37 +153,56 @@ write_cmake_cache: procedure = .int
   cfg_j = '{"CMAKE_HOME_DIRECTORY":' || qa_plan..json_quote_ecma(qa_common..to_slash(src_dir)) || ,
     ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(qa_common..to_slash(bld_dir)) || ,
     ',"CMAKE_C_COMPILER":' || qa_plan..json_quote_ecma(qa_common..to_slash(cc_bin)) || ,
-    ',"CMAKE_C_COMPILER_ID":"Clang","CMAKE_BUILD_TYPE":"Release","CMAKE_SYSTEM_NAME":' || qa_plan..json_quote_ecma(sys_name)
+    ',"CMAKE_C_COMPILER_ID":' || qa_plan..json_quote_ecma(comp_id) || ',"CMAKE_BUILD_TYPE":"Release","CMAKE_SYSTEM_NAME":' || qa_plan..json_quote_ecma(sys_name)
   if boot_dir \== '' then cfg_j = cfg_j || ',"CREXX_BOOTSTRAP_DIR":' || qa_plan..json_quote_ecma(qa_common..to_slash(boot_dir))
   cfg_j = cfg_j || '}' || nl
   return qa_common..write_text_file(qa_common..join_path(bld_dir, 'qa-fixture-config.json'), cfg_j)
 
 write_mini_c_ninja: procedure = .int
-  arg bld_dir = .string, src_dir = .string, cc_bin = .string
+  arg bld_dir = .string, src_dir = .string, cc_bin = .string, ar_bin = .string, link_bin = .string, is_msvc = .int
   nl = '0a'x
-  s_sl = qa_common..to_slash(src_dir)
-  c_sl = qa_common..to_slash(cc_bin)
-  ar_bin = 'ar'
-  if rxfs..isfile('/usr/bin/ar') = 1 then ar_bin = '/usr/bin/ar'
-  ninja = 'ninja_required_version = 1.5' || nl || ,
-    'rule C_COMPILER__hello_Release' || nl || ,
-    '  depfile = $DEP_FILE' || nl || ,
-    '  deps = gcc' || nl || ,
-    '  command = ' || c_sl || ' -MMD -MT $out -MF $DEP_FILE -O2 -c $in -o $out' || nl || ,
-    'rule C_STATIC_LIBRARY_LINKER__lib_Release' || nl || ,
-    '  command = ' || ar_bin || ' qc $out $in' || nl || ,
-    'rule C_EXECUTABLE_LINKER__hello_Release' || nl || ,
-    '  command = ' || c_sl || ' $in -o $out' || nl || ,
-    'build CMakeFiles/hello.dir/main.c.o: C_COMPILER__hello_Release ' || s_sl || '/main.c' || nl || ,
-    '  DEP_FILE = CMakeFiles/hello.dir/main.c.o.d' || nl || ,
-    'build bin/librxbin.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
-    'build bin/libplatform.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
-    'build bin/hello: C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.o | bin/librxbin.a bin/libplatform.a' || nl || ,
-    'build hello: phony bin/hello bin/librxbin.a bin/libplatform.a' || nl || ,
-    'default hello' || nl
+  s_nin = ninja_escape_path(src_dir)
+  c_q = quote_cmd_path(cc_bin)
+  ar_q = quote_cmd_path(ar_bin)
+  lk_q = quote_cmd_path(link_bin)
+  if is_msvc = 1 then do
+    ninja = 'ninja_required_version = 1.5' || nl || ,
+      'msvc_deps_prefix = Note: including file:' || nl || ,
+      'rule C_COMPILER__hello_Release' || nl || ,
+      '  deps = msvc' || nl || ,
+      '  command = ' || c_q || ' /nologo /showIncludes /O2 /c $in /Fo$out' || nl || ,
+      'rule C_STATIC_LIBRARY_LINKER__lib_Release' || nl || ,
+      '  command = ' || ar_q || ' /nologo /OUT:$out $in' || nl || ,
+      'rule C_EXECUTABLE_LINKER__hello_Release' || nl || ,
+      '  command = ' || lk_q || ' /nologo /SUBSYSTEM:CONSOLE /OUT:$out $in' || nl || ,
+      'build CMakeFiles/hello.dir/main.c.obj: C_COMPILER__hello_Release ' || s_nin || '/main.c' || nl || ,
+      'build bin/rxbin.lib: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.obj' || nl || ,
+      'build bin/platform.lib: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.obj' || nl || ,
+      'build bin/hello.exe: C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.obj | bin/rxbin.lib bin/platform.lib' || nl || ,
+      'build hello: phony bin/hello.exe bin/rxbin.lib bin/platform.lib' || nl || ,
+      'default hello' || nl
+  end
+  else do
+    ninja = 'ninja_required_version = 1.5' || nl || ,
+      'rule C_COMPILER__hello_Release' || nl || ,
+      '  depfile = $DEP_FILE' || nl || ,
+      '  deps = gcc' || nl || ,
+      '  command = ' || c_q || ' -MMD -MT $out -MF $DEP_FILE -O2 -c $in -o $out' || nl || ,
+      'rule C_STATIC_LIBRARY_LINKER__lib_Release' || nl || ,
+      '  command = ' || ar_q || ' qc $out $in' || nl || ,
+      'rule C_EXECUTABLE_LINKER__hello_Release' || nl || ,
+      '  command = ' || c_q || ' $in -o $out' || nl || ,
+      'build CMakeFiles/hello.dir/main.c.o: C_COMPILER__hello_Release ' || s_nin || '/main.c' || nl || ,
+      '  DEP_FILE = CMakeFiles/hello.dir/main.c.o.d' || nl || ,
+      'build bin/librxbin.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
+      'build bin/libplatform.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
+      'build bin/hello: C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.o | bin/librxbin.a bin/libplatform.a' || nl || ,
+      'build hello: phony bin/hello bin/librxbin.a bin/libplatform.a' || nl || ,
+      'default hello' || nl
+  end
   if qa_common..mkdir_p(qa_common..join_path(bld_dir, 'CMakeFiles/hello.dir')) <> 0 then return 1
   if qa_common..mkdir_p(qa_common..join_path(bld_dir, 'bin')) <> 0 then return 1
-  if write_cmake_cache(bld_dir, src_dir, cc_bin, '', '', '') <> 0 then return 1
+  if write_cmake_cache(bld_dir, src_dir, cc_bin, '', '', '', is_msvc) <> 0 then return 1
   return qa_common..write_text_file(qa_common..join_path(bld_dir, 'build.ninja'), ninja)
 
 fail_cleanup: procedure = .int
@@ -179,10 +239,13 @@ main: procedure = .int
    * 1. Warm 0-rebuild native action replay + changed-compiler rejection
    *    + qa_forge fingerprinted object cache hit
    * ========================================================================= */
-  cc_bin = find_c_compiler()
+  cc_bin = ''; ar_bin = ''; link_bin = ''; is_msvc = 0
   cmake_bin = find_cmake_bin()
-  if cc_bin == '' | cmake_bin == '' then do
-    return fail_cleanup(tmp_phys, work, 'missing C compiler or cmake on PATH')
+  if find_c_toolchain(cc_bin, ar_bin, link_bin, is_msvc) <> 0 | cmake_bin == '' then do
+    return fail_cleanup(tmp_phys, work, 'missing C toolchain or cmake on PATH')
+  end
+  if ninja_escape_path('D:\a\_temp\with space\main.c') \== 'D$:/a/_temp/with$ space/main.c' then do
+    return fail_cleanup(tmp_phys, work, 'ninja_escape_path drive-colon / space escape mismatch')
   end
 
   src1 = qa_common..join_path(work, 'src1')
@@ -194,7 +257,7 @@ main: procedure = .int
   ignored_w = qa_common..write_text_file(qa_common..join_path(src1, 'hdr.h'), '#define ANSWER 42' || nl)
   ignored_w = qa_common..write_text_file(qa_common..join_path(src1, 'main.c'), '#include "hdr.h"' || nl || 'int main(void){return ANSWER - 42;}' || nl)
 
-  if write_mini_c_ninja(bld1, src1, cc_bin) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld1')
+  if write_mini_c_ninja(bld1, src1, cc_bin, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld1')
   rest0 = 0
   if qa_actions..materialize_actions(bld1, cache1, rest0, err) <> 0 | rest0 <> 0 then do
     return fail_cleanup(tmp_phys, work, 'cold materialize_actions failed: ' || err)
@@ -214,7 +277,7 @@ main: procedure = .int
   end
 
   /* Warm replay into fresh bld2 -> 0 compiled, 0 links, prove_reuse passes! */
-  if write_mini_c_ninja(bld2, src1, cc_bin) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld2')
+  if write_mini_c_ninja(bld2, src1, cc_bin, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld2')
   rest_cnt = 0
   if qa_actions..materialize_actions(bld2, cache1, rest_cnt, err) <> 0 | rest_cnt < 2 then do
     return fail_cleanup(tmp_phys, work, 'materialize_actions warm hit failed (' || rest_cnt || '): ' || err)
@@ -225,11 +288,13 @@ main: procedure = .int
 
   /* Changed-compiler rejection: mutate compiler executable bytes -> restore rejects + prove fails closed with reason */
   fake_cc_dir = qa_common..join_path(work, 'fake-cc')
-  fake_cc = qa_common..join_path(fake_cc_dir, 'cc')
+  fake_cc_leaf = 'cc'
+  if rxfs..windows() = 1 then fake_cc_leaf = 'cc.exe'
+  fake_cc = qa_common..join_path(fake_cc_dir, fake_cc_leaf)
   if qa_common..mkdir_p(fake_cc_dir) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir fake_cc_dir')
   ignored_w = qa_common..write_text_file(fake_cc, '#!/bin/sh' || nl || 'exec "' || cc_bin || '" "$@"' || nl)
   call make_exec fake_cc
-  if write_mini_c_ninja(bld3, src1, fake_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld3')
+  if write_mini_c_ninja(bld3, src1, fake_cc, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld3')
   rest3 = 0
   if qa_actions..materialize_actions(bld3, cache1, rest3, err) <> 0 then do
     return fail_cleanup(tmp_phys, work, 'materialize_actions should soft-miss on changed compiler: ' || err)
@@ -255,7 +320,7 @@ main: procedure = .int
       bld_sym1 = qa_common..join_path(work, 'bld-sym1')
       bld_sym2 = qa_common..join_path(work, 'bld-sym2')
       cache_sym = qa_common..join_path(work, 'qa-native-sym')
-      if write_mini_c_ninja(bld_sym1, src1, sym_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym1')
+      if write_mini_c_ninja(bld_sym1, src1, sym_cc, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym1')
       if qa_actions..materialize_actions(bld_sym1, cache_sym, rest0, err) <> 0 then do
         return fail_cleanup(tmp_phys, work, 'symlinked compiler cold materialize_actions failed: ' || err)
       end
@@ -266,7 +331,7 @@ main: procedure = .int
       if qa_actions..capture_actions(bld_sym1, cache_sym, '', cap_sym, err) <> 0 | cap_sym < 2 then do
         return fail_cleanup(tmp_phys, work, 'symlinked compiler capture_actions failed (' || cap_sym || '): ' || err)
       end
-      if write_mini_c_ninja(bld_sym2, src1, sym_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym2')
+      if write_mini_c_ninja(bld_sym2, src1, sym_cc, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym2')
       rest_sym = 0
       if qa_actions..materialize_actions(bld_sym2, cache_sym, rest_sym, err) <> 0 | rest_sym < 2 then do
         return fail_cleanup(tmp_phys, work, 'symlinked compiler warm-hit failed (' || rest_sym || '): ' || err)
@@ -276,7 +341,7 @@ main: procedure = .int
     bld_bare1 = qa_common..join_path(work, 'bld-bare1')
     bld_bare2 = qa_common..join_path(work, 'bld-bare2')
     cache_bare = qa_common..join_path(work, 'qa-native-bare')
-    if write_mini_c_ninja(bld_bare1, src1, bare_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare1')
+    if write_mini_c_ninja(bld_bare1, src1, bare_cc, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare1')
     if qa_actions..materialize_actions(bld_bare1, cache_bare, rest0, err) <> 0 then do
       return fail_cleanup(tmp_phys, work, 'bare compiler cold materialize_actions failed: ' || err)
     end
@@ -287,7 +352,7 @@ main: procedure = .int
     if qa_actions..capture_actions(bld_bare1, cache_bare, '', cap_bare, err) <> 0 | cap_bare < 2 then do
       return fail_cleanup(tmp_phys, work, 'bare compiler capture_actions failed (' || cap_bare || '): ' || err)
     end
-    if write_mini_c_ninja(bld_bare2, src1, bare_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare2')
+    if write_mini_c_ninja(bld_bare2, src1, bare_cc, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare2')
     rest_bare = 0
     if qa_actions..materialize_actions(bld_bare2, cache_bare, rest_bare, err) <> 0 | rest_bare < 2 then do
       return fail_cleanup(tmp_phys, work, 'bare compiler name on PATH warm-hit failed (' || rest_bare || '): ' || err)
@@ -404,7 +469,7 @@ main: procedure = .int
         'build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxplugin: CUSTOM_COMMAND stage0/bin/library.rxbin bin/rxfs.rxplugin || bin/crexx-import-image.exe bin/rxfs.rxplugin' || nl || ,
         '  COMMAND = cd ' || wd_sl || ' && ' || cm_sl || ' -E make_directory ' || wd_sl || '/langtools/common/llpublish-imports && ' || wd_sl || '/bin/crexx-import-image.exe ' || wd_sl || '/stage0/bin/library.rxbin ' || wd_sl || '/langtools/common/llpublish-imports/library.rxbin && ' || cm_sl || ' -E copy_if_different ' || wd_sl || '/bin/rxfs.rxplugin ' || wd_sl || '/langtools/common/llpublish-imports/rxfs.rxplugin' || nl || ,
         'build win_all: phony CMakeFiles/app.dir/app.rc.res langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxplugin' || nl
-      ignored_w = write_cmake_cache(win_donor, win_src, cc_bin, '', '', 'Windows')
+      ignored_w = write_cmake_cache(win_donor, win_src, cc_bin, '', '', 'Windows', is_msvc)
       ignored_w = qa_common..write_text_file(qa_common..join_path(win_donor, 'build.ninja'), donor_ninja)
 
       w_rest0 = 0
@@ -437,7 +502,7 @@ main: procedure = .int
         '  COMMAND = cd ' || wc_sl || ' && ' || cm_sl || ' -E make_directory ' || wc_sl || '/langtools/seed-contracts && ' || wh_sl || '/bin/rxpa-contract.exe --rxbin --provider rxfs ' || wh_sl || '/bin/rxfs.rxplugin -o ' || wc_sl || '/langtools/seed-contracts/rxfs.rxbin' || nl || ,
         'build langtools/common/llpublish-imports/library.rxbin langtools/common/llpublish-imports/rxfs.rxbin: CUSTOM_COMMAND ' || wh_sl || '/bin/crexx-import-image.exe stage0/bin/library.rxbin langtools/seed-contracts/rxfs.rxbin' || nl || ,
         '  COMMAND = cd ' || wc_sl || ' && ' || cm_sl || ' -E make_directory ' || wc_sl || '/langtools/common/llpublish-imports && ' || wh_sl || '/bin/crexx-import-image.exe ' || wc_sl || '/stage0/bin/library.rxbin ' || wc_sl || '/langtools/common/llpublish-imports/library.rxbin && ' || wh_sl || '/bin/crexx-import-image.exe ' || wc_sl || '/langtools/seed-contracts/rxfs.rxbin ' || wc_sl || '/langtools/common/llpublish-imports/rxfs.rxbin' || nl
-      ignored_w = write_cmake_cache(win_cons, win_src, cc_bin, win_host, '', 'Windows')
+      ignored_w = write_cmake_cache(win_cons, win_src, cc_bin, win_host, '', 'Windows', is_msvc)
       ignored_w = qa_common..write_text_file(qa_common..join_path(win_cons, 'build.ninja'), cons_ninja)
 
       w_rest = 0
@@ -474,7 +539,7 @@ main: procedure = .int
   se_bld = qa_common..join_path(work, 'se-bld')
   if qa_common..mkdir_p(se_bld) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir se_bld')
   bad_se_ninja = 'rule C_EXECUTABLE_LINKER__x_Release' || nl || ,
-    '  command = $PRE_LINK && ' || qa_common..to_slash(cc_bin) || ' $in -o $out' || nl || ,
+    '  command = $PRE_LINK && ' || quote_cmd_path(cc_bin) || ' $in -o $out' || nl || ,
     'build bin/x: C_EXECUTABLE_LINKER__x_Release a.o' || nl || ,
     '  PRE_LINK = cd ' || qa_common..to_slash(se_bld) || '/third_party/lemon && cmake -E copy /src/lempar.c ' || qa_common..to_slash(se_bld) || '/third_party/lemon/lempar.c' || nl
   ignored_w = qa_common..write_text_file(qa_common..join_path(se_bld, 'build.ninja'), bad_se_ninja)
@@ -487,7 +552,9 @@ main: procedure = .int
       return fail_cleanup(tmp_phys, work, 'qa_audit_inputs sources-only check on build tree failed: ' || err)
     end
   end
-  if qa_audit_inputs..audit_build_inputs(repo_phys, bld2, '', 0, audit_lines, err) = 0 | pos('does not key hdr.h', err) = 0 then do
+  synth_audit_host = 'linux-x86_64'
+  if is_msvc = 1 then synth_audit_host = 'windows-msvc'
+  if qa_audit_inputs..audit_build_inputs(repo_phys, bld2, synth_audit_host, 0, audit_lines, err) = 0 | pos('does not key hdr.h', err) = 0 then do
     return fail_cleanup(tmp_phys, work, 'qa_audit_inputs must reject unkeyed hdr.h in synthetic foundation archive')
   end
   cw_tmp = .string[]

@@ -650,17 +650,17 @@ static unsigned long fnv1a_str(const char *s) {
 
 static int build_cold_stage0(const char *repo_root, const char *boot_build, stage0_kit_t *kit) {
     const char *cmake_bin = getenv("CREXX_CMAKE");
-    char *cfg_argv[20];
+    char *cfg_argv[24];
     char *bld_argv[14];
     int ci = 0;
     if (!cmake_bin || !cmake_bin[0]) cmake_bin = "cmake";
 
     /* Stage-0 bootstrap builds a temporary local helper VM (`rxbvm` + `rxc-boot` +
      * `rxas-boot`) solely to run short pure-Rexx orchestration scripts when no
-     * prebuilt bootstrap package is present yet.  Disabling heavy `-O3`/`/O2`
-     * codegen on the 200k-line `rxvmintp.c` dispatch table cuts cold bootstrap
-     * wall time from ~5-16 minutes on Linux/MinGW GCC down to ~15 seconds while
-     * preserving Release CRT/NDEBUG semantics. */
+     * prebuilt bootstrap package is present yet.  Outlining all VM instruction
+     * handlers (`all-outline`) and avoiding `interpreter/CMakeLists.txt`'s non-cache
+     * `-O3` override on the 200k-line `rxvmintp.c` dispatch table cuts cold bootstrap
+     * wall time on Linux/MinGW GCC from ~14 minutes down to ~15-20 seconds. */
     fprintf(stderr, "crexx-dev bootstrap: building minimal Stage-0 C runtime in %s ...\n", boot_build);
     cfg_argv[ci++] = (char *)cmake_bin;
     cfg_argv[ci++] = "-S";
@@ -669,14 +669,16 @@ static int build_cold_stage0(const char *repo_root, const char *boot_build, stag
     cfg_argv[ci++] = (char *)boot_build;
     cfg_argv[ci++] = "-G";
     cfg_argv[ci++] = "Ninja";
-    cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Release";
 #if defined(_MSC_VER)
+    cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Release";
     cfg_argv[ci++] = "-DCMAKE_C_FLAGS_RELEASE=/MD /Od /DNDEBUG";
     cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_RELEASE=/MD /Od /DNDEBUG";
 #else
-    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG";
-    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Debug";
+    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_DEBUG=-O0 -DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -DNDEBUG";
 #endif
+    cfg_argv[ci++] = "-DCREXX_VM_HANDLER_PANEL=all-outline";
     cfg_argv[ci++] = "-DBUILD_TESTING=OFF";
     cfg_argv[ci++] = "-DENABLE_LLAMA=OFF";
     cfg_argv[ci++] = "-DENABLE_PARSER_MODE=OFF";

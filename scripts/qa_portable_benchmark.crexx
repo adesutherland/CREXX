@@ -241,7 +241,7 @@ export_and_verify_payload: procedure = .int
     if length(rel) > 6 & right(rel, 6) == '.rxbin' then do
       if blen < 8 then do; err_msg = 'Empty or invalid RXBIN008 magic in ' || rel; rc = 1; leave; end
       assembler bslice hdr_b,raw_b,z_off,m_len
-      if (hdr_b as .string) \== 'cReXx008' then do
+      if lower(bin2x(hdr_b)) \== '6352655878303038' then do
         err_msg = 'Empty or invalid RXBIN008 magic in ' || rel
         rc = 1; leave
       end

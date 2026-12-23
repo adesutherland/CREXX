@@ -447,8 +447,8 @@ smoke_core: procedure = .int
         ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
         return 1
       end
-      b1 = c2d(binsubstr(stream_b, 1, 1) as .string)
-      b2 = c2d(binsubstr(stream_b, 2, 1) as .string)
+      b1 = binbyte(stream_b, 1)
+      b2 = binbyte(stream_b, 2)
       if b1 <> 128 | b2 <> 233 then do
         err_msg = 'Unexpected classic-stream.bin bytes'
         call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps

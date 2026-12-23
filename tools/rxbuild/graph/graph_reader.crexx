@@ -3249,7 +3249,7 @@ ensure_project_directories: procedure = .int
 
 dirname: procedure = .string
   arg path = .string
-  slash = lastpos('\\',path)
+  slash = lastpos('\',path)
   alt_slash = lastpos('/',path)
   if alt_slash > slash then slash = alt_slash
   if slash = 0 then return '.'
@@ -3259,7 +3259,8 @@ dirname: procedure = .string
 
 basename_no_suffix: procedure = .string
   arg path = .string
-  name = substr(path,lastpos('/',path)+1)
+  sep = max(lastpos('/',path),lastpos('\',path))
+  name = substr(path,sep+1)
   dot = lastpos('.',name)
   if dot > 0 then name = left(name,dot-1)
   return name
@@ -3267,12 +3268,14 @@ basename_no_suffix: procedure = .string
 without_suffix: procedure = .string
   arg path = .string
   dot = lastpos('.',path)
-  if dot > lastpos('/',path) then return left(path,dot-1)
+  sep = max(lastpos('/',path),lastpos('\',path))
+  if dot > sep then return left(path,dot-1)
   return path
 
 source_stem: procedure = .string
   arg source = .string
-  name = substr(source,lastpos('/',source)+1)
+  sep = max(lastpos('/',source),lastpos('\',source))
+  name = substr(source,sep+1)
   dot = lastpos('.',name)
   if dot > 0 then name = left(name,dot-1)
   return name
@@ -3289,7 +3292,7 @@ tool: procedure = .string
   if upper(word(version,1)) = 'WINDOWS' then executable = executable || '.exe'
   if toolchain_dir <> '' then path = project_path(toolchain_dir)
   else path = .rxfs..loadpath()
-  if right(path,1) <> '/' & right(path,1) <> '\\' then path = path || '/'
+  if right(path,1) <> '/' & right(path,1) <> '\' then path = path || '/'
   return path || executable
 
 native_executable_path: procedure = .string
@@ -3303,7 +3306,7 @@ ensure_directory_tree: procedure = .int
   arg path = .string
   if path = '' then path = '.'
   if .rxfs..isdir(path) <> 0 then return 0
-  slash = lastpos('\\',path)
+  slash = lastpos('\',path)
   alt_slash = lastpos('/',path)
   if alt_slash > slash then slash = alt_slash
   if slash = 0 then parent = '.'

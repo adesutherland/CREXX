@@ -279,7 +279,7 @@ scan_portable_rxbin: procedure = .int
     return 1
   end
   assembler bslice hdr_b,raw_b,z0,l8
-  if (hdr_b as .string) \== 'cReXx008' then do
+  if lower(bin2x(hdr_b)) \== '6352655878303038' then do
     err_msg = 'Invalid or incompatible RXBIN008 header in ' || rel_name
     return 1
   end
