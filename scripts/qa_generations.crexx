@@ -9,7 +9,7 @@
  *   1 — qualification, compiler, comparison, or consumer failure
  */
 options levelb
-namespace qa_generations expose canonical_generation_json generation_identity inspect_g0_prefix inspect_gn_prefix run_generation_cli
+namespace qa_generations expose starts_with_rxbin_magic canonical_generation_json generation_identity inspect_g0_prefix inspect_gn_prefix run_generation_cli
 import rxfnsb
 import rxjson
 import rxfs

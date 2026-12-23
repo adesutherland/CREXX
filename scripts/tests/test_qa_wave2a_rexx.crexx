@@ -165,6 +165,7 @@ write_mini_c_ninja: procedure = .int
   c_q = quote_cmd_path(cc_bin)
   ar_q = quote_cmd_path(ar_bin)
   lk_q = quote_cmd_path(link_bin)
+  ninja = ''
   if is_msvc = 1 then do
     ninja = 'ninja_required_version = 1.5' || nl || ,
       'msvc_deps_prefix = Note: including file:' || nl || ,

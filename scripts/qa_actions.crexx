@@ -16,7 +16,7 @@
  * - Streams `qa-import.ninja` directly via `fopen`/`fwrite` (`O(N)`).
  */
 options levelb
-namespace qa_actions expose is_windows_drive_path is_abs_any norm_any_path join_any_path canon_any_path rel_to_build unwrap_cmd has_unsafe_shell_syntax tokenize_cmd is_noop_hook tool_base_name is_output_rel is_native_rule is_linker_rule edge_binding side_effect_errors linker_side_effect_errors lemon_template_output load_ninja_graph classify_edge_idx materialize_actions capture_actions build_targets prove_reuse
+namespace qa_actions expose is_windows_drive_path is_abs_any norm_any_path join_any_path canon_any_path rel_to_build unwrap_cmd has_unsafe_shell_syntax tokenize_cmd is_noop_hook tool_base_name is_output_rel is_native_rule is_linker_rule edge_binding side_effect_errors linker_side_effect_errors lemon_template_output load_ninja_graph classify_edge_idx resolve_compiler_binary materialize_actions capture_actions build_targets prove_reuse
 import rxfnsb
 import rxjson
 import rxfs
