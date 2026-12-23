@@ -191,19 +191,6 @@ add_subdirectory(substr)
 add_subdirectory(dummy)
 add_subdirectory(rxqueue)
 
-# A portable Release cohort carries the executable exit bundle paired with
-# its library. The component and diagnostic tests above remain available.
-if(CREXX_QA_PORTABLE_DIR)
-    crexx_portable_copy("bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-        DEPENDS library "${CMAKE_BINARY_DIR}/bin/library.rxbin")
-    add_custom_target(compiler_exit_bin ALL
-        DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-                "${CMAKE_BINARY_DIR}/bin/library.rxbin")
-    add_dependencies(compiler_exit_bin library)
-    crexx_finalize_directory_qa_tiers()
-    return()
-endif()
-
 # The installed bootstrap already authenticates the complete exit image.
 # VM-only consumers use that exact input without rebuilding the compiler.
 if(CREXX_QA_RXVM_ONLY AND CREXX_QA_FIXTURE_TREE AND CREXX_BOOTSTRAP_DIR)

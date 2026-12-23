@@ -17,9 +17,6 @@ import rxfs
 import rxhash
 import qa_common
 import qa_fixtures
-import qa_package_exchange
-import qa_stage
-import qa_ninja_audit
 
 copy_file_preserve_mode_excl: procedure = .int
   arg src_file = .string, dst_file = .string
@@ -722,7 +719,7 @@ populate_host_cache_from_bootstrap: procedure = .int
   return 0
 
 fetch_tools_cmd: procedure = .int
-  arg repo_root = .string, cache_root = .string, from_bootstrap = .string, from_packages = .string, ,
+  arg repo_root = .string, cache_root = .string, from_bootstrap = .string, ,
       from_build = .string, commit_sha = .string, requested_parser = .string, offline = .int, ,
       plan_only = .int, smoke_exec = .int, expose result_json = .string, expose err_msg = .string
   result_json = ''
@@ -739,7 +736,6 @@ fetch_tools_cmd: procedure = .int
   prov_json = ''
   tmp_parent = ''; tmp_dir = ''; ignored = 0
   prc = 0; crc = 0
-  composed_dir = ''; host_dir = ''; prod_dir = ''
 
   if plan_only = 1 then do
     cache_state = 'MISS'
@@ -755,9 +751,8 @@ fetch_tools_cmd: procedure = .int
         detail = v_err
       end
     end
-    dl_desc = 'Authenticated GHCR qa-* host composition for ' || prof || ' (adesutherland/CREXX)'
+    dl_desc = 'Verified local bootstrap or CMake build for ' || prof
     if from_bootstrap \== '' then dl_desc = 'Local bootstrap prefix: ' || rxfs..abspath(from_bootstrap)
-    else if from_packages \== '' then dl_desc = 'Local unpacked QA packages: ' || rxfs..abspath(from_packages)
     else if from_build \== '' then dl_desc = 'Local CMake build install (--component bootstrap): ' || rxfs..abspath(from_build)
     else if offline = 1 then dl_desc = 'OFFLINE (' || cache_state || ': ' || detail || ')'
 
@@ -804,41 +799,6 @@ fetch_tools_cmd: procedure = .int
     return 0
   end
 
-  if from_packages \== '' then do
-    tmp_dir = make_os_temp_dir('crexx-dev-compose-', tmp_parent)
-    if tmp_dir == '' then do
-      err_msg = 'Cannot create temp directory for --from-packages composition'
-      return 1
-    end
-    composed_dir = qa_common..join_path(tmp_dir, 'composed')
-    dig_env = strip(getenv('QA_DIGESTS'))
-    has_dig = (dig_env \== '')
-    dsl_env = strip(requested_parser)
-    if dsl_env == '' then dsl_env = strip(getenv('CREXX_QA_DSL_REVISION'))
-    has_dsl = (dsl_env \== '')
-    empty_built = .string[]
-    present_k = .string[]
-    crc = qa_stage..compose_stage_opts(repo_root, rxfs..abspath(from_packages), composed_dir, 0, has_dig, dig_env, empty_built, prof, has_dsl, dsl_env, present_k, err_msg)
-    if crc <> 0 then do
-      ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-      return 1
-    end
-    host_dir = qa_common..join_path(composed_dir, 'host')
-    if rxfs..isfile(qa_common..join_path(host_dir, 'bootstrap.manifest')) <> 1 then do
-      ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-      err_msg = 'Package directory ' || from_packages || ' lacks a complete FORMAT=1 host layer (need boot-runtime, public-rxc, vm, bootstrap, toolchain-g0, libraries, product)'
-      return 1
-    end
-    prod_dir = qa_common..join_path(composed_dir, 'product')
-    if rxfs..isdir(prod_dir) <> 1 then prod_dir = qa_common..join_path(composed_dir, 'libraries')
-    if rxfs..isdir(prod_dir) <> 1 then prod_dir = ''
-    prc = populate_host_cache_from_bootstrap(host_dir, repo_root, cache_root, 'local-qa-packages', commit_sha, prod_dir, composed_dir, smoke_exec, prov_json, err_msg)
-    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-    if prc <> 0 then return 1
-    result_json = '{"ok":true,"cacheRoot":' || jsonquote(cache_root) || ',"provenance":' || prov_json || '}'
-    return 0
-  end
-
   if offline = 1 then do
     if has_existing = 0 then do
       err_msg = 'Offline mode requested (`--offline`), and no verified host cache exists in ' || cache_root || '. Pass --from-bootstrap/--from-build or use `compiler-debug` for an offline source build.'
@@ -855,47 +815,8 @@ fetch_tools_cmd: procedure = .int
     return 0
   end
 
-  /* Pure-Rexx authenticated GHCR restore via qa_package_exchange */
-  target_sha = strip(commit_sha)
-  gargv = .string[]; gout = ''; gerr = ''
-  if target_sha == '' then do
-    gargv[1] = '-C'; gargv[2] = repo_root; gargv[3] = 'rev-parse'; gargv[4] = 'HEAD'
-    if qa_common..run_tool_capture('git', gargv, gout, gerr) = 0 then do
-      target_sha = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
-    end
-  end
-
-  tmp_dir = make_os_temp_dir('crexx-dev-net-', tmp_parent)
-  if tmp_dir == '' then do
-    err_msg = 'Cannot create temp directory for GHCR restore'
-    return 1
-  end
-  pkg_dest = qa_common..join_path(tmp_dir, 'packages')
-  net_digests = ''
-  rrc = qa_package_exchange..restore_host_packages(repo_root, prof, 'adesutherland/CREXX', target_sha, requested_parser, pkg_dest, net_digests, err_msg)
-  if rrc <> 0 then do
-    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-    return 1
-  end
-
-  composed_dir = qa_common..join_path(tmp_dir, 'composed')
-  net_built = .string[]
-  net_present = .string[]
-  net_has_dsl = (strip(requested_parser) \== '')
-  crc = qa_stage..compose_stage_opts(repo_root, pkg_dest, composed_dir, 0, 1, net_digests, net_built, prof, net_has_dsl, strip(requested_parser), net_present, err_msg)
-  if crc <> 0 then do
-    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-    return 1
-  end
-  host_dir = qa_common..join_path(composed_dir, 'host')
-  prod_dir = qa_common..join_path(composed_dir, 'product')
-  if rxfs..isdir(prod_dir) <> 1 then prod_dir = qa_common..join_path(composed_dir, 'libraries')
-  if rxfs..isdir(prod_dir) <> 1 then prod_dir = ''
-  prc = populate_host_cache_from_bootstrap(host_dir, repo_root, cache_root, 'ghcr-qa-packages', target_sha, prod_dir, composed_dir, smoke_exec, prov_json, err_msg)
-  ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
-  if prc <> 0 then return 1
-  result_json = '{"ok":true,"cacheRoot":' || jsonquote(cache_root) || ',"provenance":' || prov_json || '}'
-  return 0
+  err_msg = 'Select a local --from-bootstrap prefix, --from-build directory or --offline cache'
+  return 1
 
 extract_first_levelb_tutorial: procedure = .int
   arg repo_root = .string, expose listing = .string, expose err_msg = .string
@@ -1255,8 +1176,21 @@ execute_workflow_cmd: procedure = .int
       end
     end
 
-    dry_summary = ''
-    dry_fields = qa_ninja_audit..summarize_dry_run_json(resolved_build, eff_targets, dry_summary)
+    dry_summary = 'Configure before preview'
+    dry_args = .string[]
+    dry_out = ''; dry_err = ''
+    if rxfs..isfile(qa_common..join_path(resolved_build, 'CMakeCache.txt')) = 1 & eff_targets[0] > 0 then do
+      dry_args[1] = '-C'; dry_args[2] = resolved_build; dry_args[3] = '-n'
+      do i = 1 to eff_targets[0]
+        dry_args[i + 3] = eff_targets[i]
+      end
+      if qa_common..run_tool_capture('ninja', dry_args, dry_out, dry_err) <> 0 then do
+        err_msg = 'Ninja preview failed: ' || dry_err
+        return 1
+      end
+      dry_summary = strip(dry_out)
+    end
+    dry_fields = '"preview":' || jsonquote(dry_summary)
 
     eff_rx = test_regex
     if eff_rx == '' & wf == 'docs' then eff_rx = def_regex
@@ -1320,12 +1254,11 @@ execute_workflow_cmd: procedure = .int
   cmake_bin = strip(getenv('CREXX_CMAKE'))
   if cmake_bin == '' then cmake_bin = 'cmake'
   cache_file = qa_common..join_path(resolved_build, 'CMakeCache.txt')
-  ninja_file = qa_common..join_path(resolved_build, 'build.ninja')
 
   btype = ''; k = 0; qa_imp = ''
   cargs = .string[]
   rargs = .string[]
-  if rxfs..isfile(cache_file) <> 1 | rxfs..isfile(ninja_file) <> 1 then do
+  if rxfs..isfile(cache_file) <> 1 then do
     btype = 'Debug'
     if wf == 'app-fast' | wf == 'docs' then btype = 'Release'
     k = 0
@@ -1351,6 +1284,10 @@ execute_workflow_cmd: procedure = .int
     end
     if verified_prefix \== '' then do
       k = k + 1; cargs[k] = '-DCREXX_BOOTSTRAP_DIR=' || qa_common..to_slash(verified_prefix)
+      /* A local LLVM installation cannot supply a missing host backend. */
+      if header_lookup(r_hdr, 'JIT') == 'OFF' then do
+        k = k + 1; cargs[k] = '-DCREXX_ENABLE_JIT=OFF'
+      end
       qa_imp = qa_common..join_path(cache_root, 'qa-import')
       if (wf == 'app-fast' | wf == 'docs') & rxfs..isdir(qa_imp) = 1 then do
         k = k + 1; cargs[k] = '-DCREXX_QA_IMPORT=' || qa_common..to_slash(rxfs..abspath(qa_imp))
@@ -1366,38 +1303,7 @@ execute_workflow_cmd: procedure = .int
       err_msg = 'CMake configure failed for ' || wf || ' in ' || resolved_build
       return 1
     end
-    if rxfs..isfile(ninja_file) <> 1 then do
-      err_msg = 'CMake configure did not produce build.ninja in ' || resolved_build
-      return 1
-    end
   end
-  else do
-    rargs[1] = '-C'; rargs[2] = resolved_build; rargs[3] = 'build.ninja'
-    if qa_common..run_tool_inherit('ninja', rargs) <> 0 then do
-      err_msg = 'ninja build.ninja failed in ' || resolved_build
-      return 1
-    end
-  end
-
-  /* Fast-path zero-compiler-build audit */
-  closure_json = 'null'
-  tot_c = 0; nat_c = 0; nat_f = .string[]; st0_c = 0; viols = .string[]; first_v = ''
-  if wf \== 'compiler-debug' & eff_targets[0] > 0 then do
-    if qa_ninja_audit..inspect_target_commands(resolved_build, eff_targets, tot_c, nat_c, nat_f, st0_c, viols) <> 0 then do
-      err_msg = 'ninja -t commands failed for ' || wf
-      return 1
-    end
-    if st0_c > 0 | viols[0] > 0 then do
-      if viols[0] > 0 then first_v = viols[1]
-      err_msg = 'Fast-path ' || wf || ' unexpectedly scheduled ' || viols[0] || ' compiler/bootstrap command(s) (stage0=' || st0_c || ') for [' || t_csv || ']: ' || first_v
-      return 1
-    end
-    closure_json = '{"totalCommands":' || tot_c || ',"nativeCompiles":' || nat_c || ',"stage0Commands":' || st0_c || ',"compilerProducerCommands":0}'
-  end
-
-  before_outs = .string[]
-  call qa_ninja_audit..read_ninja_log_outputs resolved_build, before_outs
-  before_cnt = before_outs[0]
 
   bargs = .string[]
   if eff_targets[0] > 0 then do
@@ -1413,16 +1319,6 @@ execute_workflow_cmd: procedure = .int
       return 1
     end
   end
-
-  after_outs = .string[]
-  call qa_ninja_audit..read_ninja_log_outputs resolved_build, after_outs
-  exec_outs = .string[]
-  do i = before_cnt + 1 to after_outs[0]
-    call arrayappend exec_outs, after_outs[i]
-  end
-
-  c_comp = 0; c_arch = 0; c_link = 0; c_byte = 0; c_copy = 0
-  call qa_ninja_audit..classify_executed_outputs resolved_build, exec_outs, c_comp, c_arch, c_link, c_byte, c_copy
 
   test_exec_bool = 'false'
   eff_regex = test_regex
@@ -1448,24 +1344,22 @@ execute_workflow_cmd: procedure = .int
 
   docs_extra = ''
   if wf == 'docs' then do
-    docs_extra = ',"compiledCompilers":0,"vmsTested":' || docs_vms_json || ',"verifiedSnippets":["hello.crexx","public_level_g","library_import","driver_level_g","levelbtut1","syntax_error_guard"]'
+    docs_extra = ',"vmsTested":' || docs_vms_json || ',"verifiedSnippets":["hello.crexx","public_level_g","library_import","driver_level_g","levelbtut1","syntax_error_guard"]'
   end
 
   out_text = '{"ok":true,"workflow":' || jsonquote(wf) || ',"buildDir":' || jsonquote(resolved_build) || ,
              ',"targets":' || t_json || ',"offline":' || off_bool || ,
-             ',"counts":{"compiled":' || c_comp || ',"archives":' || c_arch || ',"links":' || c_link || ,
-             ',"bytecode":' || c_byte || ',"copies":' || c_copy || '},"commandClosure":' || closure_json || ,
              ',"testExecuted":' || test_exec_bool || docs_extra || '}'
   return 0
 
 refresh_cmd: procedure = .int
   arg repo_root = .string, source_dir = .string, cache_root = .string, tools_flag = .int, from_source = .string, ,
-      build_dir_arg = .string, from_bootstrap = .string, from_packages = .string, from_build = .string, ,
+      build_dir_arg = .string, from_bootstrap = .string, from_build = .string, ,
       offline = .int, plan_only = .int, smoke_exec = .int, expose out_text = .string, expose err_msg = .string
   out_text = ''
   err_msg = ''
-  if tools_flag = 1 | (from_source == '' & (from_bootstrap \== '' | from_packages \== '' | from_build \== '')) then do
-    return fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_packages, from_build, '', '', offline, plan_only, smoke_exec, out_text, err_msg)
+  if tools_flag = 1 | (from_source == '' & (from_bootstrap \== '' | from_build \== '')) then do
+    return fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_build, '', '', offline, plan_only, smoke_exec, out_text, err_msg)
   end
   if from_source \== '' then do
     if from_source \== 'app-fast' & from_source \== 'lib-dev' then do
@@ -1566,7 +1460,7 @@ clean_selected_cmd: procedure = .int
 
 print_help: procedure = .void
   say 'Build cREXX examples, libraries, documentation or compilers (Pure Rexx)'
-  say '  crexx-dev fetch-tools [--from-bootstrap <dir> | --from-build <dir> | --from-packages <dir>] [--offline] [--plan]'
+  say '  crexx-dev fetch-tools [--from-bootstrap <dir> | --from-build <dir>] [--offline] [--plan]'
   say '  crexx-dev <docs|app-fast|lib-dev|compiler-debug> [--target <t>...] [--run-tests | --test <regex>] [--offline] [--plan]'
   say '  crexx-dev refresh [--tools | --from-source <app-fast|lib-dev>] [--offline] [--plan]'
   say '  crexx-dev clean <cache|docs|app-fast|lib-dev|compiler-debug|all> [--plan]'
@@ -1596,7 +1490,6 @@ main: procedure = .int
   run_tests_flag = 0
   no_smoke_flag = 0
   from_bootstrap = ''
-  from_packages = ''
   from_build = ''
   from_source = ''
   commit_sha = ''
@@ -1627,8 +1520,6 @@ main: procedure = .int
 
     if a == '--from-bootstrap' & i < n then do; from_bootstrap = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
     if left(a, 17) == '--from-bootstrap=' then do; from_bootstrap = substr(a, 18); collecting_targets = 0; i = i + 1; iterate; end
-    if a == '--from-packages' & i < n then do; from_packages = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
-    if left(a, 16) == '--from-packages=' then do; from_packages = substr(a, 17); collecting_targets = 0; i = i + 1; iterate; end
     if a == '--from-build' & i < n then do; from_build = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
     if left(a, 13) == '--from-build=' then do; from_build = substr(a, 14); collecting_targets = 0; i = i + 1; iterate; end
     if a == '--from-source' & i < n then do; from_source = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
@@ -1699,7 +1590,7 @@ main: procedure = .int
   pf_bld = ''
 
   if cmd == 'fetch-tools' then do
-    rc = fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_packages, from_build, commit_sha, requested_parser, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
+    rc = fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_build, commit_sha, requested_parser, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
   end
   else if cmd == 'docs' | cmd == 'app-fast' | cmd == 'lib-dev' | cmd == 'compiler-debug' then do
     if positionals[0] > 1 & has_target_flag = 0 then do
@@ -1712,7 +1603,7 @@ main: procedure = .int
     rc = execute_workflow_cmd(cmd, repo_root, source_dir, cache_root, build_dir, has_target_flag, targets, test_regex, run_tests_flag, offline_flag, plan_flag, smoke_exec, extra_cmake, json_flag, out_text, err_msg)
   end
   else if cmd == 'refresh' then do
-    rc = refresh_cmd(repo_root, source_dir, cache_root, tools_flag, from_source, build_dir, from_bootstrap, from_packages, from_build, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
+    rc = refresh_cmd(repo_root, source_dir, cache_root, tools_flag, from_source, build_dir, from_bootstrap, from_build, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
   end
   else if cmd == 'clean' then do
     if positionals[0] < 2 then do
@@ -1724,7 +1615,11 @@ main: procedure = .int
   else if cmd == 'preflight' then do
     pf_bld = build_dir
     if pf_bld == '' & positionals[0] >= 2 then pf_bld = positionals[2]
-    rc = qa_ninja_audit..run_preflight_check(repo_root, pf_bld, err_msg)
+    if pf_bld == '' then pf_bld = qa_common..join_path(repo_root, 'cmake-build-debug')
+    pf_args = .string[]
+    pf_args[1] = '-C'; pf_args[2] = pf_bld; pf_args[3] = '-n'; pf_args[4] = 'stage-product'
+    rc = qa_common..run_tool_inherit('ninja', pf_args)
+    if rc <> 0 then err_msg = 'Ninja preflight failed in ' || pf_bld
     if rc = 0 & json_flag = 1 then out_text = '{"ok":true,"action":"preflight"}'
   end
   else do

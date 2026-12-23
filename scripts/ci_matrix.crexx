@@ -8,7 +8,7 @@
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace ci_matrix expose classify_risk_file plan_risk_selection select_core_row_json tokenize_msvc_argv run_release_matrix run_core_qa_matrix run_release_core_matrix run_risk_plan run_msvc_atomics_preflight
+namespace ci_matrix expose release_metadata classify_risk_file plan_risk_selection select_core_row_json tokenize_msvc_argv run_release_matrix run_core_qa_matrix run_release_core_matrix run_risk_plan run_msvc_atomics_preflight
 import rxfnsb
 import rxjson
 import rxfs
@@ -57,6 +57,12 @@ add_unique_str: procedure
 
 is_hard_invalidator: procedure = .int
   arg p = .string
+  if p == 'rxpa/rxpa.h' | p == 'binutils/include/rxopeffects.h' | ,
+     p == 'binutils/include/rxopsignals.h' | p == 'binutils/include/rxdefs.h' | ,
+     p == 'binutils/include/rxflags.h' | p == 'binutils/rxopmeta.c' | ,
+     p == 'binutils/include/opdata.c' | p == 'binutils/include/rxas_local_rules.h' | ,
+     p == 'binutils/include/rxas_queue_kind.h' | p == 'interpreter/rxvmentry.h' | ,
+     p == 'interpreter/rxsignal.h' then return 1
   if p == 'VERSION' | p == 'cmake/CrexxRxasCatalog.cmake' | ,
      p == 'binutils/include/rxbin.h' | p == 'binutils/include/rxops.h' | ,
      p == 'binutils/include/rxcontract.h' | p == 'binutils/include/rxsignature.h' | ,
@@ -202,65 +208,6 @@ detect_changed_files: procedure
   call qa_common..sort_strings out_files
   return
 
-compute_invalidated_packages: procedure
-  arg repo_root = .string, changed_files = .string[], expose direct_out = .string[], ,
-      expose inv_out = .string[], expose reused_out = .string[]
-  call arraydrop direct_out
-  call arraydrop inv_out
-  call arraydrop reused_out
-  host = 'linux-x86_64'
-  all_kinds = .string[]
-  call qa_plan..kinds_for_host host, all_kinds
-  grps = .string[]
-  pk = ''; pd = ''; pc = ''; perr = ''
-  i = .int
-  j = .int
-  g = ''
-  do i = 1 to changed_files[0]
-    call qa_plan..groups_for_path changed_files[i], grps
-    do j = 1 to grps[0]
-      g = grps[j]
-      if qa_common..array_contains(all_kinds, g) = 1 then do
-        if qa_plan..seed_pin_for(repo_root, host, g, '', pk, pd, pc, perr) <> 1 then do
-          call add_unique_str g, direct_out
-        end
-      end
-    end
-  end
-  call qa_common..sort_strings direct_out
-
-  inv_set = .string[]
-  do i = 1 to direct_out[0]
-    inv_set[i] = direct_out[i]
-  end
-
-  seen = .string[]
-  sk = .string[]
-  sd = .string[]
-  k = ''
-  hit_dep = 0
-  do i = 1 to all_kinds[0]
-    k = all_kinds[i]
-    if qa_common..array_contains(inv_set, k) = 1 then iterate
-    if qa_plan..seed_pin_for(repo_root, host, k, '', pk, pd, pc, perr) = 1 then iterate
-    if qa_plan..inputs_for_kind(repo_root, k, host, 1, '', seen, sk, sd, perr) = 0 then do
-      hit_dep = 0
-      do j = 1 to seen[0]
-        if qa_common..array_contains(inv_set, seen[j]) = 1 then do
-          hit_dep = 1
-          leave
-        end
-      end
-      if hit_dep = 1 then call add_unique_str k, inv_set
-    end
-  end
-
-  do i = 1 to all_kinds[0]
-    k = all_kinds[i]
-    if qa_common..array_contains(inv_set, k) = 1 then call arrayappend inv_out, k
-    else call arrayappend reused_out, k
-  end
-  return
 
 plan_risk_selection: procedure
   arg repo_root = .string, raw_files = .string[], lane_in = .string, event_in = .string, ,
@@ -291,8 +238,6 @@ plan_risk_selection: procedure
   end
   call qa_common..sort_strings categories
 
-  pkg_direct = .string[]; pkg_inv = .string[]; pkg_reused = .string[]
-  call compute_invalidated_packages repo_root, norm_files, pkg_direct, pkg_inv, pkg_reused
 
   all_cores = .string[]
   all_cores[1] = 'linux-x64'; all_cores[2] = 'macos-arm64'; all_cores[3] = 'macos-x86_64'
@@ -321,7 +266,7 @@ plan_risk_selection: procedure
   end
   else if enable_risk = 0 then do
     sel_mode = 'opt-in-disabled-full-matrix'
-    policy_reason = 'Risk selection is off pending Gate G3 proof. Run the full matrix.'
+    policy_reason = 'Risk selection is off. Run the full matrix.'
   end
   else if norm_files[0] = 0 then do
     sel_mode = 'unknown-diff-full-matrix'
@@ -338,7 +283,7 @@ plan_risk_selection: procedure
   cats_joined = ''
 
   if sel_mode \== 'risk-selected' then do
-    if is_single_host = 1 then do
+    if sel_mode == 'explicit-host-lane' then do
       if lane == 'linux' then call arrayappend selected_cores, 'linux-x64'
       else if lane == 'windows' then call arrayappend selected_cores, 'windows-x64'
       else if lane == 'macos-arm64' then call arrayappend selected_cores, 'macos-arm64'
@@ -360,12 +305,18 @@ plan_risk_selection: procedure
     qa_target = 'qa-smoke'
   end
   else if categories[0] = 1 & has_docs = 1 then do
-    policy_reason = 'Only documentation changed. Run book verification.'
+    policy_reason = 'Documentation changed. Run primary hosts and book verification.'
+    selected_cores[1] = 'linux-x64'
+    selected_cores[2] = 'macos-arm64'
+    selected_cores[3] = 'windows-x64'
     run_docs = 1; run_opt_parity = 0; run_llama = 0
     run_vm_asan = 0; run_owner_asan = 0
-    qa_target = 'qa-essential'
+    qa_target = 'qa-smoke'
   end
   else do
+    call add_unique_str 'linux-x64', core_set
+    call add_unique_str 'macos-arm64', core_set
+    call add_unique_str 'windows-x64', core_set
     run_docs = has_docs
     run_opt_parity = 0
     run_llama = 0
@@ -376,7 +327,7 @@ plan_risk_selection: procedure
     end
     run_vm_asan = 0
     run_owner_asan = 0
-    qa_target = 'qa-essential'
+    qa_target = 'qa-smoke'
 
     do i = 1 to categories[0]
       cat = categories[i]
@@ -434,7 +385,7 @@ plan_risk_selection: procedure
       else if cat == 'macos-packaging' then do
         call add_unique_str 'macos-arm64', core_set
         call add_unique_str 'macos-x86_64', core_set
-        qa_target = 'qa-essential'
+        qa_target = 'qa-smoke'
       end
       else if cat == 'build-and-driver' then do
         call add_unique_str 'linux-x64', core_set
@@ -473,8 +424,6 @@ plan_risk_selection: procedure
     ',"defaultSwitchReady":true,"portableProducer":"macos-arm64","changedFileCount":' || norm_files[0] || ,
     ',"changedFiles":' || json_str_array(capped_files) || ,
     ',"categories":' || json_str_array(categories) || ,
-    ',"packages":{"direct":' || json_str_array(pkg_direct) || ',"invalidated":' || json_str_array(pkg_inv) || ,
-    ',"reused":' || json_str_array(pkg_reused) || '}' || ,
     ',"selectedCores":' || json_str_array(selected_cores) || ,
     ',"skippedCores":' || json_str_array(skipped_cores) || ,
     ',"lanes":{"docs":' || json_bool(run_docs) || ',"optimizerParity":' || json_bool(run_opt_parity) || ,
@@ -487,9 +436,7 @@ plan_risk_selection: procedure
   if norm_files[0] > 0 then do
     out_md = out_md || nl || '| Input assessment for ' || norm_files[0] || ' changed files | Groups |' || nl || ,
       '| --- | --- |' || nl || ,
-      '| Change categories | ' || fmt_md_ticks(categories) || ' |' || nl || ,
-      '| Linux packages invalidated by source changes | ' || fmt_md_ticks(pkg_inv) || ' |' || nl || ,
-      '| Linux packages eligible for reuse after verification | ' || fmt_md_ticks(pkg_reused) || ' |' || nl
+      '| Change categories | ' || fmt_md_ticks(categories) || ' |' || nl
   end
   out_md = out_md || nl || '| Lane / Host | Decision | QA Tier / Reason |' || nl || '| --- | --- | --- |' || nl
   on_flag = 0
@@ -646,6 +593,44 @@ group_rows_by_core: procedure = .string
   end
   return out || '}'
 
+release_metadata: procedure = .int
+  arg repo_root = .string, event_name = .string, ref = .string, stamp = .string, expose result_lines = .string, expose err_msg = .string
+  version = strip(changestr('0d'x, changestr('0a'x, qa_common..read_text_file(qa_common..join_path(repo_root, 'VERSION')), ''), ''))
+  sha = ''; err_msg = ''; result_lines = ''
+  args = .string[]
+  args[1] = '-C'; args[2] = repo_root; args[3] = 'rev-parse'; args[4] = 'HEAD'
+  if qa_common..run_tool_capture('git', args, sha, err_msg) <> 0 then return 1
+  sha = strip(changestr('0d'x, changestr('0a'x, sha, ''), ''))
+  if length(sha) <> 40 | verify(sha, '0123456789abcdef') <> 0 | version == '' | ,
+     verify(version, '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+.-') <> 0 then do
+    err_msg = 'Invalid release source or VERSION'
+    return 1
+  end
+  channel = 'local'
+  release_name = 'CREXX Local Build ' || stamp
+  if left(ref, 11) == 'refs/tags/v' then do
+    if substr(ref, 12) \== version then do
+      err_msg = 'Release tag differs from VERSION'
+      return 1
+    end
+    channel = 'release'
+    release_name = 'CREXX ' || version
+  end
+  else if event_name == 'push' & ref == 'refs/heads/develop' then do
+    channel = 'dev-snapshot'
+    release_name = 'CREXX Dev Snapshot ' || stamp
+  end
+  display = 'crexx-' || version
+  if channel \== 'release' then do
+    sep = '+'
+    if pos('+', version) > 0 then sep = '.'
+    display = display || sep || channel || '.g' || left(sha, 12)
+  end
+  nl = '0a'x
+  result_lines = 'version=' || version || nl || 'channel=' || channel || nl || 'timestamp=' || stamp || nl || ,
+    'commit=' || sha || nl || 'display_version=' || display || nl || 'release_name=' || release_name || nl
+  return 0
+
 run_release_matrix: procedure = .int
   arg repo_root = .string, expose err_msg = .string
   err_msg = ''
@@ -713,6 +698,14 @@ run_release_matrix: procedure = .int
   call plan_risk_selection repo_root, changed, lane_for_plan, event, ref, enable_risk, legacy_full, ,
     sel_mode, pol_rsn, sel_cores, skip_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, q_tgt, plan_json, plan_md
 
+  /* Include CUDA rows as well as the base row for each host. A CUDA
+   * request must leave all the base Core and installer jobs in place. */
+  if sel_mode == 'delivery-gate-full-matrix' | legacy_full = 1 | ,
+     qa_common..array_contains(cats, 'hard-invalidator') = 1 then do
+    do i = 1 to cnt
+      sel_indices[i] = i
+    end
+  end
   seen_core = .string[]
   core_c = .string[]
   core_j = .string[]
@@ -1291,7 +1284,7 @@ join_csv: procedure = .string
 main: procedure = .int
   arg argv = .string[]
   if argv[0] < 1 then do
-    call qa_common..write_stderr 'ci_matrix: expected <release-matrix|core-qa-matrix|release-core-matrix|risk-plan|msvc-atomics-preflight>'
+    call qa_common..write_stderr 'ci_matrix: expected <metadata|release-matrix|core-qa-matrix|release-core-matrix|risk-plan|msvc-atomics-preflight>'
     return 1
   end
   sub = argv[1]
@@ -1300,6 +1293,16 @@ main: procedure = .int
   repo_phys = qa_common..physical_dir_path(repo_root)
   err = ''
 
+  if sub == 'metadata' then do
+    meta = ''
+    if release_metadata(repo_phys, getenv('GITHUB_EVENT_NAME'), getenv('GITHUB_REF'), getenv('BUILD_TIMESTAMP'), meta, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    if getenv('GITHUB_OUTPUT') == '' then say strip(meta, 'T', '0a'x)
+    else return append_text_file(getenv('GITHUB_OUTPUT'), meta)
+    return 0
+  end
   if sub == 'release-matrix' then do
     if run_release_matrix(repo_phys, err) <> 0 then do
       call qa_common..write_stderr 'ci_matrix: ' || err

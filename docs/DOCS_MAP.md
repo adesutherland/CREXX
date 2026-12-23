@@ -24,7 +24,8 @@ code before editing user-facing docs.
 | --- | --- | --- | --- | --- |
 | `README.md` | GitHub front door | New visitors, contributors | What CREXX is, current baseline, build/run, links | Short and welcoming |
 | `docs/index.md` | GitHub Pages landing page | Users and contributors | Release documentation index | Clear and navigable |
-| `docs/QA.md` | Routine and hosted QA | Contributors and release maintainers | Local incremental checks, qualification stages and package reuse | Keep checks with the affected owner |
+| `docs/QA.md` | Routine and hosted QA | Contributors and release maintainers | Local incremental checks, qualification stages and portable bundle admission | Keep checks with the affected owner |
+| `docs/qa-bootstrap.md` | Bootstrap and developer presets | Contributors | Local host tools, source generations and the [portable exporter](../scripts/portable_bundle.crexx) | Task-oriented guidance |
 | `docs/BUILDING-DOCS.md` | Documentation build guide | Maintainers and contributors | Source/generated classification, generation scripts, dependencies and verification limits | Procedural and explicit |
 | `docs/release-1-plan.md` | Live Release 1 plan | Maintainers, contributors | Rebaselined beta cadence and release gates with current scope tiers, dependencies, owners and acceptance criteria | Planning-oriented and explicit |
 | `docs/ROADMAP.md` | Consolidated project roadmap | Maintainers, contributors, interested users | Current portfolio order, below-cut queue, future direction, and explicit non-commitments | Directional and conservative |

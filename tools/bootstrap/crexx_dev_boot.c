@@ -16,8 +16,8 @@
  *   temporary runtime directory outside the repository working tree, and immediately hands control to
  *   `rxbvm --no-autoload <entry>.rxbin <deps.rxbin>... -a`.
  *
- *   All build policy, Ninja action replay, portable RXBIN verification,
- *   sanitizer qualification, GHCR ORAS exchange, and CTest orchestration live
+ *   Build policy, portable RXBIN verification, sanitizer qualification
+ *   and CTest orchestration live
  *   exclusively in pure Level B Rexx.
  */
 #if !defined(_WIN32)
@@ -54,7 +54,6 @@
 #endif
 
 #define MAX_P 4096
-#define NUM_KNOWN_MODS 63
 
 typedef struct {
     char rxbvm[MAX_P];
@@ -71,36 +70,23 @@ typedef struct {
     const char *stem;
 } rexx_mod_t;
 
-/* Topological order across all pure-Rexx developer, CI, replay, and sanitizer modules */
-static const rexx_mod_t ALL_REXX_MODULES[NUM_KNOWN_MODS] = {
+/* Topological order across all pure-Rexx developer, CI, and sanitizer modules */
+static const rexx_mod_t ALL_REXX_MODULES[] = {
     {"scripts/lib/qa_common.crexx", "qa_common"},
     {"scripts/lib/qa_plan.crexx", "qa_plan"},
     {"tools/sanitizer_fixture_integrity.crexx", "sanitizer_fixture_integrity"},
     {"scripts/qa_fixtures.crexx", "qa_fixtures"},
-    {"scripts/lib/qa_package.crexx", "qa_package"},
-    {"scripts/qa_package_exchange.crexx", "qa_package_exchange"},
-    {"scripts/qa_stage.crexx", "qa_stage"},
-    {"scripts/lib/qa_ninja_audit.crexx", "qa_ninja_audit"},
     {"scripts/crexx_dev.crexx", "crexx_dev"},
-    {"scripts/qa_forge.crexx", "qa_forge"},
     {"scripts/qa_portable.crexx", "qa_portable"},
     {"scripts/ci_matrix.crexx", "ci_matrix"},
-    {"scripts/qa_reuse.crexx", "qa_reuse"},
-    {"scripts/qa_actions.crexx", "qa_actions"},
-    {"scripts/qa_audit_inputs.crexx", "qa_audit_inputs"},
-    {"scripts/qa_preflight.crexx", "qa_preflight"},
-    {"scripts/qa_component.crexx", "qa_component"},
-    {"scripts/qa_portable_benchmark.crexx", "qa_portable_benchmark"},
     {"scripts/qa_vm_suite.crexx", "qa_vm_suite"},
     {"scripts/qa_vm_bundle.crexx", "qa_vm_bundle"},
     {"tools/sanitizer_policy.crexx", "sanitizer_policy"},
     {"tools/sanitizer_ci.crexx", "sanitizer_ci"},
     {"scripts/qa_owner_asan.crexx", "qa_owner_asan"},
     {"scripts/publish_snapshot.crexx", "publish_snapshot"},
-    {"scripts/qa_seed.crexx", "qa_seed"},
     {"scripts/qa_generation_inputs.crexx", "qa_generation_inputs"},
     {"scripts/qa_generations.crexx", "qa_generations"},
-    {"scripts/qa_retention.crexx", "qa_retention"},
     {"scripts/steward.crexx", "steward"},
     {"scripts/release_archive.crexx", "release_archive"},
     {"scripts/release_consumer.crexx", "release_consumer"},
@@ -110,6 +96,7 @@ static const rexx_mod_t ALL_REXX_MODULES[NUM_KNOWN_MODS] = {
     {"scripts/qa_installed.crexx", "qa_installed"},
     {"tools/qa_workspace.crexx", "qa_workspace"},
     {"scripts/check_source_hygiene.crexx", "check_source_hygiene"},
+    {"scripts/tests/test_cleanup_contracts.crexx", "test_cleanup_contracts"},
     {"tools/build-system/audit/check_missingdeps.crexx", "check_missingdeps"},
     {"scripts/llama_package.crexx", "llama_package"},
     {"scripts/refresh_package_manifests.crexx", "refresh_package_manifests"},
@@ -137,6 +124,7 @@ static const rexx_mod_t ALL_REXX_MODULES[NUM_KNOWN_MODS] = {
     {"packages/rexx-csv/tests/check_netrexx_package.crexx", "check_netrexx_package"},
     {"packages/rexx-csv/tests/qualify_hosted.crexx", "qualify_hosted"}
 };
+#define NUM_KNOWN_MODS ((int)(sizeof(ALL_REXX_MODULES) / sizeof(ALL_REXX_MODULES[0])))
 
 static unsigned long long wall_now_ms(void) {
 #if defined(_WIN32)
@@ -559,72 +547,6 @@ static int try_kit_from_prefix(const char *prefix, stage0_kit_t *k) {
     return kit_complete(k);
 }
 
-static int try_kit_from_import_or_packages(const char *root, stage0_kit_t *k) {
-    static const char *const vm_rels[4] = {
-        "host/bin/rxbvm" EXE_EXT,
-        "seed/bin/rxbvm" EXE_EXT,
-        "product/bin/rxbvm" EXE_EXT,
-        "vm/bin/rxbvm" EXE_EXT
-    };
-    static const char *const rxc_rels[5] = {
-        "host/bin/rxc-boot" EXE_EXT,
-        "seed/bin/rxc-boot" EXE_EXT,
-        "bootstrap-tools/bin/rxc-boot" EXE_EXT,
-        "boot-runtime/bin/rxc-boot" EXE_EXT,
-        "product/bin/rxc-boot" EXE_EXT
-    };
-    static const char *const rxas_rels[5] = {
-        "host/bin/rxas-boot" EXE_EXT,
-        "seed/bin/rxas-boot" EXE_EXT,
-        "bootstrap-tools/bin/rxas-boot" EXE_EXT,
-        "boot-runtime/bin/rxas-boot" EXE_EXT,
-        "product/bin/rxas-boot" EXE_EXT
-    };
-    static const char *const contract_rels[4] = {
-        "host/bin/rxpa-contract" EXE_EXT,
-        "seed/bin/rxpa-contract" EXE_EXT,
-        "bootstrap/bin/rxpa-contract" EXE_EXT,
-        "product/bin/rxpa-contract" EXE_EXT
-    };
-    static const char *const lib_rels[7] = {
-        "host/bin/library.rxbin",
-        "product/bin/library.rxbin",
-        "libraries/bin/library.rxbin",
-        "seed/stage0/rxfnsb/stage0/library.rxbin",
-        "seed/bin/library.rxbin",
-        "bootstrap-library/stage0/bin/library.rxbin",
-        "bootstrap-library/stage0/rxfnsb/stage0/library.rxbin"
-    };
-    static const char *const fs_rels[5] = {
-        "host/bin/rxfs.rxplugin",
-        "seed/bin/rxfs.rxplugin",
-        "product/bin/rxfs.rxplugin",
-        "native/bin/rxfs.rxplugin",
-        "bootstrap/bin/rxfs.rxplugin"
-    };
-    static const char *const hash_rels[8] = {
-        "host/bin/providers/rx_hash.rxplugin",
-        "host/bin/rx_hash.rxplugin",
-        "seed/bin/providers/rx_hash.rxplugin",
-        "seed/bin/rx_hash.rxplugin",
-        "product/bin/providers/rx_hash.rxplugin",
-        "product/bin/rx_hash.rxplugin",
-        "native/bin/providers/rx_hash.rxplugin",
-        "native/bin/rx_hash.rxplugin"
-    };
-    if (!root || !root[0]) return 0;
-    if (try_kit_from_prefix(root, k)) return 1;
-    memset(k, 0, sizeof(*k));
-    pick_first_existing(k->rxbvm, sizeof(k->rxbvm), root, vm_rels, 4);
-    pick_first_existing(k->rxc_boot, sizeof(k->rxc_boot), root, rxc_rels, 5);
-    pick_first_existing(k->rxas_boot, sizeof(k->rxas_boot), root, rxas_rels, 5);
-    pick_first_existing(k->rxpa_contract, sizeof(k->rxpa_contract), root, contract_rels, 4);
-    pick_first_existing(k->library_rxbin, sizeof(k->library_rxbin), root, lib_rels, 7);
-    pick_first_existing(k->rxfs_plugin, sizeof(k->rxfs_plugin), root, fs_rels, 5);
-    pick_first_existing(k->rxhash_plugin, sizeof(k->rxhash_plugin), root, hash_rels, 8);
-    return kit_complete(k);
-}
-
 static int try_kit_from_build_arg(const char *cand_dir, stage0_kit_t *k) {
     char marker[MAX_P], cache_p[MAX_P], line[MAX_P];
     FILE *f;
@@ -639,7 +561,7 @@ static int try_kit_from_build_arg(const char *cand_dir, stage0_kit_t *k) {
                 line[--len] = '\0';
             }
             fclose(f);
-            if (len > 0u && try_kit_from_import_or_packages(line, k)) return 1;
+            if (len > 0u && try_kit_from_prefix(line, k)) return 1;
         } else {
             fclose(f);
         }
@@ -650,7 +572,6 @@ static int try_kit_from_build_arg(const char *cand_dir, stage0_kit_t *k) {
         while (fgets(line, (int)sizeof(line), f)) {
             const char *eq = NULL;
             if (strncmp(line, "CREXX_BOOTSTRAP_DIR:", 20u) == 0) eq = strchr(line + 20u, '=');
-            else if (strncmp(line, "CREXX_QA_IMPORT:", 16u) == 0) eq = strchr(line + 16u, '=');
             if (eq && eq[1]) {
                 char val[MAX_P];
                 size_t len;
@@ -660,7 +581,7 @@ static int try_kit_from_build_arg(const char *cand_dir, stage0_kit_t *k) {
                                     val[len - 1u] == ' ' || val[len - 1u] == '\t')) {
                     val[--len] = '\0';
                 }
-                if (len > 0u && strcmp(val, "NOTFOUND") != 0 && try_kit_from_import_or_packages(val, k)) {
+                if (len > 0u && strcmp(val, "NOTFOUND") != 0 && try_kit_from_prefix(val, k)) {
                     fclose(f);
                     return 1;
                 }
@@ -701,11 +622,9 @@ static int build_cold_stage0(const char *repo_root, const char *boot_build, stag
     int ci = 0;
     if (!cmake_bin || !cmake_bin[0]) cmake_bin = "cmake";
 
-    /* Stage-0 bootstrap builds a temporary local helper VM (`rxbvm` + `rxc-boot` +
-     * `rxas-boot`) when no prebuilt bootstrap package is present yet.  Outlining
-     * all VM instruction handlers (`all-outline`) avoids multi-megabyte single-TU
-     * codegen blowup on `rxvmintp.c` (~15-20s cold build on GCC/Clang/MSVC) while
-     * `-O2`/`/O2` keeps pure-Rexx Ninja-graph analysis at full native speed. */
+    /* Outline the interpreter handlers for a small cold bootstrap. Only
+     * the disposable Ubuntu selector runs so little Rexx that optimizing
+     * the VM costs more than it can save. Keep the usual developer flags. */
     fprintf(stderr, "crexx-dev bootstrap: building minimal Stage-0 C runtime in %s ...\n", boot_build);
     cfg_argv[ci++] = (char *)cmake_bin;
     cfg_argv[ci++] = "-S";
@@ -719,9 +638,11 @@ static int build_cold_stage0(const char *repo_root, const char *boot_build, stag
     cfg_argv[ci++] = "-DCMAKE_C_FLAGS_RELEASE=/MD /O2 /DNDEBUG";
     cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_RELEASE=/MD /O2 /DNDEBUG";
 #else
+    const char *selector = getenv("CREXX_SELECTOR_BOOTSTRAP");
+    int quick = selector && strcmp(selector, "1") == 0;
     cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Debug";
-    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_DEBUG=-O2 -DNDEBUG";
-    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_DEBUG=-O2 -DNDEBUG";
+    cfg_argv[ci++] = quick ? "-DCMAKE_C_FLAGS_DEBUG=-O0 -DNDEBUG" : "-DCMAKE_C_FLAGS_DEBUG=-O2 -DNDEBUG";
+    cfg_argv[ci++] = quick ? "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -DNDEBUG" : "-DCMAKE_CXX_FLAGS_DEBUG=-O2 -DNDEBUG";
 #endif
     cfg_argv[ci++] = "-DCREXX_VM_HANDLER_PANEL=all-outline";
     cfg_argv[ci++] = "-DBUILD_TESTING=OFF";
@@ -998,7 +919,6 @@ int main(int argc, char **argv) {
     const char *cli_root = NULL;
     const char *cli_cache = NULL;
     const char *cli_boot = NULL;
-    const char *cli_pkgs = NULL;
     const char *cli_build = NULL;
     const char *script_arg = NULL;
     int script_mode = 0;
@@ -1007,7 +927,7 @@ int main(int argc, char **argv) {
     int i;
     stage0_kit_t kit;
     int have_kit = 0;
-    int entry_idx = 8; /* default: scripts/crexx_dev.crexx */
+    int entry_idx = find_known_mod_by_stem("crexx_dev"); /* default: scripts/crexx_dev.crexx */
     char external_src[MAX_P];
     char external_stem[128];
     int need[NUM_KNOWN_MODS];
@@ -1046,14 +966,12 @@ int main(int argc, char **argv) {
             else if (strncmp(a, "--cache-dir=", 12u) == 0) cli_cache = a + 12;
             else if (strcmp(a, "--from-bootstrap") == 0 && i + 1 < argc) cli_boot = argv[++i];
             else if (strncmp(a, "--from-bootstrap=", 17u) == 0) cli_boot = a + 17;
-            else if (strcmp(a, "--from-packages") == 0 && i + 1 < argc) cli_pkgs = argv[++i];
-            else if (strncmp(a, "--from-packages=", 16u) == 0) cli_pkgs = a + 16;
             else if (strcmp(a, "--from-build") == 0 && i + 1 < argc) cli_build = argv[++i];
             else if (strncmp(a, "--from-build=", 13u) == 0) cli_build = a + 13;
         }
         if (help_flag && argc <= 2) {
             printf("Build cREXX examples, libraries, documentation or compilers (Pure Rexx)\n");
-            printf("  crexx-dev fetch-tools [--from-bootstrap <dir> | --from-build <dir> | --from-packages <dir>] [--offline] [--plan]\n");
+            printf("  crexx-dev fetch-tools [--from-bootstrap <dir> | --from-build <dir>] [--offline] [--plan]\n");
             printf("  crexx-dev <docs|app-fast|lib-dev|compiler-debug> [--target <t>...] [--run-tests | --test <regex>] [--offline] [--plan]\n");
             printf("  crexx-dev refresh [--tools | --from-source <app-fast|lib-dev>] [--offline] [--plan]\n");
             printf("  crexx-dev clean <cache|docs|app-fast|lib-dev|compiler-debug|all> [--plan]\n");
@@ -1108,7 +1026,7 @@ int main(int argc, char **argv) {
     memset(need, 0, sizeof(need));
     if (!script_mode) {
         char entry_src[MAX_P];
-        entry_idx = 8; /* crexx_dev */
+        entry_idx = find_known_mod_by_stem("crexx_dev"); /* crexx_dev */
         need[entry_idx] = 1;
         join2(entry_src, sizeof(entry_src), repo_root, ALL_REXX_MODULES[entry_idx].rel_src);
         scan_rexx_imports_recursive(repo_root, entry_src, need);
@@ -1150,6 +1068,25 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* A host that admitted Stage 1 can start the shipped QA modules on
+     * its native VM. Missing inputs must never trigger a compiler fallback. */
+    if (getenv("CREXX_PORTABLE_RUNTIME") && getenv("CREXX_PORTABLE_ROOT")) {
+        const char *native = getenv("CREXX_PORTABLE_RUNTIME");
+        const char *bundle = getenv("CREXX_PORTABLE_ROOT");
+        if (entry_idx < 0) {
+            fprintf(stderr, "Unknown portable script: %s\n", script_arg);
+            return 2;
+        }
+        join2(kit.rxbvm, sizeof(kit.rxbvm), native, "bin/rxbvm" EXE_EXT);
+        join2(kit.rxfs_plugin, sizeof(kit.rxfs_plugin), native, "bin/rxfs.rxplugin");
+        join2(kit.rxhash_plugin, sizeof(kit.rxhash_plugin), native, "bin/rx_hash.rxplugin");
+        join2(rt_dir, sizeof(rt_dir), bundle, "qa-fixture-validator");
+#if defined(_WIN32)
+        prepend_win_dll_dirs(&kit);
+#endif
+        goto launch;
+    }
+
     if (cli_cache && cli_cache[0]) {
         snprintf(cache_dir, sizeof(cache_dir), "%s", cli_cache);
     } else {
@@ -1160,17 +1097,9 @@ int main(int argc, char **argv) {
     resolve_temp_base(temp_base, sizeof(temp_base));
 
     /* Resolve Stage-0 Rexx tools in priority order */
-    if (!have_kit && cli_boot) have_kit = try_kit_from_import_or_packages(cli_boot, &kit);
-    if (!have_kit && getenv("CREXX_BOOTSTRAP_DIR")) have_kit = try_kit_from_import_or_packages(getenv("CREXX_BOOTSTRAP_DIR"), &kit);
-    if (!have_kit && getenv("BOOTSTRAP")) have_kit = try_kit_from_import_or_packages(getenv("BOOTSTRAP"), &kit);
-    if (!have_kit && cli_pkgs) have_kit = try_kit_from_import_or_packages(cli_pkgs, &kit);
-    if (!have_kit && getenv("QA_PACKAGES")) have_kit = try_kit_from_import_or_packages(getenv("QA_PACKAGES"), &kit);
-    if (!have_kit && getenv("QA_IMPORT")) have_kit = try_kit_from_import_or_packages(getenv("QA_IMPORT"), &kit);
-    if (!have_kit && entry_idx == 9 && argc >= arg_start + 2) {
-        /* qa_forge: argv[arg_start] is build_dir, argv[arg_start + 1] is CREXX_QA_IMPORT */
-        have_kit = try_kit_from_import_or_packages(argv[arg_start + 1], &kit);
-        if (!have_kit) have_kit = try_kit_from_prefix(argv[arg_start], &kit);
-    }
+    if (!have_kit && cli_boot) have_kit = try_kit_from_prefix(cli_boot, &kit);
+    if (!have_kit && getenv("CREXX_BOOTSTRAP_DIR")) have_kit = try_kit_from_prefix(getenv("CREXX_BOOTSTRAP_DIR"), &kit);
+    if (!have_kit && getenv("BOOTSTRAP")) have_kit = try_kit_from_prefix(getenv("BOOTSTRAP"), &kit);
     if (!have_kit && cli_build) have_kit = try_kit_from_build_arg(cli_build, &kit);
     if (!have_kit && script_mode) {
         for (i = arg_start; i < argc && !have_kit; ++i) {
@@ -1290,6 +1219,7 @@ int main(int argc, char **argv) {
     }
     rmdir_if_empty(work_dir);
 
+launch:
     /* Hand off directly to rxbvm running the target pure-Rexx module */
     {
         static char mod_paths[NUM_KNOWN_MODS + 2][MAX_P];
@@ -1314,7 +1244,10 @@ int main(int argc, char **argv) {
             snprintf(sub, sizeof(sub), "%s.rxbin", ALL_REXX_MODULES[i].stem);
             join2(mod_paths[mod_count++], MAX_P, rt_dir, sub);
         }
-        join2(m_lib, sizeof(m_lib), rt_dir, "library.rxbin");
+        if (getenv("CREXX_PORTABLE_RUNTIME") && getenv("CREXX_PORTABLE_ROOT"))
+            join2(m_lib, sizeof(m_lib), getenv("CREXX_PORTABLE_ROOT"), "bin/library.rxbin");
+        else
+            join2(m_lib, sizeof(m_lib), rt_dir, "library.rxbin");
 
         fixed_count = 2 + mod_count + 4; /* rxbvm --no-autoload <mods...> library fs hash -a */
         total_args = fixed_count + pass_args;

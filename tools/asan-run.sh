@@ -4,10 +4,8 @@ set -Eeuo pipefail
 DEFAULT_FOCUSED_REGEX='^(crexx_spaced_source_smoke|inline_cross_file_.*|source_import_.*|interface_.*import.*)$'
 
 build_dir="cmake-build-debugasan"
-vm_fixtures=""
 vm_suite=""
 vm_suite_digest=""
-require_vm_packages=0
 build_jobs=4
 test_jobs=8
 test_jobs_set=0
@@ -51,10 +49,8 @@ Phases:
 
 Options:
   --build-dir DIR        Build directory. Default: cmake-build-debugasan.
-  --vm-fixtures DIR      Optional authenticated VM images for --phase rxvm.
   --vm-suite DIR         Optional sealed vm-qual-rxbin-v1 directory verified inside --phase rxvm runtime.
   --vm-suite-digest SHA  Expected SHA-256, required with --vm-suite.
-  --require-vm-packages  Require verified VM inputs and skip all ordinary builds.
   --profile PROFILE      full (legacy default), weekly, native, affected, daily, components, owners, or rxvm.
                          components covers the remaining native owners after the RXVM pair.
                          owners requires the exact --regex from qa_owner_asan.crexx. Use build
@@ -302,24 +298,6 @@ read_first_line() {
     printf '%s' "${out%$'\r'}"
 }
 
-exec_rexx_qa_fixtures() {
-    local host_prefix=$1 helper_dir=$2
-    shift 2
-    local exe_ext="" hash_rel="bin/providers/rx_hash.rxplugin"
-    if [[ -f "$host_prefix/bin/rxbvm.exe" ]]; then exe_ext=".exe"; fi
-    if [[ ! -f "$host_prefix/$hash_rel" && -f "$host_prefix/bin/rx_hash.rxplugin" ]]; then
-        hash_rel="bin/rx_hash.rxplugin"
-    fi
-    "$host_prefix/bin/rxbvm${exe_ext}" --no-autoload \
-        "$helper_dir/qa_fixtures.rxbin" \
-        "$helper_dir/qa_common.rxbin" \
-        "$helper_dir/qa_plan.rxbin" \
-        "$host_prefix/bin/library.rxbin" \
-        "$host_prefix/bin/rxfs.rxplugin" \
-        "$host_prefix/$hash_rel" \
-        -a "$@"
-}
-
 run_logged_rexx_qa_fixtures() {
     local step_name=$1 leaks_val=$2 host_prefix=$3 helper_dir=$4
     shift 4
@@ -339,49 +317,27 @@ run_logged_rexx_qa_fixtures() {
 }
 
 run_rxvm_pair() {
-    local donor root mode bootstrap donor_err trusted_helpers helper_dir fixtures hash_rel
+    local donor root mode bootstrap donor_err helper_dir fixtures hash_rel
     donor=$build_dir
     root=$log_dir_abs
     bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
     donor_err=$(read_first_line "$donor/CMakeFiles/qa-vm-donor-error.txt")
-    trusted_helpers="$donor/CMakeFiles/qa-trusted-helpers"
 
     [[ -z "$donor_err" && ! -e "$donor/.crexx-external-fixtures-used" && ! -L "$donor/.crexx-external-fixtures-used" ]] ||
         die "${donor_err:-a fixture donor must use its original producers}"
 
-    if [[ "$require_vm_packages" -ne 0 ]]; then
-        [[ -n "$vm_fixtures" && -n "$bootstrap" && -f "$trusted_helpers/qa_fixtures.rxbin" ]] ||
-            die "verified bootstrap, libraries and VM fixtures required"
-    fi
-
-    if [[ -n "$vm_fixtures" && -n "$bootstrap" && -f "$trusted_helpers/qa_fixtures.rxbin" ]]; then
-        # Verify bootstrap.manifest, composed package receipt, and all 4 prebuilt Rexx
-        # helpers using the previously verified host launcher and donor-local bytecode
-        # BEFORE rxbvm opens or executes any restored bytecode from $vm_fixtures.
-        exec_rexx_qa_fixtures "$bootstrap" "$trusted_helpers" \
-            verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
-        helper_dir="$vm_fixtures/qa-fixture-validator"
-        run_logged_rexx_qa_fixtures ordinary-check "$build_leaks" "$bootstrap" "$helper_dir" \
-            check-vm-donor --build-dir "$donor" --repo "$script_dir/.."
-        run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
-        bootstrap=$(read_first_line "$donor/CMakeFiles/qa-bootstrap-dir.txt")
-        exec_rexx_qa_fixtures "$bootstrap" "$donor/CMakeFiles/qa-trusted-helpers" \
-            verify-vm-packages --build-dir "$donor" --fixtures "$vm_fixtures"
-        local stage_extra=()
-        if [[ "$require_vm_packages" -ne 0 ]]; then stage_extra+=(--require); fi
+    if [[ -n "${CREXX_PORTABLE_ROOT:-}" ]]; then
+        [[ -n "$vm_suite" && -n "$vm_suite_digest" ]] || die "sealed portable VM suite required"
+        bootstrap="$root/host"
+        helper_dir="$CREXX_PORTABLE_ROOT/qa-fixture-validator"
+        run_logged vm-host "$build_leaks" cmake --install "$donor" --component vm-host --prefix "$bootstrap"
         run_logged_rexx_qa_fixtures stage-vm "$build_leaks" "$bootstrap" "$helper_dir" \
-            stage-vm --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$vm_fixtures" \
-            --repo "$script_dir/.." "${stage_extra[@]}"
-    elif [[ -n "$vm_fixtures" ]]; then
-        [[ -f "$vm_fixtures/fixtures.json" && ! -L "$vm_fixtures/fixtures.json" ]] ||
-            die "missing or invalid fixtures.json in $vm_fixtures"
-    fi
-
-    if [[ -f "$root/vm-inputs/qa-fixtures.json" ]]; then
+            stage-portable-vm --build-dir "$donor" --output "$root/vm-inputs" --fixtures "$CREXX_PORTABLE_ROOT" \
+            --repo "$script_dir/.."
         fixtures="$root/vm-inputs"
-        echo "Using verified VM package inputs. No ordinary producer build."
+        [[ -f "$fixtures/qa-fixtures.json" ]] || die "missing verified portable fixtures"
+        echo "Using verified VM inputs. No ordinary producer build."
     else
-        [[ "$require_vm_packages" -eq 0 ]] || die "verified bootstrap, libraries and VM fixtures required"
         run_logged ordinary-configure "$build_leaks" cmake -S "$script_dir/.." -B "$donor"
         donor_err=$(read_first_line "$donor/CMakeFiles/qa-vm-donor-error.txt")
         [[ -z "$donor_err" ]] || die "$donor_err"
@@ -423,7 +379,7 @@ run_rxvm_pair() {
         run_ctest ctest
         if [[ "$mode" == runtime && -n "$vm_suite" ]]; then
             run_cmake_build vm-suite-prerequisites --target fs _hash rxpa-contract llrxascataloggen
-            run_logged vm-suite "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" "$script_dir/../scripts/qa_vm_suite.crexx" \
+            run_logged vm-suite "$test_leaks" bash "$script_dir/../scripts/crexx-qa.sh" scripts/qa_vm_suite.crexx \
                 verify --input "$vm_suite" --digest "$vm_suite_digest" --build "$build_dir" --test-forge --test-jit
         fi
         verify_native native-closure-after-tests "$test_leaks"
@@ -431,7 +387,7 @@ run_rxvm_pair() {
     done
     log_dir="$root"
     log_dir_abs="$root"
-    if [[ "$bootstrap" == "$root/host" && -x "$donor/bin/rxbvm" ]]; then
+    if [[ -z "${CREXX_PORTABLE_ROOT:-}" && "$bootstrap" == "$root/host" && -x "$donor/bin/rxbvm" ]]; then
         run_logged cleanup-rxvm "$build_leaks" \
             "$donor/bin/rxbvm" --no-autoload \
             "$donor/qa-fixture-validator/qa_fixtures.rxbin" \
@@ -513,10 +469,8 @@ qualify_ctest() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --build-dir) build_dir=${2:?}; shift 2 ;;
-        --vm-fixtures) vm_fixtures=${2:?}; shift 2 ;;
         --vm-suite) vm_suite=${2:?}; shift 2 ;;
         --vm-suite-digest) vm_suite_digest=${2:?}; shift 2 ;;
-        --require-vm-packages) require_vm_packages=1; shift ;;
         --build-jobs) build_jobs=${2:?}; shift 2 ;;
         --build-target) build_targets+=("${2:?}"); shift 2 ;;
         --test-jobs) test_jobs=${2:?}; test_jobs_set=1; shift 2 ;;
@@ -548,8 +502,8 @@ case "$phase" in
     rxvm|build|full|ctest|focused-lsan|rerun-failed|verify-native) ;;
     *) die "unknown phase: $phase" ;;
 esac
-if [[ "$phase" != rxvm && ( -n "$vm_fixtures" || -n "$vm_suite" || "$require_vm_packages" -eq 1 ) ]]; then
-    die "VM package controls require --phase rxvm"
+if [[ "$phase" != rxvm && -n "$vm_suite" ]]; then
+    die "VM suite controls require --phase rxvm"
 fi
 if [[ -n "$vm_suite" || -n "$vm_suite_digest" ]]; then
     [[ -n "$vm_suite" && "$vm_suite_digest" =~ ^[0-9a-f]{64}$ ]] ||

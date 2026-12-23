@@ -1,5 +1,5 @@
 /*
- * Pure Level B Rexx regression suite for M6.3 `crexx_dev.crexx` + `qa_ninja_audit.crexx`.
+ * Pure Level B Rexx regression suite for M6.3 `crexx_dev.crexx`.
  *
  * Verifies:
  *   1. Zero-touch `--plan` previews across `fetch-tools`, `docs`, `app-fast`,
@@ -8,7 +8,6 @@
  *      host cache staging, MinGW `.dll` preservation, and SHA-256 tamper rejection.
  *   3. Offline refusal when host cache is missing (no surprise compiler rebuild)
  *      and offline reuse when verified host cache is present.
- *   4. Ninja `.ninja_log` & `build.ninja` action classification (`qa_ninja_audit`)
  *      and compiler/Stage-0 command violation detection.
  *   5. Managed directory `clean` guardrails.
  */
@@ -18,7 +17,6 @@ import rxjson
 import rxfs
 import rxhash
 import qa_common
-import qa_ninja_audit
 
 assert_true: procedure = .int
   arg cond = .int, label = .string, expose pass_cnt = .int, expose fail_cnt = .int
@@ -31,27 +29,22 @@ assert_true: procedure = .int
   return 1
 
 run_crexx_dev: procedure = .int
-  arg vm_bin = .string, main_rxbin = .string, audit_rxbin = .string, stage_rxbin = .string, ,
-      exch_rxbin = .string, pkg_rxbin = .string, fix_rxbin = .string, plan_rxbin = .string, ,
+  arg vm_bin = .string, main_rxbin = .string, fix_rxbin = .string, plan_rxbin = .string, ,
       comm_rxbin = .string, lib_rxbin = .string, fs_plug = .string, hash_plug = .string, ,
       user_args = .string[], expose out_str = .string, expose err_str = .string
   vargs = .string[]
   vargs[1] = '--no-autoload'
   vargs[2] = main_rxbin
-  vargs[3] = audit_rxbin
-  vargs[4] = stage_rxbin
-  vargs[5] = exch_rxbin
-  vargs[6] = pkg_rxbin
-  vargs[7] = fix_rxbin
-  vargs[8] = plan_rxbin
-  vargs[9] = comm_rxbin
-  vargs[10] = lib_rxbin
-  vargs[11] = fs_plug
-  vargs[12] = hash_plug
-  vargs[13] = '-a'
+  vargs[3] = fix_rxbin
+  vargs[4] = plan_rxbin
+  vargs[5] = comm_rxbin
+  vargs[6] = lib_rxbin
+  vargs[7] = fs_plug
+  vargs[8] = hash_plug
+  vargs[9] = '-a'
   i = .int
   do i = 1 to user_args[0]
-    vargs[13 + i] = user_args[i]
+    vargs[9 + i] = user_args[i]
   end
   out_str = ''
   err_str = ''
@@ -150,23 +143,19 @@ build_synthetic_bootstrap: procedure = .int
 
 main: procedure = .int
   arg argv = .string[]
-  if argv[0] < 13 then do
-    call qa_common..write_stderr 'usage: test_crexx_dev_rexx <repo> <vm> <crexx_dev> <audit> <stage> <exchange> <pkg> <fix> <plan> <common> <lib> <fs> <hash>'
+  if argv[0] < 9 then do
+    call qa_common..write_stderr 'usage: test_crexx_dev_rexx <repo> <vm> <crexx_dev> <fix> <plan> <common> <lib> <fs> <hash>'
     return 1
   end
   repo_root = argv[1]
   vm_bin = argv[2]
   main_rx = argv[3]
-  audit_rx = argv[4]
-  stage_rx = argv[5]
-  exch_rx = argv[6]
-  pkg_rx = argv[7]
-  fix_rx = argv[8]
-  plan_rx = argv[9]
-  comm_rx = argv[10]
-  lib_rx = argv[11]
-  fs_plug = argv[12]
-  hash_plug = argv[13]
+  fix_rx = argv[4]
+  plan_rx = argv[5]
+  comm_rx = argv[6]
+  lib_rx = argv[7]
+  fs_plug = argv[8]
+  hash_plug = argv[9]
 
   sys_tmp = strip(getenv('RUNNER_TEMP'))
   if sys_tmp == '' then sys_tmp = strip(getenv('TMPDIR'))
@@ -192,7 +181,7 @@ main: procedure = .int
   uargs[6] = '--cache-dir'; uargs[7] = cache_dir
   uargs[8] = '--build-dir'; uargs[9] = app_bld
   sout = ''; serr = ''
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   ignored = assert_true(rc = 0, 'app-fast --plan exits 0', pass_cnt, fail_cnt)
   pdoc = .rxjson..jsondocument(sout)
   ignored = assert_true(pdoc.valid() = 1, 'app-fast --plan emits valid JSON', pass_cnt, fail_cnt)
@@ -203,7 +192,7 @@ main: procedure = .int
   call arraydrop uargs
   uargs[1] = 'compiler-debug'; uargs[2] = '--target'; uargs[3] = 'rxc'; uargs[4] = 'rxas'; uargs[5] = 'rxlink'
   uargs[6] = '--plan'; uargs[7] = '--json'; uargs[8] = '--root'; uargs[9] = repo_root; uargs[10] = '--build-dir'; uargs[11] = comp_bld
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   cdoc = .rxjson..jsondocument(sout)
   ignored = assert_true(rc = 0 & cdoc.valid() = 1 & cdoc.count('sections.cmakeAndNinjaTargets.targets') = 3, 'compiler-debug --plan retains all 3 targets', pass_cnt, fail_cnt)
   ignored = assert_true(rxfs..pathkind(comp_bld) = 0, 'compiler-debug --plan leaves build dir untouched', pass_cnt, fail_cnt)
@@ -212,7 +201,7 @@ main: procedure = .int
   call arraydrop uargs
   uargs[1] = 'app-fast'; uargs[2] = '--offline'; uargs[3] = '--root'; uargs[4] = repo_root
   uargs[5] = '--cache-dir'; uargs[6] = cache_dir; uargs[7] = '--build-dir'; uargs[8] = app_bld
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   ignored = assert_true(rc <> 0 & pos('Verified host tools missing', serr) > 0, 'app-fast refuses missing host cache without surprise build', pass_cnt, fail_cnt)
 
   /* 4. Stage synthetic FORMAT=1 host prefix -> FORMAT=1 (current) + FORMAT=4 (current-stage1) + tamper rejection */
@@ -221,7 +210,7 @@ main: procedure = .int
   call arraydrop uargs
   uargs[1] = 'fetch-tools'; uargs[2] = '--from-bootstrap'; uargs[3] = bundle_dir; uargs[4] = '--no-smoke-exec'
   uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = cache_dir
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   fdoc = .rxjson..jsondocument(sout)
   ignored = assert_true(rc = 0 & fdoc.valid() = 1, 'fetch-tools --from-bootstrap succeeds', pass_cnt, fail_cnt)
   ignored = assert_true(rxfs..isfile(qa_common..join_path(cache_dir, 'current/bin/library.rxbin')) = 1, 'FORMAT=1 current retains library.rxbin', pass_cnt, fail_cnt)
@@ -231,7 +220,7 @@ main: procedure = .int
   call arraydrop uargs
   uargs[1] = 'lib-dev'; uargs[2] = '--plan'; uargs[3] = '--json'; uargs[4] = '--offline'
   uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = cache_dir
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   ldoc = .rxjson..jsondocument(sout)
   ignored = assert_true(rc = 0 & ldoc.get('sections.downloadsAndHostTools.state') == 'VERIFIED_HIT' & ldoc.get('sections.downloadsAndHostTools.format') == 'FORMAT=4', 'lib-dev --plan reports FORMAT=4 VERIFIED_HIT', pass_cnt, fail_cnt)
 
@@ -240,31 +229,8 @@ main: procedure = .int
   call arraydrop uargs
   uargs[1] = 'fetch-tools'; uargs[2] = '--from-bootstrap'; uargs[3] = bundle_dir; uargs[4] = '--no-smoke-exec'
   uargs[5] = '--root'; uargs[6] = repo_root; uargs[7] = '--cache-dir'; uargs[8] = qa_common..join_path(ws, 'bad-cache')
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   ignored = assert_true(rc <> 0 & pos('SHA-256 mismatch', serr) > 0, 'tampered bootstrap file rejected with SHA-256 mismatch', pass_cnt, fail_cnt)
-
-  /* 5. Direct unit check of qa_ninja_audit classification */
-  nbld = qa_common..join_path(ws, 'ninja-unit')
-  ignored = qa_common..mkdir_p(nbld)
-  nfile = 'rule C_COMPILER__foo' || nl || '  command = cc -c $in -o $out' || nl || ,
-          'rule CUSTOM_COMMAND' || nl || '  command = $COMMAND' || nl || ,
-          'build a.o: C_COMPILER__foo a.c' || nl || ,
-          'build b.rxbin: CUSTOM_COMMAND b.crexx' || nl || ,
-          '  COMMAND = /host/bin/rxc -o b b.crexx' || nl || ,
-          'build c.rxbin: CUSTOM_COMMAND b.rxbin' || nl || ,
-          '  COMMAND = cmake -E copy_if_different b.rxbin c.rxbin' || nl
-  ignored = qa_common..write_text_file(qa_common..join_path(nbld, 'build.ninja'), nfile)
-  tab = '09'x
-  nlog = '# ninja log v5' || nl || ,
-         '0' || tab || '10' || tab || '1' || tab || 'a.o' || tab || 'aaa' || nl || ,
-         '10' || tab || '20' || tab || '1' || tab || 'b.rxbin' || tab || 'bbb' || nl || ,
-         '20' || tab || '30' || tab || '1' || tab || 'c.rxbin' || tab || 'ccc' || nl
-  ignored = qa_common..write_text_file(qa_common..join_path(nbld, '.ninja_log'), nlog)
-  louts = .string[]
-  call qa_ninja_audit..read_ninja_log_outputs nbld, louts
-  cc = 0; ca = 0; cl = 0; cb = 0; ccp = 0
-  call qa_ninja_audit..classify_executed_outputs nbld, louts, cc, ca, cl, cb, ccp
-  ignored = assert_true(cc = 1 & ca = 0 & cl = 0 & cb = 1 & ccp = 1, 'qa_ninja_audit classifies compile, bytecode, and copy edges', pass_cnt, fail_cnt)
 
   /* 6. Managed clean check in isolated fake repo root */
   fake_repo = qa_common..join_path(ws, 'fake-repo')
@@ -272,7 +238,7 @@ main: procedure = .int
   ignored = qa_common..write_text_file(qa_common..join_path(fake_repo, 'VERSION'), '1.0.0' || nl)
   call arraydrop uargs
   uargs[1] = 'clean'; uargs[2] = 'app-fast'; uargs[3] = '--root'; uargs[4] = fake_repo
-  rc = run_crexx_dev(vm_bin, main_rx, audit_rx, stage_rx, exch_rx, pkg_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
+  rc = run_crexx_dev(vm_bin, main_rx, fix_rx, plan_rx, comm_rx, lib_rx, fs_plug, hash_plug, uargs, sout, serr)
   ignored = assert_true(rc = 0 & rxfs..pathkind(qa_common..join_path(fake_repo, 'cmake-build-app')) = 0, 'clean app-fast removes only managed build dir', pass_cnt, fail_cnt)
 
   rm_rc = qa_common..remove_tree_verified(tmp_parent, ws)

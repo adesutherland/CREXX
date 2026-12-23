@@ -407,8 +407,8 @@ execute_owner_asan: procedure = .int
   arg repo_root = .string, has_explicit = .int, explicit_owners = .string[], changed_files = .string[], ,
       plat_in = .string, leaks_in = .string, bleaks_in = .string, ,
       ordinary_dir = .string, host_dir = .string, asan_dir = .string, ,
-      vm_fixtures = .string, vm_suite_dir = .string, vm_suite_dig = .string, export_suite_to = .string, ,
-      req_vm_pkgs = .int, build_jobs = .string, test_jobs = .string, dry_run = .int, ,
+      vm_suite_dir = .string, vm_suite_dig = .string, export_suite_to = .string, ,
+      build_jobs = .string, test_jobs = .string, dry_run = .int, ,
       expose out_result_json = .string, expose out_summary_json = .string, expose err_msg = .string
 
   out_result_json = ''; out_summary_json = ''; err_msg = ''
@@ -425,7 +425,7 @@ execute_owner_asan: procedure = .int
   if req_asan = 1 & run_vmq = 1 & eff_sdir == '' & export_suite_to \== '' then do
     if dry_run = 0 then do
       eff_prod = host_dir; if eff_prod == '' then eff_prod = ordinary_dir
-      eff_donor = vm_fixtures; if eff_donor == '' then eff_donor = ordinary_dir
+      eff_donor = ordinary_dir
       suite_src = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual')
       oracle_p = qa_common..join_path(suite_src, 'expected.json')
       if qa_vm_suite..export_suite(repo_root, eff_prod, '', eff_donor, export_suite_to, oracle_p, suite_src, ,
@@ -457,13 +457,8 @@ execute_owner_asan: procedure = .int
       rx_args[6] = '--build-jobs'; rx_args[7] = build_jobs
       rx_args[8] = '--test-jobs'; rx_args[9] = test_jobs
       rx_args[10] = '--no-live-tail'
-      if vm_fixtures \== '' then do
-        call arrayappend rx_args, '--vm-fixtures'
-        call arrayappend rx_args, vm_fixtures
-      end
       call arrayappend rx_args, '--vm-suite'; call arrayappend rx_args, eff_sdir
       call arrayappend rx_args, '--vm-suite-digest'; call arrayappend rx_args, dig_arg
-      if req_vm_pkgs = 1 then call arrayappend rx_args, '--require-vm-packages'
 
       cmd_cnt = cmd_cnt + 1
       call arrayappend steps_arr, 'rxvm-paired-asan'
@@ -529,8 +524,8 @@ main: procedure = .int
   owners_opt = .string[]
   plat_opt = ''; leaks_opt = ''; bleaks_opt = ''
   ord_opt = ''; host_opt = ''; asan_opt = ''
-  vmfix_opt = ''; vms_opt = ''; vms_dig_opt = ''; exp_vms_opt = ''
-  req_vmp = 0; bjobs_opt = '4'; tjobs_opt = '8'; dry_opt = 0
+  vms_opt = ''; vms_dig_opt = ''; exp_vms_opt = ''
+  bjobs_opt = '4'; tjobs_opt = '8'; dry_opt = 0
   pos_args = .string[]
 
   i = 1; a = ''
@@ -556,8 +551,6 @@ main: procedure = .int
     if left(a, 11) == '--host-dir=' then do; host_opt = substr(a, 12); i = i + 1; iterate; end
     if a == '--asan-dir' & i < argv[0] then do; asan_opt = argv[i + 1]; i = i + 2; iterate; end
     if left(a, 11) == '--asan-dir=' then do; asan_opt = substr(a, 12); i = i + 1; iterate; end
-    if a == '--vm-fixtures' & i < argv[0] then do; vmfix_opt = argv[i + 1]; i = i + 2; iterate; end
-    if left(a, 14) == '--vm-fixtures=' then do; vmfix_opt = substr(a, 15); i = i + 1; iterate; end
     if a == '--vm-suite' & i < argv[0] then do; vms_opt = argv[i + 1]; i = i + 2; iterate; end
     if left(a, 11) == '--vm-suite=' then do; vms_opt = substr(a, 12); i = i + 1; iterate; end
     if a == '--vm-suite-digest' & i < argv[0] then do; vms_dig_opt = argv[i + 1]; i = i + 2; iterate; end
@@ -569,7 +562,6 @@ main: procedure = .int
     if a == '--test-jobs' & i < argv[0] then do; tjobs_opt = argv[i + 1]; i = i + 2; iterate; end
     if left(a, 12) == '--test-jobs=' then do; tjobs_opt = substr(a, 13); i = i + 1; iterate; end
     if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
-    if a == '--require-vm-packages' then do; req_vmp = 1; i = i + 1; iterate; end
     if a == '--dry-run' then do; dry_opt = 1; i = i + 1; iterate; end
     if left(a, 1) == '-' then do
       call qa_common..write_stderr 'qa-owner-asan failed: unknown option ' || a
@@ -617,7 +609,7 @@ main: procedure = .int
   res_j = ''
   if cmd == 'run' then do
     if execute_owner_asan(repo_phys, has_exp, owners_opt, changed, plat_opt, leaks_opt, bleaks_opt, ,
-       ord_opt, host_opt, asan_opt, vmfix_opt, vms_opt, vms_dig_opt, exp_vms_opt, req_vmp, ,
+       ord_opt, host_opt, asan_opt, vms_opt, vms_dig_opt, exp_vms_opt, ,
        bjobs_opt, tjobs_opt, dry_opt, res_j, sum_j, err) <> 0 then do
       call qa_common..write_stderr 'qa-owner-asan failed: ' || err
       return 1

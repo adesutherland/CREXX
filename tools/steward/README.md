@@ -7,19 +7,16 @@ CLI entry point [steward.crexx](steward.crexx) (with zero Python and zero Node.j
 ## Safety Guarantees
 
 - **Read-only by default:** `status`, `worktrees`, `preflight`, `diagnose`, `verify-run`,
-  `verify-books`, `seeds status`, `seeds diff`, `packages --retention-dry-run`, and `release-audit`
+  `verify-books` and `release-audit`
   never modify Git refs, worktrees, GitHub Packages, workflow runs, or repository settings.
 - **Unavailable evidence fails closed:** When offline or when a token lacks permission to read
   live branch-protection rules or workflow runs, the CLI reports `UNAVAILABLE` explicitly rather
   than treating missing evidence as green.
-- **Reviewed local seed updates only:** `seeds promote` and `seeds rollback` require explicit
-  `--confirm-reviewed`, write only `.github/qa/approved-seeds.json` under `.lock`, and never stage,
-  commit, or push.
 
 ## Quick Commands
 
 ```sh
-# Local checkout, package-owner mapping, build trees, and open SAN-nnn blockers
+# Local checkout, changed source directories, build trees, and open SAN-nnn blockers
 bash scripts/crexx-qa.sh tools/steward/steward.crexx status --offline
 bash scripts/crexx-qa.sh tools/steward/steward.crexx worktrees
 
@@ -31,9 +28,7 @@ bash scripts/crexx-qa.sh tools/steward/steward.crexx diagnose <run-id|sha>
 bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-run <run-id|sha>
 bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-books dev-snapshot
 
-# Seed matrix, retention dry-run, and master/release promotion audit
-bash scripts/crexx-qa.sh tools/steward/steward.crexx seeds status
-bash scripts/crexx-qa.sh tools/steward/steward.crexx packages --retention-dry-run
+# Release promotion audit
 bash scripts/crexx-qa.sh tools/steward/steward.crexx release-audit --target master
 ```
 

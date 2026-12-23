@@ -19,7 +19,7 @@ on:
         description: Manual lanes (all includes CUDA; tagged releases always require all)
         type: choice
         default: base
-        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-component, qa-reuse, qa-laptop, qa-bootstrap, qa-generations, qa-generations-fresh, qa-generations-reuse, qa-portable-benchmark]
+        options: [all, base, cuda, linux, windows, macos-arm64, macos-intel, linux-cuda, windows-cuda, qa-laptop]
       risk_selection:
         description: Risk-based matrix and QA selection (enabled by default; use legacy_full_matrix for full matrix)
         type: boolean
@@ -28,25 +28,6 @@ on:
         description: 1-flag full-matrix recovery override
         type: boolean
         default: false
-      host:
-        description: Host for qa-component
-        type: choice
-        default: all
-        options: [all, linux-x86_64, macos-arm64, macos-x86_64, windows-msvc, windows-mingw]
-      component:
-        description: Target closure for qa-component
-        type: choice
-        default: foundation
-        options: [dependencies, foundation, boot-runtime, bootstrap-tools, bootstrap-library, public-rxc, vm, bootstrap, toolchain-g0, libraries, native, forge, product, fixtures]
-      mode:
-        description: Plan, restore available inputs, build clean from source or require packages
-        type: choice
-        default: plan
-        options: [plan, incremental, clean, require]
-      source_run:
-        description: Successful develop push run ID for qa-reuse
-        type: string
-        default: ''
       sign_candidate:
         description: Sign/notarize candidate artifacts without publishing (trusted llama candidate branches only)
         type: boolean
@@ -54,7 +35,6 @@ on:
 
 env:
   CREXX_NATIVE_QA: 'ON'
-  CREXX_QA_SEED_MODE: ${{ (inputs.lane == 'qa-bootstrap' || inputs.lane == 'qa-generations-fresh') && 'candidate' || 'approved' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(inputs.lane, 'qa-') && inputs.lane || 'build' }}
@@ -66,14 +46,14 @@ permissions:
 jobs:
   version:
     if: >-
-      ${{ !startsWith(inputs.lane, 'qa-') &&
-          (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) }}
+      github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))
     name: Determine Version Metadata
     runs-on: ubuntu-24.04
+    env:
+      CREXX_SELECTOR_BOOTSTRAP: '1'
     permissions:
       contents: read
-      packages: read
-      attestations: read
+
     outputs:
       version: ${{ steps.metadata.outputs.version }}
       channel: ${{ steps.metadata.outputs.channel }}
@@ -84,6 +64,7 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       core_jobs: ${{ steps.matrix.outputs.core_jobs }}
       llama_jobs: ${{ steps.matrix.outputs.llama_jobs }}
+      portable_key: ${{ steps.matrix.outputs.portable_key }}
       selected_profiles: ${{ steps.matrix.outputs.selected_profiles }}
       parser: ${{ steps.matrix.outputs.parser }}
       selection_mode: ${{ steps.matrix.outputs.selection_mode }}
@@ -100,74 +81,31 @@ jobs:
           fetch-depth: 2
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Restore the minimal Rexx script runtime
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ runner.temp }}/selector/bin
+            ${{ runner.temp }}/selector/stage0/rxfnsb/stage0/library.rxbin
+          key: selector-linux-v1-${{ hashFiles('VERSION', 'tools/bootstrap/**', 'compiler/**', 'assembler/**', 'lib/rxfnsb/**', 'rxpa/**', 'binutils/**', 'platform/**', 'interpreter/**', 'cmake/**', 'CMakeLists.txt') }}
+
       - name: Determine metadata
         id: metadata
         shell: bash
+        env:
+          CREXX_DEV_BOOT_BUILD: ${{ runner.temp }}/selector
         run: |
-          set -euo pipefail
+          export BUILD_TIMESTAMP
+          BUILD_TIMESTAMP=$(date -u +'%Y%m%dT%H%M%SZ')
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx metadata
 
-          version_file="$(tr -d '[:space:]' < VERSION)"
-          version="$version_file"
-          channel="local"
-          timestamp="$(date -u +'%Y%m%dT%H%M%SZ')"
-          source_commit="${GITHUB_SHA}"
-          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            source_commit="$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")"
-          fi
-          short_sha="${source_commit:0:12}"
-          release_name="CREXX Local Build ${timestamp}"
-
-          if [ "${GITHUB_EVENT_NAME}" = "create" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            channel="release"
-            release_name="CREXX ${version}"
-
-            if [ "$version" != "$version_file" ]; then
-              echo "Release tag ${GITHUB_REF_NAME} does not match VERSION file ${version_file}" >&2
-              exit 1
-            fi
-          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/develop" ]; then
-            channel="dev-snapshot"
-            release_name="CREXX Dev Snapshot ${timestamp}"
-          fi
-
-          version_without_build="${version%%+*}"
-          version_build_metadata=""
-          if [[ "$version" == *+* ]]; then
-            version_build_metadata="${version#*+}"
-          fi
-
-          if [ "$channel" = "release" ]; then
-            display_version="crexx-${version}"
-          elif [ -n "$version_build_metadata" ]; then
-            display_version="crexx-${version_without_build}+${version_build_metadata}.${channel}.g${short_sha}"
-          else
-            display_version="crexx-${version_without_build}+${channel}.g${short_sha}"
-          fi
-
-          {
-            echo "version=${version}"
-            echo "channel=${channel}"
-            echo "timestamp=${timestamp}"
-            echo "commit=${source_commit}"
-            echo "display_version=${display_version}"
-            echo "release_name=${release_name}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Prepare the Ninja graph and regression test tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
-            sudo apt-get update && sudo apt-get install -y cmake ninja-build
-          fi
-
-      - name: Select candidate package lanes
+      - name: Select hosts and qualification tiers
         id: matrix
         shell: bash
         env:
-          CREXX_CANDIDATE_LANE: ${{ inputs.lane || 'base' }}
           CREXX_CI_RISK_SELECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.risk_selection || '' }}
+          CREXX_DEV_BOOT_BUILD: ${{ runner.temp }}/selector
+          CREXX_CANDIDATE_LANE: ${{ inputs.lane == 'qa-laptop' && 'base' || inputs.lane || 'base' }}
           CREXX_CI_DEFAULT_RISK_SELECTION: ${{ vars.CREXX_CI_DEFAULT_RISK_SELECTION || 'true' }}
           CREXX_CI_LEGACY_FULL_MATRIX: ${{ inputs.legacy_full_matrix || false }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
@@ -186,41 +124,21 @@ jobs:
           [[ "$parser" =~ ^[a-f0-9]{40}$ ]]
           echo "parser=$parser" >> "$GITHUB_OUTPUT"
 
-      - name: Validate release selection, installers, packaging, publication and rollback
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2a_rexx.crexx
-          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
-
-      - uses: ./.github/actions/qa-portable-restore
-        id: portable
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
-        with:
-          token: ${{ github.token }}
-
-      - name: Preflight source and imported Ninja graphs and side effects
-        shell: bash
-        run: |
-          set -euo pipefail
-          args=(--skip-unit-tests)
-          if [ -n "${{ steps.portable.outputs.path }}" ] && [ -n "${{ steps.portable.outputs.digest }}" ]; then
-            args+=(--portable-dir "${{ steps.portable.outputs.path }}" --portable-sha256 "${{ steps.portable.outputs.digest }}")
-          fi
-          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx "${args[@]}"
+          key=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx key)
+          [[ "$key" =~ ^[a-f0-9]{64}$ ]]
+          echo "portable_key=$key" >> "$GITHUB_OUTPUT"
 
   documents:
     permissions:
       contents: read
-      packages: read
-      attestations: read
+
     name: Build Linux books
     needs: [version, core-linux]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
       (needs.core-linux.result == 'success' ||
        (needs.core-linux.result == 'skipped' && fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] == null)) &&
-      needs.version.outputs.run_docs != 'false' &&
+      inputs.lane != 'qa-laptop' && needs.version.outputs.run_docs != 'false' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')))
     uses: ./.github/workflows/build-docs.yml
     with:
@@ -228,164 +146,70 @@ jobs:
       version: ${{ needs.version.outputs.display_version }}
       channel: ${{ needs.version.outputs.channel }}
       asset_tag: ${{ github.event_name == 'create' && github.ref_name || (github.ref == 'refs/heads/develop' && 'dev-snapshot' || 'ci') }}
-      required: ${{ needs.version.outputs.selection_mode == 'risk-selected' && fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] == null }}
+      required: true
       core: ${{ needs.core-linux.result == 'success' }}
 
-  # Stage-1 portable RXBIN and VM qualification suite donor on Apple Silicon
-  # (fastest host). Restores attested cache hits in <30s without running CMake,
-  # or builds only the 15 minimal portable targets once up front so every
-  # downstream Core host in this run consumes -DCREXX_QA_PORTABLE_DIR with zero
-  # duplicate shared .rxbin compilation.
-  portable-donor:
-    name: Produce portable RXBIN on macos-arm64
+  portable-build:
     needs: version
-    if: >-
-      !cancelled() && needs.version.result == 'success' &&
-      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')) &&
-      (needs.version.outputs.core_jobs != '{}' || needs.version.outputs.run_mingw == 'true')
+    name: Build portable bundle
     runs-on: macos-15
     env:
       CREXX_QA_PROFILE: macos-arm64
-      CREXX_QA_DSL_REVISION: ${{ needs.version.outputs.parser }}
-    permissions:
-      contents: read
-      packages: read
-      attestations: read
+      CREXX_PORTABLE_KEY: ${{ needs.version.outputs.portable_key }}
     outputs:
-      portable_digest: ${{ steps.export.outputs.portable_digest }}
-      vm_receipt: ${{ steps.export.outputs.vm_receipt }}
-      portable_cached: ${{ steps.export.outputs.portable_cached }}
-      vm_cached: ${{ steps.export.outputs.vm_cached }}
+      manifest: ${{ steps.verify.outputs.manifest }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
-          submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
-
-      - uses: ./.github/actions/qa-portable-restore
-        id: prior_portable
+          submodules: recursive
+      - uses: actions/cache/restore@v5
+        id: bundle
         with:
-          token: ${{ github.token }}
-
-      - uses: ./.github/actions/qa-vm-restore
-        id: prior_vm
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+          path: ${{ runner.temp }}/portable
+          key: crexx-portable-v3-${{ needs.version.outputs.portable_key }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        if: steps.bundle.outputs.cache-hit != 'true'
         with:
-          token: ${{ github.token }}
-
-      - name: Restore verified macos-arm64 compiler inputs on donor cache miss
-        id: donor_inputs
-        if: >-
-          steps.prior_portable.outputs.digest == '' ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.prior_vm.outputs.receipt == '')
-        uses: ./.github/actions/qa-prepare
-        with:
-          profile: macos-arm64
-          kind: dependencies foundation boot-runtime bootstrap-tools bootstrap-library public-rxc vm bootstrap toolchain-g0
-          token: ${{ github.token }}
-
-      - uses: ./.github/actions/qa-native
-        if: steps.donor_inputs.outcome == 'success'
-        with:
-          profile: macos-arm64
-          token: ${{ github.token }}
-
-      - name: Build minimal portable RXBIN cohort on macos-arm64
-        if: >-
-          steps.prior_portable.outputs.digest == '' ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.prior_vm.outputs.receipt == '')
+          key: portable-macos-arm64
+      - name: Build and seal the shared images
+        if: steps.bundle.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          set -euo pipefail
-          cmake -S . \
-            -DCREXX_QA_IMPORT="${{ steps.donor_inputs.outputs.path }}" \
-            -DCREXX_BOOTSTRAP_DIR="${{ steps.donor_inputs.outputs.bootstrap }}" \
-            -DDSLSH_GIT_TAG="${{ steps.donor_inputs.outputs.parser || needs.version.outputs.parser }}" \
-            -DCREXX_BUILD_RESEARCH_COMPILERS=OFF \
-            -G Ninja -B "$RUNNER_TEMP/donor-build" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
-            -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" \
-            -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
-            -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
-            -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON \
-            -DCREXX_ENABLE_JIT=OFF \
-            -DENABLE_LLAMA=OFF
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "$RUNNER_TEMP/donor-build" "$RUNNER_TEMP/qa-native"
-          read -ra targets <<< "$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx targets)"
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/donor-build" 3 "${targets[@]}" _hash
-
-      - name: Export and verify portable RXBIN and VM qualification bundles
-        id: export
+          cmake -S . -G Ninja -B "$RUNNER_TEMP/producer" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_LLAMA=OFF \
+            -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DDSLSH_GIT_TAG="${{ needs.version.outputs.parser }}"
+          cmake --build "$RUNNER_TEMP/producer" --parallel 4 --target stage-product stage-optional \
+            qa-prep-smoke qa-rxvm-inputs llperf llbcompiler rxbuild rxbuild_legacy keyaccess_test keyaccess_compact_failure_test
+          export CREXX_STAGE0_BUILD_DIR="$RUNNER_TEMP/producer"
+          bash scripts/crexx-qa.sh scripts/portable_bundle.crexx "$RUNNER_TEMP/producer" "$RUNNER_TEMP/portable"
+      - name: Verify every portable image before transfer
+        id: verify
         shell: bash
-        env:
-          PRIOR_PORTABLE_DIR: ${{ steps.prior_portable.outputs.path }}
-          PRIOR_PORTABLE_DIGEST: ${{ steps.prior_portable.outputs.digest }}
-          PRIOR_VM_DIR: ${{ steps.prior_vm.outputs.path }}
-          PRIOR_VM_RECEIPT: ${{ steps.prior_vm.outputs.receipt }}
+        working-directory: ${{ runner.temp }}/portable
         run: |
-          set -euo pipefail
-          portable_out="$RUNNER_TEMP/qa-portable-upload"
-          rm -rf "$portable_out"
-          if [ -n "$PRIOR_PORTABLE_DIGEST" ] && [ -d "$PRIOR_PORTABLE_DIR" ]; then
-            cp -R "$PRIOR_PORTABLE_DIR" "$portable_out"
-            portable_digest="$PRIOR_PORTABLE_DIGEST"
-            portable_cached=true
-          else
-            bash scripts/crexx-qa.sh scripts/qa_portable.crexx export --build "$RUNNER_TEMP/donor-build" --output "$portable_out"
-            portable_digest=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx sha256 --input "$portable_out/portable.json")
-            portable_cached=false
-          fi
-          bash scripts/crexx-qa.sh scripts/qa_portable.crexx inspect --input "$portable_out" --digest "$portable_digest"
-
-          vm_receipt=""
-          vm_cached=true
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/develop" ]; then
-            vm_out="$RUNNER_TEMP/qa-vm-bundle-upload"
-            rm -rf "$vm_out"
-            if [ -n "$PRIOR_VM_RECEIPT" ] && [ -d "$PRIOR_VM_DIR" ]; then
-              cp -R "$PRIOR_VM_DIR" "$vm_out"
-              vm_receipt="$PRIOR_VM_RECEIPT"
-              vm_cached=true
-            else
-              mkdir -p "$vm_out"
-              vm_receipt=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx export "$vm_out" "$RUNNER_TEMP/donor-build")
-              vm_cached=false
-            fi
-            bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx inspect "$vm_out" "$vm_receipt"
-          fi
-          {
-            echo "portable_digest=$portable_digest"
-            echo "vm_receipt=$vm_receipt"
-            echo "portable_cached=$portable_cached"
-            echo "vm_cached=$vm_cached"
-          } >> "$GITHUB_OUTPUT"
-
+          jq -e --arg key "$CREXX_PORTABLE_KEY" '.schema == 1 and .source == $key and .producer == "macos-arm64" and (.files | has("vm/receipt.json") and has("bin/library.rxbin") and has("bin/rxfnsg.rxbin"))' portable-manifest.json
+          jq -r '.files | to_entries[] | "\(.value)  \(.key)"' portable-manifest.json | shasum -a 256 --check --status
+          echo "manifest=$(shasum -a 256 portable-manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@v5
+        if: steps.bundle.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ runner.temp }}/portable
+          key: crexx-portable-v3-${{ needs.version.outputs.portable_key }}
       - uses: actions/upload-artifact@v7
         with:
-          name: qa-portable-donor
-          path: ${{ runner.temp }}/qa-portable-upload
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
+          compression-level: 1
 
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        with:
-          name: qa-vm-bundle-donor
-          path: ${{ runner.temp }}/qa-vm-bundle-upload
-          if-no-files-found: error
-          retention-days: 7
-
-  # A matrix-wide needs edge would stall all package uploads on the last
-  # platform. Use one selected row per job and keep their steps identical.
   core-linux:
-    needs: [version, portable-donor]
+    needs: [version, portable-build]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.portable-donor.result == 'success' ||
-       (needs.portable-donor.result == 'skipped' && !(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')))) &&
+      inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] != null
     name: ${{ matrix.name }}
@@ -394,13 +218,13 @@ jobs:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['linux-x64'] }}
     env:
       CREXX_QA_PROFILE: linux-x86_64
+      CREXX_QA_FORGE_CPU: x86-64
     permissions: &qa_reader
       contents: read
-      packages: read
-      attestations: read
-    outputs: &qa_transfer
-      artifact: ${{ steps.qa_transfer.outputs.artifact-id }}
+
     steps: &core_steps
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - name: Checkout
         uses: actions/checkout@v5
         with:
@@ -415,8 +239,7 @@ jobs:
           arch: x64
           toolset: '14.44'
 
-      - &install_llvm
-        name: Install LLVM for RXVM JIT and AOT
+      - name: Install LLVM for RXVM JIT and AOT
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
@@ -436,42 +259,37 @@ jobs:
               curl.exe -fsSL --retry 4 -o "$archive" \
                 "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang+llvm-18.1.8-x86_64-pc-windows-msvc.tar.xz"
               7z x "$archive" -so | 7z x -aoa -si -ttar -o"$llvm_root" >/dev/null
-              rm -f "$archive"
+              rm "$archive"
             fi
             echo "CREXX_CI_LLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
           fi
 
-      - name: Restore verified release inputs
-        id: inputs
-        env:
-          CREXX_QA_DSL_REVISION: ${{ needs.version.outputs.parser }}
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
-        uses: ./.github/actions/qa-prepare
+      - uses: actions/download-artifact@v8
         with:
-          profile: ${{ env.CREXX_QA_PROFILE }}
-          kind: auto
-          token: ${{ github.token }}
-
-      - uses: ./.github/actions/qa-native
-        if: steps.inputs.outcome == 'success'
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
+      - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          profile: ${{ env.CREXX_QA_PROFILE }}
-          token: ${{ github.token }}
-
-      - uses: ./.github/actions/qa-portable-restore
-        id: portable
-        if: needs.portable-donor.outputs.portable_digest != ''
-        with:
-          token: ${{ github.token }}
-          artifact-digest: ${{ needs.portable-donor.outputs.portable_digest }}
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          key: ${{ env.CREXX_QA_PROFILE }}
+      - name: Bind the verified producer to this host
+        shell: bash
+        run: |
+          {
+            echo "CREXX_PORTABLE_MANIFEST=${{ needs.portable-build.outputs.manifest }}"
+            echo "CREXX_PORTABLE_KEY=${{ needs.version.outputs.portable_key }}"
+            echo "CREXX_STAGE0_BUILD_DIR=${{ runner.temp }}/build"
+            echo "CMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}"
+          } >> "$GITHUB_ENV"
 
       - name: Configure
         if: matrix.platform != 'windows'
         shell: bash
         run: |
           read -ra llvm_args <<< "${CREXX_CI_LLVM_CMAKE_ARGS:-}"
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" \
+          cmake -S . -DCREXX_PORTABLE_BUNDLE="${{ runner.temp }}/portable" -DDSLSH_GIT_TAG="${{ needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
@@ -482,48 +300,37 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx --build "${{ runner.temp }}/build" --skip-package-inputs
-
       - name: Build Release user product
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-native"
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
-
-      - name: Audit native package inputs against Ninja and discovered headers
-        if: matrix.platform != 'windows'
-        run: bash scripts/crexx-qa.sh scripts/qa_audit_inputs.crexx "${{ runner.temp }}/build"
+          cmake --build "$RUNNER_TEMP/build" --parallel ${{ matrix.build_jobs }} --target stage-product stage-optional sqlite sqlite_static vector vector_static
 
       - name: Run fast candidate QA
         if: matrix.platform != 'windows'
         shell: bash
         run: |
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
+          cmake --build "$RUNNER_TEMP/build" --parallel ${{ matrix.build_jobs }} --target qa-smoke
 
       - name: Configure, build and check MSVC Release product
         if: matrix.toolchain == 'msvc'
         shell: cmd
         run: |
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
+          cmake -S . -DCREXX_PORTABLE_BUNDLE="${{ runner.temp }}/portable" -DDSLSH_GIT_TAG="${{ needs.version.outputs.parser }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" -DCREXX_BUILD_CHANNEL="${{ needs.version.outputs.channel }}" -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="%CREXX_CI_LLVM_DIR%" ${{ matrix.cmake_args }}
           if not "%errorlevel%"=="0" exit /b %errorlevel%
           if not exist "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" (
             mkdir "${{ runner.temp }}\crexx-qa-bin" 2>nul
             cl.exe /nologo /O2 tools\bootstrap\crexx_dev_boot.c /Fe:"${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" /Fo:"${{ runner.temp }}\crexx-qa-bin\crexx_dev_boot.obj"
             if not "%errorlevel%"=="0" exit /b %errorlevel%
           )
-          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_preflight.crexx --build "${{ runner.temp }}/build" --skip-package-inputs
-          if not "%errorlevel%"=="0" exit /b %errorlevel%
+          cmake --build "${{ runner.temp }}/build" --parallel ${{ matrix.build_jobs }} --target stage-product stage-optional sqlite sqlite_static vector vector_static
+          if errorlevel 1 exit /b 1
+          set "CREXX_PORTABLE_RUNTIME=${{ runner.temp }}\build"
+          set "CREXX_PORTABLE_ROOT=${{ runner.temp }}\portable"
           "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/ci_matrix.crexx msvc-atomics "${{ runner.temp }}/build"
-          if not "%errorlevel%"=="0" exit /b %errorlevel%
-          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx restore "${{ runner.temp }}/build" "${{ runner.temp }}/qa-native"
           if errorlevel 1 exit /b 1
-          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} stage-product stage-optional sqlite sqlite_static vector vector_static
-          if not "%errorlevel%"=="0" exit /b %errorlevel%
-          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_audit_inputs.crexx "${{ runner.temp }}/build"
+          cmake --build "${{ runner.temp }}/build" --parallel ${{ matrix.build_jobs }} --target qa-smoke
           if errorlevel 1 exit /b 1
-          "${{ runner.temp }}\crexx-qa-bin\crexx-qa.exe" scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} ${{ needs.version.outputs.qa_target || 'qa-smoke' }}
-          if not "%errorlevel%"=="0" exit /b %errorlevel%
 
       - name: Stage release payload
         if: matrix.platform != 'windows'
@@ -784,12 +591,14 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
+          export CREXX_PORTABLE_RUNTIME="$RUNNER_TEMP/build" CREXX_PORTABLE_ROOT="$RUNNER_TEMP/portable"
           bash scripts/crexx-qa.sh scripts/test_macos_stapling.crexx
           bash scripts/test-macos-stapling-network.sh
 
       - name: Package and smoke the actual core ZIP
         shell: bash
         run: |
+          export CREXX_PORTABLE_RUNTIME="$RUNNER_TEMP/build" CREXX_PORTABLE_ROOT="$RUNNER_TEMP/portable"
           bash scripts/crexx-qa.sh scripts/package_core_release.crexx --source . --build "${{ runner.temp }}/build" \
             --payload "${{ runner.temp }}/release-payload/${{ matrix.artifact_name }}" \
             --output "${{ runner.temp }}/core-package" --platform "${{ matrix.core_platform }}" \
@@ -800,53 +609,25 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
+          export CREXX_PORTABLE_RUNTIME="$RUNNER_TEMP/build" CREXX_PORTABLE_ROOT="$RUNNER_TEMP/portable"
           bash scripts/crexx-qa.sh scripts/qa_installed.crexx "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}"
 
-      - name: Prepare ordinary VM fixture images
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && (matrix.platform == 'linux' || matrix.core_platform == 'macos-arm64') && (!steps.inputs.outputs.packages || !contains(steps.inputs.outputs.hits, 'fixtures'))
-        run: bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/build" ${{ matrix.build_jobs }} qa-rxvm-inputs
-
-      - name: Collect and exercise qualified QA inputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        shell: bash
-        env:
-          QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
-        run: |
-          set -euo pipefail
-          bash scripts/crexx-qa.sh scripts/qa_stage.crexx collect --build "$RUNNER_TEMP/build" \
-            --core "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
-            --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "$RUNNER_TEMP/qa-inputs"
-
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx save "$RUNNER_TEMP/build" "$RUNNER_TEMP/qa-inputs/qa-native" "$RUNNER_TEMP/qa-inputs/selection.json"
-
-      # Installing multilib can upgrade the native GCC and G++ binaries.
-      # Capture their original digests above, then gate transfer on this check.
       - name: Check portable RXBIN with a 32-bit reader and writer
         if: matrix.platform == 'linux' && !matrix.cuda
         shell: bash
         run: |
           set -euo pipefail
           if ! printf 'int main(void){return 0;}\n' | gcc -m32 -x c - -o /dev/null 2>/dev/null; then
-            sudo apt-get update && sudo apt-get install -y gcc-multilib
+            sudo apt-get update && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-multilib
           fi
           CC=gcc CFLAGS=-m32 tools/check-rxbin-width.sh \
             "${{ runner.temp }}/build/bin/rxas" "${{ runner.temp }}/rxbin-ilp32"
-
-      - name: Transfer QA inputs to the publisher
-        id: qa_transfer
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        uses: actions/upload-artifact@v7
-        with:
-          name: qa-inputs-${{ env.CREXX_QA_PROFILE }}
-          path: ${{ runner.temp }}/qa-inputs/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
 
       - name: Package and smoke the installed SDK ZIP
         if: matrix.core_platform == 'windows-x64' || matrix.core_platform == 'macos-arm64' || matrix.core_platform == 'macos-x86_64'
         shell: bash
         run: |
+          export CREXX_PORTABLE_RUNTIME="$RUNNER_TEMP/build" CREXX_PORTABLE_ROOT="$RUNNER_TEMP/portable"
           bash scripts/crexx-qa.sh scripts/package_sdk_release.crexx --build "${{ runner.temp }}/build" \
             --core "${{ runner.temp }}/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
             --output "${{ runner.temp }}/sdk-package" --platform "${{ matrix.core_platform }}" \
@@ -1162,11 +943,10 @@ jobs:
           fi
 
   core-mac-arm:
-    needs: [version, portable-donor]
+    needs: [version, portable-build]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.portable-donor.result == 'success' ||
-       (needs.portable-donor.result == 'skipped' && !(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')))) &&
+      inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['macos-arm64'] != null
     name: ${{ matrix.name }}
@@ -1176,15 +956,13 @@ jobs:
     env:
       CREXX_QA_PROFILE: macos-arm64
     permissions: *qa_reader
-    outputs: *qa_transfer
     steps: *core_steps
 
   core-mac-intel:
-    needs: [version, portable-donor]
+    needs: [version, portable-build]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.portable-donor.result == 'success' ||
-       (needs.portable-donor.result == 'skipped' && !(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')))) &&
+      inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['macos-x86_64'] != null
     name: ${{ matrix.name }}
@@ -1193,16 +971,15 @@ jobs:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['macos-x86_64'] }}
     env:
       CREXX_QA_PROFILE: macos-x86_64
+      CREXX_QA_FORGE_CPU: x86-64
     permissions: *qa_reader
-    outputs: *qa_transfer
     steps: *core_steps
 
   core-msvc:
-    needs: [version, portable-donor]
+    needs: [version, portable-build]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.portable-donor.result == 'success' ||
-       (needs.portable-donor.result == 'skipped' && !(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')))) &&
+      inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['windows-x64'] != null
     name: ${{ matrix.name }}
@@ -1211,31 +988,27 @@ jobs:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['windows-x64'] }}
     env:
       CREXX_QA_PROFILE: windows-msvc
+      CREXX_QA_FORGE_CPU: x86-64
     permissions: *qa_reader
-    outputs: *qa_transfer
     steps: *core_steps
 
   mingw-core:
     permissions:
       contents: read
-      packages: read
-      attestations: read
+
     name: Windows MinGW core quality gate (no binary delivery)
-    needs: [version, portable-donor]
+    needs: [version, portable-build]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.portable-donor.result == 'success' ||
-       (needs.portable-donor.result == 'skipped' && !(github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')))) &&
-      needs.version.outputs.run_mingw != 'false' &&
-      (github.event_name == 'push' || github.event_name == 'pull_request' ||
-       (github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')) ||
-       inputs.lane == 'all' || inputs.lane == 'base')
+      inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
+      needs.version.outputs.run_mingw == 'true'
     uses: ./.github/workflows/release-core.yml
     with:
       commit: ${{ needs.version.outputs.commit }}
       platform: windows-mingw
       parser: ${{ needs.version.outputs.parser }}
-      portable_digest: ${{ needs.portable-donor.outputs.portable_digest }}
+      portable_digest: ${{ needs.portable-build.outputs.manifest }}
+      portable_key: ${{ needs.version.outputs.portable_key }}
 
   llama-linux:
     name: Plugin ${{ matrix.name }}
@@ -1843,7 +1616,7 @@ jobs:
     needs: [version, llama-linux, llama-mac-arm, llama-mac-intel, llama-msvc]
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
-      (needs.version.outputs.selection_mode != 'risk-selected' || needs.version.outputs.llama_jobs != '{}')
+      inputs.lane != 'qa-laptop' && needs.version.outputs.llama_jobs != '{}'
     runs-on: ubuntu-24.04
     steps:
       - name: Require every selected plugin job
@@ -1865,14 +1638,11 @@ jobs:
     name: Linux Debug Optimizer Parity
     permissions:
       contents: read
-      packages: read
-      attestations: read
+
+    # Debug compiles its own parity subjects with source retained. The
+    # Release bundle strips source in rxfnsb and classlib.
     needs: version
-    if: >-
-      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
-       (github.event_name == 'workflow_dispatch' && inputs.lane == 'base' &&
-        (needs.version.outputs.selection_mode == 'risk-selected' || needs.version.outputs.selection_mode == 'unknown-diff-full-matrix'))) &&
-      needs.version.outputs.run_optimizer_parity != 'false'
+    if: inputs.lane != 'qa-laptop' && needs.version.outputs.run_optimizer_parity == 'true'
     runs-on: ubuntu-24.04
 
     steps:
@@ -1883,30 +1653,17 @@ jobs:
           submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
 
-      - name: Check package validation and fallback
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2a_rexx.crexx
-          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
-
-      - name: Restore compatible host tools
-        uses: ./.github/actions/qa-prepare
-        id: tools
+      - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          profile: linux-x86_64
-          kind: dependencies foundation boot-runtime bootstrap-tools bootstrap-library public-rxc vm bootstrap toolchain-g0 libraries product
-          token: ${{ github.token }}
-
+          key: linux-debug-parity
       - name: Configure Debug parity build
-        env:
-          BOOTSTRAP: ${{ steps.tools.outputs.bootstrap }}
         shell: bash
         run: |
           llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
           configure=(cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/debug-parity" \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DDSLSH_GIT_TAG="${CREXX_QA_DSL_REVISION:-develop}" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DDSLSH_GIT_TAG="${{ needs.version.outputs.parser }}" \
             -DCREXX_ENABLE_JIT=ON -DLLVM_DIR="$llvm_dir" \
             -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_VERSION_OVERRIDE="${{ needs.version.outputs.version }}" \
@@ -1914,12 +1671,7 @@ jobs:
             -DCREXX_BUILD_TIMESTAMP="${{ needs.version.outputs.timestamp }}" \
             -DCREXX_BUILD_COMMIT="${{ needs.version.outputs.commit }}" \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF)
-          if ! "${configure[@]}" "-DCREXX_BOOTSTRAP_DIR=$BOOTSTRAP" "-DCREXX_QA_IMPORT=${{ steps.tools.outputs.path }}"; then
-            test "${{ steps.tools.outputs.seed }}" = unselected || exit 1
-            "${configure[@]}" --fresh
-          fi
-
-          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx compiler-inputs "${{ runner.temp }}/debug-parity"
+          "${configure[@]}"
 
       - name: Check O0, O1 and O2 and expand parity for changed producers
         shell: bash
@@ -1942,476 +1694,59 @@ jobs:
             cmake --build "$build" --target qa-legacy-rxc --parallel 2
           fi
 
-  # Keep the attestation signer in build.yml and writers off the build
-  # hosts. Only one of each pair of producers runs for a given event.
-  # A completed transfer survives a later SDK or installer failure.
-  generations-linux:
-    name: Opt-in compiler generations on linux-x86_64
-    if: github.event_name == 'workflow_dispatch' && (startsWith(inputs.lane, 'qa-generations') || inputs.lane == 'qa-bootstrap')
-    permissions: *qa_reader
-    uses: ./.github/workflows/qa-generations.yml
-    with:
-      profile: linux-x86_64
-      runner: ubuntu-24.04
-      fresh: ${{ inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap' }}
-      bootstrap: ${{ inputs.lane == 'qa-bootstrap' }}
-      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
-
-  publish-linux:
-    name: Verify GitHub Packages on linux-x86_64
-    needs: [core-linux, generations-linux]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && (needs.core-linux.result == 'success' || needs.core-linux.outputs.artifact != '')) ||
-       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap') &&
-        needs.generations-linux.result == 'success'))
-    runs-on: ubuntu-24.04
-    env:
-      PROFILE: linux-x86_64
-    permissions: &qa_writer
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    steps: &publish_steps
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ github.event_name == 'push' && 'qa-inputs' || 'qa-generations' }}-${{ env.PROFILE }}
-          path: ${{ github.workspace }}/qa-inputs
-      - name: Attest only newly built archives
-        if: hashFiles('qa-inputs/*.tar.gz') != ''
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
-        with:
-          subject-path: ${{ github.workspace }}/qa-inputs/*.tar.gz
-      - name: Publish missing packages and verify immutable readback
-        id: published
-        uses: ./.github/actions/qa-package
-        with:
-          operation: publish
-          profile: ${{ env.PROFILE }}
-          kind: >-
-            ${{ github.event_name == 'push' && 'auto' || inputs.lane == 'qa-bootstrap' && 'bootstrap-tools bootstrap-library' ||
-              (env.PROFILE == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2') }}
-          destination: ${{ github.workspace }}/qa-inputs
-          token: ${{ github.token }}
-
-      - name: Record the independently verified package identities
-        if: github.event_name == 'push'
-        env:
-          CREXX_QA_PROFILE: ${{ env.PROFILE }}
-          CREXX_QA_DSL_REVISION: ${{ steps.published.outputs.parser }}
-          QA_DIGESTS: ${{ steps.published.outputs.digests }}
-        run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx publish
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'push'
-        with:
-          name: verified-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/qa-source-run/verified-${{ env.PROFILE }}.json
-          if-no-files-found: error
-      - name: Attest native commands, dependencies and output digests
-        if: github.event_name == 'push'
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
-        with:
-          subject-path: qa-inputs/qa-native/actions.json
-      - if: github.event_name == 'push'
-        run: mv qa-inputs/qa-native qa-native
-      - uses: actions/cache/save@v5
-        if: github.event_name == 'push'
-        with:
-          key: native-v1-${{ env.PROFILE }}-${{ github.sha }}
-          path: qa-native
-          enableCrossOsArchive: true
-      - name: Propose seed candidates after readback without changing approved seeds
-        if: inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap'
-        shell: bash
-        env:
-          LANE: ${{ inputs.lane }}
-          DIGESTS: ${{ steps.published.outputs.digests }}
-          CREXX_QA_PROFILE: ${{ env.PROFILE }}
-          CREXX_QA_DSL_REVISION: ${{ steps.published.outputs.parser }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/seed-candidates"
-          if [ "$LANE" = "qa-bootstrap" ]; then
-            kinds=(bootstrap-tools bootstrap-library)
-          else
-            kinds=(compiler-g0)
-          fi
-          for kind in "${kinds[@]}"; do
-            mkdir -p "$RUNNER_TEMP/seed-candidates/$kind"
-            bash scripts/crexx-qa.sh scripts/qa_seed.crexx candidate --kind "$kind" --profile "$PROFILE" \
-              --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidates/$kind/seed-candidate.json"
-          done
-      - uses: actions/upload-artifact@v7
-        if: inputs.lane == 'qa-generations-fresh'
-        with:
-          name: seed-candidate-compiler-g0-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/seed-candidates/compiler-g0/seed-candidate.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: inputs.lane == 'qa-bootstrap'
-        with:
-          name: seed-candidate-bootstrap-tools-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/seed-candidates/bootstrap-tools/seed-candidate.json
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: inputs.lane == 'qa-bootstrap'
-        with:
-          name: seed-candidate-bootstrap-library-${{ env.PROFILE }}
-          path: ${{ runner.temp }}/seed-candidates/bootstrap-library/seed-candidate.json
-          if-no-files-found: error
-
-  generations-mac-arm:
-    name: Opt-in compiler generations on macos-arm64
-    if: github.event_name == 'workflow_dispatch' && (startsWith(inputs.lane, 'qa-generations') || inputs.lane == 'qa-bootstrap')
-    permissions: *qa_reader
-    uses: ./.github/workflows/qa-generations.yml
-    with:
-      profile: macos-arm64
-      runner: macos-15
-      fresh: ${{ inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap' }}
-      bootstrap: ${{ inputs.lane == 'qa-bootstrap' }}
-      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
-
-  publish-mac-arm:
-    name: Verify GitHub Packages on macos-arm64
-    needs: [core-mac-arm, generations-mac-arm]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && (needs.core-mac-arm.result == 'success' || needs.core-mac-arm.outputs.artifact != '')) ||
-       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap') &&
-        needs.generations-mac-arm.result == 'success'))
-    runs-on: ubuntu-24.04
-    env:
-      PROFILE: macos-arm64
-    permissions: *qa_writer
-    steps: *publish_steps
-
-  generations-mac-intel:
-    name: Opt-in compiler generations on macos-x86_64
-    if: github.event_name == 'workflow_dispatch' && (startsWith(inputs.lane, 'qa-generations') || inputs.lane == 'qa-bootstrap')
-    permissions: *qa_reader
-    uses: ./.github/workflows/qa-generations.yml
-    with:
-      profile: macos-x86_64
-      runner: macos-15-intel
-      fresh: ${{ inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap' }}
-      bootstrap: ${{ inputs.lane == 'qa-bootstrap' }}
-      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
-
-  publish-mac-intel:
-    name: Verify GitHub Packages on macos-x86_64
-    needs: [core-mac-intel, generations-mac-intel]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && (needs.core-mac-intel.result == 'success' || needs.core-mac-intel.outputs.artifact != '')) ||
-       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap') &&
-        needs.generations-mac-intel.result == 'success'))
-    runs-on: ubuntu-24.04
-    env:
-      PROFILE: macos-x86_64
-    permissions: *qa_writer
-    steps: *publish_steps
-
-  generations-msvc:
-    name: Opt-in compiler generations on windows-msvc
-    if: github.event_name == 'workflow_dispatch' && (startsWith(inputs.lane, 'qa-generations') || inputs.lane == 'qa-bootstrap')
-    permissions: *qa_reader
-    uses: ./.github/workflows/qa-generations.yml
-    with:
-      profile: windows-msvc
-      runner: windows-2025
-      fresh: ${{ inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap' }}
-      bootstrap: ${{ inputs.lane == 'qa-bootstrap' }}
-      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
-
-  publish-msvc:
-    name: Verify GitHub Packages on windows-msvc
-    needs: [core-msvc, generations-msvc]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && (needs.core-msvc.result == 'success' || needs.core-msvc.outputs.artifact != '')) ||
-       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap') &&
-        needs.generations-msvc.result == 'success'))
-    runs-on: ubuntu-24.04
-    env:
-      PROFILE: windows-msvc
-    permissions: *qa_writer
-    steps: *publish_steps
-
-  generations-mingw:
-    name: Opt-in compiler generations on windows-mingw
-    if: github.event_name == 'workflow_dispatch' && (startsWith(inputs.lane, 'qa-generations') || inputs.lane == 'qa-bootstrap')
-    permissions: *qa_reader
-    uses: ./.github/workflows/qa-generations.yml
-    with:
-      profile: windows-mingw
-      runner: windows-2025
-      fresh: ${{ inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap' }}
-      bootstrap: ${{ inputs.lane == 'qa-bootstrap' }}
-      require-hits: ${{ inputs.lane == 'qa-generations-reuse' }}
-
-  publish-mingw:
-    name: Verify GitHub Packages on windows-mingw
-    needs: [mingw-core, generations-mingw]
-    if: >-
-      !cancelled() && github.ref == 'refs/heads/develop' &&
-      ((github.event_name == 'push' && needs.mingw-core.result == 'success') ||
-       (github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-generations' || inputs.lane == 'qa-generations-fresh' || inputs.lane == 'qa-bootstrap') &&
-        needs.generations-mingw.result == 'success'))
-    runs-on: ubuntu-24.04
-    env:
-      PROFILE: windows-mingw
-    permissions: *qa_writer
-    steps: *publish_steps
-
-  portable-proof:
-    needs: [version, portable-donor, publish-linux, publish-mac-arm, publish-mac-intel, publish-msvc, publish-mingw]
-    # Run cross-host relocation proof whenever portable-donor produced a fresh
-    # portable RXBIN payload or VM suite, testing only the hosts selected in
-    # this push (skipping unselected slow hosts such as macos-15-intel).
-    if: >-
-      always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
-      needs.version.result == 'success' && needs.portable-donor.result == 'success' &&
-      (needs.portable-donor.outputs.portable_cached != 'true' || needs.portable-donor.outputs.vm_cached != 'true') &&
-      (needs.publish-linux.result == 'success' || (needs.publish-linux.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mac-arm.result == 'success' || (needs.publish-mac-arm.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mac-intel.result == 'success' || (needs.publish-mac-intel.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-msvc.result == 'success' || (needs.publish-msvc.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mingw.result == 'success' || (needs.publish-mingw.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected'))
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-      attestations: read
-    uses: ./.github/workflows/qa-portable.yml
-    with:
-      digest: ${{ needs.portable-donor.outputs.portable_digest }}
-      vm-receipt: ${{ needs.portable-donor.outputs.vm_receipt }}
-      parser: ${{ needs.version.outputs.parser }}
-      portable-cached: ${{ needs.portable-donor.outputs.portable_cached == 'true' }}
-      profiles: ${{ needs.version.outputs.selected_profiles }}
-
-  portable-save:
-    needs: [portable-donor, portable-proof]
-    if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
-      needs.portable-donor.result == 'success' && needs.portable-proof.result == 'success'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      attestations: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/qa-portable-save
-        with:
-          token: ${{ github.token }}
-          digest: ${{ needs.portable-donor.outputs.portable_digest }}
-          vm-receipt: ${{ needs.portable-donor.outputs.vm_receipt }}
-          save-portable: ${{ needs.portable-donor.outputs.portable_cached != 'true' && 'true' || 'false' }}
-          save-vm: ${{ needs.portable-donor.outputs.vm_cached != 'true' && 'true' || 'false' }}
-
-  qa-selection:
-    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || inputs.lane == 'qa-component' || inputs.lane == 'qa-laptop')
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      laptop_matrix: ${{ steps.plan.outputs.laptop_matrix }}
-    steps:
-      - uses: actions/checkout@v5
-      - id: plan
-        shell: bash
-        env:
-          LANE: ${{ inputs.lane }}
-          HOST: ${{ inputs.host || 'all' }}
-          COMPONENT: ${{ inputs.lane == 'qa-reuse' && 'product' || inputs.component }}
-          MODE: ${{ inputs.lane == 'qa-reuse' && 'require' || inputs.mode }}
-          SOURCE_RUN: ${{ inputs.source_run || 'latest' }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
-            sudo apt-get update && sudo apt-get install -y cmake ninja-build
-          fi
-          if [ "$LANE" = "qa-reuse" ] || [ "$LANE" = "qa-laptop" ]; then
-            if [ "$HOST" = "all" ]; then
-              rm -f "$RUNNER_TEMP/resolved-run.env"
-              GITHUB_OUTPUT="$RUNNER_TEMP/resolved-run.env" bash scripts/crexx-qa.sh scripts/qa_reuse.crexx resolve
-              run_id="$(sed -n 's/^run=//p' "$RUNNER_TEMP/resolved-run.env")"
-              [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid resolved source_run: $run_id" >&2; exit 1; }
-              HOST="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
-                --jq '[.artifacts[] | select(.expired == false) | .name | select(startswith("verified-")) | sub("^verified-"; "")] | unique | join(",")')"
-              test -n "$HOST" || { echo "No verified-<profile> receipts on source run $run_id" >&2; exit 1; }
-              export HOST
-            fi
-          fi
-          if [ "$LANE" = "qa-laptop" ]; then
-            bash scripts/crexx-qa.sh scripts/qa_component.crexx laptop-matrix
-          else
-            bash scripts/crexx-qa.sh scripts/qa_component.crexx matrix
-          fi
-
-  qa-reuse:
-    needs: qa-selection
-    name: ${{ matrix.mode }} ${{ matrix.component }} on ${{ matrix.profile }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || (inputs.lane == 'qa-component' && inputs.mode != 'plan'))
-    runs-on: ${{ matrix.os }}
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-      attestations: read
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.qa-selection.outputs.matrix) }}
-    env:
-      CREXX_QA_PROFILE: ${{ matrix.profile }}
-      COMPONENT: ${{ matrix.component }}
-      MODE: ${{ matrix.mode }}
-      JOBS: ${{ matrix.build_jobs }}
-      EXTRA_ARGS: ${{ matrix.cmake_args }}
-      PROVE: ${{ inputs.lane == 'qa-reuse' }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-      - *select_msvc
-      - uses: msys2/setup-msys2@v2
-        if: matrix.toolchain == 'mingw'
-        with:
-          path-type: inherit
-          update: true
-          install: base-devel git
-          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p
-      - if: matrix.toolchain == 'mingw'
-        shell: msys2 {0}
-        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
-      - if: runner.os == 'Windows' && matrix.mode == 'clean'
-        shell: bash
-        run: bash scripts/crexx-qa.sh scripts/qa_portable.crexx prepare
-      - name: Resolve the exact parser used in the qualified run
-        if: inputs.lane == 'qa-reuse'
-        uses: ./.github/actions/qa-source-run
-        with:
-          run: ${{ inputs.source_run }}
-          token: ${{ github.token }}
-      - uses: ./.github/actions/qa-prepare
-        id: reuse
-        if: matrix.mode != 'clean'
-        with:
-          profile: ${{ matrix.profile }}
-          kind: ${{ inputs.lane == 'qa-reuse' && 'auto' || matrix.packages }}
-          token: ${{ github.token }}
-          require: ${{ inputs.lane == 'qa-reuse' && 'true' || 'false' }}
-      - name: Require the same qualified payload and run installed consumers
-        if: inputs.lane == 'qa-reuse'
-        shell: bash
-        env:
-          QA_PRODUCT: ${{ steps.reuse.outputs.product }}
-          QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
-          SOURCE_RUN: ${{ inputs.source_run }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/crexx-qa.sh scripts/qa_reuse.crexx verify
-      - uses: ./.github/actions/qa-portable-restore
-        id: portable_replay
-        if: inputs.lane == 'qa-reuse'
-        with:
-          token: ${{ github.token }}
-      - name: Run the qualified portable payload from cache on this host
-        if: inputs.lane == 'qa-reuse'
-        shell: bash
-        env:
-          PORTABLE: ${{ steps.portable_replay.outputs.path }}
-          DIGEST: ${{ steps.portable_replay.outputs.digest }}
-          PRODUCT: ${{ steps.reuse.outputs.product }}
-        run: |
-          set -euo pipefail
-          test -n "$PORTABLE" && test -n "$DIGEST" || { echo 'Missing qualified portable payload'; exit 1; }
-          bash scripts/crexx-qa.sh scripts/qa_portable.crexx verify --input "$PORTABLE" --build "$PRODUCT" --digest "$DIGEST"
-          echo "Reused portable payload $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"
-      - *install_llvm
-      - uses: ./.github/actions/qa-native
-        if: matrix.mode != 'clean'
-        with:
-          exact: ${{ inputs.lane == 'qa-reuse' && 'true' || 'false' }}
-          profile: ${{ matrix.profile }}
-          token: ${{ github.token }}
-      - name: Execute the selected build and audit actual actions
-        if: matrix.toolchain != 'mingw'
-        shell: bash
-        env: &selected_inputs
-          QA_IMPORT: ${{ steps.reuse.outputs.path }}
-          BOOTSTRAP: ${{ steps.reuse.outputs.bootstrap }}
-          HITS: ${{ steps.reuse.outputs.hits }}
-          QA_PACKAGES: ${{ steps.reuse.outputs.packages }}
-          QA_DIGESTS: ${{ steps.reuse.outputs.digests }}
-          PORTABLE_DIR: ${{ steps.portable_replay.outputs.path }}
-          PORTABLE_SHA256: ${{ steps.portable_replay.outputs.digest }}
-        run: bash scripts/crexx-qa.sh scripts/qa_component.crexx run
-      - name: Execute MinGW selection and audit actual actions
-        if: matrix.toolchain == 'mingw'
-        shell: msys2 {0}
-        env: *selected_inputs
-        run: |
-          git config --local core.autocrlf true
-          git update-index -q --refresh || true
-          bash scripts/crexx-qa.sh scripts/qa_component.crexx run
-
   qa-laptop:
-    needs: qa-selection
+    needs: [version, portable-build]
     name: Pure-Rexx laptop CLI on ${{ matrix.profile }}
     if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-laptop'
     runs-on: ${{ matrix.os }}
-    permissions:
-      actions: read
-      contents: read
-      packages: read
-      attestations: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.qa-selection.outputs.laptop_matrix) }}
+      matrix:
+        include:
+          - {os: ubuntu-24.04, profile: linux-x86_64, toolchain: gcc}
+          - {os: macos-15, profile: macos-arm64, toolchain: clang}
+          - {os: windows-2025, profile: windows-msvc, toolchain: msvc}
     env:
       CREXX_QA_PROFILE: ${{ matrix.profile }}
     steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.version.outputs.commit }}
           submodules: recursive
-      - name: Resolve the exact parser used in the qualified run
-        uses: ./.github/actions/qa-source-run
-        with:
-          run: ${{ inputs.source_run || 'latest' }}
-          token: ${{ github.token }}
-      - uses: msys2/setup-msys2@v2
-        if: matrix.toolchain == 'mingw'
-        with:
-          path-type: inherit
-          update: true
-          install: base-devel git
-          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p
-      - if: matrix.toolchain == 'mingw'
-        shell: msys2 {0}
-        run: |
-          git config --local core.autocrlf true
-          git update-index -q --refresh || true
-          cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
       - *select_msvc
-      - uses: ./.github/actions/qa-prepare
-        id: laptop_inputs
+      - uses: actions/download-artifact@v8
         with:
-          profile: ${{ matrix.profile }}
-          kind: auto
-          token: ${{ github.token }}
-          require: 'true'
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          key: ${{ env.CREXX_QA_PROFILE }}
+      - name: Bind the verified producer to this host
+        shell: bash
+        run: |
+          {
+            echo "CREXX_PORTABLE_MANIFEST=${{ needs.portable-build.outputs.manifest }}"
+            echo "CREXX_PORTABLE_KEY=${{ needs.version.outputs.portable_key }}"
+            echo "CREXX_STAGE0_BUILD_DIR=${{ runner.temp }}/build"
+            echo "CMAKE_C_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare local tools from the shared portable bundle
+        shell: bash
+        run: |
+          cmake -G Ninja -S . -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release \
+            -DCREXX_PORTABLE_BUNDLE="$RUNNER_TEMP/portable" -DCREXX_ENABLE_JIT=OFF \
+            -DENABLE_PARSER_MODE=OFF -DENABLE_LLAMA=OFF
+          cmake --build "$RUNNER_TEMP/build" --parallel 4 --target stage-product crexx_dev_rexx_test_bin
+          ctest --test-dir "$RUNNER_TEMP/build" --no-tests=error --output-on-failure -R '^crexx_dev_rexx$'
       - name: Compile C99 Stage-0 bootstrap launcher
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$(git status --porcelain)"
           boot_dir="$RUNNER_TEMP/crexx-dev-bin"
           mkdir -p "$boot_dir"
           if [ "${{ matrix.toolchain }}" = "msvc" ]; then
@@ -2432,20 +1767,11 @@ jobs:
       - name: Exercise pure-Rexx laptop presets without Node or legacy scripting runtimes
         shell: bash
         env:
-          QA_PACKAGES: ${{ steps.laptop_inputs.outputs.packages }}
-          QA_DIGESTS: ${{ steps.laptop_inputs.outputs.digests }}
+          CREXX_PORTABLE_ROOT: ${{ runner.temp }}/portable
+          CREXX_PORTABLE_RUNTIME: ${{ runner.temp }}/build
         run: |
           set -euo pipefail
-          if [ "${{ matrix.toolchain }}" = "mingw" ]; then
-            msys_bin="$(cygpath -u "$RUNNER_TEMP")/msys64/mingw64/bin"
-            if [ -x "$msys_bin/gcc.exe" ]; then
-              export PATH="$msys_bin:$PATH"
-              export CC="$msys_bin/gcc.exe" CXX="$msys_bin/g++.exe"
-            else
-              export CC=gcc CXX=g++
-            fi
-          fi
-          py_stem="py""thon"
+          py_stem="python"
           san_root="$RUNNER_TEMP/laptop-sanitized-path"
           mkdir -p "$san_root"
           boot_posix="$RUNNER_TEMP/crexx-dev-bin"
@@ -2469,8 +1795,8 @@ jobs:
                 if [ -e "$d/$keep" ]; then has_essential=1; break; fi
               done
               if [ "$has_essential" -eq 1 ]; then
-                rm -f "$d"/node "$d"/node.exe "$d"/"${py_stem}" "$d"/"${py_stem}3" "$d"/"${py_stem}".exe "$d"/"${py_stem}3".exe || true
-                clean_path="$clean_path:$d"
+                echo "Required Windows tool directory includes a blocked runtime" >&2
+                exit 1
               fi
             else
               idx=$((idx + 1))
@@ -2506,8 +1832,7 @@ jobs:
             lib_dir=$(cygpath -am "$lib_dir")
           fi
 
-          # 1. Zero-touch preview before and after staging verified packages
-          "$dev_bin" fetch-tools --from-packages "$QA_PACKAGES" --cache-dir "$cache_dir"
+          "$dev_bin" fetch-tools --from-build "$RUNNER_TEMP/build" --offline --cache-dir "$cache_dir"
           plan_out=$("$dev_bin" app-fast --plan --json --cache-dir "$cache_dir" --build-dir "$app_dir")
           echo "$plan_out" | grep -q '"state":"VERIFIED_HIT"'
           test ! -e "$app_dir"
@@ -2515,24 +1840,22 @@ jobs:
           # 2. docs preset (book & tutorial snippets + docs CTest)
           docs_out=$("$dev_bin" docs --cache-dir "$cache_dir" --build-dir "$docs_dir")
           echo "$docs_out"
-          echo "$docs_out" | grep -q '"compiledCompilers":0'
+          echo "$docs_out" | grep -q '"testExecuted":true'
 
           # 3. app-fast preset (including Space Campaign build & tests) + warm 0-producer repeat
           app_cold=$("$dev_bin" app-fast --run-tests --cache-dir "$cache_dir" --build-dir "$app_dir")
           echo "$app_cold"
-          echo "$app_cold" | grep -q '"compilerProducerCommands":0'
           echo "$app_cold" | grep -q '"testExecuted":true'
           app_warm=$("$dev_bin" app-fast --cache-dir "$cache_dir" --build-dir "$app_dir")
           echo "$app_warm"
-          echo "$app_warm" | grep -q '"counts":{"compiled":0,"archives":0,"links":0,"bytecode":0'
+          echo "$app_warm" | grep -F 'ninja: no work to do.'
 
           # 4. lib-dev --target library + warm 0-producer repeat
           lib_cold=$("$dev_bin" lib-dev --target library --cache-dir "$cache_dir" --build-dir "$lib_dir")
           echo "$lib_cold"
-          echo "$lib_cold" | grep -q '"compilerProducerCommands":0'
           lib_warm=$("$dev_bin" lib-dev --target library --cache-dir "$cache_dir" --build-dir "$lib_dir")
           echo "$lib_warm"
-          echo "$lib_warm" | grep -q '"counts":{"compiled":0,"archives":0,"links":0,"bytecode":0'
+          echo "$lib_warm" | grep -F 'ninja: no work to do.'
 
           test -z "$(git status --porcelain)"
 
@@ -2668,16 +1991,6 @@ jobs:
             --target qa-qualification \
             --parallel ${{ matrix.build_jobs }}
 
-  portable-benchmark:
-    name: Same-input Linux x64 vs Apple silicon portable RXBIN benchmark
-    if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-portable-benchmark'
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-      attestations: read
-    uses: ./.github/workflows/qa-portable-benchmark.yml
-
   release:
     name: Create GitHub Release
     runs-on: ubuntu-24.04
@@ -2688,6 +2001,7 @@ jobs:
       - core-msvc
       - llama
       - mingw-core
+      - optimizer-parity
       - comprehensive
       - version
       - documents
@@ -2699,6 +2013,7 @@ jobs:
       needs.core-mac-intel.result == 'success' &&
       needs.core-msvc.result == 'success' &&
       needs.llama.result == 'success' && needs.mingw-core.result == 'success' &&
+      needs.optimizer-parity.result == 'success' && needs.documents.result == 'success' &&
       needs.comprehensive.result == 'success' &&
       github.event_name == 'create' && github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')
     permissions:
@@ -2811,14 +2126,7 @@ jobs:
       - llama
       - mingw-core
       - optimizer-parity
-      - portable-donor
-      - portable-proof
-      - portable-save
-      - publish-linux
-      - publish-mac-arm
-      - publish-mac-intel
-      - publish-msvc
-      - publish-mingw
+      - portable-build
       - version
       - documents
     if: >-
@@ -2826,7 +2134,7 @@ jobs:
       github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
       needs.version.result == 'success' &&
       (needs.version.outputs.core_jobs != '{}' || needs.version.outputs.run_docs == 'true') &&
-      (needs.portable-donor.result == 'success' || (needs.portable-donor.result == 'skipped' && needs.version.outputs.core_jobs == '{}' && needs.version.outputs.run_mingw == 'false')) &&
+      needs.portable-build.result == 'success' &&
       (needs.core-linux.result == 'success' || (needs.core-linux.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
       (needs.core-mac-arm.result == 'success' || (needs.core-mac-arm.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
       (needs.core-mac-intel.result == 'success' || (needs.core-mac-intel.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
@@ -2834,13 +2142,7 @@ jobs:
       (needs.llama.result == 'success' || (needs.llama.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
       (needs.mingw-core.result == 'success' || (needs.mingw-core.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
       (needs.optimizer-parity.result == 'success' || (needs.optimizer-parity.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.portable-proof.result == 'success' || (needs.portable-proof.result == 'skipped' && (needs.portable-donor.result == 'skipped' || (needs.portable-donor.outputs.portable_cached == 'true' && needs.portable-donor.outputs.vm_cached == 'true')))) &&
-      (needs.portable-save.result == 'success' || (needs.portable-save.result == 'skipped' && (needs.portable-donor.result == 'skipped' || (needs.portable-donor.outputs.portable_cached == 'true' && needs.portable-donor.outputs.vm_cached == 'true')))) &&
-      (needs.publish-linux.result == 'success' || (needs.publish-linux.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mac-arm.result == 'success' || (needs.publish-mac-arm.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mac-intel.result == 'success' || (needs.publish-mac-intel.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-msvc.result == 'success' || (needs.publish-msvc.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
-      (needs.publish-mingw.result == 'success' || (needs.publish-mingw.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected'))
+      (needs.version.outputs.run_docs != 'true' || (needs.documents.result == 'success' && needs.documents.outputs.docs_ready == 'true'))
     permissions:
       contents: write
       actions: read
@@ -2986,32 +2288,3 @@ jobs:
 
           asset_dir="${{ runner.temp }}/dev-snapshot-assets"
           bash scripts/crexx-qa.sh scripts/publish_snapshot.crexx publish "$asset_dir" "$DEV_SNAPSHOT_NOTES_PATH"
-
-  qa-retention:
-    name: Retire unused QA package versions
-    needs: [dev-snapshot, portable-save, publish-linux, publish-mac-arm, publish-mac-intel, publish-msvc, publish-mingw]
-    if: >-
-      always() && !cancelled() && github.repository == 'adesutherland/CREXX' &&
-      github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
-      needs.dev-snapshot.result == 'success' &&
-      needs.publish-linux.result == 'success' &&
-      needs.publish-mac-arm.result == 'success' &&
-      needs.publish-mac-intel.result == 'success' &&
-      needs.publish-msvc.result == 'success' &&
-      needs.publish-mingw.result == 'success' &&
-      (needs.portable-save.result == 'success' || needs.portable-save.result == 'skipped')
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Protect active, current, rollback and recently used versions
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QA_PREVIOUS_SNAPSHOT: ${{ needs.dev-snapshot.outputs.previous }}
-        run: bash scripts/crexx-qa.sh scripts/qa_retention.crexx --apply

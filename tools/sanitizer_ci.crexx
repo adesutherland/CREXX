@@ -1,13 +1,13 @@
 /*
  * Pure Level B Rexx implementation of hosted Sanitizer QA workflow matrix
- * selection, bounded continuation inventory checks, VM package digest checks,
+ * selection, bounded continuation inventory checks, portable digest checks,
  * paired daily/VM assurance proof consolidation, and source-identity probes
  * (`tools/sanitizer-ci.cjs`).
  *
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace sanitizer_ci expose run_ci_matrix run_continuation check_vm_packages run_proof run_identity_probe
+namespace sanitizer_ci expose run_ci_matrix run_continuation run_proof run_identity_probe
 import rxfnsb
 import rxjson
 import rxfs
@@ -94,7 +94,7 @@ run_ci_matrix: procedure = .int
       return 1
     end
     dec_prof = 'vm-only'
-    dec_rsn = 'Fresh dispatch and LLVM execution with required package inputs.'
+    dec_rsn = 'Fresh dispatch and LLVM execution with verified portable inputs.'
     r_name[1] = 'Linux x64 ASan/LSan VM-only'; r_os[1] = 'ubuntu-24.04'; r_plat[1] = 'linux'; r_prof[1] = 'vm-only'
     r_name[2] = 'macOS arm64 ASan VM-only'; r_os[2] = 'macos-15'; r_plat[2] = 'macos'; r_prof[2] = 'vm-only'
   end
@@ -199,44 +199,6 @@ run_continuation: procedure = .int
   say 'Matched prior native configuration with bounded selection ' || sel[0] || ' of ' || univ[0]
   return 0
 
-check_vm_packages: procedure = .int
-  arg expose err_msg = .string
-  err_msg = ''
-  raw = strip(getenv('CREXX_QA_PACKAGE_DIGESTS'))
-  if raw == '' then raw = strip(getenv('QA_DIGESTS'))
-  if raw == '' then raw = '{}'
-  doc = .rxjson..jsondocument(raw)
-  if doc.valid() <> 1 then do
-    err_msg = 'Invalid VM package digest'
-    return 1
-  end
-  got_k = .string[]
-  cnt = doc.members('', got_k)
-  call qa_common..sort_strings got_k
-
-  exp_k = .string[]
-  call qa_plan..kinds_for_host '', exp_k
-  call qa_common..sort_strings exp_k
-
-  if cnt <> exp_k[0] then do
-    err_msg = 'Missing verified VM package digests'
-    return 1
-  end
-  i = .int; dv = ''
-  do i = 1 to cnt
-    if got_k[i] \== exp_k[i] then do
-      err_msg = 'Missing verified VM package digests'
-      return 1
-    end
-    dv = ''
-    if doc.node_string(doc.member(doc.root(), got_k[i]), dv) <> 0 | length(dv) <> 71 | ,
-       left(dv, 7) \== 'sha256:' | is_hex_len(substr(dv, 8), 64) <> 1 then do
-      err_msg = 'Invalid VM package digest'
-      return 1
-    end
-  end
-  return 0
-
 extract_str_array: procedure
   arg doc = .rxjson..jsondocument, path_s = .string, expose out_arr = .string[]
   call arraydrop out_arr
@@ -277,7 +239,7 @@ run_proof: procedure = .int
   else if vm_only = 0 then rdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(rtemp, 'debugasan/asan-logs/latest/result.json')))
 
   logs_dir = ''; cdoc = .rxjson..jsondocument('{}'); rtdoc = .rxjson..jsondocument('{}')
-  comb_j = ''; pkg_raw = ''; pkg_doc = .rxjson..jsondocument('{}')
+  comb_j = ''
   p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
   exp_exec = 0
   if paired = 1 then do
@@ -288,26 +250,21 @@ run_proof: procedure = .int
       if vm_only = 1 then do
         if sanitizer_policy..combined_vm(pdoc, mem_t, cdoc, rtdoc, comb_j, err_msg) <> 0 then return 1
         rdoc = .rxjson..jsondocument(comb_j)
-        if rdoc.get('fixture_package') == '' | rdoc.get('provider_images') == '' | ,
-           rxfs..pathkind(qa_common..join_path(rtemp, 'ordinary/.ninja_log')) <> 0 | ,
+        if is_hex_len(getenv('CREXX_PORTABLE_MANIFEST'), 64) <> 1 | ,
+           rdoc.get('fixture_package') \== getenv('CREXX_PORTABLE_MANIFEST') | rdoc.get('provider_images') == '' | ,
            rxfs..pathkind(qa_common..join_path(logs_dir, 'ordinary-inputs.log')) <> 0 then do
-          err_msg = 'VM-only proof requires verified packages without ordinary producer builds'
+          err_msg = 'VM-only proof requires the admitted portable inputs without an ordinary producer build'
           return 1
         end
-        if check_vm_packages(err_msg) <> 0 then return 1
+        native_files = .string[]; native_links = .string[]
+        if qa_common..list_tree_files(qa_common..join_path(rtemp, 'ordinary'), native_files, native_links) <> 0 then return 1
+        if sanitizer_fixture_integrity..check_vm_producers(qa_common..join_path(rtemp, 'ordinary'), native_files, err_msg) <> 0 then return 1
       end
       else do
         if sanitizer_policy..combined_daily(pdoc, mem_t, rdoc, cdoc, rtdoc, comb_j, err_msg) <> 0 then return 1
         rdoc = .rxjson..jsondocument(comb_j)
       end
-      pkg_raw = strip(getenv('CREXX_QA_PACKAGE_DIGESTS'))
-      if pkg_raw == '' then pkg_raw = '{}'
-      pkg_doc = .rxjson..jsondocument(pkg_raw)
-      if pkg_doc.valid() <> 1 then do
-        err_msg = 'Invalid CREXX_QA_PACKAGE_DIGESTS JSON'
-        return 1
-      end
-      comb_j = left(comb_j, length(comb_j) - 1) || ',"packages":' || sanitizer_policy..canonical_json_node(pkg_doc, pkg_doc.root()) || '}'
+      comb_j = left(comb_j, length(comb_j) - 1) || ',"portable_manifest":' || qa_plan..json_quote_ecma(getenv('CREXX_PORTABLE_MANIFEST')) || '}'
       rdoc = .rxjson..jsondocument(comb_j)
     end
 
@@ -371,7 +328,7 @@ run_proof: procedure = .int
       ',"fixture_package":' || qa_plan..json_quote_ecma(rdoc.get('fixture_package')) || ,
       ',"host_manifest":' || qa_plan..json_quote_ecma(rdoc.get('host_manifest')) || ,
       ',"provider_images":' || qa_plan..json_quote_ecma(rdoc.get('provider_images')) || ,
-      ',"packages":' || sanitizer_policy..canonical_json_node(rdoc, rdoc.find('packages'))
+      ',"portable_manifest":' || qa_plan..json_quote_ecma(rdoc.get('portable_manifest'))
   end
   compact_j = compact_j || '}'
 
@@ -519,10 +476,6 @@ main: procedure = .int
   end
   if cmd == 'proof' then do
     if run_proof(repo_phys, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
-    return 0
-  end
-  if cmd == 'packages' then do
-    if check_vm_packages(err) <> 0 then do; call qa_common..write_stderr err; return 1; end
     return 0
   end
   if cmd == 'prepare-identity' then do

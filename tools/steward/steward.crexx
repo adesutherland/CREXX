@@ -77,7 +77,7 @@ end
 
 if cmd <> 'status' & cmd <> 'worktrees' & cmd <> 'preflight' & ,
    cmd <> 'diagnose' & cmd <> 'verify-run' & cmd <> 'verify-books' & ,
-   cmd <> 'seeds' & cmd <> 'packages' & cmd <> 'release-audit' then do
+   cmd <> 'release-audit' then do
   say 'Steward error: unknown subcommand:' cmd
   call print_usage
   return 2
@@ -116,11 +116,9 @@ print_usage: procedure = .void
   say 'Read-only operations:'
   say '  status [--offline] [--json]'
   say '  worktrees [--json]'
-  say '  preflight [build-dir] [--skip-unit-tests]'
+  say '  preflight [build-dir]'
   say '  diagnose <run-id|sha> [--json]'
   say '  verify-run <run-id|sha> [--json]'
   say '  verify-books [<tag>] [--run <id>] [--dir <asset-dir>] [--version <ver>] [--json]'
-  say '  seeds [status|diff|promote|rollback] [--profile <p>] [--kind <k>] [--confirm-reviewed]'
-  say '  packages [--retention-dry-run] [--json]'
   say '  release-audit [--target master|vX.Y.Z] [--offline] [--json]'
   return

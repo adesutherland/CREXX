@@ -2,10 +2,7 @@
  * Pure Level B Rexx implementation of the CREXX Build Steward Operations CLI
  * (`scripts/steward.cjs` + `tools/steward/steward.crexx`).
  *
- * Read-only by default across GitHub Actions, GitHub Releases, GitHub Packages,
- * branch protection, git worktrees, and local CMake/Ninja trees. Local seed
- * policy mutations (`seeds promote` / `seeds rollback`) require explicit
- * `--confirm-reviewed` outside GitHub Actions and never push or publish.
+ * Read-only checks for the checkout, hosted builds, books and releases.
  */
 options levelb
 namespace steward expose run_steward_cli parse_sanitizer_worklist
@@ -14,9 +11,6 @@ import rxjson
 import rxfs
 import qa_common
 import qa_plan
-import qa_preflight
-import qa_seed
-import qa_retention
 
 is_hex_range: procedure = .int
   arg s = .string, min_len = .int, max_len = .int
@@ -124,12 +118,10 @@ print_steward_usage: procedure = .void
   say 'Read-only operations:'
   say '  status [--offline] [--json]'
   say '  worktrees [--json]'
-  say '  preflight [build-dir] [--skip-unit-tests]'
+  say '  preflight [build-dir]'
   say '  diagnose <run-id|sha> [--json]'
   say '  verify-run <run-id|sha> [--json]'
   say '  verify-books [<tag>] [--run <id>] [--dir <asset-dir>] [--version <ver>] [--json]'
-  say '  seeds [status|diff|promote|rollback] [--profile <p>] [--kind <k>] [--confirm-reviewed]'
-  say '  packages [--retention-dry-run] [--json]'
   say '  release-audit [--target master|vX.Y.Z] [--offline] [--json]'
   return
 
@@ -149,7 +141,7 @@ cmd_status: procedure = .int
   ignored = qa_common..run_tool_capture('git', gargs, so, se)
   slines = .string[]
   call qa_common..split_lines so, slines
-  dirty_paths = .string[]; all_owners = .string[]; grps = .string[]
+  dirty_paths = .string[]; all_owners = .string[]
   i = .int; j = .int
   ln = ''; raw_p = ''; arr_p = 0
   do i = 1 to slines[0]
@@ -160,10 +152,8 @@ cmd_status: procedure = .int
     if arr_p > 0 then raw_p = substr(raw_p, arr_p + 4)
     raw_p = qa_common..to_slash(strip(raw_p, 'B', '"'))
     call arrayappend dirty_paths, raw_p
-    call qa_plan..groups_for_path raw_p, grps
-    do j = 1 to grps[0]
-      if qa_common..array_contains(all_owners, grps[j]) = 0 then call arrayappend all_owners, grps[j]
-    end
+    owner = word(changestr('/', raw_p, ' '), 1)
+    if qa_common..array_contains(all_owners, owner) = 0 then call arrayappend all_owners, owner
   end
   call qa_common..sort_strings all_owners
 
@@ -569,14 +559,15 @@ cmd_verify_run: procedure = .int
     else if jn == 'Core macos-arm64' then do; if ok_j = 1 then h2 = 1; else if sk_j = 1 then s2 = 1; end
     else if jn == 'Core macos-x86_64' then do; if ok_j = 1 then h3 = 1; else if sk_j = 1 then s3 = 1; end
     else if jn == 'Core windows-x64' then do; if ok_j = 1 then h4 = 1; else if sk_j = 1 then s4 = 1; end
-    else if left(jn, 69) == 'Windows MinGW core quality gate (no binary delivery) / Core windows-m' then do; if ok_j = 1 then h5 = 1; else if sk_j = 1 then s5 = 1; end
+    else if pos('Windows MinGW core quality gate (no binary delivery) / Core windows', jn) = 1 then do; if ok_j = 1 then h5 = 1; else if sk_j = 1 then s5 = 1; end
     else if jn == 'Windows MinGW core quality gate (no binary delivery)' & sk_j = 1 then s5 = 1
   end
   all_hosts = (h1 = 1 & h2 = 1 & h3 = 1 & h4 = 1 & h5 = 1)
-  sel_hosts_ok = ((h1 = 1 | s1 = 1) & (h2 = 1 | s2 = 1) & (h3 = 1 | s3 = 1) & (h4 = 1 | s4 = 1) & (h5 = 1 | s5 = 1))
+  sel_hosts_ok = (h1 = 1 & h2 = 1 & (h3 = 1 | s3 = 1) & h4 = 1 & (h5 = 1 | s5 = 1))
 
   reqs = .string[]
   reqs[1] = 'Determine Version Metadata'
+  reqs[2] = 'Build portable bundle'
   if ev == 'push' & br == 'develop' then do
     call arrayappend reqs, 'Publish Dev Snapshot'
   end
@@ -622,142 +613,6 @@ cmd_verify_run: procedure = .int
   else say 'Verify run ' || rid || ': ok=' || json_bool(full_ok)
   if full_ok = 1 then return 0
   return 1
-
-cmd_seeds: procedure = .int
-  arg repo_root = .string, action_in = .string, prof_in = .string, kind_in = .string, ,
-      cand_file = .string, to_file = .string, run_s = .string, dig_s = .string, prev_s = .string, ,
-      confirmed = .int, as_json = .int
-  act = action_in
-  if act == '' then act = 'status'
-  pfile = qa_common..join_path(repo_root, '.github/qa/approved-seeds.json')
-  err = ''
-
-  profs = .string[]
-  profs[1] = 'linux-x86_64'; profs[2] = 'macos-arm64'; profs[3] = 'macos-x86_64'; profs[4] = 'windows-msvc'; profs[5] = 'windows-mingw'
-  kinds = .string[]
-  kinds[1] = 'bootstrap-tools'; kinds[2] = 'bootstrap-library'
-  if rxfs..pathkind(qa_common..join_path(repo_root, 'research/level-l/compilers/tests/levelb/generation.crexx')) = 1 then do
-    kinds[3] = 'compiler-g0'
-  end
-
-  pdoc = .rxjson..jsondocument('{}')
-  pi = .int; ki = .int; p = ''; k = ''; rows_j = '['; first = 1; all_ok = 1; ignored = 0
-  pnode = 0; pr_node = 0; k_node = 0; wcmp = ''; pcmp = ''; pdig = ''; pcom = ''; st = ''
-  c_prof = ''; c_kind = ''; c_run = 0; c_att = 0; rk = ''; rd = ''; rcom = ''; rcmp = ''; cur_dig = 'none'
-  rest_d = ''
-
-  if act == 'status' then do
-    if qa_seed..read_policy_file(pfile, 1, pdoc, err) <> 0 then do
-      say '{"ok":false,"error":' || qa_plan..json_quote_ecma(err) || '}'
-      return 1
-    end
-    pnode = pdoc.find('profiles')
-    do pi = 1 to profs[0]
-      p = profs[pi]
-      if prof_in \== '' & p \== prof_in then iterate
-      pr_node = 0
-      if pnode > 0 then pr_node = pdoc.member(pnode, p)
-      do ki = 1 to kinds[0]
-        k = kinds[ki]
-        if kind_in \== '' & k \== kind_in then iterate
-        wcmp = qa_plan..seed_compatibility(repo_root, p, k)
-        k_node = 0
-        if pr_node > 0 then k_node = pdoc.member(pr_node, k)
-        if k_node <= 0 then do
-          st = 'UNSELECTED'; pdig = ''; pcom = ''; pcmp = ''
-        end
-        else do
-          pdig = ''; pcom = ''; pcmp = ''
-          ignored = pdoc.node_string(pdoc.member(k_node, 'digest'), pdig)
-          ignored = pdoc.node_string(pdoc.member(k_node, 'commit'), pcom)
-          ignored = pdoc.node_string(pdoc.member(k_node, 'compatibility'), pcmp)
-          if pcmp == wcmp then st = 'PINNED_COMPATIBLE'
-          else do; st = 'PINNED_INCOMPATIBLE'; all_ok = 0; end
-        end
-        if first = 0 then rows_j = rows_j || ','
-        rows_j = rows_j || '{"profile":' || qa_plan..json_quote_ecma(p) || ',"kind":' || qa_plan..json_quote_ecma(k) || ,
-          ',"status":' || qa_plan..json_quote_ecma(st) || ',"digest":' || qa_plan..json_quote_ecma(pdig) || ,
-          ',"commit":' || qa_plan..json_quote_ecma(pcom) || ',"pinnedCompatibility":' || qa_plan..json_quote_ecma(pcmp) || ,
-          ',"workingTreeCompatibility":' || qa_plan..json_quote_ecma(wcmp) || '}'
-        first = 0
-      end
-    end
-    rows_j = rows_j || ']'
-    if as_json = 1 then say '{"ok":' || json_bool(all_ok) || ',"rows":' || rows_j || '}'
-    else say 'Seeds status ok=' || json_bool(all_ok)
-    if all_ok = 1 then return 0
-    return 1
-  end
-
-  if act == 'diff' then do
-    if cand_file == '' | qa_seed..read_candidate_file(cand_file, c_prof, c_kind, c_run, c_att, rk, rd, rcom, rcmp, err) <> 0 | ,
-       qa_seed..read_policy_file(pfile, 1, pdoc, err) <> 0 then do
-      say '{"ok":false,"action":"diff","mutated":false,"error":' || qa_plan..json_quote_ecma(err) || '}'
-      return 1
-    end
-    pnode = pdoc.find('profiles')
-    if pnode > 0 & pdoc.member(pnode, c_prof) > 0 & pdoc.member(pdoc.member(pnode, c_prof), c_kind) > 0 then do
-      k_node = pdoc.member(pdoc.member(pnode, c_prof), c_kind)
-      ignored = pdoc.node_string(pdoc.member(k_node, 'digest'), cur_dig)
-    end
-    wcmp = qa_plan..seed_compatibility(repo_root, c_prof, c_kind)
-    say '{"ok":' || json_bool(rcmp == wcmp) || ',"action":"diff","mutated":false,"profile":' || qa_plan..json_quote_ecma(c_prof) || ,
-      ',"kind":' || qa_plan..json_quote_ecma(c_kind) || ',"run":' || c_run || ',"previous":' || qa_plan..json_quote_ecma(cur_dig) || ,
-      ',"digestChanged":' || json_bool(cur_dig \== rd) || ',"matchesWorkingTreeCompatibility":' || json_bool(rcmp == wcmp) || ,
-      ',"candidate":{"key":' || qa_plan..json_quote_ecma(rk) || ',"digest":' || qa_plan..json_quote_ecma(rd) || ,
-      ',"commit":' || qa_plan..json_quote_ecma(rcom) || ',"compatibility":' || qa_plan..json_quote_ecma(rcmp) || '}}'
-    if rcmp == wcmp then return 0
-    return 1
-  end
-
-  if act == 'promote' then do
-    if confirmed = 0 then do
-      call qa_common..write_stderr 'Refusing unconfirmed seed promotion: review candidate with `seeds diff` and pass --confirm-reviewed'
-      return 1
-    end
-    if qa_seed..promote_seed(repo_root, prof_in, kind_in, run_s, dig_s, prev_s, '', err) <> 0 then do
-      call qa_common..write_stderr err
-      return 1
-    end
-    if as_json = 1 then say '{"ok":true,"action":"promote","mutated":true,"policyFile":' || qa_plan..json_quote_ecma(pfile) || ',"profile":' || qa_plan..json_quote_ecma(prof_in) || ',"kind":' || qa_plan..json_quote_ecma(kind_in) || ',"digest":' || qa_plan..json_quote_ecma(dig_s) || ',"gitOrNetworkPublished":false}'
-    return 0
-  end
-
-  if act == 'rollback' then do
-    if confirmed = 0 then do
-      call qa_common..write_stderr 'Refusing unconfirmed seed rollback: pass --confirm-reviewed'
-      return 1
-    end
-    if qa_seed..rollback_seed(repo_root, prof_in, kind_in, to_file, prev_s, rest_d, err) <> 0 then do
-      call qa_common..write_stderr err
-      return 1
-    end
-    if as_json = 1 then say '{"ok":true,"action":"rollback","mutated":true,"policyFile":' || qa_plan..json_quote_ecma(pfile) || ',"profile":' || qa_plan..json_quote_ecma(prof_in) || ',"kind":' || qa_plan..json_quote_ecma(kind_in) || ',"restoredDigest":' || qa_plan..json_quote_ecma(rest_d) || ',"gitOrNetworkPublished":false}'
-    return 0
-  end
-
-  call qa_common..write_stderr 'Unknown seeds action ' || act
-  return 1
-
-cmd_packages: procedure = .int
-  arg dry_run = .int, as_json = .int
-  mfam = .string[]; pfam = .string[]
-  call qa_retention..managed_families mfam
-  call qa_retention..protected_families pfam
-  if dry_run = 0 then do
-    if as_json = 1 then say '{"ok":true,"available":true,"mode":"inventory-policy","managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
-    else say 'Managed QA package families: ' || mfam[0] || ', protected: ' || pfam[0]
-    return 0
-  end
-  cnt = 0; err = ''
-  dargs = .string[]; dargs[1] = '-u'; dargs[2] = '+%Y-%m-%dT%H:%M:%SZ'; dout = ''; derr = ''; now_ms = 0
-  if qa_common..run_tool_capture('date', dargs, dout, derr) = 0 then ignored = qa_retention..iso_to_epoch_ms(strip(changestr('0a'x, changestr('0d'x, dout, ''), '')), now_ms)
-  if qa_retention..preview_retention('', now_ms, cnt, err) <> 0 then do
-    say '{"ok":false,"mutated":false,"available":false,"status":"UNAVAILABLE","scope":"qa-retention-dry-run","reason":' || qa_plan..json_quote_ecma(err) || ',"managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
-    return 1
-  end
-  say '{"ok":true,"available":true,"mode":"retention-dry-run","mutated":false,"eligibleVersionCount":' || cnt || ',"managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
-  return 0
 
 cmd_release_audit: procedure = .int
   arg repo_root = .string, target_in = .string, is_offline = .int, as_json = .int
@@ -847,7 +702,6 @@ run_steward_cli: procedure = .int
     if a == '--json' then do; as_json = 1; i = i + 1; iterate; end
     if a == '--skip-unit-tests' then do; skip_unit = 1; i = i + 1; iterate; end
     if a == '--confirm-reviewed' then do; confirmed = 1; i = i + 1; iterate; end
-    if a == '--retention-dry-run' then do; dry_run = 1; i = i + 1; iterate; end
     if a == '--portable-dir' & i < argv[0] then do; port_dir = argv[i + 1]; i = i + 2; iterate; end
     if a == '--portable-sha256' & i < argv[0] then do; port_sha = argv[i + 1]; i = i + 2; iterate; end
     if a == '--import-dir' & i < argv[0] then do; imp_dir = argv[i + 1]; i = i + 2; iterate; end
@@ -871,20 +725,11 @@ run_steward_cli: procedure = .int
   err = ''; diag_j = ''; diag_ok = 0; avail = 0; rid = ''; sha = ''; ev = ''; br = ''; run_rc = 0
   jn = .string[]; js = .string[]; jc = .string[]; pf_args = .string[]
   if cmd == 'preflight' then do
-    if pos_args[0] >= 1 then do
-      pf_args[1] = 'stage-product'; pf_args[2] = 'qa-smoke'
-      if qa_preflight..audit_build_graph(repo_root, pos_args[1], pf_args, 0, 0, 0, '', err) <> 0 then do
-        call qa_common..write_stderr err
-        return 1
-      end
-      say 'Verified Ninja graph preflight (runtime, compiler inputs, and side effects) for ' || qa_common..norm_path(rxfs..abspath(pos_args[1]))
-      return 0
-    end
-    if qa_preflight..run_full_preflight(repo_root, skip_unit, port_dir, port_sha, imp_dir, boot_dir, err) <> 0 then do
-      call qa_common..write_stderr err
-      return 1
-    end
-    return 0
+    pf_dir = qa_common..join_path(repo_root, 'cmake-build-debug')
+    if pos_args[0] >= 1 then pf_dir = pos_args[1]
+    pf_args[1] = '-C'; pf_args[2] = pf_dir; pf_args[3] = '-n'
+    pf_args[4] = 'stage-product'; pf_args[5] = 'qa-smoke'
+    return qa_common..run_tool_inherit('ninja', pf_args)
   end
   if cmd == 'diagnose' then do
     if pos_args[0] < 1 then do; call qa_common..write_stderr 'diagnose requires <run-id|sha>'; return 1; end
@@ -903,12 +748,6 @@ run_steward_cli: procedure = .int
     say diag_j
     return run_rc
   end
-  if cmd == 'seeds' then do
-    s_act = 'status'
-    if pos_args[0] >= 1 then s_act = pos_args[1]
-    return cmd_seeds(repo_root, s_act, prof, kind, cand_f, to_f, run_s, dig_s, prev_s, confirmed, as_json)
-  end
-  if cmd == 'packages' then return cmd_packages(dry_run, as_json)
   if cmd == 'release-audit' then do
     if tgt_s == '' & pos_args[0] >= 1 then tgt_s = pos_args[1]
     return cmd_release_audit(repo_root, tgt_s, is_offline, as_json)

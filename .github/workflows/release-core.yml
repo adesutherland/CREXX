@@ -21,6 +21,9 @@ on:
       commit:
         type: string
         required: true
+      portable_key:
+        type: string
+        default: ''
       portable_digest:
         type: string
         default: ''
@@ -28,8 +31,6 @@ env:
   CREXX_NATIVE_QA: 'ON'
 permissions:
   contents: read
-  packages: read
-  attestations: read
 concurrency:
   group: release-core-${{ github.ref }}-${{ github.event_name }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: false
@@ -59,12 +60,12 @@ jobs:
       CREXX_QA_PROFILE: windows-mingw
     name: Core ${{ matrix.platform }} (${{ matrix.toolchain }})
     runs-on: ${{ matrix.os }}
-    # A cold MinGW build still needs to exercise the extracted ZIP and
-    # transfer its verified inputs after smoke and compact-mode tests.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.configurations.outputs.matrix) }}
     steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
         with:
           submodules: recursive
@@ -75,10 +76,18 @@ jobs:
           update: true
           path-type: inherit
           install: base-devel git
-          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p
+          pacboy: toolchain:p cmake:p ninja:p openssl:p pkgconf:p llvm:p ccache:p
       - if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+        run: |
+          cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$(cygpath -am "$RUNNER_TEMP/ccache")" >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        if: matrix.toolchain == 'mingw'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: native-windows-mingw-${{ inputs.commit || github.sha }}
+          restore-keys: native-windows-mingw-
       - uses: ilammy/msvc-dev-cmd@v1
         if: matrix.toolchain == 'msvc'
         with:
@@ -114,31 +123,22 @@ jobs:
             fi
             echo "CREXX_CI_LLVM_CMAKE_ARGS=-DCREXX_ENABLE_JIT=ON -DLLVM_DIR=$llvm_cmake" >> "$GITHUB_ENV"
           fi
-      - name: Restore verified MinGW inputs
-        if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
-        id: inputs
-        env:
-          CREXX_QA_DSL_REVISION: ${{ inputs.parser }}
-          CREXX_QA_PROFILE: windows-mingw
-        uses: ./.github/actions/qa-prepare
+      - uses: actions/download-artifact@v8
+        if: inputs.portable_digest != ''
         with:
-          profile: windows-mingw
-          token: ${{ github.token }}
-      - uses: ./.github/actions/qa-portable-restore
-        id: portable
-        if: matrix.toolchain == 'mingw' && (inputs.portable_digest != '' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
-        env:
-          CREXX_QA_PROFILE: windows-mingw
-          CREXX_BOOTSTRAP_DIR: ${{ steps.inputs.outputs.bootstrap }}
-          QA_PACKAGES: ${{ steps.inputs.outputs.packages }}
-        with:
-          token: ${{ github.token }}
-          artifact-digest: ${{ inputs.portable_digest }}
-      - uses: ./.github/actions/qa-native
-        if: steps.inputs.outcome == 'success'
-        with:
-          profile: windows-mingw
-          token: ${{ github.token }}
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
+      - if: inputs.portable_digest != ''
+        shell: bash
+        run: |
+          {
+            echo "CREXX_PORTABLE_MANIFEST=${{ inputs.portable_digest }}"
+            echo "CREXX_PORTABLE_KEY=${{ inputs.portable_key }}"
+            echo "CREXX_STAGE0_BUILD_DIR=${{ runner.temp }}/core-build"
+            echo "CREXX_PORTABLE_ROOT=${{ runner.temp }}/portable"
+            echo "CREXX_PORTABLE_RUNTIME=${{ runner.temp }}/core-build"
+            echo "CREXX_QA_FORGE_CPU=x86-64"
+          } >> "$GITHUB_ENV"
       - name: Configure core without inference dependencies
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -155,17 +155,13 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          git config --local core.autocrlf true
-          git update-index -q --refresh || true
-          cmake -S . -DCREXX_QA_PORTABLE_DIR="${{ steps.portable.outputs.path }}" -DCREXX_QA_PORTABLE_SHA256="${{ steps.portable.outputs.digest }}" -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -G Ninja -B "${{ runner.temp }}/core-build" \
+          cmake -S . -DCREXX_PORTABLE_BUNDLE="${{ inputs.portable_digest && format('{0}/portable', runner.temp) || '' }}" -DDSLSH_GIT_TAG="${{ inputs.parser || 'develop' }}" -G Ninja -B "${{ runner.temp }}/core-build" \
             -DCMAKE_BUILD_TYPE=Release -DENABLE_LLAMA=OFF \
-            -DCREXX_ENABLE_JIT=ON \
+            -DCREXX_ENABLE_JIT=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DCREXX_QA_CTEST_JOBS=5 \
             -DCREXX_BUILD_CHANNEL=local \
             -DCREXX_BUILD_COMMIT="${{ inputs.commit || github.sha }}" \
             ${{ matrix.cmake_args }}
-          bash scripts/crexx-qa.sh scripts/qa_preflight.crexx --build "${{ runner.temp }}/core-build" --skip-package-inputs
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-native"
       - name: Build core product
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -173,7 +169,7 @@ jobs:
       - name: Build core product (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: 'bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 stage-product stage-optional sqlite sqlite_static vector vector_static'
+        run: 'cmake --build "${{ runner.temp }}/core-build" --parallel 2 --target stage-product stage-optional sqlite sqlite_static vector vector_static'
       - name: Check core correctness
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -181,7 +177,7 @@ jobs:
       - name: Check core correctness (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
-        run: 'bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 qa-smoke'
+        run: 'cmake --build "${{ runner.temp }}/core-build" --parallel 2 --target qa-smoke'
       - name: Check focused KeyAccess modes
         if: matrix.toolchain == 'msvc'
         shell: bash
@@ -193,13 +189,9 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "${{ runner.temp }}/core-build" 2 keyaccess_test keyaccess_compact_failure_test
+          cmake --build "${{ runner.temp }}/core-build" --parallel 2 --target keyaccess_test keyaccess_compact_failure_test
           ctest --no-tests=error --test-dir "${{ runner.temp }}/core-build" -R '^keyaccess_(test_(opt|noopt)|compact_failure)$' --parallel 1 --output-on-failure
 
-      - name: Audit MinGW package owners against compiler inputs
-        if: matrix.toolchain == 'mingw'
-        shell: msys2 {0}
-        run: 'bash scripts/crexx-qa.sh scripts/qa_audit_inputs.crexx "${{ runner.temp }}/core-build"'
       - name: Package and test the actual core ZIP
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -216,26 +208,6 @@ jobs:
             --build "${{ runner.temp }}/core-build" --output "${{ runner.temp }}/core-package" \
             --platform "${{ matrix.platform }}" --toolchain "${{ matrix.toolchain }}" \
             --preferred-vm "${{ matrix.vm }}" --commit "${{ inputs.commit || github.sha }}"
-      - name: Stage verified MinGW QA inputs
-        if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        shell: msys2 {0}
-        env:
-          CREXX_QA_PROFILE: windows-mingw
-          QA_RESTORED_DIGESTS: ${{ steps.inputs.outputs.digests }}
-        run: |
-          bash scripts/crexx-qa.sh scripts/qa_stage.crexx collect --build "${{ runner.temp }}/core-build" \
-            --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-mingw" \
-            --packages "${{ steps.inputs.outputs.packages || format('{0}/qa-unavailable', runner.temp) }}" --output "${{ runner.temp }}/qa-inputs"
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx save "${{ runner.temp }}/core-build" "${{ runner.temp }}/qa-inputs/qa-native" "${{ runner.temp }}/qa-inputs/selection.json"
-      - name: Transfer MinGW inputs to the publisher
-        if: matrix.toolchain == 'mingw' && github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        uses: actions/upload-artifact@v7
-        with:
-          name: qa-inputs-windows-mingw
-          path: ${{ runner.temp }}/qa-inputs/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
       - name: Retain core evidence
         if: always()
         uses: actions/upload-artifact@v7

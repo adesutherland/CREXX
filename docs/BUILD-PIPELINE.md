@@ -35,49 +35,19 @@ Once those tools are available, `crexx` builds programs and libraries.
 [rxbuild](../tools/rxbuild/graph/GRAPH_BUILD.md) schedules declared project
 dependencies. GitHub Actions selects hosts and controls publication.
 
-The [package inventory](QA.md#package-owners) describes 13 components per
-host. Linux x64 and Apple Silicon also publish VM fixtures. Each host has
-its own VM, native plugins and RXBIN reader and writer. The reader and
-writer are native libraries. The linked `.rxbin` files they consume can
-travel between platforms. Apple Silicon (`macos-arm64`) produces or restores
-the shared portable `.rxbin` set and VM qualification bundle once in Stage 1,
-and each selected host runs that exact payload in the same workflow run with
-its own VM and, where supported, its own Forge backend.
-
-The bootstrap library and the library delivered to users have distinct
-roles. A [reviewed seed](qa-bootstrap.md#review-a-selection) can keep
-the bootstrap on an older compatible library. Without a pin the producer
-follows its input dependencies. The separate [G1 and G2 checks](qa-bootstrap.md#what-a-generation-check-proves)
-measure compiler self-build behaviour.
-
-## What does a pass prove?
-
-1. **Delivery.** Each host can publish verified packages independently.
-   The snapshot requires the combined [delivery checks](QA.md#hosted-builds).
-2. **Package reuse.** Fresh runners compare the 67 expected package digests
-   with the successful push and run the installed consumers.
-3. **Build reuse.** The same runners check the actual Ninja actions for the
-   product and optional targets. Require zero compilations, archive builds,
-   links and bytecode generations on all five hosts. Copies are counted
-   separately. A package can pass the previous check while this one fails.
-4. **VM memory safety.** The VM-only check runs a sealed suite on Linux
-   and Apple Silicon. Verify both engines, JIT, Forge and zero compiler
-   calls by the suite. Linux also checks leaks. The [qualification schedule](QA.md#what-runs-and-when)
-   retains wider overnight and release checks.
-
-For a failure, [select one component](QA.md#select-the-work) and inspect
-its plan. Use `require` to expose a missing input, `incremental` to build
-missing prerequisites or `clean` to compare against a fresh build.
-When a native cache is rejected, compare the compiler identities at build
-and capture time before repeating the work. Installing Linux multilib for
-the 32-bit width check can change the host compilers.
+[Hosted QA](QA.md#reusing-build-inputs) builds portable bytecode once on
+Apple Silicon. Every selected host verifies the manifest and uses the
+existing CMake graph to stage the images and build native products.
+A clean bootstrap remains a separate check. Use
+[GEN-01](qa-bootstrap.md#what-a-generation-check-proves) for compiler
+convergence. For a failed build inspect the first failed command, compare
+the portable source identity and check the receiving host’s dependencies.
 
 ## Pure-Rexx build and CI automation
 
 The installed driver, developer checkout presets (`scripts/crexx_dev.crexx`),
-shared CTest fixture and hygiene validators, imported Release Forge wrapper,
-hosted package exchange and native action replay, release/installer packaging,
-snapshot publication and recovery, QA-19 package retention, and CSV runtime
+shared CTest fixture and hygiene validators, portable export, installer
+packaging, snapshot publication and recovery, and CSV runtime
 qualification all run in pure Level B Rexx, bootstrapped on a clean machine
 solely via the single-file ISO C99 Stage-0 launcher (`scripts/crexx-qa.sh` /
 `tools/bootstrap/crexx_dev_boot.c`) with zero Python and zero `setup-node` /

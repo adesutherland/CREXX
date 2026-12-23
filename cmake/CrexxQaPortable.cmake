@@ -1,86 +1,159 @@
-# A verified QA transfer is an explicit Release-only input. Resolve only the
-# allowlist produced by our inspector. No donor CMake code is ever included.
+# A portable rule owns the same outputs, byproducts and prerequisites on
+# producer and consumer. Only its command changes. Never run donor CMake.
 include_guard(GLOBAL)
-if(NOT CREXX_QA_PORTABLE_DIR OR NOT CREXX_QA_PORTABLE_SHA256 OR
-   NOT CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_CONFIGURATION_TYPES OR
-   CMAKE_CROSSCOMPILING OR CREXX_QA_FIXTURE_TREE OR CREXX_QA_AUDIT_NATIVE_SOURCES OR
-   CREXX_BUILD_RESEARCH_COMPILERS OR CREXX_LEVEL_L_NOOPT OR CREXX_E5_TEST_RXBIN)
-    message(FATAL_ERROR "Portable RXBIN requires a pinned ordinary native Release cohort")
-endif()
-if(NOT COMMAND crexx_ensure_qa_bootstrap_launcher)
-    include("${CMAKE_CURRENT_LIST_DIR}/CrexxToolDependencies.cmake")
-endif()
-crexx_ensure_qa_bootstrap_launcher(_crexx_qa_portable_launcher)
-cmake_path(ABSOLUTE_PATH CREXX_QA_PORTABLE_DIR NORMALIZE)
-cmake_path(SET _portable_tool NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../scripts/qa_portable.crexx")
-set(_portable_args --input "${CREXX_QA_PORTABLE_DIR}" --digest "${CREXX_QA_PORTABLE_SHA256}")
-set(_portable_profile "$ENV{CREXX_QA_PROFILE}")
-execute_process(COMMAND "${_crexx_qa_portable_launcher}" "${_portable_tool}" inspect ${_portable_args}
-    OUTPUT_VARIABLE CREXX_QA_PORTABLE_FILES OUTPUT_STRIP_TRAILING_WHITESPACE
-    COMMAND_ERROR_IS_FATAL ANY)
-file(GLOB_RECURSE _portable_inputs CONFIGURE_DEPENDS "${CREXX_QA_PORTABLE_DIR}/*")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_portable_inputs} "${_portable_tool}")
-set(_portable_stamp "${CMAKE_BINARY_DIR}/portable-${CREXX_QA_PORTABLE_SHA256}.stamp")
+set(CREXX_PORTABLE_BUNDLE "" CACHE PATH "Verified Stage 1 portable bundle")
+include("${CMAKE_CURRENT_LIST_DIR}/CrexxRxasCatalog.cmake")
 
-# Called after target registration. Only native inputs are prerequisites,
-# preventing cycles through rxc, the Level L generator and the exit bundle.
-function(crexx_portable_admission)
-    set(_native rxbvm fs rxpa-contract llrxascataloggen)
-    if(TARGET rxtvm)
-        list(APPEND _native rxtvm)
+function(crexx_portable_contract out)
+    get_property(_catalog GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
+    set(_abi "")
+    foreach(_header binutils/include/rxbin.h rxpa/rxpa.h rxpa/crexxpa.h rxpa/contract.h)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/${_header}")
+        file(SHA256 "${CMAKE_SOURCE_DIR}/${_header}" _digest)
+        string(APPEND _abi "${_digest}")
+    endforeach()
+    string(SHA256 _abi "${_abi}")
+    file(STRINGS "${CMAKE_SOURCE_DIR}/binutils/include/rxbin.h" _line REGEX "^#define BIN_VERSION ")
+    if(NOT _line MATCHES "^#define BIN_VERSION \"([0-9]+)\"$")
+        message(FATAL_ERROR "Unknown RXBIN format")
     endif()
-    if(TARGET _hash)
-        list(APPEND _native _hash)
-    endif()
-    add_custom_command(OUTPUT "${_portable_stamp}"
-        COMMAND "${CMAKE_COMMAND}" -E env "CREXX_QA_PROFILE=${_portable_profile}"
-            "${_crexx_qa_portable_launcher}" "${_portable_tool}" admit ${_portable_args}
-            --build "${CMAKE_BINARY_DIR}"
-        COMMAND "${CMAKE_COMMAND}" -E touch "${_portable_stamp}"
-        DEPENDS ${_native} ${_portable_inputs} "${_portable_tool}"
-        COMMENT "Checking portable RXBIN against local provider and concrete VMs" VERBATIM)
-    add_custom_target(qa-portable-admission DEPENDS "${_portable_stamp}")
+    set(${out} "rxbin=${CMAKE_MATCH_1}\ncatalogue=${_catalog}\nabi=${_abi}\n" PARENT_SCOPE)
 endfunction()
 
-# Keep each existing output and its byproducts under a single Ninja rule.
-# A changed G member list must fail here, never silently fall back to source.
-function(crexx_portable_copy image output)
-    cmake_parse_arguments(PORTABLE "" "" "DEPENDS" ${ARGN})
-    set(_byproducts ${PORTABLE_UNPARSED_ARGUMENTS})
-    set(_inputs "${CREXX_QA_PORTABLE_DIR}/${image}")
-    set(_copies)
-    if(NOT image IN_LIST CREXX_QA_PORTABLE_FILES OR "${output}" MATCHES ";")
-        message(FATAL_ERROR "Unexpected portable image rule for ${image}")
+if(CREXX_PORTABLE_BUNDLE)
+    if(NOT CMAKE_BUILD_TYPE MATCHES "^(Release|Debug)$" OR CMAKE_CONFIGURATION_TYPES OR
+       CMAKE_CROSSCOMPILING OR CREXX_QA_FIXTURE_TREE OR CREXX_QA_IMPORT OR
+       CREXX_BOOTSTRAP_DIR OR CREXX_QA_AUDIT_NATIVE_SOURCES OR
+       CREXX_BUILD_RESEARCH_COMPILERS OR CREXX_LEVEL_L_NOOPT OR CREXX_E5_TEST_RXBIN)
+        message(FATAL_ERROR "Portable bundle requires an ordinary single-config native build")
     endif()
-    foreach(_file IN LISTS _byproducts)
-        file(RELATIVE_PATH _rel "${CMAKE_BINARY_DIR}" "${_file}")
-        if(NOT _rel IN_LIST CREXX_QA_PORTABLE_FILES)
-            message(FATAL_ERROR "Missing portable byproduct ${_rel}")
-        endif()
-        set(_src "${CREXX_QA_PORTABLE_DIR}/${_rel}")
-        list(APPEND _inputs "${_src}")
-        list(APPEND _copies COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_src}" "${_file}")
+    cmake_path(ABSOLUTE_PATH CREXX_PORTABLE_BUNDLE NORMALIZE)
+    set(_manifest "${CREXX_PORTABLE_BUNDLE}/portable-manifest.json")
+    if(IS_SYMLINK "${_manifest}")
+        message(FATAL_ERROR "Expected a regular portable manifest")
+    endif()
+    file(SHA256 "${_manifest}" _manifest_sha)
+    if(DEFINED ENV{CREXX_PORTABLE_MANIFEST} AND NOT _manifest_sha STREQUAL "$ENV{CREXX_PORTABLE_MANIFEST}")
+        message(FATAL_ERROR "Portable manifest digest mismatch")
+    endif()
+    file(READ "${_manifest}" _json)
+    string(JSON _count LENGTH "${_json}" files)
+    crexx_portable_contract(_contract)
+    foreach(_field schema producer rxbin catalogue abi source)
+        string(JSON _${_field} GET "${_json}" ${_field})
     endforeach()
-    if(image STREQUAL "bin/rxfnsg.rxbin")
-        # rxfnsg.rxbin (and rxfnsc.rxbin) autoload bin/rxunicode-core.rxbin at
-        # runtime and during rxforge stdlib archive linking; preserve LevelGBuilder's
-        # runtime prerequisites when reusing the portable rxfnsg image.
-        list(APPEND PORTABLE_DEPENDS
-            "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-            "${CMAKE_BINARY_DIR}/bin/classlib.rxbin")
-        if(TARGET library)
-            list(APPEND PORTABLE_DEPENDS library)
-        endif()
-        if(TARGET classlib)
-            list(APPEND PORTABLE_DEPENDS classlib)
-        endif()
-        if(TARGET rxunicode_core)
-            list(APPEND PORTABLE_DEPENDS rxunicode_core "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin")
-        endif()
+    # A local checkout has no workflow outputs. Compare the same tree
+    # identities used by qa_portable before loading portable source products.
+    set(_expected_key "$ENV{CREXX_PORTABLE_KEY}")
+    if(NOT _expected_key)
+        find_package(Git REQUIRED)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" ls-files -s --full-name --cached -- .
+            ":(exclude)research" ":(exclude)docs" ":(exclude).github" ":(exclude)agents"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE _rows COMMAND_ERROR_IS_FATAL ANY)
+        string(REPLACE "\r" "" _rows "${_rows}")
+        string(SHA256 _expected_key "${_rows}")
     endif()
-    add_custom_command(OUTPUT "${output}" BYPRODUCTS ${_byproducts}
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CREXX_QA_PORTABLE_DIR}/${image}" "${output}"
-        ${_copies}
-        DEPENDS qa-portable-admission "${_portable_stamp}" ${_inputs} ${PORTABLE_DEPENDS}
-        COMMENT "Reusing portable ${image}" VERBATIM)
+    if(NOT _schema STREQUAL "1" OR NOT _producer STREQUAL "macos-arm64" OR
+       NOT _contract STREQUAL "rxbin=${_rxbin}\ncatalogue=${_catalogue}\nabi=${_abi}\n" OR
+       NOT _source STREQUAL _expected_key)
+        message(FATAL_ERROR "Portable input, RXBIN, catalogue or ABI mismatch")
+    endif()
+    # Parse the canonical one-record-per-line map once. Re-parsing a large
+    # JSON document with string(JSON GET) per image would be quadratic.
+    file(STRINGS "${_manifest}" _rows REGEX "^  \"")
+    set(_verified)
+    foreach(_row IN LISTS _rows)
+        if(NOT _row MATCHES "^  \"([A-Za-z0-9_+./-]+)\":\"([a-f0-9]+)\",?$")
+            message(FATAL_ERROR "Malformed portable file record")
+        endif()
+        set(_file "${CMAKE_MATCH_1}")
+        set(_sha "${CMAKE_MATCH_2}")
+        set(_src "${CREXX_PORTABLE_BUNDLE}/${_file}")
+        if(_file MATCHES "(^/|//|(^|/)[.][.]?(/|$))" OR IS_SYMLINK "${_src}" OR
+           IS_DIRECTORY "${_src}" OR NOT EXISTS "${_src}")
+            message(FATAL_ERROR "Invalid portable path: ${_file}")
+        endif()
+        file(SHA256 "${_src}" _actual)
+        if(NOT _sha STREQUAL _actual)
+            message(FATAL_ERROR "Portable SHA-256 mismatch: ${_file}")
+        endif()
+        list(APPEND _verified "${_file}")
+    endforeach()
+    file(GLOB_RECURSE _inventory CONFIGURE_DEPENDS RELATIVE "${CREXX_PORTABLE_BUNDLE}" "${CREXX_PORTABLE_BUNDLE}/*")
+    list(REMOVE_ITEM _inventory portable-manifest.json)
+    list(SORT _verified)
+    list(SORT _inventory)
+    list(LENGTH _verified _size)
+    if(NOT _inventory STREQUAL _verified OR NOT _size EQUAL _count)
+        message(FATAL_ERROR "Incomplete portable inventory")
+    endif()
+    set(_list "${CMAKE_CURRENT_LIST_DIR}/CrexxPortableFiles.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_list}")
+    file(STRINGS "${_list}" _mandatory)
+    foreach(_required IN LISTS _mandatory)
+        if(NOT _required IN_LIST _verified)
+            message(FATAL_ERROR "Missing portable member: ${_required}")
+        endif()
+    endforeach()
+    file(WRITE "${CMAKE_BINARY_DIR}/CMakeFiles/portable-manifest.sha256" "${_manifest_sha}\n")
+    set(CREXX_PORTABLE_FILES "${_verified}")
+    list(TRANSFORM _verified PREPEND "${CREXX_PORTABLE_BUNDLE}/")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}" ${_verified})
+    message(STATUS "Verified ${_size} portable files for RXBIN ${_rxbin}")
+endif()
+
+# Called by the normal tool command owner with already resolved tool names.
+# Preserve the original output group, including secondary generator outputs.
+function(crexx_portable_rule result)
+    set(${result} FALSE PARENT_SCOPE)
+    cmake_parse_arguments(PARSE_ARGV 1 P "VERBATIM;COMMAND_EXPAND_LISTS;USES_TERMINAL"
+        "WORKING_DIRECTORY;COMMENT;JOB_POOL;DEPFILE" "OUTPUT;BYPRODUCTS;DEPENDS;COMMAND")
+    if(NOT P_OUTPUT OR NOT "${P_OUTPUT};${P_BYPRODUCTS}" MATCHES "[.](rxbin|rxas|rexx|crexx|qa-output)(;|$)")
+        return()
+    endif()
+    set(_members)
+    foreach(_path IN LISTS P_OUTPUT P_BYPRODUCTS)
+        if(_path MATCHES "[$]<" OR NOT _path MATCHES "[.](rxbin|rxas|crexx|rexx|qa-output|stamp)$")
+            return()
+        endif()
+        get_filename_component(_dest "${_path}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        file(RELATIVE_PATH _rel "${CMAKE_BINARY_DIR}" "${_dest}")
+        if(_rel MATCHES "^[.][.]/")
+            message(FATAL_ERROR "Non-local portable output: ${_path}")
+        endif()
+        list(APPEND _members "${_rel}")
+    endforeach()
+    set_property(GLOBAL APPEND PROPERTY CREXX_PORTABLE_OUTPUTS ${_members})
+    if(NOT CREXX_PORTABLE_BUNDLE)
+        return()
+    endif()
+    list(GET _members 0 _first)
+    if(NOT _first IN_LIST CREXX_PORTABLE_FILES)
+        # Targets outside the exported product/smoke selection retain their
+        # source recipes. An incomplete selected group is always an error.
+        return()
+    endif()
+    set(_commands)
+    set(_inputs)
+    foreach(_rel IN LISTS _members)
+        if(NOT _rel IN_LIST CREXX_PORTABLE_FILES)
+            message(FATAL_ERROR "Incomplete portable output group ${_first}: ${_rel}")
+        endif()
+        set(_src "${CREXX_PORTABLE_BUNDLE}/${_rel}")
+        get_filename_component(_parent "${CMAKE_BINARY_DIR}/${_rel}" DIRECTORY)
+        file(MAKE_DIRECTORY "${_parent}")
+        list(APPEND _inputs "${_src}")
+        list(APPEND _commands COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_src}" "${CMAKE_BINARY_DIR}/${_rel}")
+    endforeach()
+    # The source recipe also has implicit target edges from TARGET_FILE.
+    string(REGEX MATCHALL "[$]<TARGET_FILE:[A-Za-z0-9_.+-]+>" _tools "${P_COMMAND}")
+    foreach(_tool IN LISTS _tools)
+        string(REGEX REPLACE "^[$]<TARGET_FILE:([^>]+)>$" "\\1" _target "${_tool}")
+        list(APPEND _inputs "${_target}")
+    endforeach()
+    add_custom_command(OUTPUT ${P_OUTPUT} BYPRODUCTS ${P_BYPRODUCTS}
+        ${_commands} DEPENDS ${P_DEPENDS} ${_inputs}
+        COMMENT "Staging portable ${_first}" VERBATIM)
+    set(${result} TRUE PARENT_SCOPE)
 endfunction()

@@ -3266,8 +3266,8 @@ static forged-package binder under `interpreter/jit/`:
     (`CREXX_RXVM_JIT_CACHE`, disabled with `0`/`off`).
   - `--no-jit` (or `CREXX_RXVM_JIT=0`): disables runtime JIT compilation and
     bypasses pre-forged native entries (forcing pure bytecode interpretation).
-- **Native Forge in [QA packages](../QA.md#package-owners)**. The packaging
-  wrapper sets `CREXX_QA_FORGE_CPU=x86-64` for x64 runners. For native AOT
+- **Native Forge in [hosted builds](../QA.md#reusing-build-inputs)**. The
+  workflow sets `CREXX_QA_FORGE_CPU=x86-64` for x64 runners. For native AOT
   emission this keeps the OS and ABI and clears builder-specific CPU features.
   Forge confirms the selected target on standard error after writing each
   object. Other nonempty values and an incompatible native target fail

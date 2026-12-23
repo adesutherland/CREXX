@@ -6,7 +6,6 @@ on:
       - .github/workflows/qa-generation*.yml
       - scripts/qa-generations.sh
       - scripts/qa_generation*.crexx
-      - scripts/qa_seed.crexx
       - scripts/tests/test_qa_wave2b_rexx.crexx
       - research/level-l/compilers/CMakeLists.txt
       - research/level-l/compilers/tests/levelb/generation*.crexx

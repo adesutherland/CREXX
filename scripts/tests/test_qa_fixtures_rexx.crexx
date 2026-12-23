@@ -1,10 +1,5 @@
-/*
- * Pure Level B Rexx regression suite for `scripts/lib/qa_plan.crexx` and
- * `scripts/qa_fixtures.crexx` (`package_version('fixtures') = 2` producer +
- * packaged `stage-vm` + `configure-vm` + CMake/Ninja/CTest VM-only consumer).
- *
- * Executes with zero Node.js and zero Python dependencies.
- */
+/* Check the sanitizer handoff with a separate, fixed inventory and
+ * independently generated digests. No installed compilers required. */
 options levelb
 import rxfnsb
 import rxjson
@@ -38,35 +33,7 @@ git_cmd: procedure = .int
 init_synthetic_repo: procedure = .int
   arg repo_dir = .string
   if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'cmake')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'binutils/include')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'interpreter')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'lib/rxfnsb/rxas')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'lib/rxfnsg/rexx')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'tools')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'scripts/lib')) <> 0 then return 1
-
-  nl = '0a'x
-  cat_body = 'set(CAT_IN "${CMAKE_SOURCE_DIR}/binutils/include/rxops.h")' || nl
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'cmake/CrexxRxasCatalog.cmake'), cat_body) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'binutils/include/rxops.h'), '/* ops */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'binutils/include/rxbin.h'), '/* bin */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'binutils/include/rxcontract.h'), '/* contract */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'binutils/include/rxsignature.h'), '/* sig */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'interpreter/rxvmparse_bindings.h'), '/* pbind */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'interpreter/rxvminvoke.h'), '/* invh */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'interpreter/rxvmparse_cursor.c'), '/* pcur */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'interpreter/rxvminvoke.c'), '/* invc */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'lib/rxfnsb/rxas/_rxvml_address_native.rxas'), '/* addr */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'lib/rxfnsb/rxas/_elapsed.rxas'), '/* elap */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'lib/rxfnsg/rexx/CMakeLists.txt'), 'set(RXFNSG_REXX_MODULES alpha beta_2)' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'tools/sanitizer_fixture_integrity.crexx'), '/* validator v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/lib/qa_common.crexx'), '/* common v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/lib/qa_plan.crexx'), '/* plan v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/qa_fixtures.crexx'), '/* fixtures v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/crexx_dev.crexx'), '/* dev cli v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/lib/qa_package.crexx'), '/* pkg v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/qa_package_exchange.crexx'), '/* exchange v1 */' || nl) <> 0 then return 1
-  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'scripts/qa_stage.crexx'), '/* stage v1 */' || nl) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'VERSION'), 'test') <> 0 then return 1
 
   if git_cmd(repo_dir, 'init', '-q', '', '') <> 0 then return 1
   if git_cmd(repo_dir, 'config', 'user.email', 'qa@example.invalid', '') <> 0 then return 1
@@ -75,153 +42,8 @@ init_synthetic_repo: procedure = .int
   if git_cmd(repo_dir, 'commit', '-q', '-m', 'init') <> 0 then return 1
   return 0
 
-populate_release_producer: procedure = .int
-  arg repo_phys = .string, rel_bld = .string, val_main_src = .string, val_comm_src = .string, val_plan_src = .string, val_fix_src = .string
-  nl = '0a'x
-  files = .string[]
-  libs = .string[]
-  call qa_fixtures..fixture_files files
-  call qa_fixtures..fixture_libraries libs
-  i = .int
-  dst = ''
-  do i = 1 to files[0]
-    dst = qa_common..join_path(rel_bld, files[i])
-    if qa_common..mkdir_p(qa_common..dir_name(dst)) <> 0 then return 1
-    if files[i] == 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin' & val_main_src \== '' then do
-      if rxfs..copy(val_main_src, dst) <> 0 then return 1
-    end
-    else if files[i] == 'qa-fixture-validator/qa_common.rxbin' & val_comm_src \== '' then do
-      if rxfs..copy(val_comm_src, dst) <> 0 then return 1
-    end
-    else if files[i] == 'qa-fixture-validator/qa_plan.rxbin' & val_plan_src \== '' then do
-      if rxfs..copy(val_plan_src, dst) <> 0 then return 1
-    end
-    else if files[i] == 'qa-fixture-validator/qa_fixtures.rxbin' & val_fix_src \== '' then do
-      if rxfs..copy(val_fix_src, dst) <> 0 then return 1
-    end
-    else do
-      if qa_common..write_text_file(dst, 'payload-' || files[i] || nl) <> 0 then return 1
-    end
-  end
-  do i = 1 to libs[0]
-    dst = qa_common..join_path(rel_bld, libs[i])
-    if rxfs..pathkind(dst) = 0 then do
-      if qa_common..mkdir_p(qa_common..dir_name(dst)) <> 0 then return 1
-      if qa_common..write_text_file(dst, 'lib-payload-' || libs[i] || nl) <> 0 then return 1
-    end
-  end
-  rel_phys = qa_common..physical_dir_path(rel_bld)
-  cfg = '{' || nl || ,
-    '  "CMAKE_HOME_DIRECTORY": ' || qa_plan..json_quote_ecma(repo_phys) || ',' || nl || ,
-    '  "CMAKE_BINARY_DIR": ' || qa_plan..json_quote_ecma(rel_phys) || ',' || nl || ,
-    '  "CMAKE_GENERATOR": "Ninja",' || nl || ,
-    '  "CMAKE_BUILD_TYPE": "Release",' || nl || ,
-    '  "CMAKE_C_FLAGS": "-O3",' || nl || ,
-    '  "CREXX_QA_FIXTURE_TREE": ""' || nl || ,
-    '}' || nl
-  return qa_common..write_text_file(qa_common..join_path(rel_phys, 'qa-fixture-config.json'), cfg)
-
-populate_debug_vm_donor: procedure = .int
-  arg repo_phys = .string, dbg_donor = .string, boot_dir = .string, prov_dir = .string, pkg_dir = .string, extra_ts = .string
-  nl = '0a'x
-  ignored = 0
-  if qa_common..mkdir_p(dbg_donor) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(boot_dir, 'bin')) <> 0 then return 1
-  if qa_common..mkdir_p(qa_common..join_path(prov_dir, 'bin')) <> 0 then return 1
-
-  exe_ext = ''
-  if rxfs..windows() = 1 then exe_ext = '.exe'
-  p1 = 'bin/rxc' || exe_ext
-  p2 = 'bin/rxas' || exe_ext
-  p3 = 'bin/rxlink' || exe_ext
-  if rxfs..pathkind(qa_common..join_path(boot_dir, p1)) = 0 then do
-    if qa_common..write_text_file(qa_common..join_path(boot_dir, p1), 'rxc-bin') <> 0 then return 1
-    if qa_common..write_text_file(qa_common..join_path(boot_dir, p2), 'rxas-bin') <> 0 then return 1
-    if qa_common..write_text_file(qa_common..join_path(boot_dir, p3), 'rxlink-bin') <> 0 then return 1
-  end
-  if rxfs..pathkind(qa_common..join_path(boot_dir, 'bin/library.rxbin')) <> 0 then do
-    ignored = rxfs..delete(qa_common..join_path(boot_dir, 'bin/library.rxbin'))
-  end
-  if rxfs..pathkind(qa_common..join_path(boot_dir, 'bin/rxcexits.rxbin')) <> 0 then do
-    ignored = rxfs..delete(qa_common..join_path(boot_dir, 'bin/rxcexits.rxbin'))
-  end
-  if rxfs..copy(qa_common..join_path(pkg_dir, 'bin/library.rxbin'), qa_common..join_path(boot_dir, 'bin/library.rxbin')) <> 0 then return 1
-  if rxfs..copy(qa_common..join_path(pkg_dir, 'bin/rxcexits.rxbin'), qa_common..join_path(boot_dir, 'bin/rxcexits.rxbin')) <> 0 then return 1
-
-  /* Write canonical bootstrap.manifest over all files currently in boot_dir */
-  bfiles = .string[]; bsyms = .string[]
-  if qa_common..list_tree_files(boot_dir, bfiles, bsyms) <> 0 then return 1
-  call qa_common..sort_strings bfiles
-  bman = 'FORMAT=1' || nl
-  i = .int
-  do i = 1 to bfiles[0]
-    if bfiles[i] == 'bootstrap.manifest' then iterate
-    bman = bman || 'SHA256=' || rxhash..sha256filehex(qa_common..join_path(boot_dir, bfiles[i])) || '  ' || bfiles[i] || nl
-  end
-  bman_path = qa_common..join_path(boot_dir, 'bootstrap.manifest')
-  if qa_common..write_text_file(bman_path, bman) <> 0 then return 1
-  host_sha = rxhash..sha256filehex(bman_path)
-
-  libs = .string[]
-  call qa_fixtures..fixture_libraries libs
-  joined = ''
-  lpath = ''
-  do i = 1 to libs[0]
-    lpath = qa_common..join_path(prov_dir, libs[i])
-    if rxfs..pathkind(lpath) <> 0 then ignored = rxfs..delete(lpath)
-    if i <= 2 then do
-      if rxfs..copy(qa_common..join_path(pkg_dir, libs[i]), lpath) <> 0 then return 1
-    end
-    else do
-      if qa_common..write_text_file(lpath, 'lib-payload-' || libs[i] || nl) <> 0 then return 1
-    end
-    if i = 1 then joined = rxhash..sha256filehex(lpath)
-    else joined = joined || ';' || rxhash..sha256filehex(lpath)
-  end
-  prov_sha = rxhash..sha256hex(joined as .binary)
-
-  dbg_phys = qa_common..physical_dir_path(dbg_donor)
-  boot_phys = qa_common..physical_dir_path(boot_dir)
-  prov_phys = qa_common..physical_dir_path(prov_dir)
-  ts_line = ''
-  if extra_ts \== '' then ts_line = '  "CREXX_BUILD_TIMESTAMP": ' || qa_plan..json_quote_ecma(extra_ts) || ',' || nl
-  cfg = '{' || nl || ,
-    '  "CMAKE_HOME_DIRECTORY": ' || qa_plan..json_quote_ecma(repo_phys) || ',' || nl || ,
-    '  "CMAKE_BINARY_DIR": ' || qa_plan..json_quote_ecma(dbg_phys) || ',' || nl || ,
-    '  "CMAKE_GENERATOR": "Ninja",' || nl || ,
-    '  "CMAKE_BUILD_TYPE": "Debug",' || nl || ,
-    ts_line || ,
-    '  "CMAKE_C_FLAGS": "-O0 -g",' || nl || ,
-    '  "CREXX_BOOTSTRAP_DIR": ' || qa_plan..json_quote_ecma(boot_phys) || ',' || nl || ,
-    '  "CREXX_QA_HOST_SHA256": ' || qa_plan..json_quote_ecma(host_sha) || ',' || nl || ,
-    '  "CREXX_QA_PROVIDER_BYTECODE": ' || qa_plan..json_quote_ecma(prov_phys) || ',' || nl || ,
-    '  "CREXX_QA_PROVIDER_SHA256": ' || qa_plan..json_quote_ecma(prov_sha) || ',' || nl || ,
-    '  "CREXX_QA_FIXTURE_TREE": ""' || nl || ,
-    '}' || nl
-  return qa_common..write_text_file(qa_common..join_path(dbg_phys, 'qa-fixture-config.json'), cfg)
-
 main: procedure = .int
   arg argv = .string[]
-  /* Optional args for live CMake VM-only consumer gate:
-   * argv[1] = real_repo_root, argv[2] = host_boot_dir, argv[3] = validator_main_rxbin,
-   * argv[4] = validator_common_rxbin, argv[5] = qa_plan_rxbin, argv[6] = qa_fixtures_rxbin */
-  real_repo = ''
-  real_boot = ''
-  real_vmain = ''
-  real_vcomm = ''
-  real_vplan = ''
-  real_vfix = ''
-  if argv[0] >= 4 then do
-    real_repo = argv[1]
-    real_boot = argv[2]
-    real_vmain = argv[3]
-    real_vcomm = argv[4]
-  end
-  if argv[0] >= 6 then do
-    real_vplan = argv[5]
-    real_vfix = argv[6]
-  end
-
   tmp_parent = strip(getenv('TMPDIR'))
   if tmp_parent == '' then tmp_parent = strip(getenv('TEMP'))
   if tmp_parent == '' then tmp_parent = '/tmp'
@@ -237,24 +59,6 @@ main: procedure = .int
   ignored_del = 0
   err = ''
 
-  /* 1. Package version & ownership rules */
-  call record_check qa_plan..package_version('fixtures') = 2 & qa_plan..package_version('libraries') = 2 & ,
-                    qa_plan..package_version('toolchain-g0') = 2 & qa_plan..package_version('vm') = 1 & ,
-                    qa_plan..package_version('bootstrap-tools') = 1, ,
-                    'fixtures-package-version-bumped-to-2', '', passes, failures
-
-  call record_check qa_plan..owner_for_path('tools/sanitizer_fixture_integrity.crexx') == 'fixtures' & ,
-                    qa_plan..owner_for_path('scripts/lib/qa_common.crexx') == 'fixtures' & ,
-                    qa_plan..owner_for_path('scripts/qa_fixtures.crexx') == 'fixtures' & ,
-                    qa_plan..owner_for_path('scripts/lib/qa_plan.crexx') == 'fixtures' & ,
-                    qa_plan..owner_for_path('scripts/crexx_dev.crexx') == '' & ,
-                    qa_plan..owner_for_path('scripts/qa_package_exchange.crexx') == '' & ,
-                    qa_plan..owner_for_path('scripts/qa_stage.crexx') == '', ,
-                    'validator-and-stager-sources-owned-solely-by-fixtures', '', passes, failures
-
-  /* 2. Synthetic git repo source_key & g_members checks (deterministic regardless of ambient env) */
-  synth_prof = 'macos-arm64'
-  synth_dsl = '0123456789abcdef0123456789abcdef01234567'
   srepo = qa_common..join_path(tmp_root, 'synth-repo')
   if init_synthetic_repo(srepo) <> 0 then do
     ignored_rm = qa_common..remove_tree_verified(tmp_parent, tmp_root)
@@ -262,317 +66,61 @@ main: procedure = .int
     return 1
   end
   srepo = qa_common..physical_dir_path(srepo)
-
-  gm = .string[]
-  rc = qa_fixtures..g_members(srepo, gm, err)
-  call record_check rc = 0 & gm[0] = 4 & gm[1] == 'lib/rxfnsg/rexx/stage-g/work/members/alpha/alpha.rxas' & ,
-                    gm[4] == 'lib/rxfnsg/rexx/stage-g/work/members/beta_2/beta_2.rxbin', ,
-                    'g-members-parsed-accurately', err, passes, failures
-
-  /* Explicit missing required parser identity check on Unix vs Windows */
-  k_miss_dsl = ''
-  rc_miss = qa_plan..source_key_opts(srepo, 'fixtures', 'macos-arm64', '', 1, '', 'approved', k_miss_dsl, err)
-  call record_check rc_miss <> 0 & pos('unresolved parser', err) > 0 & k_miss_dsl == '', ,
-                    'reject-source-key-missing-required-parser', err, passes, failures
-
-  k_win_nodsl = ''
-  rc_win = qa_plan..source_key_opts(srepo, 'libraries', 'windows-msvc', '', 1, '', 'approved', k_win_nodsl, err)
-  call record_check rc_win = 0 & length(k_win_nodsl) = 64, ,
-                    'windows-profile-needs-no-parser-revision', err, passes, failures
-
-  k_fix_1 = ''; k_lib_1 = ''; k_g0_1 = ''; k_prd_1 = ''; k_vm_1 = ''
-  rc1 = qa_plan..source_key_opts(srepo, 'fixtures', synth_prof, '', 1, synth_dsl, 'approved', k_fix_1, err)
-  rc2 = qa_plan..source_key_opts(srepo, 'libraries', synth_prof, '', 1, synth_dsl, 'approved', k_lib_1, err)
-  rc3 = qa_plan..source_key_opts(srepo, 'toolchain-g0', synth_prof, '', 1, synth_dsl, 'approved', k_g0_1, err)
-  rc4 = qa_plan..source_key_opts(srepo, 'product', synth_prof, '', 1, synth_dsl, 'approved', k_prd_1, err)
-  rc5 = qa_plan..source_key_opts(srepo, 'vm', synth_prof, '', 1, synth_dsl, 'approved', k_vm_1, err)
-  call record_check rc1 = 0 & rc2 = 0 & rc3 = 0 & rc4 = 0 & rc5 = 0 & length(k_fix_1) = 64 & length(k_lib_1) = 64 & k_fix_1 \== k_lib_1, ,
-                    'source-key-computed-64-hex', err, passes, failures
-
-  /* Editing unrelated scripts leaves fixtures and all underlying product package keys unchanged */
-  call qa_common..write_text_file qa_common..join_path(srepo, 'scripts/crexx_dev.crexx'), '/* dev cli v2 */' || '0a'x
-  call qa_common..write_text_file qa_common..join_path(srepo, 'scripts/lib/qa_package.crexx'), '/* pkg v2 */' || '0a'x
-  call qa_common..write_text_file qa_common..join_path(srepo, 'scripts/qa_package_exchange.crexx'), '/* exchange v2 */' || '0a'x
-  call qa_common..write_text_file qa_common..join_path(srepo, 'scripts/qa_stage.crexx'), '/* stage v2 */' || '0a'x
-  call git_cmd srepo, 'add', '.', '', ''
-  call git_cmd srepo, 'commit', '-q', '-m', 'unrelated-scripts-edit'
-  k_fix_2 = ''; k_lib_2 = ''; k_g0_2 = ''; k_prd_2 = ''; k_vm_2 = ''
-  rc1 = qa_plan..source_key_opts(srepo, 'fixtures', synth_prof, '', 1, synth_dsl, 'approved', k_fix_2, err)
-  rc2 = qa_plan..source_key_opts(srepo, 'libraries', synth_prof, '', 1, synth_dsl, 'approved', k_lib_2, err)
-  rc3 = qa_plan..source_key_opts(srepo, 'toolchain-g0', synth_prof, '', 1, synth_dsl, 'approved', k_g0_2, err)
-  rc4 = qa_plan..source_key_opts(srepo, 'product', synth_prof, '', 1, synth_dsl, 'approved', k_prd_2, err)
-  rc5 = qa_plan..source_key_opts(srepo, 'vm', synth_prof, '', 1, synth_dsl, 'approved', k_vm_2, err)
-  call record_check rc1 = 0 & rc2 = 0 & rc3 = 0 & rc4 = 0 & rc5 = 0 & ,
-                    k_fix_2 == k_fix_1 & k_lib_2 == k_lib_1 & k_g0_2 == k_g0_1 & k_prd_2 == k_prd_1 & k_vm_2 == k_vm_1, ,
-                    'unrelated-script-edits-preserve-all-package-keys', err, passes, failures
-
-  /* Editing EACH of the 4 packaged Rexx sources independently invalidates ONLY fixtures, NOT libraries/toolchain-g0/product/vm */
-  pkg_srcs = .string[]
-  pkg_srcs[1] = 'tools/sanitizer_fixture_integrity.crexx'
-  pkg_srcs[2] = 'scripts/lib/qa_common.crexx'
-  pkg_srcs[3] = 'scripts/lib/qa_plan.crexx'
-  pkg_srcs[4] = 'scripts/qa_fixtures.crexx'
-  prev_fix_k = k_fix_2
-  si = .int
-  cur_fix_k = ''; cur_lib_k = ''; cur_g0_k = ''; cur_prd_k = ''; cur_vm_k = ''
-  do si = 1 to 4
-    call qa_common..write_text_file qa_common..join_path(srepo, pkg_srcs[si]), '/* rev ' || si || ' */' || '0a'x
-    call git_cmd srepo, 'add', '.', '', ''
-    call git_cmd srepo, 'commit', '-q', '-m', 'edit-' || si
-    rc1 = qa_plan..source_key_opts(srepo, 'fixtures', synth_prof, '', 1, synth_dsl, 'approved', cur_fix_k, err)
-    rc2 = qa_plan..source_key_opts(srepo, 'libraries', synth_prof, '', 1, synth_dsl, 'approved', cur_lib_k, err)
-    rc3 = qa_plan..source_key_opts(srepo, 'toolchain-g0', synth_prof, '', 1, synth_dsl, 'approved', cur_g0_k, err)
-    rc4 = qa_plan..source_key_opts(srepo, 'product', synth_prof, '', 1, synth_dsl, 'approved', cur_prd_k, err)
-    rc5 = qa_plan..source_key_opts(srepo, 'vm', synth_prof, '', 1, synth_dsl, 'approved', cur_vm_k, err)
-    call record_check rc1 = 0 & rc2 = 0 & rc3 = 0 & rc4 = 0 & rc5 = 0 & ,
-                      cur_fix_k \== prev_fix_k & cur_lib_k == k_lib_1 & cur_g0_k == k_g0_1 & cur_prd_k == k_prd_1 & cur_vm_k == k_vm_1, ,
-                      'independent-rekey-fixtures-only-' || qa_common..base_name(pkg_srcs[si]), err, passes, failures
-    prev_fix_k = cur_fix_k
+  donor = qa_common..join_path(tmp_root, 'debug')
+  bundle = qa_common..join_path(tmp_root, 'portable')
+  staged = qa_common..join_path(tmp_root, 'vm-inputs')
+  ignored = qa_common..mkdir_p(qa_common..join_path(donor, 'CMakeFiles'))
+  cfg = '{"CMAKE_GENERATOR":"Ninja","CMAKE_BUILD_TYPE":"Debug","CMAKE_HOME_DIRECTORY":' || ,
+        qa_plan..json_quote_ecma(srepo) || ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(qa_common..physical_dir_path(donor)) || '}'
+  ignored = qa_common..write_text_file(qa_common..join_path(donor, 'qa-fixture-config.json'), cfg)
+  wanted = 'bin/library.rxbin bin/rxcexits.rxbin interpreter/test_rxvml_spans.rxbin interpreter/test_context_output.rxbin' || ,
+    ' interpreter/test_initializer_lineage.rxbin interpreter/test_persistent_worker_executor.rxbin' || ,
+    ' interpreter/test_reentrancy.rxbin interpreter/test_initializer_dependency.rxbin interpreter/test_initializer_root.rxbin' || ,
+    ' interpreter/test_initializer_late.rxbin interpreter/test_initializer_failure.rxbin interpreter/test_initializers_linked.rxbin' || ,
+    ' interpreter/test_initializer_cycle_a.rxbin interpreter/test_initializer_cycle_b.rxbin' || ,
+    ' interpreter/test_program_generation_control.rxbin interpreter/test_program_generation_late.rxbin' || ,
+    ' interpreter/tests_signal_delivery-linked.rxbin interpreter/tests_return_retirement.rxbin' || ,
+    ' tests/rxpa/parse_cursor_core.rxas tests/rxpa/parse_cursor_core.rxbin' || ,
+    ' langtools/tests/sustained-vm/values.rxas langtools/tests/sustained-vm/values.rxbin langtools/tests/sustained-vm/values-linked.rxbin' || ,
+    ' langtools/tests/sustained-vm/providers.rxas langtools/tests/sustained-vm/providers.rxbin langtools/tests/sustained-vm/providers-linked.rxbin' || ,
+    ' qa-fixture-validator/sanitizer_fixture_integrity.rxbin qa-fixture-validator/qa_common.rxbin' || ,
+    ' qa-fixture-validator/qa_plan.rxbin qa-fixture-validator/qa_fixtures.rxbin'
+  raw = '{"files":{'
+  i = .int; rel = ''; dest = ''
+  do i = 1 to words(wanted)
+    rel = word(wanted, i)
+    dest = qa_common..join_path(bundle, rel)
+    ignored = qa_common..mkdir_p(qa_common..dir_name(dest))
+    ignored = qa_common..write_text_file(dest, rel)
+    if i > 1 then raw = raw || ','
+    raw = raw || '"' || rel || '":"' || rxhash..sha256hex(rel as .binary) || '"'
   end
-
-  /* 3. qa_fixtures collect + stage-vm positive and negative tests (deterministic inputs, all dependent reads guarded!) */
-  rel_bld = qa_common..join_path(tmp_root, 'rel-producer')
-  if populate_release_producer(srepo, rel_bld, '', '', '', '') <> 0 then do
-    ignored_rm = qa_common..remove_tree_verified(tmp_parent, tmp_root)
-    call qa_common..write_stderr 'Failed populating synthetic release producer'
-    return 1
-  end
-
-  /* Negative collect: Missing required parser identity on Unix rejected before writing output */
-  pkg_noparser = qa_common..join_path(tmp_root, 'pkg-no-parser')
-  rc = qa_fixtures..collect_fixtures_opts(srepo, rel_bld, pkg_noparser, synth_prof, 1, '', err)
-  call record_check rc <> 0 & pos('unresolved parser', err) > 0 & rxfs..pathkind(pkg_noparser) = 0, ,
-                    'collect-rejects-missing-required-parser', err, passes, failures
-
-  /* Negative collect: Debug build rejected */
-  rel_cfg_clean = qa_common..read_text_file(qa_common..join_path(rel_bld, 'qa-fixture-config.json'))
-  call qa_common..write_text_file qa_common..join_path(rel_bld, 'qa-fixture-config.json'), changestr('"Release"', rel_cfg_clean, '"Debug"')
-  rc = qa_fixtures..collect_fixtures_opts(srepo, rel_bld, qa_common..join_path(tmp_root, 'pkg-bad1'), synth_prof, 1, synth_dsl, err)
-  call record_check rc <> 0 & pos('ordinary Release producers', err) > 0, 'collect-rejects-debug-producer', err, passes, failures
-  call qa_common..write_text_file qa_common..join_path(rel_bld, 'qa-fixture-config.json'), rel_cfg_clean
-
-  /* Negative collect: Missing validator or stager .rxbin rejected */
-  ignored_del = rxfs..delete(qa_common..join_path(rel_bld, 'qa-fixture-validator/qa_common.rxbin'))
-  rc = qa_fixtures..collect_fixtures_opts(srepo, rel_bld, qa_common..join_path(tmp_root, 'pkg-bad2'), synth_prof, 1, synth_dsl, err)
-  call record_check rc <> 0 & pos('qa-fixture-validator/qa_common.rxbin', err) > 0, 'collect-requires-validator-pair', err, passes, failures
-  call qa_common..write_text_file qa_common..join_path(rel_bld, 'qa-fixture-validator/qa_common.rxbin'), 'payload-qa_common' || '0a'x
-
-  ignored_del = rxfs..delete(qa_common..join_path(rel_bld, 'qa-fixture-validator/qa_fixtures.rxbin'))
-  rc = qa_fixtures..collect_fixtures_opts(srepo, rel_bld, qa_common..join_path(tmp_root, 'pkg-bad3'), synth_prof, 1, synth_dsl, err)
-  call record_check rc <> 0 & pos('qa-fixture-validator/qa_fixtures.rxbin', err) > 0, 'collect-requires-qa-fixtures-rxbin', err, passes, failures
-  call qa_common..write_text_file qa_common..join_path(rel_bld, 'qa-fixture-validator/qa_fixtures.rxbin'), 'payload-qa_fixtures' || '0a'x
-
-  /* Positive collect: 16 files + fixtures.json (guard dependent reads if collect failed!) */
-  pkg_v2 = qa_common..join_path(tmp_root, 'pkg-v2')
-  rc = qa_fixtures..collect_fixtures_opts(srepo, rel_bld, pkg_v2, synth_prof, 1, synth_dsl, err)
-  pkg_fjson_path = qa_common..join_path(pkg_v2, 'fixtures.json')
-  pkg_v2_ok = 0
-  pkg_v2_key = ''
-  if rc = 0 & rxfs..isfile(pkg_fjson_path) = 1 then do
-    fdoc = .rxjson..jsondocument(qa_common..read_text_file(pkg_fjson_path))
-    if fdoc.valid() = 1 & fdoc.count('files') = 16 & ,
-       rxfs..isfile(qa_common..join_path(pkg_v2, 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin')) = 1 & ,
-       rxfs..isfile(qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_common.rxbin')) = 1 & ,
-       rxfs..isfile(qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_plan.rxbin')) = 1 & ,
-       rxfs..isfile(qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_fixtures.rxbin')) = 1 then do
-      pkg_v2_ok = 1
-      pkg_v2_key = fdoc.get('key')
+  raw = raw || '}}'
+  manifest = qa_common..join_path(bundle, 'portable-manifest.json')
+  ignored = qa_common..write_text_file(manifest, raw)
+  key = rxhash..sha256hex(raw as .binary)
+  ignored = qa_common..write_text_file(qa_common..join_path(donor, 'CMakeFiles/portable-manifest.sha256'), key || '0a'x)
+  bad = qa_common..join_path(tmp_root, 'invalid')
+  ignored = qa_common..write_text_file(manifest, '{}')
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, bad, err)
+  call record_check rc <> 0 & rxfs..pathkind(bad) = 0, 'reject-unadmitted-manifest', err, passes, failures
+  ignored = qa_common..write_text_file(manifest, raw)
+  ignored = qa_common..write_text_file(dest, 'changed')
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, bad, err)
+  call record_check rc <> 0 & rxfs..pathkind(bad) = 0, 'reject-tampered-validator', err, passes, failures
+  ignored = qa_common..write_text_file(dest, rel)
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, staged, err)
+  call record_check rc = 0, 'stage-admitted-inputs', err, passes, failures
+  if rc = 0 then do
+    doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(staged, 'qa-fixtures.json')))
+    call record_check doc.get('fixture_package') == key & doc.node_count(doc.find('artifacts')) = 30, ,
+                      'sealed-inventory', err, passes, failures
+    do i = 1 to words(wanted)
+      rel = word(wanted, i)
+      call record_check qa_common..read_text_file(qa_common..join_path(staged, rel)) == rel, 'payload-' || rel, err, passes, failures
     end
-  end
-  call record_check pkg_v2_ok = 1, 'collect-packages-16-files-with-validator-and-stager-bytecode', err, passes, failures
-
-  if pkg_v2_ok = 1 then do
-    /* Set up matching Debug VM donor + host + provider prefix and run stage-vm */
-    dbg_donor = qa_common..join_path(tmp_root, 'dbg-donor')
-    boot_dir = qa_common..join_path(tmp_root, 'boot')
-    prov_dir = qa_common..join_path(tmp_root, 'prov')
-    if populate_debug_vm_donor(srepo, dbg_donor, boot_dir, prov_dir, pkg_v2, '') <> 0 then do
-      call record_check 0, 'populate-debug-vm-donor', 'setup failed', passes, failures
-    end
-    else do
-      /* Negative stage-vm: missing required parser identity on Unix rejected */
-      rc = qa_fixtures..stage_vm_fixtures_opts(srepo, dbg_donor, pkg_v2, qa_common..join_path(tmp_root, 'vm-in-noparser'), synth_prof, 1, '', err)
-      call record_check rc <> 0 & pos('unresolved parser', err) > 0, 'stage-vm-rejects-missing-required-parser', err, passes, failures
-
-      /* Negative stage-vm: tamper validator or qa_plan .rxbin in package -> rejected */
-      saved_vcomm = qa_common..read_text_file(qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_common.rxbin'))
-      call qa_common..write_text_file qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_common.rxbin'), 'tampered-pkg-validator'
-      rc = qa_fixtures..stage_vm_fixtures_opts(srepo, dbg_donor, pkg_v2, qa_common..join_path(tmp_root, 'vm-in-bad1'), synth_prof, 1, synth_dsl, err)
-      call record_check rc <> 0 & pos('incompatible VM fixture package', err) > 0, 'stage-vm-rejects-tampered-validator', err, passes, failures
-      call qa_common..write_text_file qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_common.rxbin'), saved_vcomm
-
-      saved_vplan = qa_common..read_text_file(qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_plan.rxbin'))
-      call qa_common..write_text_file qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_plan.rxbin'), 'tampered-pkg-plan'
-      rc = qa_fixtures..stage_vm_fixtures_opts(srepo, dbg_donor, pkg_v2, qa_common..join_path(tmp_root, 'vm-in-bad1b'), synth_prof, 1, synth_dsl, err)
-      call record_check rc <> 0 & pos('incompatible VM fixture package', err) > 0, 'stage-vm-rejects-tampered-qa-plan-rxbin', err, passes, failures
-      call qa_common..write_text_file qa_common..join_path(pkg_v2, 'qa-fixture-validator/qa_plan.rxbin'), saved_vplan
-
-      /* Negative stage-vm: old v1 key mismatch -> rejected */
-      saved_fjson = qa_common..read_text_file(pkg_fjson_path)
-      call qa_common..write_text_file pkg_fjson_path, changestr(pkg_v2_key, saved_fjson, copies('0', 64))
-      rc = qa_fixtures..stage_vm_fixtures_opts(srepo, dbg_donor, pkg_v2, qa_common..join_path(tmp_root, 'vm-in-bad2'), synth_prof, 1, synth_dsl, err)
-      call record_check rc <> 0 & pos('incompatible VM fixture package', err) > 0, 'stage-vm-rejects-v1-or-stale-key', err, passes, failures
-      call qa_common..write_text_file pkg_fjson_path, saved_fjson
-
-      /* Positive stage-vm: produces sealed qa-fixtures.json with fixture_package + 16 artifacts */
-      vm_inputs = qa_common..join_path(tmp_root, 'vm-inputs-ok')
-      rc = qa_fixtures..stage_vm_fixtures_opts(srepo, dbg_donor, pkg_v2, vm_inputs, synth_prof, 1, synth_dsl, err)
-      sjson_path = qa_common..join_path(vm_inputs, 'qa-fixtures.json')
-      stage_ok = 0
-      if rc = 0 & rxfs..isfile(sjson_path) = 1 then do
-        sdoc = .rxjson..jsondocument(qa_common..read_text_file(sjson_path))
-        if sdoc.valid() = 1 then do
-          s_arts = sdoc.find('artifacts')
-          if sdoc.get('fixture_package') == pkg_v2_key & s_arts > 0 & sdoc.node_count(s_arts) = 16 & ,
-             sdoc.member(s_arts, 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin') > 0 & ,
-             sdoc.member(s_arts, 'qa-fixture-validator/qa_common.rxbin') > 0 & ,
-             sdoc.member(s_arts, 'qa-fixture-validator/qa_plan.rxbin') > 0 & ,
-             sdoc.member(s_arts, 'qa-fixture-validator/qa_fixtures.rxbin') > 0 then stage_ok = 1
-        end
-      end
-      call record_check stage_ok = 1, 'stage-vm-seals-fixture-package-with-16-artifacts', err, passes, failures
-
-      /* get_config_key & stage-vm --require & clean_rxvm_root checks */
-      got_boot = ''
-      rc_cfg = qa_fixtures..get_config_key(dbg_donor, 'CREXX_BOOTSTRAP_DIR', got_boot, err)
-      call record_check rc_cfg = 0 & got_boot == qa_common..physical_dir_path(boot_dir), 'get-config-key-reads-bootstrap-dir', err, passes, failures
-
-      noboot_donor = qa_common..join_path(tmp_root, 'noboot-donor')
-      call qa_common..mkdir_p noboot_donor
-      noboot_phys = qa_common..physical_dir_path(noboot_donor)
-      noboot_cfg = '{"CMAKE_HOME_DIRECTORY":' || qa_plan..json_quote_ecma(srepo) || ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(noboot_phys) || ',"CMAKE_GENERATOR":"Ninja","CMAKE_BUILD_TYPE":"Debug","CREXX_BOOTSTRAP_DIR":""}'
-      call qa_common..write_text_file qa_common..join_path(noboot_phys, 'qa-fixture-config.json'), noboot_cfg
-      rc_req = qa_fixtures..stage_vm_fixtures_req(srepo, noboot_phys, pkg_v2, qa_common..join_path(tmp_root, 'vm-in-req-fail'), synth_prof, 1, synth_dsl, 1, err)
-      call record_check rc_req <> 0 & pos('verified bootstrap, libraries and VM fixtures required', err) > 0, 'stage-vm-require-rejects-missing-bootstrap', err, passes, failures
-
-      rxvm_clean_dir = qa_common..join_path(tmp_root, 'rxvm-clean-test')
-      call qa_common..mkdir_p qa_common..join_path(rxvm_clean_dir, 'counts/sub')
-      call qa_common..mkdir_p qa_common..join_path(rxvm_clean_dir, 'runtime')
-      call qa_common..mkdir_p qa_common..join_path(rxvm_clean_dir, 'vm-inputs')
-      call qa_common..write_text_file qa_common..join_path(rxvm_clean_dir, 'counts/sub/a.txt'), 'ok'
-      call qa_common..write_text_file qa_common..join_path(rxvm_clean_dir, 'keep.log'), 'keep'
-      rc_cln = qa_fixtures..clean_rxvm_root(rxvm_clean_dir, err)
-      call record_check rc_cln = 0 & rxfs..pathkind(qa_common..join_path(rxvm_clean_dir, 'counts')) = 0 & ,
-                        rxfs..pathkind(qa_common..join_path(rxvm_clean_dir, 'runtime')) = 0 & ,
-                        rxfs..pathkind(qa_common..join_path(rxvm_clean_dir, 'vm-inputs')) = 0 & ,
-                        rxfs..isfile(qa_common..join_path(rxvm_clean_dir, 'keep.log')) = 1, ,
-                        'clean-rxvm-root-removes-managed-trees-only', err, passes, failures
-    end
-  end
-
-  /* 4. Live end-to-end CMake/Ninja/CTest CREXX_QA_RXVM_ONLY=ON consumer gate when real toolchain provided */
-  if real_repo \== '' & real_boot \== '' & real_vmain \== '' & real_vcomm \== '' then do
-    e2e_root = qa_common..join_path(tmp_root, 'e2e')
-    e2e_rel = qa_common..join_path(e2e_root, 'rel-prod')
-    e2e_pkg = qa_common..join_path(e2e_root, 'pkg-v2')
-    e2e_boot = qa_common..join_path(e2e_root, 'host-boot')
-    e2e_prov = qa_common..join_path(e2e_root, 'prov')
-    e2e_dbg = qa_common..join_path(e2e_root, 'ordinary-debug')
-    e2e_vmin = qa_common..join_path(e2e_root, 'vm-inputs')
-    e2e_vmrt = qa_common..join_path(e2e_root, 'vm-runtime')
-    real_repo_phys = qa_common..physical_dir_path(real_repo)
-    real_prof = qa_common..detect_local_profile()
-    if real_prof == '' then real_prof = qa_plan..current_profile()
-
-    /* Resolve real parser revision from CREXX_QA_DSL_REVISION or sibling DSL-Syntax-Highlighter checkout */
-    real_dsl = strip(getenv('CREXX_QA_DSL_REVISION'))
-    cp_o = ''; cp_e = ''
-    dsl_sib = qa_common..join_path(qa_common..dir_name(real_repo_phys), 'DSL-Syntax-Highlighter')
-    dsl_git = .string[]
-    if real_dsl == '' & left(real_prof, 8) \== 'windows-' & rxfs..isdir(dsl_sib) = 1 then do
-      dsl_git[1] = '-C'; dsl_git[2] = dsl_sib; dsl_git[3] = 'rev-parse'; dsl_git[4] = 'HEAD'
-      if qa_common..run_tool_capture('git', dsl_git, cp_o, cp_e) = 0 then do
-        real_dsl = strip(changestr('0a'x, changestr('0d'x, cp_o, ''), ''))
-      end
-    end
-
-    if populate_release_producer(real_repo_phys, e2e_rel, real_vmain, real_vcomm, real_vplan, real_vfix) <> 0 then do
-      call record_check 0, 'e2e-populate-release-producer', 'setup failed', passes, failures
-    end
-    else do
-      /* Use real host-boot library.rxbin and rxcexits.rxbin in Release producer */
-      ignored_del = rxfs..delete(qa_common..join_path(e2e_rel, 'bin/library.rxbin'))
-      ignored_del = rxfs..delete(qa_common..join_path(e2e_rel, 'bin/rxcexits.rxbin'))
-      if rxfs..copy(qa_common..join_path(real_boot, 'bin/library.rxbin'), qa_common..join_path(e2e_rel, 'bin/library.rxbin')) <> 0 | ,
-         rxfs..copy(qa_common..join_path(real_boot, 'bin/rxcexits.rxbin'), qa_common..join_path(e2e_rel, 'bin/rxcexits.rxbin')) <> 0 then do
-        call record_check 0, 'e2e-copy-host-libraries', 'copy failed', passes, failures
-      end
-      else do
-        /* Also verify real-repo collect WITHOUT resolved parser fails closed on Unix */
-        if left(real_prof, 8) \== 'windows-' then do
-          rc_np = qa_fixtures..collect_fixtures_opts(real_repo_phys, e2e_rel, qa_common..join_path(e2e_root, 'pkg-noparser'), real_prof, 1, '', err)
-          call record_check rc_np <> 0 & pos('unresolved parser', err) > 0, 'e2e-real-repo-rejects-missing-parser', err, passes, failures
-        end
-
-        rc = qa_fixtures..collect_fixtures_opts(real_repo_phys, e2e_rel, e2e_pkg, real_prof, 1, real_dsl, err)
-        call record_check rc = 0 & rxfs..isfile(qa_common..join_path(e2e_pkg, 'fixtures.json')) = 1, 'e2e-collect-real-repo-v2-package', err, passes, failures
-
-        if rc = 0 then do
-          cp_args = .string[]
-          cp_args[1] = '-E'; cp_args[2] = 'copy_directory'; cp_args[3] = real_boot; cp_args[4] = e2e_boot
-          if qa_common..run_tool_capture('cmake', cp_args, cp_o, cp_e) <> 0 | ,
-             qa_common..mkdir_p(qa_common..join_path(e2e_prov, 'bin')) <> 0 | ,
-             rxfs..copy(qa_common..join_path(real_boot, 'bin/library.rxbin'), qa_common..join_path(e2e_prov, 'bin/library.rxbin')) <> 0 | ,
-             rxfs..copy(qa_common..join_path(real_boot, 'bin/rxcexits.rxbin'), qa_common..join_path(e2e_prov, 'bin/rxcexits.rxbin')) <> 0 | ,
-             rxfs..copy(qa_common..join_path(e2e_rel, 'bin/classlib.rxbin'), qa_common..join_path(e2e_prov, 'bin/classlib.rxbin')) <> 0 | ,
-             rxfs..copy(qa_common..join_path(e2e_rel, 'bin/rxfnsg.rxbin'), qa_common..join_path(e2e_prov, 'bin/rxfnsg.rxbin')) <> 0 then do
-            call record_check 0, 'e2e-stage-host-and-provider-dirs', cp_e, passes, failures
-          end
-          else do
-            ts_fixed = '20261222T191500Z'
-            d_args = .string[]
-            call arrayappend d_args, '-S'; call arrayappend d_args, real_repo_phys
-            call arrayappend d_args, '-B'; call arrayappend d_args, e2e_dbg
-            call arrayappend d_args, '-G'; call arrayappend d_args, 'Ninja'
-            call arrayappend d_args, '-DCMAKE_BUILD_TYPE=Debug'
-            call arrayappend d_args, '-DCREXX_BOOTSTRAP_DIR=' || qa_common..physical_dir_path(e2e_boot)
-            call arrayappend d_args, '-DCREXX_QA_PROVIDER_BYTECODE=' || qa_common..physical_dir_path(e2e_prov)
-            call arrayappend d_args, '-DCREXX_BUILD_TIMESTAMP=' || ts_fixed
-            call arrayappend d_args, '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF'
-            call arrayappend d_args, '-DENABLE_LLAMA=OFF'
-            call arrayappend d_args, '-DCREXX_ALLOW_NETWORK_DOWNLOADS=OFF'
-            if strip(getenv('CREXX_CMAKE_IGNORE_PATH')) \== '' then do
-              call arrayappend d_args, '-DCMAKE_IGNORE_PATH=' || strip(getenv('CREXX_CMAKE_IGNORE_PATH'))
-            end
-            if qa_common..run_tool_capture('cmake', d_args, cp_o, cp_e) <> 0 then do
-              call record_check 0, 'e2e-configure-ordinary-debug-donor', cp_e, passes, failures
-            end
-            else do
-              rc = qa_fixtures..stage_vm_fixtures_opts(real_repo_phys, e2e_dbg, e2e_pkg, e2e_vmin, real_prof, 1, real_dsl, err)
-              call record_check rc = 0 & rxfs..isfile(qa_common..join_path(e2e_vmin, 'qa-fixtures.json')) = 1, 'e2e-stage-vm-from-v2-package', err, passes, failures
-
-              if rc = 0 then do
-                rc = qa_fixtures..configure_vm_tree(real_repo_phys, e2e_dbg, e2e_vmrt, qa_common..physical_dir_path(e2e_boot), 0, qa_common..physical_dir_path(e2e_vmin), err)
-                cache_path = qa_common..join_path(e2e_vmrt, 'CMakeCache.txt')
-                cache_txt = ''
-                if rc = 0 & rxfs..isfile(cache_path) = 1 then cache_txt = qa_common..read_text_file(cache_path)
-                call record_check rc = 0 & pos('CREXX_NODE:FILEPATH=CREXX_NODE-NOTFOUND', cache_txt) > 0, ,
-                                  'e2e-configure-vm-runtime-without-node', err, passes, failures
-
-                if rc = 0 then do
-                  b_args = .string[]
-                  b_args[1] = '--build'; b_args[2] = e2e_vmrt
-                  b_args[3] = '--target'; b_args[4] = 'crexx_qa_fixture_integrity_bin'
-                  b_args[5] = 'library'
-                  b_args[6] = 'langtools/tests/sustained-vm/values-linked.rxbin'
-                  b_args[7] = 'langtools/tests/sustained-vm/providers-linked.rxbin'
-                  rc_b = qa_common..run_tool_capture('cmake', b_args, cp_o, cp_e)
-                  call record_check rc_b = 0, 'e2e-build-vmonly-staged-validator-and-sustained-fixtures', cp_e, passes, failures
-
-                  if rc_b = 0 then do
-                    t_args = .string[]
-                    t_args[1] = '--test-dir'; t_args[2] = e2e_vmrt; t_args[3] = '--output-on-failure'
-                    t_args[4] = '--no-tests=error'; t_args[5] = '-R'; t_args[6] = '^sanitizer_fixture_integrity$'
-                    rc_t = qa_common..run_tool_capture('ctest', t_args, cp_o, cp_e)
-                    call record_check rc_t = 0, 'e2e-ctest-sanitizer-fixture-integrity-pass', cp_o || ' ' || cp_e, passes, failures
-                  end
-                end
-              end
-            end
-          end
-        end
-      end
-    end
+    rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, staged, err)
+    call record_check rc <> 0, 'refuse-overwrite', err, passes, failures
   end
 
   rm_rc = qa_common..remove_tree_verified(tmp_parent, tmp_root)

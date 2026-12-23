@@ -45,15 +45,6 @@ jobs:
           ref: ${{ inputs.commit }}
           submodules: recursive
 
-      - name: Restore compatible production tools and libraries
-        id: product
-        if: ${{ !inputs.core && inputs.channel != 'release' }}
-        uses: ./.github/actions/qa-prepare
-        with:
-          profile: linux-x86_64
-          kind: auto
-          token: ${{ github.token }}
-
       - uses: actions/download-artifact@v8
         if: inputs.core
         with:
@@ -77,7 +68,7 @@ jobs:
         continue-on-error: ${{ !inputs.required }}
         shell: bash
         env:
-          CREXX_QA_PRODUCT: ${{ inputs.core && format('{0}/books-core/CREXX-linux-x64', runner.temp) || steps.product.outputs.product }}
+          CREXX_QA_PRODUCT: ${{ inputs.core && format('{0}/books-core/CREXX-linux-x64', runner.temp) || '' }}
           CREXX_NATIVE_QA: 'ON'
           DOCUMENT_VERSION: ${{ inputs.version }}
           DOCUMENT_COMMIT: ${{ inputs.commit }}
@@ -112,6 +103,9 @@ jobs:
             done
             exit 1
           fi
+          command -v gs
+          bash scripts/crexx-qa.sh scripts/steward.crexx verify-books "$DOCUMENT_ASSET_TAG" \
+            --dir "$RUNNER_TEMP/docs/release-assets" --version "$DOCUMENT_VERSION"
 
       - name: Upload complete document release assets
         id: assets

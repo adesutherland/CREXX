@@ -506,6 +506,15 @@ validate_build: procedure = .int
   prods[1] = 'bin/rxc' || exe_ext
   prods[2] = 'bin/rxas' || exe_ext
   prods[3] = 'bin/rxlink' || exe_ext
+  if rxfs..pathkind(qa_common..join_path(root_dir, 'portable-manifest.json')) = 1 then do
+    prods[1] = 'portable-manifest.json'
+    prods[2] = 'bin/library.rxbin'
+    prods[3] = 'bin/rxcexits.rxbin'
+    if rxhash..sha256filehex(qa_common..join_path(root_dir, prods[1])) \== manifest_doc.get('fixture_package') then do
+      err_msg = 'portable fixture identity changed after sealing'
+      return 1
+    end
+  end
   producers_node = manifest_doc.find('producers')
   if producers_node <= 0 | manifest_doc.node_type(producers_node) \== 'object' | manifest_doc.node_count(producers_node) <> 3 then do
     err_msg = 'ordinary fixture producer changed after sealing'

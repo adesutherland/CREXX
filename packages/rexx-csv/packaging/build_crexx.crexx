@@ -9,7 +9,46 @@ import rxfnsb
 import rxjson
 import rxfs
 import qa_common
-import qa_package
+
+to_octal_nul: procedure = .string
+  arg num_val = .int, field_len = .int
+  v = .int
+  v = num_val
+  digits = ''
+  rem = .int
+  rem = 0
+  if v <= 0 then digits = '0'
+  else do
+    do while v > 0
+      rem = v % 8
+      digits = rem || digits
+      v = v / 8
+    end
+  end
+  return right(digits, field_len - 1, '0') || '00'x
+
+/* Deterministic 512-byte POSIX ustar header for the CSV source archive. */
+ustar_header: procedure = .string
+  arg member_name = .string, size_bytes = .int
+  blk = copies('00'x, 512)
+  if member_name \== '' then blk = overlay(member_name, blk, 1, length(member_name), '00'x)
+  blk = overlay(to_octal_nul(420, 8), blk, 101, 8)
+  blk = overlay(to_octal_nul(0, 8), blk, 109, 8)
+  blk = overlay(to_octal_nul(0, 8), blk, 117, 8)
+  blk = overlay(to_octal_nul(size_bytes, 12), blk, 125, 12)
+  blk = overlay(to_octal_nul(0, 12), blk, 137, 12)
+  blk = overlay(copies(' ', 8), blk, 149, 8)
+  blk = overlay('0', blk, 157, 1)
+  blk = overlay('ustar' || '00'x || '00', blk, 258, 8)
+  csum = 0
+  i = .int
+  do i = 1 to 512
+    csum = csum + c2d(substr(blk, i, 1))
+  end
+  blk = overlay(to_octal_nul(csum, 7), blk, 149, 7)
+  return blk
+
+
 
 csv_root_dir: procedure = .string
   repo_env = strip(getenv('CREXX_REPO_ROOT'))
@@ -230,7 +269,7 @@ write_rxpkg: procedure = .int
     end
     pdata = payloads_in[src_idx]
     plen = binlength(pdata as .binary)
-    hdr = qa_package..ustar_header(nm, plen)
+    hdr = ustar_header(nm, plen)
     if writebinary(part_path, hdr as .binary) < 0 | rxfs..append(part_path, tar_path) < 0 then do
       ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
       err_msg = 'Failed writing tar header for ' || nm

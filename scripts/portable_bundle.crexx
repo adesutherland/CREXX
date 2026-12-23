@@ -1,0 +1,80 @@
+/* Stage 1 exports only CMake-declared portable products from a fresh tree.
+ * The VM suite has its own independent oracle and receipt. Write the outer
+ * manifest last so an interrupted export is never a usable cache entry. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_portable
+import qa_vm_bundle
+
+fail: procedure = .int
+  arg reason = .string
+  call qa_common..write_stderr 'portable-bundle: ' || reason
+  return 1
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] <> 2 then return fail('expected <build-dir> <new-output-dir>')
+  repo = qa_common..physical_dir_path(getenv('CREXX_REPO_ROOT'))
+  build = qa_common..physical_dir_path(args[1])
+  dest = qa_common..norm_path(rxfs..abspath(args[2]))
+  if rxfs..pathkind(dest) <> 0 then return fail('destination exists: ' || dest)
+  inputs = .string[]
+  if qa_common..read_lines_file(qa_common..join_path(build, 'portable-outputs.txt'), inputs) <> 0 then return fail('missing Release output declarations')
+  if inputs[0] < 4 then return fail('incomplete portable output declarations')
+  key = ''; err = ''; receipt = ''
+  if qa_portable..portable_source_key(repo, key, err) <> 0 then return fail(err)
+  if getenv('CREXX_PORTABLE_KEY') \== '' & getenv('CREXX_PORTABLE_KEY') \== key then return fail('source identity mismatch')
+  if qa_common..mkdir_p(dest) <> 0 then return fail('cannot create ' || dest)
+  if qa_vm_bundle..vm_bundle_export(repo, qa_common..join_path(dest, 'vm'), build, receipt, err) <> 0 then return fail(err)
+
+  /* Public bytecode can be published from a private linked output by a
+   * separate copy rule. Do not include native binaries or provider files. */
+  names = .string[]; entry = ''; rel = ''; src = ''; dst = ''
+  n = rxfs..listdir(qa_common..join_path(build, 'bin'), names)
+  i = .int
+  do i = 1 to n
+    entry = names[i]
+    if right(entry, 6) == '.rxbin' | right(entry, 5) == '.rexx' then call arrayappend inputs, 'bin/' || entry
+  end
+  do i = 4 to inputs[0]
+    rel = inputs[i]
+    if rel == '' then iterate
+    if verify(rel, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+_./') <> 0 | ,
+       left(rel, 1) == '/' | pos('/../', '/' || rel || '/') > 0 then return fail('invalid declaration: ' || rel)
+    src = qa_common..join_path(build, rel)
+    dst = qa_common..join_path(dest, rel)
+    if rxfs..pathkind(src) = 0 | rxfs..pathkind(dst) = 1 then iterate
+    if qa_common..copy_file_excl(src, dst) <> 0 then return fail('copy failed: ' || rel)
+  end
+
+  required = .string[]
+  if qa_common..read_lines_file(qa_common..join_path(repo, 'cmake/CrexxPortableFiles.txt'), required) <> 0 then return fail('missing inventory')
+  do i = 1 to required[0]
+    rel = required[i]
+    if rel \== '' & rxfs..pathkind(qa_common..join_path(dest, rel)) <> 1 then return fail('missing required member: ' || rel)
+  end
+  files = .string[]; links = .string[]
+  if qa_common..list_tree_files(dest, files, links) <> 0 | links[0] <> 0 then return fail('invalid bundle tree')
+  nl = '0a'x
+  raw = '{"schema":1,"producer":"macos-arm64","source":"' || key || '","rxbin":"' || substr(inputs[1], 7) || ,
+        '","catalogue":"' || substr(inputs[2], 11) || '","abi":"' || substr(inputs[3], 5) || '","files":{' || nl
+  digest = ''; chunk = ''
+  do i = 1 to files[0]
+    rel = qa_common..to_slash(files[i])
+    digest = rxhash..sha256filehex(qa_common..join_path(dest, rel))
+    if length(digest) <> 64 then return fail('cannot hash ' || rel)
+    chunk = chunk || '  "' || rel || '":"' || digest || '"'
+    if i < files[0] then chunk = chunk || ','
+    chunk = chunk || nl
+    if length(chunk) > 32768 then do
+      raw = raw || chunk
+      chunk = ''
+    end
+  end
+  manifest = qa_common..join_path(dest, 'portable-manifest.json')
+  if qa_common..write_text_file(manifest, raw || chunk || '}}' || nl) <> 0 then return fail('manifest write failed')
+  say 'Exported' files[0] 'portable files, manifest SHA-256' rxhash..sha256filehex(manifest)
+  return 0

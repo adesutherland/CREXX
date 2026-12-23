@@ -242,9 +242,9 @@ ctest --test-dir cmake-build-debug \
 
 ### How GitHub builds and qualifies changes
 
-The normal integration build checks Release artefacts on Linux x64, Apple Silicon, Intel Mac and Windows MSVC. The Windows MinGW job checks the source build without producing a release installer. Linux Debug optimiser tests and CodeQL run separately.
+Integration builds run on Linux x64, Apple Silicon and Windows MSVC. The changed paths determine when Intel Mac, MinGW, plugin packages, the four books and optimiser checks also run. Version tags and the full matrix cover all five hosts.
 
-On `develop`, each host can publish reusable inputs after its own checks. The rolling snapshot waits for the full set of required jobs, including portable bytecode consumers and plugins. For a diagnostic build, select `qa-component`, choose the host and component and preview with `plan`. Use `incremental` to restore matching inputs, `require` to reject missing ones or `clean` to build the selection from source in a fresh directory. Scheduled jobs cover deeper regression, installation, build dependencies and sanitizer checks.
+Apple Silicon builds the portable bytecode once. Each host checks the manifest, builds the native engines and plugins and tests the resulting packages. The rolling snapshot carries forward the assets for any skipped platforms. Scheduled jobs cover deeper regression, installation, build dependencies and sanitizer checks.
 
 Full gate definitions, package boundaries, and no-timeout rules live in [Qualification during the compiler transition](../../QA.md#hosted-builds), and release/snapshot operator commands live in the [Build Steward operating notes](../../../agents/build-steward/NOTES.md).
 

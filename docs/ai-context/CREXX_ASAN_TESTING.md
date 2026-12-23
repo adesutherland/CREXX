@@ -69,35 +69,27 @@ tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug --build-jobs 8 --te
 
 By default the command builds `qa-rxvm-inputs`, including the initializer lineage
 fixture, seals the donor and creates two fresh instrumented trees.
-With verified packages, `--vm-fixtures <restored-fixtures>` instead stages
-the matching images in a private donor. It leaves the ordinary Debug tree
-free of imported Release images. For this option preserve the restore job's
-`CREXX_QA_PROFILE` and exact `CREXX_QA_DSL_REVISION` for key validation.
-For a required reuse check, configure a **fresh** ordinary Debug directory
-with `-DCREXX_BOOTSTRAP_DIR="$QA_IMPORT/host"` and
-`-DCREXX_QA_PROVIDER_BYTECODE="$QA_IMPORT/product"`, using the composed
-prefix from the verified package restore. Run the following with the restore
-environment intact.
+For hosted VM qualification, use the verified Stage 1 artifact from the
+same source revision. Configure an ordinary Ninja Debug tree with LLVM
+and `-DCREXX_PORTABLE_BUNDLE="$bundle"` and build `qa-vm-host`. It
+provides the VM, native filesystem and hash providers, their native
+contract writer and two launchers
+for handwritten assembler tests. The runner checks the 30 selected inputs
+against the digest admitted by CMake before sealing the private donor.
+The profiling panel uses the bootstrap's PARSE cursor. The runtime panel
+also takes the linked signal, retirement, reentrancy, initialization and
+program generation fixtures from the same bundle.
 
 ```sh
-tools/asan-run.sh --phase rxvm --build-dir cmake-build-debug \
-  --vm-fixtures "$QA_IMPORT/fixtures" --require-vm-packages \
+export CREXX_PORTABLE_ROOT="$bundle" CREXX_PORTABLE_RUNTIME="$ordinary"
+export CREXX_PORTABLE_MANIFEST="$(cat "$ordinary/CMakeFiles/portable-manifest.sha256")"
+tools/asan-run.sh --phase rxvm --build-dir "$ordinary" \
+  --vm-suite "$bundle/vm/suite" --vm-suite-digest "$(jq -r .digest "$bundle/vm/receipt.json")" \
   --build-jobs 4 --test-jobs 4
 ```
 
-The runner checks the source key, complete fixture set, four provider
-images and their bootstrap pair before staging. A missing required input
-fails before any ordinary build. The hosted `vm-only` gate also checks
-the package digests and rejects an ordinary Ninja build log. To inspect
-a failed instrumented build, use `node tools/sanitizer-policy.cjs include
---profile rxvm --build-dir <instrumented-tree>` to see the selection.
-For the LLVM tree, `node tools/sanitizer-fixtures.cjs validate --artifacts
---build-dir <instrumented-tree>` checks copied bytes against the sealed donor.
-
-The hosted VM-only check requires the same sealed bytecode that passed on
-all five receiving hosts. For a local replay add `--vm-suite DIR` and
-`--vm-suite-digest SHA256` to the command above. Use the expected digest
-of `vm-qual-manifest.json` from the verified publisher receipt. The runner
+The VM-only proof rejects ordinary compiler products and verifies the
+manifest identity. Inspect both native audits and panel counts. The runner
 checks the receiver's catalogue and providers and requires native execution
 evidence for JIT and Forge before it removes the instrumented trees.
 
@@ -497,40 +489,21 @@ narrow rollout leaves master's released product sources unchanged. Explicit
 `source_ref`, branch-selected manual runs and version-tag source identity remain
 unchanged; focused historical diagnostics should provide their owning source ref.
 
-Linux x64 and macOS arm64 daily jobs try the attested GitHub Packages
-`bootstrap`, `toolchain-g0`, `libraries` and `fixtures` layers. The first two
-compose an ordinary host. CMake checks its ABI, RXBIN format, opcode catalogue
-and file inventory. The provider input prefix must include `library.rxbin`
-and `rxcexits.rxbin` identical to the host, plus `classlib.rxbin` and
-`rxfnsg.rxbin`. The fixture package covers the VM callback and worker images,
-initializer lineage and sustained values and provider cases. Its source key,
-image hashes and linked library hashes must match. Only the declared RXAS
-and RXBIN files cross into the private donor. Native providers, engines and
-the remaining native tools under test still build under ASan.
-
-Daily component builds also restore the verified `dependencies` package for
-Lemon, its template and re2c. Both Debug trees use these generators. The
-VM sub-builds inherit the same configuration, since configuring bundled re2c
-adds sanitizer flags to the CMake cache even when no scanner is built.
-The VM-only job requests only the four runtime inputs and skips scanner generation.
-Daily checks use ordinary source producers for missing or incompatible inputs.
-A change to an accepted product or seal during qualification fails the run.
-The result records the package digests, selected host and provider hashes,
-fixture source and the number of instrumented objects and products checked.
-Package reuse does not qualify source bootstrapping. Full and tag jobs retain
-the original producers.
-
-To prove reuse after publishing the four layers, dispatch the workflow on
-`develop` with a matching checkout and parser revision available.
+Linux x64 and macOS ARM64 use the portable artifact from the selected
+Build CREXX push. Stage 1 must have finished successfully. Other platform
+jobs can still be running. Each platform builds fresh instrumented engines
+and native providers with ccache. Linux enables leak detection. Apple
+uses ASan with platform leak detection unavailable. Daily also runs the
+component panel. Full qualification retains its source producers.
 
 ```sh
-gh workflow run sanitizers.yml --ref develop -f qualification=vm-only -f daily_platform=both
+gh workflow run sanitizers.yml --ref develop -f qualification=vm-only \
+  -f daily_platform=both -f source_ref="$sha" -f source_run="$push_id"
 ```
 
-This manual check requires all four hits. Both fresh VM configurations must
-pass with no ordinary build and no cached result. The workflow uploads
-per-platform `vm-only` evidence separately. It neither runs the additional
-native component panel nor certifies daily or full assurance.
+Check both platform receipts against the selected revision. VM-only
+requires a fresh run of each panel and leaves the daily component and
+full assurance gates open.
 
 To reproduce the three panels locally, configure two fresh single-config
 Ninja Debug trees with the same source, parser checkout, LLVM, compiler,

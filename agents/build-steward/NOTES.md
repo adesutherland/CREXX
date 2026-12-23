@@ -6,10 +6,9 @@ Read the [assignment](ROADMAP.md) and its plan. Confirm the checkout window,
 publication authority and who owns each build tree in the Hub. Use the
 [local build instructions](../../README.md#build) for prerequisites.
 
-Run the commands below from the repository root. Operational Steward,
-preflight, seed, retention and snapshot commands run in pure Level B Rexx
-via `scripts/crexx-qa.sh` with no Node.js or Python prerequisite under the
-[Rexx build automation plan](../../docs/planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).
+Run the commands below from the repository root. The steward and snapshot
+commands run in Level B Rexx via `scripts/crexx-qa.sh`. Follow the
+[four-stage plan](../../docs/planning/overnight-qa-repair-2026-10-14.md#23-december-2026--four-stage-build-and-delivery).
 Apply the [script review](AGENTS.md#script-review-and-qualification) to
 each replacement, including its callers. Verify the documented command
 from an empty directory and again with reusable inputs before retiring
@@ -22,7 +21,6 @@ git status --short --branch
 git fetch origin develop
 git log --oneline --left-right origin/develop...HEAD
 bash scripts/crexx-qa.sh tools/steward/steward.crexx status --offline
-bash scripts/crexx-qa.sh tools/steward/steward.crexx seeds status
 ```
 
 Reconcile upstream changes and account for local edits. Freeze the agreed
@@ -32,8 +30,8 @@ checks. Resolve any failure before proceeding.
 
 ```sh
 sha=$(git rev-parse HEAD)
+cmake -S . -G Ninja -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
 bash scripts/crexx-qa.sh tools/steward/steward.crexx preflight
-cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build cmake-build-debug --target stage-product --parallel 10
 cmake --build cmake-build-debug --target qa-smoke --parallel 10
 ```
@@ -42,7 +40,7 @@ cmake --build cmake-build-debug --target qa-smoke --parallel 10
 
 Only push an authorised, qualified commit. Confirm the live branch rules
 allow a direct update. Otherwise use the required review path. A normal
-[develop push](../../.github/workflows/build.yml) runs Stage-1 `portable-donor`
+[develop push](../../.github/workflows/build.yml) runs Stage-1 `portable-build`
 on `macos-arm64`, builds the risk-selected host matrix (`legacy_full_matrix=true`
 for all five hosts), and updates `dev-snapshot` incrementally with every newly
 built asset while preserving untouched snapshot assets.
@@ -67,8 +65,8 @@ gh release view dev-snapshot --json url,body,assets --jq '.url,.body,(.assets[].
 bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-books dev-snapshot
 ```
 
-Require all five builds, package readbacks and portable consumers, plugin
-checks, optimizer parity, signed cache publication and snapshot success.
+Require all selected builds, extracted package checks, the verified
+portable bundle and snapshot success. Check selected plugins and parity.
 Match the remote branch, tag commit (peeled if annotated), release body and
 run URL to the candidate. Check the [distribution](../../INSTALL-RUN.md)
 against the release checksums. Binaries can publish despite a book failure.
@@ -82,33 +80,22 @@ gh release download dev-snapshot --pattern 'CREXX-dev-snapshot-*.pdf' --dir "$bo
 bash scripts/check-doc-pdfs.sh "$books" dev-snapshot "${version:?Set the published build version}"
 ```
 
-## Diagnose a component or prove reuse
+## Verify the portable and sanitizer consumers
 
-For a targeted investigation, start with a [component plan](../../docs/QA.md#select-the-work).
-Repeat with `mode=incremental` to build missing inputs or `mode=clean` to
-compare with source. These manual runs leave the snapshot unchanged.
-
-```sh
-gh workflow run build.yml --ref develop -f lane=qa-component \
-  -f host=linux-x86_64 -f component=vm -f mode=plan
-```
-
-For [reuse qualification](../../docs/QA.md#consumers-and-proof), first verify
-that remote `develop` still points to `$sha` and the push succeeded. Use the
-same `push_id` for both dispatches. Follow each returned run ID with
-`gh run watch "$run_id" --exit-status` and check its SHA and job summaries.
+Check the [local gates](../../docs/QA.md#consumers-and-proof) before
+pushing. When the push succeeds and develop still points to the same SHA,
+run both dispatches and watch the returned IDs.
 
 ```sh
-gh workflow run build.yml --ref develop -f lane=qa-reuse -f source_run="$push_id"
+gh workflow run build.yml --ref develop -f lane=qa-laptop
 gh workflow run sanitizers.yml --ref develop -f qualification=vm-only \
   -f daily_platform=both -f source_ref="$sha" -f source_run="$push_id"
 ```
 
-Require all 67 package identities, installed consumers and five fresh
-replays with zero compilations, archive builds, links and bytecode
-generations. Report copies separately. VM-only requires the attested
-suite, fresh Linux ASan/LSan and Apple ARM64 ASan results and no ordinary
-producer build. Keep wider sanitizer and release gates separate.
+Check the cache key, manifest, elapsed time and lack of producer work on
+a warm Stage 1. Require the three primary laptop jobs and both fresh VM
+sanitizer panels on Linux with leaks and Apple ARM64. Keep wider daily
+and release gates separate.
 
 ## Recover and hand back
 
@@ -139,7 +126,7 @@ confirm recovery.
 
 Keep strict replay failures open on missing or mismatched inputs. Recover
 through the normal producer and repeat on the verified SHA. Keep the last
-good snapshot and [reviewed seeds](../../docs/qa-bootstrap.md#review-a-selection).
+good snapshot and [local bootstrap tools](../../docs/qa-bootstrap.md#developer-builds).
 For selector issues run
 `gh workflow run build.yml --ref develop -f lane=base -f legacy_full_matrix=true`.
 Separate promotion or tags follow the [release rules](../../AGENTS.md#checkout-branches-and-release-status)

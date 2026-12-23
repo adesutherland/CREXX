@@ -7,13 +7,37 @@ set(CREXX_QA_FIXTURE_TREE "" CACHE PATH "Prepared ordinary bytecode donor for ru
 option(CREXX_QA_OWNERS "Prepare only the selected sanitizer owners with an installed bootstrap" OFF)
 set(CREXX_QA_PROVIDER_BYTECODE "" CACHE PATH "Verified product prefix for the sustained VM provider fixture")
 set(CREXX_QA_PROVIDER_SHA256 "")
+set(CREXX_QA_FIXTURE_HELPER "${CMAKE_CURRENT_LIST_DIR}/../tools/sanitizer_fixture_integrity.crexx")
+string(TOUPPER "${CMAKE_BUILD_TYPE}" _qa_configuration)
+set(_qa_native_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS_${_qa_configuration}} ${CMAKE_CXX_FLAGS_${_qa_configuration}}")
+if(_qa_native_flags MATCHES "-fsanitize=address")
+    set(CREXX_QA_AUDIT_NATIVE_SOURCES TRUE)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/CrexxQaPortable.cmake")
+
+# Both daily panels must identify the same four provider inputs as the
+# ordinary tree. The VM receivers also match the installed bootstrap pair.
+set(_qa_admitted_provider FALSE)
+if(CREXX_PORTABLE_BUNDLE AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(CREXX_QA_PROVIDER_BYTECODE "${CREXX_PORTABLE_BUNDLE}")
+    set(_qa_admitted_provider TRUE)
+elseif(CREXX_QA_FIXTURE_TREE AND CREXX_QA_PROVIDER_BYTECODE AND NOT CREXX_BOOTSTRAP_DIR
+        AND EXISTS "${CREXX_QA_FIXTURE_TREE}/CMakeFiles/portable-manifest.sha256")
+    file(STRINGS "${CREXX_QA_FIXTURE_TREE}/CMakeFiles/portable-manifest.sha256" _expected_manifest LIMIT_COUNT 1)
+    file(SHA256 "${CREXX_QA_PROVIDER_BYTECODE}/portable-manifest.json" _actual_manifest)
+    if(NOT _expected_manifest STREQUAL _actual_manifest)
+        message(FATAL_ERROR "Daily provider inputs differ from the admitted bundle")
+    endif()
+    set(_qa_admitted_provider TRUE)
+endif()
 if(CREXX_QA_PROVIDER_BYTECODE)
     # Only these four bytecode files participate. An unpaired product or a
     # mixture of different bootstrap/library generations uses the source rules.
     set(_qa_hashes "")
     foreach(_image library rxcexits classlib rxfnsg)
         set(_file "${CREXX_QA_PROVIDER_BYTECODE}/bin/${_image}.rxbin")
-        if(NOT CREXX_BOOTSTRAP_DIR OR NOT EXISTS "${_file}" OR IS_DIRECTORY "${_file}" OR IS_SYMLINK "${_file}")
+        if((NOT CREXX_BOOTSTRAP_DIR AND NOT _qa_admitted_provider) OR NOT EXISTS "${_file}" OR IS_DIRECTORY "${_file}" OR IS_SYMLINK "${_file}")
             break()
         endif()
         file(SIZE "${_file}" _size)
@@ -21,7 +45,7 @@ if(CREXX_QA_PROVIDER_BYTECODE)
             break()
         endif()
         file(SHA256 "${_file}" _sha)
-        if(_image MATCHES "^(library|rxcexits)$")
+        if(CREXX_BOOTSTRAP_DIR AND _image MATCHES "^(library|rxcexits)$")
             # A native-only seed has no provider pair to authenticate.
             set(_bootstrap_file "${CREXX_BOOTSTRAP_DIR}/bin/${_image}.rxbin")
             if(NOT EXISTS "${_bootstrap_file}" OR IS_DIRECTORY "${_bootstrap_file}")
@@ -41,16 +65,6 @@ if(CREXX_QA_PROVIDER_BYTECODE)
         message(STATUS "QA provider bytecode unavailable or incompatible. Using source libraries.")
         set(CREXX_QA_PROVIDER_BYTECODE "")
     endif()
-endif()
-set(CREXX_QA_FIXTURE_HELPER "${CMAKE_CURRENT_LIST_DIR}/../tools/sanitizer_fixture_integrity.crexx")
-string(TOUPPER "${CMAKE_BUILD_TYPE}" _qa_configuration)
-set(_qa_native_flags "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_C_FLAGS_${_qa_configuration}} ${CMAKE_CXX_FLAGS_${_qa_configuration}}")
-if(_qa_native_flags MATCHES "-fsanitize=address")
-    set(CREXX_QA_AUDIT_NATIVE_SOURCES TRUE)
-    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-endif()
-if(CREXX_QA_PORTABLE_DIR OR CREXX_QA_PORTABLE_SHA256)
-    include("${CMAKE_CURRENT_LIST_DIR}/CrexxQaPortable.cmake")
 endif()
 set(CREXX_QA_PREBUILT_VALIDATOR FALSE)
 set(CREXX_QA_VALIDATOR_MAIN_REL "qa-fixture-validator/sanitizer_fixture_integrity.rxbin")
@@ -206,18 +220,7 @@ function(crexx_add_fixture_command)
         list(APPEND _files "${_relative}")
     endforeach()
     set_property(GLOBAL APPEND PROPERTY CREXX_QA_FIXTURE_FILES ${_files})
-    if(CREXX_QA_PORTABLE_DIR)
-        list(GET _files 0 _portable)
-        if(_portable STREQUAL "lib/classlib/linked/main/classlib.rxbin")
-            set(_portable "bin/classlib.rxbin")
-        endif()
-        if(_portable IN_LIST CREXX_QA_PORTABLE_FILES)
-            crexx_portable_copy("${_portable}" "${FIX_OUTPUT}" ${FIX_BYPRODUCTS})
-            return()
-        endif()
-    endif()
-    # Import the exact final images, preserving private seed vs public
-    # paths. The original publication commands still own the atomic copy.
+    # Local docs and app-fast presets may use verified images from a local build.
     if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CREXX_QA_FIXTURE_TREE)
         set(_image "")
         if(_files MATCHES "^(stage0/)?bin/[^/;]+[.]rxbin$")
@@ -256,7 +259,7 @@ function(crexx_add_fixture_command)
                 list(APPEND _copies COMMAND "${CMAKE_COMMAND}" -E copy_if_different
                     "${CREXX_QA_IMPORT}/${_member}" "${CMAKE_BINARY_DIR}/${_member}")
             endforeach()
-            foreach(_root IN ITEMS . product libraries host)
+            foreach(_root IN ITEMS product)
                 set(_cached "${CREXX_QA_IMPORT}/${_root}/${_image}")
                 if(_image AND EXISTS "${_cached}")
                     set(_paired_inputs ${_inputs})
@@ -303,10 +306,13 @@ function(crexx_add_fixture_command)
     # A focused VM build consumes these sealed, self-contained images.
     # Their original link/import prerequisites belong to the donor. The
     # instrumented harnesses link their own native providers independently.
-    if(CREXX_QA_RXVM_ONLY AND CREXX_BOOTSTRAP_DIR AND
-       (FIX_OUTPUT STREQUAL "${CMAKE_BINARY_DIR}/bin/library.rxbin" OR
-        FIX_OUTPUT MATCHES "/langtools/tests/sustained-vm/(values|providers)-linked[.]rxbin$"))
-        set(FIX_DEPENDS)
+    if(CREXX_QA_RXVM_ONLY AND CREXX_BOOTSTRAP_DIR)
+        set(_tools)
+        list(REMOVE_ITEM FIX_DEPENDS rxc rxas rxlink)
+        if(FIX_OUTPUT STREQUAL "${CMAKE_BINARY_DIR}/bin/library.rxbin" OR
+            FIX_OUTPUT MATCHES "/langtools/tests/sustained-vm/(values|providers)-linked[.]rxbin$")
+            set(FIX_DEPENDS)
+        endif()
     endif()
     set(_depends ${FIX_DEPENDS} qa-fixture-identity
         "${CREXX_QA_FIXTURE_TREE}/qa-fixtures.json")
@@ -424,9 +430,6 @@ function(crexx_apply_sanitizer_failure_guards)
 endfunction()
 
 function(crexx_finalize_qa_fixtures)
-    if(CREXX_QA_PORTABLE_DIR)
-        crexx_portable_admission()
-    endif()
 
     set(_qfv_dir "${CMAKE_BINARY_DIR}/qa-fixture-validator")
     set(_qfv_contracts "${_qfv_dir}/contracts")
@@ -440,11 +443,6 @@ function(crexx_finalize_qa_fixtures)
     set(_qfv_fixtures_rxbin "${CMAKE_BINARY_DIR}/${_qfv_fixtures_rel}")
     set(_qfv_test_rxbin "${_qfv_dir}/test_sanitizer_fixture_integrity.rxbin")
     set(_qfv_fixtures_test_rxbin "${_qfv_dir}/test_qa_fixtures_rexx.rxbin")
-    set(_qfv_package_rxbin "${_qfv_dir}/qa_package.rxbin")
-    set(_qfv_exchange_rxbin "${_qfv_dir}/qa_package_exchange.rxbin")
-    set(_qfv_stage_rxbin "${_qfv_dir}/qa_stage.rxbin")
-    set(_qfv_exchange_stage_test_rxbin "${_qfv_dir}/test_qa_exchange_stage_rexx.rxbin")
-    set(_qfv_ninja_audit_rxbin "${_qfv_dir}/qa_ninja_audit.rxbin")
     set(_qfv_crexx_dev_rxbin "${_qfv_dir}/crexx_dev.rxbin")
     set(_qfv_crexx_dev_test_rxbin "${_qfv_dir}/test_crexx_dev_rexx.rxbin")
     set(_qfv_policy_rxbin "${_qfv_dir}/sanitizer_policy.rxbin")
@@ -533,7 +531,7 @@ function(crexx_finalize_qa_fixtures)
             if(NOT _qfv_vm OR NOT _qfv_lib_rxbin)
                 message(FATAL_ERROR "Cannot resolve host VM runtime for prebuilt sanitizer_fixture_integrity")
             endif()
-            add_custom_command(
+            crexx_add_tool_command(
                 OUTPUT "${_qfv_main_rxbin}" "${_qfv_common_rxbin}"
                 COMMAND "${CMAKE_COMMAND}" -E compare_files
                         "${CREXX_QA_ADMITTED_VALIDATOR_SEAL}"
@@ -570,7 +568,7 @@ function(crexx_finalize_qa_fixtures)
                 if(NOT CREXX_QA_FIXTURE_TREE)
                     set_property(GLOBAL APPEND PROPERTY CREXX_QA_FIXTURE_FILES "${_qfv_main_rel}" "${_qfv_common_rel}")
                 endif()
-                add_custom_command(
+                crexx_add_tool_command(
                     OUTPUT "${_qfv_main_rxbin}" "${_qfv_common_rxbin}"
                     BYPRODUCTS
                         "${_qfv_contracts}/rxfs.rxbin"
@@ -629,7 +627,7 @@ function(crexx_finalize_qa_fixtures)
             if(NOT CREXX_QA_FIXTURE_TREE)
                 set_property(GLOBAL APPEND PROPERTY CREXX_QA_FIXTURE_FILES "${_qfv_plan_rel}" "${_qfv_fixtures_rel}")
             endif()
-            add_custom_command(
+            crexx_add_tool_command(
                 OUTPUT "${_qfv_plan_rxbin}" "${_qfv_fixtures_rxbin}"
                 BYPRODUCTS
                     "${_qfv_dir}/qa_plan.rxas"
@@ -662,7 +660,7 @@ function(crexx_finalize_qa_fixtures)
         endif()
 
         if(BUILD_TESTING AND NOT CREXX_QA_RXVM_ONLY AND _qfv_have_compiler)
-            add_custom_command(
+            crexx_add_tool_command(
                 OUTPUT "${_qfv_test_rxbin}"
                 BYPRODUCTS
                     "${_qfv_dir}/test_sanitizer_fixture_integrity.rxas"
@@ -682,7 +680,7 @@ function(crexx_finalize_qa_fixtures)
             add_custom_target(crexx_qa_fixture_integrity_test_bin
                 DEPENDS "${_qfv_test_rxbin}" crexx_qa_fixture_integrity_bin)
 
-            add_custom_command(
+            crexx_add_tool_command(
                 OUTPUT "${_qfv_fixtures_test_rxbin}"
                 BYPRODUCTS
                     "${_qfv_dir}/test_qa_fixtures_rexx.rxas"
@@ -702,63 +700,11 @@ function(crexx_finalize_qa_fixtures)
             add_custom_target(crexx_qa_fixtures_rexx_test_bin
                 DEPENDS "${_qfv_fixtures_test_rxbin}" crexx_qa_fixtures_tool_bin)
 
-            add_custom_command(
-                OUTPUT "${_qfv_package_rxbin}" "${_qfv_exchange_rxbin}" "${_qfv_stage_rxbin}" "${_qfv_exchange_stage_test_rxbin}"
+            crexx_add_tool_command(
+                OUTPUT "${_qfv_crexx_dev_rxbin}" "${_qfv_crexx_dev_test_rxbin}"
                 BYPRODUCTS
-                    "${_qfv_dir}/qa_package.rxas"
-                    "${_qfv_dir}/qa_package_exchange.rxas"
-                    "${_qfv_dir}/qa_stage.rxas"
-                    "${_qfv_dir}/test_qa_exchange_stage_rexx.rxas"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxc}" -x --no-exe-import
-                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                        -o qa_package "${CMAKE_SOURCE_DIR}/scripts/lib/qa_package.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxas}" -o qa_package qa_package
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxc}" -x --no-exe-import
-                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                        -o qa_package_exchange "${CMAKE_SOURCE_DIR}/scripts/qa_package_exchange.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxas}" -o qa_package_exchange qa_package_exchange
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxc}" -x --no-exe-import
-                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                        -o qa_stage "${CMAKE_SOURCE_DIR}/scripts/qa_stage.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxas}" -o qa_stage qa_stage
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxc}" -x --no-exe-import
-                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                        -o test_qa_exchange_stage_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_exchange_stage_rexx.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxas}" -o test_qa_exchange_stage_rexx test_qa_exchange_stage_rexx
-                DEPENDS crexx_qa_fixtures_tool_bin
-                        "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_fixtures_rxbin}"
-                        "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
-                        ${_qfv_deps}
-                        "${CMAKE_SOURCE_DIR}/scripts/lib/qa_package.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_package_exchange.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_stage.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_exchange_stage_rexx.crexx"
-                COMMENT "Compiling Rexx QA package, hardened ORAS exchange, stage, and regression suite"
-                VERBATIM)
-            add_custom_target(crexx_qa_exchange_stage_rexx_test_bin
-                DEPENDS "${_qfv_package_rxbin}" "${_qfv_exchange_rxbin}" "${_qfv_stage_rxbin}"
-                        "${_qfv_exchange_stage_test_rxbin}" crexx_qa_fixtures_tool_bin)
-
-            add_custom_command(
-                OUTPUT "${_qfv_ninja_audit_rxbin}" "${_qfv_crexx_dev_rxbin}" "${_qfv_crexx_dev_test_rxbin}"
-                BYPRODUCTS
-                    "${_qfv_dir}/qa_ninja_audit.rxas"
                     "${_qfv_dir}/crexx_dev.rxas"
                     "${_qfv_dir}/test_crexx_dev_rexx.rxas"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxc}" -x --no-exe-import
-                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                        -o qa_ninja_audit "${CMAKE_SOURCE_DIR}/scripts/lib/qa_ninja_audit.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                        "${_qfv_rxas}" -o qa_ninja_audit qa_ninja_audit
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                         "${_qfv_rxc}" -x --no-exe-import
                         -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
@@ -771,23 +717,22 @@ function(crexx_finalize_qa_fixtures)
                         -o test_crexx_dev_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_crexx_dev_rexx.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                         "${_qfv_rxas}" -o test_crexx_dev_rexx test_crexx_dev_rexx
-                DEPENDS crexx_qa_exchange_stage_rexx_test_bin
+                DEPENDS crexx_qa_fixtures_tool_bin
                         "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_fixtures_rxbin}"
-                        "${_qfv_package_rxbin}" "${_qfv_exchange_rxbin}" "${_qfv_stage_rxbin}"
-                        "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
+
                         ${_qfv_deps}
-                        "${CMAKE_SOURCE_DIR}/scripts/lib/qa_ninja_audit.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/crexx_dev.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/tests/test_crexx_dev_rexx.crexx"
                 COMMENT "Compiling pure-Rexx crexx-dev laptop orchestrator and regression suite"
                 VERBATIM)
             add_custom_target(crexx_dev_rexx_test_bin
-                DEPENDS "${_qfv_ninja_audit_rxbin}" "${_qfv_crexx_dev_rxbin}"
-                        "${_qfv_crexx_dev_test_rxbin}" crexx_qa_exchange_stage_rexx_test_bin)
+                DEPENDS "${_qfv_crexx_dev_rxbin}"
+                        "${_qfv_crexx_dev_test_rxbin}" crexx_qa_fixtures_tool_bin)
 
-            add_custom_command(
-                OUTPUT "${_qfv_policy_rxbin}" "${_qfv_strategy_test_rxbin}"
+            crexx_add_tool_command(
+                OUTPUT "${_qfv_policy_rxbin}" "${_qfv_strategy_test_rxbin}" "${_qfv_dir}/sanitizer_ci.rxbin"
                 BYPRODUCTS
+                    "${_qfv_dir}/sanitizer_ci.rxas"
                     "${_qfv_dir}/sanitizer_policy.rxas"
                     "${_qfv_dir}/test_sanitizer_strategy_rexx.rxas"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
@@ -799,6 +744,12 @@ function(crexx_finalize_qa_fixtures)
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                         "${_qfv_rxc}" -x --no-exe-import
                         -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
+                        -o sanitizer_ci "${CMAKE_SOURCE_DIR}/tools/sanitizer_ci.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxas}" -o sanitizer_ci sanitizer_ci
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
+                        "${_qfv_rxc}" -x --no-exe-import
+                        -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
                         -o test_sanitizer_strategy_rexx "${CMAKE_SOURCE_DIR}/tools/tests/test_sanitizer_strategy_rexx.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
                         "${_qfv_rxas}" -o test_sanitizer_strategy_rexx test_sanitizer_strategy_rexx
@@ -806,6 +757,7 @@ function(crexx_finalize_qa_fixtures)
                         "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_main_rxbin}"
                         "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
                         ${_qfv_deps}
+                        "${CMAKE_SOURCE_DIR}/tools/sanitizer_ci.crexx"
                         "${CMAKE_SOURCE_DIR}/tools/sanitizer_policy.crexx"
                         "${CMAKE_SOURCE_DIR}/tools/tests/test_sanitizer_strategy_rexx.crexx"
                 COMMENT "Compiling pure-Rexx sanitizer strategy contract suite"
@@ -813,40 +765,24 @@ function(crexx_finalize_qa_fixtures)
             add_custom_target(crexx_qa_sanitizer_strategy_test_bin
                 DEPENDS "${_qfv_policy_rxbin}" "${_qfv_strategy_test_rxbin}" crexx_qa_fixtures_tool_bin)
 
-            add_custom_command(
-                OUTPUT "${_qfv_dir}/qa_forge.rxbin"
-                       "${_qfv_dir}/qa_portable.rxbin"
+            crexx_add_tool_command(
+                OUTPUT "${_qfv_dir}/qa_portable.rxbin"
                        "${_qfv_dir}/ci_matrix.rxbin"
-                       "${_qfv_dir}/qa_actions.rxbin"
-                       "${_qfv_dir}/qa_audit_inputs.rxbin"
-                       "${_qfv_dir}/qa_preflight.rxbin"
                        "${_qfv_dir}/qa_vm_suite.rxbin"
                        "${_qfv_dir}/qa_vm_bundle.rxbin"
                        "${_qfv_dir}/qa_owner_asan.rxbin"
                        "${_qfv_wave2a_test_rxbin}"
                 BYPRODUCTS
-                    "${_qfv_dir}/qa_forge.rxas"
                     "${_qfv_dir}/qa_portable.rxas"
                     "${_qfv_dir}/ci_matrix.rxas"
-                    "${_qfv_dir}/qa_actions.rxas"
-                    "${_qfv_dir}/qa_audit_inputs.rxas"
-                    "${_qfv_dir}/qa_preflight.rxas"
                     "${_qfv_dir}/qa_vm_suite.rxas"
                     "${_qfv_dir}/qa_vm_bundle.rxas"
                     "${_qfv_dir}/qa_owner_asan.rxas"
                     "${_qfv_dir}/test_qa_wave2a_rexx.rxas"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_forge "${CMAKE_SOURCE_DIR}/scripts/qa_forge.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_forge qa_forge
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_portable "${CMAKE_SOURCE_DIR}/scripts/qa_portable.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_portable qa_portable
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o ci_matrix "${CMAKE_SOURCE_DIR}/scripts/ci_matrix.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o ci_matrix ci_matrix
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_actions "${CMAKE_SOURCE_DIR}/scripts/qa_actions.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_actions qa_actions
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_audit_inputs "${CMAKE_SOURCE_DIR}/scripts/qa_audit_inputs.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_audit_inputs qa_audit_inputs
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_preflight "${CMAKE_SOURCE_DIR}/scripts/qa_preflight.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_preflight qa_preflight
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_vm_suite "${CMAKE_SOURCE_DIR}/scripts/qa_vm_suite.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_vm_suite qa_vm_suite
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_vm_bundle "${CMAKE_SOURCE_DIR}/scripts/qa_vm_bundle.crexx"
@@ -855,35 +791,29 @@ function(crexx_finalize_qa_fixtures)
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_owner_asan qa_owner_asan
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o test_qa_wave2a_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2a_rexx.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o test_qa_wave2a_rexx test_qa_wave2a_rexx
-                DEPENDS crexx_qa_sanitizer_strategy_test_bin crexx_qa_exchange_stage_rexx_test_bin
+                DEPENDS crexx_qa_sanitizer_strategy_test_bin crexx_qa_fixtures_tool_bin
                         "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_fixtures_rxbin}"
-                        "${_qfv_package_rxbin}" "${_qfv_main_rxbin}" "${_qfv_policy_rxbin}"
+                        "${_qfv_main_rxbin}" "${_qfv_policy_rxbin}"
                         "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
                         ${_qfv_deps}
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_forge.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_portable.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/ci_matrix.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_actions.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_audit_inputs.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_preflight.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_vm_suite.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_vm_bundle.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_owner_asan.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2a_rexx.crexx"
-                COMMENT "Compiling pure-Rexx Wave 2A replay, preflight, portable, VM-suite, and owner-ASan suite"
+                COMMENT "Compiling pure-Rexx selection, portable, VM-suite, and owner-ASan suite"
                 VERBATIM)
             add_custom_target(crexx_qa_wave2a_rexx_test_bin
-                DEPENDS "${_qfv_wave2a_test_rxbin}" crexx_qa_sanitizer_strategy_test_bin crexx_qa_exchange_stage_rexx_test_bin)
+                DEPENDS "${_qfv_wave2a_test_rxbin}" crexx_qa_sanitizer_strategy_test_bin crexx_qa_fixtures_tool_bin)
             if(TARGET crexx-import-image)
                 add_dependencies(crexx_qa_wave2a_rexx_test_bin crexx-import-image)
             endif()
 
-            add_custom_command(
+            crexx_add_tool_command(
                 OUTPUT "${_qfv_dir}/publish_snapshot.rxbin"
-                       "${_qfv_dir}/qa_seed.rxbin"
                        "${_qfv_dir}/qa_generation_inputs.rxbin"
                        "${_qfv_dir}/qa_generations.rxbin"
-                       "${_qfv_dir}/qa_retention.rxbin"
                        "${_qfv_dir}/steward.rxbin"
                        "${_qfv_dir}/release_archive.rxbin"
                        "${_qfv_dir}/release_consumer.rxbin"
@@ -891,6 +821,8 @@ function(crexx_finalize_qa_fixtures)
                        "${_qfv_dir}/package_core_release.rxbin"
                        "${_qfv_dir}/package_sdk_release.rxbin"
                        "${_qfv_dir}/qa_workspace.rxbin"
+                       "${_qfv_dir}/qa_installed.rxbin"
+                       "${_qfv_dir}/test_cleanup_contracts.rxbin"
                        "${_qfv_dir}/check_source_hygiene.rxbin"
                        "${_qfv_dir}/check_missingdeps.rxbin"
                        "${_qfv_dir}/llama_package.rxbin"
@@ -906,10 +838,8 @@ function(crexx_finalize_qa_fixtures)
                        "${_qfv_wave2b_test_rxbin}"
                 BYPRODUCTS
                     "${_qfv_dir}/publish_snapshot.rxas"
-                    "${_qfv_dir}/qa_seed.rxas"
                     "${_qfv_dir}/qa_generation_inputs.rxas"
                     "${_qfv_dir}/qa_generations.rxas"
-                    "${_qfv_dir}/qa_retention.rxas"
                     "${_qfv_dir}/steward.rxas"
                     "${_qfv_dir}/release_archive.rxas"
                     "${_qfv_dir}/release_consumer.rxas"
@@ -917,6 +847,8 @@ function(crexx_finalize_qa_fixtures)
                     "${_qfv_dir}/package_core_release.rxas"
                     "${_qfv_dir}/package_sdk_release.rxas"
                     "${_qfv_dir}/qa_workspace.rxas"
+                    "${_qfv_dir}/qa_installed.rxas"
+                    "${_qfv_dir}/test_cleanup_contracts.rxas"
                     "${_qfv_dir}/check_source_hygiene.rxas"
                     "${_qfv_dir}/check_missingdeps.rxas"
                     "${_qfv_dir}/llama_package.rxas"
@@ -932,14 +864,10 @@ function(crexx_finalize_qa_fixtures)
                     "${_qfv_dir}/test_qa_wave2b_rexx.rxas"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o publish_snapshot "${CMAKE_SOURCE_DIR}/scripts/publish_snapshot.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o publish_snapshot publish_snapshot
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_seed "${CMAKE_SOURCE_DIR}/scripts/qa_seed.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_seed qa_seed
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_generation_inputs "${CMAKE_SOURCE_DIR}/scripts/qa_generation_inputs.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_generation_inputs qa_generation_inputs
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_generations "${CMAKE_SOURCE_DIR}/scripts/qa_generations.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_generations qa_generations
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_retention "${CMAKE_SOURCE_DIR}/scripts/qa_retention.crexx"
-                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_retention qa_retention
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o steward "${CMAKE_SOURCE_DIR}/scripts/steward.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o steward steward
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o release_archive "${CMAKE_SOURCE_DIR}/scripts/release_archive.crexx"
@@ -956,6 +884,10 @@ function(crexx_finalize_qa_fixtures)
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_workspace qa_workspace
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o check_source_hygiene "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o check_source_hygiene check_source_hygiene
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_installed "${CMAKE_SOURCE_DIR}/scripts/qa_installed.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_installed qa_installed
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o test_cleanup_contracts "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o test_cleanup_contracts test_cleanup_contracts
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o check_missingdeps "${CMAKE_SOURCE_DIR}/tools/build-system/audit/check_missingdeps.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o check_missingdeps check_missingdeps
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o llama_package "${CMAKE_SOURCE_DIR}/scripts/llama_package.crexx"
@@ -980,16 +912,13 @@ function(crexx_finalize_qa_fixtures)
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o build_netrexx build_netrexx
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o test_qa_wave2b_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2b_rexx.crexx"
                 COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o test_qa_wave2b_rexx test_qa_wave2b_rexx
-                DEPENDS crexx_qa_wave2a_rexx_test_bin crexx_qa_exchange_stage_rexx_test_bin
-                        "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_package_rxbin}" "${_qfv_stage_rxbin}"
-                        "${_qfv_dir}/qa_preflight.rxbin"
+                DEPENDS crexx_qa_wave2a_rexx_test_bin crexx_qa_fixtures_tool_bin
+                        "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}"
                         "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
                         ${_qfv_deps}
                         "${CMAKE_SOURCE_DIR}/scripts/publish_snapshot.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_seed.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_generation_inputs.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/qa_generations.crexx"
-                        "${CMAKE_SOURCE_DIR}/scripts/qa_retention.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/steward.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/release_archive.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/release_consumer.crexx"
@@ -997,6 +926,8 @@ function(crexx_finalize_qa_fixtures)
                         "${CMAKE_SOURCE_DIR}/scripts/package_core_release.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/package_sdk_release.crexx"
                         "${CMAKE_SOURCE_DIR}/tools/qa_workspace.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/qa_installed.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx"
                         "${CMAKE_SOURCE_DIR}/tools/build-system/audit/check_missingdeps.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/llama_package.crexx"
@@ -1010,76 +941,22 @@ function(crexx_finalize_qa_fixtures)
                         "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_classic.crexx"
                         "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_netrexx.crexx"
                         "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2b_rexx.crexx"
-                COMMENT "Compiling pure-Rexx Wave 2B publication, retention, packaging, signing, and CSV contract suite"
+                COMMENT "Compiling pure-Rexx Wave 2B publication, packaging, signing, and CSV contract suite"
                 VERBATIM)
             add_custom_target(crexx_qa_wave2b_rexx_test_bin
-                DEPENDS "${_qfv_wave2b_test_rxbin}" crexx_qa_wave2a_rexx_test_bin crexx_qa_exchange_stage_rexx_test_bin)
+                DEPENDS "${_qfv_wave2b_test_rxbin}" crexx_qa_wave2a_rexx_test_bin crexx_qa_fixtures_tool_bin)
 
-            set(_qfv_rxcpack "")
-            set(_qfv_rxcpack_dep "")
-            if(CREXX_BOOTSTRAP_DIR AND TARGET crexx-host-rxcpack)
-                set(_qfv_rxcpack "$<TARGET_FILE:crexx-host-rxcpack>")
-                set(_qfv_rxcpack_dep crexx-host-rxcpack)
-            elseif(TARGET rxcpack)
-                set(_qfv_rxcpack "$<TARGET_FILE:rxcpack>")
-                set(_qfv_rxcpack_dep rxcpack)
-            endif()
-            if(_qfv_rxcpack AND TARGET rxbvml AND TARGET rxpashim AND TARGET fs_static)
-                set(_qfv_mock_oras_c "${_qfv_dir}/mock_oras_pack.c")
-                set(_qfv_mock_gh_c "${_qfv_dir}/mock_gh_pack.c")
-                add_custom_command(
-                    OUTPUT "${_qfv_mock_oras_c}" "${_qfv_mock_gh_c}"
-                    BYPRODUCTS
-                        "${_qfv_dir}/qfv_lib.rxbin"
-                        "${_qfv_dir}/mock_oras.rxas"
-                        "${_qfv_dir}/mock_oras.rxbin"
-                        "${_qfv_dir}/mock_gh.rxas"
-                        "${_qfv_dir}/mock_gh.rxbin"
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                            "${_qfv_lib_rxbin}" "${_qfv_dir}/qfv_lib.rxbin"
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxc}" -x --no-exe-import
-                            -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                            -o mock_oras "${CMAKE_SOURCE_DIR}/scripts/tests/mock_oras.crexx"
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxas}" -o mock_oras mock_oras
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxcpack}" -o mock_oras_pack mock_oras qa_common qfv_lib
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxc}" -x --no-exe-import
-                            -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}"
-                            -o mock_gh "${CMAKE_SOURCE_DIR}/scripts/tests/mock_gh.crexx"
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxas}" -o mock_gh mock_gh
-                    COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}"
-                            "${_qfv_rxcpack}" -o mock_gh_pack mock_gh qa_common qfv_lib
-                    DEPENDS crexx_qa_fixture_integrity_bin
-                            "${_qfv_common_rxbin}"
-                            "${_qfv_contracts}/rxfs.rxbin"
-                            "${_qfv_lib_rxbin}"
-                            ${_qfv_deps} ${_qfv_rxcpack_dep}
-                            "${CMAKE_SOURCE_DIR}/scripts/tests/mock_oras.crexx"
-                            "${CMAKE_SOURCE_DIR}/scripts/tests/mock_gh.crexx"
-                    COMMENT "Packing pure-Rexx mock oras and gh test helper executables"
-                    VERBATIM)
-                set_source_files_properties("${_qfv_mock_oras_c}" "${_qfv_mock_gh_c}" PROPERTIES GENERATED TRUE)
-                add_executable(crexx_qa_mock_oras "${_qfv_mock_oras_c}")
-                set_target_properties(crexx_qa_mock_oras PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_qfv_dir}")
-                configure_linker_for_static_lib(crexx_qa_mock_oras fs)
-                target_link_libraries(crexx_qa_mock_oras rxbvml rxpashim)
-                add_dependencies(crexx_qa_mock_oras fs fs_static)
-
-                add_executable(crexx_qa_mock_gh "${_qfv_mock_gh_c}")
-                set_target_properties(crexx_qa_mock_gh PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_qfv_dir}")
-                configure_linker_for_static_lib(crexx_qa_mock_gh fs)
-                target_link_libraries(crexx_qa_mock_gh rxbvml rxpashim)
-                add_dependencies(crexx_qa_mock_gh fs fs_static)
-
-                add_dependencies(crexx_qa_exchange_stage_rexx_test_bin crexx_qa_mock_oras crexx_qa_mock_gh)
-            endif()
         endif()
     endif()
 
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CREXX_PORTABLE_BUNDLE AND NOT CREXX_QA_FIXTURE_TREE)
+        get_property(_portable GLOBAL PROPERTY CREXX_PORTABLE_OUTPUTS)
+        list(REMOVE_DUPLICATES _portable)
+        list(SORT _portable)
+        string(JOIN "\n" _paths ${_portable})
+        crexx_portable_contract(_contract)
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/portable-outputs.txt" CONTENT "${_contract}${_paths}\n")
+    endif()
     get_property(_files GLOBAL PROPERTY CREXX_QA_FIXTURE_FILES)
     list(REMOVE_DUPLICATES _files)
     list(SORT _files)
@@ -1340,40 +1217,6 @@ function(crexx_finalize_qa_fixtures)
                 CREXX_PREP_TARGETS "crexx_qa_fixtures_rexx_test_bin"
                 RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx")
         endif()
-        if(TARGET crexx_qa_exchange_stage_rexx_test_bin)
-            set(_qfv_exstage_prep "crexx_qa_exchange_stage_rexx_test_bin")
-            set(_qfv_mock_args)
-            if(TARGET crexx_qa_mock_oras AND TARGET crexx_qa_mock_gh)
-                list(APPEND _qfv_exstage_prep crexx_qa_mock_oras crexx_qa_mock_gh)
-                set(_qfv_mock_args "$<TARGET_FILE:crexx_qa_mock_oras>" "$<TARGET_FILE:crexx_qa_mock_gh>")
-            endif()
-            foreach(_qa_tier_prep IN ITEMS qa-prep-essential qa-prep-smoke qa-prep-nightly qa-prep-comprehensive)
-                if(TARGET ${_qa_tier_prep})
-                    add_dependencies(${_qa_tier_prep} ${_qfv_exstage_prep})
-                endif()
-            endforeach()
-            add_test(NAME qa_exchange_stage_rexx
-                COMMAND "${_qfv_vm}" --no-autoload
-                    "${_qfv_exchange_stage_test_rxbin}"
-                    "${_qfv_common_rxbin}"
-                    "${_qfv_plan_rxbin}"
-                    "${_qfv_fixtures_rxbin}"
-                    "${_qfv_package_rxbin}"
-                    "${_qfv_exchange_rxbin}"
-                    "${_qfv_stage_rxbin}"
-                    "${_qfv_lib_rxbin}"
-                    "${_qfv_fs_plugin}"
-                    "${_qfv_hash_plugin}"
-                    -a "${_qfv_vm}" "${_qfv_exchange_rxbin}" "${_qfv_common_rxbin}"
-                       "${_qfv_plan_rxbin}" "${_qfv_package_rxbin}" "${_qfv_lib_rxbin}"
-                       "${_qfv_fs_plugin}" "${_qfv_hash_plugin}"
-                       ${_qfv_mock_args})
-            set_tests_properties(qa_exchange_stage_rexx PROPERTIES
-                PASS_REGULAR_EXPRESSION "QA_EXCHANGE_STAGE_REXX_TEST[|]PASS"
-                FIXTURES_REQUIRED qa-fixture-integrity
-                CREXX_PREP_TARGETS "${_qfv_exstage_prep}"
-                RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx")
-        endif()
         if(TARGET crexx_dev_rexx_test_bin)
             foreach(_qa_tier_prep IN ITEMS qa-prep-essential qa-prep-smoke qa-prep-nightly qa-prep-comprehensive)
                 if(TARGET ${_qa_tier_prep})
@@ -1383,14 +1226,12 @@ function(crexx_finalize_qa_fixtures)
             add_test(NAME crexx_dev_rexx
                 COMMAND "${_qfv_vm}" --no-autoload
                     "${_qfv_crexx_dev_test_rxbin}"
-                    "${_qfv_ninja_audit_rxbin}"
                     "${_qfv_common_rxbin}"
                     "${_qfv_lib_rxbin}"
                     "${_qfv_fs_plugin}"
                     "${_qfv_hash_plugin}"
                     -a "${CMAKE_SOURCE_DIR}" "${_qfv_vm}" "${_qfv_crexx_dev_rxbin}"
-                       "${_qfv_ninja_audit_rxbin}" "${_qfv_stage_rxbin}" "${_qfv_exchange_rxbin}"
-                       "${_qfv_package_rxbin}" "${_qfv_fixtures_rxbin}" "${_qfv_plan_rxbin}"
+                       "${_qfv_fixtures_rxbin}" "${_qfv_plan_rxbin}"
                        "${_qfv_common_rxbin}" "${_qfv_lib_rxbin}" "${_qfv_fs_plugin}" "${_qfv_hash_plugin}")
             set_tests_properties(crexx_dev_rexx PROPERTIES
                 PASS_REGULAR_EXPRESSION "CREXX_DEV_REXX_TEST[|]PASS"
@@ -1404,6 +1245,12 @@ function(crexx_finalize_qa_fixtures)
                     add_dependencies(${_qa_tier_prep} crexx_qa_wave2a_rexx_test_bin)
                 endif()
             endforeach()
+            if(CREXX_PORTABLE_BUNDLE)
+                add_dependencies(crexx_qa_wave2a_rexx_test_bin rxbvm fs _hash rxpa-contract llrxascataloggen)
+                if(TARGET rxtvm)
+                    add_dependencies(crexx_qa_wave2a_rexx_test_bin rxtvm)
+                endif()
+            endif()
             add_test(NAME qa_wave2a_rexx
                 COMMAND "${_qfv_vm}" --no-autoload
                     "${_qfv_wave2a_test_rxbin}"
@@ -1412,20 +1259,15 @@ function(crexx_finalize_qa_fixtures)
                     "${_qfv_main_rxbin}"
                     "${_qfv_dir}/qa_vm_bundle.rxbin"
                     "${_qfv_dir}/qa_vm_suite.rxbin"
-                    "${_qfv_dir}/qa_preflight.rxbin"
-                    "${_qfv_dir}/qa_audit_inputs.rxbin"
-                    "${_qfv_dir}/qa_actions.rxbin"
                     "${_qfv_dir}/ci_matrix.rxbin"
                     "${_qfv_dir}/qa_portable.rxbin"
-                    "${_qfv_dir}/qa_forge.rxbin"
-                    "${_qfv_package_rxbin}"
                     "${_qfv_fixtures_rxbin}"
                     "${_qfv_plan_rxbin}"
                     "${_qfv_common_rxbin}"
                     "${_qfv_lib_rxbin}"
                     "${_qfv_fs_plugin}"
                     "${_qfv_hash_plugin}"
-                    -a "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}")
+                    -a "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${CREXX_PORTABLE_BUNDLE}")
             set_tests_properties(qa_wave2a_rexx PROPERTIES
                 PASS_REGULAR_EXPRESSION "QA_WAVE2A_REXX_TEST[|]PASS"
                 FIXTURES_REQUIRED qa-fixture-integrity
@@ -1460,16 +1302,11 @@ function(crexx_finalize_qa_fixtures)
                     "${_qfv_dir}/release_consumer.rxbin"
                     "${_qfv_dir}/release_archive.rxbin"
                     "${_qfv_dir}/steward.rxbin"
-                    "${_qfv_dir}/qa_retention.rxbin"
                     "${_qfv_dir}/qa_generations.rxbin"
                     "${_qfv_dir}/qa_generation_inputs.rxbin"
-                    "${_qfv_dir}/qa_seed.rxbin"
                     "${_qfv_dir}/publish_snapshot.rxbin"
-                    "${_qfv_dir}/qa_preflight.rxbin"
-                    "${_qfv_dir}/qa_audit_inputs.rxbin"
-                    "${_qfv_dir}/qa_actions.rxbin"
-                    "${_qfv_stage_rxbin}"
-                    "${_qfv_package_rxbin}"
+
+
                     "${_qfv_fixtures_rxbin}"
                     "${_qfv_plan_rxbin}"
                     "${_qfv_common_rxbin}"

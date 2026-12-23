@@ -1964,7 +1964,7 @@ crexx_add_vm_test(NAME rxassignalpushpopmarkertests PREP_TARGETS run_tests_signa
 
 crexx_add_rxas_vm_binary(tests_signal_branch_value "signal branch with bound value")
 crexx_add_rxas_vm_binary(tests_signal_delivery "signal event publication and payload COPY")
-crexx_add_tool_command(OUTPUT tests_signal_delivery-linked.rxbin
+crexx_add_fixture_command(OUTPUT tests_signal_delivery-linked.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_signal_delivery-linked.rxbin
                 tests_signal_delivery.rxbin
         DEPENDS tests_signal_delivery.rxbin rxlink
@@ -2741,7 +2741,7 @@ set_tests_properties(retired_native_payload PROPERTIES TIMEOUT 0
         PASS_REGULAR_EXPRESSION "RETIRED_NATIVE_PAYLOAD[|]failures=0"
         CREXX_PREP_TARGETS test_retired_native_payload)
 
-crexx_add_tool_command(OUTPUT tests_return_retirement.rxbin
+crexx_add_fixture_command(OUTPUT tests_return_retirement.rxbin
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_return_retirement.rxas
             ${CMAKE_CURRENT_BINARY_DIR}/tests_return_retirement.rxas
@@ -2892,7 +2892,7 @@ include(tests/vm_reaper.cmake)
 crexx_fixture_exit_imports(vm_fixture_exits _vm_exit_root _vm_exit_deps)
 
 # Re-entrancy Test
-crexx_add_tool_command(
+crexx_add_fixture_command(
         OUTPUT test_reentrancy.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_reentrancy ${CMAKE_CURRENT_SOURCE_DIR}/tests/rexx/test_reentrancy.crexx
         COMMAND $<TARGET_FILE:rxas> test_reentrancy
@@ -2912,7 +2912,7 @@ add_test(NAME reentrancy_check COMMAND test_reentrancy WORKING_DIRECTORY ${CMAKE
 # RCC-3: declarative module initializers. Compile the source surface, preserve
 # per-module metadata through rxlink, and retain an RXAS-only cycle fixture so
 # cycle rejection does not depend on source-level circular imports.
-crexx_add_tool_command(
+crexx_add_fixture_command(
         OUTPUT test_initializer_dependency.rxbin
                test_initializer_root.rxbin
                test_initializer_late.rxbin
@@ -3059,7 +3059,7 @@ endif()
 
 # PERF3-13 E4a/E4b: retain independent loads as the correctness control, then
 # prove runtime-owned immutable generations with worker-owned overlays.
-crexx_add_tool_command(
+crexx_add_fixture_command(
         OUTPUT test_program_generation_control.rxbin
                test_program_generation_late.rxbin
         COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_vm_exit_root}" -o test_program_generation_control

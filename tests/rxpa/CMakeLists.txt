@@ -82,13 +82,22 @@ foreach(mode IN ITEMS opt noopt)
 endforeach()
 add_custom_target(rxparse_cursor_artifacts DEPENDS ${_parse_cursor_artifacts})
 set(_parse_core "${CMAKE_CURRENT_BINARY_DIR}/parse_cursor_core")
-crexx_add_tool_command(OUTPUT "${_parse_core}.rxbin"
-    BYPRODUCTS "${_parse_core}.rxas"
-    COMMAND $<TARGET_FILE:rxc> --no-exe-import -x -o "${_parse_core}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/parse_cursor_core.crexx"
-    COMMAND $<TARGET_FILE:rxas> -n -o "${_parse_core}" "${_parse_core}"
-    DEPENDS rxc rxas "${CMAKE_CURRENT_SOURCE_DIR}/parse_cursor_core.crexx"
-    VERBATIM)
+# Dispatch profiling uses the authenticated bootstrap alone. The LLVM
+# panel takes this same program through the ordinary fixture seal.
+if(CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND EXISTS "${CREXX_BOOTSTRAP_DIR}/bin/parse_cursor_core.rxbin")
+    add_custom_command(OUTPUT "${_parse_core}.rxbin"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CREXX_BOOTSTRAP_DIR}/bin/parse_cursor_core.rxbin" "${_parse_core}.rxbin"
+        DEPENDS "${CREXX_BOOTSTRAP_DIR}/bin/parse_cursor_core.rxbin" VERBATIM)
+else()
+    crexx_add_fixture_command(OUTPUT "${_parse_core}.rxbin"
+        BYPRODUCTS "${_parse_core}.rxas"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -x -o "${_parse_core}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/parse_cursor_core.crexx"
+        COMMAND $<TARGET_FILE:rxas> -n -o "${_parse_core}" "${_parse_core}"
+        DEPENDS rxc rxas "${CMAKE_CURRENT_SOURCE_DIR}/parse_cursor_core.crexx"
+        VERBATIM)
+endif()
 add_custom_target(rxparse_cursor_core_artifact DEPENDS "${_parse_core}.rxbin")
 
 # Private host-failure injection compiles the actual binding source; no public

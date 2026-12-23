@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       qualification:
-        description: Daily memory suite, VM-only prepared package proof, owner-only PR memory check, or explicit full coverage
+        description: Daily memory suite, VM-only portable proof, owner-only PR memory check, or explicit full coverage
         type: choice
         options: [daily, vm-only, owner-only, full, candidate, normalization-linux, services-linux, continuation-linux, identity-linux]
         default: daily
@@ -17,7 +17,7 @@ on:
         type: string
         default: ''
       source_run:
-        description: Optional successful develop push run ID for VM-only or owner-only package selection
+        description: Optional Build CREXX push run ID for this revision’s portable bundle
         type: string
         default: ''
       daily_platform:
@@ -80,6 +80,7 @@ jobs:
     outputs:
       target_sha: ${{ steps.decision.outputs.target_sha }}
       profile: ${{ steps.decision.outputs.profile }}
+      portable_key: ${{ steps.decision.outputs.portable_key }}
       matrix: ${{ steps.decision.outputs.matrix }}
     steps:
       - name: Resolve source
@@ -119,6 +120,8 @@ jobs:
             sudo apt-get update && sudo apt-get install -y cmake ninja-build
           fi
           bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx matrix
+          key=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx key)
+          echo "portable_key=$key" >> "$GITHUB_OUTPUT"
 
   sanitizer:
     name: ${{ matrix.name }}
@@ -128,8 +131,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      packages: read
-      attestations: read
     env:
       CREXX_QA_AFFECTED_TESTS: '[]'
       CREXX_QA_PROFILE: ${{ matrix.platform == 'macos' && 'macos-arm64' || 'linux-x86_64' }}
@@ -142,11 +143,14 @@ jobs:
           submodules: recursive
           ref: ${{ needs.assurance-gate.outputs.target_sha }}
 
-      - uses: ./.github/actions/qa-source-run
-        if: matrix.profile == 'vm-only' && inputs.source_run != ''
+      - uses: hendrikmuhs/ccache-action@v1.2
         with:
-          run: ${{ inputs.source_run }}
-          token: ${{ github.token }}
+          key: asan-${{ matrix.platform }}
+      - name: Use the native compiler cache
+        shell: bash
+        run: |
+          echo CMAKE_C_COMPILER_LAUNCHER=ccache >> "$GITHUB_ENV"
+          echo CMAKE_CXX_COMPILER_LAUNCHER=ccache >> "$GITHUB_ENV"
 
       - name: Install the production LLVM for Linux daily qualification
         if: matrix.platform == 'linux' && matrix.profile != 'full'
@@ -165,13 +169,33 @@ jobs:
           fi
           echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
 
-      - name: Restore compatible VM producers, libraries and sealed images
-        id: packages
-        if: matrix.profile != 'full' && inputs.qualification != 'candidate'
-        uses: ./.github/actions/qa-prepare
+      - name: Locate the exact Stage 1 artifact independently of downstream jobs
+        id: source
+        if: matrix.profile != 'full'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$SOURCE_RUN"
+          if [ -z "$run" ]; then
+            run=$(gh api "$api/workflows/build.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].id // empty')
+          fi
+          [[ $run =~ ^[0-9]+$ ]]
+          gh api "$api/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_repository.full_name == $repo and .event == "push" and
+            .path == ".github/workflows/build.yml" and (.head_branch == "develop" or .head_branch == "master" or (.head_branch | startswith("v")))'
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: matrix.profile != 'full'
         with:
-          profile: ${{ env.CREXX_QA_PROFILE }}
-          token: ${{ github.token }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
 
       - name: Configure matching ordinary and instrumented inputs
         id: configure
@@ -180,8 +204,6 @@ jobs:
           QA_PROFILE: ${{ matrix.profile }}
           QA_PLATFORM: ${{ matrix.platform }}
           QA_QUALIFICATION: ${{ inputs.qualification }}
-          QA_IMPORT: ${{ steps.packages.outputs.path }}
-          QA_DIGESTS: ${{ steps.packages.outputs.digests }}
           QA_CONTINUATION_REGEX: ${{ inputs.runtime_regex }}
           QA_EXPECTED_NATIVE_KEY: ${{ inputs.expected_native_key }}
           QA_EXPECTED_TESTS: ${{ inputs.expected_tests }}
@@ -201,45 +223,23 @@ jobs:
           fi
           configure=(cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}")
           if [ "$QA_PROFILE" != full ]; then
-            if [ -n "${QA_IMPORT:-}" ]; then
-              # A bootstrap seed lacks the finished assembler and linker.
-              if [ -d "$QA_IMPORT/host" ]; then QA_BOOTSTRAP=$QA_IMPORT/host; fi
-              if [ -d "$QA_IMPORT/product" ]; then QA_PRODUCT=$QA_IMPORT/product
-              elif [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
-            fi
-            if [ "$QA_PROFILE" = vm-only ]; then
-              bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx packages
-              test -d "$QA_IMPORT/host" && test -d "$QA_IMPORT/product" && test -d "$QA_IMPORT/fixtures" || exit 1
-            fi
-            donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
-            packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
-            # Both Debug trees can run the ordinary scanner generators. VM-only
-            # consumes sealed bytecode and never needs lemon or re2c.
-            generators=
-            if [ "$QA_PROFILE" = daily ] && [ -n "${QA_IMPORT:-}" ] && [ -f "$QA_IMPORT/dependencies/bin/lempar.c" ]; then
-              generators=$QA_IMPORT
-              packages+=("-DCREXX_QA_IMPORT=$generators")
-            fi
-            if { [ -n "${QA_BOOTSTRAP:-}" ] || [ -n "$generators" ]; } && "${donor[@]}" "${packages[@]}"; then
-              configure+=("${packages[@]}")
-              if [ -n "${QA_DIGESTS:-}" ]; then
-                echo "CREXX_QA_PACKAGE_DIGESTS=$QA_DIGESTS" >> "$GITHUB_ENV"
-              fi
-              if [ -n "${QA_BOOTSTRAP:-}" ] && [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/fixtures" ]; then
-                echo "QA_VM_FIXTURES=$QA_IMPORT/fixtures" >> "$GITHUB_ENV"
-              fi
-            else
-              if [ "$QA_PROFILE" = vm-only ]; then exit 1; fi
-              # A rejected package must leave no partial CMake cache in the fallback.
-              "${donor[@]}" --fresh
-            fi
+            bundle="$RUNNER_TEMP/portable"
+            export CREXX_PORTABLE_KEY="${{ needs.assurance-gate.outputs.portable_key }}"
+            cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" \
+              -DFETCHCONTENT_UPDATES_DISCONNECTED=ON "-DCREXX_PORTABLE_BUNDLE=$bundle"
+            cmake --build "$RUNNER_TEMP/ordinary" --target qa-vm-host --parallel 4
+            {
+              echo "CREXX_PORTABLE_ROOT=$bundle"
+              echo "CREXX_PORTABLE_RUNTIME=$RUNNER_TEMP/ordinary"
+              echo "CREXX_PORTABLE_MANIFEST=$(cat "$RUNNER_TEMP/ordinary/CMakeFiles/portable-manifest.sha256")"
+            } >> "$GITHUB_ENV"
             if [ "$QA_PROFILE" = vm-only ]; then
               echo 'profile=vm-only' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
             configure+=("-DDSLSH_LOCAL_DIR=$dependency")
-            configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary")
+            configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary" "-DCREXX_QA_PROVIDER_BYTECODE=$bundle")
           fi
           native=(-DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
@@ -283,12 +283,6 @@ jobs:
           path: .ci-assurance/${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}.json
           key: crexx-sanitizer-v3-${{ matrix.platform }}-${{ steps.identity.outputs.cache_scope }}-${{ steps.identity.outputs.key }}
 
-      - uses: ./.github/actions/qa-vm-restore
-        id: suite
-        if: matrix.profile != 'full' && steps.qualified.outputs.cache-hit != 'true'
-        with:
-          token: ${{ github.token }}
-
       - name: Exercise public dispatch and LLVM on both VM engines
         if: matrix.profile != 'full' && steps.qualified.outputs.cache-hit != 'true'
         shell: bash
@@ -296,16 +290,12 @@ jobs:
           QA_PROFILE: ${{ steps.configure.outputs.profile }}
         run: |
           set -euo pipefail
-          digest="${{ steps.suite.outputs.digest }}"
-          command=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm
-            --build-jobs 4 --test-jobs 8 --no-live-tail)
-          if [ -n "${QA_VM_FIXTURES:-}" ]; then command+=(--vm-fixtures "$QA_VM_FIXTURES"); fi
-          if [ -n "$digest" ]; then command+=(--vm-suite "$RUNNER_TEMP/qa-vm-bundle/suite" --vm-suite-digest "$digest"); fi
-          if [ "${QA_PROFILE:-}" = vm-only ]; then
-            test -n "$digest" || { echo 'Missing qualified VM suite'; exit 1; }
-            command+=(--require-vm-packages)
-          fi
-          "${command[@]}"
+          digest=$(jq -er '.digest' "$CREXX_PORTABLE_ROOT/vm/receipt.json")
+          leaks=on
+          if [ "$RUNNER_OS" = macOS ]; then leaks=off; fi
+          tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm \
+            --vm-suite "$CREXX_PORTABLE_ROOT/vm/suite" --vm-suite-digest "$digest" \
+            --leaks "$leaks" --build-leaks "$leaks" --build-jobs 4 --test-jobs 8 --no-live-tail
 
       - name: Prepare and seal ordinary fixtures
         if: steps.configure.outputs.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
@@ -588,12 +578,6 @@ jobs:
             echo "component_count=$comp"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/qa-source-run
-        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true' && inputs.source_run != ''
-        with:
-          run: ${{ inputs.source_run }}
-          token: ${{ github.token }}
-
       - name: Install production LLVM on Linux
         if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true' && matrix.platform == 'linux'
         shell: bash
@@ -610,79 +594,30 @@ jobs:
           fi
           echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
 
-      - name: Restore normal uninstrumented producers and sealed fixtures
-        id: packages
-        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true'
-        uses: ./.github/actions/qa-prepare
-        with:
-          profile: ${{ matrix.profile }}
-          token: ${{ github.token }}
-
-      - uses: ./.github/actions/qa-vm-restore
-        id: suite
-        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.use_rxvm == 'true'
-        with:
-          token: ${{ github.token }}
       - name: Prepare ordinary donor once and configure owner-only ASan build
         if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true'
         shell: bash
         env:
-          QA_IMPORT: ${{ steps.packages.outputs.path }}
-          QA_PACKAGES: ${{ steps.packages.outputs.packages }}
           COMPONENT_COUNT: ${{ steps.plan.outputs.component_count }}
           USE_VM: ${{ steps.plan.outputs.use_rxvm }}
-          SUITE_DIGEST: ${{ steps.suite.outputs.digest }}
-          CREXX_QA_DSL_REVISION: ${{ steps.packages.outputs.parser }}
         run: |
           set -euo pipefail
           common=(-DCMAKE_BUILD_TYPE=Debug -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF
             "-DCREXX_BUILD_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)" "-DCREXX_BUILD_COMMIT=$(git rev-parse HEAD)"
             -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=${CREXX_CI_LLVM_DIR:?}")
           if [ "${{ matrix.platform }}" = macos ]; then common+=(-DCMAKE_OSX_ARCHITECTURES=arm64); fi
-          if [ -n "${CREXX_QA_DSL_REVISION:-}" ]; then common+=("-DDSLSH_GIT_TAG=$CREXX_QA_DSL_REVISION"); fi
-          # A compiler-only host has no library or exits for the VM receivers.
-          if [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/host" ] &&
-             { [ "$USE_VM" != true ] || ! grep -qx 'FORMAT=4' "$QA_IMPORT/host/bootstrap.manifest"; }; then
-            common+=("-DCREXX_BOOTSTRAP_DIR=$QA_IMPORT/host" -DCREXX_QA_OWNERS=ON)
-            if [ -d "$QA_IMPORT/product" ]; then common+=("-DCREXX_QA_PROVIDER_BYTECODE=$QA_IMPORT/product")
-            elif [ -d "$QA_IMPORT/libraries" ]; then common+=("-DCREXX_QA_PROVIDER_BYTECODE=$QA_IMPORT/libraries"); fi
-            if [ -f "$QA_IMPORT/dependencies/bin/lempar.c" ]; then common+=("-DCREXX_QA_IMPORT=$QA_IMPORT"); fi
-          fi
           cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON "${common[@]}"
           leaks=on; if [ "${{ matrix.platform }}" = macos ]; then leaks=off; fi
-          vm_fixtures=
           if [ "$USE_VM" = true ]; then
-            # Failed composition or a rejected member cannot become a cache miss.
-            test -n "$QA_PACKAGES" && test -n "$QA_IMPORT" || { echo 'Rejected QA package composition'; exit 1; }
-            if [ -d "$QA_IMPORT/host" ] && { [ -d "$QA_IMPORT/product" ] || [ -d "$QA_IMPORT/libraries" ]; }; then
-              bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" CREXX_QA_PROVIDER_BYTECODE --require >/dev/null
-              if [ -d "$QA_IMPORT/fixtures" ]; then vm_fixtures=$QA_IMPORT/fixtures
-              elif [ -e "$QA_PACKAGES/fixtures" ]; then echo 'Rejected restored VM fixtures'; exit 1; fi
-            fi
-            echo "OWNER_VM_FIXTURES=$vm_fixtures" >> "$GITHUB_ENV"
-            if [ -z "$SUITE_DIGEST" ]; then
-              test ! -e qa-vm-bundle && test ! -e "$RUNNER_TEMP/qa-vm-bundle" || { echo 'Unverified VM suite'; exit 1; }
-              # The suite exporter runs before the paired runner. Prepare just its
-              # missing inputs here. Ninja reuses them in qa-rxvm-inputs later.
-              targets=()
-              if [ -z "$vm_fixtures" ]; then targets+=(test_context_output_bin test_initializer_lineage_bin); fi
-              if [ ! -d "$QA_IMPORT/product" ]; then
-                targets+=(rxc rxas rxlink library compiler_exit_bin rxbvm rxtvm fs _hash llrxascataloggen rxpa-contract)
-              fi
-              if [ "${#targets[@]}" -gt 0 ]; then
-                build=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --build-jobs 4 --build-leaks "$leaks" --no-live-tail)
-                for target in "${targets[@]}"; do build+=(--build-target "$target"); done
-                "${build[@]}"
-              fi
-            fi
+            tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --build-jobs 4 \
+              --build-leaks "$leaks" --no-live-tail --build-target qa-rxvm-inputs \
+              --build-target llrxascataloggen --build-target rxpa-contract
           fi
           if [ "${COMPONENT_COUNT:-0}" -gt 0 ]; then
             pattern=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" componentRegex)
             tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --profile owners \
               --regex "$pattern" --build-jobs 4 --build-leaks "$leaks" --no-live-tail
-            # On a VM package miss, the paired runner finishes and seals this
-            # same donor before it starts either instrumented qualification.
-            if [ "$USE_VM" != true ] || [ -n "$vm_fixtures" ]; then
+            if [ "$USE_VM" != true ]; then
               bash scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx seal --build-dir "$RUNNER_TEMP/ordinary"
             fi
             dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
@@ -700,23 +635,12 @@ jobs:
         shell: bash
         env:
           CHANGED_FILES: ${{ inputs.changed_files }}
-          QA_IMPORT: ${{ steps.packages.outputs.path }}
-          CREXX_QA_DSL_REVISION: ${{ steps.packages.outputs.parser }}
-          SUITE_DIGEST: ${{ steps.suite.outputs.digest }}
           USE_VM: ${{ steps.plan.outputs.use_rxvm }}
         run: |
           set -euo pipefail
           args=(run --platform "${{ matrix.platform }}" --ordinary-dir "$RUNNER_TEMP/ordinary" --asan-dir "$RUNNER_TEMP/debugasan")
           if [ "$USE_VM" = true ]; then
-            if [ -n "${OWNER_VM_FIXTURES:-}" ]; then
-              args+=(--vm-fixtures "$OWNER_VM_FIXTURES" --require-vm-packages)
-            fi
-            if [ -n "$SUITE_DIGEST" ]; then
-              args+=(--vm-suite "$RUNNER_TEMP/qa-vm-bundle/suite" --vm-suite-digest "$SUITE_DIGEST")
-            else
-              if [ -d "$QA_IMPORT/product" ]; then args+=(--host-dir "$QA_IMPORT/product"); fi
-              args+=(--export-vm-suite "$RUNNER_TEMP/owner-vm-suite")
-            fi
+            args+=(--export-vm-suite "$RUNNER_TEMP/owner-vm-suite")
           fi
           if [ -n "$CHANGED_FILES" ]; then
             args+=(--files "$CHANGED_FILES")

@@ -1,22 +1,11 @@
-# Bootstrap selection and generation QA
+# Bootstrap and generation QA
 
-The [build workflow](../.github/workflows/build.yml) keeps three independent
-selections for each Linux x64, Apple Silicon, Intel Mac, Windows MSVC and
-MinGW profile. A [candidate](../scripts/qa_seed.crexx) can fail without
-changing any existing selection.
-
-| Selection | Qualified contents | Candidate lane |
-| --- | --- | --- |
-| `bootstrap-tools` | The native `rxc-boot` and `rxas-boot` executors. The production Level L build must converge and the bootstrap regressions must pass. | `qa-bootstrap` |
-| `bootstrap-library` | The Stage-0 `stage0/bin/library.rxbin` and unlinked Stage-0 BIF/RXAS bootstrap members (`bootstrap-library.json`), isolating Stage-0 tool compilation from ordinary product `lib/rxfnsb` edits without masking product `bin/library.rxbin` rebuilds. | `qa-bootstrap` |
-| `compiler-g0` | The frozen GEN-01 research compiler, assembler, linker, generation driver, providers and native VM inputs. | `qa-generations-fresh` |
-
-Both candidate lanes use a Release build with JIT and parser mode disabled.
-A production candidate requires no research tree. CMake checks the original
-host ABI, version, RXBIN format, instruction catalogue and executable
-hashes. Only the stage-zero producer scope uses the approved pair. Current
-product compilers, installed tools and native-owner instrumentation retain
-their own build inputs.
+An ordinary CMake build starts from source and needs no hosted artifact.
+Keep `CREXX_PORTABLE_BUNDLE` unset for that check. The
+[hosted pipeline](QA.md#reusing-build-inputs) produces one set of
+portable images and builds the native launchers on each receiving host.
+The local presets below accept a matching local build or installed
+bootstrap prefix.
 
 ## What a generation check proves
 
@@ -26,11 +15,9 @@ record the actual predecessor identity, current source inputs and requested
 optimisation level. Each replay verifies the inventory again before running
 the consumer. A consumer failure stops the job.
 
-| Lane | Required evidence |
-| --- | --- |
-| `qa-generations` | Check the selected seed, build missing successive generations, and run the relevant consumers. |
-| `qa-generations-reuse` | Replay every supported package on an independent runner. A missing or stale package fails. |
-| `qa-generations-fresh` | Build G0 from source, then G1 and G2 in one driver invocation, compare all generated members byte for byte, and execute the SDK consumer on both VMs. |
+Build G0 from source, then G1 and G2, compare bytecode and run the SDK
+consumer on both concrete VMs.
+
 
 MSVC has only `rxbvm`. Its qualification ends after the G1 smoke consumer.
 It cannot establish the two-VM fixed point. A successful replay establishes
@@ -39,50 +26,13 @@ for the individual checks. Pull requests touching the driver or its QA
 controls receive a [read-only Linux check](../.github/workflows/qa-generation-inputs.yml)
 when the research tree exists.
 
-## Review a selection
-
-Run the dedicated candidate lane on `develop`. Review the complete run,
-the profile's consumer evidence and the `seed-candidate-<kind>-<profile>`
-artifact. The recorded digest identifies the verified registry object.
-Neither CI nor an ordinary push updates the selection.
-
-Inspect the current selection locally. The profile names are
-`linux-x86_64`, `macos-arm64`, `macos-x86_64`, `windows-mingw` and
-`windows-msvc`.
-
-```sh
-bash scripts/crexx-qa.sh scripts/qa_seed.crexx select --kind bootstrap-tools --profile linux-x86_64
-```
-
-Only after explicit approval, use an authenticated GitHub CLI and the
-reviewed run and digest. Set `previous` to the existing digest or `none`
-for a first selection.
-
-```sh
-bash scripts/crexx-qa.sh scripts/qa_seed.crexx promote --kind bootstrap-tools --profile linux-x86_64 \
-  --run "$run" --digest "$digest" --previous "$previous"
-```
-
-The command checks the successful workflow, branch, attempt, commit,
-profile, digest and current compatibility before atomically writing
-`.github/qa/approved-seeds.json`. Review that change through the ordinary
-repository process. The command performs no commit or publication.
-Use `compiler-g0` for a research selection. Its driver and provider
-interface are validated independently of the production pair.
-
-An unselected slot uses the ordinary source-keyed package or builds from
-source on a miss. A selected slot must restore the exact approved digest.
-Missing, incompatible, unauthenticated or altered inputs fail the job.
-Use a dedicated candidate lane to qualify a replacement. Local builds
-without a QA import remain independent of the registry.
-
 ## Developer builds
 
 If you are writing your own standalone Rexx program, [install the prebuilt core](../INSTALL-RUN.md#working-with-prebuilt-tools) and run `crexx my-program.crexx` — you do not need a cREXX checkout.
 
 When you are contributing inside a `develop` checkout and only changing book examples, repository examples, or standard libraries, you do not need to compile the C/C++ virtual machine and bootstrap compilers from scratch either. Instead, import a verified set of compilers and VMs built for your machine (**host tools**) once into `cmake-build-host-cache/`, then rebuild only the target you touched offline.
 
-The developer preset helper ([`scripts/crexx_dev.crexx`](../scripts/crexx_dev.crexx), launched via `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx ...` or `scripts\crexx-qa.cmd scripts/crexx_dev.crexx ...` on Windows), the imported Release Forge wrapper, the shared CTest fixture and repository hygiene checks (`sanitizer_fixture_integrity`, `qa_fixtures_rexx`, `repository_source_hygiene`, `repository_cleanup_contracts`), and hosted GitHub Actions workflows run in pure Rexx without Node.js or Python. On a fresh machine with no pre-existing cREXX installation, `scripts/crexx-qa.sh` automatically compiles the ISO C99 Stage-0 bootstrap launcher ([`tools/bootstrap/crexx_dev_boot.c`](../tools/bootstrap/crexx_dev_boot.c)), builds `rxbvm`, `rxc-boot`, `rxas-boot`, `library.rxbin`, `rxfs`, and `rx_hash`, and hands control to Rexx.
+The developer preset helper ([`scripts/crexx_dev.crexx`](../scripts/crexx_dev.crexx), launched via `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx ...` or `scripts\crexx-qa.cmd scripts/crexx_dev.crexx ...` on Windows), the shared CTest fixture and repository hygiene checks (`sanitizer_fixture_integrity`, `qa_fixtures_rexx`, `repository_source_hygiene`, `repository_cleanup_contracts`), and hosted GitHub Actions workflows run in pure Rexx without Node.js or Python. On a fresh machine with no pre-existing cREXX installation, `scripts/crexx-qa.sh` automatically compiles the ISO C99 Stage-0 bootstrap launcher ([`tools/bootstrap/crexx_dev_boot.c`](../tools/bootstrap/crexx_dev_boot.c)), builds `rxbvm`, `rxc-boot`, `rxas-boot`, `library.rxbin`, `rxfs`, and `rx_hash`, and hands control to Rexx.
 
 During the remaining [Rexx migration](../AGENTS.md#scripting-language) of component test harnesses, keep Node.js available when running component CTest suites that still invoke `.cjs` checks (`CREXX_NODE`); if one of those component tests reports `CREXX_NODE-NOTFOUND`, install Node.js and reconfigure that build directory. The shared `sanitizer_fixture_integrity` check runs in Rexx before ordinary tests, including documentation checks; keep that check enabled. A successful configure or a list of test names does not establish that the tests ran.
 
@@ -109,16 +59,12 @@ On a fresh checkout `MISS` is expected: `--plan` inspects your local cache and r
 
 ### Import verified host tools once
 
-Pick **one** trusted tool source for your machine (replacing example paths with yours). The first three options work completely offline without a GitHub account; because the build executes the imported compiler, use only trusted inputs:
+Choose one of these local sources. Both work offline.
 
 | Source you have available | Command |
 | --- | --- |
 | An existing local CMake build tree (`Release` or `Debug`) with product/bootstrap targets built | `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx fetch-tools --offline --from-build cmake-build-release` (or `--from-build cmake-build-debug`) |
 | A previously installed bootstrap prefix containing `bootstrap.manifest` (`FORMAT=1`) and `bin/` | `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx fetch-tools --offline --from-bootstrap ../crexx-host` |
-| Unpacked QA package directories matching your host profile | `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx fetch-tools --offline --from-packages ../qa-packages` |
-| Authenticated read access to matching QA packages in GitHub Container Registry | `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx fetch-tools` |
-
-For the GitHub Container Registry route, install the GitHub CLI (`gh`, including `gh attestation verify`) and `oras`, then authenticate with `gh auth login` (or set `GH_TOKEN` / `GITHUB_TOKEN`) using an account permitted to read this repository's packages. Public release ZIPs and SDK snapshots are separate end-user distributions and cannot be passed to `--from-bootstrap`. When importing via `--from-build`, `crexx_dev.crexx` runs `cmake --install <dir> --component bootstrap` into a private staging folder; build any missing prerequisites in that source tree first.
 
 #### How verification and staging work
 

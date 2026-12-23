@@ -6,12 +6,7 @@
  *      commit-named `CREXX-sdk-<40hex>-*.zip` assets!), CodeQL push/attempt check,
  *      and journaled `recover_snapshot` rollback of interrupted snapshot writes
  *      while preserving unrelated assets.
- *   2. `qa_retention`: QA-19 14-day internal-QA-package eligibility, preservation
- *      of top-2 recent host versions, incomplete usage-log evidence abort, and
- *      managed vs protected family boundaries.
- *   3. `qa_seed` & `steward`: canonical seed policy validation, `unselected`
- *      default when `.github/qa/approved-seeds.json` is absent, restored digest
- *      check, and `steward verify-books` `%PDF-` / `%%EOF` validation + truncation refusal.
+ *   2. Book integrity and generation identity checks.
  *   4. `release_archive`, `release_consumer`, `package_core_release`, `package_sdk_release`:
  *      path-traversal refusal, ZIP archive/extract with relative symlinks,
  *      `BUILDINFO` revision pin check, `windows_restricted_path`, and core
@@ -33,10 +28,8 @@ import rxhash
 import qa_common
 import qa_plan
 import publish_snapshot
-import qa_seed
 import qa_generation_inputs
 import qa_generations
-import qa_retention
 import steward
 import release_archive
 import release_consumer
@@ -278,61 +271,9 @@ test_publication_and_recovery: procedure = .int
   end
   return 0
 
-test_retention_and_seeds: procedure = .int
+test_books_and_generations: procedure = .int
   arg repo_root = .string, work_dir = .string
   err = ''
-
-  /* 2a. QA-19 14-day retention eligibility + top-2 recent per-profile protection */
-  mfam = .string[]; pfam = .string[]
-  call qa_retention..managed_families mfam
-  call qa_retention..protected_families pfam
-  if mfam[0] < 5 | qa_common..array_contains(pfam, 'bootstrap-tools') <> 1 then do
-    return fail_msg('Unexpected managed/protected retention family partition')
-  end
-
-  now_ms = 0
-  if qa_retention..iso_to_epoch_ms('2026-12-23T00:00:00Z', now_ms) <> 0 then return fail_msg('iso_to_epoch_ms failed')
-  cutoff_ms = now_ms - (14 * 86400 * 1000)
-
-  v_json = '[' || ,
-    '{"id":10,"name":"sha256:' || copies('1', 64) || '","created_at":"2026-12-22T00:00:00Z","updated_at":"2026-12-22T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('a', 64) || '"]}}},' || ,
-    '{"id":20,"name":"sha256:' || copies('2', 64) || '","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('b', 64) || '"]}}},' || ,
-    '{"id":30,"name":"sha256:' || copies('3', 64) || '","created_at":"2026-12-15T00:00:00Z","updated_at":"2026-12-15T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('c', 64) || '"]}}},' || ,
-    '{"id":40,"name":"sha256:' || copies('4', 64) || '","created_at":"2026-11-20T00:00:00Z","updated_at":"2026-11-20T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('d', 64) || '"]}}}' || ,
-  ']'
-  v_doc = .rxjson..jsondocument(v_json)
-  o_kinds = .string[]; o_ids = .string[]; o_names = .string[]; o_cr = .string[]; o_up = .string[]; o_tags = .string[]; o_cms = .int[]
-  if qa_retention..select_old_candidates('vm', v_doc, cutoff_ms, o_kinds, o_ids, o_names, o_cr, o_up, o_tags, o_cms, err) <> 0 then do
-    return fail_msg('select_old_candidates failed: ' || err)
-  end
-  /* Top-2 for linux-x64 are id=10 (Dec 22) and id=30 (Dec 15); id=20 (Dec 01) and id=40 (Nov 20) are >14d old and rank 3 & 4! */
-  if o_ids[0] <> 2 | o_ids[1] \== '20' | o_ids[2] \== '40' then do
-    return fail_msg('Expected QA-19 retention to preserve top-2 recent host versions and select ids 20 & 40, got count=' || o_ids[0])
-  end
-
-  /* Incomplete usage-log evidence MUST abort retention (`expected_count = 2` vs 1 marker) */
-  r_profs = .string[]; r_pubs = .int[]; u_digs = .string[]; f_profs = .string[]
-  if qa_retention..parse_usage_log('2026-12-22T01:00:00Z CREXX_QA_USE_V1 {"profile":"linux-x86_64","published":false,"used":{}}', 2, r_profs, r_pubs, u_digs, f_profs, err) = 0 then do
-    return fail_msg('Incomplete usage-log evidence must fail parse_usage_log')
-  end
-
-  /* 3a. Seed selection unselected default when approved-seeds.json is absent */
-  sel_out = ''
-  if qa_seed..select_seed(repo_root, 'linux-x86_64', 'bootstrap-tools', 'approved', sel_out, err) <> 0 then do
-    return fail_msg('qa_seed..select_seed failed when approved-seeds.json is absent: ' || err)
-  end
-  if sel_out \== 'unselected' then do
-    return fail_msg('Expected unselected seed when approved-seeds.json is absent, got: ' || sel_out)
-  end
-
-  /* Canonical policy validation rejects duplicate keys / malformed digests */
-  pdoc = .rxjson..jsondocument('{}')
-  if qa_seed..validate_policy_text('{"schema":1,"profiles":{}}' || '0a'x, pdoc, err) <> 0 then do
-    return fail_msg('Valid empty canonical seed policy rejected: ' || err)
-  end
-  if qa_seed..validate_policy_text('{"schema":2,"profiles":{}}' || '0a'x, pdoc, err) = 0 then do
-    return fail_msg('Invalid schema=2 seed policy should have been rejected')
-  end
 
   /* 3b. Steward verify-books offline directory check (`%PDF-` + high-bit binary comment + `%%EOF` vs truncated PDF) */
   books_dir = qa_common..join_path(work_dir, 'books-check')
@@ -638,7 +579,7 @@ main: procedure = .int
 
   rc_all = 0
   if rc_all = 0 then rc_all = test_publication_and_recovery(work_dir)
-  if rc_all = 0 then rc_all = test_retention_and_seeds(repo_phys, work_dir)
+  if rc_all = 0 then rc_all = test_books_and_generations(repo_phys, work_dir)
   if rc_all = 0 then rc_all = test_packaging_signing_and_stapling(work_dir)
   if rc_all = 0 then rc_all = test_audit_installer_qa_and_csv(work_dir)
 
