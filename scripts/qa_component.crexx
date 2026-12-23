@@ -5,7 +5,7 @@
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace qa_component expose component_matrix replay_identity replay_inputs run_component
+namespace qa_component expose component_matrix laptop_component_matrix replay_identity replay_inputs run_component
 import rxfnsb
 import rxjson
 import rxfs
@@ -47,6 +47,70 @@ strip_outer_braces: procedure = .string
   end
   return s
 
+parse_requested_profiles: procedure
+  arg host_arg = .string, expose out_profs = .string[]
+  call arraydrop out_profs
+  h = strip(host_arg)
+  if h == '' | h == 'all' then do
+    out_profs[1] = 'linux-x86_64'
+    out_profs[2] = 'macos-arm64'
+    out_profs[3] = 'macos-x86_64'
+    out_profs[4] = 'windows-msvc'
+    out_profs[5] = 'windows-mingw'
+    return
+  end
+  cur = 1
+  hlen = length(h)
+  cm = 0
+  seg = ''
+  do while cur <= hlen
+    cm = pos(',', h, cur)
+    if cm = 0 then do
+      seg = strip(substr(h, cur))
+      cur = hlen + 1
+    end
+    else do
+      seg = strip(substr(h, cur, cm - cur))
+      cur = cm + 1
+    end
+    if seg \== '' & qa_common..array_contains(out_profs, seg) = 0 then do
+      call arrayappend out_profs, seg
+    end
+  end
+  return
+
+laptop_component_matrix: procedure = .int
+  arg host_arg = .string, expose out_json = .string, expose err_msg = .string
+  out_json = ''
+  err_msg = ''
+  req = .string[]
+  call parse_requested_profiles host_arg, req
+  all_p = .string[]; all_row = .string[]
+  all_p[1] = 'linux-x86_64'
+  all_row[1] = '{"profile":"linux-x86_64","os":"ubuntu-24.04","platform":"linux","toolchain":"gcc"}'
+  all_p[2] = 'windows-msvc'
+  all_row[2] = '{"profile":"windows-msvc","os":"windows-2025","platform":"windows","toolchain":"msvc"}'
+  all_p[3] = 'windows-mingw'
+  all_row[3] = '{"profile":"windows-mingw","os":"windows-2025","platform":"windows","toolchain":"mingw"}'
+  all_p[4] = 'macos-arm64'
+  all_row[4] = '{"profile":"macos-arm64","os":"macos-15","platform":"macos","toolchain":"clang"}'
+  inc = '['
+  matched = 0
+  i = .int
+  do i = 1 to 4
+    if qa_common..array_contains(req, all_p[i]) = 1 then do
+      matched = matched + 1
+      if matched > 1 then inc = inc || ','
+      inc = inc || all_row[i]
+    end
+  end
+  if matched = 0 then do
+    err_msg = 'no laptop QA profiles matched host selection: ' || host_arg
+    return 1
+  end
+  out_json = '{"include":' || inc || ']}'
+  return 0
+
 component_matrix: procedure = .int
   arg repo_root = .string, host_arg = .string, component = .string, mode = .string, ,
       expose out_json = .string, expose out_summary = .string, expose err_msg = .string
@@ -55,14 +119,11 @@ component_matrix: procedure = .int
   err_msg = ''
 
   profs = .string[]
-  if host_arg == 'all' then do
-    profs[1] = 'linux-x86_64'
-    profs[2] = 'macos-arm64'
-    profs[3] = 'macos-x86_64'
-    profs[4] = 'windows-msvc'
-    profs[5] = 'windows-mingw'
+  call parse_requested_profiles host_arg, profs
+  if profs[0] = 0 then do
+    err_msg = 'no QA profiles matched host selection: ' || host_arg
+    return 1
   end
-  else profs[1] = host_arg
 
   inc_json = '['
   nl = '0a'x
@@ -424,6 +485,15 @@ main: procedure = .int
   if argv[0] >= 1 then op = argv[1]
   err = ''
   mjson = ''; msum = ''
+  if op == 'laptop-matrix' then do
+    if laptop_component_matrix(strip(getenv('HOST')), mjson, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    say mjson
+    ignored_o = append_text_file(strip(getenv('GITHUB_OUTPUT')), 'laptop_matrix=' || mjson || '0a'x)
+    return 0
+  end
   if op == 'matrix' then do
     if component_matrix(repo_phys, strip(getenv('HOST')), strip(getenv('COMPONENT')), strip(getenv('MODE')), mjson, msum, err) <> 0 then do
       call qa_common..write_stderr err

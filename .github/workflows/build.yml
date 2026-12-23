@@ -219,7 +219,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.version.result == 'success' &&
       (needs.core-linux.result == 'success' ||
-       (needs.core-linux.result == 'skipped' && needs.version.outputs.selection_mode == 'risk-selected')) &&
+       (needs.core-linux.result == 'skipped' && fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] == null)) &&
       needs.version.outputs.run_docs != 'false' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v')))
     uses: ./.github/workflows/build-docs.yml
@@ -228,7 +228,7 @@ jobs:
       version: ${{ needs.version.outputs.display_version }}
       channel: ${{ needs.version.outputs.channel }}
       asset_tag: ${{ github.event_name == 'create' && github.ref_name || (github.ref == 'refs/heads/develop' && 'dev-snapshot' || 'ci') }}
-      required: ${{ needs.version.outputs.selection_mode == 'risk-selected' && needs.core-linux.result == 'skipped' }}
+      required: ${{ needs.version.outputs.selection_mode == 'risk-selected' && fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] == null }}
       core: ${{ needs.core-linux.result == 'success' }}
 
   # Stage-1 portable RXBIN and VM qualification suite donor on Apple Silicon
@@ -315,7 +315,7 @@ jobs:
             -DENABLE_LLAMA=OFF
           bash scripts/crexx-qa.sh scripts/qa_actions.crexx restore "$RUNNER_TEMP/donor-build" "$RUNNER_TEMP/qa-native"
           read -ra targets <<< "$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx targets)"
-          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/donor-build" 3 "${targets[@]}"
+          bash scripts/crexx-qa.sh scripts/qa_actions.crexx build "$RUNNER_TEMP/donor-build" 3 "${targets[@]}" _hash
 
       - name: Export and verify portable RXBIN and VM qualification bundles
         id: export
@@ -2214,29 +2214,52 @@ jobs:
           save-vm: ${{ needs.portable-donor.outputs.vm_cached != 'true' && 'true' || 'false' }}
 
   qa-selection:
-    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || inputs.lane == 'qa-component')
+    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || inputs.lane == 'qa-component' || inputs.lane == 'qa-laptop')
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      laptop_matrix: ${{ steps.plan.outputs.laptop_matrix }}
     steps:
       - uses: actions/checkout@v5
       - id: plan
         shell: bash
         env:
-          HOST: ${{ inputs.lane == 'qa-reuse' && 'all' || inputs.host }}
+          LANE: ${{ inputs.lane }}
+          HOST: ${{ inputs.host || 'all' }}
           COMPONENT: ${{ inputs.lane == 'qa-reuse' && 'product' || inputs.component }}
           MODE: ${{ inputs.lane == 'qa-reuse' && 'require' || inputs.mode }}
+          SOURCE_RUN: ${{ inputs.source_run || 'latest' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
             sudo apt-get update && sudo apt-get install -y cmake ninja-build
           fi
-          bash scripts/crexx-qa.sh scripts/qa_component.crexx matrix
+          if [ "$LANE" = "qa-reuse" ] || [ "$LANE" = "qa-laptop" ]; then
+            if [ "$HOST" = "all" ]; then
+              rm -f "$RUNNER_TEMP/resolved-run.env"
+              GITHUB_OUTPUT="$RUNNER_TEMP/resolved-run.env" bash scripts/crexx-qa.sh scripts/qa_reuse.crexx resolve
+              run_id="$(sed -n 's/^run=//p' "$RUNNER_TEMP/resolved-run.env")"
+              [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid resolved source_run: $run_id" >&2; exit 1; }
+              HOST="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
+                --jq '[.artifacts[] | select(.expired == false) | .name | select(startswith("verified-")) | sub("^verified-"; "")] | unique | join(",")')"
+              test -n "$HOST" || { echo "No verified-<profile> receipts on source run $run_id" >&2; exit 1; }
+              export HOST
+            fi
+          fi
+          if [ "$LANE" = "qa-laptop" ]; then
+            bash scripts/crexx-qa.sh scripts/qa_component.crexx laptop-matrix
+          else
+            bash scripts/crexx-qa.sh scripts/qa_component.crexx matrix
+          fi
 
   qa-reuse:
     needs: qa-selection
     name: ${{ matrix.mode }} ${{ matrix.component }} on ${{ matrix.profile }}
-    if: inputs.lane == 'qa-reuse' || inputs.mode != 'plan'
+    if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'qa-reuse' || (inputs.lane == 'qa-component' && inputs.mode != 'plan'))
     runs-on: ${{ matrix.os }}
     permissions:
       actions: read
@@ -2340,6 +2363,7 @@ jobs:
           bash scripts/crexx-qa.sh scripts/qa_component.crexx run
 
   qa-laptop:
+    needs: qa-selection
     name: Pure-Rexx laptop CLI on ${{ matrix.profile }}
     if: github.event_name == 'workflow_dispatch' && inputs.lane == 'qa-laptop'
     runs-on: ${{ matrix.os }}
@@ -2350,12 +2374,7 @@ jobs:
       attestations: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {profile: linux-x86_64, os: ubuntu-24.04, platform: linux, toolchain: gcc}
-          - {profile: windows-msvc, os: windows-2025, platform: windows, toolchain: msvc}
-          - {profile: windows-mingw, os: windows-2025, platform: windows, toolchain: mingw}
-          - {profile: macos-arm64, os: macos-15, platform: macos, toolchain: clang}
+      matrix: ${{ fromJSON(needs.qa-selection.outputs.laptop_matrix) }}
     env:
       CREXX_QA_PROFILE: ${{ matrix.profile }}
     steps:
@@ -2942,7 +2961,11 @@ jobs:
               cd "${{ runner.temp }}/dev-snapshot-assets"
               shopt -s nullglob
               files=(CREXX-dev-snapshot-* "CREXX-sdk-${GITHUB_SHA}-"*.zip llama.rexx-dev-snapshot-*)
-              sha256sum "${files[@]}"
+              if [ "${#files[@]}" -gt 0 ]; then
+                sha256sum "${files[@]}"
+              else
+                echo "(no binary or book assets rebuilt in this run)"
+              fi
             )
             echo '```'
           } > "$notes_file"

@@ -10,8 +10,10 @@ is excluded from user archives, as is the engine test executable.
 Push `temp/llama-release-qa` to run the full package matrix. Other
 `temp/llama-release-*` diagnostic branches are manual-only, avoiding a delayed
 push event that cancels a selected lane and starts the whole matrix. Manual
-candidate runs may select `base`, `cuda`, or one named lane. Selection cannot narrow a develop/tag
-publication matrix. The separate Deep Build and Sanitizer workflows are
+candidate runs may select `base`, `cuda`, or one named lane. Ordinary `develop`
+pushes use risk-based host and plugin selection with incremental `dev-snapshot`
+asset preservation (`legacy_full_matrix=true` forces all five hosts), while
+`master` and `v*` tag releases require the full publication matrix. The separate Deep Build and Sanitizer workflows are
 dispatched against the same candidate branch after package triage:
 
 ```sh
