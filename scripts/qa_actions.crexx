@@ -3865,6 +3865,49 @@ try_admit_topology_adapted: procedure = .int
     ad_ok, ad_osha, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c
   return 1
 
+forge_evidence_matches_restored: procedure = .int
+  arg db_doc = .rxjson..jsondocument, fe_node = .int, fe_name = .string, fe_sha = .string, ,
+      store_dir = .string, expose imp_out_k = .string[], expose imp_out_sha = .string[]
+  sp = ''; err_tmp = ''; pdoc = .rxjson..jsondocument('{}')
+  ev_sha = ''; ev_out = ''; sib_node = 0; sib_sha = ''; sib_sp = ''; m = .int
+  if length(fe_name) > 7 & right(fe_name, 7) == '.o.json' then do
+    if store_blob_path(store_dir, fe_sha, sp, err_tmp) <> 0 then return 0
+    if rxfs..pathkind(sp) <> 1 then return 0
+    if rxhash..sha256filehex(sp) \== fe_sha then return 0
+    pdoc = .rxjson..jsondocument(qa_common..read_text_file(sp))
+    if pdoc.valid() <> 1 then return 0
+    ev_sha = pdoc.get('sha256')
+    ev_out = pdoc.get('output')
+    if ev_sha == '' | ev_out == '' then return 0
+    do m = 1 to imp_out_k[0]
+      if imp_out_sha[m] == ev_sha & qa_common..base_name(imp_out_k[m]) == ev_out then return 1
+    end
+    return 0
+  end
+  if length(fe_name) > 2 & right(fe_name, 2) == '.o' then do
+    sib_node = db_doc.member(fe_node, fe_name || '.json')
+    if sib_node > 0 then do
+      if db_doc.node_string(db_doc.member(sib_node, 'sha'), sib_sha) <> 0 then return 0
+      if store_blob_path(store_dir, sib_sha, sib_sp, err_tmp) <> 0 then return 0
+      if rxfs..pathkind(sib_sp) <> 1 then return 0
+      if rxhash..sha256filehex(sib_sp) \== sib_sha then return 0
+      pdoc = .rxjson..jsondocument(qa_common..read_text_file(sib_sp))
+      if pdoc.valid() <> 1 then return 0
+      ev_sha = pdoc.get('sha256')
+      ev_out = pdoc.get('output')
+      if ev_sha == '' | ev_out == '' | fe_sha \== ev_sha then return 0
+      do m = 1 to imp_out_k[0]
+        if imp_out_sha[m] == ev_sha & qa_common..base_name(imp_out_k[m]) == ev_out then return 1
+      end
+      return 0
+    end
+    do m = 1 to imp_out_sha[0]
+      if imp_out_sha[m] == fe_sha then return 1
+    end
+    return 0
+  end
+  return 0
+
 materialize_actions: procedure = .int
   arg build_p = .string, cache_dir_arg = .string, expose restored_count = .int, expose err_msg = .string
   restored_count = 0
@@ -3961,9 +4004,11 @@ materialize_actions: procedure = .int
         if qa_package..safe_member(fe_name, fe_safe, err_msg) <> 0 then return 1
         if db_doc.node_string(db_doc.member(fe_children[i], 'sha'), fe_sha) = 0 then do
           if store_blob_path(store_dir, fe_sha, fe_sp, err_msg) <> 0 then return 1
-          fe_dst = qa_common..join_path(forge_dir, fe_name)
-          if rxfs..pathkind(fe_dst) = 0 & rxfs..pathkind(fe_sp) = 1 then do
-            if rxhash..sha256filehex(fe_sp) == fe_sha then ignored_cp = qa_common..copy_file_excl(fe_sp, fe_dst)
+          if forge_evidence_matches_restored(db_doc, fe_node, fe_name, fe_sha, store_dir, imp_out_k, imp_out_sha) = 1 then do
+            fe_dst = qa_common..join_path(forge_dir, fe_name)
+            if rxfs..pathkind(fe_dst) = 0 & rxfs..pathkind(fe_sp) = 1 then do
+              if rxhash..sha256filehex(fe_sp) == fe_sha then ignored_cp = qa_common..copy_file_excl(fe_sp, fe_dst)
+            end
           end
         end
       end

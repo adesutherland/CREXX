@@ -160,6 +160,35 @@ forge_fingerprint: procedure = .int
   out_fp = rxhash..sha256hex(jbuf as .binary)
   return 0
 
+prune_superseded_forge_output: procedure
+  arg forge_dir = .string, keep_obj_name = .string, out_base = .string
+  if out_base == '' | rxfs..pathkind(forge_dir) <> 2 then return
+  entries = .string[]
+  cnt = rxfs..listdir(forge_dir, entries)
+  i = .int
+  cf = ''
+  cand_obj = ''
+  jpath = ''
+  opath = ''
+  pdoc = .rxjson..jsondocument('{}')
+  ignored_del = 0
+  do i = 1 to cnt
+    cf = entries[i]
+    if length(cf) > 7 & right(cf, 7) == '.o.json' then do
+      cand_obj = left(cf, length(cf) - 5)
+      if cand_obj \== keep_obj_name then do
+        jpath = qa_common..join_path(forge_dir, cf)
+        pdoc = .rxjson..jsondocument(qa_common..read_text_file(jpath))
+        if pdoc.valid() = 1 & pdoc.get('output') == out_base then do
+          if rxfs..pathkind(jpath) = 1 then ignored_del = rxfs..delete(jpath)
+          opath = qa_common..join_path(forge_dir, cand_obj)
+          if rxfs..pathkind(opath) = 1 then ignored_del = rxfs..delete(opath)
+        end
+      end
+    end
+  end
+  return
+
 run_forge: procedure = .int
   arg build_dir = .string, imported_dir = .string, tool_exe = .string, forge_args = .string[], expose err_msg = .string
   err_msg = ''
@@ -291,6 +320,7 @@ run_forge: procedure = .int
     err_msg = 'Forge output missing on disk: ' || out_file
     return 1
   end
+  call prune_superseded_forge_output forge_dir, obj_name, qa_common..base_name(out_file)
   tmp_saved = saved_path || '.' || time('s') || '-' || random(10000, 99999)
   if qa_common..copy_file_overwrite(out_file, tmp_saved) <> 0 then do
     err_msg = 'Failed staging Forge output ' || tmp_saved

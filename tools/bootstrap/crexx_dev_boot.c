@@ -625,6 +625,52 @@ static int try_kit_from_import_or_packages(const char *root, stage0_kit_t *k) {
     return kit_complete(k);
 }
 
+static int try_kit_from_build_arg(const char *cand_dir, stage0_kit_t *k) {
+    char marker[MAX_P], cache_p[MAX_P], line[MAX_P];
+    FILE *f;
+    if (!cand_dir || !cand_dir[0] || !is_dir_exists(cand_dir)) return 0;
+    join2(marker, sizeof(marker), cand_dir, "CMakeFiles/qa-bootstrap-dir.txt");
+    f = fopen(marker, "rb");
+    if (f) {
+        if (fgets(line, (int)sizeof(line), f)) {
+            size_t len = strlen(line);
+            while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r' ||
+                                line[len - 1u] == ' ' || line[len - 1u] == '\t')) {
+                line[--len] = '\0';
+            }
+            fclose(f);
+            if (len > 0u && try_kit_from_import_or_packages(line, k)) return 1;
+        } else {
+            fclose(f);
+        }
+    }
+    join2(cache_p, sizeof(cache_p), cand_dir, "CMakeCache.txt");
+    f = fopen(cache_p, "rb");
+    if (f) {
+        while (fgets(line, (int)sizeof(line), f)) {
+            const char *eq = NULL;
+            if (strncmp(line, "CREXX_BOOTSTRAP_DIR:", 20u) == 0) eq = strchr(line + 20u, '=');
+            else if (strncmp(line, "CREXX_QA_IMPORT:", 16u) == 0) eq = strchr(line + 16u, '=');
+            if (eq && eq[1]) {
+                char val[MAX_P];
+                size_t len;
+                snprintf(val, sizeof(val), "%s", eq + 1);
+                len = strlen(val);
+                while (len > 0u && (val[len - 1u] == '\n' || val[len - 1u] == '\r' ||
+                                    val[len - 1u] == ' ' || val[len - 1u] == '\t')) {
+                    val[--len] = '\0';
+                }
+                if (len > 0u && strcmp(val, "NOTFOUND") != 0 && try_kit_from_import_or_packages(val, k)) {
+                    fclose(f);
+                    return 1;
+                }
+            }
+        }
+        fclose(f);
+    }
+    return try_kit_from_prefix(cand_dir, k);
+}
+
 static void resolve_temp_base(char *out, size_t cap) {
     const char *e = getenv("RUNNER_TEMP");
     if (!e || !e[0]) e = getenv("TMPDIR");
@@ -656,11 +702,10 @@ static int build_cold_stage0(const char *repo_root, const char *boot_build, stag
     if (!cmake_bin || !cmake_bin[0]) cmake_bin = "cmake";
 
     /* Stage-0 bootstrap builds a temporary local helper VM (`rxbvm` + `rxc-boot` +
-     * `rxas-boot`) solely to run short pure-Rexx orchestration scripts when no
-     * prebuilt bootstrap package is present yet.  Outlining all VM instruction
-     * handlers (`all-outline`) and avoiding `interpreter/CMakeLists.txt`'s non-cache
-     * `-O3` override on the 200k-line `rxvmintp.c` dispatch table cuts cold bootstrap
-     * wall time on Linux/MinGW GCC from ~14 minutes down to ~15-20 seconds. */
+     * `rxas-boot`) when no prebuilt bootstrap package is present yet.  Outlining
+     * all VM instruction handlers (`all-outline`) avoids multi-megabyte single-TU
+     * codegen blowup on `rxvmintp.c` (~15-20s cold build on GCC/Clang/MSVC) while
+     * `-O2`/`/O2` keeps pure-Rexx Ninja-graph analysis at full native speed. */
     fprintf(stderr, "crexx-dev bootstrap: building minimal Stage-0 C runtime in %s ...\n", boot_build);
     cfg_argv[ci++] = (char *)cmake_bin;
     cfg_argv[ci++] = "-S";
@@ -671,12 +716,12 @@ static int build_cold_stage0(const char *repo_root, const char *boot_build, stag
     cfg_argv[ci++] = "Ninja";
 #if defined(_MSC_VER)
     cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Release";
-    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_RELEASE=/MD /Od /DNDEBUG";
-    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_RELEASE=/MD /Od /DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_RELEASE=/MD /O2 /DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_RELEASE=/MD /O2 /DNDEBUG";
 #else
     cfg_argv[ci++] = "-DCMAKE_BUILD_TYPE=Debug";
-    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_DEBUG=-O0 -DNDEBUG";
-    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_DEBUG=-O0 -DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_C_FLAGS_DEBUG=-O2 -DNDEBUG";
+    cfg_argv[ci++] = "-DCMAKE_CXX_FLAGS_DEBUG=-O2 -DNDEBUG";
 #endif
     cfg_argv[ci++] = "-DCREXX_VM_HANDLER_PANEL=all-outline";
     cfg_argv[ci++] = "-DBUILD_TESTING=OFF";
@@ -1126,7 +1171,19 @@ int main(int argc, char **argv) {
         have_kit = try_kit_from_import_or_packages(argv[arg_start + 1], &kit);
         if (!have_kit) have_kit = try_kit_from_prefix(argv[arg_start], &kit);
     }
-    if (!have_kit && cli_build) have_kit = try_kit_from_prefix(cli_build, &kit);
+    if (!have_kit && cli_build) have_kit = try_kit_from_build_arg(cli_build, &kit);
+    if (!have_kit && script_mode) {
+        for (i = arg_start; i < argc && !have_kit; ++i) {
+            const char *a = argv[i];
+            if (strcmp(a, "--build") == 0 && i + 1 < argc) {
+                have_kit = try_kit_from_build_arg(argv[++i], &kit);
+            } else if (strncmp(a, "--build=", 8u) == 0) {
+                have_kit = try_kit_from_build_arg(a + 8, &kit);
+            } else if (a[0] && a[0] != '-') {
+                have_kit = try_kit_from_build_arg(a, &kit);
+            }
+        }
+    }
     if (!have_kit && getenv("CREXX_STAGE0_BUILD_DIR")) have_kit = try_kit_from_prefix(getenv("CREXX_STAGE0_BUILD_DIR"), &kit);
     if (!have_kit) have_kit = try_kit_from_prefix(cache_current, &kit);
     if (!have_kit && self_parent[0]) have_kit = try_kit_from_prefix(self_parent, &kit);

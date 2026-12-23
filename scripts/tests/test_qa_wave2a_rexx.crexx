@@ -394,6 +394,57 @@ main: procedure = .int
     return fail_cleanup(tmp_phys, work, 'qa_forge cache hit wrote wrong bytes')
   end
 
+  /* Superseded qa-forge evidence pruning on output rebuild & selective restore */
+  stale_obj = qa_common..join_path(f_bld, 'qa-forge/0000000000000000000000000000000000000000000000000000000000000000.o')
+  stale_meta = stale_obj || '.json'
+  ignored_w = qa_common..write_text_file(stale_obj, 'STALE_FORGE_ARCHIVE_BYTES')
+  ignored_w = qa_common..write_text_file(stale_meta, '{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","output":"out.o"}')
+  if qa_forge..run_forge(f_bld, f_imp, f_tool, f_args, err) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'qa_forge second cache hit failed: ' || err)
+  end
+  if rxfs..pathkind(stale_obj) <> 0 | rxfs..pathkind(stale_meta) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'qa_forge did not prune superseded .o/.o.json for same output basename')
+  end
+  if rxfs..pathkind(qa_common..join_path(f_bld, 'qa-forge/' || fp_name || '.o')) <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'qa_forge removed active .o instead of superseded entry')
+  end
+
+  /* Selective qa_actions forgeEvidence restore: accepted outputs restore .o/.o.json; unaccepted outputs do not */
+  stale_fe_dir = qa_common..join_path(bld1, 'qa-forge')
+  ignored_mk = qa_common..mkdir_p(stale_fe_dir)
+  acc_ar_rel = 'bin/librxbin.a'
+  if is_msvc = 1 then acc_ar_rel = 'bin/rxbin.lib'
+  acc_ar_disk = qa_common..join_path(bld1, acc_ar_rel)
+  acc_ar_sha = rxhash..sha256filehex(acc_ar_disk)
+  accepted_fe_obj = qa_common..join_path(stale_fe_dir, '2222222222222222222222222222222222222222222222222222222222222222.o')
+  accepted_fe_meta = accepted_fe_obj || '.json'
+  if qa_common..copy_file_overwrite(acc_ar_disk, accepted_fe_obj) <> 0 then return fail_cleanup(tmp_phys, work, 'copy accepted_fe_obj')
+  ignored_w = qa_common..write_text_file(accepted_fe_meta, '{"sha256":' || qa_plan..json_quote_ecma(acc_ar_sha) || ',"output":' || qa_plan..json_quote_ecma(qa_common..base_name(acc_ar_rel)) || '}')
+  unrestored_fe_obj = qa_common..join_path(stale_fe_dir, '1111111111111111111111111111111111111111111111111111111111111111.o')
+  unrestored_fe_meta = unrestored_fe_obj || '.json'
+  ignored_w = qa_common..write_text_file(unrestored_fe_obj, 'OLD_STDLIB_FORGE_ARCHIVE')
+  unrestored_sha = rxhash..sha256filehex(unrestored_fe_obj)
+  ignored_w = qa_common..write_text_file(unrestored_fe_meta, '{"sha256":' || qa_plan..json_quote_ecma(unrestored_sha) || ',"output":"librxstdlib_forge.a"}')
+  cache_fe = qa_common..join_path(work, 'qa-native-fe')
+  cap_fe = 0
+  if qa_actions..capture_actions(bld1, cache_fe, '', cap_fe, err) <> 0 | cap_fe < 2 then do
+    return fail_cleanup(tmp_phys, work, 'capture_actions with forgeEvidence failed: ' || err)
+  end
+  bld_fe = qa_common..join_path(work, 'bld-fe')
+  if write_mini_c_ninja(bld_fe, src1, cc_bin, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_fe')
+  rest_fe = 0
+  if qa_actions..materialize_actions(bld_fe, cache_fe, rest_fe, err) <> 0 | rest_fe < 2 then do
+    return fail_cleanup(tmp_phys, work, 'materialize_actions with forgeEvidence failed: ' || err)
+  end
+  if rxfs..pathkind(qa_common..join_path(bld_fe, 'qa-forge/2222222222222222222222222222222222222222222222222222222222222222.o')) <> 1 | ,
+     rxfs..pathkind(qa_common..join_path(bld_fe, 'qa-forge/2222222222222222222222222222222222222222222222222222222222222222.o.json')) <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'materialize_actions dropped valid forgeEvidence for accepted archive')
+  end
+  if rxfs..pathkind(qa_common..join_path(bld_fe, 'qa-forge/1111111111111111111111111111111111111111111111111111111111111111.o')) <> 0 | ,
+     rxfs..pathkind(qa_common..join_path(bld_fe, 'qa-forge/1111111111111111111111111111111111111111111111111111111111111111.o.json')) <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'materialize_actions restored stale forgeEvidence for unaccepted librxstdlib_forge.a')
+  end
+
   /* =========================================================================
    * 2. Windows drive-letter case insensitivity, RC_COMPILER__ .rc -> .res,
    *    and Windows IMPORTED crexx-import-image.exe projection
