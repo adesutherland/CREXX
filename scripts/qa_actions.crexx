@@ -33,6 +33,15 @@ is_hex_len: procedure = .int
   if verify(lower(s), '0123456789abcdef') <> 0 then return 0
   return 1
 
+/* Fast C-level verify() JSON string quoting for pure printable ASCII without `"` or `\`;
+ * delegates to `qa_plan..json_quote_ecma` whenever escaping or non-ASCII handling is needed. */
+fast_json_quote: procedure = .string
+  arg s = .string
+  if verify(s, ' !#$%&''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~') = 0 then do
+    return '"' || s || '"'
+  end
+  return qa_plan..json_quote_ecma(s)
+
 append_text_file: procedure = .int
   arg p = .string, extra = .string
   if p == '' then return 0
@@ -66,6 +75,16 @@ is_abs_any: procedure = .int
 
 norm_any_path: procedure = .string
   arg p = .string
+  plen = length(p)
+  if plen > 0 & p \== '.' & p \== '..' & pos('\', p) = 0 & pos('//', p) = 0 & ,
+     pos('/./', p) = 0 & pos('/../', p) = 0 & left(p, 2) \== './' & left(p, 3) \== '../' & ,
+     right(p, 2) \== '/.' & right(p, 3) \== '/..' then do
+    if plen = 1 | right(p, 1) \== '/' | (plen = 3 & substr(p, 2, 2) == ':/' & is_ascii_alpha(left(p, 1)) = 1) then do
+      if pos(':', p) = 0 then return p
+      if plen >= 3 & substr(p, 2, 2) == ':/' & is_ascii_alpha(left(p, 1)) = 1 & ,
+         substr(p, 4) \== '.' & substr(p, 4) \== '..' & substr(p, 4, 2) \== './' & substr(p, 4, 3) \== '../' then return p
+    end
+  end
   return qa_common..norm_path(p)
 
 join_any_path: procedure = .string
@@ -98,10 +117,71 @@ rel_to_build: procedure = .string
 
 resolve_against_build: procedure = .string
   arg build_p = .string, p = .string
+  if pos('\', p) = 0 & (left(p, 1) == '/' | (length(p) >= 3 & substr(p, 2, 2) == ':/' & is_ascii_alpha(left(p, 1)) = 1)) then do
+    return norm_any_path(p)
+  end
   sl = qa_common..to_slash(p)
   if is_abs_any(sl) = 1 then return norm_any_path(sl)
-  b_abs = norm_any_path(rxfs..abspath(build_p))
+  b_abs = ''
+  if pos('\', build_p) = 0 & (left(build_p, 1) == '/' | (length(build_p) >= 3 & substr(build_p, 2, 2) == ':/' & is_ascii_alpha(left(build_p, 1)) = 1)) then do
+    b_abs = norm_any_path(build_p)
+  end
+  else b_abs = norm_any_path(rxfs..abspath(build_p))
   return join_any_path(b_abs, sl)
+
+lookup_cached_phys_dir: procedure = .string
+  arg dir_p = .string, expose dir_ck = .string[], expose dir_cv = .string[]
+  lo = 1
+  hi = dir_ck[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = dir_ck[mid]
+    if mv == dir_p then return dir_cv[mid]
+    is_lt = 0
+    assembler slt is_lt,mv,dir_p
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  phys = qa_common..physical_dir_path(dir_p)
+  n = dir_ck[0]
+  j = .int
+  do j = n to lo by -1
+    dir_ck[j + 1] = dir_ck[j]
+    dir_cv[j + 1] = dir_cv[j]
+  end
+  dir_ck[lo] = dir_p
+  dir_cv[lo] = phys
+  return phys
+
+real_path_cached: procedure = .string
+  arg target_p = .string, expose dir_ck = .string[], expose dir_cv = .string[]
+  sl = qa_common..to_slash(target_p)
+  if is_windows_drive_path(sl) = 1 & rxfs..windows() = 0 then return norm_any_path(sl)
+  abs_p = ''
+  if is_abs_any(sl) = 1 then abs_p = norm_any_path(sl)
+  else abs_p = norm_any_path(rxfs..abspath(target_p))
+  if rxfs..isdir(abs_p) = 1 then return lookup_cached_phys_dir(abs_p, dir_ck, dir_cv)
+
+  trail = .string[]
+  cur = abs_p
+  parent = ''
+  do while rxfs..isdir(cur) <> 1
+    parent = qa_common..dir_name(cur)
+    if parent == cur | parent == '' then return abs_p
+    call arrayappend trail, qa_common..base_name(cur)
+    cur = parent
+  end
+  phys = lookup_cached_phys_dir(cur, dir_ck, dir_cv)
+  i = .int
+  do i = trail[0] to 1 by -1
+    phys = join_any_path(phys, trail[i])
+  end
+  return phys
 
 /* Walk existing parent prefix to resolve symlinks (e.g. /var -> /private/var)
  * even when leaf build output does not exist yet. */
@@ -1222,10 +1302,12 @@ find_forge_wrapper_idx: procedure = .int
   return 0
 
 forge_cache_hit: procedure = .int
-  arg toks = .string[], s_idx = .int, seg_cwd = .string
+  arg expose toks = .string[], s_idx = .int, seg_cwd = .string, expose sha_ck = .string[], expose sha_cv = .string[]
   if s_idx <= 0 | toks[0] < s_idx + 4 then return 0
   build_arg = join_any_path(seg_cwd, toks[s_idx + 1])
   imp_arg = join_any_path(seg_cwd, toks[s_idx + 2])
+  forge_objs = qa_common..join_path(imp_arg, 'forge/objects')
+  if rxfs..isdir(forge_objs) <> 1 then return 0
   tool_exe = join_any_path(seg_cwd, toks[s_idx + 3])
   if rxfs..pathkind(tool_exe) <> 1 then return 0
   fargs = .string[]
@@ -1256,7 +1338,7 @@ forge_cache_hit: procedure = .int
   end
   if o_pos = 0 | o_pos >= fargs[0] then return 0
   bld_pref = qa_common..strip_trailing_slash(qa_common..to_slash(build_arg)) || '/'
-  jbuf = '[' || qa_plan..json_quote_ecma(cpu) || ',' || qa_plan..json_quote_ecma(rxhash..sha256filehex(tool_exe))
+  jbuf = '[' || qa_plan..json_quote_ecma(cpu) || ',' || qa_plan..json_quote_ecma(lookup_cached_file_sha(build_arg, tool_exe, sha_ck, sha_cv))
   rx_p = ''
   do i = 1 to fargs[0]
     if i = o_pos + 1 then iterate
@@ -1265,7 +1347,7 @@ forge_cache_hit: procedure = .int
       rx_p = join_any_path(seg_cwd, v)
       if rxfs..pathkind(rx_p) <> 1 then return 0
       jbuf = jbuf || ',[' || qa_plan..json_quote_ecma(qa_common..base_name(v)) || ',' || ,
-        qa_plan..json_quote_ecma(rxhash..sha256filehex(rx_p)) || ']'
+        qa_plan..json_quote_ecma(lookup_cached_file_sha(build_arg, rx_p, sha_ck, sha_cv)) || ']'
     end
     else do
       jbuf = jbuf || ',' || qa_plan..json_quote_ecma(changestr(bld_pref, qa_common..to_slash(v), '<build>/'))
@@ -1273,7 +1355,7 @@ forge_cache_hit: procedure = .int
   end
   jbuf = jbuf || ']'
   fp = rxhash..sha256hex(jbuf as .binary) || '.o'
-  if rxfs..pathkind(qa_common..join_path(imp_arg, 'forge/objects/' || fp)) = 1 then return 1
+  if rxfs..pathkind(qa_common..join_path(forge_objs, fp)) = 1 then return 1
   return 0
 
 unwrap_cmake_chdir_env: procedure
@@ -1493,6 +1575,21 @@ analyze_custom_edge: procedure
       expose out_kind = .string, expose out_cacheable = .int, ,
       expose out_reqs = .string[], expose out_metas = .string[], ,
       expose out_sdirs = .string[], expose out_bdirs = .string[]
+  tmp_dk = .string[]; tmp_dv = .string[]; tmp_sk = .string[]; tmp_sv = .string[]
+  call analyze_custom_edge_cached build_p, has_graph, 1, edge_cmd, edge_outs, edge_inputs, edge_ords, ,
+    out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, ,
+    tmp_dk, tmp_dv, tmp_sk, tmp_sv, out_kind, out_cacheable, out_reqs, out_metas, out_sdirs, out_bdirs
+  return
+
+analyze_custom_edge_cached: procedure
+  arg build_p = .string, has_graph = .int, need_kind = .int, edge_cmd = .string, expose edge_outs = .string[], ,
+      expose edge_inputs = .string[], expose edge_ords = .string[], ,
+      expose out_map_k = .string[], expose out_map_v = .int[], expose ph_map_k = .string[], expose ph_map_v = .int[], ,
+      expose ph_s = .int[], expose ph_c = .int[], expose pool_ph = .string[], ,
+      expose dir_ck = .string[], expose dir_cv = .string[], expose sha_ck = .string[], expose sha_cv = .string[], ,
+      expose out_kind = .string, expose out_cacheable = .int, ,
+      expose out_reqs = .string[], expose out_metas = .string[], ,
+      expose out_sdirs = .string[], expose out_bdirs = .string[]
 
   out_kind = 'bytecode'
   out_cacheable = 0
@@ -1624,7 +1721,8 @@ analyze_custom_edge: procedure
     if f_idx > 0 then do
       if has_r = 1 then do; has_producer = 1; cacheable = 0; iterate; end
       sc_abs = join_any_path(seg_cwd, inner[f_idx])
-      if \(build_p \== '' & forge_cache_hit(inner, f_idx, seg_cwd) = 1) then has_producer = 1
+      if need_kind = 0 then has_producer = 1
+      else if \(build_p \== '' & forge_cache_hit(inner, f_idx, seg_cwd, sha_ck, sha_cv) = 1) then has_producer = 1
       ftool = join_any_path(seg_cwd, inner[f_idx + 3])
       call add_custom_req eff_build, ftool, staged, decl_outs, ci, out_reqs
       call add_unique_str sc_abs, out_metas
@@ -2008,15 +2106,15 @@ analyze_custom_edge: procedure
   req_rel = ''
   if cacheable = 1 & build_p \== '' then do
     do i = 1 to edge_inputs[0]
-      call add_declared_custom_input build_p, edge_inputs[i], ci, decl_set
+      call add_declared_custom_input build_p, edge_inputs[i], ci, dir_ck, dir_cv, decl_set
     end
     do i = 1 to edge_ords[0]
-      call add_declared_custom_input build_p, edge_ords[i], ci, decl_set
+      call add_declared_custom_input build_p, edge_ords[i], ci, dir_ck, dir_cv, decl_set
     end
     if has_graph = 1 then do
       call resolve_phony_closure edge_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, ph_closed
       do i = 1 to ph_closed[0]
-        call add_declared_custom_input build_p, ph_closed[i], ci, decl_set
+        call add_declared_custom_input build_p, ph_closed[i], ci, dir_ck, dir_cv, decl_set
       end
     end
     do i = 1 to out_sdirs[0]
@@ -2024,15 +2122,15 @@ analyze_custom_edge: procedure
       if rxfs..isdir(abs_dir) = 1 then do
         dcnt = rxfs..listdir(abs_dir, entries)
         do j = 1 to dcnt
-          call add_declared_custom_input build_p, join_any_path(abs_dir, entries[j]), ci, decl_set
+          call add_declared_custom_input build_p, join_any_path(abs_dir, entries[j]), ci, dir_ck, dir_cv, decl_set
         end
       end
     end
     call qa_common..sort_strings decl_set
-    phys_build = real_path_any(build_p)
+    phys_build = real_path_cached(build_p, dir_ck, dir_cv)
     do i = 1 to out_reqs[0]
       abs_req = resolve_against_build(build_p, out_reqs[i])
-      phys_req = real_path_any(abs_req)
+      phys_req = real_path_cached(abs_req, dir_ck, dir_cv)
       if qa_common..bsearch_contains(decl_set, canon_any_path(abs_req, ci)) = 0 & ,
          qa_common..bsearch_contains(decl_set, canon_any_path(phys_req, ci)) = 0 then do
         req_rel = rel_to_build(phys_build, phys_req)
@@ -2068,10 +2166,10 @@ add_custom_req: procedure
   return
 
 add_declared_custom_input: procedure
-  arg build_p = .string, p = .string, ci = .int, expose decl_set = .string[]
+  arg build_p = .string, p = .string, ci = .int, expose dir_ck = .string[], expose dir_cv = .string[], expose decl_set = .string[]
   abs_p = resolve_against_build(build_p, p)
   call arrayappend decl_set, canon_any_path(abs_p, ci)
-  call arrayappend decl_set, canon_any_path(real_path_any(abs_p), ci)
+  call arrayappend decl_set, canon_any_path(real_path_cached(abs_p, dir_ck, dir_cv), ci)
   rel = rel_to_build(build_p, abs_p)
   sl2 = 0
   tstem = ''
@@ -2082,10 +2180,10 @@ add_declared_custom_input: procedure
       tstem = substr(rel, sl2 + 1, length(rel) - sl2 - 6)
       t_abs = resolve_against_build(build_p, 'bin/' || tstem)
       call arrayappend decl_set, canon_any_path(t_abs, ci)
-      call arrayappend decl_set, canon_any_path(real_path_any(t_abs), ci)
+      call arrayappend decl_set, canon_any_path(real_path_cached(t_abs, dir_ck, dir_cv), ci)
       t_abs = resolve_against_build(build_p, 'bin/' || tstem || '.exe')
       call arrayappend decl_set, canon_any_path(t_abs, ci)
-      call arrayappend decl_set, canon_any_path(real_path_any(t_abs), ci)
+      call arrayappend decl_set, canon_any_path(real_path_cached(t_abs, dir_ck, dir_cv), ci)
     end
   end
   return
@@ -2261,6 +2359,10 @@ normalize_known_generated_input: procedure = .string
   arg has_cmake_tree = .int, build_p = .string, b_real = .string, expose build_roots = .string[], ,
       expose src_roots = .string[], expose out_map_k = .string[], expose out_map_v = .int[], key = .string, disk_path = .string
   if has_cmake_tree = 0 | left(key, 9) == '<SOURCE>/' then return ''
+  klen = length(key)
+  is_ctl = (klen > 4 & right(key, 4) == '.ctl')
+  is_prune = (klen > 12 & right(key, 12) == '-prune.cmake')
+  if is_ctl = 0 & is_prune = 0 then return ''
   if map_lookup_int(out_map_k, out_map_v, key) > 0 then return ''
   if rxfs..pathkind(disk_path) <> 1 then return ''
 
@@ -2424,10 +2526,11 @@ canonicalize_command: procedure = .string
   cmd = replace_prefix_variants(cmd, src_roots, '<SOURCE>')
   return cmd
 
-normalize_input_entry: procedure
+normalize_input_entry_dirs: procedure
   arg has_cmake_tree = .int, build_p = .string, b_real = .string, expose build_roots = .string[], ,
       expose src_roots = .string[], expose imp_roots = .string[], expose boot_roots = .string[], ,
       expose out_map_k = .string[], expose out_map_v = .int[], raw_input = .string, ,
+      expose dir_ck = .string[], expose dir_cv = .string[], ,
       expose out_key = .string, expose out_disk = .string, expose out_is_local = .int
   if has_cmake_tree = 0 then do
     out_key = raw_input
@@ -2437,7 +2540,7 @@ normalize_input_entry: procedure
   end
 
   abs_p = resolve_against_build(build_p, raw_input)
-  phys_p = real_path_any(abs_p)
+  phys_p = real_path_cached(abs_p, dir_ck, dir_cv)
   i = .int
   br = ''
   ir = ''
@@ -2532,6 +2635,87 @@ normalize_input_entry: procedure
   out_is_local = 0
   return
 
+normalize_input_entry: procedure
+  arg has_cmake_tree = .int, build_p = .string, b_real = .string, expose build_roots = .string[], ,
+      expose src_roots = .string[], expose imp_roots = .string[], expose boot_roots = .string[], ,
+      expose out_map_k = .string[], expose out_map_v = .int[], raw_input = .string, ,
+      expose out_key = .string, expose out_disk = .string, expose out_is_local = .int
+  tmp_dk = .string[]; tmp_dv = .string[]
+  call normalize_input_entry_dirs has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+    out_map_k, out_map_v, raw_input, tmp_dk, tmp_dv, out_key, out_disk, out_is_local
+  return
+
+precompute_norm_cache: procedure
+  arg has_cmake_tree = .int, build_p = .string, b_real = .string, expose build_roots = .string[], ,
+      expose src_roots = .string[], expose imp_roots = .string[], expose boot_roots = .string[], ,
+      expose out_map_k = .string[], expose out_map_v = .int[], ,
+      expose pool_a = .string[], expose pool_b = .string[], ,
+      expose norm_ck = .string[], expose norm_cval = .string[], ,
+      expose dir_ck = .string[], expose dir_cv = .string[]
+  call arraydrop norm_ck
+  call arraydrop norm_cval
+  uniq_raw = .string[]
+  i = .int
+  do i = 1 to pool_a[0]; call arrayappend uniq_raw, pool_a[i]; end
+  do i = 1 to pool_b[0]; call arrayappend uniq_raw, pool_b[i]; end
+  if uniq_raw[0] = 0 then return
+  call dedup_and_sort uniq_raw
+  nk = ''; nd = ''; nl = 0
+  tab = '09'x
+  do i = 1 to uniq_raw[0]
+    call normalize_input_entry_dirs has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+      out_map_k, out_map_v, uniq_raw[i], dir_ck, dir_cv, nk, nd, nl
+    norm_ck[i] = uniq_raw[i]
+    norm_cval[i] = nl || tab || nk || tab || nd
+  end
+  return
+
+normalize_input_cached: procedure
+  arg has_cmake_tree = .int, build_p = .string, b_real = .string, expose build_roots = .string[], ,
+      expose src_roots = .string[], expose imp_roots = .string[], expose boot_roots = .string[], ,
+      expose out_map_k = .string[], expose out_map_v = .int[], raw_input = .string, ,
+      expose norm_ck = .string[], expose norm_cval = .string[], ,
+      expose dir_ck = .string[], expose dir_cv = .string[], ,
+      expose out_key = .string, expose out_disk = .string, expose out_is_local = .int
+  lo = 1
+  hi = norm_ck[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  packed = ''
+  tab = '09'x
+  t_pos = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = norm_ck[mid]
+    if mv == raw_input then do
+      packed = norm_cval[mid]
+      out_is_local = (left(packed, 1) == '1')
+      t_pos = pos(tab, packed, 3)
+      out_key = substr(packed, 3, t_pos - 3)
+      out_disk = substr(packed, t_pos + 1)
+      return
+    end
+    is_lt = 0
+    assembler slt is_lt,mv,raw_input
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
+  end
+  call normalize_input_entry_dirs has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+    out_map_k, out_map_v, raw_input, dir_ck, dir_cv, out_key, out_disk, out_is_local
+  packed = out_is_local || tab || out_key || tab || out_disk
+  n = norm_ck[0]
+  j = .int
+  do j = n to lo by -1
+    norm_ck[j + 1] = norm_ck[j]
+    norm_cval[j + 1] = norm_cval[j]
+  end
+  norm_ck[lo] = raw_input
+  norm_cval[lo] = packed
+  return
+
 is_rexx_import_ext: procedure = .int
   arg name = .string, allow_rxl = .int, allow_plugin = .int
   low = lower(name)
@@ -2587,6 +2771,7 @@ collect_custom_headers: procedure
       expose an_metas = .string[], expose an_sdirs = .string[], expose an_bdirs = .string[], ,
       expose out_map_k = .string[], expose out_map_v = .int[], expose ph_map_k = .string[], expose ph_map_v = .int[], ,
       expose ph_s = .int[], expose ph_c = .int[], expose pool_ph = .string[], ,
+      expose norm_ck = .string[], expose norm_cval = .string[], expose dir_ck = .string[], expose dir_cv = .string[], ,
       expose out_src_imp = .string[], expose out_extra_meta = .string[], expose out_bld_imp = .string[]
 
   call arraydrop out_src_imp
@@ -2605,8 +2790,8 @@ collect_custom_headers: procedure
         if is_rexx_import_ext(entries[j], 1, 0) = 1 then do
           full_e = join_any_path(abs_dir, entries[j])
           if rxfs..pathkind(full_e) = 1 then do
-            call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-              out_map_k, out_map_v, full_e, nk, nd, nl
+            call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+              out_map_k, out_map_v, full_e, norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
             call add_unique_str nk, raw_src
           end
         end
@@ -2615,8 +2800,8 @@ collect_custom_headers: procedure
   end
 
   do i = 1 to an_metas[0]
-    call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-      out_map_k, out_map_v, an_metas[i], nk, nd, nl
+    call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+      out_map_k, out_map_v, an_metas[i], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
     call add_unique_str nk, raw_meta
   end
 
@@ -2638,8 +2823,8 @@ collect_custom_headers: procedure
 
   exp_keys = .string[]
   do i = 1 to edge_inputs[0]
-    call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-      out_map_k, out_map_v, edge_inputs[i], nk, nd, nl
+    call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+      out_map_k, out_map_v, edge_inputs[i], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
     call add_unique_str nk, exp_keys
   end
 
@@ -3150,16 +3335,67 @@ stream_overlay_file: procedure = .int
 lookup_cached_file_sha: procedure = .string
   arg build_p = .string, raw_p = .string, expose cache_k = .string[], expose cache_v = .string[]
   res = resolve_against_build(build_p, raw_p)
-  i = .int
-  do i = 1 to cache_k[0]
-    if cache_k[i] == res then return cache_v[i]
+  lo = 1
+  hi = cache_k[0]
+  sum = 0
+  mid = 0
+  mv = ''
+  is_lt = 0
+  do while lo <= hi
+    sum = lo + hi
+    assembler idiv mid,sum,2
+    mv = cache_k[mid]
+    if mv == res then return cache_v[mid]
+    is_lt = 0
+    assembler slt is_lt,mv,res
+    if is_lt <> 0 then lo = mid + 1
+    else hi = mid - 1
   end
   sha = ''
   if rxfs..isfile(res) = 1 then sha = rxhash..sha256filehex(res)
-  slot = cache_k[0] + 1
-  cache_k[slot] = res
-  cache_v[slot] = sha
+  n = cache_k[0]
+  j = .int
+  do j = n to lo by -1
+    cache_k[j + 1] = cache_k[j]
+    cache_v[j + 1] = cache_v[j]
+  end
+  cache_k[lo] = res
+  cache_v[lo] = sha
   return sha
+
+join_flagged_records_json: procedure = .string
+  arg expose e_main = .string[], expose flags = .int[], expose jsons = .string[]
+  chunks = .string[]
+  cur = ''
+  in_chunk = 0
+  first = 1
+  ecnt = e_main[0]
+  i = .int
+  entry = ''
+  do i = 1 to ecnt
+    if flags[i] = 1 then do
+      if first = 1 then do
+        entry = fast_json_quote(e_main[i]) || ':' || jsons[i]
+        first = 0
+      end
+      else do
+        entry = ',' || fast_json_quote(e_main[i]) || ':' || jsons[i]
+      end
+      cur = cur || entry
+      in_chunk = in_chunk + 1
+      if in_chunk >= 64 then do
+        call arrayappend chunks, cur
+        cur = ''
+        in_chunk = 0
+      end
+    end
+  end
+  if in_chunk > 0 then call arrayappend chunks, cur
+  out_j = '{'
+  do i = 1 to chunks[0]
+    out_j = out_j || chunks[i]
+  end
+  return out_j || '}'
 
 json_node_str_array: procedure = .int
   arg doc = .rxjson..jsondocument, arr_node = .int, expose out_arr = .string[]
@@ -3212,13 +3448,13 @@ json_node_output_keys: procedure = .int
   return cnt
 
 resolve_disk_for_key: procedure = .string
-  arg build_p = .string, src_roots = .string[], key = .string, map_k = .string[], map_disk = .string[]
+  arg build_p = .string, expose src_roots = .string[], key = .string, expose map_k = .string[], expose map_disk = .string[]
   i = .int
   do i = 1 to map_k[0]
     if map_k[i] == key then return map_disk[i]
   end
   if left(key, 9) == '<SOURCE>/' & src_roots[0] > 0 then do
-    return qa_common..join_path(src_roots[1], substr(key, 10))
+    return norm_any_path(src_roots[1] || '/' || substr(key, 10))
   end
   return resolve_against_build(build_p, key)
 
@@ -3239,7 +3475,9 @@ verify_key_sha: procedure = .int
       expose imp_jsons = .string[], expose imp_out_k = .string[], expose imp_out_sha = .string[], ,
       expose imp_out_s = .int[], expose imp_out_c = .int[], ,
       expose seen_safe = .string[], expose chmod_p = .string[], expose chmod_m = .int[], ,
-      expose sha_ck = .string[], expose sha_cv = .string[], expose fatal_err = .string
+      expose sha_ck = .string[], expose sha_cv = .string[], ,
+      expose norm_ck = .string[], expose norm_cval = .string[], expose dir_ck = .string[], expose dir_cv = .string[], ,
+      expose fatal_err = .string
 
   if exp_sha == '' then return 0
   i = .int
@@ -3265,7 +3503,7 @@ verify_key_sha: procedure = .int
       e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
       out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
       valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-      seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err)
+      seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err)
     if fatal_err \== '' then return 0
     if acc_rc = 1 then do
       do k = 1 to imp_out_c[prod_idx]
@@ -3303,30 +3541,52 @@ record_accepted_edge: procedure
   return
 
 format_imported_record_json: procedure = .string
-  arg recipe_s = .string, inps = .string[], hdrs = .string[], fk = .string[], fv = .string[], outs_json = .string
+  arg recipe_s = .string, expose inps = .string[], expose hdrs = .string[], expose fk = .string[], expose fv = .string[], outs_json = .string
   i = .int
   in_j = '['
   do i = 1 to inps[0]
     if i > 1 then in_j = in_j || ','
-    in_j = in_j || qa_plan..json_quote_ecma(inps[i])
+    in_j = in_j || fast_json_quote(inps[i])
   end
   in_j = in_j || ']'
 
-  hd_j = '['
+  hd_chunks = .string[]
+  hd_cur = ''
+  hd_cnt = 0
   do i = 1 to hdrs[0]
-    if i > 1 then hd_j = hd_j || ','
-    hd_j = hd_j || qa_plan..json_quote_ecma(hdrs[i])
+    if i = 1 then hd_cur = fast_json_quote(hdrs[i])
+    else hd_cur = hd_cur || ',' || fast_json_quote(hdrs[i])
+    hd_cnt = hd_cnt + 1
+    if hd_cnt >= 32 then do
+      call arrayappend hd_chunks, hd_cur
+      hd_cur = ''; hd_cnt = 0
+    end
   end
+  if hd_cnt > 0 then call arrayappend hd_chunks, hd_cur
+  hd_j = '['
+  do i = 1 to hd_chunks[0]; hd_j = hd_j || hd_chunks[i]; end
   hd_j = hd_j || ']'
 
-  fl_j = '{'
+  fl_chunks = .string[]
+  fl_cur = ''
+  fl_cnt = 0
+  fval_q = ''
   do i = 1 to fk[0]
-    if i > 1 then fl_j = fl_j || ','
-    fl_j = fl_j || qa_plan..json_quote_ecma(fk[i]) || ':' || qa_plan..json_quote_ecma(fv[i])
+    fval_q = fast_json_quote(fv[i])
+    if i = 1 then fl_cur = fast_json_quote(fk[i]) || ':' || fval_q
+    else fl_cur = fl_cur || ',' || fast_json_quote(fk[i]) || ':' || fval_q
+    fl_cnt = fl_cnt + 1
+    if fl_cnt >= 32 then do
+      call arrayappend fl_chunks, fl_cur
+      fl_cur = ''; fl_cnt = 0
+    end
   end
+  if fl_cnt > 0 then call arrayappend fl_chunks, fl_cur
+  fl_j = '{'
+  do i = 1 to fl_chunks[0]; fl_j = fl_j || fl_chunks[i]; end
   fl_j = fl_j || '}'
 
-  return '{"recipe":' || qa_plan..json_quote_ecma(recipe_s) || ',"inputs":' || in_j || ,
+  return '{"recipe":' || fast_json_quote(recipe_s) || ',"inputs":' || in_j || ,
     ',"headers":' || hd_j || ',"files":' || fl_j || ',"outputs":' || outs_json || '}'
 
 accept_edge_idx: procedure = .int
@@ -3344,7 +3604,9 @@ accept_edge_idx: procedure = .int
       expose imp_jsons = .string[], expose imp_out_k = .string[], expose imp_out_sha = .string[], ,
       expose imp_out_s = .int[], expose imp_out_c = .int[], ,
       expose seen_safe = .string[], expose chmod_p = .string[], expose chmod_m = .int[], ,
-      expose sha_ck = .string[], expose sha_cv = .string[], expose fatal_err = .string
+      expose sha_ck = .string[], expose sha_cv = .string[], ,
+      expose norm_ck = .string[], expose norm_cval = .string[], expose dir_ck = .string[], expose dir_cv = .string[], ,
+      expose fatal_err = .string
 
   if fatal_err \== '' then return 0
   if valid_st[e_idx] = 1 then return 1
@@ -3375,8 +3637,8 @@ accept_edge_idx: procedure = .int
         an_knd, an_cach, an_reqs, an_metas, an_sdirs, an_bdirs
       if an_cach = 1 then do
         do i = 1 to inps[0]
-          call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-            out_map_k, out_map_v, inps[i], nk, nd, nl
+          call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+            out_map_k, out_map_v, inps[i], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
           if qa_common..array_contains(map_k, nk) = 0 then do
             call arrayappend map_k, nk; call arrayappend map_disk, nd; map_loc[map_loc[0] + 1] = nl
           end
@@ -3389,7 +3651,7 @@ accept_edge_idx: procedure = .int
               g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
               e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
               ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-              imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then do
+              imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then do
               ok_all = 0; leave
             end
           end
@@ -3417,9 +3679,18 @@ accept_edge_idx: procedure = .int
   if json_node_str_array(db_doc, db_doc.member(prior_node, 'inputs'), prior_inps) < 0 then return 0
   prior_hdrs = .string[]
   has_hdrs_arr = (json_node_str_array(db_doc, db_doc.member(prior_node, 'headers'), prior_hdrs) >= 0)
-  if eligible_edge(build_p, e_idx, has_hdrs_arr, prior_hdrs[0], db_policy, g_lines, e_main, e_rule, e_cmd, ,
-     e_lstart, e_lend, e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
-     out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph) = 0 then return 0
+  if rule_s == 'CUSTOM_COMMAND' then do
+    if has_hdrs_arr = 0 | db_policy < 2 then return 0
+    call analyze_custom_edge_cached build_p, 1, 0, e_cmd[e_idx], outs, inps, ords, ,
+      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, ,
+      dir_ck, dir_cv, sha_ck, sha_cv, an_knd, an_cach, an_reqs, an_metas, an_sdirs, an_bdirs
+    if an_cach = 0 then return 0
+  end
+  else do
+    if eligible_edge(build_p, e_idx, has_hdrs_arr, prior_hdrs[0], db_policy, g_lines, e_main, e_rule, e_cmd, ,
+       e_lstart, e_lend, e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
+       out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph) = 0 then return 0
+  end
 
   eff_outs = .string[]
   call effective_edge_outputs build_p, main_s, rule_s, outs, inps, g_lines, e_lstart[e_idx], e_lend[e_idx], eff_outs
@@ -3459,7 +3730,7 @@ accept_edge_idx: procedure = .int
            e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
            out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
            valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-           seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+           seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
         found_out_sha = ''
         do k = 1 to imp_out_c[prod_e]
           if imp_out_k[imp_out_s[prod_e] + k - 1] == int_rel then found_out_sha = imp_out_sha[imp_out_s[prod_e] + k - 1]
@@ -3482,8 +3753,8 @@ accept_edge_idx: procedure = .int
   call arraydrop map_k; call arraydrop map_disk; map_loc = .int[]
   canon_inps = .string[]
   do i = 1 to inps[0]
-    call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-      out_map_k, out_map_v, inps[i], nk, nd, nl
+    call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+      out_map_k, out_map_v, inps[i], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
     if qa_common..array_contains(map_k, nk) = 0 then do
       call arrayappend map_k, nk; call arrayappend map_disk, nd; map_loc[map_loc[0] + 1] = nl
       call arrayappend canon_inps, nk
@@ -3494,9 +3765,6 @@ accept_edge_idx: procedure = .int
   cur_non_ph = .string[]; prior_non_ph = .string[]; cur_comb = .string[]; prior_comb = .string[]
   sm_cur = .string[]; sm_prior = .string[]; all_chk = .string[]
   if rule_s == 'CUSTOM_COMMAND' then do
-    call analyze_custom_edge build_p, 1, e_cmd[e_idx], outs, inps, ords, ,
-      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, ,
-      an_knd, an_cach, an_reqs, an_metas, an_sdirs, an_bdirs
     if (prior_recipe \== canon_recipe & prior_recipe \== e_recipe[e_idx]) | str_arrays_equal(eff_outs, ok_arr) = 0 then do
       return try_admit_topology_adapted(e_idx, prior_node, prior_recipe, prior_inps, prior_hdrs, ,
         prior_fk, prior_fv, p_fk_map, p_fv_map, p_outs_node, ok_arr, osha_arr, omode_arr, ,
@@ -3506,11 +3774,11 @@ accept_edge_idx: procedure = .int
         e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
         out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
         valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err)
+        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err)
     end
     call collect_custom_headers has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
       e_cmd[e_idx], outs, inps, ords, an_metas, an_sdirs, an_bdirs, ,
-      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, cur_src_i, cur_meta, cur_bld_i
+      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, norm_ck, norm_cval, dir_ck, dir_cv, cur_src_i, cur_meta, cur_bld_i
     do i = 1 to cur_src_i[0]; call add_unique_str cur_src_i[i], cur_non_ph; end
     do i = 1 to cur_meta[0]; call add_unique_str cur_meta[i], cur_non_ph; end
     call qa_common..sort_strings cur_non_ph
@@ -3538,7 +3806,7 @@ accept_edge_idx: procedure = .int
         e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
         out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
         valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err)
+        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err)
     end
     do i = 1 to cur_comb[0]; call add_unique_str cur_comb[i], all_chk; end
     do i = 1 to cur_bld_i[0]; call add_unique_str cur_bld_i[i], all_chk; end
@@ -3549,7 +3817,7 @@ accept_edge_idx: procedure = .int
          g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
          e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
          ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
     end
   end
   else do
@@ -3566,7 +3834,7 @@ accept_edge_idx: procedure = .int
          g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
          e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
          ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
     end
   end
 
@@ -3596,7 +3864,9 @@ try_admit_topology_adapted: procedure = .int
       expose imp_jsons = .string[], expose imp_out_k = .string[], expose imp_out_sha = .string[], ,
       expose imp_out_s = .int[], expose imp_out_c = .int[], ,
       expose seen_safe = .string[], expose chmod_p = .string[], expose chmod_m = .int[], ,
-      expose sha_ck = .string[], expose sha_cv = .string[], expose fatal_err = .string
+      expose sha_ck = .string[], expose sha_cv = .string[], ,
+      expose norm_ck = .string[], expose norm_cval = .string[], expose dir_ck = .string[], expose dir_cv = .string[], ,
+      expose fatal_err = .string
 
   if boot_roots[0] = 0 then return 0
   main_s = e_main[e_idx]
@@ -3626,7 +3896,7 @@ try_admit_topology_adapted: procedure = .int
     if str_arrays_equal(canon_inps, prior_inps) = 0 then return 0
     call collect_custom_headers has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
       e_cmd[e_idx], outs, inps, ords, an_metas, an_sdirs, an_bdirs, ,
-      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, cur_src_i, cur_meta, cur_bld_i
+      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, norm_ck, norm_cval, dir_ck, dir_cv, cur_src_i, cur_meta, cur_bld_i
     do i = 1 to cur_src_i[0]; call add_unique_str cur_src_i[i], cur_non_ph; end
     do i = 1 to cur_meta[0]; call add_unique_str cur_meta[i], cur_non_ph; end
     call qa_common..sort_strings cur_non_ph
@@ -3653,7 +3923,7 @@ try_admit_topology_adapted: procedure = .int
          g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
          e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
          ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
     end
     if fatal_err \== '' then return 0
     if materialize_outputs_node(build_p, store_dir, db_doc, p_outs_node, seen_safe, chmod_p, chmod_m, outs_json, fatal_err) <> 0 then return 0
@@ -3718,7 +3988,7 @@ try_admit_topology_adapted: procedure = .int
     if str_arrays_equal(sm_cur, sm_prior) = 0 then return 0
     call collect_custom_headers has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
       e_cmd[e_idx], outs, inps, ords, an_metas, an_sdirs, an_bdirs, ,
-      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, cur_src_i, cur_meta, cur_bld_i
+      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, norm_ck, norm_cval, dir_ck, dir_cv, cur_src_i, cur_meta, cur_bld_i
     call arraydrop cur_non_ph; call arraydrop prior_non_ph
     do i = 1 to cur_src_i[0]; call add_unique_str cur_src_i[i], cur_non_ph; end
     do i = 1 to cur_meta[0]; call add_unique_str cur_meta[i], cur_non_ph; end
@@ -3750,7 +4020,7 @@ try_admit_topology_adapted: procedure = .int
            e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
            out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
            valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-           seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+           seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
         iterate
       end
       if map_lookup_str(p_fk_map, p_fv_map, all_chk[i], exp_fsha) = 0 then return 0
@@ -3759,7 +4029,7 @@ try_admit_topology_adapted: procedure = .int
          g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
          e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
          ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+         imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
     end
     if fatal_err \== '' then return 0
     if materialize_outputs_node(build_p, store_dir, db_doc, p_outs_node, seen_safe, chmod_p, chmod_m, outs_json, fatal_err) <> 0 then return 0
@@ -3809,7 +4079,7 @@ try_admit_topology_adapted: procedure = .int
      e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
      out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
      valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-     seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+     seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
 
   call arraydrop mapped_inps
   do i = 1 to canon_inps[0]
@@ -3833,7 +4103,7 @@ try_admit_topology_adapted: procedure = .int
        g_lines, e_main, e_rule, e_cmd, e_recipe, e_lstart, e_lend, e_out_s, e_out_c, pool_outs, ,
        e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, out_map_k, out_map_v, ph_map_k, ph_map_v, ,
        ph_s, ph_c, pool_ph, store_dir, valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, ,
-       imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err) = 0 then return 0
+       imp_out_s, imp_out_c, seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err) = 0 then return 0
   end
   if fatal_err \== '' then return 0
 
@@ -3964,10 +4234,13 @@ materialize_actions: procedure = .int
   anodes = .int[]; acnt = 0
   seen_safe = .string[]; chmod_p = .string[]; chmod_m = .int[]
   sha_ck = .string[]; sha_cv = .string[]
+  norm_ck = .string[]; norm_cval = .string[]; dir_ck = .string[]; dir_cv = .string[]; empty_pool = .string[]
   fatal_err = ''
   fe_node = 0; fe_children = .int[]; fe_cnt = 0; forge_dir = ''; fe_name = ''; fe_sha = ''; fe_sp = ''; fe_dst = ''; fe_safe = .string[]
 
   if ready = 1 then do
+    call precompute_norm_cache has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+      out_map_k, out_map_v, pool_ins, empty_pool, norm_ck, norm_cval, dir_ck, dir_cv
     acnt = db_doc.children(db_doc.find('actions'), anodes)
     do i = 1 to acnt
       raw_ak[i] = db_doc.node_name(anodes[i])
@@ -3981,7 +4254,7 @@ materialize_actions: procedure = .int
         e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
         out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, store_dir, ,
         valid_st, imp_flags, imp_jsons, imp_out_k, imp_out_sha, imp_out_s, imp_out_c, ,
-        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, fatal_err)
+        seen_safe, chmod_p, chmod_m, sha_ck, sha_cv, norm_ck, norm_cval, dir_ck, dir_cv, fatal_err)
       if fatal_err \== '' then do
         err_msg = fatal_err
         return 1
@@ -4021,16 +4294,7 @@ materialize_actions: procedure = .int
     return 1
   end
 
-  imp_json = '{'
-  first_imp = 1
-  do i = 1 to ecnt
-    if imp_flags[i] = 1 then do
-      if first_imp = 0 then imp_json = imp_json || ','
-      imp_json = imp_json || qa_plan..json_quote_ecma(e_main[i]) || ':' || imp_jsons[i]
-      first_imp = 0
-    end
-  end
-  imp_json = imp_json || '}'
+  imp_json = join_flagged_records_json(e_main, imp_flags, imp_jsons)
 
   meta_json = '{"imported":' || imp_json || ',"base":' || qa_plan..json_quote_ecma(g_base_sha)
   if reject_reason \== '' then meta_json = meta_json || ',"rejectReason":' || qa_plan..json_quote_ecma(reject_reason)
@@ -4205,6 +4469,9 @@ capture_actions: procedure = .int
   call qa_common..sort_strings log_outs
 
   sha_ck = .string[]; sha_cv = .string[]
+  norm_ck = .string[]; norm_cval = .string[]; dir_ck = .string[]; dir_cv = .string[]
+  call precompute_norm_cache has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+    out_map_k, out_map_v, pool_ins, pool_hdrs, norm_ck, norm_cval, dir_ck, dir_cv
   ecnt = e_main[0]
   cap_flags = .int[]
   cap_jsons = .string[]
@@ -4247,16 +4514,17 @@ capture_actions: procedure = .int
     has_hdr_arr = 1
     if e_rule[i] == 'CUSTOM_COMMAND' then do
       call slice_pool pool_ords, e_ord_s[i], e_ord_c[i], ords
-      call analyze_custom_edge build_p, 1, e_cmd[i], outs, inps, ords, ,
+      call analyze_custom_edge_cached build_p, 1, 0, e_cmd[i], outs, inps, ords, ,
         out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, ,
-        an_knd, an_cach, an_reqs, an_metas, an_sdirs, an_bdirs
+        dir_ck, dir_cv, sha_ck, sha_cv, an_knd, an_cach, an_reqs, an_metas, an_sdirs, an_bdirs
+      if an_cach = 0 then iterate
       call collect_custom_headers has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
         e_cmd[i], outs, inps, ords, an_metas, an_sdirs, an_bdirs, ,
-        out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, c_src_i, c_meta, c_bld_i
-      do j = 1 to c_src_i[0]; call add_unique_str c_src_i[j], hdrs; end
-      do j = 1 to c_meta[0]; call add_unique_str c_meta[j], hdrs; end
-      do j = 1 to c_bld_i[0]; call add_unique_str c_bld_i[j], hdrs; end
-      call qa_common..sort_strings hdrs
+        out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph, norm_ck, norm_cval, dir_ck, dir_cv, c_src_i, c_meta, c_bld_i
+      do j = 1 to c_src_i[0]; call arrayappend hdrs, c_src_i[j]; end
+      do j = 1 to c_meta[0]; call arrayappend hdrs, c_meta[j]; end
+      do j = 1 to c_bld_i[0]; call arrayappend hdrs, c_bld_i[j]; end
+      call dedup_and_sort hdrs
     end
     else do
       call arraydrop raw_hdrs
@@ -4282,20 +4550,19 @@ capture_actions: procedure = .int
       end
       if has_cmake_tree = 1 then do
         do j = 1 to raw_hdrs[0]
-          call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-            out_map_k, out_map_v, raw_hdrs[j], nk, nd, nl
-          call add_unique_str nk, hdrs
+          call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+            out_map_k, out_map_v, raw_hdrs[j], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
+          hdrs[j] = nk
         end
-        call qa_common..sort_strings hdrs
+        call dedup_and_sort hdrs
       end
       else do
         do j = 1 to raw_hdrs[0]; hdrs[j] = raw_hdrs[j]; end
       end
+      if eligible_edge(build_p, i, has_hdr_arr, hdrs[0], 2, g_lines, e_main, e_rule, e_cmd, ,
+         e_lstart, e_lend, e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
+         out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph) = 0 then iterate
     end
-
-    if eligible_edge(build_p, i, has_hdr_arr, hdrs[0], 2, g_lines, e_main, e_rule, e_cmd, ,
-       e_lstart, e_lend, e_out_s, e_out_c, pool_outs, e_in_s, e_in_c, pool_ins, e_ord_s, e_ord_c, pool_ords, ,
-       out_map_k, out_map_v, ph_map_k, ph_map_v, ph_s, ph_c, pool_ph) = 0 then iterate
 
     if has_cmake_tree = 1 then do
       recipe_s = rxhash..sha256hex(canonicalize_command(has_cmake_tree, build_roots, src_roots, imp_roots, boot_roots, e_cmd[i]) as .binary)
@@ -4304,8 +4571,8 @@ capture_actions: procedure = .int
 
     call arraydrop canon_inps; call arraydrop map_k; call arraydrop map_disk
     do j = 1 to inps[0]
-      call normalize_input_entry has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
-        out_map_k, out_map_v, inps[j], nk, nd, nl
+      call normalize_input_cached has_cmake_tree, build_p, b_real, build_roots, src_roots, imp_roots, boot_roots, ,
+        out_map_k, out_map_v, inps[j], norm_ck, norm_cval, dir_ck, dir_cv, nk, nd, nl
       if qa_common..array_contains(map_k, nk) = 0 then do
         call arrayappend map_k, nk; call arrayappend map_disk, nd
         call arrayappend canon_inps, nk
@@ -4313,8 +4580,9 @@ capture_actions: procedure = .int
     end
 
     call arraydrop all_keys; call arraydrop fk; call arraydrop fv
-    do j = 1 to canon_inps[0]; call add_unique_str canon_inps[j], all_keys; end
-    do j = 1 to hdrs[0]; call add_unique_str hdrs[j], all_keys; end
+    do j = 1 to canon_inps[0]; call arrayappend all_keys, canon_inps[j]; end
+    do j = 1 to hdrs[0]; call arrayappend all_keys, hdrs[j]; end
+    call dedup_and_sort all_keys
 
     imp_fnode = 0
     if imp_node > 0 then imp_fnode = imp_doc.member(imp_node, 'files')
@@ -4349,7 +4617,7 @@ capture_actions: procedure = .int
       end
       omode = detect_file_mode(out_disk, eff_outs[j])
       if j > 1 then outs_j = outs_j || ','
-      outs_j = outs_j || qa_plan..json_quote_ecma(eff_outs[j]) || ':{"sha":' || qa_plan..json_quote_ecma(osha) || ',"mode":' || omode || '}'
+      outs_j = outs_j || fast_json_quote(eff_outs[j]) || ':{"sha":' || fast_json_quote(osha) || ',"mode":' || omode || '}'
     end
     if all_out_ok = 0 then iterate
     outs_j = outs_j || '}'
@@ -4374,16 +4642,7 @@ capture_actions: procedure = .int
   if toolchain_inputs_json(build_p, '', tc_json, t_prof, t_arch, t_img, err_msg) <> 0 then return 1
   tc_hash = rxhash..sha256hex(tc_json as .binary)
 
-  act_j = '{'
-  first_a = 1
-  do i = 1 to ecnt
-    if cap_flags[i] = 1 then do
-      if first_a = 0 then act_j = act_j || ','
-      act_j = act_j || qa_plan..json_quote_ecma(e_main[i]) || ':' || cap_jsons[i]
-      first_a = 0
-    end
-  end
-  act_j = act_j || '}'
+  act_j = join_flagged_records_json(e_main, cap_flags, cap_jsons)
 
   payload_j = '{"schema":2,"inputPolicy":2,"toolchain":' || qa_plan..json_quote_ecma(tc_hash) || ',"actions":' || act_j
 

@@ -3,7 +3,7 @@ on:
   workflow_call:
     inputs:
       vm-receipt:
-        description: Trusted VM suite receipt from the Linux job
+        description: Trusted VM suite receipt from the macos-arm64 donor
         type: string
         required: true
       parser:
@@ -11,9 +11,17 @@ on:
         type: string
         required: true
       digest:
-        description: SHA-256 of portable.json from the Linux producer in this run
+        description: SHA-256 of portable.json from the macos-arm64 donor in this run
         type: string
         required: true
+      portable-cached:
+        description: Whether portable.json was restored from an attested cache hit
+        type: boolean
+        default: false
+      profiles:
+        description: JSON matrix of selected consumer profiles for this run
+        type: string
+        default: '{"include":[{"profile":"linux-x86_64","os":"ubuntu-24.04"},{"profile":"macos-arm64","os":"macos-15"},{"profile":"macos-x86_64","os":"macos-15-intel"},{"profile":"windows-msvc","os":"windows-2025"},{"profile":"windows-mingw","os":"windows-2025"}]}'
   workflow_dispatch:
     inputs:
       same-revision:
@@ -29,29 +37,23 @@ permissions:
 
 jobs:
   verify:
-    name: Relocate Linux bytecode on ${{ matrix.profile }}
+    name: Relocate macos-arm64 bytecode on ${{ matrix.profile }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {profile: linux-x86_64, os: ubuntu-24.04}
-          - {profile: macos-arm64, os: macos-15}
-          - {profile: macos-x86_64, os: macos-15-intel}
-          - {profile: windows-msvc, os: windows-2025}
-          - {profile: windows-mingw, os: windows-2025}
+      matrix: ${{ fromJSON(inputs.profiles || '{"include":[{"profile":"linux-x86_64","os":"ubuntu-24.04"},{"profile":"macos-arm64","os":"macos-15"},{"profile":"macos-x86_64","os":"macos-15-intel"},{"profile":"windows-msvc","os":"windows-2025"},{"profile":"windows-mingw","os":"windows-2025"}]}') }}
     env:
       CREXX_QA_PROFILE: ${{ matrix.profile }}
       CREXX_QA_DSL_REVISION: ${{ inputs.parser }}
     steps:
-      - name: Require this push's Linux manifest and parser revision
+      - name: Require this push's macos-arm64 manifest and parser revision
         if: github.event_name == 'push'
         env:
           DIGEST: ${{ inputs.digest }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid Linux donor digest'; exit 1; }
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing or invalid macos-arm64 donor digest'; exit 1; }
           [[ "$CREXX_QA_DSL_REVISION" =~ ^[0-9a-f]{40}$ ]] || { echo 'Missing or invalid parser revision'; exit 1; }
       - uses: actions/checkout@v5
         with:
@@ -75,21 +77,16 @@ jobs:
         with:
           run: latest
           token: ${{ github.token }}
-      - uses: actions/download-artifact@v8
-        if: inputs.digest != ''
-        with:
-          name: qa-portable-linux
-          path: ${{ runner.temp }}/qa-portable
       - uses: ./.github/actions/qa-portable-restore
-        if: github.event_name == 'workflow_dispatch' && inputs.digest == ''
         id: prior
         with:
+          artifact-digest: ${{ inputs.digest }}
           source-run: ${{ steps.source.outputs.run }}
           token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         if: github.event_name == 'push'
         with:
-          name: qa-vm-bundle-linux
+          name: qa-vm-bundle-donor
           path: ${{ runner.temp }}/qa-vm-bundle
       - uses: ./.github/actions/qa-vm-restore
         if: github.event_name == 'workflow_dispatch'
@@ -107,7 +104,7 @@ jobs:
         env:
           BUILD: ${{ steps.host.outputs.product }}
           DIGEST: ${{ inputs.digest || steps.prior.outputs.digest }}
-          EXACT: ${{ inputs.digest != '' || inputs.same-revision }}
+          EXACT: ${{ (inputs.digest != '' && !inputs.portable-cached) || inputs.same-revision }}
           VM_RECEIPT: ${{ inputs.vm-receipt || steps.prior_suite.outputs.receipt }}
           PORTABLE_DIR: ${{ steps.prior.outputs.path }}
           VM_BUNDLE_DIR: ${{ steps.prior_suite.outputs.path }}
@@ -126,4 +123,4 @@ jobs:
           suite_sha=$(bash scripts/crexx-qa.sh scripts/qa_vm_bundle.crexx inspect "$vm_bundle_in" "$VM_RECEIPT")
           bash scripts/crexx-qa.sh scripts/qa_vm_suite.crexx verify --input "$vm_bundle_in/suite" --digest "$suite_sha" \
             --build "$BUILD" --profile "$CREXX_QA_PROFILE" --test-jit --test-forge
-          echo "Verified Linux bytecode $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified macos-arm64 portable bytecode $DIGEST on $CREXX_QA_PROFILE" >> "$GITHUB_STEP_SUMMARY"

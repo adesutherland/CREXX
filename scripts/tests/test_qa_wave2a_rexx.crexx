@@ -165,6 +165,8 @@ write_mini_c_ninja: procedure = .int
   c_q = quote_cmd_path(cc_bin)
   ar_q = quote_cmd_path(ar_bin)
   lk_q = quote_cmd_path(link_bin)
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
   ninja = ''
   if is_msvc = 1 then do
     ninja = 'ninja_required_version = 1.5' || nl || ,
@@ -197,8 +199,8 @@ write_mini_c_ninja: procedure = .int
       '  DEP_FILE = CMakeFiles/hello.dir/main.c.o.d' || nl || ,
       'build bin/librxbin.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
       'build bin/libplatform.a: C_STATIC_LIBRARY_LINKER__lib_Release CMakeFiles/hello.dir/main.c.o' || nl || ,
-      'build bin/hello: C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.o | bin/librxbin.a bin/libplatform.a' || nl || ,
-      'build hello: phony bin/hello bin/librxbin.a bin/libplatform.a' || nl || ,
+      'build bin/hello' || exe_ext || ': C_EXECUTABLE_LINKER__hello_Release CMakeFiles/hello.dir/main.c.o | bin/librxbin.a bin/libplatform.a' || nl || ,
+      'build hello: phony bin/hello' || exe_ext || ' bin/librxbin.a bin/libplatform.a' || nl || ,
       'default hello' || nl
   end
   if qa_common..mkdir_p(qa_common..join_path(bld_dir, 'CMakeFiles/hello.dir')) <> 0 then return 1
@@ -273,14 +275,14 @@ main: procedure = .int
   end
 
   cap_cnt = 0
-  if qa_actions..capture_actions(bld1, cache1, '', cap_cnt, err) <> 0 | cap_cnt < 2 then do
+  if qa_actions..capture_actions(bld1, cache1, '', cap_cnt, err) <> 0 | cap_cnt <> 4 then do
     return fail_cleanup(tmp_phys, work, 'capture_actions failed (' || cap_cnt || '): ' || err)
   end
 
   /* Warm replay into fresh bld2 -> 0 compiled, 0 links, prove_reuse passes! */
   if write_mini_c_ninja(bld2, src1, cc_bin, ar_bin, link_bin, is_msvc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld2')
   rest_cnt = 0
-  if qa_actions..materialize_actions(bld2, cache1, rest_cnt, err) <> 0 | rest_cnt < 2 then do
+  if qa_actions..materialize_actions(bld2, cache1, rest_cnt, err) <> 0 | rest_cnt <> 4 then do
     return fail_cleanup(tmp_phys, work, 'materialize_actions warm hit failed (' || rest_cnt || '): ' || err)
   end
   if qa_actions..prove_reuse(bld2, '2', targs, err) <> 0 then do
@@ -629,9 +631,60 @@ main: procedure = .int
     return fail_cleanup(tmp_phys, work, 'ci_matrix docs-only risk selection mismatch: ' || sel_mode || ' cores=' || sel_cores[0])
   end
 
+  /* Default risk selection on push to refs/heads/develop skips macos-x86_64, mingw, llama, and optimizer-parity for CI/script edits */
+  ci_files = .string[]; ci_files[1] = '.github/workflows/build.yml'; ci_files[2] = 'scripts/ci_matrix.crexx'
+  call ci_matrix..plan_risk_selection repo_phys, ci_files, 'base', 'push', 'refs/heads/develop', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'risk-selected' | sel_cores[0] <> 3 | ,
+     qa_common..array_contains(sel_cores, 'macos-x86_64') <> 0 | ,
+     qa_common..array_contains(sel_cores, 'windows-mingw') <> 0 | ,
+     r_llama <> 0 | r_opt <> 0 | pos('"portableProducer":"macos-arm64"', p_json) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix develop push CI-edit risk selection mismatch: ' || p_json)
+  end
+
+  /* Mac installer/stapling edit selects macos-arm64 + macos-x86_64 */
+  mac_pkg_files = .string[]; mac_pkg_files[1] = 'scripts/prepare-macos-stapling-network.sh'
+  call ci_matrix..plan_risk_selection repo_phys, mac_pkg_files, 'base', 'push', 'refs/heads/develop', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'risk-selected' | sel_cores[0] <> 2 | ,
+     qa_common..array_contains(sel_cores, 'macos-arm64') <> 1 | ,
+     qa_common..array_contains(sel_cores, 'macos-x86_64') <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix macos-packaging risk selection mismatch: ' || p_json)
+  end
+
+  /* Hard-invalidator ABI edit on develop push selects all 5 hosts + llama + docs + optimizer-parity */
+  hard_files = .string[]; hard_files[1] = 'binutils/include/rxbin.h'
+  call ci_matrix..plan_risk_selection repo_phys, hard_files, 'base', 'push', 'refs/heads/develop', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'risk-selected' | sel_cores[0] <> 5 | r_llama <> 1 | r_docs <> 1 | r_opt <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix hard-invalidator risk selection mismatch: ' || p_json)
+  end
+
+  /* Delivery gate on master push and legacy_full_matrix=true both retain full 5-host matrix */
+  call ci_matrix..plan_risk_selection repo_phys, ci_files, 'base', 'push', 'refs/heads/master', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'delivery-gate-full-matrix' | sel_cores[0] <> 5 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix master push must require delivery-gate-full-matrix: ' || sel_mode)
+  end
+  call ci_matrix..plan_risk_selection repo_phys, ci_files, 'base', 'push', 'refs/heads/develop', 1, 1, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if sel_mode \== 'legacy-recovery-full-matrix' | sel_cores[0] <> 5 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix legacy_full_matrix=true must select all 5 hosts: ' || sel_mode)
+  end
+
   /* =========================================================================
    * 4. qa_portable + qa_vm_bundle keys & qa_vm_suite sealed RXBIN export/verify
    * ========================================================================= */
+  ptargs = .string[]
+  call qa_portable..portable_producer_targets ptargs
+  if ptargs[0] <> 15 | qa_common..array_contains(ptargs, 'library') <> 1 | qa_common..array_contains(ptargs, 'rxtvm') <> 1 then do
+    return fail_cleanup(tmp_phys, work, 'portable_producer_targets mismatch: count=' || ptargs[0])
+  end
+  bad_pdig = ''
+  if qa_portable..portable_collect(repo_phys, work, qa_common..join_path(work, 'bad-port'), 'linux-x86_64', bad_pdig, err) = 0 | ,
+     pos('macos-arm64', err) = 0 then do
+    return fail_cleanup(tmp_phys, work, 'portable_collect must require macos-arm64 canonical producer, got: ' || err)
+  end
   pkey = ''; vkey = ''
   if qa_portable..portable_source_key(repo_phys, pkey, err) <> 0 | length(pkey) <> 64 then do
     return fail_cleanup(tmp_phys, work, 'portable_source_key failed: ' || err)

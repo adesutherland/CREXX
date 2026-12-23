@@ -3,7 +3,7 @@
  * llama.rexx plugin and its installers (`scripts/llama-package.cjs`).
  */
 options levelb
-namespace llama_package expose check_safe_local_path checked_package_file verify_package_manifest verify_llama_provider refresh_signed_providers
+namespace llama_package expose check_safe_local_path copy_provider_entry checked_package_file verify_package_manifest verify_llama_provider refresh_signed_providers
 import rxfnsb
 import rxjson
 import rxfs
@@ -16,6 +16,44 @@ is_hex_64_lower: procedure = .int
   if length(s) <> 64 then return 0
   if verify(s, '0123456789abcdef') <> 0 then return 0
   return 1
+
+copy_provider_entry: procedure = .int
+  arg src_file = .string, dst_file = .string, allow_hardlink = .int, expose err_msg = .string
+  err_msg = ''
+  if qa_common..mkdir_p(qa_common..dir_name(dst_file)) <> 0 then do
+    err_msg = 'Cannot create directory for ' || dst_file
+    return 1
+  end
+  pk = rxfs..pathkind(src_file)
+  ltarget = ''
+  if pk = -1 then do
+    ltarget = qa_common..read_symlink(src_file)
+    if ltarget == '' | check_safe_local_path(ltarget, err_msg) <> 0 then do
+      if err_msg == '' then err_msg = 'Unreadable provider symlink ' || src_file
+      return 1
+    end
+    if rxfs..pathkind(dst_file) <> 0 then do
+      if qa_common..unlink_any(dst_file) <> 0 then do
+        err_msg = 'Failed removing destination before symlink ' || dst_file
+        return 1
+      end
+    end
+    if qa_common..create_symlink(ltarget, dst_file) <> 0 then do
+      err_msg = 'Failed creating runtime symlink ' || dst_file || ' -> ' || ltarget
+      return 1
+    end
+    return 0
+  end
+  if allow_hardlink = 1 & (length(src_file) < 5 | right(src_file, 5) \== '.json') then do
+    if rxfs..pathkind(dst_file) = 0 & pk = 1 then do
+      if rxfs..hardlink(src_file, dst_file) = 0 then return 0
+    end
+  end
+  if qa_common..copy_file_overwrite(src_file, dst_file) <> 0 then do
+    err_msg = 'Failed copying runtime file ' || src_file
+    return 1
+  end
+  return 0
 
 check_safe_local_path: procedure = .int
   arg name = .string, expose err_msg = .string

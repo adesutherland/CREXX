@@ -1,11 +1,11 @@
 /*
- * Pure Level B Rexx implementation of Linux Release RXBIN donor export and
- * cross-host admission/verification (`scripts/qa-portable.mjs`).
+ * Pure Level B Rexx implementation of Apple Silicon (`macos-arm64`) Release
+ * RXBIN donor export and cross-host admission/verification (`scripts/qa-portable.mjs`).
  *
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace qa_portable expose portable_files portable_source_key portable_prepare portable_inventory portable_inspect portable_prove portable_collect
+namespace qa_portable expose portable_files portable_producer_targets portable_source_key portable_prepare portable_inventory portable_inspect portable_prove portable_collect
 import rxfnsb
 import rxjson
 import rxfs
@@ -148,7 +148,7 @@ portable_source_key: procedure = .int
   out_key = ''
   err_msg = ''
   pk = ''; pd = ''; pc = ''
-  prc = qa_plan..seed_pin_for(repo_root, 'linux-x86_64', 'bootstrap-tools', '', pk, pd, pc, err_msg)
+  prc = qa_plan..seed_pin_for(repo_root, 'macos-arm64', 'bootstrap-tools', '', pk, pd, pc, err_msg)
   if prc < 0 then return 1
   seed_json = 'null'
   if prc = 1 then do
@@ -182,7 +182,7 @@ portable_source_key: procedure = .int
   call qa_common..split_nul gout, rows
 
   state = rxhash..sha256init()
-  state = rxhash..sha256update(state, 'CREXX-portable-v1:linux-x86_64:Release:008' as .binary)
+  state = rxhash..sha256update(state, 'CREXX-portable-v2:macos-arm64:Release:008' as .binary)
   state = rxhash..sha256update(state, seed_json as .binary)
   nul_b = '00'x as .binary
   i = .int
@@ -227,6 +227,26 @@ portable_files: procedure
     call arrayappend out_files, gm[i]
   end
   call qa_common..sort_strings out_files
+  return
+
+portable_producer_targets: procedure
+  arg expose out_targets = .string[]
+  call arraydrop out_targets
+  out_targets[1] = 'library'
+  out_targets[2] = 'compiler_exit_bin'
+  out_targets[3] = 'classlib'
+  out_targets[4] = 'rxfnsg'
+  out_targets[5] = 'test_rxvml_spans_bin'
+  out_targets[6] = 'test_context_output_bin'
+  out_targets[7] = 'test_initializer_lineage_bin'
+  out_targets[8] = 'llrxascataloggen'
+  out_targets[9] = 'rxpa-contract'
+  out_targets[10] = 'fs'
+  out_targets[11] = 'rxc'
+  out_targets[12] = 'rxas'
+  out_targets[13] = 'rxlink'
+  out_targets[14] = 'rxbvm'
+  out_targets[15] = 'rxtvm'
   return
 
 scan_portable_dir: procedure = .int
@@ -389,7 +409,7 @@ portable_inspect: procedure = .int
     return 1
   end
   if doc.type('schema') \== 'number' | doc.get('schema') \== '1' | ,
-     doc.get('producer') \== 'linux-x86_64' | doc.get('key') \== src_key then do
+     doc.get('producer') \== 'macos-arm64' | doc.get('key') \== src_key then do
     err_msg = 'incompatible portable source, producer or files'
     return 1
   end
@@ -647,8 +667,8 @@ portable_collect: procedure = .int
   arg repo_root = .string, build_dir = .string, output_dir = .string, prof = .string, ,
       expose out_digest = .string, expose err_msg = .string
   out_digest = ''; err_msg = ''
-  if prof \== 'linux-x86_64' then do
-    err_msg = 'Linux x86_64 is the canonical producer'
+  if prof \== 'macos-arm64' then do
+    err_msg = 'Apple Silicon macos-arm64 is the canonical producer'
     return 1
   end
   runners = .string[]
@@ -656,7 +676,7 @@ portable_collect: procedure = .int
 
   cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
   if rxfs..pathkind(cfg_path) <> 1 then do
-    err_msg = 'ordinary Linux Release at current revision required'
+    err_msg = 'ordinary macos-arm64 Release at current revision required'
     return 1
   end
   cfg = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
@@ -665,9 +685,9 @@ portable_collect: procedure = .int
   flags_s = cfg.get('CMAKE_C_FLAGS') || ' ' || cfg.get('CMAKE_CXX_FLAGS') || ' ' || ,
     cfg.get('CMAKE_C_FLAGS_RELEASE') || ' ' || cfg.get('CMAKE_CXX_FLAGS_RELEASE')
   if cfg.valid() <> 1 | cfg.get('CMAKE_BUILD_TYPE') \== 'Release' | ,
-     cfg.get('CMAKE_SYSTEM_NAME') \== 'Linux' | cfg.get('CREXX_BUILD_COMMIT') \== head_s | ,
+     cfg.get('CMAKE_SYSTEM_NAME') \== 'Darwin' | cfg.get('CREXX_BUILD_COMMIT') \== head_s | ,
      cfg.get('CREXX_QA_FIXTURE_TREE') \== '' | pos('-fsanitize=', flags_s) > 0 then do
-    err_msg = 'ordinary Linux Release at current revision required'
+    err_msg = 'ordinary macos-arm64 Release at current revision required'
     return 1
   end
   if rxfs..pathkind(output_dir) <> 0 then do
@@ -694,7 +714,7 @@ portable_collect: procedure = .int
   do i = 1 to flist[0]
     src_f = qa_common..join_path(build_dir, flist[i])
     if rxfs..pathkind(src_f) <> 1 then do
-      err_msg = 'linked Linux input ' || flist[i]
+      err_msg = 'linked producer input ' || flist[i]
       rc = 1
       leave
     end
@@ -732,7 +752,7 @@ portable_collect: procedure = .int
       files_json = files_json || qa_plan..json_quote_ecma(inv_n[i]) || ':' || qa_plan..json_quote_ecma(inv_s[i])
     end
     files_json = files_json || '}'
-    m_json = '{"schema":1,"producer":"linux-x86_64","commit":' || qa_plan..json_quote_ecma(head_s) || ,
+    m_json = '{"schema":1,"producer":"macos-arm64","commit":' || qa_plan..json_quote_ecma(head_s) || ,
       ',"key":' || qa_plan..json_quote_ecma(src_key) || ',"files":' || files_json || ,
       ',"catalogue":' || qa_plan..json_quote_ecma(cat_sha) || ',"rxfs":' || qa_plan..json_quote_ecma(rxfs_sha) || '}' || '0a'x
     if qa_common..write_text_file(m_path, m_json) <> 0 then do
@@ -807,6 +827,16 @@ main: procedure = .int
   ic = ''; icat = ''; irx = ''
   in_n = .string[]; in_s = .string[]
 
+  if cmd == 'targets' then do
+    tlist = .string[]
+    call portable_producer_targets tlist
+    do i = 1 to tlist[0]
+      if i = 1 then joined_f = tlist[i]
+      else joined_f = joined_f || ' ' || tlist[i]
+    end
+    say joined_f
+    return 0
+  end
   if cmd == 'key' then do
     if portable_source_key(repo_phys, key_s, err) <> 0 then do
       call qa_common..write_stderr 'Portable RXBIN rejected: ' || err

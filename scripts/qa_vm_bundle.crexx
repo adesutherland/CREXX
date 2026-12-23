@@ -1,6 +1,6 @@
 /*
  * Pure Level B Rexx implementation of VM qualification bundle key computation,
- * receipt inspection, and Linux x86_64 producer export (`scripts/qa-vm-bundle.mjs`).
+ * receipt inspection, and Apple Silicon (`macos-arm64`) producer export (`scripts/qa-vm-bundle.mjs`).
  *
  * Executes with zero Node.js and zero Python dependencies.
  */
@@ -45,7 +45,7 @@ vm_bundle_key: procedure = .int
     return 1
   end
   state = rxhash..sha256init()
-  state = rxhash..sha256update(state, ('vm-qual-rxbin-v1:' || pkey || '00'x) as .binary)
+  state = rxhash..sha256update(state, ('vm-qual-rxbin-v2:' || pkey || '00'x) as .binary)
   state = rxhash..sha256update(state, sources as .binary)
   out_key = rxhash..sha256finalhex(state)
   return 0
@@ -82,7 +82,7 @@ vm_bundle_inspect: procedure = .int
   oracle_p = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual/expected.json')
   mdoc = .rxjson..jsondocument('{}'); odoc = .rxjson..jsondocument('{}'); vdig = ''
   if qa_vm_suite..inspect_suite(qa_common..join_path(root_dir, 'suite'), sdig, oracle_p, mdoc, vdig, odoc, err_msg) <> 0 then return 1
-  if mdoc.get('producerProfile') \== 'linux-x86_64' then do
+  if mdoc.get('producerProfile') \== 'macos-arm64' then do
     err_msg = 'unexpected VM producer'
     return 1
   end
@@ -94,15 +94,15 @@ vm_bundle_export: procedure = .int
       expose out_receipt_digest = .string, expose err_msg = .string
   out_receipt_digest = ''
   err_msg = ''
-  if strip(getenv('CREXX_QA_PROFILE')) \== 'linux-x86_64' | qa_common..detect_local_profile() \== 'linux-x86_64' then do
-    err_msg = 'expected Linux x64 producer'
+  if strip(getenv('CREXX_QA_PROFILE')) \== 'macos-arm64' | qa_common..detect_local_profile() \== 'macos-arm64' then do
+    err_msg = 'expected macos-arm64 producer'
     return 1
   end
   suite_src = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual')
   oracle_p = qa_common..join_path(suite_src, 'expected.json')
   sdig = ''; res_j = ''; sum_j = ''
   if qa_vm_suite..export_suite(repo_root, input_build_dir, '', input_build_dir, qa_common..join_path(root_dir, 'suite'), ,
-     oracle_p, suite_src, 'linux-x86_64', 1, sdig, res_j, sum_j, err_msg) <> 0 then return 1
+     oracle_p, suite_src, 'macos-arm64', 1, sdig, res_j, sum_j, err_msg) <> 0 then return 1
   bkey = ''
   if vm_bundle_key(repo_root, '', '', 0, bkey, err_msg) <> 0 then return 1
   rec_path = qa_common..join_path(root_dir, 'receipt.json')

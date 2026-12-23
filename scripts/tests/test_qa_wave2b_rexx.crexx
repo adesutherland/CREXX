@@ -112,6 +112,94 @@ test_publication_and_recovery: procedure = .int
     return fail_msg('Expected stale signed/numeric-tmp snapshot assets to be superseded')
   end
 
+  /* 1a-ii. Incremental risk-selected dev-snapshot supersession, retained-asset notes, and pure-Rexx collect_release_assets */
+  part_files = .string[]
+  part_files[1] = 'CREXX-dev-snapshot-linux-x64.zip'
+  part_files[2] = 'CREXX-dev-snapshot-linux-x64.deb'
+  part_files[3] = 'CREXX-dev-snapshot-macos-arm64.zip'
+  part_files[4] = 'CREXX-sdk-' || sha_b || '-macos-arm64.zip'
+  if publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-language-reference.pdf', part_files, 0) <> 0 | ,
+     publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-macos-x86_64.pkg', part_files, 0) <> 0 | ,
+     publish_snapshot..is_superseded_for_update('llama.rexx-dev-snapshot-macos-arm64-metal.pkg', part_files, 0) <> 0 | ,
+     publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-windows-x64-signed.zip', part_files, 0) <> 0 | ,
+     publish_snapshot..is_superseded_for_update('llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip', part_files, 0) <> 0 then do
+    return fail_msg('is_superseded_for_update must preserve skipped platform .pkg/-signed assets and skipped book PDFs')
+  end
+  if publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-macos-arm64.pkg', part_files, 0) <> 1 | ,
+     publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-language-reference.pdf', part_files, 1) <> 1 | ,
+     publish_snapshot..is_superseded_for_update('CREXX-dev-snapshot-macos-x86_64-999.tmp.zip', part_files, 0) <> 1 then do
+    return fail_msg('is_superseded_for_update must supersede updated host .pkg, failed docs PDFs, and numeric .tmp leftovers')
+  end
+
+  pr_nms = .string[]; pr_dgs = .string[]
+  pr_nms[1] = 'CREXX-dev-snapshot-linux-x64.zip'; pr_dgs[1] = 'sha256:' || copies('1', 64)
+  pr_nms[2] = 'CREXX-dev-snapshot-macos-x86_64.zip'; pr_dgs[2] = 'sha256:' || copies('4', 64)
+  pr_nms[3] = 'CREXX-dev-snapshot-macos-x86_64.pkg'; pr_dgs[3] = 'sha256:' || copies('5', 64)
+  pr_nms[4] = 'CREXX-dev-snapshot-language-reference.pdf'; pr_dgs[4] = 'sha256:' || copies('6', 64)
+  pr_nms[5] = sdk_hist; pr_dgs[5] = 'sha256:' || copies('7', 64)
+  ret_md = publish_snapshot..format_retained_assets_md(sha_a, pr_nms, pr_dgs, part_files, 0)
+  if pos('CREXX-dev-snapshot-macos-x86_64.zip', ret_md) = 0 | ,
+     pos('CREXX-dev-snapshot-macos-x86_64.pkg', ret_md) = 0 | ,
+     pos('CREXX-dev-snapshot-language-reference.pdf', ret_md) = 0 | ,
+     pos('CREXX-dev-snapshot-linux-x64.zip', ret_md) > 0 | ,
+     pos(sdk_hist, ret_md) > 0 then do
+    return fail_msg('format_retained_assets_md mismatch: ' || ret_md)
+  end
+
+  col_dl = qa_common..join_path(work_dir, 'col-dl')
+  col_out = qa_common..join_path(work_dir, 'col-out')
+  if qa_common..mkdir_p(qa_common..join_path(col_dl, 'lin')) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(col_dl, 'arm')) <> 0 then return fail_msg('mkdir col-dl failed')
+  if qa_common..write_text_file(qa_common..join_path(col_dl, 'lin/CREXX-dev-snapshot-linux-x64.zip'), 'pk-lin') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(col_dl, 'lin/CREXX-dev-snapshot-linux-x64.deb'), 'deb-lin') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(col_dl, 'arm/CREXX-dev-snapshot-macos-arm64.zip'), 'pk-arm') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(col_dl, 'arm/CREXX-dev-snapshot-macos-arm64.pkg'), 'pkg-arm') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(col_dl, 'arm/CREXX-sdk-' || sha_b || '-macos-arm64.zip'), 'sdk-arm') <> 0 then do
+    return fail_msg('write col-dl partial assets failed')
+  end
+  c_rdy = 0; c_st = ''; c_err = ''
+  part_core_j = '{"linux-x64":{"include":[{"core_platform":"linux-x64"}]},"macos-arm64":{"include":[{"core_platform":"macos-arm64"}]}}'
+  if publish_snapshot..collect_release_assets(col_dl, col_out, 'dev-snapshot', 0, 0, part_core_j, '{}', sha_b, c_rdy, c_st, c_err) <> 0 | ,
+     c_rdy <> 0 | c_st \== 'skipped' | ,
+     rxfs..pathkind(qa_common..join_path(col_out, 'CREXX-dev-snapshot-macos-arm64.pkg')) <> 1 then do
+    return fail_msg('collect_release_assets partial risk-selected dev-snapshot failed: st=' || c_st || ' err=' || c_err)
+  end
+
+  /* Docs-only dev-snapshot collection + full v* release rejection of partial assets */
+  doc_dl = qa_common..join_path(work_dir, 'doc-dl')
+  doc_out = qa_common..join_path(work_dir, 'doc-out')
+  if qa_common..mkdir_p(qa_common..join_path(doc_dl, 'documents')) <> 0 then return fail_msg('mkdir doc-dl failed')
+  valid_pdf = '%PDF-1.7' || '0a'x || copies('body-line' || '0a'x, 6) || '%%EOF' || '0a'x
+  if qa_common..write_text_file(qa_common..join_path(doc_dl, 'documents/CREXX-dev-snapshot-language-reference.pdf'), valid_pdf) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(doc_dl, 'documents/CREXX-dev-snapshot-programming-guide.pdf'), valid_pdf) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(doc_dl, 'documents/CREXX-dev-snapshot-vm-specification.pdf'), valid_pdf) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(doc_dl, 'documents/CREXX-dev-snapshot-library-reference.pdf'), valid_pdf) <> 0 then do
+    return fail_msg('write doc-dl PDFs failed')
+  end
+  if publish_snapshot..collect_release_assets(doc_dl, doc_out, 'dev-snapshot', 1, 1, '{}', '{}', sha_b, c_rdy, c_st, c_err) <> 0 | ,
+     c_rdy <> 1 | c_st \== 'updated' then do
+    return fail_msg('collect_release_assets docs-only dev-snapshot failed: st=' || c_st || ' err=' || c_err)
+  end
+  if publish_snapshot..collect_release_assets(col_dl, qa_common..join_path(work_dir, 'rel-fail-out'), 'v1.0.0-beta.3', 0, 1, '', '', sha_b, c_rdy, c_st, c_err) = 0 then do
+    return fail_msg('collect_release_assets must reject partial inventory for versioned v* release tags')
+  end
+
+  if rxfs..windows() = 0 then do
+    sym_src_d = qa_common..join_path(work_dir, 'prov-sym-src')
+    sym_dst_d = qa_common..join_path(work_dir, 'prov-sym-dst')
+    if qa_common..mkdir_p(sym_src_d) <> 0 then return fail_msg('mkdir prov-sym-src failed')
+    if qa_common..write_text_file(qa_common..join_path(sym_src_d, 'libcrexx-llama.so.0'), 'elf-payload') <> 0 | ,
+       qa_common..create_symlink('libcrexx-llama.so.0', qa_common..join_path(sym_src_d, 'libcrexx-llama.so')) <> 0 then do
+      return fail_msg('create prov-sym-src SONAME symlink failed')
+    end
+    if llama_package..copy_provider_entry(qa_common..join_path(sym_src_d, 'libcrexx-llama.so.0'), qa_common..join_path(sym_dst_d, 'libcrexx-llama.so.0'), 1, c_err) <> 0 | ,
+       llama_package..copy_provider_entry(qa_common..join_path(sym_src_d, 'libcrexx-llama.so'), qa_common..join_path(sym_dst_d, 'libcrexx-llama.so'), 1, c_err) <> 0 | ,
+       rxfs..pathkind(qa_common..join_path(sym_dst_d, 'libcrexx-llama.so')) <> -1 | ,
+       qa_common..read_symlink(qa_common..join_path(sym_dst_d, 'libcrexx-llama.so')) \== 'libcrexx-llama.so.0' then do
+      return fail_msg('copy_provider_entry failed preserving SONAME symlink: ' || c_err)
+    end
+  end
+
   if rxfs..windows() = 1 then return 0
 
   /* 1b. Mock gh CLI exercising check_codeql and interrupted transaction recover_snapshot */

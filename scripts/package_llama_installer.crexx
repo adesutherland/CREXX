@@ -161,8 +161,8 @@ prepare_llama_installer: procedure = .int
       err_msg = 'Unlisted files in plugin payload'
       return 1
     end
-    if qa_common..copy_file_overwrite(qa_common..join_path(plugin_dir, declared[i]), qa_common..join_path(qa_common..join_path(work_dir, 'payload'), declared[i])) <> 0 then do
-      err_msg = 'Failed staging plugin payload file ' || declared[i]
+    if llama_package..copy_provider_entry(qa_common..join_path(plugin_dir, declared[i]), qa_common..join_path(qa_common..join_path(work_dir, 'payload'), declared[i]), 0, err_msg) <> 0 then do
+      err_msg = 'Failed staging plugin payload file ' || declared[i] || ': ' || err_msg
       return 1
     end
   end

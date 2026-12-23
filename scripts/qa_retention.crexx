@@ -77,6 +77,7 @@ is_exchange_step: procedure = .int
   if step_name == 'Publish missing packages and verify immutable readback' | ,
      step_name == 'Run ./.github/actions/qa-prepare' | ,
      step_name == 'Restore verified release inputs' | ,
+     step_name == 'Restore verified macos-arm64 compiler inputs on donor cache miss' | ,
      step_name == 'Restore verified MinGW inputs' | ,
      step_name == 'Restore compatible host tools' | ,
      step_name == 'Restore compatible production tools and libraries' | ,
@@ -756,12 +757,23 @@ read_run_usage: procedure = .int
   att_list = .string[]
   i = .int; k = .int; ignored = 0
   jcl = ''; jst = ''; jatt = ''; snode = 0; snodes = .int[]; scnt = 0; snm = ''; scl = ''; ex_cnt = 0
+  skipped_pub_profs = .string[]
   do i = 1 to jcnt
     jcl = ''
     if jobs_doc.node_type(jobs_doc.member(jnodes[i], 'conclusion')) == 'string' then do
       ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'conclusion'), jcl)
     end
-    if jcl == 'skipped' then iterate
+    if jcl == 'skipped' then do
+      jnm = ''
+      ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'name'), jnm)
+      if left(jnm, 26) == 'Verify GitHub Packages on ' then do
+        if qa_plan..is_valid_profile(substr(jnm, 27)) = 1 & ,
+           qa_common..array_contains(skipped_pub_profs, substr(jnm, 27)) = 0 then do
+          call arrayappend skipped_pub_profs, substr(jnm, 27)
+        end
+      end
+      iterate
+    end
     snode = jobs_doc.member(jnodes[i], 'steps')
     if snode <= 0 | jobs_doc.node_type(snode) \== 'array' then do
       err_msg = 'Job steps missing'
@@ -885,7 +897,15 @@ read_run_usage: procedure = .int
     end
   end
 
-  if is_snapshot = 1 & complete_profs[0] <> 5 then do
+  accounted_profs = complete_profs[0]
+  if is_current = 0 then do
+    do i = 1 to skipped_pub_profs[0]
+      if qa_common..array_contains(complete_profs, skipped_pub_profs[i]) = 0 then do
+        accounted_profs = accounted_profs + 1
+      end
+    end
+  end
+  if is_snapshot = 1 & accounted_profs <> 5 then do
     err_msg = 'Snapshot lacks a full set of publishers'
     return 1
   end

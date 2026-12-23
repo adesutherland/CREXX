@@ -9,7 +9,7 @@
  * readback before retrying or rolling back.
  */
 options levelb
-namespace publish_snapshot expose is_owned_asset is_superseded_asset check_codeql recover_snapshot publish_snapshot_dir
+namespace publish_snapshot expose is_owned_asset is_superseded_asset is_superseded_for_update format_retained_assets_md collect_release_assets check_codeql recover_snapshot publish_snapshot_dir
 import rxfnsb
 import rxjson
 import rxfs
@@ -67,30 +67,61 @@ has_numeric_tmp_suffix: procedure = .int
   end
   return 0
 
-is_superseded_asset: procedure = .int
+is_doc_snapshot_asset: procedure = .int
   arg name = .string
   if name == 'CREXX-dev-snapshot-language-reference.pdf' | ,
      name == 'CREXX-dev-snapshot-programming-guide.pdf' | ,
      name == 'CREXX-dev-snapshot-vm-specification.pdf' | ,
      name == 'CREXX-dev-snapshot-library-reference.pdf' | ,
      name == 'CREXX-dev-snapshot-docs.json' then return 1
+  return 0
+
+is_superseded_for_update: procedure = .int
+  arg name = .string, expose updated_files = .string[], docs_unavailable = .int
+  if is_doc_snapshot_asset(name) = 1 then do
+    if docs_unavailable = 1 then return 1
+    return 0
+  end
+  win_core = (qa_common..array_contains(updated_files, 'CREXX-dev-snapshot-windows-x64.zip') = 1 | ,
+              qa_common..array_contains(updated_files, 'CREXX-dev-snapshot-windows-x64-unsigned-setup.exe') = 1)
+  lin_core = (qa_common..array_contains(updated_files, 'CREXX-dev-snapshot-linux-x64.zip') = 1)
+  win_llama = (qa_common..array_contains(updated_files, 'llama.rexx-dev-snapshot-windows-x64-vulkan.zip') = 1)
+  lin_llama = (qa_common..array_contains(updated_files, 'llama.rexx-dev-snapshot-linux-x64-vulkan.zip') = 1)
+  arm_core = (qa_common..array_contains(updated_files, 'CREXX-dev-snapshot-macos-arm64.zip') = 1)
+  intel_core = (qa_common..array_contains(updated_files, 'CREXX-dev-snapshot-macos-x86_64.zip') = 1)
+  arm_llama = (qa_common..array_contains(updated_files, 'llama.rexx-dev-snapshot-macos-arm64-metal.zip') = 1)
+  intel_llama = (qa_common..array_contains(updated_files, 'llama.rexx-dev-snapshot-macos-x86_64-cpu.zip') = 1)
+
   if name == 'CREXX-dev-snapshot-windows-x64-signed.zip' | ,
      name == 'CREXX-dev-snapshot-windows-x64-setup.exe' | ,
-     name == 'CREXX-dev-snapshot-windows-x64-signed-setup.exe' then return 1
-  if name == 'CREXX-dev-snapshot-linux-x64-cuda.zip' | ,
-     name == 'CREXX-dev-snapshot-windows-x64-cuda.zip' | ,
-     name == 'llama.rexx-dev-snapshot-linux-x64-cuda.zip' | ,
-     name == 'llama.rexx-dev-snapshot-windows-x64-cuda.zip' then return 1
-  if name == 'llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip' | ,
+     name == 'CREXX-dev-snapshot-windows-x64-signed-setup.exe' | ,
+     name == 'CREXX-dev-snapshot-windows-x64-cuda.zip' then return win_core
+  if name == 'CREXX-dev-snapshot-linux-x64-cuda.zip' then return lin_core
+  if name == 'llama.rexx-dev-snapshot-linux-x64-cuda.zip' then return (lin_llama = 1 | lin_core = 1)
+  if name == 'llama.rexx-dev-snapshot-windows-x64-cuda.zip' | ,
+     name == 'llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip' | ,
      name == 'llama.rexx-dev-snapshot-windows-x64-vulkan-signed-setup.exe' | ,
      name == 'llama.rexx-dev-snapshot-windows-x64-cuda-signed.zip' | ,
-     name == 'llama.rexx-dev-snapshot-windows-x64-cuda-signed-setup.exe' then return 1
-  if name == 'CREXX-dev-snapshot-macos-arm64.pkg' | ,
-     name == 'CREXX-dev-snapshot-macos-x86_64.pkg' then return 1
-  if name == 'llama.rexx-dev-snapshot-macos-arm64-metal.pkg' | ,
-     name == 'llama.rexx-dev-snapshot-macos-x86_64-cpu.pkg' then return 1
+     name == 'llama.rexx-dev-snapshot-windows-x64-cuda-signed-setup.exe' then return (win_llama = 1 | win_core = 1)
+  if name == 'CREXX-dev-snapshot-macos-arm64.pkg' then return arm_core
+  if name == 'CREXX-dev-snapshot-macos-x86_64.pkg' then return intel_core
+  if name == 'llama.rexx-dev-snapshot-macos-arm64-metal.pkg' then return arm_llama
+  if name == 'llama.rexx-dev-snapshot-macos-x86_64-cpu.pkg' then return intel_llama
   if is_owned_asset(name) = 1 & has_numeric_tmp_suffix(name) = 1 then return 1
   return 0
+
+is_superseded_asset: procedure = .int
+  arg name = .string
+  full_files = .string[]
+  full_files[1] = 'CREXX-dev-snapshot-linux-x64.zip'
+  full_files[2] = 'CREXX-dev-snapshot-windows-x64.zip'
+  full_files[3] = 'CREXX-dev-snapshot-macos-arm64.zip'
+  full_files[4] = 'CREXX-dev-snapshot-macos-x86_64.zip'
+  full_files[5] = 'llama.rexx-dev-snapshot-linux-x64-vulkan.zip'
+  full_files[6] = 'llama.rexx-dev-snapshot-windows-x64-vulkan.zip'
+  full_files[7] = 'llama.rexx-dev-snapshot-macos-arm64-metal.zip'
+  full_files[8] = 'llama.rexx-dev-snapshot-macos-x86_64-cpu.zip'
+  return is_superseded_for_update(name, full_files, 1)
 
 resolve_gh_bin: procedure = .string
   arg explicit_gh = .string
@@ -937,10 +968,38 @@ build_journal_json: procedure = .string
     ',"metadata":{"name":' || qa_plan..json_quote_ecma(nx_mname) || ',"body":' || qa_plan..json_quote_ecma(nx_mbody) || ,
     ',"prerelease":' || nx_pre_s || ',"draft":' || nx_dr_s || '},"assets":' || na || '}}'
 
+format_retained_assets_md: procedure = .string
+  arg pr_commit = .string, expose all_pr_names = .string[], expose all_pr_digests = .string[], ,
+      expose updated_files = .string[], docs_unavailable = .int
+  lines = .string[]
+  i = .int
+  nm = ''
+  dg = ''
+  do i = 1 to all_pr_names[0]
+    nm = all_pr_names[i]
+    if left(nm, 19) \== 'CREXX-dev-snapshot-' & left(nm, 24) \== 'llama.rexx-dev-snapshot-' then iterate
+    if qa_common..array_contains(updated_files, nm) = 1 then iterate
+    if is_superseded_for_update(nm, updated_files, docs_unavailable) = 1 then iterate
+    dg = all_pr_digests[i]
+    if left(dg, 7) == 'sha256:' then dg = substr(dg, 8)
+    if dg == '' then dg = '(digest-unrecorded)'
+    call arrayappend lines, dg || '  ' || nm
+  end
+  if lines[0] = 0 then return ''
+  call qa_common..sort_strings lines
+  nl = '0a'x
+  from_lbl = 'prior snapshot'
+  if length(pr_commit) >= 12 then from_lbl = 'commit `' || left(pr_commit, 12) || '`'
+  out = nl || nl || '### Retained snapshot assets (carried forward unchanged from ' || from_lbl || ')' || nl || nl || '```text' || nl
+  do i = 1 to lines[0]
+    out = out || lines[i] || nl
+  end
+  return out || '```'
+
 publish_tx_body: procedure = .int
   arg gh_bin = .string, repo = .string, rel_id = .string, revision = .string, ,
-      meta_name = .string, meta_body = .string, dir_abs = .string, work_dir = .string, prefix = .string, ,
-      expose files = .string[], pr_commit = .string, pr_mname = .string, pr_mbody = .string, pr_mpre = .int, pr_mdraft = .int, ,
+      meta_name = .string, meta_body_in = .string, dir_abs = .string, work_dir = .string, prefix = .string, ,
+      expose files = .string[], docs_unavailable = .int, pr_commit = .string, pr_mname = .string, pr_mbody = .string, pr_mpre = .int, pr_mdraft = .int, ,
       expose all_pr_ids = .string[], expose all_pr_names = .string[], expose all_pr_sizes = .string[], expose all_pr_digests = .string[], ,
       expose err_msg = .string
   err_msg = ''
@@ -954,13 +1013,15 @@ publish_tx_body: procedure = .int
   pr_ids = .string[]; pr_names = .string[]; pr_sizes = .string[]; pr_digests = .string[]
   i = .int
   do i = 1 to all_pr_names[0]
-    if qa_common..array_contains(files, all_pr_names[i]) = 1 | is_superseded_asset(all_pr_names[i]) = 1 then do
+    if qa_common..array_contains(files, all_pr_names[i]) = 1 | ,
+       is_superseded_for_update(all_pr_names[i], files, docs_unavailable) = 1 then do
       call arrayappend pr_ids, all_pr_ids[i]
       call arrayappend pr_names, all_pr_names[i]
       call arrayappend pr_sizes, all_pr_sizes[i]
       call arrayappend pr_digests, all_pr_digests[i]
     end
   end
+  meta_body = meta_body_in || format_retained_assets_md(pr_commit, all_pr_names, all_pr_digests, files, docs_unavailable)
 
   nx_ids = .string[]; nx_names = .string[]; nx_sizes = .string[]; nx_digests = .string[]; nx_stages = .string[]
   staged_paths = .string[]
@@ -1102,8 +1163,9 @@ publish_snapshot_dir: procedure = .int
   end
   prefix = 'crexx-snapshot-stage-' || nonce || '-'
 
+  docs_unavail = (lower(strip(getenv('CREXX_SNAPSHOT_DOCS_UNAVAILABLE'))) == 'true' | strip(getenv('CREXX_SNAPSHOT_DOCS_UNAVAILABLE')) == '1')
   tx_rc = publish_tx_body(gh_bin, repo, rel_id, revision, meta_name, meta_body, dir_abs, work_dir, prefix, ,
-    files, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, err_msg)
+    files, docs_unavail, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, err_msg)
   rec_err = ''
   ignored_rm = 0
   if tx_rc <> 0 then do
@@ -1115,6 +1177,237 @@ publish_snapshot_dir: procedure = .int
   end
   ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
   out_previous = pr_commit
+  return 0
+
+validate_doc_pdf_file: procedure = .int
+  arg pdf_path = .string
+  if rxfs..pathkind(pdf_path) <> 1 then return 0
+  raw = readbinary(pdf_path)
+  blen = binlength(raw)
+  if blen < 32 then return 0
+  hdr = '' as .binary
+  z_off = 0
+  h_len = 5
+  assembler bslice hdr,raw,z_off,h_len
+  if lower(bin2x(hdr)) \== '255044462d' then return 0
+  t_len = 1024
+  if blen < t_len then t_len = blen
+  t_off = blen - t_len
+  tail = '' as .binary
+  assembler bslice tail,raw,t_off,t_len
+  eof_b = '2525454f46'x as .binary
+  if binpos(eof_b, tail) = 0 then return 0
+  return 1
+
+scan_release_downloads: procedure = .int
+  arg cur_dir = .string, asset_dir = .string, expose copied_names = .string[], expose err_msg = .string
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then return 0
+  call qa_common..sort_strings entries
+  i = .int
+  en = ''; full = ''; pk = 0; dst = ''
+  do i = 1 to cnt
+    en = entries[i]
+    full = qa_common..join_path(cur_dir, en)
+    pk = rxfs..pathkind(full)
+    if pk = 2 then do
+      if scan_release_downloads(full, asset_dir, copied_names, err_msg) <> 0 then return 1
+      iterate
+    end
+    if pk <> 1 then do
+      err_msg = 'Non-regular release download: ' || full
+      return 1
+    end
+    if right(lower(en), 4) == '.pdf' then iterate
+    if left(en, 6) \== 'CREXX-' & left(en, 11) \== 'llama.rexx-' then iterate
+    dst = qa_common..join_path(asset_dir, en)
+    if rxfs..pathkind(dst) <> 0 | qa_common..file_size(full) <= 0 then do
+      err_msg = 'Empty or duplicate asset: ' || full
+      return 1
+    end
+    if qa_common..copy_file_excl(full, dst) <> 0 then do
+      err_msg = 'Failed copying release asset: ' || full
+      return 1
+    end
+    call arrayappend copied_names, en
+  end
+  return 0
+
+collect_release_assets: procedure = .int
+  arg download_dir = .string, asset_dir = .string, tag = .string, docs_flag = .int, ,
+      docs_selected = .int, core_jobs_json = .string, llama_jobs_json = .string, sha_in = .string, ,
+      expose out_docs_ready = .int, expose out_docs_state = .string, expose err_msg = .string
+  out_docs_ready = 0
+  out_docs_state = 'unavailable'
+  err_msg = ''
+  if rxfs..pathkind(asset_dir) <> 0 then do
+    err_msg = 'Asset output directory already exists: ' || asset_dir
+    return 1
+  end
+  if qa_common..mkdir_p(asset_dir) <> 0 then do
+    err_msg = 'Cannot create asset directory: ' || asset_dir
+    return 1
+  end
+
+  copied = .string[]
+  if rxfs..isdir(download_dir) = 1 then do
+    if scan_release_downloads(download_dir, asset_dir, copied, err_msg) <> 0 then return 1
+  end
+
+  expected = .string[]
+  opt_pkgs = .string[]
+  hosts = .string[]; hosts[1] = 'linux-x64'; hosts[2] = 'windows-x64'; hosts[3] = 'macos-arm64'; hosts[4] = 'macos-x86_64'
+  has_core_filter = (tag == 'dev-snapshot' & strip(core_jobs_json) \== '')
+  has_llama_filter = (tag == 'dev-snapshot' & strip(llama_jobs_json) \== '')
+  cdoc = .rxjson..jsondocument('{}')
+  ldoc = .rxjson..jsondocument('{}')
+  if has_core_filter = 1 then do
+    cdoc = .rxjson..jsondocument(core_jobs_json)
+    if cdoc.valid() <> 1 | cdoc.type('') \== 'object' then do
+      err_msg = 'Invalid core_jobs JSON'
+      return 1
+    end
+  end
+  if has_llama_filter = 1 then do
+    ldoc = .rxjson..jsondocument(llama_jobs_json)
+    if ldoc.valid() <> 1 | ldoc.type('') \== 'object' then do
+      err_msg = 'Invalid llama_jobs JSON'
+      return 1
+    end
+  end
+
+  i = .int; j = .int; h = ''; sel_c = 0; inc_cnt = 0; bkend = ''
+  if tag \== 'dev-snapshot' then do
+    do i = 1 to 4
+      call arrayappend expected, 'CREXX-' || tag || '-' || hosts[i] || '.zip'
+    end
+    call arrayappend expected, 'llama.rexx-' || tag || '-linux-x64-vulkan.zip'
+    call arrayappend expected, 'llama.rexx-' || tag || '-windows-x64-vulkan.zip'
+    call arrayappend expected, 'llama.rexx-' || tag || '-macos-arm64-metal.zip'
+    call arrayappend expected, 'llama.rexx-' || tag || '-macos-x86_64-cpu.zip'
+    call arrayappend expected, 'llama.rexx-' || tag || '-linux-x64-cuda.zip'
+    call arrayappend expected, 'llama.rexx-' || tag || '-windows-x64-cuda.zip'
+    if rxfs..pathkind(qa_common..join_path(asset_dir, 'CREXX-' || tag || '-macos-arm64.pkg')) = 1 & ,
+       qa_common..file_size(qa_common..join_path(asset_dir, 'CREXX-' || tag || '-macos-arm64.pkg')) > 0 then do
+      call arrayappend expected, 'CREXX-' || tag || '-macos-arm64.pkg'
+      call arrayappend expected, 'CREXX-' || tag || '-macos-x86_64.pkg'
+      call arrayappend expected, 'llama.rexx-' || tag || '-macos-arm64-metal.pkg'
+      call arrayappend expected, 'llama.rexx-' || tag || '-macos-x86_64-cpu.pkg'
+    end
+  end
+  else do
+    if is_hex_len(sha_in, 40) <> 1 then do
+      err_msg = 'collect dev-snapshot requires 40-hex GITHUB_SHA'
+      return 1
+    end
+    do i = 1 to 4
+      h = hosts[i]
+      sel_c = 1
+      if has_core_filter = 1 then sel_c = (cdoc.find(h) > 0)
+      if sel_c = 1 then do
+        call arrayappend expected, 'CREXX-dev-snapshot-' || h || '.zip'
+        if h == 'linux-x64' then call arrayappend expected, 'CREXX-dev-snapshot-linux-x64.deb'
+        if h == 'windows-x64' then do
+          call arrayappend expected, 'CREXX-dev-snapshot-windows-x64-unsigned-setup.exe'
+          call arrayappend expected, 'CREXX-sdk-' || sha_in || '-windows-x64.zip'
+        end
+        if h == 'macos-arm64' | h == 'macos-x86_64' then do
+          call arrayappend expected, 'CREXX-sdk-' || sha_in || '-' || h || '.zip'
+          call arrayappend opt_pkgs, 'CREXX-dev-snapshot-' || h || '.pkg'
+        end
+      end
+    end
+    if has_llama_filter = 0 then do
+      call arrayappend expected, 'llama.rexx-dev-snapshot-linux-x64-vulkan.zip'
+      call arrayappend expected, 'llama.rexx-dev-snapshot-windows-x64-vulkan.zip'
+      call arrayappend expected, 'llama.rexx-dev-snapshot-windows-x64-vulkan-unsigned-setup.exe'
+      call arrayappend expected, 'llama.rexx-dev-snapshot-macos-arm64-metal.zip'
+      call arrayappend expected, 'llama.rexx-dev-snapshot-macos-x86_64-cpu.zip'
+      call arrayappend opt_pkgs, 'llama.rexx-dev-snapshot-macos-arm64-metal.pkg'
+      call arrayappend opt_pkgs, 'llama.rexx-dev-snapshot-macos-x86_64-cpu.pkg'
+    end
+    else do
+      do i = 1 to 4
+        h = hosts[i]
+        if ldoc.find(h) > 0 then do
+          inc_cnt = ldoc.count(h || '.include')
+          do j = 1 to inc_cnt
+            bkend = ldoc.get(h || '.include.' || j || '.backend')
+            if bkend \== '' then do
+              call arrayappend expected, 'llama.rexx-dev-snapshot-' || h || '-' || bkend || '.zip'
+              if h == 'windows-x64' & bkend == 'vulkan' then do
+                call arrayappend expected, 'llama.rexx-dev-snapshot-windows-x64-vulkan-unsigned-setup.exe'
+              end
+              if h == 'macos-arm64' | h == 'macos-x86_64' then do
+                call arrayappend opt_pkgs, 'llama.rexx-dev-snapshot-' || h || '-' || bkend || '.pkg'
+              end
+            end
+          end
+        end
+      end
+    end
+    do i = 1 to opt_pkgs[0]
+      if rxfs..pathkind(qa_common..join_path(asset_dir, opt_pkgs[i])) = 1 & ,
+         qa_common..file_size(qa_common..join_path(asset_dir, opt_pkgs[i])) > 0 then do
+        call arrayappend expected, opt_pkgs[i]
+      end
+    end
+  end
+
+  do i = 1 to expected[0]
+    if rxfs..pathkind(qa_common..join_path(asset_dir, expected[i])) <> 1 | ,
+       qa_common..file_size(qa_common..join_path(asset_dir, expected[i])) <= 0 then do
+      err_msg = 'Missing asset: ' || expected[i]
+      return 1
+    end
+  end
+  if copied[0] <> expected[0] then do
+    err_msg = 'Expected ' || expected[0] || ' binary assets, found ' || copied[0]
+    return 1
+  end
+
+  books = .string[]
+  books[1] = 'language-reference'; books[2] = 'programming-guide'
+  books[3] = 'vm-specification'; books[4] = 'library-reference'
+  docs_dir = qa_common..join_path(download_dir, 'documents')
+  all_pdfs_ok = 0
+  pdf_name = ''
+  if docs_flag = 1 then do
+    all_pdfs_ok = 1
+    do i = 1 to 4
+      pdf_name = 'CREXX-' || tag || '-' || books[i] || '.pdf'
+      if validate_doc_pdf_file(qa_common..join_path(docs_dir, pdf_name)) <> 1 then do
+        all_pdfs_ok = 0
+        leave
+      end
+    end
+  end
+  if all_pdfs_ok = 1 then do
+    do i = 1 to 4
+      pdf_name = 'CREXX-' || tag || '-' || books[i] || '.pdf'
+      if qa_common..copy_file_excl(qa_common..join_path(docs_dir, pdf_name), qa_common..join_path(asset_dir, pdf_name)) <> 0 then do
+        err_msg = 'Failed copying book PDF ' || pdf_name
+        return 1
+      end
+    end
+    out_docs_ready = 1
+    out_docs_state = 'updated'
+  end
+  else if docs_selected = 0 then do
+    out_docs_ready = 0
+    out_docs_state = 'skipped'
+  end
+  else do
+    out_docs_ready = 0
+    out_docs_state = 'unavailable'
+    say '::warning::Document assets unavailable. Publishing qualified binaries without PDFs.'
+  end
+
+  if copied[0] = 0 & out_docs_ready = 0 then do
+    err_msg = 'No qualified binary or document assets collected for ' || tag
+    return 1
+  end
   return 0
 
 trim_trailing_ws: procedure = .string
@@ -1131,6 +1424,48 @@ trim_trailing_ws: procedure = .string
 
 main: procedure = .int
   arg argv = .string[]
+  if argv[0] >= 1 & argv[1] == 'collect' then do
+    if argv[0] < 5 then do
+      call qa_common..write_stderr 'publish_snapshot collect: expected <download_dir> <asset_dir> <tag> <documents> [--docs-selected <bool>] [--core-jobs <json>] [--llama-jobs <json>] [--sha <sha>]'
+      return 1
+    end
+    dl_dir = argv[2]
+    as_dir = argv[3]
+    c_tag = argv[4]
+    c_docs = (lower(strip(argv[5])) == 'true' | strip(argv[5]) == '1')
+    c_docs_sel = 1
+    c_core_j = ''
+    c_llama_j = ''
+    c_sha = strip(getenv('GITHUB_SHA'))
+    ci = 6
+    ca = ''
+    do while ci <= argv[0]
+      ca = argv[ci]
+      if ca == '--docs-selected' & ci < argv[0] then do
+        c_docs_sel = (lower(strip(argv[ci + 1])) \== 'false' & strip(argv[ci + 1]) \== '0')
+        ci = ci + 2; iterate
+      end
+      if ca == '--core-jobs' & ci < argv[0] then do; c_core_j = argv[ci + 1]; ci = ci + 2; iterate; end
+      if ca == '--llama-jobs' & ci < argv[0] then do; c_llama_j = argv[ci + 1]; ci = ci + 2; iterate; end
+      if ca == '--sha' & ci < argv[0] then do; c_sha = strip(argv[ci + 1]); ci = ci + 2; iterate; end
+      call qa_common..write_stderr 'publish_snapshot collect: unexpected option ' || ca
+      return 1
+    end
+    d_rdy = 0; d_st = ''; c_err = ''
+    if collect_release_assets(dl_dir, as_dir, c_tag, c_docs, c_docs_sel, c_core_j, c_llama_j, c_sha, d_rdy, d_st, c_err) <> 0 then do
+      call qa_common..write_stderr 'publish_snapshot collect: ' || c_err
+      return 1
+    end
+    d_rdy_s = 'false'; if d_rdy = 1 then d_rdy_s = 'true'
+    d_unav_s = 'false'; if d_st == 'unavailable' then d_unav_s = 'true'
+    gh_out_c = strip(getenv('GITHUB_OUTPUT'))
+    if gh_out_c \== '' then do
+      ignored_co = append_text_file(gh_out_c, 'docs_ready=' || d_rdy_s || '0a'x || 'docs_state=' || d_st || '0a'x || 'docs_unavailable=' || d_unav_s || '0a'x)
+    end
+    else say 'docs_ready=' || d_rdy_s || ' docs_state=' || d_st
+    return 0
+  end
+
   repo = strip(getenv('GITHUB_REPOSITORY'))
   sha = strip(getenv('GITHUB_SHA'))
   snap_name = strip(getenv('SNAPSHOT_NAME'))

@@ -25,6 +25,19 @@ resolve_temp_root: procedure = .string
   if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
   return '/tmp'
 
+copy_entry_overwrite: procedure = .int
+  arg src_f = .string, dst_f = .string
+  if qa_common..mkdir_p(qa_common..dir_name(dst_f)) <> 0 then return 1
+  if rxfs..pathkind(src_f) = -1 then do
+    lt = qa_common..read_symlink(src_f)
+    if lt == '' then return 1
+    if rxfs..pathkind(dst_f) <> 0 then do
+      if qa_common..unlink_any(dst_f) <> 0 then return 1
+    end
+    return qa_common..create_symlink(lt, dst_f)
+  end
+  return qa_common..copy_file_overwrite(src_f, dst_f)
+
 is_sanitizer_runtime_name: procedure = .int
   arg p = .string
   if pos('clang_rt', p) > 0 then return 1
@@ -206,7 +219,7 @@ run_package_acceptance: procedure = .int
       err_msg = 'provider files must be siblings'
       return 1
     end
-    if qa_common..copy_file_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
+    if copy_entry_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
       ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
       err_msg = 'failed staging provider runtime file ' || pval
       return 1
@@ -223,7 +236,7 @@ run_package_acceptance: procedure = .int
       err_msg = 'provider files must be siblings'
       return 1
     end
-    if qa_common..copy_file_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
+    if copy_entry_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
       ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
       err_msg = 'failed staging provider link library ' || pval
       return 1
@@ -258,10 +271,17 @@ run_package_acceptance: procedure = .int
     return 1
   end
 
-  dep0 = qa_common..join_path(pkg, rf_paths[1])
+  reg_idx = 1
+  do i = 1 to rf_paths[0]
+    if rxfs..pathkind(qa_common..join_path(src_dir, rf_paths[i])) = 1 then do
+      reg_idx = i
+      leave
+    end
+  end
+  dep0 = qa_common..join_path(pkg, rf_paths[reg_idx])
   if qa_common..write_text_file(dep0, 'modified dependency with stale manifest') <> 0 | ,
      invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 0, 1, dummy_fp, err_msg) <> 0 | ,
-     qa_common..copy_file_overwrite(qa_common..join_path(src_dir, rf_paths[1]), dep0) <> 0 then do
+     copy_entry_overwrite(qa_common..join_path(src_dir, rf_paths[reg_idx]), dep0) <> 0 then do
     ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
     if err_msg == '' then err_msg = 'stale dependency fingerprint control failed'
     return 1

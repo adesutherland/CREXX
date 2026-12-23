@@ -42,7 +42,10 @@ cmake --build cmake-build-debug --target qa-smoke --parallel 10
 
 Only push an authorised, qualified commit. Confirm the live branch rules
 allow a direct update. Otherwise use the required review path. A normal
-[develop push](../../.github/workflows/build.yml) runs the complete matrix.
+[develop push](../../.github/workflows/build.yml) runs Stage-1 `portable-donor`
+on `macos-arm64`, builds the risk-selected host matrix (`legacy_full_matrix=true`
+for all five hosts), and updates `dev-snapshot` incrementally with every newly
+built asset while preserving untouched snapshot assets.
 
 ```sh
 test "$(git branch --show-current)" = develop && test "$(git rev-parse HEAD)" = "$sha" &&

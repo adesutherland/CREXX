@@ -28,6 +28,12 @@ parse_bool_flag: procedure = .int
   if v == '1' | v == 'true' | v == 'yes' | v == 'on' then return 1
   return 0
 
+parse_default_risk_flag: procedure = .int
+  arg raw_val = .string
+  v = lower(strip(raw_val))
+  if v == '0' | v == 'false' | v == 'no' | v == 'off' then return 0
+  return 1
+
 json_bool: procedure = .string
   arg flag = .int
   if flag = 1 then return 'true'
@@ -73,9 +79,22 @@ is_llama_trigger_path: procedure = .int
   arg p = .string
   if left(p, 18) == 'lib/plugins/llama/' | left(p, 14) == '.github/llama/' | ,
      left(p, 13) == 'examples/llm/' | left(p, 5) == 'rxpa/' | ,
-     left(p, 25) == 'scripts/ci-release-matrix' | left(p, 17) == 'scripts/ci_matrix' | ,
+     left(p, 23) == 'tests/native-inference/' | ,
+     left(p, 22) == 'scripts/package_llama_' | left(p, 20) == 'scripts/llama_packag' | ,
+     left(p, 20) == 'scripts/build_llama_' | left(p, 18) == 'scripts/test_llama' | ,
      left(p, 18) == 'scripts/repackage-' | left(p, 13) == 'scripts/sign-' | ,
-     left(p, 30) == 'scripts/collect-release-assets' then return 1
+     left(p, 13) == 'scripts/sign_' then return 1
+  return 0
+
+is_macos_packaging_path: procedure = .int
+  arg p = .string
+  if p == 'scripts/prepare-macos-stapling-network.sh' | ,
+     p == 'scripts/test-macos-stapling-network.sh' | ,
+     p == 'scripts/package-macos-pkg.sh' | ,
+     p == 'scripts/staple-macos-installer.sh' | ,
+     p == 'scripts/test_macos_stapling.crexx' | ,
+     p == 'scripts/ci-macos-llvm.sh' | ,
+     left(p, 16) == '.github/signing/' then return 1
   return 0
 
 classify_risk_file: procedure = .string
@@ -85,11 +104,12 @@ classify_risk_file: procedure = .string
   if norm == '' then return ''
   if is_hard_invalidator(norm) = 1 then return 'hard-invalidator'
   if is_docs_only_path(norm) = 1 then return 'docs-only'
-  if norm == 'CMakePresets.json' | left(norm, 11) == 'scripts/qa-' | ,
-     left(norm, 11) == 'scripts/qa_' | left(norm, 15) == 'scripts/lib/qa_' | ,
-     left(norm, 15) == 'scripts/steward' | left(norm, 17) == 'scripts/crexx-dev' | ,
-     left(norm, 17) == 'scripts/crexx_dev' | left(norm, 14) == 'scripts/tests/' | ,
-     left(norm, 14) == 'tools/steward/' | left(norm, 16) == 'tools/bootstrap/' then return 'importer-ci'
+  if is_macos_packaging_path(norm) = 1 then return 'macos-packaging'
+  if norm == 'CMakePresets.json' | left(norm, 8) == 'scripts/' | ,
+     (left(norm, 8) == '.github/' & left(norm, 14) \== '.github/llama/') | ,
+     left(norm, 14) == 'tools/steward/' | left(norm, 16) == 'tools/bootstrap/' | ,
+     left(norm, 23) == 'tests/native-inference/' | ,
+     left(norm, 13) == 'cmake/CrexxQa' then return 'importer-ci'
   if left(norm, 9) == 'examples/' then return 'examples'
   if left(norm, 11) == 'lib/rxfnsb/' | left(norm, 11) == 'lib/rxfnsg/' | ,
      left(norm, 11) == 'lib/rxfnsc/' | left(norm, 13) == 'lib/classlib/' | ,
@@ -281,7 +301,7 @@ plan_risk_selection: procedure
   lane = lane_in
   if lane == '' then lane = 'base'
   is_delivery = 0
-  if (event_in == 'push' & ref_in == 'refs/heads/develop') | left(ref_in, 11) == 'refs/tags/v' | ,
+  if left(ref_in, 11) == 'refs/tags/v' | ,
      ref_in == 'refs/heads/master' | lane == 'all' | lane == 'cuda' | right(lane, 5) == '-cuda' then is_delivery = 1
   is_single_host = (lane == 'linux' | lane == 'windows' | lane == 'macos-arm64' | lane == 'macos-intel')
 
@@ -411,10 +431,14 @@ plan_risk_selection: procedure
         run_opt_parity = 1
         qa_target = 'qa-smoke'
       end
+      else if cat == 'macos-packaging' then do
+        call add_unique_str 'macos-arm64', core_set
+        call add_unique_str 'macos-x86_64', core_set
+        qa_target = 'qa-essential'
+      end
       else if cat == 'build-and-driver' then do
         call add_unique_str 'linux-x64', core_set
         call add_unique_str 'macos-arm64', core_set
-        call add_unique_str 'macos-x86_64', core_set
         call add_unique_str 'windows-x64', core_set
         call add_unique_str 'windows-mingw', core_set
         qa_target = 'qa-smoke'
@@ -442,11 +466,11 @@ plan_risk_selection: procedure
     capped_files[i] = norm_files[i]
   end
 
-  switch_path = 'Set repository variable CREXX_CI_DEFAULT_RISK_SELECTION=true or flip DEFAULT_RISK_SELECTION=true in scripts/ci_matrix.crexx; set legacy_full_matrix=true for 1-click full-matrix recovery'
+  switch_path = 'Default risk selection is active (`DEFAULT_RISK_SELECTION=true`); set CREXX_CI_DEFAULT_RISK_SELECTION=false or legacy_full_matrix=true for 1-click full-matrix recovery'
   out_plan_json = '{"schema":1,"selectionMode":' || qa_plan..json_quote_ecma(sel_mode) || ,
     ',"policyReason":' || qa_plan..json_quote_ecma(policy_reason) || ,
-    ',"defaultRiskSelection":false,"defaultSwitchPath":' || qa_plan..json_quote_ecma(switch_path) || ,
-    ',"defaultSwitchReady":true,"portableProducer":"linux-x86_64","changedFileCount":' || norm_files[0] || ,
+    ',"defaultRiskSelection":true,"defaultSwitchPath":' || qa_plan..json_quote_ecma(switch_path) || ,
+    ',"defaultSwitchReady":true,"portableProducer":"macos-arm64","changedFileCount":' || norm_files[0] || ,
     ',"changedFiles":' || json_str_array(capped_files) || ,
     ',"categories":' || json_str_array(categories) || ,
     ',"packages":{"direct":' || json_str_array(pkg_direct) || ',"invalidated":' || json_str_array(pkg_inv) || ,
@@ -459,7 +483,7 @@ plan_risk_selection: procedure
 
   nl = '0a'x
   out_md = '### cREXX Risk-Based QA Selection (`' || sel_mode || '`)' || nl || nl || ,
-    policy_reason || nl || nl || 'The portable producer remains `linux-x86_64`.' || nl
+    policy_reason || nl || nl || 'The Stage-1 portable `.rxbin` donor runs on `macos-arm64`.' || nl
   if norm_files[0] > 0 then do
     out_md = out_md || nl || '| Input assessment for ' || norm_files[0] || ' changed files | Groups |' || nl || ,
       '| --- | --- |' || nl || ,
@@ -664,10 +688,16 @@ run_release_matrix: procedure = .int
     return 1
   end
 
-  legacy_full = (strip(getenv('CREXX_CI_LEGACY_FULL_MATRIX')) == 'true')
-  opt_in = (strip(getenv('CREXX_CI_RISK_SELECTION')) == 'true')
-  def_sw = (strip(getenv('CREXX_CI_DEFAULT_RISK_SELECTION')) == 'true')
-  enable_risk = (legacy_full = 0 & (opt_in = 1 | def_sw = 1))
+  legacy_full = (parse_bool_flag(getenv('CREXX_CI_LEGACY_FULL_MATRIX')) = 1)
+  raw_opt = lower(strip(getenv('CREXX_CI_RISK_SELECTION')))
+  def_sw = parse_default_risk_flag(getenv('CREXX_CI_DEFAULT_RISK_SELECTION'))
+  if raw_opt \== '' then do
+    if raw_opt == '0' | raw_opt == 'false' | raw_opt == 'no' | raw_opt == 'off' then do
+      if event == 'workflow_dispatch' then def_sw = 0
+    end
+    else if parse_bool_flag(raw_opt) = 1 then def_sw = 1
+  end
+  enable_risk = (legacy_full = 0 & def_sw = 1)
 
   changed = .string[]
   if enable_risk = 1 then do
@@ -726,11 +756,20 @@ run_release_matrix: procedure = .int
   end
   out_mingw = qa_common..array_contains(sel_cores, 'windows-mingw')
 
+  prof_items = .string[]
+  if qa_common..array_contains(seen_core, 'linux-x64') = 1 then call arrayappend prof_items, '{"profile":"linux-x86_64","os":"ubuntu-24.04"}'
+  if qa_common..array_contains(seen_core, 'macos-arm64') = 1 then call arrayappend prof_items, '{"profile":"macos-arm64","os":"macos-15"}'
+  if qa_common..array_contains(seen_core, 'macos-x86_64') = 1 then call arrayappend prof_items, '{"profile":"macos-x86_64","os":"macos-15-intel"}'
+  if qa_common..array_contains(seen_core, 'windows-x64') = 1 then call arrayappend prof_items, '{"profile":"windows-msvc","os":"windows-2025"}'
+  if out_mingw = 1 then call arrayappend prof_items, '{"profile":"windows-mingw","os":"windows-2025"}'
+  sel_profs_json = '{"include":[' || join_csv(prof_items) || ']}'
+
   nl = '0a'x
   gh_out = strip(getenv('GITHUB_OUTPUT'))
   out_lines = 'matrix=' || matrix_json || nl || ,
     'core_jobs=' || core_jobs_str || nl || ,
     'llama_jobs=' || llama_jobs_str || nl || ,
+    'selected_profiles=' || sel_profs_json || nl || ,
     'selection_mode=' || sel_mode || nl || ,
     'run_docs=' || json_bool(out_docs) || nl || ,
     'run_optimizer_parity=' || json_bool(out_opt) || nl || ,
@@ -915,7 +954,7 @@ run_risk_plan: procedure = .int
     return 1
   end
 
-  env_def = parse_bool_flag(getenv('CREXX_CI_DEFAULT_RISK_SELECTION'))
+  env_def = parse_default_risk_flag(getenv('CREXX_CI_DEFAULT_RISK_SELECTION'))
   raw_opt = strip(getenv('CREXX_CI_RISK_SELECTION'))
   enable_risk = env_def
   if cli_enable = 1 then enable_risk = 1

@@ -21,6 +21,9 @@ on:
       commit:
         type: string
         required: true
+      portable_digest:
+        type: string
+        default: ''
 env:
   CREXX_NATIVE_QA: 'ON'
 permissions:
@@ -123,13 +126,14 @@ jobs:
           token: ${{ github.token }}
       - uses: ./.github/actions/qa-portable-restore
         id: portable
-        if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
+        if: matrix.toolchain == 'mingw' && (inputs.portable_digest != '' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
         env:
           CREXX_QA_PROFILE: windows-mingw
           CREXX_BOOTSTRAP_DIR: ${{ steps.inputs.outputs.bootstrap }}
           QA_PACKAGES: ${{ steps.inputs.outputs.packages }}
         with:
           token: ${{ github.token }}
+          artifact-digest: ${{ inputs.portable_digest }}
       - uses: ./.github/actions/qa-native
         if: steps.inputs.outcome == 'success'
         with:

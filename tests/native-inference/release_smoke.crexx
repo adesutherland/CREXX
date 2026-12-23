@@ -131,22 +131,7 @@ run_smoke_cmd: procedure = .int
 
 copy_runtime_member: procedure = .int
   arg src_file = .string, dst_file = .string, expose err_msg = .string
-  err_msg = ''
-  if qa_common..mkdir_p(qa_common..dir_name(dst_file)) <> 0 then do
-    err_msg = 'Cannot create directory for ' || dst_file
-    return 1
-  end
-  /* JSON files are modified in negative controls; never hardlink them */
-  if length(src_file) < 5 | right(src_file, 5) \== '.json' then do
-    if rxfs..pathkind(dst_file) = 0 & rxfs..pathkind(src_file) = 1 then do
-      if rxfs..hardlink(src_file, dst_file) = 0 then return 0
-    end
-  end
-  if qa_common..copy_file_overwrite(src_file, dst_file) <> 0 then do
-    err_msg = 'Failed copying runtime file ' || src_file
-    return 1
-  end
-  return 0
+  return llama_package..copy_provider_entry(src_file, dst_file, 1, err_msg)
 
 stage_core_imports: procedure = .int
   arg bin_dir = .string, imports_dir = .string, expose err_msg = .string

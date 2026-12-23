@@ -39,8 +39,10 @@ The [package inventory](QA.md#package-owners) describes 13 components per
 host. Linux x64 and Apple Silicon also publish VM fixtures. Each host has
 its own VM, native plugins and RXBIN reader and writer. The reader and
 writer are native libraries. The linked `.rxbin` files they consume can
-travel between platforms. Linux produces the shared set, and each host
-runs it with its own VM and, where supported, its own Forge backend.
+travel between platforms. Apple Silicon (`macos-arm64`) produces or restores
+the shared portable `.rxbin` set and VM qualification bundle once in Stage 1,
+and each selected host runs that exact payload in the same workflow run with
+its own VM and, where supported, its own Forge backend.
 
 The bootstrap library and the library delivered to users have distinct
 roles. A [reviewed seed](qa-bootstrap.md#review-a-selection) can keep

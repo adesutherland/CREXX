@@ -28,7 +28,7 @@ runs:
       uses: actions/cache/restore@v5
       with:
         path: qa-vm-bundle
-        key: crexx-vm-suite-v1-${{ steps.key.outputs.key }}
+        key: crexx-vm-suite-v2-${{ steps.key.outputs.key }}
         enableCrossOsArchive: true
     - id: verify
       if: steps.cache.outputs.cache-hit == 'true'

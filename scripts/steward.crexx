@@ -558,31 +558,29 @@ cmd_verify_run: procedure = .int
   end
 
   h1 = 0; h2 = 0; h3 = 0; h4 = 0; h5 = 0
-  i = .int; jn = ''; ok_j = 0
+  s1 = 0; s2 = 0; s3 = 0; s4 = 0; s5 = 0
+  i = .int; jn = ''; ok_j = 0; sk_j = 0; bad_j = 0
   do i = 1 to jnames[0]
     jn = jnames[i]
     ok_j = (jstats[i] == 'completed' & jconcls[i] == 'success')
-    if jn == 'Core linux-x64' & ok_j = 1 then h1 = h1 + 1
-    else if jn == 'Core macos-arm64' & ok_j = 1 then h2 = h2 + 1
-    else if jn == 'Core macos-x86_64' & ok_j = 1 then h3 = h3 + 1
-    else if jn == 'Core windows-x64' & ok_j = 1 then h4 = h4 + 1
-    else if left(jn, 69) == 'Windows MinGW core quality gate (no binary delivery) / Core windows-m' & ok_j = 1 then h5 = h5 + 1
+    sk_j = (jstats[i] == 'completed' & jconcls[i] == 'skipped')
+    if jstats[i] \== 'completed' | (jconcls[i] \== 'success' & jconcls[i] \== 'skipped' & jconcls[i] \== 'neutral') then bad_j = bad_j + 1
+    if jn == 'Core linux-x64' then do; if ok_j = 1 then h1 = 1; else if sk_j = 1 then s1 = 1; end
+    else if jn == 'Core macos-arm64' then do; if ok_j = 1 then h2 = 1; else if sk_j = 1 then s2 = 1; end
+    else if jn == 'Core macos-x86_64' then do; if ok_j = 1 then h3 = 1; else if sk_j = 1 then s3 = 1; end
+    else if jn == 'Core windows-x64' then do; if ok_j = 1 then h4 = 1; else if sk_j = 1 then s4 = 1; end
+    else if left(jn, 69) == 'Windows MinGW core quality gate (no binary delivery) / Core windows-m' then do; if ok_j = 1 then h5 = 1; else if sk_j = 1 then s5 = 1; end
+    else if jn == 'Windows MinGW core quality gate (no binary delivery)' & sk_j = 1 then s5 = 1
   end
   all_hosts = (h1 = 1 & h2 = 1 & h3 = 1 & h4 = 1 & h5 = 1)
+  sel_hosts_ok = ((h1 = 1 | s1 = 1) & (h2 = 1 | s2 = 1) & (h3 = 1 | s3 = 1) & (h4 = 1 | s4 = 1) & (h5 = 1 | s5 = 1))
 
   reqs = .string[]
   reqs[1] = 'Determine Version Metadata'
-  reqs[2] = 'Linux Debug Optimizer Parity'
-  reqs[3] = 'Verify selected plugin results'
-  profs = .string[]
-  profs[1] = 'linux-x86_64'; profs[2] = 'macos-arm64'; profs[3] = 'macos-x86_64'; profs[4] = 'windows-msvc'; profs[5] = 'windows-mingw'
   if ev == 'push' & br == 'develop' then do
-    do i = 1 to 5; call arrayappend reqs, 'Verify GitHub Packages on ' || profs[i]; end
-    do i = 1 to 5; call arrayappend reqs, 'portable-proof / Relocate Linux bytecode on ' || profs[i]; end
-    call arrayappend reqs, 'portable-save'
     call arrayappend reqs, 'Publish Dev Snapshot'
   end
-  all_gates = 1
+  all_gates = (bad_j = 0 & sel_hosts_ok = 1)
   found_g = 0; k = .int
   do i = 1 to reqs[0]
     found_g = 0
@@ -614,9 +612,10 @@ cmd_verify_run: procedure = .int
     end
   end
 
-  full_ok = (diag_ok = 1 & all_hosts = 1 & all_gates = 1 & books_ok = 1 & cql_ok = 1)
+  full_ok = (diag_ok = 1 & sel_hosts_ok = 1 & all_gates = 1 & books_ok = 1 & cql_ok = 1)
   out = '{"ok":' || json_bool(full_ok) || ',"runId":' || rid || ',"headSha":' || qa_plan..json_quote_ecma(sha) || ,
-    ',"allHostsPassed":' || json_bool(all_hosts) || ',"allRequiredGatesPassed":' || json_bool(all_gates) || ,
+    ',"allHostsPassed":' || json_bool(all_hosts) || ',"selectedHostsPassed":' || json_bool(sel_hosts_ok) || ,
+    ',"allRequiredGatesPassed":' || json_bool(all_gates) || ,
     ',"books":' || books_j || ',"codeql":{"status":' || qa_plan..json_quote_ecma(cql_st) || ',"passed":' || json_bool(cql_ok) || '},' || ,
     '"binaryBooksDivergence":' || json_bool(all_hosts = 1 & books_ok = 0) || '}'
   if as_json = 1 then say out

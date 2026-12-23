@@ -35,21 +35,31 @@ commands to qualify a commit, follow its jobs and verify the downloads.
 Use the same commit ID throughout. A newer branch tip can prevent an
 otherwise successful run from updating the rolling snapshot.
 
-1. **Choose the work.** A normal `develop` push runs the integration matrix.
-   For a diagnostic run, choose **Actions → Build CREXX → Run workflow**,
-   select `develop` and set `lane=qa-component`. Start with `mode=plan`,
-   then choose [how much to rebuild](#select-the-work). For example,
-   `host=windows-mingw` and `component=vm` isolate one Windows VM build.
-2. **Build and publish each host independently.** Linux x64, both Mac
-   architectures and Windows MSVC and MinGW restore compatible inputs.
-   Each host checks its native tools and installed consumers before its
-   [publisher](#package-owners) makes reusable inputs available. A later
-   failure elsewhere can leave useful packages from this run.
-3. **Check shared bytecode on each host.** Linux supplies the portable RXBIN
-   images. Consumers run them with the host's own engines, providers and
-   Forge where supported. Check the portable publication and plugin jobs,
-   optimizer parity and snapshot job separately. Also verify CodeQL and all
-   four books for the same revision.
+1. **Choose the work.** A normal `develop` push or pull request runs the
+   risk-selected matrix (`scripts/ci_matrix.crexx`), skipping unaffected slow
+   hosts (such as `macos-x86_64` and `windows-mingw`), `llama`, and Debug
+   optimizer parity while retaining all five hosts for `hard-invalidator`
+   ABI/catalogue/`VERSION` edits, `master` pushes, `v*` tags, and
+   `legacy_full_matrix=true`. For a diagnostic run, choose
+   **Actions → Build CREXX → Run workflow**, select `develop` and set
+   `lane=qa-component`. Start with `mode=plan`, then choose
+   [how much to rebuild](#select-the-work). For example, `host=windows-mingw`
+   and `component=vm` isolate one Windows VM build.
+2. **Produce shared bytecode once up front, then build and publish each
+   selected host independently.** Stage-1 `portable-donor` on Apple Silicon
+   (`macos-arm64`) restores the attested portable `.rxbin` cache in seconds or
+   builds only the 15 minimal portable targets once up front, feeding
+   `-DCREXX_QA_PORTABLE_DIR` directly to every selected Core host in the same
+   run so downstream hosts perform zero shared `.rxbin` compilation. Each
+   selected host restores compatible inputs, checks its native tools and
+   installed consumers, and publishes reusable packages independently.
+3. **Check shared bytecode on each selected host and update `dev-snapshot`
+   incrementally.** Consumers run the `macos-arm64` portable RXBIN images and
+   VM qualification suite with the host's own engines, providers and Forge
+   where supported. On `develop` pushes, `Publish Dev Snapshot` atomically
+   replaces whatever platform, plugin or book assets were rebuilt in that run
+   while preserving untouched assets on `dev-snapshot` and recording both
+   updated and carried-forward digests. Also verify CodeQL for the revision.
 4. **Prove reuse.** After a successful push, supply its run ID to
    `qa-reuse` and to the separate `vm-only` sanitizer check. Inspect the
    [actual actions and consumer results](#consumers-and-proof). A package
@@ -424,56 +434,52 @@ preparation and test execution, even for an independent source build.
 Local builds opt out of package reuse by default.
 
 For a quick local edit, use the [developer presets](qa-bootstrap.md#developer-builds)
-with a verified tool prefix. Fetching is opt-in. To exercise the hosted
-selector, dispatch **Build CREXX** on the base lane with
-`risk_selection=true`. A manual run examines the selected commit against
-its first parent. The summary explains each selected platform and test.
-An unavailable or empty diff selects the full matrix. Use
-`legacy_full_matrix=true` to force it. Develop pushes retain every snapshot
-prerequisite including plugin checks, optimizer parity and release smoke.
-Keep selection opt-in until a clean build, a fresh replay and a leaf edit
-show the expected work on the relevant runners.
+with a verified tool prefix. Fetching is opt-in. On GitHub Actions, risk-based
+selection (`risk_selection=true`, `CREXX_CI_DEFAULT_RISK_SELECTION=true`) is
+enabled by default on `develop` pushes and pull requests. A manual run examines
+the selected commit against its first parent. The summary explains each
+selected platform and test. An unavailable or empty diff, a `hard-invalidator`
+ABI/catalogue/`VERSION` edit, `master`, or a `v*` tag selects the full five-host
+matrix. Use `legacy_full_matrix=true` (or `risk_selection=false` on manual
+dispatch) to force the full five-host matrix on any `develop` revision (for
+example before running a five-host `qa-reuse` proof). Risk-selected `develop`
+pushes update `dev-snapshot` incrementally with every newly built asset while
+preserving untouched platform/plugin/book assets from the prior snapshot.
 
 The `qa-portable-benchmark` lane measures Linux x64 and Apple Silicon on
-the same source and parser revision. The unseeded comparison includes
-queueing, transfers and a common Linux consumer check. A standalone
-benchmark can require both verified bootstrap packages. Keep Linux as
-the producer until the measured comparison and cross-host checks support
-a change.
+the same source and parser revision. Apple Silicon (`macos-arm64`) serves as
+the canonical Stage-1 `portable-donor` in `build.yml`.
 
-After a successful develop publication, run the **Build CREXX** manual
-`qa-reuse` lane on the same revision with `source_run` set to the successful
-`develop` push run ID. It compares all package digests with the originating
-publishers’ verified readbacks and pins the parser revision from that run.
-All five hosts must restore every applicable package, exercise the installed
-tools and run the attested Linux bytecode from the portable cache. Each
-runner must retrieve the native action manifest for this exact commit.
-A fallback to an earlier revision fails the proof. Replay the original
-channel and timestamp from the attested action manifest to reproduce the
-same build identity. The signed action manifest also records the publisher's
-input packages and portable RXBIN digest, if used. Reconstruct that selection
-in a second prefix for the Ninja check. For example, a source build must reuse
-its original build-tree executables because installation can change Linux
-runtime search paths. Keep the full installed-prefix check even for a source
-build. Request `stage-product`, `stage-optional` and the
-dynamic and static SQLite and vector targets from Ninja. The second run
-must execute zero compilations, archive builds, links or bytecode generators.
-Report copies separately. Audit source headers from restored objects and
-run a consumer using the newly assembled prefix.
+After a full five-host `develop` publication (or `legacy_full_matrix=true`),
+run the **Build CREXX** manual `qa-reuse` lane on the same revision with
+`source_run` set to the successful `develop` push run ID. It compares all
+package digests with the originating publishers’ verified readbacks and pins
+the parser revision from that run. All five hosts must restore every applicable
+package, exercise the installed tools and run the attested `macos-arm64`
+bytecode from the portable cache. Each runner must retrieve the native action
+manifest for this exact commit. A fallback to an earlier revision fails the
+proof. Replay the original channel and timestamp from the attested action
+manifest to reproduce the same build identity. The signed action manifest also
+records the publisher's input packages and portable RXBIN digest, if used.
+Reconstruct that selection in a second prefix for the Ninja check. For example,
+a source build must reuse its original build-tree executables because
+installation can change Linux runtime search paths. Keep the full
+installed-prefix check even for a source build. Request `stage-product`,
+`stage-optional` and the dynamic and static SQLite and vector targets from
+Ninja. The second run must execute zero compilations, archive builds, links or
+bytecode generators. Report copies separately. Audit source headers from
+restored objects and run a consumer using the newly assembled prefix.
 
-Linux also exports the [VM qualification suite](../interpreter/tests/vm_qual/expected.json)
-once. All five hosts receive the same RXBIN images. They check local provider
-contracts and run the applicable concrete engines, JIT and Forge. The Linux
-job transfers its other packages before this step. After all five receivers
-pass, the publisher attests the suite receipt and saves a separate cache
-keyed by the portable inputs and the suite sources, including its oracle.
-Changing a suite case leaves the product packages reusable. Snapshot
-publication waits for the five hosts and the signed portable publication
-step. For an exact standalone **Portable RXBIN consumers** check, select
-the desired revision on develop. The workflow reads the Linux artifact
-and host parser receipts from the matching successful push. A compatible
-cache entry from an earlier commit is suitable only when the exact
-revision option is off.
+Stage-1 `portable-donor` on `macos-arm64` also exports the
+[VM qualification suite](../interpreter/tests/vm_qual/expected.json) once
+whenever suite or portable inputs change. Selected hosts receive the same RXBIN
+images, check local provider contracts and run the applicable concrete engines,
+JIT and Forge. After the selected receivers pass, `portable-save` attests the
+fresh manifest/receipt and updates the cache keyed by the portable inputs and
+suite sources, including its oracle. Changing a suite case leaves the product
+packages reusable. For an exact standalone **Portable RXBIN consumers** check,
+select the desired revision on `develop`; the workflow reads `qa-portable-donor`
+and host parser receipts from the matching push.
 
 Run **Sanitizer QA** with
 `qualification=vm-only` and `daily_platform=both` for fresh native VM
