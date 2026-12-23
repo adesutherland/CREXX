@@ -114,10 +114,10 @@ EOF
 
   # shellcheck source=scripts/windows-signing-common.sh
   source "$script_dir/windows-signing-common.sh"
-  local release_helper="$script_dir/windows-release-assets.cjs"
+  local release_helper="$script_dir/windows_release_assets.crexx"
 
   local cmd
-  for cmd in gh jsign osslsigncode unzip zip find file grep node; do
+  for cmd in gh jsign osslsigncode unzip zip find file grep; do
     command -v "$cmd" >/dev/null || die "missing command: $cmd"
   done
 
@@ -266,9 +266,9 @@ EOF
   mkdir -p "$download_dir" "$unpacked_dir"
 
   local source_state="$work/source.json"
-  node "$release_helper" capture --repo "$repo" --tag "$tag" --asset "$asset" --state "$source_state"
+  bash "$script_dir/crexx-qa.sh" "$release_helper" capture --repo "$repo" --tag "$tag" --asset "$asset" --state "$source_state"
   local input_zip="$download_dir/$asset"
-  node "$release_helper" download --state "$source_state" "$input_zip"
+  bash "$script_dir/crexx-qa.sh" "$release_helper" download --state "$source_state" "$input_zip"
   [[ -f "$input_zip" ]] || die "downloaded asset not found: $input_zip"
 
   echo "Unpacking"
@@ -280,9 +280,9 @@ EOF
   payload_dir="$(dirname "$buildinfo")"
   if [[ -f "$payload_dir/llama-package.json" ]]; then
     with_installer=0
-    echo 'Signing the plugin ZIP. Use sign-windows-packages.cjs for matching core/plugin installers.'
+    echo 'Signing the plugin ZIP. Use sign_windows_packages.crexx for matching core/plugin installers.'
   fi
-  node "$release_helper" payload --state "$source_state" "$payload_dir"
+  bash "$script_dir/crexx-qa.sh" "$release_helper" payload --state "$source_state" "$payload_dir"
   sign_windows_payload "$payload_dir" "$provider" "$certum_alias" "$tsa_url"
 
   local output_zip
@@ -304,7 +304,7 @@ EOF
   fi
 
   echo "Publishing signed assets for the pinned source"
-  node "$release_helper" publish --state "$source_state" "${publish_paths[@]}"
+  bash "$script_dir/crexx-qa.sh" "$release_helper" publish --state "$source_state" "${publish_paths[@]}"
 
   read_release_assets
   asset_exists "$signed_asset" || die "signed asset upload is not visible in the release: $signed_asset"
@@ -314,9 +314,9 @@ EOF
     asset_exists "$asset" || die "unsigned asset is already absent: $asset"
 
     echo "Deleting unsigned asset $asset"
-    node "$release_helper" verify --state "$source_state"
+    bash "$script_dir/crexx-qa.sh" "$release_helper" verify --state "$source_state"
     local source_id
-    source_id="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).asset.id)' "$source_state")"
+    source_id="$(bash "$script_dir/crexx-qa.sh" "$release_helper" asset-id --state "$source_state")"
     gh api "repos/$repo/releases/assets/$source_id" --method DELETE
 
     read_release_assets

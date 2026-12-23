@@ -629,6 +629,35 @@ main: procedure = .int
     end
   end
 
+  /* 7. Unix core/bin local relative symlink dereferencing (e.g. bin/rxvm -> rxtvm) and escape rejection */
+  if rxfs..windows() = 0 then do
+    cb_core = qa_common..join_path(tmp_root, 'core-sym-test')
+    cb_parts = qa_common..join_path(tmp_root, 'parts-sym-test')
+    cb_bin = qa_common..join_path(cb_core, 'bin')
+    call qa_common..mkdir_p cb_bin
+    call qa_common..write_text_file qa_common..join_path(cb_bin, 'rxtvm'), 'VM-PAYLOAD-BYTES'
+    call qa_common..write_text_file qa_common..join_path(cb_core, 'outside.txt'), 'OUTSIDE'
+    mk_kind = .string[]; mk_name = .string[]
+    mk_kind[1] = 'vm'; mk_name[1] = 'bin/rxtvm'
+    sym_rxvm = qa_common..join_path(cb_bin, 'rxvm')
+    ignored_ln = qa_common..create_symlink('rxtvm', sym_rxvm)
+    cb_err = ''
+    rc_cb1 = qa_stage..copy_core_bin_non_host(cb_core, cb_parts, mk_kind, mk_name, cb_err)
+    copied_rxvm = qa_common..join_path(cb_parts, 'vm/bin/rxvm')
+    call record_check rc_cb1 = 0 & rxfs..pathkind(copied_rxvm) = 1 & ,
+                      qa_common..read_text_file(copied_rxvm) == 'VM-PAYLOAD-BYTES', ,
+                      'stage-collect-dereferences-local-core-bin-rxvm-symlink', cb_err, passes, failures
+    ignored_del = qa_common..unlink_any(sym_rxvm)
+
+    /* Escaping symlink (../outside.txt) must fail closed with invalid core/bin directory */
+    ignored_ln = qa_common..create_symlink('../outside.txt', sym_rxvm)
+    cb_parts_bad = qa_common..join_path(tmp_root, 'parts-sym-bad')
+    rc_cb2 = qa_stage..copy_core_bin_non_host(cb_core, cb_parts_bad, mk_kind, mk_name, cb_err)
+    call record_check rc_cb2 <> 0 & pos('invalid core/bin directory', cb_err) > 0, ,
+                      'stage-collect-refuses-escaping-core-bin-symlink', cb_err, passes, failures
+    ignored_del = qa_common..unlink_any(sym_rxvm)
+  end
+
   rm_rc = qa_common..remove_tree_verified(tmp_parent, tmp_root)
   call record_check rm_rc = 0 & rxfs..pathkind(tmp_root) = 0, 'cleanup-removes-test-workspace', 'rm_rc=' || rm_rc, passes, failures
 

@@ -70,7 +70,7 @@ find_c_compiler: procedure = .string
   out_s = ''; err_s = ''
   do i = 1 to cands[0]
     if left(cands[i], 1) == '/' then do
-      if rxfs..pathkind(cands[i]) = 1 then return cands[i]
+      if rxfs..isfile(cands[i]) = 1 then return cands[i]
     end
     else do
       if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then return cands[i]
@@ -89,7 +89,7 @@ find_cmake_bin: procedure = .string
   out_s = ''; err_s = ''
   do i = 1 to cands[0]
     if left(cands[i], 1) == '/' then do
-      if rxfs..pathkind(cands[i]) = 1 then return cands[i]
+      if rxfs..isfile(cands[i]) = 1 then return cands[i]
     end
     else do
       if qa_common..run_tool_capture(cands[i], args, out_s, err_s) = 0 then return cands[i]
@@ -242,6 +242,56 @@ main: procedure = .int
   end
   if pos('toolchain', lower(err)) = 0 & pos('compiler', lower(err)) = 0 & pos('rejected', lower(err)) = 0 then do
     return fail_cleanup(tmp_phys, work, 'prove_reuse did not surface explicit rejection reason: ' || err)
+  end
+
+  /* Symlinked compiler path (e.g. Ubuntu /usr/bin/cc -> /etc/alternatives/cc) and bare `cc` on PATH */
+  if rxfs..windows() = 0 then do
+    sym_cc_dir = qa_common..join_path(work, 'sym-cc')
+    if qa_common..mkdir_p(sym_cc_dir) <> 0 then return fail_cleanup(tmp_phys, work, 'mkdir sym_cc_dir')
+    sym_cc = qa_common..join_path(sym_cc_dir, qa_common..base_name(cc_bin))
+    ln_args = .string[]; ln_args[1] = '-s'; ln_args[2] = cc_bin; ln_args[3] = sym_cc
+    ln_o = ''; ln_e = ''
+    if qa_common..run_tool_capture('ln', ln_args, ln_o, ln_e) = 0 then do
+      bld_sym1 = qa_common..join_path(work, 'bld-sym1')
+      bld_sym2 = qa_common..join_path(work, 'bld-sym2')
+      cache_sym = qa_common..join_path(work, 'qa-native-sym')
+      if write_mini_c_ninja(bld_sym1, src1, sym_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym1')
+      if qa_actions..materialize_actions(bld_sym1, cache_sym, rest0, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'symlinked compiler cold materialize_actions failed: ' || err)
+      end
+      if qa_actions..build_targets(bld_sym1, '2', targs, c_comp, c_arch, c_link, c_bc, res_j, err) <> 0 then do
+        return fail_cleanup(tmp_phys, work, 'symlinked compiler build_targets failed: ' || err)
+      end
+      cap_sym = 0
+      if qa_actions..capture_actions(bld_sym1, cache_sym, '', cap_sym, err) <> 0 | cap_sym < 2 then do
+        return fail_cleanup(tmp_phys, work, 'symlinked compiler capture_actions failed (' || cap_sym || '): ' || err)
+      end
+      if write_mini_c_ninja(bld_sym2, src1, sym_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_sym2')
+      rest_sym = 0
+      if qa_actions..materialize_actions(bld_sym2, cache_sym, rest_sym, err) <> 0 | rest_sym < 2 then do
+        return fail_cleanup(tmp_phys, work, 'symlinked compiler warm-hit failed (' || rest_sym || '): ' || err)
+      end
+    end
+    bare_cc = qa_common..base_name(cc_bin)
+    bld_bare1 = qa_common..join_path(work, 'bld-bare1')
+    bld_bare2 = qa_common..join_path(work, 'bld-bare2')
+    cache_bare = qa_common..join_path(work, 'qa-native-bare')
+    if write_mini_c_ninja(bld_bare1, src1, bare_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare1')
+    if qa_actions..materialize_actions(bld_bare1, cache_bare, rest0, err) <> 0 then do
+      return fail_cleanup(tmp_phys, work, 'bare compiler cold materialize_actions failed: ' || err)
+    end
+    if qa_actions..build_targets(bld_bare1, '2', targs, c_comp, c_arch, c_link, c_bc, res_j, err) <> 0 then do
+      return fail_cleanup(tmp_phys, work, 'bare compiler build_targets failed: ' || err)
+    end
+    cap_bare = 0
+    if qa_actions..capture_actions(bld_bare1, cache_bare, '', cap_bare, err) <> 0 | cap_bare < 2 then do
+      return fail_cleanup(tmp_phys, work, 'bare compiler capture_actions failed (' || cap_bare || '): ' || err)
+    end
+    if write_mini_c_ninja(bld_bare2, src1, bare_cc) <> 0 then return fail_cleanup(tmp_phys, work, 'write_mini_c_ninja bld_bare2')
+    rest_bare = 0
+    if qa_actions..materialize_actions(bld_bare2, cache_bare, rest_bare, err) <> 0 | rest_bare < 2 then do
+      return fail_cleanup(tmp_phys, work, 'bare compiler name on PATH warm-hit failed (' || rest_bare || '): ' || err)
+    end
   end
 
   /* qa_forge object cache hit without invoking rxforge */

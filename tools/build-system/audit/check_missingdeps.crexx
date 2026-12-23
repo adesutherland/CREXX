@@ -1,0 +1,425 @@
+/*
+ * Pure Level B Rexx Ninja generated-file missing-dependency audit
+ * (`tools/build-system/audit/check-missingdeps.cjs`).
+ *
+ * A zero-input CMake fallback for a tracked source is the only non-generator
+ * accepted here. Unknown Ninja diagnostics and inconsistent counts fail closed.
+ */
+options levelb
+namespace check_missingdeps expose parse_ninja_query parse_missingdeps check_target_missingdeps run_missingdeps_selftest
+import rxfnsb
+import rxfs
+import qa_common
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' | left(s, 1) == '0' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+is_nonneg_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+collapse_ws: procedure = .string
+  arg raw = .string
+  s = changestr('09'x, raw, ' ')
+  out = ''
+  prev_sp = 0
+  i = .int
+  ch = ''
+  do i = 1 to length(s)
+    ch = substr(s, i, 1)
+    if ch == ' ' then do
+      if prev_sp = 0 then out = out || ' '
+      prev_sp = 1
+    end
+    else do
+      out = out || ch
+      prev_sp = 0
+    end
+  end
+  return out
+
+strip_leading_pipe_ws: procedure = .string
+  arg s = .string
+  cur = 5
+  nlen = length(s)
+  ch = ''
+  do while cur <= nlen
+    ch = substr(s, cur, 1)
+    if ch == ' ' | ch == '|' then cur = cur + 1
+    else leave
+  end
+  if cur > nlen then return ''
+  return substr(s, cur)
+
+trim_trailing_newlines: procedure = .string
+  arg s = .string
+  end_p = length(s)
+  ch = ''
+  do while end_p > 0
+    ch = substr(s, end_p, 1)
+    if ch == '0a'x | ch == '0d'x | ch == ' ' | ch == '09'x then end_p = end_p - 1
+    else leave
+  end
+  if end_p <= 0 then return ''
+  return left(s, end_p)
+
+parse_ninja_query: procedure = .int
+  arg text = .string, expose out_rule = .string, expose out_inputs = .string[], expose err_msg = .string
+  out_rule = ''
+  call arraydrop out_inputs
+  err_msg = ''
+  trimmed = trim_trailing_newlines(text)
+  if trimmed == '' then do
+    err_msg = 'Empty Ninja query'
+    return 1
+  end
+  lines = .string[]
+  call qa_common..split_lines trimmed, lines
+  if lines[0] < 3 then do
+    err_msg = 'Incomplete Ninja query'
+    return 1
+  end
+  hdr = lines[1]
+  if length(hdr) < 2 | left(hdr, 1) == ' ' | left(hdr, 1) == '09'x | right(hdr, 1) \== ':' then do
+    err_msg = 'Invalid Ninja query target header: ' || hdr
+    return 1
+  end
+  rline = lines[2]
+  if left(rline, 9) \== '  input: ' | length(rline) < 10 then do
+    err_msg = 'Incomplete Ninja query'
+    return 1
+  end
+  out_rule = substr(rline, 10)
+  split_idx = 0
+  i = .int
+  ln = ''
+  do i = 3 to lines[0]
+    ln = lines[i]
+    if ln == '  outputs:' & split_idx = 0 then split_idx = i
+    else if length(ln) < 5 | left(ln, 4) \== '    ' then do
+      err_msg = 'Malformed Ninja query line: ' || ln
+      return 1
+    end
+  end
+  if split_idx = 0 then do
+    err_msg = 'Incomplete Ninja query'
+    return 1
+  end
+  do i = 3 to split_idx - 1
+    call arrayappend out_inputs, strip_leading_pipe_ws(lines[i])
+  end
+  return 0
+
+count_substr: procedure = .int
+  arg needle = .string, haystack = .string
+  cnt = 0
+  cur = 1
+  p = 0
+  do forever
+    p = pos(needle, haystack, cur)
+    if p = 0 then leave
+    cnt = cnt + 1
+    cur = p + length(needle)
+  end
+  return cnt
+
+parse_summary_counts: procedure = .int
+  arg s = .string, expose c1 = .int, expose c2 = .int, expose c3 = .int
+  c1 = -1; c2 = -1; c3 = -1
+  m1 = ' targets had depfile dependencies on '
+  m2 = ' distinct generated inputs (from '
+  m3 = ' rules) without a non-depfile dep path to the generator.'
+  p1 = pos(m1, s)
+  if p1 <= 1 then return 0
+  p2 = pos(m2, s, p1 + length(m1))
+  if p2 <= p1 + length(m1) then return 0
+  if right(s, length(m3)) \== m3 then return 0
+  p3 = length(s) - length(m3) + 1
+  if p3 <= p2 + length(m2) then return 0
+  s1 = left(s, p1 - 1)
+  s2 = substr(s, p1 + length(m1), p2 - (p1 + length(m1)))
+  s3 = substr(s, p2 + length(m2), p3 - (p2 + length(m2)))
+  if is_nonneg_digits(s1) <> 1 | is_nonneg_digits(s2) <> 1 | is_nonneg_digits(s3) <> 1 then return 0
+  c1 = s1 as .int
+  c2 = s2 as .int
+  c3 = s3 as .int
+  return 1
+
+parse_missingdeps: procedure = .int
+  arg status_code = .int, text = .string, expose out_names = .string[], expose err_msg = .string
+  call arraydrop out_names
+  err_msg = ''
+  trimmed = trim_trailing_newlines(text)
+  if trimmed == '' then do
+    err_msg = 'Empty Ninja missingdeps output'
+    return 1
+  end
+  lines = .string[]
+  call qa_common..split_lines trimmed, lines
+
+  rec_t = .string[]; rec_d = .string[]; rec_r = .string[]
+  seen_processed = 0; seen_clean = 0; seen_count = 0; footer_count = -1
+  seen_warning = 0; seen_summary = 0; sum1 = -1; sum2 = -1; sum3 = -1
+  i = .int
+  line = ''; s = ''; p_uses = 0; p_gen = 0
+  rt = ''; rd = ''; rr = ''; num_s = ''
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 13) == 'Missing dep: ' & right(line, 1) == ')' & pos(' (generated by ', line) > 0 then do
+      if count_substr(' uses ', line) <> 1 | count_substr(' (generated by ', line) <> 1 then do
+        err_msg = 'Ambiguous Missing dep row: ' || line
+        return 1
+      end
+      p_uses = pos(' uses ', line)
+      p_gen = pos(' (generated by ', line)
+      if p_uses <= 13 | p_gen <= p_uses + 6 then do
+        err_msg = 'Malformed Missing dep row: ' || line
+        return 1
+      end
+      rt = substr(line, 14, p_uses - 14)
+      rd = substr(line, p_uses + 6, p_gen - (p_uses + 6))
+      rr = substr(line, p_gen + 15, length(line) - (p_gen + 15))
+      if rt == '' | rd == '' | rr == '' | pos(')', rr) > 0 then do
+        err_msg = 'Malformed Missing dep row: ' || line
+        return 1
+      end
+      if rr \== 'phony' then do
+        err_msg = 'Generated dependency lacks an edge: ' || rd
+        return 1
+      end
+      call arrayappend rec_t, rt
+      call arrayappend rec_d, rd
+      call arrayappend rec_r, rr
+      iterate
+    end
+
+    s = collapse_ws(line)
+    if left(s, 10) == 'Processed ' & right(s, 7) == ' nodes.' & length(s) > 17 then do
+      num_s = substr(s, 11, length(s) - 17)
+      if is_pos_digits(num_s) <> 1 then do
+        err_msg = 'Unrecognized Ninja output: ' || line
+        return 1
+      end
+      if seen_processed = 1 then do; err_msg = 'Duplicate processed'; return 1; end
+      seen_processed = 1
+    end
+    else if s == 'No missing dependencies on generated files found.' then do
+      if seen_clean = 1 then do; err_msg = 'Duplicate clean'; return 1; end
+      seen_clean = 1
+    end
+    else if left(s, 17) == 'Error: There are ' & right(s, 26) == ' missing dependency paths.' & length(s) > 43 then do
+      num_s = substr(s, 18, length(s) - 43)
+      if is_nonneg_digits(num_s) <> 1 then do
+        err_msg = 'Unrecognized Ninja output: ' || line
+        return 1
+      end
+      if seen_count = 1 then do; err_msg = 'Duplicate count'; return 1; end
+      seen_count = 1
+      footer_count = num_s as .int
+    end
+    else if s == 'There might be build flakiness if any of the targets listed above are built alone, or not late enough, in a clean output directory.' then do
+      if seen_warning = 1 then do; err_msg = 'Duplicate warning'; return 1; end
+      seen_warning = 1
+    end
+    else if parse_summary_counts(s, sum1, sum2, sum3) = 1 then do
+      if seen_summary = 1 then do; err_msg = 'Duplicate summary'; return 1; end
+      seen_summary = 1
+    end
+    else do
+      err_msg = 'Unrecognized Ninja output: ' || line
+      return 1
+    end
+  end
+
+  uniq_t = .string[]; uniq_d = .string[]; uniq_r = .string[]
+  do i = 1 to rec_t[0]
+    if qa_common..array_contains(uniq_t, rec_t[i]) = 0 then call arrayappend uniq_t, rec_t[i]
+    if qa_common..array_contains(uniq_d, rec_d[i]) = 0 then call arrayappend uniq_d, rec_d[i]
+    if qa_common..array_contains(uniq_r, rec_r[i]) = 0 then call arrayappend uniq_r, rec_r[i]
+  end
+
+  if rec_t[0] > 0 then do
+    if status_code <> 3 | seen_processed <> 1 | seen_clean <> 0 | seen_count <> 1 | ,
+       footer_count <> uniq_t[0] | seen_warning <> 1 | seen_summary <> 1 | ,
+       sum1 <> uniq_t[0] | sum2 <> uniq_d[0] | sum3 <> uniq_r[0] then do
+      err_msg = 'Inconsistent Ninja missingdeps status or footer summary'
+      return 1
+    end
+  end
+  else do
+    if status_code <> 0 | seen_processed <> 1 | seen_clean <> 1 | ,
+       seen_count <> 0 | seen_warning <> 0 | seen_summary <> 0 then do
+      err_msg = 'Inconsistent clean Ninja missingdeps status or footer'
+      return 1
+    end
+  end
+
+  do i = 1 to uniq_d[0]
+    out_names[i] = uniq_d[i]
+  end
+  return 0
+
+check_target_missingdeps: procedure = .int
+  arg source_dir_in = .string, build_dir_in = .string, target_name = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(source_dir_in) <> 1 | rxfs..isdir(build_dir_in) <> 1 | strip(target_name) == '' then do
+    err_msg = 'Expected existing --source, --build, and non-empty --target'
+    return 1
+  end
+  source_phys = qa_common..physical_dir_path(source_dir_in)
+  build_phys = qa_common..physical_dir_path(build_dir_in)
+  ninja_bin = strip(getenv('CREXX_NINJA'))
+  if ninja_bin == '' then ninja_bin = 'ninja'
+
+  nargs = .string[]
+  nargs[1] = '-t'; nargs[2] = 'missingdeps'; nargs[3] = target_name
+  nout = ''; nerr = ''
+  nrc = qa_common..run_tool_capture(ninja_bin, nargs, nout, nerr, build_phys)
+  if nrc = 127 then do
+    err_msg = 'Failed launching ninja in ' || build_phys
+    return 1
+  end
+  names = .string[]
+  if parse_missingdeps(nrc, nout || nerr, names, err_msg) <> 0 then return 1
+
+  qout = ''; qerr = ''; qrule = ''; qinputs = .string[]
+  norm_inputs = .string[]
+  i = .int
+  f_abs = ''; f_dir_phys = ''; f_canon = ''; rel_src = ''
+  gargs = .string[]; gout = ''; gerr = ''
+  if names[0] > 0 then do
+    call arraydrop nargs
+    nargs[1] = '-t'; nargs[2] = 'query'; nargs[3] = 'build.ninja'
+    if qa_common..run_tool_capture(ninja_bin, nargs, qout, qerr, build_phys) <> 0 then do
+      err_msg = 'ninja -t query build.ninja failed: ' || strip(qerr)
+      return 1
+    end
+    if parse_ninja_query(qout, qrule, qinputs, err_msg) <> 0 then return 1
+    if qrule \== 'RERUN_CMAKE' then do
+      err_msg = 'Expected build.ninja rule RERUN_CMAKE, got ' || qrule
+      return 1
+    end
+    do i = 1 to qinputs[0]
+      norm_inputs[i] = qa_common..join_path(build_phys, qinputs[i])
+    end
+    call qa_common..sort_strings norm_inputs
+
+    do i = 1 to names[0]
+      f_abs = qa_common..join_path(build_phys, names[i])
+      if qa_common..bsearch_contains(norm_inputs, f_abs) <> 1 | ,
+         qa_common..is_subpath(source_phys, f_abs) <> 1 | ,
+         rxfs..pathkind(f_abs) <> 1 then do
+        err_msg = 'Unproved dependency ' || names[i]
+        return 1
+      end
+      f_dir_phys = qa_common..physical_dir_path(qa_common..dir_name(f_abs))
+      f_canon = qa_common..join_path(f_dir_phys, qa_common..base_name(f_abs))
+      if f_canon \== f_abs then do
+        err_msg = 'Unproved dependency ' || names[i]
+        return 1
+      end
+      rel_src = qa_common..rel_path(source_phys, f_abs)
+      call arraydrop gargs
+      gargs[1] = '--literal-pathspecs'
+      gargs[2] = '-C'; gargs[3] = source_phys
+      gargs[4] = 'ls-files'; gargs[5] = '--error-unmatch'; gargs[6] = '--'; gargs[7] = rel_src
+      if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+        err_msg = 'Untracked fallback dependency ' || names[i]
+        return 1
+      end
+      call arraydrop nargs
+      nargs[1] = '-t'; nargs[2] = 'query'; nargs[3] = names[i]
+      if qa_common..run_tool_capture(ninja_bin, nargs, qout, qerr, build_phys) <> 0 then do
+        err_msg = 'ninja -t query failed for ' || names[i]
+        return 1
+      end
+      if parse_ninja_query(qout, qrule, qinputs, err_msg) <> 0 then return 1
+      if qrule \== 'phony' | qinputs[0] <> 0 then do
+        err_msg = 'Expected zero-input phony fallback for ' || names[i]
+        return 1
+      end
+    end
+  end
+
+  say 'Verified ' || target_name || ' dependencies including ' || names[0] || ' CMake source fallbacks'
+  return 0
+
+run_missingdeps_selftest: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  nl = '0a'x
+  good = 'Processed 3 nodes.' || nl || 'No missing dependencies on generated files found.' || nl
+  names = .string[]
+  if parse_missingdeps(0, good, names, err_msg) <> 0 | names[0] <> 0 then do
+    err_msg = 'selftest clean parse failed: ' || err_msg
+    return 1
+  end
+  if parse_missingdeps(3, good, names, err_msg) = 0 then do
+    err_msg = 'selftest accepted status=3 on clean output'
+    return 1
+  end
+  if parse_missingdeps(0, good || good, names, err_msg) = 0 then do
+    err_msg = 'selftest accepted duplicate footer'
+    return 1
+  end
+  if parse_missingdeps(0, 'Processed 3 nodes.', names, err_msg) = 0 then do
+    err_msg = 'selftest accepted incomplete footer'
+    return 1
+  end
+  if parse_missingdeps(3, 'Missing dep: a uses b (generated by CUSTOM_COMMAND)', names, err_msg) = 0 then do
+    err_msg = 'selftest accepted non-phony generated missing dep'
+    return 1
+  end
+  qrule = ''
+  qinputs = .string[]
+  if parse_ninja_query('a:' || nl || '  input: phony' || nl || '  outputs:' || nl || '    x' || nl, qrule, qinputs, err_msg) <> 0 | ,
+     qrule \== 'phony' | qinputs[0] <> 0 then do
+    err_msg = 'selftest phony query parse failed'
+    return 1
+  end
+  if parse_ninja_query('a:' || nl || '  input: phony', qrule, qinputs, err_msg) = 0 then do
+    err_msg = 'selftest accepted query without outputs'
+    return 1
+  end
+  err_msg = ''
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  is_selftest = 0
+  src_dir = ''
+  bld_dir = ''
+  tgt_name = ''
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--self-test' then do; is_selftest = 1; i = i + 1; iterate; end
+    if a == '--source' & i < argv[0] then do; src_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build' & i < argv[0] then do; bld_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--target' & i < argv[0] then do; tgt_name = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown check_missingdeps argument: ' || a
+    return 1
+  end
+  err = ''
+  if is_selftest = 1 then do
+    if run_missingdeps_selftest(err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  if src_dir == '' | bld_dir == '' | tgt_name == '' then do
+    call qa_common..write_stderr 'Expected --self-test or --source <dir> --build <dir> --target <name>'
+    return 1
+  end
+  if check_target_missingdeps(src_dir, bld_dir, tgt_name, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

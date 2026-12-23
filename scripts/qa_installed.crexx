@@ -1,0 +1,53 @@
+/*
+ * Pure Level B Rexx CLI entry point for relocated installed prefix consumer
+ * verification (`scripts/qa-installed.cjs`), delegating to the shared owner
+ * `qa_stage..verify_installed_prefix`.
+ */
+options levelb
+namespace qa_installed expose run_qa_installed_cli
+import rxfnsb
+import rxfs
+import qa_common
+import qa_stage
+
+run_qa_installed_cli: procedure = .int
+  arg repo_root_in = .string, expose argv = .string[], expose err_msg = .string
+  err_msg = ''
+  repo_root = strip(repo_root_in)
+  if repo_root == '' then repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  is_boot = 0
+  is_books = 0
+  pos_args = .string[]
+  i = .int
+  a = ''
+  do i = 1 to argv[0]
+    a = argv[i]
+    if a == '--bootstrap' then is_boot = 1
+    else if a == '--books-only' then is_books = 1
+    else if left(a, 1) == '-' then do
+      err_msg = 'expected PREFIX [--books-only | --bootstrap]'
+      return 1
+    end
+    else call arrayappend pos_args, a
+  end
+
+  if pos_args[0] <> 1 | (is_boot = 1 & is_books = 1) then do
+    err_msg = 'expected PREFIX [--books-only | --bootstrap]'
+    return 1
+  end
+
+  prefix_abs = qa_common..norm_path(rxfs..abspath(pos_args[1]))
+  if qa_stage..verify_installed_prefix(repo_root, prefix_abs, is_boot, is_books, err_msg) <> 0 then return 1
+  say 'Installed consumer checks passed'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if run_qa_installed_cli('', argv, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

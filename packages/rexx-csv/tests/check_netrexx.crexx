@@ -1,0 +1,283 @@
+/*
+ * Compile and execute the common CSV oracle and NetRexx contracts
+ * (`packages/rexx-csv/tests/check_netrexx.py`).
+ */
+options levelb
+namespace check_netrexx expose run_check
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import build_crexx
+import netrexx_support
+
+nrx_hex_lit: procedure = .string
+  arg val = .string
+  return "CsvChecks.text('" || lower(bin2x(val as .binary)) || "')"
+
+emit_nrx_num: procedure
+  arg expose lines_out = .string[], label = .string, expr = .string, exp_int = .int
+  call arrayappend lines_out, "    CsvChecks.number('" || label || "', " || expr || ', ' || exp_int || ')'
+  return
+
+emit_nrx_str: procedure
+  arg expose lines_out = .string[], label = .string, expr = .string, exp_str = .string
+  call arrayappend lines_out, "    CsvChecks.equal('" || label || "', " || expr || ', ' || nrx_hex_lit(exp_str) || ')'
+  return
+
+emit_nrx_flag: procedure
+  arg expose lines_out = .string[], label = .string, expr = .string, exp_flag = .int
+  call arrayappend lines_out, "    CsvChecks.flag('" || label || "', " || expr || ', ' || exp_flag || ')'
+  return
+
+emit_nrx_table: procedure
+  arg expose lines_out = .string[], expose doc = .rxjson..jsondocument, label = .string, obj_name = .string, rows_node = .int
+  row_nodes = .int[]
+  rcnt = 0
+  if rows_node > 0 then rcnt = doc.children(rows_node, row_nodes)
+  call emit_nrx_num lines_out, label || ' rows', obj_name || '.rowCount()', rcnt
+  r = .int
+  c = .int
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  do r = 1 to rcnt
+    ccnt = doc.children(row_nodes[r], col_nodes)
+    call emit_nrx_num lines_out, label || ' width ' || r, obj_name || '.fieldCount(' || r || ')', ccnt
+    do c = 1 to ccnt
+      cell_val = ''
+      if doc.node_string(col_nodes[c], cell_val) <> 0 then cell_val = ''
+      call emit_nrx_str lines_out, label || ' (' || r || ',' || c || ')', obj_name || '.field(' || r || ', ' || c || ')', cell_val
+    end
+  end
+  return
+
+generate_common_netrexx: procedure = .string
+  arg expose doc = .rxjson..jsondocument, expose case_nodes = .int[]
+  lines_out = .string[]
+  call arrayappend lines_out, 'options binary'
+  call arrayappend lines_out, 'import rexxcsv.Csv'
+  call arrayappend lines_out, 'import rexxcsv.CsvRow'
+  call arrayappend lines_out, 'class CsvCommonTests public final'
+  call arrayappend lines_out, '  method main(args = String[]) public static'
+
+  i = .int
+  do i = 1 to case_nodes[0]
+    call arrayappend lines_out, '    case_' || (i - 1) || '()'
+  end
+  call arrayappend lines_out, "    say 'PASS: " || case_nodes[0] || " common fixtures and every valid round trip'"
+
+  r = .int
+  c = .int
+  cnode = 0
+  ident = ''
+  op = ''
+  inp = ''
+  exp_node = 0
+  ok_flag = 0
+  obj_name = ''
+  rows_node = 0
+  row_nodes = .int[]
+  rcnt = 0
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  exp_txt = ''
+  err_node = 0
+  err_code = ''
+  err_lim = ''
+  err_rec = 0
+  err_fld = 0
+  ignored = 0
+
+  do i = 1 to case_nodes[0]
+    cnode = case_nodes[i]
+    ident = ''; op = ''
+    ignored = doc.node_string(doc.member(cnode, 'id'), ident)
+    ignored = doc.node_string(doc.member(cnode, 'operation'), op)
+    exp_node = doc.member(cnode, 'expected')
+    ok_flag = 0
+    ignored = doc.node_boolean(doc.member(exp_node, 'ok'), ok_flag)
+
+    call arrayappend lines_out, '  method case_' || (i - 1) || '() private static'
+    if op == 'parse' then do
+      obj_name = 'document'
+      inp = ''
+      ignored = doc.node_string(doc.member(cnode, 'input'), inp)
+      call arrayappend lines_out, '    document = Csv.parse(' || nrx_hex_lit(inp) || ')'
+    end
+    else do
+      obj_name = 'output'
+      rows_node = doc.member(cnode, 'rows')
+      rcnt = doc.children(rows_node, row_nodes)
+      call arrayappend lines_out, '    rows = CsvRow[' || rcnt || ']'
+      do r = 1 to rcnt
+        ccnt = doc.children(row_nodes[r], col_nodes)
+        call arrayappend lines_out, '    fields = String[' || ccnt || ']'
+        do c = 1 to ccnt
+          cell_val = ''
+          ignored = doc.node_string(col_nodes[c], cell_val)
+          call arrayappend lines_out, '    fields[' || (c - 1) || '] = ' || nrx_hex_lit(cell_val)
+        end
+        call arrayappend lines_out, '    rows[' || (r - 1) || '] = Csv.row(fields)'
+      end
+      call arrayappend lines_out, '    output = Csv.write(rows)'
+    end
+
+    call emit_nrx_flag lines_out, ident || ' status', obj_name || '.ok()', ok_flag
+    if ok_flag = 1 then do
+      call emit_nrx_str lines_out, ident || ' errorCode', obj_name || '.errorCode()', ''
+      call emit_nrx_str lines_out, ident || ' errorLimit', obj_name || '.errorLimit()', ''
+      call emit_nrx_str lines_out, ident || ' error', obj_name || '.error()', ''
+      call emit_nrx_num lines_out, ident || ' errorRecord', obj_name || '.errorRecord()', 0
+      call emit_nrx_num lines_out, ident || ' errorField', obj_name || '.errorField()', 0
+      if obj_name == 'document' then do
+        rows_node = doc.member(exp_node, 'rows')
+        call emit_nrx_table lines_out, doc, ident, obj_name, rows_node
+        call arrayappend lines_out, '    output = Csv.write(document.rows())'
+        call emit_nrx_flag lines_out, ident || ' writer', 'output.ok()', 1
+      end
+      else do
+        exp_txt = ''
+        ignored = doc.node_string(doc.member(exp_node, 'text'), exp_txt)
+        call emit_nrx_str lines_out, ident || ' canonical bytes', 'output.text()', exp_txt
+        rows_node = doc.member(cnode, 'rows')
+      end
+      call arrayappend lines_out, '    again = Csv.parse(output.text())'
+      call emit_nrx_flag lines_out, ident || ' round trip', 'again.ok()', 1
+      call emit_nrx_table lines_out, doc, ident || ' round trip', 'again', rows_node
+    end
+    else do
+      err_node = doc.member(exp_node, 'error')
+      err_code = ''; err_lim = ''; err_rec = 0; err_fld = 0
+      ignored = doc.node_string(doc.member(err_node, 'code'), err_code)
+      if doc.member(err_node, 'limit') > 0 then ignored = doc.node_string(doc.member(err_node, 'limit'), err_lim)
+      ignored = doc.node_int(doc.member(err_node, 'record'), err_rec)
+      ignored = doc.node_int(doc.member(err_node, 'field'), err_fld)
+      call arrayappend lines_out, "    CsvChecks.diagnostic('" || ident || "', " || obj_name || ", '" || err_code || "', " || ,
+        err_rec || ', ' || err_fld || ", '" || err_lim || "')"
+    end
+  end
+  return build_crexx..chunked_join_lines(lines_out)
+
+run_check: procedure = .int
+  arg sdk_in = .string, java_home_in = .string, common_only = .int, expose err_msg = .string
+  err_msg = ''
+  sdk_dir = ''; compiler_jar = ''; runtime_jar = ''; java_bin = ''
+  if netrexx_support..resolve_toolchain(sdk_in, java_home_in, sdk_dir, compiler_jar, runtime_jar, java_bin, err_msg) <> 0 then return 1
+
+  csv_root = build_crexx..csv_root_dir()
+  doc = .rxjson..jsondocument('{}')
+  case_nodes = .int[]
+  if build_crexx..load_csv_cases(csv_root, doc, case_nodes, err_msg) <> 0 then return 1
+
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = strip(getenv('TMP'))
+  if tp == '' then do
+    if rxfs..windows() = 1 then tp = 'C:\Temp'
+    else tp = '/tmp'
+  end
+  ignored_mk = 0
+  ignored_mk = qa_common..mkdir_p(tp)
+  tmp_parent = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tmp_parent, 'rexx csv NetRexx ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  ignored_rm = 0
+  sources = .string[]
+  if netrexx_support..copy_nrx_library(work_dir, sources, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  if rxfs..copy(qa_common..join_path(csv_root, 'netrexx/tests/CsvChecks.nrx'), qa_common..join_path(work_dir, 'CsvChecks.nrx')) <> 0 | ,
+     writebinary(qa_common..join_path(work_dir, 'CsvCommonTests.nrx'), (generate_common_netrexx(doc, case_nodes)) as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed staging NetRexx test sources'
+    return 1
+  end
+  call arrayappend sources, 'CsvChecks.nrx'
+  call arrayappend sources, 'CsvCommonTests.nrx'
+  if common_only = 0 then do
+    if rxfs..copy(qa_common..join_path(csv_root, 'netrexx/tests/CsvContracts.nrx'), qa_common..join_path(work_dir, 'CsvContracts.nrx')) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed staging CsvContracts.nrx'
+      return 1
+    end
+    call arrayappend sources, 'CsvContracts.nrx'
+  end
+
+  vargs = .string[]
+  vargs[1] = '-version'
+  out_txt = ''
+  if netrexx_support..run_nrx_command(java_bin, vargs, work_dir, out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  say strip(changestr('0d'x, out_txt, ''), 'B', '0a'x)
+
+  if netrexx_support..compile_nrx(java_bin, compiler_jar, work_dir, sources, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  no_args = .string[]
+  if netrexx_support..run_nrx_main(java_bin, runtime_jar, work_dir, 'CsvCommonTests', no_args, out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  say strip(changestr('0d'x, out_txt, ''), 'B', '0a'x)
+
+  if common_only = 0 then do
+    if netrexx_support..run_nrx_main(java_bin, runtime_jar, work_dir, 'CsvContracts', no_args, out_txt, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      return 1
+    end
+    say strip(changestr('0d'x, out_txt, ''), 'B', '0a'x)
+  end
+
+  if netrexx_support..check_class_targets_52(work_dir, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  say 'PASS: fresh compiled classes; runtime-only JAR closure; class-file target 52'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  sdk_arg = ''
+  jh_arg = ''
+  common_only = 0
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--sdk' & i < argv[0] then do
+      sdk_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--java-home' & i < argv[0] then do
+      jh_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--common-only' then do
+      common_only = 1
+      i = i + 1
+    end
+    else do
+      call qa_common..write_stderr 'usage: check_netrexx.crexx --sdk <dir> [--java-home <dir>] [--common-only]'
+      return 1
+    end
+  end
+  err = ''
+  if run_check(sdk_arg, jh_arg, common_only, err) <> 0 then do
+    call qa_common..write_stderr 'check_netrexx: ' || err
+    return 1
+  end
+  return 0

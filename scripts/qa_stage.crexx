@@ -8,7 +8,7 @@
  * Executes with zero Node.js and zero Python dependencies.
  */
 options levelb
-namespace qa_stage expose host_kind installed_kind validate_build_inputs verify_installed_prefix verify_fixture_libraries usable_packages compose_stage compose_stage_opts compose_stage_selected collect_stage collect_stage_opts report_hits
+namespace qa_stage expose host_kind installed_kind copy_core_bin_non_host validate_build_inputs verify_installed_prefix verify_fixture_libraries usable_packages stage_seed_overlay export_seed_pair compose_stage compose_stage_opts compose_stage_selected collect_stage collect_stage_opts report_hits
 import rxfnsb
 import rxjson
 import rxfs
@@ -1373,6 +1373,91 @@ prove_isa_parts: procedure = .int
   end
   return 0
 
+is_local_archive_target: procedure = .int
+  arg name = .string
+  if name == '' then return 0
+  if pos('\', name) > 0 | pos(':', name) > 0 | pos('0d'x, name) > 0 | pos('0a'x, name) > 0 then return 0
+  if left(name, 1) == '/' | right(name, 1) == '/' then return 0
+  rem = name
+  sl = 0
+  seg = ''
+  do while rem \== ''
+    sl = pos('/', rem)
+    if sl = 0 then do
+      seg = rem
+      rem = ''
+    end
+    else do
+      seg = left(rem, sl - 1)
+      rem = substr(rem, sl + 1)
+    end
+    if seg == '' | seg == '.' | seg == '..' then return 0
+  end
+  return 1
+
+resolve_local_core_bin_file: procedure = .string
+  arg cbin_phys = .string, rel_name = .string
+  cur_p = qa_common..norm_path(qa_common..join_path(cbin_phys, rel_name))
+  hop = .int
+  knd = 0
+  lnk = ''
+  do hop = 1 to 8
+    if qa_common..is_subpath(cbin_phys, cur_p) <> 1 then return ''
+    knd = rxfs..pathkind(cur_p)
+    if knd = 1 then return cur_p
+    if knd <> -1 then return ''
+    lnk = qa_common..read_symlink(cur_p)
+    if is_local_archive_target(lnk) <> 1 then return ''
+    cur_p = qa_common..norm_path(qa_common..join_path(qa_common..dir_name(cur_p), lnk))
+  end
+  return ''
+
+copy_core_bin_non_host: procedure = .int
+  arg core_dir = .string, parts_dir = .string, expose m_kind = .string[], expose m_name = .string[], expose err_msg = .string
+  cbin_dir = qa_common..join_path(core_dir, 'bin')
+  if rxfs..pathkind(cbin_dir) <> 2 then do
+    err_msg = 'invalid core/bin directory'
+    return 1
+  end
+  cbin_phys = qa_common..physical_dir_path(cbin_dir)
+  cbin_files = .string[]; cbin_syms = .string[]
+  if qa_common..list_tree_files(cbin_phys, cbin_files, cbin_syms) <> 0 then do
+    err_msg = 'invalid core/bin directory'
+    return 1
+  end
+  all_cbin = .string[]
+  i = .int; j = .int
+  do i = 1 to cbin_files[0]
+    call arrayappend all_cbin, cbin_files[i]
+  end
+  do i = 1 to cbin_syms[0]
+    call arrayappend all_cbin, cbin_syms[i]
+  end
+  call qa_common..sort_strings all_cbin
+
+  real_src = ''; lname = ''; hk = ''; in_host = 0; ik = ''
+  do i = 1 to all_cbin[0]
+    real_src = resolve_local_core_bin_file(cbin_phys, all_cbin[i])
+    if real_src == '' then do
+      err_msg = 'invalid core/bin directory'
+      return 1
+    end
+    lname = 'bin/' || all_cbin[i]
+    hk = host_kind(lname)
+    in_host = 0
+    do j = 1 to m_name[0]
+      if m_kind[j] == hk & m_name[j] == lname then in_host = 1
+    end
+    if in_host = 0 then do
+      ik = installed_kind(lname)
+      if qa_common..copy_file_excl(real_src, qa_common..join_path(qa_common..join_path(parts_dir, ik), lname)) <> 0 then do
+        err_msg = 'failed copying installed member ' || lname
+        return 1
+      end
+    end
+  end
+  return 0
+
 partition_install: procedure = .int
   arg repo_root = .string, prof = .string, build_dir = .string, core_dir = .string, installed_dir = .string, ,
       parts_dir = .string, hits = .string[], packages_dir = .string, expose err_msg = .string
@@ -1444,27 +1529,7 @@ partition_install: procedure = .int
     end
   end
 
-  cbin_files = .string[]; cbin_syms = .string[]
-  if qa_common..list_tree_files(qa_common..join_path(core_dir, 'bin'), cbin_files, cbin_syms) <> 0 | cbin_syms[0] > 0 then do
-    err_msg = 'invalid core/bin directory'
-    return 1
-  end
-  in_host = 0; ik = ''
-  do i = 1 to cbin_files[0]
-    lname = 'bin/' || cbin_files[i]
-    hk = host_kind(lname)
-    in_host = 0
-    do j = 1 to m_name[0]
-      if m_kind[j] == hk & m_name[j] == lname then in_host = 1
-    end
-    if in_host = 0 then do
-      ik = installed_kind(lname)
-      if qa_common..copy_file_excl(qa_common..join_path(core_dir, lname), qa_common..join_path(qa_common..join_path(parts_dir, ik), lname)) <> 0 then do
-        err_msg = 'failed copying installed member ' || lname
-        return 1
-      end
-    end
-  end
+  if copy_core_bin_non_host(core_dir, parts_dir, m_kind, m_name, err_msg) <> 0 then return 1
 
   bl_reqs = .string[]; bl_shas = .string[]
   if qa_common..array_contains(hits, 'bootstrap-library') = 0 then do
@@ -1744,10 +1809,40 @@ collect_stage: procedure = .int
 main: procedure = .int
   arg argv = .string[]
   if argv[0] < 1 then do
-    call qa_common..write_stderr 'qa_stage: expected <collect|compose> --output DIR [options]'
+    call qa_common..write_stderr 'qa_stage: expected <collect|compose|pack|unpack> ...'
     return 1
   end
   action = argv[1]
+  err = ''
+  if action == 'pack' | action == 'unpack' then do
+    if argv[0] < 4 then do
+      call qa_common..write_stderr 'qa_stage: expected ' || action || ' <kind> <archive.tar.gz> <dir> [--repo DIR]'
+      return 1
+    end
+    p_kind = argv[2]
+    p_arch = qa_common..norm_path(rxfs..abspath(argv[3]))
+    p_dir = qa_common..norm_path(rxfs..abspath(argv[4]))
+    p_repo = '.'
+    pi = 5
+    do while pi <= argv[0]
+      if argv[pi] == '--repo' & pi < argv[0] then do; p_repo = argv[pi + 1]; pi = pi + 2; iterate; end
+      call qa_common..write_stderr 'qa_stage: unexpected argument ' || argv[pi]
+      return 1
+    end
+    p_repo_phys = qa_common..physical_dir_path(p_repo)
+    if action == 'pack' then do
+      if qa_package..pack_archive(p_repo_phys, p_kind, p_arch, p_dir, err) <> 0 then do
+        call qa_common..write_stderr 'qa_stage: ' || err
+        return 1
+      end
+      return 0
+    end
+    if qa_package..unpack_archive(p_repo_phys, p_kind, p_arch, p_dir, 0, err) <> 0 then do
+      call qa_common..write_stderr 'qa_stage: ' || err
+      return 1
+    end
+    return 0
+  end
   output_dir = ''
   build_dir = ''
   core_dir = ''

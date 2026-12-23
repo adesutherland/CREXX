@@ -99,10 +99,6 @@ jobs:
           fetch-depth: 2
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
       - name: Determine metadata
         id: metadata
         shell: bash
@@ -190,7 +186,11 @@ jobs:
           echo "parser=$parser" >> "$GITHUB_OUTPUT"
 
       - name: Validate release selection, installers, packaging, publication and rollback
-        run: node --test scripts/tests/test_windows*.cjs scripts/tests/test_llama_release_pipeline.cjs scripts/tests/test_publication.cjs scripts/tests/test_split_release.mjs scripts/tests/test_qa*.cjs scripts/tests/test_qa_portable.mjs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2a_rexx.crexx
+          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
 
       - uses: ./.github/actions/qa-portable-restore
         id: portable
@@ -257,10 +257,6 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
 
       - &select_msvc
         name: Select MSVC C11 toolchain
@@ -638,13 +634,13 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          node scripts/test-macos-stapling.cjs
+          bash scripts/crexx-qa.sh scripts/test_macos_stapling.crexx
           bash scripts/test-macos-stapling-network.sh
 
       - name: Package and smoke the actual core ZIP
         shell: bash
         run: |
-          node scripts/package-core-release.mjs --source . --build "${{ runner.temp }}/build" \
+          bash scripts/crexx-qa.sh scripts/package_core_release.crexx --source . --build "${{ runner.temp }}/build" \
             --payload "${{ runner.temp }}/release-payload/${{ matrix.artifact_name }}" \
             --output "${{ runner.temp }}/core-package" --platform "${{ matrix.core_platform }}" \
             --toolchain "${{ matrix.toolchain }}" --preferred-vm "${{ matrix.preferred_vm }}" \
@@ -654,7 +650,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          node scripts/qa-installed.cjs "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}"
+          bash scripts/crexx-qa.sh scripts/qa_installed.crexx "$RUNNER_TEMP/core-package/extracted/CREXX-${{ matrix.core_platform }}"
 
       - name: Prepare ordinary VM fixture images
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && (matrix.platform == 'linux' || matrix.core_platform == 'macos-arm64') && (!steps.inputs.outputs.packages || !contains(steps.inputs.outputs.hits, 'fixtures'))
@@ -745,7 +741,7 @@ jobs:
         if: matrix.core_platform == 'windows-x64' || matrix.core_platform == 'macos-arm64' || matrix.core_platform == 'macos-x86_64'
         shell: bash
         run: |
-          node scripts/package-sdk-release.mjs --build "${{ runner.temp }}/build" \
+          bash scripts/crexx-qa.sh scripts/package_sdk_release.crexx --build "${{ runner.temp }}/build" \
             --core "${{ runner.temp }}/core-package/extracted/CREXX-${{ matrix.core_platform }}" \
             --output "${{ runner.temp }}/sdk-package" --platform "${{ matrix.core_platform }}" \
             --toolchain "${{ matrix.toolchain }}" --commit "${{ needs.version.outputs.commit }}"
@@ -1018,18 +1014,20 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          node scripts/build-llama-manager.cjs --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-x64" --output "${{ runner.temp }}/llama-manager"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/crexx-qa.sh scripts/build_llama_manager.crexx --core "${{ runner.temp }}/core-package/extracted/CREXX-windows-x64" --output "${{ runner.temp }}/llama-manager"
           if ($LASTEXITCODE) { throw 'Native manager build failed' }
 
       - name: Verify the native manager with private installations and lock contention
         if: matrix.platform == 'windows'
+        shell: bash
         env:
           LLAMA_MANAGER: ${{ runner.temp }}/llama-manager
-        run: node --test scripts/tests/test_llama_manager.cjs
+        run: bash scripts/crexx-qa.sh scripts/tests/test_llama_manager.crexx
 
       - name: Verify the Mac installer lifecycle on a private staging root
         if: matrix.core_platform == 'macos-arm64'
-        run: node --test scripts/tests/test_llama_installer.cjs
+        shell: bash
+        run: bash scripts/crexx-qa.sh scripts/tests/test_llama_installer.crexx
 
       - name: Retain native manager for both Windows plugin installers
         if: matrix.platform == 'windows'
@@ -1140,10 +1138,6 @@ jobs:
           submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
 
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-
       - name: Vulkan build prerequisites
         if: matrix.platform == 'linux' && !matrix.cuda
         shell: bash
@@ -1181,7 +1175,7 @@ jobs:
       - name: Assemble pinned CUDA build SDK
         if: matrix.cuda
         shell: bash
-        run: node scripts/ci-cuda-toolkit.cjs --root "${{ runner.temp }}/crexx-cuda" --platform "${{ matrix.platform }}-x86_64"
+        run: bash scripts/crexx-qa.sh scripts/ci_cuda_toolkit.crexx --root "${{ runner.temp }}/crexx-cuda" --platform "${{ matrix.platform }}-x86_64"
 
       - name: Retain verified CUDA SDK before compilation
         if: matrix.cuda && steps.cuda-cache.outputs.cache-hit != 'true'
@@ -1227,7 +1221,7 @@ jobs:
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          node scripts/package-llama-release.cjs --check-msvc-runtime-only \
+          bash scripts/crexx-qa.sh scripts/package_llama_release.crexx --check-msvc-runtime-only \
             --core-archive "${{ runner.temp }}/core-download/CREXX-user-test-${{ needs.version.outputs.commit }}-${{ matrix.core_platform }}.zip" \
             --build "${{ runner.temp }}/build" --output "${{ runner.temp }}/runtime-preflight" \
             --commit "${{ needs.version.outputs.commit }}" --platform "${{ matrix.core_platform }}" \
@@ -1249,7 +1243,7 @@ jobs:
       - name: Stage optional plugin against the unchanged core
         shell: bash
         run: |
-          node scripts/package-llama-release.cjs --stage-only \
+          bash scripts/crexx-qa.sh scripts/package_llama_release.crexx --stage-only \
             --core-archive "${{ runner.temp }}/core-download/CREXX-user-test-${{ needs.version.outputs.commit }}-${{ matrix.core_platform }}.zip" \
             --build "${{ runner.temp }}/build" --output "${{ runner.temp }}/plugin-package" \
             --commit "${{ needs.version.outputs.commit }}" --platform "${{ matrix.core_platform }}" \
@@ -1482,7 +1476,7 @@ jobs:
       - name: Refresh verified macOS provider hashes
         if: matrix.platform == 'macos' && steps.macos_signing.outputs.enabled == 'true'
         shell: bash
-        run: node scripts/refresh-provider-manifests.cjs "${{ runner.temp }}/plugin-package/plugin-stage/CREXX-${{ matrix.core_platform }}/bin/providers"
+        run: bash scripts/crexx-qa.sh scripts/refresh_provider_manifests.crexx "${{ runner.temp }}/plugin-package/plugin-stage/CREXX-${{ matrix.core_platform }}/bin/providers"
 
       - name: Preserve CUDA redistributable notices
         if: matrix.cuda
@@ -1494,7 +1488,7 @@ jobs:
       - name: Package plugin and reconstruct the actual downloads
         shell: bash
         run: |
-          node scripts/package-llama-release.cjs --finalize-only \
+          bash scripts/crexx-qa.sh scripts/package_llama_release.crexx --finalize-only \
             --core-archive "${{ runner.temp }}/core-download/CREXX-user-test-${{ needs.version.outputs.commit }}-${{ matrix.core_platform }}.zip" \
             --build "${{ runner.temp }}/build" --output "${{ runner.temp }}/plugin-package" \
             --commit "${{ needs.version.outputs.commit }}" --platform "${{ matrix.core_platform }}" \
@@ -1503,7 +1497,7 @@ jobs:
       - name: Smoke combined core and plugin downloads
         shell: bash
         run: |
-          node tests/native-inference/release_smoke.cjs --source . \
+          bash scripts/crexx-qa.sh tests/native-inference/release_smoke.crexx --source . \
             --build "${{ runner.temp }}/build" \
             --helper "${{ runner.temp }}/build/lib/plugins/llama/tests/rxllama_release_engine_smoke${{ matrix.platform == 'windows' && '.exe' || '' }}" \
             --payload "${{ runner.temp }}/plugin-package/combined/CREXX-${{ matrix.core_platform }}" \
@@ -1583,7 +1577,7 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           if (!(Test-Path $nsis)) { throw 'NSIS unavailable' }
           $env:RUNNER_TEMP = $qa
-          node scripts/test-llama-windows-installer.cjs --work $qa --makensis $nsis --version '${{ needs.version.outputs.display_version }}' *> "$qa/proof/native-installer.log"
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/crexx-qa.sh scripts/test_llama_windows_installer.crexx --work $qa --makensis $nsis --version '${{ needs.version.outputs.display_version }}' *> "$qa/proof/native-installer.log"
           if ($LASTEXITCODE) { Get-Content "$qa/proof/native-installer.log" -Tail 100; throw 'Snapshot llama installer lifecycle failed' }
           Copy-Item "$qa/llama-vulkan-qa-setup.exe" '${{ runner.temp }}/release-assets/llama.rexx-dev-snapshot-windows-x64-vulkan-unsigned-setup.exe'
 
@@ -1650,7 +1644,7 @@ jobs:
           # Both inputs already have verified signatures and final manifests.
           # Keep the .pkg out of release-assets until notarization succeeds.
           pkg="${RUNNER_TEMP}/llama.rexx-${{ matrix.core_platform }}-${{ matrix.backend }}.pkg"
-          node scripts/package-llama-installer.cjs \
+          bash scripts/crexx-qa.sh scripts/package_llama_installer.crexx \
             --core "${RUNNER_TEMP}/plugin-package/base/CREXX-${{ matrix.core_platform }}" \
             --plugin "${RUNNER_TEMP}/plugin-package/plugin-stage/CREXX-${{ matrix.core_platform }}" \
             --output "$pkg" --version '${{ needs.version.outputs.display_version }}' \
@@ -1771,7 +1765,11 @@ jobs:
           ref: ${{ needs.version.outputs.commit }}
 
       - name: Check package validation and fallback
-        run: node --test scripts/tests/test_qa*.cjs scripts/tests/test_qa_portable.mjs
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2a_rexx.crexx
+          bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
 
       - name: Restore compatible host tools
         uses: ./.github/actions/qa-prepare
@@ -1923,7 +1921,7 @@ jobs:
           fi
           for kind in "${kinds[@]}"; do
             mkdir -p "$RUNNER_TEMP/seed-candidates/$kind"
-            node scripts/qa-seed.cjs candidate --kind "$kind" --profile "$PROFILE" \
+            bash scripts/crexx-qa.sh scripts/qa_seed.crexx candidate --kind "$kind" --profile "$PROFILE" \
               --digests "$DIGESTS" --output "$RUNNER_TEMP/seed-candidates/$kind/seed-candidate.json"
           done
       - uses: actions/upload-artifact@v7
@@ -2277,6 +2275,10 @@ jobs:
               /Fe:"$(cygpath -aw "$boot_dir/crexx-dev.exe")" \
               /Fo:"$(cygpath -aw "$boot_dir/crexx_dev_boot.obj")"
           elif [ "${{ matrix.toolchain }}" = "mingw" ]; then
+            msys_bin="$(cygpath -u "$RUNNER_TEMP")/msys64/mingw64/bin"
+            if [ -x "$msys_bin/gcc.exe" ]; then
+              export PATH="$msys_bin:$PATH"
+            fi
             gcc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
               -o "$(cygpath -am "$boot_dir/crexx-dev.exe")"
           else
@@ -2291,7 +2293,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.toolchain }}" = "mingw" ]; then
-            export CC=gcc CXX=g++
+            msys_bin="$(cygpath -u "$RUNNER_TEMP")/msys64/mingw64/bin"
+            if [ -x "$msys_bin/gcc.exe" ]; then
+              export PATH="$msys_bin:$PATH"
+              export CC="$msys_bin/gcc.exe" CXX="$msys_bin/g++.exe"
+            else
+              export CC=gcc CXX=g++
+            fi
           fi
           py_stem="py""thon"
           san_root="$RUNNER_TEMP/laptop-sanitized-path"
@@ -2560,9 +2568,10 @@ jobs:
           fetch-depth: 1
 
       - name: Require CodeQL for this master commit
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/publish-snapshot.cjs check master
+        run: bash scripts/crexx-qa.sh scripts/publish_snapshot.crexx check master
 
       - name: Download release assets
         uses: actions/download-artifact@v8
@@ -2715,9 +2724,10 @@ jobs:
 
       - name: Require CodeQL for this develop commit
         if: steps.publish_target.outputs.should_publish == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/publish-snapshot.cjs check develop
+        run: bash scripts/crexx-qa.sh scripts/publish_snapshot.crexx check develop
 
       - name: Download packaged assets
         if: steps.publish_target.outputs.should_publish == 'true'
@@ -2802,7 +2812,7 @@ jobs:
           set -euo pipefail
 
           asset_dir="${{ runner.temp }}/dev-snapshot-assets"
-          node scripts/publish-snapshot.cjs publish "$asset_dir" "$DEV_SNAPSHOT_NOTES_PATH"
+          bash scripts/crexx-qa.sh scripts/publish_snapshot.crexx publish "$asset_dir" "$DEV_SNAPSHOT_NOTES_PATH"
 
   qa-retention:
     name: Retire unused QA package versions
@@ -2820,11 +2830,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
       - name: Protect active, current, rollback and recently used versions
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           QA_PREVIOUS_SNAPSHOT: ${{ needs.dev-snapshot.outputs.previous }}
-        run: node scripts/qa-retention.cjs --apply
+        run: bash scripts/crexx-qa.sh scripts/qa_retention.crexx --apply

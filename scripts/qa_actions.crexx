@@ -2705,7 +2705,7 @@ guaranteed_external_copy_sha: procedure = .string
     return ''
   end
   if matched_src \== '' then do
-    if rxfs..pathkind(matched_src) = 1 then return rxhash..sha256filehex(matched_src)
+    if rxfs..isfile(matched_src) = 1 then return rxhash..sha256filehex(matched_src)
   end
   return ''
 
@@ -2753,6 +2753,43 @@ is_kept_toolchain_cfg_key: procedure = .int
      left(k, 21) == 'CREXX_QA_LLVM_VERSION' then return 1
   return 0
 
+resolve_compiler_binary: procedure = .string
+  arg comp_in = .string
+  c_trim = strip(comp_in)
+  if c_trim == '' then return ''
+  if rxfs..isfile(c_trim) = 1 then return c_trim
+  if rxfs..windows() = 1 & right(lower(c_trim), 4) \== '.exe' then do
+    if rxfs..isfile(c_trim || '.exe') = 1 then return c_trim || '.exe'
+  end
+  if pos('/', c_trim) > 0 | pos('\', c_trim) > 0 then return ''
+
+  path_env = getenv('PATH')
+  if path_env == '' then return ''
+  sep = ':'
+  if rxfs..windows() = 1 then sep = ';'
+  rem = path_env
+  sp = 0
+  d = ''
+  cand = ''
+  do while rem \== ''
+    sp = pos(sep, rem)
+    if sp = 0 then do
+      d = strip(rem)
+      rem = ''
+    end
+    else do
+      d = strip(left(rem, sp - 1))
+      rem = substr(rem, sp + 1)
+    end
+    if d == '' then iterate
+    cand = qa_common..join_path(d, c_trim)
+    if rxfs..isfile(cand) = 1 then return cand
+    if rxfs..windows() = 1 & right(lower(c_trim), 4) \== '.exe' then do
+      if rxfs..isfile(cand || '.exe') = 1 then return cand || '.exe'
+    end
+  end
+  return ''
+
 toolchain_inputs_json: procedure = .int
   arg build_p = .string, legacy_script = .string, expose out_json = .string, ,
       expose out_prof = .string, expose out_arch = .string, expose out_img = .string, expose err_msg = .string
@@ -2793,13 +2830,15 @@ toolchain_inputs_json: procedure = .int
   if c1 \== '' then call arrayappend comps, c1
   if c2 \== '' then call arrayappend comps, c2
   comps_j = '['
+  comp_res = ''
   do i = 1 to comps[0]
-    if rxfs..pathkind(comps[i]) <> 1 then do
+    comp_res = resolve_compiler_binary(comps[i])
+    if comp_res == '' then do
       err_msg = 'missing compiler binary for toolchain digest: ' || comps[i]
       return 1
     end
     if i > 1 then comps_j = comps_j || ','
-    comps_j = comps_j || qa_plan..json_quote_ecma(rxhash..sha256filehex(comps[i]))
+    comps_j = comps_j || qa_plan..json_quote_ecma(rxhash..sha256filehex(comp_res))
   end
   comps_j = comps_j || ']'
 
@@ -3116,7 +3155,7 @@ lookup_cached_file_sha: procedure = .string
     if cache_k[i] == res then return cache_v[i]
   end
   sha = ''
-  if rxfs..pathkind(res) = 1 then sha = rxhash..sha256filehex(res)
+  if rxfs..isfile(res) = 1 then sha = rxhash..sha256filehex(res)
   slot = cache_k[0] + 1
   cache_k[slot] = res
   cache_v[slot] = sha
@@ -4831,7 +4870,7 @@ verify_built_consumers: procedure = .int
   rxas_e = qa_common..join_path(tools_dir, 'rxas' || ext)
   rxlink_e = qa_common..join_path(tools_dir, 'rxlink' || ext)
   vm_e = qa_common..join_path(tools_dir, 'rxvm' || ext)
-  if rxfs..pathkind(vm_e) <> 1 then vm_e = qa_common..join_path(tools_dir, 'rxbvm' || ext)
+  if rxfs..isfile(vm_e) <> 1 then vm_e = qa_common..join_path(tools_dir, 'rxbvm' || ext)
 
   tp = strip(getenv('RUNNER_TEMP'))
   if tp == '' then tp = strip(getenv('TMPDIR'))

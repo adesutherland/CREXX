@@ -1,0 +1,639 @@
+/*
+ * Pure Level B Rexx core release ZIP packager and extracted llama-free consumer
+ * qualification harness (`scripts/package-core-release.mjs`).
+ */
+options levelb
+namespace package_core_release expose verify_core_inventory smoke_core stage_core package_core_main
+import rxfnsb
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import package_acceptance
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+visit_core_inventory: procedure = .int
+  arg prefix_dir = .string, rel_dir = .string, expose err_msg = .string
+  cur_dir = prefix_dir
+  if rel_dir \== '' then cur_dir = qa_common..join_path(prefix_dir, rel_dir)
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot read core prefix directory: ' || cur_dir
+    return 1
+  end
+  i = .int
+  ename = ''; low_e = ''; rel_name = ''; full_p = ''; knd = 0
+  do i = 1 to cnt
+    ename = entries[i]
+    low_e = lower(ename)
+    rel_name = rel_dir || ename
+    full_p = qa_common..join_path(prefix_dir, rel_name)
+    knd = rxfs..pathkind(full_p)
+    if pos('llama', low_e) > 0 then do
+      if rel_name \== 'examples/llm/ollama_generate.crexx' | knd <> 1 then do
+        err_msg = 'llama component leaked into core: ' || rel_name
+        return 1
+      end
+    end
+    if length(low_e) >= 5 & right(low_e, 5) == '.gguf' then do
+      err_msg = 'model leaked into core: ' || rel_name
+      return 1
+    end
+    if knd = 2 then do
+      if visit_core_inventory(prefix_dir, rel_name || '/', err_msg) <> 0 then return 1
+    end
+  end
+  return 0
+
+verify_core_inventory: procedure = .int
+  arg prefix_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..pathkind(prefix_dir) <> 2 then do
+    err_msg = 'Missing core prefix: ' || prefix_dir
+    return 1
+  end
+  return visit_core_inventory(prefix_dir, '', err_msg)
+
+copy_windows_runtime_dlls: procedure = .int
+  arg prefix_dir = .string, destination_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if release_consumer..host_exe_ext() == '' then return 0
+  bin_dir = qa_common..join_path(prefix_dir, 'bin')
+  entries = .string[]
+  cnt = rxfs..listdir(bin_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot list core bin directory: ' || bin_dir
+    return 1
+  end
+  i = .int
+  nm = ''
+  do i = 1 to cnt
+    nm = entries[i]
+    if length(nm) > 4 & lower(right(nm, 4)) == '.dll' then do
+      if qa_common..copy_file_overwrite(qa_common..join_path(bin_dir, nm), qa_common..join_path(destination_dir, nm)) <> 0 then do
+        err_msg = 'Failed copying runtime DLL ' || nm
+        return 1
+      end
+    end
+  end
+  return 0
+
+smoke_level_l: procedure = .int
+  arg prefix_dir = .string, source_dir = .string, work_dir = .string, logs_dir = .string, ,
+      expose rec_labels = .string[], expose rec_rcs = .int[], expose rec_exps = .int[], expose err_msg = .string
+  ext = release_consumer..host_exe_ext()
+  bin_dir = qa_common..join_path(prefix_dir, 'bin')
+  grammar = qa_common..join_path(work_dir, 'settings.crexx')
+  reader = qa_common..join_path(work_dir, 'settings-reader.crexx')
+  txt_in = qa_common..join_path(work_dir, 'settings.txt')
+  linked = qa_common..join_path(work_dir, 'settings-linked')
+
+  if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, 'langtools/examples/settings/01-basic.crexx'), grammar) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(source_dir, 'langtools/examples/settings-reader.crexx'), reader) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(source_dir, 'langtools/examples/settings.txt'), txt_in) <> 0 then do
+    err_msg = 'Failed copying Level L settings example inputs'
+    return 1
+  end
+
+  cargs = .string[]; cout = ''
+  crexx_exe = qa_common..join_path(bin_dir, 'crexx' || ext)
+  cargs[1] = crexx_exe; cargs[2] = '--program'; cargs[3] = linked; cargs[4] = reader; cargs[5] = grammar
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'levell-program-build', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+
+  vms = .string[]; vms[1] = 'rxbvm'; vms[2] = 'rxtvm'
+  i = .int; vm_exe = ''
+  do i = 1 to 2
+    vm_exe = qa_common..join_path(bin_dir, vms[i] || ext)
+    if rxfs..pathkind(vm_exe) = 0 then iterate
+    call arraydrop cargs
+    cargs[1] = vm_exe; cargs[2] = linked; cargs[3] = '-a'; cargs[4] = txt_in
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'levell-consumer-' || vms[i], cargs, 'retries -> 3', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+    if pos('greeting -> "café"', cout) = 0 | pos('note -> "say ""hello"""', cout) = 0 then do
+      err_msg = 'Installed Level L consumer lost Unicode or quoted text'
+      return 1
+    end
+  end
+
+  short_p = qa_common..join_path(work_dir, 'settings.rxl')
+  nl = '0a'x
+  g_txt = changestr('options levell' || nl, qa_common..read_text_file(grammar), '')
+  if qa_common..write_text_file(short_p, g_txt) <> 0 then do
+    err_msg = 'Failed writing settings.rxl'
+    return 1
+  end
+  call arraydrop cargs
+  cargs[1] = crexx_exe; cargs[2] = '--program'; cargs[3] = linked; cargs[4] = short_p; cargs[5] = reader
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'levell-short-program', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'rxbvm' || ext); cargs[2] = linked; cargs[3] = '-a'; cargs[4] = txt_in
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'levell-short-consumer', cargs, 'retries -> 3', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+
+  before_sha = release_archive..digest(linked || '.rxbin')
+  if qa_common..write_text_file(short_p, 'namespace bad' || nl || 'unknown declaration' || nl) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = crexx_exe; cargs[2] = '--program'; cargs[3] = linked; cargs[4] = reader; cargs[5] = short_p
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'levell-invalid-grammar', cargs, 'LL_GRAMMAR', '', 1, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+  if release_archive..digest(linked || '.rxbin') \== before_sha then do
+    err_msg = 'Failed grammar build replaced the working program'
+    return 1
+  end
+
+  script_p = qa_common..join_path(work_dir, 'modern.rxs')
+  rs_exe = qa_common..join_path(bin_dir, 'rexxscript1' || ext)
+  if qa_common..write_text_file(script_p, "say 1+2*3; say 0.1d+0.2d; say length('café')" || nl) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = rs_exe; cargs[2] = script_p
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'rexxscript1-installed', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+  want_end = '7' || nl || '0.3' || nl || '4' || nl
+  if right(cout, length(want_end)) \== want_end then do
+    err_msg = 'Unexpected rexxscript1-installed output: ' || cout
+    return 1
+  end
+
+  if qa_common..write_text_file(script_p, "say 'MUST_NOT_RUN'; x=(2+" || nl) <> 0 then return 1
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'rexxscript1-invalid', cargs, 'RS_PARSE', '', 1, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+  if pos('MUST_NOT_RUN' || nl, cout) > 0 then do
+    err_msg = 'Invalid rexxscript1 program executed before parse failure'
+    return 1
+  end
+  return 0
+
+smoke_provider: procedure = .int
+  arg prefix_dir = .string, source_dir = .string, build_dir = .string, work_dir = .string, logs_dir = .string, ,
+      expose rec_labels = .string[], expose rec_rcs = .int[], expose rec_exps = .int[], expose err_msg = .string
+  ext = release_consumer..host_exe_ext()
+  isolated = qa_common..join_path(work_dir, 'package-core')
+  if release_consumer..copy_tree_verbatim(prefix_dir, isolated, err_msg) <> 0 then return 1
+
+  fixture = qa_common..join_path(source_dir, 'tests/rxpa/core-native-package')
+  provider = qa_common..join_path(work_dir, 'provider-build')
+  cargs = .string[]; cout = ''
+  cargs[1] = 'cmake'; cargs[2] = '-S'; cargs[3] = fixture; cargs[4] = '-B'; cargs[5] = provider
+  cargs[6] = '-DCREXX_SOURCE=' || source_dir
+  cargs[7] = '-DCREXX_GENERATED=' || qa_common..join_path(build_dir, 'generated')
+  cargs[8] = '-DCMAKE_BUILD_TYPE=Release'
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'provider-configure', cargs, '', prefix_dir, 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+
+  call arraydrop cargs
+  cargs[1] = 'cmake'; cargs[2] = '--build'; cargs[3] = provider; cargs[4] = '--config'; cargs[5] = 'Release'; cargs[6] = '--parallel'; cargs[7] = '2'
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'provider-build', cargs, '', prefix_dir, 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+
+  iso_prov_dir = qa_common..join_path(isolated, 'bin/providers')
+  built_prov_dir = qa_common..join_path(provider, 'bin/providers')
+  pentries = .string[]
+  pcnt = rxfs..listdir(built_prov_dir, pentries)
+  if pcnt <= 0 then do
+    err_msg = 'Provider build produced no files in ' || built_prov_dir
+    return 1
+  end
+  i = .int
+  pfile = ''
+  do i = 1 to pcnt
+    pfile = qa_common..join_path(built_prov_dir, pentries[i])
+    if qa_common..copy_file_overwrite(pfile, qa_common..join_path(iso_prov_dir, pentries[i])) <> 0 | ,
+       qa_common..copy_file_overwrite(pfile, qa_common..join_path(qa_common..join_path(isolated, 'bin'), pentries[i])) <> 0 then do
+      err_msg = 'Failed staging built provider artifact ' || pentries[i]
+      return 1
+    end
+  end
+
+  helper = qa_common..join_path(isolated, 'bin/crexx-provider-package' || ext)
+  native_manifest = qa_common..join_path(iso_prov_dir, 'rxcore_package.native.json')
+  acc_rc = package_acceptance..run_package_acceptance(helper, native_manifest, err_msg)
+  nl = '0a'x
+  acc_msg = 'PASS: native manifest identity/hash/traversal/collision/Unicode controls' || nl
+  if acc_rc <> 0 then acc_msg = err_msg || nl
+  ignored_w = qa_common..write_text_file(qa_common..join_path(logs_dir, 'provider-validation.log'), ,
+    'argv=["package_acceptance",' || qa_plan..json_quote_ecma(helper) || ',' || qa_plan..json_quote_ecma(native_manifest) || ']' || nl || acc_msg)
+  slot = rec_labels[0] + 1
+  rec_labels[slot] = 'provider-validation'
+  rec_rcs[slot] = acc_rc
+  rec_exps[slot] = 0
+  if acc_rc <> 0 then return 1
+
+  iso_crexx = qa_common..join_path(isolated, 'bin/crexx' || ext)
+  consumer_src = qa_common..join_path(fixture, 'consumer.crexx')
+  missing_out = qa_common..join_path(work_dir, 'provider-missing-helper/consumer')
+  if qa_common..mkdir_p(qa_common..dir_name(missing_out)) <> 0 then return 1
+  if rxfs..rename(helper, helper || '.held') <> 0 then do
+    err_msg = 'Failed holding crexx-provider-package helper'
+    return 1
+  end
+  call arraydrop cargs
+  cargs[1] = iso_crexx; cargs[2] = '--program'; cargs[3] = missing_out; cargs[4] = consumer_src; cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+  miss_rc = release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'provider-missing-helper', cargs, 'FAILED: package native project program rc=2', isolated, 1, rec_labels, rec_rcs, rec_exps, cout, err_msg)
+  ignored_ren = rxfs..rename(helper || '.held', helper)
+  if miss_rc <> 0 then return 1
+
+  native_out = qa_common..join_path(work_dir, 'provider-native/consumer')
+  if qa_common..mkdir_p(qa_common..dir_name(native_out)) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = iso_crexx; cargs[2] = '--program'; cargs[3] = native_out; cargs[4] = consumer_src; cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'provider-native-build', cargs, 'PUBLISHED: native program', isolated, 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+  if rxfs..isfile(native_out || ext) <> 1 | rxfs..isfile(qa_common..join_path(qa_common..dir_name(native_out), 'rxcore_package.native.json')) <> 1 then do
+    err_msg = 'Missing published native provider consumer binary or manifest'
+    return 1
+  end
+
+  relocated = qa_common..join_path(work_dir, 'provider-relocated')
+  if release_consumer..copy_tree_deref(qa_common..dir_name(native_out), relocated, err_msg) <> 0 then return 1
+  if copy_windows_runtime_dlls(prefix_dir, relocated, err_msg) <> 0 then return 1
+  ignored_rm = qa_common..remove_tree_verified(work_dir, qa_common..dir_name(native_out))
+  ignored_rm = qa_common..remove_tree_verified(work_dir, isolated)
+  ignored_rm = qa_common..remove_tree_verified(work_dir, provider)
+
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(relocated, 'consumer' || ext)
+  if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'provider-relocated', cargs, 'core native package value=7', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then return 1
+  return 0
+
+write_core_summary_json: procedure = .void
+  arg logs_dir = .string, outcome = .string, elapsed_sec = .int, preferred = .string, work_dir = .string, ,
+      expose rec_labels = .string[], expose rec_rcs = .int[], expose rec_exps = .int[]
+  nl = '0a'x
+  cmds_j = release_consumer..format_records_json(rec_labels, rec_rcs, rec_exps, '  ')
+  j = '{' || nl || ,
+    '  "outcome": ' || qa_plan..json_quote_ecma(outcome) || ',' || nl || ,
+    '  "elapsed_seconds": ' || elapsed_sec || ',' || nl || ,
+    '  "commands": ' || cmds_j || ',' || nl || ,
+    '  "preferred_vm": ' || qa_plan..json_quote_ecma(preferred) || ',' || nl || ,
+    '  "llama_enabled": false,' || nl || ,
+    '  "work": ' || qa_plan..json_quote_ecma(work_dir) || nl || ,
+    '}' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(logs_dir, 'summary.json'), j)
+  return
+
+smoke_core: procedure = .int
+  arg prefix_dir = .string, source_dir = .string, preferred = .string, logs_dir = .string, build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  tmp_base = resolve_temp_root()
+  work_dir = qa_common..join_path(tmp_base, 'crexx-core-consumer-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create core consumer scratch directory ' || work_dir
+    return 1
+  end
+
+  ext = release_consumer..host_exe_ext()
+  bin_dir = qa_common..join_path(prefix_dir, 'bin')
+  rec_labels = .string[]; rec_rcs = .int[]; rec_exps = .int[]
+  start_s = time('s')
+  ignored_rm = 0
+
+  if verify_core_inventory(prefix_dir, err_msg) <> 0 then do
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+
+  pref_bin = qa_common..join_path(bin_dir, preferred || ext)
+  rxvm_bin = qa_common..join_path(bin_dir, 'rxvm' || ext)
+  if rxfs..isfile(pref_bin) <> 1 | rxfs..isfile(rxvm_bin) <> 1 then do
+    err_msg = 'Missing preferred VM or rxvm entry in core package'
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+  if ext \== '' then do
+    if release_archive..digest(rxvm_bin) \== release_archive..digest(pref_bin) then do
+      err_msg = 'Windows rxvm.exe digest does not match preferred VM ' || preferred
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+  end
+  else do
+    if qa_common..read_symlink(rxvm_bin) \== preferred then do
+      err_msg = 'POSIX rxvm symlink does not target preferred VM ' || preferred
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+  end
+
+  hello_p = qa_common..join_path(work_dir, 'hello.crexx')
+  if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, 'examples/hello.crexx'), hello_p) <> 0 then do
+    err_msg = 'Failed copying examples/hello.crexx'
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+
+  modes = .string[]; modes[1] = 'opt'; modes[2] = 'noopt'
+  vms = .string[]; vms[1] = 'rxvm'; vms[2] = 'rxbvm'; vms[3] = 'rxtvm'
+  mi = .int; vi = .int
+  mode = ''; prog = ''; linked = ''; cargs = .string[]; cout = ''; vm_exe = ''
+  do mi = 1 to 2
+    mode = modes[mi]
+    prog = qa_common..join_path(work_dir, mode)
+    linked = prog || '-linked'
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxc' || ext)
+    cargs[2] = '--no-exe-import'
+    if mode == 'opt' then do
+      cargs[3] = '-i'; cargs[4] = bin_dir; cargs[5] = '-o'; cargs[6] = prog; cargs[7] = hello_p
+    end
+    else do
+      cargs[3] = '-n'; cargs[4] = '-i'; cargs[5] = bin_dir; cargs[6] = '-o'; cargs[7] = prog; cargs[8] = hello_p
+    end
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, mode || '-compile', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxas' || ext); cargs[2] = '-o'; cargs[3] = prog; cargs[4] = prog
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, mode || '-assemble', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxlink' || ext); cargs[2] = '-o'; cargs[3] = linked; cargs[4] = prog; cargs[5] = qa_common..join_path(bin_dir, 'library')
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, mode || '-link', cargs, '', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    do vi = 1 to 3
+      if vms[vi] == preferred then iterate
+      vm_exe = qa_common..join_path(bin_dir, vms[vi] || ext)
+      if rxfs..pathkind(vm_exe) = 0 then iterate
+      call arraydrop cargs
+      cargs[1] = vm_exe; cargs[2] = linked
+      if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, mode || '-' || vms[vi], cargs, 'hello CREXX world!', '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+        call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        return 1
+      end
+      if pos('4711', cout) = 0 then do
+        err_msg = mode || '-' || vms[vi] || ' missing expected 4711 output'
+        call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        return 1
+      end
+    end
+  end
+
+  if smoke_level_l(prefix_dir, source_dir, work_dir, logs_dir, rec_labels, rec_rcs, rec_exps, err_msg) <> 0 then do
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+
+  relocated = qa_common..join_path(work_dir, 'relocated')
+  if qa_common..mkdir_p(relocated) <> 0 | copy_windows_runtime_dlls(prefix_dir, relocated, err_msg) <> 0 then do
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+
+  n_labels = .string[]; n_names = .string[]; n_files = .string[]; n_markers = .string[]
+  n_labels[1] = ''; n_names[1] = 'hello'; n_files[1] = 'examples/hello.crexx'; n_markers[1] = 'hello CREXX world!'
+  n_labels[2] = 'classic-'; n_names[2] = 'stream'; n_files[2] = 'tests/rxpa/classic_stream_package.rexx'; n_markers[2] = 'PASS: packaged Classic encoded stream'
+  n_labels[3] = 'console-'; n_names[3] = 'console'; n_files[3] = 'lib/plugins/console/tests/test_console.crexx'; n_markers[3] = 'PASS: rxconsole Level B contract'
+
+  ni = .int; in_f = ''; out_f = ''; reloc_exe = ''; stream_b = '' as .binary; b1 = 0; b2 = 0
+  do ni = 1 to 3
+    in_f = qa_common..join_path(work_dir, qa_common..base_name(n_files[ni]))
+    out_f = qa_common..join_path(qa_common..join_path(work_dir, n_labels[ni] || 'native'), n_names[ni])
+    if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, n_files[ni]), in_f) <> 0 | ,
+       qa_common..mkdir_p(qa_common..dir_name(out_f)) <> 0 then do
+      err_msg = 'Failed preparing native consumer ' || n_names[ni]
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'crexx' || ext); cargs[2] = '--program'; cargs[3] = out_f
+    cargs[4] = in_f; cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, n_labels[ni] || 'native-build', cargs, 'PUBLISHED: native program', prefix_dir, 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    reloc_exe = qa_common..join_path(relocated, n_names[ni] || ext)
+    if qa_common..copy_file_overwrite(out_f || ext, reloc_exe) <> 0 then do
+      err_msg = 'Failed relocating native consumer ' || n_names[ni]
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(work_dir, qa_common..dir_name(out_f))
+    call arraydrop cargs
+    cargs[1] = reloc_exe
+    if release_consumer..run_consumer_cmd(work_dir, logs_dir, 1, 'relocated-' || n_labels[ni] || 'native', cargs, n_markers[ni], '', 0, rec_labels, rec_rcs, rec_exps, cout, err_msg) <> 0 then do
+      call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      return 1
+    end
+    if n_labels[ni] == 'classic-' then do
+      stream_b = readbinary(qa_common..join_path(work_dir, 'classic-stream.bin'))
+      if binlength(stream_b) <> 2 then do
+        err_msg = 'Unexpected classic-stream.bin byte length'
+        call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        return 1
+      end
+      b1 = c2d(binsubstr(stream_b, 1, 1) as .string)
+      b2 = c2d(binsubstr(stream_b, 2, 1) as .string)
+      if b1 <> 128 | b2 <> 233 then do
+        err_msg = 'Unexpected classic-stream.bin bytes'
+        call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        return 1
+      end
+    end
+  end
+
+  if smoke_provider(prefix_dir, source_dir, build_dir, work_dir, logs_dir, rec_labels, rec_rcs, rec_exps, err_msg) <> 0 then do
+    call write_core_summary_json logs_dir, 'failed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 1
+  end
+
+  call write_core_summary_json logs_dir, 'passed', (time('s') - start_s), preferred, work_dir, rec_labels, rec_rcs, rec_exps
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+  return 0
+
+stage_core: procedure = .int
+  arg payload_in = .string, source_dir = .string, build_dir = .string, output_dir = .string, ,
+      platform = .string, toolchain = .string, expose out_payload = .string, expose err_msg = .string
+  out_payload = ''
+  err_msg = ''
+  name = 'CREXX-' || platform
+  payload = payload_in
+  top_docs = .string[]; gen_docs = .string[]; nloh_docs = .string[]
+  notices = ''
+  i = .int
+  if payload \== '' then do
+    if qa_common..base_name(payload) \== name | rxfs..isdir(qa_common..join_path(payload, 'bin')) <> 1 then do
+      err_msg = 'Unexpected staged core payload'
+      return 1
+    end
+  end
+  else do
+    payload = qa_common..join_path(qa_common..join_path(output_dir, 'stage'), name)
+    if rxfs..pathkind(payload) <> 0 then do
+      err_msg = 'Core stage already exists: ' || payload
+      return 1
+    end
+    if qa_common..mkdir_p(payload) <> 0 then do
+      err_msg = 'Cannot create core stage directory ' || payload
+      return 1
+    end
+    if release_consumer..copy_tree_verbatim(qa_common..join_path(build_dir, 'bin'), qa_common..join_path(payload, 'bin'), err_msg) <> 0 | ,
+       release_consumer..copy_tree_verbatim(qa_common..join_path(source_dir, 'examples'), qa_common..join_path(payload, 'examples'), err_msg) <> 0 | ,
+       release_consumer..copy_tree_verbatim(qa_common..join_path(build_dir, 'example-artifacts'), qa_common..join_path(payload, 'examples'), err_msg) <> 0 then return 1
+
+    top_docs[1] = 'LICENSE'; top_docs[2] = 'README.md'; top_docs[3] = 'SECURITY.md'; top_docs[4] = 'INSTALL-RUN.md'
+    do i = 1 to 4
+      if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, top_docs[i]), qa_common..join_path(payload, top_docs[i])) <> 0 then do
+        err_msg = 'Failed staging ' || top_docs[i]
+        return 1
+      end
+    end
+    gen_docs[1] = 'VERSION'; gen_docs[2] = 'BUILDINFO'
+    do i = 1 to 2
+      if qa_common..copy_file_overwrite(qa_common..join_path(qa_common..join_path(build_dir, 'generated'), gen_docs[i]), qa_common..join_path(payload, gen_docs[i])) <> 0 then do
+        err_msg = 'Failed staging generated/' || gen_docs[i]
+        return 1
+      end
+    end
+    notices = qa_common..join_path(payload, 'share/crexx/licenses/nlohmann-json')
+    if qa_common..mkdir_p(notices) <> 0 then return 1
+    nloh_docs[1] = 'LICENSE'; nloh_docs[2] = 'provenance.json'
+    do i = 1 to 2
+      if qa_common..copy_file_overwrite(qa_common..join_path(qa_common..join_path(source_dir, 'rxpa/vendor/nlohmann'), nloh_docs[i]), qa_common..join_path(notices, nloh_docs[i])) <> 0 then do
+        err_msg = 'Failed staging nlohmann notice ' || nloh_docs[i]
+        return 1
+      end
+    end
+  end
+
+  redist_env = ''; redist_dir = ''; rdirs = .string[]; rcnt = 0; dlls = .string[]; dcnt = 0
+  copied_rt = 0; j = .int; rsub = ''; low_r = ''
+  if toolchain == 'msvc' then do
+    redist_env = strip(getenv('VCToolsRedistDir'))
+    if redist_env == '' then do
+      err_msg = 'MSVC redistributable runtime is missing'
+      return 1
+    end
+    redist_dir = qa_common..join_path(redist_env, 'x64')
+    rcnt = rxfs..listdir(redist_dir, rdirs)
+    do i = 1 to rcnt
+      low_r = lower(rdirs[i])
+      if left(low_r, 12) == 'microsoft.vc' & right(low_r, 4) == '.crt' then do
+        rsub = qa_common..join_path(redist_dir, rdirs[i])
+        dcnt = rxfs..listdir(rsub, dlls)
+        do j = 1 to dcnt
+          if length(dlls[j]) > 4 & lower(right(dlls[j], 4)) == '.dll' then do
+            if qa_common..copy_file_overwrite(qa_common..join_path(rsub, dlls[j]), qa_common..join_path(qa_common..join_path(payload, 'bin'), dlls[j])) <> 0 then do
+              err_msg = 'Failed copying MSVC CRT DLL ' || dlls[j]
+              return 1
+            end
+            copied_rt = copied_rt + 1
+          end
+        end
+      end
+    end
+    if copied_rt = 0 then do
+      err_msg = 'MSVC redistributable runtime is missing'
+      return 1
+    end
+  end
+
+  out_payload = payload
+  return 0
+
+has_enable_llama_off_line: procedure = .int
+  arg cache_text = .string
+  lines = .string[]
+  call qa_common..split_lines cache_text, lines
+  i = .int
+  do i = 1 to lines[0]
+    if lines[i] == 'ENABLE_LLAMA:BOOL=OFF' then return 1
+  end
+  return 0
+
+package_core_main: procedure = .int
+  arg expose argv = .string[], expose err_msg = .string
+  err_msg = ''
+  bld = ''; out_d = ''; plat = ''; tc = ''; com = ''; core_unused = ''; src_d = ''; pref_vm = ''; pay_in = ''
+  if release_consumer..parse_release_args('core', argv, bld, out_d, plat, tc, com, core_unused, src_d, pref_vm, pay_in, err_msg) <> 0 then return 1
+
+  cache_p = qa_common..join_path(bld, 'CMakeCache.txt')
+  if rxfs..pathkind(cache_p) <> 1 | has_enable_llama_off_line(qa_common..read_text_file(cache_p)) <> 1 then do
+    err_msg = 'core must be configured without llama'
+    return 1
+  end
+  if release_consumer..check_build_revision(qa_common..join_path(bld, 'generated'), com, err_msg) <> 0 then return 1
+
+  payload = ''
+  if stage_core(pay_in, src_d, bld, out_d, plat, tc, payload, err_msg) <> 0 then return 1
+  if release_consumer..check_build_revision(payload, com, err_msg) <> 0 then return 1
+
+  files_json = ''
+  if release_archive..inventory_json(payload, 'core-package.json', '  ', files_json, err_msg) <> 0 then return 1
+  nl = '0a'x
+  meta_fields = '  "schema": 1,' || nl || ,
+    '  "component": "core",' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(com) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(plat) || ',' || nl || ,
+    '  "toolchain": ' || qa_plan..json_quote_ecma(tc) || ',' || nl || ,
+    '  "preferred_vm": ' || qa_plan..json_quote_ecma(pref_vm) || ',' || nl || ,
+    '  "llama_enabled": false'
+  core_pkg_json = '{' || nl || meta_fields || ',' || nl || '  "files": ' || files_json || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(payload, 'core-package.json'), core_pkg_json) <> 0 then do
+    err_msg = 'Failed writing core-package.json'
+    return 1
+  end
+
+  asset = qa_common..join_path(qa_common..join_path(out_d, 'assets'), 'CREXX-user-test-' || com || '-' || plat || '.zip')
+  if release_archive..archive_zip(payload, asset, err_msg) <> 0 then return 1
+  extracted = qa_common..join_path(out_d, 'extracted')
+  if release_archive..extract_zip(asset, extracted, err_msg) <> 0 then return 1
+  installed = qa_common..join_path(extracted, qa_common..base_name(payload))
+
+  inst_files_json = ''
+  if release_archive..inventory_json(installed, 'core-package.json', '  ', inst_files_json, err_msg) <> 0 then return 1
+  if inst_files_json \== files_json | ,
+     release_archive..digest(qa_common..join_path(installed, 'core-package.json')) \== release_archive..digest(qa_common..join_path(payload, 'core-package.json')) then do
+    err_msg = 'Extracted core ZIP inventory mismatch'
+    return 1
+  end
+
+  logs = qa_common..join_path(out_d, 'qa')
+  if qa_common..mkdir_p(logs) <> 0 then return 1
+  if smoke_core(installed, src_d, pref_vm, logs, bld, err_msg) <> 0 then return 1
+
+  arch_json = '{' || nl || ,
+    '  "name": ' || qa_plan..json_quote_ecma(qa_common..base_name(asset)) || ',' || nl || ,
+    '  "bytes": ' || qa_common..file_size(asset) || ',' || nl || ,
+    '  "sha256": ' || qa_plan..json_quote_ecma(release_archive..digest(asset)) || ',' || nl || ,
+    meta_fields || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(logs, 'archive.json'), arch_json) <> 0 then return 1
+
+  say 'PASS: extracted llama-free core, both optimization modes, applicable VMs and relocated native consumers including Classic encoded streams and console'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if package_core_main(argv, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

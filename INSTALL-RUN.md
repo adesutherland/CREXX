@@ -2,7 +2,7 @@
 
 This guide walks through installing cREXX (`crexx-1.0.0-beta.3` or the rolling `dev-snapshot`) on your laptop, running your first Rexx program, compiling standalone native executables, and adding optional native packages.
 
-To write and run Rexx programs you only need the prebuilt core package for your machine — no Git checkout, C/C++ build environment, or Node.js installation is required. (Packaging standalone native binaries with `-native` or `--forge` uses a local C compiler, covered under [Compiling to a native executable](#compiling-to-a-native-executable).)
+To write and run Rexx programs you only need the prebuilt core package for your machine — no Git checkout, C/C++ build environment, Python, or Node.js installation is required. (Packaging standalone native binaries with `-native` or `--forge` uses a local C compiler, covered under [Compiling to a native executable](#compiling-to-a-native-executable).)
 
 ## Choose a release channel and package format
 

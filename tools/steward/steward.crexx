@@ -1,8 +1,8 @@
 /*
  * Pure-Rexx Level B entry point for the CREXX Build Steward Operations CLI.
  * Validates local repository markers via native ADDRESS CREXX commands and
- * forwards structured read-only operations to scripts/steward.cjs without shell
- * interpolation or Python dependencies.
+ * forwards structured read-only operations to scripts/steward.crexx via
+ * scripts/crexx-qa.sh with zero Node.js or Python dependencies.
  *
  * Usage:
  *   rxvm steward <command> [--repo <root>] [options...]
@@ -16,10 +16,11 @@ i = .int
 argc = .int
 cmd = .string
 repo = .string
+launcher_path = .string
 script_path = .string
 version_path = .string
 worklist_path = .string
-node_tool = .string
+bash_tool = .string
 cwd = .string[]
 sink = .string[]
 errors = .string[]
@@ -52,7 +53,8 @@ do i = 1 to argc - 1
 end
 
 version_path = repo || '/VERSION'
-script_path = repo || '/scripts/steward.cjs'
+launcher_path = repo || '/scripts/crexx-qa.sh'
+script_path = repo || '/scripts/steward.crexx'
 worklist_path = repo || '/docs/SANITIZER-WORKLIST.md'
 
 address crexx 'exists :version_path' output sink error errors
@@ -63,7 +65,7 @@ end
 
 address crexx 'exists :script_path' output sink error errors
 if rc <> 0 then do
-  say 'Steward error: missing scripts/steward.cjs in repository root:' repo
+  say 'Steward error: missing scripts/steward.crexx in repository root:' repo
   return 2
 end
 
@@ -81,16 +83,20 @@ if cmd <> 'status' & cmd <> 'worktrees' & cmd <> 'preflight' & ,
   return 2
 end
 
-node_tool = 'node'
-address crexx 'which :node_tool' output sink error errors
+bash_tool = 'bash'
+address crexx 'which :bash_tool' output sink error errors
 if rc <> 0 then do
-  say 'Steward error: `node` runtime is required on PATH'
+  say 'Steward error: `bash` runtime is required on PATH'
   return 2
 end
 
-argv[1] = 'node'
-argv[2] = script_path
-i = 1
+argv[1] = 'bash'
+argv[2] = launcher_path
+argv[3] = script_path
+argv[4] = cmd
+argv[5] = '--repo'
+argv[6] = repo
+i = 2
 do while i <= argc
   if args[i] = '--repo' then do
     i = i + 2

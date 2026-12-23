@@ -85,7 +85,7 @@ sanitized compiler rebuild.
 
 For changes to procedure collection, provider selection, native packaging or
 the combined plugin test, run the affected linker checks and the
-[combined core and plugin consumer](../tests/native-inference/release_smoke.cjs)
+[combined core and plugin consumer](../tests/native-inference/release_smoke.crexx)
 locally before publishing. Use the candidate core, the compatible local
 provider package and its engine helper. Follow the **Smoke combined core
 and plugin downloads** step in [Build CREXX](../.github/workflows/build.yml).
@@ -102,7 +102,7 @@ after component registration, overriding inherited limits. Tests registered
 outside that finalizer also use zero. Keep ordinary subprocesses and workflow
 steps free of elapsed-time limits. Retain the workload, expected output,
 exit status, sanitizer checks, concurrency controls and fresh-output checks.
-The [deadline checks](../scripts/tests/test_qa_deadlines.cjs) inspect the
+The [preflight runtime and deadline checks](../scripts/qa_preflight.crexx) inspect the
 declarations and known supervisors before the build. Also inspect the
 generated commands and CTest properties. For each new worker, trace the
 wait through its helpers and any external driver. Exercise a slow success
@@ -162,17 +162,17 @@ boundary if necessary. An interrupted run never counts as a pass.
 Use **Build CREXX** on `develop` with lane `qa-component`. Choose one
 host or all five, a component and a mode. The default `plan` prints the
 targets and eligible inputs before allocating platform runners. Run the
-same plan locally with `node scripts/qa-plan.cjs macos-arm64 foundation plan`.
+same plan locally with `bash scripts/crexx-qa.sh scripts/lib/qa_plan.crexx macos-arm64 foundation plan`.
 Select Linux x64 or Apple Silicon for VM fixtures.
 
-Inspect the [dependency graph](../scripts/qa-plan.cjs) before deciding
+Inspect the [dependency graph](../scripts/lib/qa_plan.crexx) before deciding
 to rebuild. These commands show the declared parents, the selected
 prerequisites for a Windows VM and any reviewed seed versions.
 
 ```sh
-node -p "JSON.stringify(require('./scripts/qa-plan.cjs').graph, null, 2)"
-node scripts/qa-plan.cjs windows-mingw vm plan
-node scripts/steward.cjs seeds status
+bash scripts/crexx-qa.sh scripts/lib/qa_plan.crexx graph
+bash scripts/crexx-qa.sh scripts/lib/qa_plan.crexx windows-mingw vm plan
+bash scripts/crexx-qa.sh tools/steward/steward.crexx seeds status
 ```
 
 For example, a VM needs the platform foundation and its dependencies.
@@ -190,12 +190,13 @@ still follows its declared sources and prerequisites.
 
 A component run is diagnostic. It never publishes a snapshot. Use the
 ordinary push for integration. Source-only weekly, sanitizer and generation
-jobs keep their own gates. Existing hosted harnesses use Node 24, native
-utilities, CMake, shell and Rexx. Configure with `CREXX_NATIVE_QA=ON` to
+jobs keep their own gates. Hosted build, packaging, publication, retention,
+installer QA and CSV qualification workflows use pure Level B Rexx
+(`scripts/crexx-qa.sh`), native utilities, CMake and shell without Python
+or `actions/setup-node`. Configure with `CREXX_NATIVE_QA=ON` to
 exercise the component route locally. The [scripting rule](../AGENTS.md#scripting-language)
 requires Rexx for project automation. The [migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation)
-tracks remaining callers. Check the actual prerequisites of each command
-until its replacement passes with Node and Python absent. The ordinary
+tracks any remaining component CTest `.cjs` callers. The ordinary
 developer build stays incremental when editing Rexx. Registry access is opt-in.
 Use a single owner for a Ninja tree, including configuration and testing.
 
@@ -252,7 +253,7 @@ for G1 and G2. Use the [seed review](qa-bootstrap.md#review-a-selection)
 to select an older compatible bootstrap library independently of the
 library shipped to users.
 
-The [key rules](../scripts/qa-plan.cjs) cover tracked inputs, submodule
+The [key rules](../scripts/lib/qa_plan.crexx) cover tracked inputs, submodule
 revisions, the external parser when enabled, package layout and runner
 profile. Change the appropriate layout revision with incompatible staging
 or producer options. A commit ID belongs in provenance. Documentation and
@@ -282,27 +283,27 @@ dependency on the producers and their files. Use the complete runtime images
 for executable exits. Small test fixtures can share
 `crexx_fixture_exit_imports`. Reserve `-x` for intentionally exit-free input.
 
-Before pushing a build change, run `node scripts/qa-preflight.cjs` at the
-repository root with CMake, Ninja, Node and the native build tools available.
+Before pushing a build change, run `bash scripts/crexx-qa.sh scripts/qa_preflight.crexx` at the
+repository root with CMake, Ninja and the native build tools available.
 It checks a fresh Release graph. Supply `--portable-dir DIR` with the
 authenticated `--portable-sha256 DIGEST` to check the imported graph too.
 Use `--import-dir DIR` and `--bootstrap-dir DIR` for composed host inputs.
 These checks inspect dependencies. Verify execution separately by building
 the affected targets and running their consumers.
-Run `node scripts/qa-preflight.cjs --build BUILD_DIR` to audit a particular
+Run `bash scripts/crexx-qa.sh scripts/qa_preflight.crexx --build BUILD_DIR` to audit a particular
 configuration. On Linux, only the RXBIN width check needs a working 32-bit
 compiler and runtime. The workflow probes that capability at the check.
 
-The [runtime check](../scripts/qa-runtime-audit.cjs) inspects expanded
+The [runtime check](../scripts/qa_preflight.crexx) (`runtime-audit`) inspects expanded
 Ninja commands and CTest registrations for unsupported interpreters and
-deadlines. After the build, run `node scripts/qa-audit-inputs.cjs BUILD_DIR`
+deadlines. After the build, run `bash scripts/crexx-qa.sh scripts/qa_audit_inputs.crexx BUILD_DIR`
 with the selected `CREXX_QA_PROFILE`. It follows the generated Ninja edges
 and compiler header records for the listed output roots. A native project
 input outside that package's declared closure fails the job. Add new roots
 with their owning component. This audit covers the declared roots and does
 not attempt to infer runtime dependencies.
 
-Run `node scripts/qa-compiler-inputs.cjs BUILD_DIR` after configuring a
+Run `bash scripts/crexx-qa.sh scripts/qa_preflight.crexx compiler-inputs BUILD_DIR` after configuring a
 Ninja core build. It reads direct compiler invocations and walks the generated
 graph for both runtime files under the declared import paths. This catches
 missing prerequisites even on a warm machine. The hosted core builds and
@@ -333,7 +334,7 @@ its source key matched. Keep the byte check when changing runner paths.
 The [exchange action](../.github/actions/qa-package/action.yml) resolves a
 content tag to an OCI digest, fetches by digest, verifies the GitHub
 attestation against the develop build workflow and checks the archive and
-host before [composition](../scripts/qa-stage.cjs). Each new archive must
+host before [composition](../scripts/qa_stage.crexx). Each new archive must
 also pass publication readback. The publisher has separate write permissions.
 On a registry or attestation timeout during publication, retry the transfer
 once. Resolve an uncertain upload before repeating it, keep a known digest
@@ -347,7 +348,7 @@ product tools and format 3 contains only the seed.
 ### Retiring unused build packages
 
 After a successful `develop` snapshot and portable cache save, the
-[retention job](../scripts/qa-retention.cjs) checks for ordinary CREXX QA
+[retention job](../scripts/qa_retention.crexx) checks for ordinary CREXX QA
 package versions idle for 14 days. It runs on qualifying pushes. The next
 push catches up after an idle period. This policy leaves release assets,
 the development snapshot and GitHub Actions cache eviction independent.
@@ -362,7 +363,7 @@ reference or an unverified registry identity stop cleanup. The initial
 observation window includes older runs without records, so cleanup waits
 until they leave the window.
 
-Run `node scripts/qa-retention.cjs --dry-run` to preview cleanup using the
+Run `bash scripts/crexx-qa.sh scripts/qa_retention.crexx --dry-run` to preview cleanup using the
 completed snapshot publisher's rollback record. An absent record leaves
 cleanup blocked. The preview never requests deletion.
 
@@ -376,7 +377,7 @@ a workflow warning. Never substitute creation time for last use.
 
 ### Native commands and bootstrap selection
 
-The [native action importer](../scripts/qa-actions.cjs) keeps the generated
+The [native action importer](../scripts/qa_actions.crexx) keeps the generated
 Ninja graph intact. It admits an object or static archive into a build-local
 overlay after authenticating the manifest and matching the compiler, expanded
 recipe, source, discovered headers, input objects and output hashes. A
@@ -402,7 +403,7 @@ include under `cmake/tests/`. Mixed product CMake files remain inputs to
 the affected package keys.
 
 Follow the [bootstrap and GEN-01 procedure](qa-bootstrap.md). Use `qa-bootstrap` to qualify a new pair without changing the selected pair.
-Use the [seed tool](../scripts/qa-seed.cjs) to review a candidate from a
+Use the [seed tool](../scripts/qa_seed.crexx) to review a candidate from a
 successful same-repository run and record its key, commit, compatibility
 and immutable digest in the approved selection. Until an owner accepts a
 pin, selection follows current source. Failure to retrieve or validate an

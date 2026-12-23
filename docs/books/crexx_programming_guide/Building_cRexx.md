@@ -16,14 +16,14 @@ When working inside a `develop` checkout, pick the build route that matches what
 
 With verified host tools imported (see [Developer builds](../../qa-bootstrap.md#developer-builds)), fast contributor workflows stay inside dedicated preset directories:
 
-- Check book programs and contracts: `node scripts/crexx-dev.cjs docs --offline`
-- Build and test repository examples: `node scripts/crexx-dev.cjs app-fast --run-tests --offline`
-- Rebuild standard libraries: `node scripts/crexx-dev.cjs lib-dev --target library --offline` (or `--target rxfnsg` for Level G), followed by a focused consumer test
-- Rebuild compiler, assembler, or linker tools from source: `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` (requires no imported host cache)
+- Check book programs and contracts: `bash scripts/crexx-qa.sh docs --offline`
+- Build and test repository examples: `bash scripts/crexx-qa.sh app-fast --run-tests --offline`
+- Rebuild standard libraries: `bash scripts/crexx-qa.sh lib-dev --target library --offline` (or `--target rxfnsg` for Level G), followed by a focused consumer test
+- Rebuild compiler, assembler, or linker tools from source: `bash scripts/crexx-qa.sh compiler-debug --target rxc rxas rxlink` (requires no imported host cache)
 
 Append `--plan` to preview cache state (`VERIFIED_HIT`), targets, and tests before going offline, and keep build directories between edits.
 
-Until the pure-Rexx Level G compiler enters default production, the C compiler remains the default `rxc` for direct calls and `crexx` builds; self-hosted `rxc-b` and `rxc-c` are available explicitly, and `rxc-boot` seeds Stage 0. Under the [repository scripting rule](../../../AGENTS.md#scripting-language), project automation is written in Rexx (with C reserved for bootstrap steps before Rexx can run); keep Node.js installed during the current transition while existing `scripts/*.cjs` helpers and QA harnesses migrate to Rexx.
+Until the pure-Rexx Level G compiler enters default production, the C compiler remains the default `rxc` for direct calls and `crexx` builds; self-hosted `rxc-b` and `rxc-c` are available explicitly, and `rxc-boot` seeds Stage 0. Under the [repository scripting rule](../../../AGENTS.md#scripting-language), project, build, packaging, and QA automation runs in pure Level B Rexx via the single-file ISO C99 Stage-0 bootstrap (`scripts/crexx-qa.sh` / `tools/bootstrap/crexx_dev_boot.c`) with no Python required.
 
 ## Requirements
 
@@ -33,7 +33,7 @@ A full source build runs on Linux, macOS, and Windows and requires:
 - CMake 3.24 or newer
 - Ninja (recommended for dependency pools and incremental builds)
 - A native C and C++ compiler supporting C11 atomics
-- Node.js for the current developer helper, shared CTest fixture check, legacy test harnesses and imported Release Forge wrapper. Hosted CI uses Node.js 24. You can configure [just the product](#build-just-the-product) without it. Older checkouts that require Node even with `BUILD_TESTING=OFF` stop when registering the Level C tests.
+- *(Optional)* Node.js only when running unmigrated legacy component CTest `.cjs` harnesses locally. Product builds ([just the product](#build-just-the-product)), developer presets (`scripts/crexx-qa.sh`), shared CTest fixture/hygiene checks, imported Release Forge caching, release packaging, and hosted CI workflows run in pure Rexx without Node.js or Python.
 
 Optional build dependencies:
 
@@ -44,7 +44,7 @@ Optional build dependencies:
 
 ### macOS (Apple Silicon and Intel)
 
-Install the Xcode Command Line Tools (`xcode-select --install`). Use the native architecture of your Mac (`arm64` on Apple Silicon, `x86_64` on Intel) consistently across your terminal, C compiler, Node.js, and any cached host tools.
+Install the Xcode Command Line Tools (`xcode-select --install`). Use the native architecture of your Mac (`arm64` on Apple Silicon, `x86_64` on Intel) consistently across your terminal, C compiler, and any cached host tools.
 
 ### Linux (x64)
 

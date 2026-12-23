@@ -43,22 +43,19 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["ubuntu-24.04", "windows-2025"]') }}
         runtime: ${{ fromJSON(inputs.runtime != '' && inputs.runtime != 'all' && format('["{0}"]', inputs.runtime) || '["crexx", "regina", "oorexx", "netrexx"]') }}
-    env:
-      PYTHONUTF8: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-      PYTHONUNBUFFERED: '1'
     steps:
       - name: Preserve the source and fixture byte identities
-        shell: python
-        run: |
-          import subprocess
-          subprocess.run(['git', 'config', '--global', 'core.autocrlf', 'false'], check=True)
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - name: Select MSVC C11 toolchain for Stage-0 Rexx bootstrap
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
         with:
-          python-version: '3.12'
+          arch: x64
+          toolset: '14.44'
       - uses: actions/setup-java@v5
         if: matrix.runtime == 'netrexx'
         with:
@@ -68,9 +65,9 @@ jobs:
         env:
           CSV_RUNTIME: ${{ matrix.runtime }}
           CSV_CLASSIC_GROUP: ${{ inputs.classic_group || 'all' }}
-        shell: python
+        shell: bash
         run: |
-          import os, subprocess, sys
-          subprocess.run([sys.executable, 'packages/rexx-csv/tests/qualify_hosted.py',
-                          '--runtime', os.environ['CSV_RUNTIME'],
-                          '--classic-group', os.environ['CSV_CLASSIC_GROUP']], check=True)
+          set -euo pipefail
+          bash scripts/crexx-qa.sh packages/rexx-csv/tests/qualify_hosted.crexx \
+            --runtime "$CSV_RUNTIME" \
+            --classic-group "$CSV_CLASSIC_GROUP"

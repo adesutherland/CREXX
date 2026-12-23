@@ -1,0 +1,329 @@
+/*
+ * Pure Level B Rexx release-consumer verification helpers, BUILDINFO revision
+ * gate, argument parser, and scrubbed isolated process runner
+ * (`scripts/release-consumer.mjs`).
+ */
+options levelb
+namespace release_consumer expose host_exe_ext check_build_revision parse_release_args windows_restricted_path resolve_cmake_bin run_consumer_cmd format_records_json copy_tree_verbatim copy_tree_deref
+import rxfnsb
+import rxfs
+import qa_common
+import qa_plan
+
+host_exe_ext: procedure = .string
+  if rxfs..windows() = 1 then return '.exe'
+  return ''
+
+is_hex_40: procedure = .int
+  arg s = .string
+  if length(s) <> 40 then return 0
+  if verify(s, '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_safe_token: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-') <> 0 then return 0
+  return 1
+
+check_build_revision: procedure = .int
+  arg dir_path = .string, expected_commit = .string, expose err_msg = .string
+  err_msg = ''
+  binfo = qa_common..join_path(dir_path, 'BUILDINFO')
+  if is_hex_40(expected_commit) <> 1 | rxfs..pathkind(binfo) <> 1 then do
+    err_msg = 'Core BUILDINFO source revision mismatch'
+    return 1
+  end
+  lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(binfo), lines
+  matches = .string[]
+  i = .int
+  ln = ''
+  do i = 1 to lines[0]
+    ln = lines[i]
+    if left(ln, 7) == 'commit=' then call arrayappend matches, ln
+  end
+  if matches[0] <> 1 | matches[1] \== ('commit=' || expected_commit) then do
+    err_msg = 'Core BUILDINFO source revision mismatch'
+    return 1
+  end
+  return 0
+
+parse_release_args: procedure = .int
+  arg component = .string, expose argv = .string[], ,
+      expose out_build = .string, expose out_output = .string, expose out_platform = .string, ,
+      expose out_toolchain = .string, expose out_commit = .string, expose out_core = .string, ,
+      expose out_source = .string, expose out_pref_vm = .string, expose out_payload = .string, ,
+      expose err_msg = .string
+  out_build = ''; out_output = ''; out_platform = ''; out_toolchain = ''; out_commit = ''
+  out_core = ''; out_source = ''; out_pref_vm = ''; out_payload = ''; err_msg = ''
+
+  i = 1
+  a = ''
+  v = ''
+  eq = 0
+  do while i <= argv[0]
+    a = argv[i]
+    eq = pos('=', a)
+    if left(a, 2) == '--' & eq > 3 then do
+      v = substr(a, eq + 1)
+      a = left(a, eq - 1)
+      i = i + 1
+    end
+    else if left(a, 2) == '--' & i < argv[0] then do
+      v = argv[i + 1]
+      i = i + 2
+    end
+    else do
+      err_msg = 'Unexpected release consumer argument: ' || a
+      return 1
+    end
+
+    if a == '--build' then out_build = v
+    else if a == '--output' then out_output = v
+    else if a == '--platform' then out_platform = v
+    else if a == '--toolchain' then out_toolchain = v
+    else if a == '--commit' then out_commit = v
+    else if component == 'sdk' & a == '--core' then out_core = v
+    else if component \== 'sdk' & a == '--source' then out_source = v
+    else if component \== 'sdk' & a == '--preferred-vm' then out_pref_vm = v
+    else if component \== 'sdk' & a == '--payload' then out_payload = v
+    else do
+      err_msg = 'Unknown option ' || a || ' for ' || component
+      return 1
+    end
+  end
+
+  if out_build == '' then do; err_msg = 'Missing --build'; return 1; end
+  if out_output == '' then do; err_msg = 'Missing --output'; return 1; end
+  if out_platform == '' then do; err_msg = 'Missing --platform'; return 1; end
+  if out_toolchain == '' then do; err_msg = 'Missing --toolchain'; return 1; end
+  if out_commit == '' then do; err_msg = 'Missing --commit'; return 1; end
+  if component == 'sdk' then do
+    if out_core == '' then do; err_msg = 'Missing --core'; return 1; end
+  end
+  else do
+    if out_source == '' then do; err_msg = 'Missing --source'; return 1; end
+    if out_pref_vm == '' then do; err_msg = 'Missing --preferred-vm'; return 1; end
+  end
+
+  out_build = qa_common..norm_path(rxfs..abspath(out_build))
+  out_output = qa_common..norm_path(rxfs..abspath(out_output))
+  if out_core \== '' then out_core = qa_common..norm_path(rxfs..abspath(out_core))
+  if out_source \== '' then out_source = qa_common..norm_path(rxfs..abspath(out_source))
+  if out_payload \== '' then out_payload = qa_common..norm_path(rxfs..abspath(out_payload))
+
+  if is_safe_token(out_platform) <> 1 then do; err_msg = 'Invalid --platform'; return 1; end
+  if is_safe_token(out_toolchain) <> 1 then do; err_msg = 'Invalid --toolchain'; return 1; end
+  if is_safe_token(out_commit) <> 1 then do; err_msg = 'Invalid --commit'; return 1; end
+  if component == 'core' & out_pref_vm \== 'rxbvm' & out_pref_vm \== 'rxtvm' then do
+    err_msg = 'Invalid preferred VM'
+    return 1
+  end
+  return 0
+
+windows_restricted_path: procedure = .int
+  arg sysroot_override = .string, expose out_path = .string, expose err_msg = .string
+  out_path = ''
+  err_msg = ''
+  sysr = strip(sysroot_override)
+  if sysr == '' then sysr = strip(getenv('SYSTEMROOT'))
+  if sysr == '' then sysr = strip(getenv('SystemRoot'))
+  if sysr == '' then do
+    err_msg = 'Missing Windows system root'
+    return 1
+  end
+  sys_clean = changestr('/', sysr, '\')
+  do while length(sys_clean) > 3 & right(sys_clean, 1) == '\'
+    sys_clean = left(sys_clean, length(sys_clean) - 1)
+  end
+  out_path = sys_clean || '\System32;' || sys_clean
+  return 0
+
+resolve_cmake_bin: procedure = .string
+  c = strip(getenv('CREXX_CMAKE'))
+  if c \== '' then return c
+  wargs = .string[]
+  wout = ''; werr = ''
+  if rxfs..windows() = 1 then do
+    wargs[1] = 'cmake'
+    if qa_common..run_tool_capture('where', wargs, wout, werr) = 0 then do
+      lines = .string[]
+      call qa_common..split_lines wout, lines
+      if lines[0] >= 1 & strip(lines[1]) \== '' then return strip(lines[1])
+    end
+  end
+  return 'cmake'
+
+format_argv_json: procedure = .string
+  arg expose cmd_argv = .string[]
+  out = '['
+  i = .int
+  do i = 1 to cmd_argv[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(cmd_argv[i])
+  end
+  return out || ']'
+
+run_consumer_cmd: procedure = .int
+  arg work_dir = .string, logs_dir = .string, restrict_path = .int, ,
+      label = .string, expose cmd_argv = .string[], marker = .string, ,
+      native_home = .string, expected_status = .int, ,
+      expose rec_labels = .string[], expose rec_rcs = .int[], expose rec_exps = .int[], ,
+      expose out_combined = .string, expose err_msg = .string
+  out_combined = ''
+  err_msg = ''
+  if cmd_argv[0] < 1 then do
+    err_msg = label || ' empty command argv'
+    return 1
+  end
+  cmake_exe = resolve_cmake_bin()
+  eargs = .string[]
+  ec = 0
+  ec = ec + 1; eargs[ec] = '-E'
+  ec = ec + 1; eargs[ec] = 'env'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_HOME'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_PROVIDER_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_DIR'
+  ec = ec + 1; eargs[ec] = '--unset=CMAKE_PREFIX_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=LD_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=DYLD_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=GGML_BACKEND_PATH'
+
+  win_path = ''
+  if native_home \== '' then do
+    ec = ec + 1; eargs[ec] = 'CREXX_HOME=' || native_home
+  end
+  else if rxfs..windows() = 1 & restrict_path = 1 then do
+    if windows_restricted_path('', win_path, err_msg) <> 0 then return 1
+    ec = ec + 1; eargs[ec] = 'PATH=' || win_path
+  end
+
+  ec = ec + 1; eargs[ec] = '--'
+  i = .int
+  do i = 1 to cmd_argv[0]
+    if i = 1 & cmd_argv[i] == 'cmake' then do
+      ec = ec + 1; eargs[ec] = cmake_exe
+    end
+    else do
+      ec = ec + 1; eargs[ec] = cmd_argv[i]
+    end
+  end
+
+  so = ''
+  se = ''
+  run_rc = qa_common..run_tool_capture(cmake_exe, eargs, so, se, work_dir)
+  norm_out = changestr('0d0a'x, so || se, '0a'x)
+  out_combined = norm_out
+
+  nl = '0a'x
+  log_p = qa_common..join_path(logs_dir, label || '.log')
+  ignored_w = qa_common..write_text_file(log_p, 'argv=' || format_argv_json(cmd_argv) || nl || norm_out)
+
+  slot = rec_labels[0] + 1
+  rec_labels[slot] = label
+  rec_rcs[slot] = run_rc
+  rec_exps[slot] = expected_status
+
+  tail_s = norm_out
+  if length(tail_s) > 3000 then tail_s = right(tail_s, 3000)
+  if run_rc <> expected_status | pos('PANIC:', norm_out) > 0 | pos('FAIL:', norm_out) > 0 | ,
+     pos('ERROR: AddressSanitizer', norm_out) > 0 then do
+    err_msg = label || ' failed' || nl || tail_s
+    return 1
+  end
+  if marker \== '' & pos(marker, norm_out) = 0 then do
+    err_msg = label || ' missing expected output ' || marker
+    return 1
+  end
+  return 0
+
+format_records_json: procedure = .string
+  arg expose rec_labels = .string[], expose rec_rcs = .int[], expose rec_exps = .int[], indent_str = .string
+  if rec_labels[0] = 0 then return '[]'
+  nl = '0a'x
+  out = '[' || nl
+  i = .int
+  do i = 1 to rec_labels[0]
+    if i > 1 then out = out || ',' || nl
+    out = out || indent_str || '  {"label": ' || qa_plan..json_quote_ecma(rec_labels[i]) || ,
+      ', "returncode": ' || rec_rcs[i] || ', "expected_returncode": ' || rec_exps[i] || '}'
+  end
+  return out || nl || indent_str || ']'
+
+copy_tree_verbatim: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..pathkind(src_dir) <> 2 then do
+    err_msg = 'Missing source directory: ' || src_dir
+    return 1
+  end
+  if qa_common..mkdir_p(dst_dir) <> 0 then do
+    err_msg = 'Cannot create destination directory: ' || dst_dir
+    return 1
+  end
+  entries = .string[]
+  cnt = rxfs..listdir(src_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot list directory: ' || src_dir
+    return 1
+  end
+  i = .int
+  sp = ''; dp = ''; knd = 0; ltarget = ''
+  do i = 1 to cnt
+    sp = qa_common..join_path(src_dir, entries[i])
+    dp = qa_common..join_path(dst_dir, entries[i])
+    knd = rxfs..pathkind(sp)
+    if knd = 2 then do
+      if copy_tree_verbatim(sp, dp, err_msg) <> 0 then return 1
+    end
+    else if knd = -1 then do
+      ltarget = qa_common..read_symlink(sp)
+      if qa_common..unlink_any(dp) <> 0 | qa_common..create_symlink(ltarget, dp) <> 0 then do
+        err_msg = 'Failed copying symlink: ' || sp
+        return 1
+      end
+    end
+    else if knd = 1 then do
+      if qa_common..copy_file_overwrite(sp, dp) <> 0 then do
+        err_msg = 'Failed copying file: ' || sp
+        return 1
+      end
+    end
+  end
+  return 0
+
+copy_tree_deref: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(src_dir) <> 1 then do
+    err_msg = 'Missing source directory: ' || src_dir
+    return 1
+  end
+  if qa_common..mkdir_p(dst_dir) <> 0 then do
+    err_msg = 'Cannot create destination directory: ' || dst_dir
+    return 1
+  end
+  entries = .string[]
+  cnt = rxfs..listdir(src_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot list directory: ' || src_dir
+    return 1
+  end
+  i = .int
+  sp = ''; dp = ''
+  do i = 1 to cnt
+    sp = qa_common..join_path(src_dir, entries[i])
+    dp = qa_common..join_path(dst_dir, entries[i])
+    if rxfs..isdir(sp) = 1 then do
+      if copy_tree_deref(sp, dp, err_msg) <> 0 then return 1
+    end
+    else if rxfs..isfile(sp) = 1 then do
+      if qa_common..copy_file_overwrite(sp, dp) <> 0 then do
+        err_msg = 'Failed copying dereferenced file: ' || sp
+        return 1
+      end
+    end
+  end
+  return 0

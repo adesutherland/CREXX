@@ -1,0 +1,266 @@
+/*
+ * Pure Level B Rexx macOS `manage.sh` and `package_llama_installer` contract
+ * suite (`scripts/tests/test_llama_installer.cjs`).
+ */
+options levelb
+namespace test_llama_installer expose run_llama_installer_tests
+import rxfnsb
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import package_llama_installer
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+setup_installer_fixture: procedure = .int
+  arg tmp_base = .string, repo_root = .string, expose out_root = .string, expose out_core = .string, ,
+      expose out_plugin = .string, expose out_stage = .string, ,
+      expose before_names = .string[], expose before_shas = .string[], expose err_msg = .string
+  out_root = qa_common..join_path(tmp_base, 'llama installer tests ' || time('s') || '-' || random(10000, 99999))
+  out_core = qa_common..join_path(out_root, 'cREXX with spaces')
+  out_plugin = qa_common..join_path(out_root, 'plugin')
+  out_stage = qa_common..join_path(out_root, 'stage')
+  err_msg = ''
+
+  if qa_common..write_text_file(qa_common..join_path(out_core, 'bin/core'), 'core') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(out_plugin, 'bin/plugin'), 'plugin') <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(out_plugin, 'bin/providers/backend'), 'backend') <> 0 then do
+    err_msg = 'Failed creating installer test files'
+    return 1
+  end
+
+  sha = copies('a', 40)
+  c_inv = ''; p_inv = ''
+  if release_archive..inventory_json(out_core, '', '  ', c_inv, err_msg) <> 0 | ,
+     release_archive..inventory_json(out_plugin, '', '  ', p_inv, err_msg) <> 0 then return 1
+
+  nl = '0a'x
+  base_j = '{"schema":1,"commit":' || qa_plan..json_quote_ecma(sha) || ',"platform":"macos-arm64","toolchain":"clang","component":"core","llama_enabled":false,"files":' || c_inv || '}' || nl
+  addon_j = '{"schema":1,"commit":' || qa_plan..json_quote_ecma(sha) || ',"platform":"macos-arm64","toolchain":"clang","component":"llama.rexx","backend":"metal","files":' || p_inv || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(out_core, 'core-package.json'), base_j) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(out_plugin, 'llama-package.json'), addon_j) <> 0 | ,
+     qa_common..mkdir_p(out_stage) <> 0 then do
+    err_msg = 'Failed writing test package manifests'
+    return 1
+  end
+
+  com = ''; plat = ''; tc = ''; back = ''; cn = .string[]; cs = .string[]
+  if package_llama_installer..prepare_llama_installer(out_core, out_plugin, out_stage, com, plat, tc, back, cn, cs, err_msg) <> 0 then return 1
+  if qa_common..copy_file_overwrite(qa_common..join_path(repo_root, 'packaging/llama/manage.sh'), qa_common..join_path(out_stage, 'manage.sh')) <> 0 then do
+    err_msg = 'Failed copying packaging/llama/manage.sh'
+    return 1
+  end
+  return release_archive..inventory_map(out_core, '', before_names, before_shas, err_msg)
+
+check_core_unchanged: procedure = .int
+  arg core_dir = .string, expose before_names = .string[], expose before_shas = .string[], expose err_msg = .string
+  err_msg = ''
+  i = .int
+  do i = 1 to before_names[0]
+    if release_archive..digest(qa_common..join_path(core_dir, before_names[i])) \== before_shas[i] then do
+      err_msg = 'Core file altered: ' || before_names[i]
+      return 1
+    end
+  end
+  return 0
+
+run_manage_sh: procedure = .int
+  arg core_dir = .string, stage_dir = .string, action = .string, want_fail = .int, ,
+      expose extra_env = .string[], discover = .int, expose out_stderr = .string, expose err_msg = .string
+  out_stderr = ''
+  err_msg = ''
+  helper = qa_common..join_path(stage_dir, 'manage.sh')
+  if action == 'remove' then helper = qa_common..join_path(qa_common..join_path(core_dir, '.llama-installer'), 'manage.sh')
+
+  cmake_exe = release_consumer..resolve_cmake_bin()
+  eargs = .string[]; ec = 0
+  ec = ec + 1; eargs[ec] = '-E'; ec = ec + 1; eargs[ec] = 'env'
+  i = .int
+  do i = 1 to extra_env[0]
+    ec = ec + 1; eargs[ec] = extra_env[i]
+  end
+  ec = ec + 1; eargs[ec] = '--'; ec = ec + 1; eargs[ec] = '/bin/sh'; ec = ec + 1; eargs[ec] = helper; ec = ec + 1; eargs[ec] = action
+  if discover = 0 then do; ec = ec + 1; eargs[ec] = core_dir; end
+
+  so = ''; se = ''
+  rc = qa_common..run_tool_capture(cmake_exe, eargs, so, se)
+  out_stderr = se
+  if (want_fail = 1 & rc <= 0) | (want_fail = 0 & rc <> 0) then do
+    err_msg = 'manage.sh ' || action || ' unexpected rc=' || rc || ': ' || strip(so || ' ' || se)
+    return 1
+  end
+  return 0
+
+run_llama_installer_tests: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  if left(qa_common..detect_local_profile(), 6) \== 'macos-' then do
+    say 'SKIP: Requires macOS installer scripts'
+    return 0
+  end
+  tmp_base = resolve_temp_root()
+  repo_root = resolve_repo_root()
+  no_env = .string[]; se = ''; ignored_rm = 0
+  root = ''; core = ''; plug = ''; stage = ''; bn = .string[]; bs = .string[]
+
+  /* 1. Reinstall and remove preserve core and models */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  ignored = qa_common..write_text_file(qa_common..join_path(core, 'my-model.gguf'), 'user data')
+  if run_manage_sh(core, stage, 'check', 0, no_env, 0, se, err_msg) <> 0 | ,
+     run_manage_sh(core, stage, 'install', 0, no_env, 0, se, err_msg) <> 0 | ,
+     run_manage_sh(core, stage, 'install', 0, no_env, 0, se, err_msg) <> 0 | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'bin/plugin')) \== 'plugin' | ,
+     run_manage_sh(core, stage, 'remove', 0, no_env, 0, se, err_msg) <> 0 | ,
+     rxfs..pathkind(qa_common..join_path(core, 'bin/plugin')) <> 0 | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'my-model.gguf')) \== 'user data' | ,
+     check_core_unchanged(core, bn, bs, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'Reinstall/remove scenario failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 2-5. Reject altered core, missing core, changed payload, overlapping lock */
+  ci = .int
+  do ci = 1 to 4
+    if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+    if ci = 1 then ignored = qa_common..write_text_file(qa_common..join_path(core, 'bin/core'), 'changed')
+    else if ci = 2 then ignored = qa_common..unlink_any(qa_common..join_path(core, 'core-package.json'))
+    else if ci = 3 then ignored = qa_common..write_text_file(qa_common..join_path(stage, 'payload/bin/plugin'), 'changed')
+    else ignored = qa_common..mkdir_p(qa_common..join_path(core, '.llama-install-lock'))
+    if run_manage_sh(core, stage, 'install', 1, no_env, 0, se, err_msg) <> 0 | ,
+       rxfs..pathkind(qa_common..join_path(core, 'bin/plugin')) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      if err_msg == '' then err_msg = 'Pre-copy rejection scenario ' || ci || ' failed'
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+  end
+
+  /* 6. Preserve unowned file */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  ignored = qa_common..write_text_file(qa_common..join_path(core, 'bin/plugin'), 'mine')
+  if run_manage_sh(core, stage, 'install', 1, no_env, 0, se, err_msg) <> 0 | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'bin/plugin')) \== 'mine' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'Unowned file preservation failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 7. Refuse to remove a modified plugin */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  if run_manage_sh(core, stage, 'install', 0, no_env, 0, se, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root); return 1
+  end
+  ignored = qa_common..write_text_file(qa_common..join_path(core, 'bin/plugin'), 'changed')
+  if run_manage_sh(core, stage, 'remove', 1, no_env, 0, se, err_msg) <> 0 | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'bin/plugin')) \== 'changed' | ,
+     check_core_unchanged(core, bn, bs, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'Modified plugin removal refusal failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 8-10. Packaging identity mismatch, ownership overlap, and mixed signing modes */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  com = ''; plat = ''; tc = ''; back = ''; cn = .string[]; cs = .string[]; perr = ''
+  p_inv = ''
+  ignored = release_archive..inventory_json(plug, 'llama-package.json', '  ', p_inv, perr)
+  ignored = qa_common..write_text_file(qa_common..join_path(plug, 'llama-package.json'), '{"schema":1,"commit":"' || copies('b', 40) || '","platform":"macos-arm64","toolchain":"clang","component":"llama.rexx","backend":"metal","files":' || p_inv || '}')
+  if package_llama_installer..prepare_llama_installer(core, plug, qa_common..join_path(root, 'other1'), com, plat, tc, back, cn, cs, perr) = 0 | pos('identity mismatch', perr) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Expected identity mismatch rejection at packaging'
+    return 1
+  end
+  ignored = qa_common..copy_file_overwrite(qa_common..join_path(core, 'bin/core'), qa_common..join_path(plug, 'bin/core'))
+  ignored = release_archive..inventory_json(plug, 'llama-package.json', '  ', p_inv, perr)
+  ignored = qa_common..write_text_file(qa_common..join_path(plug, 'llama-package.json'), '{"schema":1,"commit":"' || copies('a', 40) || '","platform":"macos-arm64","toolchain":"clang","component":"llama.rexx","backend":"metal","files":' || p_inv || '}')
+  if package_llama_installer..prepare_llama_installer(core, plug, qa_common..join_path(root, 'other2'), com, plat, tc, back, cn, cs, perr) = 0 | pos('overlaps', perr) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Expected ownership overlap rejection at packaging'
+    return 1
+  end
+  bad_pkg = qa_common..join_path(root, 'bad.pkg')
+  if package_llama_installer..build_llama_installer(core, plug, bad_pkg, '1.0.0', '', '', 'test', '', '', 1, 0, perr) = 0 | ,
+     pos('exactly one', perr) = 0 | rxfs..pathkind(bad_pkg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Expected mixed signing mode rejection'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 11. Restore previous plugin on partial copy failure */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  if run_manage_sh(core, stage, 'install', 0, no_env, 0, se, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root); return 1
+  end
+  mock_d = qa_common..join_path(root, 'mock')
+  nl = '0a'x
+  ignored = qa_common..write_text_file(qa_common..join_path(mock_d, 'cp'), '#!/bin/sh' || nl || 'case "$*" in *payload/bin/providers/backend*) exit 1;; esac' || nl || 'exec /bin/cp "$@"' || nl)
+  ch_args = .string[]; ch_args[1] = '0755'; ch_args[2] = qa_common..join_path(mock_d, 'cp'); so = ''
+  ignored = qa_common..run_tool_capture('chmod', ch_args, so, se)
+  mock_env = .string[]; mock_env[1] = 'PATH=' || mock_d || ':' || getenv('PATH')
+  if run_manage_sh(core, stage, 'install', 1, mock_env, 0, se, err_msg) <> 0 | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'bin/plugin')) \== 'plugin' | ,
+     qa_common..read_text_file(qa_common..join_path(core, 'bin/providers/backend')) \== 'backend' | ,
+     run_manage_sh(core, stage, 'remove', 0, no_env, 0, se, err_msg) <> 0 | ,
+     check_core_unchanged(core, bn, bs, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'Partial copy rollback scenario failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 12. Reject destination symlink */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  elsewhere = qa_common..join_path(root, 'elsewhere')
+  ignored = qa_common..mkdir_p(elsewhere)
+  ignored = qa_common..create_symlink(elsewhere, qa_common..join_path(core, 'bin/providers'))
+  e_entries = .string[]
+  if run_manage_sh(core, stage, 'install', 1, no_env, 0, se, err_msg) <> 0 | rxfs..listdir(elsewhere, e_entries) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'Destination symlink rejection failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  /* 13. Discover one root and reject ambiguous locations */
+  if setup_installer_fixture(tmp_base, repo_root, root, core, plug, stage, bn, bs, err_msg) <> 0 then return 1
+  disc_env = .string[]; disc_env[1] = 'CREXX_HOME=' || core; disc_env[2] = 'REXX_HOME=' || core
+  if run_manage_sh(core, stage, 'check', 0, disc_env, 1, se, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root); return 1
+  end
+  other_core = qa_common..join_path(root, 'other core')
+  ignored = release_consumer..copy_tree_verbatim(core, other_core, err_msg)
+  disc_env[2] = 'REXX_HOME=' || other_core
+  if run_manage_sh(core, stage, 'check', 1, disc_env, 1, se, err_msg) <> 0 | pos('No unique', se) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Ambiguous root discovery rejection failed'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+
+  say 'PASS: macOS llama installer controls (13 scenarios)'
+  return 0
+
+main: procedure = .int
+  err = ''
+  if run_llama_installer_tests(err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

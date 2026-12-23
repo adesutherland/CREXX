@@ -11,7 +11,7 @@ endmacro()
 crexx_developer_test_runtime()
 if(BUILD_TESTING AND NOT CREXX_NODE)
     message(STATUS
-        "Node.js was not found. The shared CTest fixture check and legacy "
-        "test harnesses still need Node.js. Install it and reconfigure "
-        "before running those tests. See docs/qa-bootstrap.md.")
+        "Node.js was not found. Shared CTest fixture, build, packaging, and QA "
+        "contract checks run in pure Rexx; only unmigrated component test "
+        "harnesses still use Node.js. See docs/qa-bootstrap.md.")
 endif()

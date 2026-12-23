@@ -7,7 +7,7 @@
  * Zero Certified Exit (`rxcexits`), Node.js, Python, or shell dependency.
  */
 options levelb
-namespace qa_common expose write_stderr to_slash to_native_path is_windows_path strip_trailing_slash join_path base_name dir_name stem_name norm_path physical_dir_path rel_path is_subpath mkdir_p copy_file_excl copy_file_overwrite remove_tree_verified list_tree_files detect_local_profile default_ctest_jobs default_build_jobs run_tool_capture run_tool_capture_lines run_tool_inherit run_tool_stdin read_text_file read_lines_file write_text_file split_lines split_nul sort_strings array_contains bsearch_contains json_get_string
+namespace qa_common expose write_stderr to_slash to_native_path is_windows_path strip_trailing_slash join_path base_name dir_name stem_name norm_path physical_dir_path rel_path is_subpath mkdir_p copy_file_excl copy_file_overwrite file_size unlink_any read_symlink create_symlink remove_tree_verified list_tree_files detect_local_profile default_ctest_jobs default_build_jobs run_tool_capture run_tool_capture_lines run_tool_inherit run_tool_stdin read_text_file read_lines_file write_text_file split_lines split_nul sort_strings array_contains bsearch_contains json_get_string
 import rxfnsb
 import rxjson
 import _rxsysb
@@ -214,11 +214,95 @@ copy_file_overwrite: procedure = .int
   arg src = .string, dst = .string
   if rxfs..pathkind(src) <> 1 then return -4
   if mkdir_p(dir_name(dst)) <> 0 then return -8
-  if rxfs..pathkind(dst) = 1 then do
-    drc = rxfs..delete(dst)
+  if rxfs..pathkind(dst) <> 0 then do
+    drc = unlink_any(dst)
     if drc <> 0 then return drc
   end
   return rxfs..copy(src, dst)
+
+file_size: procedure = .int
+  arg fname = .string
+  if rxfs..pathkind(fname) <> 1 then return -1
+  fileid = 0
+  mode = "rb"
+  eof = 0
+  chunk_size = 262144
+  chunk = '' as .binary
+  chunk_length = 0
+  total = 0
+  read_error = 0
+  close_status = 0
+  assembler fopen fileid,fname,mode
+  if fileid = 0 then return -1
+  do while eof = 0
+    assembler freadb chunk,fileid,chunk_size
+    chunk_length = 0
+    assembler blen chunk_length,chunk
+    if chunk_length > 0 then total = total + chunk_length
+    read_error = 0
+    assembler ferror read_error,fileid
+    if read_error <> 0 then do
+      assembler fclose close_status,fileid
+      return -1
+    end
+    assembler feof eof,fileid
+    if chunk_length = 0 & eof = 0 then do
+      assembler fclose close_status,fileid
+      return -1
+    end
+  end
+  assembler fclose close_status,fileid
+  if close_status <> 0 then return -1
+  return total
+
+unlink_any: procedure = .int
+  arg target_path = .string
+  kind = rxfs..pathkind(target_path)
+  if kind = 0 then return 0
+  drc = -4
+  cargs = .string[]
+  cout = ''; cerr = ''; crc = 0
+  if kind = 1 then do
+    drc = rxfs..delete(target_path)
+    if drc = 0 | rxfs..pathkind(target_path) = 0 then return 0
+  end
+  cargs[1] = '-E'
+  cargs[2] = 'rm'
+  cargs[3] = '-f'
+  cargs[4] = target_path
+  crc = run_tool_capture('cmake', cargs, cout, cerr)
+  if rxfs..pathkind(target_path) = 0 then return 0
+  if rxfs..windows() = 1 & rxfs..pathkind(target_path) = -1 then do
+    drc = rxfs..rmdir(target_path)
+    if rxfs..pathkind(target_path) = 0 then return 0
+  end
+  if crc <> 0 then return -8
+  return -8
+
+read_symlink: procedure = .string
+  arg link_path = .string
+  if rxfs..windows() = 1 then return ''
+  if rxfs..pathkind(link_path) <> -1 then return ''
+  rargs = .string[]
+  rargs[1] = link_path
+  rout = ''; rerr = ''; rc = 1
+  if rxfs..isfile('/usr/bin/readlink') = 1 then rc = run_tool_capture('/usr/bin/readlink', rargs, rout, rerr)
+  else rc = run_tool_capture('readlink', rargs, rout, rerr)
+  if rc <> 0 then return ''
+  if right(rout, 2) == '0d0a'x then return left(rout, length(rout) - 2)
+  if right(rout, 1) == '0a'x | right(rout, 1) == '0d'x then return left(rout, length(rout) - 1)
+  return rout
+
+create_symlink: procedure = .int
+  arg target_str = .string, link_path = .string
+  if mkdir_p(dir_name(link_path)) <> 0 then return -8
+  cargs = .string[]
+  cargs[1] = '-E'
+  cargs[2] = 'create_symlink'
+  cargs[3] = target_str
+  cargs[4] = link_path
+  cout = ''; cerr = ''
+  return run_tool_capture('cmake', cargs, cout, cerr)
 
 /* Recursively remove a verified task-created or managed directory without
  * invoking shell rm -rf or following directory symlinks (AGENTS.md). */
@@ -236,7 +320,7 @@ remove_tree_verified: procedure = .int
   end
   kind = rxfs..pathkind(target_dir)
   if kind = 0 then return 0
-  if kind = 1 | kind = -1 then return rxfs..delete(target_dir)
+  if kind = 1 | kind = -1 then return unlink_any(target_dir)
   if kind <> 2 then return -8
 
   entries = .string[]
@@ -255,7 +339,7 @@ remove_tree_verified: procedure = .int
       if crc <> 0 then return crc
     end
     else if ckind <> 0 then do
-      drc = rxfs..delete(child)
+      drc = unlink_any(child)
       if drc <> 0 then return drc
     end
   end

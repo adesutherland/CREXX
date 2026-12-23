@@ -47,16 +47,10 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - name: Resolve native Node for the MinGW shell
-        if: inputs.profile == 'windows-mingw'
-        shell: bash
-        run: node -p "'NODE_EXE=' + process.execPath" >> "$GITHUB_ENV"
       - name: Check package transitions and evidence markers
         if: inputs.profile == 'linux-x86_64'
-        run: node --test scripts/tests/test_qa_generations.cjs scripts/tests/test_qa_seed.cjs
+        shell: bash
+        run: bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
       - name: Restore independently authenticated research inputs
         if: ${{ !inputs.fresh && !inputs.bootstrap }}
         id: restore

@@ -1,0 +1,517 @@
+/*
+ * Pure Level B Rexx post-signing optional plugin installer packager for
+ * Windows NSIS and macOS pkgbuild (`scripts/package-llama-installer.cjs`).
+ */
+options levelb
+namespace package_llama_installer expose prepare_llama_installer verify_payload_signatures build_llama_installer
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import llama_package
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+is_valid_pkg_version: procedure = .int
+  arg v = .string
+  if v == '' then return 0
+  if verify(v, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.+~-') <> 0 then return 0
+  return 1
+
+format_sorted_file_map_json: procedure = .string
+  arg expose keys = .string[], expose shas = .string[], indent_str = .string
+  pairs = .string[]
+  i = .int
+  do i = 1 to keys[0]
+    pairs[i] = keys[i] || '00'x || shas[i]
+  end
+  call qa_common..sort_strings pairs
+  if pairs[0] = 0 then return '{}'
+  nl = '0a'x
+  out = '{' || nl
+  zp = 0; k = ''; v = ''
+  do i = 1 to pairs[0]
+    zp = pos('00'x, pairs[i])
+    k = left(pairs[i], zp - 1)
+    v = substr(pairs[i], zp + 1)
+    if i > 1 then out = out || ',' || nl
+    out = out || indent_str || '  ' || qa_plan..json_quote_ecma(k) || ': ' || qa_plan..json_quote_ecma(v)
+  end
+  return out || nl || indent_str || '}'
+
+format_sha256_sum_lines: procedure = .string
+  arg expose keys = .string[], expose shas = .string[]
+  pairs = .string[]
+  i = .int
+  do i = 1 to keys[0]
+    pairs[i] = keys[i] || '00'x || shas[i]
+  end
+  call qa_common..sort_strings pairs
+  nl = '0a'x
+  out = ''
+  zp = 0; k = ''; v = ''
+  do i = 1 to pairs[0]
+    zp = pos('00'x, pairs[i])
+    k = left(pairs[i], zp - 1)
+    v = substr(pairs[i], zp + 1)
+    out = out || v || '  ' || k || nl
+  end
+  return out
+
+prepare_llama_installer: procedure = .int
+  arg core_dir = .string, plugin_dir = .string, work_dir = .string, ,
+      expose out_commit = .string, expose out_platform = .string, expose out_toolchain = .string, expose out_backend = .string, ,
+      expose out_core_names = .string[], expose out_core_shas = .string[], ,
+      expose err_msg = .string
+  out_commit = ''; out_platform = ''; out_toolchain = ''; out_backend = ''
+  call arraydrop out_core_names; call arraydrop out_core_shas
+  err_msg = ''
+
+  bdoc = .rxjson..jsondocument('{}'); b_names = .string[]; b_shas = .string[]
+  adoc = .rxjson..jsondocument('{}'); a_names = .string[]; a_shas = .string[]
+  if llama_package..verify_package_manifest(core_dir, 'core-package.json', bdoc, b_names, b_shas, err_msg) <> 0 then return 1
+  if llama_package..verify_package_manifest(plugin_dir, 'llama-package.json', adoc, a_names, a_shas, err_msg) <> 0 then return 1
+
+  if bdoc.get('component') \== 'core' | bdoc.node_type(bdoc.find('llama_enabled')) \== 'boolean' | ,
+     bdoc.node_get(bdoc.find('llama_enabled')) \== 'false' then do
+    err_msg = 'Expected a llama-free core'
+    return 1
+  end
+  if adoc.get('component') \== 'llama.rexx' then do
+    err_msg = 'Expected llama.rexx plugin component'
+    return 1
+  end
+
+  out_commit = adoc.get('commit')
+  out_platform = adoc.get('platform')
+  out_toolchain = adoc.get('toolchain')
+  out_backend = adoc.get('backend')
+  if out_commit == '' | out_commit \== bdoc.get('commit') then do; err_msg = 'Core/plugin identity mismatch: commit'; return 1; end
+  if out_platform == '' | out_platform \== bdoc.get('platform') then do; err_msg = 'Core/plugin identity mismatch: platform'; return 1; end
+  if out_toolchain == '' | out_toolchain \== bdoc.get('toolchain') then do; err_msg = 'Core/plugin identity mismatch: toolchain'; return 1; end
+
+  combo = out_platform || '-' || out_backend
+  if combo \== 'windows-x64-vulkan' & combo \== 'windows-x64-cuda' & ,
+     combo \== 'macos-arm64-metal' & combo \== 'macos-x86_64-cpu' then do
+    err_msg = 'Unsupported plugin installer platform/backend: ' || combo
+    return 1
+  end
+
+  i = .int
+  do i = 1 to b_names[0]
+    out_core_names[i] = b_names[i]
+    out_core_shas[i] = b_shas[i]
+  end
+  call arrayappend out_core_names, 'core-package.json'
+  call arrayappend out_core_shas, release_archive..digest(qa_common..join_path(core_dir, 'core-package.json'))
+
+  p_names = .string[]; p_shas = .string[]
+  do i = 1 to a_names[0]
+    p_names[i] = a_names[i]
+    p_shas[i] = a_shas[i]
+  end
+  call arrayappend p_names, 'llama-package.json'
+  call arrayappend p_shas, release_archive..digest(qa_common..join_path(plugin_dir, 'llama-package.json'))
+
+  owned_low = .string[]
+  do i = 1 to out_core_names[0]
+    owned_low[i] = lower(out_core_names[i])
+  end
+  call qa_common..sort_strings owned_low
+
+  declared = .string[]
+  do i = 1 to p_names[0]
+    if qa_common..bsearch_contains(owned_low, lower(p_names[i])) = 1 then do
+      err_msg = 'Plugin overlaps a core file'
+      return 1
+    end
+    if length(p_names[i]) >= 5 & lower(right(p_names[i], 5)) == '.gguf' then do
+      err_msg = 'Model weights in plugin'
+      return 1
+    end
+    declared[i] = p_names[i]
+  end
+  call qa_common..sort_strings declared
+
+  disk_files = .string[]
+  if release_archive..list_archive_files(plugin_dir, disk_files, err_msg) <> 0 then return 1
+  if disk_files[0] <> declared[0] then do
+    err_msg = 'Unlisted files in plugin payload'
+    return 1
+  end
+  do i = 1 to declared[0]
+    if disk_files[i] \== declared[i] then do
+      err_msg = 'Unlisted files in plugin payload'
+      return 1
+    end
+    if qa_common..copy_file_overwrite(qa_common..join_path(plugin_dir, declared[i]), qa_common..join_path(qa_common..join_path(work_dir, 'payload'), declared[i])) <> 0 then do
+      err_msg = 'Failed staging plugin payload file ' || declared[i]
+      return 1
+    end
+  end
+
+  nl = '0a'x
+  inst_json = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(out_commit) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(out_platform) || ',' || nl || ,
+    '  "toolchain": ' || qa_plan..json_quote_ecma(out_toolchain) || ',' || nl || ,
+    '  "backend": ' || qa_plan..json_quote_ecma(out_backend) || ',' || nl || ,
+    '  "core_files": ' || format_sorted_file_map_json(out_core_names, out_core_shas, '  ') || ',' || nl || ,
+    '  "plugin_files": ' || format_sorted_file_map_json(p_names, p_shas, '  ') || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'installer.json'), inst_json) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(work_dir, 'core.sha256'), format_sha256_sum_lines(out_core_names, out_core_shas)) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(work_dir, 'plugin.sha256'), format_sha256_sum_lines(p_names, p_shas)) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(work_dir, 'backend'), out_backend || nl) <> 0 then do
+    err_msg = 'Failed writing installer staging metadata'
+    return 1
+  end
+  return 0
+
+read_first_4_bytes: procedure = .binary
+  arg fname = .string
+  fileid = 0
+  mode = 'rb'
+  take_len = 4
+  chunk = '' as .binary
+  close_rc = 0
+  assembler fopen fileid,fname,mode
+  if fileid = 0 then return chunk
+  assembler freadb chunk,fileid,take_len
+  assembler fclose close_rc,fileid
+  return chunk
+
+is_macho_magic_hex: procedure = .int
+  arg h = .string
+  low = lower(h)
+  if low == 'cffaedfe' | low == 'cefaedfe' | low == 'feedfacf' | ,
+     low == 'feedface' | low == 'cafebabe' | low == 'bebafeca' then return 1
+  return 0
+
+verify_payload_signatures: procedure = .int
+  arg root_dir = .string, is_win = .int, expose err_msg = .string
+  err_msg = ''
+  flist = .string[]
+  if release_archive..list_archive_files(root_dir, flist, err_msg) <> 0 then return 1
+  i = .int
+  fp = ''; hdr = '' as .binary; bl = 0; vargs = .string[]; so = ''; se = ''
+  hex4 = ''
+  do i = 1 to flist[0]
+    fp = qa_common..join_path(root_dir, flist[i])
+    if rxfs..pathkind(fp) = -1 then iterate
+    hdr = read_first_4_bytes(fp)
+    bl = binlength(hdr)
+    if is_win = 1 & bl >= 2 then do
+      if (binsubstr(hdr, 1, 2) as .string) == 'MZ' then do
+        call arraydrop vargs
+        vargs[1] = 'verify'; vargs[2] = '-in'; vargs[3] = fp
+        if qa_common..run_tool_capture('osslsigncode', vargs, so, se) <> 0 then do
+          err_msg = 'Authenticode verification failed for ' || fp || ': ' || strip(se || ' ' || so)
+          return 1
+        end
+      end
+    end
+    else if is_win = 0 & bl = 4 then do
+      hex4 = lower(c2x(hdr as .string))
+      if is_macho_magic_hex(hex4) = 1 then do
+        call arraydrop vargs
+        vargs[1] = '--verify'; vargs[2] = '--strict'; vargs[3] = '-R'; vargs[4] = '=anchor apple generic'; vargs[5] = fp
+        if qa_common..run_tool_capture('codesign', vargs, so, se) <> 0 then do
+          err_msg = 'codesign verification failed for ' || fp || ': ' || strip(se || ' ' || so)
+          return 1
+        end
+      end
+    end
+  end
+  return 0
+
+find_sha_for_key: procedure = .string
+  arg expose keys = .string[], expose shas = .string[], want_key = .string
+  i = .int
+  do i = 1 to keys[0]
+    if keys[i] == want_key then return shas[i]
+  end
+  return ''
+
+stage_windows_manager: procedure = .int
+  arg manager_dir = .string, expected_commit = .string, ,
+      expose core_names = .string[], expose core_shas = .string[], work_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if manager_dir == '' then do
+    err_msg = 'Windows requires --manager'
+    return 1
+  end
+  mdoc = .rxjson..jsondocument('{}'); m_names = .string[]; m_shas = .string[]
+  if llama_package..verify_package_manifest(manager_dir, 'manager.json', mdoc, m_names, m_shas, err_msg) <> 0 then return 1
+  if mdoc.node_type(mdoc.find('schema')) \== 'number' | mdoc.node_get(mdoc.find('schema')) \== '1' | ,
+     mdoc.get('core_commit') \== expected_commit then do
+    err_msg = 'Manager/core identity mismatch'
+    return 1
+  end
+  if qa_common..array_contains(m_names, 'bin/crexx-llama.exe') <> 1 then do
+    err_msg = 'Windows native cREXX manager is missing'
+    return 1
+  end
+
+  all_expected = .string[]
+  i = .int
+  do i = 1 to m_names[0]
+    call arrayappend all_expected, m_names[i]
+  end
+
+  bnode = mdoc.find('bootstrap_files')
+  bkids = .int[]; bcnt = 0; bnm = ''; bsha = ''; ignored = 0
+  if bnode > 0 & mdoc.node_type(bnode) == 'object' then do
+    bcnt = mdoc.children(bnode, bkids)
+    do i = 1 to bcnt
+      bnm = mdoc.node_name(bkids[i])
+      bsha = ''
+      ignored = mdoc.node_string(bkids[i], bsha)
+      if qa_common..array_contains(m_names, bnm) = 1 | find_sha_for_key(core_names, core_shas, bnm) \== bsha then do
+        err_msg = 'Manager bootstrap does not match core: ' || bnm
+        return 1
+      end
+      if llama_package..checked_package_file(manager_dir, bnm, bsha, err_msg) <> 0 then return 1
+      call arrayappend all_expected, bnm
+    end
+  end
+  call arrayappend all_expected, 'manager.json'
+  call qa_common..sort_strings all_expected
+
+  disk_files = .string[]
+  if release_archive..list_archive_files(manager_dir, disk_files, err_msg) <> 0 then return 1
+  if disk_files[0] <> all_expected[0] then do
+    err_msg = 'Unexpected files in manager directory'
+    return 1
+  end
+  do i = 1 to all_expected[0]
+    if disk_files[i] \== all_expected[i] then do
+      err_msg = 'Unexpected files in manager directory'
+      return 1
+    end
+  end
+  return release_consumer..copy_tree_deref(manager_dir, qa_common..join_path(work_dir, 'tool'), err_msg)
+
+build_llama_installer: procedure = .int
+  arg core_dir = .string, plugin_dir = .string, output_in = .string, version_in = .string, ,
+      manager_dir = .string, makensis_in = .string, sign_identity = .string, sign_helper = .string, ,
+      keychain = .string, unsigned_qa = .int, prepare_only = .int, expose err_msg = .string
+  err_msg = ''
+  if core_dir == '' | plugin_dir == '' | output_in == '' then do
+    err_msg = 'Missing --core, --plugin, or --output'
+    return 1
+  end
+  version = version_in
+  if version == '' then version = '1.0.0'
+  if is_valid_pkg_version(version) <> 1 then do
+    err_msg = 'Invalid package version'
+    return 1
+  end
+  makensis_bin = makensis_in
+  if makensis_bin == '' then makensis_bin = 'makensis'
+
+  choices = 0
+  if sign_identity \== '' then choices = choices + 1
+  if sign_helper \== '' then choices = choices + 1
+  if unsigned_qa = 1 then choices = choices + 1
+  if choices <> 1 & (prepare_only = 0 | choices <> 0) then do
+    err_msg = 'Choose exactly one of --unsigned-qa, --sign-identity or --sign-helper'
+    return 1
+  end
+
+  output_abs = qa_common..norm_path(rxfs..abspath(output_in))
+  resources = qa_common..join_path(resolve_repo_root(), 'packaging/llama')
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'crexx-llama-installer-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create llama installer staging directory ' || work
+    return 1
+  end
+
+  com = ''; plat = ''; tc = ''; backend = ''
+  core_names = .string[]; core_shas = .string[]
+  ignored_rm = 0
+  if prepare_llama_installer(core_dir, plugin_dir, work, com, plat, tc, backend, core_names, core_shas, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+
+  is_win = (left(plat, 8) == 'windows-')
+  if is_win = 1 then do
+    if stage_windows_manager(manager_dir, com, core_names, core_shas, work, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+  end
+  else do
+    if qa_common..copy_file_overwrite(qa_common..join_path(resources, 'manage.sh'), qa_common..join_path(work, 'manage.sh')) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Failed staging packaging/llama/manage.sh'
+      return 1
+    end
+  end
+
+  if prepare_only = 1 then do
+    if rxfs..pathkind(output_abs) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'prepare-only destination already exists: ' || output_abs
+      return 1
+    end
+    if release_consumer..copy_tree_verbatim(work, output_abs, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 0
+  end
+
+  if unsigned_qa = 0 then do
+    if (is_win = 1 & sign_helper == '') | (is_win = 0 & sign_identity == '') then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Signing method does not match target'
+      return 1
+    end
+    if verify_payload_signatures(core_dir, is_win, err_msg) <> 0 | ,
+       verify_payload_signatures(plugin_dir, is_win, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    if is_win = 1 then do
+      if verify_payload_signatures(manager_dir, 1, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        return 1
+      end
+    end
+  end
+
+  if qa_common..mkdir_p(qa_common..dir_name(output_abs)) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Cannot create installer output directory'
+    return 1
+  end
+
+  fpref = '-'
+  if rxfs..windows() = 1 then fpref = '/'
+  cargs = .string[]; so = ''; se = ''; helper_abs = ''
+  ch_args = .string[]
+  if is_win = 1 then do
+    cargs[1] = fpref || 'V2'
+    cargs[2] = fpref || 'DLLAMA_STAGE=' || qa_common..to_native_path(work)
+    cargs[3] = fpref || 'DLLAMA_OUT=' || qa_common..to_native_path(output_abs)
+    cargs[4] = fpref || 'DLLAMA_BACKEND=' || backend
+    cargs[5] = fpref || 'DLLAMA_VERSION=' || version
+    if sign_helper \== '' then do
+      helper_abs = qa_common..norm_path(rxfs..abspath(sign_helper))
+      cargs[6] = fpref || 'DCREXX_SIGN_HELPER=' || helper_abs
+      cargs[7] = fpref || 'DCREXX_SIGNED_PLUGIN_DIR=' || qa_common..to_native_path(qa_common..join_path(work, 'signed-nsis-plugins'))
+      cargs[8] = qa_common..to_native_path(qa_common..join_path(resources, 'llama.nsi'))
+    end
+    else do
+      cargs[6] = qa_common..to_native_path(qa_common..join_path(resources, 'llama.nsi'))
+    end
+    if qa_common..run_tool_capture(makensis_bin, cargs, so, se) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'makensis failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+    if sign_helper \== '' then do
+      call arraydrop cargs
+      cargs[1] = output_abs
+      if qa_common..run_tool_capture(helper_abs, cargs, so, se) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'sign-helper failed on output setup: ' || strip(se || ' ' || so)
+        return 1
+      end
+    end
+  end
+  else do
+    if qa_common..copy_file_overwrite(qa_common..join_path(resources, 'preinstall'), qa_common..join_path(work, 'preinstall')) <> 0 | ,
+       qa_common..copy_file_overwrite(qa_common..join_path(resources, 'postinstall'), qa_common..join_path(work, 'postinstall')) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Failed staging macOS preinstall/postinstall scripts'
+      return 1
+    end
+    ch_args[1] = '0755'; ch_args[2] = qa_common..join_path(work, 'preinstall'); ch_args[3] = qa_common..join_path(work, 'postinstall')
+    if qa_common..run_tool_capture('chmod', ch_args, so, se) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'chmod failed on macOS installer scripts'
+      return 1
+    end
+    cargs[1] = '--nopayload'
+    cargs[2] = '--scripts'; cargs[3] = work
+    cargs[4] = '--identifier'; cargs[5] = 'org.crexx.llama.' || plat || '.' || backend
+    cargs[6] = '--version'; cargs[7] = version
+    cargs[8] = '--install-location'; cargs[9] = '/'
+    if sign_identity \== '' then do
+      cargs[10] = '--sign'; cargs[11] = sign_identity
+      cargs[12] = '--timestamp'
+      if keychain \== '' then do
+        cargs[13] = '--keychain'; cargs[14] = keychain; cargs[15] = output_abs
+      end
+      else do
+        cargs[13] = output_abs
+      end
+    end
+    else do
+      cargs[10] = output_abs
+    end
+    if qa_common..run_tool_capture('pkgbuild', cargs, so, se) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'pkgbuild failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  say 'Packaged optional plugin installer: ' || output_abs
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  core_d = ''; plug_d = ''; out_p = ''; ver = ''; mgr_d = ''; nsis = ''
+  sign_id = ''; sign_hlp = ''; kc = ''; unsigned = 0; prep_only = 0
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--core' & i < argv[0] then do; core_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--plugin' & i < argv[0] then do; plug_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output' & i < argv[0] then do; out_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--version' & i < argv[0] then do; ver = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--manager' & i < argv[0] then do; mgr_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--makensis' & i < argv[0] then do; nsis = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--sign-identity' & i < argv[0] then do; sign_id = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--sign-helper' & i < argv[0] then do; sign_hlp = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--keychain' & i < argv[0] then do; kc = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--unsigned-qa' then do; unsigned = 1; i = i + 1; iterate; end
+    if a == '--prepare-only' then do; prep_only = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if core_d == '' then do; call qa_common..write_stderr 'Missing --core'; return 1; end
+  if plug_d == '' then do; call qa_common..write_stderr 'Missing --plugin'; return 1; end
+  if out_p == '' then do; call qa_common..write_stderr 'Missing --output'; return 1; end
+
+  err = ''
+  if build_llama_installer(core_d, plug_d, out_p, ver, mgr_d, nsis, sign_id, sign_hlp, kc, unsigned, prep_only, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

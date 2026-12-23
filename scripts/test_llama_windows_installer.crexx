@@ -1,0 +1,350 @@
+/*
+ * Pure Level B Rexx disposable Windows NSIS installer, Authenticode signature,
+ * `crexx-llama.exe` backend switcher, and registry cleanup lifecycle check
+ * (`scripts/test-llama-windows-installer.cjs`).
+ */
+options levelb
+namespace test_llama_windows_installer expose verify_windows_authenticode run_windows_installer_lifecycle
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import release_archive
+import release_consumer
+import llama_package
+import package_llama_installer
+import test_llama_installed
+
+resolve_temp_dir_raw: procedure = .string
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  return 'C:/Temp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+run_powershell_clean: procedure = .int
+  arg ps_script = .string, expose extra_env_kv = .string[], expose out_stdout = .string, expose err_msg = .string
+  out_stdout = ''
+  err_msg = ''
+  cmake_exe = release_consumer..resolve_cmake_bin()
+  eargs = .string[]
+  ec = 0
+  ec = ec + 1; eargs[ec] = '-E'; ec = ec + 1; eargs[ec] = 'env'
+  ec = ec + 1; eargs[ec] = '--unset=PSModulePath'
+  ec = ec + 1; eargs[ec] = '--unset=PSMODULEPATH'
+  ec = ec + 1; eargs[ec] = '--unset=psmodulepath'
+  i = .int
+  do i = 1 to extra_env_kv[0]
+    ec = ec + 1; eargs[ec] = extra_env_kv[i]
+  end
+  ec = ec + 1; eargs[ec] = '--'
+  ec = ec + 1; eargs[ec] = 'powershell.exe'
+  ec = ec + 1; eargs[ec] = '-NoProfile'
+  ec = ec + 1; eargs[ec] = '-NonInteractive'
+  ec = ec + 1; eargs[ec] = '-Command'
+  ec = ec + 1; eargs[ec] = '$ErrorActionPreference = "Stop"; ' || ps_script
+
+  se = ''
+  if qa_common..run_tool_capture(cmake_exe, eargs, out_stdout, se) <> 0 then do
+    err_msg = 'powershell.exe failed: ' || strip(se || ' ' || out_stdout)
+    return 1
+  end
+  return 0
+
+harvest_installer_logs: procedure = .void
+  tmp_d = resolve_temp_dir_raw()
+  rtemp = strip(getenv('RUNNER_TEMP'))
+  entries = .string[]
+  cnt = rxfs..listdir(tmp_d, entries)
+  i = .int; nm = ''; fp = ''; ignored = 0
+  do i = 1 to cnt
+    nm = entries[i]
+    if left(nm, 12) == 'crexx-llama-' & right(nm, 14) == '-installer.log' then do
+      fp = qa_common..join_path(tmp_d, nm)
+      say qa_common..read_text_file(fp)
+      if rtemp \== '' then do
+        ignored = qa_common..copy_file_overwrite(fp, qa_common..join_path(qa_common..join_path(rtemp, 'proof'), nm))
+      end
+    end
+  end
+  return
+
+run_nsis_setup: procedure = .int
+  arg exe_path = .string, dest_dir = .string, expose err_msg = .string
+  err_msg = ''
+  setup_args = '/S'
+  if dest_dir \== '' then setup_args = '/S /D=' || qa_common..to_native_path(dest_dir)
+  kv = .string[]
+  kv[1] = 'LLAMA_QA_SETUP=' || qa_common..to_native_path(exe_path)
+  kv[2] = 'LLAMA_QA_SETUP_ARGS=' || setup_args
+  ps_out = ''
+  rc = run_powershell_clean('$p = Start-Process -FilePath $env:LLAMA_QA_SETUP -ArgumentList $env:LLAMA_QA_SETUP_ARGS -Wait -PassThru; exit $p.ExitCode', kv, ps_out, err_msg)
+  call harvest_installer_logs
+  return rc
+
+read_machine_environment: procedure = .int
+  arg expose out_snap = .string, expose err_msg = .string
+  out_snap = ''
+  err_msg = ''
+  nl = '0a'x
+  ps = "$k=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')" || nl || ,
+       "foreach ($name in 'Path','CREXX_HOME','REXX_HOME') {" || nl || ,
+       "if ($k.GetValueNames() -contains $name) { $k.GetValueKind($name); $k.GetValue($name,$null,'DoNotExpandEnvironmentNames') } else { 'missing' } }"
+  kv = .string[]
+  return run_powershell_clean(ps, kv, out_snap, err_msg)
+
+verify_windows_authenticode: procedure = .int
+  arg root_dir = .string, expose err_msg = .string
+  err_msg = ''
+  ps = 'Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; ' || ,
+       'Get-ChildItem -LiteralPath $env:LLAMA_SIGNED_ROOT -Recurse -File | ' || ,
+       'Where-Object { $_.Extension -in ".exe", ".dll", ".rxplugin" } | ForEach-Object { ' || ,
+       '$sig = Get-AuthenticodeSignature -LiteralPath $_.FullName; ' || ,
+       'if ($sig.Status -ne "Valid") { throw "Invalid signature: $($_.FullName): $($sig.Status)" }; ' || ,
+       'Write-Output "Verified $($_.FullName)" }'
+  kv = .string[]
+  kv[1] = 'LLAMA_SIGNED_ROOT=' || qa_common..to_native_path(root_dir)
+  ps_out = ''
+  if run_powershell_clean(ps, kv, ps_out, err_msg) <> 0 then return 1
+  say ps_out
+  return 0
+
+find_signed_setup: procedure = .int
+  arg signed_set_path = .string, want_core = .int, want_backend = .string, expose out_file = .string, expose err_msg = .string
+  out_file = ''
+  err_msg = ''
+  sdoc = .rxjson..jsondocument(qa_common..read_text_file(signed_set_path))
+  if sdoc.valid() <> 1 | sdoc.find('files') <= 0 then do
+    err_msg = 'Invalid signed-delivery.json: ' || signed_set_path
+    return 1
+  end
+  fkids = .int[]; fcnt = sdoc.children(sdoc.find('files'), fkids)
+  matches = .string[]
+  i = .int; nm = ''; suffix = '-' || want_backend || '-signed-setup.exe'
+  do i = 1 to fcnt
+    nm = sdoc.node_name(fkids[i])
+    if want_core = 1 then do
+      if left(nm, 6) == 'CREXX-' & right(nm, 10) == '-setup.exe' then call arrayappend matches, nm
+    end
+    else do
+      if length(nm) > length(suffix) & right(nm, length(suffix)) == suffix then call arrayappend matches, nm
+    end
+  end
+  if matches[0] <> 1 then do
+    err_msg = 'Expected exactly one matching signed setup in ' || signed_set_path
+    return 1
+  end
+  out_file = qa_common..join_path(qa_common..dir_name(signed_set_path), matches[1])
+  return 0
+
+run_manager_use_clean: procedure = .int
+  arg mgr_exe = .string, backend = .string, expose err_msg = .string
+  err_msg = ''
+  win_p = ''
+  if release_consumer..windows_restricted_path('', win_p, err_msg) <> 0 then return 1
+  cmake_exe = release_consumer..resolve_cmake_bin()
+  eargs = .string[]
+  eargs[1] = '-E'; eargs[2] = 'env'
+  eargs[3] = '--unset=CREXX_HOME'; eargs[4] = '--unset=DYLD_LIBRARY_PATH'
+  eargs[5] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'; eargs[6] = '--unset=LD_LIBRARY_PATH'
+  eargs[7] = '--unset=GGML_BACKEND_PATH'; eargs[8] = '--unset=CREXX_PROVIDER_PATH'
+  eargs[9] = '--unset=CREXX_LLAMA_GLUE_PROBES'
+  eargs[10] = 'PATH=' || win_p
+  eargs[11] = '--'; eargs[12] = qa_common..to_native_path(mgr_exe); eargs[13] = 'use'; eargs[14] = backend
+  so = ''; se = ''
+  if qa_common..run_tool_capture(cmake_exe, eargs, so, se) <> 0 then do
+    err_msg = 'crexx-llama.exe use ' || backend || ' failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  return 0
+
+run_windows_installer_lifecycle: procedure = .int
+  arg work_in = .string, makensis_bin = .string, version_in = .string, signed_set_in = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..windows() <> 1 | strip(getenv('GITHUB_ACTIONS')) \== 'true' then do
+    err_msg = 'Disposable Windows runner only'
+    return 1
+  end
+  work = qa_common..norm_path(rxfs..abspath(work_in))
+  core = qa_common..join_path(work, 'core/CREXX-windows-x64')
+  installed = qa_common..join_path(work, 'cREXX installed with spaces')
+  mgr_exe = qa_common..join_path(installed, 'bin/crexx-llama.exe')
+
+  before_env = ''
+  if read_machine_environment(before_env, err_msg) <> 0 then return 1
+  if rxfs..pathkind(installed) <> 0 then do
+    err_msg = 'QA prefix already exists'
+    return 1
+  end
+
+  signed_set = ''
+  if signed_set_in \== '' then signed_set = qa_common..norm_path(rxfs..abspath(signed_set_in))
+  core_setup = qa_common..join_path(work, 'core-qa-setup.exe')
+  cargs = .string[]; so = ''; se = ''
+  if signed_set \== '' then do
+    if verify_windows_authenticode(qa_common..dir_name(signed_set), err_msg) <> 0 | ,
+       find_signed_setup(signed_set, 1, '', core_setup, err_msg) <> 0 then return 1
+  end
+  else do
+    cargs[1] = '/V2'
+    cargs[2] = '/DCREXX_PAYLOAD_DIR=' || qa_common..to_native_path(core)
+    cargs[3] = '/DCREXX_OUTFILE=' || qa_common..to_native_path(core_setup)
+    cargs[4] = qa_common..to_native_path(qa_common..join_path(resolve_repo_root(), 'packaging/windows/crexx.nsi'))
+    if qa_common..run_tool_capture(makensis_bin, cargs, so, se) <> 0 then do
+      err_msg = 'Core NSIS build failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+
+  if run_nsis_setup(core_setup, installed, err_msg) <> 0 then return 1
+  if rxfs..isfile(qa_common..join_path(installed, 'core-package.json')) <> 1 then do
+    err_msg = 'Core setup did not install core-package.json'
+    return 1
+  end
+  core_env = ''
+  if read_machine_environment(core_env, err_msg) <> 0 then return 1
+
+  backends = .string[]
+  backends[1] = 'vulkan'
+  if strip(getenv('INCLUDE_CUDA')) == '1' then backends[2] = 'cuda'
+
+  ver_clean = version_in
+  if ver_clean == '' then ver_clean = '1.0.0'
+  if left(ver_clean, 6) == 'crexx-' then ver_clean = substr(ver_clean, 7)
+
+  inst_paths = .string[]
+  i = .int; bk = ''; rdir = ''; rentries = .string[]; rcnt = 0; zips = .string[]; j = .int
+  unp = ''; out_setup = ''
+  do i = 1 to backends[0]
+    bk = backends[i]
+    rdir = qa_common..join_path(qa_common..join_path(work, 'retained'), bk)
+    rcnt = rxfs..listdir(rdir, rentries)
+    call arraydrop zips
+    do j = 1 to rcnt
+      if length(rentries[j]) > 4 & lower(right(rentries[j], 4)) == '.zip' then call arrayappend zips, rentries[j]
+    end
+    if zips[0] <> 1 then do
+      err_msg = 'Expected single retained plugin ZIP in ' || rdir
+      return 1
+    end
+    unp = qa_common..join_path(work, 'plugin-' || bk)
+    if release_archive..extract_zip(qa_common..join_path(rdir, zips[1]), unp, err_msg) <> 0 then return 1
+    if signed_set \== '' then do
+      if find_signed_setup(signed_set, 0, bk, out_setup, err_msg) <> 0 then return 1
+    end
+    else do
+      out_setup = qa_common..join_path(work, 'llama-' || bk || '-qa-setup.exe')
+      if package_llama_installer..build_llama_installer(core, qa_common..join_path(unp, 'CREXX-windows-x64'), out_setup, ver_clean, qa_common..join_path(work, 'manager'), makensis_bin, '', '', '', 1, 0, err_msg) <> 0 then return 1
+    end
+    inst_paths[i] = out_setup
+    if run_nsis_setup(out_setup, '', err_msg) <> 0 then return 1
+    call arraydrop cargs; cargs[1] = 'status'
+    if qa_common..run_tool_capture(mgr_exe, cargs, so, se) <> 0 | pos('Active backend: vulkan', so) = 0 then do
+      err_msg = 'Expected Active backend: vulkan after installing ' || bk
+      return 1
+    end
+  end
+
+  if signed_set \== '' then do
+    if verify_windows_authenticode(installed, err_msg) <> 0 then return 1
+  end
+
+  user_model = qa_common..join_path(installed, 'user-model.gguf')
+  if qa_common..write_text_file(user_model, 'user-owned data') <> 0 then return 1
+  do i = 1 to backends[0]
+    bk = backends[i]
+    if run_manager_use_clean(mgr_exe, bk, err_msg) <> 0 | ,
+       test_llama_installed..check_llama_installed(installed, qa_common..join_path(work, 'proof/consumer-' || bk), err_msg) <> 0 then return 1
+  end
+
+  if run_manager_use_clean(mgr_exe, 'vulkan', err_msg) <> 0 | ,
+     run_nsis_setup(inst_paths[1], installed, err_msg) <> 0 then return 1
+
+  mdoc = .rxjson..jsondocument('{}'); mf_n = .string[]; mf_s = .string[]
+  if llama_package..verify_package_manifest(installed, 'llama-package.json', mdoc, mf_n, mf_s, err_msg) <> 0 then return 1
+
+  store_d = ''
+  do i = backends[0] to 1 by -1
+    store_d = qa_common..join_path(qa_common..join_path(installed, '.llama-backends'), backends[i])
+    if run_nsis_setup(qa_common..join_path(store_d, 'uninstall.exe'), '', err_msg) <> 0 then return 1
+    if rxfs..pathkind(store_d) <> 0 then do
+      err_msg = 'Uninstaller left ' || store_d
+      return 1
+    end
+  end
+
+  if rxfs..pathkind(mgr_exe) <> 0 | rxfs..pathkind(qa_common..join_path(installed, 'bin/rxllama.rxplugin')) <> 0 then do
+    err_msg = 'Manager or rxllama.rxplugin remained after removing all backends'
+    return 1
+  end
+  if qa_common..read_text_file(user_model) \== 'user-owned data' then do
+    err_msg = 'User model data was damaged during backend removal'
+    return 1
+  end
+  now_env = ''
+  if read_machine_environment(now_env, err_msg) <> 0 | now_env \== core_env then do
+    err_msg = 'Machine environment changed after plugin removal'
+    return 1
+  end
+
+  hello_p = qa_common..join_path(work, 'core consumer/hello.crexx')
+  if qa_common..copy_file_overwrite(qa_common..join_path(installed, 'examples/hello.crexx'), hello_p) <> 0 then return 1
+  call arraydrop cargs; cargs[1] = hello_p
+  if qa_common..run_tool_capture(qa_common..join_path(installed, 'bin/crexx.exe'), cargs, so, se) <> 0 | pos('hello CREXX world!', so) = 0 then do
+    err_msg = 'Core consumer failed after plugin removal: ' || strip(se || ' ' || so)
+    return 1
+  end
+  if qa_common..write_text_file(qa_common..join_path(work, 'proof/core-after-removal.log'), so) <> 0 then return 1
+
+  if run_nsis_setup(inst_paths[1], '', err_msg) <> 0 then return 1
+  reg_id = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(qa_common..join_path(installed, '.llama-installer/registration-id')), ''), ''))
+  if run_nsis_setup(qa_common..join_path(installed, 'Uninstall.exe'), '', err_msg) <> 0 then return 1
+  if rxfs..pathkind(installed) <> 0 then do
+    err_msg = 'Core uninstall left ' || installed
+    return 1
+  end
+  if read_machine_environment(now_env, err_msg) <> 0 | now_env \== before_env then do
+    err_msg = 'Core uninstall failed restoring machine environment'
+    return 1
+  end
+
+  kv = .string[]; reg_key = ''; ps_out = ''
+  do i = 1 to backends[0]
+    reg_key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\CREXX.llama.' || reg_id || '.' || backends[i]
+    kv[1] = 'REG_KEY=' || reg_key
+    if run_powershell_clean('$root=[Microsoft.Win32.RegistryKey]::OpenBaseKey("LocalMachine","Registry64"); if ($root.OpenSubKey($env:REG_KEY)) {throw "Stale backend uninstall registration"}', kv, ps_out, err_msg) <> 0 then return 1
+  end
+
+  mode_label = 'unsigned'
+  if signed_set \== '' then mode_label = 'signed'
+  say 'PASS: native Rexx switcher and Windows installer lifecycle ' || mode_label
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  work_d = ''; nsis = ''; ver = ''; signed_s = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--work' & i < argv[0] then do; work_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--makensis' & i < argv[0] then do; nsis = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--version' & i < argv[0] then do; ver = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--signed-set' & i < argv[0] then do; signed_s = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if work_d == '' then do; call qa_common..write_stderr 'Missing --work'; return 1; end
+  if nsis == '' then do; call qa_common..write_stderr 'Missing --makensis'; return 1; end
+  err = ''
+  if run_windows_installer_lifecycle(work_d, nsis, ver, signed_s, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

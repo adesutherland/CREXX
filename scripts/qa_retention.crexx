@@ -1,0 +1,1228 @@
+/*
+ * Pure Level B Rexx implementation of QA-19 14-day internal GHCR QA package
+ * version retention (`scripts/qa-retention.cjs`).
+ *
+ * Only the trusted `develop` publisher (`--apply`) can delete versions.
+ * Protects top-2 recent versions per (kind, profile), active workflow readers,
+ * approved seeds on `develop` and `master`, current snapshot packages, and the
+ * previous snapshot rollback build (`CREXX_QA_ROLLBACK_V1`). Any incomplete
+ * inventory, unaccounted exchange step, or active reader aborts the sweep.
+ */
+options levelb
+namespace qa_retention expose managed_families protected_families iso_to_epoch_ms epoch_ms_to_ymd parse_usage_log select_old_candidates preview_retention sweep_retention
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import qa_seed
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_sha256_digest: procedure = .int
+  arg s = .string
+  if length(s) <> 71 | left(s, 7) \== 'sha256:' then return 0
+  return is_hex_len(substr(s, 8), 64)
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  if (s as .int) <= 0 then return 0
+  return 1
+
+managed_families: procedure = .void
+  arg expose out_k = .string[]
+  call arraydrop out_k
+  out_k[1] = 'boot-runtime'
+  out_k[2] = 'bootstrap'
+  out_k[3] = 'dependencies'
+  out_k[4] = 'fixtures'
+  out_k[5] = 'forge'
+  out_k[6] = 'foundation'
+  out_k[7] = 'libraries'
+  out_k[8] = 'native'
+  out_k[9] = 'product'
+  out_k[10] = 'public-rxc'
+  out_k[11] = 'toolchain-g0'
+  out_k[12] = 'vm'
+  return
+
+protected_families: procedure = .void
+  arg expose out_k = .string[]
+  call arraydrop out_k
+  out_k[1] = 'bootstrap-library'
+  out_k[2] = 'bootstrap-tools'
+  return
+
+is_reader_workflow: procedure = .int
+  arg wf_path = .string
+  if wf_path == '.github/workflows/build.yml' | ,
+     wf_path == '.github/workflows/deep-build.yml' | ,
+     wf_path == '.github/workflows/sanitizers.yml' | ,
+     wf_path == '.github/workflows/qa-generation-inputs.yml' | ,
+     wf_path == '.github/workflows/build-docs.yml' | ,
+     wf_path == '.github/workflows/qa-generations.yml' | ,
+     wf_path == '.github/workflows/qa-portable.yml' | ,
+     wf_path == '.github/workflows/qa-portable-benchmark.yml' | ,
+     wf_path == '.github/workflows/release-core.yml' then return 1
+  return 0
+
+is_exchange_step: procedure = .int
+  arg step_name = .string
+  if step_name == 'Publish missing packages and verify immutable readback' | ,
+     step_name == 'Run ./.github/actions/qa-prepare' | ,
+     step_name == 'Restore verified release inputs' | ,
+     step_name == 'Restore verified MinGW inputs' | ,
+     step_name == 'Restore compatible host tools' | ,
+     step_name == 'Restore compatible production tools and libraries' | ,
+     step_name == 'Restore normal uninstrumented producers and sealed fixtures' | ,
+     step_name == 'Restore ordinary nightly inputs' | ,
+     step_name == 'Restore independently authenticated research inputs' | ,
+     step_name == 'Restore compatible VM producers, libraries and sealed images' then return 1
+  return 0
+
+/* Howard Hinnant exact Gregorian days_from_civil (1970-01-01 -> 0) */
+days_from_civil: procedure = .int
+  arg y_in = .int, m_in = .int, d_in = .int
+  y = y_in
+  if m_in <= 2 then y = y - 1
+  era = 0
+  y_adj = y
+  if y < 0 then y_adj = y - 399
+  assembler idiv era,y_adj,400
+  yoe = y - era * 400
+  m_adj = m_in - 3
+  if m_in <= 2 then m_adj = m_in + 9
+  doy_tmp = 153 * m_adj + 2
+  doy = 0
+  assembler idiv doy,doy_tmp,5
+  doy = doy + d_in - 1
+  y4 = 0; y100 = 0
+  assembler idiv y4,yoe,4
+  assembler idiv y100,yoe,100
+  doe = yoe * 365 + y4 - y100 + doy
+  return era * 146097 + doe - 719468
+
+/* Parse ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS[.sss]Z` -> epoch ms */
+iso_to_epoch_ms: procedure = .int
+  arg s_in = .string, expose out_ms = .int
+  out_ms = 0
+  s = strip(s_in)
+  if length(s) < 20 then return 1
+  if substr(s, 5, 1) \== '-' | substr(s, 8, 1) \== '-' | substr(s, 11, 1) \== 'T' | ,
+     substr(s, 14, 1) \== ':' | substr(s, 17, 1) \== ':' | right(s, 1) \== 'Z' then return 1
+  ys = substr(s, 1, 4); ms = substr(s, 6, 2); ds = substr(s, 9, 2)
+  hs = substr(s, 12, 2); mins = substr(s, 15, 2); secs = substr(s, 18, 2)
+  if verify(ys || ms || ds || hs || mins || secs, '0123456789') <> 0 then return 1
+  yv = ys as .int; mv = ms as .int; dv = ds as .int
+  hv = hs as .int; minv = mins as .int; secv = secs as .int
+  if mv < 1 | mv > 12 | dv < 1 | dv > 31 | hv > 23 | minv > 59 | secv > 60 then return 1
+  frac_ms = 0
+  rest = substr(s, 20, length(s) - 20)
+  fstr = ''
+  if rest \== '' then do
+    if left(rest, 1) \== '.' then return 1
+    fstr = substr(rest, 2)
+    if fstr == '' | verify(fstr, '0123456789') <> 0 then return 1
+    fstr = left(fstr || '000', 3)
+    frac_ms = fstr as .int
+  end
+  days = days_from_civil(yv, mv, dv)
+  out_ms = ((days * 86400) + (hv * 3600) + (minv * 60) + secv) * 1000 + frac_ms
+  return 0
+
+epoch_ms_to_ymd: procedure = .string
+  arg ms = .int
+  days = 0
+  eff_ms = ms
+  if eff_ms < 0 then eff_ms = eff_ms - 86399999
+  assembler idiv days,eff_ms,86400000
+  z = days + 719468
+  era = 0
+  z_adj = z
+  if z < 0 then z_adj = z - 146096
+  assembler idiv era,z_adj,146097
+  doe = z - era * 146097
+  d1 = 0; d2 = 0; d3 = 0
+  assembler idiv d1,doe,1460
+  assembler idiv d2,doe,36524
+  assembler idiv d3,doe,146096
+  yoe_num = doe - d1 + d2 - d3
+  yoe = 0
+  assembler idiv yoe,yoe_num,365
+  y = yoe + era * 400
+  y4 = 0; y100 = 0
+  assembler idiv y4,yoe,4
+  assembler idiv y100,yoe,100
+  doy = doe - (365 * yoe + y4 - y100)
+  mp_num = 5 * doy + 2
+  mp = 0
+  assembler idiv mp,mp_num,153
+  d_sub = 0
+  mp_mul = 153 * mp + 2
+  assembler idiv d_sub,mp_mul,5
+  d = doy - d_sub + 1
+  m = mp + 3
+  if mp >= 10 then m = mp - 9
+  if m <= 2 then y = y + 1
+  return right(y || '', 4, '0') || '-' || right(m || '', 2, '0') || '-' || right(d || '', 2, '0')
+
+base64_decode_text: procedure = .string
+  arg b64_in = .string
+  alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  hex_out = ''
+  buf = 0
+  bits = 0
+  slen = length(b64_in)
+  i = .int
+  ch = ''
+  idx = 0
+  bval = 0
+  div_v = 0
+  pow2 = 0
+  do i = 1 to slen
+    ch = substr(b64_in, i, 1)
+    if ch == '=' then leave
+    if ch == ' ' | ch == '09'x | ch == '0a'x | ch == '0d'x then iterate
+    idx = pos(ch, alphabet)
+    if idx = 0 then iterate
+    buf = buf * 64 + (idx - 1)
+    bits = bits + 6
+    if bits >= 8 then do
+      bits = bits - 8
+      pow2 = 1
+      if bits = 2 then pow2 = 4
+      else if bits = 4 then pow2 = 16
+      else if bits = 6 then pow2 = 64
+      assembler idiv bval,buf,pow2
+      div_v = bval * pow2
+      buf = buf - div_v
+      hex_out = hex_out || right(d2x(bval), 2, '0')
+    end
+  end
+  if hex_out == '' then return ''
+  return x2c(hex_out)
+
+ordinary_version_host: procedure = .string
+  arg kind = .string, doc = .rxjson..jsondocument, vnode = .int
+  mfam = .string[]
+  call managed_families mfam
+  if qa_common..array_contains(mfam, kind) = 0 then return ''
+  vname = ''
+  if doc.node_string(doc.member(vnode, 'name'), vname) <> 0 | is_sha256_digest(vname) <> 1 then return ''
+  mnode = doc.member(vnode, 'metadata')
+  cnode = 0
+  if mnode > 0 then cnode = doc.member(mnode, 'container')
+  tnode = 0
+  if cnode > 0 then tnode = doc.member(cnode, 'tags')
+  tkids = .int[]
+  if tnode <= 0 | doc.node_type(tnode) \== 'array' | doc.children(tnode, tkids) <> 1 then return ''
+  tag_s = ''
+  if doc.node_string(tkids[1], tag_s) <> 0 then return ''
+
+  profs = .string[]
+  profs[1] = 'linux-x86_64'; profs[2] = 'macos-arm64'; profs[3] = 'macos-x86_64'
+  profs[4] = 'windows-msvc'; profs[5] = 'windows-mingw'
+  i = .int
+  p = ''
+  pkinds = .string[]
+  pref = ''
+  do i = 1 to 5
+    p = profs[i]
+    call qa_plan..kinds_for_host p, pkinds
+    if qa_common..array_contains(pkinds, kind) = 1 then do
+      pref = p || '-'
+      if left(tag_s, length(pref)) == pref & is_hex_len(substr(tag_s, length(pref) + 1), 64) = 1 then return p
+    end
+  end
+  return ''
+
+select_old_candidates: procedure = .int
+  arg kind = .string, doc = .rxjson..jsondocument, cutoff_ms = .int, ,
+      expose out_kinds = .string[], expose out_ids = .string[], expose out_names = .string[], ,
+      expose out_created = .string[], expose out_updated = .string[], expose out_tags = .string[], ,
+      expose out_created_ms = .int[], expose err_msg = .string
+  err_msg = ''
+  vnodes = .int[]
+  vcnt = doc.children(doc.root(), vnodes)
+  c_ms = .int[]; u_ms = .int[]; order_idx = .int[]
+  i = .int; j = .int
+  cs = ''; us = ''; t1 = 0; t2 = 0; tmp = 0
+  do i = 1 to vcnt
+    cs = ''; us = ''
+    if doc.node_string(doc.member(vnodes[i], 'created_at'), cs) <> 0 | iso_to_epoch_ms(cs, t1) <> 0 then do
+      err_msg = 'Missing timestamp'
+      return 1
+    end
+    if doc.node_string(doc.member(vnodes[i], 'updated_at'), us) <> 0 | iso_to_epoch_ms(us, t2) <> 0 then do
+      err_msg = 'Missing timestamp'
+      return 1
+    end
+    c_ms[i] = t1
+    u_ms[i] = t2
+    order_idx[i] = i
+  end
+
+  /* Sort descending by created_at */
+  do i = 1 to vcnt - 1
+    do j = i + 1 to vcnt
+      if c_ms[order_idx[j]] > c_ms[order_idx[i]] then do
+        tmp = order_idx[i]; order_idx[i] = order_idx[j]; order_idx[j] = tmp
+      end
+    end
+  end
+
+  seen_h = .string[]; seen_c = .int[]
+  idx = 0; host = ''; hi = 0; found_h = 0; max_t = 0
+  vid = ''; vnm = ''; vcr = ''; vup = ''; vtg = ''
+  tnode = 0; tkids = .int[]
+  do i = 1 to vcnt
+    idx = order_idx[i]
+    host = ordinary_version_host(kind, doc, vnodes[idx])
+    if host == '' then iterate
+    found_h = 0
+    do hi = 1 to seen_h[0]
+      if seen_h[hi] == host then do
+        seen_c[hi] = seen_c[hi] + 1
+        found_h = seen_c[hi]
+        leave
+      end
+    end
+    if found_h = 0 then do
+      hi = seen_h[0] + 1
+      seen_h[hi] = host
+      seen_c[hi] = 1
+      found_h = 1
+    end
+    max_t = c_ms[idx]
+    if u_ms[idx] > max_t then max_t = u_ms[idx]
+    if found_h > 2 & max_t <= cutoff_ms then do
+      vid = doc.node_get(doc.member(vnodes[idx], 'id'))
+      if is_pos_digits(vid) <> 1 then do
+        err_msg = 'Invalid identifier'
+        return 1
+      end
+      vnm = ''; vcr = ''; vup = ''; vtg = ''
+      ignored = doc.node_string(doc.member(vnodes[idx], 'name'), vnm)
+      ignored = doc.node_string(doc.member(vnodes[idx], 'created_at'), vcr)
+      ignored = doc.node_string(doc.member(vnodes[idx], 'updated_at'), vup)
+      tnode = doc.member(doc.member(doc.member(vnodes[idx], 'metadata'), 'container'), 'tags')
+      ignored_c = doc.children(tnode, tkids)
+      ignored = doc.node_string(tkids[1], vtg)
+      call arrayappend out_kinds, kind
+      call arrayappend out_ids, vid
+      call arrayappend out_names, vnm
+      call arrayappend out_created, vcr
+      call arrayappend out_updated, vup
+      call arrayappend out_tags, vtg
+      out_created_ms[out_created_ms[0] + 1] = c_ms[idx]
+    end
+  end
+  return 0
+
+parse_usage_log: procedure = .int
+  arg log_text = .string, expected_count = .int, ,
+      expose rec_profs = .string[], expose rec_pubs = .int[], expose used_digests = .string[], ,
+      expose full_pub_profs = .string[], expose err_msg = .string
+  call arraydrop rec_profs; rec_pubs = .int[]; call arraydrop used_digests; call arraydrop full_pub_profs
+  err_msg = ''
+  lines = .string[]
+  call qa_common..split_lines log_text, lines
+  marker = 'CREXX_QA_USE_V1 '
+  i = .int; j = .int
+  ln = ''; mp = 0; prefix_ts = ''; jpart = ''
+  doc = .rxjson..jsondocument('{}')
+  prof = ''; pub_s = ''; unode = 0; ukids = .int[]; ucnt = 0
+  uk = ''; uv = ''; rec_used_k = .string[]; pkinds = .string[]; all_k_present = 0
+  do i = 1 to lines[0]
+    ln = strip(changestr('0d'x, lines[i], ''), 'T')
+    mp = pos(marker, ln)
+    if mp = 0 then iterate
+    if mp > 1 then do
+      prefix_ts = left(ln, mp - 1)
+      if right(prefix_ts, 1) \== ' ' | verify(left(prefix_ts, length(prefix_ts) - 1), '0123456789T:.Z-') <> 0 then iterate
+    end
+    jpart = substr(ln, mp + length(marker))
+    doc = .rxjson..jsondocument(jpart)
+    if doc.valid() <> 1 | doc.node_type(doc.find('publish')) \== 'boolean' then do
+      err_msg = 'Invalid CREXX_QA_USE_V1 record'
+      return 1
+    end
+    prof = ''
+    ignored = doc.node_string(doc.find('profile'), prof)
+    pub_s = doc.node_get(doc.find('publish'))
+    unode = doc.find('used')
+    if qa_plan..is_valid_profile(prof) <> 1 | unode <= 0 | doc.node_type(unode) \== 'object' then do
+      err_msg = 'Invalid profile or used map in CREXX_QA_USE_V1'
+      return 1
+    end
+    ucnt = doc.children(unode, ukids)
+    call arraydrop rec_used_k
+    do j = 1 to ucnt
+      uk = doc.node_name(ukids[j])
+      uv = ''
+      if qa_plan..is_valid_kind(uk) <> 1 | doc.node_string(ukids[j], uv) <> 0 | is_sha256_digest(uv) <> 1 then do
+        err_msg = 'Invalid package digest in CREXX_QA_USE_V1'
+        return 1
+      end
+      call arrayappend rec_used_k, uk
+      if qa_common..array_contains(used_digests, uv) = 0 then call arrayappend used_digests, uv
+    end
+    call arrayappend rec_profs, prof
+    rec_pubs[rec_profs[0]] = (pub_s == 'true')
+    if pub_s == 'true' then do
+      call qa_plan..kinds_for_host prof, pkinds
+      all_k_present = 1
+      do j = 1 to pkinds[0]
+        if qa_common..array_contains(rec_used_k, pkinds[j]) = 0 then all_k_present = 0
+      end
+      if all_k_present = 1 & qa_common..array_contains(full_pub_profs, prof) = 0 then do
+        call arrayappend full_pub_profs, prof
+      end
+    end
+  end
+  if rec_profs[0] <> expected_count then do
+    err_msg = 'Missing or ambiguous QA usage history'
+    return 1
+  end
+  return 0
+
+gh_call_raw: procedure = .int
+  arg gh_bin = .string, endpoint = .string, http_method = .string, expose out_text = .string, expose err_msg = .string
+  out_text = ''
+  err_msg = ''
+  if pos('/attempts/', endpoint) > 0 & right(endpoint, 5) == '/logs' then do
+    return fetch_attempt_zip_usage_lines(gh_bin, endpoint, out_text, err_msg)
+  end
+  args = .string[]
+  args[1] = 'api'; args[2] = '--method'; args[3] = http_method; args[4] = endpoint
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, args, so, se) <> 0 then do
+    err_msg = 'gh api ' || http_method || ' ' || endpoint || ' failed: ' || strip(se)
+    return 1
+  end
+  out_text = so
+  return 0
+
+fetch_attempt_zip_usage_lines: procedure = .int
+  arg gh_bin = .string, endpoint = .string, expose out_lines_text = .string, expose err_msg = .string
+  out_lines_text = ''
+  err_msg = ''
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = '/tmp'
+  ignored_mk = qa_common..mkdir_p(tp)
+  tp_phys = qa_common..physical_dir_path(tp)
+  work = qa_common..join_path(tp_phys, 'crexx-use-' || time('s') || '-' || random(10000, 99999))
+  unp = qa_common..join_path(work, 'unpacked')
+  if qa_common..mkdir_p(unp) <> 0 then do
+    err_msg = 'cannot create attempt log directory'
+    return 1
+  end
+  zfile = qa_common..join_path(work, 'attempt.zip')
+  sargs = .string[]; so = ''; se = ''; run_rc = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '/c'; sargs[2] = '"' || gh_bin || '" api "' || endpoint || '" > "' || zfile || '"'
+    run_rc = qa_common..run_tool_capture('cmd', sargs, so, se)
+  end
+  else do
+    sargs[1] = '-c'; sargs[2] = '"$1" api "$2" > "$3"'; sargs[3] = 'gh-zip'; sargs[4] = gh_bin; sargs[5] = endpoint; sargs[6] = zfile
+    run_rc = qa_common..run_tool_capture('sh', sargs, so, se)
+  end
+  ignored_rm = 0
+  if run_rc <> 0 | rxfs..pathkind(zfile) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work)
+    err_msg = 'failed downloading attempt logs ' || endpoint
+    return 1
+  end
+  /* If mock gh wrote plain text instead of a PK zip, read it directly; otherwise unpack via cmake -E tar */
+  raw_hdr = readbinary(zfile)
+  bl = binlength(raw_hdr)
+  hdr2 = ''
+  if bl >= 2 then do
+    hdr2 = binsubstr(raw_hdr, 1, 2) as .string
+  end
+  entries = .string[]; ecnt = 0; i = .int; j = .int; fn = ''; flines = .string[]
+  cargs = .string[]
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  nl = '0a'x
+  if hdr2 \== 'PK' then do
+    out_lines_text = qa_common..read_text_file(zfile)
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work)
+    return 0
+  end
+  cargs[1] = '-E'; cargs[2] = 'tar'; cargs[3] = 'xf'; cargs[4] = zfile
+  if qa_common..run_tool_capture(cmake_bin, cargs, so, se, unp) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work)
+    err_msg = 'failed unpacking attempt logs zip'
+    return 1
+  end
+  ecnt = rxfs..listdir(unp, entries)
+  call qa_common..sort_strings entries
+  do i = 1 to ecnt
+    fn = entries[i]
+    if right(fn, 4) == '.txt' & verify(left(fn, 1), '0123456789') = 0 & rxfs..pathkind(qa_common..join_path(unp, fn)) = 1 then do
+      if qa_common..read_lines_file(qa_common..join_path(unp, fn), flines) = 0 then do
+        do j = 1 to flines[0]
+          if pos('CREXX_QA_USE_V1 ', flines[j]) > 0 then out_lines_text = out_lines_text || flines[j] || nl
+        end
+      end
+    end
+  end
+  ignored_rm = qa_common..remove_tree_verified(tp_phys, work)
+  return 0
+
+gh_list_paginated: procedure = .int
+  arg gh_bin = .string, path_in = .string, field_name = .string, ,
+      expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  seen_ids = .string[]
+  has_total = 0
+  total_expected = 0
+  total_rows = 0
+  page = 1
+  sep = '?'
+  if pos('?', path_in) > 0 then sep = '&'
+  raw = ''
+  pdoc = .rxjson..jsondocument('{}')
+  arr_node = 0
+  rnodes = .int[]
+  rcnt = 0
+  cur_tot = 0
+  i = .int
+  rid = ''
+  flat_j = '['
+  first = 1
+  do forever
+    if gh_call_raw(gh_bin, path_in || sep || 'per_page=100&page=' || page, 'GET', raw, err_msg) <> 0 then return 1
+    pdoc = .rxjson..jsondocument(raw)
+    if pdoc.valid() <> 1 then do
+      err_msg = 'Invalid paginated JSON for ' || path_in
+      return 1
+    end
+    if field_name \== '' then do
+      arr_node = pdoc.find(field_name)
+      if pdoc.node_int(pdoc.find('total_count'), cur_tot) <> 0 then do
+        err_msg = 'Missing total_count'
+        return 1
+      end
+      if has_total = 0 then do
+        total_expected = cur_tot
+        has_total = 1
+      end
+      else if cur_tot <> total_expected then do
+        err_msg = 'Inventory changed while reading'
+        return 1
+      end
+    end
+    else arr_node = pdoc.root()
+
+    if arr_node <= 0 | pdoc.node_type(arr_node) \== 'array' then do
+      err_msg = 'Expected array in paginated response'
+      return 1
+    end
+    rcnt = pdoc.children(arr_node, rnodes)
+    do i = 1 to rcnt
+      rid = pdoc.node_get(pdoc.member(rnodes[i], 'id'))
+      if is_pos_digits(rid) <> 1 then do
+        err_msg = 'Invalid identifier'
+        return 1
+      end
+      if qa_common..array_contains(seen_ids, rid) = 1 then do
+        err_msg = 'Duplicate inventory entry'
+        return 1
+      end
+      call arrayappend seen_ids, rid
+      if first = 0 then flat_j = flat_j || ','
+      flat_j = flat_j || serialize_any_node(pdoc, rnodes[i])
+      first = 0
+      total_rows = total_rows + 1
+    end
+    if rcnt < 100 then leave
+    page = page + 1
+  end
+  if field_name \== '' & total_rows <> total_expected then do
+    err_msg = 'Incomplete inventory'
+    return 1
+  end
+  if field_name == 'workflow_runs' & total_rows >= 1000 then do
+    err_msg = 'Workflow search limit reached'
+    return 1
+  end
+  out_doc = .rxjson..jsondocument(flat_j || ']')
+  return 0
+
+serialize_any_node: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int
+  if node <= 0 then return 'null'
+  nt = doc.node_type(node)
+  sv = ''; kids = .int[]; cnt = 0; i = .int; out = ''
+  if nt == 'null' then return 'null'
+  if nt == 'boolean' | nt == 'number' then return doc.node_get(node)
+  if nt == 'string' then do
+    ignored = doc.node_string(node, sv)
+    return qa_plan..json_quote_ecma(sv)
+  end
+  if nt == 'array' then do
+    cnt = doc.children(node, kids)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || serialize_any_node(doc, kids[i])
+    end
+    return out || ']'
+  end
+  if nt == 'object' then do
+    cnt = doc.children(node, kids)
+    out = '{'
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(doc.node_name(kids[i])) || ':' || serialize_any_node(doc, kids[i])
+    end
+    return out || '}'
+  end
+  return 'null'
+
+verify_package_linked: procedure = .int
+  arg gh_bin = .string, kind = .string, expose err_msg = .string
+  err_msg = ''
+  raw = ''
+  if gh_call_raw(gh_bin, 'users/adesutherland/packages/container/crexx%2Fqa-' || kind, 'GET', raw, err_msg) <> 0 then return 1
+  doc = .rxjson..jsondocument(raw)
+  if doc.valid() <> 1 then do
+    err_msg = 'Invalid package metadata JSON'
+    return 1
+  end
+  pname = ''; ptype = ''; prepo = ''
+  ignored = doc.node_string(doc.find('name'), pname)
+  ignored = doc.node_string(doc.find('package_type'), ptype)
+  if doc.find('repository') > 0 then ignored = doc.node_string(doc.member(doc.find('repository'), 'full_name'), prepo)
+  if pname \== ('crexx/qa-' || kind) | ptype \== 'container' | prepo \== 'adesutherland/CREXX' then do
+    err_msg = 'Unconfirmed package ownership'
+    return 1
+  end
+  return 0
+
+check_refs_stable: procedure = .int
+  arg gh_bin = .string, expected_sha = .string, expose err_msg = .string
+  err_msg = ''
+  refs = .string[]
+  refs[1] = 'heads/develop'; refs[2] = 'tags/dev-snapshot'
+  i = .int
+  raw = ''; doc = .rxjson..jsondocument('{}'); onode = 0; otype = ''; osha = ''
+  do i = 1 to 2
+    if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/git/ref/' || refs[i], 'GET', raw, err_msg) <> 0 then return 1
+    doc = .rxjson..jsondocument(raw)
+    onode = doc.find('object')
+    otype = ''; osha = ''
+    if onode > 0 then do
+      ignored = doc.node_string(doc.member(onode, 'type'), otype)
+      ignored = doc.node_string(doc.member(onode, 'sha'), osha)
+    end
+    if otype \== 'commit' | osha \== expected_sha then do
+      err_msg = 'Develop or snapshot moved'
+      return 1
+    end
+  end
+  return 0
+
+fetch_protected_seeds: procedure = .int
+  arg gh_bin = .string, expose out_digests = .string[], expose err_msg = .string
+  call arraydrop out_digests
+  err_msg = ''
+  branches = .string[]
+  branches[1] = 'develop'; branches[2] = 'master'
+  bi = .int; i = .int; j = .int; k = .int
+  raw = ''; doc = .rxjson..jsondocument('[]'); fnodes = .int[]; fcnt = 0
+  fn = ''; ft = ''; fsha = ''; found_sha = ''
+  bdoc = .rxjson..jsondocument('{}'); benc = ''; bsha = ''; bcont = ''; decoded = ''
+  pdoc = .rxjson..jsondocument('{}'); pnode = 0; pkids = .int[]; pcnt = 0
+  kkids = .int[]; kcnt = 0; pdig = ''
+  do bi = 1 to 2
+    if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/contents/.github/qa?ref=' || branches[bi], 'GET', raw, err_msg) <> 0 then return 1
+    doc = .rxjson..jsondocument(raw)
+    if doc.valid() <> 1 | doc.node_type(doc.root()) \== 'array' then do
+      err_msg = 'Incomplete seed directory'
+      return 1
+    end
+    fcnt = doc.children(doc.root(), fnodes)
+    if fcnt >= 1000 then do
+      err_msg = 'Incomplete seed directory'
+      return 1
+    end
+    found_sha = ''
+    do i = 1 to fcnt
+      fn = ''
+      ignored = doc.node_string(doc.member(fnodes[i], 'name'), fn)
+      if fn == 'approved-seeds.json' then do
+        ft = ''; fsha = ''
+        ignored = doc.node_string(doc.member(fnodes[i], 'type'), ft)
+        ignored = doc.node_string(doc.member(fnodes[i], 'sha'), fsha)
+        if ft \== 'file' | is_hex_len(fsha, 40) <> 1 then do
+          err_msg = 'Unknown seed policy'
+          return 1
+        end
+        found_sha = fsha
+        leave
+      end
+    end
+    if found_sha == '' then iterate
+    if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/git/blobs/' || found_sha, 'GET', raw, err_msg) <> 0 then return 1
+    bdoc = .rxjson..jsondocument(raw)
+    benc = ''; bsha = ''; bcont = ''
+    ignored = bdoc.node_string(bdoc.find('encoding'), benc)
+    ignored = bdoc.node_string(bdoc.find('sha'), bsha)
+    ignored = bdoc.node_string(bdoc.find('content'), bcont)
+    if benc \== 'base64' | bsha \== found_sha then do
+      err_msg = 'Unverified seed policy'
+      return 1
+    end
+    decoded = base64_decode_text(bcont)
+    if qa_seed..validate_policy_text(decoded, pdoc, err_msg) <> 0 then do
+      err_msg = 'Invalid seed policy'
+      return 1
+    end
+    pnode = pdoc.find('profiles')
+    pcnt = pdoc.children(pnode, pkids)
+    do j = 1 to pcnt
+      kcnt = pdoc.children(pkids[j], kkids)
+      do k = 1 to kcnt
+        pdig = ''
+        ignored = pdoc.node_string(pdoc.member(kkids[k], 'digest'), pdig)
+        if qa_common..array_contains(out_digests, pdig) = 0 then call arrayappend out_digests, pdig
+      end
+    end
+  end
+  return 0
+
+fetch_recent_history: procedure = .int
+  arg gh_bin = .string, now_ms = .int, current_id = .string, ,
+      expose out_doc = .rxjson..jsondocument, expose kept_indices = .int[], ,
+      expose out_fp = .string, expose err_msg = .string
+  kept_indices = .int[]
+  out_fp = ''
+  err_msg = ''
+  day_ms = 86400000
+  cutoff_ms = now_ms - 14 * day_ms
+  since_ymd = epoch_ms_to_ymd(cutoff_ms - 31 * day_ms)
+  if gh_list_paginated(gh_bin, 'repos/adesutherland/CREXX/actions/runs?created=%3E%3D' || since_ymd, 'workflow_runs', out_doc, err_msg) <> 0 then return 1
+  rnodes = .int[]
+  rcnt = out_doc.children(out_doc.root(), rnodes)
+  fps = .string[]
+  i = .int
+  rp = ''; rid = ''; rst = ''; rup = ''; ratt = ''; ums = 0
+  do i = 1 to rcnt
+    rp = ''; rst = ''; rup = ''
+    ignored = out_doc.node_string(out_doc.member(rnodes[i], 'path'), rp)
+    if is_reader_workflow(rp) = 0 then iterate
+    rid = out_doc.node_get(out_doc.member(rnodes[i], 'id'))
+    ignored = out_doc.node_string(out_doc.member(rnodes[i], 'status'), rst)
+    if rid \== current_id & rst \== 'completed' then do
+      err_msg = 'Another package workflow is active'
+      return 1
+    end
+    ignored = out_doc.node_string(out_doc.member(rnodes[i], 'updated_at'), rup)
+    if iso_to_epoch_ms(rup, ums) <> 0 then do
+      err_msg = 'Missing timestamp'
+      return 1
+    end
+    if rid == current_id | ums >= cutoff_ms then do
+      kept_indices[kept_indices[0] + 1] = i
+      if rid \== current_id & ums >= cutoff_ms then do
+        ratt = out_doc.node_get(out_doc.member(rnodes[i], 'run_attempt'))
+        call arrayappend fps, rid || ':' || ratt || ':' || rup
+      end
+    end
+  end
+  call qa_common..sort_strings fps
+  do i = 1 to fps[0]
+    if i > 1 then out_fp = out_fp || '|'
+    out_fp = out_fp || fps[i]
+  end
+  return 0
+
+read_run_usage: procedure = .int
+  arg gh_bin = .string, run_id = .string, is_current = .int, is_snapshot = .int, cutoff_ms = .int, ,
+      jobs_doc = .rxjson..jsondocument, expose keep_digests = .string[], expose err_msg = .string
+  err_msg = ''
+  jnodes = .int[]
+  jcnt = jobs_doc.children(jobs_doc.root(), jnodes)
+  att_list = .string[]
+  i = .int; k = .int; ignored = 0
+  jcl = ''; jst = ''; jatt = ''; snode = 0; snodes = .int[]; scnt = 0; snm = ''; scl = ''; ex_cnt = 0
+  do i = 1 to jcnt
+    jcl = ''
+    if jobs_doc.node_type(jobs_doc.member(jnodes[i], 'conclusion')) == 'string' then do
+      ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'conclusion'), jcl)
+    end
+    if jcl == 'skipped' then iterate
+    snode = jobs_doc.member(jnodes[i], 'steps')
+    if snode <= 0 | jobs_doc.node_type(snode) \== 'array' then do
+      err_msg = 'Job steps missing'
+      return 1
+    end
+    scnt = jobs_doc.children(snode, snodes)
+    ex_cnt = 0
+    do k = 1 to scnt
+      snm = ''; scl = ''
+      ignored = jobs_doc.node_string(jobs_doc.member(snodes[k], 'name'), snm)
+      if jobs_doc.node_type(jobs_doc.member(snodes[k], 'conclusion')) == 'string' then do
+        ignored = jobs_doc.node_string(jobs_doc.member(snodes[k], 'conclusion'), scl)
+      end
+      if is_exchange_step(snm) = 1 & scl \== 'skipped' then ex_cnt = ex_cnt + 1
+    end
+    if ex_cnt = 0 then iterate
+    jst = ''
+    ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'status'), jst)
+    if jst \== 'completed' then do
+      err_msg = 'Package job still active'
+      return 1
+    end
+    jatt = jobs_doc.node_get(jobs_doc.member(jnodes[i], 'run_attempt'))
+    if is_pos_digits(jatt) <> 1 then do
+      err_msg = 'Invalid identifier'
+      return 1
+    end
+    if qa_common..array_contains(att_list, jatt) = 0 then call arrayappend att_list, jatt
+  end
+
+  complete_profs = .string[]
+  ai = .int
+  att = ''; all_old = 0; tot_steps = 0; pub_steps = 0; jcomp = ''; cms = 0
+  job_ids = .string[]; jid = ''; jnm = ''; pub_step_ok_profs = .string[]; has_pub_ok = 0
+  log_txt = ''; part_log = ''
+  rec_p = .string[]; rec_pub = .int[]; used_d = .string[]; full_p = .string[]; rec_pub_cnt = 0
+  do ai = 1 to att_list[0]
+    att = att_list[ai]
+    all_old = 1
+    tot_steps = 0
+    pub_steps = 0
+    call arraydrop job_ids
+    call arraydrop pub_step_ok_profs
+    do i = 1 to jcnt
+      jcl = ''
+      if jobs_doc.node_type(jobs_doc.member(jnodes[i], 'conclusion')) == 'string' then do
+        ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'conclusion'), jcl)
+      end
+      if jcl == 'skipped' then iterate
+      if jobs_doc.node_get(jobs_doc.member(jnodes[i], 'run_attempt')) \== att then iterate
+      snode = jobs_doc.member(jnodes[i], 'steps')
+      scnt = jobs_doc.children(snode, snodes)
+      ex_cnt = 0
+      has_pub_ok = 0
+      do k = 1 to scnt
+        snm = ''; scl = ''
+        ignored = jobs_doc.node_string(jobs_doc.member(snodes[k], 'name'), snm)
+        if jobs_doc.node_type(jobs_doc.member(snodes[k], 'conclusion')) == 'string' then do
+          ignored = jobs_doc.node_string(jobs_doc.member(snodes[k], 'conclusion'), scl)
+        end
+        if is_exchange_step(snm) = 1 & scl \== 'skipped' then do
+          ex_cnt = ex_cnt + 1
+          if snm == 'Publish missing packages and verify immutable readback' then do
+            pub_steps = pub_steps + 1
+            if scl == 'success' then has_pub_ok = 1
+          end
+        end
+      end
+      if ex_cnt = 0 then iterate
+      tot_steps = tot_steps + ex_cnt
+      jid = jobs_doc.node_get(jobs_doc.member(jnodes[i], 'id'))
+      if is_pos_digits(jid) <> 1 then do
+        err_msg = 'Invalid identifier'
+        return 1
+      end
+      call arrayappend job_ids, jid
+      jcomp = ''
+      ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'completed_at'), jcomp)
+      if iso_to_epoch_ms(jcomp, cms) <> 0 then do
+        err_msg = 'Missing timestamp'
+        return 1
+      end
+      if cms >= cutoff_ms then all_old = 0
+      jnm = ''
+      ignored = jobs_doc.node_string(jobs_doc.member(jnodes[i], 'name'), jnm)
+      if has_pub_ok = 1 & left(jnm, 26) == 'Verify GitHub Packages on ' then do
+        call arrayappend pub_step_ok_profs, substr(jnm, 27)
+      end
+    end
+
+    if is_snapshot = 0 & all_old = 1 then iterate
+
+    log_txt = ''
+    if is_current = 1 then do
+      do i = 1 to job_ids[0]
+        if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/actions/jobs/' || job_ids[i] || '/logs', 'GET', part_log, err_msg) <> 0 then return 1
+        if i > 1 then log_txt = log_txt || '0a'x
+        log_txt = log_txt || part_log
+      end
+    end
+    else do
+      if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/actions/runs/' || run_id || '/attempts/' || att || '/logs', 'GET', log_txt, err_msg) <> 0 then return 1
+    end
+
+    if parse_usage_log(log_txt, tot_steps, rec_p, rec_pub, used_d, full_p, err_msg) <> 0 then return 1
+    rec_pub_cnt = 0
+    do i = 1 to rec_p[0]
+      if rec_pub[i] = 1 then rec_pub_cnt = rec_pub_cnt + 1
+    end
+    if rec_pub_cnt <> pub_steps then do
+      err_msg = 'Publisher step count mismatch in QA usage history'
+      return 1
+    end
+    do i = 1 to used_d[0]
+      if qa_common..array_contains(keep_digests, used_d[i]) = 0 then call arrayappend keep_digests, used_d[i]
+    end
+    do i = 1 to full_p[0]
+      if qa_common..array_contains(pub_step_ok_profs, full_p[i]) = 1 & qa_common..array_contains(complete_profs, full_p[i]) = 0 then do
+        call arrayappend complete_profs, full_p[i]
+      end
+    end
+  end
+
+  if is_snapshot = 1 & complete_profs[0] <> 5 then do
+    err_msg = 'Snapshot lacks a full set of publishers'
+    return 1
+  end
+  return 0
+
+sweep_retention: procedure = .int
+  arg gh_bin_in = .string, now_ms = .int, do_apply = .int, ,
+      gh_repo = .string, gh_event = .string, gh_ref = .string, gh_wf_ref = .string, ,
+      gh_sha = .string, gh_run_id = .string, prev_snap_sha = .string, ,
+      expose out_selected_count = .int, expose err_msg = .string
+  out_selected_count = 0
+  err_msg = ''
+  ignored = 0
+  gh_bin = strip(gh_bin_in)
+  if gh_bin == '' then gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+
+  if do_apply = 1 then do
+    if gh_repo \== 'adesutherland/CREXX' | gh_event \== 'push' | gh_ref \== 'refs/heads/develop' | ,
+       gh_wf_ref \== 'adesutherland/CREXX/.github/workflows/build.yml@refs/heads/develop' | ,
+       is_hex_len(gh_sha, 40) <> 1 then do
+      err_msg = 'Not a CREXX develop publisher'
+      return 1
+    end
+  end
+  if is_pos_digits(gh_run_id) <> 1 then do
+    err_msg = 'Invalid identifier'
+    return 1
+  end
+  cutoff_ms = now_ms - 14 * 86400000
+  if check_refs_stable(gh_bin, gh_sha, err_msg) <> 0 then return 1
+
+  mfam = .string[]
+  call managed_families mfam
+  old_k = .string[]; old_id = .string[]; old_nm = .string[]
+  old_cr = .string[]; old_up = .string[]; old_tg = .string[]; old_cms = .int[]
+  vdoc = .rxjson..jsondocument('[]')
+  i = .int; j = .int
+  do i = 1 to mfam[0]
+    if verify_package_linked(gh_bin, mfam[i], err_msg) <> 0 then return 1
+    if gh_list_paginated(gh_bin, 'users/adesutherland/packages/container/crexx%2Fqa-' || mfam[i] || '/versions', '', vdoc, err_msg) <> 0 then return 1
+    if select_old_candidates(mfam[i], vdoc, cutoff_ms, old_k, old_id, old_nm, old_cr, old_up, old_tg, old_cms, err_msg) <> 0 then return 1
+  end
+  if old_id[0] = 0 then return 0
+
+  hist_doc = .rxjson..jsondocument('[]'); kept_idx = .int[]; orig_fp = ''
+  if fetch_recent_history(gh_bin, now_ms, gh_run_id, hist_doc, kept_idx, orig_fp, err_msg) <> 0 then return 1
+  hnodes = .int[]
+  ignored_h = hist_doc.children(hist_doc.root(), hnodes)
+
+  found_self = 0; ignored = 0; idx = 0
+  run_ids = .string[]
+  rid = ''; rpath = ''; rsha = ''; rev = ''; rbr = ''; rst = ''
+  do i = 1 to kept_idx[0]
+    idx = kept_idx[i]
+    rid = hist_doc.node_get(hist_doc.member(hnodes[idx], 'id'))
+    call arrayappend run_ids, rid
+    if rid == gh_run_id then do
+      rpath = ''; rsha = ''; rev = ''; rbr = ''; rst = ''
+      ignored = hist_doc.node_string(hist_doc.member(hnodes[idx], 'path'), rpath)
+      ignored = hist_doc.node_string(hist_doc.member(hnodes[idx], 'head_sha'), rsha)
+      ignored = hist_doc.node_string(hist_doc.member(hnodes[idx], 'event'), rev)
+      ignored = hist_doc.node_string(hist_doc.member(hnodes[idx], 'head_branch'), rbr)
+      ignored = hist_doc.node_string(hist_doc.member(hnodes[idx], 'status'), rst)
+      if rpath == '.github/workflows/build.yml' & rsha == gh_sha & rev == 'push' & rbr == 'develop' & ,
+         (rst == 'in_progress' | (do_apply = 0 & rst == 'completed')) then found_self = 1
+    end
+  end
+  if found_self = 0 then do
+    err_msg = 'Unverified caller'
+    return 1
+  end
+
+  if is_hex_len(prev_snap_sha, 40) <> 1 | prev_snap_sha == gh_sha then do
+    err_msg = 'No distinct rollback SHA'
+    return 1
+  end
+  rb_doc = .rxjson..jsondocument('[]')
+  if gh_list_paginated(gh_bin, 'repos/adesutherland/CREXX/actions/workflows/build.yml/runs?branch=develop&event=push&head_sha=' || prev_snap_sha, 'workflow_runs', rb_doc, err_msg) <> 0 then return 1
+  rbnodes = .int[]
+  rbcnt = rb_doc.children(rb_doc.root(), rbnodes)
+  rb_ids = .string[]
+  cur_num = gh_run_id as .int
+  do i = 1 to rbcnt
+    rid = rb_doc.node_get(rb_doc.member(rbnodes[i], 'id'))
+    rpath = ''; rsha = ''
+    ignored = rb_doc.node_string(rb_doc.member(rbnodes[i], 'path'), rpath)
+    ignored = rb_doc.node_string(rb_doc.member(rbnodes[i], 'head_sha'), rsha)
+    if (rid as .int) < cur_num & rsha == prev_snap_sha & rpath == '.github/workflows/build.yml' then do
+      call arrayappend rb_ids, rid
+      if qa_common..array_contains(run_ids, rid) = 0 then call arrayappend run_ids, rid
+    end
+  end
+  if rb_ids[0] = 0 then do
+    err_msg = 'No rollback build'
+    return 1
+  end
+
+  prot_ids = .string[]
+  if fetch_protected_seeds(gh_bin, prot_ids, err_msg) <> 0 then return 1
+
+  has_rollback_pub = 0
+  jdoc = .rxjson..jsondocument('[]'); jnodes = .int[]; jcnt = 0; published = 0
+  snode = 0; snodes = .int[]; scnt = 0; snm = ''; scl = ''; k = .int; prev_pub = 0
+  do i = 1 to run_ids[0]
+    rid = run_ids[i]
+    if gh_list_paginated(gh_bin, 'repos/adesutherland/CREXX/actions/runs/' || rid || '/jobs?filter=all', 'jobs', jdoc, err_msg) <> 0 then return 1
+    jcnt = jdoc.children(jdoc.root(), jnodes)
+    published = 0
+    do j = 1 to jcnt
+      snode = jdoc.member(jnodes[j], 'steps')
+      if snode > 0 & jdoc.node_type(snode) == 'array' then do
+        scnt = jdoc.children(snode, snodes)
+        do k = 1 to scnt
+          snm = ''; scl = ''
+          ignored = jdoc.node_string(jdoc.member(snodes[k], 'name'), snm)
+          if jdoc.node_type(jdoc.member(snodes[k], 'conclusion')) == 'string' then do
+            ignored = jdoc.node_string(jdoc.member(snodes[k], 'conclusion'), scl)
+          end
+          if snm == 'Publish dev snapshot release' & scl == 'success' then published = 1
+        end
+      end
+    end
+    if rid == gh_run_id & published = 0 then do
+      err_msg = 'Missing snapshot publication'
+      return 1
+    end
+    prev_pub = (published = 1 & qa_common..array_contains(rb_ids, rid) = 1)
+    if prev_pub = 1 then has_rollback_pub = 1
+    if read_run_usage(gh_bin, rid, (rid == gh_run_id), (rid == gh_run_id | prev_pub = 1), cutoff_ms, jdoc, prot_ids, err_msg) <> 0 then return 1
+  end
+  if has_rollback_pub = 0 then do
+    err_msg = 'Unverified rollback publication'
+    return 1
+  end
+
+  if do_apply = 0 then do
+    do i = 1 to old_id[0]
+      if qa_common..array_contains(prot_ids, old_nm[i]) = 1 then do
+        say 'Protected ' || old_k[i] || ' ' || old_id[i] || ' ' || old_nm[i]
+      end
+    end
+  end
+
+  elig_idx = .int[]
+  do i = 1 to old_id[0]
+    if qa_common..array_contains(prot_ids, old_nm[i]) = 0 then elig_idx[elig_idx[0] + 1] = i
+  end
+  /* Oldest created_at first, capped at 20 */
+  tmp = 0
+  do i = 1 to elig_idx[0] - 1
+    do j = i + 1 to elig_idx[0]
+      if old_cms[elig_idx[j]] < old_cms[elig_idx[i]] then do
+        tmp = elig_idx[i]; elig_idx[i] = elig_idx[j]; elig_idx[j] = tmp
+      end
+    end
+  end
+  lim = elig_idx[0]
+  if lim > 20 then lim = 20
+
+  chk_doc = .rxjson..jsondocument('[]'); chk_idx = .int[]; chk_fp = ''
+  re_seeds = .string[]; live_raw = ''; ldoc = .rxjson..jsondocument('{}')
+  lt_node = 0; ltk = .int[]; ltag = ''
+  ver_ep = ''; del_out = ''
+  do i = 1 to lim
+    idx = elig_idx[i]
+    ver_ep = 'users/adesutherland/packages/container/crexx%2Fqa-' || old_k[idx] || '/versions/' || old_id[idx]
+    if do_apply = 1 then do
+      if fetch_recent_history(gh_bin, now_ms, gh_run_id, chk_doc, chk_idx, chk_fp, err_msg) <> 0 then return 1
+      if chk_fp \== orig_fp then do
+        err_msg = 'Package activity changed'
+        return 1
+      end
+      if check_refs_stable(gh_bin, gh_sha, err_msg) <> 0 then return 1
+      if fetch_protected_seeds(gh_bin, re_seeds, err_msg) <> 0 then return 1
+      if qa_common..array_contains(re_seeds, old_nm[idx]) = 1 then do
+        err_msg = 'Newly pinned package'
+        return 1
+      end
+      if verify_package_linked(gh_bin, old_k[idx], err_msg) <> 0 then return 1
+      if gh_call_raw(gh_bin, ver_ep, 'GET', live_raw, err_msg) <> 0 then return 1
+      ldoc = .rxjson..jsondocument(live_raw)
+      if ldoc.valid() <> 1 | ordinary_version_host(old_k[idx], ldoc, ldoc.root()) == '' then do
+        err_msg = 'Package version changed'
+        return 1
+      end
+      lt_node = ldoc.member(ldoc.member(ldoc.find('metadata'), 'container'), 'tags')
+      ltag = ''
+      if lt_node > 0 & ldoc.children(lt_node, ltk) = 1 then ignored = ldoc.node_string(ltk[1], ltag)
+      if ldoc.node_get(ldoc.find('id')) \== old_id[idx] | ldoc.get('name') \== old_nm[idx] | ,
+         ldoc.get('updated_at') \== old_up[idx] | ldoc.get('created_at') \== old_cr[idx] | ltag \== old_tg[idx] then do
+        err_msg = 'Package version changed'
+        return 1
+      end
+      if gh_call_raw(gh_bin, ver_ep, 'DELETE', del_out, err_msg) <> 0 then return 1
+      say 'Retired ' || old_k[idx] || ' ' || old_id[idx] || ' ' || old_nm[idx]
+    end
+    else do
+      say 'Eligible ' || old_k[idx] || ' ' || old_id[idx] || ' ' || old_nm[idx]
+    end
+  end
+  out_selected_count = lim
+  return 0
+
+preview_retention: procedure = .int
+  arg gh_bin_in = .string, now_ms = .int, expose out_selected_count = .int, expose err_msg = .string
+  out_selected_count = 0
+  err_msg = ''
+  ignored = 0
+  gh_bin = strip(gh_bin_in)
+  if gh_bin == '' then gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+
+  raw = ''
+  if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/git/ref/tags/dev-snapshot', 'GET', raw, err_msg) <> 0 then return 1
+  doc = .rxjson..jsondocument(raw)
+  onode = doc.find('object')
+  otype = ''; head_sha = ''
+  if onode > 0 then do
+    ignored = doc.node_string(doc.member(onode, 'type'), otype)
+    ignored = doc.node_string(doc.member(onode, 'sha'), head_sha)
+  end
+  if otype \== 'commit' | is_hex_len(head_sha, 40) <> 1 then do
+    err_msg = 'Invalid snapshot'
+    return 1
+  end
+
+  rdoc = .rxjson..jsondocument('[]')
+  if gh_list_paginated(gh_bin, 'repos/adesutherland/CREXX/actions/workflows/build.yml/runs?branch=develop&event=push&head_sha=' || head_sha, 'workflow_runs', rdoc, err_msg) <> 0 then return 1
+  rnodes = .int[]
+  rcnt = rdoc.children(rdoc.root(), rnodes)
+  order_idx = .int[]
+  i = .int; j = .int; tmp = 0
+  do i = 1 to rcnt; order_idx[i] = i; end
+  do i = 1 to rcnt - 1
+    do j = i + 1 to rcnt
+      if (rdoc.node_get(rdoc.member(rnodes[order_idx[j]], 'id')) as .int) > (rdoc.node_get(rdoc.member(rnodes[order_idx[i]], 'id')) as .int) then do
+        tmp = order_idx[i]; order_idx[i] = order_idx[j]; order_idx[j] = tmp
+      end
+    end
+  end
+
+  idx = 0; rst = ''; rp = ''; rsha = ''; rbr = ''; rev = ''; rid = ''; ratt = ''
+  jdoc = .rxjson..jsondocument('[]'); jnodes = .int[]; jcnt = 0; pub_jid = ''
+  snode = 0; snodes = .int[]; scnt = 0; k = .int; snm = ''; scl = ''
+  jlog = ''; lines = .string[]; markers = .string[]; mp = 0; cand_sha = ''
+  do i = 1 to rcnt
+    idx = order_idx[i]
+    rst = ''; rp = ''; rsha = ''; rbr = ''; rev = ''
+    ignored = rdoc.node_string(rdoc.member(rnodes[idx], 'status'), rst)
+    ignored = rdoc.node_string(rdoc.member(rnodes[idx], 'path'), rp)
+    ignored = rdoc.node_string(rdoc.member(rnodes[idx], 'head_sha'), rsha)
+    ignored = rdoc.node_string(rdoc.member(rnodes[idx], 'head_branch'), rbr)
+    ignored = rdoc.node_string(rdoc.member(rnodes[idx], 'event'), rev)
+    if rst \== 'completed' | rp \== '.github/workflows/build.yml' | rsha \== head_sha | rbr \== 'develop' | rev \== 'push' then iterate
+    rid = rdoc.node_get(rdoc.member(rnodes[idx], 'id'))
+    ratt = rdoc.node_get(rdoc.member(rnodes[idx], 'run_attempt'))
+    if gh_list_paginated(gh_bin, 'repos/adesutherland/CREXX/actions/runs/' || rid || '/jobs?filter=all', 'jobs', jdoc, err_msg) <> 0 then return 1
+    jcnt = jdoc.children(jdoc.root(), jnodes)
+    pub_jid = ''
+    do j = 1 to jcnt
+      if jdoc.node_get(jdoc.member(jnodes[j], 'run_attempt')) \== ratt then iterate
+      snode = jdoc.member(jnodes[j], 'steps')
+      if snode > 0 & jdoc.node_type(snode) == 'array' then do
+        scnt = jdoc.children(snode, snodes)
+        do k = 1 to scnt
+          snm = ''; scl = ''
+          ignored = jdoc.node_string(jdoc.member(snodes[k], 'name'), snm)
+          if jdoc.node_type(jdoc.member(snodes[k], 'conclusion')) == 'string' then do
+            ignored = jdoc.node_string(jdoc.member(snodes[k], 'conclusion'), scl)
+          end
+          if snm == 'Publish dev snapshot release' & scl == 'success' then do
+            pub_jid = jdoc.node_get(jdoc.member(jnodes[j], 'id'))
+            leave
+          end
+        end
+      end
+      if pub_jid \== '' then leave
+    end
+    if pub_jid == '' then iterate
+    if gh_call_raw(gh_bin, 'repos/adesutherland/CREXX/actions/jobs/' || pub_jid || '/logs', 'GET', jlog, err_msg) <> 0 then return 1
+    call qa_common..split_lines jlog, lines
+    call arraydrop markers
+    do j = 1 to lines[0]
+      mp = pos('CREXX_QA_ROLLBACK_V1 ', lines[j])
+      if mp > 0 then do
+        cand_sha = strip(changestr('0d'x, substr(lines[j], mp + 21), ''))
+        if is_hex_len(cand_sha, 40) = 1 then call arrayappend markers, cand_sha
+      end
+    end
+    if markers[0] <> 1 then do
+      err_msg = 'Missing or ambiguous rollback reference'
+      return 1
+    end
+    return sweep_retention(gh_bin, now_ms, 0, 'adesutherland/CREXX', 'push', 'refs/heads/develop', ,
+      'adesutherland/CREXX/.github/workflows/build.yml@refs/heads/develop', head_sha, rid, markers[1], out_selected_count, err_msg)
+  end
+  err_msg = 'Missing completed publisher'
+  return 1
+
+current_wall_epoch_ms: procedure = .int
+  override_ms = strip(getenv('CREXX_QA_RETENTION_NOW_MS'))
+  if override_ms \== '' & is_pos_digits(override_ms) = 1 then return override_ms as .int
+  dargs = .string[]
+  dargs[1] = '-u'; dargs[2] = '+%Y-%m-%dT%H:%M:%SZ'
+  dout = ''; derr = ''
+  ms = 0
+  if qa_common..run_tool_capture('date', dargs, dout, derr) = 0 then do
+    if iso_to_epoch_ms(strip(changestr('0a'x, changestr('0d'x, dout, ''), '')), ms) = 0 then return ms
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 | (argv[1] \== '--apply' & argv[1] \== '--dry-run') then do
+    say '::warning::QA cleanup stopped. Expected --dry-run or --apply'
+    return 1
+  end
+  do_apply = (argv[1] == '--apply')
+  now_ms = current_wall_epoch_ms()
+  cnt = 0
+  err = ''
+  rc = 0
+  if do_apply = 1 then do
+    rc = sweep_retention('', now_ms, 1, strip(getenv('GITHUB_REPOSITORY')), strip(getenv('GITHUB_EVENT_NAME')), ,
+      strip(getenv('GITHUB_REF')), strip(getenv('GITHUB_WORKFLOW_REF')), strip(getenv('GITHUB_SHA')), ,
+      strip(getenv('GITHUB_RUN_ID')), strip(getenv('QA_PREVIOUS_SNAPSHOT')), cnt, err)
+  end
+  else do
+    rc = preview_retention('', now_ms, cnt, err)
+  end
+  if rc <> 0 then do
+    reason = err
+    if pos('gh api ', reason) = 1 | reason == '' then reason = 'Inventory or history unavailable'
+    say '::warning::QA cleanup stopped. ' || reason
+    if do_apply = 0 then return 1
+    return 0
+  end
+  say 'QA package versions selected ' || cnt
+  return 0

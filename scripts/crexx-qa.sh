@@ -17,6 +17,25 @@ else
     tmp_posix="${tmp_root%/}"
 fi
 
+# On Windows MinGW lanes (`msys2/setup-msys2@v2` under `$RUNNER_TEMP/msys64`, or
+# explicit `CREXX_QA_PROFILE=windows-mingw`), Git for Windows `shell: bash`
+# prepends `/mingw64/bin` ahead of `$GITHUB_PATH`, shadowing MSYS2 runtime DLLs.
+# Keep MSYS2's `mingw64/bin` first on `PATH` without touching Windows MSVC lanes.
+if [[ -x "$tmp_posix/msys64/mingw64/bin/gcc.exe" ]] && ! command -v cl.exe >/dev/null 2>&1; then
+    export PATH="$tmp_posix/msys64/mingw64/bin:$PATH"
+    export CC="${CC:-$tmp_posix/msys64/mingw64/bin/gcc.exe}"
+    export CXX="${CXX:-$tmp_posix/msys64/mingw64/bin/g++.exe}"
+elif [[ "${CREXX_QA_PROFILE:-}" == "windows-mingw" ]]; then
+    for mdir in "${MINGW_PREFIX:+$MINGW_PREFIX/bin}" "$tmp_posix/msys64/mingw64/bin" "/c/msys64/mingw64/bin"; do
+        if [[ -n "$mdir" && -x "$mdir/gcc.exe" ]]; then
+            export PATH="$mdir:$PATH"
+            export CC="${CC:-$mdir/gcc.exe}"
+            export CXX="${CXX:-$mdir/g++.exe}"
+            break
+        fi
+    done
+fi
+
 bin_dir="$tmp_posix/crexx-qa-bin"
 exe_ext=""
 case "$(uname -s 2>/dev/null || echo unknown)" in

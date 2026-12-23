@@ -70,10 +70,16 @@ When a native cache is rejected, compare the compiler identities at build
 and capture time before repeating the work. Installing Linux multilib for
 the 32-bit width check can change the host compilers.
 
-## Transition to Rexx automation
+## Pure-Rexx build and CI automation
 
-The installed driver works without Node.js. The current checkout helper
-and hosted replay still invoke project JavaScript. The [migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation)
-requires Rexx for project scripts and allows C for bootstrap work before
-Rexx is available. Verify the complete entry points without Node.js and
-Python, including cold setup, repeat builds and error recovery.
+The installed driver, developer checkout presets (`scripts/crexx_dev.crexx`),
+shared CTest fixture and hygiene validators, imported Release Forge wrapper,
+hosted package exchange and native action replay, release/installer packaging,
+snapshot publication and recovery, QA-19 package retention, and CSV runtime
+qualification all run in pure Level B Rexx, bootstrapped on a clean machine
+solely via the single-file ISO C99 Stage-0 launcher (`scripts/crexx-qa.sh` /
+`tools/bootstrap/crexx_dev_boot.c`) with zero Python and zero `setup-node` /
+`setup-python` workflow dependencies. Browser/UI ES modules under `web/ui/`
+and `examples/ui/` remain client application assets, and remaining component
+CTest `.cjs` harnesses are tracked separately under the
+[migration plan](planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).

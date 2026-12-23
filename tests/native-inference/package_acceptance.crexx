@@ -1,0 +1,327 @@
+/*
+ * Pure Level B Rexx native provider package acceptance checks
+ * (`tests/native-inference/package_acceptance.mjs`).
+ *
+ * Exercises `crexx-provider-package` with an isolated provider copy across
+ * identity, SHA-256 hash, path-traversal, collision, and Unicode path controls.
+ */
+options levelb
+namespace package_acceptance expose run_package_acceptance
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+is_sanitizer_runtime_name: procedure = .int
+  arg p = .string
+  if pos('clang_rt', p) > 0 then return 1
+  if left(p, 7) == 'libasan' | left(p, 8) == 'libubsan' | left(p, 7) == 'libtsan' then return 1
+  return 0
+
+serialize_manifest_node: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int, ov_key = .string, ov_raw_json = .string, ,
+      ov_rf0_key = .string, ov_rf0_val = .string
+  ntype = doc.node_type(node)
+  sval = ''
+  kids = .int[]
+  cnt = 0
+  i = .int
+  kname = ''
+  out = ''
+  rf_kids = .int[]
+  rf_cnt = 0
+  rf0_kids = .int[]
+  rf0_cnt = 0
+  j = .int
+  m = .int
+  sub_k = ''
+  if ntype == 'string' then do
+    ignored = doc.node_string(node, sval)
+    return qa_plan..json_quote_ecma(sval)
+  end
+  if ntype == 'number' | ntype == 'boolean' then return doc.node_get(node)
+  if ntype == 'null' then return 'null'
+  if ntype == 'array' then do
+    cnt = doc.children(node, kids)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || serialize_manifest_node(doc, kids[i], '', '', '', '')
+    end
+    return out || ']'
+  end
+  if ntype == 'object' then do
+    cnt = doc.children(node, kids)
+    out = '{'
+    seen_ov = 0
+    do i = 1 to cnt
+      kname = doc.node_name(kids[i])
+      if i > 1 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(kname) || ':'
+      if ov_key \== '' & kname == ov_key then do
+        out = out || ov_raw_json
+        seen_ov = 1
+      end
+      else if ov_rf0_key \== '' & kname == 'runtime_files' then do
+        rf_cnt = doc.children(kids[i], rf_kids)
+        out = out || '['
+        do j = 1 to rf_cnt
+          if j > 1 then out = out || ','
+          if j = 1 then do
+            rf0_cnt = doc.children(rf_kids[1], rf0_kids)
+            out = out || '{'
+            do m = 1 to rf0_cnt
+              sub_k = doc.node_name(rf0_kids[m])
+              if m > 1 then out = out || ','
+              out = out || qa_plan..json_quote_ecma(sub_k) || ':'
+              if sub_k == ov_rf0_key then out = out || qa_plan..json_quote_ecma(ov_rf0_val)
+              else out = out || serialize_manifest_node(doc, rf0_kids[m], '', '', '', '')
+            end
+            out = out || '}'
+          end
+          else do
+            out = out || serialize_manifest_node(doc, rf_kids[j], '', '', '', '')
+          end
+        end
+        out = out || ']'
+      end
+      else do
+        out = out || serialize_manifest_node(doc, kids[i], '', '', '', '')
+      end
+    end
+    if ov_key \== '' & seen_ov = 0 then do
+      if cnt > 0 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(ov_key) || ':' || ov_raw_json
+    end
+    return out || '}'
+  end
+  return 'null'
+
+invoke_helper_case: procedure = .int
+  arg helper_abs = .string, manifest_p = .string, consumer_p = .string, payload_json = .string, ,
+      want_success = .int, is_fingerprint = .int, expose out_fp = .string, expose err_msg = .string
+  out_fp = ''
+  err_msg = ''
+  if qa_common..write_text_file(manifest_p, payload_json) <> 0 then do
+    err_msg = 'Failed writing test manifest ' || manifest_p
+    return 1
+  end
+  hargs = .string[]
+  if is_fingerprint = 1 then do
+    hargs[1] = '--fingerprint'
+    hargs[2] = manifest_p
+  end
+  else do
+    hargs[1] = manifest_p
+    hargs[2] = consumer_p
+    hargs[3] = 'GNU'
+  end
+  so = ''; se = ''
+  rc = qa_common..run_tool_capture(helper_abs, hargs, so, se)
+  if rc = 127 then do
+    err_msg = 'Failed launching package helper ' || helper_abs
+    return 1
+  end
+  got_ok = (rc = 0)
+  if got_ok <> want_success then do
+    err_msg = 'Unexpected helper status rc=' || rc || ' (expected success=' || want_success || '): ' || strip(so || ' ' || se)
+    return 1
+  end
+  trimmed = strip(changestr('0a'x, changestr('0d'x, so, ''), ''))
+  if is_fingerprint = 1 & want_success = 1 then do
+    if trimmed \== rxhash..sha256filehex(manifest_p) then do
+      err_msg = 'Helper --fingerprint mismatch against manifest SHA-256'
+      return 1
+    end
+  end
+  out_fp = trimmed
+  return 0
+
+run_package_acceptance: procedure = .int
+  arg helper_in = .string, source_manifest_in = .string, expose err_msg = .string
+  err_msg = ''
+  helper_abs = qa_common..norm_path(rxfs..abspath(helper_in))
+  source_abs = qa_common..norm_path(rxfs..abspath(source_manifest_in))
+  if rxfs..pathkind(helper_abs) <> 1 | rxfs..pathkind(source_abs) <> 1 then do
+    err_msg = 'expected existing package helper and manifest'
+    return 1
+  end
+
+  tmp_base = resolve_temp_root()
+  root = qa_common..join_path(tmp_base, 'crexx native package Å ' || time('s') || '-' || random(10000, 99999))
+  pkg = qa_common..join_path(root, 'package')
+  if qa_common..mkdir_p(pkg) <> 0 then do
+    err_msg = 'Cannot create Unicode acceptance scratch directory: ' || pkg
+    return 1
+  end
+
+  orig_raw = qa_common..read_text_file(source_abs)
+  doc = .rxjson..jsondocument(orig_raw)
+  ignored_rm = 0
+  if doc.valid() <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Invalid native provider manifest JSON: ' || source_abs
+    return 1
+  end
+
+  rf_node = doc.find('runtime_files')
+  ll_node = doc.find('link_libraries')
+  rf_kids = .int[]; ll_kids = .int[]
+  rf_cnt = 0; ll_cnt = 0
+  if rf_node > 0 then rf_cnt = doc.children(rf_node, rf_kids)
+  if ll_node > 0 then ll_cnt = doc.children(ll_node, ll_kids)
+  if rf_cnt <= 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'Native provider manifest lacks runtime_files'
+    return 1
+  end
+
+  rf_paths = .string[]; rf_shas = .string[]
+  i = .int; pval = ''; sval = ''; ignored = 0
+  src_dir = qa_common..dir_name(source_abs)
+  do i = 1 to rf_cnt
+    pval = ''; sval = ''
+    ignored = doc.node_string(doc.member(rf_kids[i], 'path'), pval)
+    ignored = doc.node_string(doc.member(rf_kids[i], 'sha256'), sval)
+    if is_sanitizer_runtime_name(pval) = 1 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'instrumentation runtime bundled twice'
+      return 1
+    end
+    if qa_common..base_name(pval) \== pval then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'provider files must be siblings'
+      return 1
+    end
+    if qa_common..copy_file_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'failed staging provider runtime file ' || pval
+      return 1
+    end
+    rf_paths[i] = pval
+    rf_shas[i] = sval
+  end
+
+  do i = 1 to ll_cnt
+    pval = ''
+    ignored = doc.node_string(doc.member(ll_kids[i], 'path'), pval)
+    if qa_common..base_name(pval) \== pval then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'provider files must be siblings'
+      return 1
+    end
+    if qa_common..copy_file_overwrite(qa_common..join_path(src_dir, pval), qa_common..join_path(pkg, pval)) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'failed staging provider link library ' || pval
+      return 1
+    end
+  end
+
+  manifest_p = qa_common..join_path(pkg, qa_common..base_name(source_abs))
+  consumer_p = qa_common..join_path(qa_common..join_path(root, 'consumer space Ω'), 'program')
+  consumer_dir = qa_common..dir_name(consumer_p)
+  canon_orig = serialize_manifest_node(doc, doc.root(), '', '', '', '')
+  eng_orig = ''
+  ignored = doc.node_string(doc.find('engine'), eng_orig)
+
+  first_fp = ''; second_fp = ''; dummy_fp = ''
+  if invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 1, 1, first_fp, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    return 1
+  end
+  if rxfs..pathkind(consumer_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'fingerprint mutated destination'
+    return 1
+  end
+  changed_eng_json = serialize_manifest_node(doc, doc.root(), 'engine', qa_plan..json_quote_ecma(eng_orig || '-changed'), '', '')
+  if invoke_helper_case(helper_abs, manifest_p, consumer_p, changed_eng_json, 1, 1, second_fp, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    return 1
+  end
+  if second_fp == first_fp then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'changed engine did not alter manifest fingerprint'
+    return 1
+  end
+
+  dep0 = qa_common..join_path(pkg, rf_paths[1])
+  if qa_common..write_text_file(dep0, 'modified dependency with stale manifest') <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 0, 1, dummy_fp, err_msg) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(src_dir, rf_paths[1]), dep0) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    if err_msg == '' then err_msg = 'stale dependency fingerprint control failed'
+    return 1
+  end
+
+  if invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), 'version', '999', '', ''), 0, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), 'platform', '"OtherOS"', '', ''), 0, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), 'arch', '"wrong"', '', ''), 0, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), 'command', '"must never execute"', '', ''), 0, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), '', '', 'path', '../escape'), 0, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, serialize_manifest_node(doc, doc.root(), '', '', 'sha256', copies('0', 64)), 0, 0, dummy_fp, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    return 1
+  end
+
+  if rxfs..pathkind(consumer_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'negative controls mutated destination'
+    return 1
+  end
+
+  if invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 1, 0, dummy_fp, err_msg) <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 1, 0, dummy_fp, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    return 1
+  end
+
+  do i = 1 to rf_cnt
+    if rxhash..sha256filehex(qa_common..join_path(consumer_dir, rf_paths[i])) \== rf_shas[i] then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+      err_msg = 'staged consumer runtime file digest mismatch for ' || rf_paths[i]
+      return 1
+    end
+  end
+
+  collided = qa_common..join_path(consumer_dir, rf_paths[1])
+  if qa_common..write_text_file(collided, 'application-owned change') <> 0 | ,
+     invoke_helper_case(helper_abs, manifest_p, consumer_p, canon_orig, 0, 0, dummy_fp, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    return 1
+  end
+  if qa_common..read_text_file(collided) \== 'application-owned change' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    err_msg = 'collision control overwrote application-owned file'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+  say 'PASS: native manifest identity/hash/traversal/collision/Unicode controls'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 2 then do
+    call qa_common..write_stderr 'expected package helper and manifest'
+    return 1
+  end
+  err = ''
+  if run_package_acceptance(argv[1], argv[2], err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

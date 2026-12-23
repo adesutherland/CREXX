@@ -54,7 +54,7 @@
 #endif
 
 #define MAX_P 4096
-#define NUM_KNOWN_MODS 23
+#define NUM_KNOWN_MODS 63
 
 typedef struct {
     char rxbvm[MAX_P];
@@ -95,7 +95,47 @@ static const rexx_mod_t ALL_REXX_MODULES[NUM_KNOWN_MODS] = {
     {"scripts/qa_vm_bundle.crexx", "qa_vm_bundle"},
     {"tools/sanitizer_policy.crexx", "sanitizer_policy"},
     {"tools/sanitizer_ci.crexx", "sanitizer_ci"},
-    {"scripts/qa_owner_asan.crexx", "qa_owner_asan"}
+    {"scripts/qa_owner_asan.crexx", "qa_owner_asan"},
+    {"scripts/publish_snapshot.crexx", "publish_snapshot"},
+    {"scripts/qa_seed.crexx", "qa_seed"},
+    {"scripts/qa_generation_inputs.crexx", "qa_generation_inputs"},
+    {"scripts/qa_generations.crexx", "qa_generations"},
+    {"scripts/qa_retention.crexx", "qa_retention"},
+    {"scripts/steward.crexx", "steward"},
+    {"scripts/release_archive.crexx", "release_archive"},
+    {"scripts/release_consumer.crexx", "release_consumer"},
+    {"tests/native-inference/package_acceptance.crexx", "package_acceptance"},
+    {"scripts/package_core_release.crexx", "package_core_release"},
+    {"scripts/package_sdk_release.crexx", "package_sdk_release"},
+    {"scripts/qa_installed.crexx", "qa_installed"},
+    {"tools/qa_workspace.crexx", "qa_workspace"},
+    {"scripts/check_source_hygiene.crexx", "check_source_hygiene"},
+    {"tools/build-system/audit/check_missingdeps.crexx", "check_missingdeps"},
+    {"scripts/llama_package.crexx", "llama_package"},
+    {"scripts/refresh_package_manifests.crexx", "refresh_package_manifests"},
+    {"scripts/windows_release_assets.crexx", "windows_release_assets"},
+    {"scripts/package_llama_installer.crexx", "package_llama_installer"},
+    {"scripts/sign_windows_packages.crexx", "sign_windows_packages"},
+    {"scripts/sign_windows_snapshot.crexx", "sign_windows_snapshot"},
+    {"scripts/test_macos_stapling.crexx", "test_macos_stapling"},
+    {"scripts/package_llama_release.crexx", "package_llama_release"},
+    {"scripts/build_llama_manager.crexx", "build_llama_manager"},
+    {"tests/native-inference/release_smoke.crexx", "release_smoke"},
+    {"scripts/test_llama_installed.crexx", "test_llama_installed"},
+    {"scripts/test_llama_windows_installer.crexx", "test_llama_windows_installer"},
+    {"scripts/resolve_installer_qa_source.crexx", "resolve_installer_qa_source"},
+    {"scripts/fetch_signed_windows_qa.crexx", "fetch_signed_windows_qa"},
+    {"packages/rexx-csv/packaging/build_crexx.crexx", "build_crexx"},
+    {"packages/rexx-csv/packaging/build_classic.crexx", "build_classic"},
+    {"packages/rexx-csv/packaging/build_netrexx.crexx", "build_netrexx"},
+    {"packages/rexx-csv/tests/netrexx_support.crexx", "netrexx_support"},
+    {"packages/rexx-csv/tests/check_crexx.crexx", "check_crexx"},
+    {"packages/rexx-csv/tests/check_package.crexx", "check_package"},
+    {"packages/rexx-csv/tests/check_classic.crexx", "check_classic"},
+    {"packages/rexx-csv/tests/check_classic_package.crexx", "check_classic_package"},
+    {"packages/rexx-csv/tests/check_netrexx.crexx", "check_netrexx"},
+    {"packages/rexx-csv/tests/check_netrexx_package.crexx", "check_netrexx_package"},
+    {"packages/rexx-csv/tests/qualify_hosted.crexx", "qualify_hosted"}
 };
 
 static unsigned long long wall_now_ms(void) {
@@ -1121,7 +1161,8 @@ int main(int argc, char **argv) {
     }
 
     for (i = 0; i < NUM_KNOWN_MODS; ++i) {
-        char src[MAX_P], mod_stamp[16384];
+        char src[MAX_P];
+        static char mod_stamp[32768];
         size_t pos = 0u;
         int j, n;
         unsigned long long sz = 0ull, mt = 0ull;
@@ -1150,7 +1191,7 @@ int main(int argc, char **argv) {
     }
 
     if (entry_idx < 0) {
-        char mod_stamp[16384];
+        static char mod_stamp[32768];
         size_t pos = 0u;
         int j, n;
         unsigned long long sz = 0ull, mt = 0ull;
@@ -1178,7 +1219,7 @@ int main(int argc, char **argv) {
 
     /* Hand off directly to rxbvm running the target pure-Rexx module */
     {
-        char mod_paths[NUM_KNOWN_MODS + 2][MAX_P];
+        static char mod_paths[NUM_KNOWN_MODS + 2][MAX_P];
         char m_lib[MAX_P];
         int mod_count = 0;
         int pass_args = (argc > arg_start) ? (argc - arg_start) : 0;

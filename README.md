@@ -64,18 +64,18 @@ Choose the lightest workflow that fits what you want to do on your laptop:
 2. **Edit book snippets, repository examples, or standard libraries.** Reuse verified host tools in a `develop` checkout to rebuild the selected targets and their prerequisites.
 3. **Bootstrap on a clean machine or edit C/C++ runtime, VM, RXPA, or compiler internals:** run a full CMake source build.
 
-The installed core runs your Rexx programs without Node.js. For a [product-only source build](docs/books/crexx_programming_guide/Building_cRexx.md#build-just-the-product), you can configure without Node.js. Older checkouts may require it even with `BUILD_TESTING=OFF`. During the Rexx migration the developer helper, shared CTest fixture check and imported Release Forge wrapper still use Node.js. Hosted CI uses Node.js 24.
+The installed core, [product-only source build](docs/books/crexx_programming_guide/Building_cRexx.md#build-just-the-product), developer presets (`scripts/crexx_dev.crexx`), shared CTest fixture/hygiene checks, imported Release Forge wrapper (`scripts/qa_forge.crexx`), release packaging, and hosted CI workflows all run in pure Level B Rexx (bootstrapped via the single-file ISO C99 Stage-0 launcher `scripts/crexx-qa.sh` / `tools/bootstrap/crexx_dev_boot.c`) without Python or Node.js. Only unmigrated component CTest `.cjs` harnesses still use Node.js when running full component CTest suites locally.
 
 ### Work on one part of the repository
 
-From the root of a `develop` checkout, follow [Developer builds](docs/qa-bootstrap.md#developer-builds) to import verified host tools once (from a local build, bootstrap prefix, or GitHub Packages) and confirm offline readiness with `node scripts/crexx-dev.cjs fetch-tools --offline`. Then rebuild only the area you changed (append `--plan` to preview cache state, targets, and tests first):
+From the root of a `develop` checkout, follow [Developer builds](docs/qa-bootstrap.md#developer-builds) to import verified host tools once (from a local build, bootstrap prefix, or GitHub Packages) and confirm offline readiness with `bash scripts/crexx-qa.sh fetch-tools --offline`. Then rebuild only the area you changed (append `--plan` to preview cache state, targets, and tests first):
 
 | What you changed | Command |
 | --- | --- |
-| Book examples and contracts | `node scripts/crexx-dev.cjs docs --offline` |
-| A repository example | `node scripts/crexx-dev.cjs app-fast --run-tests --offline` |
-| Level B or Level G libraries | `node scripts/crexx-dev.cjs lib-dev --target library --offline` (or `--target rxfnsg`) |
-| Compiler, assembler, or linker sources | `node scripts/crexx-dev.cjs compiler-debug --target rxc rxas rxlink` |
+| Book examples and contracts | `bash scripts/crexx-qa.sh docs --offline` |
+| A repository example | `bash scripts/crexx-qa.sh app-fast --run-tests --offline` |
+| Level B or Level G libraries | `bash scripts/crexx-qa.sh lib-dev --target library --offline` (or `--target rxfnsg`) |
+| Compiler, assembler, or linker sources | `bash scripts/crexx-qa.sh compiler-debug --target rxc rxas rxlink` |
 
 Library builds produce updated `.rxbin` images without running tests automatically; pair them with a focused [consumer test](docs/qa-bootstrap.md#edit-and-check-one-task). For full four-book PDF typesetting, see [Building and maintaining the documentation](docs/BUILDING-DOCS.md).
 

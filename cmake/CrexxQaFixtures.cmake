@@ -450,6 +450,7 @@ function(crexx_finalize_qa_fixtures)
     set(_qfv_policy_rxbin "${_qfv_dir}/sanitizer_policy.rxbin")
     set(_qfv_strategy_test_rxbin "${_qfv_dir}/test_sanitizer_strategy_rexx.rxbin")
     set(_qfv_wave2a_test_rxbin "${_qfv_dir}/test_qa_wave2a_rexx.rxbin")
+    set(_qfv_wave2b_test_rxbin "${_qfv_dir}/test_qa_wave2b_rexx.rxbin")
 
     if(BUILD_TESTING OR CREXX_QA_FIXTURE_TREE)
         set(_qfv_vm "")
@@ -877,6 +878,143 @@ function(crexx_finalize_qa_fixtures)
                 add_dependencies(crexx_qa_wave2a_rexx_test_bin crexx-import-image)
             endif()
 
+            add_custom_command(
+                OUTPUT "${_qfv_dir}/publish_snapshot.rxbin"
+                       "${_qfv_dir}/qa_seed.rxbin"
+                       "${_qfv_dir}/qa_generation_inputs.rxbin"
+                       "${_qfv_dir}/qa_generations.rxbin"
+                       "${_qfv_dir}/qa_retention.rxbin"
+                       "${_qfv_dir}/steward.rxbin"
+                       "${_qfv_dir}/release_archive.rxbin"
+                       "${_qfv_dir}/release_consumer.rxbin"
+                       "${_qfv_dir}/package_acceptance.rxbin"
+                       "${_qfv_dir}/package_core_release.rxbin"
+                       "${_qfv_dir}/package_sdk_release.rxbin"
+                       "${_qfv_dir}/qa_workspace.rxbin"
+                       "${_qfv_dir}/check_source_hygiene.rxbin"
+                       "${_qfv_dir}/check_missingdeps.rxbin"
+                       "${_qfv_dir}/llama_package.rxbin"
+                       "${_qfv_dir}/refresh_package_manifests.rxbin"
+                       "${_qfv_dir}/windows_release_assets.rxbin"
+                       "${_qfv_dir}/package_llama_installer.rxbin"
+                       "${_qfv_dir}/sign_windows_packages.rxbin"
+                       "${_qfv_dir}/test_macos_stapling.rxbin"
+                       "${_qfv_dir}/resolve_installer_qa_source.rxbin"
+                       "${_qfv_dir}/build_crexx.rxbin"
+                       "${_qfv_dir}/build_classic.rxbin"
+                       "${_qfv_dir}/build_netrexx.rxbin"
+                       "${_qfv_wave2b_test_rxbin}"
+                BYPRODUCTS
+                    "${_qfv_dir}/publish_snapshot.rxas"
+                    "${_qfv_dir}/qa_seed.rxas"
+                    "${_qfv_dir}/qa_generation_inputs.rxas"
+                    "${_qfv_dir}/qa_generations.rxas"
+                    "${_qfv_dir}/qa_retention.rxas"
+                    "${_qfv_dir}/steward.rxas"
+                    "${_qfv_dir}/release_archive.rxas"
+                    "${_qfv_dir}/release_consumer.rxas"
+                    "${_qfv_dir}/package_acceptance.rxas"
+                    "${_qfv_dir}/package_core_release.rxas"
+                    "${_qfv_dir}/package_sdk_release.rxas"
+                    "${_qfv_dir}/qa_workspace.rxas"
+                    "${_qfv_dir}/check_source_hygiene.rxas"
+                    "${_qfv_dir}/check_missingdeps.rxas"
+                    "${_qfv_dir}/llama_package.rxas"
+                    "${_qfv_dir}/refresh_package_manifests.rxas"
+                    "${_qfv_dir}/windows_release_assets.rxas"
+                    "${_qfv_dir}/package_llama_installer.rxas"
+                    "${_qfv_dir}/sign_windows_packages.rxas"
+                    "${_qfv_dir}/test_macos_stapling.rxas"
+                    "${_qfv_dir}/resolve_installer_qa_source.rxas"
+                    "${_qfv_dir}/build_crexx.rxas"
+                    "${_qfv_dir}/build_classic.rxas"
+                    "${_qfv_dir}/build_netrexx.rxas"
+                    "${_qfv_dir}/test_qa_wave2b_rexx.rxas"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o publish_snapshot "${CMAKE_SOURCE_DIR}/scripts/publish_snapshot.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o publish_snapshot publish_snapshot
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_seed "${CMAKE_SOURCE_DIR}/scripts/qa_seed.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_seed qa_seed
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_generation_inputs "${CMAKE_SOURCE_DIR}/scripts/qa_generation_inputs.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_generation_inputs qa_generation_inputs
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_generations "${CMAKE_SOURCE_DIR}/scripts/qa_generations.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_generations qa_generations
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_retention "${CMAKE_SOURCE_DIR}/scripts/qa_retention.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_retention qa_retention
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o steward "${CMAKE_SOURCE_DIR}/scripts/steward.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o steward steward
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o release_archive "${CMAKE_SOURCE_DIR}/scripts/release_archive.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o release_archive release_archive
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o release_consumer "${CMAKE_SOURCE_DIR}/scripts/release_consumer.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o release_consumer release_consumer
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o package_acceptance "${CMAKE_SOURCE_DIR}/tests/native-inference/package_acceptance.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o package_acceptance package_acceptance
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o package_core_release "${CMAKE_SOURCE_DIR}/scripts/package_core_release.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o package_core_release package_core_release
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o package_sdk_release "${CMAKE_SOURCE_DIR}/scripts/package_sdk_release.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o package_sdk_release package_sdk_release
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o qa_workspace "${CMAKE_SOURCE_DIR}/tools/qa_workspace.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o qa_workspace qa_workspace
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o check_source_hygiene "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o check_source_hygiene check_source_hygiene
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o check_missingdeps "${CMAKE_SOURCE_DIR}/tools/build-system/audit/check_missingdeps.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o check_missingdeps check_missingdeps
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o llama_package "${CMAKE_SOURCE_DIR}/scripts/llama_package.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o llama_package llama_package
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o refresh_package_manifests "${CMAKE_SOURCE_DIR}/scripts/refresh_package_manifests.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o refresh_package_manifests refresh_package_manifests
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o windows_release_assets "${CMAKE_SOURCE_DIR}/scripts/windows_release_assets.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o windows_release_assets windows_release_assets
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o package_llama_installer "${CMAKE_SOURCE_DIR}/scripts/package_llama_installer.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o package_llama_installer package_llama_installer
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o sign_windows_packages "${CMAKE_SOURCE_DIR}/scripts/sign_windows_packages.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o sign_windows_packages sign_windows_packages
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o test_macos_stapling "${CMAKE_SOURCE_DIR}/scripts/test_macos_stapling.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o test_macos_stapling test_macos_stapling
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o resolve_installer_qa_source "${CMAKE_SOURCE_DIR}/scripts/resolve_installer_qa_source.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o resolve_installer_qa_source resolve_installer_qa_source
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o build_crexx "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_crexx.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o build_crexx build_crexx
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o build_classic "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_classic.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o build_classic build_classic
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o build_netrexx "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_netrexx.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o build_netrexx build_netrexx
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxc}" -x --no-exe-import -i "${_qfv_lib_dir}" -i "${_qfv_contracts}" -i "${_qfv_dir}" -o test_qa_wave2b_rexx "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2b_rexx.crexx"
+                COMMAND "${CMAKE_COMMAND}" -E chdir "${_qfv_dir}" "${_qfv_rxas}" -o test_qa_wave2b_rexx test_qa_wave2b_rexx
+                DEPENDS crexx_qa_wave2a_rexx_test_bin crexx_qa_exchange_stage_rexx_test_bin
+                        "${_qfv_common_rxbin}" "${_qfv_plan_rxbin}" "${_qfv_package_rxbin}" "${_qfv_stage_rxbin}"
+                        "${_qfv_dir}/qa_preflight.rxbin"
+                        "${_qfv_contracts}/rxfs.rxbin" "${_qfv_contracts}/rx_hash.rxbin"
+                        ${_qfv_deps}
+                        "${CMAKE_SOURCE_DIR}/scripts/publish_snapshot.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/qa_seed.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/qa_generation_inputs.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/qa_generations.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/qa_retention.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/steward.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/release_archive.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/release_consumer.crexx"
+                        "${CMAKE_SOURCE_DIR}/tests/native-inference/package_acceptance.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/package_core_release.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/package_sdk_release.crexx"
+                        "${CMAKE_SOURCE_DIR}/tools/qa_workspace.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx"
+                        "${CMAKE_SOURCE_DIR}/tools/build-system/audit/check_missingdeps.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/llama_package.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/refresh_package_manifests.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/windows_release_assets.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/package_llama_installer.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/sign_windows_packages.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/test_macos_stapling.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/resolve_installer_qa_source.crexx"
+                        "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_crexx.crexx"
+                        "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_classic.crexx"
+                        "${CMAKE_SOURCE_DIR}/packages/rexx-csv/packaging/build_netrexx.crexx"
+                        "${CMAKE_SOURCE_DIR}/scripts/tests/test_qa_wave2b_rexx.crexx"
+                COMMENT "Compiling pure-Rexx Wave 2B publication, retention, packaging, signing, and CSV contract suite"
+                VERBATIM)
+            add_custom_target(crexx_qa_wave2b_rexx_test_bin
+                DEPENDS "${_qfv_wave2b_test_rxbin}" crexx_qa_wave2a_rexx_test_bin crexx_qa_exchange_stage_rexx_test_bin)
+
             set(_qfv_rxcpack "")
             set(_qfv_rxcpack_dep "")
             if(CREXX_BOOTSTRAP_DIR AND TARGET crexx-host-rxcpack)
@@ -1293,6 +1431,58 @@ function(crexx_finalize_qa_fixtures)
                 FIXTURES_REQUIRED qa-fixture-integrity
                 CREXX_PREP_TARGETS "crexx_qa_wave2a_rexx_test_bin"
                 RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx")
+        endif()
+        if(TARGET crexx_qa_wave2b_rexx_test_bin)
+            foreach(_qa_tier_prep IN ITEMS qa-prep-essential qa-prep-smoke qa-prep-nightly qa-prep-comprehensive)
+                if(TARGET ${_qa_tier_prep})
+                    add_dependencies(${_qa_tier_prep} crexx_qa_wave2b_rexx_test_bin)
+                endif()
+            endforeach()
+            add_test(NAME qa_wave2b_rexx
+                COMMAND "${_qfv_vm}" --no-autoload
+                    "${_qfv_wave2b_test_rxbin}"
+                    "${_qfv_dir}/build_netrexx.rxbin"
+                    "${_qfv_dir}/build_classic.rxbin"
+                    "${_qfv_dir}/build_crexx.rxbin"
+                    "${_qfv_dir}/resolve_installer_qa_source.rxbin"
+                    "${_qfv_dir}/test_macos_stapling.rxbin"
+                    "${_qfv_dir}/sign_windows_packages.rxbin"
+                    "${_qfv_dir}/package_llama_installer.rxbin"
+                    "${_qfv_dir}/windows_release_assets.rxbin"
+                    "${_qfv_dir}/refresh_package_manifests.rxbin"
+                    "${_qfv_dir}/llama_package.rxbin"
+                    "${_qfv_dir}/check_missingdeps.rxbin"
+                    "${_qfv_dir}/check_source_hygiene.rxbin"
+                    "${_qfv_dir}/qa_workspace.rxbin"
+                    "${_qfv_dir}/package_sdk_release.rxbin"
+                    "${_qfv_dir}/package_core_release.rxbin"
+                    "${_qfv_dir}/package_acceptance.rxbin"
+                    "${_qfv_dir}/release_consumer.rxbin"
+                    "${_qfv_dir}/release_archive.rxbin"
+                    "${_qfv_dir}/steward.rxbin"
+                    "${_qfv_dir}/qa_retention.rxbin"
+                    "${_qfv_dir}/qa_generations.rxbin"
+                    "${_qfv_dir}/qa_generation_inputs.rxbin"
+                    "${_qfv_dir}/qa_seed.rxbin"
+                    "${_qfv_dir}/publish_snapshot.rxbin"
+                    "${_qfv_dir}/qa_preflight.rxbin"
+                    "${_qfv_dir}/qa_audit_inputs.rxbin"
+                    "${_qfv_dir}/qa_actions.rxbin"
+                    "${_qfv_stage_rxbin}"
+                    "${_qfv_package_rxbin}"
+                    "${_qfv_fixtures_rxbin}"
+                    "${_qfv_plan_rxbin}"
+                    "${_qfv_common_rxbin}"
+                    "${_qfv_lib_rxbin}"
+                    "${_qfv_fs_plugin}"
+                    "${_qfv_hash_plugin}"
+                    -a "${CMAKE_SOURCE_DIR}")
+            set_tests_properties(qa_wave2b_rexx PROPERTIES
+                PASS_REGULAR_EXPRESSION "QA_WAVE2B_REXX_TEST[|]PASS"
+                FIXTURES_REQUIRED qa-fixture-integrity
+                CREXX_PREP_TARGETS "crexx_qa_wave2b_rexx_test_bin"
+                RUN_SERIAL TRUE TIMEOUT 0 LABELS "essential;sanitizer;contract;rexx"
+                ENVIRONMENT "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}")
         endif()
     endif()
     crexx_apply_sanitizer_failure_guards()

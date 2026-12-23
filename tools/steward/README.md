@@ -1,8 +1,8 @@
 # CREXX Build Steward CLI
 
 Read-only operational tooling for the [CREXX Build Steward](../../agents/build-steward/AGENTS.md),
-implemented without Python via [scripts/steward.cjs](../../scripts/steward.cjs) and the pure-Rexx
-Level B entry point [steward.crexx](steward.crexx).
+implemented in pure Level B Rexx via [scripts/steward.crexx](../../scripts/steward.crexx) and the
+CLI entry point [steward.crexx](steward.crexx) (with zero Python and zero Node.js dependencies).
 
 ## Safety Guarantees
 
@@ -20,29 +20,29 @@ Level B entry point [steward.crexx](steward.crexx).
 
 ```sh
 # Local checkout, package-owner mapping, build trees, and open SAN-nnn blockers
-node scripts/steward.cjs status --offline
-node scripts/steward.cjs worktrees
+bash scripts/crexx-qa.sh tools/steward/steward.crexx status --offline
+bash scripts/crexx-qa.sh tools/steward/steward.crexx worktrees
 
-# Fast Ninja graph preflight (< 15s, zero compilation)
-node scripts/steward.cjs preflight
+# Fast Ninja graph preflight (zero product compilation)
+bash scripts/crexx-qa.sh tools/steward/steward.crexx preflight
 
 # Hosted run diagnosis, qualification, and 4-book PDF verification
-node scripts/steward.cjs diagnose <run-id|sha>
-node scripts/steward.cjs verify-run <run-id|sha>
-node scripts/steward.cjs verify-books dev-snapshot
+bash scripts/crexx-qa.sh tools/steward/steward.crexx diagnose <run-id|sha>
+bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-run <run-id|sha>
+bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-books dev-snapshot
 
 # Seed matrix, retention dry-run, and master/release promotion audit
-node scripts/steward.cjs seeds status
-node scripts/steward.cjs packages --retention-dry-run
-node scripts/steward.cjs release-audit --target master
+bash scripts/crexx-qa.sh tools/steward/steward.crexx seeds status
+bash scripts/crexx-qa.sh tools/steward/steward.crexx packages --retention-dry-run
+bash scripts/crexx-qa.sh tools/steward/steward.crexx release-audit --target master
 ```
 
-## Building and Running the Pure-Rexx Entry Point
+## Building and Running Directly Against a Built Tree
 
-Compile and run [steward.crexx](steward.crexx) in a scratch directory outside the source tree:
+`bash scripts/crexx-qa.sh tools/steward/steward.crexx ...` automatically resolves or builds the
+minimal Stage-0 runtime in `$TMPDIR` and links all required `scripts/lib/qa_*.crexx` modules. To
+compile manually in a scratch directory outside the source tree:
 
 ```sh
-rxc -i <build-or-sdk>/bin -o /tmp/steward tools/steward/steward.crexx
-rxas -o /tmp/steward /tmp/steward
-rxvm /tmp/steward.rxbin <build-or-sdk>/bin/library.rxbin -a status --offline
+CREXX_STAGE0_BUILD_DIR=<build-dir> bash scripts/crexx-qa.sh tools/steward/steward.crexx status --offline
 ```

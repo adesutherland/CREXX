@@ -1,0 +1,1192 @@
+/*
+ * Pure Level B Rexx implementation of serialized dev-snapshot release
+ * publication, CodeQL push verification, and journaled two-phase crash
+ * recovery (`scripts/publish-snapshot.cjs`).
+ *
+ * Preserves historical commit-named `CREXX-sdk-<sha>-*.zip` assets, concurrent
+ * signing uploads (`-sign-<token>.tmp.*`), and unrecognized attachments, while
+ * reconciling transient GitHub API transport failures via ID/digest/tag
+ * readback before retrying or rolling back.
+ */
+options levelb
+namespace publish_snapshot expose is_owned_asset is_superseded_asset check_codeql recover_snapshot publish_snapshot_dir
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_all_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+is_owned_asset: procedure = .int
+  arg name = .string
+  if left(name, 19) == 'CREXX-dev-snapshot-' then return 1
+  if left(name, 24) == 'llama.rexx-dev-snapshot-' then return 1
+  if left(name, 10) == 'CREXX-sdk-' & length(name) > 51 then do
+    if is_hex_len(substr(name, 11, 40), 40) = 1 & substr(name, 51, 1) == '-' then return 1
+  end
+  return 0
+
+has_numeric_tmp_suffix: procedure = .int
+  arg name = .string
+  exts = .string[]
+  exts[1] = '.tmp.zip'
+  exts[2] = '.tmp.deb'
+  exts[3] = '.tmp.pkg'
+  exts[4] = '.tmp.exe'
+  exts[5] = '.tmp.json'
+  exts[6] = '.tmp.pdf'
+  i = .int
+  ext = ''
+  elen = 0
+  stem = ''
+  dash = 0
+  digits = ''
+  do i = 1 to 6
+    ext = exts[i]
+    elen = length(ext)
+    if length(name) > elen + 2 & right(name, elen) == ext then do
+      stem = left(name, length(name) - elen)
+      dash = lastpos('-', stem)
+      if dash > 1 & dash < length(stem) then do
+        digits = substr(stem, dash + 1)
+        if is_all_digits(digits) = 1 then return 1
+      end
+    end
+  end
+  return 0
+
+is_superseded_asset: procedure = .int
+  arg name = .string
+  if name == 'CREXX-dev-snapshot-language-reference.pdf' | ,
+     name == 'CREXX-dev-snapshot-programming-guide.pdf' | ,
+     name == 'CREXX-dev-snapshot-vm-specification.pdf' | ,
+     name == 'CREXX-dev-snapshot-library-reference.pdf' | ,
+     name == 'CREXX-dev-snapshot-docs.json' then return 1
+  if name == 'CREXX-dev-snapshot-windows-x64-signed.zip' | ,
+     name == 'CREXX-dev-snapshot-windows-x64-setup.exe' | ,
+     name == 'CREXX-dev-snapshot-windows-x64-signed-setup.exe' then return 1
+  if name == 'CREXX-dev-snapshot-linux-x64-cuda.zip' | ,
+     name == 'CREXX-dev-snapshot-windows-x64-cuda.zip' | ,
+     name == 'llama.rexx-dev-snapshot-linux-x64-cuda.zip' | ,
+     name == 'llama.rexx-dev-snapshot-windows-x64-cuda.zip' then return 1
+  if name == 'llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip' | ,
+     name == 'llama.rexx-dev-snapshot-windows-x64-vulkan-signed-setup.exe' | ,
+     name == 'llama.rexx-dev-snapshot-windows-x64-cuda-signed.zip' | ,
+     name == 'llama.rexx-dev-snapshot-windows-x64-cuda-signed-setup.exe' then return 1
+  if name == 'CREXX-dev-snapshot-macos-arm64.pkg' | ,
+     name == 'CREXX-dev-snapshot-macos-x86_64.pkg' then return 1
+  if name == 'llama.rexx-dev-snapshot-macos-arm64-metal.pkg' | ,
+     name == 'llama.rexx-dev-snapshot-macos-x86_64-cpu.pkg' then return 1
+  if is_owned_asset(name) = 1 & has_numeric_tmp_suffix(name) = 1 then return 1
+  return 0
+
+resolve_gh_bin: procedure = .string
+  arg explicit_gh = .string
+  if strip(explicit_gh) \== '' then return strip(explicit_gh)
+  e = strip(getenv('CREXX_GH_BIN'))
+  if e \== '' then return e
+  return 'gh'
+
+is_transient_gh_error: procedure = .int
+  arg err_text = .string
+  low = lower(err_text)
+  if pos('http 4', low) > 0 & pos('http 429', low) = 0 & pos('http 408', low) = 0 then return 0
+  if pos('unprocessable', low) > 0 | pos('bad credentials', low) > 0 | ,
+     pos('requires authentication', low) > 0 | pos('forbidden', low) > 0 then return 0
+  if pos('timeout', low) > 0 | pos('timed out', low) > 0 | ,
+     pos('connection reset', low) > 0 | pos('connection refused', low) > 0 | ,
+     pos('eof', low) > 0 | pos('network', low) > 0 | pos('tls', low) > 0 | ,
+     pos('temporary failure', low) > 0 | pos('bad gateway', low) > 0 | ,
+     pos('service unavailable', low) > 0 | pos('gateway timeout', low) > 0 | ,
+     pos('http 500', low) > 0 | pos('http 502', low) > 0 | ,
+     pos('http 503', low) > 0 | pos('http 504', low) > 0 | ,
+     pos('http 429', low) > 0 | pos('http 408', low) > 0 | ,
+     pos('error connecting', low) > 0 | pos('dial tcp', low) > 0 | ,
+     pos('read tcp', low) > 0 | pos('write tcp', low) > 0 | ,
+     pos('i/o timeout', low) > 0 | pos('broken pipe', low) > 0 then return 1
+  return 0
+
+is_not_found_gh_error: procedure = .int
+  arg err_text = .string
+  low = lower(err_text)
+  if pos('http 404', low) > 0 | pos('404 not found', low) > 0 | pos('"status":"404"', changestr(' ', low, '')) > 0 then return 1
+  return 0
+
+pause_seconds: procedure = .void
+  arg secs = .int
+  if secs <= 0 then return
+  sargs = .string[]
+  sout = ''
+  serr = ''
+  ignored = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '-n'; sargs[2] = (secs + 1) || ''; sargs[3] = '127.0.0.1'
+    ignored = qa_common..run_tool_capture('ping', sargs, sout, serr)
+    return
+  end
+  sargs[1] = secs || ''
+  if rxfs..isfile('/bin/sleep') = 1 then ignored = qa_common..run_tool_capture('/bin/sleep', sargs, sout, serr)
+  else ignored = qa_common..run_tool_capture('sleep', sargs, sout, serr)
+  return
+
+append_text_file: procedure = .int
+  arg p = .string, text = .string
+  existing = ''
+  if rxfs..pathkind(p) = 1 then existing = readbinary(p) as .string
+  return qa_common..write_text_file(p, existing || text)
+
+resolve_temp_parent: procedure = .string
+  arg fallback_dir = .string
+  if fallback_dir \== '' & rxfs..isdir(fallback_dir) = 1 then return qa_common..physical_dir_path(fallback_dir)
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+gh_api_request: procedure = .int
+  arg gh_bin = .string, endpoint = .string, http_method = .string, payload_json = .string, ,
+      extra_hdr = .string, allow_retry = .int, expose out_text = .string, expose err_msg = .string
+  out_text = ''
+  err_msg = ''
+  args = .string[]
+  ac = 0
+  attempt = 0
+  max_attempts = 1
+  if allow_retry = 1 then max_attempts = 3
+  call_rc = 0
+  so = ''
+  se = ''
+  do attempt = 1 to max_attempts
+    call arraydrop args
+    args[1] = 'api'
+    args[2] = endpoint
+    ac = 2
+    if http_method \== '' then do
+      ac = ac + 1; args[ac] = '-X'
+      ac = ac + 1; args[ac] = http_method
+    end
+    if extra_hdr \== '' then do
+      ac = ac + 1; args[ac] = '-H'
+      ac = ac + 1; args[ac] = extra_hdr
+    end
+    if payload_json \== '' then do
+      ac = ac + 1; args[ac] = '--input'
+      ac = ac + 1; args[ac] = '-'
+      call_rc = qa_common..run_tool_stdin(gh_bin, args, payload_json, so, se)
+    end
+    else do
+      call_rc = qa_common..run_tool_capture(gh_bin, args, so, se)
+    end
+    if call_rc = 0 then do
+      out_text = so
+      return 0
+    end
+    if attempt < max_attempts & is_transient_gh_error(se || ' ' || so) = 1 then do
+      call pause_seconds 1
+      iterate
+    end
+    err_msg = 'gh api ' || endpoint || ' failed (rc=' || call_rc || '): ' || strip(se || ' ' || so)
+    return 1
+  end
+  return 1
+
+gh_api_paginate_flat: procedure = .int
+  arg gh_bin = .string, endpoint = .string, expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  args = .string[]
+  args[1] = 'api'; args[2] = '--paginate'; args[3] = '--slurp'; args[4] = endpoint
+  attempt = 0
+  rc = 0
+  so = ''
+  se = ''
+  raw_doc = .rxjson..jsondocument('[]')
+  pages = .int[]
+  pcnt = 0
+  items = .int[]
+  icnt = 0
+  p = .int
+  j = .int
+  flat_json = '['
+  first = 1
+  do attempt = 1 to 3
+    rc = qa_common..run_tool_capture(gh_bin, args, so, se)
+    if rc = 0 then leave
+    if attempt < 3 & is_transient_gh_error(se || ' ' || so) = 1 then do
+      call pause_seconds 1
+      iterate
+    end
+    err_msg = 'gh api --paginate --slurp ' || endpoint || ' failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  raw_doc = .rxjson..jsondocument(so)
+  if raw_doc.valid() <> 1 | raw_doc.node_type(raw_doc.root()) \== 'array' then do
+    err_msg = 'invalid paginated JSON from ' || endpoint
+    return 1
+  end
+  pcnt = raw_doc.children(raw_doc.root(), pages)
+  do p = 1 to pcnt
+    if raw_doc.node_type(pages[p]) == 'array' then do
+      icnt = raw_doc.children(pages[p], items)
+      do j = 1 to icnt
+        if first = 0 then flat_json = flat_json || ','
+        flat_json = flat_json || serialize_json_node(raw_doc, items[j])
+        first = 0
+      end
+    end
+    else do
+      if first = 0 then flat_json = flat_json || ','
+      flat_json = flat_json || serialize_json_node(raw_doc, pages[p])
+      first = 0
+    end
+  end
+  flat_json = flat_json || ']'
+  out_doc = .rxjson..jsondocument(flat_json)
+  return 0
+
+serialize_json_node: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int
+  if node <= 0 then return 'null'
+  ntype = doc.node_type(node)
+  sval = ''
+  kids = .int[]
+  cnt = 0
+  i = .int
+  out = ''
+  kname = ''
+  if ntype == 'null' then return 'null'
+  if ntype == 'boolean' | ntype == 'number' then return doc.node_get(node)
+  if ntype == 'string' then do
+    ignored = doc.node_string(node, sval)
+    return qa_plan..json_quote_ecma(sval)
+  end
+  if ntype == 'array' then do
+    cnt = doc.children(node, kids)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || serialize_json_node(doc, kids[i])
+    end
+    return out || ']'
+  end
+  if ntype == 'object' then do
+    cnt = doc.children(node, kids)
+    out = '{'
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      kname = doc.node_name(kids[i])
+      out = out || qa_plan..json_quote_ecma(kname) || ':' || serialize_json_node(doc, kids[i])
+    end
+    return out || '}'
+  end
+  return 'null'
+
+check_codeql: procedure = .int
+  arg repo = .string, sha = .string, branch = .string, gh_bin_in = .string, sleep_secs = .int, ,
+      expose out_run_id = .string, expose err_msg = .string
+  out_run_id = ''
+  err_msg = ''
+  if branch \== 'master' & branch \== 'develop' then do
+    err_msg = 'CodeQL branch must be master or develop'
+    return 1
+  end
+  gh_bin = resolve_gh_bin(gh_bin_in)
+  actions_base = 'repos/' || repo || '/actions'
+  endpoint = actions_base || '/workflows/codeql-analysis.yml/runs?event=push&head_sha=' || sha || '&branch=' || branch
+
+  raw = ''
+  doc = .rxjson..jsondocument('{}')
+  runs_node = 0
+  rnodes = .int[]
+  rcnt = 0
+  i = .int
+  best_idx = 0
+  best_num = -1
+  r_sha = ''; r_br = ''; r_ev = ''; r_repo = ''; r_num = 0
+  hnode = 0
+  sel_node = 0
+  r_url = ''; r_status = ''; r_concl = ''; r_id = ''; r_att = ''
+  j_raw = ''
+  j_doc = .rxjson..jsondocument('{}')
+  jnodes = .int[]
+  jcnt = 0
+  snodes = .int[]
+  scnt = 0
+  k = .int
+  j_sha = ''; j_concl = ''; s_name = ''; s_concl = ''
+  has_analysis = 0
+  eff_sleep = sleep_secs
+  if eff_sleep < 0 then eff_sleep = 15
+
+  do forever
+    if gh_api_request(gh_bin, endpoint, '', '', '', 1, raw, err_msg) <> 0 then return 1
+    doc = .rxjson..jsondocument(raw)
+    if doc.valid() <> 1 then do
+      err_msg = 'Invalid JSON from CodeQL runs endpoint'
+      return 1
+    end
+    runs_node = doc.find('workflow_runs')
+    rcnt = 0
+    if runs_node > 0 then rcnt = doc.children(runs_node, rnodes)
+    best_idx = 0
+    best_num = -1
+    do i = 1 to rcnt
+      r_sha = ''; r_br = ''; r_ev = ''; r_repo = ''
+      ignored = doc.node_string(doc.member(rnodes[i], 'head_sha'), r_sha)
+      ignored = doc.node_string(doc.member(rnodes[i], 'head_branch'), r_br)
+      ignored = doc.node_string(doc.member(rnodes[i], 'event'), r_ev)
+      hnode = doc.member(rnodes[i], 'head_repository')
+      if hnode > 0 then ignored = doc.node_string(doc.member(hnode, 'full_name'), r_repo)
+      if r_sha == sha & r_br == branch & r_ev == 'push' & r_repo == repo then do
+        r_num = 0
+        ignored = doc.node_int(doc.member(rnodes[i], 'run_number'), r_num)
+        if best_idx = 0 | r_num > best_num then do
+          best_idx = i
+          best_num = r_num
+        end
+      end
+    end
+    if best_idx = 0 then do
+      err_msg = 'Missing CodeQL push analysis for ' || branch || ' at ' || sha
+      return 1
+    end
+    sel_node = rnodes[best_idx]
+    r_url = ''; r_status = ''; r_concl = ''
+    ignored = doc.node_string(doc.member(sel_node, 'html_url'), r_url)
+    ignored = doc.node_string(doc.member(sel_node, 'status'), r_status)
+    if doc.node_type(doc.member(sel_node, 'conclusion')) == 'string' then do
+      ignored = doc.node_string(doc.member(sel_node, 'conclusion'), r_concl)
+    end
+    else r_concl = 'null'
+    say 'CodeQL ' || r_url || ' ' || r_status || ' ' || r_concl
+    if r_status \== 'completed' then do
+      call pause_seconds eff_sleep
+      iterate
+    end
+    if r_concl \== 'success' then do
+      err_msg = 'CodeQL failed for ' || sha
+      return 1
+    end
+    r_id = doc.node_get(doc.member(sel_node, 'id'))
+    r_att = doc.node_get(doc.member(sel_node, 'run_attempt'))
+    if gh_api_request(gh_bin, actions_base || '/runs/' || r_id || '/attempts/' || r_att || '/jobs', '', '', '', 1, j_raw, err_msg) <> 0 then return 1
+    j_doc = .rxjson..jsondocument(j_raw)
+    if j_doc.valid() <> 1 then do
+      err_msg = 'Invalid JSON from CodeQL jobs endpoint'
+      return 1
+    end
+    jcnt = 0
+    if j_doc.find('jobs') > 0 then jcnt = j_doc.children(j_doc.find('jobs'), jnodes)
+    has_analysis = 0
+    do i = 1 to jcnt
+      j_sha = ''; j_concl = ''
+      ignored = j_doc.node_string(j_doc.member(jnodes[i], 'head_sha'), j_sha)
+      ignored = j_doc.node_string(j_doc.member(jnodes[i], 'conclusion'), j_concl)
+      if j_sha == sha & j_concl == 'success' then do
+        scnt = 0
+        if j_doc.member(jnodes[i], 'steps') > 0 then scnt = j_doc.children(j_doc.member(jnodes[i], 'steps'), snodes)
+        do k = 1 to scnt
+          s_name = ''; s_concl = ''
+          ignored = j_doc.node_string(j_doc.member(snodes[k], 'name'), s_name)
+          ignored = j_doc.node_string(j_doc.member(snodes[k], 'conclusion'), s_concl)
+          if s_name == 'Perform CodeQL Analysis' & s_concl == 'success' then has_analysis = 1
+        end
+      end
+    end
+    if has_analysis = 0 then do
+      err_msg = 'CodeQL ended without successful analysis for this revision'
+      return 1
+    end
+    out_run_id = r_id
+    return 0
+  end
+  return 1
+
+ensure_snapshot_release: procedure = .int
+  arg gh_bin = .string, repo = .string, revision = .string, expose out_rel_id = .string, expose err_msg = .string
+  out_rel_id = ''
+  err_msg = ''
+  rels_doc = .rxjson..jsondocument('[]')
+  if gh_api_paginate_flat(gh_bin, 'repos/' || repo || '/releases?per_page=100', rels_doc, err_msg) <> 0 then return 1
+  rnodes = .int[]
+  rcnt = rels_doc.children(rels_doc.root(), rnodes)
+  i = .int
+  tname = ''
+  do i = 1 to rcnt
+    tname = ''
+    ignored = rels_doc.node_string(rels_doc.member(rnodes[i], 'tag_name'), tname)
+    if tname == 'dev-snapshot' then do
+      out_rel_id = rels_doc.node_get(rels_doc.member(rnodes[i], 'id'))
+      return 0
+    end
+  end
+  req_j = '{"tag_name":"dev-snapshot","name":"dev-snapshot","draft":true,"prerelease":true,"target_commitish":' || ,
+    qa_plan..json_quote_ecma(revision) || '}'
+  raw = ''
+  if gh_api_request(gh_bin, 'repos/' || repo || '/releases', 'POST', req_j, '', 0, raw, err_msg) <> 0 then return 1
+  cdoc = .rxjson..jsondocument(raw)
+  if cdoc.valid() <> 1 then do
+    err_msg = 'Invalid release creation response'
+    return 1
+  end
+  out_rel_id = cdoc.node_get(cdoc.find('id'))
+  if out_rel_id == '' then do
+    err_msg = 'Missing created release id'
+    return 1
+  end
+  return 0
+
+read_develop_head: procedure = .int
+  arg gh_bin = .string, repo = .string, expose out_sha = .string, expose err_msg = .string
+  out_sha = ''
+  err_msg = ''
+  raw = ''
+  if gh_api_request(gh_bin, 'repos/' || repo || '/git/ref/heads/develop', '', '', '', 1, raw, err_msg) <> 0 then return 1
+  doc = .rxjson..jsondocument(raw)
+  if doc.valid() <> 1 then do
+    err_msg = 'Invalid git/ref/heads/develop JSON'
+    return 1
+  end
+  onode = doc.find('object')
+  if onode > 0 then ignored = doc.node_string(doc.member(onode, 'sha'), out_sha)
+  if is_hex_len(out_sha, 40) <> 1 then do
+    err_msg = 'Invalid develop HEAD sha'
+    return 1
+  end
+  return 0
+
+read_snapshot_state: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, ,
+      expose out_commit = .string, expose out_m_name = .string, expose out_m_body = .string, ,
+      expose out_m_pre = .int, expose out_m_draft = .int, ,
+      expose a_ids = .string[], expose a_names = .string[], expose a_sizes = .string[], ,
+      expose a_digests = .string[], expose a_states = .string[], expose err_msg = .string
+  out_commit = ''
+  out_m_name = ''
+  out_m_body = ''
+  out_m_pre = 0
+  out_m_draft = 0
+  call arraydrop a_ids; call arraydrop a_names; call arraydrop a_sizes; call arraydrop a_digests; call arraydrop a_states
+  err_msg = ''
+
+  rel_url = 'repos/' || repo || '/releases/' || rel_id
+  raw = ''
+  if gh_api_request(gh_bin, rel_url, '', '', '', 1, raw, err_msg) <> 0 then return 1
+  rdoc = .rxjson..jsondocument(raw)
+  if rdoc.valid() <> 1 then do
+    err_msg = 'Invalid release JSON'
+    return 1
+  end
+  tname = ''
+  ignored = rdoc.node_string(rdoc.find('tag_name'), tname)
+  got_id = rdoc.node_get(rdoc.find('id'))
+  if tname \== 'dev-snapshot' | got_id \== rel_id then do
+    err_msg = 'Snapshot release identity mismatch'
+    return 1
+  end
+  ignored = rdoc.node_string(rdoc.find('name'), out_m_name)
+  ignored = rdoc.node_string(rdoc.find('body'), out_m_body)
+  out_m_pre = (rdoc.node_get(rdoc.find('prerelease')) == 'true')
+  out_m_draft = (rdoc.node_get(rdoc.find('draft')) == 'true')
+
+  refs_raw = ''
+  if gh_api_request(gh_bin, 'repos/' || repo || '/git/matching-refs/tags/dev-snapshot', '', '', '', 1, refs_raw, err_msg) <> 0 then return 1
+  fdoc = .rxjson..jsondocument(refs_raw)
+  if fdoc.valid() <> 1 | fdoc.node_type(fdoc.root()) \== 'array' then do
+    err_msg = 'Invalid matching-refs response'
+    return 1
+  end
+  fnodes = .int[]
+  fcnt = fdoc.children(fdoc.root(), fnodes)
+  i = .int
+  rref = ''; rtype = ''; rsha = ''; found_ref = 0
+  onode = 0
+  do i = 1 to fcnt
+    rref = ''
+    ignored = fdoc.node_string(fdoc.member(fnodes[i], 'ref'), rref)
+    if rref == 'refs/tags/dev-snapshot' then do
+      found_ref = 1
+      onode = fdoc.member(fnodes[i], 'object')
+      if onode > 0 then do
+        ignored = fdoc.node_string(fdoc.member(onode, 'type'), rtype)
+        ignored = fdoc.node_string(fdoc.member(onode, 'sha'), rsha)
+      end
+      if rtype \== 'commit' then do
+        err_msg = 'Expected a lightweight snapshot tag'
+        return 1
+      end
+      out_commit = rsha
+      leave
+    end
+  end
+  if found_ref = 0 & out_m_draft = 0 then do
+    err_msg = 'Published snapshot tag missing'
+    return 1
+  end
+
+  adoc = .rxjson..jsondocument('[]')
+  if gh_api_paginate_flat(gh_bin, rel_url || '/assets?per_page=100', adoc, err_msg) <> 0 then return 1
+  anodes = .int[]
+  acnt = adoc.children(adoc.root(), anodes)
+  nm = ''; dg = ''; st = ''
+  do i = 1 to acnt
+    nm = ''; dg = ''; st = ''
+    a_ids[i] = adoc.node_get(adoc.member(anodes[i], 'id'))
+    ignored = adoc.node_string(adoc.member(anodes[i], 'name'), nm)
+    a_names[i] = nm
+    a_sizes[i] = adoc.node_get(adoc.member(anodes[i], 'size'))
+    if adoc.node_type(adoc.member(anodes[i], 'digest')) == 'string' then do
+      ignored = adoc.node_string(adoc.member(anodes[i], 'digest'), dg)
+    end
+    a_digests[i] = dg
+    ignored = adoc.node_string(adoc.member(anodes[i], 'state'), st)
+    a_states[i] = st
+  end
+  return 0
+
+rename_release_asset: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, asset_id = .string, new_name = .string, expose err_msg = .string
+  err_msg = ''
+  body = '{"name":' || qa_plan..json_quote_ecma(new_name) || '}'
+  raw = ''
+  attempt = 0
+  c_sha = ''; mn = ''; mb = ''; mp = 0; md = 0
+  a_ids = .string[]; a_names = .string[]; a_sizes = .string[]; a_digests = .string[]; a_states = .string[]
+  i = .int
+  rerr = ''
+  do attempt = 1 to 3
+    if gh_api_request(gh_bin, 'repos/' || repo || '/releases/assets/' || asset_id, 'PATCH', body, '', 0, raw, err_msg) = 0 then return 0
+    if is_transient_gh_error(err_msg) = 0 then return 1
+    /* Reconcile ambiguous PATCH by reading back asset ID -> current name before retrying */
+    if read_snapshot_state(gh_bin, repo, rel_id, c_sha, mn, mb, mp, md, a_ids, a_names, a_sizes, a_digests, a_states, rerr) = 0 then do
+      do i = 1 to a_ids[0]
+        if a_ids[i] == asset_id & a_names[i] == new_name then do
+          err_msg = ''
+          return 0
+        end
+      end
+    end
+    if attempt < 3 then call pause_seconds 1
+  end
+  return 1
+
+remove_release_asset: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, asset_id = .string, expose err_msg = .string
+  err_msg = ''
+  raw = ''
+  attempt = 0
+  c_sha = ''; mn = ''; mb = ''; mp = 0; md = 0
+  a_ids = .string[]; a_names = .string[]; a_sizes = .string[]; a_digests = .string[]; a_states = .string[]
+  i = .int
+  still_there = 0
+  rerr = ''
+  do attempt = 1 to 3
+    if gh_api_request(gh_bin, 'repos/' || repo || '/releases/assets/' || asset_id, 'DELETE', '', '', 0, raw, err_msg) = 0 then return 0
+    if is_not_found_gh_error(err_msg) = 1 then do
+      err_msg = ''
+      return 0
+    end
+    if is_transient_gh_error(err_msg) = 0 then return 1
+    if read_snapshot_state(gh_bin, repo, rel_id, c_sha, mn, mb, mp, md, a_ids, a_names, a_sizes, a_digests, a_states, rerr) = 0 then do
+      still_there = 0
+      do i = 1 to a_ids[0]
+        if a_ids[i] == asset_id then still_there = 1
+      end
+      if still_there = 0 then do
+        err_msg = ''
+        return 0
+      end
+    end
+    if attempt < 3 then call pause_seconds 1
+  end
+  return 1
+
+patch_release_metadata: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, m_name = .string, m_body = .string, m_pre = .int, m_draft = .int, expose err_msg = .string
+  err_msg = ''
+  pre_s = 'false'; if m_pre = 1 then pre_s = 'true'
+  dr_s = 'false'; if m_draft = 1 then dr_s = 'true'
+  body = '{"name":' || qa_plan..json_quote_ecma(m_name) || ,
+    ',"body":' || qa_plan..json_quote_ecma(m_body) || ,
+    ',"prerelease":' || pre_s || ',"draft":' || dr_s || ',"make_latest":"false"}'
+  raw = ''
+  return gh_api_request(gh_bin, 'repos/' || repo || '/releases/' || rel_id, 'PATCH', body, '', 1, raw, err_msg)
+
+update_snapshot_tag: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, from_sha = .string, to_sha = .string, expose err_msg = .string
+  err_msg = ''
+  if from_sha == to_sha then return 0
+  cur_sha = ''; mn = ''; mb = ''; mp = 0; md = 0
+  a_ids = .string[]; a_names = .string[]; a_sizes = .string[]; a_digests = .string[]; a_states = .string[]
+  if read_snapshot_state(gh_bin, repo, rel_id, cur_sha, mn, mb, mp, md, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  if cur_sha \== from_sha then do
+    err_msg = 'Snapshot tag changed during publication'
+    return 1
+  end
+  raw = ''
+  body = ''
+  attempt = 0
+  rerr = ''
+  do attempt = 1 to 3
+    if from_sha == '' then do
+      body = '{"ref":"refs/tags/dev-snapshot","sha":' || qa_plan..json_quote_ecma(to_sha) || '}'
+      if gh_api_request(gh_bin, 'repos/' || repo || '/git/refs', 'POST', body, '', 0, raw, err_msg) = 0 then return 0
+    end
+    else if to_sha == '' then do
+      if gh_api_request(gh_bin, 'repos/' || repo || '/git/refs/tags/dev-snapshot', 'DELETE', '', '', 0, raw, err_msg) = 0 then return 0
+    end
+    else do
+      body = '{"sha":' || qa_plan..json_quote_ecma(to_sha) || ',"force":true}'
+      if gh_api_request(gh_bin, 'repos/' || repo || '/git/refs/tags/dev-snapshot', 'PATCH', body, '', 0, raw, err_msg) = 0 then return 0
+    end
+    if is_transient_gh_error(err_msg) = 0 then return 1
+    if read_snapshot_state(gh_bin, repo, rel_id, cur_sha, mn, mb, mp, md, a_ids, a_names, a_sizes, a_digests, a_states, rerr) = 0 then do
+      if cur_sha == to_sha then do
+        err_msg = ''
+        return 0
+      end
+      if cur_sha \== from_sha then do
+        err_msg = 'Snapshot tag changed during publication'
+        return 1
+      end
+    end
+    if attempt < 3 then call pause_seconds 1
+  end
+  return 1
+
+upload_release_files: procedure = .int
+  arg gh_bin = .string, repo = .string, expose file_paths = .string[], expose err_msg = .string
+  err_msg = ''
+  args = .string[]
+  args[1] = 'release'; args[2] = 'upload'; args[3] = 'dev-snapshot'; args[4] = '-R'; args[5] = repo
+  i = .int
+  do i = 1 to file_paths[0]
+    args[5 + i] = file_paths[i]
+  end
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, args, so, se) <> 0 then do
+    err_msg = 'gh release upload failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  return 0
+
+find_unique_asset_by_name: procedure = .int
+  arg expose a_names = .string[], target_name = .string, expose out_idx = .int, expose err_msg = .string
+  out_idx = 0
+  err_msg = ''
+  hits = 0
+  i = .int
+  do i = 1 to a_names[0]
+    if a_names[i] == target_name then do
+      hits = hits + 1
+      out_idx = i
+    end
+  end
+  if hits <> 1 then do
+    err_msg = 'Missing or duplicate release asset ' || target_name
+    return 1
+  end
+  return 0
+
+find_asset_by_id: procedure = .int
+  arg expose a_ids = .string[], target_id = .string
+  i = .int
+  do i = 1 to a_ids[0]
+    if a_ids[i] == target_id then return i
+  end
+  return 0
+
+same_asset_bytes: procedure = .int
+  arg act_digest = .string, act_size = .string, act_state = .string, exp_digest = .string, exp_size = .string
+  if act_state == 'uploaded' & act_digest == exp_digest & act_size == exp_size then return 1
+  return 0
+
+verify_expected_files: procedure = .int
+  arg expose a_ids = .string[], expose a_names = .string[], expose a_sizes = .string[], ,
+      expose a_digests = .string[], expose a_states = .string[], ,
+      expose e_ids = .string[], expose e_names = .string[], expose e_sizes = .string[], expose e_digests = .string[], ,
+      expose err_msg = .string
+  err_msg = ''
+  i = .int
+  idx = 0
+  do i = 1 to e_names[0]
+    if find_unique_asset_by_name(a_names, e_names[i], idx, err_msg) <> 0 then return 1
+    if a_ids[idx] \== e_ids[i] | same_asset_bytes(a_digests[idx], a_sizes[idx], a_states[idx], e_digests[i], e_sizes[i]) = 0 then do
+      err_msg = 'Snapshot asset mismatch: ' || e_names[i]
+      return 1
+    end
+  end
+  return 0
+
+parse_journal_side: procedure = .int
+  arg doc = .rxjson..jsondocument, side_node = .int, is_next = .int, ,
+      expose out_commit = .string, expose m_name = .string, expose m_body = .string, ,
+      expose m_pre = .int, expose m_draft = .int, ,
+      expose ids = .string[], expose names = .string[], expose sizes = .string[], ,
+      expose digests = .string[], expose stages = .string[], expose err_msg = .string
+  out_commit = ''
+  m_name = ''; m_body = ''; m_pre = 0; m_draft = 0
+  call arraydrop ids; call arraydrop names; call arraydrop sizes; call arraydrop digests; call arraydrop stages
+  err_msg = ''
+  if side_node <= 0 then do
+    err_msg = 'Missing journal side'
+    return 1
+  end
+  cnode = doc.member(side_node, 'commit')
+  if doc.node_type(cnode) == 'string' then ignored = doc.node_string(cnode, out_commit)
+  mnode = doc.member(side_node, 'metadata')
+  if mnode <= 0 then do
+    err_msg = 'Missing journal metadata'
+    return 1
+  end
+  ignored = doc.node_string(doc.member(mnode, 'name'), m_name)
+  ignored = doc.node_string(doc.member(mnode, 'body'), m_body)
+  m_pre = (doc.node_get(doc.member(mnode, 'prerelease')) == 'true')
+  m_draft = (doc.node_get(doc.member(mnode, 'draft')) == 'true')
+
+  anode = doc.member(side_node, 'assets')
+  anodes = .int[]
+  acnt = 0
+  if anode > 0 then acnt = doc.children(anode, anodes)
+  i = .int
+  nm = ''; dg = ''; stg = ''
+  do i = 1 to acnt
+    nm = ''; dg = ''; stg = ''
+    ids[i] = doc.node_get(doc.member(anodes[i], 'id'))
+    ignored = doc.node_string(doc.member(anodes[i], 'name'), nm)
+    names[i] = nm
+    sizes[i] = doc.node_get(doc.member(anodes[i], 'size'))
+    ignored = doc.node_string(doc.member(anodes[i], 'digest'), dg)
+    digests[i] = dg
+    if is_next = 1 then ignored = doc.node_string(doc.member(anodes[i], 'stage'), stg)
+    stages[i] = stg
+  end
+  return 0
+
+recover_snapshot: procedure = .int
+  arg repo = .string, rel_id = .string, gh_bin_in = .string, expose err_msg = .string
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_bin_in)
+  s_commit = ''; s_mname = ''; s_mbody = ''; s_mpre = 0; s_mdraft = 0
+  a_ids = .string[]; a_names = .string[]; a_sizes = .string[]; a_digests = .string[]; a_states = .string[]
+  if read_snapshot_state(gh_bin, repo, rel_id, s_commit, s_mname, s_mbody, s_mpre, s_mdraft, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+
+  p_idx = 0
+  journal_id = ''
+  i = .int
+  j = .int
+  do i = 1 to a_names[0]
+    if a_names[i] == 'crexx-snapshot-transaction.json' then do
+      p_idx = i
+      journal_id = a_ids[i]
+      leave
+    end
+  end
+
+  j_raw = ''
+  j_doc = .rxjson..jsondocument('{}')
+  pr_commit = ''; pr_mname = ''; pr_mbody = ''; pr_mpre = 0; pr_mdraft = 0
+  pr_ids = .string[]; pr_names = .string[]; pr_sizes = .string[]; pr_digests = .string[]; pr_stages = .string[]
+  nx_commit = ''; nx_mname = ''; nx_mbody = ''; nx_mpre = 0; nx_mdraft = 0
+  nx_ids = .string[]; nx_names = .string[]; nx_sizes = .string[]; nx_digests = .string[]; nx_stages = .string[]
+  committed = 0
+  found_match = 0
+  old_idx = 0
+  cur_idx = 0
+  r_commit = ''; r_mname = ''; r_mbody = ''; r_mpre = 0; r_mdraft = 0
+
+  if p_idx > 0 & a_states[p_idx] \== 'uploaded' then do
+    do i = 1 to a_names[0]
+      if left(a_names[i], 19) == 'crexx-snapshot-old-' then do
+        err_msg = 'Missing published journal with live backups'
+        return 1
+      end
+    end
+    if remove_release_asset(gh_bin, repo, rel_id, journal_id, err_msg) <> 0 then return 1
+  end
+  else if p_idx > 0 then do
+    if gh_api_request(gh_bin, 'repos/' || repo || '/releases/assets/' || journal_id, '', '', 'Accept: application/octet-stream', 1, j_raw, err_msg) <> 0 then return 1
+    j_doc = .rxjson..jsondocument(j_raw)
+    if j_doc.valid() <> 1 then do
+      err_msg = 'Invalid transaction journal JSON'
+      return 1
+    end
+    if parse_journal_side(j_doc, j_doc.find('previous'), 0, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, pr_stages, err_msg) <> 0 then return 1
+    if parse_journal_side(j_doc, j_doc.find('next'), 1, nx_commit, nx_mname, nx_mbody, nx_mpre, nx_mdraft, nx_ids, nx_names, nx_sizes, nx_digests, nx_stages, err_msg) <> 0 then return 1
+    if s_commit \== pr_commit & s_commit \== nx_commit then do
+      err_msg = 'Snapshot changed outside the publisher'
+      return 1
+    end
+
+    committed = (s_commit == nx_commit & s_mbody == nx_mbody & s_mname == nx_mname & s_mpre = 1 & s_mdraft = 0)
+    if committed = 1 then do
+      do i = 1 to nx_names[0]
+        found_match = 0
+        do j = 1 to a_names[0]
+          if a_names[j] == nx_names[i] & a_ids[j] == nx_ids[i] & ,
+             same_asset_bytes(a_digests[j], a_sizes[j], a_states[j], nx_digests[i], nx_sizes[i]) = 1 then do
+            found_match = 1
+            leave
+          end
+        end
+        if found_match = 0 then do
+          committed = 0
+          leave
+        end
+      end
+    end
+
+    if committed = 1 then do
+      if verify_expected_files(a_ids, a_names, a_sizes, a_digests, a_states, nx_ids, nx_names, nx_sizes, nx_digests, err_msg) <> 0 then return 1
+      do i = 1 to pr_ids[0]
+        old_idx = find_asset_by_id(a_ids, pr_ids[i])
+        if old_idx = 0 then iterate
+        if a_names[old_idx] \== ('crexx-snapshot-old-' || pr_ids[i]) then do
+          err_msg = 'Unexpected backup asset name ' || a_names[old_idx]
+          return 1
+        end
+        if remove_release_asset(gh_bin, repo, rel_id, pr_ids[i], err_msg) <> 0 then return 1
+      end
+    end
+    else do
+      do i = 1 to nx_ids[0]
+        cur_idx = find_asset_by_id(a_ids, nx_ids[i])
+        if cur_idx = 0 then iterate
+        if a_names[cur_idx] \== nx_names[i] & a_names[cur_idx] \== nx_stages[i] then do
+          err_msg = 'Unexpected staged asset name during rollback: ' || a_names[cur_idx]
+          return 1
+        end
+        if remove_release_asset(gh_bin, repo, rel_id, nx_ids[i], err_msg) <> 0 then return 1
+      end
+      do i = 1 to pr_ids[0]
+        old_idx = find_asset_by_id(a_ids, pr_ids[i])
+        if old_idx = 0 | (a_names[old_idx] \== pr_names[i] & a_names[old_idx] \== ('crexx-snapshot-old-' || pr_ids[i])) then do
+          err_msg = 'Missing backup asset during rollback: ' || pr_names[i]
+          return 1
+        end
+        if a_names[old_idx] \== pr_names[i] then do
+          if rename_release_asset(gh_bin, repo, rel_id, pr_ids[i], pr_names[i], err_msg) <> 0 then return 1
+        end
+      end
+      if patch_release_metadata(gh_bin, repo, rel_id, pr_mname, pr_mbody, pr_mpre, pr_mdraft, err_msg) <> 0 then return 1
+      if update_snapshot_tag(gh_bin, repo, rel_id, s_commit, pr_commit, err_msg) <> 0 then return 1
+      if read_snapshot_state(gh_bin, repo, rel_id, r_commit, r_mname, r_mbody, r_mpre, r_mdraft, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+      if r_commit \== pr_commit | r_mname \== pr_mname | r_mbody \== pr_mbody | r_mpre <> pr_mpre | r_mdraft <> pr_mdraft then do
+        err_msg = 'Restored snapshot metadata mismatch after rollback'
+        return 1
+      end
+      if verify_expected_files(a_ids, a_names, a_sizes, a_digests, a_states, pr_ids, pr_names, pr_sizes, pr_digests, err_msg) <> 0 then return 1
+    end
+    if remove_release_asset(gh_bin, repo, rel_id, journal_id, err_msg) <> 0 then return 1
+  end
+
+  if read_snapshot_state(gh_bin, repo, rel_id, s_commit, s_mname, s_mbody, s_mpre, s_mdraft, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  do i = 1 to a_names[0]
+    if left(a_names[i], 21) == 'crexx-snapshot-stage-' then do
+      if remove_release_asset(gh_bin, repo, rel_id, a_ids[i], err_msg) <> 0 then return 1
+    end
+  end
+  return 0
+
+build_journal_json: procedure = .string
+  arg pr_commit = .string, pr_mname = .string, pr_mbody = .string, pr_mpre = .int, pr_mdraft = .int, ,
+      expose pr_ids = .string[], expose pr_names = .string[], expose pr_sizes = .string[], expose pr_digests = .string[], ,
+      nx_commit = .string, nx_mname = .string, nx_mbody = .string, nx_mpre = .int, nx_mdraft = .int, ,
+      expose nx_ids = .string[], expose nx_names = .string[], expose nx_sizes = .string[], ,
+      expose nx_digests = .string[], expose nx_stages = .string[]
+  pr_c = 'null'
+  if pr_commit \== '' then pr_c = qa_plan..json_quote_ecma(pr_commit)
+  pr_pre_s = 'false'; if pr_mpre = 1 then pr_pre_s = 'true'
+  pr_dr_s = 'false'; if pr_mdraft = 1 then pr_dr_s = 'true'
+  nx_pre_s = 'false'; if nx_mpre = 1 then nx_pre_s = 'true'
+  nx_dr_s = 'false'; if nx_mdraft = 1 then nx_dr_s = 'true'
+
+  i = .int
+  pa = '['
+  do i = 1 to pr_ids[0]
+    if i > 1 then pa = pa || ','
+    pa = pa || '{"id":' || pr_ids[i] || ',"name":' || qa_plan..json_quote_ecma(pr_names[i]) || ,
+      ',"size":' || pr_sizes[i] || ',"digest":' || qa_plan..json_quote_ecma(pr_digests[i]) || '}'
+  end
+  pa = pa || ']'
+
+  na = '['
+  do i = 1 to nx_names[0]
+    if i > 1 then na = na || ','
+    na = na || '{"name":' || qa_plan..json_quote_ecma(nx_names[i]) || ,
+      ',"size":' || nx_sizes[i] || ',"stage":' || qa_plan..json_quote_ecma(nx_stages[i]) || ,
+      ',"digest":' || qa_plan..json_quote_ecma(nx_digests[i]) || ',"id":' || nx_ids[i] || '}'
+  end
+  na = na || ']'
+
+  return '{"previous":{"commit":' || pr_c || ',"metadata":{"name":' || qa_plan..json_quote_ecma(pr_mname) || ,
+    ',"body":' || qa_plan..json_quote_ecma(pr_mbody) || ',"prerelease":' || pr_pre_s || ',"draft":' || pr_dr_s || ,
+    '},"assets":' || pa || '},"next":{"commit":' || qa_plan..json_quote_ecma(nx_commit) || ,
+    ',"metadata":{"name":' || qa_plan..json_quote_ecma(nx_mname) || ',"body":' || qa_plan..json_quote_ecma(nx_mbody) || ,
+    ',"prerelease":' || nx_pre_s || ',"draft":' || nx_dr_s || '},"assets":' || na || '}}'
+
+publish_tx_body: procedure = .int
+  arg gh_bin = .string, repo = .string, rel_id = .string, revision = .string, ,
+      meta_name = .string, meta_body = .string, dir_abs = .string, work_dir = .string, prefix = .string, ,
+      expose files = .string[], pr_commit = .string, pr_mname = .string, pr_mbody = .string, pr_mpre = .int, pr_mdraft = .int, ,
+      expose all_pr_ids = .string[], expose all_pr_names = .string[], expose all_pr_sizes = .string[], expose all_pr_digests = .string[], ,
+      expose err_msg = .string
+  err_msg = ''
+  head_sha = ''
+  if read_develop_head(gh_bin, repo, head_sha, err_msg) <> 0 then return 1
+  if head_sha \== revision then do
+    err_msg = 'Develop moved before staging'
+    return 1
+  end
+
+  pr_ids = .string[]; pr_names = .string[]; pr_sizes = .string[]; pr_digests = .string[]
+  i = .int
+  do i = 1 to all_pr_names[0]
+    if qa_common..array_contains(files, all_pr_names[i]) = 1 | is_superseded_asset(all_pr_names[i]) = 1 then do
+      call arrayappend pr_ids, all_pr_ids[i]
+      call arrayappend pr_names, all_pr_names[i]
+      call arrayappend pr_sizes, all_pr_sizes[i]
+      call arrayappend pr_digests, all_pr_digests[i]
+    end
+  end
+
+  nx_ids = .string[]; nx_names = .string[]; nx_sizes = .string[]; nx_digests = .string[]; nx_stages = .string[]
+  staged_paths = .string[]
+  src_p = ''; stg_name = ''; stg_p = ''; fsize = 0
+  do i = 1 to files[0]
+    src_p = qa_common..join_path(dir_abs, files[i])
+    if rxfs..pathkind(src_p) <> 1 then do
+      err_msg = 'Invalid snapshot asset ' || files[i]
+      return 1
+    end
+    fsize = qa_common..file_size(src_p)
+    if fsize <= 0 then do
+      err_msg = 'Empty snapshot asset ' || files[i]
+      return 1
+    end
+    stg_name = prefix || files[i]
+    stg_p = qa_common..join_path(work_dir, stg_name)
+    if qa_common..copy_file_excl(src_p, stg_p) <> 0 then do
+      err_msg = 'Failed staging snapshot asset ' || files[i]
+      return 1
+    end
+    nx_names[i] = files[i]
+    nx_sizes[i] = fsize || ''
+    nx_stages[i] = stg_name
+    nx_digests[i] = 'sha256:' || rxhash..sha256filehex(src_p)
+    staged_paths[i] = stg_p
+  end
+
+  if upload_release_files(gh_bin, repo, staged_paths, err_msg) <> 0 then return 1
+
+  u_commit = ''; u_mn = ''; u_mb = ''; u_mp = 0; u_md = 0
+  a_ids = .string[]; a_names = .string[]; a_sizes = .string[]; a_digests = .string[]; a_states = .string[]
+  if read_snapshot_state(gh_bin, repo, rel_id, u_commit, u_mn, u_mb, u_mp, u_md, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  if u_commit \== pr_commit then do
+    err_msg = 'Snapshot tag moved during staging'
+    return 1
+  end
+  if verify_expected_files(a_ids, a_names, a_sizes, a_digests, a_states, pr_ids, pr_names, pr_sizes, pr_digests, err_msg) <> 0 then return 1
+
+  idx = 0
+  do i = 1 to nx_names[0]
+    if find_unique_asset_by_name(a_names, nx_stages[i], idx, err_msg) <> 0 then return 1
+    if same_asset_bytes(a_digests[idx], a_sizes[idx], a_states[idx], nx_digests[i], nx_sizes[i]) = 0 then do
+      err_msg = 'Staged bytes differ: ' || nx_names[i]
+      return 1
+    end
+    nx_ids[i] = a_ids[idx]
+  end
+
+  marker_p = qa_common..join_path(work_dir, 'crexx-snapshot-transaction.json')
+  j_txt = build_journal_json(pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, ,
+    revision, meta_name, meta_body, 1, 0, nx_ids, nx_names, nx_sizes, nx_digests, nx_stages)
+  if qa_common..write_text_file(marker_p, j_txt) <> 0 then do
+    err_msg = 'Failed writing transaction journal'
+    return 1
+  end
+  j_paths = .string[]
+  j_paths[1] = marker_p
+  if upload_release_files(gh_bin, repo, j_paths, err_msg) <> 0 then return 1
+
+  if read_snapshot_state(gh_bin, repo, rel_id, u_commit, u_mn, u_mb, u_mp, u_md, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  if find_unique_asset_by_name(a_names, 'crexx-snapshot-transaction.json', idx, err_msg) <> 0 then return 1
+  if a_digests[idx] \== ('sha256:' || rxhash..sha256filehex(marker_p)) then do
+    err_msg = 'Uploaded journal digest mismatch'
+    return 1
+  end
+
+  if read_develop_head(gh_bin, repo, head_sha, err_msg) <> 0 then return 1
+  if head_sha \== revision then do
+    err_msg = 'Develop moved during staging'
+    return 1
+  end
+
+  do i = 1 to pr_ids[0]
+    if rename_release_asset(gh_bin, repo, rel_id, pr_ids[i], 'crexx-snapshot-old-' || pr_ids[i], err_msg) <> 0 then return 1
+  end
+  do i = 1 to nx_ids[0]
+    if rename_release_asset(gh_bin, repo, rel_id, nx_ids[i], nx_names[i], err_msg) <> 0 then return 1
+  end
+
+  if read_snapshot_state(gh_bin, repo, rel_id, u_commit, u_mn, u_mb, u_mp, u_md, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  if verify_expected_files(a_ids, a_names, a_sizes, a_digests, a_states, nx_ids, nx_names, nx_sizes, nx_digests, err_msg) <> 0 then return 1
+
+  if read_develop_head(gh_bin, repo, head_sha, err_msg) <> 0 then return 1
+  if head_sha \== revision then do
+    err_msg = 'Develop moved during replacement'
+    return 1
+  end
+
+  if update_snapshot_tag(gh_bin, repo, rel_id, pr_commit, revision, err_msg) <> 0 then return 1
+  if patch_release_metadata(gh_bin, repo, rel_id, meta_name, meta_body, 1, 0, err_msg) <> 0 then return 1
+
+  if read_snapshot_state(gh_bin, repo, rel_id, u_commit, u_mn, u_mb, u_mp, u_md, a_ids, a_names, a_sizes, a_digests, a_states, err_msg) <> 0 then return 1
+  if u_commit \== revision | u_mn \== meta_name | u_mb \== meta_body | u_mp <> 1 | u_md <> 0 then do
+    err_msg = 'Final snapshot readback metadata mismatch'
+    return 1
+  end
+  if verify_expected_files(a_ids, a_names, a_sizes, a_digests, a_states, nx_ids, nx_names, nx_sizes, nx_digests, err_msg) <> 0 then return 1
+  if recover_snapshot(repo, rel_id, gh_bin, err_msg) <> 0 then return 1
+  say 'Verified snapshot ' || revision || ' ' || files[0] || ' assets'
+  return 0
+
+publish_snapshot_dir: procedure = .int
+  arg repo = .string, revision = .string, meta_name = .string, meta_body = .string, ,
+      directory = .string, gh_bin_in = .string, expose out_previous = .string, expose err_msg = .string
+  out_previous = ''
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_bin_in)
+  rel_id = ''
+  if ensure_snapshot_release(gh_bin, repo, revision, rel_id, err_msg) <> 0 then return 1
+  if recover_snapshot(repo, rel_id, gh_bin, err_msg) <> 0 then return 1
+
+  pr_commit = ''; pr_mname = ''; pr_mbody = ''; pr_mpre = 0; pr_mdraft = 0
+  pr_ids = .string[]; pr_names = .string[]; pr_sizes = .string[]; pr_digests = .string[]; pr_states = .string[]
+  if read_snapshot_state(gh_bin, repo, rel_id, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, pr_states, err_msg) <> 0 then return 1
+
+  dir_abs = qa_common..norm_path(rxfs..abspath(directory))
+  files = .string[]
+  fcnt = rxfs..listdir(dir_abs, files)
+  if fcnt <= 0 then do
+    err_msg = 'Snapshot asset directory is empty: ' || dir_abs
+    return 1
+  end
+  call qa_common..sort_strings files
+  i = .int
+  do i = 1 to files[0]
+    if is_owned_asset(files[i]) = 0 then do
+      err_msg = 'Unowned snapshot asset name: ' || files[i]
+      return 1
+    end
+  end
+
+  parent_phys = resolve_temp_parent(qa_common..dir_name(dir_abs))
+  nonce = time('s') || '-' || random(10000, 99999) || '-' || random(10000, 99999)
+  work_dir = qa_common..join_path(parent_phys, 'crexx-snapshot-' || nonce)
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create snapshot staging directory ' || work_dir
+    return 1
+  end
+  prefix = 'crexx-snapshot-stage-' || nonce || '-'
+
+  tx_rc = publish_tx_body(gh_bin, repo, rel_id, revision, meta_name, meta_body, dir_abs, work_dir, prefix, ,
+    files, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, err_msg)
+  rec_err = ''
+  ignored_rm = 0
+  if tx_rc <> 0 then do
+    if recover_snapshot(repo, rel_id, gh_bin, rec_err) <> 0 then do
+      err_msg = 'Snapshot recovery pending: ' || err_msg || ' (recovery: ' || rec_err || ')'
+    end
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+  out_previous = pr_commit
+  return 0
+
+trim_trailing_ws: procedure = .string
+  arg s = .string
+  len = length(s)
+  ch = ''
+  do while len > 0
+    ch = substr(s, len, 1)
+    if ch == ' ' | ch == '09'x | ch == '0a'x | ch == '0d'x then len = len - 1
+    else leave
+  end
+  if len = 0 then return ''
+  return left(s, len)
+
+main: procedure = .int
+  arg argv = .string[]
+  repo = strip(getenv('GITHUB_REPOSITORY'))
+  sha = strip(getenv('GITHUB_SHA'))
+  snap_name = strip(getenv('SNAPSHOT_NAME'))
+  if repo == '' | is_hex_len(sha, 40) <> 1 then do
+    call qa_common..write_stderr 'publish_snapshot: missing GITHUB_REPOSITORY or 40-hex GITHUB_SHA'
+    return 1
+  end
+  if argv[0] < 2 then do
+    call qa_common..write_stderr 'publish_snapshot: expected check <master|develop> or publish <dir> <notes>'
+    return 1
+  end
+  cmd = argv[1]
+  err = ''
+  run_id = ''
+  sleep_s = 15
+  env_sleep = strip(getenv('CREXX_CODEQL_POLL_SECONDS'))
+  if env_sleep \== '' & is_all_digits(env_sleep) = 1 then sleep_s = env_sleep as .int
+
+  if cmd == 'check' then do
+    if check_codeql(repo, sha, argv[2], '', sleep_s, run_id, err) <> 0 then do
+      call qa_common..write_stderr 'publish_snapshot: ' || err
+      return 1
+    end
+    return 0
+  end
+
+  if cmd \== 'publish' | argv[0] < 3 then do
+    call qa_common..write_stderr 'publish_snapshot: expected publish <asset-directory> <notes-file>'
+    return 1
+  end
+  if strip(getenv('GITHUB_REF')) \== 'refs/heads/develop' | strip(getenv('GITHUB_EVENT_NAME')) \== 'push' then do
+    call qa_common..write_stderr 'publish_snapshot: snapshot publish requires push on refs/heads/develop'
+    return 1
+  end
+  notes_path = argv[3]
+  if rxfs..pathkind(notes_path) <> 1 then do
+    call qa_common..write_stderr 'publish_snapshot: missing notes file ' || notes_path
+    return 1
+  end
+  body = trim_trailing_ws(qa_common..read_text_file(notes_path))
+  if snap_name == '' | pos(sha, body) = 0 then do
+    call qa_common..write_stderr 'publish_snapshot: SNAPSHOT_NAME required and notes must contain GITHUB_SHA'
+    return 1
+  end
+  if check_codeql(repo, sha, 'develop', '', sleep_s, run_id, err) <> 0 then do
+    call qa_common..write_stderr 'publish_snapshot: ' || err
+    return 1
+  end
+  prev_sha = ''
+  if publish_snapshot_dir(repo, sha, snap_name, body, argv[2], '', prev_sha, err) <> 0 then do
+    call qa_common..write_stderr 'publish_snapshot: ' || err
+    return 1
+  end
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if gh_out \== '' & is_hex_len(prev_sha, 40) = 1 then do
+    ignored_o = append_text_file(gh_out, 'previous=' || prev_sha || '0a'x)
+    say 'CREXX_QA_ROLLBACK_V1 ' || prev_sha
+  end
+  return 0

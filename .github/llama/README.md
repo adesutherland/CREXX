@@ -40,7 +40,7 @@ symlinks; macOS `ditto` preserves them already. Windows uses the selected
 executable copy. The alternate VM is also exercised where supported.
 
 CUDA build inputs are NVIDIA 12.9.1 component archives pinned by size/SHA256 in
-`cuda-12.9.1.json`. `scripts/ci-cuda-toolkit.py` assembles and caches the SDK and
+`cuda-12.9.1.json`. `scripts/ci_cuda_toolkit.crexx` assembles and caches the SDK and
 retains component licenses in the provider notice and user guides. Windows CUDA
 uses the installed MSVC v143/14.44 toolset, which supplies cREXX's C11 atomics
 and passes the pinned CUDA host-version check; the base
@@ -64,7 +64,7 @@ pass. Normal workflows omit the option and retain the ordinary workload and
 1,800-second child hang guard. Engine stage markers identify how far it reached.
 
 After signing a trusted staged payload, verify its signatures before running
-`scripts/refresh-provider-manifests.py`. That script updates only the declared
+`scripts/refresh_provider_manifests.crexx`. That script updates only the declared
 file hashes (including the runtime-manifest dependency) and is not installed.
 Final-payload smoke must pass before archiving. Never use it to repair a user's
 damaged package: the runtime must reject altered files.

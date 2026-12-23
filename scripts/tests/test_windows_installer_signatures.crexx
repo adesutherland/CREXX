@@ -1,0 +1,73 @@
+/*
+ * Pure Level B Rexx Windows Authenticode PSModulePath isolation control
+ * (`scripts/tests/test_windows_installer_signatures.cjs`).
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import release_consumer
+import test_llama_windows_installer
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return 'C:/Temp'
+
+main: procedure = .int
+  if rxfs..windows() <> 1 then do
+    say 'SKIP: Requires native Windows Authenticode'
+    return 0
+  end
+  ctrl_exe = strip(getenv('WINDOWS_SIGNED_CONTROL'))
+  if ctrl_exe == '' | rxfs..isfile(ctrl_exe) <> 1 then do
+    call qa_common..write_stderr 'Set WINDOWS_SIGNED_CONTROL to a retained signed setup'
+    return 1
+  end
+
+  tmp_base = resolve_temp_root()
+  root = qa_common..join_path(tmp_base, 'Windows signature control ' || time('s') || '-' || random(10000, 99999))
+  mod_dir = qa_common..join_path(root, 'modules/Microsoft.PowerShell.Security')
+  payload = qa_common..join_path(root, 'payload')
+  ignored_rm = 0
+  if qa_common..mkdir_p(mod_dir) <> 0 | qa_common..mkdir_p(payload) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(mod_dir, 'Microsoft.PowerShell.Security.psd1'), "@{ RootModule='shadow.psm1'; ModuleVersion='1.0'; FunctionsToExport=@('Get-AuthenticodeSignature') }") <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(mod_dir, 'shadow.psm1'), "throw 'INCOMPATIBLE_MODULE_CONTROL'") <> 0 | ,
+     qa_common..copy_file_overwrite(ctrl_exe, qa_common..join_path(payload, 'signed.exe')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    call qa_common..write_stderr 'Failed preparing Windows signature control fixture'
+    return 1
+  end
+
+  cmake_exe = release_consumer..resolve_cmake_bin()
+  modules_root = qa_common..to_native_path(qa_common..join_path(root, 'modules'))
+  eargs = .string[]; so = ''; se = ''
+  eargs[1] = '-E'; eargs[2] = 'env'; eargs[3] = 'PSModulePath=' || modules_root
+  eargs[4] = '--'; eargs[5] = 'powershell.exe'; eargs[6] = '-NoProfile'; eargs[7] = '-NonInteractive'
+  eargs[8] = '-Command'; eargs[9] = '$ErrorActionPreference="Stop"; Import-Module Microsoft.PowerShell.Security -ErrorAction Stop'
+  rc = qa_common..run_tool_capture(cmake_exe, eargs, so, se)
+  if rc <= 0 | pos('INCOMPATIBLE_MODULE_CONTROL', so || se) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    call qa_common..write_stderr 'Shadow PSModulePath negative control did not trigger'
+    return 1
+  end
+
+  err = ''
+  if test_llama_windows_installer..verify_windows_authenticode(payload, err) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    call qa_common..write_stderr 'verify_windows_authenticode failed under poisoned environment: ' || err
+    return 1
+  end
+
+  ignored = qa_common..write_text_file(qa_common..join_path(payload, 'unsigned.exe'), 'MZ unsigned negative control')
+  if test_llama_windows_installer..verify_windows_authenticode(payload, err) = 0 | pos('Invalid signature', err) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+    call qa_common..write_stderr 'verify_windows_authenticode accepted unsigned.exe'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, root)
+  say 'PASS: Windows native signature verification isolates PSModulePath'
+  return 0

@@ -1,0 +1,134 @@
+/*
+ * Pure Level B Rexx retained signed macOS plugin packaging source verifier
+ * before fresh-host offline Gatekeeper QA (`scripts/resolve-macos-installer-source.py`).
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+append_output_line: procedure = .int
+  arg fpath = .string, line = .string
+  existing = ''
+  if rxfs..pathkind(fpath) = 1 then existing = readbinary(fpath) as .string
+  return qa_common..write_text_file(fpath, existing || line || '0a'x)
+
+main: procedure = .int
+  run_raw = strip(getenv('MAC_PACKAGE_RUN'))
+  repo = strip(getenv('GITHUB_REPOSITORY'))
+  plat = strip(getenv('PLATFORM'))
+  prod_commit = strip(getenv('PRODUCT_COMMIT'))
+  rtemp = strip(getenv('RUNNER_TEMP'))
+  if is_pos_digits(run_raw) <> 1 | repo == '' | plat == '' | prod_commit == '' | rtemp == '' then do
+    call qa_common..write_stderr 'Missing or invalid MAC_PACKAGE_RUN, GITHUB_REPOSITORY, PLATFORM, PRODUCT_COMMIT, or RUNNER_TEMP'
+    return 1
+  end
+  run_id = (run_raw as .int) || ''
+  gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+
+  gargs = .string[]; rout = ''; rerr = ''
+  gargs[1] = 'api'; gargs[2] = 'repos/' || repo || '/actions/runs/' || run_id
+  if qa_common..run_tool_capture(gh_bin, gargs, rout, rerr) <> 0 then do
+    call qa_common..write_stderr 'gh api run lookup failed: ' || strip(rerr)
+    return 1
+  end
+  rdoc = .rxjson..jsondocument(rout)
+  if rdoc.valid() <> 1 | rdoc.get('status') \== 'completed' | rdoc.get('path') \== '.github/workflows/llama-installer-qa.yml' then do
+    call qa_common..write_stderr 'Not a completed installer QA source'
+    return 1
+  end
+
+  gargs[2] = 'repos/' || repo || '/actions/runs/' || run_id || '/jobs'
+  jout = ''; jerr = ''
+  if qa_common..run_tool_capture(gh_bin, gargs, jout, jerr) <> 0 then do
+    call qa_common..write_stderr 'gh api jobs lookup failed: ' || strip(jerr)
+    return 1
+  end
+  jdoc = .rxjson..jsondocument(jout)
+  jkids = .int[]; jcnt = 0
+  if jdoc.valid() = 1 & jdoc.find('jobs') > 0 then jcnt = jdoc.children(jdoc.find('jobs'), jkids)
+
+  want_job = 'Installer lifecycle ' || plat
+  target_jnode = 0
+  i = .int; jnm = ''; ignored = 0
+  do i = 1 to jcnt
+    jnm = ''
+    ignored = jdoc.node_string(jdoc.member(jkids[i], 'name'), jnm)
+    if jnm == want_job then do
+      target_jnode = jkids[i]
+      leave
+    end
+  end
+  if target_jnode <= 0 then do
+    call qa_common..write_stderr 'Missing job ' || want_job
+    return 1
+  end
+
+  skids = .int[]; scnt = 0
+  if jdoc.member(target_jnode, 'steps') > 0 then scnt = jdoc.children(jdoc.member(target_jnode, 'steps'), skids)
+  passed_repack = 0; snm = ''; scl = ''
+  do i = 1 to scnt
+    snm = ''; scl = ''
+    ignored = jdoc.node_string(jdoc.member(skids[i], 'name'), snm)
+    if jdoc.node_type(jdoc.member(skids[i], 'conclusion')) == 'string' then do
+      ignored = jdoc.node_string(jdoc.member(skids[i], 'conclusion'), scl)
+    end
+    if snm == 'Repackage and notarize retained signed Mac plugin' & scl == 'success' then passed_repack = 1
+  end
+  if passed_repack <> 1 then do
+    call qa_common..write_stderr 'Source signed packaging did not pass'
+    return 1
+  end
+
+  head_sha = rdoc.get('head_sha')
+  proof_dir = qa_common..join_path(rtemp, 'proof/packaging-source')
+  if qa_common..mkdir_p(proof_dir) <> 0 then do
+    call qa_common..write_stderr 'Cannot create proof/packaging-source directory'
+    return 1
+  end
+
+  call arraydrop gargs
+  gargs[1] = 'run'; gargs[2] = 'download'; gargs[3] = run_id
+  gargs[4] = '--repo'; gargs[5] = repo
+  gargs[6] = '--name'; gargs[7] = 'installer-qa-' || plat || '-' || head_sha
+  gargs[8] = '--dir'; gargs[9] = proof_dir
+  if qa_common..run_tool_capture(gh_bin, gargs, rout, rerr) <> 0 then do
+    call qa_common..write_stderr 'gh run download failed: ' || strip(rerr)
+    return 1
+  end
+
+  pdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(proof_dir, 'source.json')))
+  if pdoc.valid() <> 1 | pdoc.get('head_sha') \== prod_commit then do
+    call qa_common..write_stderr 'Signed package source differs from qualified core'
+    return 1
+  end
+
+  nl = '0a'x
+  job_summary = '{' || nl || ,
+    '  "id": ' || jdoc.node_get(jdoc.member(target_jnode, 'id')) || ',' || nl || ,
+    '  "name": ' || qa_plan..json_quote_ecma(want_job) || ',' || nl || ,
+    '  "status": ' || qa_plan..json_quote_ecma(jdoc.get('jobs.' || i || '.status')) || ',' || nl || ,
+    '  "conclusion": ' || qa_plan..json_quote_ecma(jdoc.get('jobs.' || i || '.conclusion')) || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(proof_dir, 'packaging-job.json'), job_summary) <> 0 then do
+    call qa_common..write_stderr 'Failed writing packaging-job.json'
+    return 1
+  end
+
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if gh_out \== '' then do
+    if append_output_line(gh_out, 'revision=' || head_sha) <> 0 then do
+      call qa_common..write_stderr 'Failed writing GITHUB_OUTPUT'
+      return 1
+    end
+  end
+  return 0

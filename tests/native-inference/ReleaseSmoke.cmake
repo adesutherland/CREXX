@@ -1,6 +1,6 @@
 # Serialize the installed and relocated compile, VM and native scenarios.
 # CI also invokes this harness once against its final signed/staged payload.
-find_program(CREXX_NODE NAMES node nodejs)
+crexx_ensure_qa_bootstrap_launcher(_llama_smoke_qa_boot)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tests/release-smoke-default-vm.txt"
     CONTENT "${CREXX_DEFAULT_VM_TARGET}\n")
 set(_llama_smoke_vms rxbvm)
@@ -24,7 +24,10 @@ foreach(_backend METAL CUDA VULKAN)
     endif()
 endforeach()
 set(_llama_release_smoke_command
-    "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/release_smoke.cjs"
+    "${CMAKE_COMMAND}" -E env
+        "CREXX_STAGE0_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}"
+        -- "${_llama_smoke_qa_boot}" "${CMAKE_SOURCE_DIR}/tests/native-inference/release_smoke.crexx"
         --build "${CMAKE_BINARY_DIR}" --source "${CMAKE_SOURCE_DIR}"
         --helper $<TARGET_FILE:rxllama_release_engine_smoke>
         --backends "${_llama_smoke_backends}"
@@ -32,6 +35,7 @@ set(_llama_release_smoke_command
 add_custom_target(rxllama_release_smoke_prerequisites
     DEPENDS rxllama_release_engine_smoke llama_provider_runtime_package
         crexx-provider-package stage-c1-toolchain stage-product stage-optional
+        rxc-boot rxas-boot rxpa-contract library-unlinked fs _hash
         rxc rxas rxlink ${_llama_smoke_vms} library classlib rxfnsg
     VERBATIM)
 add_custom_target(rxllama_release_smoke_measure

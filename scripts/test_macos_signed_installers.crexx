@@ -1,0 +1,285 @@
+/*
+ * Pure Level B Rexx disposable hosted macOS offline Gatekeeper & stapled `.pkg`
+ * installer qualification harness (`scripts/test-macos-signed-installers.py`).
+ *
+ * Uses a detached POSIX `/bin/sh` watchdog (`nohup ... &`) instead of Python to
+ * guarantee network interface restoration even if the parent process is killed.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_plan
+import test_llama_installed
+
+is_mac_root_runner: procedure = .int
+  if left(qa_common..detect_local_profile(), 6) \== 'macos-' then return 0
+  if strip(getenv('GITHUB_ACTIONS')) \== 'true' then return 0
+  uargs = .string[]; uargs[1] = '-u'; uout = ''; uerr = ''
+  if qa_common..run_tool_capture('/usr/bin/id', uargs, uout, uerr) <> 0 then return 0
+  if strip(changestr('0a'x, changestr('0d'x, uout, ''), '')) \== '0' then return 0
+  return 1
+
+run_logged_step: procedure = .int
+  arg logs_dir = .string, label = .string, exe = .string, expose cmd_argv = .string[], expect_nonzero = .int, ,
+      expose rec_labels = .string[], expose rec_rcs = .int[], expose err_msg = .string
+  err_msg = ''
+  so = ''; se = ''
+  rc = qa_common..run_tool_capture(exe, cmd_argv, so, se)
+  ignored_w = qa_common..write_text_file(qa_common..join_path(logs_dir, label || '.log'), so || se)
+  slot = rec_labels[0] + 1
+  rec_labels[slot] = label
+  rec_rcs[slot] = rc
+  if (expect_nonzero = 0 & rc <> 0) | (expect_nonzero <> 0 & rc = 0) then do
+    err_msg = 'Unexpected result: ' || label
+    return 1
+  end
+  return 0
+
+parse_active_interfaces: procedure = .int
+  arg ifconfig_text = .string, expose out_ifaces = .string[]
+  call arraydrop out_ifaces
+  lines = .string[]
+  call qa_common..split_lines ifconfig_text, lines
+  i = .int; ln = ''; cp = 0; nm = ''; lt_p = 0; gt_p = 0; flags_csv = ''; fparts = .string[]; j = .int; has_up = 0
+  do i = 1 to lines[0]
+    ln = lines[i]
+    if ln == '' | left(ln, 1) == ' ' | left(ln, 1) == '09'x then iterate
+    cp = pos(': flags=', ln)
+    if cp <= 1 then iterate
+    nm = left(ln, cp - 1)
+    if nm == 'lo0' then iterate
+    lt_p = pos('<', ln, cp + 8)
+    gt_p = pos('>', ln, lt_p + 1)
+    if lt_p = 0 | gt_p <= lt_p + 1 then iterate
+    flags_csv = substr(ln, lt_p + 1, gt_p - lt_p - 1)
+    call qa_common..split_lines changestr(',', flags_csv, '0a'x), fparts
+    has_up = 0
+    do j = 1 to fparts[0]
+      if fparts[j] == 'UP' then has_up = 1
+    end
+    if has_up = 1 & qa_common..array_contains(out_ifaces, nm) = 0 then call arrayappend out_ifaces, nm
+  end
+  if out_ifaces[0] = 0 then return 1
+  return 0
+
+write_offline_summary: procedure = .void
+  arg logs_dir = .string, outcome = .string, restored_ok = .int, expose rec_labels = .string[], expose rec_rcs = .int[]
+  nl = '0a'x
+  rbool = 'false'
+  if restored_ok = 1 then rbool = 'true'
+  checks_j = '[]'
+  i = .int
+  if rec_labels[0] > 0 then do
+    checks_j = '[' || nl
+    do i = 1 to rec_labels[0]
+      if i > 1 then checks_j = checks_j || ',' || nl
+      checks_j = checks_j || '    {"label": ' || qa_plan..json_quote_ecma(rec_labels[i]) || ', "returncode": ' || rec_rcs[i] || '}'
+    end
+    checks_j = checks_j || nl || '  ]'
+  end
+  j = '{' || nl || ,
+    '  "outcome": ' || qa_plan..json_quote_ecma(outcome) || ',' || nl || ,
+    '  "interfaces_restored": ' || rbool || ',' || nl || ,
+    '  "checks": ' || checks_j || nl || ,
+    '}' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(logs_dir, 'summary.json'), j)
+  return
+
+restore_interfaces_and_watchdog: procedure = .int
+  arg expose ifaces = .string[], watchdog_pid = .string
+  all_ok = 1
+  i = .int; args = .string[]; so = ''; se = ''
+  do i = 1 to ifaces[0]
+    call arraydrop args
+    args[1] = ifaces[i]; args[2] = 'up'
+    if qa_common..run_tool_capture('/sbin/ifconfig', args, so, se) <> 0 then all_ok = 0
+  end
+  if all_ok = 1 & watchdog_pid \== '' then do
+    call arraydrop args
+    args[1] = '-c'; args[2] = 'kill -TERM "$1" 2>/dev/null || true'; args[3] = 'kill-wd'; args[4] = watchdog_pid
+    ignored = qa_common..run_tool_capture('/bin/sh', args, so, se)
+  end
+  return all_ok
+
+run_macos_signed_offline_qa: procedure = .int
+  arg core_pkg_in = .string, plugin_pkg_in = .string, logs_in = .string, expose err_msg = .string
+  err_msg = ''
+  if is_mac_root_runner() <> 1 then do
+    err_msg = 'Requires sudo on a disposable GitHub-hosted Mac'
+    return 1
+  end
+  prefix = '/usr/local/crexx'
+  if rxfs..pathkind(prefix) <> 0 then do
+    err_msg = 'Refusing to overwrite an existing core'
+    return 1
+  end
+
+  core_pkg = qa_common..norm_path(rxfs..abspath(core_pkg_in))
+  plugin_pkg = qa_common..norm_path(rxfs..abspath(plugin_pkg_in))
+  logs_dir = qa_common..norm_path(rxfs..abspath(logs_in))
+  if qa_common..mkdir_p(logs_dir) <> 0 then do
+    err_msg = 'Cannot create logs directory ' || logs_dir
+    return 1
+  end
+
+  rec_l = .string[]; rec_r = .int[]
+  curl_args = .string[]
+  curl_args[1] = '--silent'; curl_args[2] = '--show-error'; curl_args[3] = '--fail'; curl_args[4] = '--head'
+  curl_args[5] = '--connect-timeout'; curl_args[6] = '5'; curl_args[7] = '--max-time'; curl_args[8] = '15'
+  curl_args[9] = 'https://www.apple.com'
+
+  if run_logged_step(logs_dir, 'online-positive-control', '/usr/bin/curl', curl_args, 0, rec_l, rec_r, err_msg) <> 0 then return 1
+
+  cargs = .string[]; cargs[1] = '--status'
+  if run_logged_step(logs_dir, 'gatekeeper-policy', '/usr/sbin/spctl', cargs, 0, rec_l, rec_r, err_msg) <> 0 then return 1
+
+  unsigned_pkg = qa_common..join_path(logs_dir, 'unsigned-control.pkg')
+  call arraydrop cargs
+  cargs[1] = '--nopayload'; cargs[2] = '--identifier'; cargs[3] = 'org.crexx.qa.unsigned'; cargs[4] = '--version'; cargs[5] = '1.0'; cargs[6] = unsigned_pkg
+  if run_logged_step(logs_dir, 'unsigned-control-package', '/usr/bin/pkgbuild', cargs, 0, rec_l, rec_r, err_msg) <> 0 then return 1
+
+  hex_ts = lower(d2x(time('s')))
+  call arraydrop cargs
+  cargs[1] = '-w'; cargs[2] = 'com.apple.quarantine'; cargs[3] = '0081;' || hex_ts || ';cREXX QA;'; cargs[4] = core_pkg
+  if run_logged_step(logs_dir, 'core-download-quarantine', '/usr/bin/xattr', cargs, 0, rec_l, rec_r, err_msg) <> 0 then return 1
+  cargs[4] = plugin_pkg
+  if run_logged_step(logs_dir, 'plugin-download-quarantine', '/usr/bin/xattr', cargs, 0, rec_l, rec_r, err_msg) <> 0 then return 1
+
+  call arraydrop cargs; cargs[1] = '-a'; if_out = ''; if_err = ''
+  if qa_common..run_tool_capture('/sbin/ifconfig', cargs, if_out, if_err) <> 0 then do
+    err_msg = 'ifconfig -a failed: ' || strip(if_err)
+    return 1
+  end
+  ifaces = .string[]
+  if parse_active_interfaces(if_out, ifaces) <> 0 then do
+    err_msg = 'No active network interfaces to isolate'
+    return 1
+  end
+
+  if_j = '['
+  if_space = ''
+  i = .int
+  do i = 1 to ifaces[0]
+    if i > 1 then do; if_j = if_j || ', '; if_space = if_space || ' '; end
+    if_j = if_j || qa_plan..json_quote_ecma(ifaces[i])
+    if_space = if_space || ifaces[i]
+  end
+  if_j = if_j || ']' || '0a'x
+  if qa_common..write_text_file(qa_common..join_path(logs_dir, 'interfaces.json'), if_j) <> 0 then return 1
+
+  /* Launch detached POSIX shell watchdog so a killed parent cannot strand runner offline */
+  wd_log = qa_common..join_path(logs_dir, 'network-watchdog.log')
+  call arraydrop cargs
+  cargs[1] = '-c'
+  cargs[2] = 'nohup /bin/sh -c ''sleep 600; for n in "$@"; do /sbin/ifconfig "$n" up; done'' wd-inner ' || if_space || ' > "$1" 2>&1 </dev/null & printf "%s\n" "$!"'
+  cargs[3] = 'wd-outer'
+  cargs[4] = wd_log
+  wd_out = ''; wd_err = ''
+  if qa_common..run_tool_capture('/bin/sh', cargs, wd_out, wd_err) <> 0 then do
+    err_msg = 'Failed starting network restoration watchdog'
+    return 1
+  end
+  wd_pid = strip(changestr('0a'x, changestr('0d'x, wd_out, ''), ''))
+
+  offline_err = ''
+  do i = 1 to ifaces[0]
+    call arraydrop cargs; cargs[1] = ifaces[i]; cargs[2] = 'down'
+    if run_logged_step(logs_dir, 'network-down-' || ifaces[i], '/sbin/ifconfig', cargs, 0, rec_l, rec_r, offline_err) <> 0 then leave
+  end
+
+  if offline_err == '' then do
+    if run_logged_step(logs_dir, 'offline-negative-control', '/usr/bin/curl', curl_args, 1, rec_l, rec_r, offline_err) = 0 then do
+      call arraydrop cargs
+      cargs[1] = '--assess'; cargs[2] = '--type'; cargs[3] = 'install'; cargs[4] = '--verbose=4'; cargs[5] = unsigned_pkg
+      if run_logged_step(logs_dir, 'unsigned-gatekeeper-negative-control', '/usr/sbin/spctl', cargs, 1, rec_l, rec_r, offline_err) = 0 then do
+        pkgs_k = .string[]; pkgs_p = .string[]
+        pkgs_k[1] = 'core'; pkgs_p[1] = core_pkg
+        pkgs_k[2] = 'plugin'; pkgs_p[2] = plugin_pkg
+        do i = 1 to 2
+          call arraydrop cargs; cargs[1] = '--check-signature'; cargs[2] = pkgs_p[i]
+          if run_logged_step(logs_dir, pkgs_k[i] || '-signature', '/usr/sbin/pkgutil', cargs, 0, rec_l, rec_r, offline_err) <> 0 then leave
+          call arraydrop cargs; cargs[1] = '--assess'; cargs[2] = '--type'; cargs[3] = 'install'; cargs[4] = '--verbose=4'; cargs[5] = pkgs_p[i]
+          if run_logged_step(logs_dir, pkgs_k[i] || '-gatekeeper', '/usr/sbin/spctl', cargs, 0, rec_l, rec_r, offline_err) <> 0 then leave
+          call arraydrop cargs; cargs[1] = '-pkg'; cargs[2] = pkgs_p[i]; cargs[3] = '-target'; cargs[4] = '/'
+          if run_logged_step(logs_dir, pkgs_k[i] || '-install', '/usr/sbin/installer', cargs, 0, rec_l, rec_r, offline_err) <> 0 then leave
+        end
+      end
+    end
+  end
+
+  cons_rc = 0
+  if offline_err == '' then do
+    cons_rc = test_llama_installed..check_llama_installed(prefix, qa_common..join_path(logs_dir, 'consumer'), offline_err)
+    ignored_w = qa_common..write_text_file(qa_common..join_path(logs_dir, 'installed-consumer.log'), offline_err || '0a'x)
+    slot = rec_l[0] + 1; rec_l[slot] = 'installed-consumer'; rec_r[slot] = cons_rc
+    if cons_rc = 0 then do
+      offline_err = ''
+      ignored_c = run_logged_step(logs_dir, 'still-offline-control', '/usr/bin/curl', curl_args, 1, rec_l, rec_r, offline_err)
+    end
+  end
+
+  outcome = 'offline-passed'
+  if offline_err \== '' then outcome = 'failed'
+  restored_ok = restore_interfaces_and_watchdog(ifaces, wd_pid)
+  call write_offline_summary logs_dir, outcome, restored_ok, rec_l, rec_r
+  if restored_ok <> 1 then do
+    err_msg = 'Interface restoration incomplete; watchdog retained'
+    return 1
+  end
+  if offline_err \== '' then do
+    err_msg = offline_err
+    return 1
+  end
+
+  /* Online ticket validation runs AFTER offline Gatekeeper proof */
+  outcome = 'failed'
+  curl_retry = .string[]
+  do i = 1 to curl_args[0]; curl_retry[i] = curl_args[i]; end
+  curl_retry[10] = '--retry'; curl_retry[11] = '6'; curl_retry[12] = '--retry-all-errors'; curl_retry[13] = '--retry-delay'; curl_retry[14] = '2'
+  if run_logged_step(logs_dir, 'restored-online-control', '/usr/bin/curl', curl_retry, 0, rec_l, rec_r, err_msg) <> 0 then do
+    call write_offline_summary logs_dir, outcome, restored_ok, rec_l, rec_r
+    return 1
+  end
+  call arraydrop cargs; cargs[1] = 'stapler'; cargs[2] = 'validate'; cargs[3] = core_pkg
+  if run_logged_step(logs_dir, 'core-ticket-online-after-install', '/usr/bin/xcrun', cargs, 0, rec_l, rec_r, err_msg) <> 0 then do
+    call write_offline_summary logs_dir, outcome, restored_ok, rec_l, rec_r
+    return 1
+  end
+  cargs[3] = plugin_pkg
+  if run_logged_step(logs_dir, 'plugin-ticket-online-after-install', '/usr/bin/xcrun', cargs, 0, rec_l, rec_r, err_msg) <> 0 then do
+    call write_offline_summary logs_dir, outcome, restored_ok, rec_l, rec_r
+    return 1
+  end
+
+  outcome = 'passed'
+  call write_offline_summary logs_dir, outcome, restored_ok, rec_l, rec_r
+  say 'PASS: signed/stapled core and plugin install and consumer with networking disabled'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  core_p = ''; plug_p = ''; logs_d = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--help' then do
+      say 'Usage: test_macos_signed_installers.crexx --core-pkg <pkg> --plugin-pkg <pkg> --logs <dir>'
+      return 0
+    end
+    if a == '--core-pkg' & i < argv[0] then do; core_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--plugin-pkg' & i < argv[0] then do; plug_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--logs' & i < argv[0] then do; logs_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if core_p == '' | plug_p == '' | logs_d == '' then do
+    call qa_common..write_stderr 'Expected --core-pkg, --plugin-pkg, and --logs'
+    return 1
+  end
+  err = ''
+  if run_macos_signed_offline_qa(core_p, plug_p, logs_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

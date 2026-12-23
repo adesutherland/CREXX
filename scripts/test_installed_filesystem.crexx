@@ -1,0 +1,150 @@
+/*
+ * Pure Level B Rexx extracted core `rxfs` public contract check across `rxc`,
+ * `rxas`, `rxlink`, and `rxvm`/`rxbvm` (`scripts/test-installed-filesystem.py`).
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import release_consumer
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+run_clean_step: procedure = .int
+  arg work_dir = .string, log_path = .string, step_name = .string, expose cmd_argv = .string[], require_marker = .int, expose err_msg = .string
+  err_msg = ''
+  cmake_exe = release_consumer..resolve_cmake_bin()
+  eargs = .string[]
+  eargs[1] = '-E'; eargs[2] = 'env'
+  eargs[3] = '--unset=CREXX_HOME'
+  eargs[4] = '--unset=CREXX_PROVIDER_PATH'
+  eargs[5] = '--unset=LD_LIBRARY_PATH'
+  eargs[6] = '--unset=DYLD_LIBRARY_PATH'
+  eargs[7] = '--'
+  i = .int
+  do i = 1 to cmd_argv[0]
+    eargs[7 + i] = cmd_argv[i]
+  end
+  so = ''; se = ''
+  rc = qa_common..run_tool_capture(cmake_exe, eargs, so, se, work_dir)
+  combined = changestr('0d0a'x, so || se, '0a'x)
+  ignored_w = qa_common..write_text_file(log_path, combined)
+  tail_s = combined
+  if length(tail_s) > 2000 then tail_s = right(tail_s, 2000)
+  if rc <> 0 | pos('FAIL:', combined) > 0 | pos('PANIC:', combined) > 0 then do
+    err_msg = step_name || ': ' || tail_s
+    return 1
+  end
+  if require_marker = 1 & pos('PASS: rxfs public contract', combined) = 0 then do
+    err_msg = 'Missing rxfs success marker'
+    return 1
+  end
+  return 0
+
+run_installed_filesystem_check: procedure = .int
+  arg prefix_in = .string, logs_in = .string, expose err_msg = .string
+  err_msg = ''
+  prefix_abs = qa_common..norm_path(rxfs..abspath(prefix_in))
+  logs_abs = qa_common..norm_path(rxfs..abspath(logs_in))
+  if qa_common..mkdir_p(logs_abs) <> 0 then do
+    err_msg = 'Cannot create logs directory ' || logs_abs
+    return 1
+  end
+  bin_dir = qa_common..join_path(prefix_abs, 'bin')
+  ext = release_consumer..host_exe_ext()
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'crexx-installed-rxfs-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create workspace ' || work
+    return 1
+  end
+
+  src_p = qa_common..join_path(work, 'contract.crexx')
+  ignored_rm = 0
+  if qa_common..copy_file_overwrite(qa_common..join_path(resolve_repo_root(), 'lib/plugins/fs/rxfs_test.crexx'), src_p) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed staging lib/plugins/fs/rxfs_test.crexx'
+    return 1
+  end
+
+  modes = .string[]; modes[1] = 'opt'; modes[2] = 'noopt'
+  vms = .string[]; vms[1] = 'rxvm'; vms[2] = 'rxbvm'
+  mi = .int; vi = .int
+  mode = ''; prog = ''; linked = ''; cargs = .string[]; vm_exe = ''
+  do mi = 1 to 2
+    mode = modes[mi]
+    prog = qa_common..join_path(work, mode)
+    linked = prog || '-linked'
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxc' || ext)
+    cargs[2] = '--no-exe-import'
+    if mode == 'noopt' then do
+      cargs[3] = '-n'; cargs[4] = '-i'; cargs[5] = bin_dir; cargs[6] = '-o'; cargs[7] = prog; cargs[8] = src_p
+    end
+    else do
+      cargs[3] = '-i'; cargs[4] = bin_dir; cargs[5] = '-o'; cargs[6] = prog; cargs[7] = src_p
+    end
+    if run_clean_step(work, qa_common..join_path(logs_abs, mode || '-compile.log'), 'compile', cargs, 0, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxas' || ext); cargs[2] = '-o'; cargs[3] = prog; cargs[4] = prog
+    if run_clean_step(work, qa_common..join_path(logs_abs, mode || '-assemble.log'), 'assemble', cargs, 0, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, 'rxlink' || ext); cargs[2] = '-o'; cargs[3] = linked; cargs[4] = prog; cargs[5] = qa_common..join_path(bin_dir, 'library')
+    if run_clean_step(work, qa_common..join_path(logs_abs, mode || '-link.log'), 'link', cargs, 0, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+
+    do vi = 1 to 2
+      vm_exe = qa_common..join_path(bin_dir, vms[vi] || ext)
+      if rxfs..pathkind(vm_exe) = 0 then iterate
+      call arraydrop cargs
+      cargs[1] = vm_exe; cargs[2] = linked; cargs[3] = '-a'; cargs[4] = mode || '-' || vms[vi]
+      if run_clean_step(work, qa_common..join_path(logs_abs, mode || '-' || vms[vi] || '.log'), vms[vi], cargs, 1, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        return 1
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  say 'PASS: installed rxfs, both optimization modes and VM entries'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  pref = ''; logs_d = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--prefix' & i < argv[0] then do; pref = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--logs' & i < argv[0] then do; logs_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if pref == '' then do; call qa_common..write_stderr 'Missing --prefix'; return 1; end
+  if logs_d == '' then do; call qa_common..write_stderr 'Missing --logs'; return 1; end
+  err = ''
+  if run_installed_filesystem_check(pref, logs_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

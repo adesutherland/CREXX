@@ -1,0 +1,554 @@
+/*
+ * Hermetic pure Level B Rexx contract suite for Wave 2B (`M6.4` / `W2B-3`).
+ *
+ * Verifies with zero Node.js and zero Python on PATH:
+ *   1. `publish_snapshot`: owned/superseded asset rules (retaining historical
+ *      commit-named `CREXX-sdk-<40hex>-*.zip` assets!), CodeQL push/attempt check,
+ *      and journaled `recover_snapshot` rollback of interrupted snapshot writes
+ *      while preserving unrelated assets.
+ *   2. `qa_retention`: QA-19 14-day internal-QA-package eligibility, preservation
+ *      of top-2 recent host versions, incomplete usage-log evidence abort, and
+ *      managed vs protected family boundaries.
+ *   3. `qa_seed` & `steward`: canonical seed policy validation, `unselected`
+ *      default when `.github/qa/approved-seeds.json` is absent, restored digest
+ *      check, and `steward verify-books` `%PDF-` / `%%EOF` validation + truncation refusal.
+ *   4. `release_archive`, `release_consumer`, `package_core_release`, `package_sdk_release`:
+ *      path-traversal refusal, ZIP archive/extract with relative symlinks,
+ *      `BUILDINFO` revision pin check, `windows_restricted_path`, and core
+ *      inventory rejection of `.gguf` / `rxllama` leaks.
+ *   5. `llama_package`, `refresh_package_manifests`, `windows_release_assets`,
+ *      `sign_windows_packages`, and `test_macos_stapling`: atomic two-phase
+ *      manifest refresh + rollback on missing file, two-pass provider `runtime.json` ->
+ *      `native.json` rehash, Windows pair commit/platform validation, and all
+ *      12 `xcrun stapler` exit-68 retry scenarios + 2 invalid-argument controls.
+ *   6. `check_missingdeps` self-test, `qa_workspace` ownership guard,
+ *      `resolve_installer_qa_source` Mac-only installer retry rule, and
+ *      `packages/rexx-csv` deterministic `.rxpkg` packaging + 71-case shared oracle.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import publish_snapshot
+import qa_seed
+import qa_generation_inputs
+import qa_generations
+import qa_retention
+import steward
+import release_archive
+import release_consumer
+import package_core_release
+import package_sdk_release
+import qa_workspace
+import check_source_hygiene
+import check_missingdeps
+import llama_package
+import refresh_package_manifests
+import windows_release_assets
+import sign_windows_packages
+import test_macos_stapling
+import resolve_installer_qa_source
+import build_crexx
+import build_classic
+import build_netrexx
+
+resolve_temp_parent: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' then return e
+  e = strip(getenv('TMPDIR'))
+  if e \== '' then return e
+  e = strip(getenv('TEMP'))
+  if e \== '' then return e
+  e = strip(getenv('TMP'))
+  if e \== '' then return e
+  if rxfs..windows() = 1 then return 'C:\Temp'
+  return '/tmp'
+
+make_exec: procedure
+  arg fpath = .string
+  if rxfs..windows() = 1 then return
+  c_bin = 'chmod'
+  if rxfs..isfile('/bin/chmod') = 1 then c_bin = '/bin/chmod'
+  cargs = .string[]; cargs[1] = '+x'; cargs[2] = fpath
+  co = ''; ce = ''
+  ignored = 0
+  ignored = qa_common..run_tool_capture(c_bin, cargs, co, ce)
+  return
+
+fail_msg: procedure = .int
+  arg msg = .string
+  call qa_common..write_stderr 'QA_WAVE2B_REXX_TEST|FAIL|' || msg
+  return 1
+
+test_publication_and_recovery: procedure = .int
+  arg work_dir = .string
+  sha_a = copies('a', 40)
+  sha_b = copies('b', 40)
+
+  /* 1a. Historical commit-named CREXX-sdk-<sha>-*.zip is owned for upload but NEVER superseded;
+   * concurrent `-sign-<token>.tmp.*` uploads and unrecognized attachments are also never superseded. */
+  sdk_hist = 'CREXX-sdk-' || sha_a || '-windows-x64.zip'
+  if publish_snapshot..is_owned_asset(sdk_hist) <> 1 then do
+    return fail_msg('Commit-named SDK zip must be accepted as an owned snapshot upload')
+  end
+  if publish_snapshot..is_superseded_asset(sdk_hist) <> 0 then do
+    return fail_msg('Historical commit-named SDK zip must never be marked superseded')
+  end
+  if publish_snapshot..is_superseded_asset('CREXX-dev-snapshot-windows-x64-sign-tok123.tmp.zip') <> 0 then do
+    return fail_msg('Concurrent -sign-<token>.tmp.zip upload must never be marked superseded')
+  end
+  if publish_snapshot..is_owned_asset('unrelated-manual-note.txt') <> 0 | ,
+     publish_snapshot..is_superseded_asset('unrelated-manual-note.txt') <> 0 then do
+    return fail_msg('Unrecognized attachment must be neither owned nor superseded')
+  end
+  if publish_snapshot..is_owned_asset('CREXX-dev-snapshot-linux-x64.zip') <> 1 then do
+    return fail_msg('Expected CREXX-dev-snapshot-linux-x64.zip to be owned')
+  end
+  if publish_snapshot..is_superseded_asset('llama.rexx-dev-snapshot-windows-x64-vulkan-signed.zip') <> 1 | ,
+     publish_snapshot..is_superseded_asset('CREXX-dev-snapshot-linux-x64-12345.tmp.zip') <> 1 then do
+    return fail_msg('Expected stale signed/numeric-tmp snapshot assets to be superseded')
+  end
+
+  if rxfs..windows() = 1 then return 0
+
+  /* 1b. Mock gh CLI exercising check_codeql and interrupted transaction recover_snapshot */
+  gh_dir = qa_common..join_path(work_dir, 'mock-gh-pub')
+  if qa_common..mkdir_p(gh_dir) <> 0 then return fail_msg('mkdir mock-gh-pub failed')
+
+  old_zip_sha = 'sha256:' || copies('1', 64)
+  new_zip_sha = 'sha256:' || copies('2', 64)
+  sdk_zip_sha = 'sha256:' || copies('3', 64)
+  journal_json = '{"previous":{"commit":"' || sha_a || '","metadata":{"name":"Snapshot A","body":"Body A","prerelease":true,"draft":false},' || ,
+    '"assets":[{"id":101,"name":"CREXX-dev-snapshot-linux-x64.zip","size":128,"digest":"' || old_zip_sha || '"}]},' || ,
+    '"next":{"commit":"' || sha_b || '","metadata":{"name":"Snapshot B","body":"Body B","prerelease":true,"draft":false},' || ,
+    '"assets":[{"id":202,"name":"CREXX-dev-snapshot-linux-x64.zip","stage":"crexx-snapshot-stage-1-CREXX-dev-snapshot-linux-x64.zip","size":256,"digest":"' || new_zip_sha || '"}]}}'
+
+  if qa_common..write_text_file(qa_common..join_path(gh_dir, 'journal.json'), journal_json) <> 0 then return fail_msg('write journal.json')
+  if qa_common..write_text_file(qa_common..join_path(gh_dir, 'rel.json'), ,
+    '{"id":77,"tag_name":"dev-snapshot","name":"Snapshot A","body":"Body A","prerelease":true,"draft":false}') <> 0 then return fail_msg('write rel.json')
+  if qa_common..write_text_file(qa_common..join_path(gh_dir, 'assets.json'), ,
+    '[{"id":101,"name":"crexx-snapshot-old-101","size":128,"digest":"' || old_zip_sha || '","state":"uploaded"},' || ,
+    '{"id":202,"name":"crexx-snapshot-stage-1-CREXX-dev-snapshot-linux-x64.zip","size":256,"digest":"' || new_zip_sha || '","state":"uploaded"},' || ,
+    '{"id":303,"name":"' || sdk_hist || '","size":512,"digest":"' || sdk_zip_sha || '","state":"uploaded"},' || ,
+    '{"id":999,"name":"crexx-snapshot-transaction.json","size":' || length(journal_json) || ',"digest":"sha256:' || rxhash..sha256hex(journal_json as .binary) || '","state":"uploaded"}]') <> 0 then return fail_msg('write assets.json')
+
+  mock_gh = qa_common..join_path(gh_dir, 'mock-gh.sh')
+  sh_body = '#!/bin/sh' || '0a'x || ,
+    'set -eu' || '0a'x || ,
+    'STATE="' || gh_dir || '"' || '0a'x || ,
+    'METHOD="GET"' || '0a'x || ,
+    'HDR=""' || '0a'x || ,
+    'ENDPOINT=""' || '0a'x || ,
+    'shift' || '0a'x || ,
+    'while [ $# -gt 0 ]; do' || '0a'x || ,
+    '  case "$1" in' || '0a'x || ,
+    '    -X|--method) METHOD="$2"; shift 2 ;;' || '0a'x || ,
+    '    -H) HDR="$2"; shift 2 ;;' || '0a'x || ,
+    '    --input) if [ "$2" = "-" ]; then cat > "$STATE/last_input.json"; else cat "$2" > "$STATE/last_input.json"; fi; shift 2 ;;' || '0a'x || ,
+    '    --paginate|--slurp) shift ;;' || '0a'x || ,
+    '    *) ENDPOINT="$1"; shift ;;' || '0a'x || ,
+    '  esac' || '0a'x || ,
+    'done' || '0a'x || ,
+    'echo "$METHOD $ENDPOINT" >> "$STATE/calls.log"' || '0a'x || ,
+    'case "$ENDPOINT" in' || '0a'x || ,
+    '  */workflows/codeql-analysis.yml/runs*) printf "%s\n" "{\"workflow_runs\":[{\"id\":501,\"run_number\":9,\"run_attempt\":2,\"head_sha\":\"' || sha_a || '\",\"head_branch\":\"master\",\"event\":\"push\",\"status\":\"completed\",\"conclusion\":\"success\",\"html_url\":\"https://example.invalid/runs/501\",\"head_repository\":{\"full_name\":\"owner/crexx\"}}]}" ;;' || '0a'x || ,
+    '  */runs/501/attempts/2/jobs*) printf "%s\n" "{\"jobs\":[{\"name\":\"Analyze (cpp)\",\"head_sha\":\"' || sha_a || '\",\"status\":\"completed\",\"conclusion\":\"success\",\"steps\":[{\"name\":\"Perform CodeQL Analysis\",\"conclusion\":\"success\"}]}]}" ;;' || '0a'x || ,
+    '  repos/owner/crexx/releases/77) if [ "$METHOD" = "PATCH" ]; then cp "$STATE/last_input.json" "$STATE/patched_rel.json"; fi; cat "$STATE/rel.json" ;;' || '0a'x || ,
+    '  repos/owner/crexx/git/matching-refs/tags/dev-snapshot) printf "%s\n" "[{\"ref\":\"refs/tags/dev-snapshot\",\"object\":{\"type\":\"commit\",\"sha\":\"' || sha_a || '\"}}]" ;;' || '0a'x || ,
+    '  repos/owner/crexx/releases/77/assets*) printf "[%s]\n" "$(cat "$STATE/assets.json")" ;;' || '0a'x || ,
+    '  repos/owner/crexx/releases/assets/999)' || '0a'x || ,
+    '    if [ "$METHOD" = "DELETE" ]; then' || '0a'x || ,
+    '      printf "%s\n" "[{\"id\":101,\"name\":\"CREXX-dev-snapshot-linux-x64.zip\",\"size\":128,\"digest\":\"' || old_zip_sha || '\",\"state\":\"uploaded\"},{\"id\":303,\"name\":\"' || sdk_hist || '\",\"size\":512,\"digest\":\"' || sdk_zip_sha || '\",\"state\":\"uploaded\"}]" > "$STATE/assets.json"' || '0a'x || ,
+    '      printf "{}\n"' || '0a'x || ,
+    '    else cat "$STATE/journal.json"; fi ;;' || '0a'x || ,
+    '  repos/owner/crexx/releases/assets/202) printf "{}\n" ;;' || '0a'x || ,
+    '  repos/owner/crexx/releases/assets/101)' || '0a'x || ,
+    '    cp "$STATE/last_input.json" "$STATE/restored_101.json"' || '0a'x || ,
+    '    printf "%s\n" "[{\"id\":101,\"name\":\"CREXX-dev-snapshot-linux-x64.zip\",\"size\":128,\"digest\":\"' || old_zip_sha || '\",\"state\":\"uploaded\"},{\"id\":303,\"name\":\"' || sdk_hist || '\",\"size\":512,\"digest\":\"' || sdk_zip_sha || '\",\"state\":\"uploaded\"},{\"id\":999,\"name\":\"crexx-snapshot-transaction.json\",\"size\":' || length(journal_json) || ',\"digest\":\"sha256:' || rxhash..sha256hex(journal_json as .binary) || '\",\"state\":\"uploaded\"}]" > "$STATE/assets.json"' || '0a'x || ,
+    '    printf "{}\n" ;;' || '0a'x || ,
+    '  *) echo "unexpected endpoint: $METHOD $ENDPOINT" >&2; exit 1 ;;' || '0a'x || ,
+    'esac' || '0a'x
+  if qa_common..write_text_file(mock_gh, sh_body) <> 0 then return fail_msg('write mock-gh.sh')
+  call make_exec mock_gh
+
+  run_id = ''; err = ''
+  if publish_snapshot..check_codeql('owner/crexx', sha_a, 'master', mock_gh, 0, run_id, err) <> 0 | run_id \== '501' then do
+    return fail_msg('check_codeql failed: ' || err)
+  end
+  if publish_snapshot..recover_snapshot('owner/crexx', '77', mock_gh, err) <> 0 then do
+    return fail_msg('recover_snapshot rollback failed: ' || err)
+  end
+  calls_log = qa_common..read_text_file(qa_common..join_path(gh_dir, 'calls.log'))
+  if pos('DELETE repos/owner/crexx/releases/assets/202', calls_log) = 0 | ,
+     pos('PATCH repos/owner/crexx/releases/assets/101', calls_log) = 0 | ,
+     pos('DELETE repos/owner/crexx/releases/assets/999', calls_log) = 0 | ,
+     pos('assets/303', calls_log) > 0 then do
+    return fail_msg('recover_snapshot did not restore backup, remove staged/journal assets, and preserve commit-named SDK zip: ' || calls_log)
+  end
+  return 0
+
+test_retention_and_seeds: procedure = .int
+  arg repo_root = .string, work_dir = .string
+  err = ''
+
+  /* 2a. QA-19 14-day retention eligibility + top-2 recent per-profile protection */
+  mfam = .string[]; pfam = .string[]
+  call qa_retention..managed_families mfam
+  call qa_retention..protected_families pfam
+  if mfam[0] < 5 | qa_common..array_contains(pfam, 'bootstrap-tools') <> 1 then do
+    return fail_msg('Unexpected managed/protected retention family partition')
+  end
+
+  now_ms = 0
+  if qa_retention..iso_to_epoch_ms('2026-12-23T00:00:00Z', now_ms) <> 0 then return fail_msg('iso_to_epoch_ms failed')
+  cutoff_ms = now_ms - (14 * 86400 * 1000)
+
+  v_json = '[' || ,
+    '{"id":10,"name":"sha256:' || copies('1', 64) || '","created_at":"2026-12-22T00:00:00Z","updated_at":"2026-12-22T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('a', 64) || '"]}}},' || ,
+    '{"id":20,"name":"sha256:' || copies('2', 64) || '","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('b', 64) || '"]}}},' || ,
+    '{"id":30,"name":"sha256:' || copies('3', 64) || '","created_at":"2026-12-15T00:00:00Z","updated_at":"2026-12-15T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('c', 64) || '"]}}},' || ,
+    '{"id":40,"name":"sha256:' || copies('4', 64) || '","created_at":"2026-11-20T00:00:00Z","updated_at":"2026-11-20T00:00:00Z","metadata":{"container":{"tags":["linux-x86_64-' || copies('d', 64) || '"]}}}' || ,
+  ']'
+  v_doc = .rxjson..jsondocument(v_json)
+  o_kinds = .string[]; o_ids = .string[]; o_names = .string[]; o_cr = .string[]; o_up = .string[]; o_tags = .string[]; o_cms = .int[]
+  if qa_retention..select_old_candidates('vm', v_doc, cutoff_ms, o_kinds, o_ids, o_names, o_cr, o_up, o_tags, o_cms, err) <> 0 then do
+    return fail_msg('select_old_candidates failed: ' || err)
+  end
+  /* Top-2 for linux-x64 are id=10 (Dec 22) and id=30 (Dec 15); id=20 (Dec 01) and id=40 (Nov 20) are >14d old and rank 3 & 4! */
+  if o_ids[0] <> 2 | o_ids[1] \== '20' | o_ids[2] \== '40' then do
+    return fail_msg('Expected QA-19 retention to preserve top-2 recent host versions and select ids 20 & 40, got count=' || o_ids[0])
+  end
+
+  /* Incomplete usage-log evidence MUST abort retention (`expected_count = 2` vs 1 marker) */
+  r_profs = .string[]; r_pubs = .int[]; u_digs = .string[]; f_profs = .string[]
+  if qa_retention..parse_usage_log('2026-12-22T01:00:00Z CREXX_QA_USE_V1 {"profile":"linux-x86_64","published":false,"used":{}}', 2, r_profs, r_pubs, u_digs, f_profs, err) = 0 then do
+    return fail_msg('Incomplete usage-log evidence must fail parse_usage_log')
+  end
+
+  /* 3a. Seed selection unselected default when approved-seeds.json is absent */
+  sel_out = ''
+  if qa_seed..select_seed(repo_root, 'linux-x86_64', 'bootstrap-tools', 'approved', sel_out, err) <> 0 then do
+    return fail_msg('qa_seed..select_seed failed when approved-seeds.json is absent: ' || err)
+  end
+  if sel_out \== 'unselected' then do
+    return fail_msg('Expected unselected seed when approved-seeds.json is absent, got: ' || sel_out)
+  end
+
+  /* Canonical policy validation rejects duplicate keys / malformed digests */
+  pdoc = .rxjson..jsondocument('{}')
+  if qa_seed..validate_policy_text('{"schema":1,"profiles":{}}' || '0a'x, pdoc, err) <> 0 then do
+    return fail_msg('Valid empty canonical seed policy rejected: ' || err)
+  end
+  if qa_seed..validate_policy_text('{"schema":2,"profiles":{}}' || '0a'x, pdoc, err) = 0 then do
+    return fail_msg('Invalid schema=2 seed policy should have been rejected')
+  end
+
+  /* 3b. Steward verify-books offline directory check (`%PDF-` + `%%EOF` vs truncated PDF) */
+  books_dir = qa_common..join_path(work_dir, 'books-check')
+  if qa_common..mkdir_p(books_dir) <> 0 then return fail_msg('mkdir books-check')
+  slugs = .string[]
+  slugs[1] = 'language-reference'; slugs[2] = 'programming-guide'
+  slugs[3] = 'vm-specification';   slugs[4] = 'library-reference'
+  i = .int
+  valid_pdf = '%PDF-1.7' || '0a'x || '1 0 obj << >> endobj' || '0a'x || '%%EOF' || '0a'x
+  do i = 1 to 4
+    if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-' || slugs[i] || '.pdf'), valid_pdf as .binary) < 0 then do
+      return fail_msg('write valid book pdf')
+    end
+  end
+  s_argv = .string[]
+  s_argv[1] = 'verify-books'; s_argv[2] = '--dir'; s_argv[3] = books_dir; s_argv[4] = '--json'
+  if steward..run_steward_cli(repo_root, s_argv) <> 0 then do
+    return fail_msg('steward verify-books rejected valid PDFs')
+  end
+  if writebinary(qa_common..join_path(books_dir, 'CREXX-dev-snapshot-vm-specification.pdf'), ('%PDF-1.7 truncated without eof') as .binary) < 0 then do
+    return fail_msg('write truncated book pdf')
+  end
+  if steward..run_steward_cli(repo_root, s_argv) = 0 then do
+    return fail_msg('steward verify-books accepted truncated PDF missing %%EOF')
+  end
+
+  /* 3c. GEN-01 generation input selection & canonical generation.json identity */
+  if qa_generation_inputs..is_selected_gen_input('scripts/qa_generations.crexx') <> 1 | ,
+     qa_generation_inputs..is_selected_gen_input('langtools/compilers/levelc/driver.crexx') <> 0 then do
+    return fail_msg('qa_generation_inputs..is_selected_gen_input boundary mismatch')
+  end
+  gk = .string[]; gs = .string[]
+  gk[1] = 'bin/rxc-b.rxbin'; gs[1] = copies('9', 64)
+  gjson = qa_generations..canonical_generation_json('G0', copies('8', 64), '', 0, '', 'Linux', 'x86_64', 'linux-x64', gk, gs)
+  if pos('"generation":"G0"', gjson) = 0 | pos('"schema":2', gjson) = 0 then do
+    return fail_msg('canonical_generation_json produced unexpected G0 manifest: ' || gjson)
+  end
+  return 0
+
+test_packaging_signing_and_stapling: procedure = .int
+  arg work_dir = .string
+  err = ''
+
+  /* 4a. release_archive path traversal refusal + ZIP archive/extract with relative symlink */
+  if release_archive..check_local('../escape.txt', err) = 0 | ,
+     release_archive..check_local('/abs/path', err) = 0 | ,
+     release_archive..check_local('back\slash', err) = 0 | ,
+     release_archive..check_local('C:drive', err) = 0 then do
+    return fail_msg('release_archive..check_local accepted unsafe archive entry')
+  end
+
+  pkg_stage = qa_common..join_path(work_dir, 'zip-stage/CREXX-test')
+  if qa_common..mkdir_p(qa_common..join_path(pkg_stage, 'bin')) <> 0 then return fail_msg('mkdir zip-stage')
+  if writebinary(qa_common..join_path(pkg_stage, 'bin/rxbvm'), 'vm-binary-payload' as .binary) < 0 then return fail_msg('write rxbvm')
+  if rxfs..windows() = 0 then do
+    if qa_common..create_symlink('rxbvm', qa_common..join_path(pkg_stage, 'bin/rxvm')) <> 0 then return fail_msg('create_symlink rxvm')
+  end
+  zip_out = qa_common..join_path(work_dir, 'zip-out/CREXX-test.zip')
+  if release_archive..archive_zip(pkg_stage, zip_out, err) <> 0 then return fail_msg('archive_zip failed: ' || err)
+  ext_dir = qa_common..join_path(work_dir, 'zip-extracted')
+  if release_archive..extract_zip(zip_out, ext_dir, err) <> 0 then return fail_msg('extract_zip failed: ' || err)
+  if ((readbinary(qa_common..join_path(ext_dir, 'CREXX-test/bin/rxbvm'))) as .string) \== 'vm-binary-payload' then do
+    return fail_msg('extract_zip payload mismatch')
+  end
+  if rxfs..windows() = 0 then do
+    if rxfs..pathkind(qa_common..join_path(ext_dir, 'CREXX-test/bin/rxvm')) <> -1 | ,
+       qa_common..read_symlink(qa_common..join_path(ext_dir, 'CREXX-test/bin/rxvm')) \== 'rxbvm' then do
+      return fail_msg('extract_zip did not preserve relative symlink bin/rxvm -> rxbvm')
+    end
+  end
+
+  /* 4b. release_consumer BUILDINFO revision check & core inventory leak rejection */
+  binfo_dir = qa_common..join_path(work_dir, 'core-inv')
+  if qa_common..mkdir_p(qa_common..join_path(binfo_dir, 'bin')) <> 0 then return fail_msg('mkdir core-inv')
+  sha40 = copies('c', 40)
+  if qa_common..write_text_file(qa_common..join_path(binfo_dir, 'BUILDINFO'), 'commit=' || sha40 || '0a'x || 'dirty=0' || '0a'x) <> 0 then return fail_msg('write BUILDINFO')
+  if release_consumer..check_build_revision(binfo_dir, sha40, err) <> 0 then do
+    return fail_msg('check_build_revision failed on matching commit: ' || err)
+  end
+  if release_consumer..check_build_revision(binfo_dir, copies('d', 40), err) = 0 then do
+    return fail_msg('check_build_revision accepted mismatched BUILDINFO commit')
+  end
+  if package_core_release..verify_core_inventory(binfo_dir, err) <> 0 then do
+    return fail_msg('verify_core_inventory failed on clean core tree: ' || err)
+  end
+  if writebinary(qa_common..join_path(binfo_dir, 'bin/leaked.gguf'), 'model' as .binary) < 0 then return fail_msg('write leaked.gguf')
+  if package_core_release..verify_core_inventory(binfo_dir, err) = 0 then do
+    return fail_msg('verify_core_inventory accepted leaked .gguf model in core package')
+  end
+
+  /* 5a. refresh_package_manifests atomic rehash + verify_core_for_sdk */
+  man_dir = qa_common..join_path(work_dir, 'man-refresh')
+  if qa_common..mkdir_p(qa_common..join_path(man_dir, 'bin')) <> 0 then return fail_msg('mkdir man-refresh')
+  bin_p = qa_common..join_path(man_dir, 'bin/tool.exe')
+  binfo_p = qa_common..join_path(man_dir, 'BUILDINFO')
+  if writebinary(bin_p, 'unsigned-bytes' as .binary) < 0 then return fail_msg('write unsigned tool.exe')
+  if qa_common..write_text_file(binfo_p, 'commit=' || sha40 || '0a'x) <> 0 then return fail_msg('write man_dir BUILDINFO')
+  old_h = release_archive..digest(bin_p)
+  binfo_h = release_archive..digest(binfo_p)
+  man_p = qa_common..join_path(man_dir, 'core-package.json')
+  if qa_common..write_text_file(man_p, '{"schema":1,"component":"core","commit":"' || sha40 || '","platform":"windows-x64","toolchain":"msvc","llama_enabled":false,"files":{"BUILDINFO":"' || binfo_h || '","bin/tool.exe":"' || old_h || '"}}' || '0a'x) <> 0 then return fail_msg('write core-package.json')
+  if writebinary(bin_p, 'authenticode-signed-bytes' as .binary) < 0 then return fail_msg('write signed tool.exe')
+  new_h = release_archive..digest(bin_p)
+  if refresh_package_manifests..update_package_manifests(man_dir, 0, err) <> 0 then do
+    return fail_msg('update_package_manifests failed: ' || err)
+  end
+  if pos(new_h, qa_common..read_text_file(man_p)) = 0 then do
+    return fail_msg('update_package_manifests did not update SHA-256 after signing')
+  end
+  if package_sdk_release..verify_core_for_sdk(man_dir, sha40, 'windows-x64', 'msvc', err) <> 0 then do
+    return fail_msg('package_sdk_release..verify_core_for_sdk rejected valid core manifest: ' || err)
+  end
+  if package_sdk_release..verify_core_for_sdk(man_dir, sha40, 'linux-x64', 'msvc', err) = 0 then do
+    return fail_msg('package_sdk_release..verify_core_for_sdk accepted wrong platform')
+  end
+
+  /* 5b. Two-pass llama provider rxllama.runtime.json -> rxllama.native.json rehash */
+  prov_root = qa_common..join_path(work_dir, 'providers')
+  if qa_common..mkdir_p(prov_root) <> 0 then return fail_msg('mkdir providers')
+  plug_p = qa_common..join_path(prov_root, 'rxllama.rxplugin')
+  cpu_p = qa_common..join_path(prov_root, 'ggml-cpu.so')
+  vk_p = qa_common..join_path(prov_root, 'ggml-vulkan.so')
+  rt_p = qa_common..join_path(prov_root, 'rxllama.runtime.json')
+  nat_p = qa_common..join_path(prov_root, 'rxllama.native.json')
+  if writebinary(plug_p, 'signed-rxllama-plugin' as .binary) < 0 | ,
+     writebinary(cpu_p, 'signed-ggml-cpu' as .binary) < 0 | ,
+     writebinary(vk_p, 'signed-ggml-vulkan' as .binary) < 0 then return fail_msg('write provider binaries')
+  id_hdr = '"version":1,"provider":"rxllama","platform":"linux","arch":"x86_64","engine":"llama.cpp"'
+  if qa_common..write_text_file(rt_p, '{' || id_hdr || ',"backends":[{"backend":"cpu","path":"ggml-cpu.so","sha256":"' || copies('0', 64) || '"},{"backend":"vulkan","path":"ggml-vulkan.so","sha256":"' || copies('0', 64) || '"}]}' || '0a'x) <> 0 then return fail_msg('write rxllama.runtime.json')
+  if qa_common..write_text_file(nat_p, '{' || id_hdr || ',"link_libraries":[],"runtime_files":[{"path":"rxllama.rxplugin","sha256":"' || copies('0', 64) || '"},{"path":"rxllama.runtime.json","sha256":"' || copies('0', 64) || '"}]}' || '0a'x) <> 0 then return fail_msg('write rxllama.native.json')
+  if llama_package..refresh_signed_providers(prov_root, err) <> 0 then do
+    return fail_msg('refresh_signed_providers failed: ' || err)
+  end
+  ndoc = .rxjson..jsondocument('{}')
+  if llama_package..verify_llama_provider(prov_root, 'vulkan', ndoc, err) <> 0 then do
+    return fail_msg('verify_llama_provider failed after refresh_signed_providers: ' || err)
+  end
+
+  /* 5c. sign_windows_packages pair validation & windows_release_assets state id */
+  cdoc = .rxjson..jsondocument('{"schema":1,"component":"core","commit":"' || sha40 || '","platform":"windows-x64","toolchain":"msvc","llama_enabled":false}')
+  adoc_ok = .rxjson..jsondocument('{"schema":1,"component":"llama.rexx","commit":"' || sha40 || '","platform":"windows-x64","toolchain":"msvc","backend":"vulkan"}')
+  adoc_bad = .rxjson..jsondocument('{"schema":1,"component":"llama.rexx","commit":"' || copies('e', 40) || '","platform":"windows-x64","toolchain":"msvc","backend":"vulkan"}')
+  if sign_windows_packages..validate_windows_pair(cdoc, adoc_ok, err) <> 0 then do
+    return fail_msg('validate_windows_pair rejected matching core+plugin pair: ' || err)
+  end
+  if sign_windows_packages..validate_windows_pair(cdoc, adoc_bad, err) = 0 then do
+    return fail_msg('validate_windows_pair accepted mismatched plugin commit')
+  end
+
+  aid = ''
+  if windows_release_assets..read_state_asset_id('{"asset":{"id":424242,"name":"CREXX-windows-x64.zip"}}', aid, err) <> 0 | aid \== '424242' then do
+    return fail_msg('read_state_asset_id failed: ' || err)
+  end
+
+  /* 5d. macOS stapling exit-68 retry policy (Unix/macOS bash harness) */
+  if rxfs..windows() = 0 then do
+    if test_macos_stapling..run_macos_stapling_tests(err) <> 0 then do
+      return fail_msg('run_macos_stapling_tests failed: ' || err)
+    end
+  end
+  return 0
+
+test_audit_installer_qa_and_csv: procedure = .int
+  arg work_dir = .string
+  err = ''
+
+  /* 6a. check_missingdeps self-test & check_source_hygiene violation filter */
+  if check_missingdeps..run_missingdeps_selftest(err) <> 0 then do
+    return fail_msg('check_missingdeps..run_missingdeps_selftest failed: ' || err)
+  end
+  h_in = .string[]; h_bad = .string[]
+  h_in[1] = 'scripts/steward.crexx'
+  h_in[2] = 'tests/fixtures/sample.log'
+  h_in[3] = 'docs/qa/forbidden-receipt.json'
+  h_in[4] = 'scratch.log'
+  call check_source_hygiene..find_hygiene_violations h_in, h_bad
+  if h_bad[0] <> 2 | h_bad[1] \== 'docs/qa/forbidden-receipt.json' | h_bad[2] \== 'scratch.log' then do
+    return fail_msg('check_source_hygiene..find_hygiene_violations unexpected result')
+  end
+
+  /* 6b. qa_workspace ownership creation & non-owned refusal */
+  ws_parent = qa_common..join_path(work_dir, 'ws-parent')
+  if qa_common..mkdir_p(ws_parent) <> 0 then return fail_msg('mkdir ws-parent')
+  ws_created = ''
+  if qa_workspace..create_workspace(ws_parent, ws_created, err) <> 0 | rxfs..isdir(ws_created) <> 1 then do
+    return fail_msg('qa_workspace..create_workspace failed: ' || err)
+  end
+  if qa_workspace..cleanup_workspace(ws_created, err) <> 0 | rxfs..pathkind(ws_created) <> 0 then do
+    return fail_msg('qa_workspace..cleanup_workspace failed: ' || err)
+  end
+  foreign_dir = qa_common..join_path(ws_parent, 'foreign-unowned')
+  if qa_common..mkdir_p(foreign_dir) <> 0 then return fail_msg('mkdir foreign-unowned')
+  if qa_workspace..cleanup_workspace(foreign_dir, err) = 0 then do
+    return fail_msg('qa_workspace..cleanup_workspace deleted directory lacking ownership marker')
+  end
+
+  /* 6c. resolve_installer_qa_source Mac-only retry rule */
+  req_jobs = .string[]
+  call resolve_installer_qa_source..required_installer_source_jobs req_jobs
+  jobs_ok_j = '['
+  jobs_mac_fail_j = '['
+  jobs_lin_fail_j = '['
+  i = .int
+  jn = ''
+  do i = 1 to req_jobs[0]
+    jn = req_jobs[i]
+    if i > 1 then do
+      jobs_ok_j = jobs_ok_j || ','
+      jobs_mac_fail_j = jobs_mac_fail_j || ','
+      jobs_lin_fail_j = jobs_lin_fail_j || ','
+    end
+    jobs_ok_j = jobs_ok_j || '{"name":' || qa_plan..json_quote_ecma(jn) || ',"status":"completed","conclusion":"success","steps":[]}'
+    if jn == 'Plugin macOS arm64 Metal' then do
+      jobs_mac_fail_j = jobs_mac_fail_j || '{"name":' || qa_plan..json_quote_ecma(jn) || ',"status":"completed","conclusion":"failure","steps":[' || ,
+        '{"name":"Smoke combined core and plugin downloads","conclusion":"success"},' || ,
+        '{"name":"Upload qualified optional plugin","conclusion":"success"},' || ,
+        '{"name":"Notarize macOS ZIP asset","conclusion":"success"},' || ,
+        '{"name":"Package, notarize and staple optional macOS plugin installer","conclusion":"failure"}]}'
+    end
+    else do
+      jobs_mac_fail_j = jobs_mac_fail_j || '{"name":' || qa_plan..json_quote_ecma(jn) || ',"status":"completed","conclusion":"success","steps":[]}'
+    end
+    if jn == 'Core linux-x64' then do
+      jobs_lin_fail_j = jobs_lin_fail_j || '{"name":' || qa_plan..json_quote_ecma(jn) || ',"status":"completed","conclusion":"failure","steps":[{"name":"Build","conclusion":"failure"}]}'
+    end
+    else do
+      jobs_lin_fail_j = jobs_lin_fail_j || '{"name":' || qa_plan..json_quote_ecma(jn) || ',"status":"completed","conclusion":"success","steps":[]}'
+    end
+  end
+  jobs_ok_j = jobs_ok_j || ']'
+  jobs_mac_fail_j = jobs_mac_fail_j || ']'
+  jobs_lin_fail_j = jobs_lin_fail_j || ']'
+
+  run_succ = .rxjson..jsondocument('{"status":"completed","conclusion":"success","path":".github/workflows/build.yml"}')
+  run_fail = .rxjson..jsondocument('{"status":"completed","conclusion":"failure","path":".github/workflows/build.yml"}')
+  if resolve_installer_qa_source..validate_installer_qa_source(run_succ, .rxjson..jsondocument(jobs_ok_j), 0, err) <> 0 then do
+    return fail_msg('validate_installer_qa_source rejected green Build run: ' || err)
+  end
+  if resolve_installer_qa_source..validate_installer_qa_source(run_fail, .rxjson..jsondocument(jobs_mac_fail_j), 0, err) = 0 then do
+    return fail_msg('validate_installer_qa_source accepted failed Mac installer step without --allow-mac-installer-retry')
+  end
+  if resolve_installer_qa_source..validate_installer_qa_source(run_fail, .rxjson..jsondocument(jobs_mac_fail_j), 1, err) <> 0 then do
+    return fail_msg('validate_installer_qa_source rejected eligible Mac installer retry: ' || err)
+  end
+  if resolve_installer_qa_source..validate_installer_qa_source(run_fail, .rxjson..jsondocument(jobs_lin_fail_j), 1, err) = 0 then do
+    return fail_msg('validate_installer_qa_source accepted Linux core failure under --allow-mac-installer-retry')
+  end
+
+  /* 6d. packages/rexx-csv deterministic .rxpkg packaging + exclusive create + 71-case oracle */
+  csv_root = build_crexx..csv_root_dir()
+  cdoc = .rxjson..jsondocument('{}')
+  cnodes = .int[]
+  if build_crexx..load_csv_cases(csv_root, cdoc, cnodes, err) <> 0 | cnodes[0] <> 71 then do
+    return fail_msg('load_csv_cases failed: ' || err)
+  end
+
+  csv_dir = qa_common..join_path(work_dir, 'csv-pkgs')
+  if qa_common..mkdir_p(csv_dir) <> 0 then return fail_msg('mkdir csv-pkgs')
+  p_c1 = qa_common..join_path(csv_dir, 'crexx-1.rxpkg')
+  p_c2 = qa_common..join_path(csv_dir, 'crexx-2.rxpkg')
+  p_cl = qa_common..join_path(csv_dir, 'classic.rxpkg')
+  p_nr = qa_common..join_path(csv_dir, 'netrexx.rxpkg')
+  if build_crexx..build_artifact(p_c1, err) <> 0 | build_crexx..build_artifact(p_c2, err) <> 0 | ,
+     build_classic..build_artifact(p_cl, err) <> 0 | build_netrexx..build_artifact(p_nr, err) <> 0 then do
+    return fail_msg('rexx-csv .rxpkg build_artifact failed: ' || err)
+  end
+  if bincompare(readbinary(p_c1), readbinary(p_c2)) <> 0 then do
+    return fail_msg('build_crexx .rxpkg output is not byte-for-byte deterministic')
+  end
+  if build_crexx..build_artifact(p_c1, err) = 0 then do
+    return fail_msg('build_crexx overwrote existing .rxpkg destination')
+  end
+  m_c = .string[]; m_cl = .string[]; m_nr = .string[]
+  if build_crexx..extract_rxpkg(p_c1, qa_common..join_path(csv_dir, 'ext-c'), m_c, err) <> 0 | m_c[0] <> 5 | ,
+     build_crexx..extract_rxpkg(p_cl, qa_common..join_path(csv_dir, 'ext-cl'), m_cl, err) <> 0 | m_cl[0] <> 5 | ,
+     build_crexx..extract_rxpkg(p_nr, qa_common..join_path(csv_dir, 'ext-nr'), m_nr, err) <> 0 | m_nr[0] <> 8 then do
+    return fail_msg('extract_rxpkg validation failed: ' || err)
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if argv[0] >= 1 & argv[1] \== '' then repo_root = argv[1]
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  tmp_base = resolve_temp_parent()
+  ignored_mk = 0
+  ignored_mk = qa_common..mkdir_p(tmp_base)
+  tmp_phys = qa_common..physical_dir_path(tmp_base)
+  work_dir = qa_common..join_path(tmp_phys, 'qa-wave2b-test-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    return fail_msg('Cannot create scratch directory ' || work_dir)
+  end
+
+  rc_all = 0
+  if rc_all = 0 then rc_all = test_publication_and_recovery(work_dir)
+  if rc_all = 0 then rc_all = test_retention_and_seeds(repo_phys, work_dir)
+  if rc_all = 0 then rc_all = test_packaging_signing_and_stapling(work_dir)
+  if rc_all = 0 then rc_all = test_audit_installer_qa_and_csv(work_dir)
+
+  ignored_rm = 0
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, work_dir)
+  if rc_all <> 0 then return rc_all
+  say 'QA_WAVE2B_REXX_TEST|PASS'
+  return 0

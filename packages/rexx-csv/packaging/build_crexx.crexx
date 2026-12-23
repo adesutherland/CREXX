@@ -1,0 +1,462 @@
+/*
+ * Build the cREXX-only rexx-csv source artifact (`packages/rexx-csv/packaging/build_crexx.py`);
+ * never upload it. Also provides shared deterministic `.rxpkg` ustar/gzip writing
+ * and pure-Rexx ustar verification/extraction for `rexx-csv` builders and tests.
+ */
+options levelb
+namespace build_crexx expose csv_root_dir replace_all_str chunked_join_lines load_csv_cases write_rxpkg extract_rxpkg build_artifact
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_package
+
+csv_root_dir: procedure = .string
+  repo_env = strip(getenv('CREXX_REPO_ROOT'))
+  cand = ''
+  if repo_env \== '' then do
+    cand = qa_common..join_path(repo_env, 'packages/rexx-csv')
+    if rxfs..isfile(qa_common..join_path(cand, 'SPEC.md')) = 1 & ,
+       rxfs..isfile(qa_common..join_path(cand, 'crexx/rexx_csv.crexx')) = 1 then do
+      return qa_common..physical_dir_path(cand)
+    end
+  end
+  cands = .string[]
+  cands[1] = 'packages/rexx-csv'
+  cands[2] = '.'
+  cands[3] = '..'
+  cands[4] = '../..'
+  i = .int
+  do i = 1 to cands[0]
+    cand = cands[i]
+    if rxfs..isfile(qa_common..join_path(cand, 'SPEC.md')) = 1 & ,
+       rxfs..isfile(qa_common..join_path(cand, 'crexx/rexx_csv.crexx')) = 1 then do
+      return qa_common..physical_dir_path(cand)
+    end
+  end
+  return qa_common..physical_dir_path('packages/rexx-csv')
+
+replace_all_str: procedure = .string
+  arg src = .string, needle = .string, repl = .string
+  if needle == '' then return src
+  nlen = length(needle)
+  out = ''
+  cur = 1
+  slen = length(src)
+  found = 0
+  do while cur <= slen
+    found = pos(needle, src, cur)
+    if found = 0 then do
+      out = out || substr(src, cur)
+      leave
+    end
+    if found > cur then out = out || substr(src, cur, found - cur)
+    out = out || repl
+    cur = found + nlen
+  end
+  return out
+
+chunked_join_lines: procedure = .string
+  arg expose lines_arr = .string[]
+  total = lines_arr[0]
+  if total <= 0 then return ''
+  chunks = .string[]
+  buf = ''
+  cnt = 0
+  i = .int
+  do i = 1 to total
+    buf = buf || lines_arr[i] || '0a'x
+    cnt = cnt + 1
+    if cnt >= 64 then do
+      call arrayappend chunks, buf
+      buf = ''
+      cnt = 0
+    end
+  end
+  if buf \== '' then call arrayappend chunks, buf
+  res = ''
+  do i = 1 to chunks[0]
+    res = res || chunks[i]
+  end
+  return res
+
+load_csv_cases: procedure = .int
+  arg csv_root = .string, expose out_doc = .rxjson..jsondocument, expose out_case_nodes = .int[], expose err_msg = .string
+  err_msg = ''
+  out_case_nodes = .int[]
+  cases_path = qa_common..join_path(csv_root, 'tests/fixtures/cases.json')
+  if rxfs..isfile(cases_path) <> 1 then do
+    err_msg = 'Missing shared CSV fixtures: ' || cases_path
+    return 1
+  end
+  raw = readbinary(cases_path)
+  out_doc = .rxjson..jsondocument(raw as .string)
+  if out_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON in ' || cases_path
+    return 1
+  end
+  if out_doc.type('schema_version') \== 'number' | out_doc.get('schema_version') \== '1' | ,
+     out_doc.get('profile') \== 'rexx-csv-0.1' then do
+    err_msg = 'Unexpected cases.json schema or profile'
+    return 1
+  end
+  cnode = out_doc.find('cases')
+  if cnode <= 0 then do
+    err_msg = 'Missing cases array in cases.json'
+    return 1
+  end
+  total = out_doc.children(cnode, out_case_nodes)
+  if total <> 71 then do
+    err_msg = 'Expected 71 shared CSV fixtures, got ' || total
+    return 1
+  end
+  seen_ids = .string[]
+  i = .int
+  cid = ''
+  do i = 1 to total
+    if out_doc.node_string(out_doc.member(out_case_nodes[i], 'id'), cid) <> 0 | cid == '' then do
+      err_msg = 'Missing fixture id at index ' || i
+      return 1
+    end
+    if qa_common..array_contains(seen_ids, cid) = 1 then do
+      err_msg = 'Duplicate fixture ID: ' || cid
+      return 1
+    end
+    call arrayappend seen_ids, cid
+  end
+  return 0
+
+resolve_scratch_base: procedure = .string
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = strip(getenv('TMP'))
+  if tp == '' then do
+    if rxfs..windows() = 1 then tp = 'C:\Temp'
+    else tp = '/tmp'
+  end
+  ignored = 0
+  ignored = qa_common..mkdir_p(tp)
+  return qa_common..physical_dir_path(tp)
+
+parse_octal_field: procedure = .int
+  arg raw_field = .string, expose out_val = .int
+  out_val = 0
+  nul_p = pos('00'x, raw_field)
+  s = raw_field
+  if nul_p > 0 then s = left(s, nul_p - 1)
+  s = strip(s)
+  if s == '' then return 0
+  if verify(s, '01234567') <> 0 then return 1
+  v = 0
+  i = .int
+  ch = ''
+  do i = 1 to length(s)
+    ch = substr(s, i, 1)
+    v = v * 8 + (c2d(ch) - c2d('0'))
+  end
+  out_val = v
+  return 0
+
+write_rxpkg: procedure = .int
+  arg dest_path = .string, expose names_in = .string[], expose payloads_in = .string[], expose err_msg = .string
+  err_msg = ''
+  if dest_path == '' then do
+    err_msg = 'Missing output .rxpkg destination'
+    return 1
+  end
+  if rxfs..pathkind(dest_path) <> 0 then do
+    err_msg = 'Refusing to overwrite existing .rxpkg file: ' || dest_path
+    return 1
+  end
+  parent_d = qa_common..dir_name(dest_path)
+  if parent_d \== '' & parent_d \== '.' then do
+    if qa_common..mkdir_p(parent_d) <> 0 then do
+      err_msg = 'Cannot create parent directory for ' || dest_path
+      return 1
+    end
+  end
+
+  order_names = .string[]
+  i = .int
+  j = .int
+  do i = 1 to names_in[0]
+    if names_in[i] == '' | pos('/', names_in[i]) > 0 | pos('\', names_in[i]) > 0 then do
+      err_msg = 'rexxpository requires top-level regular file names: ' || names_in[i]
+      return 1
+    end
+    order_names[i] = names_in[i]
+  end
+  call qa_common..sort_strings order_names
+
+  tmp_base = resolve_scratch_base()
+  work_dir = qa_common..join_path(tmp_base, 'csv-rxpkg-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  tar_path = qa_common..join_path(work_dir, 'archive.tar')
+  gz_path = qa_common..join_path(work_dir, 'archive.tar.gz')
+  part_path = qa_common..join_path(work_dir, 'part.bin')
+  ignored_rm = 0
+
+  if writebinary(tar_path, '' as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'Cannot initialize tar stream'
+    return 1
+  end
+
+  nm = ''
+  src_idx = 0
+  pdata = ''
+  plen = 0
+  hdr = ''
+  rem512 = 0
+  pad_len = 0
+  do i = 1 to order_names[0]
+    nm = order_names[i]
+    src_idx = 0
+    do j = 1 to names_in[0]
+      if names_in[j] == nm then do
+        src_idx = j
+        leave
+      end
+    end
+    if src_idx = 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      err_msg = 'Internal member lookup error for ' || nm
+      return 1
+    end
+    pdata = payloads_in[src_idx]
+    plen = binlength(pdata as .binary)
+    hdr = qa_package..ustar_header(nm, plen)
+    if writebinary(part_path, hdr as .binary) < 0 | rxfs..append(part_path, tar_path) < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      err_msg = 'Failed writing tar header for ' || nm
+      return 1
+    end
+    if plen > 0 then do
+      if writebinary(part_path, pdata as .binary) < 0 | rxfs..append(part_path, tar_path) < 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        err_msg = 'Failed writing tar payload for ' || nm
+        return 1
+      end
+    end
+    rem512 = plen % 512
+    pad_len = 0
+    if rem512 > 0 then pad_len = 512 - rem512
+    if pad_len > 0 then do
+      if writebinary(part_path, copies('00'x, pad_len) as .binary) < 0 | rxfs..append(part_path, tar_path) < 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        err_msg = 'Failed writing tar padding for ' || nm
+        return 1
+      end
+    end
+  end
+
+  if writebinary(part_path, copies('00'x, 1024) as .binary) < 0 | rxfs..append(part_path, tar_path) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'Failed writing tar end marker'
+    return 1
+  end
+
+  gargs = .string[]
+  gargs[1] = '-n'
+  gargs[2] = '-9'
+  gargs[3] = tar_path
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('gzip', gargs, gout, gerr) <> 0 | rxfs..isfile(gz_path) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'Deterministic gzip -n failed: ' || strip(gerr)
+    return 1
+  end
+
+  /* Normalize gzip header MTIME [5..8] to 0 and OS [10] to 255 for deterministic output */
+  gz_bin = readbinary(gz_path)
+  if binlength(gz_bin) >= 10 & binbyte(gz_bin, 1) = 31 & binbyte(gz_bin, 2) = 139 then do
+    if (binbyte(gz_bin, 4) % 4) < 2 then do
+      gz_bin = binsetbyte(gz_bin, 5, 0)
+      gz_bin = binsetbyte(gz_bin, 6, 0)
+      gz_bin = binsetbyte(gz_bin, 7, 0)
+      gz_bin = binsetbyte(gz_bin, 8, 0)
+      gz_bin = binsetbyte(gz_bin, 10, 255)
+      if writebinary(gz_path, gz_bin) < 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+        err_msg = 'Failed normalizing gzip header'
+        return 1
+      end
+    end
+  end
+
+  if rxfs..pathkind(dest_path) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'Refusing to overwrite existing .rxpkg file: ' || dest_path
+    return 1
+  end
+  if rxfs..rename(gz_path, dest_path) <> 0 then do
+    if rxfs..copy(gz_path, dest_path) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+      err_msg = 'Failed writing final .rxpkg to ' || dest_path
+      return 1
+    end
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+  return 0
+
+extract_rxpkg: procedure = .int
+  arg archive_path = .string, dest_dir = .string, expose out_names = .string[], expose err_msg = .string
+  err_msg = ''
+  call arraydrop out_names
+  if rxfs..isfile(archive_path) <> 1 then do
+    err_msg = 'Missing .rxpkg archive: ' || archive_path
+    return 1
+  end
+
+  tmp_base = resolve_scratch_base()
+  work_dir = qa_common..join_path(tmp_base, 'csv-unpkg-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create unpack scratch directory ' || work_dir
+    return 1
+  end
+  gz_copy = qa_common..join_path(work_dir, 'pkg.tar.gz')
+  tar_copy = qa_common..join_path(work_dir, 'pkg.tar')
+  ignored_rm = 0
+  if rxfs..copy(archive_path, gz_copy) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'Cannot stage .rxpkg for decompression'
+    return 1
+  end
+  dargs = .string[]
+  dargs[1] = '-d'
+  dargs[2] = gz_copy
+  dout = ''; derr = ''
+  if qa_common..run_tool_capture('gzip', dargs, dout, derr) <> 0 | rxfs..isfile(tar_copy) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    err_msg = 'gzip -d failed on ' || archive_path || ': ' || strip(derr)
+    return 1
+  end
+
+  tar_bin = readbinary(tar_copy)
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+
+  total_len = binlength(tar_bin)
+  if total_len < 1024 | (total_len % 512) <> 0 then do
+    err_msg = 'Invalid ustar stream size: ' || total_len
+    return 1
+  end
+
+  if dest_dir \== '' then do
+    if qa_common..mkdir_p(dest_dir) <> 0 then do
+      err_msg = 'Cannot create extraction target directory: ' || dest_dir
+      return 1
+    end
+  end
+
+  zero_blk = copies('00'x, 512) as .binary
+  pos_0 = 0
+  hdr_bin = '' as .binary
+  hdr_str = ''
+  raw_nm = ''
+  nul_p = 0
+  nm = ''
+  mode_val = 0
+  size_val = 0
+  type_ch = ''
+  payload = '' as .binary
+  dst_file = ''
+  rem512 = 0
+  pad_len = 0
+  do while pos_0 + 512 <= total_len
+    hdr_bin = binsubstr(tar_bin, pos_0 + 1, 512)
+    if bincompare(hdr_bin, zero_blk) = 0 then leave
+    hdr_str = hdr_bin as .string
+    raw_nm = substr(hdr_str, 1, 100)
+    nul_p = pos('00'x, raw_nm)
+    if nul_p > 0 then nm = left(raw_nm, nul_p - 1)
+    else nm = raw_nm
+    if nm == '' | nm == '.' | nm == '..' | pos('/', nm) > 0 | pos('\', nm) > 0 then do
+      err_msg = 'Invalid top-level archive member name: ' || nm
+      return 1
+    end
+    if qa_common..array_contains(out_names, nm) = 1 then do
+      err_msg = 'Duplicate archive member: ' || nm
+      return 1
+    end
+    type_ch = substr(hdr_str, 157, 1)
+    if type_ch \== '0' & type_ch \== '00'x then do
+      err_msg = 'Non-regular archive member ' || nm || ' (typeflag ' || c2x(type_ch) || ')'
+      return 1
+    end
+    if parse_octal_field(substr(hdr_str, 101, 8), mode_val) <> 0 | mode_val <> 420 then do
+      err_msg = 'Expected octal mode 0644 (420) on ' || nm || ', got ' || mode_val
+      return 1
+    end
+    if parse_octal_field(substr(hdr_str, 125, 12), size_val) <> 0 | size_val < 0 then do
+      err_msg = 'Invalid size header on ' || nm
+      return 1
+    end
+    if pos_0 + 512 + size_val > total_len then do
+      err_msg = 'Truncated archive member ' || nm
+      return 1
+    end
+    if dest_dir \== '' then do
+      if size_val = 0 then payload = '' as .binary
+      else payload = binsubstr(tar_bin, pos_0 + 512 + 1, size_val)
+      dst_file = qa_common..join_path(dest_dir, nm)
+      if writebinary(dst_file, payload) < 0 then do
+        err_msg = 'Failed writing extracted member ' || dst_file
+        return 1
+      end
+    end
+    call arrayappend out_names, nm
+    rem512 = size_val % 512
+    pad_len = 0
+    if rem512 > 0 then pad_len = 512 - rem512
+    pos_0 = pos_0 + 512 + size_val + pad_len
+  end
+  return 0
+
+build_artifact: procedure = .int
+  arg destination = .string, expose err_msg = .string
+  err_msg = ''
+  root = csv_root_dir()
+  m_names = .string[]
+  m_srcs = .string[]
+  m_names[1] = 'rexx_csv.crexx';      m_srcs[1] = qa_common..join_path(root, 'crexx/rexx_csv.crexx')
+  m_names[2] = 'crexx_demo.crexx';    m_srcs[2] = qa_common..join_path(root, 'examples/crexx_demo.crexx')
+  m_names[3] = 'rexx-csv-README.md';  m_srcs[3] = qa_common..join_path(root, 'packaging/README-crexx.md')
+  m_names[4] = 'rexx-csv-SPEC.md';    m_srcs[4] = qa_common..join_path(root, 'SPEC.md')
+  m_names[5] = 'rexx-csv-LICENSE.txt'; m_srcs[5] = qa_common..join_path(root, 'LICENSE')
+
+  payloads = .string[]
+  i = .int
+  txt = ''
+  do i = 1 to m_names[0]
+    if rxfs..isfile(m_srcs[i]) <> 1 then do
+      err_msg = 'Missing package source: ' || m_srcs[i]
+      return 1
+    end
+    txt = (readbinary(m_srcs[i])) as .string
+    if right(m_names[i], 6) == '.crexx' then do
+      txt = replace_all_str(txt, '../SPEC.md', 'rexx-csv-SPEC.md')
+      txt = replace_all_str(txt, '../LICENSE', 'rexx-csv-LICENSE.txt')
+    end
+    payloads[i] = txt
+  end
+  return write_rxpkg(destination, m_names, payloads, err_msg)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 | argv[1] == '-h' | argv[1] == '--help' then do
+    call qa_common..write_stderr 'usage: build_crexx.crexx <new-output.rxpkg>'
+    if argv[0] = 1 & (argv[1] == '-h' | argv[1] == '--help') then return 0
+    return 1
+  end
+  err = ''
+  if build_artifact(argv[1], err) <> 0 then do
+    call qa_common..write_stderr 'build_crexx: ' || err
+    return 1
+  end
+  say 'Created ' || rxfs..abspath(argv[1])
+  return 0

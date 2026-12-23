@@ -1219,9 +1219,9 @@ main: procedure = .int
     end
     return 0
   end
-  if sub == 'msvc-atomics-preflight' then do
+  if sub == 'msvc-atomics-preflight' | sub == 'msvc-atomics' then do
     if argv[0] < 2 then do
-      call qa_common..write_stderr 'ci_matrix: msvc-atomics-preflight requires <build_dir>'
+      call qa_common..write_stderr 'ci_matrix: msvc-atomics requires <build_dir>'
       return 1
     end
     if run_msvc_atomics_preflight(qa_common..norm_path(rxfs..abspath(argv[2])), err) <> 0 then do

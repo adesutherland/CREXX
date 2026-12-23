@@ -1,0 +1,389 @@
+/*
+ * Pure Level B Rexx implementation of release ZIP creation, SHA-256 inventory,
+ * and pre-validated safe extraction (`scripts/release-archive.cjs`).
+ */
+options levelb
+namespace release_archive expose digest check_local list_archive_files inventory_map inventory_json archive_zip extract_zip
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+digest: procedure = .string
+  arg file_path = .string
+  return rxhash..sha256filehex(file_path)
+
+check_local: procedure = .int
+  arg name = .string, expose err_msg = .string
+  err_msg = ''
+  if name == '' then do
+    err_msg = 'Nonlocal archive entry: ' || name
+    return 1
+  end
+  if pos('\', name) > 0 | pos(':', name) > 0 | pos('0d'x, name) > 0 | pos('0a'x, name) > 0 then do
+    err_msg = 'Nonlocal archive entry: ' || name
+    return 1
+  end
+  nlen = length(name)
+  if left(name, 1) == '/' | right(name, 1) == '/' then do
+    err_msg = 'Nonlocal archive entry: ' || name
+    return 1
+  end
+  cur = 1
+  sl = 0
+  seg = ''
+  do while cur <= nlen
+    sl = pos('/', name, cur)
+    if sl = 0 then do
+      seg = substr(name, cur)
+      cur = nlen + 1
+    end
+    else do
+      if sl = cur then do
+        err_msg = 'Nonlocal archive entry: ' || name
+        return 1
+      end
+      seg = substr(name, cur, sl - cur)
+      cur = sl + 1
+    end
+    if seg == '' | seg == '.' | seg == '..' then do
+      err_msg = 'Nonlocal archive entry: ' || name
+      return 1
+    end
+  end
+  return 0
+
+visit_archive_dir: procedure = .int
+  arg root_dir = .string, rel_prefix = .string, expose out_files = .string[], expose err_msg = .string
+  cur_dir = root_dir
+  if rel_prefix \== '' then cur_dir = qa_common..join_path(root_dir, rel_prefix)
+  entries = .string[]
+  cnt = rxfs..listdir(cur_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot read archive directory: ' || cur_dir
+    return 1
+  end
+  i = .int
+  ename = ''
+  rel_name = ''
+  full_p = ''
+  knd = 0
+  lnk_target = ''
+  do i = 1 to cnt
+    ename = entries[i]
+    rel_name = rel_prefix || ename
+    if check_local(rel_name, err_msg) <> 0 then return 1
+    full_p = qa_common..join_path(root_dir, rel_name)
+    knd = rxfs..pathkind(full_p)
+    if knd = 2 then do
+      if visit_archive_dir(root_dir, rel_name || '/', out_files, err_msg) <> 0 then return 1
+    end
+    else do
+      if knd = -1 then do
+        lnk_target = qa_common..read_symlink(full_p)
+        if check_local(lnk_target, err_msg) <> 0 then return 1
+      end
+      if rxfs..isfile(full_p) <> 1 then do
+        err_msg = 'Unexpected archive member: ' || rel_name
+        return 1
+      end
+      call arrayappend out_files, rel_name
+    end
+  end
+  return 0
+
+list_archive_files: procedure = .int
+  arg root_dir = .string, expose out_files = .string[], expose err_msg = .string
+  call arraydrop out_files
+  err_msg = ''
+  if rxfs..pathkind(root_dir) <> 2 then do
+    err_msg = 'Missing archive root directory: ' || root_dir
+    return 1
+  end
+  if visit_archive_dir(root_dir, '', out_files, err_msg) <> 0 then return 1
+  call qa_common..sort_strings out_files
+  return 0
+
+inventory_map: procedure = .int
+  arg root_dir = .string, exclude_name = .string, expose out_names = .string[], expose out_shas = .string[], expose err_msg = .string
+  call arraydrop out_names
+  call arraydrop out_shas
+  err_msg = ''
+  flist = .string[]
+  if list_archive_files(root_dir, flist, err_msg) <> 0 then return 1
+  i = .int
+  nm = ''
+  do i = 1 to flist[0]
+    nm = flist[i]
+    if exclude_name \== '' & nm == exclude_name then iterate
+    call arrayappend out_names, nm
+    call arrayappend out_shas, digest(qa_common..join_path(root_dir, nm))
+  end
+  return 0
+
+inventory_json: procedure = .int
+  arg root_dir = .string, exclude_name = .string, indent_prefix = .string, expose out_json = .string, expose err_msg = .string
+  out_json = ''
+  err_msg = ''
+  inames = .string[]
+  ishas = .string[]
+  if inventory_map(root_dir, exclude_name, inames, ishas, err_msg) <> 0 then return 1
+  if inames[0] = 0 then do
+    out_json = '{}'
+    return 0
+  end
+  nl = '0a'x
+  j = '{' || nl
+  i = .int
+  do i = 1 to inames[0]
+    if i > 1 then j = j || ',' || nl
+    j = j || indent_prefix || '  ' || qa_plan..json_quote_ecma(inames[i]) || ': ' || qa_plan..json_quote_ecma(ishas[i])
+  end
+  out_json = j || nl || indent_prefix || '}'
+  return 0
+
+run_cmake_tar: procedure = .int
+  arg cwd_dir = .string, expose tar_args = .string[], expose out_stdout = .string, expose err_msg = .string
+  out_stdout = ''
+  err_msg = ''
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargs = .string[]
+  cargs[1] = '-E'
+  cargs[2] = 'tar'
+  i = .int
+  do i = 1 to tar_args[0]
+    cargs[i + 2] = tar_args[i]
+  end
+  serr = ''
+  if qa_common..run_tool_capture(cmake_bin, cargs, out_stdout, serr, cwd_dir) <> 0 then do
+    err_msg = 'cmake -E tar failed in ' || cwd_dir || ': ' || strip(serr || ' ' || out_stdout)
+    return 1
+  end
+  return 0
+
+archive_zip: procedure = .int
+  arg payload_dir = .string, target_zip = .string, expose err_msg = .string
+  err_msg = ''
+  p_abs = qa_common..strip_trailing_slash(qa_common..norm_path(rxfs..abspath(payload_dir)))
+  bname = qa_common..base_name(p_abs)
+  if check_local(bname, err_msg) <> 0 then return 1
+  flist = .string[]
+  if list_archive_files(p_abs, flist, err_msg) <> 0 then return 1
+  if flist[0] = 0 then do
+    err_msg = 'Empty release payload'
+    return 1
+  end
+  t_abs = qa_common..norm_path(rxfs..abspath(target_zip))
+  if qa_common..mkdir_p(qa_common..dir_name(t_abs)) <> 0 then do
+    err_msg = 'Cannot create archive output directory for ' || t_abs
+    return 1
+  end
+  targs = .string[]
+  targs[1] = 'cf'
+  targs[2] = t_abs
+  targs[3] = '--format=zip'
+  targs[4] = '--'
+  targs[5] = bname
+  tout = ''
+  return run_cmake_tar(qa_common..dir_name(p_abs), targs, tout, err_msg)
+
+extract_zip: procedure = .int
+  arg archive_path = .string, destination_dir = .string, expose err_msg = .string
+  err_msg = ''
+  file_abs = qa_common..norm_path(rxfs..abspath(archive_path))
+  if rxfs..pathkind(file_abs) <> 1 then do
+    err_msg = 'Missing archive file: ' || file_abs
+    return 1
+  end
+  targs = .string[]
+  tf_out = ''
+  tvf_out = ''
+  targs[1] = 'tf'; targs[2] = file_abs
+  if run_cmake_tar(qa_common..dir_name(file_abs), targs, tf_out, err_msg) <> 0 then return 1
+  targs[1] = 'tvf'; targs[2] = file_abs
+  if run_cmake_tar(qa_common..dir_name(file_abs), targs, tvf_out, err_msg) <> 0 then return 1
+
+  names = .string[]
+  entries = .string[]
+  call qa_common..split_lines tf_out, names
+  call qa_common..split_lines tvf_out, entries
+  if names[0] > 0 & names[names[0]] == '' then call arraySvgTrimLast names
+  if entries[0] > 0 & entries[entries[0]] == '' then call arraySvgTrimLast entries
+  if entries[0] <> names[0] then do
+    err_msg = 'Unexpected multiline archive entry'
+    return 1
+  end
+
+  members = .string[]
+  links = .string[]
+  i = .int
+  raw_nm = ''; nm = ''; ent = ''; marker = ''; at_p = 0; ltarget = ''; ch1 = ''
+  do i = 1 to names[0]
+    raw_nm = names[i]
+    nm = raw_nm
+    if length(nm) > 1 & right(nm, 1) == '/' then nm = left(nm, length(nm) - 1)
+    else if nm == '/' then nm = ''
+    if check_local(nm, err_msg) <> 0 then return 1
+    if qa_common..array_contains(members, nm) = 1 then do
+      err_msg = 'Duplicate archive entry: ' || nm
+      return 1
+    end
+    call arrayappend members, nm
+    ent = entries[i]
+    ch1 = left(ent, 1)
+    if ch1 == 'l' then do
+      marker = ' ' || nm || ' -> '
+      at_p = pos(marker, ent)
+      if at_p = 0 then do
+        err_msg = 'Unexpected archive link: ' || nm
+        return 1
+      end
+      ltarget = substr(ent, at_p + length(marker))
+      if check_local(ltarget, err_msg) <> 0 then return 1
+      call arrayappend links, nm
+    end
+    else if ch1 \== '-' & ch1 \== 'd' then do
+      err_msg = 'Unexpected archive type: ' || nm
+      return 1
+    end
+  end
+
+  p = ''
+  ekind = 0
+  do i = 1 to members[0]
+    nm = members[i]
+    p = nm
+    do while p \== '.'
+      ekind = rxfs..pathkind(qa_common..join_path(destination_dir, p))
+      if (ekind <> 0 & ekind <> 2) | (p \== nm & qa_common..array_contains(links, p) = 1) then do
+        err_msg = 'Archive entry collision: ' || nm
+        return 1
+      end
+      p = qa_common..to_slash(qa_common..dir_name(p))
+    end
+  end
+
+  if qa_common..mkdir_p(destination_dir) <> 0 then do
+    err_msg = 'Cannot create destination directory ' || destination_dir
+    return 1
+  end
+  dest_phys = qa_common..physical_dir_path(destination_dir)
+  fresh = qa_common..join_path(dest_phys, '.extract-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(fresh) <> 0 then do
+    err_msg = 'Cannot create extraction staging directory ' || fresh
+    return 1
+  end
+
+  call arraydrop targs
+  targs[1] = 'xf'; targs[2] = file_abs
+  xf_out = ''
+  ignored_rm = 0
+  if run_cmake_tar(fresh, targs, xf_out, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+    return 1
+  end
+
+  extracted_files = .string[]
+  if list_archive_files(fresh, extracted_files, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+    return 1
+  end
+
+  /* Record symlink targets BEFORE moving regular files so relative symlinks
+   * (such as bin/rxvm -> rxbvm) never become unreadable after their target moves. */
+  is_sym = .int[]
+  sym_targets = .string[]
+  src_f = ''
+  dst_f = ''
+  do i = 1 to extracted_files[0]
+    src_f = qa_common..join_path(fresh, extracted_files[i])
+    if rxfs..pathkind(src_f) = -1 then do
+      is_sym[i] = 1
+      sym_targets[i] = qa_common..read_symlink(src_f)
+    end
+    else do
+      is_sym[i] = 0
+      sym_targets[i] = ''
+    end
+  end
+
+  do i = 1 to extracted_files[0]
+    nm = extracted_files[i]
+    src_f = qa_common..join_path(fresh, nm)
+    dst_f = qa_common..join_path(dest_phys, nm)
+    if qa_common..mkdir_p(qa_common..dir_name(dst_f)) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+      err_msg = 'Cannot create target directory for ' || dst_f
+      return 1
+    end
+    if is_sym[i] = 1 then do
+      if qa_common..unlink_any(dst_f) <> 0 | qa_common..create_symlink(sym_targets[i], dst_f) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+        err_msg = 'Failed installing symlink ' || nm
+        return 1
+      end
+      ignored_rm = qa_common..unlink_any(src_f)
+    end
+    else do
+      if qa_common..unlink_any(dst_f) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+        err_msg = 'Failed clearing destination ' || dst_f
+        return 1
+      end
+      if rxfs..rename(src_f, dst_f) <> 0 then do
+        if qa_common..copy_file_overwrite(src_f, dst_f) <> 0 then do
+          ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+          err_msg = 'Failed moving extracted file ' || nm
+          return 1
+        end
+        ignored_rm = qa_common..unlink_any(src_f)
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(dest_phys, fresh)
+  return 0
+
+arraySvgTrimLast: procedure = .void
+  arg expose arr = .string[]
+  if arr[0] <= 0 then return
+  tmp = .string[]
+  i = .int
+  do i = 1 to arr[0] - 1
+    tmp[i] = arr[i]
+  end
+  call arraydrop arr
+  do i = 1 to tmp[0]
+    arr[i] = tmp[i]
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if argv[0] = 3 & argv[1] == 'archive' then do
+    if archive_zip(argv[2], argv[3], err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  if argv[0] = 3 & argv[1] == 'extract' then do
+    if extract_zip(argv[2], argv[3], err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  if argv[0] = 2 & argv[1] == 'digest' then do
+    if rxfs..pathkind(argv[2]) <> 1 then do
+      call qa_common..write_stderr 'Missing file for digest: ' || argv[2]
+      return 1
+    end
+    say digest(argv[2])
+    return 0
+  end
+  call qa_common..write_stderr 'Usage: release_archive.crexx <archive|extract> <src> <dst> | digest <file>'
+  return 1

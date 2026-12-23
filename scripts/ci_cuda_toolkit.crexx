@@ -1,0 +1,221 @@
+/*
+ * Pure Level B Rexx NVIDIA CUDA 12.9.1 redistributable component provisioner
+ * (`scripts/ci-cuda-toolkit.cjs`).
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import release_archive
+import release_consumer
+import llama_package
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+append_env_file: procedure = .int
+  arg fpath = .string, text = .string
+  existing = ''
+  if rxfs..pathkind(fpath) = 1 then existing = readbinary(fpath) as .string
+  return qa_common..write_text_file(fpath, existing || text)
+
+provision_cuda: procedure = .int
+  arg root_in = .string, platform = .string, expose err_msg = .string
+  err_msg = ''
+  if platform \== 'windows-x86_64' & platform \== 'linux-x86_64' then do
+    err_msg = 'Unsupported CUDA platform: ' || platform
+    return 1
+  end
+  root_abs = qa_common..norm_path(rxfs..abspath(root_in))
+  repo_root = resolve_repo_root()
+  lock_p = qa_common..join_path(repo_root, '.github/llama/cuda-12.9.1.json')
+  if rxfs..pathkind(lock_p) <> 1 then do
+    err_msg = 'Missing CUDA lockfile: ' || lock_p
+    return 1
+  end
+  lock_doc = .rxjson..jsondocument(qa_common..read_text_file(lock_p))
+  if lock_doc.valid() <> 1 | lock_doc.find('components') <= 0 then do
+    err_msg = 'Invalid CUDA lockfile JSON'
+    return 1
+  end
+
+  identity = release_archive..digest(lock_p) || ':' || platform
+  marker_p = qa_common..join_path(root_abs, '.crexx-cuda-lock')
+  ckids = .int[]
+  ccnt = lock_doc.children(lock_doc.find('components'), ckids)
+
+  tmp_base = resolve_temp_root()
+  cmake_bin = release_consumer..resolve_cmake_bin()
+  i = .int; j = .int
+  comp_name = ''; pnode = 0; rel_p = ''; exp_sha = ''; exp_sz = 0; ignored = 0
+  work = ''; arch_p = ''; unp = ''; cargs = .string[]; so = ''; se = ''
+  uroots = .string[]; ucnt = 0; comp_dir = ''; centries = .string[]; cecnt = 0; sp = ''
+  ignored_rm = 0
+
+  if rxfs..pathkind(marker_p) <> 1 | qa_common..read_text_file(marker_p) \== identity then do
+    if qa_common..mkdir_p(root_abs) <> 0 then do
+      err_msg = 'Cannot create CUDA root directory ' || root_abs
+      return 1
+    end
+    do i = 1 to ccnt
+      comp_name = lock_doc.node_name(ckids[i])
+      pnode = lock_doc.member(ckids[i], platform)
+      if pnode <= 0 then do
+        err_msg = 'Missing platform ' || platform || ' in CUDA component ' || comp_name
+        return 1
+      end
+      rel_p = ''; exp_sha = ''
+      ignored = lock_doc.node_string(lock_doc.member(pnode, 'relative_path'), rel_p)
+      ignored = lock_doc.node_string(lock_doc.member(pnode, 'sha256'), exp_sha)
+      exp_sz = lock_doc.node_get(lock_doc.member(pnode, 'size')) as .int
+      if llama_package..check_safe_local_path(rel_p, err_msg) <> 0 then return 1
+
+      work = qa_common..join_path(tmp_base, 'crexx-cuda-' || time('s') || '-' || random(10000, 99999))
+      unp = qa_common..join_path(work, 'unpacked')
+      if qa_common..mkdir_p(unp) <> 0 then do
+        err_msg = 'Cannot create CUDA scratch directory ' || unp
+        return 1
+      end
+      arch_p = qa_common..join_path(work, qa_common..base_name(rel_p))
+      say 'Provisioning ' || comp_name
+      call arraydrop cargs
+      cargs[1] = '--fail'; cargs[2] = '--location'; cargs[3] = '--output'; cargs[4] = arch_p
+      cargs[5] = 'https://developer.download.nvidia.com/compute/cuda/redist/' || rel_p
+      if qa_common..run_tool_capture('curl', cargs, so, se) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'curl download failed for ' || comp_name || ': ' || strip(se)
+        return 1
+      end
+      if qa_common..file_size(arch_p) <> exp_sz | release_archive..digest(arch_p) \== exp_sha then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'CUDA archive identity mismatch: ' || comp_name
+        return 1
+      end
+
+      call arraydrop cargs
+      cargs[1] = '-E'; cargs[2] = 'tar'; cargs[3] = 'xf'; cargs[4] = arch_p
+      if qa_common..run_tool_capture(cmake_bin, cargs, so, se, unp) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'cmake -E tar failed unpacking ' || comp_name || ': ' || strip(se)
+        return 1
+      end
+      ucnt = rxfs..listdir(unp, uroots)
+      if ucnt <> 1 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'Expected single top directory in CUDA archive ' || comp_name
+        return 1
+      end
+      comp_dir = qa_common..join_path(unp, uroots[1])
+      cecnt = rxfs..listdir(comp_dir, centries)
+      do j = 1 to cecnt
+        sp = qa_common..join_path(comp_dir, centries[j])
+        if rxfs..isdir(sp) = 1 then do
+          if release_consumer..copy_tree_verbatim(sp, qa_common..join_path(root_abs, centries[j]), err_msg) <> 0 then do
+            ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+            return 1
+          end
+        end
+        else do
+          if qa_common..copy_file_overwrite(sp, qa_common..join_path(qa_common..join_path(qa_common..join_path(root_abs, 'licenses'), comp_name), centries[j])) <> 0 then do
+            ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+            err_msg = 'Failed copying CUDA license file ' || centries[j]
+            return 1
+          end
+        end
+      end
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    end
+
+    if left(platform, 5) == 'linux' & rxfs..pathkind(qa_common..join_path(root_abs, 'lib')) <> 0 & rxfs..pathkind(qa_common..join_path(root_abs, 'lib64')) = 0 then do
+      if qa_common..create_symlink('lib', qa_common..join_path(root_abs, 'lib64')) <> 0 then do
+        err_msg = 'Failed creating CUDA lib64 -> lib symlink'
+        return 1
+      end
+    end
+    if qa_common..write_text_file(marker_p, identity) <> 0 then do
+      err_msg = 'Failed writing CUDA marker ' || marker_p
+      return 1
+    end
+  end
+
+  nvcc_name = 'nvcc'
+  if rxfs..windows() = 1 then nvcc_name = 'nvcc.exe'
+  if rxfs..isfile(qa_common..join_path(qa_common..join_path(root_abs, 'bin'), nvcc_name)) <> 1 then do
+    err_msg = 'Missing provisioned nvcc compiler in ' || root_abs
+    return 1
+  end
+
+  nl = '0a'x
+  notices = 'NVIDIA CUDA ' || lock_doc.get('version') || ' redistributable dependency notices' || nl || ,
+    'Source: ' || lock_doc.get('source') || nl || nl
+  lic_p = ''
+  do i = 1 to ccnt
+    comp_name = lock_doc.node_name(ckids[i])
+    lic_p = qa_common..join_path(qa_common..join_path(qa_common..join_path(root_abs, 'licenses'), comp_name), 'LICENSE')
+    if rxfs..pathkind(lic_p) <> 1 then do
+      err_msg = 'Missing CUDA component LICENSE for ' || comp_name
+      return 1
+    end
+    notices = notices || comp_name || nl || qa_common..read_text_file(lic_p) || nl
+    if i < ccnt then notices = notices || nl
+  end
+  notice_file = qa_common..join_path(root_abs, 'crexx-cuda-NOTICES.txt')
+  if qa_common..write_text_file(notice_file, notices) <> 0 then do
+    err_msg = 'Failed writing ' || notice_file
+    return 1
+  end
+
+  gh_env = strip(getenv('GITHUB_ENV'))
+  gh_path = strip(getenv('GITHUB_PATH'))
+  root_nat = qa_common..to_native_path(root_abs)
+  notice_nat = qa_common..to_native_path(notice_file)
+  bin_nat = qa_common..to_native_path(qa_common..join_path(root_abs, 'bin'))
+  if gh_env \== '' then do
+    if append_env_file(gh_env, 'CUDA_PATH=' || root_nat || nl || 'CUDAToolkit_ROOT=' || root_nat || nl || 'CREXX_LLAMA_CUDA_NOTICE=' || notice_nat || nl) <> 0 then do
+      err_msg = 'Failed updating GITHUB_ENV'
+      return 1
+    end
+    if gh_path \== '' then do
+      if append_env_file(gh_path, bin_nat || nl) <> 0 then do
+        err_msg = 'Failed updating GITHUB_PATH'
+        return 1
+      end
+    end
+  end
+
+  say 'CUDA SDK ready: ' || root_nat
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  root_d = ''; plat = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--root' & i < argv[0] then do; root_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--platform' & i < argv[0] then do; plat = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if root_d == '' then do; call qa_common..write_stderr 'Missing --root'; return 1; end
+  if plat == '' then do; call qa_common..write_stderr 'Missing --platform'; return 1; end
+  err = ''
+  if provision_cuda(root_d, plat, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

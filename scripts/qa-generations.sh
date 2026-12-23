@@ -2,21 +2,21 @@
 # Use the producer environment for both CMake ABI detection and replay.
 set -euo pipefail
 root="$RUNNER_TEMP"
-NODE_EXE=${NODE_EXE:-node}
-if [ "$RUNNER_OS" = Windows ]; then
+if [ "${RUNNER_OS:-}" = Windows ]; then
   root="$(cygpath -am "$RUNNER_TEMP")"
-  if [ "$NODE_EXE" != node ]; then NODE_EXE="$(cygpath -u "$NODE_EXE")"; fi
   # Freeze the same text before both cache validation and cold construction.
   if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    "$NODE_EXE" scripts/qa-portable.mjs prepare
-    if [ "${BOOTSTRAP:-false}" = false ]; then "$NODE_EXE" scripts/qa-generation-inputs.cjs; fi
+    bash scripts/crexx-qa.sh scripts/qa_portable.crexx prepare
+    if [ "${BOOTSTRAP:-false}" = false ]; then
+      bash scripts/crexx-qa.sh scripts/qa_generation_inputs.crexx
+    fi
   fi
 fi
 seed="$root/compiler-g0"
 first="$root/toolchain-g1"
 second="$root/toolchain-g2"
 build="$root/generation-build"
-generate=("$NODE_EXE" scripts/qa-generations.cjs)
+generate=(bash scripts/crexx-qa.sh scripts/qa_generations.crexx)
 replayed=""
 if [ "$FRESH" = true ]; then
   test "$CREXX_QA_SEED_MODE" = candidate && test "$REQUIRE_HITS" = false && test -z "$HITS" || exit 1
@@ -33,7 +33,7 @@ prepare_build() {
   esac
   cmake -S . -B "$build" -G Ninja "${flags[@]}" "$@"
   if [ "$CREXX_QA_PROFILE" = windows-msvc ]; then
-    "$NODE_EXE" scripts/ci-msvc-atomics-preflight.cjs "$build"
+    bash scripts/crexx-qa.sh scripts/ci_matrix.crexx msvc-atomics "$build"
   fi
 }
 if [ "${BOOTSTRAP:-false}" = true ]; then
@@ -46,17 +46,17 @@ if [ "${BOOTSTRAP:-false}" = true ]; then
   mkdir "$root/gen-packages"
   echo disabled > "$root/gen-packages/parser-revision"
   for seed_kind in bootstrap-tools bootstrap-library; do
-    "$NODE_EXE" scripts/qa-seed.cjs export --kind "$seed_kind" --profile "$CREXX_QA_PROFILE" \
+    bash scripts/crexx-qa.sh scripts/qa_seed.crexx export --kind "$seed_kind" --profile "$CREXX_QA_PROFILE" \
       --build "$build" --output "$root/gen-packages"
   done
   echo "Stage-0 pair, Stage-0 bootstrap library, production Level L convergence and bootstrap consumers passed." >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
-selected=$("$NODE_EXE" scripts/qa-seed.cjs select --kind compiler-g0 --profile "$CREXX_QA_PROFILE")
+selected=$(bash scripts/crexx-qa.sh scripts/qa_seed.crexx select --kind compiler-g0 --profile "$CREXX_QA_PROFILE")
 if [ "$selected" != unselected ]; then
   # A registry outage or a rejected pin cannot silently select current G0.
-  "$NODE_EXE" -e 'if (JSON.parse(process.argv[1] || "{}")["compiler-g0"] !== process.argv[2])
-    throw Error("Approved G0 was not restored at its reviewed digest")' "$DIGESTS" "$selected"
+  bash scripts/crexx-qa.sh scripts/qa_seed.crexx verify-restored \
+    --kind compiler-g0 --digests "${DIGESTS:-{}}" --expected "$selected"
   echo "Using reviewed compiler-g0 at $selected" >> "$GITHUB_STEP_SUMMARY"
 fi
 # A stale predecessor is a cache miss. Never recover from a compiler,
@@ -105,5 +105,5 @@ mkdir "$root/gen-packages"
 echo disabled > "$root/gen-packages/parser-revision"
 for kind in $KINDS; do
   if [[ " $replayed " = *" $kind "* ]]; then continue; fi
-  "$NODE_EXE" scripts/qa-package.cjs pack "$kind" "$root/gen-packages/$kind.tar.gz" "$root/$kind"
+  bash scripts/crexx-qa.sh scripts/qa_stage.crexx pack "$kind" "$root/gen-packages/$kind.tar.gz" "$root/$kind"
 done

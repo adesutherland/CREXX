@@ -1,0 +1,935 @@
+/*
+ * Pure Level B Rexx implementation of the CREXX Build Steward Operations CLI
+ * (`scripts/steward.cjs` + `tools/steward/steward.crexx`).
+ *
+ * Read-only by default across GitHub Actions, GitHub Releases, GitHub Packages,
+ * branch protection, git worktrees, and local CMake/Ninja trees. Local seed
+ * policy mutations (`seeds promote` / `seeds rollback`) require explicit
+ * `--confirm-reviewed` outside GitHub Actions and never push or publish.
+ */
+options levelb
+namespace steward expose run_steward_cli parse_sanitizer_worklist
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import qa_preflight
+import qa_seed
+import qa_retention
+
+is_hex_range: procedure = .int
+  arg s = .string, min_len = .int, max_len = .int
+  l = length(s)
+  if l < min_len | l > max_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+json_bool: procedure = .string
+  arg b = .int
+  if b <> 0 then return 'true'
+  return 'false'
+
+format_str_array: procedure = .string
+  arg expose arr = .string[]
+  out = '['
+  i = .int
+  do i = 1 to arr[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(arr[i])
+  end
+  return out || ']'
+
+/* Strictly read-only GitHub GET helper — refuses any non-GET method! */
+steward_gh_get: procedure = .int
+  arg endpoint = .string, method_in = .string, expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  m = method_in
+  if m == '' then m = 'GET'
+  if m \== 'GET' then do
+    err_msg = 'Steward CLI refuses non-GET GitHub method: ' || m
+    return 1
+  end
+  gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+  args = .string[]
+  args[1] = 'api'; args[2] = '--method'; args[3] = 'GET'; args[4] = endpoint
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, args, so, se) <> 0 then do
+    err_msg = strip(se || ' ' || so)
+    return 1
+  end
+  out_doc = .rxjson..jsondocument(so)
+  if out_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON from ' || endpoint
+    return 1
+  end
+  return 0
+
+parse_sanitizer_worklist: procedure = .void
+  arg repo_root = .string, expose open_ids = .string[], expose closed_ids = .string[]
+  call arraydrop open_ids
+  call arraydrop closed_ids
+  wpath = qa_common..join_path(repo_root, 'docs/SANITIZER-WORKLIST.md')
+  if rxfs..pathkind(wpath) <> 1 then return
+  lines = .string[]
+  if qa_common..read_lines_file(wpath, lines) <> 0 then return
+
+  cur_id = ''
+  cur_body = ''
+  i = .int
+  ln = ''; w2 = ''; san_id = ''
+  do i = 1 to lines[0]
+    ln = lines[i]
+    if left(ln, 7) == '## SAN-' then do
+      if cur_id \== '' then call classify_san_section cur_id, cur_body, open_ids, closed_ids
+      w2 = word(substr(ln, 4), 1)
+      san_id = strip(strip(changestr('—', w2, ''), 'T', ':'), 'T', '-')
+      cur_id = san_id
+      cur_body = ln
+    end
+    else if cur_id \== '' then do
+      cur_body = cur_body || '0a'x || ln
+    end
+  end
+  if cur_id \== '' then call classify_san_section cur_id, cur_body, open_ids, closed_ids
+  return
+
+classify_san_section: procedure = .void
+  arg san_id = .string, body = .string, expose open_ids = .string[], expose closed_ids = .string[]
+  low = lower(body)
+  id_low = lower(san_id)
+  if pos('**open', low) > 0 | pos('status: open', low) > 0 | pos('status: **open', low) > 0 then do
+    call arrayappend open_ids, san_id
+    return
+  end
+  if pos('**closed', low) > 0 | pos('status: closed', low) > 0 | pos('status: **closed', low) > 0 | ,
+     (pos(id_low, low) > 0 & (pos(' is closed', low) > 0 | pos(' are closed', low) > 0)) then do
+    call arrayappend closed_ids, san_id
+    return
+  end
+  call arrayappend open_ids, san_id
+  return
+
+print_steward_usage: procedure = .void
+  say 'CREXX Build Steward CLI (Pure-Rexx Level B Entry Point)'
+  say 'Usage: steward <command> [--repo <path>] [options]'
+  say ''
+  say 'Read-only operations:'
+  say '  status [--offline] [--json]'
+  say '  worktrees [--json]'
+  say '  preflight [build-dir] [--skip-unit-tests]'
+  say '  diagnose <run-id|sha> [--json]'
+  say '  verify-run <run-id|sha> [--json]'
+  say '  verify-books [<tag>] [--run <id>] [--dir <asset-dir>] [--version <ver>] [--json]'
+  say '  seeds [status|diff|promote|rollback] [--profile <p>] [--kind <k>] [--confirm-reviewed]'
+  say '  packages [--retention-dry-run] [--json]'
+  say '  release-audit [--target master|vX.Y.Z] [--offline] [--json]'
+  return
+
+cmd_status: procedure = .int
+  arg repo_root = .string, is_offline = .int, as_json = .int
+  gargs = .string[]; so = ''; se = ''
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = '--abbrev-ref'; gargs[5] = 'HEAD'
+  ignored = qa_common..run_tool_capture('git', gargs, so, se)
+  branch = strip(changestr('0a'x, changestr('0d'x, so, ''), ''))
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = 'HEAD'
+  ignored = qa_common..run_tool_capture('git', gargs, so, se)
+  head_sha = strip(changestr('0a'x, changestr('0d'x, so, ''), ''))
+
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'status'; gargs[4] = '--porcelain'
+  ignored = qa_common..run_tool_capture('git', gargs, so, se)
+  slines = .string[]
+  call qa_common..split_lines so, slines
+  dirty_paths = .string[]; all_owners = .string[]; grps = .string[]
+  i = .int; j = .int
+  ln = ''; raw_p = ''; arr_p = 0
+  do i = 1 to slines[0]
+    ln = slines[i]
+    if length(ln) < 4 then iterate
+    raw_p = strip(substr(ln, 4))
+    arr_p = pos(' -> ', raw_p)
+    if arr_p > 0 then raw_p = substr(raw_p, arr_p + 4)
+    raw_p = qa_common..to_slash(strip(raw_p, 'B', '"'))
+    call arrayappend dirty_paths, raw_p
+    call qa_plan..groups_for_path raw_p, grps
+    do j = 1 to grps[0]
+      if qa_common..array_contains(all_owners, grps[j]) = 0 then call arrayappend all_owners, grps[j]
+    end
+  end
+  call qa_common..sort_strings all_owners
+
+  rem_avail = 0; rem_status = 'UNAVAILABLE'; rem_reason = 'offline mode'; dev_sha = ''; mas_sha = ''; snap_sha = ''
+  rlines = .string[]; rsha = ''; rref = ''
+  if is_offline = 0 then do
+    call arraydrop gargs
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'ls-remote'; gargs[4] = 'origin'
+    gargs[5] = 'refs/heads/develop'; gargs[6] = 'refs/heads/master'; gargs[7] = 'refs/tags/dev-snapshot'
+    if qa_common..run_tool_capture('git', gargs, so, se) = 0 then do
+      rem_avail = 1; rem_status = 'OK'; rem_reason = ''
+      call qa_common..split_lines so, rlines
+      do i = 1 to rlines[0]
+        if words(rlines[i]) >= 2 then do
+          rsha = word(rlines[i], 1); rref = word(rlines[i], 2)
+          if rref == 'refs/heads/develop' then dev_sha = rsha
+          else if rref == 'refs/heads/master' then mas_sha = rsha
+          else if rref == 'refs/tags/dev-snapshot' then snap_sha = rsha
+        end
+      end
+    end
+    else rem_reason = strip(se)
+  end
+
+  entries = .string[]; ecnt = rxfs..listdir(repo_root, entries)
+  call qa_common..sort_strings entries
+  bdirs = .string[]
+  do i = 1 to ecnt
+    if (left(entries[i], 12) == 'cmake-build-' | left(entries[i], 6) == 'build-') & ,
+       rxfs..isdir(qa_common..join_path(repo_root, entries[i])) = 1 then do
+      call arrayappend bdirs, entries[i]
+    end
+  end
+
+  open_san = .string[]; closed_san = .string[]
+  call parse_sanitizer_worklist repo_root, open_san, closed_san
+
+  hm_str = 'null'
+  if rem_avail = 1 & dev_sha \== '' then hm_str = json_bool(head_sha == dev_sha)
+  rem_j = '{"available":' || json_bool(rem_avail) || ',"status":' || qa_plan..json_quote_ecma(rem_status)
+  if rem_avail = 1 then do
+    rem_j = rem_j || ',"refs":{"develop":' || qa_plan..json_quote_ecma(dev_sha) || ,
+      ',"master":' || qa_plan..json_quote_ecma(mas_sha) || ',"devSnapshot":' || qa_plan..json_quote_ecma(snap_sha) || ,
+      '},"headMatchesOriginDevelop":' || hm_str || '}'
+  end
+  else rem_j = rem_j || ',"scope":"origin-ls-remote","reason":' || qa_plan..json_quote_ecma(rem_reason) || '}'
+
+  out_j = '{"ok":true,"branch":' || qa_plan..json_quote_ecma(branch) || ,
+    ',"head":' || qa_plan..json_quote_ecma(head_sha) || ,
+    ',"dirtyCount":' || dirty_paths[0] || ,
+    ',"dirtyFiles":' || format_str_array(dirty_paths) || ,
+    ',"affectedPackageOwners":' || format_str_array(all_owners) || ,
+    ',"remote":' || rem_j || ,
+    ',"buildDirectories":' || format_str_array(bdirs) || ,
+    ',"sanitizers":{"open":' || format_str_array(open_san) || ',"closedCount":' || closed_san[0] || '}}'
+  if as_json = 1 then say out_j
+  else say 'Branch: ' || branch || ' @ ' || head_sha || ' (dirty=' || dirty_paths[0] || ', open SAN=' || open_san[0] || ')'
+  return 0
+
+cmd_worktrees: procedure = .int
+  arg repo_root = .string, as_json = .int
+  gargs = .string[]; so = ''; se = ''
+  cands = .string[]
+  cands[1] = 'refs/remotes/origin/develop'; cands[2] = 'refs/remotes/origin/master'
+  cands[3] = 'refs/heads/develop'; cands[4] = 'refs/heads/master'
+  anchors = .string[]
+  i = .int
+  do i = 1 to 4
+    call arraydrop gargs
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = '--verify'; gargs[5] = cands[i]
+    if qa_common..run_tool_capture('git', gargs, so, se) = 0 then call arrayappend anchors, cands[i]
+  end
+
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'worktree'; gargs[4] = 'list'; gargs[5] = '--porcelain'
+  ignored = qa_common..run_tool_capture('git', gargs, so, se)
+  lines = .string[]
+  call qa_common..split_lines so, lines
+  wt_paths = .string[]; wt_heads = .string[]; wt_branches = .string[]
+  cur_p = ''; cur_h = ''; cur_b = ''
+  do i = 1 to lines[0]
+    if left(lines[i], 9) == 'worktree ' then do
+      if cur_p \== '' then do
+        call arrayappend wt_paths, cur_p; call arrayappend wt_heads, cur_h; call arrayappend wt_branches, cur_b
+      end
+      cur_p = substr(lines[i], 10); cur_h = ''; cur_b = 'detached'
+    end
+    else if left(lines[i], 5) == 'HEAD ' then cur_h = substr(lines[i], 6)
+    else if left(lines[i], 7) == 'branch ' then cur_b = substr(lines[i], 8)
+  end
+  if cur_p \== '' then do
+    call arrayappend wt_paths, cur_p; call arrayappend wt_heads, cur_h; call arrayappend wt_branches, cur_b
+  end
+
+  wt_j = '['
+  dlines = .string[]; ulines = .string[]; dcnt = 0; ucnt = 0; safe_b = 0; ac = 0; j = .int
+  do i = 1 to wt_paths[0]
+    dcnt = -1; ucnt = 0
+    if rxfs..isdir(wt_paths[i]) = 1 then do
+      call arraydrop gargs
+      gargs[1] = '-C'; gargs[2] = wt_paths[i]; gargs[3] = 'status'; gargs[4] = '--porcelain'
+      if qa_common..run_tool_capture('git', gargs, so, se) = 0 then do
+        call qa_common..split_lines so, dlines
+        dcnt = 0
+        do j = 1 to dlines[0]; if strip(dlines[j]) \== '' then dcnt = dcnt + 1; end
+      end
+      if cur_h \== '' & anchors[0] > 0 then do
+        call arraydrop gargs
+        gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'log'; gargs[4] = '--oneline'; gargs[5] = wt_heads[i]; gargs[6] = '--not'
+        ac = 6
+        do j = 1 to anchors[0]; ac = ac + 1; gargs[ac] = anchors[j]; end
+        if qa_common..run_tool_capture('git', gargs, so, se) = 0 then do
+          call qa_common..split_lines so, ulines
+          do j = 1 to ulines[0]; if strip(ulines[j]) \== '' then ucnt = ucnt + 1; end
+        end
+      end
+    end
+    safe_b = (dcnt = 0 & ucnt = 0)
+    if i > 1 then wt_j = wt_j || ','
+    wt_j = wt_j || '{"path":' || qa_plan..json_quote_ecma(wt_paths[i]) || ,
+      ',"head":' || qa_plan..json_quote_ecma(wt_heads[i]) || ,
+      ',"branch":' || qa_plan..json_quote_ecma(wt_branches[i]) || ,
+      ',"dirtyCount":' || dcnt || ',"wouldLoseCommits":' || json_bool(ucnt > 0) || ,
+      ',"wouldLoseCommitsCount":' || ucnt || ',"safeToRemoveCleanly":' || json_bool(safe_b) || '}'
+  end
+  wt_j = wt_j || ']'
+  if as_json = 1 then say '{"ok":true,"worktrees":' || wt_j || '}'
+  else say 'Worktrees: ' || wt_paths[0]
+  return 0
+
+event_rank: procedure = .int
+  arg ev = .string
+  if ev == 'push' then return 0
+  if ev == 'create' then return 1
+  if ev == 'pull_request' then return 2
+  return 3
+
+resolve_actions_run: procedure = .int
+  arg target = .string, expose out_run_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  if is_pos_digits(target) = 1 then do
+    return steward_gh_get('repos/adesutherland/CREXX/actions/runs/' || target, 'GET', out_run_doc, err_msg)
+  end
+  if is_hex_range(target, 7, 40) <> 1 then do
+    err_msg = 'Invalid run ID or commit SHA: ' || target
+    return 1
+  end
+  q = 'per_page=50'
+  if length(target) = 40 then q = 'head_sha=' || lower(target) || '&per_page=50'
+  ldoc = .rxjson..jsondocument('{}')
+  if steward_gh_get('repos/adesutherland/CREXX/actions/workflows/build.yml/runs?' || q, 'GET', ldoc, err_msg) <> 0 then return 1
+  rnodes = .int[]
+  rcnt = 0
+  if ldoc.find('workflow_runs') > 0 then rcnt = ldoc.children(ldoc.find('workflow_runs'), rnodes)
+  best_idx = 0; best_rank = 99; best_id = -1
+  i = .int; rsha = ''; rev = ''; rid = 0; rnk = 0
+  t_low = lower(target)
+  do i = 1 to rcnt
+    rsha = ''; rev = ''
+    ignored = ldoc.node_string(ldoc.member(rnodes[i], 'head_sha'), rsha)
+    if left(lower(rsha), length(t_low)) \== t_low then iterate
+    ignored = ldoc.node_string(ldoc.member(rnodes[i], 'event'), rev)
+    rnk = event_rank(rev)
+    rid = ldoc.node_get(ldoc.member(rnodes[i], 'id')) as .int
+    if best_idx = 0 | rnk < best_rank | (rnk = best_rank & rid > best_id) then do
+      best_idx = i; best_rank = rnk; best_id = rid
+    end
+  end
+  if best_idx = 0 then do
+    err_msg = 'No build.yml workflow run found for ' || target
+    return 1
+  end
+  return steward_gh_get('repos/adesutherland/CREXX/actions/runs/' || best_id, 'GET', out_run_doc, err_msg)
+
+diagnose_run_internal: procedure = .int
+  arg target = .string, expose out_json = .string, expose out_ok = .int, expose out_avail = .int, ,
+      expose out_run_id = .string, expose out_sha = .string, expose out_event = .string, expose out_branch = .string, ,
+      expose job_names = .string[], expose job_statuses = .string[], expose job_concls = .string[]
+  out_json = ''; out_ok = 0; out_avail = 0
+  out_run_id = ''; out_sha = ''; out_event = ''; out_branch = ''
+  call arraydrop job_names; call arraydrop job_statuses; call arraydrop job_concls
+
+  rdoc = .rxjson..jsondocument('{}'); err = ''
+  if resolve_actions_run(target, rdoc, err) <> 0 then do
+    out_json = '{"ok":false,"available":false,"status":"UNAVAILABLE","scope":"github-actions-run","reason":' || qa_plan..json_quote_ecma(err) || '}'
+    return 1
+  end
+  out_run_id = rdoc.node_get(rdoc.find('id'))
+  ignored = rdoc.node_string(rdoc.find('head_sha'), out_sha)
+  ignored = rdoc.node_string(rdoc.find('event'), out_event)
+  ignored = rdoc.node_string(rdoc.find('head_branch'), out_branch)
+  r_status = ''; r_concl = ''
+  ignored = rdoc.node_string(rdoc.find('status'), r_status)
+  if rdoc.node_type(rdoc.find('conclusion')) == 'string' then ignored = rdoc.node_string(rdoc.find('conclusion'), r_concl)
+
+  jdoc = .rxjson..jsondocument('{}')
+  if steward_gh_get('repos/adesutherland/CREXX/actions/runs/' || out_run_id || '/jobs?per_page=100', 'GET', jdoc, err) <> 0 then do
+    out_json = '{"ok":false,"available":false,"status":"UNAVAILABLE","scope":"github-actions-run","reason":' || qa_plan..json_quote_ecma(err) || '}'
+    return 1
+  end
+  out_avail = 1
+  jnodes = .int[]; jcnt = 0
+  if jdoc.find('jobs') > 0 then jcnt = jdoc.children(jdoc.find('jobs'), jnodes)
+  failed_j = .string[]
+  restore_fb = 0
+  i = .int; k = .int
+  jn = ''; js = ''; jc = ''; first_fail = ''
+  snode = 0; snodes = .int[]; scnt = 0; sn = ''; sc = ''
+  do i = 1 to jcnt
+    jn = ''; js = ''; jc = ''
+    ignored = jdoc.node_string(jdoc.member(jnodes[i], 'name'), jn)
+    ignored = jdoc.node_string(jdoc.member(jnodes[i], 'status'), js)
+    if jdoc.node_type(jdoc.member(jnodes[i], 'conclusion')) == 'string' then ignored = jdoc.node_string(jdoc.member(jnodes[i], 'conclusion'), jc)
+    job_names[i] = jn; job_statuses[i] = js; job_concls[i] = jc
+    first_fail = ''
+    snode = jdoc.member(jnodes[i], 'steps')
+    if snode > 0 & jdoc.node_type(snode) == 'array' then do
+      scnt = jdoc.children(snode, snodes)
+      do k = 1 to scnt
+        sn = ''; sc = ''
+        ignored = jdoc.node_string(jdoc.member(snodes[k], 'name'), sn)
+        if jdoc.node_type(jdoc.member(snodes[k], 'conclusion')) == 'string' then ignored = jdoc.node_string(jdoc.member(snodes[k], 'conclusion'), sc)
+        if jc \== 'skipped' & pos('restore verified', lower(sn)) > 0 & sc \== 'success' then restore_fb = 1
+        if first_fail == '' & (sc == 'failure' | sc == 'timed_out' | sc == 'cancelled') then first_fail = sn
+      end
+    end
+    if jc \== 'success' & jc \== 'skipped' & jc \== 'neutral' then do
+      call arrayappend failed_j, '{"name":' || qa_plan..json_quote_ecma(jn) || ',"conclusion":' || qa_plan..json_quote_ecma(jc) || ',"firstFailedStep":' || qa_plan..json_quote_ecma(first_fail) || '}'
+    end
+  end
+
+  out_ok = (failed_j[0] = 0 & r_concl == 'success')
+  fj_s = '['
+  do i = 1 to failed_j[0]
+    if i > 1 then fj_s = fj_s || ','
+    fj_s = fj_s || failed_j[i]
+  end
+  fj_s = fj_s || ']'
+  out_json = '{"ok":' || json_bool(out_ok) || ',"available":true,"runId":' || out_run_id || ,
+    ',"headSha":' || qa_plan..json_quote_ecma(out_sha) || ',"event":' || qa_plan..json_quote_ecma(out_event) || ,
+    ',"branch":' || qa_plan..json_quote_ecma(out_branch) || ',"status":' || qa_plan..json_quote_ecma(r_status) || ,
+    ',"conclusion":' || qa_plan..json_quote_ecma(r_concl) || ',"jobCount":' || jcnt || ,
+    ',"restoreFallbackToSource":' || json_bool(restore_fb) || ',"failedJobs":' || fj_s || '}'
+  if out_ok = 1 then return 0
+  return 1
+
+verify_books_internal: procedure = .int
+  arg tag_in = .string, run_id_in = .string, dir_in = .string, ver_in = .string, ,
+      expose out_json = .string, expose out_ok = .int
+  out_json = ''; out_ok = 0
+  tag = tag_in
+  if tag == '' then tag = 'dev-snapshot'
+  slugs = .string[]
+  slugs[1] = 'language-reference'; slugs[2] = 'programming-guide'
+  slugs[3] = 'vm-specification'; slugs[4] = 'library-reference'
+
+  i = .int; fname = ''; fp = ''; fsz = 0; raw_b = '' as .binary; bl = 0; ignored = 0
+  head_b = '' as .binary; tail_b = '' as .binary; tail_off = 0; tail_len = 0
+  b_ok = 0; reason = ''; vstamp = ''; items_j = '['
+  gs_args = .string[]; gs_out = ''; gs_err = ''; gs_rc = 0
+  want_title = ''; want_ver = ''; comp_out = ''; comp_pdf = ''
+
+  if dir_in \== '' then do
+    out_ok = 1
+    do i = 1 to 4
+      fname = 'CREXX-' || tag || '-' || slugs[i] || '.pdf'
+      fp = qa_common..join_path(dir_in, fname)
+      b_ok = 1; reason = ''; vstamp = 'NOT_REQUESTED'
+      if rxfs..pathkind(fp) <> 1 | qa_common..file_size(fp) <= 0 then do
+        b_ok = 0; reason = 'missing or empty PDF'
+      end
+      else do
+        raw_b = readbinary(fp)
+        bl = binlength(raw_b)
+        if bl < 16 then do; b_ok = 0; reason = 'invalid %PDF- magic header'; end
+        else do
+          head_b = binsubstr(raw_b, 1, 8)
+          if left(head_b as .string, 5) \== '%PDF-' then do; b_ok = 0; reason = 'invalid %PDF- magic header'; end
+          else do
+            tail_len = 2048; if bl < 2048 then tail_len = bl
+            tail_off = bl - tail_len
+            tail_b = binsubstr(raw_b, tail_off + 1, tail_len)
+            if pos('%%EOF', tail_b as .string) = 0 then do; b_ok = 0; reason = 'missing %%EOF trailer'; end
+          end
+        end
+      end
+      if b_ok = 1 & ver_in \== '' then do
+        want_title = 'crexx' || changestr('-', slugs[i], '')
+        want_ver = 'buildversion:' || lower(changestr(' ', ver_in, ''))
+        call arraydrop gs_args
+        gs_args[1] = '-q'; gs_args[2] = '-dBATCH'; gs_args[3] = '-dNOPAUSE'; gs_args[4] = '-dPDFSTOPONERROR'
+        gs_args[5] = '-dLastPage=1'; gs_args[6] = '-sDEVICE=txtwrite'; gs_args[7] = '-sOutputFile=-'; gs_args[8] = fp
+        gs_rc = qa_common..run_tool_capture('gs', gs_args, gs_out, gs_err)
+        if gs_rc = 0 then do
+          comp_out = lower(changestr(' ', changestr('0a'x, changestr('0d'x, gs_out, ''), ''), ''))
+          if pos(want_title, comp_out) > 0 & pos(want_ver, comp_out) > 0 then vstamp = 'VERIFIED_GS'
+          else do; b_ok = 0; reason = 'wrong title or Build Version stamp in PDF page 1'; end
+        end
+        else if gs_rc = 127 then do
+          comp_pdf = lower(changestr(' ', changestr('(', changestr(')', changestr('\', raw_b as .string, ''), ''), ''), ''))
+          if pos(want_title, comp_pdf) > 0 & pos(want_ver, comp_pdf) > 0 then vstamp = 'VERIFIED_STREAM'
+          else if pos('buildversion:', comp_pdf) > 0 then do; b_ok = 0; reason = 'wrong title or Build Version stamp in PDF stream'; end
+          else do; b_ok = 0; vstamp = 'UNAVAILABLE_NO_GS'; reason = 'Ghostscript unavailable for compressed PDF stream'; end
+        end
+        else do; b_ok = 0; reason = 'Ghostscript rejected PDF: ' || strip(gs_err); end
+      end
+      if b_ok = 0 then out_ok = 0
+      if i > 1 then items_j = items_j || ','
+      items_j = items_j || '{"slug":' || qa_plan..json_quote_ecma(slugs[i]) || ',"file":' || qa_plan..json_quote_ecma(fname) || ,
+        ',"ok":' || json_bool(b_ok) || ',"versionStamp":' || qa_plan..json_quote_ecma(vstamp) || ,
+        ',"reason":' || qa_plan..json_quote_ecma(reason) || '}'
+    end
+    items_j = items_j || ']'
+    out_json = '{"ok":' || json_bool(out_ok) || ',"mode":"local-directory","books":' || items_j || '}'
+    if out_ok = 1 then return 0
+    return 1
+  end
+
+  jdoc = .rxjson..jsondocument('{}'); adoc = .rxjson..jsondocument('{}'); err = ''
+  jnodes = .int[]; jcnt = 0; anodes = .int[]; acnt = 0
+  book_ok = 0; bin_ok = 0; art_ok = 0; jn = ''; js = ''; jc = ''; an = ''; aexp = ''; asz = 0
+  if run_id_in \== '' then do
+    if steward_gh_get('repos/adesutherland/CREXX/actions/runs/' || run_id_in || '/jobs?per_page=100', 'GET', jdoc, err) <> 0 | ,
+       steward_gh_get('repos/adesutherland/CREXX/actions/runs/' || run_id_in || '/artifacts?per_page=100', 'GET', adoc, err) <> 0 then do
+      out_json = '{"ok":false,"available":false,"mode":"workflow-run","status":"UNAVAILABLE","reason":' || qa_plan..json_quote_ecma(err) || '}'
+      return 1
+    end
+    if jdoc.find('jobs') > 0 then jcnt = jdoc.children(jdoc.find('jobs'), jnodes)
+    do i = 1 to jcnt
+      jn = ''; js = ''; jc = ''
+      ignored = jdoc.node_string(jdoc.member(jnodes[i], 'name'), jn)
+      ignored = jdoc.node_string(jdoc.member(jnodes[i], 'status'), js)
+      if jdoc.node_type(jdoc.member(jnodes[i], 'conclusion')) == 'string' then ignored = jdoc.node_string(jdoc.member(jnodes[i], 'conclusion'), jc)
+      if (pos('four-book pdfs', lower(jn)) > 0 | lower(jn) == 'build linux books') & js == 'completed' & jc == 'success' then book_ok = 1
+      if left(jn, 5) == 'Core ' & jc == 'success' then bin_ok = 1
+    end
+    if adoc.find('artifacts') > 0 then acnt = adoc.children(adoc.find('artifacts'), anodes)
+    do i = 1 to acnt
+      an = ''; aexp = adoc.node_get(adoc.member(anodes[i], 'expired'))
+      ignored = adoc.node_string(adoc.member(anodes[i], 'name'), an)
+      asz = adoc.node_get(adoc.member(anodes[i], 'size_in_bytes')) as .int
+      if an == 'documentation-release-asset' & aexp == 'false' & asz > 0 then art_ok = 1
+    end
+    out_ok = (book_ok = 1 & art_ok = 1)
+    out_json = '{"ok":' || json_bool(out_ok) || ',"mode":"workflow-run","bookJobPassed":' || json_bool(book_ok) || ,
+      ',"artifactPresent":' || json_bool(art_ok) || ',"binaryBooksDivergence":' || json_bool(bin_ok = 1 & out_ok = 0) || '}'
+    if out_ok = 1 then return 0
+    return 1
+  end
+
+  rdoc = .rxjson..jsondocument('{}')
+  if steward_gh_get('repos/adesutherland/CREXX/releases/tags/' || tag, 'GET', rdoc, err) <> 0 then do
+    out_json = '{"ok":false,"available":false,"mode":"github-release","status":"UNAVAILABLE","reason":' || qa_plan..json_quote_ecma(err) || '}'
+    return 1
+  end
+  if rdoc.find('assets') > 0 then acnt = rdoc.children(rdoc.find('assets'), anodes)
+  found_books = 0; has_bins = 0; ast = ''
+  do i = 1 to acnt
+    an = ''; ast = ''
+    ignored = rdoc.node_string(rdoc.member(anodes[i], 'name'), an)
+    ignored = rdoc.node_string(rdoc.member(anodes[i], 'state'), ast)
+    asz = rdoc.node_get(rdoc.member(anodes[i], 'size')) as .int
+    if left(an, 6) == 'CREXX-' & (right(an, 4) == '.zip' | right(an, 4) == '.pkg' | right(an, 4) == '.deb' | right(an, 4) == '.exe') then has_bins = 1
+    if ast == 'uploaded' & asz > 0 then do
+      if an == ('CREXX-' || tag || '-language-reference.pdf') | an == ('CREXX-' || tag || '-programming-guide.pdf') | ,
+         an == ('CREXX-' || tag || '-vm-specification.pdf') | an == ('CREXX-' || tag || '-library-reference.pdf') then found_books = found_books + 1
+    end
+  end
+  out_ok = (found_books = 4)
+  out_json = '{"ok":' || json_bool(out_ok) || ',"mode":"github-release","tag":' || qa_plan..json_quote_ecma(tag) || ,
+    ',"verifiedBooks":' || found_books || ',"binaryBooksDivergence":' || json_bool(has_bins = 1 & out_ok = 0) || '}'
+  if out_ok = 1 then return 0
+  return 1
+
+cmd_verify_run: procedure = .int
+  arg target = .string, as_json = .int
+  diag_j = ''; diag_ok = 0; avail = 0; rid = ''; sha = ''; ev = ''; br = ''
+  jnames = .string[]; jstats = .string[]; jconcls = .string[]
+  ignored = diagnose_run_internal(target, diag_j, diag_ok, avail, rid, sha, ev, br, jnames, jstats, jconcls)
+  if avail = 0 then do
+    say diag_j
+    return 1
+  end
+
+  h1 = 0; h2 = 0; h3 = 0; h4 = 0; h5 = 0
+  i = .int; jn = ''; ok_j = 0
+  do i = 1 to jnames[0]
+    jn = jnames[i]
+    ok_j = (jstats[i] == 'completed' & jconcls[i] == 'success')
+    if jn == 'Core linux-x64' & ok_j = 1 then h1 = h1 + 1
+    else if jn == 'Core macos-arm64' & ok_j = 1 then h2 = h2 + 1
+    else if jn == 'Core macos-x86_64' & ok_j = 1 then h3 = h3 + 1
+    else if jn == 'Core windows-x64' & ok_j = 1 then h4 = h4 + 1
+    else if left(jn, 69) == 'Windows MinGW core quality gate (no binary delivery) / Core windows-m' & ok_j = 1 then h5 = h5 + 1
+  end
+  all_hosts = (h1 = 1 & h2 = 1 & h3 = 1 & h4 = 1 & h5 = 1)
+
+  reqs = .string[]
+  reqs[1] = 'Determine Version Metadata'
+  reqs[2] = 'Linux Debug Optimizer Parity'
+  reqs[3] = 'Verify selected plugin results'
+  profs = .string[]
+  profs[1] = 'linux-x86_64'; profs[2] = 'macos-arm64'; profs[3] = 'macos-x86_64'; profs[4] = 'windows-msvc'; profs[5] = 'windows-mingw'
+  if ev == 'push' & br == 'develop' then do
+    do i = 1 to 5; call arrayappend reqs, 'Verify GitHub Packages on ' || profs[i]; end
+    do i = 1 to 5; call arrayappend reqs, 'portable-proof / Relocate Linux bytecode on ' || profs[i]; end
+    call arrayappend reqs, 'portable-save'
+    call arrayappend reqs, 'Publish Dev Snapshot'
+  end
+  all_gates = 1
+  found_g = 0; k = .int
+  do i = 1 to reqs[0]
+    found_g = 0
+    do k = 1 to jnames[0]
+      if jnames[k] == reqs[i] & jstats[k] == 'completed' & jconcls[k] == 'success' then found_g = 1
+    end
+    if found_g = 0 then all_gates = 0
+  end
+
+  books_j = ''; books_ok = 0
+  ignored_b = verify_books_internal('dev-snapshot', rid, '', '', books_j, books_ok)
+
+  cql_doc = .rxjson..jsondocument('{}'); cql_err = ''; cql_ok = 0; cql_st = 'MISSING'
+  cnodes = .int[]; ccnt = 0; best_c = 0; best_cid = -1; cid = 0; cst = ''; ccl = ''
+  if steward_gh_get('repos/adesutherland/CREXX/actions/workflows/codeql-analysis.yml/runs?head_sha=' || sha || '&per_page=10', 'GET', cql_doc, cql_err) <> 0 then do
+    cql_st = 'UNAVAILABLE'
+  end
+  else do
+    if cql_doc.find('workflow_runs') > 0 then ccnt = cql_doc.children(cql_doc.find('workflow_runs'), cnodes)
+    do i = 1 to ccnt
+      cid = cql_doc.node_get(cql_doc.member(cnodes[i], 'id')) as .int
+      if best_c = 0 | cid > best_cid then do; best_c = i; best_cid = cid; end
+    end
+    if best_c > 0 then do
+      ignored = cql_doc.node_string(cql_doc.member(cnodes[best_c], 'status'), cst)
+      if cql_doc.node_type(cql_doc.member(cnodes[best_c], 'conclusion')) == 'string' then ignored = cql_doc.node_string(cql_doc.member(cnodes[best_c], 'conclusion'), ccl)
+      cql_st = cst || ':' || ccl
+      if cst == 'completed' & ccl == 'success' then cql_ok = 1
+    end
+  end
+
+  full_ok = (diag_ok = 1 & all_hosts = 1 & all_gates = 1 & books_ok = 1 & cql_ok = 1)
+  out = '{"ok":' || json_bool(full_ok) || ',"runId":' || rid || ',"headSha":' || qa_plan..json_quote_ecma(sha) || ,
+    ',"allHostsPassed":' || json_bool(all_hosts) || ',"allRequiredGatesPassed":' || json_bool(all_gates) || ,
+    ',"books":' || books_j || ',"codeql":{"status":' || qa_plan..json_quote_ecma(cql_st) || ',"passed":' || json_bool(cql_ok) || '},' || ,
+    '"binaryBooksDivergence":' || json_bool(all_hosts = 1 & books_ok = 0) || '}'
+  if as_json = 1 then say out
+  else say 'Verify run ' || rid || ': ok=' || json_bool(full_ok)
+  if full_ok = 1 then return 0
+  return 1
+
+cmd_seeds: procedure = .int
+  arg repo_root = .string, action_in = .string, prof_in = .string, kind_in = .string, ,
+      cand_file = .string, to_file = .string, run_s = .string, dig_s = .string, prev_s = .string, ,
+      confirmed = .int, as_json = .int
+  act = action_in
+  if act == '' then act = 'status'
+  pfile = qa_common..join_path(repo_root, '.github/qa/approved-seeds.json')
+  err = ''
+
+  profs = .string[]
+  profs[1] = 'linux-x86_64'; profs[2] = 'macos-arm64'; profs[3] = 'macos-x86_64'; profs[4] = 'windows-msvc'; profs[5] = 'windows-mingw'
+  kinds = .string[]
+  kinds[1] = 'bootstrap-tools'; kinds[2] = 'bootstrap-library'
+  if rxfs..pathkind(qa_common..join_path(repo_root, 'research/level-l/compilers/tests/levelb/generation.crexx')) = 1 then do
+    kinds[3] = 'compiler-g0'
+  end
+
+  pdoc = .rxjson..jsondocument('{}')
+  pi = .int; ki = .int; p = ''; k = ''; rows_j = '['; first = 1; all_ok = 1; ignored = 0
+  pnode = 0; pr_node = 0; k_node = 0; wcmp = ''; pcmp = ''; pdig = ''; pcom = ''; st = ''
+  c_prof = ''; c_kind = ''; c_run = 0; c_att = 0; rk = ''; rd = ''; rcom = ''; rcmp = ''; cur_dig = 'none'
+  rest_d = ''
+
+  if act == 'status' then do
+    if qa_seed..read_policy_file(pfile, 1, pdoc, err) <> 0 then do
+      say '{"ok":false,"error":' || qa_plan..json_quote_ecma(err) || '}'
+      return 1
+    end
+    pnode = pdoc.find('profiles')
+    do pi = 1 to profs[0]
+      p = profs[pi]
+      if prof_in \== '' & p \== prof_in then iterate
+      pr_node = 0
+      if pnode > 0 then pr_node = pdoc.member(pnode, p)
+      do ki = 1 to kinds[0]
+        k = kinds[ki]
+        if kind_in \== '' & k \== kind_in then iterate
+        wcmp = qa_plan..seed_compatibility(repo_root, p, k)
+        k_node = 0
+        if pr_node > 0 then k_node = pdoc.member(pr_node, k)
+        if k_node <= 0 then do
+          st = 'UNSELECTED'; pdig = ''; pcom = ''; pcmp = ''
+        end
+        else do
+          pdig = ''; pcom = ''; pcmp = ''
+          ignored = pdoc.node_string(pdoc.member(k_node, 'digest'), pdig)
+          ignored = pdoc.node_string(pdoc.member(k_node, 'commit'), pcom)
+          ignored = pdoc.node_string(pdoc.member(k_node, 'compatibility'), pcmp)
+          if pcmp == wcmp then st = 'PINNED_COMPATIBLE'
+          else do; st = 'PINNED_INCOMPATIBLE'; all_ok = 0; end
+        end
+        if first = 0 then rows_j = rows_j || ','
+        rows_j = rows_j || '{"profile":' || qa_plan..json_quote_ecma(p) || ',"kind":' || qa_plan..json_quote_ecma(k) || ,
+          ',"status":' || qa_plan..json_quote_ecma(st) || ',"digest":' || qa_plan..json_quote_ecma(pdig) || ,
+          ',"commit":' || qa_plan..json_quote_ecma(pcom) || ',"pinnedCompatibility":' || qa_plan..json_quote_ecma(pcmp) || ,
+          ',"workingTreeCompatibility":' || qa_plan..json_quote_ecma(wcmp) || '}'
+        first = 0
+      end
+    end
+    rows_j = rows_j || ']'
+    if as_json = 1 then say '{"ok":' || json_bool(all_ok) || ',"rows":' || rows_j || '}'
+    else say 'Seeds status ok=' || json_bool(all_ok)
+    if all_ok = 1 then return 0
+    return 1
+  end
+
+  if act == 'diff' then do
+    if cand_file == '' | qa_seed..read_candidate_file(cand_file, c_prof, c_kind, c_run, c_att, rk, rd, rcom, rcmp, err) <> 0 | ,
+       qa_seed..read_policy_file(pfile, 1, pdoc, err) <> 0 then do
+      say '{"ok":false,"action":"diff","mutated":false,"error":' || qa_plan..json_quote_ecma(err) || '}'
+      return 1
+    end
+    pnode = pdoc.find('profiles')
+    if pnode > 0 & pdoc.member(pnode, c_prof) > 0 & pdoc.member(pdoc.member(pnode, c_prof), c_kind) > 0 then do
+      k_node = pdoc.member(pdoc.member(pnode, c_prof), c_kind)
+      ignored = pdoc.node_string(pdoc.member(k_node, 'digest'), cur_dig)
+    end
+    wcmp = qa_plan..seed_compatibility(repo_root, c_prof, c_kind)
+    say '{"ok":' || json_bool(rcmp == wcmp) || ',"action":"diff","mutated":false,"profile":' || qa_plan..json_quote_ecma(c_prof) || ,
+      ',"kind":' || qa_plan..json_quote_ecma(c_kind) || ',"run":' || c_run || ',"previous":' || qa_plan..json_quote_ecma(cur_dig) || ,
+      ',"digestChanged":' || json_bool(cur_dig \== rd) || ',"matchesWorkingTreeCompatibility":' || json_bool(rcmp == wcmp) || ,
+      ',"candidate":{"key":' || qa_plan..json_quote_ecma(rk) || ',"digest":' || qa_plan..json_quote_ecma(rd) || ,
+      ',"commit":' || qa_plan..json_quote_ecma(rcom) || ',"compatibility":' || qa_plan..json_quote_ecma(rcmp) || '}}'
+    if rcmp == wcmp then return 0
+    return 1
+  end
+
+  if act == 'promote' then do
+    if confirmed = 0 then do
+      call qa_common..write_stderr 'Refusing unconfirmed seed promotion: review candidate with `seeds diff` and pass --confirm-reviewed'
+      return 1
+    end
+    if qa_seed..promote_seed(repo_root, prof_in, kind_in, run_s, dig_s, prev_s, '', err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    if as_json = 1 then say '{"ok":true,"action":"promote","mutated":true,"policyFile":' || qa_plan..json_quote_ecma(pfile) || ',"profile":' || qa_plan..json_quote_ecma(prof_in) || ',"kind":' || qa_plan..json_quote_ecma(kind_in) || ',"digest":' || qa_plan..json_quote_ecma(dig_s) || ',"gitOrNetworkPublished":false}'
+    return 0
+  end
+
+  if act == 'rollback' then do
+    if confirmed = 0 then do
+      call qa_common..write_stderr 'Refusing unconfirmed seed rollback: pass --confirm-reviewed'
+      return 1
+    end
+    if qa_seed..rollback_seed(repo_root, prof_in, kind_in, to_file, prev_s, rest_d, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    if as_json = 1 then say '{"ok":true,"action":"rollback","mutated":true,"policyFile":' || qa_plan..json_quote_ecma(pfile) || ',"profile":' || qa_plan..json_quote_ecma(prof_in) || ',"kind":' || qa_plan..json_quote_ecma(kind_in) || ',"restoredDigest":' || qa_plan..json_quote_ecma(rest_d) || ',"gitOrNetworkPublished":false}'
+    return 0
+  end
+
+  call qa_common..write_stderr 'Unknown seeds action ' || act
+  return 1
+
+cmd_packages: procedure = .int
+  arg dry_run = .int, as_json = .int
+  mfam = .string[]; pfam = .string[]
+  call qa_retention..managed_families mfam
+  call qa_retention..protected_families pfam
+  if dry_run = 0 then do
+    if as_json = 1 then say '{"ok":true,"available":true,"mode":"inventory-policy","managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
+    else say 'Managed QA package families: ' || mfam[0] || ', protected: ' || pfam[0]
+    return 0
+  end
+  cnt = 0; err = ''
+  dargs = .string[]; dargs[1] = '-u'; dargs[2] = '+%Y-%m-%dT%H:%M:%SZ'; dout = ''; derr = ''; now_ms = 0
+  if qa_common..run_tool_capture('date', dargs, dout, derr) = 0 then ignored = qa_retention..iso_to_epoch_ms(strip(changestr('0a'x, changestr('0d'x, dout, ''), '')), now_ms)
+  if qa_retention..preview_retention('', now_ms, cnt, err) <> 0 then do
+    say '{"ok":false,"mutated":false,"available":false,"status":"UNAVAILABLE","scope":"qa-retention-dry-run","reason":' || qa_plan..json_quote_ecma(err) || ',"managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
+    return 1
+  end
+  say '{"ok":true,"available":true,"mode":"retention-dry-run","mutated":false,"eligibleVersionCount":' || cnt || ',"managedFamilies":' || format_str_array(mfam) || ',"protectedFamilies":' || format_str_array(pfam) || '}'
+  return 0
+
+cmd_release_audit: procedure = .int
+  arg repo_root = .string, target_in = .string, is_offline = .int, as_json = .int
+  target = target_in
+  if target == '' then target = 'master'
+  ver_raw = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(qa_common..join_path(repo_root, 'VERSION')), ''), ''))
+  plus_p = pos('+', ver_raw)
+  base_ver = ver_raw
+  if plus_p > 1 then base_ver = left(ver_raw, plus_p - 1)
+
+  readme_txt = qa_common..read_text_file(qa_common..join_path(repo_root, 'README.md'))
+  install_txt = qa_common..read_text_file(qa_common..join_path(repo_root, 'INSTALL-RUN.md'))
+  rel_note = qa_common..join_path(repo_root, 'docs/releases/v' || base_ver || '.md')
+
+  disagreements = .string[]; blockers = .string[]
+  if left(target, 1) == 'v' & substr(target, 2) \== ver_raw then call arrayappend disagreements, 'target tag ' || target || ' disagrees with VERSION ' || ver_raw
+  if pos(base_ver, readme_txt) = 0 then call arrayappend disagreements, 'README.md lacks base version ' || base_ver
+  if pos(base_ver, install_txt) = 0 then call arrayappend disagreements, 'INSTALL-RUN.md lacks base version ' || base_ver
+  if rxfs..pathkind(rel_note) <> 1 then call arrayappend disagreements, 'missing release notes docs/releases/v' || base_ver || '.md'
+
+  gargs = .string[]; so = ''; se = ''
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'tag'; gargs[4] = '-l'
+  tlines = .string[]
+  if qa_common..run_tool_capture('git', gargs, so, se) = 0 then do
+    call qa_common..split_lines so, tlines
+    if left(target, 1) == 'v' & qa_common..array_contains(tlines, target) = 1 then do
+      call arrayappend disagreements, 'tag ' || target || ' already exists locally'
+    end
+  end
+
+  i = .int
+  do i = 1 to disagreements[0]; call arrayappend blockers, disagreements[i]; end
+
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'status'; gargs[4] = '--porcelain'
+  if qa_common..run_tool_capture('git', gargs, so, se) = 0 & strip(so) \== '' then do
+    call arrayappend blockers, 'working tree has uncommitted changes'
+  end
+
+  open_san = .string[]; closed_san = .string[]
+  call parse_sanitizer_worklist repo_root, open_san, closed_san
+  if open_san[0] > 0 then call arrayappend blockers, 'open sanitizer items in docs/SANITIZER-WORKLIST.md (' || open_san[0] || ')'
+
+  prot_avail = 0
+  pdoc = .rxjson..jsondocument('{}'); perr = ''
+  bname = target
+  if left(target, 1) == 'v' then bname = 'master'
+  if is_offline = 0 then do
+    if steward_gh_get('repos/adesutherland/CREXX/branches/' || bname || '/protection', 'GET', pdoc, perr) = 0 then prot_avail = 1
+  end
+  if prot_avail = 0 then call arrayappend blockers, 'branch protection unavailable or offline'
+
+  ok = (blockers[0] = 0)
+  verdict = 'NO-GO'
+  if ok = 1 then verdict = 'GO'
+  out = '{"ok":' || json_bool(ok) || ',"verdict":' || qa_plan..json_quote_ecma(verdict) || ,
+    ',"target":' || qa_plan..json_quote_ecma(target) || ',"version":' || qa_plan..json_quote_ecma(ver_raw) || ,
+    ',"disagreements":' || format_str_array(disagreements) || ',"blockers":' || format_str_array(blockers) || ,
+    ',"openSanitizers":' || format_str_array(open_san) || ',"settingsMutated":false}'
+  if as_json = 1 then say out
+  else say 'Release audit ' || target || ': ' || verdict
+  if ok = 1 then return 0
+  return 1
+
+run_steward_cli: procedure = .int
+  arg repo_root = .string, expose argv = .string[]
+  if argv[0] < 1 then do
+    call print_steward_usage
+    return 0
+  end
+  cmd = argv[1]
+  if cmd == 'help' | cmd == '--help' | cmd == '-h' then do
+    call print_steward_usage
+    return 0
+  end
+
+  is_offline = 0; as_json = 0; skip_unit = 0; confirmed = 0; dry_run = 0
+  pos_args = .string[]
+  port_dir = ''; port_sha = ''; imp_dir = ''; boot_dir = ''
+  prof = ''; kind = ''; cand_f = ''; to_f = ''; run_s = ''; dig_s = ''; prev_s = ''
+  dir_p = ''; ver_s = ''; tgt_s = ''
+  i = 2; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--repo' & i < argv[0] then do; i = i + 2; iterate; end
+    if a == '--offline' then do; is_offline = 1; i = i + 1; iterate; end
+    if a == '--json' then do; as_json = 1; i = i + 1; iterate; end
+    if a == '--skip-unit-tests' then do; skip_unit = 1; i = i + 1; iterate; end
+    if a == '--confirm-reviewed' then do; confirmed = 1; i = i + 1; iterate; end
+    if a == '--retention-dry-run' then do; dry_run = 1; i = i + 1; iterate; end
+    if a == '--portable-dir' & i < argv[0] then do; port_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--portable-sha256' & i < argv[0] then do; port_sha = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--import-dir' & i < argv[0] then do; imp_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--bootstrap-dir' & i < argv[0] then do; boot_dir = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--profile' & i < argv[0] then do; prof = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--kind' & i < argv[0] then do; kind = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--candidate-file' & i < argv[0] then do; cand_f = argv[i + 1]; i = i + 2; iterate; end
+    if (a == '--to-file' | a == '--toFile') & i < argv[0] then do; to_f = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--run' & i < argv[0] then do; run_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--digest' & i < argv[0] then do; dig_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--previous' & i < argv[0] then do; prev_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--dir' & i < argv[0] then do; dir_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--version' & i < argv[0] then do; ver_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--target' & i < argv[0] then do; tgt_s = argv[i + 1]; i = i + 2; iterate; end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  if cmd == 'status' then return cmd_status(repo_root, is_offline, as_json)
+  if cmd == 'worktrees' then return cmd_worktrees(repo_root, as_json)
+  err = ''; diag_j = ''; diag_ok = 0; avail = 0; rid = ''; sha = ''; ev = ''; br = ''; run_rc = 0
+  jn = .string[]; js = .string[]; jc = .string[]; pf_args = .string[]
+  if cmd == 'preflight' then do
+    if pos_args[0] >= 1 then do
+      pf_args[1] = 'stage-product'; pf_args[2] = 'qa-smoke'
+      if qa_preflight..audit_build_graph(repo_root, pos_args[1], pf_args, 0, 0, 0, '', err) <> 0 then do
+        call qa_common..write_stderr err
+        return 1
+      end
+      say 'Verified Ninja graph preflight (runtime, compiler inputs, and side effects) for ' || qa_common..norm_path(rxfs..abspath(pos_args[1]))
+      return 0
+    end
+    if qa_preflight..run_full_preflight(repo_root, skip_unit, port_dir, port_sha, imp_dir, boot_dir, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'diagnose' then do
+    if pos_args[0] < 1 then do; call qa_common..write_stderr 'diagnose requires <run-id|sha>'; return 1; end
+    run_rc = diagnose_run_internal(pos_args[1], diag_j, diag_ok, avail, rid, sha, ev, br, jn, js, jc)
+    say diag_j
+    return run_rc
+  end
+  if cmd == 'verify-run' then do
+    if pos_args[0] < 1 then do; call qa_common..write_stderr 'verify-run requires <run-id|sha>'; return 1; end
+    return cmd_verify_run(pos_args[1], as_json)
+  end
+  if cmd == 'verify-books' then do
+    tag_a = 'dev-snapshot'
+    if pos_args[0] >= 1 then tag_a = pos_args[1]
+    run_rc = verify_books_internal(tag_a, run_s, dir_p, ver_s, diag_j, diag_ok)
+    say diag_j
+    return run_rc
+  end
+  if cmd == 'seeds' then do
+    s_act = 'status'
+    if pos_args[0] >= 1 then s_act = pos_args[1]
+    return cmd_seeds(repo_root, s_act, prof, kind, cand_f, to_f, run_s, dig_s, prev_s, confirmed, as_json)
+  end
+  if cmd == 'packages' then return cmd_packages(dry_run, as_json)
+  if cmd == 'release-audit' then do
+    if tgt_s == '' & pos_args[0] >= 1 then tgt_s = pos_args[1]
+    return cmd_release_audit(repo_root, tgt_s, is_offline, as_json)
+  end
+
+  call qa_common..write_stderr 'Steward error: unknown subcommand: ' || cmd
+  call print_steward_usage
+  return 2
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  i = 1
+  do while i < argv[0]
+    if argv[i] == '--repo' then do
+      repo_root = argv[i + 1]
+      leave
+    end
+    i = i + 1
+  end
+  if rxfs..isdir(repo_root) <> 1 then do
+    call qa_common..write_stderr 'Steward error: invalid --repo ' || repo_root
+    return 2
+  end
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  if rxfs..pathkind(qa_common..join_path(repo_phys, 'VERSION')) <> 1 | ,
+     rxfs..pathkind(qa_common..join_path(repo_phys, 'docs/SANITIZER-WORKLIST.md')) <> 1 then do
+    call qa_common..write_stderr 'Steward error: missing repository markers in ' || repo_phys
+    return 2
+  end
+  return run_steward_cli(repo_phys, argv)

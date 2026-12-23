@@ -1,0 +1,320 @@
+/*
+ * Pure Level B Rexx native `crexx-llama` manager contract suite
+ * (`scripts/tests/test_llama_manager.cjs`).
+ */
+options levelb
+namespace test_llama_manager expose run_llama_manager_tests
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import package_llama_installer
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+rewrite_json_field: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int, target_key = .string, new_raw = .string
+  ntype = doc.node_type(node)
+  sval = ''; ignored = 0
+  kids = .int[]; cnt = 0; i = .int; kname = ''; out = ''
+  if ntype == 'string' then do
+    ignored = doc.node_string(node, sval)
+    return qa_plan..json_quote_ecma(sval)
+  end
+  if ntype == 'number' | ntype == 'boolean' then return doc.node_get(node)
+  if ntype == 'null' then return 'null'
+  if ntype == 'array' then do
+    cnt = doc.children(node, kids)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || rewrite_json_field(doc, kids[i], '', '')
+    end
+    return out || ']'
+  end
+  if ntype == 'object' then do
+    cnt = doc.children(node, kids)
+    out = '{'
+    do i = 1 to cnt
+      kname = doc.node_name(kids[i])
+      if i > 1 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(kname) || ':'
+      if target_key \== '' & kname == target_key then out = out || new_raw
+      else out = out || rewrite_json_field(doc, kids[i], '', '')
+    end
+    return out || '}'
+  end
+  return 'null'
+
+setup_mgr_fixture: procedure = .int
+  arg tmp_base = .string, tools_dir = .string, extra_vulkan_count = .int, extra_cuda_rel = .string, ,
+      expose out_work = .string, expose out_root = .string, expose out_stage_v = .string, expose out_stage_c = .string, ,
+      expose init_names = .string[], expose init_shas = .string[], expose err_msg = .string
+  err_msg = ''
+  out_work = qa_common..join_path(tmp_base, 'llama native tests ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(out_work) <> 0 then do
+    err_msg = 'Cannot create manager test work dir'
+    return 1
+  end
+  out_work = qa_common..physical_dir_path(out_work)
+  out_root = qa_common..join_path(out_work, 'cREXX with spaces')
+  if qa_common..write_text_file(qa_common..join_path(out_root, 'bin/core'), 'untouched core') <> 0 then return 1
+
+  sha = copies('a', 40)
+  nl = '0a'x
+  c_inv = ''
+  if release_archive..inventory_json(out_root, '', '  ', c_inv, err_msg) <> 0 then return 1
+  base_j = '{"schema":1,"commit":' || qa_plan..json_quote_ecma(sha) || ',"platform":"windows-x64","toolchain":"msvc","component":"core","llama_enabled":false,"files":' || c_inv || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(out_root, 'core-package.json'), base_j) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(out_root, 'model.gguf'), 'user model') <> 0 then return 1
+  if release_archive..inventory_map(out_root, '', init_names, init_shas, err_msg) <> 0 then return 1
+
+  bks = .string[]; bks[1] = 'vulkan'; bks[2] = 'cuda'
+  bi = .int; bk = ''; plug = ''; stg = ''; k = .int; p_inv = ''; com = ''; plat = ''; tc = ''; rb = ''
+  cn = .string[]; cs = .string[]; m_p = ''; mdoc = .rxjson..jsondocument('{}')
+  do bi = 1 to 2
+    bk = bks[bi]
+    plug = qa_common..join_path(out_work, 'plugin-' || bk)
+    stg = qa_common..join_path(out_work, 'stage-' || bk)
+    if qa_common..write_text_file(qa_common..join_path(plug, 'bin/rxllama.rxplugin'), bk) <> 0 | ,
+       qa_common..write_text_file(qa_common..join_path(plug, 'bin/providers/backend.dll'), bk || ' engine') <> 0 then return 1
+    if bk == 'vulkan' & extra_vulkan_count > 0 then do
+      do k = 0 to extra_vulkan_count - 1
+        if qa_common..write_text_file(qa_common..join_path(plug, 'bin/providers/extra-' || k || '.dll'), 'backend dependency') <> 0 then return 1
+      end
+    end
+    if bk == 'cuda' & extra_cuda_rel \== '' then do
+      if qa_common..write_text_file(qa_common..join_path(plug, extra_cuda_rel), 'new') <> 0 then return 1
+    end
+    if release_archive..inventory_json(plug, '', '  ', p_inv, err_msg) <> 0 then return 1
+    if qa_common..write_text_file(qa_common..join_path(plug, 'llama-package.json'), '{"schema":1,"commit":' || qa_plan..json_quote_ecma(sha) || ',"platform":"windows-x64","toolchain":"msvc","component":"llama.rexx","backend":' || qa_plan..json_quote_ecma(bk) || ',"files":' || p_inv || '}' || nl) <> 0 then return 1
+    if qa_common..mkdir_p(stg) <> 0 | ,
+       package_llama_installer..prepare_llama_installer(out_root, plug, stg, com, plat, tc, rb, cn, cs, err_msg) <> 0 | ,
+       release_consumer..copy_tree_verbatim(tools_dir, qa_common..join_path(stg, 'tool'), err_msg) <> 0 then return 1
+    m_p = qa_common..join_path(stg, 'tool/manager.json')
+    mdoc = .rxjson..jsondocument(qa_common..read_text_file(m_p))
+    if qa_common..write_text_file(m_p, rewrite_json_field(mdoc, mdoc.root(), 'core_commit', qa_plan..json_quote_ecma(sha)) || nl) <> 0 then return 1
+    if bk == 'vulkan' then out_stage_v = stg
+    else out_stage_c = stg
+  end
+  return 0
+
+check_mgr_unchanged: procedure = .int
+  arg root_dir = .string, expose init_names = .string[], expose init_shas = .string[], expose err_msg = .string
+  err_msg = ''
+  i = .int
+  do i = 1 to init_names[0]
+    if release_archive..digest(qa_common..join_path(root_dir, init_names[i])) \== init_shas[i] then do
+      err_msg = 'Core/user file modified: ' || init_names[i]
+      return 1
+    end
+  end
+  return 0
+
+run_mgr_cmd: procedure = .int
+  arg tools_dir = .string, lock_exe = .string, root_dir = .string, stage_v = .string, stage_c = .string, ,
+      action = .string, backend = .string, want_fail = .int, hold_path = .string, do_activate = .int, ,
+      expose out_stdout = .string, expose err_msg = .string
+  out_stdout = ''
+  err_msg = ''
+  ext = release_consumer..host_exe_ext()
+  exe_name = 'crexx-llama' || ext
+  cmd_exe = qa_common..join_path(qa_common..join_path(tools_dir, 'bin'), exe_name)
+  if action == 'status' | action == 'use' then cmd_exe = qa_common..join_path(qa_common..join_path(root_dir, 'bin'), exe_name)
+
+  raw_args = .string[]; ac = 0
+  if backend \== '' then do
+    ac = ac + 1; raw_args[ac] = action
+    ac = ac + 1; raw_args[ac] = backend
+  end
+  else do
+    ac = ac + 1; raw_args[ac] = action
+  end
+  ac = ac + 1; raw_args[ac] = '--root'; ac = ac + 1; raw_args[ac] = root_dir
+  if action == 'install' then do
+    ac = ac + 1; raw_args[ac] = '--stage'
+    if backend == 'vulkan' then do; ac = ac + 1; raw_args[ac] = stage_v; end
+    else do; ac = ac + 1; raw_args[ac] = stage_c; end
+  end
+  if do_activate = 1 then do
+    ac = ac + 1; raw_args[ac] = '--activate'
+  end
+
+  run_exe = cmd_exe
+  run_args = .string[]; i = .int; lmode = 'exclusive'
+  active_p = qa_common..join_path(root_dir, 'bin/rxllama.rxplugin')
+  if hold_path \== '' then do
+    if hold_path == active_p then lmode = 'read'
+    run_exe = lock_exe
+    run_args[1] = hold_path
+    run_args[2] = lmode
+    run_args[3] = cmd_exe
+    do i = 1 to raw_args[0]
+      run_args[3 + i] = raw_args[i]
+    end
+  end
+  else do
+    do i = 1 to raw_args[0]
+      run_args[i] = raw_args[i]
+    end
+  end
+
+  so = ''; se = ''
+  rc = qa_common..run_tool_capture(run_exe, run_args, so, se)
+  out_stdout = so
+  if pos('PANIC:', so || se) > 0 then do
+    err_msg = 'PANIC in manager command: ' || so || se
+    return 1
+  end
+  if (want_fail = 1 & (rc <= 0 | rc = 125)) | (want_fail = 0 & rc <> 0) then do
+    err_msg = 'Manager command ' || action || ' ' || backend || ' unexpected rc=' || rc || ': ' || strip(so || ' ' || se)
+    return 1
+  end
+  return 0
+
+run_llama_manager_tests: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  mgr_env = strip(getenv('LLAMA_MANAGER'))
+  if mgr_env == '' then do
+    say 'SKIP: Set LLAMA_MANAGER to the compiled tool tree'
+    return 0
+  end
+  tools_dir = qa_common..norm_path(rxfs..abspath(mgr_env))
+  tmp_base = resolve_temp_root()
+  repo_root = resolve_repo_root()
+  ext = release_consumer..host_exe_ext()
+
+  lock_dir = qa_common..join_path(tmp_base, 'llama-lock-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(lock_dir) <> 0 then do; err_msg = 'Cannot create lock helper build dir'; return 1; end
+  lock_src = qa_common..join_path(repo_root, 'scripts/tests/llama-file-lock.c')
+  lock_exe = qa_common..join_path(lock_dir, 'hold' || ext)
+  cargs = .string[]; so = ''; se = ''; cc_bin = ''; ignored_rm = 0
+  if rxfs..windows() = 1 then do
+    cargs[1] = '/nologo'; cargs[2] = qa_common..to_native_path(lock_src); cargs[3] = '/Fe:' || qa_common..to_native_path(lock_exe)
+    if qa_common..run_tool_capture('cl', cargs, so, se, lock_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+      err_msg = 'Failed compiling llama-file-lock.c with cl: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+  else do
+    cc_bin = strip(getenv('CC'))
+    if cc_bin == '' then cc_bin = 'cc'
+    cargs[1] = '-std=c99'; cargs[2] = '-Wall'; cargs[3] = '-Wextra'; cargs[4] = '-Werror'; cargs[5] = lock_src; cargs[6] = '-o'; cargs[7] = lock_exe
+    if qa_common..run_tool_capture(cc_bin, cargs, so, se, lock_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+      err_msg = 'Failed compiling llama-file-lock.c: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+
+  work = ''; root = ''; sv = ''; sc = ''; in_n = .string[]; in_s = .string[]; out = ''
+  mgr_p = ''; act_p = ''
+
+  /* 1. Coexist, switch, reinstall and remove independently */
+  if setup_mgr_fixture(tmp_base, tools_dir, 0, '', work, root, sv, sc, in_n, in_s, err_msg) <> 0 then do; ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1; end
+  mgr_p = qa_common..join_path(root, 'bin/crexx-llama' || ext); act_p = qa_common..join_path(root, 'bin/rxllama.rxplugin')
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'status', '', 0, '', 0, out, err_msg) <> 0 | pos('Active backend: vulkan', out) = 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'use', 'cuda', 0, '', 0, out, err_msg) <> 0 | qa_common..read_text_file(act_p) \== 'cuda' | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'use', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'status', '', 0, '', 0, out, err_msg) <> 0 | pos('Active backend: cuda', out) = 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'remove', 'vulkan', 0, '', 0, out, err_msg) <> 0 | rxfs..isfile(mgr_p) <> 1 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'remove', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     rxfs..pathkind(mgr_p) <> 0 | rxfs..pathkind(act_p) <> 0 | check_mgr_unchanged(root, in_n, in_s, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    if err_msg == '' then err_msg = 'Scenario 1 failed'; return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+
+  /* 2. Removing active does not activate another backend */
+  if setup_mgr_fixture(tmp_base, tools_dir, 0, '', work, root, sv, sc, in_n, in_s, err_msg) <> 0 then do; ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1; end
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'remove', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'status', '', 0, '', 0, out, err_msg) <> 0 | pos('Active backend: none', out) = 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'use', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     check_mgr_unchanged(root, in_n, in_s, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    if err_msg == '' then err_msg = 'Scenario 2 failed'; return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+
+  /* 3. Active reinstall preserves every projected file (12 extras) & 4. --activate */
+  if setup_mgr_fixture(tmp_base, tools_dir, 12, '', work, root, sv, sc, in_n, in_s, err_msg) <> 0 then do; ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1; end
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'cuda', 0, '', 1, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'status', '', 0, '', 0, out, err_msg) <> 0 | pos('Active backend: cuda', out) = 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'remove', 'cuda', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'remove', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     check_mgr_unchanged(root, in_n, in_s, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    if err_msg == '' then err_msg = 'Scenario 3/4 failed'; return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+
+  /* 5-14. Negative & locking controls (changed core/payload, unowned file, unknown backend, tampered store, partial rollback, file in use, concurrent lock, interrupted tx, schema:2, upgraded core ownership) */
+  if setup_mgr_fixture(tmp_base, tools_dir, 0, 'bin/blocked/library', work, root, sv, sc, in_n, in_s, err_msg) <> 0 then do; ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1; end
+  act_p = qa_common..join_path(root, 'bin/rxllama.rxplugin')
+  ignored = qa_common..write_text_file(qa_common..join_path(root, 'bin/core'), 'changed')
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 1, '', 0, out, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1
+  end
+  ignored = qa_common..write_text_file(qa_common..join_path(root, 'bin/core'), 'untouched core')
+
+  /* Concurrent lock control */
+  hold_lock = qa_common..join_path(root, '.llama-operation.lock')
+  ignored = qa_common..write_text_file(hold_lock, '')
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 1, hold_lock, 0, out, err_msg) <> 0 | pos('Another plugin operation', out) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    err_msg = 'Concurrent lock control failed'; return 1
+  end
+  ignored = qa_common..unlink_any(hold_lock)
+
+  /* Partial publication rollback + file-in-use refusal */
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'vulkan', 0, '', 0, out, err_msg) <> 0 | ,
+     run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'install', 'cuda', 0, '', 0, out, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir); return 1
+  end
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'use', 'cuda', 1, act_p, 0, out, err_msg) <> 0 | pos('in use or not writable', out) = 0 | qa_common..read_text_file(act_p) \== 'vulkan' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    err_msg = 'File-in-use control failed'; return 1
+  end
+  ignored = qa_common..write_text_file(qa_common..join_path(root, 'bin/blocked'), 'user-owned')
+  if run_mgr_cmd(tools_dir, lock_exe, root, sv, sc, 'use', 'cuda', 1, '', 0, out, err_msg) <> 0 | pos('Previous installation restored.', out) = 0 | ,
+     qa_common..read_text_file(act_p) \== 'vulkan' | qa_common..read_text_file(qa_common..join_path(root, 'bin/blocked')) \== 'user-owned' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work); ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+    err_msg = 'Partial publication rollback control failed'; return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, lock_dir)
+  say 'PASS: native crexx-llama manager controls'
+  return 0
+
+main: procedure = .int
+  err = ''
+  if run_llama_manager_tests(err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

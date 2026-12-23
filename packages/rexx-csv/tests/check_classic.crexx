@@ -1,0 +1,378 @@
+/*
+ * Run the common literal oracle and Classic contracts on one explicit runtime
+ * (`packages/rexx-csv/tests/check_classic.py`).
+ */
+options levelb
+namespace check_classic expose run_check
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import build_crexx
+
+classic_hex_lit: procedure = .string
+  arg val = .string
+  b = val as .binary
+  if binlength(b) = 0 then return "''"
+  return "'" || lower(bin2x(b)) || "'x"
+
+emit_classic_check: procedure
+  arg expose lines_out = .string[], label = .string, actual_expr = .string, exp_val = .string
+  call arrayappend lines_out, 'call check ' || classic_hex_lit(label) || ', ' || actual_expr || ', ' || classic_hex_lit(exp_val)
+  return
+
+emit_classic_table: procedure
+  arg expose lines_out = .string[], expose doc = .rxjson..jsondocument, label = .string, obj_name = .string, rows_node = .int
+  row_nodes = .int[]
+  rcnt = 0
+  if rows_node > 0 then rcnt = doc.children(rows_node, row_nodes)
+  call emit_classic_check lines_out, label || ' rows', "'rexx_csv'('ROW_COUNT', " || obj_name || ')', rcnt || ''
+  r = .int
+  c = .int
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  do r = 1 to rcnt
+    ccnt = doc.children(row_nodes[r], col_nodes)
+    call emit_classic_check lines_out, label || ' width ' || r, "'rexx_csv'('FIELD_COUNT', " || obj_name || ', ' || r || ')', ccnt || ''
+    do c = 1 to ccnt
+      cell_val = ''
+      if doc.node_string(col_nodes[c], cell_val) <> 0 then cell_val = ''
+      call arrayappend lines_out, "cell = 'rexx_csv'('FIELD', " || obj_name || ', ' || r || ', ' || c || ')'
+      call emit_classic_check lines_out, label || ' field status ' || r || ',' || c, "'rexx_csv'('OK', cell)", '1'
+      call emit_classic_check lines_out, label || ' cell ' || r || ',' || c, "'rexx_csv'('TEXT', cell)", cell_val
+    end
+  end
+  return
+
+append_classic_helpers: procedure
+  arg expose lines_out = .string[]
+  call arrayappend lines_out, 'check: procedure'
+  call arrayappend lines_out, '  parse arg label, actual, expected'
+  call arrayappend lines_out, '  if actual \== expected then do'
+  call arrayappend lines_out, "    say 'FAIL' label 'expected' c2x(expected) 'got' c2x(actual)"
+  call arrayappend lines_out, '    exit 1'
+  call arrayappend lines_out, '  end'
+  call arrayappend lines_out, '  return'
+  return
+
+generate_common_classic: procedure = .string
+  arg expose doc = .rxjson..jsondocument, expose case_nodes = .int[]
+  lines_out = .string[]
+  call arrayappend lines_out, 'numeric digits 20'
+
+  i = .int
+  r = .int
+  c = .int
+  cnode = 0
+  ident = ''
+  op = ''
+  inp = ''
+  exp_node = 0
+  ok_flag = 0
+  rows_node = 0
+  row_nodes = .int[]
+  rcnt = 0
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  row_args = ''
+  tbl_args = ''
+  exp_txt = ''
+  err_node = 0
+  err_code = ''
+  err_lim = ''
+  err_rec = 0
+  err_fld = 0
+  ignored = 0
+
+  do i = 1 to case_nodes[0]
+    cnode = case_nodes[i]
+    ident = ''; op = ''
+    ignored = doc.node_string(doc.member(cnode, 'id'), ident)
+    ignored = doc.node_string(doc.member(cnode, 'operation'), op)
+    exp_node = doc.member(cnode, 'expected')
+    ok_flag = 0
+    ignored = doc.node_boolean(doc.member(exp_node, 'ok'), ok_flag)
+
+    if op == 'parse' then do
+      inp = ''
+      ignored = doc.node_string(doc.member(cnode, 'input'), inp)
+      call arrayappend lines_out, "value = 'rexx_csv'('PARSE', " || classic_hex_lit(inp) || ')'
+    end
+    else do
+      rows_node = doc.member(cnode, 'rows')
+      rcnt = doc.children(rows_node, row_nodes)
+      tbl_args = ''
+      do r = 1 to rcnt
+        ccnt = doc.children(row_nodes[r], col_nodes)
+        row_args = ''
+        do c = 1 to ccnt
+          cell_val = ''
+          ignored = doc.node_string(col_nodes[c], cell_val)
+          row_args = row_args || ', ' || classic_hex_lit(cell_val)
+        end
+        call arrayappend lines_out, 'row' || r || " = 'rexx_csv'('ROW'" || row_args || ')'
+        tbl_args = tbl_args || ', row' || r
+      end
+      call arrayappend lines_out, "original = 'rexx_csv'('TABLE'" || tbl_args || ')'
+      call arrayappend lines_out, "value = 'rexx_csv'('WRITE', original)"
+    end
+
+    call emit_classic_check lines_out, ident || ' status', "'rexx_csv'('OK', value)", ok_flag || ''
+    if ok_flag = 1 then do
+      call emit_classic_check lines_out, ident || ' ERROR_CODE', "'rexx_csv'('ERROR_CODE', value)", ''
+      call emit_classic_check lines_out, ident || ' ERROR', "'rexx_csv'('ERROR', value)", ''
+      call emit_classic_check lines_out, ident || ' ERROR_LIMIT', "'rexx_csv'('ERROR_LIMIT', value)", ''
+      call emit_classic_check lines_out, ident || ' ERROR_RECORD', "'rexx_csv'('ERROR_RECORD', value)", '0'
+      call emit_classic_check lines_out, ident || ' ERROR_FIELD', "'rexx_csv'('ERROR_FIELD', value)", '0'
+      if op == 'parse' then do
+        rows_node = doc.member(exp_node, 'rows')
+        call emit_classic_table lines_out, doc, ident, 'value', rows_node
+        call arrayappend lines_out, "written = 'rexx_csv'('WRITE', value)"
+        call emit_classic_check lines_out, ident || ' writer', "'rexx_csv'('OK', written)", '1'
+        call arrayappend lines_out, "again = 'rexx_csv'('PARSE', 'rexx_csv'('TEXT', written))"
+        call emit_classic_check lines_out, ident || ' round trip', "'rexx_csv'('OK', again)", '1'
+        call emit_classic_table lines_out, doc, ident || ' round trip', 'again', rows_node
+      end
+      else do
+        exp_txt = ''
+        ignored = doc.node_string(doc.member(exp_node, 'text'), exp_txt)
+        call emit_classic_check lines_out, ident || ' canonical bytes', "'rexx_csv'('TEXT', value)", exp_txt
+        call arrayappend lines_out, "again = 'rexx_csv'('PARSE', 'rexx_csv'('TEXT', value))"
+        call emit_classic_check lines_out, ident || ' round trip', "'rexx_csv'('OK', again)", '1'
+        call emit_classic_table lines_out, doc, ident || ' round trip', 'again', doc.member(cnode, 'rows')
+      end
+    end
+    else do
+      err_node = doc.member(exp_node, 'error')
+      err_code = ''; err_lim = ''; err_rec = 0; err_fld = 0
+      ignored = doc.node_string(doc.member(err_node, 'code'), err_code)
+      if doc.member(err_node, 'limit') > 0 then ignored = doc.node_string(doc.member(err_node, 'limit'), err_lim)
+      ignored = doc.node_int(doc.member(err_node, 'record'), err_rec)
+      ignored = doc.node_int(doc.member(err_node, 'field'), err_fld)
+      call emit_classic_check lines_out, ident || ' ERROR_CODE', "'rexx_csv'('ERROR_CODE', value)", err_code
+      call emit_classic_check lines_out, ident || ' ERROR_RECORD', "'rexx_csv'('ERROR_RECORD', value)", err_rec || ''
+      call emit_classic_check lines_out, ident || ' ERROR_FIELD', "'rexx_csv'('ERROR_FIELD', value)", err_fld || ''
+      call emit_classic_check lines_out, ident || ' ERROR_LIMIT', "'rexx_csv'('ERROR_LIMIT', value)", err_lim
+      call emit_classic_check lines_out, ident || ' message', "length('rexx_csv'('ERROR', value)) > 0", '1'
+      if op == 'parse' then do
+        call emit_classic_check lines_out, ident || ' atomic rows', "'rexx_csv'('ROW_COUNT', value)", '0'
+        call emit_classic_check lines_out, ident || ' invalid count', "'rexx_csv'('FIELD_COUNT', value, 1)", '-1'
+      end
+      call emit_classic_check lines_out, ident || ' atomic text', "'rexx_csv'('TEXT', value)", ''
+    end
+  end
+
+  call arrayappend lines_out, "say 'PASS: " || case_nodes[0] || " common fixtures and valid round trips'"
+  call arrayappend lines_out, 'exit 0'
+  call append_classic_helpers lines_out
+  return build_crexx..chunked_join_lines(lines_out)
+
+generate_constructor_classic: procedure = .string
+  lines_out = .string[]
+  call arrayappend lines_out, 'numeric digits 20'
+  vals_1024 = "'0012'" || copies(", '0012'", 1023)
+  vals_1025 = vals_1024 || ", '0012'"
+
+  call arrayappend lines_out, "row = 'rexx_csv'('ROW', " || vals_1024 || ')'
+  call arrayappend lines_out, "call check 'constructor width', 'rexx_csv'('FIELD_COUNT', row, 1), '1024'"
+  call arrayappend lines_out, "written = 'rexx_csv'('WRITE', row)"
+  call arrayappend lines_out, "call check 'constructor accepted', 'rexx_csv'('OK', written), '1'"
+  call arrayappend lines_out, "cell = 'rexx_csv'('FIELD', row, 1, 1024)"
+  call arrayappend lines_out, "call check 'constructor last', 'rexx_csv'('TEXT', cell), '0012'"
+
+  call arrayappend lines_out, "row = 'rexx_csv'('ROW', " || vals_1025 || ')'
+  call arrayappend lines_out, "call check 'constructor width', 'rexx_csv'('FIELD_COUNT', row, 1), '1025'"
+  call arrayappend lines_out, "written = 'rexx_csv'('WRITE', row)"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('OK', written), '0'"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('ERROR_CODE', written), 'E_LIMIT'"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('ERROR_RECORD', written), '1'"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('ERROR_FIELD', written), '1025'"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('ERROR_LIMIT', written), 'fields_per_record'"
+  call arrayappend lines_out, "call check 'constructor excess', 'rexx_csv'('TEXT', written), ''"
+
+  call arrayappend lines_out, "say 'PASS: 1,024-field ROW and first excess writer coordinate'"
+  call arrayappend lines_out, 'exit 0'
+  call append_classic_helpers lines_out
+  return build_crexx..chunked_join_lines(lines_out)
+
+run_classic_script: procedure = .int
+  arg runtime_exe = .string, source_file = .string, work_dir = .string, label = .string, ,
+      extra_arg = .string, expose out_text = .string, expose err_msg = .string
+  err_msg = ''
+  out_text = ''
+  say 'START: ' || label
+  t0 = time('s')
+  rargs = .string[]
+  rargs[1] = source_file
+  if extra_arg \== '' then rargs[2] = extra_arg
+  sout = ''; serr = ''
+  run_rc = qa_common..run_tool_capture(runtime_exe, rargs, sout, serr, work_dir)
+  combined = sout
+  if serr \== '' then do
+    if combined \== '' & right(combined, 1) \== '0a'x then combined = combined || '0a'x
+    combined = combined || serr
+  end
+  out_text = combined
+  ignored_w = 0
+  ignored_w = writebinary(qa_common..join_path(work_dir, 'command.log'), combined as .binary)
+  if strip(combined) \== '' then say strip(changestr('0d'x, combined, ''), 'T', '0a'x)
+  elapsed = time('s') - t0
+  if elapsed < 0 then elapsed = 0
+  if run_rc <> 0 | pos('FAIL', combined) > 0 | pos('PASS:', combined) = 0 then do
+    err_msg = label || ': exit ' || run_rc || ' after ' || elapsed || 's' || '0a'x || right(combined, 6500)
+    return 1
+  end
+  say 'PASS: ' || label || ' (' || elapsed || 's)'
+  return 0
+
+run_check: procedure = .int
+  arg runtime_in = .string, common_only = .int, expose groups = .string[], expose err_msg = .string
+  err_msg = ''
+  if runtime_in == '' | rxfs..isfile(runtime_in) <> 1 then do
+    err_msg = 'Missing Classic runtime executable: ' || runtime_in
+    return 1
+  end
+  runtime_exe = rxfs..abspath(runtime_in)
+
+  csv_root = build_crexx..csv_root_dir()
+  doc = .rxjson..jsondocument('{}')
+  case_nodes = .int[]
+  if build_crexx..load_csv_cases(csv_root, doc, case_nodes, err_msg) <> 0 then return 1
+
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = strip(getenv('TMP'))
+  if tp == '' then do
+    if rxfs..windows() = 1 then tp = 'C:\Temp'
+    else tp = '/tmp'
+  end
+  ignored_mk = 0
+  ignored_mk = qa_common..mkdir_p(tp)
+  tmp_parent = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tmp_parent, 'rexx csv classic ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  ignored_rm = 0
+  if rxfs..copy(qa_common..join_path(csv_root, 'classic/rexx_csv.rexx'), qa_common..join_path(work_dir, 'rexx_csv.rexx')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed staging classic/rexx_csv.rexx'
+    return 1
+  end
+
+  ver_src = qa_common..join_path(work_dir, 'version.rexx')
+  if writebinary(ver_src, ("parse version runtime" || '0a'x || "say 'PASS: runtime' runtime" || '0a'x) as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing version.rexx'
+    return 1
+  end
+  ident_out = ''
+  if run_classic_script(runtime_exe, ver_src, work_dir, 'runtime identity', '', ident_out, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  if pos('REXX-Regina_', ident_out) = 0 & pos('REXX-ooRexx_', ident_out) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Expected an actual Regina or ooRexx runtime, got: ' || ident_out
+    return 1
+  end
+
+  com_file = qa_common..join_path(work_dir, 'common.rexx')
+  if writebinary(com_file, (generate_common_classic(doc, case_nodes)) as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing common.rexx'
+    return 1
+  end
+  out_txt = ''
+  if run_classic_script(runtime_exe, com_file, work_dir, 'common fixtures', '', out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  ctor_file = ''
+  contracts_file = ''
+  g_idx = .int
+  if common_only = 0 then do
+    ctor_file = qa_common..join_path(work_dir, 'constructors.rexx')
+    if writebinary(ctor_file, (generate_constructor_classic()) as .binary) < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed writing constructors.rexx'
+      return 1
+    end
+    if run_classic_script(runtime_exe, ctor_file, work_dir, 'variadic constructors', '', out_txt, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      return 1
+    end
+    contracts_file = qa_common..join_path(work_dir, 'contracts.rexx')
+    if rxfs..copy(qa_common..join_path(csv_root, 'classic/tests/contracts.rexx'), contracts_file) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed staging classic/tests/contracts.rexx'
+      return 1
+    end
+    do g_idx = 1 to groups[0]
+      if run_classic_script(runtime_exe, contracts_file, work_dir, 'Classic contracts ' || groups[g_idx], groups[g_idx], out_txt, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        return 1
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  return 0
+
+is_valid_classic_group: procedure = .int
+  arg g = .string
+  if g == 'ownership' | g == 'fields' | g == 'counts' | g == 'large' | g == 'quotes' then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  rt_arg = ''
+  common_only = 0
+  groups = .string[]
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--runtime' & i < argv[0] then do
+      rt_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--common-only' then do
+      common_only = 1
+      i = i + 1
+    end
+    else if a == '--groups' then do
+      i = i + 1
+      do while i <= argv[0] & left(argv[i], 2) \== '--'
+        if is_valid_classic_group(argv[i]) <> 1 then do
+          call qa_common..write_stderr 'check_classic: unknown group ' || argv[i]
+          return 1
+        end
+        call arrayappend groups, argv[i]
+        i = i + 1
+      end
+    end
+    else do
+      call qa_common..write_stderr 'usage: check_classic.crexx --runtime <exe> [--common-only] [--groups ownership fields counts large quotes]'
+      return 1
+    end
+  end
+  if groups[0] = 0 then do
+    groups[1] = 'ownership'
+    groups[2] = 'fields'
+    groups[3] = 'counts'
+    groups[4] = 'large'
+    groups[5] = 'quotes'
+  end
+  err = ''
+  if run_check(rt_arg, common_only, groups, err) <> 0 then do
+    call qa_common..write_stderr 'check_classic: ' || err
+    return 1
+  end
+  return 0

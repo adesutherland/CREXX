@@ -359,9 +359,9 @@ jobs:
           set -euo pipefail
           missing_log="${RUNNER_TEMP}/stage-product-missingdeps.log"
           if [ "${{ matrix.jobs }}" = "1" ]; then
-            node tools/build-system/audit/check-missingdeps.cjs --self-test
+            bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx --self-test
           fi
-          node tools/build-system/audit/check-missingdeps.cjs \
+          bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx \
             --source "$GITHUB_WORKSPACE" --build "${RUNNER_TEMP}/deep-build" \
             --target stage-product | tee "$missing_log"
 

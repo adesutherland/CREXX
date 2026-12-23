@@ -461,9 +461,21 @@ if(BUILD_TESTING)
 endif()
 crexx_finalize_directory_qa_tiers()
 
-# Repository ownership and package composition: no compiler or nested build in
-# these checks. The install test serializes writes to the CMake install manifest.
-crexx_developer_test_runtime()
+# Repository ownership and package composition: pure-Rexx checks run on Stage-0
+# rxbvm without Node.js or Python. The install test serializes writes to the CMake install manifest.
+crexx_ensure_qa_bootstrap_launcher(_crexx_repo_qa_boot_exe)
+set(_crexx_repo_qa_env "CREXX_STAGE0_BUILD_DIR=${CMAKE_BINARY_DIR};CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}")
+if(CREXX_BOOTSTRAP_DIR)
+    list(APPEND _crexx_repo_qa_env "CREXX_BOOTSTRAP_DIR=${CREXX_BOOTSTRAP_DIR}")
+endif()
+set(_crexx_repo_qa_prep "")
+if(NOT CREXX_QA_RXVM_ONLY)
+    foreach(_stage0_dep IN ITEMS rxbvm rxc-boot rxas-boot rxpa-contract library-unlinked fs _hash)
+        if(TARGET ${_stage0_dep})
+            list(APPEND _crexx_repo_qa_prep "${_stage0_dep}")
+        endif()
+    endforeach()
+endif()
 find_program(CREXX_NINJA_EXECUTABLE ninja)
 if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
     add_test(NAME incremental_build_graph
@@ -477,9 +489,9 @@ if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
         TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()
 add_test(NAME repository_source_hygiene
-    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.cjs")
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx")
 add_test(NAME repository_cleanup_contracts
-    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.cjs")
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.crexx")
 set(_product_install_inventory_bytecode
     rxfnsl-analysis
     rxfnsl-rxas
@@ -495,7 +507,15 @@ add_test(NAME product_install_inventory
         "-DEXPECT_BYTECODE=${_product_install_inventory_bytecode_arg}"
         -P ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.cmake)
 set_tests_properties(repository_source_hygiene repository_cleanup_contracts
-    PROPERTIES LABELS "repository;cmake" TIMEOUT 0)
+    PROPERTIES LABELS "repository;cmake;rexx" TIMEOUT 0
+    ENVIRONMENT "${_crexx_repo_qa_env}")
+if(_crexx_repo_qa_prep)
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_TARGETS "${_crexx_repo_qa_prep}")
+else()
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_NONE TRUE)
+endif()
 set_tests_properties(product_install_inventory PROPERTIES
     LABELS "packaging;cmake" RUN_SERIAL TRUE TIMEOUT 0
     CREXX_PREP_TARGETS "stage-product")

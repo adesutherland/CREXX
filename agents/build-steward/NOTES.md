@@ -6,8 +6,10 @@ Read the [assignment](ROADMAP.md) and its plan. Confirm the checkout window,
 publication authority and who owns each build tree in the Hub. Use the
 [local build instructions](../../README.md#build) for prerequisites.
 
-Run the commands below from the repository root. The current `.cjs`
-commands require Node 24 during the [Rexx migration](../../docs/planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).
+Run the commands below from the repository root. Operational Steward,
+preflight, seed, retention and snapshot commands run in pure Level B Rexx
+via `scripts/crexx-qa.sh` with no Node.js or Python prerequisite under the
+[Rexx build automation plan](../../docs/planning/overnight-qa-repair-2026-10-14.md#22-december-2026--rexx-build-automation).
 Apply the [script review](AGENTS.md#script-review-and-qualification) to
 each replacement, including its callers. Verify the documented command
 from an empty directory and again with reusable inputs before retiring
@@ -19,8 +21,8 @@ pwd
 git status --short --branch
 git fetch origin develop
 git log --oneline --left-right origin/develop...HEAD
-node scripts/steward.cjs status --offline
-node scripts/steward.cjs seeds status
+bash scripts/crexx-qa.sh tools/steward/steward.crexx status --offline
+bash scripts/crexx-qa.sh tools/steward/steward.crexx seeds status
 ```
 
 Reconcile upstream changes and account for local edits. Freeze the agreed
@@ -30,7 +32,7 @@ checks. Resolve any failure before proceeding.
 
 ```sh
 sha=$(git rev-parse HEAD)
-node scripts/steward.cjs preflight
+bash scripts/crexx-qa.sh tools/steward/steward.crexx preflight
 cmake -S . -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build cmake-build-debug --target stage-product --parallel 10
 cmake --build cmake-build-debug --target qa-smoke --parallel 10
@@ -56,10 +58,10 @@ to completion. Missing evidence leaves the check open.
 push_id=$(gh run list --workflow build.yml --branch develop --event push --commit "$sha" \
   --json databaseId --jq '.[0].databaseId // empty')
 gh run watch "${push_id:?Wait for the push to appear}" --exit-status
-node scripts/steward.cjs verify-run "$push_id"
+bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-run "$push_id"
 git ls-remote origin refs/heads/develop refs/tags/dev-snapshot 'refs/tags/dev-snapshot^{}'
 gh release view dev-snapshot --json url,body,assets --jq '.url,.body,(.assets[].name)'
-node scripts/steward.cjs verify-books dev-snapshot
+bash scripts/crexx-qa.sh tools/steward/steward.crexx verify-books dev-snapshot
 ```
 
 Require all five builds, package readbacks and portable consumers, plugin
@@ -107,7 +109,7 @@ producer build. Keep wider sanitizer and release gates separate.
 
 ## Recover and hand back
 
-Use `node scripts/steward.cjs diagnose "$push_id"` and
+Use `bash scripts/crexx-qa.sh tools/steward/steward.crexx diagnose "$push_id"` and
 `gh run view "$push_id" --log-failed` to locate the first failure. Check
 progress before acting on a slow job. Preserve runs that can still pass.
 For a confirmed failed build, cancel remaining work early unless needed for
@@ -125,7 +127,7 @@ test "$(git ls-remote origin refs/heads/develop | cut -f1)" = "$sha" &&
   gh run rerun "$push_id" --job "${job_id:?Set the failed snapshot job ID}"
 ```
 
-The [publisher](../../scripts/publish-snapshot.cjs) reads the saved
+The [publisher](../../scripts/publish_snapshot.crexx) reads the saved
 transaction before replacing assets. Leave its journal, staged files
 and backups intact. Follow the new attempt and repeat the snapshot
 checks above. Confirm that no `crexx-snapshot-` assets remain and each

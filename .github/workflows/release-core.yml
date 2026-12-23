@@ -81,17 +81,6 @@ jobs:
         with:
           arch: x64
           toolset: '14.44'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - if: matrix.toolchain == 'mingw'
-        shell: bash
-        run: node -p "'NODE_EXE=' + process.execPath" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/qa-portable-restore
-        id: portable
-        if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
-        with:
-          token: ${{ github.token }}
       - name: Install LLVM for RXVM JIT and AOT
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -127,9 +116,19 @@ jobs:
         id: inputs
         env:
           CREXX_QA_DSL_REVISION: ${{ inputs.parser }}
+          CREXX_QA_PROFILE: windows-mingw
         uses: ./.github/actions/qa-prepare
         with:
           profile: windows-mingw
+          token: ${{ github.token }}
+      - uses: ./.github/actions/qa-portable-restore
+        id: portable
+        if: matrix.toolchain == 'mingw' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
+        env:
+          CREXX_QA_PROFILE: windows-mingw
+          CREXX_BOOTSTRAP_DIR: ${{ steps.inputs.outputs.bootstrap }}
+          QA_PACKAGES: ${{ steps.inputs.outputs.packages }}
+        with:
           token: ${{ github.token }}
       - uses: ./.github/actions/qa-native
         if: steps.inputs.outcome == 'success'
@@ -201,7 +200,7 @@ jobs:
         if: matrix.toolchain != 'mingw'
         shell: bash
         run: |
-          node scripts/package-core-release.mjs --source . \
+          bash scripts/crexx-qa.sh scripts/package_core_release.crexx --source . \
             --build "${{ runner.temp }}/core-build" --output "${{ runner.temp }}/core-package" \
             --platform "${{ matrix.platform }}" --toolchain "${{ matrix.toolchain }}" \
             --preferred-vm "${{ matrix.vm }}" --commit "${{ inputs.commit || github.sha }}"
@@ -209,7 +208,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          "$(cygpath -u "$NODE_EXE")" scripts/package-core-release.mjs --source . \
+          bash scripts/crexx-qa.sh scripts/package_core_release.crexx --source . \
             --build "${{ runner.temp }}/core-build" --output "${{ runner.temp }}/core-package" \
             --platform "${{ matrix.platform }}" --toolchain "${{ matrix.toolchain }}" \
             --preferred-vm "${{ matrix.vm }}" --commit "${{ inputs.commit || github.sha }}"
