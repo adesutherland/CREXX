@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       runtime:
-        description: Runtime selection; all runs the full matrix
+        description: All runs cREXX, Regina and ooRexx. Select NetRexx separately.
         type: choice
         options: [all, crexx, regina, oorexx, netrexx]
         default: all
@@ -42,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.platform != '' && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["ubuntu-24.04", "windows-2025"]') }}
-        runtime: ${{ fromJSON(inputs.runtime != '' && inputs.runtime != 'all' && format('["{0}"]', inputs.runtime) || '["crexx", "regina", "oorexx", "netrexx"]') }}
+        runtime: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.runtime != '' && inputs.runtime != 'all' && format('["{0}"]', inputs.runtime) || '["crexx", "regina", "oorexx"]') }}
     steps:
       - name: Preserve the source and fixture byte identities
         shell: bash

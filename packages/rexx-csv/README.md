@@ -246,8 +246,8 @@ Test adapters and JSON are development tools and are absent from the installed c
 ## Linux and Windows qualification
 
 [CSV qualification](https://github.com/adesutherland/CREXX/actions/workflows/csv-qualification.yml)
-runs eight independent x64 jobs: Ubuntu 24.04 and Windows 2025 for cREXX,
-Regina, ooRexx and NetRexx. Each job runs the full checks above, including a
+runs six independent x64 jobs on Ubuntu 24.04 and Windows 2025 for cREXX,
+Regina and ooRexx. Each job runs the full checks above, including a
 fresh installed consumer with spaced paths and exact Unicode CSV bytes.
 Separate Windows filename probes report the native launcher limitations above. A green job qualifies its
 exact commit and runtime; the workflow definition alone establishes no pass.
@@ -266,8 +266,10 @@ nothing is uploaded to rexxpository by the workflow.
 
 Pushes affecting this package on hotfix2/develop/master and relevant pull
 requests start qualification. Manual dispatch can select a runtime, platform
-and Classic diagnostic group; `all` retains the full qualification scope. For a
-focused local replay on a disposable Linux/Windows x64 CI machine:
+and Classic diagnostic group. The default runtime choice `all` runs the same
+three runtimes as the automatic build. Only an explicit manual choice of
+`netrexx` starts the separate NetRexx checks and installs Java.
+For a focused local replay on a disposable Linux/Windows x64 CI machine:
 
 ```sh
 bash scripts/crexx-qa.sh packages/rexx-csv/tests/qualify_hosted.crexx --runtime regina
