@@ -29,3 +29,5 @@ binutils/include/rxbin.h text eol=lf
 rxpa/rxpa.h text eol=lf
 rxpa/crexxpa.h text eol=lf
 rxpa/contract.h text eol=lf
+
+*.crexx linguist-language=REXX
