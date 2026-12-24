@@ -1,0 +1,38 @@
+options levelg comments_dash
+import rxfnsb
+total = .string
+address keynote "BEGIN"
+if rc <> 0 then return 1
+address keynote "set deckRef to make new document"
+if rc <> 0 then return cancel_batch()
+do i = 1 to 5
+  title = word("rxc rxas rxvm RXPA LLVM", i)
+  if i == 1 then do
+    address keynote "set newSlide to slide 1 of deckRef"
+    if rc <> 0 then return cancel_batch()
+  end
+  else do
+    address keynote "tell deckRef to set newSlide to make new slide at end of slides"
+    if rc <> 0 then return cancel_batch()
+  end
+  address keynote "set title showing of newSlide to true"
+  if rc <> 0 then return cancel_batch()
+  address keynote "set object text of default title item of newSlide to ${title}"
+  if rc <> 0 then return cancel_batch()
+end
+address keynote "return count of slides of deckRef"
+if rc <> 0 then return cancel_batch()
+address keynote "EXECUTE" output total
+if rc <> 0 then do
+  say addresscall("keynote", "error")
+  return 1
+end
+say "Slide count" total
+if total \== "5" then return 2
+return 0
+
+cancel_batch: procedure = .int
+  message = addresscall("keynote", "error")
+  address keynote "CANCEL"
+  say message
+  return 1
