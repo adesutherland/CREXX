@@ -228,9 +228,11 @@ compiler sources. A restored compiler seed must carry the same
 ### Opt-in research compiler generations
 
 The [generation workflow](../.github/workflows/qa-generations.yml) builds
-G0 from source and runs the successor checks with Release, JIT disabled
-and parser mode off. MSVC supports G1. The full GEN-01 comparison needs
-G2 and both engines. Production builds have no research prerequisite.
+G0 from source in Release mode with JIT, parser mode and llama
+explicitly disabled. The cache must record JIT as `OFF`
+in the current string option or the older Boolean option. MSVC supports
+G1. The [full GEN-01 comparison](../research/level-l/compilers/tests/levelb/generation.md)
+needs G2 and both engines. Production builds have no research prerequisite.
 
 ## Deployment
 

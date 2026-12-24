@@ -1,7 +1,6 @@
 /*
  * Pure Level B Rexx implementation of GEN-01 Level B self-hosted generation
- * qualification, replay validation, and canonical `generation.json` packaging
- * (`scripts/qa-generations.cjs`).
+ * qualification, replay validation, and canonical `generation.json` packaging.
  *
  * Exit codes:
  *   0 — generation ready (`GENERATION_READY|<G0|G1|G2>|<reused|built>`)
@@ -9,7 +8,7 @@
  *   1 — qualification, compiler, comparison, or consumer failure
  */
 options levelb
-namespace qa_generations expose starts_with_rxbin_magic canonical_generation_json generation_identity inspect_g0_prefix inspect_gn_prefix run_generation_cli
+namespace qa_generations expose starts_with_rxbin_magic canonical_generation_json generation_identity inspect_g0_prefix inspect_gn_prefix run_generation_cli check_g0_cmake_cache is_generation_evidence stage_generation
 import rxfnsb
 import rxjson
 import rxfs
@@ -226,7 +225,9 @@ inspect_gn_prefix: procedure = .int
       call arrayappend out_shas, rxhash..sha256filehex(fp)
       iterate
     end
-    if left(rel, 8) == 'modules/' & pos('/', rel, 9) = 0 then do
+    /* The driver names a unit by component/name. Compare the full stem
+     * so identically named members in different components cannot pair. */
+    if left(rel, 8) == 'modules/' then do
       if right(rel, 5) == '.rxas' & length(rel) > 13 then do
         stem = substr(rel, 9, length(rel) - 13)
         call arrayappend rxas_stems, stem
@@ -347,12 +348,18 @@ check_g0_cmake_cache: procedure = .int
     err_msg = 'missing CMakeCache.txt in ' || build_dir
     return 1
   end
-  txt = qa_common..read_text_file(cpath)
-  if pos('CMAKE_BUILD_TYPE:STRING=Release', txt) = 0 & pos('CMAKE_BUILD_TYPE:UNINITIALIZED=Release', txt) = 0 then do
+  lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(cpath), lines
+  if qa_common..array_contains(lines, 'CMAKE_BUILD_TYPE:STRING=Release') = 0 & ,
+     qa_common..array_contains(lines, 'CMAKE_BUILD_TYPE:UNINITIALIZED=Release') = 0 then do
     err_msg = 'G0 build must use CMAKE_BUILD_TYPE=Release'
     return 1
   end
-  if pos('CREXX_ENABLE_JIT:BOOL=OFF', txt) = 0 | pos('ENABLE_PARSER_MODE:BOOL=OFF', txt) = 0 | pos('ENABLE_LLAMA:BOOL=OFF', txt) = 0 then do
+  /* JIT is a tri-state CMake string. Older build trees used a BOOL. */
+  if (qa_common..array_contains(lines, 'CREXX_ENABLE_JIT:STRING=OFF') = 0 & ,
+      qa_common..array_contains(lines, 'CREXX_ENABLE_JIT:BOOL=OFF') = 0) | ,
+     qa_common..array_contains(lines, 'ENABLE_PARSER_MODE:BOOL=OFF') = 0 | ,
+     qa_common..array_contains(lines, 'ENABLE_LLAMA:BOOL=OFF') = 0 then do
     err_msg = 'G0 build requires CREXX_ENABLE_JIT=OFF, ENABLE_PARSER_MODE=OFF, ENABLE_LLAMA=OFF'
     return 1
   end
@@ -386,6 +393,40 @@ copy_g0_members: procedure = .int
   end
   return 0
 
+/* The driver's working directory also holds linker controls and other
+ * scratch files. Publish only its declared outputs, then validate the
+ * complete staged tree with the same strict inventory used on replay. */
+stage_generation: procedure = .int
+  arg src = .string, dst = .string, expose keys = .string[], expose shas = .string[], ,
+      expose units = .int, expose err = .string
+  files = .string[]
+  links = .string[]
+  if qa_common..list_tree_files(src, files, links) <> 0 | links[0] <> 0 then do
+    err = 'unreadable or symlinked generation ' || src
+    return 1
+  end
+  i = .int
+  rel = ''
+  do i = 1 to files[0]
+    rel = files[i]
+    if rel \== 'generated/lludata.crexx' & left(rel, 8) \== 'modules/' & ,
+       (left(rel, 9) \== 'products/' | right(rel, 6) \== '.rxbin') then iterate
+    if qa_common..copy_file_excl(qa_common..join_path(src, rel), qa_common..join_path(dst, rel)) <> 0 then do
+      err = 'failed staging generation member ' || rel
+      return 1
+    end
+  end
+  return inspect_gn_prefix(dst, keys, shas, units, err)
+
+/* Keep timing and phase progress in the log. Only ordered result markers
+ * participate in the generation and consumer checks below. */
+is_generation_evidence: procedure = .int
+  arg line = .string
+  return (pos('LEVEL_B_GENERATION_PROBE|', line) = 1 | pos('LEVEL_B_GENERATION_G1_SMOKE|', line) = 1 | ,
+          pos('LEVEL_B_GENERATION_EQUAL|', line) = 1 | pos('LEVEL_B_GENERATION_CONSUMER|', line) = 1 | ,
+          pos('LEVEL_B_GENERATION_PACKAGE|', line) = 1 | pos('LEVEL_B_GENERATION_REUSE|', line) = 1 | ,
+          pos('LEVEL_B_GENERATION|PASS|', line) = 1 | pos('LEVEL_B_GENERATION|FAIL|', line) = 1)
+
 run_generation_driver: procedure = .int
   arg repo_root = .string, g0_dir = .string, work_dir = .string, opt_lvl = .int, ,
       is_win = .int, has_rxtvm = .int, expose extra_args = .string[], ,
@@ -405,7 +446,9 @@ run_generation_driver: procedure = .int
   dargs[5] = '-a'
   dargs[6] = '--root'; dargs[7] = repo_root
   dargs[8] = '--build'; dargs[9] = g0_dir
-  dargs[10] = '--work'; dargs[11] = work_dir
+  /* The driver owns its work tree and can recreate it. Never pass it the
+   * parent of the staged seed, and give package runs a fresh directory. */
+  dargs[10] = '--work'; dargs[11] = qa_common..join_path(work_dir, 'driver')
   dargs[12] = '--opt-level'; dargs[13] = opt_lvl || ''
   dargs[14] = '--vm'; dargs[15] = bvm
   ac = 15
@@ -424,7 +467,7 @@ run_generation_driver: procedure = .int
   do i = 1 to out_lines[0]
     ln = strip(changestr('0d'x, out_lines[i], ''), 'T')
     say ln
-    if left(ln, 18) == 'LEVEL_B_GENERATION' then call arrayappend ev_lines, ln
+    if is_generation_evidence(ln) = 1 then call arrayappend ev_lines, ln
   end
   if rc <> 0 then do
     err_msg = 'generation driver exited with rc=' || rc || ': ' || strip(serr)
@@ -442,7 +485,7 @@ verify_evidence_sequence: procedure = .int
   tvm_n = 'rxtvm' || ext
 
   if mode == 'G0' then do
-    if ev_lines[0] <> 2 | left(ev_lines[1], 40) \== 'LEVEL_B_GENERATION_PROBE|library/time|OK' | ,
+    if ev_lines[0] <> 2 | pos('LEVEL_B_GENERATION_PROBE|library/time|OK|seconds=', ev_lines[1]) <> 1 | ,
        ev_lines[2] \== 'LEVEL_B_GENERATION_PROBE|PASS' then do
       err_msg = 'unexpected G0 probe evidence sequence'
       return 1
@@ -604,6 +647,8 @@ run_generation_cli: procedure = .int
   stg_out = qa_common..join_path(work_dir, 'out')
   stg_g1 = qa_common..join_path(work_dir, 'G1')
   stg_g2 = qa_common..join_path(work_dir, 'G2')
+  built_g1 = qa_common..join_path(work_dir, 'driver/G1')
+  built_g2 = qa_common..join_path(work_dir, 'driver/G2')
   canon_j = ''; units = 0; ignored_rm = 0; check_id = ''
 
   if stage == 'G0' then do
@@ -702,7 +747,7 @@ run_generation_cli: procedure = .int
       extra[1] = '--package=G1'; extra[2] = '--reuse-g1=' || reuse_dir
       if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
          verify_evidence_sequence('G1_REUSE', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
-         inspect_gn_prefix(stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
+         stage_generation(reuse_dir, stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
          files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
         ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
         call qa_common..write_stderr 'generation failed: G1 replay verification failed: ' || err
@@ -722,7 +767,7 @@ run_generation_cli: procedure = .int
     call arraydrop extra
     extra[1] = '--package=G1'
     if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
-       inspect_gn_prefix(stg_g1, out_keys, out_shas, units, err) <> 0 | ,
+       stage_generation(built_g1, stg_g1, out_keys, out_shas, units, err) <> 0 | ,
        verify_evidence_sequence('G1_BUILD', is_win, opt_lvl, out_keys[0], ev, err) <> 0 then do
       ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
       call qa_common..write_stderr 'generation failed: ' || err
@@ -764,7 +809,7 @@ run_generation_cli: procedure = .int
       extra[1] = '--package=G2'; extra[2] = '--reuse-g2=' || reuse_dir
       if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
          verify_evidence_sequence('G2_REUSE', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
-         inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+         stage_generation(reuse_dir, stg_g2, out_keys, out_shas, units, err) <> 0 | ,
          files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
         ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
         call qa_common..write_stderr 'generation failed: G2 replay failed: ' || err
@@ -784,7 +829,7 @@ run_generation_cli: procedure = .int
     call arraydrop extra
     extra[1] = '--package=G2'; extra[2] = '--reuse-g1=' || g1_dir
     if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
-       inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+       stage_generation(built_g2, stg_g2, out_keys, out_shas, units, err) <> 0 | ,
        verify_evidence_sequence('G2_STAGED', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
        files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
       ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
@@ -806,8 +851,8 @@ run_generation_cli: procedure = .int
   /* Fresh two-generation G1 + G2 run */
   call arraydrop extra
   if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
-     inspect_gn_prefix(stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
-     inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+     stage_generation(built_g1, stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
+     stage_generation(built_g2, stg_g2, out_keys, out_shas, units, err) <> 0 | ,
      verify_evidence_sequence('G2_FRESH', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
      files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
     ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)

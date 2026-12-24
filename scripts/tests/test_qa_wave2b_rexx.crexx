@@ -280,6 +280,56 @@ test_publication_and_recovery: procedure = .int
   end
   return 0
 
+test_generation_driver: procedure = .int
+  arg work_dir = .string
+  err = ''
+  cache = qa_common..join_path(work_dir, 'CMakeCache.txt')
+  nl = '0d0a'x
+  flags = 'CMAKE_BUILD_TYPE:STRING=Release' || nl || 'ENABLE_LLAMA:BOOL=OFF' || nl || 'ENABLE_PARSER_MODE:BOOL=OFF' || nl
+  cases = .string[]
+  cases[1] = 'CREXX_ENABLE_JIT:STRING=OFF'
+  cases[2] = 'CREXX_ENABLE_JIT:BOOL=OFF'
+  cases[3] = 'CREXX_ENABLE_JIT:STRING=AUTO'
+  cases[4] = 'CREXX_ENABLE_JIT:BOOL=ON'
+  cases[5] = '//CREXX_ENABLE_JIT:STRING=OFF'
+  cases[6] = 'CREXX_ENABLE_JIT:STRING=OFFLINE'
+  i = .int
+  do i = 1 to cases[0]
+    if qa_common..write_text_file(cache, flags || cases[i] || nl) <> 0 then return fail_msg('write G0 cache')
+    accepted = (qa_generations..check_g0_cmake_cache(work_dir, err) = 0)
+    if accepted <> (i <= 2) then return fail_msg('G0 cache admission: ' || cases[i] || ' ' || err)
+  end
+  if qa_generations..is_generation_evidence('LEVEL_B_GENERATION|G1|library|time|compile|start') <> 0 | ,
+     qa_generations..is_generation_evidence('LEVEL_B_GENERATION_SUMMARY|G1|library|compile|seconds=1') <> 0 | ,
+     qa_generations..is_generation_evidence('LEVEL_B_GENERATION_PROBE|library/time|OK|seconds=1') <> 1 | ,
+     qa_generations..is_generation_evidence('LEVEL_B_GENERATION|FAIL|consumer') <> 1 | ,
+     qa_generations..is_generation_evidence('LEVEL_B_GENERATION|PASS|files=410') <> 1 then do
+    return fail_msg('GEN-01 timing and evidence markers')
+  end
+
+  /* Model the smallest accepted image set, including driver-only controls. */
+  src = qa_common..join_path(work_dir, 'driver/G1')
+  dst = qa_common..join_path(work_dir, 'staged')
+  products = 'library rxfnsl rxfnsl-rxas rxfnsl-analysis rxfnsl-rxas-assemble rxlang llrxc-b llrxas llrxlink'
+  do i = 1 to words(products)
+    if qa_common..write_text_file(src || '/products/' || word(products, i) || '.rxbin', 'cReXx008') <> 0 then return fail_msg('write G1 product')
+  end
+  if qa_common..write_text_file(src || '/products/library.ctl', 'INPUT') <> 0 | ,
+     qa_common..write_text_file(src || '/generated/lludata.crexx', 'options levelb') <> 0 then return fail_msg('write G1 support')
+  stem = ''
+  do i = 1 to 200
+    stem = src || '/modules/library/unit' || i
+    if qa_common..write_text_file(stem || '.rxas', 'ret') <> 0 | ,
+       qa_common..write_text_file(stem || '.rxbin', 'cReXx008') <> 0 then return fail_msg('write G1 module')
+  end
+  keys = .string[]; shas = .string[]; units = 0
+  if qa_generations..stage_generation(src, dst, keys, shas, units, err) <> 0 | units <> 200 | keys[0] <> 410 | ,
+     rxfs..pathkind(dst || '/products/library.ctl') <> 0 then return fail_msg('stage nested generation: ' || err)
+  if qa_common..mkdir_p(dst || '/modules/another') <> 0 | ,
+     rxfs..rename(dst || '/modules/library/unit1.rxbin', dst || '/modules/another/unit1.rxbin') <> 0 then return fail_msg('move G1 module')
+  if qa_generations..inspect_gn_prefix(dst, keys, shas, units, err) = 0 then return fail_msg('accepted cross-component pairing')
+  return 0
+
 test_books_and_generations: procedure = .int
   arg repo_root = .string, work_dir = .string
   err = ''
@@ -317,6 +367,7 @@ test_books_and_generations: procedure = .int
   end
 
   /* 3c. GEN-01 generation input selection & canonical generation.json identity */
+  if test_generation_driver(work_dir) <> 0 then return 1
   if qa_generation_inputs..is_selected_gen_input('scripts/qa_generations.crexx') <> 1 | ,
      qa_generation_inputs..is_selected_gen_input('langtools/compilers/levelc/driver.crexx') <> 0 then do
     return fail_msg('qa_generation_inputs..is_selected_gen_input boundary mismatch')
