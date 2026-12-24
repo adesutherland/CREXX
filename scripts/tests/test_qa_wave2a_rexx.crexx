@@ -131,6 +131,20 @@ main: procedure = .int
     end
   end
 
+  /* Mixed pushes report the sorted set after separator normalization. */
+  mixed = .string[]
+  mixed[1] = 'lib\plugins\appleevents\provider.c'
+  mixed[2] = 'docs/QA.md'
+  mixed[3] = '  '
+  mixed[4] = 'lib/plugins/appleevents/provider.c'
+  mixed[5] = ' docs/QA.md '
+  call ci_matrix..plan_risk_selection repo_phys, mixed, 'base', 'push', 'refs/heads/develop', 1, 0, ,
+    sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+  if pos('"changedFileCount":2,"changedFiles":["docs/QA.md","lib/plugins/appleevents/provider.c"]', p_json) = 0 | ,
+     sel_cores[0] <> 5 | r_docs <> 1 | r_ownasan <> 1 | r_llama <> 0 | r_opt <> 0 then do
+    return fail_cleanup(tmp_phys, work, 'ci_matrix mixed push mismatch: ' || p_json)
+  end
+
   /* Hard-invalidator ABI edit on develop push selects all 5 hosts + llama + docs + optimizer-parity */
   hard_files = .string[]; hard_files[1] = 'binutils/include/rxbin.h'
   call ci_matrix..plan_risk_selection repo_phys, hard_files, 'base', 'push', 'refs/heads/develop', 1, 0, ,

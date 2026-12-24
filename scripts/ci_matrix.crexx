@@ -155,10 +155,8 @@ detect_changed_files: procedure
         seg = strip(substr(explicit_csv, cur, cm - cur))
         cur = cm + 1
       end
-      seg = qa_common..to_slash(seg)
-      if seg \== '' then call add_unique_str seg, out_files
+      if seg \== '' then call arrayappend out_files, seg
     end
-    call qa_common..sort_strings out_files
     return
   end
 
@@ -201,14 +199,7 @@ detect_changed_files: procedure
   gargs[5] = '--name-only'; gargs[6] = '-z'; gargs[7] = from_ref; gargs[8] = res_head; gargs[9] = '--'
   gout = ''; gerr = ''
   if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then return
-  raw_items = .string[]
-  call qa_common..split_nul gout, raw_items
-  i = .int
-  do i = 1 to raw_items[0]
-    seg = qa_common..to_slash(strip(raw_items[i]))
-    if seg \== '' then call add_unique_str seg, out_files
-  end
-  call qa_common..sort_strings out_files
+  call qa_common..split_nul gout, out_files
   return
 
 
@@ -225,18 +216,25 @@ plan_risk_selection: procedure
   call arraydrop skipped_cores
   call arraydrop categories
 
+  /* Git, explicit lists and callers share one normalization pass. Sort
+   * before deduplication so a promotion never scans every earlier path. */
+  sorted_files = .string[]
   norm_files = .string[]
   i = .int
   f = ''
   cat = ''
   do i = 1 to raw_files[0]
     f = qa_common..to_slash(strip(raw_files[i]))
-    if f \== '' then call add_unique_str f, norm_files
+    if f \== '' then call arrayappend sorted_files, f
   end
-  call qa_common..sort_strings norm_files
-
-  do i = 1 to norm_files[0]
-    cat = classify_risk_file(norm_files[i])
+  call qa_common..sort_strings sorted_files
+  previous = ''
+  do i = 1 to sorted_files[0]
+    f = sorted_files[i]
+    if f == previous then iterate
+    previous = f
+    call arrayappend norm_files, f
+    cat = classify_risk_file(f)
     if cat \== '' then call add_unique_str cat, categories
   end
   call qa_common..sort_strings categories
