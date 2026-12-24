@@ -1,0 +1,55 @@
+.globals=1
+g0 .expose=fault.arithmetic_result
+
+driver() .locals=5 .expose=fault.driver
+    .meta "fault.driver"="b" ".int" driver() "kind=.int"
+    load g0,-29
+    load r1,1
+    load r2,0
+again:
+    call2 r3,bridge(),a1,r1
+    iadd r2,r2,r3
+    inc r1
+    blt again,r1,5
+    ret r2
+
+bridge() .locals=2
+    call2 r1,leaf(),a1,a2
+    iadd r0,r1,1
+    ret r0
+
+leaf() .locals=4
+    /* Complete one iteration before triggering either catchable fault. */
+    blt normal,a2,2
+    beq range_check,a1,1
+    beq overflow,a1,2
+    beq primitive,a1,3
+normal:
+    imult r1,a2,3
+    iadd r0,r1,1
+    ret r0
+range_check:
+    ichkrng a2,0,1
+    ret -1
+overflow:
+    load r1,9223372036854775807
+    iadd g0,r1,1
+    ret g0
+primitive:
+    /* An invalid primitive index is terminal even under the outer policy. */
+    null r2
+    attrgeti r0,1,r2
+    ret r0
+
+state() .locals=1 .expose=fault.state
+    .meta "fault.state"="b" ".int" state() ""
+    ret g0
+
+/* No call, procedure-value load, dispatch or initializer reaches this owner.
+ * Its trap cannot make the outer branch handler resume inside the AOT leaf. */
+unused_policy() .locals=1
+    sigtrap skip(),"OUT_OF_RANGE"
+    ret 0
+
+skip() .locals=1
+    ret "__rxsignal_skip"

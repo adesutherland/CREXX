@@ -1,0 +1,509 @@
+/* Common v1 source syntax. Each declaration ends at its physical LF record.
+ * Fixed fields are recognized here. References, shape-specific labels,
+ * ranges, constraints and cross-record semantics belong to the Rexx builders. */
+namespace diagram_grammar
+
+end_of_line: token
+comment_word: token
+text_word: token
+ascii_id: token
+color: token
+version_one: token
+positive_short: token
+positive_long: token
+unsigned_short: token
+unsigned_long: token
+negative_short: token
+negative_long: token
+message_pair: token
+message_chain: token
+decimal: token
+
+diagram: token
+graph: token
+object: token
+sequence: token
+uml: token
+theme: token
+paint: token
+routing: token
+square: token
+rounded: token
+flowing: token
+compact: token
+adaptive: token
+node: token
+container: token
+inside: token
+edge: token
+port: token
+trunk: token
+head: token
+none: token
+filled: token
+open: token
+place: token
+pin: token
+above: token
+participant: token
+activations: token
+on: token
+call: token
+reply: token
+class: token
+layout: token
+auto: token
+attribute: token
+operation: token
+association: token
+generalization: token
+component: token
+interface: token
+usage: token
+realization: token
+caption_offset: token
+composite_structure: token
+structure: token
+part: token
+connector: token
+deployment: token
+device: token
+environment: token
+deployed: token
+communication: token
+package: token
+import: token
+access: token
+profile: token
+stereotype: token
+metaclass: token
+tag: token
+apply: token
+extension: token
+north: token
+east: token
+south: token
+west: token
+side_percent: token
+use_case: token
+system: token
+actor: token
+include: token
+extend: token
+activity: token
+initial: token
+action: token
+decision: token
+merge: token
+final: token
+flow: token
+route: token
+straight: token
+elbow: token
+curved: token
+horizontal: token
+vertical: token
+state_machine: token
+state: token
+transition: token
+link: token
+message: token
+interaction_overview: token
+interaction: token
+timing: token
+axis: token
+lifeline: token
+level: token
+change: token
+
+org_chart: token
+gantt: token
+strategy: token
+archimate: token
+lane: token
+role: token
+reports_to: token
+advises: token
+task: token
+milestone: token
+depends: token
+template: token
+title: token
+item: token
+option: token
+plot: token
+threshold: token
+element: token
+relationship: token
+view: token
+show: token
+date_iso: token
+c4_context: token
+c4_container: token
+c4_component: token
+c4_code: token
+c4_landscape: token
+c4_dynamic: token
+c4_deployment: token
+person: token
+external_system: token
+data_store: token
+description: token
+technology: token
+chart: token
+pie: token
+bar: token
+line: token
+unit: token
+datum: token
+focus_container: token
+focus_component: token
+code_element: token
+host: token
+logical_container: token
+logical_system: token
+instance: token
+
+scan: lexer input utf8
+  space: charset = unicode.White_Space except U+000A
+  visible: charset = scalar except unicode.White_Space
+  digit: charset = '0' to '9'
+  nonzero: charset = '1' to '9'
+  hex: charset = digit | 'A' to 'F' | 'a' to 'f'
+  id_character: charset = 'A' to 'Z' | 'a' to 'z' | digit | '_' | '-'
+  positive: pattern = nonzero digit*
+
+  newline.lex: rule = U+000A then emit end_of_line
+  spaces.lex: rule = space+ then skip
+  comment.lex: rule = '//' visible* then emit comment_word
+  color.lex: rule = '#' hex{6} then emit color
+  version.lex: rule = '1' then emit version_one
+  pos_short.lex: rule = nonzero digit{0,3} then emit positive_short
+  pos_long.lex: rule = positive then emit positive_long
+  unsigned.lex: rule = digit{1,4} then emit unsigned_short
+  unsigned_long.lex: rule = digit+ then emit unsigned_long
+  neg_short.lex: rule = '-' digit{1,4} then emit negative_short
+  neg_long.lex: rule = '-' digit+ then emit negative_long
+  pair.lex: rule = positive '.' positive then emit message_pair
+  chain.lex: rule = positive ('.' positive){2,} then emit message_chain
+  decimal.lex: rule = ('+' | '-')? (digit+ ('.' digit*)? | '.' digit+) then emit decimal
+
+  diagram.lex: rule = 'diagram' then emit diagram
+  graph.lex: rule = 'graph' then emit graph
+  object.lex: rule = 'object' then emit object
+  sequence.lex: rule = 'sequence' then emit sequence
+  uml.lex: rule = 'uml' then emit uml
+  theme.lex: rule = 'theme' then emit theme
+  paint.lex: rule = 'paint' then emit paint
+  routing.lex: rule = 'routing' then emit routing
+  square.lex: rule = 'square' then emit square
+  rounded.lex: rule = 'rounded' then emit rounded
+  flowing.lex: rule = 'flowing' then emit flowing
+  compact.lex: rule = 'compact' then emit compact
+  adaptive.lex: rule = 'adaptive' then emit adaptive
+  node.lex: rule = 'node' then emit node
+  container.lex: rule = 'container' then emit container
+  inside.lex: rule = 'inside' then emit inside
+  edge.lex: rule = 'edge' then emit edge
+  port.lex: rule = 'port' then emit port
+  trunk.lex: rule = 'trunk' then emit trunk
+  head.lex: rule = 'head' then emit head
+  none.lex: rule = 'none' then emit none
+  filled.lex: rule = 'filled' then emit filled
+  open.lex: rule = 'open' then emit open
+  place.lex: rule = 'place' then emit place
+  pin.lex: rule = 'pin' then emit pin
+  above.lex: rule = 'above' then emit above
+  participant.lex: rule = 'participant' then emit participant
+  activations.lex: rule = 'activations' then emit activations
+  on.lex: rule = 'on' then emit on
+  call.lex: rule = 'call' then emit call
+  reply.lex: rule = 'reply' then emit reply
+  class.lex: rule = 'class' then emit class
+  layout.lex: rule = 'layout' then emit layout
+  auto.lex: rule = 'auto' then emit auto
+  attribute.lex: rule = 'attribute' then emit attribute
+  operation.lex: rule = 'operation' then emit operation
+  association.lex: rule = 'association' then emit association
+  generalization.lex: rule = 'generalization' then emit generalization
+  component.lex: rule = 'component' then emit component
+  interface.lex: rule = 'interface' then emit interface
+  usage.lex: rule = 'usage' then emit usage
+  realization.lex: rule = 'realization' then emit realization
+  caption_offset.lex: rule = 'caption-offset' then emit caption_offset
+  composite_structure.lex: rule = 'composite-structure' then emit composite_structure
+  structure.lex: rule = 'structure' then emit structure
+  part.lex: rule = 'part' then emit part
+  connector.lex: rule = 'connector' then emit connector
+  deployment.lex: rule = 'deployment' then emit deployment
+  device.lex: rule = 'device' then emit device
+  environment.lex: rule = 'environment' then emit environment
+  deployed.lex: rule = 'deployed' then emit deployed
+  communication.lex: rule = 'communication' then emit communication
+  package.lex: rule = 'package' then emit package
+  import.lex: rule = 'import' then emit import
+  access.lex: rule = 'access' then emit access
+  profile.lex: rule = 'profile' then emit profile
+  stereotype.lex: rule = 'stereotype' then emit stereotype
+  metaclass.lex: rule = 'metaclass' then emit metaclass
+  tag.lex: rule = 'tag' then emit tag
+  apply.lex: rule = 'apply' then emit apply
+  extension.lex: rule = 'extension' then emit extension
+  north.lex: rule = 'north' then emit north
+  east.lex: rule = 'east' then emit east
+  south.lex: rule = 'south' then emit south
+  west.lex: rule = 'west' then emit west
+  side_percent.lex: rule = ('north' | 'east' | 'south' | 'west') '@' nonzero digit? then emit side_percent
+  use_case.lex: rule = 'use-case' then emit use_case
+  system.lex: rule = 'system' then emit system
+  actor.lex: rule = 'actor' then emit actor
+  include.lex: rule = 'include' then emit include
+  extend.lex: rule = 'extend' then emit extend
+  activity.lex: rule = 'activity' then emit activity
+  initial.lex: rule = 'initial' then emit initial
+  action.lex: rule = 'action' then emit action
+  decision.lex: rule = 'decision' then emit decision
+  merge.lex: rule = 'merge' then emit merge
+  final.lex: rule = 'final' then emit final
+  flow.lex: rule = 'flow' then emit flow
+  route.lex: rule = 'route' then emit route
+  straight.lex: rule = 'straight' then emit straight
+  elbow.lex: rule = 'elbow' then emit elbow
+  curved.lex: rule = 'curved' then emit curved
+  horizontal.lex: rule = 'horizontal' then emit horizontal
+  vertical.lex: rule = 'vertical' then emit vertical
+  state_machine.lex: rule = 'state-machine' then emit state_machine
+  state.lex: rule = 'state' then emit state
+  transition.lex: rule = 'transition' then emit transition
+  link.lex: rule = 'link' then emit link
+  message.lex: rule = 'message' then emit message
+  interaction_overview.lex: rule = 'interaction-overview' then emit interaction_overview
+  interaction.lex: rule = 'interaction' then emit interaction
+  timing.lex: rule = 'timing' then emit timing
+  axis.lex: rule = 'axis' then emit axis
+  lifeline.lex: rule = 'lifeline' then emit lifeline
+  level.lex: rule = 'level' then emit level
+  change.lex: rule = 'change' then emit change
+
+  date_iso.lex: rule = digit{4} '-' digit{2} '-' digit{2} then emit date_iso
+  org_chart.lex: rule = 'org-chart' then emit org_chart
+  gantt.lex: rule = 'gantt' then emit gantt
+  strategy.lex: rule = 'strategy' then emit strategy
+  archimate.lex: rule = 'archimate' then emit archimate
+  lane.lex: rule = 'lane' then emit lane
+  role.lex: rule = 'role' then emit role
+  reports_to.lex: rule = 'reports-to' then emit reports_to
+  advises.lex: rule = 'advises' then emit advises
+  task.lex: rule = 'task' then emit task
+  milestone.lex: rule = 'milestone' then emit milestone
+  depends.lex: rule = 'depends' then emit depends
+  template.lex: rule = 'template' then emit template
+  title.lex: rule = 'title' then emit title
+  item.lex: rule = 'item' then emit item
+  option.lex: rule = 'option' then emit option
+  plot.lex: rule = 'plot' then emit plot
+  threshold.lex: rule = 'threshold' then emit threshold
+  element.lex: rule = 'element' then emit element
+  relationship.lex: rule = 'relationship' then emit relationship
+  view.lex: rule = 'view' then emit view
+  show.lex: rule = 'show' then emit show
+  c4_context.lex: rule = 'c4-context' then emit c4_context
+  c4_container.lex: rule = 'c4-container' then emit c4_container
+  c4_component.lex: rule = 'c4-component' then emit c4_component
+  c4_code.lex: rule = 'c4-code' then emit c4_code
+  c4_landscape.lex: rule = 'c4-landscape' then emit c4_landscape
+  c4_dynamic.lex: rule = 'c4-dynamic' then emit c4_dynamic
+  c4_deployment.lex: rule = 'c4-deployment' then emit c4_deployment
+  person.lex: rule = 'person' then emit person
+  external_system.lex: rule = 'external-system' then emit external_system
+  data_store.lex: rule = 'data-store' then emit data_store
+  description.lex: rule = 'description' then emit description
+  technology.lex: rule = 'technology' then emit technology
+  chart.lex: rule = 'chart' then emit chart
+  pie.lex: rule = 'pie' then emit pie
+  bar.lex: rule = 'bar' then emit bar
+  line.lex: rule = 'line' then emit line
+  unit.lex: rule = 'unit' then emit unit
+  datum.lex: rule = 'datum' then emit datum
+  focus_container.lex: rule = 'focus-container' then emit focus_container
+  focus_component.lex: rule = 'focus-component' then emit focus_component
+  code_element.lex: rule = 'code-element' then emit code_element
+  host.lex: rule = 'host' then emit host
+  logical_container.lex: rule = 'logical-container' then emit logical_container
+  logical_system.lex: rule = 'logical-system' then emit logical_system
+  instance.lex: rule = 'instance' then emit instance
+
+  id.lex: rule = id_character+ then emit ascii_id
+  text.lex: rule = visible+ then emit text_word
+
+parse: parser start document backend ll1
+  document: rule = trivia (diagram version canonical | sequence version sequence_body | uml version uml_body)
+  version: rule = version_one
+  canonical: rule = (graph | object)? graph_body | sequence sequence_body | uml_body
+    | chart chart_body
+    | org_chart org_body | gantt gantt_body | strategy strategy_body | archimate archimate_body
+    | c4_context c4_context_body | c4_container c4_container_body | c4_component c4_component_body
+    | c4_code c4_code_body | c4_landscape c4_landscape_body | c4_dynamic c4_dynamic_body
+    | c4_deployment c4_deployment_body
+  uml_body: rule = class class_body | component component_body | composite_structure composite_body
+    | deployment deployment_body | package package_body | profile profile_body | use_case use_case_body
+    | activity activity_body | state_machine state_machine_body | communication communication_body
+    | interaction_overview interaction_body | timing timing_body
+  trivia: rule = (end_of_line | comment_word label? end_of_line)*
+
+  graph_body: rule = end_of_line trivia (graph_statement end_of_line trivia)*
+  graph_statement: rule = theme word paint_color paint_color paint_color paint_color paint_color
+    | paint word word paint_color paint_color
+    | routing connector_style connector_spacing | node word word word label | container word number label
+    | chart identifier word
+    | inside word word | edge word word word word word word? | head word arrowhead
+    | port word word side number | trunk word word word word*
+    | place word number number | pin word number number | above word word word number
+  connector_style: rule = square | rounded | flowing
+  connector_spacing: rule = compact | adaptive
+  arrowhead: rule = filled | open | none
+
+  chart_body: rule = end_of_line trivia chart identifier chart_type label end_of_line trivia
+    unit label end_of_line trivia (datum identifier number label end_of_line trivia)+
+  chart_type: rule = pie | bar | line
+
+  sequence_body: rule = end_of_line trivia (sequence_statement end_of_line trivia)*
+  sequence_statement: rule = participant word label | activations on | (call | reply) word word word label
+
+  class_body: rule = end_of_line trivia (layout auto end_of_line trivia (class_auto end_of_line trivia)*
+    | (class_positioned end_of_line trivia)*)
+  class_positioned: rule = class positioned | class_member | (association | generalization) explicit_relation
+  class_auto: rule = class identifier label | class_member | (association | generalization) relation
+  class_member: rule = (attribute | operation) identifier label
+  component_body: rule = end_of_line trivia (component_statement end_of_line trivia)*
+  component_statement: rule = (component | interface) positioned
+    | (usage | realization) identifier identifier side identifier component_target_side label?
+    | caption_offset identifier coordinate coordinate
+  composite_body: rule = end_of_line trivia (composite_statement end_of_line trivia)*
+  composite_statement: rule = structure identifier label | part identifier coordinate coordinate identifier label
+    | connector explicit_relation
+  deployment_body: rule = end_of_line trivia (deployment_statement end_of_line trivia)*
+  deployment_statement: rule = (device | environment) positioned | deployed identifier label
+    | communication explicit_relation
+  package_body: rule = end_of_line trivia (package_statement end_of_line trivia)*
+  package_statement: rule = package positioned | (import | access) explicit_relation
+  profile_body: rule = end_of_line trivia (profile_statement end_of_line trivia)*
+  profile_statement: rule = (profile | package | metaclass) positioned
+    | stereotype identifier coordinate coordinate identifier label | tag identifier label
+    | (apply | extension) explicit_relation
+  positioned: rule = identifier coordinate coordinate label
+  explicit_relation: rule = identifier identifier side identifier side label?
+  side: rule = north | east | south | west
+  component_target_side: rule = side | side_percent
+
+  use_case_body: rule = end_of_line trivia (use_case_statement end_of_line trivia)*
+  use_case_statement: rule = system identifier label | (actor | use_case) cell label
+    | (association | include) identifier identifier identifier | extend relation
+  activity_body: rule = end_of_line trivia (automatic_layout end_of_line trivia (lane_statement end_of_line trivia)*
+    | (activity_statement end_of_line trivia)*)
+  automatic_layout: rule = layout auto
+  lane_statement: rule = lane identifier label | inside identifier identifier
+    | (initial | decision | merge | final) identifier | action identifier label
+    | flow relation | route route_modifier
+  activity_statement: rule = control_node | action cell label | flow relation | route route_modifier
+  state_machine_body: rule = end_of_line trivia (state_statement end_of_line trivia)*
+  state_statement: rule = (initial | final) cell | state cell label | transition relation | route route_modifier
+  communication_body: rule = end_of_line trivia (communication_statement end_of_line trivia)*
+  communication_statement: rule = participant cell label | link identifier identifier identifier
+    | message identifier message_number identifier identifier label
+  interaction_body: rule = end_of_line trivia (interaction_statement end_of_line trivia)*
+  interaction_statement: rule = control_node | interaction cell label | flow relation | route route_modifier
+  control_node: rule = (initial | decision | merge | final) cell
+  timing_body: rule = end_of_line trivia (timing_statement end_of_line trivia)*
+  timing_statement: rule = axis identifier unsigned_integer label? | lifeline identifier label
+    | level identifier identifier label | change identifier identifier unsigned_integer identifier
+  cell: rule = identifier unsigned_integer unsigned_integer
+  relation: rule = identifier identifier identifier label?
+  route_modifier: rule = identifier route_style route_axis?
+  route_style: rule = straight | elbow | curved
+  route_axis: rule = horizontal | vertical
+
+  org_body: rule = end_of_line trivia (org_statement end_of_line trivia)*
+  org_statement: rule = role identifier label | (reports_to | advises) identifier identifier identifier
+  gantt_body: rule = end_of_line trivia (gantt_statement end_of_line trivia)*
+  gantt_statement: rule = task identifier calendar_date calendar_date label | milestone identifier calendar_date label
+    | depends identifier identifier identifier
+  calendar_date: rule = date_iso
+  strategy_body: rule = end_of_line trivia (strategy_statement end_of_line trivia)*
+  strategy_statement: rule = template identifier | title label | item identifier identifier label
+    | option identifier identifier identifier label | plot identifier number number label | threshold number
+  archimate_body: rule = end_of_line trivia (archimate_statement end_of_line trivia)*
+  archimate_statement: rule = element identifier identifier label | relationship identifier identifier identifier identifier
+    | view identifier label | show identifier identifier
+
+  c4_context_body: rule = end_of_line trivia (c4_context_statement end_of_line trivia)*
+  c4_context_statement: rule = system positioned | c4_statement
+  c4_container_body: rule = end_of_line trivia (c4_container_statement end_of_line trivia)*
+  c4_container_statement: rule = system identifier label | c4_statement
+  c4_statement: rule = (person | external_system | container | data_store) positioned
+    | c4_annotation | c4_relationship | c4_path
+  c4_component_body: rule = end_of_line trivia (c4_component_statement end_of_line trivia)*
+  c4_component_statement: rule = focus_container identifier label
+    | (component | person | system | external_system | container | data_store) positioned
+    | c4_annotation | c4_relationship | c4_path
+  c4_code_body: rule = end_of_line trivia (c4_code_statement end_of_line trivia)*
+  c4_code_statement: rule = focus_component identifier label
+    | code_element identifier coordinate coordinate identifier label
+    | (component | container | external_system) positioned | c4_annotation | c4_relationship | c4_path
+  c4_landscape_body: rule = end_of_line trivia (c4_landscape_statement end_of_line trivia)*
+  c4_landscape_statement: rule = (person | system | external_system) positioned
+    | description identifier label | c4_relationship | c4_path
+  c4_dynamic_body: rule = end_of_line trivia (c4_dynamic_statement end_of_line trivia)*
+  c4_dynamic_statement: rule = (person | system | external_system | container | data_store | component) positioned
+    | (description | technology) identifier label
+    | interaction identifier unsigned_integer c4_endpoints | c4_path
+  c4_deployment_body: rule = end_of_line trivia (c4_deployment_statement end_of_line trivia)*
+  c4_deployment_statement: rule = (host | logical_container | logical_system) identifier label
+    | instance identifier coordinate coordinate identifier label | c4_annotation | c4_relationship | c4_path
+  c4_annotation: rule = (description | technology) identifier label | inside identifier identifier
+  c4_relationship: rule = relationship identifier c4_endpoints
+  c4_endpoints: rule = identifier c4_attachment identifier c4_attachment label
+  c4_path: rule = caption_offset identifier coordinate coordinate | route route_modifier
+  c4_attachment: rule = side | side_percent
+
+  number: rule = version_one | positive_short | positive_long | unsigned_short | unsigned_long
+    | negative_short | negative_long | decimal | message_pair
+  paint_color: rule = color
+  coordinate: rule = unsigned_integer | negative_short
+  unsigned_integer: rule = version_one | positive_short | unsigned_short
+  message_number: rule = version_one | positive_short | positive_long | message_pair | message_chain
+
+  /* Exact directive spellings can also be used as IDs and words in labels. */
+  label: rule = (identifier | loose_word) word*
+  word: rule = identifier | loose_word
+  loose_word: rule = comment_word | text_word | color | decimal | message_pair | message_chain | side_percent
+  identifier: rule = ascii_id | date_iso | version_one | positive_short | positive_long | unsigned_short | unsigned_long
+    | negative_short | negative_long | keyword
+  keyword: rule = diagram | graph | object | sequence | uml | theme | paint | routing | square | rounded | flowing
+    | compact | adaptive | node | container | inside | edge | port | trunk | head | none | filled | open | place | pin | above
+    | participant | activations | on | call | reply | class | layout | auto | attribute | operation | association
+    | generalization | component | interface | usage | realization | caption_offset | composite_structure | structure | part | connector
+    | deployment | device | environment | deployed | communication | package | import | access | profile
+    | stereotype | metaclass | tag | apply | extension | north | east | south | west | use_case | system | actor
+    | include | extend | activity | initial | action | decision | merge | final | flow | route | straight | elbow | curved
+    | horizontal | vertical | state_machine | state | transition | link | message | interaction_overview | interaction
+    | timing | axis | lifeline | level | change
+    | org_chart | gantt | strategy | archimate | lane | role | reports_to | advises | task | milestone | depends
+    | template | title | item | option | plot | threshold | element | relationship | view | show
+    | c4_context | c4_container | c4_component | c4_code | c4_landscape | c4_dynamic | c4_deployment
+    | person | external_system | data_store | description | technology | focus_container | focus_component
+    | chart | pie | bar | line | unit | datum
+    | code_element | host | logical_container | logical_system | instance
+
+version_error: diagnostic rule version = 'expected version 1; found {found}'
+number_error: diagnostic rule number = 'expected a decimal number; found {found}'
+color_error: diagnostic rule paint_color = 'expected a color in #RRGGBB form; found {found}'
+coordinate_error: diagnostic rule coordinate = 'expected one to four digits with an optional minus sign; found {found}'
+unsigned_error: diagnostic rule unsigned_integer = 'expected one to four unsigned decimal digits; found {found}'
+message_number_error: diagnostic rule message_number = 'expected positive decimal integers separated by dots; found {found}'
+identifier_error: diagnostic rule identifier = 'expected an ID using ASCII letters, digits, hyphens or underscores; found {found}'
+component_target_side_error: diagnostic rule component_target_side = 'expected a side or side@percent with a percentage from 1 to 99; found {found}'
+c4_attachment_error: diagnostic rule c4_attachment = 'expected a side or side@percent with a percentage from 1 to 99; found {found}'
+label_error: diagnostic rule label = 'expected label text; found {found}'
+word_error: diagnostic rule word = 'expected a nonempty field; found {found}'
+date_error: diagnostic rule calendar_date = 'expected calendar date YYYY-MM-DD; found {found}'

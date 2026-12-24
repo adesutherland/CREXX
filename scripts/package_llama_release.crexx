@@ -1,0 +1,283 @@
+/*
+ * Pure Level B Rexx optional llama.rexx release plugin stage, MSVC runtime
+ * check, and combined core+plugin ZIP verifier (`scripts/package-llama-release.cjs`).
+ */
+options levelb
+namespace package_llama_release expose verify_core_for_llama add_plugin_file verify_llama_msvc_runtimes package_llama_plugin
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import llama_package
+
+read_nonempty_lines: procedure = .int
+  arg fpath = .string, expose out_lines = .string[], expose err_msg = .string
+  call arraydrop out_lines
+  err_msg = ''
+  if rxfs..pathkind(fpath) <> 1 then do
+    err_msg = 'Missing inventory file: ' || fpath
+    return 1
+  end
+  raw_lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(fpath), raw_lines
+  i = .int
+  do i = 1 to raw_lines[0]
+    if raw_lines[i] \== '' then call arrayappend out_lines, raw_lines[i]
+  end
+  return 0
+
+verify_core_for_llama: procedure = .int
+  arg base_dir = .string, commit = .string, platform = .string, toolchain = .string, ,
+      expose out_doc = .rxjson..jsondocument, expose out_files = .string[], expose err_msg = .string
+  call arraydrop out_files
+  err_msg = ''
+  fshas = .string[]
+  if llama_package..verify_package_manifest(base_dir, 'core-package.json', out_doc, out_files, fshas, err_msg) <> 0 then return 1
+  if out_doc.get('component') \== 'core' then do; err_msg = 'Core identity mismatch: component'; return 1; end
+  if out_doc.get('commit') \== commit then do; err_msg = 'Core identity mismatch: commit'; return 1; end
+  if out_doc.get('platform') \== platform then do; err_msg = 'Core identity mismatch: platform'; return 1; end
+  if out_doc.get('toolchain') \== toolchain then do; err_msg = 'Core identity mismatch: toolchain'; return 1; end
+  if out_doc.node_type(out_doc.find('llama_enabled')) \== 'boolean' | out_doc.node_get(out_doc.find('llama_enabled')) \== 'false' then do
+    err_msg = 'Core identity mismatch: llama_enabled'
+    return 1
+  end
+  return 0
+
+add_plugin_file: procedure = .int
+  arg source_file = .string, rel_name = .string, plugin_dir = .string, base_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if llama_package..check_safe_local_path(rel_name, err_msg) <> 0 then return 1
+  dest_f = qa_common..join_path(plugin_dir, rel_name)
+  base_f = qa_common..join_path(base_dir, rel_name)
+  if rxfs..pathkind(base_f) <> 0 then do
+    if release_archive..digest(base_f) \== release_archive..digest(source_file) then do
+      err_msg = 'Plugin would replace a qualified core file: ' || rel_name
+      return 1
+    end
+    return 0
+  end
+  ltarget = ''
+  if rxfs..pathkind(source_file) = -1 then do
+    ltarget = qa_common..read_symlink(source_file)
+    if llama_package..check_safe_local_path(ltarget, err_msg) <> 0 then return 1
+    if qa_common..mkdir_p(qa_common..dir_name(dest_f)) <> 0 | qa_common..create_symlink(ltarget, dest_f) <> 0 then do
+      err_msg = 'Failed creating plugin symlink ' || rel_name
+      return 1
+    end
+    return 0
+  end
+  if qa_common..copy_file_overwrite(source_file, dest_f) <> 0 then do
+    err_msg = 'Failed staging plugin file ' || rel_name
+    return 1
+  end
+  return 0
+
+verify_llama_msvc_runtimes: procedure = .int
+  arg build_dir = .string, base_dir = .string, expose err_msg = .string
+  err_msg = ''
+  runtimes = .string[]
+  if read_nonempty_lines(qa_common..join_path(build_dir, 'lib/plugins/llama/tests/release-smoke-msvc-runtime-files.txt'), runtimes, err_msg) <> 0 then return 1
+  if runtimes[0] = 0 then do
+    err_msg = 'MSVC runtime inventory is empty'
+    return 1
+  end
+  i = .int; rt = ''; bn = ''; qual = ''; dg = ''
+  do i = 1 to runtimes[0]
+    rt = runtimes[i]
+    bn = qa_common..base_name(rt)
+    qual = qa_common..join_path(qa_common..join_path(base_dir, 'bin'), bn)
+    if rxfs..pathkind(qual) <> 1 | rxfs..pathkind(rt) <> 1 then do
+      err_msg = 'MSVC runtime differs from qualified core: ' || bn
+      return 1
+    end
+    dg = release_archive..digest(rt)
+    if release_archive..digest(qual) \== dg then do
+      err_msg = 'MSVC runtime differs from qualified core: ' || bn
+      return 1
+    end
+    say 'SHARED_RUNTIME: ' || bn || ' ' || dg
+  end
+  return 0
+
+package_llama_plugin: procedure = .int
+  arg core_archive_in = .string, build_in = .string, output_in = .string, commit = .string, ,
+      platform = .string, toolchain = .string, backend = .string, ,
+      stage_only = .int, finalize_only = .int, check_msvc_only = .int, expose err_msg = .string
+  err_msg = ''
+  if backend \== 'cpu' & backend \== 'cuda' & backend \== 'metal' & backend \== 'vulkan' then do
+    err_msg = 'Unsupported llama backend: ' || backend
+    return 1
+  end
+  if (stage_only + finalize_only + check_msvc_only) >= 2 then do
+    err_msg = 'Choose at most one of --stage-only, --finalize-only, --check-msvc-runtime-only'
+    return 1
+  end
+  if llama_package..check_safe_local_path(platform, err_msg) <> 0 then return 1
+
+  core_arch = qa_common..norm_path(rxfs..abspath(core_archive_in))
+  build_dir = qa_common..norm_path(rxfs..abspath(build_in))
+  output_dir = qa_common..norm_path(rxfs..abspath(output_in))
+  name = 'CREXX-' || platform
+
+  if finalize_only = 0 then do
+    if release_archive..extract_zip(core_arch, qa_common..join_path(output_dir, 'base'), err_msg) <> 0 then return 1
+  end
+  base_dir = qa_common..join_path(qa_common..join_path(output_dir, 'base'), name)
+  cdoc = .rxjson..jsondocument('{}'); cfiles = .string[]
+  if verify_core_for_llama(base_dir, commit, platform, toolchain, cdoc, cfiles, err_msg) <> 0 then return 1
+
+  is_win = (left(platform, 8) == 'windows-')
+  helper_rel = 'bin/crexx-provider-package'
+  if is_win = 1 then helper_rel = helper_rel || '.exe'
+  if qa_common..array_contains(cfiles, helper_rel) <> 1 then do
+    err_msg = 'Core package is missing its provider helper: ' || helper_rel
+    return 1
+  end
+
+  if check_msvc_only = 1 then do
+    if toolchain \== 'msvc' then do
+      err_msg = '--check-msvc-runtime-only requires --toolchain msvc'
+      return 1
+    end
+    return verify_llama_msvc_runtimes(build_dir, base_dir, err_msg)
+  end
+
+  plugin_dir = qa_common..join_path(qa_common..join_path(output_dir, 'plugin-stage'), name)
+  ndoc = .rxjson..jsondocument('{}')
+  pfiles = .string[]; bfiles = .string[]
+  i = .int; cargs = .string[]; so = ''; se = ''
+  cmake_bin = release_consumer..resolve_cmake_bin()
+
+  if finalize_only = 0 then do
+    if rxfs..pathkind(plugin_dir) <> 0 then do
+      err_msg = 'Plugin stage already exists: ' || plugin_dir
+      return 1
+    end
+    prov_src = qa_common..join_path(build_dir, 'bin/providers')
+    if llama_package..verify_llama_provider(prov_src, backend, ndoc, err_msg) <> 0 then return 1
+    if release_archive..list_archive_files(prov_src, pfiles, err_msg) <> 0 then return 1
+    do i = 1 to pfiles[0]
+      if add_plugin_file(qa_common..join_path(prov_src, pfiles[i]), 'bin/providers/' || pfiles[i], plugin_dir, base_dir, err_msg) <> 0 then return 1
+    end
+    if add_plugin_file(qa_common..join_path(build_dir, 'bin/rxllama.rxplugin'), 'bin/rxllama.rxplugin', plugin_dir, base_dir, err_msg) <> 0 then return 1
+
+    if is_win = 1 then do
+      if read_nonempty_lines(qa_common..join_path(build_dir, 'lib/plugins/llama/tests/release-smoke-bootstrap-files.txt'), bfiles, err_msg) <> 0 then return 1
+      if bfiles[0] = 0 then do
+        err_msg = 'Empty Windows bootstrap inventory'
+        return 1
+      end
+      do i = 1 to bfiles[0]
+        if qa_common..base_name(bfiles[i]) \== bfiles[i] then do
+          err_msg = 'Non-basename Windows bootstrap entry: ' || bfiles[i]
+          return 1
+        end
+        if add_plugin_file(qa_common..join_path(qa_common..join_path(build_dir, 'bin'), bfiles[i]), 'bin/' || bfiles[i], plugin_dir, base_dir, err_msg) <> 0 then return 1
+      end
+    end
+
+    cargs[1] = '--install'; cargs[2] = build_dir; cargs[3] = '--prefix'; cargs[4] = plugin_dir; cargs[5] = '--component'; cargs[6] = 'llama-docs'
+    if qa_common..run_tool_capture(cmake_bin, cargs, so, se) <> 0 then do
+      err_msg = 'cmake --install llama-docs failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+
+  if stage_only = 1 then do
+    say 'PLUGIN_PAYLOAD: ' || qa_common..to_native_path(plugin_dir)
+    return 0
+  end
+
+  if llama_package..verify_llama_provider(qa_common..join_path(plugin_dir, 'bin/providers'), backend, ndoc, err_msg) <> 0 then return 1
+  if release_archive..list_archive_files(plugin_dir, pfiles, err_msg) <> 0 then return 1
+  do i = 1 to pfiles[0]
+    if rxfs..pathkind(qa_common..join_path(base_dir, pfiles[i])) <> 0 then do
+      err_msg = 'Plugin stage overlaps a core file: ' || pfiles[i]
+      return 1
+    end
+    if length(pfiles[i]) >= 5 & lower(right(pfiles[i], 5)) == '.gguf' then do
+      err_msg = 'Model leaked into plugin archive'
+      return 1
+    end
+  end
+
+  m_names = .string[]; m_shas = .string[]; files_json = ''
+  if release_archive..inventory_map(plugin_dir, 'llama-package.json', m_names, m_shas, err_msg) <> 0 | ,
+     release_archive..inventory_json(plugin_dir, 'llama-package.json', '  ', files_json, err_msg) <> 0 then return 1
+
+  nl = '0a'x
+  id_fields = '  "schema": 1,' || nl || ,
+    '  "component": "llama.rexx",' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(commit) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(platform) || ',' || nl || ,
+    '  "toolchain": ' || qa_plan..json_quote_ecma(toolchain) || ',' || nl || ,
+    '  "backend": ' || qa_plan..json_quote_ecma(backend) || ',' || nl || ,
+    '  "core_archive": ' || qa_plan..json_quote_ecma(qa_common..base_name(core_arch)) || ',' || nl || ,
+    '  "core_archive_sha256": ' || qa_plan..json_quote_ecma(release_archive..digest(core_arch)) || ',' || nl || ,
+    '  "core_binaries_rebuilt": false'
+
+  pkg_json = '{' || nl || id_fields || ',' || nl || '  "files": ' || files_json || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(plugin_dir, 'llama-package.json'), pkg_json) <> 0 then return 1
+
+  zip_p = qa_common..join_path(qa_common..join_path(output_dir, 'assets'), 'llama.rexx-user-test-' || commit || '-' || platform || '-' || backend || '.zip')
+  if release_archive..archive_zip(plugin_dir, zip_p, err_msg) <> 0 then return 1
+
+  combined = qa_common..join_path(output_dir, 'combined')
+  if release_archive..extract_zip(core_arch, combined, err_msg) <> 0 | ,
+     release_archive..extract_zip(zip_p, combined, err_msg) <> 0 then return 1
+
+  prefix = qa_common..join_path(combined, name)
+  if verify_core_for_llama(prefix, commit, platform, toolchain, cdoc, cfiles, err_msg) <> 0 then return 1
+  do i = 1 to m_names[0]
+    if llama_package..checked_package_file(prefix, m_names[i], m_shas[i], err_msg) <> 0 then return 1
+  end
+
+  qa_dir = qa_common..join_path(output_dir, 'qa')
+  if qa_common..mkdir_p(qa_dir) <> 0 then return 1
+  arch_json = '{' || nl || ,
+    '  "name": ' || qa_plan..json_quote_ecma(qa_common..base_name(zip_p)) || ',' || nl || ,
+    '  "bytes": ' || qa_common..file_size(zip_p) || ',' || nl || ,
+    '  "sha256": ' || qa_plan..json_quote_ecma(release_archive..digest(zip_p)) || ',' || nl || ,
+    id_fields || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(qa_dir, 'archive.json'), arch_json) <> 0 then return 1
+
+  say 'PACKAGED: ' || qa_common..to_native_path(zip_p) || ' ' || nl || 'CONSUMER_PAYLOAD: ' || qa_common..to_native_path(prefix)
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  core_a = ''; bld = ''; out_d = ''; com = ''; plat = ''; tc = ''; back = ''
+  st_only = 0; fin_only = 0; msvc_only = 0
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--core-archive' & i < argv[0] then do; core_a = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build' & i < argv[0] then do; bld = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output' & i < argv[0] then do; out_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--commit' & i < argv[0] then do; com = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--platform' & i < argv[0] then do; plat = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--toolchain' & i < argv[0] then do; tc = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--backend' & i < argv[0] then do; back = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--stage-only' then do; st_only = 1; i = i + 1; iterate; end
+    if a == '--finalize-only' then do; fin_only = 1; i = i + 1; iterate; end
+    if a == '--check-msvc-runtime-only' then do; msvc_only = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if core_a == '' then do; call qa_common..write_stderr 'Missing --core-archive'; return 1; end
+  if bld == '' then do; call qa_common..write_stderr 'Missing --build'; return 1; end
+  if out_d == '' then do; call qa_common..write_stderr 'Missing --output'; return 1; end
+  if com == '' then do; call qa_common..write_stderr 'Missing --commit'; return 1; end
+  if plat == '' then do; call qa_common..write_stderr 'Missing --platform'; return 1; end
+  if tc == '' then do; call qa_common..write_stderr 'Missing --toolchain'; return 1; end
+  if back == '' then do; call qa_common..write_stderr 'Missing --backend'; return 1; end
+
+  err = ''
+  if package_llama_plugin(core_a, bld, out_d, com, plat, tc, back, st_only, fin_only, msvc_only, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

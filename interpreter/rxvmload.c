@@ -40,12 +40,19 @@
 #define RXPA_CATALOGUE_UNLOCK() ((void)pthread_mutex_unlock(&rxpa_catalogue_lock))
 #endif
 #include "rxvmintp.h"
+#include "rxvmlinkindex.h"
+#include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
+#include "jit/rxvm_jit_auto.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
 #include "rxvmsock.h"
 #include "rxpa.h"
 #include "rxcrexxcmd.h"
+#include "rxvmparse_bindings.h"
+#include "rxvminvoke.h"
+#include "rxsignature.h"
+#include "../binutils/rxcore_bindings.h"
 
 // RXPA (Plugin Architecture) Support declarations  for this file
 
@@ -59,9 +66,18 @@ char* rxvm_getstring(rxpa_attribute_value attributeValue);
 int rxvm_string_view(rxpa_attribute_value attribute, const char **data, size_t *length);
 int rxvm_object_set_type(rxpa_attribute_value destination, const char *class_name);
 int rxvm_string_set(rxpa_attribute_value destination, const char *data, size_t length);
+static int rxvm_native_declaration(const char *, const char *, size_t, size_t,
+        rxpa_native_declaration_v1 *, const char **, size_t *, size_t *);
+static int rxvm_resource_view(rxpa_attribute_value destination) {
+    char *directory = NULL;
+    int status = rxcrexxcmd_active_resource_snapshot(&directory);
+    if (!status) status = rxvm_string_set(destination, directory, strlen(directory));
+    free(directory);
+    return status;
+}
 static const rxpa_host_services_v1 rxpa_host_services = {
     sizeof(rxpa_host_services_v1), RXPA_HOST_SERVICES_ABI_V1, rxvm_string_view,
-    rxvm_object_set_type, rxvm_string_set
+    rxvm_object_set_type, rxvm_string_set, rxvm_native_declaration, rxvm_resource_view
 };
 void rxvm_setstring(rxpa_attribute_value attributeValue, const char* string);
 void rxvm_setint(rxpa_attribute_value attributeValue, rxinteger int_value);
@@ -85,7 +101,7 @@ rxpa_attribute_value rxvm_getattr(rxpa_attribute_value attributeValue, rxinteger
 rxpa_attribute_value rxvm_insertattr(rxpa_attribute_value attributeValue, rxinteger index);
 void rxvm_removeattr(rxpa_attribute_value attributeValue, rxinteger index);
 void rxvm_swapattrs(rxpa_attribute_value attributeValue, rxinteger index1, rxinteger index2);
-void rxvm_setsayexit(say_exit_func sayExitFunc);
+void rxvm_setsayexit_bytes(say_exit_bytes_func sayExitFunc);
 void rxvm_resetsayexit();
 
 typedef struct rxpa_proc_policy {
@@ -380,11 +396,32 @@ static int rxinimod_common(rxvm_context *context,
                            rxvm_runtime *runtime,
                            unsigned char owns_runtime) {
     if (!context || !runtime) return 0;
+    rxvm_parse_cursor_init();
+    rxvm_invoke_init();
+#if (defined(CREXX_VM_CLASSIC_PROVIDERS) || defined(CREXX_VM_CLASSIC_FULL_PROVIDERS)) && defined(CREXX_VM_STATIC_ONLY)
+    { extern void crexx_cstream_init(void); crexx_cstream_init(); }
+#endif
+#if defined(CREXX_VM_CLASSIC_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
+    { extern void crexx_mainframe_fs_init(void); crexx_mainframe_fs_init(); }
+#endif
+#if defined(CREXX_VM_CLASSIC_FULL_PROVIDERS) && defined(CREXX_VM_STATIC_ONLY)
+    /* Both CLI and RXVML retain these providers from the static archive. The
+       catalogue is immutable process state; provider sessions remain per VM. */
+    { extern void crexx_fs_init(void); extern void crexx_contract_init(void);
+      crexx_fs_init(); crexx_contract_init(); }
+#endif
+#if defined(CREXX_MAINFRAME_ADDRESS) && defined(CREXX_VM_STATIC_ONLY)
+    /* Native startup lacks C constructors. Both CLI and RXVML use this entry;
+       only the immutable RXPA catalogue is process-wide, sessions remain per VM. */
+    { extern void crexx_mainframe_address_init(void); crexx_mainframe_address_init(); }
+#endif
     context->worker.runtime = 0;
     context->worker.memory_worker = 0;
     context->worker.owner_thread_token = 0;
     context->worker.execution_depth = 0u;
     context->worker.state = RXVM_WORKER_UNINITIALIZED;
+    memset(&context->reaper, 0, sizeof(context->reaper));
+    RXVM_REAPER_COUNTDOWN(context) = RXVM_REAPER_RETIREMENT_INTERVAL;
     context->owns_runtime = owns_runtime;
     context->program_generation = 0;
     if (!rxvm_worker_initialize(&context->worker, runtime)) {
@@ -398,6 +435,8 @@ static int rxinimod_common(rxvm_context *context,
 #ifdef CREXX_VM_PROFILING
     context->profile_mode = 0;
     context->profile_output = 0;
+    context->profile_select = 0;
+    context->profile_panel_error = 0;
     context->sequence_count = 0;
     context->sequence_output = 0;
 #endif
@@ -405,12 +444,15 @@ static int rxinimod_common(rxvm_context *context,
     context->provider_location = 0;
     context->autoload_enabled = 1u;
     context->autoloaded_artifacts = 0;
+    context->autoloaded_mod_begin = 0;
+    context->autoloaded_mod_end = 0;
     context->autoloaded_artifact_count = 0u;
     context->autoloaded_artifact_capacity = 0u;
     context->ext_proc = 0;
     context->ext_argc = 0;
     context->ext_args = 0;
     context->ext_ret = 0;
+    context->prepare_only = 0;
     context->interface_factories = 0;
     context->num_interface_factories = 0;
     context->interface_factory_capacity = 0;
@@ -428,16 +470,28 @@ static int rxinimod_common(rxvm_context *context,
     context->interface_factory_registry_dirty = 0;
     context->initializer_depth = 0u;
     context->current_initializer_module = 0;
+    /* Root dispatch reads the entry even when no module has an initializer. */
+    context->initializer_entry_procedure = NULL;
+    context->initializer_entry_depth = 0u;
     context->initialized_module_count = 0u;
     context->active.rxvml_context = 0;
     context->active.rxpa_context = 0;
     context->active.rxpa_pool_head = 0;
     context->active.crexx_command_state = 0;
-    context->active.say_exit = 0;
+    context->active.say_exit_bytes = 0;
+    context->active.output_writer = 0;
+    context->active.output_userdata = 0;
     context->active.pending_interrupts = 0;
     context->active.compatibility_interrupts = 0;
     context->active.external_mailbox_owner = 0;
     context->active.external_mailbox_claim = 0;
+    context->active.callback_signal = 0;
+    context->active.callback_capture = 0;
+    context->active.invocation_boundary = 0;
+    context->active.invocation_fault_sink = 0;
+    context->active.invocation_fault_entry = 0;
+    context->active.callback_diagnostic = 0;
+    context->active.diagnostic_callout = 0;
     rxvmplugin_instance_set_init(&context->plugin_instances);
     context->rxpa_libraries = 0;
     context->rxpa_sessions = 0;
@@ -445,6 +499,12 @@ static int rxinimod_common(rxvm_context *context,
     rxpa_compatibility_context_init(&context->rxpa_compatibility,
                                     context->worker.memory_worker);
     context->channel_context = 0;
+    context->jit_mode = 0u;
+    context->forge_package_count = 0u;
+    memset((void *)context->forge_packages, 0, sizeof(context->forge_packages));
+    memset(context->forge_package_mod_begin, 0, sizeof(context->forge_package_mod_begin));
+    memset(context->forge_package_mod_end, 0, sizeof(context->forge_package_mod_end));
+    context->snapshot_main_proc = 0;
 
     /* Support 128 modules initially - this grows automatically */
     context->module_buffer_size = 128;
@@ -518,10 +578,12 @@ void rxfremod(rxvm_context *context) {
 #ifndef CREXX_VM_NO_SOCKETS
     rxvm_socket_free_registry(context);
 #endif
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     rxcrexxcmd_context_state_free(context);
 #endif
-    context->active.say_exit = 0;
+    context->active.say_exit_bytes = 0;
+    context->active.output_writer = 0;
+    context->active.output_userdata = 0;
 
     /* Free Symbol Search Trees */
     DEBUG("Free Symbol Search Trees\n");
@@ -569,6 +631,7 @@ void rxfremod(rxvm_context *context) {
             (void)rxvm_memory_release(context->modules[j]->execution_image);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_cache_slots);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_caches);
+        rxvm_meta_index_free(context->modules[j]->metadata_index);
         if (context->modules[j]->proc_runtime_lookup)
             (void)rxvm_memory_release(context->modules[j]->proc_runtime_lookup);
         if (context->modules[j]->procedures)
@@ -583,6 +646,8 @@ void rxfremod(rxvm_context *context) {
         free(context->autoloaded_artifacts[j]);
     }
     free(context->autoloaded_artifacts);
+    free(context->autoloaded_mod_begin);
+    free(context->autoloaded_mod_end);
 
     /* Provider instances are context-owned and must die while the worker is
      * idle and its allocator family is still available. */
@@ -617,6 +682,10 @@ void rxfremod(rxvm_context *context) {
     /* Release immutable program storage only after all worker-owned values,
      * references, providers, sessions and native code are unreachable. */
     rxvm_program_generation_release_context(context);
+
+    free(context->reaper.scratch);
+    context->reaper.scratch = NULL;
+    context->reaper.scratch_capacity = 0u;
 
     rxvm_memory_report_if_requested(rxvm_runtime_memory_context(runtime));
 
@@ -696,6 +765,18 @@ static int compare_proc_runtime_lookup_entries(const void *left, const void *rig
     return 0;
 }
 
+/* Only local bytecode entries have a binarySpace during initial construction.
+ * Temporarily sort the existing lookup storage; its offset order is restored
+ * before any lookup or external binding can observe it. */
+static int compare_proc_runtime_starts(const void *left, const void *right) {
+    const proc_runtime *a = ((const proc_runtime_lookup_entry *)left)->runtime;
+    const proc_runtime *b = ((const proc_runtime_lookup_entry *)right)->runtime;
+    int a_owned = a->binarySpace != NULL;
+    int b_owned = b->binarySpace != NULL;
+    if (a_owned != b_owned) return b_owned - a_owned;
+    return (a->start > b->start) - (a->start < b->start);
+}
+
 static int module_runtime_procedure_seen(const proc_runtime_lookup_entry *lookup, size_t count, size_t offset) {
     size_t i;
 
@@ -750,6 +831,7 @@ static void init_module_runtime_procedure(module *mod, proc_runtime *runtime, si
     runtime->frame_free_list_head = 0;
     runtime->frame_free_list = &runtime->frame_free_list_head;
     runtime->start = definition->start;
+    runtime->end = 0u;
     runtime->name = definition->name;
 #ifdef CREXX_VM_PROFILING
     runtime->profile_id = SIZE_MAX;
@@ -761,6 +843,7 @@ static void build_module_runtime_procedures(module *mod) {
     int i;
     size_t proc_index;
     size_t lookup_capacity;
+    size_t bytecode_count = 0u;
 
     mod->procedures = 0;
     mod->procedure_count = 0;
@@ -818,11 +901,32 @@ static void build_module_runtime_procedures(module *mod) {
         proc_runtime *runtime = &mod->procedures[proc_index];
         init_module_runtime_procedure(mod, runtime, mod->proc_runtime_lookup[proc_index].offset);
         mod->proc_runtime_lookup[proc_index].runtime = runtime;
+        if (runtime->binarySpace) bytecode_count++;
     }
 
     if (mod->proc_runtime_lookup_size > 1) {
+        if (bytecode_count) {
+            size_t first = 0u;
+            qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
+                  sizeof(proc_runtime_lookup_entry), compare_proc_runtime_starts);
+            while (first < bytecode_count) {
+                size_t after = first + 1u;
+                size_t start = mod->proc_runtime_lookup[first].runtime->start;
+                size_t end = mod->segment.inst_size;
+                while (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start == start)
+                    after++;
+                if (after < bytecode_count &&
+                        mod->proc_runtime_lookup[after].runtime->start < end)
+                    end = mod->proc_runtime_lookup[after].runtime->start;
+                while (first < after)
+                    mod->proc_runtime_lookup[first++].runtime->end = end;
+            }
+        }
         qsort(mod->proc_runtime_lookup, mod->proc_runtime_lookup_size,
               sizeof(proc_runtime_lookup_entry), compare_proc_runtime_lookup_entries);
+    } else if (bytecode_count) {
+        mod->proc_runtime_lookup[0].runtime->end = mod->segment.inst_size;
     }
 }
 
@@ -839,8 +943,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) cache_count++;
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) cache_count++;
         if (operand_count >= mod->segment.inst_size - instruction_index) break;
         instruction_index += operand_count + 1u;
     }
@@ -873,8 +977,8 @@ static void build_module_dynamic_site_caches(module *mod) {
         size_t operand_count;
         opcode = (unsigned int)mod->segment.binary[instruction_index].instruction.opcode;
         operand_count = (size_t)mod->segment.binary[instruction_index].instruction.no_ops;
-        if (opcode == OP_SRCMETHODSEL_REG_REG_STRING ||
-            opcode == OP_SRCFPROCSEL_REG_STRING_REG) {
+        if (opcode == OP_RESOLVEMETHOD_REG_REG_STRING ||
+            opcode == OP_RESOLVEFACTORY_REG_STRING_REG) {
             mod->dynamic_site_cache_slots[instruction_index] = (uint32_t)cache_slot++;
         }
         if (operand_count >= mod->segment.inst_size - instruction_index) break;
@@ -882,8 +986,23 @@ static void build_module_dynamic_site_caches(module *mod) {
     }
 }
 
-/* Link a loaded module */
-void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
+struct rxvm_meta_index *rxvm_ensure_module_meta_index(module *mod) {
+    if (!mod) return 0;
+    if (!mod->metadata_index_ready) {
+        mod->metadata_index_ready = 1u;
+        mod->metadata_index = rxvm_meta_index_build(mod);
+    }
+    return mod->metadata_index;
+}
+
+void rxvm_ensure_module_dynamic_site_caches(module *mod) {
+    if (!mod || mod->dynamic_site_caches_ready) return;
+    mod->dynamic_site_caches_ready = 1u;
+    build_module_dynamic_site_caches(mod);
+}
+
+/* Register a loaded module's exports and allocate its globals (Pass 1 of link). */
+void rxvm_link_register_module(rxvm_context *context, size_t module_number_to_link) {
     int i;
     size_t mod_index;
     chameleon_constant *c_entry;
@@ -951,6 +1070,26 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
         i = ((expose_reg_constant *)c_entry)->next;
     }
 
+    /* Allocate Module Globals that have not already been allocated during linking */
+    DEBUG("Allocate Globals\n");
+    mod_index = module_number_to_link;
+    for (i = 0; i < context->modules[mod_index]->segment.globals; i++) {
+        if (!context->modules[mod_index]->globals[i]) {
+            context->modules[mod_index]->globals[i] =
+                    value_f_in(context->worker.memory_worker);
+        }
+    }
+    (void)p_entry_linked;
+}
+
+/* Resolve all unresolved imported procedure symbols in one O(M) pass (Pass 2 of link). */
+void rxvm_link_resolve_unresolved(rxvm_context *context) {
+    int i;
+    size_t mod_index;
+    chameleon_constant *c_entry;
+    proc_runtime *p_entry, *p_entry_linked;
+
+    if (!context) return;
     DEBUG("Resolve Symbols\n");
     for (mod_index = 0; mod_index < context->num_modules; mod_index++) {
         /* Skip modules without any unresolved symbols */
@@ -972,6 +1111,7 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
                             if (p_entry->start == SIZE_MAX ) { /* If not already linked up */
                                 p_entry->locals = p_entry_linked->locals;
                                 p_entry->start = p_entry_linked->start;
+                                p_entry->end = p_entry_linked->end;
                                 p_entry->binarySpace =
                                         p_entry_linked->binarySpace;
                                 p_entry->frame_free_list =
@@ -1005,17 +1145,11 @@ void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
             i = ((expose_proc_constant *)c_entry)->next;
         }
     }
+}
 
-    /* Allocate Module Globals that have not already been allocated during linking */
-    DEBUG("Allocate Globals\n");
-    mod_index = module_number_to_link;
-    for (i = 0; i < context->modules[mod_index]->segment.globals; i++) {
-        if (!context->modules[mod_index]->globals[i]) {
-            context->modules[mod_index]->globals[i] =
-                    value_f_in(context->worker.memory_worker);
-        }
-    }
-
+void rxvm_link_module(rxvm_context *context, size_t module_number_to_link) {
+    rxvm_link_register_module(context, module_number_to_link);
+    rxvm_link_resolve_unresolved(context);
 }
 
 /* Common Functionality to prep and link a module */
@@ -1093,8 +1227,10 @@ size_t rxvm_materialize_module_overlay(
     context->modules[n]->dynamic_site_cache_slots = 0;
     context->modules[n]->dynamic_site_caches = 0;
     context->modules[n]->dynamic_site_cache_count = 0u;
+    context->modules[n]->metadata_index = 0;
+    context->modules[n]->metadata_index_ready = 0u;
+    context->modules[n]->dynamic_site_caches_ready = 0u;
     build_module_runtime_procedures(context->modules[n]);
-    build_module_dynamic_site_caches(context->modules[n]);
     context->link_dirty = 1;
     context->interface_method_registry_dirty = 1;
     context->interface_factory_registry_dirty = 1;
@@ -1110,6 +1246,7 @@ size_t rxvm_materialize_module_overlay(
 static int rxldmod_internal(rxvm_context *context, char *file_name,
                             const char *expected_provider_id) {
     FILE *fp;
+    rxbin_reader reader;
     module_file *file_module_section;
     size_t modules_processed = 0;
     int loaded_rc;
@@ -1180,11 +1317,12 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
         DEBUG("CREXX Module file\n");
         fp = openfile(file_name, (char*)type_bin, found_location[0] ? found_location : 0, "rb");
         if (!fp) return 0;
+        rxbin_reader_init_file(&reader, fp);
 
         loaded_rc = 0;
         while (loaded_rc == 0) {
             file_module_section = 0;
-            switch (loaded_rc = read_module(&file_module_section, fp)) {
+            switch (loaded_rc = rxbin_reader_next_module(&reader, &file_module_section)) {
                 case 0: /* Success */
                     DEBUG("Module Read\n");
                     n = rxvm_materialize_module_overlay(
@@ -1197,6 +1335,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                     if (file_module_section) free_module(file_module_section);
                     if (!modules_processed) {
                         DEBUG("ERROR: empty file %s\n", file_name);
+                        rxbin_reader_close(&reader);
                         fclose(fp);
                         return 0;
                     }
@@ -1205,10 +1344,12 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
                 default: /* error */
                     if (file_module_section) free_module(file_module_section);
                     DEBUG("ERROR: reading file %s\n", file_name);
+                    rxbin_reader_close(&reader);
                     fclose(fp);
                     return(-1);
             }
         }
+        rxbin_reader_close(&reader);
         fclose(fp);
     }
 
@@ -1285,7 +1426,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             rxpa_functions.swapattrs = rxvm_swapattrs;
 
             // Exit Function Management
-            rxpa_functions.setsayexit = rxvm_setsayexit;
+            rxpa_functions.setsayexit_bytes = rxvm_setsayexit_bytes;
             rxpa_functions.resetsayexit = rxvm_resetsayexit;
             rxpa_functions.isinitialized = rxvm_isinitialized;
             rxpa_functions.callmethod = rxvm_callmethod;
@@ -1300,7 +1441,7 @@ static int rxldmod_internal(rxvm_context *context, char *file_name,
             if (!full_file_name) RX_PANIC_OOM("build rxpa plugin filename",
                                                full_file_name_size, file_name);
             if (has_ext) strcpy(full_file_name, file_name);
-            else sprintf(full_file_name, "%s.rxplugin", file_name);
+            else snprintf(full_file_name, full_file_name_size, "%s.rxplugin", file_name);
 
             // Create rxpa_context and module for the addfunc callback
             previous_active_context = rxvm_active_context_enter(context);
@@ -1450,79 +1591,18 @@ static const meta_func_constant *provider_module_function(
     return 0;
 }
 
-static int provider_signature_punctuation(unsigned char ch) {
-    return ch == '=' || ch == ',' || ch == '[' || ch == ']' || ch == '*';
-}
-
-/* RXPA declarations are source-like text, while rxc emits canonical RXAS
- * signature spelling.  Normalize only lexical trivia that has no signature
- * meaning: whitespace around punctuation, runs of other whitespace, and the
- * source shorthand [] for the canonical unbounded array shape [*]. */
-static char *provider_signature_canonical(const char *text) {
-    size_t input_length;
-    size_t input_index = 0u;
-    size_t output_index = 0u;
-    char *result;
-
-    if (!text) text = "";
-    input_length = strlen(text);
-    if (input_length > (SIZE_MAX - 1u) / 2u) {
-        RX_PANIC_OOM("canonicalize RXPA signature", input_length, text);
-    }
-    result = malloc(input_length * 2u + 1u);
-    if (!result) {
-        RX_PANIC_OOM("canonicalize RXPA signature",
-                     input_length * 2u + 1u, text);
-    }
-    while (input_index < input_length) {
-        unsigned char ch = (unsigned char)text[input_index];
-        if (isspace(ch)) {
-            size_t next = input_index + 1u;
-            while (next < input_length &&
-                   isspace((unsigned char)text[next])) next++;
-            if (output_index && next < input_length &&
-                !provider_signature_punctuation(
-                        (unsigned char)result[output_index - 1u]) &&
-                !provider_signature_punctuation(
-                        (unsigned char)text[next])) {
-                result[output_index++] = ' ';
-            }
-            input_index = next;
-            continue;
-        }
-        if (ch == '[') {
-            size_t next = input_index + 1u;
-            while (next < input_length &&
-                   isspace((unsigned char)text[next])) next++;
-            if (next < input_length && text[next] == ']') {
-                result[output_index++] = '[';
-                result[output_index++] = '*';
-                result[output_index++] = ']';
-                input_index = next + 1u;
-                continue;
-            }
-        }
-        result[output_index++] = (char)ch;
-        input_index++;
-    }
-    if (output_index && result[output_index - 1u] == ' ') output_index--;
-    result[output_index] = 0;
-    return result;
-}
-
-static int provider_signature_text_equal(const char *left,
-                                         const char *right) {
-    char *canonical_left = provider_signature_canonical(left);
-    char *canonical_right = provider_signature_canonical(right);
-    int equal = strcmp(canonical_left, canonical_right) == 0;
-    free(canonical_left);
-    free(canonical_right);
+/* Preserve the loader's fatal allocation policy around the shared lexical
+ * equality used by both runtime binding and native-package projection. */
+static int provider_signature_text_equal(const char *left, const char *right) {
+    int equal = rx_sig_provider_text_equal(left, right);
+    if (equal < 0) RX_PANIC_OOM("canonicalize RXPA signature", RX_OOM_UNKNOWN_SIZE, left);
     return equal;
 }
 
-static int provider_module_declares(const module *mod,
+static int provider_module_declares_bounded(const module *mod,
                                     const char *provider_id,
-                                    const char *symbol) {
+                                    const char *symbol,
+                                    size_t work, size_t *effort) {
     int offset;
     size_t visited = 0u;
 
@@ -1535,6 +1615,12 @@ static int provider_module_declares(const module *mod,
             return 0;
         }
         entry = (const meta_entry *)(mod->segment.const_pool + (size_t)offset);
+        if (entry->base.size_in_pool < sizeof(meta_entry) ||
+            entry->base.size_in_pool > mod->segment.const_size - (size_t)offset) return 0;
+        if (effort) {
+            if (entry->base.size_in_pool > work - *effort) return -1;
+            *effort += entry->base.size_in_pool;
+        }
         if (entry->base.type == META_PROVIDER &&
             entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
             const meta_provider_constant *provider =
@@ -1552,6 +1638,90 @@ static int provider_module_declares(const module *mod,
         offset = entry->next;
     }
     return 0;
+}
+
+static int provider_module_declares(const module *mod,
+                                    const char *provider_id,
+                                    const char *symbol) {
+    return provider_module_declares_bounded(mod,provider_id,symbol,0u,NULL);
+}
+
+/* The loader owns the mapping from member metadata to callable ABI kind. */
+static unsigned int provider_member_callable_kind(const module *owner,
+                                                const meta_member_constant *member,
+                                                const char *callable) {
+    const char *name=provider_module_string(owner,member->owner);
+    const char *kind=provider_module_string(owner,member->kind);
+    const char *part=provider_module_string(owner,member->member);
+    size_t name_length;
+    if (!name || !kind || !part || !callable) return 0;
+    name_length=strlen(name);
+    if (strncmp(callable,name,name_length) || callable[name_length]!='.') return 0;
+    {
+        const char *suffix=callable+name_length+1;
+        if (!strcmp(kind,"factory")) {
+            static const char prefix[]="\xc2\xa7" "factory";
+            size_t length=sizeof(prefix)-1;
+            return !strncmp(suffix,prefix,length) &&
+                (!strcmp(part,"*") ? !suffix[length] : suffix[length]=='.' && !strcmp(suffix+length+1,part)) ? 2u : 0u;
+        }
+        return !strcmp(suffix,part) ? 1u : 0u;
+    }
+}
+
+/* The checked ordinary-call service shares the loader's metadata/provenance
+ * validation rather than maintaining another native-provider resolver. */
+static int provider_callable_loaded(rxvm_context *, const char *, const char *,
+                                    const module *, const meta_func_constant *,
+                                    const proc_runtime *);
+const char *rxvm_invoke_metadata_string(module *mod, size_t offset) {
+    return provider_module_string(mod, offset);
+}
+int rxvm_invoke_provider_matches(module *mod, const char *name, const char *provider) {
+    rxvm_context *context = rxvm_active_context_current();
+    proc_runtime *selected;
+    const meta_func_constant *required;
+    int offset;
+    size_t visited=0;
+    if (!context || !mod || !name || !provider) return 0;
+    selected=rxvm_link_index_resolve_procedure(context,NULL,name,strlen(name));
+    /* Linked imports retain their importing module's metadata, while the
+     * loader patches their runtime entry to the actual bytecode/native target. */
+    if (!selected || (!!*provider != !selected->binarySpace)) return 0;
+    offset=mod->meta_head;
+    while (offset!=-1 && visited++<=mod->segment.const_size/8u+1u) {
+        const meta_entry *entry;
+        if (offset<0 || (size_t)offset>mod->segment.const_size ||
+            mod->segment.const_size-(size_t)offset<sizeof(*entry)) return 0;
+        entry=(const meta_entry *)(mod->segment.const_pool+(size_t)offset);
+        if (entry->base.type==META_MEMBER && entry->base.size_in_pool>=sizeof(meta_member_constant) &&
+            provider_member_callable_kind(mod,(const meta_member_constant *)entry,name)) return 0;
+        offset=entry->next;
+    }
+    if (offset!=-1) return 0;
+    if (!*provider) return 1;
+    required=provider_module_function(mod,name);
+    return required && provider_callable_loaded(context,provider,name,mod,
+                                                required,selected)==1;
+}
+int rxvm_invoke_is_task(module *mod, const char *name) {
+    int offset;
+    size_t visited=0;
+    if (!mod || !name) return 1;
+    offset=mod->meta_head;
+    while (offset!=-1 && visited++<=mod->segment.const_size/8u+1u) {
+        const meta_entry *entry;
+        if (offset<0 || (size_t)offset>mod->segment.const_size ||
+            mod->segment.const_size-(size_t)offset<sizeof(*entry)) return 1;
+        entry=(const meta_entry *)(mod->segment.const_pool+(size_t)offset);
+        if (entry->base.type==META_TASK_TARGET && entry->base.size_in_pool>=sizeof(meta_task_target_constant)) {
+            const meta_task_target_constant *task=(const meta_task_target_constant *)entry;
+            const char *symbol=provider_module_string(mod,task->symbol);
+            if (symbol && !strcmp(symbol,name)) return 1;
+        }
+        offset=entry->next;
+    }
+    return offset!=-1;
 }
 
 static int provider_signature_matches(const module *required_module,
@@ -1584,7 +1754,8 @@ static int provider_callable_loaded(rxvm_context *context,
                                     const char *provider_id,
                                     const char *symbol,
                                     const module *required_module,
-                                    const meta_func_constant *required) {
+                                    const meta_func_constant *required,
+                                    const proc_runtime *selected) {
     size_t index;
     int provider_seen = 0;
 
@@ -1598,26 +1769,198 @@ static int provider_callable_loaded(rxvm_context *context,
         if (!native) return -1;
         if (!provider_signature_matches(required_module, required,
                                         candidate, native)) return -1;
+        if (selected) {
+            const proc_runtime *actual = rxvm_get_module_runtime_procedure(
+                    (module *)candidate, native->func);
+            if (!actual || selected->binarySpace != actual->binarySpace ||
+                selected->start != actual->start ||
+                selected->native_capabilities != actual->native_capabilities ||
+                (selected->native_invoker == rxvm_callfunc_session) !=
+                        (actual->native_invoker == rxvm_callfunc_session)) return -1;
+        }
         return 1;
     }
     return provider_seen ? -1 : 0;
 }
 
-static int provider_id_valid(const char *provider_id) {
-    const unsigned char *cursor = (const unsigned char *)provider_id;
-    if (!provider_id ||
-        !( (*cursor >= 'A' && *cursor <= 'Z') ||
-           (*cursor >= 'a' && *cursor <= 'z') ||
-           (*cursor >= '0' && *cursor <= '9'))) return 0;
-    cursor++;
-    while (*cursor) {
-        if (!( (*cursor >= 'A' && *cursor <= 'Z') ||
-               (*cursor >= 'a' && *cursor <= 'z') ||
-               (*cursor >= '0' && *cursor <= '9') ||
-               *cursor == '.' || *cursor == '_' || *cursor == '-')) return 0;
-        cursor++;
-    }
+typedef struct native_declaration_query {
+    rxvm_context *context;
+    struct native_declaration_query *previous;
+} native_declaration_query;
+static RXPA_LOADER_THREAD_LOCAL native_declaration_query *native_declaration_queries;
+
+static int native_query_charge(size_t amount, size_t limit, size_t *used) {
+    if (amount > limit - *used) return 0;
+    *used += amount;
     return 1;
+}
+
+/* The ordinary loader owns initialization, sessions and immutable declaration
+ * strings. This view never installs a second LOADFUNCS callback table. */
+static int rxvm_native_declaration(const char *artifact, const char *callable,
+        size_t bytes, size_t work, rxpa_native_declaration_v1 *out,
+        const char **error_out, size_t *used_bytes, size_t *used_work) {
+    rxvm_context *context = rxvm_active_context_current();
+    native_declaration_query guard, *active;
+    rxpa_loaded_plugin manifest;
+    rxpa_native_declaration_v1 selected;
+    const module *owner = NULL;
+    const char *message = "Native declaration is unavailable";
+    const char *provider = NULL;
+    const char *requested_provider = NULL;
+    const char *loaded_provider = NULL;
+    size_t payload = 0u, effort = 0u, index, extent;
+    int result = 1, opened = 0, found = 0;
+
+    if (used_bytes) *used_bytes = 0u;
+    if (used_work) *used_work = 0u;
+    if (error_out) *error_out = message;
+    if (!out || out->struct_size < sizeof(*out)) return 1;
+    memset(out, 0, sizeof(*out)); out->struct_size = sizeof(*out);
+    if (!context || !rxvm_worker_is_current_thread_owner(&context->worker)) return 4;
+    for (active = native_declaration_queries; active; active = active->previous)
+        if (active->context == context) {
+            if (error_out) *error_out = "Nested native declaration query";
+            return 1;
+        }
+    if (artifact && strncmp(artifact,"provider:",9u)==0)
+        loaded_provider=artifact+9u;
+    if (!artifact || !callable || !*callable ||
+        (extent = strlen(artifact)) < 9u ||
+        (loaded_provider ? !rx_provider_id_valid(loaded_provider) :
+         strcmp(artifact + extent - 9u, ".rxplugin") != 0)) {
+        if (error_out) *error_out = "Native declaration requires an explicit .rxplugin artifact or provider:<id>";
+        return 1;
+    }
+    if (!native_query_charge(extent, bytes, &payload) ||
+        !native_query_charge(strlen(callable), bytes, &payload) ||
+        !native_query_charge(payload, work, &effort)) {
+        result = 2; message = "Native declaration input budget"; goto done;
+    }
+    guard.context = context; guard.previous = native_declaration_queries;
+    native_declaration_queries = &guard;
+    memset(&manifest, 0, sizeof(manifest));
+    if (loaded_provider) {
+        /* This locator grants only a view of a provider already owned by this
+         * context. It never probes a path, opens a library or creates a session. */
+        requested_provider=loaded_provider;
+        for (index=0u; index<context->num_modules; ++index) {
+            int declared;
+            if (!native_query_charge(1u,work,&effort)) {
+                result=2; message="Native declaration module budget"; goto guarded_done;
+            }
+            declared=provider_module_declares_bounded(context->modules[index],
+                    loaded_provider,callable,work,&effort);
+            if (declared<0) {
+                result=2; message="Native declaration metadata budget"; goto guarded_done;
+            }
+            if (declared) { owner=context->modules[index]; break; }
+        }
+        if (!owner) { message="Loaded native provider callable is unavailable"; goto guarded_done; }
+    } else {
+        if (rxpa_open_plugin(NULL, (char *)artifact, &manifest)) {
+            message = "Cannot open native declaration artifact"; goto guarded_done;
+        }
+        opened = 1;
+        if (!rx_provider_id_valid(manifest.plugin_id)) {
+            message = "Native declaration requires a manifest provider identity";
+            goto guarded_done;
+        }
+        requested_provider=manifest.plugin_id;
+        for (index = 0u; index < context->num_modules; ++index) {
+            const module *candidate = context->modules[index];
+            if (!native_query_charge(1u, work, &effort)) {
+                result = 2; message = "Native declaration module budget"; goto guarded_done;
+            }
+            if (candidate->native && strcmp(candidate->name, artifact) == 0) {
+                owner = candidate; break;
+            }
+        }
+        if (!owner) {
+            int loaded = rxldmod_provider(context, (char *)artifact, manifest.plugin_id);
+            if (loaded <= 0 || (size_t)loaded > context->num_modules) {
+                message = "Cannot load native declaration artifact"; goto guarded_done;
+            }
+            owner = context->modules[(size_t)loaded - 1u];
+        }
+    }
+    memset(&selected, 0, sizeof(selected)); selected.struct_size = sizeof(selected);
+    selected.owner = "";
+    {
+        int offset = owner->meta_head;
+        size_t visited = 0u;
+        while (offset != -1 && visited++ <= owner->segment.const_size / 8u + 1u) {
+            const meta_entry *entry;
+            if (offset < 0 || (size_t)offset > owner->segment.const_size ||
+                owner->segment.const_size - (size_t)offset < sizeof(meta_entry)) {
+                message = "Invalid native declaration metadata"; goto guarded_done;
+            }
+            entry = (const meta_entry *)(owner->segment.const_pool + (size_t)offset);
+            if (entry->base.size_in_pool < sizeof(meta_entry) ||
+                entry->base.size_in_pool > owner->segment.const_size - (size_t)offset) {
+                message = "Invalid native declaration record"; goto guarded_done;
+            }
+            if (!native_query_charge(entry->base.size_in_pool, work, &effort)) {
+                result = 2; message = "Native declaration metadata budget"; goto guarded_done;
+            }
+            if (entry->base.type == META_FUNC && entry->base.size_in_pool >= sizeof(meta_func_constant)) {
+                const meta_func_constant *fn = (const meta_func_constant *)entry;
+                const char *name = provider_module_string(owner, fn->symbol);
+                if (name && strcmp(name, callable) == 0) {
+                    if (found++) { message = "Ambiguous native declaration"; goto guarded_done; }
+                    selected.name = name;
+                    selected.flags = provider_module_string(owner, fn->option);
+                    selected.result = provider_module_string(owner, fn->type);
+                    selected.arguments = provider_module_string(owner, fn->args);
+                }
+            } else if (entry->base.type == META_PROVIDER && entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
+                const meta_provider_constant *record = (const meta_provider_constant *)entry;
+                const char *name = provider_module_string(owner, record->symbol);
+                if (name && strcmp(name, callable) == 0)
+                    provider = provider_module_string(owner, record->provider);
+            } else if (entry->base.type == META_MEMBER && entry->base.size_in_pool >= sizeof(meta_member_constant)) {
+                const meta_member_constant *member = (const meta_member_constant *)entry;
+                unsigned int kind=provider_member_callable_kind(owner,member,callable);
+                if (kind) {
+                    selected.owner=provider_module_string(owner,member->owner);
+                    selected.kind=kind;
+                }
+            } else if (entry->base.type == META_TASK_TARGET && entry->base.size_in_pool >= sizeof(meta_task_target_constant)) {
+                const meta_task_target_constant *task = (const meta_task_target_constant *)entry;
+                const char *name = provider_module_string(owner, task->symbol);
+                if (name && strcmp(name, callable) == 0) selected.task = 1u;
+            }
+            offset = entry->next;
+        }
+        if (offset != -1) { message = "Cyclic native declaration metadata"; goto guarded_done; }
+    }
+    if (!found || !selected.name || !selected.flags || !selected.result || !selected.arguments ||
+        !provider || strcmp(provider, requested_provider) != 0 ||
+        provider_callable_loaded(context,provider,callable,owner,
+                                 provider_module_function(owner,callable),NULL)!=1) {
+        message = "Native callable or provider declaration is missing"; goto guarded_done;
+    }
+    selected.provider_id = provider;
+    {
+        const char *fields[] = {selected.provider_id, selected.name, selected.flags,
+            selected.result, selected.arguments, selected.owner};
+        for (index = 0u; index < sizeof(fields) / sizeof(fields[0]); ++index) {
+            extent = strlen(fields[index]);
+            if (!native_query_charge(extent, bytes, &payload) ||
+                !native_query_charge(extent, work, &effort)) {
+                result = 2; message = "Native declaration output budget"; goto guarded_done;
+            }
+        }
+    }
+    *out = selected; result = 0; message = "";
+guarded_done:
+    if (opened) rxpa_close_plugin(&manifest);
+    native_declaration_queries = guard.previous;
+done:
+    if (used_bytes) *used_bytes = payload;
+    if (used_work) *used_work = effort;
+    if (error_out) *error_out = message;
+    return result;
 }
 
 static int load_declared_provider(rxvm_context *context,
@@ -1625,14 +1968,16 @@ static int load_declared_provider(rxvm_context *context,
     char *locations;
     char *cursor;
     char *directory;
+    size_t locations_size;
     int candidate_seen = 0;
 
     if (!context->provider_location || !*context->provider_location) return 0;
-    if (!provider_id_valid(provider_id)) return 0;
-    locations = strdup(context->provider_location);
+    if (!rx_provider_id_valid(provider_id)) return 0;
+    locations_size = strlen(context->provider_location) + 1u;
+    locations = malloc(locations_size);
     if (!locations) RX_PANIC_OOM("copy RXPA provider path",
-                                 strlen(context->provider_location) + 1u,
-                                 provider_id);
+                                 locations_size, provider_id);
+    memcpy(locations, context->provider_location, locations_size);
     cursor = locations;
     while (cursor) {
         char artifact_path[MAXFILEPATH * 2u];
@@ -1672,66 +2017,68 @@ static int load_declared_provider(rxvm_context *context,
     return 0;
 }
 
+typedef struct provider_resolution {
+    rxvm_context *context;
+    const module *required_module;
+} provider_resolution;
+
+static void incompatible_provider(const char *id, const char *symbol, const module *owner) {
+    fprintf(stderr, "ERROR: RXPA provider %s does not supply compatible callable %s required by %s\n",
+            id, symbol, owner->name);
+}
+
+static int resolve_provider_binding(const rx_provider_binding *binding, void *data) {
+    const provider_resolution *resolution = (const provider_resolution *)data;
+    rxvm_context *context = resolution->context;
+    const module *required_module = resolution->required_module;
+    int resolved = provider_callable_loaded(context, binding->provider_id, binding->symbol,
+                                            required_module, binding->function, NULL);
+    if (resolved < 0) {
+        incompatible_provider(binding->provider_id, binding->symbol, required_module);
+        return 0;
+    }
+    if (!resolved && load_declared_provider(context, binding->provider_id)) {
+        resolved = provider_callable_loaded(context, binding->provider_id, binding->symbol,
+                                            required_module, binding->function, NULL);
+    }
+    if (resolved != 1 && (binding->flags & RXBIN_PROVIDER_REQUIRED)) {
+        fprintf(stderr,
+                "ERROR: required RXPA provider %s for %s (module %s) was not resolved; searched: %s\n",
+                binding->provider_id, binding->symbol, required_module->name,
+                context->provider_location ? context->provider_location : "<none>");
+        return 0;
+    }
+    return 1;
+}
+
 int rxvm_resolve_provider_dependencies(rxvm_context *context) {
     size_t module_index;
 
     if (!context) return -1;
-    for (module_index = 0u; module_index < context->num_modules;
-         module_index++) {
-        module *required_module = context->modules[module_index];
-        int offset;
-        size_t visited = 0u;
+    for (module_index = 0u; module_index < context->num_modules; module_index++) {
+        const module *required_module = context->modules[module_index];
+        provider_resolution resolution = {context, required_module};
+        rx_provider_binding detail;
+        enum rx_provider_status status;
         if (required_module->native) continue;
-        offset = required_module->meta_head;
-        while (offset != -1 &&
-               visited++ <= required_module->segment.const_size / 8u + 1u) {
-            const meta_entry *entry;
-            if (offset < 0 ||
-                (size_t)offset > required_module->segment.const_size ||
-                required_module->segment.const_size - (size_t)offset <
-                        sizeof(meta_entry)) return -1;
-            entry = (const meta_entry *)(required_module->segment.const_pool +
-                                         (size_t)offset);
-            if (entry->base.type == META_PROVIDER &&
-                entry->base.size_in_pool >= sizeof(meta_provider_constant)) {
-                const meta_provider_constant *provider =
-                        (const meta_provider_constant *)entry;
-                const char *provider_id = provider_module_string(
-                        required_module, provider->provider);
-                const char *symbol = provider_module_string(
-                        required_module, provider->symbol);
-                const meta_func_constant *required =
-                        provider_module_function(required_module, symbol);
-                int resolved;
-                if (!provider_id_valid(provider_id) ||
-                    !symbol || !*symbol ||
-                    !required) return -1;
-                resolved = provider_callable_loaded(
-                        context, provider_id, symbol,
-                        required_module, required);
-                if (resolved < 0) {
-                    fprintf(stderr,
-                            "ERROR: RXPA provider %s does not supply compatible callable %s required by %s\n",
-                            provider_id, symbol, required_module->name);
-                    return -1;
-                }
-                if (!resolved && load_declared_provider(context, provider_id)) {
-                    resolved = provider_callable_loaded(
-                            context, provider_id, symbol,
-                            required_module, required);
-                }
-                if (resolved != 1 &&
-                    (provider->flags & RXBIN_PROVIDER_REQUIRED)) {
-                    fprintf(stderr,
-                            "ERROR: required RXPA provider %s for %s (module %s) was not resolved; searched: %s\n",
-                            provider_id, symbol, required_module->name,
-                            context->provider_location
-                                ? context->provider_location : "<none>");
-                    return -1;
-                }
-            }
-            offset = entry->next;
+        status = rx_provider_bindings_visit(required_module->segment.const_pool,
+                required_module->segment.const_size, required_module->meta_head, 0,
+                resolve_provider_binding, &resolution, &detail);
+        if (status == RX_PROVIDER_OK) continue;
+        if (status == RX_PROVIDER_OOM) {
+            RX_REPORT_OOM("validate RXPA provider metadata", RX_OOM_UNKNOWN_SIZE, required_module->name);
+        } else if (status == RX_PROVIDER_CONFLICT) {
+            incompatible_provider(detail.provider_id, detail.symbol, required_module);
+        } else if (status == RX_PROVIDER_INVALID_ID) {
+            fprintf(stderr, "ERROR: invalid RXPA provider ID %s in module %s\n",
+                    detail.provider_id, required_module->name);
+        } else if (status == RX_PROVIDER_MISSING_FUNCTION) {
+            fprintf(stderr, "ERROR: missing callable signature for RXPA provider %s, symbol %s in module %s\n",
+                    detail.provider_id, detail.symbol, required_module->name);
+        } else if (status == RX_PROVIDER_MALFORMED) {
+            fprintf(stderr, "ERROR: malformed RXPA metadata in module %s\n", required_module->name);
         }
+        return -1;
     }
     return 0;
 }
@@ -1746,9 +2093,14 @@ static int autoload_artifact_seen(const rxvm_context *context,
 }
 
 static void remember_autoload_artifact(rxvm_context *context,
-                                       const char *artifact) {
+                                       const char *artifact,
+                                       size_t mod_begin,
+                                       size_t mod_end) {
     char **items;
+    size_t *begins;
+    size_t *ends;
     size_t capacity;
+    size_t copy_size;
     char *copy;
 
     if (autoload_artifact_seen(context, artifact)) return;
@@ -1761,11 +2113,25 @@ static void remember_autoload_artifact(rxvm_context *context,
         if (!items) RX_PANIC_OOM("grow RXBIN autoload set",
                                  capacity * sizeof(*items), artifact);
         context->autoloaded_artifacts = items;
+        begins = (size_t *)realloc(context->autoloaded_mod_begin,
+                                   capacity * sizeof(*begins));
+        if (!begins) RX_PANIC_OOM("grow RXBIN autoload begin set",
+                                  capacity * sizeof(*begins), artifact);
+        context->autoloaded_mod_begin = begins;
+        ends = (size_t *)realloc(context->autoloaded_mod_end,
+                                 capacity * sizeof(*ends));
+        if (!ends) RX_PANIC_OOM("grow RXBIN autoload end set",
+                                capacity * sizeof(*ends), artifact);
+        context->autoloaded_mod_end = ends;
         context->autoloaded_artifact_capacity = capacity;
     }
-    copy = strdup(artifact);
+    copy_size = strlen(artifact) + 1u;
+    copy = malloc(copy_size);
     if (!copy) RX_PANIC_OOM("copy RXBIN autoload stem",
-                            strlen(artifact) + 1u, artifact);
+                            copy_size, artifact);
+    memcpy(copy, artifact, copy_size);
+    context->autoloaded_mod_begin[context->autoloaded_artifact_count] = mod_begin;
+    context->autoloaded_mod_end[context->autoloaded_artifact_count] = mod_end;
     context->autoloaded_artifacts[context->autoloaded_artifact_count++] = copy;
 }
 
@@ -1821,7 +2187,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                         required_module, autoload->symbol);
                 const char *artifact = provider_module_string(
                         required_module, autoload->artifact);
-                if (!symbol || !*symbol || !provider_id_valid(artifact)) {
+                if (!symbol || !*symbol || !rx_provider_id_valid(artifact)) {
                     fprintf(stderr,
                             "ERROR: invalid RXBIN autoload metadata in module %s\n",
                             required_module->name);
@@ -1829,6 +2195,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                 }
                 if (module_symbol_unresolved(required_module, symbol) &&
                     !autoload_artifact_seen(context, artifact)) {
+                    size_t mod_begin = context->num_modules;
                     if (rxldmod(context, (char *)artifact) <= 0) {
                         fprintf(stderr,
                                 "ERROR: RXBIN autoload could not resolve %s for %s; searched for %s.rxbin in %s\n",
@@ -1836,7 +2203,8 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
                                 context->location ? context->location : ".");
                         return -1;
                     }
-                    remember_autoload_artifact(context, artifact);
+                    remember_autoload_artifact(context, artifact,
+                                               mod_begin, context->num_modules);
                     loads++;
                 }
             }
@@ -1857,6 +2225,7 @@ int rxvm_resolve_autoload_dependencies(rxvm_context *context) {
  *         >0 - Last Module Number loaded (1 based) (more than one might have been loaded ...)  */
 int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
     module_file *file_module_section;
+    rxbin_reader reader;
     size_t modules_processed = 0;
     int loaded_rc;
     size_t n;
@@ -1864,10 +2233,11 @@ int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
 
     DEBUG("Loading Module(s) from memory\n");
 
+    rxbin_reader_init_mem(&reader, &buffer_start, buffer_end);
     loaded_rc = 0;
     while (loaded_rc == 0) {
         file_module_section = 0;
-        switch (loaded_rc = read_module_mem(&file_module_section, &buffer_start, buffer_end)) {
+        switch (loaded_rc = rxbin_reader_next_module(&reader, &file_module_section)) {
             case 0: /* Success */
                 n = rxvm_materialize_module_overlay(
                         context, file_module_section);
@@ -1878,17 +2248,20 @@ int rxldmodm(rxvm_context *context, char *buffer_start, size_t buffer_length) {
                 if (file_module_section) free_module(file_module_section);
                 if (!modules_processed) {
                     DEBUG("ERROR: empty buffer\n");
+                    rxbin_reader_close(&reader);
                     return 0;
                 }
                 break;
 
-            default: /* error */
+            default: /* error: report to the embedder, never terminate its process */
                 if (file_module_section) free_module(file_module_section);
                 fprintf(stderr, "ERROR: reading buffer\n");
-                exit(-1);
+                rxbin_reader_close(&reader);
+                return 0;
         }
     }
 
+    rxbin_reader_close(&reader);
     return (int)(n); /* Module Number */
 }
 
@@ -2749,7 +3122,7 @@ int rxldmodp(rxvm_context *context) {
     rxpa_functions.swapattrs = rxvm_swapattrs;
 
     // Exit Function Management
-    rxpa_functions.setsayexit = rxvm_setsayexit;
+    rxpa_functions.setsayexit_bytes = rxvm_setsayexit_bytes;
     rxpa_functions.resetsayexit = rxvm_resetsayexit;
     rxpa_functions.isinitialized = rxvm_isinitialized;
     rxpa_functions.callmethod = rxvm_callmethod;
@@ -2865,4 +3238,402 @@ int rxldmodp(rxvm_context *context) {
     rxvm_active_context_leave(previous_active_context);
 
     return (int)(n); /* Module Number */
+}
+
+static proc_runtime *find_static_native_exposed_proc(rxvm_context *context,
+                                                     size_t native_mod_begin,
+                                                     const char *symbol) {
+    size_t mj;
+    if (!context || !symbol) return NULL;
+    for (mj = native_mod_begin; mj < context->num_modules; ++mj) {
+        module *nmod = context->modules[mj];
+        int ix;
+        if (!nmod || !nmod->native) continue;
+        ix = nmod->expose_head;
+        while (ix != -1) {
+            const chameleon_constant *ce =
+                (const chameleon_constant *)(nmod->segment.const_pool + (size_t)ix);
+            if (ce->type == EXPOSE_PROC_CONST) {
+                const expose_proc_constant *ep = (const expose_proc_constant *)ce;
+                if (!ep->imported && strcmp(ep->index, symbol) == 0) {
+                    return rxvm_get_module_runtime_procedure(nmod, ep->procedure);
+                }
+                ix = ep->next;
+            } else if (ce->type == EXPOSE_REG_CONST) {
+                ix = ((const expose_reg_constant *)ce)->next;
+            } else {
+                break;
+            }
+        }
+    }
+    return NULL;
+}
+
+int rxvm_load_forge_snapshot(rxvm_context *context, const void *forge_pkg) {
+    const rxvm_forge_package_v1 *pkg = (const rxvm_forge_package_v1 *)forge_pkg;
+    const rxvm_forge_package_header *hdr;
+    const rxvm_forge_snapshot_v1 *snap;
+    rxvm_memory_worker *worker;
+    RxGraph **graphs = NULL;
+    uint32_t mi, gi, ni;
+    size_t pre_native_mods;
+
+    if (!context || !pkg || !pkg->header || context->num_modules != 0u) return 0;
+    hdr = pkg->header;
+    if (hdr->magic != RXVM_FORGE_PACKAGE_MAGIC ||
+        hdr->abi_version != RXVM_FORGE_ABI_VERSION ||
+        (hdr->flags & RXVM_FORGE_PKG_FLAG_HAS_SNAPSHOT) == 0u ||
+        hdr->layout.ptr_size != (uint32_t)sizeof(void *) ||
+        hdr->layout.string_value_offset != (uint32_t)offsetof(value, string_value) ||
+        hdr->layout.frame_locals_offset != (uint32_t)offsetof(stack_frame, locals)) {
+        return 0;
+    }
+    snap = pkg->snapshot;
+    if (!snap || snap->module_count == 0u || !snap->modules || !snap->strings_blob) {
+        return 0;
+    }
+
+    /* Pre-verify that every required native RXPA symbol is statically linked in
+     * static_linked_functions; if any requires an external .rxplugin on disk,
+     * return 0 before mutating context so rxvmforge_entry falls back cleanly. */
+    if (snap->native_import_count > 0u) {
+        if (!snap->native_import_sym_offs) return 0;
+        RXPA_CATALOGUE_LOCK();
+        for (ni = 0u; ni < snap->native_import_count; ++ni) {
+            const char *sym = snap->strings_blob + snap->native_import_sym_offs[ni];
+            const struct static_linked_function *sf;
+            int found = 0;
+            for (sf = static_linked_functions; sf; sf = sf->next) {
+                if (sf->name && strcmp(sf->name, sym) == 0) {
+                    found = 1;
+                    break;
+                }
+            }
+            if (!found) {
+                RXPA_CATALOGUE_UNLOCK();
+                return 0;
+            }
+        }
+        RXPA_CATALOGUE_UNLOCK();
+    }
+
+    worker = context->worker.memory_worker;
+    if (snap->graph_count > 0u &&
+        (snap->flags & (RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN |
+                        RXVM_FORGE_SNAP_FLAG_NEEDS_GRAPH_OBJ)) != 0u) {
+        graphs = (RxGraph **)calloc(snap->graph_count, sizeof(*graphs));
+        if (!graphs) return 0;
+        for (gi = 0u; gi < snap->graph_count; ++gi) {
+            char *err = NULL;
+            graphs[gi] = rx_graph_deserialize(
+                snap->graph_ptrs[gi], (size_t)snap->graph_sizes[gi], &err);
+            free(err);
+            if (!graphs[gi]) {
+                uint32_t k;
+                for (k = 0u; k < gi; ++k) rx_graph_release(&graphs[k]);
+                free(graphs);
+                return 0;
+            }
+        }
+    }
+
+    while ((size_t)snap->module_count + 2u > context->module_buffer_size) {
+        size_t old_cap = context->module_buffer_size;
+        size_t new_cap = old_cap * 2u;
+        module **nbuf = (module **)rxvm_memory_resize_bytes(
+            worker, context->modules,
+            sizeof(module *) * old_cap, sizeof(module *) * new_cap);
+        if (!nbuf) RX_PANIC_OOM("realloc rxvm snapshot module table", sizeof(module *) * new_cap, 0);
+        context->modules = nbuf;
+        context->module_buffer_size = new_cap;
+    }
+
+    /* Pass 1: materialize module_file and module overlays directly over .rodata
+     * constant pools and bytecode (fromfile = 0: zero LZSS, zero UTF-8 scan, zero qsort). */
+    for (mi = 0u; mi < snap->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &snap->modules[mi];
+        const unsigned char *cpool =
+            (sm->pool_idx < snap->pool_count && snap->pool_ptrs)
+                ? snap->pool_ptrs[sm->pool_idx] : NULL;
+        size_t cpool_size =
+            (sm->pool_idx < snap->pool_count && snap->pool_sizes)
+                ? (size_t)snap->pool_sizes[sm->pool_idx] : 0u;
+        const bin_code *bcode = (sm->inst_size > 0u && snap->code_blob)
+            ? (const bin_code *)(snap->code_blob + sm->code_byte_off) : NULL;
+        module_file *mf = (module_file *)calloc(1u, sizeof(*mf));
+        module *mod = (module *)rxvm_memory_calloc_bytes(worker, 1u, sizeof(*mod));
+        uint32_t pi;
+
+        if (!mf || !mod) RX_PANIC_OOM("alloc rxvm snapshot module", sizeof(*mod), 0);
+
+        mf->header.instruction_size = (size_t)sm->inst_size;
+        mf->header.constant_size = cpool_size;
+        mf->header.globals = sm->globals;
+        mf->header.proc_head = sm->proc_head;
+        mf->header.expose_head = sm->expose_head;
+        mf->header.meta_head = sm->meta_head;
+        mf->name = (char *)(snap->strings_blob + sm->name_off);
+        mf->description = (char *)(snap->strings_blob + sm->desc_off);
+        mf->instructions = (void *)bcode;
+        mf->constant = (unsigned char *)cpool;
+        if (sm->graph_idx >= 0 && (uint32_t)sm->graph_idx < snap->graph_count && graphs) {
+            rx_graph_retain(graphs[sm->graph_idx]);
+            mf->semantic_graph = graphs[sm->graph_idx];
+        }
+        mf->semantic_module_index = sm->semantic_module_index;
+        mf->fromfile = 0u;
+        mf->native = 0u;
+        mf->graph_operands = (unsigned char)(sm->graph_operands ? 1u : 0u);
+
+        mod->memory_worker = worker;
+        mod->segment.globals = sm->globals;
+        mod->segment.inst_size = (size_t)sm->inst_size;
+        mod->segment.const_size = cpool_size;
+        mod->segment.binary = (bin_code *)bcode;
+        mod->segment.const_pool = (unsigned char *)cpool;
+        mod->segment.module = mod;
+        mod->name = mf->name;
+        mod->description = mf->description;
+        mod->proc_head = sm->proc_head;
+        mod->expose_head = sm->expose_head;
+        mod->meta_head = sm->meta_head;
+        if (sm->globals > 0) {
+            mod->globals = (value **)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->globals, sizeof(value *));
+            mod->globals_dont_free = (char *)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->globals, sizeof(char));
+            if (!mod->globals || !mod->globals_dont_free) {
+                RX_PANIC_OOM("calloc rxvm snapshot globals", (size_t)sm->globals * sizeof(value *), mod->name);
+            }
+        }
+        mod->file = mf;
+        mod->native = 0;
+        mod->state = RXVM_MOD_LINKED;
+        mod->initializer_state = (sm->flags & RXVM_FORGE_SNAP_MOD_FLAG_HAS_INITIALIZER)
+            ? RXVM_INIT_UNINITIALIZED : RXVM_INIT_READY;
+        mod->procedure_count = (size_t)sm->proc_count;
+        mod->proc_runtime_lookup_size = (size_t)sm->proc_count;
+        if (sm->proc_count > 0u) {
+            mod->procedures = (proc_runtime *)rxvm_memory_calloc_bytes(
+                worker, (size_t)sm->proc_count, sizeof(proc_runtime));
+            mod->proc_runtime_lookup = (proc_runtime_lookup_entry *)rxvm_memory_alloc_bytes(
+                worker, (size_t)sm->proc_count * sizeof(proc_runtime_lookup_entry));
+            if (!mod->procedures || !mod->proc_runtime_lookup) {
+                RX_PANIC_OOM("alloc rxvm snapshot procedures",
+                             (size_t)sm->proc_count * sizeof(proc_runtime), mod->name);
+            }
+            for (pi = 0u; pi < sm->proc_count; ++pi) {
+                const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+                proc_runtime *pe = &mod->procedures[pi];
+                proc_constant *def = (proc_constant *)(cpool + (size_t)sp->cpool_offset);
+                pe->definition = def;
+                pe->locals = sp->locals;
+                pe->native_capabilities = 0u;
+                pe->frame_free_list_head = 0;
+                pe->frame_free_list = &pe->frame_free_list_head;
+                pe->name = def->name;
+#ifdef CREXX_VM_PROFILING
+                pe->profile_id = SIZE_MAX;
+#endif
+                pe->native_invoker = NULL;
+                if (sp->kind == RXVM_FORGE_SNAP_PROC_OWNED_BYTECODE) {
+                    pe->binarySpace = &mod->segment;
+                    pe->start = (size_t)sp->start;
+                    pe->end = (size_t)sp->end;
+                } else {
+                    pe->binarySpace = NULL;
+                    pe->start = SIZE_MAX;
+                    pe->end = 0u;
+                }
+            }
+            for (pi = 0u; pi < sm->proc_count; ++pi) {
+                uint32_t lpi = snap->procs[sm->proc_begin + pi].lookup_proc_idx;
+                if (lpi >= sm->proc_count) lpi = pi;
+                mod->proc_runtime_lookup[pi].offset =
+                    (size_t)snap->procs[sm->proc_begin + lpi].cpool_offset;
+                mod->proc_runtime_lookup[pi].runtime = &mod->procedures[lpi];
+            }
+        }
+        mod->module_number = (size_t)mi + 1u;
+        context->modules[mi] = mod;
+    }
+    context->num_modules = (size_t)snap->module_count;
+
+    /* Pass 2: wire cross-module bytecode imports and shared/owned globals in O(M + P). */
+    for (mi = 0u; mi < snap->module_count; ++mi) {
+        const rxvm_forge_snap_module *sm = &snap->modules[mi];
+        module *mod = context->modules[mi];
+        uint32_t pi;
+        int g;
+        for (pi = 0u; pi < sm->proc_count; ++pi) {
+            const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+            if (sp->kind == RXVM_FORGE_SNAP_PROC_IMPORTED_BYTECODE &&
+                sp->target_mod_idx >= 0 && (uint32_t)sp->target_mod_idx < snap->module_count &&
+                sp->target_proc_idx >= 0) {
+                module *tmod = context->modules[sp->target_mod_idx];
+                if ((uint32_t)sp->target_proc_idx < (uint32_t)tmod->procedure_count) {
+                    proc_runtime *pe = &mod->procedures[pi];
+                    proc_runtime *tpe = &tmod->procedures[sp->target_proc_idx];
+                    pe->locals = tpe->locals;
+                    pe->start = tpe->start;
+                    pe->end = tpe->end;
+                    pe->binarySpace = tpe->binarySpace;
+                    pe->frame_free_list = tpe->frame_free_list;
+                }
+            }
+        }
+        for (g = 0; g < sm->globals; ++g) {
+            const rxvm_forge_snap_global *sg = &snap->globals[sm->global_begin + (uint32_t)g];
+            if (sg->owner_mod_idx == mi && sg->owner_global_idx == (uint32_t)g) {
+                mod->globals[g] = value_f_in(worker);
+                mod->globals_dont_free[g] = 0;
+            } else if (sg->owner_mod_idx < snap->module_count) {
+                module *omod = context->modules[sg->owner_mod_idx];
+                if (sg->owner_global_idx < (uint32_t)omod->segment.globals) {
+                    if (!omod->globals[sg->owner_global_idx]) {
+                        omod->globals[sg->owner_global_idx] = value_f_in(worker);
+                    }
+                    mod->globals[g] = omod->globals[sg->owner_global_idx];
+                    mod->globals_dont_free[g] = 1;
+                }
+            }
+        }
+    }
+
+    /* Pass 3: initialize static RXPA providers (if any) and bind native imports directly. */
+    pre_native_mods = context->num_modules;
+    if (rxldmodp(context) == -1) {
+        if (graphs) {
+            for (gi = 0u; gi < snap->graph_count; ++gi) rx_graph_release(&graphs[gi]);
+            free(graphs);
+        }
+        return -1;
+    }
+    if (context->num_modules > pre_native_mods) {
+        size_t nm;
+        for (nm = pre_native_mods; nm < context->num_modules; ++nm) {
+            module *nmod = context->modules[nm];
+            int g;
+            for (g = 0; g < nmod->segment.globals; ++g) {
+                if (!nmod->globals[g]) nmod->globals[g] = value_f_in(worker);
+            }
+            nmod->state = RXVM_MOD_LINKED;
+            nmod->initializer_state = RXVM_INIT_READY;
+        }
+        if (snap->native_import_count > 0u) {
+            for (mi = 0u; mi < snap->module_count; ++mi) {
+                const rxvm_forge_snap_module *sm = &snap->modules[mi];
+                module *mod = context->modules[mi];
+                uint32_t pi;
+                for (pi = 0u; pi < sm->proc_count; ++pi) {
+                    const rxvm_forge_snap_proc *sp = &snap->procs[sm->proc_begin + pi];
+                    if (sp->kind == RXVM_FORGE_SNAP_PROC_IMPORTED_NATIVE &&
+                        sp->target_mod_idx >= 0) {
+                        const char *sym = snap->strings_blob + (uint32_t)sp->target_mod_idx;
+                        proc_runtime *p_linked =
+                            find_static_native_exposed_proc(context, pre_native_mods, sym);
+                        if (p_linked) {
+                            proc_runtime *pe = &mod->procedures[pi];
+                            pe->locals = p_linked->locals;
+                            pe->start = p_linked->start;
+                            pe->end = p_linked->end;
+                            pe->binarySpace = p_linked->binarySpace;
+                            pe->frame_free_list = p_linked->frame_free_list;
+                            if (p_linked->native_invoker) {
+                                if (p_linked->native_invoker == rxvm_callfunc_session) {
+                                    pe->native_capabilities = p_linked->native_capabilities;
+                                    pe->native_invoker = rxvm_callfunc_session;
+                                } else {
+                                    bind_rxpa_runtime_policy(
+                                        context, pe, p_linked->native_capabilities, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /* Pass 4: materialize semantic-graph callable bindings in O(callables) when procedural,
+     * or run full interface/factory compatibility rebuild when OOP metadata is present. */
+    if ((snap->flags & RXVM_FORGE_SNAP_FLAG_HAS_OOP_OR_DYN) == 0u) {
+        if (snap->graph_count > 0u) {
+            context->graph_bindings = (rxvm_graph_binding **)rxvm_memory_calloc_bytes(
+                worker, snap->graph_count, sizeof(rxvm_graph_binding *));
+            if (!context->graph_bindings) {
+                RX_PANIC_OOM("calloc rxvm snapshot graph bindings",
+                             snap->graph_count * sizeof(rxvm_graph_binding *), 0);
+            }
+            context->graph_binding_count = snap->graph_count;
+            context->graph_binding_capacity = snap->graph_count;
+            for (gi = 0u; gi < snap->graph_count; ++gi) {
+                rxvm_graph_binding *b = (rxvm_graph_binding *)rxvm_memory_calloc_bytes(
+                    worker, 1u, sizeof(*b));
+                uint32_t c_beg = snap->graph_callable_begins ? snap->graph_callable_begins[gi] : 0u;
+                uint32_t c_cnt = snap->graph_callable_counts ? snap->graph_callable_counts[gi] : 0u;
+                uint32_t ci;
+                if (!b) RX_PANIC_OOM("calloc rxvm snapshot graph binding", sizeof(*b), 0);
+                b->graph = graphs ? graphs[gi] : NULL;
+                b->callable_count = c_cnt;
+                b->factory_count = 0u;
+                if (c_cnt > 0u) {
+                    b->callable_targets = (proc_runtime **)rxvm_memory_calloc_bytes(
+                        worker, c_cnt, sizeof(proc_runtime *));
+                    if (!b->callable_targets) {
+                        RX_PANIC_OOM("calloc rxvm snapshot callable targets",
+                                     c_cnt * sizeof(proc_runtime *), 0);
+                    }
+                    for (ci = 0u; ci < c_cnt && (c_beg + ci) < snap->callable_count; ++ci) {
+                        const rxvm_forge_snap_callable *sc = &snap->callables[c_beg + ci];
+                        if (sc->mod_idx >= 0 && (uint32_t)sc->mod_idx < snap->module_count &&
+                            sc->proc_idx >= 0) {
+                            module *tmod = context->modules[sc->mod_idx];
+                            if ((uint32_t)sc->proc_idx < (uint32_t)tmod->procedure_count) {
+                                b->callable_targets[ci] = &tmod->procedures[sc->proc_idx];
+                            }
+                        } else if (sc->mod_idx == -2 && sc->proc_idx >= 0 &&
+                                   context->num_modules > pre_native_mods) {
+                            const char *sym = snap->strings_blob + (uint32_t)sc->proc_idx;
+                            b->callable_targets[ci] =
+                                find_static_native_exposed_proc(context, pre_native_mods, sym);
+                        }
+                    }
+                }
+                context->graph_bindings[gi] = b;
+            }
+            for (mi = 0u; mi < snap->module_count; ++mi) {
+                int32_t gidx = snap->modules[mi].graph_idx;
+                if (gidx >= 0 && (uint32_t)gidx < snap->graph_count) {
+                    context->modules[mi]->graph_binding = context->graph_bindings[gidx];
+                }
+            }
+        }
+        context->semantic_generation = 1u;
+    } else {
+        rxvm_rebuild_interface_method_registry(context);
+        rxvm_rebuild_interface_factory_registry(context);
+        rxvm_rebuild_graph_bindings(context);
+    }
+
+    if (graphs) {
+        for (gi = 0u; gi < snap->graph_count; ++gi) {
+            rx_graph_release(&graphs[gi]);
+        }
+        free(graphs);
+    }
+
+    context->link_dirty = 0;
+    context->interface_method_registry_dirty = 0;
+    context->interface_factory_registry_dirty = 0;
+    if ((snap->flags & RXVM_FORGE_SNAP_FLAG_HAS_INITIALIZER) == 0u) {
+        context->initialized_module_count = context->num_modules;
+    }
+    if (snap->main_mod_idx >= 0 && (uint32_t)snap->main_mod_idx < snap->module_count &&
+        snap->main_proc_idx >= 0 &&
+        (uint32_t)snap->main_proc_idx < (uint32_t)context->modules[snap->main_mod_idx]->procedure_count) {
+        context->snapshot_main_proc =
+            &context->modules[snap->main_mod_idx]->procedures[snap->main_proc_idx];
+    }
+    return 1;
 }

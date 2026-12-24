@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>cREXX source review</title>
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+  <style>
+    :root { font: 14px/1.5 system-ui, sans-serif; color: #18203a; background: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px 0 24px; }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    h2 { font-size: 1rem; margin: 0 0 8px; }
+    p { margin: 8px 0; overflow-wrap: anywhere; }
+    section { padding: 16px 0; border-bottom: 1px solid #dfe3ec; }
+    label { display: block; }
+    input[type=text] { width: 100%; margin-top: 6px; padding: 9px; font: inherit;
+      border: 1px solid #aab3c5; border-radius: 5px; }
+    button { padding: 9px 12px; border: 1px solid #bac2d3; border-radius: 5px;
+      background: #fff; color: inherit; font: inherit; cursor: pointer; }
+    button.primary { color: #fff; border-color: #344bd6; background: #344bd6; }
+    button:disabled { opacity: .5; cursor: default; }
+    :is(button,input):focus-visible { outline: 2px solid #18203a; outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .hint { color: #526078; font-size: .92rem; }
+    #status { background: #f0f3fb; padding: 10px; border-radius: 5px; }
+    #baseline { padding: 8px 0; font-weight: 600; }
+    pre { max-height: 280px; overflow: auto; padding: 10px; border-radius: 5px;
+      background: #f3f5f9; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; overflow-wrap: anywhere; }
+    #approval { margin: 12px 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Review a cREXX diagram</h1>
+  <p class="hint">Connect the local source to this board, inspect your board changes, then send one proposal.</p>
+  <p id="status" role="status" aria-live="polite">Connecting to the Miro board…</p>
+
+  <section aria-labelledby="pair-title">
+    <h2 id="pair-title">Pair the local source</h2>
+    <form id="pair-form">
+      <label for="code">One-time pairing code</label>
+      <input id="code" name="code" type="text" maxlength="128" autocomplete="off"
+        autocapitalize="off" spellcheck="false" required aria-describedby="pair-help" disabled>
+      <p id="pair-help" class="hint">Paste the code supplied by the source operator. It is used only to join this session.</p>
+      <button id="pair" class="primary" disabled>Pair this board</button>
+    </form>
+    <p id="connection" hidden>Paired with the local source for this board.</p>
+    <div class="actions"><button id="receive" disabled>Receive scene</button></div>
+  </section>
+
+  <section aria-labelledby="board-title">
+    <h2 id="board-title">Insert and inspect</h2>
+    <p id="scene">The paired source supplies the diagram.</p>
+    <p class="hint">Use a fresh board. After insertion, choose Fit to screen in Miro. Check the clean baseline before dragging a shape or editing a plain caption on the board.</p>
+    <div class="actions">
+      <button id="insert" class="primary" disabled>Insert diagram once</button>
+      <button id="review" disabled>Inspect board</button>
+    </div>
+    <p id="baseline">Baseline has not been checked.</p>
+    <p id="proposal-summary">No proposal collected.</p>
+    <ul id="changes" hidden></ul>
+    <ul id="issues" hidden></ul>
+    <details id="report-details" hidden>
+      <summary>Review JSON and original source IDs</summary>
+      <pre id="report"></pre>
+    </details>
+  </section>
+
+  <section aria-labelledby="send-title">
+    <h2 id="send-title">Send the reviewed proposal</h2>
+    <label id="approval"><input id="approve" type="checkbox" disabled> I have reviewed these IDs and changes.</label>
+    <button id="send" class="primary" disabled>Send proposal to source</button>
+    <p class="hint">Sending asks the paired source client to validate and apply this exact revision-bound proposal. The result appears here after the source client handles it.</p>
+    <p id="delivery">No proposal sent.</p>
+    <pre id="result" hidden></pre>
+    <p class="hint">Keep this browser tab open while the trial is active. A reload can resume this board’s private browser session. Credentials are never stored on the board.</p>
+  </section>
+  <script type="module" src="/app/session.mjs"></script>
+</body>
+</html>

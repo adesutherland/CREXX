@@ -24,7 +24,7 @@
 
 /* REXX LEVEL B ADDRESS FUNCTIONS */
 options levelb
-namespace _rxsysb expose _address _address_with_sandbox _address_new_request _address_dispatch_request _address_link_request_sandbox _address_apply_response_var _address_apply_response_sandbox _address_apply_response_stem _address_apply_response_request_stem _address_environment _address_function _address_call _address_call_response addressenv addresscall _new_address_environment _ensure_address_environment _register_address_environment _set_address_environment _current_address_environment _reset_address_environments _enable_native_address_environment _address_execute_system_command _address_unknown_command_response _address_normalize_environment_name _address_normalize_command _address_first_chars _noredir _redir2array _redir2string _array2redir _string2redir addressdriverregistry addressbinding addressstem standardaddressstem addresssandbox standardaddresssandbox addressredirect addressrequest addressresponse addressinstance addressfunctionrequest addressfunctionresponse addressfunctionenvironment addressenvironment crexxaddressenvironment systemaddressenvironment shelladdressenvironment pathaddressenvironment nativeaddressenvironment unknownaddressenvironment
+namespace _rxsysb expose _address _address_with_sandbox _address_new_request _address_dispatch_request _address_link_request_sandbox _address_apply_response_var _address_apply_response_var_ref _address_apply_response_sandbox _address_apply_response_stem _address_apply_response_request_stem _address_apply_response_request_stem_ref _address_environment _address_function _address_call _address_call_response addressenv addresscall _new_address_environment _ensure_address_environment _register_address_environment _set_address_environment _current_address_environment _reset_address_environments _enable_native_address_environment _address_execute_system_command _address_unknown_command_response _address_normalize_environment_name _address_normalize_command _address_first_chars _noredir _redir2array _redir2string _array2redir _string2redir addressdriverregistry addressbinding addressstem standardaddressstem addresssandbox standardaddresssandbox addressredirect addressrequest addressresponse addressinstance addressfunctionrequest addressfunctionresponse addressfunctionenvironment addressenvironment crexxaddressenvironment systemaddressenvironment shelladdressenvironment pathaddressenvironment nativeaddressenvironment unknownaddressenvironment addressbytestream processrun
 import rxfnsb
 
 /**
@@ -118,11 +118,14 @@ addressstem: interface
   next: method = .string
     arg cursor = .int
 
+/* Native ADDRESS adapters use metadata name order for standard stems,
+ * sandboxes, bindings, requests and responses. Keep declarations in that
+ * order as well, including trailing zz_ fields, for both B producers. */
 standardaddressstem: class implements .addressstem
   _key_count = .int
   _keys = .string[]
-  _values = .string[]
   _present = .int[]
+  _values = .string[]
 
   *: factory
     _key_count = 0
@@ -182,12 +185,13 @@ standardaddressstem: class implements .addressstem
     return ""
 
 addressbinding: class
-  _kind = .string
-  _internal_name = .string
   _external_alias = .string
+  _flags = .string
+  _internal_name = .string
+  _kind = .string
   _value = .string
   _value_object = .addressstem
-  _flags = .string
+  zz_stem_ref = reference .addressstem
 
   *: factory
     arg kind = "var", internal_name = "", external_alias = "", value = "", flags = ""
@@ -211,20 +215,38 @@ addressbinding: class
   get_value: method = .string
     return _value
 
+  set_stem_ref: method = .void
+    arg stem_ref = reference .addressstem
+    zz_stem_ref = stem_ref
+    return
+
   get_value_object: method = .addressstem
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      return stem
+    end
     return _value_object
 
   get_stem_value: method = .string
     arg name = .string
-    stem = .addressstem
-    assembler link stem, _value_object
-    return stem.get(name)
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      return stem.get(name)
+    end
+    owned_stem = .addressstem
+    assembler link owned_stem, _value_object
+    return owned_stem.get(name)
 
   set_stem_value: method = .void
     arg name = .string, value = .string
-    stem = .addressstem
-    assembler link stem, _value_object
-    call stem.set(name, value)
+    if <refvalid>(zz_stem_ref) then do
+      stem = dereference zz_stem_ref
+      call stem.set(name, value)
+      return
+    end
+    owned_stem = .addressstem
+    assembler link owned_stem, _value_object
+    call owned_stem.set(name, value)
     return
 
   get_flags: method = .string
@@ -249,8 +271,8 @@ addresssandbox: interface
 standardaddresssandbox: class implements .addresssandbox
   _key_count = .int
   _keys = .string[]
-  _values = .string[]
   _present = .int[]
+  _values = .string[]
 
   *: factory
     _key_count = 0
@@ -309,11 +331,22 @@ standardaddresssandbox: class implements .addresssandbox
 
     return ""
 
+/** Borrowed raw-byte endpoint used by ADDRESS and direct process calls.
+ * Implementations own EOF/error distinction and complete writes; finish flushes
+ * without closing caller-owned resources. No text decoding occurs here.
+ */
+addressbytestream: interface
+  input_snapshot: method = .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+  finish: method = .void
+
 /**
  * Controller-owned adapter between classic ADDRESS redirection and bounded
  * byte endpoints. Input is snapshotted by the factory. Output is accumulated
  * as bytes and applied to the referenced Rexx receiver only by `finish()` on
- * the controlling execution.
+ * the controlling execution. A successful finish consumes the pending bytes;
+ * later writes start a new capture without replaying already delivered output.
  */
 addressredirect: class
   _kind = .int
@@ -321,6 +354,7 @@ addressredirect: class
   _captured = .binary
   _string_target = reference .string
   _array_target = reference .string[]
+  zz_stream_provider = .addressbytestream
 
   none: factory
     empty = .binary
@@ -336,6 +370,15 @@ addressredirect: class
     _input = source as .binary
     newline = '0a'x as .binary
     assembler bappend _input,newline
+    _captured = empty
+    return
+
+  /** Snapshot byte-valued input without adding a line terminator. */
+  input_binary: factory
+    arg source = .binary
+    empty = .binary
+    _kind = 1
+    _input = source
     _captured = empty
     return
 
@@ -372,28 +415,50 @@ addressredirect: class
     _array_target = target
     return
 
+  input_stream: factory
+    arg provider = .addressbytestream
+    _kind = 4
+    zz_stream_provider = provider
+    return
+
+  output_stream: factory
+    arg provider = .addressbytestream
+    _kind = 5
+    zz_stream_provider = provider
+    return
+
+  /** True for an authored endpoint, including explicitly empty input. */
+  active: method = .boolean
+    return _kind <> 0
+
   has_input: method = .boolean
-    return _kind = 1
+    return _kind = 1 | _kind = 4
 
   captures_output: method = .boolean
-    return _kind = 2 | _kind = 3
+    return _kind = 2 | _kind = 3 | _kind = 5
 
   input_snapshot: method = .binary
+    if _kind = 4 then return zz_stream_provider.input_snapshot()
     return _input
 
   append_bytes: method = .void
     arg bytes = .binary
-    if captures_output() then assembler bappend _captured,bytes
+    if _kind = 5 then call zz_stream_provider.append_bytes(bytes)
+    else if captures_output() then assembler bappend _captured,bytes
     return
 
   native_emit: method = .int
     arg text = .string
     if captures_output() = 0 then return 0
     bytes = text as .binary
-    assembler bappend _captured,bytes
+    call append_bytes(bytes)
     return 1
 
   finish: method = .void
+    if _kind = 5 then do
+      call zz_stream_provider.finish()
+      return
+    end
     if _kind = 2 then do
       if <refvalid>(_string_target) = 0 then do
         assembler signal "REFERENCE_INVALID","ADDRESS output string is no longer live"
@@ -401,6 +466,7 @@ addressredirect: class
       end
       target = dereference _string_target
       target = target || (_captured as .string)
+      assembler bclear _captured
       return
     end
     if _kind <> 3 then return
@@ -437,18 +503,45 @@ addressredirect: class
       assembler bslice line,_captured,start,line_length
       target_array[target_array[0] + 1] = line as .string
     end
+    assembler bclear _captured
+    return
+
+/** ADDRESS providers receive request values. Their copied output adapters
+ * forward writes and flushes to the one endpoint owned by this dispatch. */
+dispatchoutput: class implements .addressbytestream
+  _endpoint = reference .addressredirect
+  _finished = reference .int
+  *: factory
+    arg endpoint = reference .addressredirect, finished = reference .int
+    _endpoint = endpoint; _finished = finished
+    return
+  input_snapshot: method = .binary
+    return ''x as .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+    endpoint = dereference _endpoint
+    finished = dereference _finished
+    call endpoint.append_bytes(bytes)
+    finished = 0
+    return
+  finish: method = .void
+    finished = dereference _finished
+    endpoint = dereference _endpoint
+    call endpoint.finish()
+    finished = 1
     return
 
 addressrequest: class
-  _environment_name = .string
-  _command = .string
-  _stdin_endpoint = .addressredirect
-  _stdout_endpoint = .addressredirect
-  _stderr_endpoint = .addressredirect
   _binding_count = .int
   _bindings = .addressbinding[]
-  _sandbox = .addresssandbox
+  _command = .string
+  _environment_name = .string
   _flags = .string
+  _sandbox = .addresssandbox
+  _stderr_endpoint = .addressredirect
+  _stdin_endpoint = .addressredirect
+  _stdout_endpoint = .addressredirect
+  zz_sandbox_ref = reference .addresssandbox
 
   *: factory
     arg environment_name = "", command = "", stdin_endpoint = .addressredirect, stdout_endpoint = .addressredirect, stderr_endpoint = .addressredirect, flags = ""
@@ -504,23 +597,67 @@ addressrequest: class
     return _flags
 
   get_sandbox: method = .addresssandbox
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      return sandbox
+    end
     return _sandbox
 
   set_sandbox: method = .void
     arg sandbox = .addresssandbox
+    empty_ref = reference .addresssandbox
     _sandbox = sandbox
+    zz_sandbox_ref = empty_ref
+    return
+
+  set_sandbox_ref: method = .void
+    arg sandbox_ref = reference .addresssandbox
+    zz_sandbox_ref = sandbox_ref
+    return
+
+  get_sandbox_ref: method = reference .addresssandbox
+    if <refvalid>(zz_sandbox_ref) then return zz_sandbox_ref
+    return reference _sandbox
 
   get_sandbox_value: method = .string
     arg name = .string
-    sandbox = .addresssandbox
-    assembler link sandbox, _sandbox
-    return sandbox.get(name)
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      return sandbox.get(name)
+    end
+    owned_sandbox = .addresssandbox
+    assembler link owned_sandbox, _sandbox
+    return owned_sandbox.get(name)
 
   set_sandbox_value: method = .void
     arg name = .string, value = .string
-    sandbox = .addresssandbox
-    assembler link sandbox, _sandbox
-    call sandbox.set(name, value)
+    if <refvalid>(zz_sandbox_ref) then do
+      sandbox = dereference zz_sandbox_ref
+      call sandbox.set(name, value)
+      return
+    end
+    owned_sandbox = .addresssandbox
+    assembler link owned_sandbox, _sandbox
+    call owned_sandbox.set(name, value)
+    return
+
+  /* Keep the ten native request slots unchanged. Use the same key for
+     owned requests and caller-supplied ADDRESS sandboxes. */
+  set_working_directory: method = .void
+    arg path = .string
+    call set_sandbox_value("WORKING_DIRECTORY", path)
+    return
+
+  get_working_directory: method = .string
+    return get_sandbox_value("WORKING_DIRECTORY")
+
+  has_working_directory: method = .int
+    sandbox = dereference get_sandbox_ref()
+    return sandbox.exists("WORKING_DIRECTORY")
+
+  clear_working_directory: method = .void
+    sandbox = dereference get_sandbox_ref()
+    call sandbox.drop("WORKING_DIRECTORY")
     return
 
   add_binding: method = .void
@@ -528,10 +665,10 @@ addressrequest: class
     call add_binding_plan(.addressbinding(kind, internal_name, external_alias, value, flags))
 
   add_stem_binding_plan: method = .void
-    arg internal_name = .string, external_alias = .string, stem = .addressstem
+    arg internal_name = .string, external_alias = .string, expose stem = .addressstem
     binding = .addressbinding
     binding = .addressbinding("stem", internal_name, external_alias, "", "")
-    assembler linktoattr1 6, binding, stem
+    call binding.set_stem_ref(reference stem)
     call add_binding_plan(binding)
 
   add_binding_plan: method = .void
@@ -568,21 +705,21 @@ addressrequest: class
   get_binding_stem_value: method = .string
     arg index = .int, name = .string
     binding = .addressbinding
-    assembler linkattr1 binding, _bindings, index
+    assembler attrlink binding, _bindings, index
     return binding.get_stem_value(name)
 
   set_binding_stem_value: method = .void
     arg index = .int, name = .string, value = .string
     binding = .addressbinding
-    assembler linkattr1 binding, _bindings, index
+    assembler attrlink binding, _bindings, index
     call binding.set_stem_value(name, value)
     return
 
 addressresponse: class
-  _rc = .int
   _condition_name = .string
   _diagnostic_count = .int
   _diagnostics = .string[]
+  _rc = .int
   _updated_binding_count = .int
   _updated_bindings = .addressbinding[]
 
@@ -690,6 +827,7 @@ addressfunctionresponse: class
   _diagnostics = .string[]
   _rc = .int
   _result = .string
+  zz_has_result = .boolean
 
   *: factory
     arg rc = 0, result = "", condition_name = ""
@@ -697,6 +835,7 @@ addressfunctionresponse: class
     _result = result
     _condition_name = condition_name
     _diagnostic_count = 0
+    zz_has_result = 1
     return
 
   get_rc: method = .int
@@ -712,6 +851,15 @@ addressfunctionresponse: class
   set_result: method = .void
     arg result = .string
     _result = result
+    zz_has_result = 1
+
+  /** Distinguish an absent function result from present empty text. */
+  has_result: method = .boolean
+    return zz_has_result
+
+  clear_result: method = .void
+    _result = ""
+    zz_has_result = 0
 
   get_condition_name: method = .string
     return _condition_name
@@ -1090,7 +1238,7 @@ _address_with_sandbox: procedure = .int
 
   request = .addressrequest(env_name, command, in, out, err)
   /* Keep C and Rexx providers on the same caller-supplied sandbox object. */
-  assembler linktoattr1 6, request, sandbox
+  call request.set_sandbox_ref(reference sandbox)
 
   do i = 1 to arg[0] by 2
     alias = .string
@@ -1168,12 +1316,26 @@ _address_dispatch_request: procedure = .addressresponse
   return dispatch_address_request(request)
 
 _address_link_request_sandbox: procedure = .void
-  arg request = .addressrequest, expose sandbox = .addresssandbox
-  assembler linktoattr1 6, request, sandbox
+  arg expose request = .addressrequest, expose sandbox = .addresssandbox
+  call request.set_sandbox_ref(reference sandbox)
   return
 
 _address_apply_response_var: procedure = .void
   arg response = .addressresponse, internal_name = .string, expose target = .string
+  call _address_apply_response_var_ref(reference response, internal_name, reference target)
+  return
+
+/** Apply ordered VAR updates without copying the response container.
+ * @param response_ref live response, borrowed only for this call
+ * @param internal_name existing internal-name or external-alias match key
+ * @param target_ref live scalar output storage
+ * @return 1 when at least one VAR update matched; the last match wins
+ */
+_address_apply_response_var_ref: procedure = .int
+  arg response_ref = reference .addressresponse, internal_name = .string, target_ref = reference .string
+  response = dereference response_ref
+  target = dereference target_ref
+  matched = 0
 
   update = .addressbinding
   update_kind = .string
@@ -1191,9 +1353,10 @@ _address_apply_response_var: procedure = .void
 
     if normalize_environment_name(internal_name) = normalize_environment_name(update_internal) | normalize_environment_name(internal_name) = normalize_environment_name(update_alias) then do
       target = update.get_value()
+      matched = 1
     end
   end
-  return
+  return matched
 
 _address_apply_response_sandbox: procedure = .void
   arg response = .addressresponse, expose sandbox = .addresssandbox
@@ -1219,7 +1382,7 @@ _address_apply_response_sandbox: procedure = .void
   return
 
 _address_apply_response_stem: procedure = .void
-  arg response = .addressresponse, internal_name = .string, stem = .addressstem
+  arg response = .addressresponse, internal_name = .string, expose stem = .addressstem
 
   update = .addressbinding
   update_kind = .string
@@ -1254,7 +1417,21 @@ _address_apply_response_stem: procedure = .void
   return
 
 _address_apply_response_request_stem: procedure = .void
-  arg response = .addressresponse, request = .addressrequest, binding_index = .int, internal_name = .string
+  arg response = .addressresponse, expose request = .addressrequest, binding_index = .int, internal_name = .string
+  call _address_apply_response_request_stem_ref(reference response, reference request, binding_index, internal_name)
+  return
+
+/** Merge ordered STEM updates into one live request binding.
+ * @param response_ref live response, borrowed only for this call
+ * @param request_ref live request whose selected shared stem is updated
+ * @param binding_index one-based selected binding index
+ * @param internal_name existing stem basename or external-alias match key
+ * @return no result; callers retain the complete counted request snapshot
+ */
+_address_apply_response_request_stem_ref: procedure = .void
+  arg response_ref = reference .addressresponse, request_ref = reference .addressrequest, binding_index = .int, internal_name = .string
+  response = dereference response_ref
+  request = dereference request_ref
 
   update = .addressbinding
   update_kind = .string
@@ -1622,11 +1799,20 @@ dispatch_address_request: procedure = .addressresponse expose _address_runtime_r
 
   env_obj = _address_environment_objects[idx] as .addressenvironment
   call rxfnsb.._trace_command_before(env_name, request.get_command())
-  response = env_obj.execute(request)
   output_endpoint = request.get_stdout_endpoint()
   error_endpoint = request.get_stderr_endpoint()
-  call output_endpoint.finish()
-  call error_endpoint.finish()
+  output_finished = 0; error_finished = 0
+  if output_endpoint.captures_output() then do
+    shared_output = .dispatchoutput(reference output_endpoint,reference output_finished)
+    call request.set_stdout_endpoint(.addressredirect.output_stream(shared_output))
+  end
+  if error_endpoint.captures_output() then do
+    shared_error = .dispatchoutput(reference error_endpoint,reference error_finished)
+    call request.set_stderr_endpoint(.addressredirect.output_stream(shared_error))
+  end
+  response = env_obj.execute(request)
+  if output_finished = 0 then call output_endpoint.finish()
+  if error_finished = 0 then call error_endpoint.finish()
   call rxfnsb.._trace_command_after(env_name, request.get_command(), response.get_rc(), response.get_condition_name())
   _address_environment_objects[idx] = env_obj
   return response
@@ -1640,14 +1826,12 @@ execute_system_command: procedure = .addressresponse expose _address_runtime_rea
   stdin_endpoint = .addressredirect
   stdout_endpoint = .addressredirect
   stderr_endpoint = .addressredirect
-  sandbox = .addresssandbox
 
   stdin_endpoint = source_request.get_stdin_endpoint()
   stdout_endpoint = source_request.get_stdout_endpoint()
   stderr_endpoint = source_request.get_stderr_endpoint()
   request = .addressrequest("SYSTEM", command, stdin_endpoint, stdout_endpoint, stderr_endpoint)
-  assembler linkattr1 sandbox, source_request, 6
-  assembler linktoattr1 6, request, sandbox
+  call request.set_sandbox_ref(source_request.get_sandbox_ref())
 
   do i = 1 to source_request.get_binding_count()
     call request.add_binding_plan(source_request.get_binding(i))
@@ -1908,6 +2092,15 @@ _address_cv_as_binary: procedure = .binary
   assembler bslice result,document,start,byte_count
   return result
 
+_address_cv_as_string: procedure = .string
+  arg document = .binary
+  if _address_cv_type(document) <> 6 then do
+    call _address_channel_error "RXCV string type", 2
+    return ""
+  end
+  byte_count = <at..int>(20) document
+  return <at..string>(28,byte_count) document
+
 _address_chan_open: procedure = .int
   arg provider = .int, capabilities = .int, configuration = .binary
   status = 0
@@ -1996,12 +2189,68 @@ _address_byte_start_drain: procedure = .int
   names = .string[]
   values = .binary[]
   names[1] = "maximumBytes"
-  values[1] = _address_cv_integer(16777216)
+  /* Keep each drain chunk below the 16 MiB RXCV completion-envelope limit so
+     multi-megabyte child outputs (>16 MiB) stream across chunks until EOF. */
+  values[1] = _address_cv_integer(4194304)
   envelope = _address_cv_record("crexx.channel.byte-drain", names, values)
   return _address_chan_start(handle, envelope, -1)
 
+/** Execute a direct argv vector through the shared ADDRESS child provider.
+ * @param executable Exact executable path/name; never parsed as command text.
+ * @param arguments Ordered present strings, including empty arguments.
+ * @param stdin Optional borrowed raw input; omitted inherits host stdin.
+ * @param stdout Optional borrowed raw output; omitted inherits host stdout.
+ * @param stderr Optional borrowed raw output; omitted inherits host stderr.
+ * @param working_directory Optional child directory. Omit to inherit the
+ *        active directory. An empty path is a launch error.
+ * @return Normal child exit status; streams use the shared ADDRESS owner.
+ * @signal CHANNEL_ERROR Launch, unavailable/resource or channel failure.
+ * Embedded NUL is refused by the existing child provider before launch.
+ */
+processrun: procedure = .int
+  arg executable = .string, arguments = .string[], ?stdin = .addressredirect, ?stdout = .addressredirect, ,
+      ?stderr = .addressredirect, ?working_directory = .string
+  /* A gap before a later argument can have storage without a redirect.
+     Check presence as well as initialization before reading any endpoint. */
+  if \?stdin | \initialized(stdin) then stdin = .addressredirect.none()
+  if \?stdout | \initialized(stdout) then stdout = .addressredirect.none()
+  if \?stderr | \initialized(stderr) then stderr = .addressredirect.none()
+  request = .addressrequest("PATH",executable,stdin,stdout,stderr)
+  if ?working_directory then call request.set_working_directory(working_directory)
+  response = spawn_request(request,4,arguments)
+  return response.get_rc()
+
+/* Try every close even after a failure. A signal path cancels rather than
+ * draining a child whose stream/controller work has been interrupted. */
+_address_spawn_close: procedure = .int
+  arg child = .int, input = .int, output = .int, error = .int, mode = .int
+  first_status = 0
+  handles = .int[]
+  handles[1] = child; handles[2] = input; handles[3] = output; handles[4] = error
+  do index = 1 to 4
+    handle = handles[index]
+    if handle <> 0 then do
+      close_status = 0
+      assembler chanclose close_status,handle,mode
+      if first_status = 0 then first_status = close_status
+    end
+  end
+  return first_status
+
+/* CREXX run folds a nested launch error into the command status. Check
+ * directory traversal first so it stays distinct from a child's nonzero
+ * exit. The anchored path is data and the probe has no directory override. */
+crexx_directory_exists: procedure = .int
+  arg path = .string
+  result = .string
+  capture = .addressredirect.output_string(reference result)
+  probe = .addressrequest("CREXX","exists :directory",_noredir(),capture,_noredir())
+  call probe.add_binding("var","directory","directory",path || "/.")
+  reply = spawn_request(probe,2)
+  return reply.get_rc() = 0
+
 spawn_request: procedure = .addressresponse
-  arg request = .addressrequest, spawn_mode = 0
+  arg request = .addressrequest, spawn_mode = 0, ?arguments = .string[]
 
   response = .addressresponse(0)
   env_names = .string[]
@@ -2019,6 +2268,27 @@ spawn_request: procedure = .addressresponse
   child_handle = 0
   stdout_done = 1
   stderr_done = 1
+  process_failure = 0
+  process_error_code = 0
+  process_message = ""
+
+  do
+
+  null_value = _address_cv_null()
+  child_directory = null_value
+  if request.has_working_directory() then do
+    directory = request.get_working_directory()
+    invalid = directory == "" | pos('00'x as .string,directory) > 0
+    if \invalid & spawn_mode = 2 then invalid = \crexx_directory_exists(directory)
+    if invalid then do
+      if spawn_mode = 4 then call _address_channel_error "Invalid working directory", -3
+      call response.set_rc(-3)
+      call response.set_condition_name("FAILURE")
+      call response.add_diagnostic("Invalid working directory")
+      return response
+    end
+    child_directory = _address_cv_string(directory)
+  end
 
   stdin_adapter = request.get_stdin_endpoint()
   stdout_adapter = request.get_stdout_endpoint()
@@ -2042,7 +2312,12 @@ spawn_request: procedure = .addressresponse
       env_slot = env_names[0] + 1
       env_names[env_slot] = alias
       env_values[env_slot] = _address_cv_string(binding.get_value())
+    end
 
+    /* Only CREXX accepts the additional VAR/STEM vector for command anchors. */
+    if spawn_mode <> 2 then iterate
+
+    if kind = "VAR" then do
       binding_slot = binding_slot + 1
       crexx_bindings.binding_slot = "VAR"
       binding_slot = binding_slot + 1
@@ -2073,7 +2348,6 @@ spawn_request: procedure = .addressresponse
 
   command = request.get_command()
 
-  null_value = _address_cv_null()
   stdin_reference = null_value
   stdout_reference = null_value
   stderr_reference = null_value
@@ -2124,7 +2398,8 @@ spawn_request: procedure = .addressresponse
   child_names = .string[]
   child_values = .binary[]
   child_names[1] = "arguments"
-  child_values[1] = _address_cv_string_array(empty_arguments)
+  if spawn_mode = 4 then child_values[1] = _address_cv_string_array(arguments)
+  else child_values[1] = _address_cv_string_array(empty_arguments)
   child_names[2] = "bindings"
   child_values[2] = _address_cv_string_array(crexx_bindings)
   child_names[3] = "environment"
@@ -2140,7 +2415,7 @@ spawn_request: procedure = .addressresponse
   child_names[8] = "stdout"
   child_values[8] = stdout_reference
   child_names[9] = "workingDirectory"
-  child_values[9] = null_value
+  child_values[9] = child_directory
   child_envelope = _address_cv_record("crexx.channel.child-process-start", child_names, child_values)
   child_ticket = _address_chan_start(child_handle, child_envelope, -1)
 
@@ -2155,6 +2430,11 @@ spawn_request: procedure = .addressresponse
         child_done = 1
         child_state = _address_cv_as_integer(_address_cv_field(child_completion, "state"))
         if child_state = 1 then rc = _address_cv_as_integer(_address_cv_field(child_completion, "result"))
+        else do
+          process_failure = child_state
+          process_error_code = _address_cv_as_integer(_address_cv_field(child_completion, "errorCode"))
+          process_message = _address_cv_as_string(_address_cv_field(child_completion, "message"))
+        end
       end
     end
 
@@ -2194,10 +2474,9 @@ spawn_request: procedure = .addressresponse
     end
   end
 
-  call _address_chan_close child_handle,1
-  if stdin_handle <> 0 then call _address_chan_close stdin_handle,1
-  if stdout_handle <> 0 then call _address_chan_close stdout_handle,1
-  if stderr_handle <> 0 then call _address_chan_close stderr_handle,1
+  close_status = _address_spawn_close(child_handle,stdin_handle,stdout_handle,stderr_handle,1)
+  if close_status <> 0 then call _address_channel_error "child completion close",close_status
+  child_handle = 0; stdin_handle = 0; stdout_handle = 0; stderr_handle = 0
 
   /* Class values are copied at the request/provider boundary. Apply the
      bytes accumulated by this controller-owned copy to its explicit target
@@ -2205,6 +2484,17 @@ spawn_request: procedure = .addressresponse
   call stdout_adapter.finish()
   call stderr_adapter.finish()
   call response.set_rc(rc)
+  if process_failure <> 0 then do
+    if spawn_mode = 4 then call _address_channel_error "child state=" || process_failure || " " || process_message,process_error_code
+    call response.set_condition_name("FAILURE")
+    call response.add_diagnostic(process_message)
+  end
+  return response
+  on signal failure,error,division_by_zero,conversion_error,invalid_arguments,out_of_range,unicode_error,reference_invalid,object_not_initialized,rxbin_corruption,unknown_instruction,function_not_found,not_implemented,invalid_signal_code,notready,quit,term,posix_int,channel_error,task_failure,classic_syntax,classic_condition,cancel,other as problem
+    ignored_close = _address_spawn_close(child_handle,stdin_handle,stdout_handle,stderr_handle,2)
+    call rxfnsb..signalrelay(problem)
+    return response
+  end
   return response
 
 unknown_environment_response: procedure = .addressresponse

@@ -1,0 +1,16 @@
+diagram 1 communication
+// Purpose: Follow the numbered loan messages on the links between the reader, desk and ledger.
+// Audience: Integration developer
+// Question: Who initiates message 1?
+// Question: Which link carries message 1.1?
+// Question: Who receives the receipt after confirmation?
+// Messages travel along named links. Their sequence numbers express ordering.
+participant member 0 0 member : Reader
+participant desk 1 0 desk : LendingDesk
+participant ledger 2 0 ledger : LoanLedger
+link counter member desk
+link record desk ledger
+message request 1 counter member request loan
+message create 1.1 record desk record checkout
+message stored 1.2 record ledger confirm loan
+message receipt 2 counter desk issue receipt

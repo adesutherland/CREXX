@@ -124,6 +124,7 @@ set(REXXBINS
         ts_objectarrayprepend.rxbin
         ts_qwordlength.rxbin
         ts_raise.rxbin
+        ts_raise_invalid.rxbin
         ts_rxsystem.rxbin
         ts_rxsystem_exit.rxbin
         ts_rxqueue.rxbin
@@ -161,7 +162,7 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 set(_linein_stdin_program "${CMAKE_CURRENT_BINARY_DIR}/ts_linein_stdin.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_linein_stdin_program}
         COMMAND $<TARGET_FILE:rxc> -x -i ${CMAKE_BINARY_DIR}/bin
                 -o ts_linein_stdin ${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx
@@ -190,60 +191,63 @@ endif()
 add_custom_target(testbifs ALL)
 add_dependencies(testbifs ts_linein_stdin_artifact)
 
+# The harnesses check both the complete conversation and the child's exit
+# status. Bound only the wait for LINEIN to return after one newline. Driver
+# compilation, prompt startup and shutdown are not performance assertions.
+set(_linein_response_ms 30000)
 add_test(
         NAME ts_linein_stdin_prompt
         COMMAND $<TARGET_FILE:linein_stdin_harness>
-                $<TARGET_FILE:rxvme> ${_linein_stdin_program} 30000
+                $<TARGET_FILE:rxvme> ${_linein_stdin_program} ${_linein_response_ms}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 set_tests_properties(ts_linein_stdin_prompt PROPERTIES
         LABELS "classlib;interpreter;stdin"
-        PASS_REGULAR_EXPRESSION "PASS: linein stdin returns after one newline"
         RESOURCE_LOCK linein_stdin_conversation
-        TIMEOUT 70
 )
 
 set(_linein_stdin_driver_workdir
         "${CMAKE_CURRENT_BINARY_DIR}/ts_linein_stdin_crexx_driver")
 file(MAKE_DIRECTORY "${_linein_stdin_driver_workdir}")
+# The driver deliberately publishes adjacent outputs and a persistent lock.
+# Give each test its own source copy so the immutable checkout stays untouched.
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx"
+        "${_linein_stdin_driver_workdir}/ts_linein_stdin.crexx" COPYONLY)
 add_test(
         NAME ts_linein_stdin_crexx_driver
         COMMAND $<TARGET_FILE:linein_stdin_harness>
                 $<TARGET_FILE:crexx>
-                ${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx
-                30000
+                "${_linein_stdin_driver_workdir}/ts_linein_stdin.crexx"
+                ${_linein_response_ms}
         WORKING_DIRECTORY "${_linein_stdin_driver_workdir}"
 )
 set_tests_properties(ts_linein_stdin_crexx_driver PROPERTIES
         LABELS "classlib;driver;interpreter;stdin"
-        PASS_REGULAR_EXPRESSION "PASS: linein stdin returns after one newline"
         RESOURCE_LOCK linein_stdin_conversation
-        TIMEOUT 70
 )
 
 if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(_linein_tty_driver_workdir
             "${CMAKE_CURRENT_BINARY_DIR}/ts_linein_stdin_crexx_tty")
     file(MAKE_DIRECTORY "${_linein_tty_driver_workdir}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx"
+            "${_linein_tty_driver_workdir}/ts_linein_stdin.crexx" COPYONLY)
     add_test(
             NAME ts_linein_stdin_crexx_tty
             COMMAND $<TARGET_FILE:linein_tty_harness>
                     $<TARGET_FILE:crexx>
-                    ${CMAKE_CURRENT_SOURCE_DIR}/ts_linein_stdin.crexx
-                    30000
+                    "${_linein_tty_driver_workdir}/ts_linein_stdin.crexx"
+                    ${_linein_response_ms}
             WORKING_DIRECTORY "${_linein_tty_driver_workdir}"
     )
     set_tests_properties(ts_linein_stdin_crexx_tty PROPERTIES
             LABELS "classlib;driver;interpreter;stdin;tty;job-control"
-            PASS_REGULAR_EXPRESSION
-                    "PASS: linein stdin returns after one newline"
             RESOURCE_LOCK linein_stdin_conversation
-            TIMEOUT 40
     )
 endif()
 
 set(_loadmodule_provider "${CMAKE_CURRENT_BINARY_DIR}/ts_loadmodule_provider.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${_loadmodule_provider}
         COMMAND $<TARGET_FILE:rxc> -x -o ts_loadmodule_provider
                 ${CMAKE_CURRENT_SOURCE_DIR}/ts_loadmodule_provider.crexx
@@ -295,13 +299,20 @@ foreach(_binfile ${REXXBINS})
     endif()
     set(_expected_exit_code)
     set(_expected_failure_description)
+    set(_required_output_regex)
+    set(_forbidden_output_regex)
     if("${_basename}" STREQUAL "ts_rxsystem_exit")
         set(_expected_exit_code 7)
         set(_expected_failure_description "Level B _exit must preserve the requested process status")
+    elseif("${_basename}" STREQUAL "ts_raise_invalid")
+        set(_expected_exit_code 13)
+        set(_expected_failure_description "Invalid dynamic signal names are terminal instruction misuse")
+        set(_required_output_regex "VM ERROR:.*INVALID_SIGNAL_CODE")
+        set(_forbidden_output_regex "FAIL:")
     endif()
     set(_extra_depends)
     set(_runtime_args ${LIBRPATH})
-    if("${_basename}" STREQUAL "ts_loadmodule")
+    if("${_basename}" STREQUAL "ts_loadmodule" OR "${_basename}" STREQUAL "ts_trace")
         list(APPEND _extra_depends ts_loadmodule_provider_artifact ${_loadmodule_provider})
     endif()
     if("${_basename}" STREQUAL "ts_address_argv")
@@ -322,6 +333,8 @@ foreach(_binfile ${REXXBINS})
             RUNTIME_ARGS ${_runtime_args}
             EXPECTED_EXIT_CODE "${_expected_exit_code}"
             EXPECTED_FAILURE_DESCRIPTION "${_expected_failure_description}"
+            REQUIRED_OUTPUT_REGEX ${_required_output_regex}
+            FORBIDDEN_OUTPUT_REGEX ${_forbidden_output_regex}
             ${_pass_test_name_argument}
     )
 endforeach()
@@ -557,5 +570,17 @@ set_tests_properties(ts_parse_noopt ts_parse_opt
         PROPERTIES PASS_REGULAR_EXPRESSION "PASS: legacy parse helpers")
 set_tests_properties(ts_getenv_noopt ts_getenv_opt
         PROPERTIES ENVIRONMENT "CREXX_GETENV_SELECTOR_TEST_VALUE=alpha beta")
+
+
+crexx_register_test_prep_targets(
+    TESTS ts_fileio_binary_rxbvm_noopt ts_fileio_binary_rxbvm_opt ts_fileio_binary_rxtvm_noopt ts_fileio_binary_rxtvm_opt ts_rxjson_document_rxbvm_noopt ts_rxjson_document_rxbvm_opt ts_rxjson_document_rxtvm_noopt ts_rxjson_document_rxtvm_opt ts_rxjson_noisy_contract_rxbvm_noopt ts_rxjson_noisy_contract_rxbvm_opt ts_rxjson_noisy_contract_rxtvm_noopt ts_rxjson_noisy_contract_rxtvm_opt ts_rxjson_numeric_projection_rxbvm_noopt ts_rxjson_numeric_projection_rxbvm_opt ts_rxjson_numeric_projection_rxtvm_noopt ts_rxjson_numeric_projection_rxtvm_opt ts_address_capture_rxbvm_noopt ts_address_capture_rxbvm_opt ts_address_capture_rxtvm_noopt ts_address_capture_rxtvm_opt ts_address_argv_rxbvm_noopt ts_address_argv_rxbvm_opt ts_address_argv_rxtvm_noopt ts_address_argv_rxtvm_opt ts_address_array_lifecycle_rxbvm_noopt ts_address_array_lifecycle_rxbvm_opt ts_address_array_lifecycle_rxtvm_noopt ts_address_array_lifecycle_rxtvm_opt ts_address_spawn_transfer_rxbvm_noopt ts_address_spawn_transfer_rxbvm_opt ts_address_spawn_transfer_rxtvm_noopt ts_address_spawn_transfer_rxtvm_opt
+    TARGETS testbifs rxvm rxbvm library rxlink address_argv_fixture address_spawn_transfer_fixture)
+
+# Native owners must be known before their executables exist.
+crexx_register_test_prep_targets(
+    TESTS ts_linein_stdin_prompt ts_linein_stdin_crexx_driver
+    TARGETS ts_linein_stdin_fixtures linein_stdin_harness)
+crexx_register_test_prep_targets(TESTS ts_linein_stdin_crexx_tty
+    TARGETS ts_linein_stdin_fixtures linein_tty_harness)
 
 crexx_finalize_directory_qa_tiers()

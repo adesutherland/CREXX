@@ -1,0 +1,207 @@
+/*
+ * Pure Level B Rexx maintainer signing manifest verifier and two-phase atomic
+ * package manifest refresher (`scripts/refresh-package-manifests.cjs`).
+ */
+options levelb
+namespace refresh_package_manifests expose update_package_manifests
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import llama_package
+
+resolve_contained_file: procedure = .int
+  arg root_phys = .string, rel_name = .string, expose out_real = .string, expose err_msg = .string
+  out_real = ''
+  err_msg = ''
+  if llama_package..check_safe_local_path(rel_name, err_msg) <> 0 then return 1
+  cand = qa_common..join_path(root_phys, rel_name)
+  if rxfs..isfile(cand) <> 1 | rxfs..pathkind(cand) = -1 then do
+    err_msg = 'Missing/nonlocal package file: ' || rel_name
+    return 1
+  end
+  /* Verify no ancestor directory inside root_phys is a symlink escaping root_phys */
+  dir_phys = qa_common..physical_dir_path(qa_common..dir_name(cand))
+  real_p = qa_common..join_path(dir_phys, qa_common..base_name(cand))
+  if qa_common..is_subpath(root_phys, real_p) <> 1 then do
+    err_msg = 'Missing/nonlocal package file: ' || rel_name
+    return 1
+  end
+  out_real = real_p
+  return 0
+
+serialize_pretty_node: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int, indent_str = .string, ,
+      expose f_keys = .string[], expose f_shas = .string[], ,
+      expose b_keys = .string[], expose b_shas = .string[]
+  nl = '0a'x
+  ntype = doc.node_type(node)
+  sval = ''
+  ignored = 0
+  kids = .int[]; cnt = 0; i = .int; kname = ''; out = ''; next_ind = indent_str || '  '
+  if ntype == 'string' then do
+    ignored = doc.node_string(node, sval)
+    return qa_plan..json_quote_ecma(sval)
+  end
+  if ntype == 'number' | ntype == 'boolean' then return doc.node_get(node)
+  if ntype == 'null' then return 'null'
+  if ntype == 'array' then do
+    cnt = doc.children(node, kids)
+    if cnt = 0 then return '[]'
+    out = '[' || nl
+    do i = 1 to cnt
+      if i > 1 then out = out || ',' || nl
+      out = out || next_ind || serialize_pretty_node(doc, kids[i], next_ind, f_keys, f_shas, b_keys, b_shas)
+    end
+    return out || nl || indent_str || ']'
+  end
+  if ntype == 'object' then do
+    cnt = doc.children(node, kids)
+    if cnt = 0 then return '{}'
+    out = '{' || nl
+    do i = 1 to cnt
+      kname = doc.node_name(kids[i])
+      if i > 1 then out = out || ',' || nl
+      out = out || next_ind || qa_plan..json_quote_ecma(kname) || ': '
+      if indent_str == '' & kname == 'files' & doc.node_type(kids[i]) == 'object' then do
+        out = out || format_hash_map(f_keys, f_shas, next_ind)
+      end
+      else if indent_str == '' & kname == 'bootstrap_files' & doc.node_type(kids[i]) == 'object' then do
+        out = out || format_hash_map(b_keys, b_shas, next_ind)
+      end
+      else do
+        out = out || serialize_pretty_node(doc, kids[i], next_ind, f_keys, f_shas, b_keys, b_shas)
+      end
+    end
+    return out || nl || indent_str || '}'
+  end
+  return 'null'
+
+format_hash_map: procedure = .string
+  arg expose keys = .string[], expose shas = .string[], indent_str = .string
+  if keys[0] = 0 then return '{}'
+  nl = '0a'x
+  out = '{' || nl
+  i = .int
+  do i = 1 to keys[0]
+    if i > 1 then out = out || ',' || nl
+    out = out || indent_str || '  ' || qa_plan..json_quote_ecma(keys[i]) || ': ' || qa_plan..json_quote_ecma(shas[i])
+  end
+  return out || nl || indent_str || '}'
+
+update_package_manifests: procedure = .int
+  arg directory_in = .string, verify_only = .int, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isdir(directory_in) <> 1 then do
+    err_msg = 'Missing package directory: ' || directory_in
+    return 1
+  end
+  root_phys = qa_common..physical_dir_path(directory_in)
+  mnames = .string[]
+  mnames[1] = 'core-package.json'
+  mnames[2] = 'llama-package.json'
+  mnames[3] = 'manager.json'
+
+  pend_paths = .string[]
+  pend_payloads = .string[]
+  mi = .int
+  mp = ''; doc = .rxjson..jsondocument('{}')
+  f_keys = .string[]; f_shas = .string[]
+  b_keys = .string[]; b_shas = .string[]
+  snode = 0; skids = .int[]; scnt = 0; i = .int
+  rel = ''; exp_sha = ''; real_f = ''; act_sha = ''; ignored = 0
+  nl = '0a'x
+  do mi = 1 to 3
+    mp = qa_common..join_path(root_phys, mnames[mi])
+    if rxfs..pathkind(mp) = 0 then iterate
+    if rxfs..pathkind(mp) <> 1 then do
+      err_msg = 'Non-regular package manifest: ' || mp
+      return 1
+    end
+    doc = .rxjson..jsondocument(qa_common..read_text_file(mp))
+    if doc.valid() <> 1 then do
+      err_msg = 'Invalid package manifest JSON: ' || mp
+      return 1
+    end
+
+    call arraydrop f_keys; call arraydrop f_shas
+    snode = doc.find('files')
+    if snode > 0 & doc.node_type(snode) == 'object' then do
+      scnt = doc.children(snode, skids)
+      do i = 1 to scnt
+        rel = doc.node_name(skids[i])
+        exp_sha = ''
+        ignored = doc.node_string(skids[i], exp_sha)
+        if resolve_contained_file(root_phys, rel, real_f, err_msg) <> 0 then return 1
+        act_sha = release_archive..digest(real_f)
+        if verify_only = 1 & act_sha \== exp_sha then do
+          err_msg = 'Package file changed: ' || rel
+          return 1
+        end
+        call arrayappend f_keys, rel
+        call arrayappend f_shas, act_sha
+      end
+    end
+
+    call arraydrop b_keys; call arraydrop b_shas
+    snode = doc.find('bootstrap_files')
+    if snode > 0 & doc.node_type(snode) == 'object' then do
+      scnt = doc.children(snode, skids)
+      do i = 1 to scnt
+        rel = doc.node_name(skids[i])
+        exp_sha = ''
+        ignored = doc.node_string(skids[i], exp_sha)
+        if resolve_contained_file(root_phys, rel, real_f, err_msg) <> 0 then return 1
+        act_sha = release_archive..digest(real_f)
+        if verify_only = 1 & act_sha \== exp_sha then do
+          err_msg = 'Package file changed: ' || rel
+          return 1
+        end
+        call arrayappend b_keys, rel
+        call arrayappend b_shas, act_sha
+      end
+    end
+
+    if verify_only = 0 then do
+      call arrayappend pend_paths, mp
+      call arrayappend pend_payloads, serialize_pretty_node(doc, doc.root(), '', f_keys, f_shas, b_keys, b_shas) || nl
+    end
+  end
+
+  if verify_only = 0 then do
+    do i = 1 to pend_paths[0]
+      if qa_common..write_text_file(pend_paths[i], pend_payloads[i]) <> 0 then do
+        err_msg = 'Failed updating manifest: ' || pend_paths[i]
+        return 1
+      end
+    end
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  verify_only = 0
+  pos_args = .string[]
+  i = .int
+  a = ''
+  do i = 1 to argv[0]
+    a = argv[i]
+    if a == '--verify' then verify_only = 1
+    else if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'Unknown refresh_package_manifests option: ' || a
+      return 1
+    end
+    else call arrayappend pos_args, a
+  end
+  if pos_args[0] <> 1 then do
+    call qa_common..write_stderr 'Expected package directory'
+    return 1
+  end
+  err = ''
+  if update_package_manifests(pos_args[1], verify_only, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

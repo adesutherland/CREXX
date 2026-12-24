@@ -1,0 +1,154 @@
+/* cREXX License (MIT). Named n-ary view of an owned binary derivation tree. */
+options levelb
+namespace lltree expose view
+import rxfnsb
+import llcore
+import lllimits
+
+/** Keep authored rules and named terminals, erase only normalization wrappers.
+ * Child order and source spans are unchanged. Transparent nodes retain only
+ * frontier counts; visible child links are materialized once per named parent.
+ * The entry budget bounds the resulting view without copying every list suffix.
+ */
+view: class
+  _source = .llcore..tree
+  _first = .int[]
+  _counts = .int[]
+  _children = .int[]
+  _root = .int
+  _error = .string
+  *: factory
+    arg source = .llcore..tree, root = .int, limit = 1000000
+    policy_guard1 = .int
+    _source = source; _root = root; _error = ''
+    if source.validate() = 0 | root < 1 | root > source.size() then do
+      _error = 'invalid source tree'; return
+    end
+    current = .int; top = .int; a = .int; b = .int; kind = .int; kept = .int
+    counts = .int[]; pending = .int[]; keptnodes = .int[]; output = 0; entries = 0
+    totalnodes = source.size()
+    do node = 1 to totalnodes
+      a = source.left(node); b = source.right(node); ca = 0; cb = 0
+      if a > 0 then ca = counts[a]
+      if b > 0 then cb = counts[b]
+      if ca > 9223372036854775807 - cb then do; _error = 'LL_REPRESENTATION_LIMIT: named tree frontier'; return; end
+      policy_guard1 = 0
+      if (ca) >= 0 & (cb) >= 0 & (1) >= 1 then do
+        if (cb) <= (9223372036854775807 - (ca)) <idiv> (1) then policy_guard1 = (ca) + (cb) * (1) <= (limit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('view.tree.entries',limit,ca,cb) = 0 then do
+          _error = lllimits..describe('tree.entries',limit,limit + 1); return
+        end
+      end
+      kind = source.kind(node); kept = 0
+      if kind = 5 then kept = 1
+      else if kind = 1 then kept = left(source.label(node),7) \== 'symbol.'
+      keptnodes[node] = kept
+      if kept then do
+        if entries > 9223372036854775807 - output then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
+        if ca + cb > 9223372036854775807 - entries - output - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
+        policy_guard1 = 0
+        if (entries + output) >= 0 & (ca + cb + 1) >= 0 & (1) >= 1 then do
+          if (ca + cb + 1) <= (9223372036854775807 - (entries + output)) <idiv> (1) then policy_guard1 = (entries + output) + (ca + cb + 1) * (1) <= (limit)
+        end
+        if policy_guard1 = 0 then do
+          if lllimits..admit('view.tree.entries',limit,entries + output,ca + cb + 1) = 0 then do
+            _error = lllimits..describe('tree.entries',limit,entries + output + ca + cb + 1); return
+          end
+        end
+        _first[node] = output + 1; _counts[node] = ca + cb
+        /* Expand only transparent nodes. A named descendant is one child,
+         * and its own descendants belong to that descendant's view. */
+        top = 0
+        if b > 0 then do
+          top = top + 1; pending[top] = b
+        end
+        if a > 0 then do
+          top = top + 1; pending[top] = a
+        end
+        do while top > 0
+          current = pending[top]; top = top - 1
+          if counts[current] = 0 then iterate
+          if keptnodes[current] then do
+            output = output + 1; _children[output] = current
+          end
+          else do
+            rightChild = source.right(current); leftChild = source.left(current)
+            if rightChild > 0 then do
+              top = top + 1; pending[top] = rightChild
+            end
+            if leftChild > 0 then do
+              top = top + 1; pending[top] = leftChild
+            end
+          end
+        end
+        counts[node] = 1; entries = entries + 1
+      end
+      else counts[node] = ca + cb
+    end
+    if counts[root] <> 1 then _error = 'named tree requires one root'
+    else do
+      current = root
+      do forever
+        if keptnodes[current] then leave
+        a = source.left(current); b = source.right(current)
+        if a > 0 then do
+          if counts[a] > 0 then do
+            current = a; iterate
+          end
+        end
+        current = b
+      end
+      _root = current
+    end
+    return
+  root: method = .int
+    return _root
+  name: method = .string
+    arg node = .int
+    return _source.label(node)
+  count: method = .int
+    arg node = .int
+    return _counts[node]
+  child: method = .int
+    arg node = .int, index = .int
+    if index < 1 | index > _counts[node] then return 0
+    return _children[_first[node] + index - 1]
+  /** Named fields are source-owning wrapper nodes. Repeated occurrences keep
+   * source order; an absent optional field has count zero. This lookup stays
+   * within the current named node, never borrowing a nested rule's field. */
+  fieldcount: method = .int
+    arg node = .int, name = .string
+    total = 0; target = '@field.' || lower(name); base = _first[node]
+    do i = 1 to _counts[node]
+      field = _children[base + i - 1]
+      if _source.label(field) == target then total = total + 1
+    end
+    return total
+  field: method = .int
+    arg node = .int, name = .string, occurrence = 1
+    if occurrence < 1 then return 0
+    target = '@field.' || lower(name); base = _first[node]
+    do i = 1 to _counts[node]
+      field = _children[base + i - 1]
+      if _source.label(field) \== target then iterate
+      occurrence = occurrence - 1
+      if occurrence = 0 then return field
+    end
+    return 0
+  start: method = .int
+    arg node = .int
+    return _source.start(node)
+  finish: method = .int
+    arg node = .int
+    return _source.finish(node)
+  text: method = .string
+    arg node = .int
+    source_ref = reference _source; source = dereference source_ref
+    first = source.start(node); last = source.finish(node)
+    return source.span(first,last) as .string
+  source: method = .binary
+    return _source.source()
+  error: method = .string
+    return _error

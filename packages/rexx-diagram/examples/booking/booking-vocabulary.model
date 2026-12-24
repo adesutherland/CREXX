@@ -1,0 +1,13 @@
+model 2 booking-vocabulary
+// The existing action type represents work performed by the application.
+type screen meta=node desc="A page or state presented to the reader"
+type control meta=node desc="An input or action offered on a screen"
+type requirement meta=node desc="An outcome the booking service must deliver"
+type criterion meta=node desc="An observable acceptance criterion for a requirement"
+type test-case meta=node desc="A test case with an expected result"
+
+type navigates meta=relationship directed=true from-types="screen action" to-types="screen action" desc="Next screen or action on the named outcome"
+type depends-on meta=relationship directed=true from-types=action to-types=action desc="Dependent action points to its prerequisite"
+type specifies meta=relationship directed=true from-types=requirement to-types=criterion desc="Requirement points to its acceptance criterion"
+type satisfies meta=relationship directed=true from-types="action control" to-types=criterion desc="Implementing action or control points to the criterion it addresses"
+type verifies meta=relationship directed=true from-types=test-case to-types=criterion desc="Declared test case points to the criterion it covers"

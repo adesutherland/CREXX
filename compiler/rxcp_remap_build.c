@@ -762,18 +762,27 @@ void rxcp_remap_append_builder_children(ASTNode *instructions,
 ASTNode *rxcp_remap_create_do_block(Context *context,
                                     ASTNode *source_node,
                                     ASTNode *instructions) {
-    ASTNode *node;
-    ASTNode *repeat;
-    ASTNode *for_node;
     ASTNode *count;
 
     if (!context || !source_node || !instructions) return NULL;
+    count = rxcp_remap_create_integer_constant(context, source_node, 1, TP_INTEGER);
+    return rxcp_remap_create_do_with_count(context, source_node, instructions, count);
+}
+
+ASTNode *rxcp_remap_create_do_with_count(Context *context,
+                                        ASTNode *source_node,
+                                        ASTNode *instructions,
+                                        ASTNode *count) {
+    ASTNode *node;
+    ASTNode *repeat;
+    ASTNode *for_node;
+
+    if (!context || !source_node || !instructions || !count) return NULL;
 
     node = ast_f(context, DO, source_node->token);
     repeat = ast_ft(context, REPEAT);
     for_node = ast_ft(context, FOR);
-    count = rxcp_remap_create_integer_constant(context, source_node, 1, TP_INTEGER);
-    if (!node || !repeat || !for_node || !count) return NULL;
+    if (!node || !repeat || !for_node) return NULL;
 
     rxcp_remap_anchor_synthetic(node, source_node);
     rxcp_remap_anchor_synthetic(repeat, source_node);
@@ -783,6 +792,93 @@ ASTNode *rxcp_remap_create_do_block(Context *context,
     add_ast(node, repeat);
     add_ast(node, instructions);
     return node;
+}
+
+ASTNode *rxcp_remap_create_controlled_do(Context *context,
+                                        ASTNode *source_node,
+                                        ASTNode *instructions,
+                                        const char *control_name,
+                                        ASTNode *count_or_null,
+                                        ASTNode *condition_source_or_null,
+                                        ASTNode *condition_value_or_null,
+                                        ASTNode *end_condition_source_or_null,
+                                        ASTNode *end_condition_value_or_null) {
+    ASTNode *node;
+    ASTNode *repeat;
+    ASTNode *initial;
+    ASTNode *for_node;
+    ASTNode *condition_node;
+    ASTNode *end_condition_node;
+
+    if (!context || !source_node || !instructions || !control_name ||
+        (condition_source_or_null && condition_source_or_null->node_type != WHILE &&
+         condition_source_or_null->node_type != UNTIL) ||
+        (!!condition_source_or_null != !!condition_value_or_null) ||
+        (end_condition_source_or_null && end_condition_source_or_null->node_type != UNTIL) ||
+        (!!end_condition_source_or_null != !!end_condition_value_or_null)) return NULL;
+
+    node = ast_f(context, DO, source_node->token);
+    repeat = ast_ft(context, REPEAT);
+    initial = rxcp_remap_create_named_assignment(
+            context, source_node, control_name,
+            rxcp_remap_create_integer_constant(context, source_node, 1, TP_INTEGER));
+    for_node = count_or_null ? ast_ft(context, FOR) : NULL;
+    condition_node = condition_source_or_null
+        ? ast_f(context, condition_source_or_null->node_type,
+                condition_source_or_null->token) : NULL;
+    end_condition_node = end_condition_source_or_null
+        ? ast_f(context, UNTIL, end_condition_source_or_null->token) : NULL;
+    if (!node || !repeat || !initial || (count_or_null && !for_node) ||
+        (condition_source_or_null && !condition_node) ||
+        (end_condition_source_or_null && !end_condition_node)) return NULL;
+
+    rxcp_remap_anchor_synthetic(node, source_node);
+    rxcp_remap_anchor_synthetic(repeat, source_node);
+    if (for_node) {
+        rxcp_remap_anchor_synthetic(for_node, source_node);
+        add_ast(for_node, count_or_null);
+    }
+    if (condition_node) {
+        rxcp_remap_anchor_synthetic(condition_node, condition_source_or_null);
+        add_ast(condition_node, condition_value_or_null);
+    }
+    if (end_condition_node) {
+        rxcp_remap_anchor_synthetic(end_condition_node, end_condition_source_or_null);
+        add_ast(end_condition_node, end_condition_value_or_null);
+    }
+    add_ast(repeat, initial);
+    if (for_node) add_ast(repeat, for_node);
+    if (condition_node) add_ast(repeat, condition_node);
+    if (end_condition_node) add_ast(repeat, end_condition_node);
+    add_ast(node, repeat);
+    add_ast(node, instructions);
+    return node;
+}
+
+ASTNode *rxcp_remap_create_prelude_block_expr(Context *context,
+                                              ASTNode *source_node,
+                                              ASTNode *prelude,
+                                              ASTNode *result_value) {
+    ASTNode *block;
+    ASTNode *instructions;
+    ASTNode *leave_with;
+
+    if (!context || !source_node || !prelude || !prelude->child ||
+        !result_value) return NULL;
+
+    block = ast_f(context, BLOCK_EXPR, source_node->token);
+    instructions = ast_f(context, INSTRUCTIONS, source_node->token);
+    leave_with = ast_f(context, LEAVE_WITH, source_node->token);
+    if (!block || !instructions || !leave_with) return NULL;
+
+    rxcp_remap_anchor_synthetic(block, source_node);
+    rxcp_remap_anchor_synthetic(instructions, source_node);
+    rxcp_remap_anchor_synthetic(leave_with, source_node);
+    rxcp_remap_append_builder_children(instructions, prelude);
+    add_ast(leave_with, result_value);
+    add_ast(instructions, leave_with);
+    add_ast(block, instructions);
+    return block;
 }
 
 ASTNode *rxcp_remap_create_if_statement(Context *context,
@@ -1389,6 +1485,19 @@ ASTNode *rxcp_remap_materialise_selected_value(Context *context,
 
     replacement->node_type = node_type;
     replacement->scope = scope;
+    if (locator->source_node->symbolNode &&
+        locator->source_node->symbolNode->symbol &&
+        locator->source_node->symbolNode->symbol->scope &&
+        locator->source_node->symbolNode->symbol->scope->type == SCOPE_CLASS &&
+        locator->source_node->scope) {
+        /* An unqualified attribute locator is relative to its authored
+         * receiver. Its selected indices are explicit captured symbols, but
+         * its base must not acquire the receiver of the destination scope.
+         * Keep the source scope so emission finds that exact instance and a
+         * later inline clone can remap its contextual owner scope normally. */
+        replacement->scope = locator->source_node->scope;
+        replacement->inherit_parent_scope = 1;
+    }
 
     if (locator->source_node->symbolNode && locator->source_node->symbolNode->symbol) {
         sym_adnd(locator->source_node->symbolNode->symbol,

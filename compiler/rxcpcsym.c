@@ -20,10 +20,39 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef NUTF8
+#include "utf.h"
+#endif
 #include "rxcp_token.h"
 #include "rxcpcsym.h"
+#ifndef NUTF8
+#include "crexx_levelc_unicode_cases.h"
+#endif
 
 static const char *levelc_ansi_bif_names[] = {
+    "UNICODEVERSION",
+    "TONFD",
+    "TONFC",
+    "TONFKD",
+    "TONFKC",
+    "ISNFD",
+    "ISNFC",
+    "ISNFKD",
+    "ISNFKC",
+    "TOUPPERCASE",
+    "TOLOWERCASE",
+    "TOCASEFOLD",
+    "TOSIMPLECASEFOLD",
+    "TOTURKICCASEFOLD",
+    "TOTURKICSIMPLECASEFOLD",
+    "GRAPHEMECOUNT",
+    "GRAPHEMEREVERSE",
+    "GRAPHEMESUBSTR",
+    "GRAPHEMEPOS",
+    "ENCODE",
+    "DECODE",
+    "ISDECODABLE",
+    "ISENCODINGSUPPORTED",
     "ABBREV",
     "ABS",
     "ADDRESS",
@@ -106,25 +135,52 @@ static int levelc_name_equals(const char *left, const char *right) {
     return *left == '\0' && *right == '\0';
 }
 
-char *rxcp_levelc_upper_symbol_from_token(Token *token, int strip_label_colon) {
+char *rxcp_levelc_upper_text(const char *text, size_t length) {
     char *name;
-    int length;
-    int i;
-
-    if (!token || !token->token_string || token->length <= 0) return 0;
-    length = token->length;
-    if (strip_label_colon && length > 0 && token->token_string[length - 1] == ':') {
-        length--;
-    }
-    if (length <= 0) return 0;
-
-    name = malloc((size_t)length + 1);
-    if (!name) return 0;
-    for (i = 0; i < length; i++) {
-        name[i] = (char)toupper((unsigned char)token->token_string[i]);
-    }
+    if (!text || memchr(text, '\0', length)) return NULL;
+#ifdef NUTF8
+    name = malloc(length + 1);
+    if (!name) return NULL;
+    for (size_t i = 0; i < length; i++) name[i] = (char)toupper((unsigned char)text[i]);
     name[length] = '\0';
+#else
+    size_t chars = 0;
+    const char *current = text;
+    const char *end = text + length;
+    char *destination;
+    if (utf8nvalid_count(text, length, &chars) || chars > ((size_t)-1 - 1) / 4) return NULL;
+    name = malloc(chars * 4 + 1);
+    if (!name) return NULL;
+    destination = name;
+    while (current < end) {
+        utf8_int32_t codepoint;
+        utf8_int32_t mapped;
+        size_t low = 0, high = sizeof(levelc_upper_cases) / sizeof(levelc_upper_cases[0]);
+        current = utf8codepoint(current, &codepoint);
+        mapped = codepoint;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            unsigned int candidate = levelc_upper_cases[middle][0];
+            if ((unsigned int)codepoint < candidate) high = middle;
+            else if ((unsigned int)codepoint > candidate) low = middle + 1;
+            else { mapped = (utf8_int32_t)levelc_upper_cases[middle][1]; break; }
+        }
+        destination = utf8catcodepoint(destination, mapped, 4);
+    }
+    *destination = '\0';
+#endif
     return name;
+}
+
+char *rxcp_levelc_upper_symbol_from_token(Token *token, int strip_label_colon) {
+    size_t length;
+
+    if (!token || !token->token_string || token->length <= 0) return NULL;
+    length = (size_t)token->length;
+    if (strip_label_colon && length > 0 && token->token_string[length - 1] == ':')
+        length--;
+    if (length == 0) return NULL;
+    return rxcp_levelc_upper_text(token->token_string, length);
 }
 
 int rxcp_levelc_is_ansi_bif_name(const char *name) {

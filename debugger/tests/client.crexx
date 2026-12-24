@@ -1,0 +1,7 @@
+/* cREXX License (MIT). A late-loaded client of the debugger's runtime library. */
+options levelb
+import rxfnsb
+
+main: procedure = .int
+  say reverse('yxalag')
+  return 73

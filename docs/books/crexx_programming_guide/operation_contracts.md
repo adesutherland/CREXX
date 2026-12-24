@@ -44,6 +44,10 @@ runtime, but their private attributes are never exported.
 
 ## Command Line
 
+The installed pure Rexx command `llcrexx-contract` accepts the same options
+and writes the same format as `crexx-contract`. Substitute it directly in
+the example below. The native `rxpa-contract` tool still owns C plugin headers.
+
 Compile and assemble the source, then identify the operation and its
 supplemental contract facts explicitly:
 

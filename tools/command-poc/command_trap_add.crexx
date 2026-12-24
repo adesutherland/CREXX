@@ -1,0 +1,21 @@
+/* PCL and Level-G action for the TRAP ADD subcommand. */
+options levelg
+import rxfnsb
+
+namespace command_trap_add expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|TRAP ADD'
+  call arrayappend result,'help|command|TRAP ADD|Register a trap for an event'
+  call arrayappend result,'position|event|1|'
+  call arrayappend result,'help|position|event|Event or signal name'
+  call arrayappend result,'keyword|MODE|0|SIGNAL'
+  call arrayappend result,'help|keyword|MODE|Trap handling mode'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: TRAP ADD'
+  say pdl[2]
+  return

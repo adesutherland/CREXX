@@ -1,19 +1,28 @@
 # Level C Syntax Highlighting And Integration Plan
 
-Status: Milestone 1 syntax-highlighting baseline implemented; early
-runtime-backed lowering tracer slices implemented
-Last updated: 2026-06-23
+Status: historical Milestone 1 syntax-highlighting and early lowering record;
+its execution-slice limits are not current product status
+Snapshot date: 2026-06-23
 
-This document is the durable handoff for the current Level C Classic REXX
-front end. The working history and Classic extraction live in
-`levelc_working_architecture.md`, with a consolidated compliance reference in
-`levelc_compliance_reference.md`; this file records the implemented shape,
-manual test workflow, remaining parser gaps, and the planned route from
-highlighter-only parsing into canonical compiler integration.
+This document records the early Level C Classic REXX front-end milestone.
+Current execution coverage and instruction closure are in the
+[compatibility worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md);
+the active design is in the
+[working architecture](levelc_working_architecture.md). The consolidated
+Classic rules are in `levelc_compliance_reference.md`. This file preserves
+the milestone's implemented shape, manual test workflow, parser gaps at that
+date, and the original route into canonical compiler integration.
+
+For the current per-instruction and BIF mapping, test coverage, accepted
+boundaries and known defects, use the
+[detailed compatibility-layer review](levelc_compatibility_layer.md). The
+earlier slices retain their original evidence and status; they do not establish
+current full conformance.
 
 ## Scope
 
-The main Level C path is a parser-mode and syntax-highlighting front end:
+At this milestone, the main Level C path was a parser-mode and
+syntax-highlighting front end:
 
 - it parses Classic REXX source selected by `OPTIONS LEVELC` or parser-mode
   defaulting;
@@ -23,14 +32,19 @@ The main Level C path is a parser-mode and syntax-highlighting front end:
 - it deliberately stops before broad canonical lowering, semantic execution
   support, assembly, or VM execution.
 
-Normal `rxc` compilation of Level C remains fail-closed outside the explicit
-tracer slices documented in `levelc_remapping_target.md`. The active lowering
+At this snapshot, normal `rxc` compilation of Level C was fail-closed outside the explicit
+tracer slices documented in `levelc_remapping_target.md`. The then-active lowering
 spine covers direct scalar and simple compound pool reads/writes,
 string/integer `RexxValue` literals, the current expression operator family,
-short-circuit `&` / `|`, `SAY`, selected Classic BIF call frames, local `CALL`,
+eager Classic `&` / `|`, `SAY`, selected Classic BIF call frames, local `CALL`,
 fixed `ARG`, value/void `RETURN`, and scalar/stem `PROCEDURE EXPOSE` shapes.
-Unsupported Level C compile inputs still fail with the existing unsupported
-diagnostic.
+The bounded control-flow slice also lowers `IF/THEN/ELSE` with a supported
+statement in each arm and exact logical-value validation. Simple `DO ... END`
+groups lower as one-shot blocks, including nesting and empty groups. Controlled
+and repetitive `DO`, `SELECT`, and other control forms still fail closed until
+individually proved.
+Unsupported Level C compile inputs still fail closed, but the accepted set has
+expanded substantially since this snapshot; consult the worklist.
 
 ## Current Implementation Map
 
@@ -108,7 +122,10 @@ Implemented coverage includes:
 - parse-template diagnostics: `38.*`, `46.1`;
 - loop-control validation: `27.1`, `28.*`;
 - label/procedure validation: `16.*`, `17.1`;
-- numeric validation for known constants: `26.5`, `26.6`, `33.6`;
+- numeric validation for bare integer DIGITS/FUZZ operands (`26.5`, `26.6`)
+  and literal FORM VALUE operands (`33.6`); quoted and dynamic DIGITS/FUZZ
+  values are validated at execution under the configured Classic numeric
+  alphabet;
 - hex/binary string validation: `15.1`, `15.2`, `15.3`, `15.4`;
 - static `TRACE` request validation: `24.1`;
 - invalid number assignment: `31.1`;
@@ -157,10 +174,12 @@ headerless parser-mode defaulting.
 The remaining front-end gaps are deliberately documented here so tree surgery
 does not begin on shaky input:
 
-- non-integer numeric token forms need a full Classic lexer pass, including
-  exponent and period-start constants;
-- period-start reserved symbols such as `.RC`, `.RESULT`, and invalid
-  constant symbols still need scanner/parser support;
+- numeric exponent, digit-starting constant and period-starting symbol tokens
+  are scanned; remaining context-specific Classic diagnostics and source
+  character classes still need a complete lexer review;
+- reserved period symbols such as `.RC` and `.RESULT` are distinguished from
+  other period-starting constants; their complete expression, assignment and
+  error behavior still needs parser/runtime review;
 - function-call syntax in expressions is not complete enough for BIF/external
   function validation;
 - continuation and nested-comment edge cases need another language-specification pass, especially

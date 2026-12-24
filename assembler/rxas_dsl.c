@@ -92,6 +92,9 @@ static CB_NodeType map_c_token_to_cb_type(Assembler_Token *t) {
         case KW_MEMBER:
         case KW_LOCALS:
         case KW_TRACEEVENT:
+        case KW_CONST:
+        case KW_TASK:
+        case KW_LINE:
         case KW_SRCSTEP: return LEXER_PREPROCESSOR; // Directives -> Magenta
         case EQUAL: return LEXER_OPERATOR_ASSIGN;
         case COMMA: return LEXER_SEPARATOR;
@@ -141,7 +144,6 @@ void rxas_dsl_parser_func(CodeBuffer *cb) {
     scanner.debug_mode = 0;
     scanner.quiet = 1;
     scanner.traceFile = 0;
-    scanner.optimise = 0;
     scanner.file_name = "dsl_buffer.rxas";
     scanner.output_file_name = "dsl_buffer.rxbin";
     scanner.location = ".";
@@ -151,24 +153,7 @@ void rxas_dsl_parser_func(CodeBuffer *cb) {
     
     cb_log("rxas_dsl_parser_func: Init buff... (buff=%p, end=%p)\n", scanner.buff, scanner.buff_end);
     if (rxasinbf(&scanner) != 0) {
-        cb_log("rxas_dsl_parser_func: rxasinbf failed\n");
-        // Still build a dummy tree so we don't crash
-    }
-    scanner.top = scanner.buff;
-    scanner.cursor = scanner.buff;
-    scanner.marker = scanner.buff;
-    scanner.ctxmarker = scanner.buff;
-    scanner.linestart = scanner.buff;
-    scanner.line = 1;
-    scanner.token_counter = 0;
-
-    if (!scanner.parser) {
-        cb_log("rxas_dsl_parser_func: Failed to allocate parser in rxasinbf\n");
-        CB_ParseTree *tb = cb_create_token_buffer();
-        CB_Node root_node = cb_create_node(PARSE_TREE_FILE, 0, source_chars);
-        cb_add_child_node(tb, root_node);
-        cb_set_current_parent_to_root_node(tb);
-        cb->parse_tree = tb;
+        rxasclrc(&scanner);
         return;
     }
 
@@ -295,9 +280,7 @@ void rxas_dsl_parser_func(CodeBuffer *cb) {
     cb_validate_tree(tb);
 
     cb_log("rxas_dsl_parser_func: Cleaning up...\n");
-    scanner.buff = NULL; // Prevent rxasclrc from freeing source_code
     rxasclrc(&scanner);
-    free(source_code); // We must free it here!
 
     cb_log("rxas_dsl_parser_func: AST before return:\n");
     // cb_print_token_buffer(cb, tb); // REMOVED: Corrupts stdio protocol by printing to stdout
@@ -313,7 +296,7 @@ int rxas_parser_mode_main(int stdio_mode, int port, const char *file_name, int d
 
     const char *rxas_config = 
         "[.rxas]\n"
-        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.srcstep,.traceevent\n"
+        "keywords=.globals,.expose,.meta,.class,.attr,.interface,.implements,.member,.locals,.const,.task,.line,.srcstep,.traceevent\n"
         "operators=:\n"
         "line_comment=*\n"
         "quotes=\"\n";

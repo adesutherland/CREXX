@@ -28,19 +28,23 @@ target_link_libraries(float PRIVATE ${CREXX_MATH_LIBRARY})
 add_static_plugin_target(float rxfloat.c)
 target_link_libraries(float_static PRIVATE ${CREXX_MATH_LIBRARY})
 
-add_rxpa_provider_package(float)
+add_rxpa_provider_package(float INSTALL)
 
 # The canonical provider and archive names are rxfloat.  Preserve the
 # historical artifacts as declaration-time compatibility inputs for existing
 # source/build invocations; their embedded provider identity remains rxfloat.
 add_custom_command(TARGET float POST_BUILD
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:float>"
-                "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin")
+                "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin"
+        VERBATIM)
 add_custom_command(TARGET float_static POST_BUILD
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:float_static>"
-                "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}")
+                "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}"
+        VERBATIM)
 add_custom_target(_rxmath DEPENDS float)
 add_custom_target(_rxmath_static DEPENDS float_static)
 
@@ -56,7 +60,7 @@ if(BUILD_TESTING)
             "${_numeric_test_support_base}.rxbin")
     set(_numeric_test_support_source
             "${CMAKE_SOURCE_DIR}/tests/support/numeric_test_support.crexx")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${_numeric_test_support_rxbin}"
             BYPRODUCTS "${_numeric_test_support_base}.rxas"
             COMMAND $<TARGET_FILE:rxc> -n
@@ -103,3 +107,8 @@ if(BUILD_TESTING)
 endif()
 
 crexx_finalize_directory_qa_tiers()
+
+crexx_install_targets(float float_static)
+install(FILES "$<TARGET_FILE:float>" DESTINATION bin RENAME "rx_rxmath.rxplugin")
+install(FILES "$<TARGET_FILE:float_static>" DESTINATION bin
+        RENAME "rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}")

@@ -1,0 +1,659 @@
+/* cREXX License (MIT). Independent indexed flow/effect/proof expectations. */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llireffects
+import llirservices
+
+main: procedure = .int
+  failures = diamond() + cycles() + protection() + effects() + declaredcontrol() + formalborrow_checks() + switchplan_checks()
+  say 'failures=' || failures
+  return failures
+
+/** Both diamond arms define a, so a is live into the join but not out. A dead
+ * store to b never makes b live. The dead block and second function are separate
+ * reachability/dominance cases. Expectations do not come from native analysis. */
+diamond: procedure = .int
+  ignored = .int
+  schema = .llir..schema(); family = schema.family('independent',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('diamond')
+  fn = draft.function('diamond',contract.voidtype())
+  entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); join = fn.block('join'); dead = fn.block('dead')
+  a = fn.slot('a',integer); b = fn.slot('b',integer)
+  cond = entry.constant(contract.boolean(),'true',origin); call entry.branch(cond,left,right,origin)
+  one = left.constant(integer,'1',origin); call left.store(a,one,origin); call left.jump(join,origin)
+  two = right.constant(integer,'2',origin); call right.store(a,two,origin); call right.jump(join,origin)
+  read = join.load(a,origin); call join.store(b,read,origin); call join.returnvoid(origin)
+  call dead.returnvoid(origin)
+  other = draft.function('other',contract.voidtype()); otherentry = other.block('entry'); call otherentry.returnvoid(origin)
+  graph = draft.finish(); failures = check(graph.error() = '','diamond verifies')
+  if graph.error() <> '' then return failures
+  saved = graph.binary(); index = .llirgraph..index(reference graph)
+  failures = failures + check(index.status() = 'ok','index succeeds')
+  if index.status() <> 'ok' then do; say index.message(); return failures; end
+  failures = failures + check(index.functionblocks(fn.id()) = 5 & index.functionslots(fn.id()) = 2,'per-function block/slot index')
+  failures = failures + check(index.functionblock(other.id(),1) = otherentry.id() & index.functionoperations(other.id()) = 1,'separate function membership')
+  failures = failures + check(index.functionslot(fn.id(),2) = b.id(),'slot ordinal index')
+  failures = failures + check(index.reachable(dead.id()) = 0 & index.reachable(otherentry.id()),'independent roots and dead block')
+  failures = failures + check(index.successors(entry.id()) = 2 & index.predecessors(join.id()) = 2,'indexed CFG edges')
+  failures = failures + check(index.idom(join.id()) = entry.id() & index.dominates(left.id(),join.id()) = 0,'diamond dominance')
+  failures = failures + check(index.dominates(entry.id(),join.id()) & index.dominates(entry.id(),otherentry.id()) = 0,'dominance stays in function')
+  store = dereference graph.storage(); readop = store.get(4,read.id(),1); storeop = index.nextop(readop)
+  failures = failures + check(index.definition(read.id()) = readop & index.uses(read.id()) = 1 & index.use(read.id(),1) = storeop,'indexed exact def/use')
+  failures = failures + check(index.slotreads(a.id()) = 1 & index.slotwrites(a.id()) = 2 & index.slotread(a.id(),1) = readop,'slot read/write lists')
+  live = index.liveness()
+  failures = failures + check(live.status() = 'ok' & live.complete(fn.id()),'exact ordinary liveness')
+  if live.status() = 'ok' then do
+    failures = failures + check(live.slotin(join.id(),a.id()) & live.slotout(join.id(),a.id()) = 0,'join slot union and death')
+    failures = failures + check(live.slotin(entry.id(),a.id()) = 0,'both arms kill incoming a')
+    failures = failures + check(live.slotbefore(readop,a.id()) & live.slotafter(readop,a.id()) = 0,'read point liveness')
+    failures = failures + check(live.slotbefore(storeop,b.id()) = 0 & live.slotafter(storeop,b.id()) = 0,'dead store kills prior b')
+    failures = failures + check(live.valueafter(readop,read.id()) & live.valuebefore(storeop,read.id()) & live.valueafter(storeop,read.id()) = 0,'value last-use interval')
+  end
+  limited = .llirgraph..index(reference graph,1)
+  caught = 0
+  do
+    ignored = limited.firstop(entry.id())
+  on signal error as budget_error
+    caught = pos('LL_RESOURCE_LIMIT',budget_error.message()) > 0
+  end
+  failures = failures + check(caught,'first indexed query reports exhausted work budget')
+  failures = failures + check(limited.status() = 'limit' & limited.valid() = 0,'atomic index work limit')
+  caught = 0
+  do; ignored = limited.blocks(); on signal; caught = 1; end
+  failures = failures + check(caught,'failed index publishes no query surface')
+  limited = .llirgraph..index(reference graph,1000000,1)
+  failures = failures + check(limited.status() = 'limit','preflight index storage limit')
+  limited = .llirgraph..index(reference graph,index.usedwork() - 1)
+  failures = failures + check(limited.status() = 'limit' & limited.valid() = 0,'late index failure remains atomic')
+  limitedlive = index.liveness(1)
+  failures = failures + check(limitedlive.status() = 'limit' & live.valid(),'failed demand preserves prior result')
+  retry = index.liveness()
+  failures = failures + check(retry.status() = 'ok' & retry.slotin(join.id(),a.id()),'liveness retries independently')
+  foreign = graph
+  failures = failures + check(index.matches(reference foreign) = 0,'byte-identical foreign module refused')
+  failures = failures + check(bin2x(saved) = bin2x(graph.binary()),'analysis does not mutate IR')
+  graph = llir..loadbinary(contract,saved)
+  failures = failures + check(index.valid() = 0 & live.valid() = 0,'replacing owner expires index and demands')
+  caught = 0
+  do
+    ignored = index.reachable(1)
+  on signal error as owner_error
+    caught = pos('LL_IR_GRAPH_OWNER',owner_error.message()) > 0
+  end
+  failures = failures + check(caught,'stale query signals')
+  return failures
+
+cycles: procedure = .int
+  schema = .llir..schema(); family = schema.family('independent',1); integer = family.type('integer',.llir..intcodec() as .object)
+  contract = schema.finish(); draft = .llir..builder(contract); origin = draft.synthetic('cycles')
+  fn = draft.function('irreducible',contract.voidtype()); entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); done = fn.block('done')
+  slot = fn.slot('loop.value',integer)
+  cond = entry.constant(contract.boolean(),'true',origin); call entry.branch(cond,left,right,origin)
+  one = left.constant(integer,'1',origin); call left.store(slot,one,origin); call left.jump(right,origin)
+  read = right.load(slot,origin); again = right.constant(contract.boolean(),'false',origin); call right.branch(again,left,done,origin); call done.returnvoid(origin)
+  natural = draft.function('natural',contract.voidtype()); head = natural.block('head'); body = natural.block('body'); exitblock = natural.block('exit')
+  cond2 = head.constant(contract.boolean(),'true',origin); call head.branch(cond2,body,exitblock,origin); call body.jump(head,origin); call exitblock.returnvoid(origin)
+  graph = draft.finish(); index = .llirgraph..index(reference graph); loops = index.loops()
+  failures = check(loops.status() = 'ok','demanded SCC/loops')
+  if loops.status() <> 'ok' then do; say loops.message(); return failures; end
+  component = loops.component(left.id())
+  failures = failures + check(component = loops.component(right.id()) & loops.cyclic(component) & loops.irreducible(component),'two-entry SCC is irreducible')
+  component = loops.component(head.id())
+  failures = failures + check(loops.cyclic(component) & loops.irreducible(component) = 0,'single-entry natural SCC')
+  failures = failures + check(loops.backedge(body.id(),head.id()) & loops.loopcontains(head.id(),body.id()) & loops.loopcontains(head.id(),exitblock.id()) = 0,'natural loop membership')
+  live = index.liveness()
+  failures = failures + check(live.status() = 'ok' & live.slotin(entry.id(),slot.id()) & live.slotin(left.id(),slot.id()) = 0 & live.slotout(left.id(),slot.id()),'cyclic liveness converges with a kill and bypass entry')
+  limited = index.loops(1)
+  failures = failures + check(limited.status() = 'limit' & loops.valid(),'loop limit preserves successful result')
+  model = .llireffects..model(reference graph,'independent'); sealed = model.seal()
+  generator = index.firstop(head.id()); candidate = index.nextop(generator)
+  proof = .llireffects..proof(reference index,reference model,'preserves',generator,candidate,'test.state')
+  failures = failures + check(proof.status() = 'unknown' & proof.reason() = 'cyclic.block.unsupported','cyclic ordered interval is refused')
+  return failures
+
+protection: procedure = .int
+  observed = .llir..opview
+  schema = .llir..schema(); family = schema.family('independent',1); integer = family.type('integer',.llir..intcodec() as .object)
+  action = family.operation('opaque.control'); call action.state('none'); call action.failure('none'); call action.termination('diverges'); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('protection'); fn = draft.function('protected',contract.voidtype())
+  setup = fn.block('setup'); normal = fn.block('normal'); handler = fn.block('handler'); slot = fn.slot('saved',integer)
+  value = setup.constant(integer,'7',origin); call setup.store(slot,value,origin); call setup.protect(normal,handler,origin)
+  call normal.returnvoid(origin); read = handler.load(slot,origin); call handler.returnvoid(origin)
+  other = draft.function('divergent',contract.voidtype()); otherentry = other.block('entry'); otherslot = other.slot('saved',integer)
+  operation = otherentry.operation(action,origin); observed = operation.finish(); call otherentry.returnvoid(origin)
+  graph = draft.finish(); index = .llirgraph..index(reference graph); live = index.liveness()
+  failures = check(index.status() = 'ok' & live.status() = 'ok','protect index and bounded overapproximation')
+  failures = failures + check(index.pinnedfunction(fn.id()) & live.complete(fn.id()) = 0 & live.pinnedslot(slot.id()) & live.pinnedvalue(value.id()),'protected storage is explicitly pinned/incomplete')
+  failures = failures + check(live.slotin(normal.id(),slot.id()) & live.slotout(normal.id(),slot.id()) & live.valuebefore(index.firstop(normal.id()),value.id()),'all protected function storage remains live beyond setup edge')
+  failures = failures + check(index.pinnedfunction(other.id()) & live.complete(other.id()) = 0 & live.slotout(otherentry.id(),otherslot.id()),'nonreturns extensions retain structural indexing and conservative lifetime')
+  return failures
+
+/** Two state domains distinguish a real invalidator from an unrelated write.
+ * Conditional results, opaque/missing summaries, and borrowed operands cannot
+ * turn declaration insertion into a proof. */
+effects: procedure = .int
+  middle = .llir..opview
+  model = .llireffects..model; record = .llireffects..summary; proof = .llireffects..proof; available = .llireffects..proof; sealed = .int
+  schema = .llir..schema(); family = schema.family('independent',1); integer = family.type('integer',.llir..intcodec() as .object)
+  action = family.operation('action'); call action.input('value',integer); call action.output('result',integer)
+  call action.state('none'); call action.failure('none'); call action.termination('returns'); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('effects'); fn = draft.function('effects',contract.voidtype()); entry = fn.block('entry')
+  first = entry.constant(integer,'1',origin); op = entry.operation(action,origin); call op.input('value',first); middle = op.finish(); produced = middle.result(1)
+  slot = fn.slot('a',integer); other = fn.slot('b',integer); call entry.store(slot,produced,origin); call entry.returnvoid(origin)
+  graph = draft.finish(); index = .llirgraph..index(reference graph); store = dereference graph.storage()
+  generator = store.get(4,first.id(),1); candidate = index.nextop(middle.id())
+  /* The only block contains constant, action, store, return. Each kind of
+   * bound must be available on first use without a preceding status call. */
+  failures = check(middle.id() = 2 & candidate = 3,'first query finds store after action')
+  work = index.usedwork(); bytes = index.usedbytes()
+  failures = failures + check(index.status() = 'ok' & index.nextop(2) = 3,'warm query finds the same store')
+  failures = failures + check(index.usedwork() = work & index.usedbytes() = bytes,'warm query does not rebuild index')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.rpo(1) = 1,'first RPO query finds entry')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.functionblock(1,1) = 1,'first function query finds entry')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.firstop(1) = 1,'first block query finds constant')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.definition(2) = 2,'first value query finds action')
+  fresh = .llirgraph..index(reference graph)
+  failures = failures + check(fresh.slotfunction(2) = 1,'first slot query finds owner')
+  fresh = .llirgraph..index(reference graph)
+  caught = 0
+  do
+    ignored = fresh.nextop(5)
+  on signal error as id_error
+    caught = pos('LL_IR_GRAPH_ID',id_error.message()) > 0
+  end
+  failures = failures + check(caught & fresh.nextop(2) = 3,'bad first ID rejected without poisoning index')
+  caught = 0
+  do
+    call fresh.checkid(0,4)
+  on signal error as zero_error
+    caught = pos('LL_IR_GRAPH_ID',zero_error.message()) > 0
+  end
+  failures = failures + check(caught,'public ID check rejects zero')
+  domain = .string; mode = .int
+  do mode = 1 to 5
+    model = .llireffects..model(reference graph,'independent.effects')
+    record = .llireffects..summary(1,1); call record.operand(1,'value'); call record.result(1,'normal'); call record.control('none','none','none')
+    if mode = 1 then call record.write('unrelated')
+    if mode = 2 then call record.write('pool')
+    if mode = 3 then call record.operand(1,'borrow')
+    if mode = 4 then call record.result(1,'conditional')
+    if mode = 5 then call record.control('possible','none','none')
+    sealed = record.seal(); call model.put(middle.id(),record); sealed = model.seal()
+    failures = failures + check(sealed & model.valid(),'sealed exact effect profile ' || mode)
+    proof = .llireffects..proof(reference index,reference model,'preserves',generator,candidate,'pool')
+    if mode = 1 | mode = 4 then failures = failures + check(proof.status() = 'proved','unaffected state preserved ' || mode)
+    else failures = failures + check(proof.status() = 'unknown','mutation/borrow blocks proof ' || mode)
+    available = .llireffects..proof(reference index,reference model,'available',middle.id(),candidate,'',1)
+    if mode = 4 then failures = failures + check(available.status() = 'unknown' & available.reason() = 'result.unavailable','conditional result not assumed initialized')
+    else if mode = 3 | mode = 5 then failures = failures + check(available.status() = 'unknown','borrow/failure without completion proof is refused ' || mode)
+    else failures = failures + check(available.status() = 'proved','normal result available ' || mode)
+  end
+  model = .llireffects..model(reference graph,'independent.unknown'); sealed = model.seal()
+  proof = .llireffects..proof(reference index,reference model,'preserves',generator,candidate,'pool')
+  failures = failures + check(proof.status() = 'unknown','missing extension premise remains unknown')
+  cells = .llireffects..proof(reference index,reference model,'cells',slot.id(),other.id())
+  failures = failures + check(cells.status() = 'proved' & cells.reason() = 'core.cells.disjoint','distinct core cells are disjoint within invocation')
+  failures = failures + check(model.writes(candidate,'pool') = 0 & model.writes(candidate,'core.slot.' || slot.id()),'core store does not invent pool mutation')
+  limited = .llireffects..proof(reference index,reference model,'cells',slot.id(),other.id(),'',0,0)
+  failures = failures + check(limited.status() = 'limit' & limited.valid() = 0 & cells.status() = 'proved','proof budget cannot poison prior proof')
+  foreign = model
+  failures = failures + check(cells.matches(reference index,reference foreign) = 0,'copied effect owner cannot carry proof')
+  model = .llireffects..model(reference graph,'replacement'); sealed = model.seal()
+  failures = failures + check(cells.valid() = 0 & cells.status() = 'invalid','replaced model invalidates checked proof')
+  tiny = .llireffects..model(reference graph,'small',1,1000000,1)
+  failures = failures + check(tiny.seal() = 0 & tiny.valid() = 0,'atomic model byte failure')
+  forged = .llireffects..model(reference graph,'forged.core')
+  record = .llireffects..summary(1,0); call record.operand(1,'value'); call record.control('none','none','none'); sealed = record.seal()
+  call forged.put(candidate,record)
+  failures = failures + check(forged.seal() = 0 & pos('core',forged.error()) > 0,'trusted extension premises cannot suppress a core store')
+  return failures
+
+/** An independent routing family declares real ordered control, not a Boolean
+ * cascade. Two routes deliberately share one destination. Structural control
+ * grants neither constant evaluation nor a runtime handler capability. */
+declaredcontrol: procedure = .int
+  contract = .llir..contract; graph = .llir..module
+  savedtext = .string; savedimage = .binary; failures = .int
+  contract = controlcontract()
+  routeop = contract.operation('routing.dispatch')
+  failures = check(contract.error() = '' & routeop.flow() = 'terminal' & routeop.minsuccessors() = 2 & routeop.maxsuccessors() = 4,'declared control schema')
+  graph = controlgraph(contract)
+  failures = failures + check(graph.error() = '' & graph.operations() = 5,'fanout and zero-successor terminal freeze')
+  if graph.error() <> '' then do; say graph.error(); return failures; end
+  savedtext = graph.text(); savedimage = graph.binary()
+  failures = failures + controlstructure(graph) + controltransforms(contract,graph) + controlreaders(contract,graph) + controlbuilders(contract)
+  failures = failures + controlbudget(contract,20,4096) + controlbudget(contract,1000000,180)
+  failures = failures + check(graph.text() == savedtext & bin2x(graph.binary()) == bin2x(savedimage),'refusals preserve the original owner')
+  return failures
+
+controlgraph: procedure = .llir..module
+  arg contract = .llir..contract
+  statement = .llir..opdraft; observed = .llir..opview
+  routeop = contract.operation('routing.dispatch'); haltop = contract.operation('routing.stop')
+  draft = .llir..builder(contract); at = draft.synthetic('ordered routing')
+  fn = draft.function('routes',contract.voidtype())
+  entry = fn.block('entry'); firstarm = fn.block('left'); secondarm = fn.block('right'); dead = fn.block('dead')
+  statement = entry.operation(routeop,at)
+  call statement.successor(firstarm); call statement.successor(secondarm); call statement.successor(firstarm)
+  observed = statement.finish(); statement = firstarm.operation(haltop,at); observed = statement.finish()
+  call secondarm.returnvoid(at); statement = dead.operation(haltop,at); observed = statement.finish()
+  otherfn = draft.function('other',contract.voidtype()); otherentry = otherfn.block('entry'); call otherentry.returnvoid(at)
+  return draft.finish()
+
+controlstructure: procedure = .int
+  arg graph = .llir..module
+  routed = graph.operation(1); stopped = graph.operation(2)
+  failures = check(routed.successors() = 3 & routed.successor(1) = 2 & routed.successor(2) = 3 & routed.successor(3) = 2 & stopped.successors() = 0,'ordered duplicate targets remain distinct edges')
+  index = .llirgraph..index(reference graph)
+  failures = failures + check(index.status() = 'ok','declared control index')
+  if index.status() = 'ok' then do
+    failures = failures + check(index.successors(1) = 3 & index.predecessors(2) = 2 & index.predecessors(3) = 1,'fanout/predecessor multiplicity')
+    failures = failures + check(index.reachable(2) & index.reachable(3) & index.reachable(4) = 0 & index.idom(2) = 1,'declared reachability and dominance')
+    live = index.liveness()
+    failures = failures + check(live.status() = 'ok' & live.complete(1),'declared terminal edges need no opaque lifetime inference')
+  end
+  return failures
+
+controltransforms: procedure = .int
+  arg contract = .llir..contract, graph = .llir..module
+  restored = .llir..module; kept = .llir..opview; terminal = .llir..opview
+  text = graph.text(); image = graph.binary()
+  rebuilt = llirservices..lower(reference graph,contract); restored = rebuilt.result()
+  failures = check(rebuilt.status() = 'changed' & restored.text() == text,'reconstruction retains all terminal edges')
+  facts = .llirservices..facts(reference graph); answer = llirservices..evaluate(reference graph,1,facts)
+  failures = failures + check(answer.status() = 'keep' & pos('structural control',answer.message()) > 0,'declared control does not authorize constant execution')
+  cleaned = llirservices..optimise(reference graph); restored = cleaned.result()
+  failures = failures + check(cleaned.status() = 'changed' & restored.error() = '' & restored.blocks() = 4,'ordinary cleanup removes only unreachable route block')
+  if cleaned.status() = 'changed' & restored.error() = '' then do
+    kept = restored.operation(cleaned.operation(1)); terminal = restored.operation(cleaned.operation(2))
+    failures = failures + check(kept.name() = 'routing.dispatch' & kept.successors() = 3 & kept.successor(1) = kept.successor(3) & terminal.name() = 'routing.stop' & terminal.successors() = 0,'pure-looking structural control is never discarded')
+  end
+  changedcontract = controlcontract(3)
+  refused = llirservices..lower(reference graph,changedcontract); restored = refused.result()
+  failures = failures + check(refused.status() = 'invalid' & pos('changed operation contract',refused.message()) > 0 & restored.text() == text,'reconstruction refuses changed control range even when current arity fits')
+  restored = llir..loadbinary(changedcontract,image)
+  failures = failures + check(pos('LL_IR_SCHEMA',restored.error()) > 0 & restored.operations() = 0,'saved control schema requires exact manifest')
+  failures = failures + check(graph.text() == text & bin2x(graph.binary()) == bin2x(image),'transforms preserve the original owner')
+  return failures
+
+controlreaders: procedure = .int
+  arg contract = .llir..contract, graph = .llir..module
+  restored = .llir..module; tableid = .int; i = .int
+  text = graph.text(); image = graph.binary()
+  restored = llir..loadtext(contract,text)
+  failures = check(restored.error() = '' & restored.text() == text,'declared control text round trip')
+  restored = llir..loadbinary(contract,image)
+  failures = failures + check(restored.error() = '' & bin2x(restored.binary()) == bin2x(image),'declared control binary round trip')
+  cases = .string[]
+  cases[1] = 'operations 1 9 1 LL_IR_EDGE'
+  cases[2] = 'operations 1 1 18 LL_IR_EDGE'
+  cases[3] = 'edges 1 1 0 LL_IR_EDGE'
+  cases[4] = 'edges 1 1 5 LL_IR_OWNER'
+  cases[5] = 'operations 2 1 20 LL_IR_TERMINATOR'
+  cases[6] = 'operations 1 3 2 LL_IR_TERMINATOR'
+  cases[7] = 'operations 1 1 20 LL_IR_ARITY'
+  do i = 1 to cases[0]
+    item = cases[i]
+    restored = llir..loadtext(contract,controltext(text,word(item,1),word(item,2) as .int,word(item,3) as .int,word(item,4)))
+    failures = failures + check(pos(word(item,5),restored.error()) > 0 & restored.operations() = 0,'decoded text control refusal ' || item)
+    tableid = 3
+    if word(item,1) = 'edges' then tableid = 7
+    restored = llir..loadbinary(contract,controlbinary(image,tableid,word(item,2) as .int,word(item,3) as .int,word(item,4) as .int))
+    failures = failures + check(pos(word(item,5),restored.error()) > 0 & restored.operations() = 0,'decoded binary control refusal ' || item)
+  end
+  failures = failures + check(graph.text() == text & bin2x(graph.binary()) == bin2x(image),'reader refusals preserve the original owner')
+  return failures
+
+controlbuilders: procedure = .int
+  arg contract = .llir..contract
+  draft = .llir..builder; otherdraft = .llir..builder; at = .llir..origin
+  fn = .llir..function; otherfn = .llir..function
+  entry = .llir..block; target = .llir..block; otherentry = .llir..block
+  statement = .llir..opdraft; observed = .llir..opview; restored = .llir..module
+  mode = .int; count = .int; i = .int; expected = .string; failures = 0
+  routeop = contract.operation('routing.dispatch'); stepop = contract.operation('routing.step')
+  do mode = 1 to 6
+    draft = .llir..builder(contract); at = draft.synthetic('control refusal'); fn = draft.function('f',contract.voidtype())
+    entry = fn.block('entry'); target = fn.block('target'); call target.returnvoid(at)
+    statement = entry.operation(routeop,at)
+    if mode = 1 then call statement.successor(target)
+    if mode = 2 | mode = 3 then do
+      call statement.successor(target); call statement.successor(target)
+      if mode = 2 then do
+        call statement.successor(target); call statement.successor(target); call statement.successor(target)
+      end
+    end
+    if mode = 4 then do
+      otherfn = draft.function('g',contract.voidtype()); otherentry = otherfn.block('entry'); call otherentry.returnvoid(at)
+      call statement.successor(otherentry)
+    end
+    if mode = 5 then do
+      otherdraft = .llir..builder(contract); otherfn = otherdraft.function('g',contract.voidtype()); otherentry = otherfn.block('entry')
+      call statement.successor(otherentry)
+    end
+    if mode = 6 then statement = entry.operation(stepop,at)
+    observed = statement.finish()
+    if mode = 3 then call entry.returnvoid(at)
+    restored = draft.finish()
+    expected = 'LL_IR_EDGE'
+    if mode = 3 | mode = 6 then expected = 'LL_IR_TERMINATOR'
+    if mode = 4 | mode = 5 then expected = 'LL_IR_OWNER'
+    failures = failures + check(pos(expected,restored.error()) > 0 & restored.operations() = 0,'builder control refusal ' || mode)
+  end
+  do count = 2 to 4 by 2
+    draft = .llir..builder(contract); at = draft.synthetic('range endpoint'); fn = draft.function('f',contract.voidtype())
+    entry = fn.block('entry'); target = fn.block('target'); call target.returnvoid(at)
+    statement = entry.operation(routeop,at)
+    do i = 1 to count; call statement.successor(target); end
+    observed = statement.finish(); restored = draft.finish()
+    failures = failures + check(restored.error() = '' & observed.successors() = count,'inclusive declared range endpoint ' || count)
+  end
+  return failures
+
+controlcontract: procedure = .llir..contract
+  arg maximum = 4
+  routeop = .llir..operation; haltop = .llir..operation; openop = .llir..operation; stepop = .llir..operation
+  schema = .llir..schema(); family = schema.family('routing',1)
+  routeop = family.operation('dispatch'); call routeop.control('terminal',2,maximum)
+  haltop = family.operation('stop'); call haltop.control('terminal')
+  openop = family.operation('open'); call openop.control('terminal',0,4294967295)
+  stepop = family.operation('step')
+  call routeop.state('none'); call routeop.failure('none'); call routeop.termination('returns')
+  call haltop.state('none'); call haltop.failure('none'); call haltop.termination('returns')
+  call openop.state('none'); call openop.failure('none'); call openop.termination('returns')
+  call stepop.state('none'); call stepop.failure('none'); call stepop.termination('returns')
+  return schema.finish()
+
+/** Draft edge growth is checked before allocating/charging any graph row. */
+controlbudget: procedure = .int
+  arg contract = .llir..contract, entries = .int, bytes = .int
+  sourceid = .int; originid = .int; fnid = .int; firstid = .int; secondid = .int
+  beforeentries = .int; beforebytes = .int; i = .int
+  store = .llir..arena(contract,entries,bytes)
+  sourceid = store.source('budget',''x as .binary); originid = store.origin(sourceid,0,0,4)
+  fnid = store.function('f',contract.voidtype()); firstid = store.block(fnid,'e'); secondid = store.block(fnid,'t')
+  entry = .llir..block(reference store,firstid); target = .llir..block(reference store,secondid); at = .llir..origin(reference store,originid)
+  statement = entry.operation(contract.operation('routing.open'),at)
+  beforeentries = store.entries(); beforebytes = store.bytes()
+  failures = check(store.error() = '','control budget setup')
+  do i = 1 to 32 while store.error() = ''
+    call statement.successor(target)
+  end
+  failures = failures + check(pos('LL_RESOURCE_LIMIT',store.error()) > 0 & store.count(3) = 0 & store.count(7) = 0 & store.entries() = beforeentries & store.bytes() = beforebytes,'draft successor growth refuses before graph allocation')
+  return failures
+
+controltext: procedure = .string
+  arg text = .string, table = .string, row = .int, col = .int, replacement = .string
+  reader = .llir..textreader(text); out = .llir..writer(); countdown = 0
+  do while reader.left() > 0
+    line = reader.line()
+    if countdown > 0 then do
+      countdown = countdown - 1
+      if countdown = 0 then do
+        fixed = ''
+        do i = 1 to words(line)
+          if i > 1 then fixed = fixed || ' '
+          if i = col then fixed = fixed || replacement
+          else fixed = fixed || word(line,i)
+        end
+        line = fixed
+      end
+    end
+    else if word(line,1) = table then countdown = row
+    call out.line(line)
+  end
+  result = out.finish()
+  return result.text()
+
+controlbinary: procedure = .binary
+  arg image = .binary, table = .int, row = .int, col = .int, replacement = .int
+  at = 12 + <at..u32>(8) image
+  do t = 1 to table
+    count = <at..u32>(at) image; width = <at..u32>(at + 4) image; at = at + 8
+    if t = table then do
+      <at..u32>(at + ((row - 1) * width + col - 1) * 4) image = replacement
+      return image
+    end
+    at = at + count * width * 4
+  end
+  return image
+
+formalborrow_checks: procedure = .int
+  failures = 0; i = .int; op = .int; opcode = .int; ignored = .int
+  schema = .llir..schema(); family = schema.family('borrowtest',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  addop = family.operation('iadd'); call addop.input('a',integer); call addop.input('b',integer); call addop.output('v',integer)
+  call addop.state('none'); call addop.failure('none'); call addop.termination('returns')
+  writegop = family.operation('writeg'); call writegop.input('a',integer)
+  call writegop.state('storage'); call writegop.failure('none'); call writegop.termination('returns')
+  callop = family.operation('callfn'); call callop.input('a',integer); call callop.output('v',integer)
+  call callop.state('call'); call callop.failure('none'); call callop.termination('returns')
+  contract = schema.finish()
+
+  draft = .llir..builder(contract); at = draft.synthetic('borrows')
+  /* fn1: pure leaf: arg1 read-only, arg2 read-only, arg3 mutated twice, arg4 optional. */
+  fn1 = draft.function('leaf',integer)
+  ignored = fn1.argument(integer,0); ignored = fn1.argument(integer,0)
+  ignored = fn1.argument(integer,0); ignored = fn1.argument(integer,1)
+  e1 = fn1.block('entry')
+  s1 = fn1.slot('a',integer); s2 = fn1.slot('b',integer); s3 = fn1.slot('c',integer); s4 = fn1.slot('d',integer)
+  a1 = e1.readarg(1,at); call e1.store(s1,a1,at)
+  a2 = e1.readarg(2,at); call e1.store(s2,a2,at)
+  a3 = e1.readarg(3,at); call e1.store(s3,a3,at)
+  zero = e1.constant(integer,'0',at)
+  a4 = e1.readarg(4,at,zero); call e1.store(s4,a4,at)
+  la = e1.load(s1,at); lb = e1.load(s2,at)
+  sum1 = e1.binary(addop,la,lb,at)
+  call e1.store(s3,sum1,at)
+  lc = e1.load(s3,at); ld = e1.load(s4,at)
+  sum2 = e1.binary(addop,lc,ld,at)
+  call e1.returnvalue(sum2,at)
+
+  /* fn2: global write hazard: arg1 read BEFORE writeg (safe!), arg2 read AFTER writeg (unsafe!). */
+  fn2 = draft.function('globhazard',integer)
+  ignored = fn2.argument(integer,0); ignored = fn2.argument(integer,0)
+  e2 = fn2.block('entry')
+  g1 = fn2.slot('before',integer); g2 = fn2.slot('after',integer)
+  ga1 = e2.readarg(1,at); call e2.store(g1,ga1,at)
+  ga2 = e2.readarg(2,at); call e2.store(g2,ga2,at)
+  read_before = e2.load(g1,at)
+  wstmt = e2.operation(writegop,at); call wstmt.input('a',read_before); ignored_view = wstmt.finish()
+  read_after = e2.load(g2,at)
+  sumg = e2.binary(addop,read_before,read_after,at)
+  call e2.returnvalue(sumg,at)
+
+  /* fn3: call hazard with expose formal: arg1 is expose, arg2 read after call -> rejected. */
+  fn3 = draft.function('exphazard',integer)
+  ignored = fn3.argument(integer,0); ignored = fn3.argument(integer,0)
+  e3 = fn3.block('entry')
+  es1 = fn3.slot('exp',integer); es2 = fn3.slot('val',integer)
+  ea2 = e3.readarg(2,at); call e3.store(es2,ea2,at)
+  c3 = e3.constant(integer,'1',at)
+  cstmt = e3.operation(callop,at); call cstmt.input('a',c3); cview = cstmt.finish()
+  call e3.store(es1,cview.result(),at)
+  erv = e3.load(es2,at)
+  call e3.returnvalue(erv,at)
+
+  graph = draft.finish()
+  failures = failures + check(graph.error() == '','formalborrows fixture verifies')
+  if graph.error() \== '' then return failures
+  idx = .llirgraph..index(reference graph)
+  failures = failures + check(idx.status() == 'ok','formalborrows index ok')
+
+  model = .llireffects..model(reference graph,'borrowtest')
+  store = dereference graph.storage()
+  do op = 1 to graph.operations()
+    opcode = store.get(3,op,1)
+    if opcode <= 16 then iterate
+    opv = graph.operation(op)
+    rec = .llireffects..summary(opv.inputs(),opv.results())
+    do i = 1 to opv.inputs(); call rec.operand(i,'value'); end
+    do i = 1 to opv.results(); call rec.result(i,'normal'); end
+    call rec.control('none','none','none')
+    if opcode = 16 + writegop.id() then call rec.write('storage')
+    if opcode = 16 + callop.id() then call rec.write('call')
+    ignored = rec.seal()
+    call model.put(op,rec)
+  end
+  failures = failures + check(model.seal(),'formalborrows effects model seals')
+
+  pinned = .int[]; exposes = .int[]
+  exposes[es1.id()] = 1
+  borrows = .llireffects..formalborrows(reference graph,reference idx,reference model,1,pinned,exposes)
+  failures = failures + check(borrows.status() == 'ok' & borrows.valid(),'formalborrows succeeds')
+  if borrows.valid() then do
+    failures = failures + check(borrows.count(fn1.id()) = 2,'leaf function certifies 2 read-only formals')
+    failures = failures + check(borrows.slot(fn1.id(),1) = s1.id() & borrows.ordinal(fn1.id(),s1.id()) = 1,'formal 1 certified')
+    failures = failures + check(borrows.slot(fn1.id(),2) = s2.id() & borrows.ordinal(fn1.id(),s2.id()) = 2,'formal 2 certified')
+    failures = failures + check(borrows.slot(fn1.id(),3) = 0 & borrows.ordinal(fn1.id(),s3.id()) = 0,'mutated formal rejected')
+    failures = failures + check(borrows.slot(fn1.id(),4) = 0 & borrows.ordinal(fn1.id(),s4.id()) = 0,'optional formal rejected')
+    failures = failures + check(borrows.slot(fn2.id(),1) = g1.id(),'read strictly before global write certified')
+    failures = failures + check(borrows.slot(fn2.id(),2) = 0,'read reachable after global write rejected')
+    failures = failures + check(borrows.slot(fn3.id(),1) = 0 & borrows.slot(fn3.id(),2) = 0,'expose formal and post-call/expose-write read rejected')
+  end
+  pinned[s1.id()] = 1
+  borrows2 = .llireffects..formalborrows(reference graph,reference idx,reference model,0,pinned,exposes)
+  failures = failures + check(borrows2.valid() & borrows2.slot(fn1.id(),1) = 0 & borrows2.slot(fn1.id(),2) = s2.id(),'pinned/%s formal slot rejected')
+  limited = .llireffects..formalborrows(reference graph,reference idx,reference model,0,pinned,exposes,1)
+  failures = failures + check(limited.status() == 'limit' & limited.valid() = 0,'formalborrows respects work budget')
+  saved = graph.binary()
+  graph = llir..loadbinary(contract,saved)
+  failures = failures + check(borrows.valid() = 0 & borrows.status() == 'invalid','replacing owner invalidates formalborrows')
+  return failures
+
+textcodec_stub: class implements .llir..typecodec
+  *: factory
+    return
+  parse: method = .binary
+    arg text = .string
+    return text as .binary
+  check: method = .string
+    arg raw = .binary
+    s = .string
+    do
+      s = raw as .string
+    on signal unicode_error
+      return 'invalid utf8'
+    end
+    return ''
+  format: method = .string
+    arg raw = .binary
+    return raw as .string
+
+switchplan_checks: procedure = .int
+  failures = 0
+  schema = .llir..schema(); family = schema.family('switchtest',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  text = family.type('text',.textcodec_stub() as .object)
+  boolt = schema.boolean()
+  ieq = family.operation('ieq'); call ieq.input('a',integer); call ieq.input('b',integer); call ieq.output('v',boolt)
+  call ieq.state('none'); call ieq.failure('none'); call ieq.termination('returns')
+  seq = family.operation('seq'); call seq.input('a',text); call seq.input('b',text); call seq.output('v',boolt)
+  call seq.state('none'); call seq.failure('none'); call seq.termination('returns')
+  req = family.operation('req'); call req.input('a',text); call req.input('b',text); call req.output('v',boolt)
+  call req.state('none'); call req.failure('none'); call req.termination('returns')
+  truth = family.operation('truth'); call truth.input('a',boolt); call truth.output('v',boolt)
+  call truth.state('none'); call truth.failure('none'); call truth.termination('returns')
+  contract = schema.finish()
+
+  draft = .llir..builder(contract); at = draft.synthetic('switches')
+  /* fn1: integer ladder with store(sel, v_init) in b1, negative key -7, duplicate -7 (first-arm-wins), 4 distinct keys. */
+  fn1 = draft.function('int_switch',integer); ignored = fn1.argument(integer,0)
+  b1 = fn1.block('b1'); b2 = fn1.block('b2'); b3 = fn1.block('b3'); b4 = fn1.block('b4'); b5 = fn1.block('b5')
+  a1 = fn1.block('a1'); a2 = fn1.block('a2'); adup = fn1.block('adup'); a3 = fn1.block('a3'); a4 = fn1.block('a4'); def1 = fn1.block('def1')
+  sel = fn1.slot('sel',integer)
+  vinit = b1.readarg(1,at); call b1.store(sel,vinit,at)
+  k1 = b1.constant(integer,'-7',at); c1 = b1.binary(ieq,vinit,k1,at)
+  t1d = b1.operation(truth,at); call t1d.input('a',c1); t1 = t1d.finish().result(); call b1.branch(t1,a1,b2,at)
+  v2 = b2.load(sel,at); k2 = b2.constant(integer,'10',at); c2 = b2.binary(ieq,v2,k2,at)
+  t2d = b2.operation(truth,at); call t2d.input('a',c2); t2 = t2d.finish().result(); call b2.branch(t2,a2,b3,at)
+  v3 = b3.load(sel,at); k3 = b3.constant(integer,'-7',at); c3 = b3.binary(ieq,v3,k3,at)
+  t3d = b3.operation(truth,at); call t3d.input('a',c3); t3 = t3d.finish().result(); call b3.branch(t3,adup,b4,at)
+  v4 = b4.load(sel,at); k4 = b4.constant(integer,'20',at); c4 = b4.binary(ieq,k4,v4,at)
+  t4d = b4.operation(truth,at); call t4d.input('a',c4); t4 = t4d.finish().result(); call b4.branch(t4,a3,b5,at)
+  v5 = b5.load(sel,at); k5 = b5.constant(integer,'30',at); c5 = b5.binary(ieq,v5,k5,at)
+  t5d = b5.operation(truth,at); call t5d.input('a',c5); t5 = t5d.finish().result(); call b5.branch(t5,a4,def1,at)
+  call a1.returnvalue(a1.constant(integer,'100',at),at)
+  call a2.returnvalue(a2.constant(integer,'200',at),at)
+  call adup.returnvalue(adup.constant(integer,'999',at),at)
+  call a3.returnvalue(a3.constant(integer,'300',at),at)
+  call a4.returnvalue(a4.constant(integer,'400',at),at)
+  call def1.returnvalue(def1.constant(integer,'0',at),at)
+
+  /* fn2: strict string == ladder with 4 distinct keys ('', 'A', 'A ', 'B'). */
+  fn2 = draft.function('str_switch',integer); ignored = fn2.argument(text,0)
+  sb1 = fn2.block('sb1'); sb2 = fn2.block('sb2'); sb3 = fn2.block('sb3'); sb4 = fn2.block('sb4')
+  sa1 = fn2.block('sa1'); sa2 = fn2.block('sa2'); sa3 = fn2.block('sa3'); sa4 = fn2.block('sa4'); sdef = fn2.block('sdef')
+  ssel = fn2.slot('ssel',text)
+  sv0 = sb1.readarg(1,at); call sb1.store(ssel,sv0,at)
+  sv1 = sb1.load(ssel,at); sk1 = sb1.constant(text,'',at); sc1 = sb1.binary(seq,sv1,sk1,at); call sb1.branch(sc1,sa1,sb2,at)
+  sv2 = sb2.load(ssel,at); sk2 = sb2.constant(text,'A',at); sc2 = sb2.binary(seq,sv2,sk2,at); call sb2.branch(sc2,sa2,sb3,at)
+  sv3 = sb3.load(ssel,at); sk3 = sb3.constant(text,'A ',at); sc3 = sb3.binary(seq,sk3,sv3,at); call sb3.branch(sc3,sa3,sb4,at)
+  sv4 = sb4.load(ssel,at); sk4 = sb4.constant(text,'B',at); sc4 = sb4.binary(seq,sv4,sk4,at); call sb4.branch(sc4,sa4,sdef,at)
+  call sa1.returnvalue(sa1.constant(integer,'1',at),at)
+  call sa2.returnvalue(sa2.constant(integer,'2',at),at)
+  call sa3.returnvalue(sa3.constant(integer,'3',at),at)
+  call sa4.returnvalue(sa4.constant(integer,'4',at),at)
+  call sdef.returnvalue(sdef.constant(integer,'0',at),at)
+
+  /* fn3: loose req string = ladder with 4 arms MUST NOT match! */
+  fn3 = draft.function('loose_switch',integer); ignored = fn3.argument(text,0)
+  rb1 = fn3.block('rb1'); rb2 = fn3.block('rb2'); rb3 = fn3.block('rb3'); rb4 = fn3.block('rb4')
+  ra1 = fn3.block('ra1'); rdef = fn3.block('rdef')
+  rsel = fn3.slot('rsel',text)
+  rv0 = rb1.readarg(1,at); call rb1.store(rsel,rv0,at)
+  call rb1.branch(rb1.binary(req,rv0,rb1.constant(text,'a',at),at),ra1,rb2,at)
+  call rb2.branch(rb2.binary(req,rb2.load(rsel,at),rb2.constant(text,'b',at),at),ra1,rb3,at)
+  call rb3.branch(rb3.binary(req,rb3.load(rsel,at),rb3.constant(text,'c',at),at),ra1,rb4,at)
+  call rb4.branch(rb4.binary(req,rb4.load(rsel,at),rb4.constant(text,'d',at),at),ra1,rdef,at)
+  call ra1.returnvalue(ra1.constant(integer,'1',at),at)
+  call rdef.returnvalue(rdef.constant(integer,'0',at),at)
+
+  /* fn4: 3-case integer ladder (< min_cases = 4) MUST NOT match! */
+  fn4 = draft.function('short_switch',integer); ignored = fn4.argument(integer,0)
+  tb1 = fn4.block('tb1'); tb2 = fn4.block('tb2'); tb3 = fn4.block('tb3'); ta1 = fn4.block('ta1'); tdef = fn4.block('tdef')
+  tsel = fn4.slot('tsel',integer)
+  tv0 = tb1.readarg(1,at); call tb1.store(tsel,tv0,at)
+  call tb1.branch(tb1.binary(ieq,tv0,tb1.constant(integer,'1',at),at),ta1,tb2,at)
+  call tb2.branch(tb2.binary(ieq,tb2.load(tsel,at),tb2.constant(integer,'2',at),at),ta1,tb3,at)
+  call tb3.branch(tb3.binary(ieq,tb3.load(tsel,at),tb3.constant(integer,'3',at),at),ta1,tdef,at)
+  call ta1.returnvalue(ta1.constant(integer,'1',at),at)
+  call tdef.returnvalue(tdef.constant(integer,'0',at),at)
+
+  graph = draft.finish()
+  failures = failures + check(graph.error() == '','switchplan fixture verifies')
+  if graph.error() \== '' then return failures
+  idx = .llirgraph..index(reference graph)
+  failures = failures + check(idx.status() == 'ok','switchplan index ok')
+
+  plan = .llireffects..switchplan(reference graph,reference idx,ieq.id(),seq.id(),truth.id(),4)
+  failures = failures + check(plan.status() == 'ok' & plan.valid(),'switchplan succeeds')
+  if plan.valid() then do
+    failures = failures + check(plan.count() = 2,'accepts exact int and strict string ladders, rejects loose req and <4 arms')
+    sw1 = plan.header(b1.id()); sw2 = plan.header(sb1.id())
+    failures = failures + check(sw1 > 0 & sw2 > 0 & plan.header(rb1.id()) = 0 & plan.header(tb1.id()) = 0,'header blocks identified')
+    failures = failures + check(plan.kind(sw1) == 'int' & plan.cases(sw1) = 4 & plan.defaultblock(sw1) = def1.id(),'int switch deduplicated to 4 cases')
+    failures = failures + check(plan.selectorvalue(sw1) = vinit.id() & plan.selectorslot(sw1) = sel.id(),'selector value from b1 store recognized')
+    failures = failures + check(plan.casekey(sw1,1) == '-7' & plan.casetarget(sw1,1) = a1.id(),'first-arm-wins on duplicate -7 key')
+    failures = failures + check(plan.casekey(sw1,2) == '10' & plan.casekey(sw1,3) == '20' & plan.casekey(sw1,4) == '30','commutative and ordered int keys preserved')
+    failures = failures + check(plan.collapsed(b1.id()) = 0 & plan.collapsed(b2.id()) & plan.collapsed(b3.id()) & plan.collapsed(b4.id()) & plan.collapsed(b5.id()),'interior blocks b2..b5 marked collapsed')
+    failures = failures + check(plan.deadarm(adup.id()) = 1 & plan.deadarm(a1.id()) = 0,'dropped duplicate arm marked deadarm')
+    failures = failures + check(plan.kind(sw2) == 'str' & plan.cases(sw2) = 4 & plan.defaultblock(sw2) = sdef.id(),'strict string == switch accepted')
+    failures = failures + check(plan.casekey(sw2,1) == '' & plan.casekey(sw2,2) == 'A' & plan.casekey(sw2,3) == 'A ' & plan.casekey(sw2,4) == 'B','trailing-space string keys stay distinct')
+  end
+  limited = .llireffects..switchplan(reference graph,reference idx,ieq.id(),seq.id(),truth.id(),4,1)
+  failures = failures + check(limited.status() == 'limit' & limited.valid() = 0,'switchplan respects work budget')
+  return failures
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL: ' || message
+  return 1

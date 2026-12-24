@@ -1,0 +1,819 @@
+/* cREXX License (MIT). Level B typed operation construction and semantic passes. */
+options levelb
+namespace llbir expose unit
+import rxfnsb
+import llbfront
+import llbemit
+import lllimits
+import llir
+import llirservices
+import llirinline
+import llscalar
+import llsrcmap
+import llrxascatalog
+
+/** Each source expression has a request-local value number. A short-lived
+ * draft lets us freeze the exact extension signatures BEFORE constructing
+ * LLIR v2 and identify values spanning blocks, which need private slots.
+ * Mutable source locations use a distinct, one-based slot namespace.
+ * A failed request never publishes an incomplete graph or RXAS string. */
+unit: class
+  _source = .binary
+  _filename = .string
+  _optimise = .int
+  _maxwork = .int
+  _maxbytes = .int
+  _registers = .int
+  _work = .int
+  _bytes = .int
+  _error = .string
+  _offset = .int
+  _start = .int
+  _end = .int
+  _globals = .int
+  _meta = .string
+  _emit = .llbemit..selector
+  _catalog = .llrxascatalog..catalog
+  _schema = .llir..schema
+  _family = .llir..family
+  _types = .object[]
+  _signatures = .stem
+  _ops = .object[]
+  _targets = .stem
+  _result = .string[]
+  _expose = .string[]
+  _base = .int[]
+  _arity = .int[]
+  _formtype = .string[]
+  _alias = .int[]
+  _optional = .int[]
+  _presence = .int[]
+  _binding = .int[]
+  _retain = .int[]
+  _numeric = .int[]
+  _cost = .int[]
+  _fn = .int
+  _owner = .int[]
+  _slot = .string[]
+  _borrow = .int[]
+  _pinned = .int[]
+  _linked = .int[]
+  _block = .int
+  _labels = .int
+  _order = .int[]
+  _parent = .int[]
+  _live = .int
+  _blockid = .int[]
+  _rows = .int
+  _form = .string[]
+  _type = .string[]
+  _verb = .string[]
+  _in = .int[]
+  _inputs = .int[]
+  _arg = .int[]
+  _index = .int[]
+  _yes = .int[]
+  _no = .int[]
+  _where = .int[]
+  _first = .int[]
+  _last = .int[]
+  _spill = .int[]
+  _spec = .int[]
+  _actual = .int[]
+  _count = .int[]
+  _actualslot = .int[]
+  _call = .int[]
+  _callid = .int[]
+  _incoming = .int[]
+  _prior = .int[]
+  _outgoing = .int[]
+  _module = .llir..module
+  _ready = .int
+  _output = .llir..output
+
+  *: factory
+    arg filename = .string, source = .binary, optimise = .int, maxwork = .int, maxbytes = .int, registers = 65536
+    _filename = filename; _source = source; _optimise = optimise
+    _maxwork = maxwork; _maxbytes = maxbytes; _registers = registers
+    _emit = .llbemit..selector()
+    _catalog = .llrxascatalog..catalog()
+    return
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  work: method = .int
+    return _work
+  optimising: method = .int
+    return _optimise
+  opid: method = .int
+    arg which = .string
+    found = ''
+    select which
+      when 'ieq' then found = _signatures.get('op.eq.333')
+      when 'seq' then found = _signatures.get('op.seq.344')
+      when 'truth' then found = _signatures.get('truth.gtruth.23')
+      otherwise nop
+    end
+    if found == '' then return 0
+    return found as .int
+  setbudget: method = .void
+    arg n = .int
+    _maxwork = min(n,_maxwork)
+    if _maxwork <= _work then call fail('LL_RESOURCE_LIMIT: B lowering work')
+    return
+  setmap: method = .void
+    arg map = reference .llsrcmap..prepared
+    call _emit.setmap(map)
+    return
+  fail: method = .void
+    arg message = .string
+    if _error == '' then do; _error = message; _offset = _start; end
+    return
+  charge: method = .int
+    arg n = .int, bytes = 0
+    if _error \== '' then return 0
+    if \lllimits..admit('b.lowering.work',_maxwork,_work,n) | \lllimits..admit('b.lowering.bytes',_maxbytes,_bytes,bytes) then do
+      call fail('LL_RESOURCE_LIMIT: B lowering work or bytes'); return 0
+    end
+    _work = _work+n; _bytes = _bytes+bytes
+    return 1
+  category: method = .int
+    arg t = .string
+    if t == '.void' then return 1
+    if t == 'truth' then return 2
+    if t == '.int' | t == '.boolean' then return 3
+    if t == '.string' then return 4
+    if t == '.float' then return 5
+    if t == '.decimal' then return 6
+    if t == '.binary' then return 7
+    return 8
+  typeid: method = .llir..typeid
+    arg t = .string
+    return _types[category(t)] as .llir..typeid
+
+  /** Public method signatures omit the implicit exposed receiver. LLIR and
+   * the executable ABI both include it at position one. */
+  declare: method = .void
+    arg expose u = .llbfront..unit
+    _schema = .llir..schema()
+    _family = _schema.family('b',1); _signatures = .stem(); _targets = .stem()
+    _types[1] = _schema.voidtype() as .object
+    _types[2] = _schema.boolean() as .object
+    _types[3] = _family.type('integer',.llir..intcodec() as .object) as .object
+    _types[4] = _family.type('text',.llscalar..textcodec() as .object) as .object
+    _types[5] = _family.type('float',.llscalar..decimalcodec() as .object) as .object
+    _types[6] = _family.type('decimal',.llscalar..decimalcodec() as .object) as .object
+    _types[7] = _family.type('binary',.llir..bytescodec() as .object) as .object
+    _types[8] = _family.type('object',.llir..bytescodec() as .object) as .object
+    _error = _schema.error()
+    _globals = u.globals()
+    call _emit.options(u.registermeta(),1+u.numericclassic())
+    do f = 1 to u.procedures()
+      if \charge(1+u.argc(f),64+32*u.argc(f)) then return
+      _result[f] = u.result(f); _expose[f] = u.exported(f); _base[f] = _formtype[0]
+      call _targets.set(u.symbol(f),f as .string)
+      call _emit.declare(f,u.symbol(f),u.identity(f),u.wireresult(f),_expose[f],u.arguments(f),u.role(f))
+      if u.role(f) == 'method' then call formal('.object',1,0)
+      do j = 1 to u.argc(f)
+        call formal(u.ptype(f,j),u.exposed(f,j),u.optional(f,j))
+      end
+      _arity[f] = _formtype[0]-_base[f]; _retain[f] = u.vararg(f)
+    end
+    return
+  formal: method = .void
+    arg t = .string, exposed = .int, optional = .int
+    i = _formtype[0]+1; _formtype[i] = t; _alias[i] = exposed; _optional[i] = optional
+    return
+  meta: method = .void
+    arg text = .string
+    _meta = text
+    return
+  at: method = .void
+    arg first = .int, last = .int
+    _start = first; _end = last
+    return
+  begin: method = .void
+    arg fn = .int
+    _fn = fn; _live = 0
+    call mark(label())
+    return
+  /** A non-default procedure context is a frame duty. Retain the call
+   * until the common transformation can establish an equivalent context. */
+  context: method = .void
+    arg digits = .int, fuzz = .int, form = .int, casing = .int, standard = .int
+    _numeric[_fn] = 1; _retain[_fn] = 1
+    call _emit.context(_fn,digits,fuzz,form,casing,standard)
+    return
+  alive: method = .int
+    return _live
+  label: method = .int
+    _labels = _labels+1
+    return _labels
+  mark: method = .void
+    arg number = .int
+    if _live then call jump(number)
+    _block = number; _live = 1; _order[_order[0]+1] = number; _parent[number] = _fn
+    return
+  append: method = .int
+    arg form = .string, t = '.void', verb = ''
+    if \charge(1,128+length(verb)) then return 0
+    if \_live then call mark(label())
+    _rows = _rows+1; r = _rows; _form[r] = form; _type[r] = t; _verb[r] = verb
+    _where[r] = _block; _first[r] = _start; _last[r] = _end
+    _in[r] = _arg[0]; _inputs[r] = 0; _cost[_fn] = _cost[_fn]+1
+    return r
+  usevalue: method = .void
+    arg r = .int, v = .int
+    if r = 0 | \charge(1,8) then return
+    if v < 1 | v >= r then do; call fail('LL_B_IR: missing expression input'); return; end
+    if _where[v] <> _where[r] then _spill[v] = 1
+    _arg[_arg[0]+1] = v; _inputs[r] = _inputs[r]+1
+    return
+  valuetype: method = .string
+    arg v = .int
+    if v < 1 then return '.void'
+    return _type[v]
+  /** A successful AS changes the static view of this expression result.
+   * The LLIR object type, identity and source slot declaration are unchanged. */
+  objectview: method = .int
+    arg v = .int, t = .string
+    if category(_type[v]) <> 8 | category(t) <> 8 then do
+      call fail('LL_B_TYPE: incompatible object view'); return 0
+    end
+    _type[v] = t
+    return v
+  slottype: method = .string
+    arg s = .int
+    if s < 1 then return '.void'
+    return _slot[s]
+  slot: method = .int
+    arg name = .string, t = .string, formal = 0, defaultval = 0
+    if \charge(1,32) then return 0
+    s = _slot[0]+1; _slot[s] = t; _owner[s] = _fn
+    if formal = 0 then return s
+    i = _base[_fn]+formal
+    if _alias[i] then do
+      _borrow[s] = formal; _binding[i] = s; _pinned[s] = 1
+      /* Exposed storage can be overwritten or passed on to a later call.
+       * Preserve original presence before any such mutation. */
+      if _optional[i] then do
+        _presence[i] = append('present','truth')
+        if _presence[i] > 0 then _index[_presence[i]] = formal
+      end
+      return s
+    end
+    fallback = defaultval
+    if _optional[i] & fallback = 0 then fallback = initial(t)
+    r = append('argument',t)
+    if r = 0 then return 0
+    _index[r] = formal
+    if fallback > 0 then call usevalue(r,fallback)
+    call store(s,r)
+    return s
+  initial: method = .int
+    arg t = .string
+    if t == '.string' | t == '.binary' then return literal(t,'')
+    if category(t) = 8 then return emit('null',t,'%out')
+    return literal(t,'0')
+  present: method = .int
+    arg ordinal = .int
+    i = _base[_fn]+ordinal
+    if \_optional[i] then return literal('.boolean','1')
+    v = _presence[i]
+    if v = 0 then do
+      v = append('present','truth')
+      if v = 0 then return 0
+      _index[v] = ordinal
+    end
+    r = append('fromtruth','.boolean')
+    call usevalue(r,v); call signature(r)
+    return r
+  read: method = .int
+    arg s = .int
+    r = append('load',slottype(s))
+    if r > 0 then _index[r] = s
+    return r
+  store: method = .void
+    arg s = .int, v = .int
+    r = append('store')
+    if r = 0 then return
+    _index[r] = s; call usevalue(r,v)
+    /* A write through one exposed formal may change another live binding. */
+    if _borrow[s] > 0 then call signature(append('barrier'))
+    return
+  literal: method = .int
+    arg t = .string, text = .string
+    return append('literal',t,text)
+  op: method = .int
+    arg mnemonic = .string, t = .string, a = 0, b = 0, c = 0
+    r = append('op',t,mnemonic)
+    if a > 0 then call usevalue(r,a)
+    if b > 0 then call usevalue(r,b)
+    if c > 0 then call usevalue(r,c)
+    call signature(r)
+    return r
+
+  /** The registry distinguishes source operations by input and output
+   * storage type and semantic service. Its site attribute indexes the
+   * request's immutable selection facts even after a shared transformation. */
+  signature: method = .void
+    arg r = .int
+    if r = 0 | _error \== '' then return
+    form = _form[r]; mode = ''; state = 'call'; failure = 'condition'
+    if form == 'truth' then do; mode = 'gtruth'; state = 'none'; failure = 'none'; end
+    if form == 'fromtruth' then do; state = 'none'; failure = 'none'; end
+    if form == 'op' then do
+      state = 'none'; failure = 'arithmetic'
+      select _verb[r]
+        when 'iadd' then mode = 'add'
+        when 'isub' then mode = 'sub'
+        when 'imult' then mode = 'mul'
+        when 'ieq' then mode = 'eq'
+        when 'ine' then mode = 'ne'
+        when 'ilt' then mode = 'lt'
+        when 'ilte' then mode = 'le'
+        when 'igt' then mode = 'gt'
+        when 'igte' then mode = 'ge'
+        otherwise nop
+      end
+    end
+    if form == 'raw' | form == 'barrier' then state = 'storage'
+    tag = mode
+    if tag == '' & form == 'op' & _verb[r] == 'seq' then tag = 'seq'
+    key = form || '.' || tag || '.' || category(_type[r])
+    i = .int
+    do i = 1 to _inputs[r]
+      key = key || category(_type[_arg[_in[r]+i]])
+    end
+    if form == 'op' | form == 'truth' | form == 'fromtruth' | form == 'barrier' then call _emit.site(r,form,_verb[r])
+    found = _signatures.get(key)
+    if found \== '' then do; _spec[r] = found as .int; return; end
+    k = _ops[0]+1; descriptor = _family.operation('op' || k)
+    do i = 1 to _inputs[r]
+      call descriptor.input('p' || i,typeid(_type[_arg[_in[r]+i]]))
+    end
+    if _type[r] \== '.void' then call descriptor.output('value',typeid(_type[r]))
+    call descriptor.attribute('site',typeid('.int'))
+    call descriptor.state(state); call descriptor.failure(failure); call descriptor.termination('returns')
+    if mode \== '' then call descriptor.evaluator(.llscalar..scalarfold(mode) as .object)
+    _ops[k] = descriptor as .object; _spec[r] = k; call _signatures.set(key,k as .string)
+    if _schema.error() \== '' then call fail(_schema.error())
+    return
+
+  /** Inline assembly and intrinsic operands are tokenised with quoted commas
+   * preserved. A mutable operand binds a real slot and pins only that slot;
+   * certified read-only value operands load the slot without pinning it.
+   * Handler targets become structural LLIR protection edges, so pruning can
+   * see the exceptional entry even without an ordinary incoming branch. */
+  asmkind: method = .string
+    arg term = .string
+    first = .string; rest = .string; pre = .string
+    if term == '' then return '?'
+    if term == '%out' then return 'R'
+    pre = left(term,2)
+    if pre == '%v' | pre == '%o' | pre == '%s' | pre == '%e' | pre == '%r' then return 'R'
+    if pre == '%c' | pre == '0x' | pre == '0X' then return 'B'
+    if pre == '%b' then return 'L'
+    first = left(term,1); rest = substr(term,2)
+    if (first == 'r' | first == 'a' | first == 'g') & datatype(rest,'W') then do
+      if (rest as .int) >= 0 then return 'R'
+    end
+    if first == '"' then return 'S'
+    if first == "'" then return 'C'
+    if right(term,2) == '()' then return 'P'
+    if right(rxfnsb..lower(term),1) == 'd' & length(term) > 1 then do
+      if datatype(left(term,length(term)-1),'N') then return 'D'
+    end
+    if datatype(term,'N') & (pos('.',term) > 0 | pos('E',upper(term)) > 0) then return 'F'
+    if datatype(term,'W') then return 'I'
+    if datatype(term,'N') then return 'F'
+    return 'L'
+  assembly: method = .void
+    arg mnemonic = .string, operands = ''
+    terms = .string[]; written = .int[]; sig = .string; text = .string; ch = .string
+    quote = .string; term = .string; rewritten = .string; message = .string
+    start = .int; escape = .int; i = .int; j = .int; k = .int; s = .int; v = .int
+    opcode = .int; sem = .int; rosafe = .int; bad = .int
+    iswritten = .int; islinked = .int; isborrow = .int
+    rewritten = operands; opcode = -1
+    if operands \== '' then do
+      start = 1; quote = ''; escape = 0; bad = 0; sig = ''
+      text = operands || ','
+      do i = 1 to length(text)
+        ch = substr(text,i,1)
+        if quote \== '' then do
+          if escape then escape = 0
+          else if ch == '\' then escape = 1
+          else if ch == quote then quote = ''
+          iterate
+        end
+        if ch == '"' | ch == "'" then do; quote = ch; iterate; end
+        if ch \== ',' then iterate
+        term = strip(substr(text,start,i-start)); start = i+1
+        if term == '' then do; bad = 1; leave; end
+        k = terms[0]+1; terms[k] = term
+        sig = sig || asmkind(term)
+      end
+      if quote == '' & \bad then do
+        opcode = _catalog.find(mnemonic,sig)
+        rosafe = 0
+        if _optimise & opcode >= 0 then do
+          sem = _catalog.semantics(opcode)
+          if _catalog.classification(opcode) = 0 & _catalog.implicit(opcode) = 0 & (sem <and> 8190) = 0 then rosafe = 1
+        end
+        if rosafe then do
+          do j = 1 to terms[0]
+            if left(terms[j],2) == '%r' | left(terms[j],2) == '%s' then do
+              if _catalog.writes(opcode,j) | _catalog.failurewrites(opcode,j) then do
+                s = substr(terms[j],3) as .int
+                if s >= 1 & s <= _slot[0] then written[s] = 1
+              end
+            end
+          end
+        end
+        rewritten = ''
+        do j = 1 to terms[0]
+          term = terms[j]
+          if left(term,2) == '%r' then do
+            s = substr(term,3) as .int
+            term = '%s' || s
+            if rosafe & s >= 1 & s <= _slot[0] then do
+              iswritten = 0; islinked = 0; isborrow = 0
+              if s <= written[0] then iswritten = written[s]
+              if s <= _linked[0] then islinked = _linked[s]
+              if s <= _borrow[0] then isborrow = (_borrow[s] <> 0)
+              if \iswritten & \islinked & \isborrow then do
+                if \_catalog.writes(opcode,j) & \_catalog.failurewrites(opcode,j) then do
+                  v = read(s)
+                  if v = 0 then return
+                  term = '%v' || v
+                end
+              end
+            end
+          end
+          if j > 1 then rewritten = rewritten || ','
+          rewritten = rewritten || term
+        end
+      end
+    end
+    else opcode = _catalog.find(mnemonic,'')
+    call raw(mnemonic,rewritten)
+    if opcode < 0 | _catalog.clonecategory(opcode) <> 1 then _retain[_fn] = 1
+    if _error \== '' then return
+    message = _emit.validate(_rows,_maxwork-_work)
+    if message \== '' then call fail(message)
+    return
+  raw: method = .void
+    arg mnemonic = .string, operands = ''
+    call emit(mnemonic,'.void',operands)
+    return
+  emit: method = .int
+    arg mnemonic = .string, t = .string, operands = ''
+    ord = .int
+    r = append('raw',t,mnemonic)
+    if r = 0 then return 0
+    if mnemonic == '' | verify(mnemonic,'abcdefghijklmnopqrstuvwxyz0123456789_') <> 0 then do
+      call fail('LL_B_ASSEMBLER: invalid instruction name'); return 0
+    end
+    if left(mnemonic,3) == 'num' | left(mnemonic,6) == 'setnum' then do
+      _numeric[_fn] = 1; _retain[_fn] = 1
+    end
+    if left(mnemonic,3) == 'sig' | mnemonic == 'linkarg' | mnemonic == 'exit' then _retain[_fn] = 1
+    call _emit.site(r,'raw',mnemonic)
+    handler = 0; ord = 0
+    if operands \== '' then do
+      start = 1; quote = ''; escape = 0
+      text = operands || ','
+      do i = 1 to length(text)
+        ch = substr(text,i,1)
+        if quote \== '' then do
+          if escape then escape = 0
+          else if ch == '\' then escape = 1
+          else if ch == quote then quote = ''
+          iterate
+        end
+        if ch == '"' | ch == "'" then do; quote = ch; iterate; end
+        if ch \== ',' then iterate
+        term = strip(substr(text,start,i-start)); start = i+1; ord = ord+1
+        select
+          when left(term,2) == '%v' then do; call usevalue(r,substr(term,3) as .int); term = '%v'; end
+          when left(term,2) == '%s' | left(term,2) == '%r' then do
+            s = substr(term,3) as .int
+            if s < 1 | s > _slot[0] then do; call fail('LL_B_IR: missing storage operand'); return 0; end
+            term = '%s' || s
+            _pinned[s] = 1
+            if ord = 1 & (mnemonic == 'reflink' | mnemonic == 'link' | mnemonic == 'attrlink' | mnemonic == 'linkarg' | mnemonic == 'linkparent') then _linked[s] = 1
+            if _borrow[s] = 0 then _retain[_fn] = 1
+          end
+          when left(term,2) == '%b' then do; handler = substr(term,3) as .int; _retain[_fn] = 1; end
+          when term == '' then do; call fail('LL_B_ASSEMBLER: empty operand'); return 0; end
+          otherwise nop
+        end
+        call _emit.operand(r,term)
+      end
+      if quote \== '' then do; call fail('LL_B_ASSEMBLER: incomplete literal'); return 0; end
+      if \charge(length(text),length(text)) then return 0
+    end
+    call signature(r)
+    if handler > 0 then do
+      normal = label(); protect = append('protect')
+      if protect = 0 then return 0
+      _yes[protect] = normal; _no[protect] = handler; _live = 0
+      call mark(normal)
+    end
+    if t == '.void' then return 0
+    return r
+
+  invoke: method = .int
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('direct',target,t,values,slots,0,opts)
+    return invocation('direct',target,t,values,slots)
+  variadic: method = .int
+    arg target = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('counted',target,t,values,slots,0,opts)
+    return invocation('counted',target,t,values,slots)
+  factory: method = .int
+    arg descriptor = .string, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('factory',descriptor,t,values,slots,0,opts)
+    return invocation('factory',descriptor,t,values,slots)
+  indirect: method = .int
+    arg target = .int, t = .string, values = .int[], slots = .int[], ?opts = .int[]
+    if ?opts then return invocation('indirect','',t,values,slots,target,opts)
+    return invocation('indirect','',t,values,slots,target)
+  invocation: method = .int
+    arg form = .string, target = .string, t = .string, expose values = .int[], expose slots = .int[], resolver = 0, ?opts = .int[]
+    i = .int; s = .int; v = .int; f = .int; isopt = .int; found = .string
+    r = append(form,t,target)
+    if r = 0 then return 0
+    if form \== 'direct' then _retain[_fn] = 1
+    call _emit.site(r,form,target)
+    if resolver > 0 then do; call usevalue(r,resolver); call _emit.operand(r,'%v'); end
+    _actual[r] = _actualslot[0]; _count[r] = max(values[0],slots[0])
+    if form == 'direct' then do
+      found = _targets.get(target)
+      if found \== '' then do
+        f = found as .int; _call[r] = f
+        call _emit.localcall(r,f)
+        _count[r] = max(_count[r],_arity[f])
+        _prior[r] = _incoming[f]; _incoming[f] = r
+        _outgoing[_fn] = _outgoing[_fn]+1
+      end
+    end
+    do i = 1 to _count[r]
+      s = slots[i]; v = values[i]; _actualslot[_actual[r]+i] = s
+      isopt = 0
+      if ?opts then do
+        if i <= opts[0] then isopt = opts[i]
+      end
+      else if _call[r] > 0 & i <= _arity[_call[r]] then isopt = _optional[_base[_call[r]]+i]
+      select
+        when s > 0 then do
+          if _borrow[s] = 0 then _retain[_fn] = 1
+          if isopt then call _emit.operand(r,'%e' || s)
+          else call _emit.operand(r,'%s' || s)
+        end
+        when v > 0 then do
+          call usevalue(r,v)
+          if isopt then call _emit.operand(r,'%o')
+          else call _emit.operand(r,'%v')
+        end
+        otherwise do; _actualslot[_actual[r]+i] = -1; call _emit.operand(r,'-'); end
+      end
+    end
+    call signature(r)
+    if t == '.void' then return 0
+    return r
+
+  jump: method = .void
+    arg b = .int
+    r = append('jump')
+    if r > 0 then _yes[r] = b
+    _live = 0
+    return
+  branch: method = .void
+    arg v = .int, yes = .int, no = .int
+    test = .int
+    if v > 0 & _form[v] == 'fromtruth' then test = _arg[_in[v]+1]
+    else do
+      test = append('truth','truth')
+      call usevalue(test,v); call signature(test)
+    end
+    r = append('branch')
+    if r = 0 then return
+    call usevalue(r,test); _yes[r] = yes; _no[r] = no
+    _live = 0
+    return
+  ret: method = .void
+    arg v = 0
+    if v = 0 & _result[_fn] \== '.void' then v = initial(_result[_fn])
+    r = append('return')
+    if v > 0 then call usevalue(r,v)
+    _live = 0
+    return
+  finishfn: method = .void
+    arg v = 0
+    if _live then call ret(v)
+    return
+
+  /** Emit in lexical block order. Slot IDs for explicit locations are stable
+   * because all spill slots are appended after the source slot prefix. */
+  build: method = .void
+    contract = _schema.finish()
+    if contract.error() \== '' then do; call fail(contract.error()); return; end
+    remaining = _maxwork-_work
+    draft = .llir..builder.deferrednames(contract,remaining,_maxbytes)
+    file = draft.source(_filename,_source)
+    fns = .object[]; slots = .object[]; blocks = .object[]; saved = .object[]
+    f = .int; i = .int; j = .int; s = .int; r = .int; b = .int
+    fn = .llir..function; block = .llir..block; origin = .llir..origin
+    if \charge(_order[0]+_slot[0]+_rows+_arg[0]) then return
+    do f = 1 to _result[0]
+      fn = draft.function('fn' || f,typeid(_result[f]))
+      do j = 1 to _arity[f]
+        i = _base[f]+j; call fn.argument(typeid(_formtype[i]),_optional[i])
+      end
+      if _expose[f] \== '' then call fn.exportas(_expose[f])
+      fns[f] = fn as .object
+    end
+    do s = 1 to _slot[0]
+      fn = fns[_owner[s]] as .llir..function
+      slots[s] = fn.slot('s' || s,typeid(_slot[s])) as .object
+      call _emit.binding(s,_borrow[s],_pinned[s])
+    end
+    do r = 1 to _rows
+      if \_spill[r] then iterate
+      fn = fns[_parent[_where[r]]] as .llir..function
+      _spill[r] = slots[0]+1
+      slots[_spill[r]] = fn.slot('v' || r,typeid(_type[r])) as .object
+    end
+    do i = 1 to _order[0]
+      b = _order[i]; fn = fns[_parent[b]] as .llir..function
+      block = fn.block('b' || b); blocks[b] = block as .object
+      _blockid[b] = block.id()
+    end
+    if draft.error() \== '' then do; call fail(draft.error()); return; end
+    value = .llir..valuehandle; args = .object[]; ext = .llir..opdraft; built = .llir..opview
+    bits = .binary; call binresize bits,8
+    previous = -1; endpos = -1
+    do r = 1 to _rows
+      _start = _first[r]; b = _where[r]; block = blocks[b] as .llir..block
+      if previous <> _start | endpos <> _last[r] then do
+        previous = _start; endpos = _last[r]; origin = file.origin(previous,endpos)
+      end
+      do j = 1 to _inputs[r]
+        i = _arg[_in[r]+j]
+        if _where[i] = b then args[j] = saved[i]
+        else args[j] = block.load(slots[_spill[i]] as .llir..slot,origin) as .object
+      end
+      s = _index[r]
+      select _form[r]
+        when 'argument' then do
+          if _inputs[r] = 0 then value = block.readarg(s,origin)
+          else value = block.readarg(s,origin,args[1] as .llir..valuehandle)
+        end
+        when 'present' then value = block.hasarg(s,origin)
+        when 'literal' then value = block.constant(typeid(_type[r]),_verb[r],origin)
+        when 'load' then value = block.load(slots[s] as .llir..slot,origin)
+        when 'store' then call block.store(slots[s] as .llir..slot,args[1] as .llir..valuehandle,origin)
+        when 'jump' then call block.jump(blocks[_yes[r]] as .llir..block,origin)
+        when 'branch' then call block.branch(args[1] as .llir..valuehandle,blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
+        when 'protect' then call block.protect(blocks[_yes[r]] as .llir..block,blocks[_no[r]] as .llir..block,origin)
+        when 'return' then do
+          if _inputs[r] then call block.returnvalue(args[1] as .llir..valuehandle,origin)
+          else call block.returnvoid(origin)
+        end
+        otherwise do
+          ext = block.operation(_ops[_spec[r]] as .llir..operation,origin)
+          do j = 1 to _inputs[r]
+            call ext.input('p' || j,args[j] as .llir..valuehandle)
+          end
+          <at..i64>(0) bits = r
+          call ext.attribute('site',bits); built = ext.finish()
+          if draft.error() \== '' then do; call fail(draft.error()); return; end
+          if _call[r] > 0 then _callid[r] = built.id()
+          if _type[r] \== '.void' then value = built.result()
+        end
+      end
+      if draft.error() \== '' then do; call fail(draft.error()); return; end
+      if _type[r] \== '.void' then do
+        saved[r] = value as .object
+        if _spill[r] then call block.store(slots[_spill[r]] as .llir..slot,value,origin)
+      end
+    end
+    _module = draft.finish()
+    if _module.error() \== '' then call fail(_module.error())
+    return
+
+  /** Peel leaves once to certify acyclic targets, including nested calls.
+   * Residual edges reach a recursive component. Retain those real calls
+   * without repeatedly scanning a chain from each potential call site. */
+  acyclic: method = .void
+    pending = .int[]; n = 0; i = .int
+    do i = 1 to _result[0]
+      if _outgoing[i] = 0 then do; n = n+1; pending[n] = i; end
+    end
+    i = 1
+    do while i <= n
+      if \charge(1) then return
+      row = _incoming[pending[i]]; i = i+1
+      do while row > 0
+        if \charge(1) then return
+        caller = _parent[_where[row]]
+        _outgoing[caller] = _outgoing[caller]-1
+        if _outgoing[caller] = 0 then do; n = n+1; pending[n] = caller; end
+        row = _prior[row]
+      end
+    end
+    return
+
+  /** Expand one original generation of certified acyclic calls with at
+   * most 64 draft rows per site. The input graph bounds candidate count,
+   * so cloned code has a linear bound even for a wide call fan-out.
+   * A retained call owns any frame-dependent operation, unresolved alias or
+   * variadic duty. Formal slot substitution belongs exclusively to llirinline.
+   * Its operation map also keeps raw receiver operands bound to the caller. */
+  transform: method = .void
+    call acyclic()
+    if \charge(_rows) then return
+    remaining = _maxwork-_work
+    edit = .llirinline..request(reference _module,remaining,remaining,_maxbytes)
+    empty = .int[]; inputs = .int[]; caller = .int[]; callee = .int[]
+    selected = 0; sites = .int[]; i = .int; j = .int; row = .int
+    do r = 1 to _rows
+      f = _call[r]
+      if f = 0 then iterate
+      if _retain[f] | _outgoing[f] > 0 | _numeric[_parent[_where[r]]] | _cost[f] > 64 | _count[r] <> _arity[f] then iterate
+      inputs = empty; caller = empty; callee = empty; ordinal = 0; ok = 1
+      do i = 1 to _arity[f]
+        j = _base[f]+i; s = _actualslot[_actual[r]+i]
+        inputs[i] = 0; caller[i] = 0; callee[i] = 0
+        if _alias[j] then do
+          if s <= 0 then do; ok = 0; leave; end
+          caller[i] = s; callee[i] = _binding[j]
+        end
+        else if s = 0 then do; ordinal = ordinal+1; inputs[i] = ordinal; end
+      end
+      if \ok then iterate
+      id = _callid[r]
+      reason = edit.select(id,f,inputs,caller,callee)
+      if reason == '' then do; selected = selected+1; sites[id] = r; end
+      else if left(reason,20) \== 'LL_IR_INLINE_UNKNOWN' then do; call fail(reason); return; end
+    end
+    regions = .object[]
+    if selected > 0 then do
+      expansion = edit.change()
+      if expansion.status() == 'invalid' | expansion.status() == 'limit' then do; call fail(expansion.message()); return; end
+      do i = 1 to edit.regions()
+        regions[i] = edit.region(i) as .object
+      end
+      _module = expansion.result()
+    end
+    if \charge(edit.work()) then return
+    arena = dereference _module.storage()
+    visits = arena.count(2)+arena.count(3)+arena.count(4)+arena.count(5)
+    remaining = _maxwork-_work
+    change = llirservices..optimise(reference _module,remaining,remaining,_maxbytes)
+    if change.status() == 'invalid' | change.status() == 'limit' then do; call fail(change.message()); return; end
+    if \charge(visits) then return
+    do i = 1 to regions[0]
+      region = regions[i] as .llirinline..region; row = sites[region.site()]
+      do j = region.first() to region.last()
+        if j = 0 then iterate
+        newid = change.operation(j)
+        if newid > 0 then call _emit.clone(newid,row)
+      end
+    end
+    do i = 1 to _order[0]
+      label = _order[i]; _blockid[label] = change.block(_blockid[label])
+    end
+    _module = change.result()
+    return
+
+  /** Freeze once and return the allocation-checked writer's chunks and
+   * origin IDs without flattening source bytes. A failed stage publishes
+   * neither partially selected procedures nor output chunks. */
+  output: method = .llir..output
+    if \_ready then do
+      _ready = 1
+      call finalise()
+      if _error \== '' then do
+        chunks = .binary[]; origins = .int[]
+        _output = .llir..output(chunks,origins,0,_error)
+      end
+    end
+    return _output
+  finalise: method = .void
+    if _error \== '' then return
+    call build()
+    if _error \== '' then return
+    if _optimise then call transform()
+    if _error \== '' then return
+    do i = 1 to _order[0]
+      b = _order[i]; call _emit.label(b,_blockid[b])
+    end
+    call _emit.operators(opid('ieq'),opid('seq'),opid('truth'))
+    _output = _emit.render(reference _module,_filename,_source,_globals,_meta,_optimise,_maxwork-_work,_maxbytes,_registers)
+    if _emit.error() \== '' then do; _start = _emit.offset(); call fail(_emit.error()); return; end
+    call charge(_emit.work())
+    return

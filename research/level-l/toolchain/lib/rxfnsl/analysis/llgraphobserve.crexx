@@ -1,0 +1,603 @@
+/* cREXX License (MIT). Passive, bounded observation of existing graph work. */
+options levelb
+namespace llgraphobserve expose focus session event
+import rxfnsb
+
+boot: initialiser expose observer_serial
+  observer_serial = 0
+  return
+nextsession: procedure = .int expose observer_serial
+  if observer_serial >= 2147483647 then return 0
+  observer_serial = observer_serial + 1
+  return observer_serial
+
+/* Strings count Unicode scalars. Charge a conservative UTF-8 envelope before
+ * copying; bounded display is escaped ASCII, including record delimiters. */
+observebytes: procedure = .int
+  arg text = .string
+  n = length(text)
+  if n > 2305843009213693951 then return 9223372036854775807
+  return n * 4
+observedtext: procedure = .string
+  arg text = .string
+  raw = text as .binary; result = ''; number = .int
+  do i = 0 to <blen>(raw) - 1
+    number = <at..u8>(i) raw
+    if number >= 32 & number < 127 & number <> 124 & number <> 92 then result = result || (d2c(number) as .string)
+    else result = result || '\x' || (d2x(number,2) as .string)
+  end
+  return result
+
+/** Logical filters. Empty names/zero coordinates select every value. */
+focus: class
+  _algorithm = .string; _scope = .string; _proof = .string; _source = .string
+  _operation = .int; _domain = .int; _storage = .int; _line = .int
+  *: factory
+    arg algorithm = '', scope = '', proof = '', operation = 0, domain = 0, storage = 0, source = '', line = 0
+    _algorithm = algorithm; _scope = scope; _proof = proof; _operation = operation
+    _domain = domain; _storage = storage; _source = source; _line = line
+    return
+  accepts: method = .int
+    arg algorithm = .string, scope = .string, proof = .string, operation = .int, domain = .int, storage = .int, source = .string, line = .int, coarse = 0
+    if _algorithm \== '' & _algorithm \== algorithm then return 0
+    if _scope \== '' then do
+      if length(scope) < length(_scope) then return 0
+      if substr(scope,1,length(_scope)) \== _scope then return 0
+    end
+    if coarse then return 1
+    if _proof \== '' & _proof \== proof then return 0
+    if _operation > 0 & _operation <> operation then return 0
+    if _domain > 0 & _domain <> domain then return 0
+    if _storage > 0 & _storage <> storage then return 0
+    if _source \== '' & _source \== source then return 0
+    if _line > 0 & _line <> line then return 0
+    return 1
+  bytes: method = .int
+    return 128 + observebytes(_algorithm) + observebytes(_scope) + observebytes(_proof) + observebytes(_source)
+  maxtext: method = .int
+    return max(observebytes(_algorithm),observebytes(_scope),observebytes(_proof),observebytes(_source))
+
+/** An owned diagnostic snapshot, never a handle back into a producer. */
+event: class
+  _state = .string; _kind = .string; _handle = .int; _parent = .int
+  _names = .string[]; _numbers = .int[]; _keys = .string[]; _values = .string[]
+  _depkeys = .string[]; _depversions = .int[]; _depcauses = .int[]
+  _complete = .int; _provisional = .int; _sealed = .int; _active = .int
+  _cycle = .string; _used = .int
+  _result = .string; _guard = .string; _work = .int; _bytes = .int; _finished = .int; _headertruncated = .int; _guardblocked = .int
+  *: factory
+    arg state = 'unavailable', kind = '', handle = 0, parent = 0, ?names = .string[], ?numbers = .int[]
+    i = .int
+    _state = state; _kind = kind; _handle = handle; _parent = parent; _cycle = 'none'
+    _complete = 0; _provisional = 0; _sealed = 0; _used = 0
+    _result = ''; _guard = ''; _work = 0; _bytes = 0; _finished = 0; _headertruncated = 0; _guardblocked = 0
+    assembler setattrs _keys,0; assembler setattrs _values,0
+    assembler setattrs _depkeys,0; assembler setattrs _depversions,0; assembler setattrs _depcauses,0
+    do i = 1 to 5; _names[i] = ''; end
+    do i = 1 to 12; _numbers[i] = 0; end
+    if ?names then _names = names
+    if ?numbers then do; _numbers = numbers; _provisional = numbers[9]; end
+    _active = kind == 'enter' | kind == 'ask' | kind == 'run'
+    return
+  status: method = .string
+    return _state
+  kind: method = .string
+    return _kind
+  handle: method = .int
+    return _handle
+  parent: method = .int
+    return _parent
+  algorithm: method = .string
+    return _names[1]
+  scope: method = .string
+    return _names[2]
+  proof: method = .string
+    return _names[3]
+  site: method = .string
+    return _names[4]
+  source: method = .string
+    return _names[5]
+  owner: method = .int
+    return _numbers[1]
+  revision: method = .int
+    return _numbers[2]
+  analysis: method = .int
+    return _numbers[3]
+  operation: method = .int
+    return _numbers[4]
+  domain: method = .int
+    return _numbers[5]
+  storage: method = .int
+    return _numbers[6]
+  generation: method = .int
+    return _numbers[7]
+  inputversion: method = .int
+    return _numbers[8]
+  line: method = .int
+    return _numbers[10]
+  block: method = .int
+    return _numbers[11]
+  edge: method = .int
+    return _numbers[12]
+  complete: method = .int
+    return _complete
+  active: method = .int
+    return _active
+  cycle: method = .string
+    return _cycle
+  used: method = .int
+    return _used
+  field: method = .string
+    arg key = .string
+    if key == 'result' & _finished then return _result
+    if key == 'work' & _finished then return _work as .string
+    if key == 'bytes' & _finished then return _bytes as .string
+    if key == 'guard' & _guard \== '' then return _guard
+    do i = 1 to _keys[0]; if _keys[i] == key then return _values[i]; end
+    return ''
+  fields: method = .int
+    return _keys[0]
+  fieldkey: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _keys[0] then return ''
+    return _keys[ordinal]
+  fieldvalue: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _values[0] then return ''
+    return _values[ordinal]
+  put: method = .void
+    arg key = .string, text = .string
+    n = _keys[0] + 1; _keys[n] = key; _values[n] = text
+    _used = _used + observebytes(key) + observebytes(text) + 16
+    return
+  dependency: method = .void
+    arg key = .string, version = .int, cause = .int
+    if _sealed then call incomplete()
+    n = _depkeys[0] + 1; _depkeys[n] = key; _depversions[n] = version; _depcauses[n] = cause
+    _used = _used + observebytes(key) + 32
+    return
+  dependencies: method = .int
+    return _depkeys[0]
+  depkey: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _depkeys[0] then return ''
+    return _depkeys[ordinal]
+  depversion: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _depversions[0] then return 0
+    return _depversions[ordinal]
+  depcause: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _depcauses[0] then return 0
+    return _depcauses[ordinal]
+  incomplete: method = .void
+    _provisional = 0; _complete = 0
+    _cycle = 'none'; if _guardblocked then _cycle = 'guarded'
+    return
+  seal: method = .void
+    _sealed = 1; _complete = _provisional
+    return
+  classification: method = .void
+    arg cycle = .string
+    _cycle = cycle; if _guardblocked then _cycle = 'guarded'
+    return
+  lifecycle: method = .void
+    arg result = .string, work = .int, bytes = .int
+    _result = ''; if length(result) > 0 then _result = substr(result,1,min(length(result),16))
+    if length(result) > 16 then _headertruncated = 1
+    _work = work; _bytes = bytes; _finished = 1
+    return
+  guarded: method = .void
+    arg name = .string, outcome = .string
+    first = ''; second = ''
+    if length(name) > 0 then first = substr(name,1,min(length(name),16))
+    if length(outcome) > 0 then second = substr(outcome,1,min(length(outcome),8))
+    if length(name) > 16 | length(outcome) > 8 then _headertruncated = 1
+    _guard = first || ':' || second
+    if outcome == 'blocked' then do; _guardblocked = 1; _cycle = 'guarded'; end
+    return
+  finished: method = .int
+    return _finished
+  headertruncated: method = .int
+    return _headertruncated
+  close: method = .void
+    _active = 0
+    if _guardblocked then _cycle = 'guarded'
+    else if _cycle == 'candidate' & _complete then _cycle = 'unchanged-active'
+    return
+  sameinput: method = .int
+    arg other = .llgraphobserve..event
+    i = .int
+    if _complete = 0 | other.complete() = 0 then return 0
+    if algorithm() \== other.algorithm() | scope() \== other.scope() | proof() \== other.proof() | site() \== other.site() then return 0
+    if owner() <> other.owner() | revision() <> other.revision() | analysis() <> other.analysis() then return 0
+    if operation() <> other.operation() | domain() <> other.domain() | storage() <> other.storage() | generation() <> other.generation() | inputversion() <> other.inputversion() then return 0
+    if block() <> other.block() | edge() <> other.edge() then return 0
+    if dependencies() <> other.dependencies() then return 0
+    do i = 1 to dependencies()
+      if depkey(i) \== other.depkey(i) | depversion(i) <> other.depversion(i) then return 0
+    end
+    return 1
+
+/** Request-owned event ring and bounded cost counters. Producer allowances
+ * and identities are never read or changed by this recorder.
+ * @param filter Logical focus, with wildcard defaults.
+ * @param events Maximum simultaneously retained events.
+ * @param bytes Maximum conservative retained diagnostic bytes.
+ * @param outputbytes Cumulative text/subproof output allowance.
+ * @param depth Maximum retained causal depth.
+ * @param payload Maximum detail bytes for one event.
+ */
+session: class
+  _focus = .focus; _identity = .int; _serial = .int; _status = .string
+  _limit = .int; _bytelimit = .int; _outputlimit = .int; _depthlimit = .int; _payloadlimit = .int
+  _bytes = .int; _output = .int; _dropped = .int; _truncated = .int
+  _rows = .event[]; _handles = .int[]; _sizes = .int[]; _depths = .int[]; _order = .int[]
+  _prefix = .int; _cursor = .int; _finalcursor = .int; _normalend = .int; _count = .int; _dirty = .int
+  _counterkeys = .string[]; _countervalues = .int[]
+  _versionruns = .int[]; _versionkeys = .string[]; _versionvalues = .int[]
+  *: factory
+    arg filter = .llgraphobserve..focus, events = 128, bytes = 65536, outputbytes = 65536, depth = 8, payload = 256
+    _identity = nextsession(); _status = 'ok'
+    _serial = 0; _bytes = 0; _output = 0; _dropped = 0; _truncated = 0; _count = 0; _dirty = 0
+    assembler setattrs _rows,0; assembler setattrs _handles,0; assembler setattrs _sizes,0; assembler setattrs _depths,0; assembler setattrs _order,0
+    assembler setattrs _counterkeys,0; assembler setattrs _countervalues,0
+    assembler setattrs _versionruns,0; assembler setattrs _versionkeys,0; assembler setattrs _versionvalues,0
+    _limit = events; _bytelimit = bytes; _outputlimit = outputbytes; _depthlimit = depth; _payloadlimit = payload
+    if _identity = 0 | events < 1 | events > 4096 | outputbytes < 64 | depth < 1 | payload < 16 then do; _status = 'invalid'; return; end
+    if bytes < events * 40 + filter.bytes() | filter.maxtext() > 256 then do; _status = 'invalid'; return; end
+    _focus = filter
+    _prefix = max(1,min(8,events <idiv> 4)); _normalend = events - max(1,min(8,events <idiv> 4))
+    _cursor = _prefix + 1; _finalcursor = _normalend + 1; _bytes = events * 40 + filter.bytes()
+    do i = 1 to events; _handles[i] = 0; _sizes[i] = 0; _depths[i] = 0; end
+    return
+  identity: method = .int
+    return _identity
+  status: method = .string
+    return _status
+  enabled: method = .int
+    return _status \== 'invalid'
+  accept: method = .int
+    arg algorithm = '', scope = '', proof = '', operation = 0, domain = 0, storage = 0, source = '', line = 0
+    if enabled() = 0 then return 0
+    return _focus.accepts(algorithm,scope,proof,operation,domain,storage,source,line)
+  interested: method = .int
+    arg algorithm = .string, scope = .string
+    if enabled() = 0 then return 0
+    return _focus.accepts(algorithm,scope,'',0,0,0,'',0,1)
+  loss: method = .void
+    if _dropped < 9223372036854775807 then _dropped = _dropped + 1
+    if _truncated < 9223372036854775807 then _truncated = _truncated + 1
+    if _status == 'ok' then _status = 'truncated'
+    return
+  slot: method = .int
+    arg handle = .int
+    if _status == 'invalid' then return 0
+    if handle < 1 | handle <idiv> 4294967296 <> _identity then return 0
+    s = handle % 4096 + 1
+    if s > _limit then return 0
+    if _handles[s] = handle then return s
+    return 0
+  /** Header reservation precedes all dynamic payload construction. */
+  reserve: method = .int
+    arg kind = .string, parent = 0, algorithm = '', scope = '', proof = '', owner = 0, revision = 0, analysis = 0, site = '', operation = 0, domain = 0, storage = 0, generation = 0, inputversion = 0, inputcomplete = 0, source = '', line = 0, block = 0, edge = 0
+    i = .int; j = .int; s = .int; p = .int; level = 1; wanted = .int
+    names = .string[]; numbers = .int[]
+    if enabled() = 0 then return 0
+    if max(observebytes(kind),observebytes(algorithm),observebytes(scope),observebytes(proof),observebytes(site),observebytes(source)) > 256 then do; call loss(); return 0; end
+    wanted = _focus.accepts(algorithm,scope,proof,operation,domain,storage,source,line)
+    if wanted = 0 then do
+      if kind \== 'run' & kind \== 'phase' & kind \== 'enter' & kind \== 'ask' & kind \== 'run-end' & kind \== 'failure' & kind \== 'convergence' then return 0
+      if _focus.accepts(algorithm,scope,proof,operation,domain,storage,source,line,1) = 0 then return 0
+    end
+    p = slot(parent)
+    if p > 0 then level = _depths[p] + 1
+    if parent > 0 & p = 0 then inputcomplete = 0
+    if inputversion < 0 then inputcomplete = 0
+    if level > _depthlimit | _serial >= 1048575 then do; call loss(); return 0; end
+    size = 512 + observebytes(kind) + observebytes(algorithm) + observebytes(scope) + observebytes(proof) + observebytes(site) + observebytes(source)
+    if size > _bytelimit - _limit * 40 - _focus.bytes() then do; call loss(); return 0; end
+    if _limit < 4 then do
+      if _count >= _limit then do; call loss(); return 0; end
+      s = _count + 1
+    end
+    else if _count < _prefix then s = _count + 1
+    else if kind == 'run-end' | kind == 'failure' | kind == 'convergence' then do
+      s = _finalcursor; _finalcursor = _finalcursor + 1
+      if _finalcursor > _limit then _finalcursor = _normalend + 1
+    end
+    else do
+      s = _cursor; _cursor = _cursor + 1
+      if _cursor > _normalend then _cursor = _prefix + 1
+    end
+    /* Byte pressure must not freeze capture at an early prefix. Retire only
+     * the recent ring, preserving its root prefix and final-event reserve. */
+    if size > _bytelimit - _bytes + _sizes[s] then do i = _prefix + 1 to _normalend
+      if i = s | _handles[i] = 0 then iterate
+      call loss(); _bytes = _bytes - _sizes[i]; _sizes[i] = 0; _handles[i] = 0; _count = _count - 1
+      _rows[i] = .event(); _dirty = 1
+      do j = 1 to _limit; if _handles[j] > 0 then call _rows[j].incomplete(); end
+      if size <= _bytelimit - _bytes + _sizes[s] then leave
+    end
+    if size > _bytelimit - _bytes + _sizes[s] then do; call loss(); return 0; end
+    if _handles[s] > 0 then do
+      call loss()
+      /* Lost dependencies cannot establish equality, even if their numeric
+       * handle is still present in another snapshot's causal list. */
+      do i = 1 to _limit; if _handles[i] > 0 then call _rows[i].incomplete(); end
+    end
+    else _count = _count + 1
+    _bytes = _bytes - _sizes[s] + size; _sizes[s] = size; _depths[s] = level
+    _serial = _serial + 1; h = _identity * 4294967296 + _serial * 4096 + s - 1; _handles[s] = h
+    names[1] = algorithm; names[2] = scope; names[3] = proof; names[4] = site; names[5] = source
+    numbers[1] = owner; numbers[2] = revision; numbers[3] = analysis; numbers[4] = operation; numbers[5] = domain
+    numbers[6] = storage; numbers[7] = generation; numbers[8] = inputversion; numbers[9] = inputcomplete; numbers[10] = line
+    numbers[11] = block; numbers[12] = edge
+    _rows[s] = .event('ok',kind,h,parent,names,numbers); _dirty = 1
+    if wanted = 0 then call detail(h,'focus','ancestry')
+    return h
+  room: method = .int
+    arg handle = .int
+    s = slot(handle); if s = 0 then return 0
+    return max(0,min(_payloadlimit - _rows[s].used(),_bytelimit - _bytes))
+  detail: method = .void
+    arg handle = .int, key = .string, boundedtext = .string
+    s = slot(handle); if s = 0 then return
+    size = observebytes(key) + observebytes(boundedtext) + 16
+    if size > room(handle) then do; call _rows[s].incomplete(); call loss(); return; end
+    call _rows[s].put(key,boundedtext); _bytes = _bytes + size; _sizes[s] = _sizes[s] + size
+    return
+  depends: method = .void
+    arg handle = .int, key = .string, version = .int, cause = 0
+    s = slot(handle); if s = 0 then return
+    size = observebytes(key) + 32
+    if size > room(handle) then do; call _rows[s].incomplete(); call loss(); return; end
+    if version < 0 then call _rows[s].incomplete()
+    if cause > 0 then do; if slot(cause) = 0 then call _rows[s].incomplete(); end
+    call _rows[s].dependency(key,version,cause); _bytes = _bytes + size; _sizes[s] = _sizes[s] + size
+    return
+  seal: method = .void
+    arg handle = .int
+    s = slot(handle); if s = 0 then return
+    call _rows[s].seal(); parent = _rows[s].parent(); level = 0
+    do while parent > 0 & level < _depthlimit
+      p = slot(parent)
+      if p = 0 then do; call _rows[s].incomplete(); return; end
+      if _rows[p].active() then do
+        if _rows[s].sameinput(_rows[p]) then do; call _rows[s].classification('candidate'); return; end
+      end
+      parent = _rows[p].parent(); level = level + 1
+    end
+    return
+  guard: method = .void
+    arg handle = .int, name = .string, outcome = .string
+    s = slot(handle); if s = 0 then return
+    call _rows[s].guarded(name,outcome)
+    return
+  finish: method = .void
+    arg handle = .int, result = .string, work = 0, bytes = 0
+    s = slot(handle); if s = 0 then return
+    call _rows[s].lifecycle(result,work,bytes)
+    call _rows[s].close()
+    return
+  cache: method = .void
+    arg handle = .int, result = .string
+    call detail(handle,'cache',result)
+    return
+  change: method = .void
+    arg handle = .int, field = .string, old = .string, fresh = .string
+    call detail(handle,'field',field); call detail(handle,'old',old); call detail(handle,'new',fresh)
+    return
+  enqueue: method = .void
+    arg handle = .int, target = .int, cause = .int, reason = .string
+    call detail(handle,'target',target as .string); call detail(handle,'cause',cause as .string); call detail(handle,'reason',reason)
+    return
+  phase: method = .void
+    arg handle = .int, name = .string, work = .int, bytes = .int
+    call detail(handle,'phase',name); call detail(handle,'work',work as .string); call detail(handle,'bytes',bytes as .string)
+    return
+  counter: method = .int
+    arg key = .string, amount = 1
+    i = .int
+    if enabled() = 0 | amount < 0 then return 0
+    do i = 1 to _counterkeys[0]
+      if _counterkeys[i] == key then do
+        _countervalues[i] = _countervalues[i] + min(amount,9223372036854775807 - _countervalues[i])
+        return _countervalues[i]
+      end
+    end
+    size = observebytes(key) + 32
+    if _counterkeys[0] >= _limit | size > _bytelimit - _bytes then do; call loss(); return 0; end
+    i = _counterkeys[0] + 1; _counterkeys[i] = key; _countervalues[i] = amount; _bytes = _bytes + size
+    return amount
+  /** Semantic versions advance only at a producer's existing changed-fact
+   * branch. A missing bounded row returns -1, never an equality stamp. */
+  version: method = .int
+    arg run = .int, key = .string, changed = 0
+    i = .int
+    if slot(run) = 0 then return -1
+    do i = 1 to _versionruns[0]
+      if _versionruns[i] = run & _versionkeys[i] == key then do
+        if changed then do
+          if _versionvalues[i] = 9223372036854775807 then return -1
+          _versionvalues[i] = _versionvalues[i] + 1
+        end
+        return _versionvalues[i]
+      end
+    end
+    size = observebytes(key) + 40
+    if _versionruns[0] >= _limit | size > _bytelimit - _bytes then do; call loss(); return -1; end
+    i = _versionruns[0] + 1; _versionruns[i] = run; _versionkeys[i] = key; _versionvalues[i] = changed <> 0
+    _bytes = _bytes + size
+    return _versionvalues[i]
+  retireversions: method = .void
+    arg run = .int
+    runs = .int[]; keys = .string[]; values = .int[]; i = .int; n = 0
+    do i = 1 to _versionruns[0]
+      if _versionruns[i] = run then _bytes = _bytes - observebytes(_versionkeys[i]) - 40
+      else do
+        n = n + 1; runs[n] = _versionruns[i]; keys[n] = _versionkeys[i]; values[n] = _versionvalues[i]
+      end
+    end
+    _versionruns = runs; _versionkeys = keys; _versionvalues = values
+    return
+  counters: method = .int
+    return _counterkeys[0]
+  counterkey: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _counterkeys[0] then return ''
+    return _counterkeys[ordinal]
+  countervalue: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _countervalues[0] then return 0
+    return _countervalues[ordinal]
+  events: method = .int
+    return _count
+  sort: method = .void
+    i = .int; j = .int; h = .int
+    if _status == 'invalid' | _dirty = 0 then return
+    assembler setattrs _order,0
+    do i = 1 to _limit
+      h = _handles[i]; if h = 0 then iterate
+      j = _order[0] + 1
+      do while j > 1
+        if _order[j - 1] < h then leave
+        _order[j] = _order[j - 1]; j = j - 1
+      end
+      _order[j] = h
+    end
+    _dirty = 0
+    return
+  handle: method = .int
+    arg ordinal = .int
+    call sort()
+    if ordinal < 1 | ordinal > _order[0] then return 0
+    return _order[ordinal]
+  event: method = .llgraphobserve..event
+    arg handle = .int
+    s = slot(handle); if s = 0 then return .event('evicted')
+    return _rows[s]
+  line: method = .string
+    arg handle = .int
+    i = .int; cause = .int; causetext = .string; key = .string; value = .string
+    s = slot(handle); if s = 0 then return ''
+    row = _rows[s]; parent = row.parent(); parenttext = parent as .string
+    if parent > 0 then do; if slot(parent) = 0 then parenttext = 'omitted:' || parent; end
+    text = 'LPROOF|' || observedtext(row.kind()) || '|h=' || handle || '|parent=' || parenttext || '|alg=' || observedtext(row.algorithm()) || '|scope=' || observedtext(row.scope()) || '|proof=' || observedtext(row.proof()) || '|owner=' || row.owner() || '|rev=' || row.revision() || '|analysis=' || row.analysis() || '|op=' || row.operation() || '|block=' || row.block() || '|edge=' || row.edge() || '|domain=' || row.domain() || '|storage=' || row.storage() || '|input=' || row.inputversion() || '|complete=' || row.complete() || '|cycle=' || row.cycle() || '|site=' || observedtext(row.site())
+    if row.source() \== '' then do
+      text = text || '|source=' || observedtext(row.source())
+      if row.line() > 0 then text = text || ':' || row.line()
+      else text = text || ':line-unavailable'
+    end
+    if row.finished() then text = text || '|result=' || observedtext(row.field('result')) || '|work=' || row.field('work') || '|bytes=' || row.field('bytes')
+    if row.field('guard') \== '' then text = text || '|guard=' || observedtext(row.field('guard'))
+    if row.headertruncated() then text = text || '|lifecycle-truncated=1'
+    do i = 1 to row.fields()
+      key = row.fieldkey(i); value = row.fieldvalue(i)
+      if key == 'cause' & datatype(value,'W') then do
+        cause = value as .int
+        if cause > 0 then do; if slot(cause) = 0 then value = 'omitted:' || cause; end
+      end
+      text = text || '|detail.' || observedtext(key) || '=' || observedtext(value)
+    end
+    do i = 1 to row.dependencies()
+      cause = row.depcause(i); causetext = cause as .string
+      if cause > 0 then do; if slot(cause) = 0 then causetext = 'omitted:' || cause; end
+      text = text || '|dependency=' || observedtext(row.depkey(i)) || ':' || row.depversion(i) || '@' || causetext
+    end
+    return text
+  text: method = .string[]
+    arg root = 0, depth = 0
+    result = .string[]; i = .int; h = .int; n = .int; parent = .int; matched = .int
+    selected = .int[]; pending = .int[]; levels = .int[]; cursor = .int; j = .int; k = .int; s = .int; child = .int; childslot = .int; row = .event; rendered = .string
+    assembler setattrs result,0
+    if _status == 'invalid' then do
+      if _outputlimit - _output >= 16 then do; result[1] = 'LPROOF|invalid'; _output = _output + 15; end
+      return result
+    end
+    if _outputlimit - _output < 64 then return result
+    call sort()
+    if root > 0 then do
+      do i = 1 to _limit; selected[i] = 0; end
+      pending[1] = root; levels[1] = 0; cursor = 1
+      do while cursor <= pending[0]
+        h = pending[cursor]; n = levels[cursor]; cursor = cursor + 1; s = slot(h)
+        if s = 0 then iterate
+        if selected[s] then iterate
+        selected[s] = 1
+        row = _rows[s]
+        if n >= depth then do; if row.dependencies() > 0 then call loss(); iterate; end
+        do j = 1 to row.dependencies()
+          child = row.depcause(j); childslot = slot(child)
+          if childslot = 0 then iterate
+          if selected[childslot] then iterate
+          k = pending[0] + 1
+          if k > _limit then do; call loss(); leave; end
+          pending[k] = child; levels[k] = n + 1
+        end
+      end
+    end
+    /* Reserve the requested cost ledger before verbose event rows. Selected
+     * subproof expansion does not repeat the request-wide ledger. */
+    if root = 0 then do i = 1 to _counterkeys[0]
+      if observebytes(_counterkeys[i]) * 4 + 64 > _outputlimit - _output - 64 then do; call loss(); leave; end
+      rendered = 'LPROOF|counter|key=' || observedtext(_counterkeys[i]) || '|value=' || _countervalues[i]
+      result[result[0] + 1] = rendered; _output = _output + length(rendered) + 1
+    end
+    do i = 1 to _order[0]
+      h = _order[i]; matched = root = 0 | h = root; parent = h; n = 0
+      if root > 0 then do; if selected[slot(h)] then matched = 1; end
+      do while matched = 0 & n < depth
+        s = slot(parent); if s = 0 then leave
+        parent = _rows[s].parent(); if parent = root then matched = 1
+        n = n + 1
+      end
+      if matched = 0 then iterate
+      s = slot(h)
+      /* A conservative envelope is checked BEFORE assembling this line. */
+      row = _rows[s]; envelope = _sizes[s] * 4 + (row.fields() + row.dependencies()) * 80 + 384
+      if envelope > _outputlimit - _output - 64 then do; call loss(); leave; end
+      rendered = line(h)
+      if length(rendered) + 1 > _outputlimit - _output - 64 then do; call loss(); leave; end
+      result[result[0] + 1] = rendered; _output = _output + length(rendered) + 1
+    end
+    if _outputlimit - _output >= 64 then do
+      tail = 'LPROOF|end|dropped=' || _dropped || '|truncated=' || _truncated
+      if length(tail) + 1 > _outputlimit - _output then tail = 'LPROOF|truncated'
+      if length(tail) + 1 <= _outputlimit - _output then do
+        result[result[0] + 1] = tail; _output = _output + length(tail) + 1
+      end
+    end
+    return result
+  subproof: method = .string[]
+    arg handle = .int, depth = 1
+    if slot(handle) = 0 then do
+      result = .string[]; assembler setattrs result,0
+      if _outputlimit - _output >= 64 then do
+        text = 'LPROOF|unavailable|handle=' || handle
+        result[1] = text; _output = _output + length(text) + 1
+      end
+      return result
+    end
+    return text(handle,min(depth,_depthlimit))
+  usedbytes: method = .int
+    return _bytes
+  outputbytes: method = .int
+    return _output
+  dropped: method = .int
+    return _dropped
+  truncated: method = .int
+    return _truncated
+  reset: method = .void
+    i = .int
+    if _status == 'invalid' then return
+    do i = 1 to _limit
+      if _handles[i] > 0 then _rows[i] = .event()
+      _handles[i] = 0; _sizes[i] = 0; _depths[i] = 0
+    end
+    assembler setattrs _order,0; assembler setattrs _counterkeys,0; assembler setattrs _countervalues,0
+    assembler setattrs _versionruns,0; assembler setattrs _versionkeys,0; assembler setattrs _versionvalues,0
+    _count = 0; _bytes = _limit * 40 + _focus.bytes(); _output = 0; _dropped = 0; _truncated = 0; _dirty = 0
+    _cursor = _prefix + 1; _finalcursor = _normalend + 1
+    if _status \== 'invalid' then _status = 'ok'
+    return

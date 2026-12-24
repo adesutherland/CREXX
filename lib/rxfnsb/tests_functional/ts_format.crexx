@@ -4,6 +4,8 @@ import rxfnsb
 
 arg test_args = .string[]
 errors = test_scientific() + test_engineering()
+errors = errors + check("[ 12.45]", "[" || fmtmask("999.99", "12.45") || "]", "decimal picture preserves fractional digits")
+errors = errors + check("[ 12]", "[" || fmtmask("999", "12") || "]", "integer picture preserves alignment")
 
 caught = 0
 do

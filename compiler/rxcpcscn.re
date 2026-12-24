@@ -23,7 +23,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
+#include "rxcpcsym.h"
 #include "rxcpmain.h"
 #include "rxcp_util.h"
 
@@ -64,14 +65,20 @@ regular:
 
   eol2 = "\r\n";
   eol1 = [\r] | [\n];
-  eof = [\000];
-  any = [^] \ eof;
+  any = [^]; /* NUL is source data; only YYLIMIT ends input. */
   digit = [0-9];
   not = "\\";
   lcfsymchr = letter | [_!?];
   lcsymchr = lcfsymchr | digit | [.];
   lcsimple = lcfsymchr lcsymchr*;
   integer = digit+;
+  fraction = digit+ "." digit* | "." digit+;
+  exponent = [eE] [+-]? digit+;
+  numeric_exp = (integer | fraction) exponent;
+  constsym = digit (lcfsymchr | digit | ".")+;
+  periodconst = "." lcsymchr+;
+  periodlabel = "." lcsymchr*;
+  periodreserved = "." ([mM][nN] | [rR][eE][sS][uU][lL][tT] | [rR][cC] | [rR][sS] | [sS][iI][gG][lL]);
   sqstr = ['] ((any\['\n\r])|(['][']))* ['];
   dqstr = ["] ((any\["\n\r])|(["]["]))* ["];
   badsqstr = ['] ((any\['\n\r])|(['][']))*;
@@ -88,6 +95,16 @@ regular:
       comment_linestart = s->linestart;
       comment_top = s->top;
       goto comment;
+    }
+
+    [#] {
+      if (s->comments_hash) goto skip_line_comment;
+      RET(TK_UNKNOWN);
+    }
+    "--" {
+      if (s->comments_dash) goto skip_line_comment;
+      s->cursor = s->top + 1;
+      RET(TK_HIGH_PRIORITY_MINUS);
     }
 
     "|" ob "|" { RET(TK_CONCAT); }
@@ -120,8 +137,13 @@ regular:
     "|" { RET(TK_OR); }
     not { RET(TK_NOT); }
 
-    lcsimple ob ":" { RET(TK_LABEL); }
+    (lcsimple | integer | fraction | constsym | periodlabel) ob ":" { RET(TK_LABEL); }
+    numeric_exp { RET(TK_DECIMAL); }
+    fraction { RET(TK_DECIMAL); }
     integer { RET(TK_INTEGER); }
+    constsym { RET(TK_LEVELC_CONST_SYMBOL); }
+    periodreserved { RET(TK_VAR_SYMBOL); }
+    periodconst { RET(TK_LEVELC_CONST_SYMBOL); }
     str { RET(TK_STRING); }
     str [bBxX] / (any\(lcfsymchr | digit | [.])) { RET(TK_STRING); }
     badsqstr { RET(TK_UNKNOWN); }
@@ -140,7 +162,6 @@ regular:
        s->linestart = s->cursor + 1;
        RET(TK_EOL);
     }
-    eof { RET(TK_EOS); }
     $ { RET(TK_EOS); }
     lcspace {
       s->top = s->cursor;
@@ -175,14 +196,6 @@ comment:
     ++depth;
     goto comment;
   }
-  eof {
-      s->line = comment_line;
-      s->prev_linestart = s->linestart;
-      s->linestart = comment_linestart;
-      s->top = comment_top;
-      s->cursor = s->top + 2;
-      RET(TK_BADCOMMENT);
-  }
   $ {
       s->line = comment_line;
       s->prev_linestart = s->linestart;
@@ -192,5 +205,23 @@ comment:
       RET(TK_BADCOMMENT);
   }
   * { goto comment; }
+*/
+
+skip_line_comment:
+/*!re2c
+  eol2 {
+    s->line++;
+    s->prev_linestart = s->linestart;
+    s->linestart = s->cursor + 2;
+    RET(TK_EOL);
+  }
+  eol1 {
+    s->line++;
+    s->prev_linestart = s->linestart;
+    s->linestart = s->cursor + 1;
+    RET(TK_EOL);
+  }
+  $ { RET(TK_EOS); }
+  * { goto skip_line_comment; }
 */
 }

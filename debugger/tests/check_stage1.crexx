@@ -1,0 +1,116 @@
+/* cREXX License (MIT). Check Stage 1 debug records and the interactive consumer. */
+options levelb
+import rxfnsb
+
+main: procedure = .int
+  arg tools = .string[]
+  if tools[0] <> 4 then return 1
+  if check_metadata(tools[1]) <> 0 then return 1
+  command = .string[]
+  call arrayappend command, tools[2]
+  call arrayappend command, 'rxdb_stage1.rxbin'
+  call arrayappend command, tools[4]
+  call arrayappend command, '-a'
+  call arrayappend command, '--help'
+  usage = .string
+  errors = .string
+  address crexx 'run :command[]' output usage error errors
+  if rc <> 0 | pos('Usage: rxdb [text|plain|llm]', usage) = 0 then return fail('Stage 1 usage', usage || errors)
+  command[5] = 'llm'
+  if check_session(command) <> 0 then return 1
+  call arraydrop command
+  call arrayappend command, tools[3]
+  call arrayappend command, 'llm'
+  if check_session(command) <> 0 then return 1
+  say 'RXDB_STAGE1|PASS'
+  return 0
+
+/* Each event must point back to the checked source clause in its own module.
+ * Step and clause IDs can legitimately vary with other compiler output. */
+check_metadata: procedure = .int
+  arg disassembler = .string
+  args = .string[]
+  call arrayappend args, disassembler
+  call arrayappend args, 'rxdb_stage1.rxbin'
+  lines = .string[]
+  errors = .string
+  address crexx 'run :args[]' output lines error errors
+  if rc <> 0 then return fail('disassembly', errors)
+  module = ''
+  step = ''
+  clause = ''
+  main_seen = 0
+  gui_seen = 0
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if left(line, 11) == '* MODULE - ' then do
+      module = substr(line, 12)
+      if right(module, 5) == '.rxas' then module = left(module, length(module) - 5)
+      step = ''
+      clause = ''
+    end
+    if module \== 'rxdb' & module \== 'rxdb_gui' then iterate
+    directive = word(line, 1)
+    if directive == '.srcstep' then do
+      if (module == 'rxdb' & word(line, 5) == '"rxdb.crexx"' & pos('ui_mode = \"ansi\"', line) > 0) | ,
+         (module == 'rxdb_gui' & word(line, 5) == '"rxdb_gui.crexx"' & pos('_plain = 0"', line) > 0) then do
+        step = word(line, 2)
+        clause = word(line, 3)
+      end
+    end
+    else if directive == '.traceevent' then do
+      if step == '' | step == '0' | clause == '0' then iterate
+      if word(line, 8) \== step | word(line, 9) \== clause then iterate
+      if module == 'rxdb' & subword(line, 2, 5) == '"A" 6 "R" "S" "r"' & word(line, 11) == '"ui_mode"' then main_seen = 1
+      if module == 'rxdb_gui' & subword(line, 2, 5) == '"L" 4 "R" "I" "r"' then gui_seen = 1
+      if main_seen & gui_seen then return 0
+    end
+  end
+  return fail('missing source or TRACE event', 'rxdb=' || main_seen || ' rxdb_gui=' || gui_seen)
+
+check_session: procedure = .int
+  arg command = .string[]
+  commands = .string[]
+  call arrayappend commands, 'l absent-client.rxbin'
+  call arrayappend commands, 'l empty-client.bin'
+  call arrayappend commands, 'r'
+  call arrayappend commands, 'l client.rxbin'
+  call arrayappend commands, 'r'
+  call arrayappend commands, ''
+  call arrayappend commands, 'q'
+  lines = .string[]
+  errors = .string
+  address crexx 'run :command[]' input commands output lines error errors
+  if rc <> 0 then return fail('session', errors)
+  missing = 0
+  empty_file = 0
+  no_client = 0
+  loaded = 0
+  stepped = 0
+  executed = 0
+  returned = 0
+  exited = 0
+  i = .int
+  do i = 1 to lines[0]
+    line = lines[i]
+    if line == 'Error Loading CREXX Runtime Library Modules' then return fail('runtime library lookup', line)
+    if line == 'Error Loading module absent-client.rxbin' then missing = i
+    if line == 'Error Loading module empty-client.bin' then empty_file = i
+    if line == 'No client module loaded' then no_client = i
+    if left(line, length('Module client.rxbin loaded #')) == 'Module client.rxbin loaded #' then loaded = i
+    if left(line, 6) == 'next: ' & pos("say reverse('yxalag')", line) > 0 then stepped = i
+    if line == 'galaxy' then executed = i
+    if word(line, 1) == 'RXDB:' & right(line, 11) == 'returned 73' then returned = i
+    if line == 'RXDB Exiting' then exited = i
+  end
+  if missing > 0 & missing < empty_file & empty_file < no_client & no_client < loaded & ,
+     loaded < stepped & stepped < executed & executed < returned & returned < exited then return 0
+  do i = 1 to lines[0]
+    say lines[i]
+  end
+  return fail('session order', errors)
+
+fail: procedure = .int
+  arg stage = .string, diagnostic = .string
+  say 'RXDB_STAGE1|FAIL|' || stage || ' ' || diagnostic
+  return 1

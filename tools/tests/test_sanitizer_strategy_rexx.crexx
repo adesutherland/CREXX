@@ -1,0 +1,373 @@
+/*
+ * Pure Level B Rexx regression suite for sanitizer membership policy, paired
+ * daily/VM panel combination, transitive fixture closure, VM-only producer
+ * audit, POSIX compile-command decoding, and JUnit late-ASan/LSan failure
+ * detection (`tools/tests/test_sanitizer_strategy.cjs`).
+ *
+ * Executes directly on `rxbvm` with zero Node.js and zero Python dependencies.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import sanitizer_fixture_integrity
+import sanitizer_policy
+
+resolve_temp_parent: procedure = .string
+  t = strip(getenv('RUNNER_TEMP'))
+  if t == '' then t = strip(getenv('TMPDIR'))
+  if t == '' then t = strip(getenv('TEMP'))
+  if t == '' then t = strip(getenv('TMP'))
+  if t == '' then do
+    if rxfs..windows() = 1 then t = 'C:/Temp'
+    else t = '/tmp'
+  end
+  return qa_common..norm_path(t)
+
+format_str_array: procedure = .string
+  arg items = .string[]
+  out = '['
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(items[i])
+  end
+  return out || ']'
+
+make_panel_json: procedure = .string
+  arg scope_s = .string, sel_sorted = .string[], override_kind = .string
+  is_cnt = (scope_s == 'rxvm-counts')
+  sel_copy = .string[]
+  i = .int
+  lim = sel_sorted[0]
+  if override_kind == 'pop' & lim > 0 then lim = lim - 1
+  do i = 1 to lim; sel_copy[i] = sel_sorted[i]; end
+
+  exec_n = sel_sorted[0]
+  if override_kind == 'dec_exec' then exec_n = exec_n - 1
+  comp_b = 'true'
+  if override_kind == 'incomplete' then comp_b = 'false'
+  host_s = '"same"'
+  if override_kind == 'host' then host_s = '"other"'
+  deps_s = '"same"'
+  if override_kind == 'deps' then deps_s = '"changed"'
+  src_s = '"same"'
+  if override_kind == 'src' then src_s = '"old"'
+  prov_s = 'providers'
+  if override_kind == 'prov' then prov_s = 'stale'
+  prof_s = 'OFF'
+  if is_cnt = 1 | override_kind == 'prof_on' then prof_s = 'ON'
+  llvm_s = '18'
+  if is_cnt = 1 then llvm_s = ''
+  prep_s = 'external-ordinary-fixtures'
+  if is_cnt = 1 then prep_s = 'external-bootstrap'
+  objs_n = 10
+  if override_kind == 'objs0' then objs_n = 0
+  prods_j = '[]'
+  if override_kind == 'prods' then prods_j = '["rxas"]'
+
+  audit_part = ',"vm_native_audit":{"objects":' || objs_n || ',"products":3,"producers":' || prods_j || ',"llvm":' || qa_plan..json_quote_ecma(llvm_s) || '}'
+  if override_kind == 'no_audit' then audit_part = ''
+
+  return '{"scope":' || qa_plan..json_quote_ecma(scope_s) || ,
+    ',"selected":' || format_str_array(sel_copy) || ,
+    ',"executed":' || exec_n || ,
+    ',"complete":' || comp_b || ,
+    ',"identity":{"source":' || src_s || ',"host":' || host_s || ',"dependencies":' || deps_s || ,
+    ',"execution":{},"routing":{},"configuration":{"CREXX_QA_HOST_SHA256":"ordinary"' || ,
+    ',"CREXX_VM_PROFILING":' || qa_plan..json_quote_ecma(prof_s) || ,
+    ',"CREXX_QA_LLVM_VERSION":' || qa_plan..json_quote_ecma(llvm_s) || ,
+    ',"CREXX_QA_PROVIDER_SHA256":' || qa_plan..json_quote_ecma(prov_s) || '}' || ,
+    ',"preparation":' || qa_plan..json_quote_ecma(prep_s) || '}' || audit_part || '}'
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = '.'
+  if argv[0] >= 1 & argv[1] \== '' then repo_root = argv[1]
+  else if strip(getenv('CREXX_REPO_ROOT')) \== '' then repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  pdoc = .rxjson..jsondocument('{}')
+  mem_t = .string[]; req_t = .string[]; reg_t = .string[]
+  err = ''
+  if sanitizer_policy..load_sanitizer_policy(repo_phys, pdoc, mem_t, req_t, reg_t, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL load_sanitizer_policy: ' || err
+    return 1
+  end
+
+  /* 1. Daily cadence (including Sunday), manual scope, tag scope, and affected rejection */
+  day = .int; d_prof = ''; d_rsn = ''
+  do day = 0 to 6
+    if sanitizer_policy..decide_scope('schedule', 1, day, 'full', d_prof, d_rsn, err) <> 0 | d_prof \== 'daily' then do
+      call qa_common..write_stderr 'FAIL decide schedule day ' || day
+      return 1
+    end
+  end
+  if sanitizer_policy..decide_scope('tag', 1, 0, 'rxvm', d_prof, d_rsn, err) <> 0 | d_prof \== 'full' then do
+    call qa_common..write_stderr 'FAIL decide tag'
+    return 1
+  end
+  if sanitizer_policy..decide_scope('manual', 1, 0, 'rxvm', d_prof, d_rsn, err) <> 0 | d_prof \== 'rxvm' then do
+    call qa_common..write_stderr 'FAIL decide manual'
+    return 1
+  end
+  if sanitizer_policy..decide_scope('schedule', 0, 0, 'full', d_prof, d_rsn, err) = 0 then do
+    call qa_common..write_stderr 'FAIL decide disabled schedule must fail'
+    return 1
+  end
+  if sanitizer_policy..parse_affected('["unrelated"]', err) = 0 | ,
+     sanitizer_policy..parse_affected('{}', err) = 0 | ,
+     sanitizer_policy..parse_affected('[]', err) <> 0 then do
+    call qa_common..write_stderr 'FAIL parse_affected contract'
+    return 1
+  end
+
+  /* 2. Dispatch vs runtime panels, complete coverage, and combined daily/VM receipts */
+  p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
+  call sanitizer_policy..daily_panels pdoc, mem_t, p_cnt, p_rt, p_comp
+  if p_cnt[0] <> 2 | p_cnt[1] \== 'rxvm_dispatch_coverage' | p_cnt[2] \== 'sanitizer_fixture_integrity' then do
+    call qa_common..write_stderr 'FAIL rxvm-counts panel membership'
+    return 1
+  end
+  engs = .string[]; engs[1] = 'rxbvm'; engs[2] = 'rxtvm'; engs[3] = 'rxlean'
+  i = .int
+  do i = 1 to 3
+    if qa_common..bsearch_contains(p_rt, 'rxvm_parse_core_' || engs[i]) = 0 then do
+      call qa_common..write_stderr 'FAIL missing rxvm_parse_core_' || engs[i]
+      return 1
+    end
+  end
+  do i = 1 to 2
+    if qa_common..bsearch_contains(p_rt, 'rxvm_churn_' || engs[i] || '_w1') = 0 | ,
+       qa_common..bsearch_contains(p_rt, 'rxvm_churn_' || engs[i] || '_w8') = 0 | ,
+       qa_common..bsearch_contains(p_rt, 'rxvm_copy_cow_and_bytecopy_' || engs[i]) = 0 then do
+      call qa_common..write_stderr 'FAIL missing churn/cow runtime test for ' || engs[i]
+      return 1
+    end
+  end
+  do i = 1 to p_comp[0]
+    if p_comp[i] \== 'sanitizer_fixture_integrity' then do
+      if qa_common..bsearch_contains(p_rt, p_comp[i]) = 1 | qa_common..bsearch_contains(p_cnt, p_comp[i]) = 1 then do
+        call qa_common..write_stderr 'FAIL component overlaps runtime/counts: ' || p_comp[i]
+        return 1
+      end
+    end
+  end
+  do i = 1 to req_t[0]
+    if qa_common..bsearch_contains(p_comp, req_t[i]) = 0 & qa_common..bsearch_contains(p_rt, req_t[i]) = 0 then do
+      call qa_common..write_stderr 'FAIL unmapped required test: ' || req_t[i]
+      return 1
+    end
+  end
+  do i = 1 to reg_t[0]
+    if qa_common..bsearch_contains(p_comp, reg_t[i]) = 0 & qa_common..bsearch_contains(p_rt, reg_t[i]) = 0 then do
+      call qa_common..write_stderr 'FAIL unmapped regression test: ' || reg_t[i]
+      return 1
+    end
+  end
+
+  comp_doc = .rxjson..jsondocument(make_panel_json('components', p_comp, ''))
+  cnt_doc = .rxjson..jsondocument(make_panel_json('rxvm-counts', p_cnt, ''))
+  rt_doc = .rxjson..jsondocument(make_panel_json('rxvm-runtime', p_rt, ''))
+  rec_j = ''
+  if sanitizer_policy..combined_daily(pdoc, mem_t, comp_doc, cnt_doc, rt_doc, rec_j, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL combined_daily: ' || err
+    return 1
+  end
+  rec_doc = .rxjson..jsondocument(rec_j)
+  if rec_doc.get('executed') \== ((p_comp[0] + p_rt[0] + p_cnt[0]) || '') then do
+    call qa_common..write_stderr 'FAIL combined_daily executed count'
+    return 1
+  end
+  if sanitizer_policy..combined_vm(pdoc, mem_t, cnt_doc, rt_doc, rec_j, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL combined_vm: ' || err
+    return 1
+  end
+  rec_doc = .rxjson..jsondocument(rec_j)
+  if rec_doc.get('scope') \== 'vm-only' then do
+    call qa_common..write_stderr 'FAIL combined_vm scope'
+    return 1
+  end
+
+  /* 3. Mixed hosts, stale providers, missing cases, and hidden rebuilds must fail */
+  bads = .string[]
+  bads[1] = 'pop'; bads[2] = 'dec_exec'; bads[3] = 'incomplete'; bads[4] = 'host'
+  bads[5] = 'deps'; bads[6] = 'src'; bads[7] = 'prov'; bads[8] = 'prof_on'
+  bads[9] = 'objs0'; bads[10] = 'prods'; bads[11] = 'no_audit'
+  bad_rt = .rxjson..jsondocument('{}')
+  do i = 1 to 11
+    bad_rt = .rxjson..jsondocument(make_panel_json('rxvm-runtime', p_rt, bads[i]))
+    if sanitizer_policy..combined_daily(pdoc, mem_t, comp_doc, cnt_doc, bad_rt, rec_j, err) = 0 then do
+      call qa_common..write_stderr 'FAIL combined_daily should have rejected ' || bads[i]
+      return 1
+    end
+  end
+
+  /* 4. Transitive fixture closure and missing mandatory test rejection */
+  tmp_parent = resolve_temp_parent()
+  ignored_mk = qa_common..mkdir_p(tmp_parent)
+  tmp_phys = qa_common..physical_dir_path(tmp_parent)
+  work = qa_common..join_path(tmp_phys, 'crexx-san-strat-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(qa_common..join_path(work, 'bin')) <> 0 then return 1
+  ignored_w = qa_common..write_text_file(qa_common..join_path(work, 'qa-fixture-config.json'), '{"CREXX_VM_PROFILING":"OFF"}' || '0a'x)
+
+  rt_only = .string[]
+  call sanitizer_policy..rxvm_runtime_tests pdoc, rt_only
+  tjson = '{"tests":['
+  do i = 1 to rt_only[0]
+    if i > 1 then tjson = tjson || ','
+    if i = 1 then tjson = tjson || '{"name":' || qa_plan..json_quote_ecma(rt_only[i]) || ',"properties":[{"name":"FIXTURES_REQUIRED","value":["runtime"]}]}'
+    else tjson = tjson || '{"name":' || qa_plan..json_quote_ecma(rt_only[i]) || ',"properties":[]}'
+  end
+  extra_fix = ',{"name":"setup","properties":[{"name":"FIXTURES_SETUP","value":["runtime"]},{"name":"FIXTURES_REQUIRED","value":["base"]}]}' || ,
+    ',{"name":"base","properties":[{"name":"FIXTURES_SETUP","value":["base"]}]}' || ,
+    ',{"name":"last","properties":[{"name":"FIXTURES_CLEANUP","value":["runtime"]}]}' || ,
+    ',{"name":"unrelated","properties":[]}]}'
+  defs1 = .rxjson..jsondocument(tjson || extra_fix)
+  sel_out = .string[]
+  ignored_rm = 0
+  if sanitizer_policy..profile_names(pdoc, mem_t, work, 'rxvm', defs1, '', sel_out, err) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL profile_names closure: ' || err
+    return 1
+  end
+  if qa_common..bsearch_contains(sel_out, 'setup') = 0 | qa_common..bsearch_contains(sel_out, 'base') = 0 | ,
+     qa_common..bsearch_contains(sel_out, 'last') = 0 | qa_common..bsearch_contains(sel_out, 'unrelated') = 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL profile_names transitive closure membership'
+    return 1
+  end
+
+  tjson_short = '{"tests":['
+  do i = 2 to rt_only[0]
+    if i > 2 then tjson_short = tjson_short || ','
+    tjson_short = tjson_short || '{"name":' || qa_plan..json_quote_ecma(rt_only[i]) || ',"properties":[]}'
+  end
+  defs2 = .rxjson..jsondocument(tjson_short || extra_fix)
+  defs_empty = .rxjson..jsondocument('{"tests":[]}')
+  if sanitizer_policy..profile_names(pdoc, mem_t, work, 'rxvm', defs2, '', sel_out, err) = 0 | pos('missing', err) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL profile_names missing rxvm test must fail'
+    return 1
+  end
+  if sanitizer_policy..profile_names(pdoc, mem_t, work, 'components', defs_empty, '', sel_out, err) = 0 | pos('missing', err) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL profile_names empty components must fail'
+    return 1
+  end
+
+  /* 5. VM-only producer object/executable rejection and POSIX compile command words */
+  objs = .string[]
+  objs[1] = 'interpreter/rxbvm_core_objects.dir/vm.c.o'
+  if sanitizer_fixture_integrity..check_vm_producers(work, objs, err) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL check_vm_producers valid VM object: ' || err
+    return 1
+  end
+  ftools = .string[]
+  ftools[1] = 'rxc'; ftools[2] = 'rxc-boot'; ftools[3] = 'rxclib'; ftools[4] = 'rxas'
+  ftools[5] = 'rxaslib'; ftools[6] = 'rxlink'; ftools[7] = 'crexx'
+  do i = 1 to 7
+    objs[1] = 'CMakeFiles/' || ftools[i] || '.dir/driver.c.o'
+    if sanitizer_fixture_integrity..check_vm_producers(work, objs, err) = 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+      call qa_common..write_stderr 'FAIL check_vm_producers should reject ' || ftools[i] || '.dir'
+      return 1
+    end
+  end
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  ignored_w = qa_common..write_text_file(qa_common..join_path(work, 'bin/rxas' || ext), 'unexpected')
+  call arraydrop objs
+  if sanitizer_fixture_integrity..check_vm_producers(work, objs, err) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL check_vm_producers should reject bin/rxas'
+    return 1
+  end
+
+  cwords = .string[]
+  if sanitizer_fixture_integrity..command_words('cc -I"a b" -c src.c', cwords, err) <> 0 | ,
+     cwords[0] <> 4 | cwords[1] \== 'cc' | cwords[2] \== '-Ia b' | cwords[3] \== '-c' | cwords[4] \== 'src.c' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL command_words valid quoted flag'
+    return 1
+  end
+  if sanitizer_fixture_integrity..command_words('cc "unclosed', cwords, err) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL command_words unclosed quote must fail'
+    return 1
+  end
+
+  /* CMake compiler identification and the Stage-0 launcher run at configure
+   * time. A neighbouring provider and a product named a.out still count. */
+  elf_hdr = ('7f454c4602010100000000000000000002003e00010000000000000000000000'x) as .binary
+  objc_probe = qa_common..join_path(work, 'CMakeFiles/4.5.1/CompilerIdOBJC')
+  objc_peer = qa_common..join_path(objc_probe, 'rxappleevents.rxplugin')
+  product_out = qa_common..join_path(work, 'bin/a.out')
+  ignored_d = rxfs..delete(qa_common..join_path(work, 'bin/rxas' || ext))
+  if qa_common..mkdir_p(qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot')) <> 0 | ,
+     qa_common..mkdir_p(objc_probe) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(work, 'bin')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL mkdir crexx-qa-boot test fixture'
+    return 1
+  end
+  call writebinary qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot/crexx-qa' || ext), elf_hdr
+  call writebinary qa_common..join_path(work, 'bin/rxbvm' || ext), elf_hdr
+  call writebinary qa_common..join_path(objc_probe, 'a.out'), elf_hdr
+  call writebinary objc_peer, elf_hdr
+  call writebinary product_out, elf_hdr
+  if qa_common..write_text_file(qa_common..join_path(objc_probe, 'CMakeOBJCCompilerId.m'), '/* CMake probe */') <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL creating CMake probe source'
+    return 1
+  end
+  owned_out = .string[]
+  call sanitizer_fixture_integrity..owned_native_files work, owned_out
+  if owned_out[0] <> 3 | qa_common..array_contains(owned_out, objc_peer) = 0 | ,
+     qa_common..array_contains(owned_out, product_out) = 0 | ,
+     qa_common..array_contains(owned_out, qa_common..join_path(work, 'bin/rxbvm' || ext)) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL owned_native_files must distinguish configure probes from products (count=' || owned_out[0] || ')'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+
+  /* 6. JUnit XML entity decoding, late ASan/LSan diagnostic rejection, and malformed/skipped rejection */
+  jnames = .string[]; jtexts = .string[]; nl = '0a'x
+  if sanitizer_policy..junit_cases('<testsuite><testcase name="case&amp;1"><system-out>PASS</system-out></testcase></testsuite>', jnames, jtexts, err) <> 0 | ,
+     jnames[0] <> 1 | jnames[1] \== 'case&1' then do
+    call qa_common..write_stderr 'FAIL junit_cases valid PASS case: ' || err
+    return 1
+  end
+
+  bad_bodies = .string[]
+  bad_bodies[1] = '<failure/>'
+  bad_bodies[2] = '<skipped/>'
+  bad_bodies[3] = '<error/>'
+  bad_bodies[4] = '<system-out>PASS' || nl || '==123==ERROR: AddressSanitizer: test</system-out>'
+  bad_bodies[5] = '<system-err>SUMMARY: LeakSanitizer: leak</system-err>'
+  bad_bodies[6] = '<system-out>AddressSanitizer:DEADLYSIGNAL</system-out>'
+  do i = 1 to 6
+    if sanitizer_policy..junit_cases('<testsuite><testcase name="case&amp;1">' || bad_bodies[i] || '</testcase></testsuite>', jnames, jtexts, err) = 0 then do
+      call qa_common..write_stderr 'FAIL junit_cases should reject body #' || i
+      return 1
+    end
+  end
+
+  bad_xmls = .string[]
+  bad_xmls[1] = ''
+  bad_xmls[2] = '<testsuite/>'
+  bad_xmls[3] = '<testsuite>'
+  bad_xmls[4] = '<testsuite><testcase status="notrun" name="x"/></testsuite>'
+  do i = 1 to 4
+    if sanitizer_policy..junit_cases(bad_xmls[i], jnames, jtexts, err) = 0 then do
+      call qa_common..write_stderr 'FAIL junit_cases should reject malformed xml #' || i
+      return 1
+    end
+  end
+
+  say 'SANITIZER_STRATEGY_CONTRACT_REXX|PASS'
+  return 0

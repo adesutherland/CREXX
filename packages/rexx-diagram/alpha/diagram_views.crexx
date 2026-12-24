@@ -1,0 +1,516 @@
+/** Render typed design views from the same Level L projection as the graph CLI. */
+options levelb
+namespace diagram_views expose guide validate render theme
+import diagram
+import rxjson
+import rxfnsb
+import data
+
+/** Use an opaque canvas for stable typography and connector contrast in PNG. */
+theme: procedure = .int
+  arg document = .diagram..document
+  return document.set_theme("#FFFFFF", "#F3F6FA", "#557085", "#42566D", "#17263B")
+
+guide: procedure = .int
+  arg requested = .string
+  kind = requested
+  if kind == "strategy" then do
+    say "Start with guide suite to choose views for the reader's decision. Then run guide strategy-NAME."
+    say "Use comparison for a proposed change, matrix for decision criteria, outside-in to test a possible explanation,"
+    say "or roadmap for the relative order of work across Now, Next and Later."
+    say "Use proof FILE strategy to check the evidence behind actions, outcomes and measures in a strategy model."
+    return 0
+  end
+  if kind == "roadmap" then kind = "strategy-roadmap"
+  select kind
+    when "strategy-matrix" then do
+      say "Compare the options against the same criteria. See guide suite investment and Referral/matrix.diagram."
+      say 'diagram 2 strategy'
+      say 'template matrix'
+      say 'title label="How to compare referral options"'
+      say 'item columns slot=option label="Option"'
+      say 'item columns slot=measure label="Measure"'
+      say 'item status slot=option label="Online updates"'
+      say 'item status slot=measure label="Update calls per 100 referrals"'
+      say "Declare two or more columns first. Every row needs the first slot and at least one other value."
+      say "Check the units and missing entries. Omit a value to leave its cell blank. Keep a true zero explicit."
+    end
+    when "strategy-outside-in" then do
+      say "Use guide suite diligence for the evidence questions. Distinguish a proposed check from its result."
+      say 'diagram 2 strategy'
+      say 'template outside-in'
+      say 'title label="Why do patients call?"'
+      say 'item status slot=observation label="Patients phone for updates"'
+      say 'item status slot=hypothesis label="They may not know the referral arrived"'
+      say 'item status slot=test label="Ask what callers wanted to confirm"'
+      say 'item status slot=action label="Show progress online"'
+      say "Each row needs observation, hypothesis and test. Omit action while it remains open."
+      say "What would disprove the explanation? Check competing causes and cite the model IDs behind the claim."
+    end
+    when "strategy-roadmap" then do
+      say "Group activities by workstream and relative order. Each ID needs a workstream and at least one horizon."
+      say 'diagram 2 strategy'
+      say 'template roadmap'
+      say 'title label="A possible rollout for the referral service"'
+      say 'item progress slot=workstream label="Progress"'
+      say 'item progress slot=now label="Define each status"'
+      say 'item progress slot=next label="Show progress online"'
+      say "Omit a horizon to leave it blank. Use inspect DRAWING --mark progress to check the row."
+      say "At 640 px, what comes first? Which workstreams start later? Keep dates and dependencies out of this view."
+    end
+    when "strategy-comparison" then do
+      say "Compare current practice and a proposal for the same topic. Put the decision that matters first."
+      say 'diagram 2 strategy'
+      say 'template comparison'
+      say 'title label="How patients would check a referral"'
+      say 'item progress slot=topic label="Progress"'
+      say 'item progress slot=current label="Patients phone the clinic."'
+      say 'item progress slot=proposed label="Patients could check progress online."'
+      say "Each ID needs all three slots. First appearance sets row order. Use inspect DRAWING --mark progress."
+      say "At 640 px, read across each row. Who acts today? What would change? Which conditions still apply?"
+    end
+    when "graph" then do
+      say "Follow the main route and an alternative from their sources to their arrowheads."
+      say "For a possible dogleg, compare aligned port centres with the same connector style. Respect pins and port roles."
+      say "Then follow the style guide or compare square, rounded and flowing routes for legibility."
+      say "At 640 px, can you tell which arrow each caption belongs to? Check crossings and gaps after each edit."
+    end
+    when "screen-flow" then do
+      say "Choose a screen flow to follow decisions and where they send the user."
+      say "Show screens, any application actions that choose a route, and navigates links."
+      say "Give outcomes different ports. Follow the success path, then trace recovery back to its destination."
+      say "At 640 px, ask: Where does the user go if validation fails? What takes them back?"
+    end
+    when "wireframe" then do
+      say "Choose a wireframe to review what a user sees and can do in a particular screen state."
+      say "Show screens, their controls and the contains links. Use screen detail for visible feedback."
+      say "Use accent for a primary control and warning for a state that requires attention."
+      say "At 640 px, ask: What triggers validation? What feedback and next action does the user see?"
+    end
+    when "requirement-trace" then do
+      say "Choose a requirement trace to follow a requirement through a criterion to its implementation."
+      say "Show the requirement, criterion, implementing action or control, and the links that connect them."
+      say "Read specifies from requirement to criterion and satisfies from implementation to criterion."
+      say "At 640 px, ask: Which action implements each criterion? Which test links are visible?"
+    end
+    when "coverage-matrix" then do
+      say "Choose a coverage matrix to find a criterion with no declared verification."
+      say "Show criteria as rows and tests as columns. Show requirements and specifies links for context."
+      say "The matrix checks direct verifies links in the complete model. Linked means a declaration exists."
+      say "At 640 px, ask: Which criterion has no verification? Which tests are declared for the other criterion?"
+    end
+    otherwise return 2
+  end
+  return 0
+
+/** Graph projections still use the alpha route provider and authored ports. */
+validate: procedure = .int
+  arg data = .rxjson..jsondocument, source = .string
+  kind = field(data, data.root(), "kind")
+  if kind == "screen-flow" then
+    return validate_selection(data, source, kind, "screen")
+  return validate_selection(data, source, kind, "criterion")
+
+/** Check or draw an authored design view using native boxes, text and geometry. */
+render: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, facts = .rxjson..jsondocument, ,
+    source = .string, output_stem = .string
+  root = data.root()
+  kind = field(data, root, "kind")
+  intent = data.element(data.member(root, "intent"), 1)
+  if intent > 0 then return problem(data, intent, source, "this view positions its own marks")
+  status = .int
+  if kind == "wireframe" then do
+    status = validate_selection(data, source, kind, "screen")
+    if status = 0 then status = wireframe(document, data, source)
+  end
+  else do
+    status = validate_selection(data, source, kind, "criterion")
+    if status = 0 then status = matrix(document, data, facts, source)
+  end
+  if status \= 0 then return status
+  drawing = document.layout_view("dot", 17)
+  if drawing.status() \= 0 then return provider_problem(source, drawing.diagnostic())
+  if output_stem == "" then do
+    say "Valid" kind field(data, root, "view")
+    return 0
+  end
+  if save(output_stem || ".svg", drawing.svg()) \= 0 then return 1
+  if save(output_stem || ".json", drawing.geometry()) \= 0 then return 1
+  return save(output_stem || ".projection.json", data.source())
+
+validate_selection: procedure = .int
+  arg data = .rxjson..jsondocument, source = .string, kind = .string, needed = .string
+  root = data.root()
+  nodes = .int[]
+  edges = .int[]
+  found = 0
+  i = .int
+  row = .int
+  type = .string
+  call data.children(data.member(root, "nodes"), nodes)
+  do i = 1 to nodes[0]
+    row = nodes[i]
+    type = field(data, row, "type")
+    if \node_allowed(kind, type) then
+      return problem(data, row, source, kind "cannot show" type field(data, row, "id"))
+    if type == needed then found = 1
+  end
+  if \found then return problem(data, root, source, kind "needs a selected" needed)
+  call data.children(data.member(root, "relationships"), edges)
+  do i = 1 to edges[0]
+    row = edges[i]
+    type = field(data, row, "type")
+    if \relationship_allowed(kind, type) then
+      return problem(data, row, source, kind "cannot show" type field(data, row, "id"))
+  end
+  return 0
+
+node_allowed: procedure = .int
+  arg kind = .string, type = .string
+  if kind == "screen-flow" then return type == "screen" | type == "action"
+  if kind == "wireframe" then return type == "screen" | type == "control"
+  if type == "requirement" | type == "criterion" | type == "test-case" then return 1
+  return kind == "requirement-trace" & (type == "action" | type == "control")
+
+relationship_allowed: procedure = .int
+  arg kind = .string, type = .string
+  if kind == "screen-flow" then return type == "navigates"
+  if kind == "wireframe" then return type == "contains"
+  if type == "specifies" | type == "verifies" then return 1
+  return kind == "requirement-trace" & type == "satisfies"
+
+wireframe: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, source = .string
+  root = data.root()
+  nodes = .int[]
+  edges = .int[]
+  screens = .int[]
+  controls = .int[]
+  owners = .data..StringTreeMap()
+  screen_ids = .data..StringTreeMap()
+  i = .int
+  row = .int
+  id = .string
+  screen = .string
+  call data.children(data.member(root, "nodes"), nodes)
+  call data.children(data.member(root, "relationships"), edges)
+  do i = 1 to nodes[0]
+    row = nodes[i]
+    id = field(data, row, "id")
+    if field(data, row, "type") == "screen" then do
+      screens[screens[0] + 1] = row
+      call screen_ids.put(id, "screen")
+    end
+    else controls[controls[0] + 1] = row
+  end
+  do i = 1 to edges[0]
+    row = edges[i]
+    screen = field(data, row, "from")
+    control = field(data, row, "to")
+    if \screen_ids.containsKey(screen) | screen_ids.containsKey(control) then
+      return problem(data, row, source, "wireframe containment must run from a screen to a control")
+    call owners.put(control, screen)
+  end
+  do i = 1 to controls[0]
+    if \owners.containsKey(field(data, controls[i], "id")) then
+      return problem(data, controls[i], source, "show the control's screen and contains link")
+  end
+
+  panel_width = 258.0
+  panel_gap = 16.0
+  columns = intmin(screens[0], 2)
+  width = columns * panel_width + (columns - 1) * panel_gap
+  title = field(data, data.member(root, "metadata"), "label", "Screen wireframe")
+  if title_block(document, title, width) \= 0 then return provider_problem(source, document.diagnostic())
+  y = 60.0
+  panel_height = 0.0
+  do i = 1 to screens[0]
+    row = screens[i]
+    id = field(data, row, "id")
+    start_column = (i - 1) % columns
+    if start_column = 0 then do
+      y = y + panel_height
+      if i > 1 then y = y + panel_gap
+      panel_height = 0.0
+      do remaining = i to intmin(screens[0], i + columns - 1)
+        screen_row = screens[remaining]
+        screen = field(data, screen_row, "id")
+        control_space = 0.0
+        do k = 1 to controls[0]
+          if owners.get(field(data, controls[k], "id")) \== screen then iterate
+          lines = wrap(field(data, controls[k], "label"), 31)
+          control_space = control_space + 29.0 + 17.0 * lines[0]
+        end
+        detail_lines = wrap(field(data, screen_row, "detail"), 33)
+        heading_lines = wrap(field(data, screen_row, "label"), 28)
+        measured = 58.0 + 17.0 * (heading_lines[0] + detail_lines[0]) + control_space
+        panel_height = floatmax(panel_height, measured)
+      end
+    end
+    x = start_column * (panel_width + panel_gap)
+    if screen_panel(document, data, row, controls, owners, x, y, panel_width, panel_height) \= 0 then
+      return provider_problem(source, document.diagnostic())
+  end
+  return 0
+
+screen_panel: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, row = .int, controls = .int[], ,
+    owners = .data..StringTreeMap, x = .float, y = .float, width = .float, height = .float
+  id = field(data, row, "id")
+  label = field(data, row, "label")
+  style = field(data, data.member(row, "fields"), "style")
+  if place(document, id, label, "wireframe-screen", x, y, width, height) \= 0 then return 1
+  colors = paint(style)
+  if document.add_anchored_box("@panel:" || id, id, 0.0, 0.0, width, height, word(colors, 1), word(colors, 2)) \= 0 then return 1
+  headings = wrap(label, 28)
+  if text_lines(document, id, "@heading", headings, 16.0, 24.0, width, height, "start", "heading") \= 0 then return 1
+  detail = wrap(field(data, row, "detail"), 33)
+  top = 32.0 + 17.0 * headings[0]
+  if text_lines(document, id, "@feedback", detail, 16.0, top, width, height, "start", "normal") \= 0 then return 1
+  top = top + 17.0 * detail[0] + 9.0
+  do i = 1 to controls[0]
+    item = controls[i]
+    control = field(data, item, "id")
+    if owners.get(control) \== id then iterate
+    colors = paint(field(data, data.member(item, "fields"), "style"))
+    lines = wrap(field(data, item, "label"), 31)
+    box_height = 19.0 + 17.0 * lines[0]
+    if document.add_anchored_box(control, id, 16.0, top, width - 32.0, box_height, word(colors, 1), word(colors, 2)) \= 0 then return 1
+    if text_lines(document, id, control, lines, 28.0, top + 18.0, width, height, "start", "normal") \= 0 then return 1
+    top = top + box_height + 10.0
+  end
+  return 0
+
+matrix: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, facts = .rxjson..jsondocument, source = .string
+  root = data.root()
+  if facts.valid() = 0 then return problem(data, root, source, "coverage needs resolved model facts")
+  nodes = .int[]
+  edges = .int[]
+  criteria = .int[]
+  tests = .int[]
+  requirement_labels = .data..StringTreeMap()
+  requirement_for = .data..StringTreeMap()
+  i = .int
+  row = .int
+  criterion = .string
+  call data.children(data.member(root, "nodes"), nodes)
+  call data.children(data.member(root, "relationships"), edges)
+  do i = 1 to nodes[0]
+    row = nodes[i]
+    select field(data, row, "type")
+      when "criterion" then criteria[criteria[0] + 1] = row
+      when "test-case" then tests[tests[0] + 1] = row
+      otherwise call requirement_labels.put(field(data, row, "id"), field(data, row, "label"))
+    end
+  end
+  do i = 1 to edges[0]
+    row = edges[i]
+    if field(data, row, "type") \== "specifies" then iterate
+    criterion = field(data, row, "to")
+    label = requirement_labels.get(field(data, row, "from"))
+    previous = requirement_for.get(criterion)
+    if previous \== "" then label = previous || " / " || label
+    call requirement_for.put(criterion, label)
+  end
+
+  /* Record all direct typed verification declarations. A hidden test must
+   * not turn a linked criterion into an apparent gap. */
+  evidence = .data..StringTreeMap()
+  linked = .data..StringTreeMap()
+  model_nodes = .int[]
+  model_edges = .int[]
+  model_tests = .data..StringTreeMap()
+  call facts.children(facts.member(facts.root(), "nodes"), model_nodes)
+  call facts.children(facts.member(facts.root(), "relationships"), model_edges)
+  do i = 1 to model_nodes[0]
+    row = model_nodes[i]
+    if field(facts, row, "type") == "test-case" then call model_tests.put(field(facts, row, "id"), "test")
+  end
+  do i = 1 to model_edges[0]
+    row = model_edges[i]
+    if field(facts, row, "type") \== "verifies" then iterate
+    criterion = field(facts, row, "to")
+    test = field(facts, row, "from")
+    if \model_tests.containsKey(test) then iterate
+    key = criterion || ":" || test
+    value = field(facts, row, "id")
+    if evidence.containsKey(key) then value = evidence.get(key) || " " || value
+    call evidence.put(key, value)
+    call linked.put(criterion, "yes")
+  end
+
+  criterion_width = 195.0
+  test_width = 124.0
+  status_width = 132.0
+  width = criterion_width + tests[0] * test_width + status_width
+  title = field(data, data.member(root, "metadata"), "label", "Verification coverage")
+  if title_block(document, title, width) \= 0 then return provider_problem(source, document.diagnostic())
+  head_height = 54.0
+  do i = 1 to tests[0]
+    lines = wrap(field(data, tests[i], "label"), 14)
+    head_height = floatmax(head_height, 15.0 + 17.0 * lines[0])
+  end
+  header_y = 55.0
+  if header_cell(document, "@criterion", "Acceptance criterion", 0.0, header_y, criterion_width, head_height, "start") \= 0 then
+    return provider_problem(source, document.diagnostic())
+  x = criterion_width
+  do i = 1 to tests[0]
+    row = tests[i]
+    if header_cell(document, field(data, row, "id"), field(data, row, "label"), x, header_y, test_width, head_height, "middle") \= 0 then
+      return provider_problem(source, document.diagnostic())
+    x = x + test_width
+  end
+  if header_cell(document, "@status", "Declared coverage", x, header_y, status_width, head_height, "middle") \= 0 then
+    return provider_problem(source, document.diagnostic())
+  y = header_y + head_height
+  do i = 1 to criteria[0]
+    row = criteria[i]
+    criterion = field(data, row, "id")
+    title_lines = wrap(field(data, row, "label"), 22)
+    requirement_lines = wrap(requirement_for.get(criterion), 25)
+    height = floatmax(76.0, 22.0 + 17.0 * (title_lines[0] + requirement_lines[0]))
+    status = matrix_row(document, data, row, tests, evidence, linked.containsKey(criterion), y, height, ,
+      criterion_width, test_width, status_width, title_lines, requirement_lines)
+    if status \= 0 then return provider_problem(source, document.diagnostic())
+    y = y + height
+  end
+  return 0
+
+matrix_row: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, row = .int, tests = .int[], ,
+    evidence = .data..StringTreeMap, linked = .int, y = .float, height = .float, criterion_width = .float, ,
+    test_width = .float, status_width = .float, title_lines = .string[], requirement_lines = .string[]
+  id = field(data, row, "id")
+  width = criterion_width + tests[0] * test_width + status_width
+  if place(document, id, field(data, row, "label"), "coverage-row", 0.0, y, width, height) \= 0 then return 1
+  if document.add_anchored_box("@row:" || id, id, 0.0, 0.0, criterion_width, height, "#FFFFFF", "#A3B4C4") \= 0 then return 1
+  baseline = 20.0
+  if text_lines(document, id, "@criterion", title_lines, 12.0, baseline, width, height, "start", "heading") \= 0 then return 1
+  baseline = baseline + 17.0 * title_lines[0]
+  if text_lines(document, id, "@requirement", requirement_lines, 12.0, baseline, width, height, "start", "normal") \= 0 then return 1
+  x = criterion_width
+  visible_link = 0
+  fill = .string
+  mark = .string
+  do i = 1 to tests[0]
+    test = field(data, tests[i], "id")
+    key = id || ":" || test
+    links = evidence.get(key)
+    mark = "@cell:" || key
+    label = "—"
+    fill = "#FFFFFF"
+    count = words(links)
+    if count > 0 then do
+      visible_link = 1
+      fill = "#DDEEE5"
+      label = "Linked"
+      if count = 1 then mark = links
+      else label = count "links"
+    end
+    if document.add_anchored_box(mark, id, x, 0.0, test_width, height, fill, "#A3B4C4") \= 0 then return 1
+    if document.add_node_text(id, mark, label, (x + test_width / 2.0) / width, 0.5, "middle", "normal") \= 0 then return 1
+    x = x + test_width
+  end
+  fill = "#FFF0D6"
+  summary = "No verification linked"
+  if linked then do
+    fill = "#DDEEE5"
+    summary = "Verification linked"
+    if \visible_link then summary = "Linked outside this view"
+  end
+  mark = "@status:" || id
+  if document.add_anchored_box(mark, id, x, 0.0, status_width, height, fill, "#A3B4C4") \= 0 then return 1
+  lines = wrap(summary, 17)
+  baseline = height / 2.0 - 8.5 * (lines[0] - 1)
+  return text_lines(document, id, mark, lines, x + status_width / 2.0, baseline, width, height, "middle", "heading")
+
+header_cell: procedure = .int
+  arg document = .diagram..document, id = .string, label = .string, x = .float, y = .float, ,
+    width = .float, height = .float, align = .string
+  if place(document, id, label, "coverage-column", x, y, width, height) \= 0 then return 1
+  if document.add_anchored_box("@heading:" || id, id, 0.0, 0.0, width, height, "#E7EEF6", "#A3B4C4") \= 0 then return 1
+  wrap_width = 14
+  if align == "start" then wrap_width = 23
+  lines = wrap(label, wrap_width)
+  text_x = width / 2.0
+  if align == "start" then text_x = 12.0
+  baseline = height / 2.0 - 8.5 * (lines[0] - 1)
+  return text_lines(document, id, "@label", lines, text_x, baseline, width, height, align, "heading")
+
+title_block: procedure = .int
+  arg document = .diagram..document, title = .string, width = .float
+  if place(document, "@title", title, "view-title", 0.0, 0.0, width, 42.0) \= 0 then return 1
+  return document.add_node_text("@title", "@label", title, 0.006, 0.58, "start", "heading")
+
+place: procedure = .int
+  arg document = .diagram..document, id = .string, label = .string, shape = .string, ,
+    x = .float, y = .float, width = .float, height = .float
+  if document.add_node(id, label, width, height) \= 0 then return 1
+  /* Anchored boxes supply visible fill first. The owner supplies text above it. */
+  if document.set_node_drawing(id, shape, "M 0 0 L 0 0", "", "#FFFFFF", "#FFFFFF") \= 0 then return 1
+  return document.pin(id, x, y)
+
+paint: procedure = .string
+  arg style = .string
+  select style
+    when "accent" then return "#DCE9FB #5477A8"
+    when "muted" then return "#F3F6FA #9DAABB"
+    when "warning" then return "#FFF0D6 #B47E36"
+    otherwise nop
+  end
+  return "#FFFFFF #8C9DB1"
+
+wrap: procedure = .string[]
+  arg text = .string, maximum = .int
+  lines = .string[]
+  current = ""
+  do i = 1 to words(text)
+    token = word(text, i)
+    if current == "" then current = token
+    else if length(current) + 1 + length(token) <= maximum then current = current token
+    else do
+      lines[lines[0] + 1] = current
+      current = token
+    end
+  end
+  if current \== "" then lines[lines[0] + 1] = current
+  return lines
+
+text_lines: procedure = .int
+  arg document = .diagram..document, owner = .string, id = .string, lines = .string[], ,
+    x = .float, baseline = .float, width = .float, height = .float, align = .string, style = .string
+  do i = 1 to lines[0]
+    run = id
+    if lines[0] > 1 then run = id || ":" || i
+    if document.add_node_text(owner, run, lines[i], x / width, baseline / height, align, style) \= 0 then return 1
+    baseline = baseline + 17.0
+  end
+  return 0
+
+field: procedure = .string
+  arg data = .rxjson..jsondocument, row = .int, name = .string, fallback = ""
+  slot = data.member(row, name)
+  if slot > 0 then return data.node_get(slot)
+  return fallback
+
+problem: procedure = .int
+  arg data = .rxjson..jsondocument, row = .int, source = .string, message = .string
+  span = data.member(row, "selection_source")
+  if data.node_type(span) \== "object" then span = data.member(row, "source")
+  say field(data, span, "path", source) || ":" || field(data, span, "line", "1") || ":" || ,
+    field(data, span, "column", "1") || ": " || message
+  return 1
+
+provider_problem: procedure = .int
+  arg source = .string, diagnostic = .diagram..diagnostic
+  say source || ": " || diagnostic.operation() diagnostic.object_id() || ": " || diagnostic.message()
+  return 1
+
+save: procedure = .int
+  arg path = .string, text = .string
+  bytes = text as .binary
+  if writebinary(path, bytes) = binlength(bytes) then return 0
+  say path || ": could not write drawing output"
+  return 1

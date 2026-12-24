@@ -23,7 +23,7 @@
  */
 
 options levelb comments_dash numeric_classic
-namespace rexxclassicstate expose RexxAddressState RexxTraceState RexxDateTimeState
+namespace rexxclassicstate expose RexxAddressState RexxTraceState RexxDateTimeState RexxClassicHandlerDefinition
 import rxfnsb
 
 /**
@@ -36,15 +36,31 @@ import rxfnsb
  */
 RexxAddressState: class
   environment_name = .string
+  alternate_environment_name = .string
   input_position = .string
   input_type = .string
   input_resource = .string
+  alternate_input_position = .string
+  alternate_input_type = .string
+  alternate_input_resource = .string
   output_position = .string
   output_type = .string
   output_resource = .string
+  alternate_output_position = .string
+  alternate_output_type = .string
+  alternate_output_resource = .string
   error_position = .string
   error_type = .string
   error_resource = .string
+  alternate_error_position = .string
+  alternate_error_type = .string
+  alternate_error_resource = .string
+  zz_input_explicit = .boolean
+  zz_output_explicit = .boolean
+  zz_error_explicit = .boolean
+  zz_alternate_input_explicit = .boolean
+  zz_alternate_output_explicit = .boolean
+  zz_alternate_error_explicit = .boolean
 
   *: factory
     environment_name = "CREXX"
@@ -57,15 +73,123 @@ RexxAddressState: class
     error_position = "REPLACE"
     error_type = "NORMAL"
     error_resource = ""
+    alternate_environment_name = environment_name
+    alternate_input_position = input_position
+    alternate_input_type = input_type
+    alternate_input_resource = input_resource
+    alternate_output_position = output_position
+    alternate_output_type = output_type
+    alternate_output_resource = output_resource
+    alternate_error_position = error_position
+    alternate_error_type = error_type
+    alternate_error_resource = error_resource
+    zz_input_explicit = 0
+    zz_output_explicit = 0
+    zz_error_explicit = 0
+    zz_alternate_input_explicit = 0
+    zz_alternate_output_explicit = 0
+    zz_alternate_error_explicit = 0
     return
 
+  /** Copy both saved ADDRESS settings into a child Classic invocation. */
+  copyFrom: method = .void
+    arg parent = .RexxAddressState
+    environment_name = parent.environment()
+    alternate_environment_name = parent.alternateEnvironment()
+    input_position = parent.position("I")
+    input_type = parent.type("I")
+    input_resource = parent.resource("I")
+    output_position = parent.position("O")
+    output_type = parent.type("O")
+    output_resource = parent.resource("O")
+    error_position = parent.position("E")
+    error_type = parent.type("E")
+    error_resource = parent.resource("E")
+    alternate_input_position = parent.alternatePosition("I")
+    alternate_input_type = parent.alternateType("I")
+    alternate_input_resource = parent.alternateResource("I")
+    alternate_output_position = parent.alternatePosition("O")
+    alternate_output_type = parent.alternateType("O")
+    alternate_output_resource = parent.alternateResource("O")
+    alternate_error_position = parent.alternatePosition("E")
+    alternate_error_type = parent.alternateType("E")
+    alternate_error_resource = parent.alternateResource("E")
+    zz_input_explicit = parent.explicitConnection("I")
+    zz_output_explicit = parent.explicitConnection("O")
+    zz_error_explicit = parent.explicitConnection("E")
+    zz_alternate_input_explicit = parent.alternateExplicitConnection("I")
+    zz_alternate_output_explicit = parent.alternateExplicitConnection("O")
+    zz_alternate_error_explicit = parent.alternateExplicitConnection("E")
+    return
+
+  /** A lasting selection saves the old setting and starts normal connections. */
   setEnvironment: method = .void
     arg name = .string
-    environment_name = name
+    alternate_environment_name = environment_name
+    alternate_input_position = input_position
+    alternate_input_type = input_type
+    alternate_input_resource = input_resource
+    alternate_output_position = output_position
+    alternate_output_type = output_type
+    alternate_output_resource = output_resource
+    alternate_error_position = error_position
+    alternate_error_type = error_type
+    alternate_error_resource = error_resource
+    zz_alternate_input_explicit = zz_input_explicit
+    zz_alternate_output_explicit = zz_output_explicit
+    zz_alternate_error_explicit = zz_error_explicit
+    environment_name = upper(strip(name))
+    input_position = "INPUT"
+    input_type = "NORMAL"
+    input_resource = ""
+    output_position = "REPLACE"
+    output_type = "NORMAL"
+    output_resource = ""
+    error_position = "REPLACE"
+    error_type = "NORMAL"
+    error_resource = ""
+    zz_input_explicit = 0
+    zz_output_explicit = 0
+    zz_error_explicit = 0
+    return
+
+  /** Bare ADDRESS exchanges the current and previously selected settings. */
+  swapEnvironment: method = .void
+    held = .RexxAddressState()
+    call held.copyFrom(self)
+    environment_name = held.alternateEnvironment()
+    input_position = held.alternatePosition("I")
+    input_type = held.alternateType("I")
+    input_resource = held.alternateResource("I")
+    output_position = held.alternatePosition("O")
+    output_type = held.alternateType("O")
+    output_resource = held.alternateResource("O")
+    error_position = held.alternatePosition("E")
+    error_type = held.alternateType("E")
+    error_resource = held.alternateResource("E")
+    alternate_environment_name = held.environment()
+    alternate_input_position = held.position("I")
+    alternate_input_type = held.type("I")
+    alternate_input_resource = held.resource("I")
+    alternate_output_position = held.position("O")
+    alternate_output_type = held.type("O")
+    alternate_output_resource = held.resource("O")
+    alternate_error_position = held.position("E")
+    alternate_error_type = held.type("E")
+    alternate_error_resource = held.resource("E")
+    zz_input_explicit = held.alternateExplicitConnection("I")
+    zz_output_explicit = held.alternateExplicitConnection("O")
+    zz_error_explicit = held.alternateExplicitConnection("E")
+    zz_alternate_input_explicit = held.explicitConnection("I")
+    zz_alternate_output_explicit = held.explicitConnection("O")
+    zz_alternate_error_explicit = held.explicitConnection("E")
     return
 
   environment: method = .string
     return environment_name
+
+  alternateEnvironment: method = .string
+    return alternate_environment_name
 
   setConnection: method = .void
     arg option = .string, position = .string, type = .string, resource = .string
@@ -73,16 +197,19 @@ RexxAddressState: class
 
     select
       when selector = "I" then do
+        zz_input_explicit = 1
         input_position = position
         input_type = type
         input_resource = resource
       end
       when selector = "O" then do
+        zz_output_explicit = 1
         output_position = position
         output_type = type
         output_resource = resource
       end
       when selector = "E" then do
+        zz_error_explicit = 1
         error_position = position
         error_type = type
         error_resource = resource
@@ -90,6 +217,23 @@ RexxAddressState: class
       otherwise return
     end
     return
+
+  /** Authored NORMAL remains distinguishable from the initial inherited route. */
+  explicitConnection: method = .boolean
+    arg option = .string
+    selector = upper(left(strip(option),1))
+    if selector = "I" then return zz_input_explicit
+    if selector = "O" then return zz_output_explicit
+    if selector = "E" then return zz_error_explicit
+    return 0
+
+  alternateExplicitConnection: method = .boolean
+    arg option = .string
+    selector = upper(left(strip(option),1))
+    if selector = "I" then return zz_alternate_input_explicit
+    if selector = "O" then return zz_alternate_output_explicit
+    if selector = "E" then return zz_alternate_error_explicit
+    return 0
 
   connection: method = .string
     arg option = .string
@@ -127,6 +271,30 @@ RexxAddressState: class
     if selector = "E" then return error_resource
     return ""
 
+  alternatePosition: method = .string
+    arg option = .string
+    selector = upper(left(strip(option), 1))
+    if selector = "I" then return alternate_input_position
+    if selector = "O" then return alternate_output_position
+    if selector = "E" then return alternate_error_position
+    return ""
+
+  alternateType: method = .string
+    arg option = .string
+    selector = upper(left(strip(option), 1))
+    if selector = "I" then return alternate_input_type
+    if selector = "O" then return alternate_output_type
+    if selector = "E" then return alternate_error_type
+    return ""
+
+  alternateResource: method = .string
+    arg option = .string
+    selector = upper(left(strip(option), 1))
+    if selector = "I" then return alternate_input_resource
+    if selector = "O" then return alternate_output_resource
+    if selector = "E" then return alternate_error_resource
+    return ""
+
 /**
  * Per-activation Classic TRACE BIF state.
  *
@@ -137,41 +305,95 @@ RexxAddressState: class
 RexxTraceState: class
   trace_setting = .string
   interacting = .boolean
+  inhibiting = .boolean
 
   *: factory
     trace_setting = "N"
     interacting = 0
+    inhibiting = 0
     return
 
   current: method = .string
-    if interacting then return "?" || trace_setting
-    return trace_setting
+    result = ""
+    if interacting then result = result || "?"
+    if inhibiting then result = result || "!"
+    return result || trace_setting
 
-  apply: method = .void
+  copyFrom: method = .void
+    arg parent = .RexxTraceState
+    trace_setting = "N"
+    interacting = 0
+    inhibiting = 0
+    call apply(parent.current())
+    return
+
+  isInteractive: method = .boolean
+    return interacting
+
+  isInhibiting: method = .boolean
+    return inhibiting
+
+  apply: method = .boolean
     arg option = .string
     option_length = .int
     index = .int
     codepoint = .int
+    remainder = .string
+    next_mode = .string
+    digit_start = .int
+    digit_index = .int
+    digit = .int
+    i = .int
     assembler strlen option_length,option
 
-    if option_length = 0 then interacting = 0
+    if option_length = 0 then do
+      trace_setting = "N"
+      interacting = 0
+      inhibiting = 0
+      return 1
+    end
     index = 0
     do while index < option_length
       assembler strchar codepoint,option,index
-      if codepoint <> 63 then leave
-      interacting = \interacting
+      if codepoint <> 63 & codepoint <> 33 then leave
       index = index + 1
     end
 
-    if index >= option_length then trace_setting = "N"
-    else do
+    if index < option_length then do
+      remainder = substr(option, index + 1)
       assembler strchar codepoint,option,index
-      if codepoint >= 97 & codepoint <= 122 then codepoint = codepoint - 32
-      trace_setting = ""
-      assembler appendchar trace_setting,codepoint
+      if codepoint = 43 | codepoint = 45 |,
+         (codepoint >= 48 & codepoint <= 57) then do
+        digit_start = 1
+        if codepoint = 43 | codepoint = 45 then digit_start = 2
+        if digit_start > length(remainder) then return 0
+        do i = digit_start to length(remainder)
+          digit_index = i - 1
+          assembler strchar digit,remainder,digit_index
+          if digit < 48 | digit > 57 then return 0
+        end
+        next_mode = trace_setting
+        if strip(substr(remainder, digit_start), "L", "0") = "" then next_mode = "O"
+      end
+      else do
+        next_mode = translate(left(remainder, 1))
+        if upper(remainder) = "AS" | upper(remainder) = "ASM" |,
+           upper(remainder) = "LL" | upper(remainder) = "LLM" then next_mode = _trace_mode_from_option(remainder)
+        if next_mode <> "ASM" & next_mode <> "LLM" &,
+           pos(next_mode, "ACEFILNOR") = 0 then return 0
+      end
     end
-    if trace_setting = "O" then interacting = 0
-    return
+    do i = 0 to index - 1
+      assembler strchar codepoint,option,i
+      if codepoint = 63 then interacting = \interacting
+      else inhibiting = \inhibiting
+    end
+    if index < option_length then trace_setting = next_mode
+    if trace_setting = "O" then do
+      interacting = 0
+      inhibiting = 0
+    end
+    return 1
 
 /**
  * Per-activation Classic DATE/TIME clause clock.
@@ -267,12 +489,53 @@ RexxDateTimeState: class
   /** Return elapsed microseconds and optionally reset the elapsed origin. */
   elapsedMicroseconds: method = .int
     arg reset = .boolean
+    return elapsedAt(clause_utc_microseconds,reset)
+
+  /** Use a nested invocation's frozen sample with the shared elapsed origin. */
+  elapsedAt: method = .int
+    arg now = .int, reset = .boolean
     elapsed = .int
     if \elapsed_started then do
-      elapsed_start_microseconds = clause_utc_microseconds
+      elapsed_start_microseconds = now
       elapsed_started = 1
       return 0
     end
-    elapsed = clause_utc_microseconds - elapsed_start_microseconds
-    if reset then elapsed_start_microseconds = clause_utc_microseconds
+    elapsed = now - elapsed_start_microseconds
+    if reset then elapsed_start_microseconds = now
     return elapsed
+
+/** Immutable dynamic condition target. It retains source definition/provenance,
+ * never a live destination owner, executable pointer or group plan. Internal
+ * children bind this same definition to their own current invocation owner.
+ */
+RexxClassicHandlerDefinition: class
+  handler_kind = .string
+  handler_name = .string
+  handler_entry = .int
+  handler_fingerprint = .string
+  handler_generation = .int
+  handler_source = .string
+  handler_line = .int
+  *: factory
+    arg kind = .string, name = .string, entry = .int, fingerprint = .string, generation = .int, source = .string, line = .int
+    handler_kind = kind; handler_name = name; handler_entry = entry
+    handler_fingerprint = fingerprint; handler_generation = generation
+    handler_source = source; handler_line = line
+    if (kind <> 'SIGNAL' & kind <> 'CALL') | name = '' | entry < -1 | fingerprint = '' | generation < 1 | line < 0 then assembler signal "INVALID_ARGUMENTS","Invalid Classic dynamic handler definition"
+    return
+  valid: method = .boolean
+    return (handler_kind = 'SIGNAL' | handler_kind = 'CALL') & handler_name <> '' & handler_entry >= -1 & handler_fingerprint <> '' & handler_generation > 0 & handler_line >= 0
+  kind: method = .string
+    return handler_kind
+  name: method = .string
+    return handler_name
+  entry: method = .int
+    return handler_entry
+  fingerprint: method = .string
+    return handler_fingerprint
+  generation: method = .int
+    return handler_generation
+  source: method = .string
+    return handler_source
+  line: method = .int
+    return handler_line

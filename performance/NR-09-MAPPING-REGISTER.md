@@ -6,13 +6,42 @@ Release refresh shows no regression; production-batch commit pending**
 Recorded: 2026-07-18
 Updated: 2026-07-20
 
-Source ledger: `performance/evidence/2026-07-17-nr-09-sequence-ledger-poc/retained-rxvm/sequence-ledger.csv`
+Source ledger: [`performance/evidence/2026-07-17-nr-09-sequence-ledger-poc/retained-rxvm/sequence-ledger.csv`](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-17-nr-09-sequence-ledger-poc/retained-rxvm/sequence-ledger.csv)
 
 This register resolves all 76 selected stable identities from the retained
 RXSEQ decision view. Counts are bounded observations from revision-labelled
 N=2/3/4 windows. Windows overlap, so counts must not be added to estimate a
 dispatch reduction. Exact current-image occurrences and operands must be
 re-mined before instruction forms are frozen.
+
+## PERF-ISA-01 — typed attribute-access direction
+
+**Implemented and qualified for scoped local delivery; revised focused Release
+verdict accepted.** `igetattr1`, `fgetattr1`, `sgetattr1` use
+`destination,index,object`; `isetattr1`, `fsetattr1`, `ssetattr1` use
+`object,index,source`. The eighteen forms accept integer register/literal
+indexes and typed register/literal SET sources. Existing opcode 406 execution
+is preserved; seventeen forms append at 665–681 without reusing reserved slots.
+Strict one-based bounds raise `OUT_OF_RANGE` before writes; access never grows
+or creates a LINK. Index/source capture precedes destination mutation,
+including object/index equality and linked child aliases.
+
+I/F transfer only that typed component. S transfer owns bytes/metrics, resets
+the private lookup cache and replaces only UTF-valid/count and normalization
+certificates, preserving object initialization and unrelated facets/status.
+The shared attribute descriptor separates root count/index dependencies from
+selected-child component/flag access. Unresolved native/Level L accesses retain
+conservative observation/invalidation; coarse whole-value cleanup can lose
+precision. Native compiler final-result placement avoids a redundant typed
+transfer without changing VALUE snapshots. Independent controls and the
+accepted focused comparison qualify this bounded direction, not general
+throughput/memory readiness. The full hand family has L0 coverage; the bounded
+typed-child control passes L0/L1/L2 at unchanged defaults, while the large
+full-family L1 request can exhaust its default work allowance. The
+[receiver and VALUE contract](../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+owns evaluation, capture and live-storage semantics. These instruction
+contracts do not select a separate Level L performance programme; the
+[native plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns that strategy.
 
 ## Approved corrected production disposition
 
@@ -179,7 +208,7 @@ refresh, supported Apple ASan with no sanitizer diagnostic, an isolated
 and library. Apple ASan does not support leak detection on this host. The QA
 also added the three retained fused call forms to native cold signal-window
 restore. Evidence is under
-`performance/evidence/2026-07-18-nr-09-large-instruction-batch-first-release-verdict/qa-closeout/`
+[`performance/evidence/2026-07-18-nr-09-large-instruction-batch-first-release-verdict/qa-closeout/`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-18-nr-09-large-instruction-batch-first-release-verdict/qa-closeout)
 and `finalrun01/`.
 
 

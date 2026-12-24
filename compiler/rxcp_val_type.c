@@ -552,7 +552,7 @@ static void copy_value_type(RXCP_UNUSED Context *context, ASTNode *dest, ASTNode
     ast_copy_target_reference_type_from_value(dest, src);
 }
 
-static int same_value_type(ASTNode *left, ASTNode *right) {
+static int same_value_type(Context *context, ASTNode *left, ASTNode *right) {
     size_t i;
 
     if (left->value_type != right->value_type || left->value_dims != right->value_dims) return 0;
@@ -569,7 +569,7 @@ static int same_value_type(ASTNode *left, ASTNode *right) {
     }
 
     if (left->value_type == TP_REFERENCE) {
-        return rxcp_same_reference_value_type(left, right);
+        return rxcp_same_reference_value_type(context, left, right);
     }
 
     return 1;
@@ -1280,6 +1280,9 @@ static int resolve_factory_call_as_qualified_function(Context *context, ASTNode 
     func_sym = sym_rvfc(context->ast, node);
     if (!func_sym || func_sym->symbol_type != FUNCTION_SYMBOL) {
         func_sym = sym_imfn(context, node);
+        if (func_sym && func_sym->symbol_type == FUNCTION_SYMBOL && func_sym->type == TP_UNKNOWN) {
+            validate_imported_callable_symbol(context, func_sym);
+        }
     }
 
     if (!func_sym || func_sym->symbol_type != FUNCTION_SYMBOL) return 0;
@@ -1529,24 +1532,21 @@ walker_result set_node_types_walker(walker_direction direction,
                         dummy.node_string = (char*)cname;
                         dummy.node_string_length = strlen(cname);
                         class_sym = sym_rvfc(context->ast, &dummy);
+                        /* Load an unimported receiver contract as soon as the receiver's class
+                         * name is known; sym_imcls defers local/forward declarations. Gating
+                         * this on !context->changed_flags serialized on-demand class imports to
+                         * one class every two fixpoint passes (#746). */
+                        if (!class_sym || class_sym->symbol_type != CLASS_SYMBOL) {
+                            if (ensure_class_imported(context, cname, strlen(cname))) {
+                                class_sym = sym_rvfc(context->ast, &dummy);
+                            }
+                        }
                         if (class_sym && class_sym->symbol_type == CLASS_SYMBOL) {
                             dispatch_class_sym = class_sym;
                             method_sym = sym_lrsv(dispatch_class_sym->defines_scope, node);
                             if ((!method_sym || method_sym->symbol_type != FUNCTION_SYMBOL) &&
                                 !sym_is_interface_symbol(dispatch_class_sym)) {
                                 method_sym = resolve_class_interface_default_method(context, dispatch_class_sym, node);
-                            }
-                        } else if (!context->changed_flags || context->is_final_pass) {
-                            if (ensure_class_imported(context, cname, strlen(cname))) {
-                                class_sym = sym_rvfc(context->ast, &dummy);
-                                if (class_sym && class_sym->symbol_type == CLASS_SYMBOL) {
-                                    dispatch_class_sym = class_sym;
-                                    method_sym = sym_lrsv(dispatch_class_sym->defines_scope, node);
-                                    if ((!method_sym || method_sym->symbol_type != FUNCTION_SYMBOL) &&
-                                        !sym_is_interface_symbol(dispatch_class_sym)) {
-                                        method_sym = resolve_class_interface_default_method(context, dispatch_class_sym, node);
-                                    }
-                                }
                             }
                         }
 
@@ -2323,7 +2323,7 @@ walker_result type_safety_walker(walker_direction direction,
                     child1->value_type != TP_REFERENCE ||
                     child2->value_type != TP_REFERENCE) {
                     mknd_err(node, "REFSAME_REQUIRES_REFERENCES");
-                } else if (!rxcp_same_reference_value_type(child1, child2)) {
+                } else if (!rxcp_same_reference_value_type(context, child1, child2)) {
                     mknd_err(node, "REFERENCE_TYPE_MISMATCH");
                 }
                 break;
@@ -2916,7 +2916,7 @@ walker_result type_safety_walker(walker_direction direction,
                         if (n->value_type != TP_UNKNOWN) {
                             if (!first_typed_leave) {
                                 first_typed_leave = n;
-                            } else if (!same_value_type(first_typed_leave, n)) {
+                            } else if (!same_value_type(context, first_typed_leave, n)) {
                                 mknd_err(n, "TYPE_MISMATCH");
                             }
                         }
@@ -3068,6 +3068,42 @@ walker_result type_safety_walker(walker_direction direction,
 
 /* Fix up types for function arguments and OP_ARG_VALUE nodes
  * Needs to be done after the procedure arguments have been processed */
+static int levelc_external_call_signature_matches(ASTNode *call) {
+    ASTNode *definition;
+    ASTNode *formals;
+    ASTNode *formal;
+    ASTNode *type;
+    char *name;
+    int matches;
+    int i;
+
+    if (!call || call->value_type == TP_UNKNOWN ||
+        !call->symbolNode || !call->symbolNode->symbol ||
+        sym_nond(call->symbolNode->symbol) == 0) return 0;
+    definition = NULL;
+    for (i = 0; i < sym_nond(call->symbolNode->symbol); i++) {
+        ASTNode *candidate = sym_trnd(call->symbolNode->symbol, i)->node;
+        if (candidate && candidate->node_type == PROCEDURE) {
+            definition = candidate;
+            break;
+        }
+    }
+    formals = definition ? ast_chld(definition, ARGS, 0) : NULL;
+    formal = formals ? formals->child : NULL;
+    type = formal ? ast_type_child(formal) : NULL;
+    if (call->value_type != TP_VOID || !formal || formal->sibling ||
+        formal->is_opt_arg || !formal->child ||
+        formal->child->node_type != VAR_TARGET ||
+        !type || type->node_type != CLASS || !type->node_string) return 0;
+    name = rxcp_normalize_source_symbol_name(type->node_string,
+                                               type->node_string_length, 1, 1);
+    if (!name) return 0;
+    matches = strcmp(name, "rexxactivationarguments") == 0 ||
+              strcmp(name, "rexxactivation.rexxactivationarguments") == 0;
+    free(name);
+    return matches;
+}
+
 walker_result func_type_safety_walker(walker_direction direction,
                                              ASTNode* node,
                                              void *payload) {
@@ -3115,9 +3151,13 @@ walker_result func_type_safety_walker(walker_direction direction,
                         }
                         /* Its not an error for the first NOVAL argument */
                         if (arg_num > 1 || n1->node_type != NOVAL) {
-                            char *arg_text = rxcp_diag_int_string(arg_num);
-                            mknd_err1(n1, "UNEXPECTED_ARGUMENT", "position", arg_text);
-                            free(arg_text);
+                            if (node->is_levelc_external_call) {
+                                mknd_err(n1, "LEVELC_CALL_SIGNATURE");
+                            } else {
+                                char *arg_text = rxcp_diag_int_string(arg_num);
+                                mknd_err1(n1, "UNEXPECTED_ARGUMENT", "position", arg_text);
+                                free(arg_text);
+                            }
                         }
                         else if (n1->node_type == NOVAL) {
                             /* Prune the unwanted NOVAL - the parser grammar just added it */
@@ -3137,9 +3177,13 @@ walker_result func_type_safety_walker(walker_direction direction,
                         if (n1->node_type == NOVAL) {
                             if (n1->sibling) {
                                 /* If n1 is not the last argument then it can't be NOVAL */
-                                char *arg_text = rxcp_diag_int_string(arg_num);
-                                mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text, "name", "...");
-                                free(arg_text);
+                                if (node->is_levelc_external_call) {
+                                    mknd_err(n1, "LEVELC_CALL_SIGNATURE");
+                                } else {
+                                    char *arg_text = rxcp_diag_int_string(arg_num);
+                                    mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text, "name", "...");
+                                    free(arg_text);
+                                }
                             }
                             else {
                                 /* Prune the unwanted NOVAL - the parser grammar just added it */
@@ -3170,10 +3214,14 @@ walker_result func_type_safety_walker(walker_direction direction,
                         if (n1->node_type == NOVAL) {
                             ast_svtn(n1, n2);
                             if (!n1->is_opt_arg) {
-                                char *arg_text = rxcp_diag_int_string(arg_num);
-                                mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text,
-                                          "name", required_argument_name(n2));
-                                free(arg_text);
+                                if (node->is_levelc_external_call) {
+                                    mknd_err(n1, "LEVELC_CALL_SIGNATURE");
+                                } else {
+                                    char *arg_text = rxcp_diag_int_string(arg_num);
+                                    mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text,
+                                              "name", required_argument_name(n2));
+                                    free(arg_text);
+                                }
                             }
                         } else {
                             ast_sttn(n1, n2);
@@ -3213,13 +3261,22 @@ walker_result func_type_safety_walker(walker_direction direction,
                         n1->is_ref_arg = n2->is_ref_arg;
                         n1->is_const_arg = n2->is_const_arg;
                         if (!n1->is_opt_arg) {
-                            char *arg_text = rxcp_diag_int_string(arg_num);
-                            mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text,
-                                      "name", required_argument_name(n2));
-                            free(arg_text);
+                            if (node->is_levelc_external_call) {
+                                mknd_err(n1, "LEVELC_CALL_SIGNATURE");
+                            } else {
+                                char *arg_text = rxcp_diag_int_string(arg_num);
+                                mknd_err2(n1, "ARGUMENT_REQUIRED", "position", arg_text,
+                                          "name", required_argument_name(n2));
+                                free(arg_text);
+                            }
                         }
                         n2 = n2->sibling;
                     }
+                }
+                if (node->is_levelc_external_call && context->is_final_pass &&
+                    !levelc_external_call_signature_matches(node) &&
+                    !ast_hase(node)) {
+                    mknd_err(node, "LEVELC_CALL_SIGNATURE");
                 }
                 break;
 
@@ -3231,6 +3288,11 @@ walker_result func_type_safety_walker(walker_direction direction,
             case SIGNAL_HANDLER:
             case SIGNAL_NAMES:
             case SIGNAL_NAME:
+            case FRAME_LABEL:
+            case TRACE_CLAUSE:
+            case FRAME_BRANCH:
+            case FRAME_HANDLER_ON:
+            case FRAME_HANDLER_OFF:
             case PROCEDURE:
             case EXPOSED:
             case SAY:

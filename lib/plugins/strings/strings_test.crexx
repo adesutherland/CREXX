@@ -2,6 +2,7 @@
 options levelb
 
 namespace rxfnsb expose trim
+import strings
 
 trim: procedure = .string
       arg instr = .string, option = "B", schar= " "
@@ -78,3 +79,11 @@ trim: procedure = .string
                     end
                  end
               return retstr
+
+main: procedure = .int
+  if trim('  a b   ') <> 'a b' then return 1
+  if ltrim('--abc--','L','-') <> 'abc--' then return 2
+  if xwords('first second third',' ') <> 3 then return 3
+  if xword('a,b,c',2,',') <> 'b' then return 4
+  say 'STRING_PLUGIN_OK'
+  return 0

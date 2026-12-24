@@ -1,0 +1,71 @@
+/* Maintained LP1 ABI control: one private global and one private child. */
+.globals=1
+init() .locals=0 .expose=prepared.init
+  .meta "prepared.init"="b" ".void" init() ""
+  load g0,40
+  ret
+leaf() .locals=1 .expose=prepared.leaf
+  .meta "prepared.leaf"="b" ".int" leaf() "x=.int"
+  .meta "prepared.leaf"=".inline" "LP1;prepared=lp_leaf;arity=1;result=1"
+  /* Metadata alone observes g0; leaf has no executable global operand. */
+  .meta "prepared.provider.observation"="g" ".int" g0
+  .traceevent "V" 4 "R" "I" "i" 1 0 0 0 "prepared.provider.observation" ""
+  copy r0,a1
+  iadd r0,r0,1
+  ret r0
+lp_leaf() .locals=1
+  .meta "prepared.provider.observation"="g" ".int" g0
+  .traceevent "V" 4 "R" "I" "i" 1 0 0 0 "prepared.provider.observation" ""
+  copy r0,a1
+  iadd r0,r0,1
+  copy a0,r0
+  ret
+global() .locals=2 .expose=prepared.global
+  .meta "prepared.global"="b" ".int" global() "x=.int"
+  .meta "prepared.global"=".inline" "LP1;prepared=lp_global;arity=1;result=1"
+  copy r0,a1
+  iadd r1,g0,r0
+  ret r1
+lp_global() .locals=2
+  copy r0,a1
+  iadd r1,g0,r0
+  copy a0,r1
+  ret
+middle() .locals=2 .expose=prepared.middle
+  .meta "prepared.middle"="b" ".int" middle() "x=.int"
+  .meta "prepared.middle"=".inline" "LP1;prepared=lp_middle;arity=1;result=1"
+  copy r0,a1
+  call1 r1,private(),r0
+  ret r1
+lp_middle() .locals=2
+  copy r0,a1
+  call1 r1,private(),r0
+  copy a0,r1
+  ret
+private() .locals=2
+  .meta "prepared.private"="b" ".int" private() "x=.int"
+  .meta "prepared.private"=".inline" "LP1;prepared=lp_private;arity=1;result=1"
+  copy r0,a1
+  iadd r1,g0,r0
+  ret r1
+lp_private() .locals=2
+  copy r0,a1
+  iadd r1,g0,r0
+  copy a0,r1
+  ret
+zero() .locals=1 .expose=prepared.zero
+  .meta "prepared.zero"="b" ".int" zero() ""
+  .meta "prepared.zero"=".inline" "LP1;prepared=lp_zero;arity=0;result=1"
+  /* This observation has neither an executable G operand nor META_REG. */
+  .traceevent "V" 4 "R" "I" "i" 1 0 0 0 "prepared.provider.traceonly" ""
+  load r0,7
+  ret r0
+lp_zero() .locals=1
+  .traceevent "V" 4 "R" "I" "i" 1 0 0 0 "prepared.provider.traceonly" ""
+  load r0,7
+  copy a0,r0
+  ret
+future() .locals=0 .expose=prepared.future
+  .meta "prepared.future"="b" ".int" future() ""
+  .meta "prepared.future"=".inline" "LP2;future-convention"
+  ret 91

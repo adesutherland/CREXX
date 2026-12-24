@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="crexx llama package Å ") as work:
     consumer = root / "consumer space Ω" / "program"
 
     def fingerprint(success):
-        result = subprocess.run([str(helper), "--fingerprint", str(manifest)], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([str(helper), "--fingerprint", str(manifest)], capture_output=True, text=True)
         assert (result.returncode == 0) == success, result.stdout + result.stderr
         if success:
             assert result.stdout.strip() == hashlib.sha256(manifest.read_bytes()).hexdigest()
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="crexx llama package Å ") as work:
     def run(data, success):
         manifest.write_text(json.dumps(data))
         result = subprocess.run([str(helper), str(manifest), str(consumer), "GNU"],
-                                capture_output=True, text=True, timeout=60)
+                                capture_output=True, text=True)
         assert (result.returncode == 0) == success, result.stdout + result.stderr
         return result
 

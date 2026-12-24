@@ -113,6 +113,7 @@ All walkers within this loop are **Idempotent**. Under debug mode `-d3`, the com
 
 13. **Type Inference (`set_node_types_walker`)**: 
     *   Propagates types through the tree. Handles first-assignment inference.
+    *   **On-Demand Contract Loading**: When a `MEMBER_CALL` receiver already has a resolved `TP_OBJECT` class name (or a `FACTORY_CALL` / `CLASS` references an external contract or qualified callable) that is not yet present in `context->ast`, `ensure_class_imported` / `sym_imfn` loads the contract immediately without waiting for `changed_flags == 0`, and populates the imported contract's member, factory, and formal parameter `Symbol` types in the same pass. Negative `MEMBER_CALL` fallbacks (`DOT-AS-INDEX` and `METHOD_NOT_FOUND`) remain deferred until `!context->changed_flags || context->is_final_pass`.
     *   *Idempotency*: Skips nodes that already have a resolved type. 
 
 13.1 **ToString Rewrite (`tostring_rewrite_walker`)**:
@@ -204,7 +205,16 @@ The AST/Symbol validator (`rxcp_validate_ast_and_symbols`) asserts these rules i
 
 ### 3. Class Imports
 *   Classes are imported as **Stubs**. The compiler parses the imported file, extracts the class signature (methods, factories), and injects a stub definition into the `master_context`'s AST.
-*   **On-Demand Import**: Currently, class stubs are only imported if the class name is **explicitly referenced** in the source code (e.g., via a factory call `.ClassName()` or a typed variable definition). Merely having a function return an object of that class does **not** automatically trigger the class stub import, which may lead to unresolved method calls at the call site.
+*   **On-demand import** resolves both explicitly named classes and inferred
+    receiver types. A class stub supplies member and formal parameter types
+    immediately, including when validation discovers it late.
+*   **Shadowing and imported definitions**. `validate_symbol_in_scope` checks
+    definitions authored in the consumer for shadowing. Looking up a standalone
+    function for a method declared in an imported class can attach unrelated
+    inline dependencies after the last type pass. The resulting incomplete
+    parameter types conflict with the provider's declarations at link time.
+    `inferred_member_import_chain_contract` checks that only the requested
+    method is used when its name also identifies a free function.
 *   **Import Precedence**: When multiple importable artifacts share the same module stem, the scanner prefers `.rexx` over `.rxas`, and `.rxas` over `.rxbin`. The compiler also skips generated side-products for the module currently being compiled so stale build artifacts cannot shadow the active source file.
 *   **Metadata Type Identity**: Imported callable metadata may spell the same
     nominal class as source-qualified `.namespace..class` or internal

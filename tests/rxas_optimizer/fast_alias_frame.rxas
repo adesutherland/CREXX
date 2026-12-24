@@ -1,0 +1,55 @@
+/* Physical-alias oracle: original frames8/10, fresh r10, delta3, final
+ * frames11/13. Every authored R is below8. G/A operands are encoded relative
+ * to the last ten-local header: through first_entry, authored g0 reads a1 and
+ * authored a1 reads a3. Its caller supplies ARG and7 there; second_entry uses
+ * real g0 and a1=8. Common-delta growth must preserve both interpretations.
+ * Independent finite results: ARG:7:value and G:8:value. */
+.globals=1
+main() .locals=10
+    load g0,"G"
+    load r0,3
+    load r1,"ARG"
+    load r2,0
+    load r3,7
+    call r5,first_entry(),r0
+    seq r9,r5,"ARG:7:value"
+    brf alias_frame_failed,r9
+    say r5
+    load r0,1
+    load r1,8
+    call r5,second_entry(),r0
+    seq r9,r5,"G:8:value"
+    brf alias_frame_failed,r9
+    say r5
+    ret 0
+alias_frame_failed:
+    say "FAIL: alias frame or G/A rebasing"
+    ret 1
+
+first_entry() .locals=8
+
+second_entry() .locals=10
+    null r0
+    load r1,0
+    load r2,"value"
+    load r7,0
+alias_key_loop:
+    brt alias_key_done,r7
+    iadd r1,r1,1
+    itos r1
+    concat r5,"Key.",r1
+    .traceevent "C" 4 "R" "S" "r" 5 1 1 0 "seed-key" ""
+    stemset r0,r5,r2
+    load r5,"temporary-reused"
+    concat r3,"Key.",r1
+    .traceevent "C" 4 "R" "S" "r" 3 2 2 0 "repeated-key" ""
+    stemget r4,r0,r3
+    load r7,1
+    br alias_key_loop
+alias_key_done:
+    itos a1
+    concat r6,g0,":"
+    concat r6,r6,a1
+    concat r6,r6,":"
+    concat r6,r6,r4
+    ret r6

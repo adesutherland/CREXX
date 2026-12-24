@@ -1,0 +1,921 @@
+/* cREXX License (MIT). Shared Level-G command/PCL binder.
+ *
+ * Level L supplies the common command syntax. This module accepts only the
+ * operand text and a caller-owned PCL. It returns structured PDL records;
+ * command-specific names and defaults do not occur in this parser.
+ */
+options levelg
+import rxfnsb
+import lllanguage
+import llsource
+import command_syntax
+
+namespace command_parser expose parse describe show_help render_help render_commands get list range subfields
+
+/* Public help presentation shared by all command frontends.  The parser owns
+ * the PCL vocabulary, so callers do not need to duplicate its formatting. */
+show_help: procedure = .void
+  arg title = .string, pcl = .string[]
+  rendered = render_help(title,pcl,'','')
+  do i = 1 to rendered[0]
+    say rendered[i]
+  end
+  return
+
+/* Render the structured PCL description for a terminal caller.  `section`
+ * may be FUNCTION, SYNTAX or OPERANDS.  An optional operand name limits the
+ * OPERANDS section after the complete PCL has been analysed, so REQUIRES
+ * relationships are still visible in filtered help. */
+render_help: procedure = .string[]
+  arg title = .string, pcl = .string[], section = .string, wanted = .string
+  result = .string[]
+  section = upper(strip(section))
+  wanted = upper(strip(wanted))
+  description = ''
+  syntax = title
+  operands = .string[]
+  rules = .string[]
+  described = describe(pcl)
+  do i = 1 to described[0]
+    if left(described[i],20) = 'description|command|' then do
+      parse var described[i] 'description|' description_kind '|' description_name '|' description
+    end
+  end
+
+  do i = 1 to pcl[0]
+    line = pcl[i]
+    if left(line,20) = 'description|command|' then do
+      parse var line 'description|' description_kind '|' description_name '|' description
+      iterate
+    end
+    if left(line,9) = 'position|' then do
+      parse var line 'position|' name '|' required '|' default
+      syntax = syntax || ' ' || help_optional(name,required)
+      call arrayappend operands, name || '|position|' || required || '|' || default
+      iterate
+    end
+    if left(line,8) = 'keyword|' then do
+      parse var line 'keyword|' name '|' required '|' default
+      if default = '' & right(line,1) = '|' then default = '__EMPTY_DEFAULT__'
+      syntax = syntax || ' ' || help_optional(name || '(value)',required)
+      call arrayappend operands, name || '|keyword|' || required || '|' || default
+      iterate
+    end
+    if left(line,5) = 'flag|' then do
+      parse var line 'flag|' name
+      syntax = syntax || ' [' || name || ']'
+      call arrayappend operands, name || '|flag|0|'
+      iterate
+    end
+    if left(line,5) = 'list|' then do
+      parse var line 'list|' name
+      syntax = syntax || ' [' || name || '(item,...)]'
+      call arrayappend operands, name || '|list|0|'
+      iterate
+    end
+    if left(line,6) = 'range|' then do
+      parse var line 'range|' name
+      syntax = syntax || ' [' || name || '(first:last)]'
+      call arrayappend operands, name || '|range|0|'
+      iterate
+    end
+    if left(line,9) = 'subfield|' then do
+      parse var line 'subfield|' name
+      syntax = syntax || ' [' || help_subsyntax(name,pcl) || ']'
+      call arrayappend operands, name || '|subfield|0|'
+      iterate
+    end
+  end
+
+  do i = 1 to pcl[0]
+    line = pcl[i]
+    if left(line,5) = 'help|' then do
+      parse var line 'help|' kind '|' name '|' text
+      if upper(kind) = 'COMMAND' then iterate
+      if wanted <> '' & upper(name) <> wanted then iterate
+      if wanted = '' | upper(name) = wanted then call arrayappend rules, text
+    end
+  end
+
+  if section = '' | section = 'FUNCTION' then do
+    call arrayappend result,'FUNCTION'
+    if right(description,1) = '.' then call arrayappend result,'  ' || description
+    else call arrayappend result,'  ' || description || '.'
+  end
+  if section = '' | section = 'SYNTAX' then do
+    call arrayappend result,'SYNTAX'
+    wrapped = help_wrap(syntax)
+    do i = 1 to wrapped[0]
+      call arrayappend result,'  ' || wrapped[i]
+    end
+  end
+  if section = '' | section = 'OPERANDS' then do
+    call arrayappend result,'OPERANDS'
+    do i = 1 to operands[0]
+      parse var operands[i] name '|' kind '|' required '|' default
+      if wanted = '' | upper(name) = wanted then do
+        lines = help_operand_lines(name,kind,required,default,pcl)
+        do j = 1 to lines[0]
+          call arrayappend result,lines[j]
+        end
+        call arrayappend result,''
+      end
+    end
+  end
+  if section <> '' & section <> 'FUNCTION' & section <> 'SYNTAX' & section <> 'OPERANDS' then do
+    result = .string[]
+    call arrayappend result,'error=unknown help section ' || section
+  end
+  return result
+
+help_optional: procedure = .string
+  arg text = .string, required = .string
+  if required = '1' then return text
+  return '[' || text || ']'
+
+help_operand_lines: procedure = .string[]
+  arg name = .string, kind = .string, required = .string, default = .string, pcl = .string[]
+  result = .string[]
+  if kind = 'position' then title = name
+  else if kind = 'keyword' then title = name || '(value)'
+  else if kind = 'flag' then title = name
+  else if kind = 'list' then title = name || '(item,...)'
+  else if kind = 'range' then title = name || '(first:last)'
+  else title = help_subsyntax(name,pcl)
+  call arrayappend result,'  ' || title
+  detail = ''
+  do i = 1 to pcl[0]
+    if left(pcl[i],20) = 'help|command|' then iterate
+    if left(pcl[i],5) = 'help|' then do
+      parse var pcl[i] 'help|' help_kind '|' help_name '|' text
+      if upper(help_name) = upper(name) then detail = detail || text || '. '
+    end
+    if left(pcl[i],6) = 'alias|' then do
+      parse var pcl[i] 'alias|' canonical '|' alias_name
+      if upper(canonical) = upper(name) then detail = detail || 'Alias: ' || alias_name || '. '
+    end
+    if left(pcl[i],7) = 'abbrev|' then do
+      parse var pcl[i] 'abbrev|' canonical '|' minimum
+      if upper(canonical) = upper(name) then detail = detail || 'May be abbreviated to a unique prefix of at least ' || minimum || ' characters. '
+    end
+    if left(pcl[i],8) = 'integer|' then do
+      parse var pcl[i] 'integer|' canonical
+      if upper(canonical) = upper(name) then detail = detail || 'Must be an integer. '
+    end
+    if left(pcl[i],7) = 'digits|' then do
+      parse var pcl[i] 'digits|' canonical
+      if upper(canonical) = upper(name) & pos('Eight or more decimal digits',detail) = 0 then detail = detail || 'Must contain only decimal digits. '
+    end
+    if left(pcl[i],7) = 'minlen|' then do
+      parse var pcl[i] 'minlen|' canonical '|' minimum
+      if upper(canonical) = upper(name) & pos('Eight or more decimal digits',detail) = 0 then detail = detail || 'Enter at least ' || minimum || ' characters. '
+    end
+    if left(pcl[i],9) = 'requires|' then do
+      parse var pcl[i] 'requires|' required_when '|' required_name
+      if upper(required_name) = upper(name) then detail = detail || 'Required when ' || required_when || ' is specified. '
+    end
+  end
+  if required = '1' then detail = detail || 'Required. '
+  if required <> '1' & default = '__EMPTY_DEFAULT__' then detail = detail || 'Default: empty string. '
+  else if required <> '1' & default <> '' then detail = detail || 'Default: ' || default || '. '
+  if kind = 'subfield' then do
+    sub_required = 1
+    do i = 1 to pcl[0]
+      if left(pcl[i],12) = 'subposition|' then do
+        parse var pcl[i] 'subposition|' parent '|' child '|' child_required
+        if upper(parent) = upper(name) & child_required = '0' then sub_required = 0
+      end
+      if left(pcl[i],11) = 'subkeyword|' then do
+        parse var pcl[i] 'subkeyword|' parent '|' child '|' child_required
+        if upper(parent) = upper(name) & child_required = '0' then sub_required = 0
+      end
+    end
+    if sub_required = 1 then detail = detail || 'Both operands are required. '
+  end
+  if detail <> '' then call arrayappend result,'      ' || strip(detail)
+  return result
+
+help_operand: procedure = .string
+  arg name = .string, kind = .string, required = .string, default = .string, pcl = .string[]
+  result = name
+  if required = '1' then result = result || ' Required.'
+  if required <> '1' & default = '__EMPTY_DEFAULT__' then result = result || ' Default: empty string.'
+  if required <> '1' & default <> '' & default <> '__EMPTY_DEFAULT__' then result = result || ' Default: ' || default || '.'
+  do i = 1 to pcl[0]
+    if left(pcl[i],5) = 'help|' then do
+      parse var pcl[i] 'help|' help_kind '|' help_name '|' text
+      if upper(help_name) = upper(name) then result = result || ' ' || text
+    end
+    if left(pcl[i],6) = 'alias|' then do
+      parse var pcl[i] 'alias|' canonical '|' alias_name
+      if upper(canonical) = upper(name) then result = result || ' Alias: ' || alias_name || '.'
+    end
+    if left(pcl[i],7) = 'abbrev|' then do
+      parse var pcl[i] 'abbrev|' canonical '|' minimum
+      if upper(canonical) = upper(name) then result = result || ' May be abbreviated to a unique prefix of at least ' || minimum || ' characters.'
+    end
+    if left(pcl[i],8) = 'integer|' then do
+      parse var pcl[i] 'integer|' canonical
+      if upper(canonical) = upper(name) then result = result || ' Must be an integer.'
+    end
+    if left(pcl[i],7) = 'digits|' then do
+      parse var pcl[i] 'digits|' canonical
+      if upper(canonical) = upper(name) & pos('Eight or more decimal digits',result) = 0 then result = result || ' Must contain only decimal digits.'
+    end
+    if left(pcl[i],7) = 'minlen|' then do
+      parse var pcl[i] 'minlen|' canonical '|' minimum
+      if upper(canonical) = upper(name) & pos('Eight or more decimal digits',result) = 0 then result = result || ' Enter at least ' || minimum || ' characters.'
+    end
+    if left(pcl[i],9) = 'requires|' then do
+      parse var pcl[i] 'requires|' required_when '|' required_name
+      if upper(required_name) = upper(name) then result = result || ' Required when ' || required_when || ' is specified.'
+    end
+  end
+  return result
+
+help_subsyntax: procedure = .string
+  arg name = .string, pcl = .string[]
+  result = name || '('
+  first = 1
+  do i = 1 to pcl[0]
+    if left(pcl[i],12) = 'subposition|' then do
+      parse var pcl[i] 'subposition|' parent '|' child '|' required
+      if upper(parent) <> upper(name) then iterate
+      if first = 0 then result = result || ','
+      result = result || child
+      first = 0
+    end
+    if left(pcl[i],11) = 'subkeyword|' then do
+      parse var pcl[i] 'subkeyword|' parent '|' child '|' required
+      if upper(parent) <> upper(name) then iterate
+      if first = 0 then result = result || ','
+      result = result || child || '(value)'
+      first = 0
+    end
+  end
+  return result || ')'
+
+help_wrap: procedure = .string[]
+  arg text = .string
+  result = .string[]
+  current = ''
+  do i = 1 to words(text)
+    token = word(text,i)
+    if current = '' then current = token
+    else if length(current) + length(token) + 1 > 76 then do
+      call arrayappend result,current
+      current = '             ' || token
+    end
+    else current = current || ' ' || token
+  end
+  if current <> '' then call arrayappend result,current
+  return result
+
+/* Render the flat registry used by the Level-G dispatcher.  Registry records
+ * have the form command|PATH|short description. */
+render_commands: procedure = .string[]
+  arg registry = .string[]
+  result = .string[]
+  call arrayappend result,'THE COMMANDS ARE:'
+  do i = 1 to registry[0]
+    if left(registry[i],8) <> 'command|' then iterate
+    parse var registry[i] 'command|' path '|' text
+    call arrayappend result,path || ' - ' || text
+  end
+  return result
+
+parse: procedure = .string[]
+  arg operand_text = .string, pcl = .string[]
+  result = .string[]
+  command_name = ''
+  position_count = 0
+  keyword_count = 0
+  position_names = .string[]
+  position_required = .int[]
+  position_defaults = .string[]
+  position_has_default = .int[]
+  keyword_names = .string[]
+  keyword_kinds = .string[]
+  keyword_required = .int[]
+  keyword_abbrev_min = .int[]
+  keyword_defaults = .string[]
+  keyword_has_default = .int[]
+  requires_count = 0
+  requires_left = .string[]
+  requires_right = .string[]
+  value_rule_count = 0
+  value_rule_kind = .string[]
+  value_rule_name = .string[]
+  value_rule_limit = .int[]
+  subfield_count = 0
+  subfield_outer = .string[]
+  subposition_total = 0
+  subposition_outer = .string[]
+  subposition_names = .string[]
+  subposition_required = .int[]
+  subkeyword_total = 0
+  subkeyword_outer = .string[]
+  subkeyword_names = .string[]
+  subkeyword_required = .int[]
+  subkeyword_defaults = .string[]
+  subkeyword_has_default = .int[]
+  abbrev_count = 0
+  abbrev_names = .string[]
+  abbrev_limits = .int[]
+  alias_count = 0
+  alias_names = .string[]
+  alias_targets = .string[]
+
+  do i = 1 to pcl[0]
+    record = pcl[i]
+    parse var record kind '|' field1 '|' field2 '|' field3 '|' field4
+    select
+      when kind = 'command' then command_name = upper(strip(field1))
+      when kind = 'position' then do
+        position_count = position_count + 1
+        position_names[position_count] = strip(field1)
+        position_required[position_count] = field2 as .int
+        position_defaults[position_count] = field3
+        position_has_default[position_count] = countstr('|',record) >= 3
+      end
+      when kind = 'keyword' then do
+        keyword_count = keyword_count + 1
+        keyword_names[keyword_count] = upper(strip(field1))
+        keyword_kinds[keyword_count] = 'scalar'
+        keyword_required[keyword_count] = field2 as .int
+        keyword_abbrev_min[keyword_count] = 0
+        keyword_defaults[keyword_count] = field3
+        keyword_has_default[keyword_count] = countstr('|',record) >= 3
+      end
+      when kind = 'flag' | kind = 'list' | kind = 'range' | kind = 'subfield' then do
+        keyword_count = keyword_count + 1
+        keyword_names[keyword_count] = upper(strip(field1))
+        keyword_kinds[keyword_count] = kind
+        keyword_required[keyword_count] = 0
+        keyword_abbrev_min[keyword_count] = 0
+        keyword_defaults[keyword_count] = ''
+        keyword_has_default[keyword_count] = 0
+      end
+      when kind = 'subposition' then do
+        if find_word(upper(strip(field1)),subfield_outer,subfield_count) = 0 then do
+          subfield_count = subfield_count + 1
+          subfield_outer[subfield_count] = upper(strip(field1))
+        end
+        subposition_total = subposition_total + 1
+        subposition_outer[subposition_total] = upper(strip(field1))
+        subposition_names[subposition_total] = strip(field2)
+        subposition_required[subposition_total] = field3 as .int
+      end
+      when kind = 'subkeyword' then do
+        if find_word(upper(strip(field1)),subfield_outer,subfield_count) = 0 then do
+          subfield_count = subfield_count + 1
+          subfield_outer[subfield_count] = upper(strip(field1))
+        end
+        subkeyword_total = subkeyword_total + 1
+        subkeyword_outer[subkeyword_total] = upper(strip(field1))
+        subkeyword_names[subkeyword_total] = upper(strip(field2))
+        subkeyword_required[subkeyword_total] = field3 as .int
+        subkeyword_defaults[subkeyword_total] = ''
+        subkeyword_has_default[subkeyword_total] = 0
+        if countstr('|',record) >= 4 then do
+          subkeyword_defaults[subkeyword_total] = field4
+          subkeyword_has_default[subkeyword_total] = 1
+        end
+      end
+      when kind = 'help' then nop
+      when kind = 'abbrev' then do
+        abbrev_count = abbrev_count + 1
+        abbrev_names[abbrev_count] = upper(strip(field1))
+        abbrev_limits[abbrev_count] = field2 as .int
+      end
+      when kind = 'alias' then do
+        alias_count = alias_count + 1
+        alias_targets[alias_count] = upper(strip(field1))
+        alias_names[alias_count] = upper(strip(field2))
+      end
+      when kind = 'requires' then do
+        requires_count = requires_count + 1
+        requires_left[requires_count] = strip(field1)
+        requires_right[requires_count] = strip(field2)
+      end
+      when kind = 'integer' | kind = 'digits' then do
+        value_rule_count = value_rule_count + 1
+        value_rule_kind[value_rule_count] = kind
+        value_rule_name[value_rule_count] = strip(field1)
+        value_rule_limit[value_rule_count] = 0
+      end
+      when kind = 'minlen' then do
+        value_rule_count = value_rule_count + 1
+        value_rule_kind[value_rule_count] = kind
+        value_rule_name[value_rule_count] = strip(field1)
+        value_rule_limit[value_rule_count] = field2 as .int
+      end
+      otherwise return error_pdl('invalid PCL record: ' || record)
+    end
+  end
+  if command_name = '' then return error_pdl('PCL has no command record')
+
+  do i = 1 to requires_count
+    if find_operand(requires_left[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || requires_left[i] || ' in requires')
+    if find_operand(requires_right[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || requires_right[i] || ' in requires')
+  end
+  do i = 1 to value_rule_count
+    if find_operand(value_rule_name[i],position_names,position_count,keyword_names,keyword_count) = 0 then return error_pdl('PCL error for ' || command_name || ': unknown operand ' || value_rule_name[i] || ' in ' || value_rule_kind[i])
+    if value_rule_kind[i] = 'minlen' & value_rule_limit[i] < 0 then return error_pdl('PCL error for ' || command_name || ': invalid minlen for ' || value_rule_name[i])
+  end
+  do i = 1 to subfield_count
+    if find_kind(subfield_outer[i],keyword_names,keyword_kinds,keyword_count,'subfield') = 0 then return error_pdl('PCL error for ' || command_name || ': unknown subfield ' || subfield_outer[i])
+  end
+  do i = 1 to abbrev_count
+    key_index = find_word(abbrev_names[i],keyword_names,keyword_count)
+    if key_index = 0 then return error_pdl('PCL error for ' || command_name || ': abbreviation references unknown keyword ' || abbrev_names[i])
+    if abbrev_limits[i] < 1 | abbrev_limits[i] > length(abbrev_names[i]) then return error_pdl('PCL error for ' || command_name || ': invalid abbreviation length for ' || abbrev_names[i])
+    if keyword_abbrev_min[key_index] <> 0 then return error_pdl('PCL error for ' || command_name || ': duplicate abbreviation for ' || abbrev_names[i])
+    keyword_abbrev_min[key_index] = abbrev_limits[i]
+  end
+  do i = 1 to alias_count
+    key_index = find_word(alias_targets[i],keyword_names,keyword_count)
+    if key_index = 0 then return error_pdl('PCL error for ' || command_name || ': alias references unknown keyword ' || alias_targets[i])
+    if alias_names[i] = '' then return error_pdl('PCL error for ' || command_name || ': empty alias for ' || alias_targets[i])
+    if find_word(alias_names[i],keyword_names,keyword_count) <> 0 then return error_pdl('PCL error for ' || command_name || ': alias collides with keyword ' || alias_names[i])
+    do j = 1 to i - 1
+      if alias_names[j] = alias_names[i] then return error_pdl('PCL error for ' || command_name || ': duplicate alias ' || alias_names[i])
+    end
+  end
+
+  source = operand_text as .binary
+  language = command_syntax..language()
+  request = .lllanguage..request(language,source)
+  status = request.parse()
+  if status <> 0 then return error_pdl(llsource..diagnostic(source,request.offset(),'COMMAND_PARSE',request.error()))
+  tree = request.ast()
+  if tree.error() <> '' then return error_pdl('COMMAND_TREE: ' || tree.error())
+  command = tree.root()
+  if command.kind() <> 'Command' then return error_pdl('COMMAND_TREE: expected Command root')
+
+  name = upper(strip(command.text('name')))
+  expected_words = words(command_name)
+  if name <> word(command_name,1) then return error_pdl('PCL expects ' || command_name || ' but received ' || name)
+  do i = 2 to expected_words
+    if i - 1 > command.count('arguments') then return error_pdl('missing subcommand ' || word(command_name,i))
+    prefix = upper(strip(command.child('arguments',i - 1).sourcetext()))
+    if prefix <> upper(word(command_name,i)) then return error_pdl('PCL expects subcommand ' || word(command_name,i) || ' but received ' || prefix)
+  end
+
+  values = .string[]
+  assigned = .int[]
+  do i = 1 to position_count
+    values[i] = ''
+    if position_has_default[i] <> 0 then values[i] = position_defaults[i]
+    assigned[i] = 0
+  end
+  keyword_values = .string[]
+  keyword_seen = .int[]
+  list_counts = .int[]
+  list_value_total = 0
+  list_values = .string[]
+  range_lowers = .string[]
+  range_uppers = .string[]
+  structured_values = .string[]
+  do i = 1 to keyword_count
+    keyword_values[i] = ''
+    if keyword_has_default[i] <> 0 then keyword_values[i] = keyword_defaults[i]
+    keyword_seen[i] = 0
+    list_counts[i] = 0
+  end
+
+  position = 0
+  do i = expected_words to command.count('arguments')
+    argument_node = command.child('arguments',i)
+    argument = strip(argument_node.sourcetext())
+    if argument_node.kind() = 'Group' then do
+      key = upper(strip(argument_node.text('name')))
+      resolution = resolve_keyword(key,keyword_names,keyword_abbrev_min,keyword_count,alias_names,alias_targets,alias_count)
+      if left(resolution,5) = 'error' then return error_pdl(substr(resolution,7) || ' for ' || name)
+      key_index = resolution as .int
+      if keyword_seen[key_index] <> 0 then return error_pdl('duplicate keyword ' || keyword_names[key_index])
+      keyword_seen[key_index] = 1
+      group_count = argument_node.count('items')
+      group_kind = keyword_kinds[key_index]
+      if group_kind = 'scalar' then do
+        if group_count <> 1 | argument_node.child('items',1).kind() = 'Group' | argument_node.child('items',1).kind() = 'Range' then return error_pdl(key || ' expects one value')
+        keyword_values[key_index] = command_value(argument_node.child('items',1).sourcetext())
+      end
+      else if group_kind = 'list' then do
+        if group_count < 1 then return error_pdl(key || ' expects one or more values')
+        do j = 1 to group_count
+          if argument_node.child('items',j).kind() = 'Group' | argument_node.child('items',j).kind() = 'Range' then return error_pdl(key || ' expects list values')
+          list_counts[key_index] = list_counts[key_index] + 1
+          list_value_total = list_value_total + 1
+          list_values[list_value_total] = keyword_names[key_index] || '|' || list_counts[key_index] || '|' || command_value(argument_node.child('items',j).sourcetext())
+        end
+      end
+      else if group_kind = 'range' then do
+        if group_count <> 1 | argument_node.child('items',1).kind() <> 'Range' then return error_pdl(key || ' expects lower:upper')
+        range_lowers[key_index] = command_value(argument_node.child('items',1).child('low').sourcetext())
+        range_uppers[key_index] = command_value(argument_node.child('items',1).child('high').sourcetext())
+      end
+      else if group_kind = 'subfield' then do
+        nested = bind_subfield(argument_node,key,pcl)
+        if nested[1] <> 'status=ok' then return nested
+        do j = 2 to nested[0]
+          call arrayappend structured_values,nested[j]
+        end
+      end
+      else if group_kind = 'flag' then return error_pdl(key || ' is a flag and takes no value')
+      else return error_pdl(key || ' does not accept a parenthesised value')
+    end
+    else do
+    equals_at = pos('=',argument)
+    if argument_node.kind() = 'Keyword' | equals_at > 0 then do
+      key = upper(strip(left(argument,equals_at - 1)))
+      resolution = resolve_keyword(key,keyword_names,keyword_abbrev_min,keyword_count,alias_names,alias_targets,alias_count)
+      if left(resolution,5) = 'error' then return error_pdl(substr(resolution,7) || ' for ' || name)
+      key_index = resolution as .int
+       if keyword_seen[key_index] <> 0 then return error_pdl('duplicate keyword ' || keyword_names[key_index])
+      keyword_seen[key_index] = 1
+      if equals_at = 0 then return error_pdl('missing value for keyword ' || key)
+      if keyword_kinds[key_index] = 'flag' then return error_pdl(key || ' is a flag and takes no value')
+      keyword_values[key_index] = command_value(substr(argument,equals_at + 1))
+    end
+    else do
+      bare_key = upper(strip(argument))
+      required_next = position + 1
+      if required_next <= position_count & position_required[required_next] <> 0 & assigned[required_next] = 0 then do
+        position = required_next
+        assigned[position] = 1
+        values[position] = command_value(argument)
+      end
+      else do
+        resolution = resolve_keyword(bare_key,keyword_names,keyword_abbrev_min,keyword_count,alias_names,alias_targets,alias_count)
+        flag_index = 0
+        if left(resolution,5) <> 'error' then flag_index = resolution as .int
+        if flag_index <> 0 then do
+          if keyword_kinds[flag_index] = 'flag' then do
+            if keyword_seen[flag_index] <> 0 then return error_pdl('duplicate flag ' || keyword_names[flag_index])
+            keyword_seen[flag_index] = 1
+            keyword_values[flag_index] = 'true'
+          end
+          else return error_pdl('missing value for keyword ' || bare_key)
+        end
+        else if left(resolution,5) = 'error' then return error_pdl(substr(resolution,7) || ' for ' || name)
+        else do
+          position = position + 1
+          if position > position_count then return error_pdl('Unexpected operand ' || argument || ' for ' || name)
+          assigned[position] = 1
+          values[position] = command_value(argument)
+        end
+      end
+    end
+    end
+  end
+
+  do i = 1 to position_count
+    if position_required[i] <> 0 & assigned[i] = 0 then return error_pdl('missing required operand ' || position_names[i] || ' for ' || name)
+  end
+  do i = 1 to keyword_count
+    if keyword_required[i] <> 0 & keyword_seen[i] = 0 then return error_pdl('missing required operand ' || keyword_names[i] || ' for ' || name)
+  end
+
+  call arrayappend result,'status=ok'
+  call arrayappend result,'command=' || command_name
+  do i = 1 to position_count
+    if assigned[i] <> 0 then state = 'supplied'
+    else if position_has_default[i] <> 0 then state = 'defaulted'
+    else state = 'absent'
+    call arrayappend result,'operand|' || position_names[i] || '|' || values[i] || '|' || state
+  end
+  do i = 1 to keyword_count
+    if keyword_seen[i] <> 0 then state = 'supplied'
+    else if keyword_has_default[i] <> 0 then state = 'defaulted'
+    else state = 'absent'
+    call arrayappend result,'keyword|' || keyword_names[i] || '|' || keyword_values[i] || '|' || state
+    if keyword_kinds[i] = 'list' & keyword_seen[i] <> 0 then do
+      do j = 1 to list_value_total
+        parse var list_values[j] list_name '|' list_index '|' list_value
+        if list_name = keyword_names[i] then call arrayappend result,'list|' || keyword_names[i] || '|' || list_index || '|' || list_value || '|supplied'
+      end
+    end
+    if keyword_kinds[i] = 'range' & keyword_seen[i] <> 0 then do
+      call arrayappend result,'range|' || keyword_names[i] || '|lower|' || range_lowers[i] || '|supplied'
+      call arrayappend result,'range|' || keyword_names[i] || '|upper|' || range_uppers[i] || '|supplied'
+    end
+  end
+  do i = 1 to structured_values[0]
+    call arrayappend result,structured_values[i]
+  end
+
+  do i = 1 to requires_count
+    if pdl_supplied(result,requires_left[i]) <> 0 & pdl_supplied(result,requires_right[i]) = 0 then return error_pdl(command_name || ': ' || requires_left[i] || ' requires ' || requires_right[i])
+  end
+  do i = 1 to value_rule_count
+    state = pdl_status(result,value_rule_name[i])
+    if state = 'absent' then iterate
+    value = pdl_value(result,value_rule_name[i])
+    if value_rule_kind[i] = 'integer' & datatype(value,'W') = 0 then return error_pdl(command_name || ': ' || value_rule_name[i] || ' requires integer')
+    if value_rule_kind[i] = 'digits' & (value = '' | verify(value,'0123456789') <> 0) then return error_pdl(command_name || ': ' || value_rule_name[i] || ' requires digits')
+    if value_rule_kind[i] = 'minlen' & length(value) < value_rule_limit[i] then return error_pdl(command_name || ': ' || value_rule_name[i] || ' requires minimum length ' || value_rule_limit[i])
+  end
+  return result
+
+describe: procedure = .string[]
+  arg pcl = .string[]
+  result = .string[]
+  do i = 1 to pcl[0]
+    record = pcl[i]
+    parse var record kind '|' field1 '|' field2 '|' field3 '|' field4
+    select
+      when kind = 'command' then call arrayappend result,'help|command|' || field1 || '|' || field2
+      when kind = 'position' then do
+        default_text = 'absent'
+        if countstr('|',record) >= 3 then default_text = field3
+        if default_text = '' then default_text = '<empty>'
+        requirement = 'optional'
+        if field2 as .int <> 0 then do
+          requirement = 'required'
+          default_text = '-'
+        end
+        call arrayappend result,'help|position|' || field1 || '|' || requirement || '|' || default_text || '|' || field4
+      end
+      when kind = 'keyword' then do
+        default_text = 'absent'
+        if countstr('|',record) >= 3 then default_text = field3
+        if default_text = '' then default_text = '<empty>'
+        requirement = 'optional'
+        if field2 as .int <> 0 then do
+          requirement = 'required'
+          default_text = '-'
+        end
+        call arrayappend result,'help|keyword|' || field1 || '|' || requirement || '|' || default_text || '|' || field4
+      end
+      when kind = 'flag' | kind = 'list' | kind = 'range' | kind = 'subfield' then call arrayappend result,'help|keyword|' || field1 || '|optional|shape=' || kind
+      when kind = 'subposition' then call arrayappend result,'help|subfield|' || field1 || '|' || field2 || '|required=' || field3
+      when kind = 'subkeyword' then do
+        requirement = 'optional'
+        if field3 as .int <> 0 then requirement = 'required'
+        call arrayappend result,'help|subfield|' || field1 || '|' || field2 || '|' || requirement
+      end
+      when kind = 'abbrev' then call arrayappend result,'help|abbrev|' || field1 || '|minimum=' || field2
+      when kind = 'alias' then call arrayappend result,'help|alias|' || field1 || '|' || field2
+      when kind = 'help' then call arrayappend result,'description|' || field1 || '|' || field2 || '|' || field3
+      when kind = 'requires' then call arrayappend result,'help|requires|' || field1 || '|' || field2
+      when kind = 'integer' | kind = 'digits' then call arrayappend result,'help|rule|' || kind || '|' || field1
+      when kind = 'minlen' then call arrayappend result,'help|rule|minlen|' || field1 || '|' || field2
+      otherwise call arrayappend result,'help|error|invalid PCL record|' || record
+    end
+  end
+  return result
+
+/* Return one canonical scalar/flag entry without exposing PDL delimiters. */
+get: procedure = .string[]
+  arg pdl = .string[], wanted = .string
+  result = .string[]
+  wanted = upper(strip(wanted))
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3
+    if (kind = 'operand' | kind = 'keyword') & upper(strip(field1)) = wanted then do
+      call arrayappend result,'name=' || field1
+      call arrayappend result,'value=' || field2
+      call arrayappend result,'status=' || field3
+      return result
+    end
+  end
+  call arrayappend result,'name=' || wanted
+  call arrayappend result,'value='
+  call arrayappend result,'status=absent'
+  return result
+
+/* Return list items as index/value/status records. */
+list: procedure = .string[]
+  arg pdl = .string[], wanted = .string
+  result = .string[]
+  wanted = upper(strip(wanted))
+  count = 0
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3 '|' field4
+    if kind = 'list' & upper(strip(field1)) = wanted then do
+      count = count + 1
+      call arrayappend result,'item|' || field2 || '|' || field3 || '|' || field4
+    end
+  end
+  call arrayappend result,'count=' || count
+  if count = 0 then call arrayappend result,'status=absent'
+  else call arrayappend result,'status=supplied'
+  return result
+
+/* Return lower and upper range endpoints without exposing PDL delimiters. */
+range: procedure = .string[]
+  arg pdl = .string[], wanted = .string
+  result = .string[]
+  wanted = upper(strip(wanted))
+  lower = ''
+  upper_value = ''
+  lower_status = 'absent'
+  upper_status = 'absent'
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3 '|' field4
+    if kind = 'range' & upper(strip(field1)) = wanted then do
+      if field2 = 'lower' then do; lower = field3; lower_status = field4; end
+      if field2 = 'upper' then do; upper_value = field3; upper_status = field4; end
+    end
+  end
+  call arrayappend result,'lower=' || lower
+  call arrayappend result,'lower_status=' || lower_status
+  call arrayappend result,'upper=' || upper_value
+  call arrayappend result,'upper_status=' || upper_status
+  if lower_status = 'absent' & upper_status = 'absent' then call arrayappend result,'status=absent'
+  else call arrayappend result,'status=supplied'
+  return result
+
+/* Return all nested subfield entries belonging to one top-level operand. */
+subfields: procedure = .string[]
+  arg pdl = .string[], wanted = .string
+  result = .string[]
+  wanted = upper(strip(wanted))
+  count = 0
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3 '|' field4
+    if kind = 'subfield' & upper(strip(field1)) = wanted then do
+      count = count + 1
+      call arrayappend result,'field|' || field2 || '|' || field3 || '|' || field4
+    end
+  end
+  call arrayappend result,'count=' || count
+  if count = 0 then call arrayappend result,'status=absent'
+  else call arrayappend result,'status=supplied'
+  return result
+
+error_pdl: procedure = .string[]
+  arg message = .string
+  result = .string[]
+  call arrayappend result,'status=error'
+  call arrayappend result,'error=' || message
+  return result
+
+find_word: procedure = .int
+  arg wanted = .string, names = .string[], count = .int
+  do i = 1 to count
+    if names[i] = wanted then return i
+  end
+  return 0
+
+resolve_keyword: procedure = .string
+  arg supplied = .string, names = .string[], abbrev_min = .int[], count = .int, aliases = .string[], alias_targets = .string[], alias_count = .int
+  supplied = upper(strip(supplied))
+  do i = 1 to count
+    if names[i] = supplied then return i
+  end
+  do i = 1 to alias_count
+    if aliases[i] = supplied then return find_word(alias_targets[i],names,count)
+  end
+  matches = 0
+  first = 0
+  do i = 1 to count
+    if abbrev_min[i] <> 0 & length(supplied) >= abbrev_min[i] & length(supplied) <= length(names[i]) & left(names[i],length(supplied)) = supplied then do
+      matches = matches + 1
+      if first = 0 then first = i
+    end
+  end
+  if matches = 1 then return first
+  if matches = 0 then return 'error|unknown keyword ' || supplied
+  message = 'error|ambiguous keyword ' || supplied || ': ' || names[first]
+  do i = 1 to count
+    if i <> first & abbrev_min[i] <> 0 & length(supplied) >= abbrev_min[i] & length(supplied) <= length(names[i]) & left(names[i],length(supplied)) = supplied then message = message || ', ' || names[i]
+  end
+  return message
+
+find_kind: procedure = .int
+  arg wanted = .string, names = .string[], kinds = .string[], count = .int, wanted_kind = .string
+  wanted = upper(strip(wanted))
+  do i = 1 to count
+    if names[i] = wanted & kinds[i] = wanted_kind then return i
+  end
+  return 0
+
+bind_subfield: procedure = .string[]
+  arg group = .llast..node, outer = .string, pcl = .string[]
+  result = .string[]
+  position_count = 0
+  position_names = .string[]
+  position_required = .int[]
+  keyword_count = 0
+  keyword_names = .string[]
+  keyword_required = .int[]
+  keyword_defaults = .string[]
+  keyword_has_default = .int[]
+  do i = 1 to pcl[0]
+    parse var pcl[i] kind '|' field1 '|' field2 '|' field3 '|' field4
+    if upper(strip(field1)) <> upper(strip(outer)) then iterate
+    if kind = 'subposition' then do
+      position_count = position_count + 1
+      position_names[position_count] = strip(field2)
+      position_required[position_count] = field3 as .int
+    end
+    if kind = 'subkeyword' then do
+      keyword_count = keyword_count + 1
+      keyword_names[keyword_count] = upper(strip(field2))
+      keyword_required[keyword_count] = field3 as .int
+      keyword_defaults[keyword_count] = ''
+      keyword_has_default[keyword_count] = 0
+      if countstr('|',pcl[i]) >= 4 then do
+        keyword_defaults[keyword_count] = field4
+        keyword_has_default[keyword_count] = 1
+      end
+    end
+  end
+  if position_count = 0 & keyword_count = 0 then return error_pdl(outer || ': no subfield definition')
+  values = .string[]
+  assigned = .int[]
+  keyword_values = .string[]
+  keyword_seen = .int[]
+  do i = 1 to position_count
+    values[i] = ''
+    assigned[i] = 0
+  end
+  do i = 1 to keyword_count
+    keyword_values[i] = keyword_defaults[i]
+    keyword_seen[i] = 0
+  end
+  position = 0
+  do i = 1 to group.count('items')
+    item = group.child('items',i)
+    if item.kind() = 'Group' then do
+      key = upper(strip(item.text('name')))
+      key_index = find_word(key,keyword_names,keyword_count)
+      if key_index = 0 then return error_pdl(outer || ': unknown keyword ' || key)
+      if keyword_seen[key_index] <> 0 then return error_pdl(outer || ': duplicate keyword ' || key)
+      if item.count('items') <> 1 | item.child('items',1).kind() = 'Group' | item.child('items',1).kind() = 'Range' then return error_pdl(outer || ': ' || key || ' expects one value')
+      keyword_seen[key_index] = 1
+      keyword_values[key_index] = command_value(item.child('items',1).sourcetext())
+    end
+    else do
+      if item.kind() = 'Range' then return error_pdl(outer || ': positional value cannot be a range')
+      position = position + 1
+      if position > position_count then return error_pdl(outer || ': too many positional values')
+      assigned[position] = 1
+      values[position] = command_value(item.sourcetext())
+    end
+  end
+  do i = 1 to position_count
+    if position_required[i] <> 0 & assigned[i] = 0 then return error_pdl(outer || ': missing required operand ' || position_names[i])
+  end
+  do i = 1 to keyword_count
+    if keyword_required[i] <> 0 & keyword_seen[i] = 0 then return error_pdl(outer || ': missing required operand ' || keyword_names[i])
+  end
+  call arrayappend result,'status=ok'
+  do i = 1 to position_count
+    if assigned[i] <> 0 then state = 'supplied'
+    else state = 'absent'
+    call arrayappend result,'subfield|' || outer || '|' || position_names[i] || '|' || values[i] || '|' || state
+  end
+  do i = 1 to keyword_count
+    if keyword_seen[i] <> 0 then state = 'supplied'
+    else if keyword_has_default[i] <> 0 then state = 'defaulted'
+    else state = 'absent'
+    call arrayappend result,'subfield|' || outer || '|' || keyword_names[i] || '|' || keyword_values[i] || '|' || state
+  end
+  return result
+
+find_operand: procedure = .int
+  arg wanted = .string, positions = .string[], position_count = .int, keywords = .string[], keyword_count = .int
+  wanted = upper(strip(wanted))
+  do i = 1 to position_count
+    if upper(strip(positions[i])) = wanted then return 1
+  end
+  do i = 1 to keyword_count
+    if upper(strip(keywords[i])) = wanted then return 1
+  end
+  return 0
+
+pdl_supplied: procedure = .int
+  arg pdl = .string[], wanted = .string
+  wanted = upper(strip(wanted))
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3
+    if (kind = 'operand' | kind = 'keyword') & upper(strip(field1)) = wanted & field3 = 'supplied' then return 1
+  end
+  return 0
+
+pdl_status: procedure = .string
+  arg pdl = .string[], wanted = .string
+  wanted = upper(strip(wanted))
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3
+    if (kind = 'operand' | kind = 'keyword') & upper(strip(field1)) = wanted then return field3
+  end
+  return 'absent'
+
+pdl_value: procedure = .string
+  arg pdl = .string[], wanted = .string
+  wanted = upper(strip(wanted))
+  do i = 1 to pdl[0]
+    parse var pdl[i] kind '|' field1 '|' field2 '|' field3
+    if (kind = 'operand' | kind = 'keyword') & upper(strip(field1)) = wanted then return field2
+  end
+  return ''
+
+command_value: procedure = .string
+  arg value = .string
+  value = strip(value)
+  if length(value) >= 2 & left(value,1) = '"' & right(value,1) = '"' then return substr(value,2,length(value) - 2)
+  return value

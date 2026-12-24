@@ -1,0 +1,16 @@
+diagram 1 composite-structure
+// Purpose: Trace the checkout request and receipt inside a self-check station.
+// Audience: Kiosk designer
+// Question: Which whole contains the reader and the printer?
+// Question: Which part accepts the scanned code?
+// Question: Which part sends the receipt to the printer?
+// How do the internal parts of the self-check station connect?
+structure station Self-check station
+part ui 0 0 station ui : KioskPanel
+part scanner 0 138 station reader : BarcodeReader
+part control 332 0 station flow : CheckoutController
+part printer 332 138 station printer : ReceiptPrinter
+
+connector checkout ui east control west request
+connector scan scanner north ui south scanned code
+connector receipt control south printer north receipt

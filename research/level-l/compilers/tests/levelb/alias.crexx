@@ -1,0 +1,11 @@
+options levelb
+main: procedure = .int
+  a = 7
+  say both(a,a)
+  say a
+  return 0
+both: procedure = .int
+  arg expose x = .int, expose y = .int
+  x = x + 3
+  y = y + 4
+  return x

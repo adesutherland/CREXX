@@ -1,0 +1,22 @@
+diagram 1 activity
+// Purpose: Explain what happens at checkout when borrowing is allowed or restricted.
+// Audience: Library desk supervisor
+// Question: What action precedes the eligibility decision?
+// Question: Which action follows the restricted branch?
+// Question: Where do the two alternatives rejoin?
+// Put each control node in a grid cell. Annotate the decision's outgoing flows.
+initial start 0 0
+action scan 0 1 Scan membership card
+decision eligible 0 2
+action issue 0 3 Issue the copy
+action explain 1 2 Explain borrowing limits
+merge finish 0 4
+final end 0 5
+flow begin start scan
+flow read-card scan eligible
+flow can-borrow eligible issue [eligible]
+flow cannot-borrow eligible explain [restricted]
+flow issued issue finish
+flow explained explain finish
+flow complete finish end
+route explained elbow vertical

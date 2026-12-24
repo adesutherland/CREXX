@@ -1,0 +1,76 @@
+/**
+ * Registration of independently authored shapes for measured diagrams.
+ * @docType library
+ */
+options levelb
+namespace diagram_shapes expose shape shape_registry rectangle
+import diagram
+import rxfnsb
+
+/** A shape supplies a measured node, its ports and its normalized drawing. */
+shape: interface
+  /** @return name used in diagram text */
+  name: method = .string
+
+  /**
+   * @param document document being constructed
+   * @param id stable node ID
+   * @param label node label
+   * @param fill node fill color
+   * @param stroke node stroke color
+   * @return zero or the failing document operation's status
+   */
+  add_to: method = .int
+    arg document = .diagram..document, id = .string, label = .string, fill = .string, stroke = .string
+
+/** A caller-owned set of shape implementations, keyed by name. */
+shape_registry: class
+  _names = .string[]
+  _shapes = .object[]
+
+  *: factory
+    return
+
+  /** @return zero, or -1 for an uninitialized shape, invalid name or duplicate */
+  add: method = .int
+    arg implementation = .shape
+    if \initialized(implementation) then return -1
+    name = implementation.name()
+    if words(name) \= 1 | word(name, 1) \== name then return -1
+    index = _names[0] + 1
+    do entry = 1 to _names[0]
+      if _names[entry] == name then return -1
+    end
+    _names[index] = name
+    _shapes[index] = implementation as .object
+    return 0
+
+  /** @return registered implementation or an uninitialized shape */
+  find: method = .shape
+    arg name = .string
+    missing = .shape
+    do entry = 1 to _names[0]
+      if _names[entry] == name then return _shapes[entry] as .shape
+    end
+    return missing
+
+/** A lightly rounded rectangle with the standard east and west ports. */
+rectangle: class implements .shape
+  _width = .float
+  _height = .float
+
+  *: factory
+    arg width = .float, height = .float
+    _width = width
+    _height = height
+    return
+
+  name: method = .string
+    return "rectangle"
+
+  add_to: method = .int
+    arg document = .diagram..document, id = .string, label = .string, fill = .string, stroke = .string
+    status = document.add_node(id, label, _width, _height)
+    if status \= 0 then return status
+    outline = "M 0.06 0 L 0.94 0 C 0.973 0 1 0.063 1 0.14 L 1 0.86 C 1 0.937 0.973 1 0.94 1 L 0.06 1 C 0.027 1 0 0.937 0 0.86 L 0 0.14 C 0 0.063 0.027 0 0.06 0 Z"
+    return document.set_node_drawing(id, name(), outline, "", fill, stroke)

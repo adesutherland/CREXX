@@ -24,7 +24,7 @@ crexx_add_import_root(veclib_imports
 unset(_prev_target)
 foreach(_binfile ${VECBINS})
 	get_filename_component(_basename ${_binfile} NAME_WE)
-	add_custom_command(
+	crexx_add_tool_command(
 		  COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${VECLIB_IMPORT_ROOT}" -o ${_basename} ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx
 		  COMMAND $<TARGET_FILE:rxas> ${_basename}
 		  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx rxc rxas veclib_imports ${VECLIB_IMPORT_FILES}

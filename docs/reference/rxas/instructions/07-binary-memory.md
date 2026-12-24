@@ -1,16 +1,17 @@
 # Binary Memory
 
 Binary-memory instructions treat a `.binary` register or `BINARY_CONST` as
-byte-addressable memory. They are intended for structured binary data, compact
-indexes, lookup tables, parsers, and other code where copying into ordinary
-Rexx variables would dominate runtime cost.
+byte-addressable or host-item-addressable memory (`RXOP_CAP_CORE`). They are
+intended for structured binary data, compact indexes, lookup tables, packed
+numeric arrays, parsers, and low-level runtime buffers.
 
-This chapter documents the Release 1 RXAS binary surface. Offsets and lengths
-are zero-based byte counts unless an instruction explicitly says otherwise.
-Fixed-width fields use canonical little-endian storage; they do not depend on
-host struct layout, alignment, or native endian order.
+Offsets, item indexes, and lengths are zero-based unless an instruction
+explicitly says otherwise. Fixed-width `bget*` and `bset*` fields use canonical
+little-endian byte order; host-native `pget*` and `pset*` item instructions use
+the running host's native `rxinteger` / `rxfloat` layout in process-local
+buffers.
 
-## Shared Conventions
+### Shared Conventions
 
 Binary registers are mutable. Binary constants are read-only constant-pool
 values and may be written inline as `0x...` or named with `.const`:
@@ -29,22 +30,33 @@ Common operand names:
 - `rBin`: mutable binary register.
 - `rDst`: destination register.
 - `rSrc`: source register or binary constant, depending on the form.
-- `rOffset`: integer register containing a byte offset.
+- `rOffset`: integer register containing a zero-based byte offset.
+- `rIndex`: integer register containing a zero-based host-item index.
 - `rLen`: integer register containing a byte length.
 - `rValue`: integer or float register containing a field value.
 - `rCmp`: integer register used by compare instructions.
 - `bConst`: inline binary literal or binary constant alias.
 - `sConst`: inline string literal or string constant alias.
 
-Strict binary-memory instructions raise `OUT_OF_RANGE` for negative offsets,
-negative lengths, ranges outside the logical binary length, or integer values
-that cannot be represented in the requested field width. Allocation failure
-raises `FAILURE`. UTF-8 text-field reads and conversions raise `UNICODE_ERROR`
-when the source bytes are not valid UTF-8.
+`RXAS 1.0` separates low-level unchecked-by-handler primitives from trappable
+range operations:
 
-`bslice` takes an explicit start and length. Release 1 compiler lowering should
-prefer direct offset instructions such as `bcopy`, `bget*`, `bset*`, `bgets`,
-`bsets`, `bcmpb`, and `bcmps` when materializing a slice is unnecessary.
+- **Mandatory untrappable bounds panics (`RXSC_TERMINAL`)**: low-level fixed-width
+  reads and writes (`bgetu8`, `bgeti8`, `bgetu16`, `bgeti16`, `bgetu32`,
+  `bgeti32`, `bgeti64`, `bgetf32`, `bgetf64`, `bsetu8`, `bseti8`, `bsetu16`,
+  `bseti16`, `bsetu32`, `bseti32`, `bseti64`, `bsetf32`, `bsetf64`), host-native
+  packed item reads and writes (`pgeti`, `pseti`, `pgetf`, `psetf`), and `bfill`
+  terminate execution with an untrappable `OUT_OF_RANGE` bounds panic when an
+  offset, item index, or narrowed integer value is out of range (and `FAILURE`
+  on float decode/encode failure). Callers that need catchable validation before
+  low-level access can check spans upfront with `bcheckrange`.
+- **Trappable `OUT_OF_RANGE` signals (`RXSC_STATIC`)**: `bcheckrange`, `bslice`,
+  `bupdate`, `setbyte`, `bresize`, three-operand `bcopy`, `bgets`, `bsets`,
+  `bmove`, `bmemmove`, `bcmpb`, and `bcmps` raise a normal catchable
+  `OUT_OF_RANGE` signal before mutating destination state (plus `UNICODE_ERROR`
+  on invalid UTF-8 text fields and `FAILURE` on allocation failure).
+- **Tolerant byte read**: `getbyte` returns `-1` when the offset lies outside
+  the binary buffer without signaling.
 
 ## `bappend`
 
@@ -54,7 +66,7 @@ Append the binary payload of one register to the end of another register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00bb` | `bappend rDst,rRight` | Append all bytes from `rRight` to `rDst`. |
+| `0x008f` | `bappend rDst,rRight` | Append all bytes from `rRight` to `rDst`. |
 
 ### Operands And Semantics
 
@@ -91,7 +103,7 @@ operand.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0257` | `bcheckrange rBin,rOffset,rLen` | Assert that `rOffset..rOffset+rLen` is inside `rBin`. |
+| `0x0166` | `bcheckrange rBin,rOffset,rLen` | Assert that `rOffset..rOffset+rLen` is inside `rBin`. |
 
 ### Operands And Semantics
 
@@ -129,7 +141,7 @@ Clear a binary register by setting its logical byte length to zero.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0247` | `bclear rBin` | Set `rBin` to an empty binary value. |
+| `0x0156` | `bclear rBin` | Set `rBin` to an empty binary value. |
 
 ### Operands And Semantics
 
@@ -164,10 +176,10 @@ source slice into a temporary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x026f` | `bcmpb rCmp,rBin,rNeedle` | Compare a slice of `rBin` with binary register `rNeedle`. |
-| `0x0270` | `bcmpb rCmp,bConst,rNeedle` | Compare a slice of binary constant `bConst` with binary register `rNeedle`. |
-| `0x0271` | `bcmpb rCmp,rBin,bConst` | Compare a slice of `rBin` with binary constant `bConst`. |
-| `0x0272` | `bcmpb rCmp,bConst,bConst` | Compare a slice of one binary constant with another binary constant. |
+| `0x017d` | `bcmpb rCmp,rBin,rNeedle` | Compare a slice of `rBin` with binary register `rNeedle`. |
+| `0x017e` | `bcmpb rCmp,bConst,rNeedle` | Compare a slice of binary constant `bConst` with binary register `rNeedle`. |
+| `0x017f` | `bcmpb rCmp,rBin,bConst` | Compare a slice of `rBin` with binary constant `bConst`. |
+| `0x0180` | `bcmpb rCmp,bConst,bConst` | Compare a slice of one binary constant with another binary constant. |
 
 ### Operands And Semantics
 
@@ -198,81 +210,6 @@ main() .locals=2
 
 `bcmps`, `bgets`, `bcopy`.
 
-## `bineq`
-
-Compare two complete logical binary values for equality. Unlike `bcmpb`, this
-compares both lengths and all bytes and does not interpret an integer offset.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x027d` | `bineq rResult,rLeft,rRight` | Set `rResult` to one when both complete binary values are equal. |
-| `0x027e` | `bineq rResult,rLeft,bConst` | Compare a binary register with a binary constant. |
-
-### Operands And Semantics
-
-`rLeft` and `rRight` are binary registers. `bConst` is an inline binary literal
-or named binary constant. `rResult` receives integer Boolean `0` or `1`; only
-that payload changes and both inputs are unchanged.
-
-### Signals
-
-These comparisons do not resize, copy, or modify either input and do not raise
-`OUT_OF_RANGE`.
-
-### Example
-
-<!-- rxas-example name="binary-bineq" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    load r1,0x0011
-    bineq r0,r1,0x0011
-    ret
-```
-
-### Related
-
-`bcmpb`, `jumpb`, `bcopy`.
-
-## `binne`
-
-Compare two complete logical binary values for inequality.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x027f` | `binne rResult,rLeft,rRight` | Test register lengths and bytes. |
-| `0x0280` | `binne rResult,rLeft,bConst` | Compare register with binary constant. |
-
-### Operands And Semantics
-
-`rResult` receives integer Boolean `1` when lengths or any bytes differ,
-otherwise `0`. Only its integer payload changes; inputs are unchanged.
-
-### Signals
-
-This instruction does not signal or raise `OUT_OF_RANGE`.
-
-### Example
-
-<!-- rxas-example name="binary-binne" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    load r1,0x0011
-    binne r0,r1,0x0022
-    ret
-```
-
-### Related
-
-`bineq`, `bcmpb`, `jumpb`.
-
 ## `bcmps`
 
 Compare a zero-terminated UTF-8 field in binary memory with a string without
@@ -282,10 +219,10 @@ copying the source field into a temporary string register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0273` | `bcmps rCmp,rBin,rString` | Compare a binary-register text field with string register `rString`. |
-| `0x0274` | `bcmps rCmp,rBin,sConst` | Compare a binary-register text field with string constant `sConst`. |
-| `0x0275` | `bcmps rCmp,bConst,rString` | Compare a binary-constant text field with string register `rString`. |
-| `0x0276` | `bcmps rCmp,bConst,sConst` | Compare a binary-constant text field with string constant `sConst`. |
+| `0x0181` | `bcmps rCmp,rBin,rString` | Compare a binary-register text field with string register `rString`. |
+| `0x0182` | `bcmps rCmp,rBin,sConst` | Compare a binary-register text field with string constant `sConst`. |
+| `0x0183` | `bcmps rCmp,bConst,rString` | Compare a binary-constant text field with string register `rString`. |
+| `0x0184` | `bcmps rCmp,bConst,sConst` | Compare a binary-constant text field with string constant `sConst`. |
 
 ### Operands And Semantics
 
@@ -324,7 +261,7 @@ Concatenate two binary registers into a destination register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ba` | `bconcat rDst,rLeft,rRight` | Store `rLeft || rRight` as a binary value in `rDst`. |
+| `0x008e` | `bconcat rDst,rLeft,rRight` | Store `rLeft || rRight` as a binary value in `rDst`. |
 
 ### Operands And Semantics
 
@@ -360,9 +297,9 @@ a register or constant source.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0245` | `bcopy rDst,rSrc` | Copy the whole binary payload of register `rSrc` into `rDst`. |
-| `0x0259` | `bcopy rDst,rSrc,rOffset` | Copy `blen(rDst)` bytes from binary register `rSrc` at `rOffset` into `rDst`. |
-| `0x025a` | `bcopy rDst,bConst,rOffset` | Copy `blen(rDst)` bytes from binary constant `bConst` at `rOffset` into `rDst`. |
+| `0x0154` | `bcopy rDst,rSrc` | Copy the whole binary payload of register `rSrc` into `rDst`. |
+| `0x0168` | `bcopy rDst,rSrc,rOffset` | Copy `blen(rDst)` bytes from binary register `rSrc` at `rOffset` into `rDst`. |
+| `0x0169` | `bcopy rDst,bConst,rOffset` | Copy `blen(rDst)` bytes from binary constant `bConst` at `rOffset` into `rDst`. |
 
 ### Operands And Semantics
 
@@ -399,7 +336,7 @@ Fill every byte in a binary register with one byte value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0248` | `bfill rBin,rByte` | Fill the current logical byte range of `rBin` with `rByte`. |
+| `0x0157` | `bfill rBin,rByte` | Fill the current logical byte range of `rBin` with `rByte`. |
 
 ### Operands And Semantics
 
@@ -407,7 +344,8 @@ Fill every byte in a binary register with one byte value.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` when the byte value is outside `0..255`.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+when `rByte.int` is outside `0..255`.
 
 ### Example
 
@@ -434,8 +372,8 @@ Read an IEEE binary32 field and widen it into a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0264` | `bgetf32 rOut,rBin,rOffset` | Read 4 little-endian bytes from binary register `rBin`. |
-| `0x0265` | `bgetf32 rOut,bConst,rOffset` | Read 4 little-endian bytes from binary constant `bConst`. |
+| `0x0173` | `bgetf32 rOut,rBin,rOffset` | Read 4 little-endian bytes from binary register `rBin`. |
+| `0x0174` | `bgetf32 rOut,bConst,rOffset` | Read 4 little-endian bytes from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -444,7 +382,8 @@ source, offset, and other destination state are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 4-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit within the source.
 
 ### Example
 
@@ -471,8 +410,8 @@ Read an IEEE binary64 field into a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024f` | `bgetf64 rOut,rBin,rOffset` | Read 8 little-endian bytes from binary register `rBin`. |
-| `0x0261` | `bgetf64 rOut,bConst,rOffset` | Read 8 little-endian bytes from binary constant `bConst`. |
+| `0x015e` | `bgetf64 rOut,rBin,rOffset` | Read 8 little-endian bytes from binary register `rBin`. |
+| `0x0170` | `bgetf64 rOut,bConst,rOffset` | Read 8 little-endian bytes from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -481,7 +420,8 @@ are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 8-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 8-byte field does not fit within the source.
 
 ### Example
 
@@ -508,8 +448,8 @@ Read a signed 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024c` | `bgeti16 rOut,rBin,rOffset` | Read signed 16-bit field from binary register `rBin`. |
-| `0x025e` | `bgeti16 rOut,bConst,rOffset` | Read signed 16-bit field from binary constant `bConst`. |
+| `0x015b` | `bgeti16 rOut,rBin,rOffset` | Read signed 16-bit field from binary register `rBin`. |
+| `0x016d` | `bgeti16 rOut,bConst,rOffset` | Read signed 16-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -518,7 +458,8 @@ and other destination state are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 2-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 2-byte field does not fit within the source.
 
 ### Example
 
@@ -545,8 +486,8 @@ Read a signed 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024e` | `bgeti32 rOut,rBin,rOffset` | Read signed 32-bit field from binary register `rBin`. |
-| `0x0260` | `bgeti32 rOut,bConst,rOffset` | Read signed 32-bit field from binary constant `bConst`. |
+| `0x015d` | `bgeti32 rOut,rBin,rOffset` | Read signed 32-bit field from binary register `rBin`. |
+| `0x016f` | `bgeti32 rOut,bConst,rOffset` | Read signed 32-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -555,7 +496,8 @@ are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 4-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit within the source.
 
 ### Example
 
@@ -583,8 +525,8 @@ storage form for `.int`.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0262` | `bgeti64 rOut,rBin,rOffset` | Read signed 64-bit field from binary register `rBin`. |
-| `0x0263` | `bgeti64 rOut,bConst,rOffset` | Read signed 64-bit field from binary constant `bConst`. |
+| `0x0171` | `bgeti64 rOut,rBin,rOffset` | Read signed 64-bit field from binary register `rBin`. |
+| `0x0172` | `bgeti64 rOut,bConst,rOffset` | Read signed 64-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -593,7 +535,8 @@ The active VM integer type must represent the decoded value.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 8-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 8-byte field does not fit within the source.
 
 ### Example
 
@@ -620,8 +563,8 @@ Read a signed 8-bit integer field and sign-extend it into an integer register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024a` | `bgeti8 rOut,rBin,rOffset` | Read signed byte from binary register `rBin`. |
-| `0x025c` | `bgeti8 rOut,bConst,rOffset` | Read signed byte from binary constant `bConst`. |
+| `0x0159` | `bgeti8 rOut,rBin,rOffset` | Read signed byte from binary register `rBin`. |
+| `0x016b` | `bgeti8 rOut,bConst,rOffset` | Read signed byte from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -630,7 +573,8 @@ remain unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the byte offset is outside the source.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the byte offset lies outside the source.
 
 ### Example
 
@@ -657,8 +601,8 @@ Read a zero-terminated UTF-8 field from binary memory into a string register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0268` | `bgets rString,rBin,rOffset` | Read a NUL-terminated UTF-8 field from binary register `rBin`. |
-| `0x0269` | `bgets rString,bConst,rOffset` | Read a NUL-terminated UTF-8 field from binary constant `bConst`. |
+| `0x0177` | `bgets rString,rBin,rOffset` | Read a NUL-terminated UTF-8 field from binary register `rBin`. |
+| `0x0178` | `bgets rString,bConst,rOffset` | Read a NUL-terminated UTF-8 field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -697,8 +641,8 @@ Read an unsigned 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024b` | `bgetu16 rOut,rBin,rOffset` | Read unsigned 16-bit field from binary register `rBin`. |
-| `0x025d` | `bgetu16 rOut,bConst,rOffset` | Read unsigned 16-bit field from binary constant `bConst`. |
+| `0x015a` | `bgetu16 rOut,rBin,rOffset` | Read unsigned 16-bit field from binary register `rBin`. |
+| `0x016c` | `bgetu16 rOut,bConst,rOffset` | Read unsigned 16-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -707,8 +651,8 @@ sources remain unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 2-byte field does not fit or if the value cannot
-be represented in the active VM integer type.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 2-byte field does not fit within the source.
 
 ### Example
 
@@ -735,8 +679,8 @@ Read an unsigned 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x024d` | `bgetu32 rOut,rBin,rOffset` | Read unsigned 32-bit field from binary register `rBin`. |
-| `0x025f` | `bgetu32 rOut,bConst,rOffset` | Read unsigned 32-bit field from binary constant `bConst`. |
+| `0x015c` | `bgetu32 rOut,rBin,rOffset` | Read unsigned 32-bit field from binary register `rBin`. |
+| `0x016e` | `bgetu32 rOut,bConst,rOffset` | Read unsigned 32-bit field from binary constant `bConst`. |
 
 ### Operands And Semantics
 
@@ -745,8 +689,8 @@ sources remain unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 4-byte field does not fit or if the value cannot
-be represented in the active VM integer type.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit within the source.
 
 ### Example
 
@@ -773,17 +717,22 @@ Read an unsigned byte field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0249` | `bgetu8 rOut,rBin,rOffset` | Read one unsigned byte from binary register `rBin`. |
-| `0x025b` | `bgetu8 rOut,bConst,rOffset` | Read one unsigned byte from binary constant `bConst`. |
+| `0x0158` | `bgetu8 rOut,rBin,rOffset` | Read one unsigned byte from binary register `rBin`. |
+| `0x016a` | `bgetu8 rOut,bConst,rOffset` | Read one unsigned byte from binary constant `bConst`. |
 
 ### Operands And Semantics
 
 `rOffset.int` is zero-based. The byte replaces only `rOut.int`; sources remain
-unchanged.
+unchanged unless aliased with the destination's integer component. Both forms
+require `0 <= rOffset.int < source logical byte length` and enforce a mandatory
+untrappable bounds check. The offset and unsigned byte are captured before the destination write.
+All other destination components, status and reference/native ownership are
+preserved; explicit cleanup owns retirement.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the byte offset is outside the source.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if `rOffset.int` is negative or outside the source's logical byte length.
 
 ### Example
 
@@ -802,6 +751,81 @@ main() .locals=2
 
 `bsetu8`, `bgeti8`, `getbyte`.
 
+## `bineq`
+
+Compare two complete logical binary values for equality. Unlike `bcmpb`, this
+compares both lengths and all bytes and does not interpret an integer offset.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x018b` | `bineq rResult,rLeft,rRight` | Set `rResult` to one when both complete binary values are equal. |
+| `0x018c` | `bineq rResult,rLeft,bConst` | Compare a binary register with a binary constant. |
+
+### Operands And Semantics
+
+`rLeft` and `rRight` are binary registers. `bConst` is an inline binary literal
+or named binary constant. `rResult` receives integer Boolean `0` or `1`; only
+that payload changes and both inputs are unchanged.
+
+### Signals
+
+These comparisons do not resize, copy, or modify either input and do not raise
+`OUT_OF_RANGE`.
+
+### Example
+
+<!-- rxas-example name="binary-bineq" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,0x0011
+    bineq r0,r1,0x0011
+    ret
+```
+
+### Related
+
+`bcmpb`, `jumpb`, `bcopy`.
+
+## `binne`
+
+Compare two complete logical binary values for inequality.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x018d` | `binne rResult,rLeft,rRight` | Test register lengths and bytes. |
+| `0x018e` | `binne rResult,rLeft,bConst` | Compare register with binary constant. |
+
+### Operands And Semantics
+
+`rResult` receives integer Boolean `1` when lengths or any bytes differ,
+otherwise `0`. Only its integer payload changes; inputs are unchanged.
+
+### Signals
+
+This instruction does not signal or raise `OUT_OF_RANGE`.
+
+### Example
+
+<!-- rxas-example name="binary-binne" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=2
+    load r1,0x0011
+    binne r0,r1,0x0022
+    ret
+```
+
+### Related
+
+`bineq`, `bcmpb`, `jumpb`.
+
 ## `bintos`
 
 Convert the current binary bytes in a register to a string value.
@@ -810,7 +834,7 @@ Convert the current binary bytes in a register to a string value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c1` | `bintos rReg` | Validate `rReg` binary bytes as UTF-8 and copy them to the string slot. |
+| `0x0093` | `bintos rReg` | Validate `rReg` binary bytes as UTF-8 and copy them to the string slot. |
 
 ### Operands And Semantics
 
@@ -845,8 +869,8 @@ Return the logical byte length of a binary register or binary constant.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b8` | `blen rOut,rBin` | Store the logical byte length of binary register `rBin` in `rOut`. |
-| `0x0258` | `blen rOut,bConst` | Store the logical byte length of binary constant `bConst` in `rOut`. |
+| `0x008c` | `blen rOut,rBin` | Store the logical byte length of binary register `rBin` in `rOut`. |
+| `0x0167` | `blen rOut,bConst` | Store the logical byte length of binary constant `bConst` in `rOut`. |
 
 ### Operands And Semantics
 
@@ -880,7 +904,7 @@ ranges are safe.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x026e` | `bmemmove rBin,rDstOffset,rLen` | Copy `rLen` bytes within `rBin`. |
+| `0x017c` | `bmemmove rBin,rDstOffset,rLen` | Copy `rLen` bytes within `rBin`. |
 
 ### Operands And Semantics
 
@@ -919,7 +943,7 @@ destination offsets.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x026d` | `bmove rDst,rSrc,rLen` | Copy `rLen` bytes from `rSrc` to `rDst`. |
+| `0x017b` | `bmove rDst,rSrc,rLen` | Copy `rLen` bytes from `rSrc` to `rDst`. |
 
 ### Operands And Semantics
 
@@ -961,7 +985,7 @@ Resize a binary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0246` | `bresize rBin,rLen` | Set the logical byte length of `rBin` to `rLen`. |
+| `0x0155` | `bresize rBin,rLen` | Set the logical byte length of `rBin` to `rLen`. |
 
 ### Operands And Semantics
 
@@ -1000,7 +1024,7 @@ Write an IEEE binary32 field from a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0267` | `bsetf32 rBin,rOffset,rValue` | Write 4 little-endian bytes to `rBin` at `rOffset`. |
+| `0x0176` | `bsetf32 rBin,rOffset,rValue` | Write 4 little-endian bytes to `rBin` at `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1009,7 +1033,8 @@ change; source registers are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 4-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit within `rBin`.
 
 ### Example
 
@@ -1037,7 +1062,7 @@ Write an IEEE binary64 field from a VM float register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0256` | `bsetf64 rBin,rOffset,rValue` | Write 8 little-endian bytes to `rBin` at `rOffset`. |
+| `0x0165` | `bsetf64 rBin,rOffset,rValue` | Write 8 little-endian bytes to `rBin` at `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1046,7 +1071,8 @@ change; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the 8-byte field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 8-byte field does not fit within `rBin`.
 
 ### Related
 
@@ -1074,7 +1100,7 @@ Write a signed 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0253` | `bseti16 rBin,rOffset,rValue` | Write signed 16-bit field to `rBin`. |
+| `0x0162` | `bseti16 rBin,rOffset,rValue` | Write signed 16-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1083,8 +1109,9 @@ change; source registers are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the field does not fit or the value is outside the
-signed 16-bit range.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 2-byte field does not fit or `rValue.int` lies outside signed 16-bit
+range (`-32768..32767`).
 
 ### Related
 
@@ -1112,7 +1139,7 @@ Write a signed 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0255` | `bseti32 rBin,rOffset,rValue` | Write signed 32-bit field to `rBin`. |
+| `0x0164` | `bseti32 rBin,rOffset,rValue` | Write signed 32-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1121,8 +1148,9 @@ change; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the field does not fit or the value is outside the
-signed 32-bit range.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit or `rValue.int` lies outside signed 32-bit
+range.
 
 ### Related
 
@@ -1151,7 +1179,7 @@ storage form for `.int`.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0266` | `bseti64 rBin,rOffset,rValue` | Write signed 64-bit field to `rBin`. |
+| `0x0175` | `bseti64 rBin,rOffset,rValue` | Write signed 64-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1160,7 +1188,8 @@ change; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the field does not fit.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 8-byte field does not fit within `rBin`.
 
 ### Example
 
@@ -1188,7 +1217,7 @@ Write a signed 8-bit integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0251` | `bseti8 rBin,rOffset,rValue` | Write one signed byte to `rBin`. |
+| `0x0160` | `bseti8 rBin,rOffset,rValue` | Write one signed byte to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1197,8 +1226,9 @@ changes; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the byte offset is outside the destination or the
-value is outside the signed 8-bit range.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the byte offset lies outside `rBin` or `rValue.int` lies outside
+`-128..127`.
 
 ### Related
 
@@ -1226,8 +1256,8 @@ Write a string into binary memory as UTF-8 bytes followed by a zero terminator.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x026a` | `bsets rBin,rOffset,rString` | Write a string register plus NUL to `rBin`. |
-| `0x026b` | `bsets rBin,rOffset,sConst` | Write a string constant plus NUL to `rBin`. |
+| `0x0179` | `bsets rBin,rOffset,rString` | Write a string register plus NUL to `rBin`. |
+| `0x017a` | `bsets rBin,rOffset,sConst` | Write a string constant plus NUL to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1264,7 +1294,7 @@ Write an unsigned 16-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0252` | `bsetu16 rBin,rOffset,rValue` | Write unsigned 16-bit field to `rBin`. |
+| `0x0161` | `bsetu16 rBin,rOffset,rValue` | Write unsigned 16-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1273,8 +1303,8 @@ change; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the field does not fit or the value is outside
-`0..65535`.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 2-byte field does not fit or `rValue.int` lies outside `0..65535`.
 
 ### Related
 
@@ -1301,7 +1331,7 @@ Write an unsigned 32-bit little-endian integer field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0254` | `bsetu32 rBin,rOffset,rValue` | Write unsigned 32-bit field to `rBin`. |
+| `0x0163` | `bsetu32 rBin,rOffset,rValue` | Write unsigned 32-bit field to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1310,8 +1340,9 @@ change; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the field does not fit or the value is outside the
-unsigned 32-bit range.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the 4-byte field does not fit or `rValue.int` lies outside
+`0..4294967295`.
 
 ### Related
 
@@ -1338,7 +1369,7 @@ Write an unsigned byte field.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0250` | `bsetu8 rBin,rOffset,rValue` | Write one unsigned byte to `rBin`. |
+| `0x015f` | `bsetu8 rBin,rOffset,rValue` | Write one unsigned byte to `rBin`. |
 
 ### Operands And Semantics
 
@@ -1347,8 +1378,8 @@ changes; sources are unchanged.
 
 ### Signals
 
-Raises `OUT_OF_RANGE` if the byte offset is outside the destination or the
-value is outside `0..255`.
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if the byte offset lies outside `rBin` or `rValue.int` lies outside `0..255`.
 
 ### Related
 
@@ -1375,7 +1406,7 @@ Copy an explicit byte range from one binary register into another register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00be` | `bslice rDst,rSrc,rStart,rLen` | Copy bytes `[rStart,rStart+rLen)`. |
+| `0x0090` | `bslice rDst,rSrc,rStart,rLen` | Copy bytes `[rStart,rStart+rLen)`. |
 
 ### Operands And Semantics
 
@@ -1415,7 +1446,7 @@ Overlay the whole binary payload of one register into another binary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00bf` | `bupdate rDst,rOffset,rSrc` | Copy all bytes from `rSrc` into `rDst` at `rOffset`. |
+| `0x0091` | `bupdate rDst,rOffset,rSrc` | Copy all bytes from `rSrc` into `rDst` at `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1453,12 +1484,12 @@ semantics.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00a7` | `getbyte rOut,rBin,rOffset` | Store byte value or `-1` if the offset is outside `rBin`. |
+| `0x007b` | `getbyte rOut,rBin,rOffset` | Store byte value or `-1` if the offset is outside `rBin`. |
 
 ### Operands And Semantics
 
-`getbyte` has no binary-constant form. Use `bgetu8` for strict register and
-constant byte reads.
+`getbyte` has no binary-constant form. `bgetu8` provides strict register and
+constant byte reads that panic on an out-of-range offset.
 
 ### Related
 
@@ -1480,6 +1511,183 @@ main() .locals=3
     ret
 ```
 
+## `pgetf`
+
+Read a host-native `rxfloat` element by zero-based item index from a binary
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x019a` | `pgetf rOut,rBin,rIndex` | Read `rOut.float = ((rxfloat *)rBin)[rIndex.int]`. |
+
+### Operands And Semantics
+
+`rIndex.int` is a zero-based element index, addressing bytes
+`rIndex.int * sizeof(rxfloat)` through `(rIndex.int + 1) * sizeof(rxfloat) - 1`
+in `rBin` using the running host's native `rxfloat` representation. Only
+`rOut.float` changes; `rBin`, `rIndex`, and other destination components remain
+unchanged. Use `bgetf64` instead for portable little-endian wire/container data.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if `rIndex.int` is negative or the element extends past `rBin`'s logical byte
+length.
+
+### Example
+
+<!-- rxas-example name="binary-pgetf" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=4
+    load r0,0x
+    load r1,16
+    bresize r0,r1
+    load r2,1
+    load r3,3.5
+    psetf r0,r2,r3
+    pgetf r1,r0,r2
+    ret
+```
+
+### Related
+
+`psetf`, `pgeti`, `pseti`, `bgetf64`.
+
+## `pgeti`
+
+Read a host-native `rxinteger` element by zero-based item index from a binary
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0198` | `pgeti rOut,rBin,rIndex` | Read `rOut.int = ((rxinteger *)rBin)[rIndex.int]`. |
+
+### Operands And Semantics
+
+`rIndex.int` is a zero-based element index, addressing bytes
+`rIndex.int * sizeof(rxinteger)` through
+`(rIndex.int + 1) * sizeof(rxinteger) - 1` in `rBin` using the running host's
+native 64-bit `rxinteger` representation. Only `rOut.int` changes; `rBin`,
+`rIndex`, and other destination components remain unchanged. Use `bgeti64`
+instead for portable little-endian wire/container data.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if `rIndex.int` is negative or the element extends past `rBin`'s logical byte
+length.
+
+### Example
+
+<!-- rxas-example name="binary-pgeti" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=4
+    load r0,0x
+    load r1,16
+    bresize r0,r1
+    load r2,1
+    load r3,99
+    pseti r0,r2,r3
+    pgeti r1,r0,r2
+    ret
+```
+
+### Related
+
+`pseti`, `pgetf`, `psetf`, `bgeti64`.
+
+## `psetf`
+
+Write a host-native `rxfloat` element by zero-based item index into a binary
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x019b` | `psetf rBin,rIndex,rValue` | Write `((rxfloat *)rBin)[rIndex.int] = rValue.float`. |
+
+### Operands And Semantics
+
+`rIndex.int` is a zero-based element index and `rValue.float` supplies the float
+value. `psetf` overwrites `sizeof(rxfloat)` bytes at
+`rIndex.int * sizeof(rxfloat)` using host-native `rxfloat` layout without
+resizing `rBin`. Source registers are unchanged.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if `rIndex.int` is negative or the element extends past `rBin`'s logical byte
+length.
+
+### Example
+
+<!-- rxas-example name="binary-psetf" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r0,0x0000000000000000
+    load r1,0
+    load r2,2.25
+    psetf r0,r1,r2
+    ret
+```
+
+### Related
+
+`pgetf`, `pseti`, `pgeti`, `bsetf64`.
+
+## `pseti`
+
+Write a host-native `rxinteger` element by zero-based item index into a binary
+register.
+
+### Forms
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0199` | `pseti rBin,rIndex,rValue` | Write `((rxinteger *)rBin)[rIndex.int] = rValue.int`. |
+
+### Operands And Semantics
+
+`rIndex.int` is a zero-based element index and `rValue.int` supplies the 64-bit
+integer value. `pseti` overwrites `sizeof(rxinteger)` bytes at
+`rIndex.int * sizeof(rxinteger)` using host-native `rxinteger` layout without
+resizing `rBin`. Source registers are unchanged.
+
+### Signals
+
+Triggers a mandatory untrappable `OUT_OF_RANGE` bounds panic (`RXSC_TERMINAL`)
+if `rIndex.int` is negative or the element extends past `rBin`'s logical byte
+length.
+
+### Example
+
+<!-- rxas-example name="binary-pseti" test="run" -->
+```rxas
+.globals=0
+
+main() .locals=3
+    load r0,0x0000000000000000
+    load r1,0
+    load r2,-42
+    pseti r0,r1,r2
+    ret
+```
+
+### Related
+
+`pgeti`, `psetf`, `pgetf`, `bseti64`.
+
 ## `setbyte`
 
 Write one byte to a binary register.
@@ -1488,7 +1696,7 @@ Write one byte to a binary register.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00b9` | `setbyte rBin,rOffset,rByte` | Store byte `rByte` at byte offset `rOffset`. |
+| `0x008d` | `setbyte rBin,rOffset,rByte` | Store byte `rByte` at byte offset `rOffset`. |
 
 ### Operands And Semantics
 
@@ -1517,45 +1725,6 @@ main() .locals=3
     ret
 ```
 
-## `sget`
-
-Extract a codepoint-counted string slice from a string constant, starting at a
-byte offset.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x026c` | `sget rString,sConst,rOffset` | Copy codepoints from string constant `sConst` into `rString`. |
-
-### Operands And Semantics
-
-`rOffset` is a byte offset into the UTF-8 string constant and must be on a
-codepoint boundary. The existing codepoint length of `rString` is the requested
-copy count. The destination is resized as needed and receives a safety NUL
-outside the logical string value.
-
-### Signals
-
-Raises `UNICODE_ERROR` when `rOffset` is not a valid UTF-8 codepoint boundary.
-Raises `OUT_OF_RANGE` when the requested codepoint count cannot be satisfied.
-
-### Example
-
-<!-- rxas-example name="binary-sget" test="run" -->
-```rxas
-.globals=0
-main() .locals=2
-    load r0,"xx"
-    load r1,0
-    sget r0,"hi",r1
-    ret
-```
-
-### Related
-
-`bgets`, `bsets`.
-
 ## `stobin`
 
 Convert the current string bytes in a register to a binary value.
@@ -1564,7 +1733,7 @@ Convert the current string bytes in a register to a binary value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00c0` | `stobin rReg` | Copy the register string bytes into its binary slot. |
+| `0x0092` | `stobin rReg` | Copy the register string bytes into its binary slot. |
 
 ### Operands And Semantics
 
@@ -1588,208 +1757,4 @@ main() .locals=1
     load r0,"hi"
     stobin r0
     ret
-```
-
-## Examples
-
-The examples in this section are complete RXAS programs. They use plain `rxas`
-fences for syntax highlighters and preceding `rxas-example` comments for future
-doc-pipeline test extraction.
-
-### `binary-bcopy`
-
-Target-sized copying uses the destination binary length as the copy length, so
-the destination is resized before the three-operand `bcopy`.
-
-<!-- rxas-example name="binary-bcopy" test="run" -->
-```rxas
-/* Binary target-sized copy example */
-.const table binary 0xaabbccdd
-main() .locals=8
-    load r1,0x0011223344556677
-    load r2,3
-    bresize r3,r2
-    load r4,2
-    bcopy r3,r1,r4
-    load r4,0
-    bgetu8 r5,r3,r4
-    itos r5
-    say r5
-    load r4,2
-    bgetu8 r6,r3,r4
-    itos r6
-    say r6
-
-    load r4,1
-    bcopy r3,table,r4
-    load r4,0
-    bgetu8 r5,r3,r4
-    itos r5
-    say r5
-
-    blen r7,0x0102030405
-    itos r7
-    say r7
-    ret
-```
-
-<!-- rxas-output for="binary-bcopy" -->
-```text
-34
-68
-187
-5
-```
-
-### `binary-fixed-width`
-
-Fixed-width reads and writes use explicit storage widths. Constants can be read
-directly without first loading the whole binary into a register.
-
-<!-- rxas-example name="binary-fixed-width" test="run" -->
-```rxas
-/* Binary fixed-width field example */
-main() .locals=8
-    load r1,0x
-    load r2,16
-    bresize r1,r2
-
-    load r2,0
-    load r3,-42
-    bseti64 r1,r2,r3
-    bgeti64 r4,r1,r2
-    itos r4
-    say r4
-
-    load r2,8
-    load r5,1.5
-    bsetf32 r1,r2,r5
-    bgetf32 r6,r1,r2
-    ftos r6
-    say r6
-
-    load r2,0
-    bgetu32 r7,0x78563412,r2
-    itos r7
-    say r7
-    ret
-```
-
-<!-- rxas-output for="binary-fixed-width" -->
-```text
--42
-1.5
-305419896
-```
-
-### `binary-text-fields`
-
-Binary text fields are stored as UTF-8 bytes followed by a zero terminator.
-`sget` is different: it extracts codepoints from a string constant, starting at
-a byte offset.
-
-<!-- rxas-example name="binary-text-fields" test="run" -->
-```rxas
-/* Binary text-field and string constant extraction example */
-main() .locals=5
-    load r1,0x
-    load r2,16
-    bresize r1,r2
-
-    load r2,0
-    bsets r1,r2,"index"
-    bgets r3,r1,r2
-    say r3
-
-    load r4,"xxxxx"
-    load r2,6
-    sget r4,"hello world",r2
-    say r4
-    ret
-```
-
-<!-- rxas-output for="binary-text-fields" -->
-```text
-index
-world
-```
-
-### `binary-move`
-
-`bmove` copies between different registers using offsets stored in the integer
-slots of the source and destination registers. `bmemmove` handles overlapping
-copies inside one binary register.
-
-<!-- rxas-example name="binary-move" test="run" -->
-```rxas
-/* Binary memory move example */
-main() .locals=6
-    load r1,0x001122334455
-    load r2,0xaabbccdd
-    load r1,1
-    load r2,2
-    load r3,2
-    bmove r1,r2,r3
-    load r5,1
-    getbyte r4,r1,r5
-    itos r4
-    say r4
-
-    load r1,0
-    load r2,2
-    load r3,4
-    bmemmove r1,r2,r3
-    load r5,2
-    getbyte r4,r1,r5
-    itos r4
-    say r4
-    ret
-```
-
-<!-- rxas-output for="binary-move" -->
-```text
-204
-0
-```
-
-### `binary-compare`
-
-Zero-copy compares use `rCmp` as both the input source offset and the output
-compare result.
-
-<!-- rxas-example name="binary-compare" test="run" -->
-```rxas
-/* Binary zero-copy compare example */
-main() .locals=4
-    load r1,0x6162630061626400
-    load r2,0x616263
-
-    load r3,0
-    bcmpb r3,r1,r2
-    itos r3
-    say r3
-
-    load r3,4
-    bcmpb r3,r1,0x616263
-    itos r3
-    say r3
-
-    load r3,0
-    bcmps r3,r1,"abc"
-    itos r3
-    say r3
-
-    load r3,4
-    bcmps r3,r1,"abe"
-    itos r3
-    say r3
-    ret
-```
-
-<!-- rxas-output for="binary-compare" -->
-```text
-0
-1
-0
--1
 ```

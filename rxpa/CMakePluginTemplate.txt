@@ -19,7 +19,7 @@ function(plugin_template plugin_name test_rexx use_precomp)
      set(REXX_SRC ${CMAKE_CURRENT_BINARY_DIR}/${test_rexx}.crexx)
      set(REXX_MACLIB ${sourcelib}/maclib.rexx)
 
-     add_custom_command(
+     crexx_add_tool_command(
             OUTPUT ${REXX_SRC}
             COMMAND $<TARGET_FILE:rxpp> rxprecomp ${lib} -a
             -I ${REXX_PRE}

@@ -1,0 +1,24 @@
+/* Supplied exposed n carries REGTP_VAL (256, clearing NOTSYM=512 while preserving
+ * library/user status bands). The absent parameter carries NOTSYM (512) alone. */
+.globals=0
+main() .locals=3
+  load r0,11
+  setflags r0,256
+  call1 r1,bump(),r0
+  itos r1
+  say r1
+  itos r0
+  say r0
+  null r2
+  setflags r2,512
+  call1 r1,bump(),r2
+  itos r1
+  say r1
+  ret 0
+bump() .locals=1
+  .meta "optionalexpose.bump"="b" ".int" bump() "expose ?x=.int"
+  brflags absent,a1,512
+  iadd a1,a1,1
+  ret a1
+absent:
+  ret 42

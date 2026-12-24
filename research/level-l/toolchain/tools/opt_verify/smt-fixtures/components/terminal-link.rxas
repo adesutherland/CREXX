@@ -1,0 +1,5 @@
+* A cleared object has no child at index one. This fragment cannot return.
+null r1
+attrlink r3,r1,1
+unlink r3
+ret

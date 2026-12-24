@@ -1,155 +1,123 @@
 # CREXX 1.0.0 Beta 3
 
-CREXX is a modern implementation of the REXX language built as a
-compiler-to-bytecode toolchain. Source programs are compiled to cREXX assembler,
-assembled into `rxbin` bytecode, optionally linked into a deployable image, and
-run by the CREXX virtual machine.
+cREXX is a modern implementation of the Rexx language built as a compiler-to-bytecode and native-executable toolchain. Source programs compile to cREXX assembler (`.rxas`), assemble into `rxbin` bytecode, optionally link or compile ahead of time into a deployable image or native binary, and run on the cREXX virtual machine.
 
-This documentation covers `crexx-1.0.0-beta.3`. Beta 3 combines the Level B
-toolchain and libraries, accumulated compiler/runtime and performance work,
-the initial Level G concurrency surface, optional native inference, and
-mainframe text and diagnostic I/O repairs.
+This repository documents `crexx-1.0.0-beta.3` alongside ongoing `develop` work. Beta 3 combines the Level B toolchain and standard libraries, compiler and runtime performance improvements, the initial Level G structured-concurrency surface, optional local native inference, and experimental mainframe portability.
 
-## Download And Install
+## Download and install
 
-Get the [Beta 3 packages](https://github.com/adesutherland/CREXX/releases/tag/v1.0.0-beta.3)
-for Linux x64, Windows x64, macOS arm64, or macOS x86_64. The core runs on its
-own; `llama.rexx` is a separate optional download. Select the plugin for the
-same release and platform. See [Installing and running CREXX](INSTALL-RUN.md)
-for package selection, installers, and a first program, and the
-[release notes](docs/releases/v1.0.0-beta.3.md) for features and limitations.
+If you want to write and run Rexx programs on your laptop, download a prebuilt binary package from the [Beta 3 release](https://github.com/adesutherland/CREXX/releases/tag/v1.0.0-beta.3) for Linux x64, Apple Silicon (`macos-arm64`), Intel Mac (`macos-x86_64`), or Windows x64:
 
-The [Dev Snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot)
-tracks ongoing `develop` work and is replaced after each successful publication.
+- **Core distribution:** runs standalone offline with no source checkout, C compiler, or Node.js required.
+- **Optional `llama.rexx` add-on:** local embeddings and text generation, downloaded separately for the matching release and platform.
+- **Experimental [mainframe PoC packages](https://github.com/adesutherland/CREXX/releases/download/v1.0.0-beta.3/CREXX-v1.0.0-beta.3-mainframe.zip):** bounded builds for qualified CMS, TSO, and managed PDOS routes.
 
-## What Is Included
+Follow [Installing and running CREXX](INSTALL-RUN.md) to choose between native installers and portable ZIP archives, verify signatures, run your first program, and package native executables. See the [Beta 3 release notes](docs/releases/v1.0.0-beta.3.md) for platform qualification details.
 
-The core toolchain is:
+The rolling [Dev Snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot) tracks `develop` and updates automatically after each qualified push. Current `develop` work towards the Beta 5 platform freeze adds:
 
-- `rxc`: compiles cREXX source to `.rxas` assembler
-- `rxas`: assembles `.rxas` to `.rxbin` bytecode
-- `rxlink`: combines one or more `.rxbin` modules into a linked image
-- `rxvm` / `rxvme`: executes `rxbin` bytecode using the product dispatch
-  engine selected for the C compiler
-- `rxbvm`: explicit portable switch-dispatch VM
-- `rxtvm`: explicit direct-threaded VM on GNU/Clang-family compilers
-- `crexx`: driver for common compile, assemble, link, and run workflows
-- `rxcpack`: packages bytecode images as C source for native executable builds
+- the [Level L language toolkit](langtools/doc/user-guide.md) (`rxlang` grammar generator, runtime library, and the separately selected `rexxscript1` interpreter alongside the existing `rexxscript` command and `REXXSCRIPT` compiler exit); and
+- the [RXAS 1.0 and RXBIN 008 runtime](interpreter/ROADMAP.md), including the `rxbvm` and `rxtvm` execution engines, optional JIT support, `rxlean` for smaller targets and [WebAssembly support](ports/ui-web-wasm/CMakeLists.txt).
 
-The Release 1 beta line focuses on the implemented Level B language surface,
-the bytecode toolchain, core standard libraries, host integration, and packaging
-on the supported desktop platforms. `rxdb` exists as an experimental debugger
-prototype and is not yet part of the stable release surface.
+To [build a native executable](INSTALL-RUN.md#compiling-to-a-native-executable), use `crexx hello.crexx -native` with a local C toolchain. On development builds, `crexx hello.crexx --forge` compiles linked bytecode ahead of time. Forge needs the `rxvm_jit_orc` LLVM backend plugin on the build machine.
 
-Beta 3 also includes an initial Level G structured-concurrency surface:
-task declarations and `DO PARALLEL`, explicit pool/scope classes, local and
-isolated-process providers, bounded byte endpoints, structured child-process
-redirection, and a concurrent HTTP client. This work has local macOS
-qualification; its language and library contract remains initial, with platform
-qualification limits described in the release notes.
+## What is included
+
+The core command-line toolchain lives in `bin/`:
+
+- `crexx` — everyday driver that compiles, assembles, links, runs, and packages programs or build plans
+- `rxc` — compiles cREXX source to `.rxas` assembler
+- `rxas` — assembles `.rxas` into `.rxbin` bytecode (`rxas-boot` provides the minimal C99 bootstrap assembler on `develop`)
+- `rxlink` — links `.rxbin` modules into a single deployable image
+- `rxvm` / `rxvme` — executes `rxbin` bytecode through the default dispatch engine for the host C compiler (`rxbvm` on Clang/AppleClang and MSVC; `rxtvm` direct-threaded dispatch on GCC)
+- `rxcpack` (and `rxforge` on `develop`) — packages linked programs as native executables
+
+The Release 1 beta line centres on the Level B language, bytecode toolchain, standard libraries, host integration, and desktop packaging. Beta 3 includes the initial Level G concurrency surface (`DO PARALLEL`, task/pool/scope classes, local and isolated-process providers, bounded byte endpoints, structured child-process redirection, and concurrent HTTP), qualified locally on macOS with wider platform limits recorded in the release notes. `rxdb` ships as an experimental debugger prototype outside the stable release contract.
+
+## Run a program
+
+With an installed package on your `PATH` (or from `cmake-build-debug/bin/` in a local build), pass your source file directly to `crexx`:
+
+```sh
+crexx path/to/program.crexx
+```
+
+Until the pure-Rexx Level G compiler enters default production, the C compiler remains the default `rxc` for direct invocations and `crexx` driver builds. On `develop`, the self-hosted Level B and Classic Rexx compilers can be invoked explicitly as `rxc-b` and `rxc-c`, while `rxc-boot` serves internal Stage-0 bootstrap builds.
+
+You can also run each stage separately:
+
+```sh
+rxc path/to/program.crexx
+rxas path/to/program.rxas
+rxvm path/to/program.rxbin
+```
+
+Use `.crexx` for new source files. The compiler also accepts `.crx`. Without an `OPTIONS` header, `.rexx` selects Classic Rexx compatibility by default.
+
+On `develop` and recent development snapshots, use `crexx project.graph.build` to run a declarative project with [rxbuild](tools/rxbuild/README.md). The driver sends older `.build` plans to `rxbuild-legacy`. For a multi-file program or library, use [the built-in project options](INSTALL-RUN.md#working-with-prebuilt-tools).
 
 ## Build
 
-```bash
-cmake -S . -B cmake-build-debug
+Choose the lightest workflow that fits what you want to do on your laptop:
+
+1. **Write and run Rexx programs:** [install the prebuilt core](INSTALL-RUN.md#working-with-prebuilt-tools) and run `crexx my-program.crexx`. No repository checkout or C++ build is needed.
+2. **Edit book snippets, repository examples, or standard libraries.** Reuse verified host tools in a `develop` checkout to rebuild the selected targets and their prerequisites.
+3. **Bootstrap on a clean machine or edit C/C++ runtime, VM, RXPA, or compiler internals:** run a full CMake source build.
+
+The installed core, [product-only source build](docs/books/crexx_programming_guide/Building_cRexx.md#build-just-the-product), developer presets (`scripts/crexx_dev.crexx`), shared CTest fixture/hygiene checks, imported Release Forge wrapper (`scripts/qa_forge.crexx`), release packaging, and hosted CI workflows all run in pure Level B Rexx (bootstrapped via the single-file ISO C99 Stage-0 launcher `scripts/crexx-qa.sh` / `tools/bootstrap/crexx_dev_boot.c`) without Python or Node.js. Only unmigrated component CTest `.cjs` harnesses still use Node.js when running full component CTest suites locally.
+
+### Work on one part of the repository
+
+From the root of a `develop` checkout, follow [Developer builds](docs/qa-bootstrap.md#developer-builds) to import verified host tools once (from a local build, bootstrap prefix, or GitHub Packages) and confirm offline readiness with `bash scripts/crexx-qa.sh fetch-tools --offline`. Then rebuild only the area you changed (append `--plan` to preview cache state, targets, and tests first):
+
+| What you changed | Command |
+| --- | --- |
+| Book examples and contracts | `bash scripts/crexx-qa.sh docs --offline` |
+| A repository example | `bash scripts/crexx-qa.sh app-fast --run-tests --offline` |
+| Level B or Level G libraries | `bash scripts/crexx-qa.sh lib-dev --target library --offline` (or `--target rxfnsg`) |
+| Compiler, assembler, or linker sources | `bash scripts/crexx-qa.sh compiler-debug --target rxc rxas rxlink` |
+
+Library builds produce updated `.rxbin` images without running tests automatically; pair them with a focused [consumer test](docs/qa-bootstrap.md#edit-and-check-one-task). For full four-book PDF typesetting, see [Building and maintaining the documentation](docs/BUILDING-DOCS.md).
+
+### Build the product from source
+
+Use a full source build when bringing up cREXX on a machine without compatible prebuilt host tools, when modifying native C/C++ components (`rxvm`, `rxforge`, `rxlean`, `rxcpack`, `rxpa`, `platform`, or C `rxc`), or when qualifying Windows MinGW and custom CMake options. This path runs completely offline and needs no GitHub package access.
+
+Install the [platform build prerequisites](docs/books/crexx_programming_guide/Building_cRexx.md#requirements) and run from the checkout root (on Windows MSVC, run inside an x64 Visual Studio Developer Command Prompt and add `-DENABLE_PARSER_MODE=OFF` to the first command):
+
+```sh
+cmake -S . -B cmake-build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build cmake-build-debug --target stage-product --parallel 10
 cmake --build cmake-build-debug --target qa-smoke --parallel 10
-cmake --build cmake-build-debug --target qa-comprehensive --parallel 10
 ```
 
-The build creates the toolchain under `cmake-build-debug/bin`.
-`rxvm` is the stable product entry point: Clang and AppleClang builds link it
-to `rxbvm`, GCC builds link it to `rxtvm`, and MSVC builds copy the sole
-`rxbvm.exe` engine to `rxvm.exe`. The ordinary test suite follows `rxvm`; a
-small dispatch contract test still exercises each concrete engine that was
-built.
-`qa-smoke` is the fast local gate and prepares only essential and smoke
-artifacts. `qa-comprehensive` adds the remaining normal correctness closure;
-qualification and stress use their own targets. Each named target completes
-its matching build preparation before CTest starts, and tests never initiate a
-nested build. Timing-oriented tests are assigned to the serial
-`qa-measurement` target and must run separately on a quiescent host.
+`stage-product` places executables, bytecode libraries, plugins and static archives under `cmake-build-debug/bin`. `qa-smoke` prepares its fixtures and runs a representative set of tests. Use `--target qa-comprehensive` for the full local correctness matrix. [Building the toolchain](docs/books/crexx_programming_guide/Building_cRexx.md) also covers product-only builds, CLion, Ninja memory limits, optional parser support and bootstrapping.
 
-Parser-mode and syntax-highlighting support use DSL Syntax Highlighter (DSLSH).
-If a sibling checkout exists at `../DSL-Syntax-Highlighter`, CMake uses it.
-Otherwise CMake fetches the configured DSLSH repository and tag.
+### Hosted builds and qualification
 
-Useful DSLSH options:
+See [How cREXX builds and reuses components](docs/BUILD-PIPELINE.md) for the
+laptop options, package boundaries and what each GitHub check proves.
 
-```bash
-cmake -S . -B cmake-build-debug -DDSLSH_GIT_TAG=<tag-or-commit-sha>
-cmake -S . -B cmake-build-debug -DDSLSH_PREFER_LOCAL=OFF
-```
+The normal `develop` build checks Linux x64, Apple Silicon, Intel Mac and Windows with MSVC and MinGW. MinGW is a quality check only. Each host can publish verified build inputs after its own checks. The [snapshot](https://github.com/adesutherland/CREXX/releases/tag/dev-snapshot) waits for the full delivery checks. Linux Debug optimiser tests and CodeQL run separately.
 
-## Run A Program
-
-For the usual workflow, use the `crexx` driver:
-
-```bash
-cmake-build-debug/bin/crexx path/to/program.crexx
-```
-
-The individual stages are also available:
-
-```bash
-cmake-build-debug/bin/rxc path/to/program.crexx
-cmake-build-debug/bin/rxas path/to/program.rxas
-cmake-build-debug/bin/rxvm path/to/program.rxbin
-```
-
-Current source convention: `.crexx` is the canonical cREXX source extension.
-When `rxc` is given an extensionless initial source name, it falls back to
-`.crexx`. `.crx` is also accepted, `.rexx` remains supported for explicit
-Classic/compatibility sources, and an arbitrary extension on the initial source
-is searched for same-extension imports.
+For a single component, choose `qa-component` in **Build CREXX** and preview with `mode=plan`. See [Hosted builds](docs/QA.md#hosted-builds) for reusable packages, clean builds and overnight coverage. The [Build Steward runbook](agents/build-steward/NOTES.md) explains how to verify a deployment.
 
 ## Documentation
 
-- [Beta 3 release notes](docs/releases/v1.0.0-beta.3.md) describe this version's
-  features, distribution, and known limitations.
-- [Beta 2 release notes](docs/releases/v1.0.0-beta.2.md) retain the previous
-  beta's scope, signing status, and known limitations.
-- [Release 1 plan](docs/release-1-plan.md) defines the feature-bearing beta
-  train through March 2027, RC1, and the 2027-05-01 Release 1 cut target while
-  retaining the original gates and dependencies.
-- [Release documentation](docs/index.md) is the main entry point for current
-  as-built user and technical documentation.
-- [Roadmap](docs/ROADMAP.md) is the consolidated current priority order and
-  below-cut queue, kept separate from current technical documentation.
-- [Documentation map](docs/DOCS_MAP.md) explains which documentation area to
-  use and how much authority each area has.
-- [Level B tutorial](docs/books/crexx_programming_guide/levelb_tutorial.md)
-  teaches practical Level B for Rexx programmers with tested examples.
-- [Concurrent programming](docs/books/crexx_programming_guide/concurrency.md)
-  teaches the initial Level G task and scope model with complete checked
-  examples.
-- [Tasks and parallel execution](docs/books/crexx_language_reference/concurrency.md)
-  defines the Level G syntax and evaluation rules.
-- [Concurrency classes](docs/books/crexx_library_reference/concurrency.md) and
-  [concurrent HTTP](docs/books/crexx_library_reference/concurrent_http.md)
-  document the explicit library surface.
-- [SQLite with `rxsqlite`](docs/books/crexx_library_reference/rxsqlite.md)
-  documents the installed typed provider and Level G ADDRESS façade.
-- [Local embeddings and generation with llama.rexx](lib/plugins/llama/README.md)
-  documents the optional in-process provider, model downloads, persistent/shared
-  examples and current platform qualification limits.
-- [Concurrency architecture](docs/ai-context/CREXX_CONCURRENCY.md) records the
-  ownership, transfer, provider and implementation boundaries for maintainers.
-- [RexxScript user guide](rexxscript/doc/user-guide.md) covers the standalone
-  `rexxscript` runner, the `REXXSCRIPT` command, and the direct evaluator API.
-- [Language reference](docs/books/crexx_language_reference/about.md) covers the
-  implemented language surface.
-- [Programming guide](docs/books/crexx_programming_guide/about.md) covers tools,
-  running programs, host integration, plugins, and practical workflows.
-- [Agent and maintainer notes](docs/ai-context/CREXX_ARCHITECTURE.md) capture
-  implementation facts used by contributors and coding agents.
-- [Compiler internals](compiler/docs/compiler_architecture_and_debt.md) contain
-  technical notes for compiler maintainers.
-- [Project wiki](https://github.com/adesutherland/CREXX/wiki) is for vision,
-  direction, and history. It is not the current technical reference.
+- [Installing and running CREXX](INSTALL-RUN.md) — laptop package selection, installers vs portable archives, native executable options, `llama.rexx`, and pinned SDK snapshots.
+- [Beta 3 release notes](docs/releases/v1.0.0-beta.3.md) and [Beta 2 release notes](docs/releases/v1.0.0-beta.2.md) — milestone scope, signing status, and platform qualification limits.
+- [Release documentation index](docs/index.md) — entry point for as-built user and reference manuals.
+- [Building the toolchain](docs/books/crexx_programming_guide/Building_cRexx.md) — complete CMake source build, CLion test setup, QA tiers, and Stage-0 bootstrap reference.
+- [Developer builds and bootstrap QA](docs/qa-bootstrap.md#developer-builds) — reusing verified host tools for fast offline library, example, and documentation edits.
+- [Level B tutorial](docs/books/crexx_programming_guide/levelb_tutorial.md), [Programming guide](docs/books/crexx_programming_guide/about.md), and [Language reference](docs/books/crexx_language_reference/about.md) — language syntax, standard tools, plugins, and host integration.
+- [Concurrent programming](docs/books/crexx_programming_guide/concurrency.md), [Tasks and parallel execution](docs/books/crexx_language_reference/concurrency.md), [Concurrency classes](docs/books/crexx_library_reference/concurrency.md), [Concurrent HTTP](docs/books/crexx_library_reference/concurrent_http.md), and [Concurrency architecture](docs/ai-context/CREXX_CONCURRENCY.md) — Level G concurrency guides and maintainer contracts.
+- [SQLite with `rxsqlite`](docs/books/crexx_library_reference/rxsqlite.md), [Local inference with `llama.rexx`](lib/plugins/llama/README.md), and [RexxScript user guide](rexxscript/doc/user-guide.md) — bundled and optional runtime components.
+- [Release 1 plan](docs/release-1-plan.md), [Roadmap](docs/ROADMAP.md), and [Documentation map](docs/DOCS_MAP.md) — schedule gates, priority queue, and source authority order.
+- [Architecture notes](docs/ai-context/CREXX_ARCHITECTURE.md) and [Compiler internals](compiler/docs/compiler_architecture_and_debt.md) — technical context for contributors and coding agents.
+- [Project wiki](https://github.com/adesutherland/CREXX/wiki) — project history and long-term vision (refer to `docs/` above for current technical contracts).
 
 ## Contributing
 
-For repository-specific working rules, start with [AGENTS.md](AGENTS.md). It
-lists the current implementation references to trust before changing compiler
-logic, syntax, runtime behaviour, or Level B source.
+Write project scripts in **Rexx**, including build, test, packaging, maintenance and documentation tools. C is permitted only for bootstrap steps that must run before Rexx is available. Document where those steps hand control to Rexx. The [scripting rule](AGENTS.md#scripting-language) covers inline commands, wrappers and indirectly invoked scripts. The Build Steward checks these dependencies before integration.
+
+Check [DOCS_MAP.md](docs/DOCS_MAP.md#source-ownership) to locate component owners and maintained tests, and read [AGENTS.md](AGENTS.md) before changing compiler logic, syntax, runtime behaviour, or Level B source.

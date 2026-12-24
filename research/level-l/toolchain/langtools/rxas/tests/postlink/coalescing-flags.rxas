@@ -1,0 +1,18 @@
+/* ICOPY transfers only I. Both original status bands are observed after the
+ * move, so equal integers do not authorize physical cell coalescing. */
+.globals=0
+main() .locals=4
+  load r0,7
+  setflags r0,256
+  load r1,9
+  setflags r1,512
+  icopy r1,r0
+  getflags r2,r0,768
+  getflags r3,r1,768
+  itos r1
+  say r1
+  itos r2
+  say r2
+  itos r3
+  say r3
+  ret 0

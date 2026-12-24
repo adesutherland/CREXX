@@ -1,0 +1,662 @@
+/* cREXX License (MIT). Pure CFG lowering shared by LR and Earley controls. */
+options levelb
+namespace llcfg expose productions
+import rxfnsb
+import llcore
+import llcheck
+import lllimits
+import llprepared
+
+/** Stable clause handles are nonterminals; terminals are -(symbol+1).
+ * Production 1 is the augmented root. Original labels remain on each lhs.
+ */
+productions: class
+  _g = .llcore..grammar
+  _facts = .llcheck..analysis
+  _root = .int
+  _count = .int
+  _slots = .int
+  _max = .int
+  _status = .int
+  _built = .int
+  _factsready = .int
+  _prepared = .int
+  _checking = .int
+  _frozen = .int
+  _frozenfacts = .binary
+  _rowdata = .binary
+  _rhsdata = .binary
+  _expected_count = .int
+  _expected_slots = .int
+  _expected_max = .int
+  _error = .string
+  _lhs = .int[]
+  _first = .int[]
+  _length = .int[]
+  _rhs = .int[]
+  _limits = .lllimits..policy
+  _recordderived = .int
+  _recordattempted = .int
+  _recordmask = .binary
+  _recordwork = .int
+  _recordbytes = .int
+  _recordworklimit = .int
+  _recordbytelimit = .int
+  *: factory
+    arg graph = .llcore..grammar, root = .int, ?limits = .lllimits..policy
+    if ?limits = 0 then limits = .lllimits..policy()
+    _limits = limits
+    _g = graph; _root = root; _facts = .llcheck..analysis(graph,root,limits)
+    _count = 0; _slots = 0; _max = 0; _status = 0; _error = ''; _built = 0; _factsready = 0; _prepared = 0; _checking = 0
+    return
+  /** Empty receiving owner for generation-only record specialisation. */
+  recording: factory
+    _built = 1; _status = 3; _error = 'LL_RECORD_CFG: not prepared'
+    _recordderived = 1; _recordattempted = 0
+    return
+  /** Preserve canonical source IDs while compacting only unobserved helpers.
+   * Source and semantic program are borrowed synchronously, never retained. */
+  specialize: method = .void
+    arg base_ref = reference .llcfg..productions, program_ref = reference .binary, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _recordattempted then do
+      assembler signal "ERROR","LL_RECORD_CFG_FROZEN: specialisation is one-shot"
+      return
+    end
+    _recordattempted = 1; _recordworklimit = work; _recordbytelimit = bytes
+    _recordwork = 0; _recordbytes = 0; _status = 0; _error = ''
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 4; _error = 'LL_RESOURCE_LIMIT: positive record CFG allowances required'; return; end
+    if <refvalid>(base_ref) = 0 | <refvalid>(program_ref) = 0 then do; _status = 3; _error = 'LL_RECORD_CFG: missing owner'; return; end
+    base = dereference base_ref; program = dereference program_ref
+    if base.status() <> 0 then do; _status = base.status(); _error = base.error(); return; end
+    nodes = base.nonterminals(); productions = base.count(); slots = base.rhssize()
+    if ?limits = 0 then limits = .lllimits..policy.artifact(nodes - 1)
+    _limits = limits
+    if limits.error() <> '' then do; _status = 3; _error = limits.error(); return; end
+    extent = <blen>(program)
+    if extent < 32 | <at..u32>(0) program <> productions | <at..u32>(4) program <> nodes then do
+      _status = 3; _error = 'LL_RECORD_CFG: semantic program differs from canonical layout'; return
+    end
+    ntbase = <at..u32>(16) program
+    if ntbase < 32 | nodes > (extent - ntbase) <idiv> 16 then do
+      _status = 3; _error = 'LL_RECORD_CFG: semantic descriptor extent'; return
+    end
+    /* Scratch high-water: incoming/parent/choice vectors (3N), one pending
+     * RHS (N+canonical max), one expanded RHS (at most min(E,lr.rhs)), mask N.
+     * Literal productions can be wider than the source-node count. */
+    scratch = nodes * 33 + (base.maxrhs() + min(slots,limits.limit('lr.rhs'))) * 8
+    if recordtake(nodes * 2 + productions + slots,128 + scratch) = 0 then return
+    _g = base.source(); _root = base.root(); _count = 0; _slots = 0; _max = 0
+    _prepared = 0; _checking = 0; _frozen = 0; _factsready = 1
+    incoming = .int[]; parent = .int[]; choices = .int[]
+    i = .int; j = .int; p = .int; lhs = .int; symbol = .int; op = .int; a = .int; b = .int
+    at = .int; mapping = .int; captureid = .int; group = .int; count = .int; top = .int
+    call binresize _recordmask,nodes
+    do i = 1 to nodes; incoming[i] = 0; parent[i] = 0; <at..u8>(i - 1) _recordmask = 1; end
+    do p = 1 to productions
+      lhs = base.lhs(p)
+      do j = 0 to base.length(p) - 1
+        symbol = base.rhs(p,j)
+        if symbol > 0 then do; incoming[symbol] = incoming[symbol] + 1; parent[symbol] = lhs; end
+      end
+    end
+    if recordtake(nodes,0) = 0 then return
+    do i = 1 to nodes - 1
+      op = _g.op(i); at = ntbase + (i - 1) * 16
+      if i = _root then iterate
+      captureid = <at..u32>(at + 4) program; mapping = <at..u32>(at + 8) program; group = <at..u32>(at + 12) program
+      if mapping | captureid | group | base.nullable(i) then iterate
+      if op = 1 then do; <at..u8>(i - 1) _recordmask = 0; iterate; end
+      if incoming[i] <> 1 | (op <> 2 & op <> 4) then iterate
+      a = _g.left(i); b = _g.right(i)
+      /* A retained forward edge breaks any anonymous expansion cycle. */
+      if a < 1 | b < 1 | a >= i | b >= i then iterate
+      if op = 4 then do
+        if parent[i] >= nodes then iterate
+        if _g.op(parent[i]) <> 4 & _g.op(parent[i]) <> 5 then iterate
+      end
+      <at..u8>(i - 1) _recordmask = 0
+    end
+    /* Retained symbols inherit language-equivalent canonical FIRST/nullability.
+     * This is a fixed fact copy, not another analysis or runtime table build. */
+    if recordtake(nodes * 258,nodes * 258) = 0 then return
+    call binresize _frozenfacts,nodes * 258
+    do i = 1 to nodes
+      at = (i - 1) * 258; <at..u8>(at) _frozenfacts = base.nullable(i)
+      do j = 0 to 256; <at..u8>(at + j + 1) _frozenfacts = base.first(i,j); end
+    end
+    do p = 1 to productions
+      lhs = base.lhs(p)
+      if <at..u8>(lhs - 1) _recordmask = 0 then iterate
+      if base.length(p) = 1 then do
+        symbol = base.rhs(p,0); top = 1; choices[1] = symbol
+        do while top > 0
+          if recordtake(1,0) = 0 then return
+          symbol = choices[top]; top = top - 1
+          if symbol > 0 then do
+            if <at..u8>(symbol - 1) _recordmask = 0 & _g.op(symbol) = 4 then do
+              top = top + 1; choices[top] = _g.right(symbol)
+              top = top + 1; choices[top] = _g.left(symbol)
+              iterate
+            end
+          end
+          call recordappend(lhs,base_ref,p,symbol)
+          if _status <> 0 then return
+        end
+      end
+      else do
+        call recordappend(lhs,base_ref,p)
+        if _status <> 0 then return
+      end
+    end
+    if recordtake(_count + _slots,_count * 16 + _slots * 8) = 0 then return
+    call binresize _rowdata,_count * 16; call binresize _rhsdata,_slots * 8
+    do p = 1 to _count
+      at = (p - 1) * 16
+      <at..i64>(at) _rowdata = _lhs[p]; <at..u32>(at + 8) _rowdata = _length[p]; <at..u32>(at + 12) _rowdata = _first[p]
+    end
+    do i = 1 to _slots; <at..i64>((i - 1) * 8) _rhsdata = _rhs[i]; end
+    assembler setattrs _lhs,0; assembler setattrs _length,0; assembler setattrs _first,0; assembler setattrs _rhs,0
+    _prepared = 1; _frozen = 1
+    return
+  recordappend: method = .void
+    arg lhs = .int, base_ref = reference .llcfg..productions, production = .int, ?single = .int
+    base = dereference base_ref
+    pending = .int[]; values = .int[]; top = 0; symbol = .int; j = .int; ignored = .int
+    if ?single then do; top = 1; pending[1] = single; end
+    else do j = base.length(production) - 1 to 0 by -1
+      top = top + 1; pending[top] = base.rhs(production,j)
+    end
+    do while top > 0
+      if recordtake(1,0) = 0 then return
+      symbol = pending[top]; top = top - 1
+      if symbol > 0 then do
+        if <at..u8>(symbol - 1) _recordmask = 0 then do
+          if _g.op(symbol) = 1 then symbol = -_g.left(symbol) - 1
+          else if _g.op(symbol) = 2 then do
+            top = top + 1; pending[top] = _g.right(symbol)
+            top = top + 1; pending[top] = _g.left(symbol)
+            iterate
+          end
+          else do; _status = 3; _error = 'LL_RECORD_CFG: choice cannot be distributed through a sequence'; return; end
+        end
+      end
+      if values[0] >= _limits.limit('lr.rhs') then do; _status = 4; _error = _limits.exhausted('lr.rhs',values[0] + 1); return; end
+      values[values[0] + 1] = symbol
+    end
+    if recordtake(values[0] + 1,32 + values[0] * 16) = 0 then return
+    ignored = append(lhs,values)
+    return
+  recordtake: method = .int
+    arg work = .int, bytes = .int
+    policy_guard1 = .int; policy_guard2 = .int
+    if _status <> 0 then return 0
+    policy_guard1 = 0
+    if (_recordwork) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_recordwork)) <idiv> (1) then policy_guard1 = (_recordwork) + (work) * (1) <= (_recordworklimit)
+    end
+    policy_guard2 = 0
+    if (_recordbytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_recordbytes)) <idiv> (1) then policy_guard2 = (_recordbytes) + (bytes) * (1) <= (_recordbytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('record.cfg.work',_recordworklimit,_recordwork,work) = 0 | lllimits..admit('record.cfg.bytes',_recordbytelimit,_recordbytes,bytes) = 0 then do
+        _status = 4; _error = 'LL_RESOURCE_LIMIT: record CFG specialisation'; return 0
+      end
+    end
+    _recordwork = _recordwork + work; _recordbytes = _recordbytes + bytes
+    return 1
+  recordwork: method = .int
+    return _recordwork
+  recordbytes: method = .int
+    return _recordbytes
+  recordderived: method = .int
+    return _recordderived
+  /** Private generated sibling layout; canonical LCFG remains unchanged. */
+  recordimage: method = .binary
+    arg budget_ref = reference .llprepared..budget
+    absent = .binary
+    if _recordderived = 0 | _status <> 0 | _prepared = 0 then do; call llprepared..reject(3,'record CFG is not sealed'); return absent; end
+    output = .llprepared..writer(budget_ref)
+    call output.raw('52434631'x as .binary); call output.u32(1)
+    call output.i64(_root); call output.u32(nonterminals())
+    call output.u32(_count); call output.u32(_slots); call output.u32(_max)
+    call output.binary(_rowdata); call output.binary(_rhsdata)
+    call output.binary(_recordmask); call output.binary(_frozenfacts)
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+  /** Checked shape admission for a generated layout paired to its canonical
+   * owner. Generation, not this loader, establishes the transformation. */
+  loadrecord: method = .void
+    arg base_ref = reference .llcfg..productions, wire = .binary, budget_ref = reference .llprepared..budget
+    if _recordattempted then do; assembler signal "ERROR","LL_RECORD_CFG_FROZEN: admission is one-shot"; return; end
+    _recordattempted = 1; _recordderived = 1; _status = 3; _error = 'LL_RECORD_CFG: malformed generated layout'
+    if <refvalid>(base_ref) = 0 | <refvalid>(budget_ref) = 0 then return
+    base = dereference base_ref; budget = dereference budget_ref
+    if base.status() <> 0 then return
+    decoded = .llprepared..reader(wire,budget_ref)
+    ignored = decoded.expect('52434631'x as .binary); version = decoded.u32()
+    root = decoded.i64(); nodes = decoded.u32(); count = decoded.u32(); slots = decoded.u32(); maximum = decoded.u32()
+    if version <> 1 | root <> base.root() | nodes <> base.nonterminals() | count < 1 | maximum > slots then return
+    if count > base.count() | slots > base.rhssize() then return
+    rows = decoded.binary(); rhs = decoded.binary(); mask = decoded.binary(); facts = decoded.binary()
+    if decoded.finish() = 0 then do; _status = decoded.status(); _error = decoded.error(); return; end
+    rowextent = <blen>(rows); rhsextent = <blen>(rhs); maskextent = <blen>(mask); factextent = <blen>(facts)
+    if count <> rowextent <idiv> 16 | rowextent % 16 <> 0 then return
+    if slots <> rhsextent <idiv> 8 | rhsextent % 8 <> 0 | maskextent <> nodes then return
+    if nodes <> factextent <idiv> 258 | factextent % 258 <> 0 then return
+    if budget.take(nodes + count + slots,8) = 0 then do; _status = 4; _error = budget.error(); return; end
+    i = .int; j = .int; at = .int; lhs = .int; width = .int; first = .int; symbol = .int
+    cursor = 1; largest = 0
+    do i = 0 to nodes - 1
+      if <at..u8>(i) mask > 1 then return
+    end
+    if <at..u8>(nodes - 1) mask <> 1 | <at..u8>(root - 1) mask <> 1 then return
+    do i = 1 to count
+      at = (i - 1) * 16; lhs = <at..i64>(at) rows
+      width = <at..u32>(at + 8) rows; first = <at..u32>(at + 12) rows
+      if lhs < 1 | lhs > nodes | width > maximum | first <> cursor | width > slots - cursor + 1 then return
+      if <at..u8>(lhs - 1) mask <> 1 then return
+      do j = 0 to width - 1
+        symbol = <at..i64>((first + j - 1) * 8) rhs
+        if symbol = 0 | symbol < -257 | symbol > nodes then return
+        if symbol > 0 then do
+          if <at..u8>(symbol - 1) mask <> 1 then return
+        end
+      end
+      cursor = cursor + width; largest = max(largest,width)
+    end
+    if cursor <> slots + 1 | largest <> maximum then return
+    if <at..i64>(0) rows <> nodes | <at..u32>(8) rows <> 1 | <at..i64>(0) rhs <> root then return
+    expected = base.factdata(budget_ref); same = 0
+    if budget.take(factextent) = 0 then do; _status = 4; _error = budget.error(); return; end
+    assembler bineq same,expected,facts
+    if same = 0 then return
+    _g = base.source(); _root = root; _count = count; _slots = slots; _max = maximum
+    _rowdata = rows; _rhsdata = rhs; _recordmask = mask; _frozenfacts = facts
+    _prepared = 1; _checking = 0; _frozen = 1; _built = 1; _factsready = 1
+    _status = 0; _error = ''
+    return
+  /** Exact owned canonical facts for sibling pairing; no LR construction. */
+  factdata: method = .binary
+    arg budget_ref = reference .llprepared..budget
+    absent = .binary
+    if <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired record facts budget'); return absent; end
+    budget = dereference budget_ref; nodes = nonterminals()
+    if budget.take(nodes,258) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    if _frozen then return _frozenfacts
+    facts = .binary; call binresize facts,nodes * 258
+    do i = 1 to nodes
+      at = (i - 1) * 258; <at..u8>(at) facts = nullable(i)
+      do j = 0 to 256; <at..u8>(at + j + 1) facts = first(i,j); end
+    end
+    return facts
+  /** Packed layout is checked against the same expansion used by build(). */
+  prepared: factory
+    arg graph = .llcore..grammar, root = .int, data = .binary, budget_ref = reference .llprepared..budget, ?limits = .lllimits..policy
+    if ?limits = 0 then limits = .lllimits..policy.artifact(graph.size())
+    _limits = limits; _g = graph; _root = root; _facts = .llcheck..analysis(graph,root,limits)
+    _count = 0; _slots = 0; _max = 0; _status = 0; _error = ''; _built = 0
+    _factsready = 0; _prepared = 0; _checking = 0
+    decoded = .llprepared..reader(data,budget_ref)
+    ok = decoded.expect('4c434647'x as .binary); version = decoded.u32()
+    selected_root = decoded.i64(); identity = decoded.text()
+    count = decoded.count(0); slots = decoded.count(0); maximum = decoded.u32()
+    rows = decoded.binary(); rhs = decoded.binary()
+    if decoded.finish() = 0 then do
+      _status = decoded.status(); _error = decoded.error(); return
+    end
+    if version <> 1 | selected_root <> root | identity <> graph.signature() then do
+      _status = 3; _error = 'prepared CFG grammar/root identity mismatch'; return
+    end
+    row_extent = <blen>(rows); rhs_extent = <blen>(rhs)
+    if count < 1 | count > row_extent <idiv> 16 | slots > rhs_extent <idiv> 8 | maximum > slots then do
+      _status = 3; _error = 'invalid prepared CFG dimensions'; return
+    end
+    if row_extent <> count * 16 | rhs_extent <> slots * 8 then do
+      _status = 3; _error = 'prepared CFG extent mismatch'; return
+    end
+    if decoded.claim(maximum,256) = 0 then do
+      _status = decoded.status(); _error = decoded.error(); return
+    end
+    _rowdata = rows; _rhsdata = rhs
+    _expected_count = count; _expected_slots = slots; _expected_max = maximum; _prepared = 1
+    return
+
+  /** The generated layout was validated before encoding. */
+  compiled: factory
+    arg graph = .llcore..grammar, source_ref = reference .binary, first = .int
+    source = dereference source_ref
+    _g = graph
+    wire = first + <at..u32>(first + 8) source
+    facts_first = first + <at..u32>(first + 16) source; facts_bytes = <at..u32>(first + 20) source
+    call binresize _frozenfacts,facts_bytes
+    assembler bcopy _frozenfacts,source,facts_first
+    _root = <at..i64>(wire + 8) source
+    identity_bytes = <at..u32>(wire + 16) source
+    at = wire + 20 + identity_bytes
+    _count = <at..u32>(at) source; _slots = <at..u32>(at + 4) source; _max = <at..u32>(at + 8) source
+    row_bytes = <at..u32>(at + 12) source; at = at + 16
+    call binresize _rowdata,row_bytes
+    assembler bcopy _rowdata,source,at
+    at = at + row_bytes; rhs_bytes = <at..u32>(at) source; at = at + 4
+    call binresize _rhsdata,rhs_bytes
+    assembler bcopy _rhsdata,source,at
+    _status = 0; _error = ''; _built = 1; _factsready = 1
+    _prepared = 1; _checking = 0; _frozen = 1
+    return
+
+  /** Existing complete facts run only while encoding this read-ready data. */
+  frozenimage: method = .binary
+    arg budget_ref = reference .llprepared..budget
+    absent = .binary; wire = image(budget_ref)
+    if <blen>(wire) = 0 then return absent
+    count = nonterminals()
+    if <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired frozen encoding budget'); return absent; end
+    budget = dereference budget_ref
+    if budget.take(count,258) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    facts = .binary; call binresize facts,count * 258
+    do nt = 1 to count
+      at = (nt - 1) * 258
+      <at..u8>(at) facts = nullable(nt)
+      do symbol = 0 to 256
+        <at..u8>(at + 1 + symbol) facts = first(nt,symbol)
+      end
+    end
+    if _status <> 0 then do; call llprepared..reject(_status,_error); return absent; end
+    output = .llprepared..writer(budget_ref)
+    call output.raw('46434647'x as .binary); call output.u32(1)
+    call output.u32(32); call output.u32(<blen>(wire))
+    call output.u32(32 + <blen>(wire)); call output.u32(<blen>(facts))
+    call output.u32(count); call output.u32(0)
+    call output.raw(wire); call output.raw(facts)
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+
+  image: method = .binary
+    arg budget_ref = reference .llprepared..budget
+    if _built = 0 then call build
+    absent = .binary
+    if _recordderived then do; call llprepared..reject(3,'record CFG requires its private RCF1 codec'); return absent; end
+    if _status <> 0 then do; call llprepared..reject(_status,_error); return absent; end
+    output = .llprepared..writer(budget_ref)
+    call output.raw('4c434647'x as .binary); call output.u32(1)
+    call output.i64(_root); call output.text(_g.signature())
+    call output.u32(_count); call output.u32(_slots); call output.u32(_max)
+    if _prepared then do
+      call output.binary(_rowdata); call output.binary(_rhsdata)
+    end
+    else do
+      rows = .llprepared..writer(budget_ref); rhs_output = .llprepared..writer(budget_ref)
+      do production = 1 to _count
+        call rows.i64(_lhs[production]); call rows.u32(_length[production]); call rows.u32(_first[production])
+      end
+      do item = 1 to _slots
+        call rhs_output.i64(_rhs[item])
+      end
+      call output.binary(rows.finish()); call output.binary(rhs_output.finish())
+      if rows.status() <> 0 then do; call llprepared..reject(rows.status(),rows.error()); return absent; end
+      if rhs_output.status() <> 0 then do; call llprepared..reject(rhs_output.status(),rhs_output.error()); return absent; end
+    end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+
+  materialize: method = .void
+    if _frozen then do; call llprepared..frozenmutation('CFG'); return; end
+    if _prepared = 0 then return
+    do production = 1 to _count
+      at = (production - 1) * 16
+      _lhs[production] = <at..i64>(at) _rowdata
+      _length[production] = <at..u32>(at + 8) _rowdata
+      _first[production] = <at..u32>(at + 12) _rowdata
+    end
+    do item = 1 to _slots
+      _rhs[item] = <at..i64>((item - 1) * 8) _rhsdata
+    end
+    empty = .binary; _rowdata = empty; _rhsdata = empty; _prepared = 0
+    return
+
+  build: method = .void
+    if _built then return
+    _built = 1; graph = _g; root = _root
+    if _facts.structure() = 0 then do
+      _status = 3
+      if _facts.limit() then _status = 4
+      _error = _facts.error(); return
+    end
+    if graph.profile() <> 'contextfree' | _facts.ordered() | _facts.predicate() then do
+      clause = _facts.ordered()
+      if _facts.predicate() then clause = _facts.predicate()
+      detail = 'declared semantics ' || graph.profile()
+      if clause > 0 then detail = _facts.location(clause)
+      _status = 1; _error = 'LL_BACKEND_CAPABILITY: ' || detail || '. A CFG backend requires contextfree choice without PEG predicates or ordered choice. Select a compatible backend or explicitly reformulate the rules; changing choice semantics can change the language.'; return
+    end
+    _checking = _prepared
+    ok = pair(graph.size() + 1,root,0)
+    i = .int; j = .int; a = .int; b = .int; op = .int; child = .int
+    emptyints = .int[]
+    do i = 1 to graph.size()
+      op = graph.op(i); a = graph.left(i); b = graph.right(i)
+      select op
+        when 1 then ok = pair(i,-a - 1,0)
+        when 2 then ok = pair(i,a,b)
+        when 4 then do
+          ok = pair(i,a,0); ok = pair(i,b,0)
+        end
+        when 5 then ok = pair(i,a,0)
+        when 6 then ok = pair(i,0,0)
+        when 7 then do
+          ok = pair(i,a,i); ok = pair(i,0,0)
+        end
+        when 11 then do j = a to b
+          ok = pair(i,-j - 1,0)
+        end
+        when 12 then do j = 0 to 255
+          ok = pair(i,-j - 1,0)
+        end
+        when 13 then do
+          text = graph.text(i); text_extent = <blen>(text)
+          if _checking then do
+            if text_extent > _expected_max | text_extent > _expected_slots - _slots then do
+              _status = 3; _error = 'prepared CFG literal exceeds claimed RHS layout'; _checking = 0; return
+            end
+          end
+          rhs = emptyints
+          do j = 0 to text_extent - 1
+            byte = <at..u8>(j) text
+            rhs[j + 1] = -byte - 1
+          end
+          ok = append(i,rhs)
+        end
+        when 14 then do
+          ok = pair(i,a,i); ok = pair(i,a,0)
+        end
+        when 15 then do
+          ok = pair(i,a,0); ok = pair(i,0,0)
+        end
+        when 16 then do j = 0 to 255
+          if graph.contains(i,j) then ok = pair(i,-j - 1,0)
+        end
+        otherwise do
+          _status = 1; _error = _facts.location(i) || ': unsupported CFG clause (including explicit EOF assertion)'; return
+        end
+      end
+      if _status <> 0 then do; _checking = 0; return; end
+    end
+    if _checking then do
+      if _count <> _expected_count | _slots <> _expected_slots | _max <> _expected_max then do
+        _status = 3; _error = 'prepared CFG does not match canonical production layout'
+      end
+    end
+    _checking = 0
+    return
+  root: method = .int
+    return _root
+  pair: method = .int
+    arg lhs = .int, a = .int, b = .int
+    rhs = .int[]
+    if a <> 0 then rhs[1] = a
+    if b <> 0 then rhs[2] = b
+    return append(lhs,rhs)
+  append: method = .int
+    arg lhs = .int, rhs = .int[]
+    if _frozen then return llprepared..frozenmutation('CFG')
+    if _status <> 0 then return 0
+    if _prepared & _checking = 0 then call materialize
+    if _count >= _limits.limit('cfg.productions') then do
+      _status = 4; _error = _limits.exhausted('cfg.productions',_count + 1); return 0
+    end
+    if _checking then do
+      if _count >= _expected_count then do
+        _status = 3; _error = 'prepared CFG lacks a canonical production'; return 0
+      end
+      at = _count * 16
+      actual_lhs = <at..i64>(at) _rowdata
+      actual_length = <at..u32>(at + 8) _rowdata
+      actual_first = <at..u32>(at + 12) _rowdata
+      if actual_lhs <> lhs | actual_length <> rhs[0] | actual_first <> _slots + 1 then do
+        _status = 3; _error = 'prepared CFG production differs from grammar'; return 0
+      end
+      if rhs[0] > _expected_slots - _slots then do
+        _status = 3; _error = 'prepared CFG RHS exceeds layout'; return 0
+      end
+      do item = 1 to rhs[0]
+        if <at..i64>((_slots + item - 1) * 8) _rhsdata <> rhs[item] then do
+          _status = 3; _error = 'prepared CFG RHS differs from grammar'; return 0
+        end
+      end
+      _count = _count + 1; _slots = _slots + rhs[0]
+      if rhs[0] > _max then _max = rhs[0]
+      return _count
+    end
+    _count = _count + 1; _lhs[_count] = lhs
+    _first[_count] = _slots + 1; _length[_count] = rhs[0]
+    if rhs[0] > _max then _max = rhs[0]
+    do j = 1 to rhs[0]
+      _slots = _slots + 1; _rhs[_slots] = rhs[j]
+    end
+    return _count
+  count: method = .int
+    return _count
+  nonterminals: method = .int
+    return _g.size() + 1
+  maxrhs: method = .int
+    return _max
+  rhssize: method = .int
+    return _slots
+  lhs: method = .int
+    arg p = .int
+    if _prepared then do
+      if p < 1 | p > _count then return 0
+      return <at..i64>((p - 1) * 16) _rowdata
+    end
+    return _lhs[p]
+  length: method = .int
+    arg p = .int
+    if _prepared then do
+      if p < 1 | p > _count then return 0
+      return <at..u32>((p - 1) * 16 + 8) _rowdata
+    end
+    return _length[p]
+  rhs: method = .int
+    arg p = .int, at = .int
+    if _prepared then do
+      if p < 1 | p > _count then return 0
+      size = <at..u32>((p - 1) * 16 + 8) _rowdata
+      if at < 0 | at >= size then return 0
+      first = <at..u32>((p - 1) * 16 + 12) _rowdata
+      return <at..i64>((first + at - 1) * 8) _rhsdata
+    end
+    if at < 0 | at >= _length[p] then return 0
+    return _rhs[_first[p] + at]
+  /** Loaded tables need production layout only. Construction algorithms demand
+   * full facts once; repeated nullable/FIRST queries keep a scalar ready guard. */
+  preparefacts: method = .void
+    if _factsready then return
+    if _built = 0 then call build
+    if _status <> 0 then return
+    if (_facts is .llcheck..analysis) = 0 then do
+      _limits = .lllimits..policy.artifact(_g.size())
+      _facts = .llcheck..analysis(_g,_root,_limits)
+    end
+    if _facts.run() = 0 then do
+      _status = 3
+      if _facts.limit() then _status = 4
+      _error = _facts.error(); return
+    end
+    _factsready = 1
+    return
+  nullable: method = .int
+    arg nt = .int
+    if _frozen then do
+      if nt < 1 then return 0
+      if nt > _g.size() then nt = _root
+      return <at..u8>((nt - 1) * 258) _frozenfacts
+    end
+    if _factsready = 0 then call preparefacts
+    if _status <> 0 then return 0
+    if nt > _g.size() then nt = _root
+    return _facts.nullable(nt)
+  first: method = .int
+    arg nt = .int, symbol = .int
+    if _frozen then do
+      if nt < 1 | symbol < 0 | symbol > 256 then return 0
+      if nt > _g.size() then nt = _root
+      return <at..u8>((nt - 1) * 258 + 1 + symbol) _frozenfacts
+    end
+    if _factsready = 0 then call preparefacts
+    if _status <> 0 then return 0
+    if nt > _g.size() then nt = _root
+    return _facts.first(nt,symbol)
+  label: method = .string
+    arg nt = .int
+    if nt > _g.size() then return '<root>'
+    return _g.label(nt)
+  /** Read retained symbol metadata without copying the source grammar. */
+  symbolkind: method = .int
+    arg symbol = .int
+    return _g.op(symbol)
+  /** Preserve the parser's first declared terminal label and fallback. */
+  terminalname: method = .string
+    arg token = .int
+    if token = 256 then return 'end of input'
+    do named = 1 to _g.size()
+      if _g.op(named) = 1 & _g.left(named) = token then return _g.label(named)
+    end
+    return 'token ' || token
+  location: method = .string
+    arg p = .int
+    nt = lhs(p)
+    if nt > _g.size() then return '<root>'
+    if _g.op(nt) = 5 then return _g.label(nt) || ' (line ' || _g.line(nt) || ')'
+    owners = ''; emptyints = .int[]
+    do rule = 1 to _g.size()
+      if _g.op(rule) <> 5 then iterate
+      pending = emptyints; pending[1] = _g.left(rule); used = emptyints; at = 1; found = 0
+      do while at <= pending[0]
+        child = pending[at]; at = at + 1
+        if child = nt then do
+          found = 1; leave
+        end
+        if child < 1 | child > _g.size() then iterate
+        if used[child] | _g.op(child) = 5 then iterate
+        used[child] = 1; op = _g.op(child)
+        if op = 2 | op = 4 then do
+          pending[pending[0] + 1] = _g.left(child); pending[pending[0] + 1] = _g.right(child)
+        end
+        else if op = 7 | op = 14 | op = 15 then pending[pending[0] + 1] = _g.left(child)
+      end
+      if found then do
+        if owners <> '' then owners = owners || ', '
+        owners = owners || _g.label(rule) || ' (line ' || _g.line(rule) || ')'
+      end
+    end
+    if owners = '' then return _g.label(nt) || ' (line ' || _g.line(nt) || ')'
+    return owners
+  status: method = .int
+    if _built = 0 then call build
+    return _status
+  source: method = .llcore..grammar
+    return _g
+  error: method = .string
+    if _built = 0 then call build
+    return _error

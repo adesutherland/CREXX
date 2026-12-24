@@ -2,13 +2,23 @@
 
 Status: extracted implementation reference for Level C syntax, evaluation,
 execution, configuration, and diagnostics
-Last updated: 2026-07-14
+Last updated: 2026-10-08
 
 Source: publicly available Classic REXX language specification, with BIF details
 separated into
 `compiler/docs/levelc_classic_bifs.md`.
 
-This is an implementation guide for cREXX Level C. It is intentionally not a
+This is an implementation guide for cREXX Level C. Current implementation
+status, exceptions and evidence are in the
+[compatibility worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md).
+The [detailed compatibility-layer review](levelc_compatibility_layer.md)
+maps the current source AST, lowering, library and tests for each instruction
+and BIF.
+The configuration/API names in this reference are Classic conceptual
+obligations, not declarations that cREXX has shipped every corresponding host
+ABI. The admitted 24 instruction reviews and independent 62-entry BIF baseline
+do not close the full host/source/expression contract; INTERPRET and eight
+stream BIFs remain pending. This guide is intentionally not a
 verbatim copy of the language-specification source. The goal is to capture the
 rules that compiler, lowering, runtime, and library code must respect while
 Level C is implemented in Level B.
@@ -106,31 +116,44 @@ Source scanning depends on configuration services:
 - `Config_Upper` supplies the uppercase mapping for symbols and options.
 - `Config_Compare`, `Config_Substr`, `Config_Length`, and `Config_Xrange`
   define character comparison, indexing, length, and range behavior.
-- `Config_B2C` and `Config_C2B` convert between binary digits and encoded
-  characters for binary/hex strings and conversion BIFs.
+- `Config_B2C` and `Config_C2B` are the character/byte conversion boundary.
+  The approved Level C default is the fixed Latin-1 ordinal bridge; host
+  source, stream and console codecs are separate services.
 
 Level B `.string` remains valid UTF-8 and its character operations use
-codepoints. Level C selects character behavior through the active
-`RexxClassicConfig` referenced by `RexxBifCallContext`, not through an
-individual value flag:
+codepoints. Under Adrian's 2026-10-04 Level C decision, ordinary Classic scalar
+strings also use this Unicode text representation and codepoint indexing.
+There is no implicit BYTE/UTF8 character-profile switch. SAY writes text through
+the configured host encoding. A fixed Latin-1 ordinal bridge maps every byte
+`00`–`FF` to `U+0000`–`U+00FF` for byte-valued conversion and bitwise BIFs;
+reverse conversion signals if any required scalar exceeds `U+00FF`.
+`X2C('FF')` therefore produces `U+00FF`, not an invalid UTF-8 payload.
+`C2X('é')` is `E9`, while `C2X('漢')` signals. Ordinary character operations
+may accept all Unicode scalars, and PARSE uses codepoint positions. This is a
+documented departure from byte-exact Classic processors. Raw binary values
+and I/O belong to a later explicit facility.
 
-- `BYTE` is the default compatibility profile. Character units, PAD values,
-  configured blanks, coded-character conversion, and XRANGE are exact bytes.
-- `UTF8` is opt-in. Text operations require valid UTF-8 and use Unicode
-  codepoints; default blanks follow Unicode 17.0.0 `White_Space` plus configured
-  codepoints.
+`RexxValue` retains binary storage, numeric caches and representation flags for
+RexxScript and future uses; this Level C scalar contract does not remove them.
+The current `RexxClassicConfig` supplies character tables and blanks, numeric
+classification limits, RANDOM state and registered VALUE-pool services. The
+wider stream and host configuration obligations below are not all implemented
+by that object. Unicode 17.0.0 `White_Space` is the default
+word-blank set, with configured additions. There is no implicit normalization.
+Level G owns grapheme, normalization, full folding and segmentation algorithms;
+new explicit Unicode Level C BIFs require a separate approved design.
 
-`RexxValue` binary/text flags continue to describe representation validity.
-There is no implicit profile fallback and no implicit normalization. Level G,
-not Level C or B, owns grapheme, normalization, full folding, and segmentation
-algorithms.
-
-Classic DATATYPE configuration is carried by the same object. BYTE and UTF8
-profiles each have paired extra lowercase/uppercase tables and digit families
-listed in consecutive `0` through `9` order. The configured blank set controls
-right-grouped binary/hexadecimal validation, and the exponent-digit limit
-defaults to nine. `RexxClassicDatatype` applies these services consistently to
-DATATYPE, SYMBOL, and CheckArgs rather than duplicating ASCII-only validators.
+The configured blank set controls right-grouped binary/hexadecimal validation,
+and the exponent-digit limit defaults to nine. `RexxClassicDatatype` applies
+these services consistently to DATATYPE, SYMBOL, and CheckArgs rather than
+duplicating ASCII-only validators. Existing BYTE/UTF8 branches also serve
+direct binary clients; they are not a compiled-C profile switch. Adrian's
+2026-10-07 scope clarification defers changes to Unicode and I/O infrastructure
+pending a compatibility and architectural assessment. Unicode-caused signals
+and logic errors are currently
+undefined in B/C/G. Preserve current concrete typed/explicit Unicode API
+mechanisms and RexxScript's binary-capable values; do not infer a new Unicode
+error policy, codec or stream ABI from this reference.
 
 ### Commands, Routines, Queues, Streams
 
@@ -150,9 +173,17 @@ dispatch:
 - stream hooks back `CHARIN`, `CHAROUT`, `CHARS`, `LINEIN`, `LINEOUT`,
   `LINES`, `QUALIFY`, `STREAM`, default I/O, and `ADDRESS WITH` redirection.
 
-The stream adapter must cover character input/output, stream positioning,
-stream commands, stream state, stream qualification, unique temporary stream
-names, stream queries, close, and count/availability queries.
+The full Classic target requires character input/output, positioning, commands,
+state, qualification, temporary names, queries, close and count/availability.
+Adrian has deferred the eight Classic stream BIFs and new I/O infrastructure
+pending assessment; the RXPA Classic-stream proposal is unapproved.
+QUEUED is implemented over the same execution-local selected queue as
+PULL/PUSH/QUEUE and does not consume input. The existing RXQUEUE host API can
+select named queues; a broader C/Level C configuration selector remains open.
+CALL currently uses the approved static signed provider boundary documented in
+the detailed review, with ordinary compiler type checking and unchanged VM/linker
+behavior. Classic late routine lookup and general cross-dialect invocation are
+not thereby implemented.
 
 ### Traps And API Variable Pools
 
@@ -201,8 +232,13 @@ Token actions:
   `CONST_SYMBOL`;
 - quoted strings collapse doubled quote delimiters and enforce literal-length
   limits;
-- binary and hexadecimal strings validate grouping, pad to whole bytes on the
-  left, convert through configuration encoding, and emit `STRING`;
+- binary and hexadecimal strings validate grouping and pad to whole bytes on
+  the left. The shared parser may represent decoded data as `STRING` or
+  `BINARY` according to UTF-8 validity; Level C lowering converts either
+  source form through the fixed `U+00XX` ordinal mapping before emission;
+- binary-literal blanks may separate four- or eight-bit groups after the
+  initial group; a shorter initial group is left-padded. Invalid later groups
+  retain `15.2`. Quoted CALL names use the same decoded hex/binary text;
 - alternative negator characters normalize to backslash in operators;
 - blanks are remembered because they can infer concatenation.
 
@@ -329,12 +365,17 @@ does not fully express:
 
 - `END name` must match the controlled `DO` variable; `END name` on a
   non-controlled `DO` is invalid.
-- `LEAVE` and `ITERATE` must occur within a repetitive `DO`; named forms must
-  match an active controlled loop, with nesting correction recorded for
+- By default, `LEAVE` and `ITERATE` must occur within a repetitive `DO` at
+  compile time; named forms must match an active controlled loop. With a
+  leading static `STRICTC` word, a syntactically valid invalid target instead
+  signals Error 28 only if reached. Nesting correction is recorded for
   runtime control flow.
 - labels inside active groups can be trace-only and cannot be branch targets or
   internal routine entry points.
 - `ELSE` associates with the nearest preceding compatible `IF`.
+- A separator or label between `THEN`/`ELSE` and a later instruction is
+  permitted but is not itself an empty branch instruction. A missing following
+  instruction reports `14.3` for `THEN` or `14.4` for `ELSE`.
 - clause line numbers are based on source lines before the first token in the
   clause.
 - message choice rules must pick the more specific syntax message where the
@@ -392,6 +433,13 @@ label search when a matching label is found.
 
 ### Numeric And Logical Semantics
 
+Current BIF boundary: ABS, MAX, MIN, SIGN, TRUNC and FORMAT initially round numeric
+operands under caller DIGITS/FORM by the approved ANSI rule, including existing
+B/G typed decimal APIs. BIF positional/count WHOLE arguments use the inclusive
+signed64 range and source-anchored 40.12 outside it; radix WHOLENUM remains
+arbitrary precision. These are specific accepted BIF rules, not complete proof
+of all expression, resource or implementation-limit behavior.
+
 Numeric checks use Classic `DATATYPE` behavior:
 
 - numeric strings may include surrounding blanks and an optional sign;
@@ -406,12 +454,25 @@ Logical values are exact strings `0` or `1`. `IF`, `WHEN`, `WHILE`, `UNTIL`,
 logical operators, and prefix logical not report `34.*` when given any other
 value.
 
+Classic binary logical `&` and `|` evaluate both operands from left to right.
+The right operand is evaluated even when the left operand already determines
+the Boolean result. This is confirmed by Regina and the
+[official ooRexx reference](https://www.oorexx.org/docs/pdf/rexxref.pdf),
+which distinguishes the eager logical operator from a short-circuit list
+conditional. Operand errors use `34.5` for the left and `34.6` for the right.
+
 Normal comparison compares numerically if both operands are numeric; otherwise
 it strips leading/trailing blanks, pads shorter strings with blanks, and uses
 configuration comparison. Strict comparison is character-by-character with no
 numeric conversion and no blank stripping.
 
 ### Function And CALL Evaluation
+
+The order below is the Classic target. Current expression lowering supports
+local functions and direct BIFs; signed external subroutines are reached through
+CALL. The approved compiled CALL boundary requires a provider visible at caller
+compilation and present in the image. Later providers require recompilation;
+this is an explicit departure from Classic late lookup.
 
 Arguments preserve omitted positions. The call frame needs both argument value
 and argument-exists state.
@@ -423,7 +484,12 @@ Resolution order for a routine/function name:
 3. external routine adapter.
 
 Internal function invocation must return a value from `RETURN expression`.
-Returning without an expression from a function raises `45.1`.
+Executing a bare `RETURN` in a function raises `45.1` at that instruction;
+finishing the function body without returning data raises `44.1` at the
+invoking expression. The activation records the call kind and result
+presence separately, so an explicit empty string is still a returned value.
+Regina reports `44.1` for the bare-RETURN probe; the `45.1` rule follows
+the IBM RETURN/error references used by this Level C contract.
 
 `CALL` discards function syntax and invokes a subroutine. If the routine returns
 a value, assign `RESULT` and `.RESULT`; if not, drop them.
@@ -436,9 +502,15 @@ Program initialization sets invocation mode, source, initial environment,
 arguments, default numeric settings, configuration constants, message catalog,
 condition enablement, trace state, and variable pools.
 
-Clause termination is not just a sequence point. It is where the runtime checks
-for `HALT`, handles delayed `CALL ON` conditions, and performs trace/pause
-activity.
+Clause termination is not just a sequence point. The target checks HALT,
+delayed CALL ON conditions, trace/pause activity and a refreshed DATE/TIME
+clause sample. Admitted trap/TRACE paths have instruction evidence; real host
+HALT and wider processor lifecycle remain open. Compiled DATE/TIME now use a lazy sample owned by the current activation;
+executed clause and repeated-condition boundaries invalidate that sample.
+Internal invocations retain separate frozen samples and share the program
+root's elapsed/reset origin. Direct BIF contexts retain injectable pool state.
+The LC-CLOSE plan owns final qualification; real host HALT and broader
+processor/platform lifecycle remain open.
 
 ### Core Instructions
 
@@ -446,34 +518,80 @@ activity.
 
 - bare `ADDRESS` swaps active and alternate environments;
 - `ADDRESS env` sets the active environment;
-- `ADDRESS env command` or `ADDRESS VALUE expr command` issues one transient
-  command;
+- `ADDRESS env command` issues one transient command;
+- `ADDRESS VALUE expression` evaluates the environment name for a lasting
+  selection; the complete expression is the environment name, not a command
+  operand;
 - `WITH INPUT|OUTPUT|ERROR` supports `NORMAL`, `STREAM name`, and `STEM name`,
-  with output/error `APPEND` or `REPLACE`;
+  with output/error `APPEND` or `REPLACE` before the resource kind. A `WITH`
+  clause requires an environment name;
 - command result updates `RC`, `.RC`, and `.RS`, then raises `ERROR` or
   `FAILURE` if enabled.
+
+An expression-only command clause evaluates its text once, then uses the
+active invocation's environment and lasting INPUT, OUTPUT and ERROR
+connections. Literal, variable, compound, concatenated and function-result
+expressions use the same ADDRESS command adapter, status mapping and condition
+delivery. A clause-leading symbol that is not an assignment carries the
+`RXC-LC-IMPLICIT_ADDRESS` source warning; compilation continues. Adjacent
+`name(args)` is a function term, while `name (expression)` is blank
+concatenation.
+
+The compiled ADDRESS scalar retains embedded NUL, but the current process
+channel cannot submit it and the native callback command field is a C string.
+Adrian approved this documented host-command exception for ADDRESS and implicit
+command closure;
+`LC-HOST-ADDRESS-NUL` remains open under the shared host-interface criteria.
 
 `CALL`:
 
 - invokes internal, built-in, or external routines;
+- an unquoted constant-symbol name, including integer, decimal and other
+  digit-starting symbols, may resolve a local label of the same spelling;
+  a quoted name bypasses local labels;
 - `CALL ON/OFF ERROR|FAILURE|HALT|NOTREADY [NAME target]` controls delayed
   condition handlers.
 
 `DO`:
 
 - simple `DO` groups only sequence instructions;
-- repetitive `DO` records loop state for `LEAVE`/`ITERATE`;
+- repetitive `DO` uses the canonical loop and records its target for
+  `LEAVE`/`ITERATE`; counted and controlled headers share one checked source
+  description and a runtime `RexxDoState` for setup, entry and advancement;
 - repeat and `FOR` counts must be non-negative whole numbers;
+- counts retain decimal digits rather than narrowing to a compiler integer;
 - control variable start, `TO`, and `BY` values must be numeric;
+- `TO`, `BY`, and `FOR` are evaluated once in written order before the
+  initial control assignment; the pool resolves compound control names again
+  at each entry check and step;
 - `WHILE` and `UNTIL` expressions must be exact logical values;
-- updating the control variable uses variable-pool semantics and can raise
-  `NOVALUE`.
+- `WHILE` checks at entry, `UNTIL` checks after the body and before the step;
+  `ITERATE` reaches that end check, while `LEAVE` bypasses it;
+- control starts and steps preserve Classic numeric display scale, and pool
+  updates can raise `NOVALUE`.
+
+Whole-instruction ITERATE coverage confirms childless and named transfers
+through counted, FOREVER, WHILE, UNTIL, TO/BY, FOR and combined controlled
+loops. The selected loop skips its remaining body and ends intervening inner
+loops, then performs its own end check and step. A named transfer selects the
+innermost matching authored control symbol, including a compound symbol;
+local routines cannot iterate an inactive caller loop. The same canonical
+transfer emitter serves ordinary and strict Level C. The default/`STRICTC`
+Error 28 timing is described under `OPTIONS` below.
 
 `DROP`:
 
 - direct variable-list words drop the named variable;
-- parenthesized entries evaluate to an uppercase word list, and each word must
-  be valid variable syntax.
+- parenthesized entries read their named variable at that point in the list,
+  split its value into words, and drop valid variable names from left to right;
+  invalid words are ignored, following the approved Regina behavior;
+- scalar, stem and compound names use the visible variable pool, including
+  arbitrary compound-tail components and exposed aliases.
+
+Assignment evaluates its right-hand expression before substituting the
+components of a compound target, then writes the derived name in the visible
+pool. An omitted expression assigns an empty string. Stem assignment resets
+the stem default and its old explicit tails.
 
 `EXIT`:
 
@@ -482,7 +600,11 @@ activity.
 - falling off the end of the program is equivalent to `EXIT` without an
   expression.
 
-`INTERPRET`:
+`INTERPRET` target (parked and unimplemented in current cREXX):
+
+The parser recognizes this instruction, but execution lowering rejects it.
+The following Classic obligations remain pending and do not describe an
+available runtime facility:
 
 - evaluates an expression to source text;
 - checks `HALT` before recognition;
@@ -499,8 +621,24 @@ activity.
 - `FORM` defaults to `SCIENTIFIC`; value forms accept `S` or `E`;
 - `FUZZ` defaults to `0`, must be whole, non-negative, and less than `DIGITS`.
 
-`OPTIONS` passes blank-delimited words to the processor. Unknown words are
-ignored unless cREXX deliberately documents stricter Level C options.
+`OPTIONS` evaluates its expression once at the authored instruction and passes
+the exact-length value to the shared Classic configuration service. The
+leading bare-word clause also selects source-level compiler settings before
+parsing. Later clauses never reparse source. Bare `OPTIONS` is a no-op in the
+Regina-compatible Level C dialect. The current configuration has no
+recognized runtime option words, so all evaluated words, including IBM's
+EBCDIC DBCS-specific `ETMODE`/`EXMODE` family, are ignored. Unknown words do
+not raise an error. Level C permits explicit hash/dash line-comment source
+switches, rejects `comments_slash` to preserve `//` remainder, and rejects
+`numeric_common` to preserve Classic precedence.
+
+The leading bare word `STRICTC` selects closer Classic error timing for
+LEAVE/ITERATE: syntactically valid transfers with no active target compile and
+signal Error 28 only when reached. Ordinary Level C reports a source-provable
+invalid target at compile time. Level B/G retain their existing compile-time
+checks, and syntax errors remain compile-time errors in every mode. `STRICTC`
+is a central source-policy flag for subsequent instruction reviews; it does
+not imply that every remaining Classic difference is already implemented.
 
 `PARSE`:
 
@@ -513,9 +651,15 @@ ignored unless cREXX deliberately documents stricter Level C options.
 `PROCEDURE`:
 
 - valid only as the first instruction after internal routine initialization;
-- creates a new pool;
-- `EXPOSE` aliases listed variables or parenthesized uppercase word-list
-  entries to the previous pool.
+- creates a private pool while retaining the immediate caller's pool;
+- resolves direct scalar, stem and compound `EXPOSE` names in list order. A
+  compound alias binds its case-preserved substituted tail at that point, so
+  later tail-variable changes do not retarget it. Stem-wide assignment and
+  DROP also reach each individually exposed caller tail;
+- for `(symbol)`, exposes that symbol first, reads its value through the new
+  pool, then exposes its valid blank-delimited subsidiary names in order.
+  Invalid words are ignored; the approved Unicode scalar and configured
+  Unicode blank rules apply.
 
 `PUSH` and `QUEUE` place optional expression values on opposite ends of the
 external data queue. Missing expression means the null string.
@@ -531,7 +675,11 @@ external data queue. Missing expression means the null string.
 output.
 
 `SELECT` evaluates `WHEN` expressions in order. Each must be exact `0` or `1`.
-If none are true and there is no `OTHERWISE`, raise `7.3`.
+It runs only the first selected arm. `OTHERWISE` may contain several
+instructions or no instructions, including when its first instruction shares
+the OTHERWISE clause. Labels and null clauses may separate WHEN clauses; the
+label's trace and branch lifecycle is part of the shared condition/TRACE
+foundation. If none are true and there is no `OTHERWISE`, raise `7.3`.
 
 `SIGNAL`:
 
@@ -563,8 +711,14 @@ Raising non-`SYNTAX` conditions:
 - delayed events are not generally stacked, except one extra `HALT` can be
   held while a first `HALT` is being handled.
 
-The `CONDITION` BIF reads condition name, description, extra data, and
-instruction type from this state.
+The `CONDITION` BIF reads the C/D/E/I/S fields: condition name, description,
+extra data, trapping instruction and current ON/OFF/DELAY state. Focused evidence covers
+seven record identities and admitted SYNTAX/NOVALUE, ADDRESS
+ERROR/FAILURE/NOTREADY and NUMERIC LOSTDIGITS producers; real host HALT and
+complete cross-service producer/lifecycle proof remain open. ERRORTEXT now
+shares the generated English catalog with diagnostics, returns unexpanded
+Classic placeholders and uses English fallback for N. That baseline does not
+close full .MN, source traceback or trapped-event locale obligations.
 
 Message identities and normalized catalog text live in
 `compiler/docs/levelc_standard_error_messages.md`. BIF-specific message usage

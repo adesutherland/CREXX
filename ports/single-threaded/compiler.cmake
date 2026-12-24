@@ -1,72 +1,47 @@
-# Source closure mirrors compiler/CMakeLists.txt; generated C comes from the
-# pinned normal native build. No compiler language feature is removed.
+# Source closure comes from the actual normal compiler targets. Included C
+# fragments and headers are excluded by the owning target's source properties.
 set(CREXX_HOST_BUILD "" CACHE PATH "Normal build with RXC/RXAS generators and libraries")
-if(NOT EXISTS "${CREXX_HOST_BUILD}/compiler/rexbscan.c")
-    message(FATAL_ERROR "Build normal rxc first and set CREXX_HOST_BUILD")
+set(manifest "${CREXX_HOST_BUILD}/mainframe/compiler_sources.txt")
+if(NOT EXISTS "${manifest}")
+    message(FATAL_ERROR "Configure/build normal rxc first and set CREXX_HOST_BUILD")
 endif()
-add_library(rxc_single_compiler STATIC
-    "${CREXX_SOURCE}/compiler/rxcpmain.c"
-    "${CREXX_SOURCE}/compiler/rxcp_ast_core.c"
-    "${CREXX_SOURCE}/compiler/rxcp_ast_print.c"
-    "${CREXX_SOURCE}/compiler/rxcp_ast_walk.c"
-    "${CREXX_SOURCE}/compiler/rxcp_util.c"
-    "${CREXX_SOURCE}/compiler/rxcp_diag.c"
-    "${CREXX_SOURCE}/compiler/rxcp_diag_fallback.c"
-    "${CREXX_SOURCE}/compiler/rxcp_dsl.c"
-    "${CREXX_SOURCE}/compiler/rxcp_highlight_controller.c"
-    "${CREXX_SOURCE}/compiler/rxcp_source_tree.c"
-    "${CREXX_SOURCE}/compiler/rxcp_source_ext.c"
-    "${CREXX_SOURCE}/compiler/rxcp_srcmap.c"
-    "${CREXX_HOST_BUILD}/compiler/rxcposcn.c"
-    "${CREXX_HOST_BUILD}/compiler/rxcpopgr.c"
-    "${CREXX_SOURCE}/compiler/rxcpopar.c"
-    "${CREXX_HOST_BUILD}/compiler/rexbscan.c"
-    "${CREXX_HOST_BUILD}/compiler/rxcpbgmr.c"
-    "${CREXX_SOURCE}/compiler/rxcpbpar.c"
-    "${CREXX_HOST_BUILD}/compiler/rexcscan.c"
-    "${CREXX_HOST_BUILD}/compiler/rxcpcgmr.c"
-    "${CREXX_SOURCE}/compiler/rxcpcpar.c"
-    "${CREXX_SOURCE}/compiler/rxcpcdiag.c"
-    "${CREXX_SOURCE}/compiler/rxcpcsym.c"
-    "${CREXX_SOURCE}/compiler/rxcpcval.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_sym.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_type.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_trans.c"
-    "${CREXX_SOURCE}/compiler/rxcp_ast_rewrite.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_check.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_plugin.c"
-    "${CREXX_SOURCE}/compiler/rxcp_val_orch.c"
-    "${CREXX_SOURCE}/compiler/rxcpsymb.c"
-    "${CREXX_SOURCE}/compiler/rxcp_fixup.c"
-    "${CREXX_SOURCE}/compiler/rxcp_ast_val.c"
-    "${CREXX_SOURCE}/compiler/rxcp_remap.c"
-    "${CREXX_SOURCE}/compiler/rxcp_remap_build.c"
-    "${CREXX_SOURCE}/compiler/rxcp_task_lower.c"
-    "${CREXX_SOURCE}/compiler/rxcp_levelc_lower.c"
-    "${CREXX_SOURCE}/compiler/rxcp_inline.c"
-    "${CREXX_SOURCE}/compiler/rxcp_inline_rules.c"
-    "${CREXX_SOURCE}/compiler/rxcpemit.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_core.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_super.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_reg.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_expr.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_flow.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_proc.c"
-    "${CREXX_SOURCE}/compiler/rxcp_emit_meta.c"
-    "${CREXX_SOURCE}/compiler/rxcp_opt.c"
-    "${CREXX_SOURCE}/compiler/rxcp_partial_call.c"
-    "${CREXX_SOURCE}/compiler/rxcp_flow.c"
-    "${CREXX_SOURCE}/compiler/rxcp_dispatch.c"
-    "${CREXX_SOURCE}/compiler/rxcpfunc.c"
-    "${CREXX_SOURCE}/compiler/rxcp_import_report.c"
-    "${CREXX_SOURCE}/compiler/rxcp_project_dependencies.c"
-    "${CREXX_SOURCE}/compiler/rxcp_import_publish.c"
-    "${CREXX_SOURCE}/compiler/rxcp_exit.c"
-    "${CREXX_SOURCE}/compiler/rxcp_instr.c"
-)
+file(STRINGS "${manifest}" compiler_sources)
+add_library(rxc_single_compiler STATIC ${compiler_sources})
 target_include_directories(rxc_single_compiler PRIVATE "${CREXX_SOURCE}/compiler"
     "${CREXX_HOST_BUILD}/compiler" "${CREXX_HOST_BUILD}/assembler")
-target_link_libraries(rxc_single_compiler PUBLIC rxvm_single_embed
-    "${CREXX_HOST_BUILD}/bin/librxaslib.a")
+if(EMSCRIPTEN)
+    # Reuse prepared scanner/parser C, never a native archive or cross-built
+    # generator. The normal owning target supplies the assembler source list.
+    set(assembler_manifest "${CREXX_HOST_BUILD}/mainframe/assembler_sources.txt")
+    if(NOT EXISTS "${assembler_manifest}")
+        message(FATAL_ERROR "Build normal rxas first and set CREXX_HOST_BUILD")
+    endif()
+    file(STRINGS "${assembler_manifest}" assembler_sources)
+    add_library(rxas_single_lib STATIC ${assembler_sources})
+    target_include_directories(rxas_single_lib PRIVATE "${CREXX_SOURCE}/assembler"
+        "${CREXX_HOST_BUILD}/assembler")
+    target_compile_definitions(rxas_single_lib PRIVATE _POSIX_C_SOURCE=200809L)
+    target_link_libraries(rxas_single_lib PUBLIC rxvm_single_core)
+    target_compile_definitions(rxc_single_compiler PRIVATE _POSIX_C_SOURCE=200809L
+        CREXX_COMPILER_EMBEDDED_VM=1)
+    target_link_libraries(rxc_single_compiler PUBLIC rxvm_single_embed rxas_single_lib)
+    add_executable(rxas_single "${CREXX_SOURCE}/assembler/rxasmain.c")
+    target_include_directories(rxas_single PRIVATE "${CREXX_SOURCE}/assembler"
+        "${CREXX_HOST_BUILD}/assembler")
+    target_link_libraries(rxas_single PRIVATE rxas_single_lib m)
+else()
+    target_link_libraries(rxc_single_compiler PUBLIC rxvm_single_embed
+        "${CREXX_HOST_BUILD}/bin/librxaslib.a")
+endif()
 add_executable(rxc_single "${CREXX_SOURCE}/compiler/rxc_main.c")
 target_link_libraries(rxc_single PRIVATE rxc_single_compiler ${CMAKE_DL_LIBS} m)
+if(EMSCRIPTEN)
+    foreach(tool IN ITEMS rxc_single rxas_single)
+        set_target_properties(${tool} PROPERTIES SUFFIX ".mjs")
+        target_link_options(${tool} PRIVATE
+            -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker,node
+            -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1
+            "-sEXPORTED_FUNCTIONS=['_main']"
+            "-sEXPORTED_RUNTIME_METHODS=['callMain','FS']")
+    endforeach()
+endif()

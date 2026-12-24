@@ -21,6 +21,9 @@ on:
         default: all
         options: [all, comprehensive, release, books]
 
+env:
+  CREXX_NATIVE_QA: 'ON'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.job_family || 'all' }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/temp/llama-release-') }}
@@ -28,8 +31,6 @@ concurrency:
 permissions:
   contents: read
   actions: read
-  packages: read
-  attestations: read
 
 jobs:
   assurance-gate:
@@ -75,10 +76,8 @@ jobs:
       - name: Read the exact candidate QA matrix
         uses: actions/checkout@v5
         with:
+          fetch-depth: 1
           ref: ${{ steps.target.outputs.target_sha }}
-          sparse-checkout: |
-            .github/qa
-            scripts
 
       - name: Select core configurations
         id: matrix
@@ -86,7 +85,12 @@ jobs:
         env:
           SELECTED_PLATFORM: ${{ inputs.platform || 'all' }}
           SELECTED_JOB_FAMILY: ${{ inputs.job_family || 'all' }}
-        run: python scripts/ci-core-qa-matrix.py
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx core-qa-matrix
 
       - name: Select the overnight or weekly test set
         id: depth
@@ -133,8 +137,7 @@ jobs:
     name: Required Linux books
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_books == 'true'
-    # Use the qualified book workflow until the next product promotion.
-    uses: adesutherland/CREXX/.github/workflows/build-docs.yml@8e1679f1fc8afc14f18c10237050b95239c18712
+    uses: ./.github/workflows/build-docs.yml
     with:
       commit: ${{ needs.assurance-gate.outputs.target_sha }}
       asset_tag: deep
@@ -145,7 +148,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_comprehensive == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 330 || 240 }}
     env:
       # RXBIN source locations include the build directory. Match each
       # release producer so identical inputs can reuse its Forge objects.
@@ -174,6 +176,7 @@ jobs:
         if: matrix.toolchain == 'mingw'
         uses: msys2/setup-msys2@v2
         with:
+          path-type: inherit
           update: true
           install: >-
             base-devel
@@ -184,13 +187,9 @@ jobs:
             ninja:p
             openssl:p
             pkgconf:p
-            python:p
-
-      - name: Python for package smoke
-        if: matrix.toolchain != 'mingw'
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
+      - if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
 
       - name: Select product LLVM for Linux and Intel macOS
         id: product-llvm
@@ -206,14 +205,6 @@ jobs:
           test -f "$llvm_cmake_dir/LLVMConfig.cmake"
           echo "cmake_dir=$llvm_cmake_dir" >> "$GITHUB_OUTPUT"
 
-      - name: Restore ordinary nightly inputs
-        id: inputs
-        if: needs.assurance-gate.outputs.depth != 'weekly'
-        uses: ./.github/actions/qa-prepare
-        with:
-          profile: ${{ matrix.platform == 'linux' && 'linux-x86_64' || matrix.selection }}
-          token: ${{ github.token }}
-
       - name: Configure Release qualification build
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -224,7 +215,7 @@ jobs:
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
             llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
           fi
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -233,11 +224,12 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
+
       - name: Configure Release qualification build
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -245,11 +237,12 @@ jobs:
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF \
             ${{ matrix.cmake_args }}
 
+
       - name: Check MSVC atomics before the broad build
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          python scripts/ci-msvc-atomics-preflight.py "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx msvc-atomics "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'
@@ -300,7 +293,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_release == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
 
     strategy:
       fail-fast: false
@@ -353,9 +345,9 @@ jobs:
           set -euo pipefail
           missing_log="${RUNNER_TEMP}/stage-product-missingdeps.log"
           if [ "${{ matrix.jobs }}" = "1" ]; then
-            python tools/build-system/audit/capture_build_graph.py check-missingdeps --self-test
+            bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx --self-test
           fi
-          python tools/build-system/audit/capture_build_graph.py check-missingdeps \
+          bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx \
             --source "$GITHUB_WORKSPACE" --build "${RUNNER_TEMP}/deep-build" \
             --target stage-product | tee "$missing_log"
 
@@ -424,7 +416,6 @@ jobs:
     needs: assurance-gate
     if: needs.assurance-gate.outputs.should_run == 'true' && needs.assurance-gate.outputs.run_stress == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
 
     steps:
       - name: Checkout

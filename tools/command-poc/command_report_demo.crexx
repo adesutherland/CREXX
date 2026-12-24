@@ -1,0 +1,53 @@
+/* cREXX License (MIT). Dispatcher demonstration.
+ *
+ * Each command module owns its PCL and Level-G action routine. This program
+ * owns only command selection, shared parsing/validation and dispatch. Adding
+ * a command therefore means adding one module and one routing entry here.
+ */
+options levelg
+import rxfnsb
+import command_parser
+import command_report
+
+main: procedure = .int
+  call command_report..help()
+  call execute 'REPORT sales.csv'
+  call execute 'REPORT sales.csv FORMAT(PDF) COLUMNS(REGION,PRODUCT,AMOUNT) ROWS(10:20) FILTER(REGION,VALUE("Munich, DE")) OUTPUT(sales.pdf) FORCE'
+  call execute 'REPORT sales.csv REPORTID(00001234)'
+  call execute 'REPORT sales.csv FORCE'
+  call execute 'REPORT sales.csv COLUMNS(UNKNOWN)'
+  return 0
+
+/*
+ * Common Level-G entry point. The selected module supplies the PCL. The
+ * shared parser performs syntax binding and REQUIRES validation; an action
+ * routine is called only for a successful PDL.
+ */
+execute: procedure = .void
+  arg command_line = .string
+  say '=== EXECUTE ==='
+  say command_line
+
+  root = upper(word(command_line,1))
+  second = upper(word(command_line,2))
+  route = ''
+  pcl = .string[]
+  route = 'REPORT'
+  pcl = command_report..pcl()
+
+  pdl = command_parser..parse(command_line,pcl)
+  if pdl[1] <> 'status=ok' then do
+     do i = 1 to pdl[0]
+        say pdl[i]
+     end
+     return
+  end
+
+  say 'parse_status=ok'
+  do i = 2 to pdl[0]
+     say pdl[i]
+  end
+
+  call command_report..execute pdl
+
+return

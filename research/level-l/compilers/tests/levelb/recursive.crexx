@@ -1,0 +1,12 @@
+options levelb
+main: procedure = .int
+  say down(4)
+  return 0
+down: procedure = .int
+  arg n = .int
+  if n = 0 then return 0
+  return up(n - 1) + 1
+up: procedure = .int
+  arg n = .int
+  if n = 0 then return 0
+  return down(n - 1) + 1

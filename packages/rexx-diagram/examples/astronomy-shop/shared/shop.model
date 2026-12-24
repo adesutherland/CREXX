@@ -1,0 +1,12 @@
+model 2 shop
+// A subset of the same Astronomy Shop systems and calls as the C4 examples.
+type publishes meta=relationship desc="Sends a completed order event to its destination"
+type calls meta=relationship desc="Requests work from another component"
+component handler label="Order handler" desc="Coordinates PlaceOrder"
+component publisher label="Order publisher" desc="Encodes order events"
+container checkout label="Checkout" desc="Coordinates each order"
+data-store kafka label="Kafka" desc="Stores order events"
+contains owns-handler from=checkout to=handler
+contains owns-publisher from=checkout to=publisher
+calls dispatch from=handler to=publisher label="Hands off result"
+publishes emit from=publisher to=kafka label="Publishes order"

@@ -23,7 +23,8 @@
  */
 
 options levelb comments_dash numeric_classic
-namespace rexxclassicbifs expose RexxBifCallContext rexxclassicbif_call rexxclassicbif_check_args rexxclassicbif_check_variadic rexxclassicbif_set_error rexxclassic_symbol_kind rexxclassicbif_abbrev rexxclassicbif_abs rexxclassicbif_bitand rexxclassicbif_bitor rexxclassicbif_bitxor bitand bitor bitxor rexxclassicbif_copies rexxclassicbif_datatype rexxclassicbif_left rexxclassicbif_length rexxclassicbif_lower rexxclassicbif_max rexxclassicbif_min rexxclassicbif_pos rexxclassicbif_right rexxclassicbif_sign rexxclassicbif_space rexxclassicbif_strip rexxclassicbif_substr rexxclassicbif_subword rexxclassicbif_upper rexxclassicbif_verify rexxclassicbif_word rexxclassicbif_words
+namespace rexxclassicbifs expose RexxBifCallContext rexxclassic_expression_binary rexxclassic_expression_unary rexxclassicbif_checked rexxclassic_signal_record rexxclassic_signal_record_at_line rexxclassic_signal_event_id rexxclassic_signal_syntax_code rexxclassicbif_call rexxclassicbif_check_args rexxclassicbif_check_variadic rexxclassicbif_set_error rexxclassic_symbol_kind rexxclassicbif_abbrev rexxclassicbif_abs rexxclassicbif_bitand rexxclassicbif_bitor rexxclassicbif_bitxor bitand bitor bitxor rexxclassicbif_copies rexxclassicbif_datatype rexxclassicbif_left rexxclassicbif_length rexxclassicbif_lower rexxclassicbif_max rexxclassicbif_min rexxclassicbif_pos rexxclassicbif_right rexxclassicbif_sign rexxclassicbif_space rexxclassicbif_strip rexxclassicbif_substr rexxclassicbif_subword rexxclassicbif_upper rexxclassicbif_verify rexxclassicbif_word rexxclassicbif_words
+import rexxclassicunicodeproperties
 import rexxvalue
 import rexxpool
 import rexxclassicconfig
@@ -31,14 +32,17 @@ import rexxclassicdatatype
 import rexxclassicbitfunctions
 import rexxclassiccharacterscan
 import rexxclassicencoding
+import rexxclassicconditionevent
+import rexxclassicdiagnostic
+import rexxactivation
 import rxfnsb
+import rexxclassichostprotocol
 
 /**
  * Direct Classic-compatible BIF functions and shared call support.
  *
- * New library harnesses call the specific exported BIF functions directly.
- * The name-based compatibility dispatcher remains only for current compiler
- * output and is removed in the later bulk Level C lowering change.
+ * Compiled Level C and library harnesses call exported BIF entries directly.
+ * The name-based dispatcher remains for legacy compatibility tests.
  *
  * @docType bif-module
  * @sandbox RexxScript adapters use an explicit allow-list and sandbox pool
@@ -61,21 +65,50 @@ RexxBifCallContext: class
   bif_arg_count = .int
   owned_pool = .RexxVariablePool
   caller_pool_ref = reference .RexxVariablePool
+  has_caller_pool = .boolean
+  caller_activation_ref = reference .RexxActivationArguments
+  has_caller_activation = .boolean
   owned_config = .RexxClassicConfig
   config_ref = reference .RexxClassicConfig
   error_code = .string
   error_message = .string
+  stream_condition_id = .int
+  stream_condition_description = .string
+  owns_pool_binding = .boolean
+  owns_config_binding = .boolean
 
   *: factory
     arg name = .string
     bif_name = translate(strip(name))
     bif_arg_count = 0
     owned_pool = .RexxVariablePool()
-    caller_pool_ref = reference owned_pool
+    has_caller_pool = 1
     owned_config = .RexxClassicConfig()
-    config_ref = reference owned_config
+    owns_pool_binding = 1
+    owns_config_binding = 1
+    has_caller_activation = 0
     error_code = ""
     error_message = ""
+    return
+
+  /** Call-local expression error transport; no unused pool/config allocation. */
+  expression: factory
+    arg name = .string
+    bif_name = translate(name)
+    has_caller_activation = 0
+    has_caller_pool = 0
+    owns_pool_binding = 0
+    owns_config_binding = 0
+    error_code = ""
+    error_message = ""
+    return
+
+  /* A factory/ordinary value copy cannot retain references into its source
+   * receiver. Rebind only owned defaults on the persistent receiver; explicit
+   * borrowed references keep their identity, including expiry. */
+  prepareOwnedReferences: method = .void
+    if owns_pool_binding then caller_pool_ref = reference owned_pool
+    if owns_config_binding then config_ref = reference owned_config
     return
 
   setName: method = .void
@@ -127,53 +160,174 @@ RexxBifCallContext: class
   setCallerPool: method = .void
     arg pool = reference .RexxVariablePool
     caller_pool_ref = pool
+    owns_pool_binding = 0
+    has_caller_pool = 1
+    call prepareOwnedReferences()
+    config = dereference config_ref
+    current = dereference caller_pool_ref
+    call current.setUnicodeNames(\config.isByteProfile())
     return
 
   callerPool: method = reference .RexxVariablePool
+    call prepareOwnedReferences()
     return caller_pool_ref
+
+  /** Bind compiled clock queries to the current Classic invocation. */
+  setCallerActivation: method = .void
+    arg activation = reference .RexxActivationArguments
+    caller_activation_ref = activation
+    has_caller_activation = 1
+    return
+
+  /** Direct library harnesses retain the existing injectable pool clock. */
+  ensureClauseTime: method = .void
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      call activation.ensureClauseTime()
+    end
+    else do
+      pool = dereference caller_pool_ref
+      call pool.ensureClauseTime()
+    end
+    return
+
+  clauseBaseDay: method = .int
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      return activation.clauseBaseDay()
+    end
+    pool = dereference caller_pool_ref
+    return pool.clauseBaseDay()
+
+  clauseLocalMicroseconds: method = .int
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      return activation.clauseLocalMicroseconds()
+    end
+    pool = dereference caller_pool_ref
+    return pool.clauseLocalMicroseconds()
+
+  clauseUtcMicroseconds: method = .int
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      return activation.clauseUtcMicroseconds()
+    end
+    pool = dereference caller_pool_ref
+    return pool.clauseUtcMicroseconds()
+
+  clauseOffsetMicroseconds: method = .int
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      return activation.clauseOffsetMicroseconds()
+    end
+    pool = dereference caller_pool_ref
+    return pool.clauseOffsetMicroseconds()
+
+  clauseElapsedMicroseconds: method = .int
+    arg reset = .boolean
+    call prepareOwnedReferences()
+    if has_caller_activation then do
+      activation = dereference caller_activation_ref
+      return activation.clauseElapsedMicroseconds(reset)
+    end
+    pool = dereference caller_pool_ref
+    return pool.clauseElapsedMicroseconds(reset)
 
   setCharacterConfig: method = .void
     arg config = .RexxClassicConfig
     owned_config = config
-    config_ref = reference owned_config
+    owns_config_binding = 1
+    call prepareOwnedReferences()
+    if has_caller_pool then do
+      pool = dereference caller_pool_ref
+      call pool.setUnicodeNames(\config.isByteProfile())
+    end
     return
 
   setConfig: method = .void
     arg config = reference .RexxClassicConfig
     config_ref = config
+    owns_config_binding = 0
+    call prepareOwnedReferences()
+    if has_caller_pool then do
+      current = dereference config_ref
+      pool = dereference caller_pool_ref
+      call pool.setUnicodeNames(\current.isByteProfile())
+    end
     return
 
   characterConfig: method = .RexxClassicConfig
+    call prepareOwnedReferences()
     config = .RexxClassicConfig
     config = dereference config_ref
     return config
 
   config: method = .RexxClassicConfig
+    call prepareOwnedReferences()
     config = .RexxClassicConfig
     config = dereference config_ref
     return config
 
   configReference: method = reference .RexxClassicConfig
+    call prepareOwnedReferences()
     return config_ref
 
+  /** Validated host BIFs delegate replacement through the configuration owner. */
+  invokeHost: method = .RexxClassicHostHookResult
+    call prepareOwnedReferences()
+    config = dereference config_ref
+    response = config.invokeHost(bif_name,bif_args,bif_exists)
+    call config.checkHostResponse(response)
+    return response
+
+  /** Record NOTREADY for source-anchored SIGNAL/CALL delivery by the lowerer. */
+  streamNotReady: method = .void
+    arg name = .string
+    stream_condition_id = 5
+    stream_condition_description = name
+    return
+
+  conditionId: method = .int
+    return stream_condition_id
+
+  conditionDescription: method = .string
+    return stream_condition_description
+
   useByteProfile: method = .void
+    call prepareOwnedReferences()
     config = dereference config_ref
     call config.useByteProfile()
+    if has_caller_pool then do
+      pool = dereference caller_pool_ref
+      call pool.setUnicodeNames(0)
+    end
     return
 
   useUtf8Profile: method = .void
+    call prepareOwnedReferences()
     config = dereference config_ref
     call config.useUtf8Profile()
+    if has_caller_pool then do
+      pool = dereference caller_pool_ref
+      call pool.setUnicodeNames(1)
+    end
     return
 
   setByteOtherBlanks: method = .void
     arg blanks = .binary
+    call prepareOwnedReferences()
     config = dereference config_ref
     call config.setByteOtherBlanks(blanks)
     return
 
   setTextOtherBlanks: method = .void
     arg blanks = .string
+    call prepareOwnedReferences()
     config = dereference config_ref
     call config.setTextOtherBlanks(blanks)
     return
@@ -181,6 +335,8 @@ RexxBifCallContext: class
   clearError: method = .void
     error_code = ""
     error_message = ""
+    stream_condition_id = 0
+    stream_condition_description = ""
     return
 
   setError: method = .void
@@ -198,8 +354,386 @@ RexxBifCallContext: class
   errorMessage: method = .string
     return error_message
 
+  /**
+   * Return the diagnostic recorded by a failed Classic BIF call.
+   *
+   * @return the detailed message, or the error code when no message exists
+   */
+  errorDetail: method = .string
+    if error_message <> "" then return error_message
+    return error_code
+
 /**
- * Dispatch one Classic-compatible BIF call for existing compiler output.
+ * Evaluate one Classic binary operator using the shared RexxValue primitive.
+ * Errors are returned in the existing call context so the compiler can raise
+ * SYNTAX at the authored operator. Typed consumers keep their own signals.
+ * @param context_ref call-local context with operator name and caller config
+ * @param left source-ordered left operand
+ * @param right source-ordered right operand
+ * @return operator value, or an empty value with a recorded Classic error
+ */
+rexxclassic_expression_binary: procedure = .RexxValue
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg context_ref = reference .RexxBifCallContext, left = .RexxValue, right = .RexxValue
+  context = dereference context_ref
+  op = context.name()
+  call context.clearError()
+  left_text = left.asString(1)
+  right_text = right.asString(1)
+  symbol = _expression_operator(op)
+  if op = "LOGICALAND" | op = "LOGICALOR" | op = "LOGICALXOR" then do
+    if left_text \== "0" & left_text \== "1" then
+      return _expression_error(context_ref,"34.5",symbol,left_text,right_text)
+    if right_text \== "0" & right_text \== "1" then
+      return _expression_error(context_ref,"34.6",symbol,right_text,left_text)
+    if op = "LOGICALAND" then return left.logicalAnd(right)
+    if op = "LOGICALOR" then return left.logicalOr(right)
+    return left.logicalXor(right)
+  end
+  config = context.characterConfig()
+  left_state = 0
+  right_state = 0
+  normalized_left = rexxclassic_datatype_normalize_number(left,config,left_state)
+  normalized_right = rexxclassic_datatype_normalize_number(right,config,right_state)
+  compare = left(op,7) = "COMPARE"
+  if \compare | (left_state > 0 & right_state > 0) then do
+    if left_state = 2 then return _expression_error(context_ref,"41.7",symbol,left_text,right_text)
+    if right_state = 2 then return _expression_error(context_ref,"41.7",symbol,right_text,left_text)
+    if left_state = 0 then return _expression_error(context_ref,"41.1",symbol,left_text,right_text)
+    if right_state = 0 then return _expression_error(context_ref,"41.2",symbol,right_text,left_text)
+    left = .RexxValue(normalized_left)
+    right = .RexxValue(normalized_right)
+  end
+  if op = "DIVIDE" | op = "INTEGERDIVIDE" | op = "REMAINDER" then do
+    if right.asDecimal(1) = 0 then return _expression_error(context_ref,"42.3",symbol,left_text,right_text)
+  end
+  if op = "POWER" then do
+    if \rexxclassic_datatype_number_is_whole(normalized_right) then
+      return _expression_error(context_ref,"26.8",symbol,right_text,left_text)
+  end
+  do
+    select
+      when op = "ADD" then return left.add(right,1)
+      when op = "SUBTRACT" then return left.subtract(right,1)
+      when op = "MULTIPLY" then return left.multiply(right,1)
+      when op = "DIVIDE" then return left.divide(right,1)
+      when op = "INTEGERDIVIDE" then return left.integerDivide(right,1)
+      when op = "REMAINDER" then return left.remainder(right,1)
+      when op = "POWER" then return left.power(right,1)
+      when op = "COMPAREEQUAL" then return left.compareEqual(right,1)
+      when op = "COMPARENOTEQUAL" then return left.compareNotEqual(right,1)
+      when op = "COMPAREGREATERTHAN" then return left.compareGreaterThan(right,1)
+      when op = "COMPARELESSTHAN" then return left.compareLessThan(right,1)
+      when op = "COMPAREGREATEROREQUAL" then return left.compareGreaterOrEqual(right,1)
+      when op = "COMPARELESSOREQUAL" then return left.compareLessOrEqual(right,1)
+      otherwise do
+        assembler signal "INVALID_ARGUMENTS", "Unknown Classic expression operator"
+      end
+    end
+  on signal division_by_zero
+    return _expression_error(context_ref,"42.3",symbol,left_text,right_text)
+  on signal conversion_error
+    if op = "INTEGERDIVIDE" then return _expression_error(context_ref,"26.11",symbol,left_text,right_text)
+    if op = "REMAINDER" then return _expression_error(context_ref,"26.12",symbol,left_text,right_text)
+    if op = "POWER" then return _expression_error(context_ref,"26.8",symbol,right_text,left_text)
+    return _expression_error(context_ref,"41.1",symbol,left_text,right_text)
+  on signal overflow_underflow as problem
+    code = "42.1"
+    if pos("Underflow",problem.message()) > 0 then code = "42.2"
+    return _expression_error(context_ref,code,symbol,left_text,right_text)
+  end
+  return .RexxValue("")
+
+/**
+ * Evaluate one prefix operator, preserving the caller numeric context.
+ * @param context_ref call-local error/configuration context
+ * @param value already evaluated operand
+ * @return prefix value, or an empty value with a recorded Classic error
+ */
+rexxclassic_expression_unary: procedure = .RexxValue
+  numeric digits inherited
+  numeric fuzz inherited
+  numeric form inherited
+  arg context_ref = reference .RexxBifCallContext, value = .RexxValue
+  context = dereference context_ref
+  op = context.name()
+  call context.clearError()
+  text = value.asString(1)
+  symbol = "+"
+  if op = "NEGATE" then symbol = "-"
+  if op = "LOGICALIFVALUE" | op = "LOGICALWHENVALUE" | op = "LOGICALWHILEVALUE" | op = "LOGICALUNTILVALUE" then do
+    code = "34.1"
+    if op = "LOGICALWHENVALUE" then code = "34.2"
+    if op = "LOGICALWHILEVALUE" then code = "34.3"
+    if op = "LOGICALUNTILVALUE" then code = "34.4"
+    if text \== "0" & text \== "1" then return _expression_error(context_ref,code,"",text,"")
+    return value
+  end
+  if op = "LOGICALNOT" then do
+    if text \== "0" & text \== "1" then return _expression_error(context_ref,"34.6","\",text,"")
+    return value.logicalNot()
+  end
+  config = context.characterConfig()
+  state = 0
+  normalized = rexxclassic_datatype_normalize_number(value,config,state)
+  if state = 2 then return _expression_error(context_ref,"41.7",symbol,text,"")
+  if state = 0 then return _expression_error(context_ref,"41.3",symbol,text,"")
+  value = .RexxValue(normalized)
+  do
+    if op = "NEGATE" then return value.negate(1)
+    return value.positive(1)
+  on signal conversion_error
+    return _expression_error(context_ref,"41.3",symbol,text,"")
+  on signal overflow_underflow as problem
+    arithmetic_code = "42.1"
+    if pos("Underflow",problem.message()) > 0 then arithmetic_code = "42.2"
+    return _expression_error(context_ref,arithmetic_code,symbol,text,"")
+  end
+  return .RexxValue("")
+
+/** Return the reference spelling of an internal operator method name. */
+_expression_operator: procedure = .string
+  arg op = .string
+  select
+    when op = "ADD" then return "+"
+    when op = "SUBTRACT" then return "-"
+    when op = "MULTIPLY" then return "*"
+    when op = "DIVIDE" then return "/"
+    when op = "INTEGERDIVIDE" then return "%"
+    when op = "REMAINDER" then return "//"
+    when op = "POWER" then return "**"
+    when op = "LOGICALAND" then return "&"
+    when op = "LOGICALOR" then return "|"
+    when op = "LOGICALXOR" then return "&&"
+    otherwise return "="
+  end
+  return "="
+
+/** Preserve standard named inserts and repeated values for the shared catalog. */
+_expression_error: procedure = .RexxValue
+  numeric digits inherited
+  arg context_ref = reference .RexxBifCallContext, code = .string, op = .string, value = .string, other = .string
+  context = dereference context_ref
+  identity = "RXC-LC-" || code
+  message = identity || " operator=" || _quote_insert(op) || " operation=" || _quote_insert(op)
+  message = message || " value=" || _quote_insert(value) || " value=" || _quote_insert(other)
+  digits_value = .int
+  assembler getnumdgts digits_value
+  message = message || " value=" || _quote_insert(digits_value || "")
+  call context.setError(identity,message)
+  return .RexxValue("")
+
+/**
+ * Deliver a validated direct BIF result to a Level C caller.
+ *
+ * The shared BIF implementations set the context error and return a blank
+ * value. RexxScript can inspect that context in its sandbox. Compiled Level C
+ * raises Classic SYNTAX at the authored call site to retain its source line.
+ *
+ * @param context_ref the BIF call context used for the direct entry
+ * @param result the value returned by that entry
+ * @return result when no Classic BIF error occurred
+ * @signal CLASSIC_SYNTAX the context recorded a Classic BIF error
+ */
+rexxclassicbif_checked: procedure = .RexxValue
+  arg context_ref = reference .RexxBifCallContext, result = .RexxValue
+  context = dereference context_ref
+  if context.hasError() then do
+    detail = context.errorDetail()
+    assembler signal "CLASSIC_SYNTAX", detail
+  end
+  return result
+
+/**
+ * Record the visible Classic condition fields when a VM branch trap lands.
+ *
+ * @param pool_ref the installing activation's visible variable pool
+ * @param activation_ref the current Classic invocation
+ * @param condition the VM event bound by sigcatch
+ * @return no value; SIGL and a SYNTAX RC are written to the pool
+ */
+rexxclassic_signal_record: procedure = .void
+  arg pool_ref = reference .RexxVariablePool, activation_ref = reference .RexxActivationArguments, condition = .runtime_signal
+  call rexxclassic_signal_record_at_line(pool_ref,activation_ref,condition,0)
+  return
+
+/**
+ * Record one condition using an admitted C helper-site line when supplied.
+ * The original bound event is neither rewritten nor wrapped; zero retains its
+ * actual provider/child source. The original three-argument API stays intact.
+ * @param pool_ref the installing activation's visible variable pool
+ * @param activation_ref current Classic invocation
+ * @param condition original bound VM event
+ * @param authored_line checked internal C helper line, or zero for raw origin
+ * @return no value; shared condition/SIGL/RC recording is unchanged
+ */
+rexxclassic_signal_record_at_line: procedure = .void
+  arg pool_ref = reference .RexxVariablePool, activation_ref = reference .RexxActivationArguments, condition = .runtime_signal, authored_line = .int
+  pool = dereference pool_ref
+  activation = dereference activation_ref
+  line = condition.line()
+  if authored_line > 0 then line = authored_line
+  call pool.setSignalLine(line)
+  if condition.name() = "CLASSIC_SYNTAX" then do
+    detail = condition.message()
+    number = "0"
+    code = rexxclassic_signal_syntax_code(condition)
+    description = _classic_syntax_description(detail)
+    if left(detail, 7) = "RXC-LC-" then do
+      tail = substr(detail, 8)
+      space_pos = pos(" ", tail)
+      colon = pos(":", tail)
+      separator = space_pos
+      if separator = 0 | (colon > 0 & colon < separator) then separator = colon
+      if separator > 1 then do
+        remainder = strip(substr(tail, separator + 1))
+        if description = detail then do
+          description = "Error " || code
+          if remainder <> "" then description = description || ": " || remainder
+        end
+      end
+      point = pos(".", code)
+      if point > 1 then number = substr(code, 1, point - 1)
+      else if datatype(code,"W") then number = code
+    end
+    call pool.setSymbolValue("RC", .RexxValue(number))
+    call pool.setSymbolValue(".MN", .RexxValue(code))
+    call activation.recordCondition(1, description, code, "SIGNAL")
+  end
+  else if condition.name() = "CLASSIC_CONDITION" then do
+    payload = condition.payload()
+    if payload is .RexxClassicConditionEvent then do
+      event = payload as .RexxClassicConditionEvent
+      call activation.recordCondition(event.conditionId(), event.description(), "", "SIGNAL")
+    end
+  end
+  else if condition.name() = "POSIX_INT" then
+    call activation.recordCondition(4,condition.message(),"","SIGNAL")
+  return
+
+/** Decode only the established typed Classic SYNTAX diagnostic identity. */
+rexxclassic_signal_syntax_code: procedure = .string
+  arg condition = .runtime_signal
+  if condition.name() <> "CLASSIC_SYNTAX" then return ""
+  detail = condition.message()
+  if left(detail,7) <> "RXC-LC-" then return ""
+  tail = substr(detail,8)
+  separator = pos(" ",tail)
+  colon = pos(":",tail)
+  if separator = 0 | (colon > 0 & colon < separator) then separator = colon
+  if separator = 0 then return tail
+  return left(tail,separator - 1)
+
+/**
+ * Render a Classic SYNTAX event from the installed standard message catalog.
+ * Unrecognized or incomplete raw inserts retain their original diagnostic.
+ */
+_classic_syntax_description: procedure = .string
+  arg detail = .string
+  if left(detail,7) \= "RXC-LC-" then return detail
+  space = pos(" ",detail)
+  colon = pos(":",detail)
+  separator = space
+  if separator = 0 | (colon > 0 & colon < separator) then separator = colon
+  if separator = 0 then code = detail
+  else code = substr(detail,1,separator - 1)
+  template = rexxclassicdiagnostic_template(code)
+  if template = "" then return detail
+  rendered = ""
+  cursor = 1
+  do while cursor <= length(template)
+    opening = pos("{",template,cursor)
+    if opening = 0 then do
+      rendered = rendered || substr(template,cursor)
+      leave
+    end
+    closing = pos("}",template,opening + 1)
+    if closing = 0 | separator = 0 then return detail
+    rendered = rendered || substr(template,cursor,opening - cursor)
+    name = substr(template,opening + 1,closing - opening - 1)
+    insert = "{" || name || "}"
+    occurrence = 1
+    previous = pos(insert,template)
+    do while previous > 0 & previous < opening
+      occurrence = occurrence + 1
+      previous = pos(insert,template,previous + 1)
+    end
+    found = 0
+    value = _classic_named_insert(detail,separator + 1,name,occurrence,found)
+    if \found then return detail
+    rendered = rendered || value
+    cursor = closing + 1
+  end
+  return "Error " || substr(code,8) || ": " || rendered
+
+/** Decode one named diagnostic insert without reinterpreting its content. */
+_classic_named_insert: procedure = .string
+  arg detail = .string, start = .int, target = .string, occurrence = .int, expose found = .int
+  found = 0
+  cursor = start
+  do while cursor <= length(detail)
+    do while cursor <= length(detail) & substr(detail,cursor,1) = " "
+      cursor = cursor + 1
+    end
+    if cursor > length(detail) then leave
+    name_start = cursor
+    do while cursor <= length(detail) & substr(detail,cursor,1) \= "="
+      cursor = cursor + 1
+    end
+    if cursor > length(detail) then leave
+    name = substr(detail,name_start,cursor - name_start)
+    cursor = cursor + 1
+    if substr(detail,cursor,1) \= '"' then leave
+    cursor = cursor + 1
+    value = ""
+    escaped = 0
+    closed = 0
+    do while cursor <= length(detail)
+      character = substr(detail,cursor,1)
+      cursor = cursor + 1
+      if escaped then do
+        value = value || character
+        escaped = 0
+      end
+      else if character = "\" then escaped = 1
+      else if character = '"' then do
+        closed = 1
+        leave
+      end
+      else value = value || character
+    end
+    if \closed then return ""
+    if name = target then do
+      occurrence = occurrence - 1
+      if occurrence = 0 then do
+        found = 1
+        return value
+      end
+    end
+  end
+  return ""
+
+/**
+ * Identify a typed non-SYNTAX Classic condition from a bound VM event.
+ * Zero rejects an untyped or malformed event before policy dispatch.
+ * @param condition the VM event bound by sigcatch
+ * @return Classic policy ID 2..7, or zero for an invalid payload
+ */
+rexxclassic_signal_event_id: procedure = .int
+  arg condition = .runtime_signal
+  if condition.name() = "POSIX_INT" then return 4
+  if condition.name() \= "CLASSIC_CONDITION" then return 0
+  payload = condition.payload()
+  if \(payload is .RexxClassicConditionEvent) then return 0
+  event = payload as .RexxClassicConditionEvent
+  condition_id = event.conditionId()
+  if condition_id < 2 | condition_id > 7 then return 0
+  return condition_id
+
+/**
+ * Dispatch one Classic-compatible BIF call for legacy compatibility clients.
  *
  * @deprecated compatibility-only; direct BIF entry points are the library API
  * @param context call context reference containing the function name,
@@ -207,6 +741,8 @@ RexxBifCallContext: class
  * @return result value, or a blank value with context error set
  */
 rexxclassicbif_call: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
   context = dereference context_ref
   call context.clearError()
@@ -305,6 +841,8 @@ rexxclassicbif_check_args: procedure = .int
  * @return one when valid; otherwise zero with a standard context error
  */
 rexxclassicbif_check_variadic: procedure = .int
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext, rule = .string, minargs = .int
   context = dereference context_ref
   argc = context.argumentCount()
@@ -355,7 +893,10 @@ _check_arg_type: procedure = .int
     return 0
   end
 
-  value = context.argumentText(index)
+  value = .string
+  if config.isByteProfile() & argument_value.hasBinary() & \argument_value.hasText() then
+    value = rexxclassic_latin1_to_text(argument_value.asBinary())
+  else value = context.argumentText(index)
 
   if rule = "SYM" then do
     if rexxclassic_datatype_symbol_kind(argument_value,config) <> 1 then do
@@ -366,6 +907,8 @@ _check_arg_type: procedure = .int
   end
 
   if rule = "NUM" then do
+    number_state = .int
+    normalized_number = .string
     number_state = 0
     normalized_number = rexxclassic_datatype_normalize_number(argument_value,config,number_state)
     if number_state = 2 then do
@@ -376,7 +919,50 @@ _check_arg_type: procedure = .int
       call _set_bif_error(context_ref, "40.11", index, value, "")
       return 0
     end
-    call context.setArgumentText(index, normalized_number)
+    numeric_value = .RexxValue(normalized_number)
+    normalized_value = numeric_value.add(.RexxValue("0"), 1)
+    call context.setArgumentText(index, normalized_value.asString(1))
+    return 1
+  end
+
+  if rule = "0_90" then do
+    number_state = .int
+    normalized_number = .string
+    number_state = 0
+    normalized_number = rexxclassic_datatype_normalize_number(argument_value,config,number_state)
+    if number_state <> 1 then do
+      call _set_bif_error(context_ref,"40.11",index,value,"")
+      return 0
+    end
+    internal_digits = .int
+    internal_digits = length(normalized_number) + 1
+    assembler setnumdgts internal_digits
+    numeric fuzz 0
+    numeric form scientific
+    code = "0" as .decimal
+    code = normalized_number
+    if code < 0 | code >= 91 then do
+      call _set_bif_error(context_ref,"40.17",index,value,"")
+      return 0
+    end
+    code = code + 0
+    canonical = code as .string
+    major = code % 1
+    fraction = code - major
+    if fraction > .9 | pos("E",canonical) > 0 then do
+      call _set_bif_error(context_ref,"40.17",index,value,"")
+      return 0
+    end
+    /* Preserve a decimal subcode's trailing zeros as catalog-key digits. */
+    if pos("E",translate(normalized_number)) = 0 then do
+      canonical = normalized_number
+      if left(canonical,1) = "+" then canonical = substr(canonical,2)
+      if left(canonical,1) = "-" then canonical = "0"
+      canonical = strip(canonical,"L","0")
+      if canonical == "" then canonical = "0"
+      if left(canonical,1) = "." then canonical = "0" || canonical
+    end
+    call context.setArgumentText(index,canonical)
     return 1
   end
 
@@ -385,6 +971,7 @@ _check_arg_type: procedure = .int
       call _set_bif_error(context_ref, "40.24", index, value, "")
       return 0
     end
+    call context.setArgumentText(index,rexxclassic_datatype_normalize_radix(argument_value,config))
     return 1
   end
 
@@ -393,6 +980,7 @@ _check_arg_type: procedure = .int
       call _set_bif_error(context_ref, "40.25", index, value, "")
       return 0
     end
+    call context.setArgumentText(index,rexxclassic_datatype_normalize_radix(argument_value,config))
     return 1
   end
 
@@ -452,23 +1040,9 @@ _check_arg_type: procedure = .int
     return 1
   end
 
-  if rule = "ACEFILNOR" then do
-    remainder = value
-    do while left(remainder, 1) = "?"
-      remainder = substr(remainder, 2)
-    end
-    if remainder = "" then return 1
-    option = translate(left(remainder, 1))
-    if pos(option, rule) = 0 then do
-      call _set_bif_error(context_ref, "40.28", index, value, rule)
-      return 0
-    end
-    return 1
-  end
-
-  if rule = "ABLMNSUWX" | rule = "EINO" | rule = "LTB" | rule = "MN" |,
+  if rule = "ABLMNSUWX" | rule = "CDEIS" | rule = "EINO" | rule = "EO" | rule = "LTB" | rule = "MN" |,
      rule = "BDEMNOSUW" | rule = "BDENOSU" |,
-     rule = "CEHLMNORS" | rule = "CHLMNS" then do
+     rule = "CEHLMNORS" | rule = "CHLMNS" | rule = "SN" then do
     if length(value) = 0 then do
       call _set_bif_error(context_ref, "40.21", index, value, "")
       return 0
@@ -514,7 +1088,7 @@ rexxclassicbif_abbrev: procedure = .RexxValue
   source = context.argumentText(1)
   abbrev = context.argumentText(2)
   minlen = 0
-  if context.argumentExists(3) then minlen = context.argumentText(3) + 0
+  if context.argumentExists(3) then minlen = (context.argumentText(3) as .int)
   result = 0
   if length(abbrev) >= minlen then do
     if substr(source, 1, length(abbrev)) = abbrev then result = 1
@@ -529,18 +1103,16 @@ rexxclassicbif_abbrev: procedure = .RexxValue
  * @checkargs rNUM
  * @sandbox pure
  * @return absolute numeric value
- * @deprecated Compatibility body for the common controller. Direct callers use
- *             the standalone `rexxclassicbifabs` module.
+ * @note Shared numeric implementation used by the direct ABS entry and legacy controller.
  */
 rexxclassicbif_abs: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rNUM") = 0 then return _context_error(context_ref)
-  value = "0" as .decimal
-  value = context.argument(1).asDecimal()
-  if value < 0 then value = 0 - value
-  return _ok(value as .string)
+  return context.argument(1).classicAbsolute(context.argumentText(1))
 
 /**
  * Applies a bitwise AND operation to two Classic encoded strings.
@@ -615,8 +1187,24 @@ _rexxclassicbif_bitop: procedure = .RexxValue
   end
 
   config = context.characterConfig()
+  if config.isUtf8Profile() then do
+    do argument_index = 1 to 3
+      if \context.argumentExists(argument_index) then iterate
+      argument_value = context.argument(argument_index)
+      if argument_value.hasBinary() & \argument_value.hasText() then do
+        call _set_bif_error(context_ref, "23.1", argument_index, "", "")
+        return _context_error(context_ref)
+      end
+      if \rexxclassic_text_is_latin1(context.argumentText(argument_index)) then do
+        call _set_bif_error(context_ref, "23.1", argument_index, "", "")
+        return _context_error(context_ref)
+      end
+    end
+  end
   if context.argumentExists(3) then do
-    pad_check = context.argument(3).asBinary()
+    if config.isUtf8Profile() then
+      pad_check = rexxclassic_text_to_latin1(context.argumentText(3))
+    else pad_check = context.argument(3).asBinary()
     pad_check_length = .int
     assembler blen pad_check_length,pad_check
     if pad_check_length <> 1 then do
@@ -624,11 +1212,21 @@ _rexxclassicbif_bitop: procedure = .RexxValue
       return _context_error(context_ref)
     end
   end
-  left = context.argument(1).asBinary()
+  if config.isUtf8Profile() then
+    left = rexxclassic_text_to_latin1(context.argumentText(1))
+  else left = context.argument(1).asBinary()
   right = .binary
   pad = .binary
-  if context.argumentExists(2) then right = context.argument(2).asBinary()
-  if context.argumentExists(3) then pad = context.argument(3).asBinary()
+  if context.argumentExists(2) then do
+    if config.isUtf8Profile() then
+      right = rexxclassic_text_to_latin1(context.argumentText(2))
+    else right = context.argument(2).asBinary()
+  end
+  if context.argumentExists(3) then do
+    if config.isUtf8Profile() then
+      pad = rexxclassic_text_to_latin1(context.argumentText(3))
+    else pad = context.argument(3).asBinary()
+  end
 
   left_length = .int
   right_length = .int
@@ -663,7 +1261,7 @@ _rexxclassicbif_bitop: procedure = .RexxValue
     else assembler getbyte result_byte,right,index
     assembler setbyte result,index,result_byte
   end
-  if config.isUtf8Profile() & rexxclassic_bytes_are_utf8(result) then return .RexxValue.fromBinaryText(result)
+  if config.isUtf8Profile() then return .RexxValue(rexxclassic_latin1_to_text(result))
 return .RexxValue.fromBinary(result)
 
 _rexxclassic_bitop_byte: procedure = .int
@@ -696,7 +1294,7 @@ rexxclassicbif_copies: procedure = .RexxValue
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>=0") = 0 then return _context_error(context_ref)
-  return _ok(copies(context.argumentText(1), context.argumentText(2) + 0))
+  return _ok(copies(context.argumentText(1), (context.argumentText(2) as .int)))
 
 /**
  * Classifies a value or tests it against a Classic DATATYPE option.
@@ -740,7 +1338,7 @@ rexxclassicbif_left: procedure = .RexxValue
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>=0 oPAD") = 0 then return _context_error(context_ref)
   source = context.argumentText(1)
-  width = context.argumentText(2) + 0
+  width = (context.argumentText(2) as .int)
   pad = _arg_or(context_ref, 3, " ")
   if width = 0 then return _ok("")
   if width <= length(source) then return _ok(substr(source, 1, width))
@@ -778,7 +1376,9 @@ rexxclassicbif_lower: procedure = .RexxValue
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY") = 0 then return _context_error(context_ref)
-  return _ok(lower(context.argumentText(1)))
+  config = context.characterConfig()
+  if config.isByteProfile() then return _ok(lower(context.argumentText(1)))
+  return _ok(rexxclassic_unicode_lower(context.argumentText(1)))
 
 /**
  * Returns the maximum numeric argument.
@@ -788,10 +1388,11 @@ rexxclassicbif_lower: procedure = .RexxValue
  * @checkargs rNUM...
  * @sandbox pure
  * @return selected numeric argument text
- * @deprecated Compatibility body for the common controller. Direct callers use
- *             the standalone `rexxclassicbifmax` module.
+ * @note Shared numeric implementation used by the direct MAX entry and legacy controller.
  */
 rexxclassicbif_max: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
   context = dereference context_ref
   call context.clearError()
@@ -805,16 +1406,19 @@ rexxclassicbif_max: procedure = .RexxValue
  * @checkargs rNUM...
  * @sandbox pure
  * @return selected numeric argument text
- * @deprecated Compatibility body for the common controller. Direct callers use
- *             the standalone `rexxclassicbifmin` module.
+ * @note Shared numeric implementation used by the direct MIN entry and legacy controller.
  */
 rexxclassicbif_min: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
   context = dereference context_ref
   call context.clearError()
   return _bif_minmax(context_ref, "MIN")
 
 _bif_minmax: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext, mode = .string
   context = dereference context_ref
   argc = context.argumentCount()
@@ -833,10 +1437,10 @@ _bif_minmax: procedure = .RexxValue
   best_text = context.argumentText(1)
   best_value = "0" as .decimal
   candidate_value = "0" as .decimal
-  best_value = .RexxValue(best_text).asDecimal()
+  best_value = .RexxValue(best_text).asDecimal(1)
   do i = .int(2) to argc
     candidate_text = context.argumentText(i)
-    candidate_value = .RexxValue(candidate_text).asDecimal()
+    candidate_value = .RexxValue(candidate_text).asDecimal(1)
     if mode = "MAX" then do
       if candidate_value > best_value then do
         best_text = candidate_text
@@ -871,7 +1475,7 @@ rexxclassicbif_pos: procedure = .RexxValue
   needle = context.argumentText(1)
   haystack = context.argumentText(2)
   start = 1
-  if context.argumentExists(3) then start = context.argumentText(3) + 0
+  if context.argumentExists(3) then start = (context.argumentText(3) as .int)
   if length(needle) = 0 then return _ok("0")
   found = .rxfnsb..pos(needle, haystack, start)
   return _ok(found || "")
@@ -893,7 +1497,7 @@ rexxclassicbif_right: procedure = .RexxValue
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>=0 oPAD") = 0 then return _context_error(context_ref)
   source = context.argumentText(1)
-  width = context.argumentText(2) + 0
+  width = (context.argumentText(2) as .int)
   pad = _arg_or(context_ref, 3, " ")
   if width = 0 then return _ok("")
   if width <= length(source) then return _ok(substr(source, length(source) - width + 1, width))
@@ -907,16 +1511,17 @@ rexxclassicbif_right: procedure = .RexxValue
  * @checkargs rNUM
  * @sandbox pure
  * @return -1, 0, or 1
- * @deprecated Compatibility body for the common controller. Direct callers use
- *             the standalone `rexxclassicbifsign` module.
+ * @note Shared numeric implementation used by the direct SIGN entry and legacy controller.
  */
 rexxclassicbif_sign: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rNUM") = 0 then return _context_error(context_ref)
   value = "0" as .decimal
-  value = context.argument(1).asDecimal()
+  value = context.argument(1).asDecimal(1)
   if value > 0 then return _ok("1")
   if value < 0 then return _ok("-1")
   return _ok("0")
@@ -938,7 +1543,7 @@ rexxclassicbif_space: procedure = .RexxValue
   if rexxclassicbif_check_args(context_ref, "rANY oWHOLE>=0 oPAD") = 0 then return _context_error(context_ref)
   source = context.argumentText(1)
   count = 1
-  if context.argumentExists(2) then count = context.argumentText(2) + 0
+  if context.argumentExists(2) then count = (context.argumentText(2) as .int)
   pad = _arg_or(context_ref, 3, " ")
   word_count = words(source)
   if word_count = 0 then return _ok("")
@@ -985,11 +1590,11 @@ rexxclassicbif_substr: procedure = .RexxValue
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>0 oWHOLE>=0 oPAD") = 0 then return _context_error(context_ref)
   source = context.argumentText(1)
-  start = context.argumentText(2) + 0
+  start = (context.argumentText(2) as .int)
   source_len = length(source)
 
   if context.argumentExists(3) then do
-    wanted = context.argumentText(3) + 0
+    wanted = (context.argumentText(3) as .int)
     pad = _arg_or(context_ref, 4, " ")
     if wanted = 0 then return _ok("")
     if start > source_len then return _ok(copies(pad, wanted))
@@ -1017,10 +1622,10 @@ rexxclassicbif_subword: procedure = .RexxValue
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>0 oWHOLE>=0") = 0 then return _context_error(context_ref)
 
-  start = context.argumentText(2) + 0
+  start = (context.argumentText(2) as .int)
   count_supplied = context.argumentExists(3)
   wordcount = 0
-  if count_supplied then wordcount = context.argumentText(3) + 0
+  if count_supplied then wordcount = (context.argumentText(3) as .int)
   if count_supplied & wordcount = 0 then return _ok("")
 
   config = context.characterConfig()
@@ -1128,7 +1733,9 @@ rexxclassicbif_upper: procedure = .RexxValue
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY") = 0 then return _context_error(context_ref)
-  return _ok(upper(context.argumentText(1)))
+  config = context.characterConfig()
+  if config.isByteProfile() then return _ok(upper(context.argumentText(1)))
+  return _ok(rexxclassic_unicode_upper(context.argumentText(1)))
 
 /**
  * Finds the first matching or non-matching reference character.
@@ -1150,7 +1757,7 @@ rexxclassicbif_verify: procedure = .RexxValue
   refchars = context.argumentText(2)
   mode = _arg_or(context_ref, 3, "N")
   start = 1
-  if context.argumentExists(4) then start = context.argumentText(4) + 0
+  if context.argumentExists(4) then start = (context.argumentText(4) as .int)
   if start > length(source) then return _ok("0")
   if length(refchars) = 0 then do
     if mode = "N" then return _ok(start || "")
@@ -1180,7 +1787,7 @@ rexxclassicbif_word: procedure = .RexxValue
   context = dereference context_ref
   call context.clearError()
   if rexxclassicbif_check_args(context_ref, "rANY rWHOLE>0") = 0 then return _context_error(context_ref)
-  return _ok(word(context.argumentText(1), context.argumentText(2) + 0))
+  return _ok(word(context.argumentText(1), (context.argumentText(2) as .int)))
 
 /**
  * Counts blank-delimited words.
@@ -1223,10 +1830,19 @@ _set_bif_error: procedure = .void
   arg context_ref = reference .RexxBifCallContext, code = .string, argnum = .int, value = .string, extra = .string
   context = dereference context_ref
   identity = "RXC-LC-" || code
+  template = rexxclassicdiagnostic_template(identity)
   message = identity || " bif=" || _quote_insert(context.name())
-  if argnum > 0 then message = message || " argnumber=" || _quote_insert(argnum || "")
-  if length(value) > 0 then message = message || " value=" || _quote_insert(value)
-  if length(extra) > 0 then message = message || " optionslist=" || _quote_insert(extra)
+  if argnum > 0 | pos("{argnumber}",template) > 0 then
+    message = message || " argnumber=" || _quote_insert(argnum || "")
+  if pos("{name}",template) > 0 then
+    message = message || " name=" || _quote_insert(value)
+  if length(value) > 0 | pos("{value}",template) > 0 then
+    message = message || " value=" || _quote_insert(value)
+  first_value = pos("{value}",template)
+  if first_value > 0 & pos("{value}",template,first_value + 1) > 0 then
+    message = message || " value=" || _quote_insert(extra)
+  else if length(extra) > 0 | pos("{optionslist}",template) > 0 then
+    message = message || " optionslist=" || _quote_insert(extra)
   call context.setError(identity, message)
   return
 
@@ -1245,103 +1861,4 @@ _normalize_wholenum_text: procedure = .string
   converted = .string
   number = value
   converted = number as .string
-  return _expand_whole_decimal(converted, valid)
-
-/* Expand normalized scientific/engineering decimal text and reject a fraction. */
-_expand_whole_decimal: procedure = .string
-  arg value = .string, expose valid = .int
-  text = value
-  negative = 0
-  exponent = 0
-  text_length = .int
-  start = 0
-  first_codepoint = .int
-  codepoint = .int
-  exponent_position = .int
-  exponent_start = .int
-  exponent_length = .int
-  mantissa_end = .int
-  before_length = .int
-  digit_length = .int
-  decimal_position = .int
-  integer_source_length = .int
-  fractional_start = .int
-  first_nonzero = .int
-  segment_length = .int
-  padding_count = .int
-  saw_point = 0
-  digits = ""
-  whole_text = ""
-  exponent_text = ""
-  segment = ""
-  zero_character = 48
-  point_character = 46
-  upper_e_character = 69
-  lower_e_character = 101
-  plus_character = 43
-  minus_character = 45
-
-  valid = 0
-  assembler strlen text_length,text
-  if text_length = 0 then return ""
-  assembler strchar first_codepoint,text,start
-  if first_codepoint = plus_character | first_codepoint = minus_character then do
-    negative = first_codepoint = minus_character
-    start = 1
-  end
-
-  exponent_position = -1
-  assembler poschar exponent_position,text,upper_e_character
-  if exponent_position < 0 then
-    assembler poschar exponent_position,text,lower_e_character
-  mantissa_end = text_length
-  if exponent_position >= 0 then do
-    exponent_start = exponent_position + 1
-    exponent_length = text_length - exponent_start
-    assembler substring exponent_text,text,exponent_start,exponent_length
-    exponent = exponent_text
-    mantissa_end = exponent_position
-  end
-
-  do i = start to mantissa_end - 1
-    assembler strchar codepoint,text,i
-    if codepoint = point_character then saw_point = 1
-    else do
-      assembler appendchar digits,codepoint
-      if \saw_point then before_length = before_length + 1
-    end
-  end
-  assembler strlen digit_length,digits
-  decimal_position = before_length + exponent
-
-  fractional_start = decimal_position
-  if fractional_start < 0 then fractional_start = 0
-  if fractional_start < digit_length then do i = .int(fractional_start) to digit_length - 1
-    assembler strchar codepoint,digits,i
-    if codepoint <> zero_character then return ""
-  end
-
-  integer_source_length = decimal_position
-  if integer_source_length < 0 then integer_source_length = 0
-  if integer_source_length > digit_length then integer_source_length = digit_length
-  first_nonzero = -1
-  if integer_source_length > 0 then do i = .int(0) to integer_source_length - 1
-    assembler strchar codepoint,digits,i
-    if codepoint <> zero_character then do
-      first_nonzero = i
-      leave
-    end
-  end
-  if first_nonzero < 0 then whole_text = "0"
-  else do
-    if negative then assembler appendchar whole_text,minus_character
-    segment_length = integer_source_length - first_nonzero
-    assembler substring segment,digits,first_nonzero,segment_length
-    assembler append whole_text,segment
-    if decimal_position > digit_length then do
-      padding_count = decimal_position - digit_length
-      assembler padstr whole_text,zero_character,padding_count
-    end
-  end
-  valid = 1
-  return whole_text
+  return rexxclassic_datatype_expand_whole(converted, valid)

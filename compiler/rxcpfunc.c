@@ -26,7 +26,38 @@
  * Built-in and External Function Management
  */
 
+#ifdef CREXX_COMPILER_EMBEDDED_VM
+/* The embedded VM owns global RXPA runtime bindings. Keep the compiler's
+ * metadata-only callbacks distinct, including their header declarations and
+ * loader table entries. Apply aliases before any header can declare them. */
+#define rxpa_addfunc rxcp_metadata_addfunc
+#define rxpa_addfunc_for_plugin rxcp_metadata_addfunc_for_plugin
+#define rxpa_addclass rxcp_metadata_addclass
+#define rxpa_addinterface rxcp_metadata_addinterface
+#define rxpa_addimplements rxcp_metadata_addimplements
+#define rxpa_addmember rxcp_metadata_addmember
+#define rxpa_getstring rxcp_metadata_getstring
+#define rxpa_setstring rxcp_metadata_setstring
+#define rxpa_setint rxcp_metadata_setint
+#define rxpa_getint rxcp_metadata_getint
+#define rxpa_setfloat rxcp_metadata_setfloat
+#define rxpa_getfloat rxcp_metadata_getfloat
+#define rxpa_setnativepayload rxcp_metadata_setnativepayload
+#define rxpa_getnativepayload rxcp_metadata_getnativepayload
+#define rxpa_isinitialized rxcp_metadata_isinitialized
+#define rxpa_callmethod rxcp_metadata_callmethod
+#define rxpa_getnumattrs rxcp_metadata_getnumattrs
+#define rxpa_setnumattrs rxcp_metadata_setnumattrs
+#define rxpa_getattr rxcp_metadata_getattr
+#define rxpa_insertattr rxcp_metadata_insertattr
+#define rxpa_removeattr rxcp_metadata_removeattr
+#define rxpa_swapattrs rxcp_metadata_swapattrs
+#define rxpa_setsayexit_bytes rxcp_metadata_setsayexit_bytes
+#define rxpa_resetsayexit rxcp_metadata_resetsayexit
+#endif
+
 #include <stdio.h>
+#include <stdint.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,9 +69,15 @@
 #include "rxcp_emit.h"
 #include "rxcp_source_ext.h"
 #include "rxcp_srcmap.h"
+#include "rxcp_source_tree.h"
+#include "rxcp_levelc_lower.h"
+#include "rxcp_contract.h"
+#include "rxcp_frontend.h"
 #include "rxbin.h"
 #include "rxas.h"
 #include "rxpa.h"
+#include "../interpreter/rxvmparse_bindings.h"
+#include "../interpreter/rxvminvoke.h"
 #include "rxcp_val.h"
 #include "rxcp_util.h"
 #ifndef NUTF8
@@ -169,6 +206,41 @@ static int src_class(Context *context, char* fqname, struct imported_class **cls
         return 1;
     }
     else return 0;
+}
+
+/* Grafted contract ASTs retain pointers into registry-owned parsed buffers. */
+int rxcp_import_source_range(Context *context, const char *ptr,
+                              const char **start, const char **end, const char **file) {
+    struct class_tree_wrapper *cit;
+    struct tree_wrapper *fit;
+    Context *master;
+    if (!context || !ptr) return 0;
+    master = context->master_context ? context->master_context : context;
+    {
+        avl_tree_for_each_in_order(cit, master->importable_class_tree, struct class_tree_wrapper, index_node) {
+            struct imported_class *cls = cit->cls;
+            struct retained_imported_class_context *retained;
+            if (rxcp_local_source_range(cls->context, ptr, start, end)) {
+                if (file) *file = cls->context->file_name;
+                return 1;
+            }
+            for (retained = cls->retained_contexts; retained; retained = retained->next)
+                if (rxcp_local_source_range(retained->context, ptr, start, end)) {
+                    if (file) *file = retained->context->file_name;
+                    return 1;
+                }
+        }
+    }
+    {
+        avl_tree_for_each_in_order(fit, master->importable_function_tree, struct tree_wrapper, index_node) {
+            imported_func *func = fit->func;
+            if (rxcp_local_source_range(func->context, ptr, start, end)) {
+                if (file) *file = func->context->file_name;
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 static int imported_class_metadata_implements(Context *context, const char *class_fqname, const char *interface_fqname) {
@@ -693,112 +765,6 @@ static int metadata_type_strings_equivalent(Context *context,
     return equivalent;
 }
 
-static int append_arg_text(char **buffer, size_t *capacity, size_t *length, const char *text, size_t text_len) {
-    char *tmp;
-
-    if (*length + text_len + 1 >= *capacity) {
-        while (*length + text_len + 1 >= *capacity) *capacity = *capacity * 2 + text_len + 16;
-        tmp = realloc(*buffer, *capacity);
-        if (!tmp) {
-            free(*buffer);
-            *buffer = 0;
-            return 0;
-        }
-        *buffer = tmp;
-    }
-
-    memcpy(*buffer + *length, text, text_len);
-    *length += text_len;
-    (*buffer)[*length] = 0;
-    return 1;
-}
-
-static const char *default_source_for_metadata_type(const char *type_start, const char *type_end) {
-    size_t len;
-
-    while (type_start < type_end && isspace((unsigned char)*type_start)) type_start++;
-    while (type_end > type_start && isspace((unsigned char)*(type_end - 1))) type_end--;
-    len = (size_t)(type_end - type_start);
-
-    if (len == 7 && memcmp(type_start, ".string", 7) == 0) return "\"\"";
-    if (len == 7 && memcmp(type_start, ".binary", 7) == 0) return "\"\"x as .binary";
-    if (len == 4 && memcmp(type_start, ".int", 4) == 0) return "0";
-    if (len == 6 && memcmp(type_start, ".float", 6) == 0) return "0";
-    if (len == 5 && memcmp(type_start, ".bool", 5) == 0) return "0";
-    return 0;
-}
-
-static char *metadata_args_to_source_args(const char *args) {
-    const char *p;
-    char *buffer;
-    size_t capacity;
-    size_t length;
-
-    if (!args || !*args) return strdup("");
-
-    capacity = strlen(args) + 32;
-    buffer = malloc(capacity);
-    if (!buffer) return 0;
-    buffer[0] = 0;
-    length = 0;
-    p = args;
-
-    while (*p) {
-        const char *segment_start;
-        const char *segment_end;
-        const char *equals;
-        int optional = 0;
-
-        while (*p && isspace((unsigned char)*p)) p++;
-        segment_start = p;
-        while (*p && *p != ',') p++;
-        segment_end = p;
-        while (segment_end > segment_start && isspace((unsigned char)*(segment_end - 1))) segment_end--;
-
-        if (length > 0 && !append_arg_text(&buffer, &capacity, &length, ", ", 2)) return 0;
-
-        if ((size_t)(segment_end - segment_start) >= 7 &&
-            strncasecmp(segment_start, "expose ", 7) == 0) {
-            if (!append_arg_text(&buffer, &capacity, &length, "expose ", 7)) return 0;
-            segment_start += 7;
-            while (segment_start < segment_end && isspace((unsigned char)*segment_start)) segment_start++;
-        }
-
-        /*
-         * RXAS metadata marks optional args with a leading '?'. Convert it to
-         * valid Rexx source while preserving reference (`expose`) arguments.
-         * Optional/default and `expose` are independent: this synthetic default
-         * is only for the temporary import stub because RXAS metadata does not
-         * currently carry the original source default expression.
-         */
-        if (segment_start < segment_end && *segment_start == '?') {
-            optional = 1;
-            segment_start++;
-            while (segment_start < segment_end && isspace((unsigned char)*segment_start)) segment_start++;
-        }
-
-        equals = memchr(segment_start, '=', (size_t)(segment_end - segment_start));
-        if (optional && equals) {
-            const char *default_value = default_source_for_metadata_type(equals + 1, segment_end);
-            if (default_value) {
-                if (!append_arg_text(&buffer, &capacity, &length,
-                                     segment_start, (size_t)(equals - segment_start + 1))) return 0;
-                if (!append_arg_text(&buffer, &capacity, &length, default_value, strlen(default_value))) return 0;
-            } else {
-                if (!append_arg_text(&buffer, &capacity, &length,
-                                     segment_start, (size_t)(segment_end - segment_start))) return 0;
-            }
-        } else {
-            if (!append_arg_text(&buffer, &capacity, &length,
-                                 segment_start, (size_t)(segment_end - segment_start))) return 0;
-        }
-
-        if (*p == ',') p++;
-    }
-
-    return buffer;
-}
-
 static int metadata_args_has_empty_component(const char *args) {
     const char *p;
 
@@ -906,6 +872,50 @@ static char *packaged_rxbin_stem(const char *file_name) {
 }
 
 /* Adds a func / variable to the master context*/
+static size_t rxbin_import_order(importable_file **files, const char *stem) {
+    const size_t length = strlen(stem);
+    size_t i;
+    for (i = 0; files[i]; ++i) {
+        if (files[i]->type == RXBIN_FILE &&
+            !strncmp(files[i]->name, stem, length) &&
+            !strcasecmp(files[i]->name + length, ".rxbin")) return i;
+    }
+    return SIZE_MAX;
+}
+
+/* Resolving a class can recursively load a later package before the
+ * current package's remaining modules. When both bundle the same export,
+ * keep the first discovered package as the runtime hint and attribute
+ * the imported declaration to that package. */
+static void prefer_earlier_autoload(Context *context, imported_func *current,
+                                    imported_func *candidate) {
+    importable_file **files = context->master_context->importable_file_list;
+    const char *a, *b;
+    size_t first;
+    if (!files || !current->autoload_stem || !candidate->autoload_stem ||
+        !strcmp(current->autoload_stem, candidate->autoload_stem) ||
+        safe_strcmp(current->args, candidate->args) ||
+        safe_strcmp(current->options, candidate->options)) return;
+    a = strrchr(current->file_name, '@');
+    b = strrchr(candidate->file_name, '@');
+    if (!a || !b || a - current->file_name != b - candidate->file_name ||
+        memcmp(current->file_name, candidate->file_name,
+               (size_t)(a - current->file_name))) return;
+    first = rxbin_import_order(files, current->autoload_stem);
+    if (first != SIZE_MAX && rxbin_import_order(files, candidate->autoload_stem) < first) {
+        char *later = current->autoload_stem;
+        /* Existing nodes borrow their original file names. Keep those
+         * alive and retain the selected name for subsequent AST grafts. */
+        if (current->context && current->context->ast && current->context->ast->child &&
+            rxcp_retain_buffer(current->context, candidate->file_name, strlen(candidate->file_name))) {
+            current->context->ast->child->file_name = candidate->file_name;
+            candidate->file_name = NULL;
+        }
+        current->autoload_stem = candidate->autoload_stem;
+        candidate->autoload_stem = later;
+    }
+}
+
 /* Returns 0 on success, 1 on duplicate
  * If it is a duplicate this function either calls freimpfc(func) or stashes it in the duplicate list
  * (the caller does not need to worry (should not worry) about freeing it if it is a duplicate) */
@@ -950,6 +960,7 @@ static int add_func(Context *context, imported_func *func) {
         }
 
         /* Otherwise, it is just a consistent duplicate - not an error */
+        prefer_earlier_autoload(context, existing_func, func);
         /* We are responsible for freeing it */
         freimpfc(func);
         return 1;
@@ -1248,6 +1259,14 @@ static Symbol *load_imported_contract(Context *context, struct imported_class *f
     if (found_symbol) {
         found_symbol->exposed = 1;
         found_symbol->status = SYM_STATUS_RESOLVED_GLOBAL;
+        /* Populate member, factory, and formal parameter types immediately so
+         * same-pass MEMBER_CALL / FACTORY_CALL inference can propagate return
+         * types across chained calls without requiring O(depth) fixpoint passes. */
+        if (found_symbol->defines_scope) {
+            Scope *old_scope = context->current_scope;
+            validate_symbols(context, found_symbol->defines_scope);
+            context->current_scope = old_scope;
+        }
     }
 
     if (!context->defer_imported_inline_attachments) {
@@ -1368,14 +1387,6 @@ void fre_ftre(Context *context) {
     *root = 0;
 }
 
-static void dump_error_ast(Context *context) {
-#ifndef __CMS__
-    if (context->debug_mode >= 2) {
-//        pdot_tree(context->ast, "error", context->file_name);
-    }
-#endif
-}
-
 static char error_in_node(ASTNode* node) {  // NOLINT
     if (node->node_type == ERROR) return 1;
     node = node->child;
@@ -1385,11 +1396,6 @@ static char error_in_node(ASTNode* node) {  // NOLINT
     }
     return 0;
 }
-
-/* Forward declaration for local parser used by import stubs */
-static Context *parseRexx(Context* parent_context, char *location, char* file_name,
-                          RexxLevel level, int debug_mode, char* rexx_source,
-                          size_t bytes, int defer_imported_inline_attachments);
 
 /* Returns Argument source from the ARGS Node as a malloced string */
 static char *generate_arg_source(ASTNode *node) {
@@ -1600,192 +1606,73 @@ static char *register_view_from_node(ASTNode *node, const char *type) {
     return strdup(register_view_for_type(type));
 }
 
-static void append_class_attribute_stub_lines(ASTNode *contract_node, char **buffer) {
-    ASTNode *m;
-
-    if (!contract_node || contract_node->node_type != CLASS_DEF || !buffer || !*buffer) return;
-
-    for (m = contract_node->child; m; m = m->sibling) {
-        ASTNode *target;
-        ASTNode *type_node;
-        ASTNode *reg_node;
-        char *type;
-        char *view;
-        char *tmp;
-        int reg_index;
-
-        if (m->node_type != DEFINE) continue;
-        target = ast_chld(m, VAR_TARGET, 0);
-        type_node = ast_type_child(m);
-        if (!target || !target->node_string || !target->node_string_length || !type_node) continue;
-
-        type = ast_n2tp(type_node);
-        if (!type) continue;
-        reg_node = ast_chld(m, NODE_REGISTER, 0);
-        reg_index = register_index_from_node(reg_node);
-        view = register_view_from_node(reg_node, type);
-
-        if (reg_index >= 0) {
-            tmp = mprintf("%s  %.*s = %s with register.%d.%s\n",
-                          *buffer,
-                          (int)target->node_string_length,
-                          target->node_string,
-                          type,
-                          reg_index,
-                          view ? view : register_view_for_type(type));
-        } else {
-            tmp = mprintf("%s  %.*s = %s\n",
-                          *buffer,
-                          (int)target->node_string_length,
-                          target->node_string,
-                          type);
+/* Source declarations have already been validated by their owning frontend.
+ * Transfer their public fields through the same neutral metadata builders. */
+static Context *build_source_contract(Context *parent, Context *source,
+                                      ASTNode *contract, char **interfaces,
+                                      size_t interface_count) {
+    char *fq, *ns;
+    const char *dot;
+    Context *stub;
+    ASTNode *decl, *member;
+    size_t i;
+    if (!contract->symbolNode || !contract->symbolNode->symbol) return NULL;
+    fq = sym_frnm(contract->symbolNode->symbol);
+    dot = fq ? strrchr(fq, '.') : NULL;
+    if (!dot) { free(fq); return NULL; }
+    ns = malloc((size_t)(dot - fq) + 1);
+    memcpy(ns, fq, (size_t)(dot - fq)); ns[dot - fq] = 0;
+    stub = rxcp_contract_context(parent, source->file_name, ns);
+    stub->location = source->location;
+    decl = rxcp_contract_class(stub, contract->node_type, ns, dot + 1);
+    if (!decl) { free(fq); free(ns); fre_cntx(stub); return NULL; }
+    rxcp_contract_source_anchor(decl, contract);
+    add_ast(ast_chld(stub->ast->child, INSTRUCTIONS, 0), decl);
+    if (interface_count) {
+        ASTNode *impl = ast_ft(stub, IMPLEMENTS);
+        for (i = 0; i < interface_count; ++i) {
+            char *type = rxcp_internal_name_to_source_qualified(interfaces[i], 1);
+            ASTNode *shape = rxcp_contract_type(stub, type);
+            free(type);
+            if (shape) add_ast(impl, shape);
         }
-        free(*buffer);
-        *buffer = tmp;
-        free(type);
-        if (view) free(view);
+        add_ast(decl, impl);
     }
-}
-
-static int contract_has_task_method(ASTNode *contract_node) {
-    ASTNode *member;
-
-    if (!contract_node) return 0;
-    for (member = contract_node->child; member; member = member->sibling) {
-        if (member->node_type == METHOD && member->is_task_callable) return 1;
-    }
-    return 0;
-}
-
-/* Build a minimal contract stub source for an exposed class or interface */
-static char* generate_contract_stub_source(ASTNode *contract_node,
-                                           char **implements_fqnames,
-                                           size_t implements_count) {
-    Symbol *cls_sym;
-    char *fq = 0;
-    char *ns = 0;
-    char *buffer = 0;
-
-    if (!contract_node || (contract_node->node_type != CLASS_DEF && contract_node->node_type != INTERFACE_DEF)) return 0;
-    if (!contract_node->symbolNode || !contract_node->symbolNode->symbol) return 0;
-
-    cls_sym = contract_node->symbolNode->symbol;
-
-    /* Get namespace and short class name from FQ name */
-    fq = sym_frnm(cls_sym);
-    if (!fq) return 0;
-
-    size_t len = strlen(fq);
-    size_t dot = len;
-    while (dot) {
-        dot--;
-        if (fq[dot] == '.') break;
-    }
-    if (dot == 0 || fq[dot] != '.') { /* No namespace - skip (not importable) */
-        free(fq);
-        return 0;
-    }
-
-    ns = (char*)malloc(dot + 1);
-    memcpy(ns, fq, dot);
-    ns[dot] = 0;
-
-    const char *cls_name = fq + dot + 1;
-
-    /* Start stub source */
-    buffer = mprintf("options %s\nnamespace %s\n",
-                     contract_has_task_method(contract_node)
-                            ? "levelg" : "levelb",
-                     ns);
-    if (contract_node->node_type == CLASS_DEF) {
-        if (implements_count) {
-            size_t i;
-            char *tmp = mprintf("%s%s: class", buffer, cls_name);
-            free(buffer);
-            buffer = tmp;
-            for (i = 0; i < implements_count; i++) {
-                char *iface_source;
-                if (!implements_fqnames[i]) continue;
-                iface_source = rxcp_internal_name_to_source_qualified(implements_fqnames[i], 1);
-                tmp = mprintf("%s%s %s",
-                              buffer,
-                              i == 0 ? " implements" : "",
-                              iface_source ? iface_source : implements_fqnames[i]);
-                free(buffer);
-                buffer = tmp;
-                if (iface_source) free(iface_source);
+    for (member = contract->child; member; member = member->sibling) {
+        ASTNode *built = NULL;
+        if (member->node_type == DEFINE) {
+            ASTNode *target = ast_chld(member, VAR_TARGET, 0);
+            ASTNode *shape = ast_type_child(member);
+            ASTNode *mapping = ast_chld(member, NODE_REGISTER, 0);
+            if (target && shape) {
+                char *name = copy_member_label_from_node(target);
+                char *type = ast_n2tp(shape);
+                char *view = register_view_from_node(mapping, type);
+                built = rxcp_contract_attribute(stub, name, type,
+                                                register_index_from_node(mapping), view);
+                free(name); free(type); free(view);
             }
-            tmp = mprintf("%s\n", buffer);
-            free(buffer);
-            buffer = tmp;
-        } else {
-            char *tmp = mprintf("%s%s: class\n", buffer, cls_name);
-            free(buffer);
-            buffer = tmp;
+        } else if (member->node_type == FACTORY || member->node_type == METHOD) {
+            char *name = copy_member_label_from_node(member);
+            /* Factory bodies return void; the ordinary callable registry
+             * separately exposes their constructed object result. */
+            char *type = member->node_type == FACTORY ? strdup(".void") :
+                         callable_effective_return_type(member);
+            char *args = generate_arg_source(ast_chld(member, ARGS, 0));
+            built = rxcp_contract_callable(stub, member->node_type, name,
+                                          type, args, member->is_task_callable);
+            free(name); free(type); free(args);
         }
-    } else {
-        char *tmp = mprintf("%s%s: interface\n", buffer, cls_name);
-        free(buffer);
-        buffer = tmp;
+        if (built) {
+            rxcp_contract_source_anchor(built, member);
+            add_ast(decl, built);
+        }
+        else if (member->node_type == DEFINE || member->node_type == FACTORY ||
+                 member->node_type == METHOD) mknd_err(decl, "SYNTAX_ERROR_IN_IMPORT_DECL");
     }
-
-    append_class_attribute_stub_lines(contract_node, &buffer);
-
-    /* Iterate contract members for FACTORY/METHOD signatures */
-    ASTNode *m;
-    for (m = contract_node->child; m; m = m->sibling) {
-        if (m->node_type == FACTORY) {
-            char *factory_name = copy_member_label_from_node(m);
-            char *tmp;
-            tmp = mprintf("%s  %s: factory\n", buffer, factory_name ? factory_name : "*");
-            free(buffer);
-            buffer = tmp;
-            if (factory_name) free(factory_name);
-
-            ASTNode *args_node = ast_chld(m, ARGS, 0);
-            if (args_node) {
-                char *args = generate_arg_source(args_node);
-                if (args && args[0]) {
-                    tmp = mprintf("%s  arg %s\n", buffer, args);
-                    free(buffer);
-                    buffer = tmp;
-                }
-                if (args) free(args);
-            }
-        }
-        else if (m->node_type == METHOD) {
-            /* Method name */
-            char *mname = (char*)malloc(m->node_string_length + 1);
-            memcpy(mname, m->node_string, m->node_string_length);
-            mname[m->node_string_length] = 0;
-
-            /* Return type (default .void added by grammar) */
-            char *rtype = callable_effective_return_type(m);
-
-            char *tmp = mprintf("%s  %s: %s = %s\n", buffer, mname,
-                                m->is_task_callable ? "task" : "method",
-                                rtype);
-            free(buffer);
-            buffer = tmp;
-
-            ASTNode *args_node = ast_chld(m, ARGS, 0);
-            if (args_node) {
-                char *args = generate_arg_source(args_node);
-                if (args && args[0]) {
-                    tmp = mprintf("%s  arg %s\n", buffer, args);
-                    free(buffer);
-                    buffer = tmp;
-                }
-                if (args) free(args);
-            }
-            free(mname);
-            free(rtype);
-        }
-    }
-
-    free(ns);
-    free(fq);
-    return buffer;
+    free(fq); free(ns);
+    rxcp_contract_finish(stub);
+    return stub;
 }
 
 static void register_source_import_member_inline_payloads(Context *context, ASTNode *contract_node) {
@@ -1841,11 +1728,10 @@ static walker_result class_signature_walker(walker_direction direction,
             if (fqname) {
                 size_t implements_count = 0;
                 char **implements_fqnames = collect_implemented_interface_fqnames(p->import_context, node, &implements_count);
-                char *stub_source = generate_contract_stub_source(node, implements_fqnames, implements_count);
+                Context *stub_ctx = build_source_contract(p->parent_context, p->import_context,
+                                                         node, implements_fqnames, implements_count);
                 register_source_import_member_inline_payloads(p->import_context, node);
-                if (stub_source) {
-                    Context *stub_ctx = parseRexx(p->parent_context, p->import_context->location, p->import_context->file_name,
-                                                  LEVELB, p->parent_context->debug_mode, stub_source, strlen(stub_source), 1);
+                if (stub_ctx) {
                     if (stub_ctx && stub_ctx->ast && !error_in_node(stub_ctx->ast)) {
                         if (node->node_type == INTERFACE_DEF) {
                             mark_source_import_interface_default_methods(stub_ctx, node);
@@ -1860,7 +1746,7 @@ static walker_result class_signature_walker(walker_direction direction,
                             free(implements_fqnames);
                         }
                         if (stub_ctx) fre_cntx(stub_ctx);
-                        else free(stub_source);
+
                     }
                 } else if (implements_fqnames) {
                     size_t i;
@@ -1874,8 +1760,6 @@ static walker_result class_signature_walker(walker_direction direction,
     return result_normal;
 }
 
-#pragma clang diagnostic push
-#pragma ide diagnostic ignored "ConstantFunctionResult"
 static walker_result procedure_signature_walker(walker_direction direction,
                                                 ASTNode* node,
                                                 void *pl) {
@@ -1939,7 +1823,6 @@ static walker_result procedure_signature_walker(walker_direction direction,
     }
     return result_normal;
 }
-#pragma clang diagnostic pop
 
 /* Get the constant string in a malloced buffer */
 static char* get_const_string(void* constpool, size_t ix) {
@@ -1961,12 +1844,19 @@ static char* get_const_string(void* constpool, size_t ix) {
 }
 
 /* Simple aggregator for class stubs extracted from metadata */
+typedef struct contract_member {
+    NodeType kind;
+    char *name, *type, *args, *view;
+    int reg, task;
+    struct contract_member *next;
+} contract_member;
+
 typedef struct class_meta_agg {
     char *fq;        /* fully-qualified class name: namespace.class */
     char *ns;        /* namespace */
     char *name;      /* short class name */
-    char *attributes;/* accumulated class attribute signature lines */
-    char *methods;   /* accumulated method/factory signature lines */
+    contract_member *members;
+    contract_member *members_tail;
     NodeType contract_type;
     char **implements_fqnames;
     size_t implements_count;
@@ -2020,8 +1910,7 @@ static class_meta_agg* agg_find_or_add(class_meta_agg **head, const char *fq, No
         n->ns = strdup("");
         n->name = strdup(fq);
     }
-    n->attributes = 0;
-    n->methods = 0;
+    n->members = n->members_tail = 0;
     n->contract_type = contract_type;
     n->implements_fqnames = 0;
     n->implements_count = 0;
@@ -2033,26 +1922,18 @@ static class_meta_agg* agg_find_or_add(class_meta_agg **head, const char *fq, No
     return n;
 }
 
-static void agg_append_line(class_meta_agg *agg, const char *line) {
-    if (!line || !*line) return;
-    if (!agg->methods) {
-        agg->methods = strdup(line);
-    } else {
-        char *tmp = mprintf("%s%s", agg->methods, line);
-        free(agg->methods);
-        agg->methods = tmp;
-    }
-}
-
-static void agg_append_attribute_line(class_meta_agg *agg, const char *line) {
-    if (!line || !*line) return;
-    if (!agg->attributes) {
-        agg->attributes = strdup(line);
-    } else {
-        char *tmp = mprintf("%s%s", agg->attributes, line);
-        free(agg->attributes);
-        agg->attributes = tmp;
-    }
+static void agg_add_member(class_meta_agg *agg, NodeType kind, const char *name,
+                           const char *type, const char *args, int task,
+                           int reg, const char *view) {
+    contract_member *m = calloc(1, sizeof(*m));
+    m->kind = kind; m->name = strdup(name);
+    m->type = strdup(type && *type ? type : (kind == DEFINE ? ".object" : ".void"));
+    m->args = strdup(args ? args : ""); m->task = task; m->reg = reg;
+    m->view = view ? strdup(view) : NULL;
+    if (agg->members_tail) agg->members_tail->next = m;
+    else agg->members = m;
+    agg->members_tail = m;
+    if (task) agg->has_task_methods = 1;
 }
 
 static void agg_free_all(class_meta_agg *head) {
@@ -2062,8 +1943,11 @@ static void agg_free_all(class_meta_agg *head) {
         if (n->fq) free(n->fq);
         if (n->ns) free(n->ns);
         if (n->name) free(n->name);
-        if (n->attributes) free(n->attributes);
-        if (n->methods) free(n->methods);
+        while (n->members) {
+            contract_member *m = n->members;
+            n->members = m->next;
+            free(m->name); free(m->type); free(m->args); free(m->view); free(m);
+        }
         if (n->implements_fqnames) {
             size_t i;
             for (i = 0; i < n->implements_count; i++) free(n->implements_fqnames[i]);
@@ -2216,28 +2100,24 @@ static void import_class_meta_aggs(Context *context, char *full_file_name, class
 
     a = class_aggs;
     while (a) {
-        if (a->contract_type == CLASS_DEF || (a->methods && *a->methods)) {
-            char *stub_source;
-            if (a->contract_type == INTERFACE_DEF) {
-                stub_source = mprintf("options %s\nnamespace %s\n%s: interface\n%s",
-                                      a->has_task_methods ? "levelg" : "levelb",
-                                      a->ns,
-                                      a->name,
-                                      a->methods ? a->methods : "");
-            } else {
-                /* Implements metadata is kept as FQNs on imported_class; source stubs only provide members. */
-                stub_source = mprintf("options %s\nnamespace %s\n%s: class\n%s%s",
-                                      a->has_task_methods ? "levelg" : "levelb",
-                                      a->ns,
-                                      a->name,
-                                      a->attributes ? a->attributes : "",
-                                      a->methods ? a->methods : "");
+        if (a->contract_type == CLASS_DEF || a->members) {
+            Context *stub_ctx = rxcp_contract_context(context, full_file_name, a->ns);
+            ASTNode *decl = rxcp_contract_class(stub_ctx, a->contract_type, a->ns, a->name);
+            contract_member *m;
+            if (!decl) { fre_cntx(stub_ctx); a = a->next; continue; }
+            add_ast(ast_chld(stub_ctx->ast->child, INSTRUCTIONS, 0), decl);
+            if (a->has_task_methods) {
+                stub_ctx->level = LEVELG;
+                ast_copy_str(stub_ctx->ast->child->child->child, "levelg");
             }
-            Context *stub_ctx = parseRexx(context, context->location,
-                                          full_file_name,
-                                          a->has_task_methods ? LEVELG : LEVELB,
-                                          context->debug_mode, stub_source,
-                                          strlen(stub_source), 1);
+            for (m = a->members; m; m = m->next) {
+                ASTNode *member = m->kind == DEFINE ?
+                    rxcp_contract_attribute(stub_ctx, m->name, m->type, m->reg, m->view) :
+                    rxcp_contract_callable(stub_ctx, m->kind, m->name, m->type, m->args, m->task);
+                if (member) add_ast(decl, member);
+                else mknd_err(decl, "SYNTAX_ERROR_IN_IMPORT_DECL");
+            }
+            rxcp_contract_finish(stub_ctx);
             if (stub_ctx && stub_ctx->ast && !error_in_node(stub_ctx->ast)) {
                 remove_import_stub_implicit_main(stub_ctx);
                 if (a->contract_type == INTERFACE_DEF) {
@@ -2247,8 +2127,10 @@ static void import_class_meta_aggs(Context *context, char *full_file_name, class
                 rximpcl_f(context, full_file_name, a->fq, stub_ctx, a->contract_type,
                           clone_fqname_array(a->implements_fqnames, a->implements_count), a->implements_count);
             } else {
-                if (stub_ctx) fre_cntx(stub_ctx);
-                else free(stub_source);
+                if (stub_ctx) {
+                    if (context->debug_mode >= 2) prnterrs(stub_ctx);
+                    fre_cntx(stub_ctx);
+                }
             }
         }
         a = a->next;
@@ -2303,7 +2185,9 @@ static char *get_inline_payload_for_symbol(void *constant, int meta_head, const 
             mentry = (meta_inline_constant *) entry;
             inline_symbol = get_const_string(constant, mentry->symbol);
             if (inline_symbol) {
-                if (strcmp(inline_symbol, symbol) == 0) {
+                if (strcmp(inline_symbol, symbol) == 0 &&
+                    mentry->payload != (size_t)-1 &&
+                    ((chameleon_constant *)((unsigned char *)constant + mentry->payload))->type == STRING_CONST) {
                     free(inline_symbol);
                     payload = get_const_string(constant, mentry->payload);
                     return payload;
@@ -2355,6 +2239,7 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
 
     struct pending_import_contracts pending;
     Context *master = context->master_context;
+    char previous_inline_deferral = context->defer_imported_inline_attachments;
 
     (void)constant_size;
 
@@ -2377,6 +2262,10 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
         i = ((meta_entry *)entry)->next;
     }
     master->pending_import_contracts = &pending;
+    /* Read independent fields before optional templates can recursively
+     * resolve another declaration from the same metadata chain. Templates
+     * attach when the checked declaration is imported into the consumer. */
+    context->defer_imported_inline_attachments = 1;
 
     /* Walk only the module metadata chain so shared constant pools stay module-local in effect. */
     i = meta_head;
@@ -2419,15 +2308,7 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
                             char *factory_member = 0;
                             if (parse_class_factory_fqname(fqname, &class_fq, &factory_member)) {
                                 class_meta_agg *agg = agg_find_or_add(&class_aggs, class_fq, CLASS_DEF);
-                                if (args && *args) {
-                                    char *ln = mprintf("  %s: factory\n  arg %s\n", factory_member, args);
-                                    agg_append_line(agg, ln);
-                                    free(ln);
-                                } else {
-                                    char *ln = mprintf("  %s: factory\n", factory_member);
-                                    agg_append_line(agg, ln);
-                                    free(ln);
-                                }
+                                agg_add_member(agg, FACTORY, factory_member, ".void", args, 0, -1, NULL);
                                 free(factory_member);
                                 free(class_fq);
                             } else {
@@ -2443,29 +2324,8 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
 
                                         if (!agg || agg->contract_type != INTERFACE_DEF) {
                                             if (!agg) agg = agg_find_or_add(&class_aggs, class_fq, CLASS_DEF);
-                                            if (is_task_callable) agg->has_task_methods = 1;
-
-                                            /* method name is after last dot */
-                                            const char *mname = last_dot + 1;
-                                            if (type && *type) {
-                                                char *ln = mprintf("  %s: %s = %s\n",
-                                                                   mname,
-                                                                   is_task_callable ? "task" : "method",
-                                                                   type);
-                                                agg_append_line(agg, ln);
-                                                free(ln);
-                                            } else {
-                                                char *ln = mprintf("  %s: %s\n",
-                                                                   mname,
-                                                                   is_task_callable ? "task" : "method");
-                                                agg_append_line(agg, ln);
-                                                free(ln);
-                                            }
-                                            if (args && *args) {
-                                                char *ln2 = mprintf("  arg %s\n", args);
-                                                agg_append_line(agg, ln2);
-                                                free(ln2);
-                                            }
+                                            agg_add_member(agg, METHOD, last_dot + 1, type, args,
+                                                           is_task_callable, -1, NULL);
                                         }
                                         free(class_fq);
                                     }
@@ -2522,13 +2382,8 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
                     {
                         class_meta_agg *agg = agg_find_or_add(&class_aggs, owner, CLASS_DEF);
                         const char *attr_name = last_dot + 1;
-                        char *ln = mprintf("  %s = %s with register.%d.%s\n",
-                                           attr_name,
-                                           type_str ? type_str : ".object",
-                                           (int)mentry->reg,
-                                           register_view_for_type(type_str));
-                        agg_append_attribute_line(agg, ln);
-                        free(ln);
+                        agg_add_member(agg, DEFINE, attr_name, type_str, NULL, 0,
+                                       (int)mentry->reg, register_view_for_type(type_str));
                     }
                     free(owner);
                 }
@@ -2566,33 +2421,13 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
 
             if (owner && kind && member) {
                 class_meta_agg *agg = agg_find(class_aggs, owner);
-                char *ln;
-
+                char *member_symbol = mprintf("%s.%s", owner, member);
+                int task = has_task_target_for_symbol(constant, meta_head, member_symbol);
                 if (!agg) agg = agg_find_or_add(&class_aggs, owner, INTERFACE_DEF);
-
-                if (strcmp(kind, "factory") == 0) {
-                    ln = mprintf("  %s: factory\n", member);
-                } else {
-                    char *member_symbol = mprintf("%s.%s", owner, member);
-                    int is_task_callable = member_symbol &&
-                            has_task_target_for_symbol(constant, meta_head,
-                                                       member_symbol);
-                    if (is_task_callable) agg->has_task_methods = 1;
-                    ln = mprintf("  %s: %s = %s\n", member,
-                                 is_task_callable ? "task" : "method",
-                                 type_str ? type_str : ".void");
-                    free(member_symbol);
-                    if (strstr(kind, "final")) {
-                        agg_add_default_method(agg, member);
-                    }
-                }
-                agg_append_line(agg, ln);
-                free(ln);
-                if (args_str && *args_str) {
-                    ln = mprintf("  arg %s\n", args_str);
-                    agg_append_line(agg, ln);
-                    free(ln);
-                }
+                agg_add_member(agg, strcmp(kind, "factory") == 0 ? FACTORY : METHOD,
+                               member, type_str, args_str, task, -1, NULL);
+                if (strstr(kind, "final")) agg_add_default_method(agg, member);
+                free(member_symbol);
             }
 
             if (owner) free(owner);
@@ -2631,6 +2466,7 @@ static void read_constant_pool_for_functions(Context *context, char *full_file_n
         agg_free_all(class_aggs);
     }
     master->pending_import_contracts = pending.previous;
+    context->defer_imported_inline_attachments = previous_inline_deferral;
     agg_free_all(pending.declarations);
 }
 
@@ -2645,6 +2481,9 @@ static void append_rxpa_metadata(struct static_linked_metadata **head, char *kin
                                  char *option, char *type, char *interface_symbol,
                                  char *owner, char *member_kind, char *member, char *args) {
     struct static_linked_metadata *new_meta = malloc(sizeof(struct static_linked_metadata));
+
+    if (!new_meta)
+        RX_PANIC_OOM("malloc compiler RXPA metadata", sizeof(*new_meta), kind);
 
     new_meta->kind = kind;
     new_meta->symbol = symbol;
@@ -2686,25 +2525,10 @@ static void import_rxpa_metadata_list(Context *context, char *file_name, struct 
         else if (entry->kind && strcmp(entry->kind, "member") == 0 &&
                  entry->owner && entry->member_kind && entry->member) {
             class_meta_agg *agg = agg_find(class_aggs, entry->owner);
-            char *ln;
-
             if (!agg) agg = agg_find_or_add(&class_aggs, entry->owner, INTERFACE_DEF);
-
-            if (strcmp(entry->member_kind, "factory") == 0) {
-                ln = mprintf("  %s: factory\n", entry->member);
-            } else {
-                ln = mprintf("  %s: method = %s\n", entry->member, entry->type ? entry->type : ".void");
-                if (strstr(entry->member_kind, "final")) {
-                    agg_add_default_method(agg, entry->member);
-                }
-            }
-            agg_append_line(agg, ln);
-            free(ln);
-            if (entry->args && *entry->args) {
-                ln = mprintf("  arg %s\n", entry->args);
-                agg_append_line(agg, ln);
-                free(ln);
-            }
+            agg_add_member(agg, strcmp(entry->member_kind, "factory") == 0 ? FACTORY : METHOD,
+                           entry->member, entry->type, entry->args, 0, -1, NULL);
+            if (strstr(entry->member_kind, "final")) agg_add_default_method(agg, entry->member);
         }
 
         entry = entry->next;
@@ -2780,8 +2604,8 @@ void rxpa_swapattrs(rxpa_attribute_value attributeValue, rxinteger index1, rxint
     { disablerFunction("rxpa_swapattrs"); }
 
 // Exit Function Management
-void rxpa_setsayexit(say_exit_func sayExitFunc)  /* Set Say exit function */
-    { disablerFunction("rxpa_setsayexit"); }
+void rxpa_setsayexit_bytes(say_exit_bytes_func sayExitFunc)  /* Set Say exit function */
+    { disablerFunction("rxpa_setsayexit_bytes"); }
 
 void rxpa_resetsayexit()  /* Reset Say exit function */
     { disablerFunction("rxpa_resetsayexit"); }
@@ -2803,7 +2627,8 @@ void rxpa_addfunc_for_plugin(const char *plugin_id, rxpa_libfunc func,
                 malloc(sizeof(struct static_linked_function));
 
         (void)func;
-        if (!pending) return;
+        if (!pending)
+            RX_PANIC_OOM("malloc compiler RXPA function", sizeof(*pending), name);
         pending->provider_id = (char *)plugin_id;
         pending->name = name;
         pending->option = option;
@@ -2816,6 +2641,8 @@ void rxpa_addfunc_for_plugin(const char *plugin_id, rxpa_libfunc func,
     else {
         // Add to the list of statically linked functions
         struct static_linked_function *new_static_func = malloc(sizeof(struct static_linked_function));
+        if (!new_static_func)
+            RX_PANIC_OOM("malloc compiler RXPA function", sizeof(*new_static_func), name);
         new_static_func->provider_id = (char *)plugin_id;
         new_static_func->name = name;
         new_static_func->option = option;
@@ -2895,7 +2722,7 @@ static void loadPluginFileForFunctions(Context *context, char* file_name, char* 
     rxpa_context.insertattr = rxpa_insertattr;
     rxpa_context.removeattr = rxpa_removeattr;
     rxpa_context.swapattrs = rxpa_swapattrs;
-    rxpa_context.setsayexit = rxpa_setsayexit;
+    rxpa_context.setsayexit_bytes = rxpa_setsayexit_bytes;
     rxpa_context.resetsayexit = rxpa_resetsayexit;
     rxpa_context.isinitialized = rxpa_isinitialized;
     rxpa_context.callmethod = rxpa_callmethod;
@@ -2960,7 +2787,7 @@ static void loadPluginFileForFunctions(Context *context, char* file_name, char* 
     if (loaded_plugin.handle) rxpa_close_plugin(&loaded_plugin);
 }
 
-static void parseRxasFileForFunctions(Context *context, char* file_name, char* location) {
+void rxcp_import_rxas_contracts(Context *context, const char *path, const char *identity) {
     FILE *outFile;
     int token_type;
     Assembler_Token *token;
@@ -2978,11 +2805,11 @@ static void parseRxasFileForFunctions(Context *context, char* file_name, char* l
     scanner.quiet = 1;
     scanner.traceFile = 0;
     scanner.optimise = 0;
-    scanner.file_name = file_name;
+    scanner.file_name = (char *)path;
     scanner.output_file_name = 0;
-    scanner.location = location;
+    scanner.location = NULL;
 
-    if (context->debug_mode >= 2) printf("Importing Procedures - Reading RXAS file %s for possible procedure imports\n", file_name);
+    if (context->debug_mode >= 2) printf("Importing Procedures - Reading RXAS file %s for possible procedure imports\n", path);
 
     /* Opening an Assembler file */
     if (rxasinfl(&scanner, 1)) {
@@ -2992,10 +2819,16 @@ static void parseRxasFileForFunctions(Context *context, char* file_name, char* l
 
     /* Parse & Process */
     rxaspars(&scanner);
-    read_constant_pool_for_functions(context, file_name, scanner.binary.const_pool,
+    read_constant_pool_for_functions(context, (char *)identity, scanner.binary.const_pool,
                                      scanner.binary.const_size, scanner.meta_head, scanner.expose_head);
 
     rxasclrc(&scanner);
+}
+
+static void parseRxasFileForFunctions(Context *context, char *file, char *location) {
+    char *path = location ? mprintf("%s/%s", location, file) : strdup(file);
+    rxcp_import_rxas_contracts(context, path, file);
+    free(path);
 }
 
 static void parseRxbinFileForFunctions(Context *context, char* file_name, char* location) {
@@ -3064,6 +2897,10 @@ static void parseRexxFileForFunctions(Context *parent_context, char* file_name, 
     RexxLevel cli_level_override;
 
     if (parent_context->debug_mode >= 2) printf("Importing Procedures - Reading REXX file %s for possible procedure imports\n", file_name);
+
+    if (rxcp_frontend(parent_context) && rxcp_frontend(parent_context)->source_import &&
+        rxcp_frontend(parent_context)->source_import(parent_context, file_name, location,
+                                                     source_default_level)) return;
 
     /* Context for parsing */
     context = cntx_f();
@@ -3136,28 +2973,22 @@ static void parseRexxFileForFunctions(Context *parent_context, char* file_name, 
     }
     cntx_buf(context, buff_start, bytes);
 
-    /* Parse program for real */
-    switch (context->level){
-        case LEVELA:
-        case LEVELC:
-        case LEVELD:
-            if (parent_context->debug_mode >= 2) fprintf(stderr,"Importing Procedures - REXX Level A/C/D (cREXX Classic) - Not supported yet\n");
-            break;
-
-        case LEVELB:
-        case LEVELG:
-        case LEVELL:
-            rexbpars(context);
-            break;
-
-        default:
-            if (parent_context->debug_mode >= 2) fprintf(stderr, "Importing Procedures - Failed to determine REXX Level of imported rexx file\n");
-    }
+    /* The owning frontend handles syntax and mapping. C imports are routine
+     * providers, while typed source may be materialized outside this process. */
+    if (context->level == LEVELC) context->levelc_routine_mode = 1;
+    if (rxcp_frontend_parse(context)) goto finish;
 
     if (!context->ast) {
         if (parent_context->debug_mode >= 2) fprintf(stderr,"Importing Procedures - Failure to create AST of imported rexx file\n");
         goto finish;
     }
+
+    /* Match direct compilation's syntax gate before symbol/type validation.
+     * A rejected top-level CONSTANT has no routine binding; attempting to
+     * extract signatures from it used to dereference a missing symbol. */
+    rxcp_prepare_source_ast(context);
+    source_tree_sync_diagnostics(context);
+    if (prnterrs(context)) goto finish;
 
     /* Recursion Guard - Check if already loading */
     for (i = 0; i < parent_context->master_context->loading_files_count; i++) {
@@ -3183,12 +3014,6 @@ static void parseRexxFileForFunctions(Context *parent_context, char* file_name, 
     free(parent_context->master_context->loading_files[parent_context->master_context->loading_files_count - 1]);
     parent_context->master_context->loading_files_count--;
     /* No need to realloc down, it's fine */
-
-#ifndef __CMS__
-    if (parent_context->debug_mode >= 2) {
-//        pdot_tree(context->ast, "astimport", context->file_name);
-    }
-#endif
 
     ast_wlkr(context->ast, procedure_signature_walker, context);
 
@@ -3237,12 +3062,23 @@ static char *default_import_namespace_from_file_name(const char *file_name) {
 static void ensure_importable_source_header(importable_file *file, RexxLevel cli_level_override) {
     char *raw_namespace = 0;
     RexxLevel default_level;
+    RexxLevel source_level;
 
     if (!file || file->type != REXX_FILE || file->header_scanned) return;
 
     default_level = cli_level_override != UNKNOWN ? cli_level_override : file->source_default_level;
     if (default_level == UNKNOWN) default_level = rxcp_source_default_level_for_file(file->name);
-    rxcp_scan_source_header(file->location, file->name, default_level, 0, &raw_namespace);
+    rxcp_scan_source_header(file->location, file->name, default_level, &source_level, &raw_namespace);
+    /* Level L sources are compiled by the build driver. Keep the candidate in
+     * dependency discovery, but let its generated binary supply the namespace.
+     * An empty header fingerprint also invalidates a snapshot when a source
+     * changes between a grammar and an ordinary B/G/C provider. */
+    if (source_level == LEVELL) {
+        free(raw_namespace);
+        file->namespace_name = strdup("");
+        file->header_scanned = 1;
+        return;
+    }
     if (raw_namespace) {
         file->namespace_name = rxcp_normalize_source_symbol_name(raw_namespace, strlen(raw_namespace), 0, 1);
         free(raw_namespace);
@@ -3282,6 +3118,7 @@ static int source_import_file_is_visible(Context *context, importable_file *file
                                     context && context->master_context ?
                                     context->master_context->cli_level_override :
                                     UNKNOWN);
+    if (file->namespace_name && !file->namespace_name[0]) return 0;
     if (!file->namespace_name || !file->namespace_name[0]) return 1;
     if (!context || !context->ast || !context->ast->scope) return 1;
 
@@ -3338,115 +3175,76 @@ static int source_namespace_claimed_by_earlier_root(Context *context,
     return 0;
 }
 
-/* Parse and rxcp_val a rexx program in a string and return the context */
-/* Parse and rxcp_val a rexx program in a string and return the context */
-Context *rxcp_parse_buffer(char* rexx_source, int debug_mode) {
-    Context *context;
-    size_t bytes = strlen(rexx_source);
-    char *buff = malloc(bytes + 1);
-    memcpy(buff, rexx_source, bytes);
-    buff[bytes] = 0;
-
-    context = cntx_f();
-    cntx_buf(context, buff, bytes);
-
-    /* Initialize context */
-    context->level = LEVELB;
-    context->debug_mode = debug_mode;
-    context->master_context = context;
-    context->file_name = "fragment";
-
-    rexbpars(context);
-
-    return context;
+/* Core native declarations have no disk/provider dependency. Import an
+ * immutable DECL_ONLY table into this request; do not use the process-global
+ * callback lists, which are consumed by unrelated optional-provider imports.
+ * Mark the request before parsing synthesized declarations, since their type
+ * lookup can recursively ask for another import. */
+static void import_core_parse_cursor(Context *context) {
+    struct static_linked_metadata *metadata;
+    size_t i, count = 0;
+    metadata = calloc(rxvm_parse_cursor_binding_count, sizeof(*metadata));
+    if (!metadata) RX_PANIC_OOM("allocate core PARSE declarations",
+        rxvm_parse_cursor_binding_count * sizeof(*metadata), "rxparse");
+    for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
+        const rxvm_parse_binding *binding = &rxvm_parse_cursor_bindings[i];
+        struct static_linked_metadata *entry;
+        if (binding->kind == RXVM_PARSE_BIND_FUNCTION) continue;
+        entry = &metadata[count++];
+        if (binding->kind == RXVM_PARSE_BIND_CLASS) {
+            entry->kind = "class"; entry->symbol = (char *)binding->symbol;
+            entry->option = "b"; entry->type = (char *)binding->type;
+        } else {
+            entry->kind = "member"; entry->owner = (char *)binding->symbol;
+            entry->member_kind = (char *)binding->member_kind;
+            entry->member = (char *)binding->member;
+            entry->type = (char *)binding->type; entry->args = (char *)binding->args;
+        }
+        if (count > 1) metadata[count - 2].next = entry;
+    }
+    import_rxpa_metadata_list(context, "statically-linked", metadata);
+    free(metadata);
+    for (i = 0; i < rxvm_parse_cursor_binding_count; ++i) {
+        const rxvm_parse_binding *binding = &rxvm_parse_cursor_bindings[i];
+        if (binding->kind != RXVM_PARSE_BIND_FUNCTION) continue;
+        (void)rximpf_provider_f(context, "statically-linked", (char *)binding->symbol,
+            "b", (char *)binding->type, (char *)binding->args, 0, 0, 0,
+            rxvm_parse_cursor_provider_id);
+    }
 }
 
-static Context *parseRexx(Context* parent_context, char *location, char* file_name,
-                          RexxLevel level, int debug_mode, char* rexx_source,
-                          size_t bytes, int defer_imported_inline_attachments) {
-    Context *context;
-
-    switch (level){
-        case LEVELA:
-        case LEVELC:
-        case LEVELD:
-            fprintf(stderr,"INTERNAL ERROR: Importing Procedures - REXX Level A/C/D (cREXX Classic) - Not supported yet\n");
-            return 0;
-
-        case LEVELB:
-        case LEVELG:
-        case LEVELL:
-            context = cntx_f();
-            cntx_buf(context, rexx_source, bytes);
-
-            /* Initialize context */
-            context->location = location;
-            context->file_name = file_name;
-            context->level = level;
-            context->debug_mode = debug_mode;
-            context->master_context = parent_context->master_context;
-            context->disable_exits = parent_context->disable_exits;
-            context->decimal_plugin = parent_context->decimal_plugin;
-            context->defer_imported_inline_attachments =
-                    (char)(defer_imported_inline_attachments != 0);
-
-            rexbpars(context);
-            break;
-
-        default:
-            fprintf(stderr, "INTERNAL ERROR: Importing Procedures - Failed to determine REXX Level\n");
-            return 0;
+/* The invocation surface uses the same metadata import/contract owner. */
+static void import_core_invocation(Context *context) {
+    struct static_linked_metadata *metadata;
+    size_t i, count = 0;
+    metadata = calloc(rxvm_invoke_binding_count, sizeof(*metadata));
+    if (!metadata) RX_PANIC_OOM("allocate core invocation declarations",
+        rxvm_invoke_binding_count * sizeof(*metadata), "rxinvoke");
+    for (i = 0; i < rxvm_invoke_binding_count; ++i) {
+        const rxvm_invoke_binding *binding = &rxvm_invoke_bindings[i];
+        struct static_linked_metadata *entry;
+        if (binding->kind == RXVM_INVOKE_BIND_FUNCTION) continue;
+        entry = &metadata[count++];
+        if (binding->kind == RXVM_INVOKE_BIND_CLASS) {
+            entry->kind = "class"; entry->symbol = (char *)binding->symbol;
+            entry->option = "b"; entry->type = (char *)binding->type;
+        } else {
+            entry->kind = "member"; entry->owner = (char *)binding->symbol;
+            entry->member_kind = (char *)binding->member_kind;
+            entry->member = (char *)binding->member;
+            entry->type = (char *)binding->type; entry->args = (char *)binding->args;
+        }
+        if (count > 1) metadata[count - 2].next = entry;
     }
-
-    if (!context->ast) {
-        if (debug_mode >= 2) fprintf(stderr,"INTERNAL ERROR: Importing Procedures - Compiler Exiting - Failure to create AST\n");
-        goto finish;
+    import_rxpa_metadata_list(context, "statically-linked", metadata);
+    free(metadata);
+    for (i = 0; i < rxvm_invoke_binding_count; ++i) {
+        const rxvm_invoke_binding *binding = &rxvm_invoke_bindings[i];
+        if (binding->kind != RXVM_INVOKE_BIND_FUNCTION) continue;
+        (void)rximpf_provider_f(context, "statically-linked", (char *)binding->symbol,
+            "b", (char *)binding->type, (char *)binding->args, 0, 0, 0,
+            rxvm_invoke_provider_id);
     }
-
-    rxcp_bvl(context);
-
-#ifndef __CMS__
-//    if (debug_mode >= 2) {
-//        pdot_tree(context->ast, "parserexx.dot");
-//        /* Get dot from https://graphviz.org/download/ */
-//        system("dot parserexx.dot -Tpng -o parserexx.png");
-//    }
-#endif
-
-    finish:
-
-    return context;
-}
-
-static int imported_return_declaration_parses(Context *context,
-                                               const char *file_name,
-                                               const char *namespace_name,
-                                               const char *routine_name,
-                                               const char *type) {
-    char *probe_source;
-    Context *probe_context;
-    int valid;
-
-    probe_source = mprintf("options levelb\nnamespace %s\n%s: procedure = %s\n",
-                           namespace_name ? namespace_name : "",
-                           routine_name ? routine_name : "",
-                           type ? type : "");
-    if (!probe_source) return 0;
-    probe_context = parseRexx(context,
-                              context->location,
-                              (char *)file_name,
-                              LEVELB,
-                              context->debug_mode,
-                              probe_source,
-                              strlen(probe_source),
-                              0);
-    valid = probe_context && probe_context->ast &&
-            !error_in_node(probe_context->ast) &&
-            probe_context->ast->child &&
-            probe_context->ast->child->node_type == PROGRAM_FILE;
-    if (probe_context) fre_cntx(probe_context);
-    else free(probe_source);
-    return valid;
 }
 
 /* Load the next importable file */
@@ -3458,6 +3256,12 @@ static int load_another_file(Context *context) {
     if (!context) return 0;
     master_context = context->master_context;
     if (!master_context) return 0;
+    if (!master_context->core_parse_metadata_loaded) {
+        master_context->core_parse_metadata_loaded = 1;
+        import_core_parse_cursor(context);
+        import_core_invocation(context);
+        return 1;
+    }
 
     /* Load files from the importable_file_list */
     if (!master_context->importable_file_list) master_context->importable_file_list = rxfl_lst(master_context);
@@ -3954,6 +3758,8 @@ Symbol *ensure_function_imported_exact(Context *context,
 
     if (!context || !fqname || !fqname_length) return 0;
     memset(&lookup_node, 0, sizeof(lookup_node));
+    lookup_node.context = context;
+    lookup_node.file_name = context->file_name;
     lookup_node.node_string = (char *)fqname;
     lookup_node.node_string_length = fqname_length;
     lookup_node.scope = context->ast ? context->ast->scope : 0;
@@ -3968,17 +3774,13 @@ static ASTNode *imported_variable_type_node(Context *context, imported_func *var
 
     if (!var->type || !*var->type) return 0;
     if (!var->context) {
-        char *source = mprintf("options levelb\nnamespace %s\n%s: procedure = %s\n",
-                               var->namespace, var->name,
-                               var->type ? var->type : ".unknown");
-        if (!source) return 0;
-        var->context = parseRexx(context, context->location, var->file_name,
-                                 LEVELB, context->debug_mode, source,
-                                 strlen(source), 1);
-        if (!var->context) {
-            free(source);
-            return 0;
-        }
+        ASTNode *decl;
+        var->context = rxcp_contract_context(context, var->file_name, var->namespace);
+        decl = rxcp_contract_callable(var->context, PROCEDURE, var->name,
+                                     var->type, "", 0);
+        if (!decl) return NULL;
+        add_ast(ast_chld(var->context->ast->child, INSTRUCTIONS, 0), decl);
+        rxcp_contract_finish(var->context);
     }
     if (!var->context->ast || error_in_node(var->context->ast) ||
         !var->context->ast->child) return 0;
@@ -4121,7 +3923,6 @@ static imported_func *rximpf_provider_f(
         char *type, char *args, char *implementation, char is_variable,
         char is_task_callable, const char *provider_id)  {
     imported_func *func;
-    char *buffer;
     char *name;
 
     if (!fqname) return 0;
@@ -4193,14 +3994,13 @@ static imported_func *rximpf_provider_f(
     else func->implementation = 0;
 
     if (func->is_variable == 0) {
-        /* Generate Function Declaration AST - only if we are a function not a variable */
-        // TODO This only does Level B
+        /* Adapt the language-neutral callable contract into the common AST. */
         char *source_args = 0;
         int empty_component = metadata_args_has_empty_component(func->args);
         int statement_separator = metadata_args_has_statement_separator(func->args);
 
         if (!empty_component && !statement_separator) {
-            source_args = metadata_args_to_source_args(func->args);
+            source_args = strdup(func->args ? func->args : "");
         }
         if (empty_component || statement_separator) {
             func->error_state = import_is_rxpa_metadata(func->file_name) ?
@@ -4213,37 +4013,25 @@ static imported_func *rximpf_provider_f(
         } else if (!source_args) {
             func->error_state = "OUT_OF_MEMORY";
         } else {
-            buffer = mprintf("options levelb\nnamespace %s\n%s: procedure = %s\narg %s\n", func->namespace, func->name,
-                             func->type, source_args);
+            ASTNode *decl;
+            func->context = rxcp_contract_context(context, func->file_name, func->namespace);
+            func->context->defer_imported_inline_attachments = context->defer_imported_inline_attachments;
+            decl = rxcp_contract_callable(func->context, PROCEDURE, func->name,
+                                         func->type, source_args, func->is_task_callable);
             free(source_args);
-            if (!buffer) {
-                func->error_state = "OUT_OF_MEMORY";
+            if (!decl) {
+                func->error_state = import_is_rxpa_metadata(func->file_name) ?
+                                    "RXPA_IMPORT_SIGNATURE_INVALID" :
+                                    "SYNTAX_ERROR_IN_IMPORT_DECL";
+                func->error_field = rxcp_contract_type(func->context, func->type) ?
+                                    "arguments" : "return";
+                func->error_detail = "invalid metadata declaration";
             } else {
-                if (context->debug_mode >= 2) printf("Importing Procedures - Analysing procedure %s\n", func->fqname);
-                func->context = parseRexx(context, context->location, func->file_name, LEVELB, context->debug_mode, buffer,
-                                          strlen(buffer),
-                                          context->defer_imported_inline_attachments);
-
-                if (!func->context || !func->context->ast ||
-                    error_in_node(func->context->ast) ||
-                    !func->context->ast->child ||
-                    func->context->ast->child->node_type != PROGRAM_FILE) {
-                    func->error_state = import_is_rxpa_metadata(func->file_name) ?
-                                        "RXPA_IMPORT_SIGNATURE_INVALID" :
-                                        "SYNTAX_ERROR_IN_IMPORT_DECL";
-                    if (!imported_return_declaration_parses(context,
-                                                            func->file_name,
-                                                            func->namespace,
-                                                            func->name,
-                                                            func->type)) {
-                        func->error_field = "return";
-                    } else {
-                        func->error_field = "arguments";
-                    }
-                    func->error_detail = "invalid Level B declaration";
-                }
-                if (!func->error_state && func->is_task_callable) {
-                    mark_imported_task_callable(func->context->ast);
+                add_ast(ast_chld(func->context->ast->child, INSTRUCTIONS, 0), decl);
+                rxcp_contract_finish(func->context);
+                if (error_in_node(func->context->ast)) {
+                    if (context->debug_mode >= 2) prnterrs(func->context);
+                    func->error_state = "SYNTAX_ERROR_IN_IMPORT_DECL";
                 }
             }
         }
@@ -4698,21 +4486,19 @@ static void list_source_files_in_dir(Context *context, char *directory, const ch
                                      importable_file ***list, size_t *number, int debug_mode, char source_root,
                                      RxcpImportRootKind root_kind, size_t root_index) {
 
-    void *dir_ptr;
-    char* name;
-    importable_file *file;
+    char **names;
+    size_t name_count;
+    size_t i;
 
     if (!extension || !extension[0]) return;
 
-    dir_ptr = NULL;
-    errno = 0;
-    name = dirfstfl(directory, 0, (char*) extension, &dir_ptr);
-    if (!name && !dir_ptr && (errno == ENOENT || errno == ENOTDIR)) errno = 0;
-    while (name) {
+    names = scan_directory_names(context, directory, NULL, (char *)extension, &name_count);
+    for (i = 0; i < name_count; i++) {
+        char *name = names[i];
         if ((!skip_name || strcmp(name, skip_name) != 0) &&
             (!skip_module || !module_name_equals(name, skip_module))) {
             if (debug_mode >= 2) fprintf(stderr, "Found importable source file: %s in %s\n", name, directory);
-            file = importable_file_f(name, REXX_FILE, directory);
+            importable_file *file = importable_file_f(name, REXX_FILE, directory);
             if (file) {
                 file->source_root = source_root;
                 file->source_default_level = default_level;
@@ -4721,10 +4507,8 @@ static void list_source_files_in_dir(Context *context, char *directory, const ch
                 add_file_to_list(file, number, list);
             }
         }
-        name = dirnxtfl(&dir_ptr);
     }
-    dirclose(&dir_ptr);
-    import_directory_error(context, directory, errno);
+    free_directory_names(names, name_count);
 }
 
 static importable_file *find_stage_module(importable_file **list, int stage, const char *name) {
@@ -4946,6 +4730,34 @@ importable_file **rxfl_lst(Context *context) {
     }
     if (context->debug_mode >= 2) fprintf(stderr, "Scanning for importable files finished. Found %zu files.\n", number);
     return list;
+}
+
+/* A conservative pre-validation query for Classic CALL lowering. A compiler
+ * import explicitly supplied on the command line may expose a callable whose
+ * name differs from its provider module, so leave it to normal resolution. */
+int rxcp_importable_module_may_exist(Context *context, const char *namespace_name) {
+    Context *master;
+    size_t i;
+
+    if (!context || !namespace_name || !namespace_name[0]) return -1;
+    master = context->master_context ? context->master_context : context;
+    if (master->cli_import_count) return 1;
+    if (master->levelc_routine_mode && master->file_name &&
+        module_name_equals(filename(master->file_name), namespace_name)) return 1;
+    if (!master->importable_file_list)
+        master->importable_file_list = rxfl_lst(master);
+    if (master->import_discovery_error) return -1;
+    if (!master->importable_file_list) return 0;
+    for (i = 0; master->importable_file_list[i]; i++) {
+        importable_file *file = master->importable_file_list[i];
+        if (file->type == REXX_FILE) {
+            const char *source_namespace =
+                rxcp_importable_source_namespace(master, file);
+            if (source_namespace &&
+                strcasecmp(source_namespace, namespace_name) == 0) return 1;
+        } else if (module_name_equals(file->name, namespace_name)) return 1;
+    }
+    return 0;
 }
 
 // Free statically linked functions list

@@ -6,13 +6,6 @@ set(CMAKE_C_STANDARD 99)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 
-add_executable(rxlink rxlinkmain.c ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
-target_link_libraries(rxlink rxbin platform)
-target_include_directories(rxlink PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ../platform
-        ../binutils/include)
-
 add_custom_target(rxlink_test_prereqs ALL
         DEPENDS rxlink rxas rxvm rxdas mc_decimal_dynamic)
 
@@ -25,9 +18,9 @@ add_custom_command(TARGET rxlink_concat_files POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/bin/rxlink_concat_files)
 
 function(crexx_add_rxas_fixture STEM SOURCE)
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${STEM}.rxbin
-            COMMAND $<TARGET_FILE:rxas> -o ${STEM} ${SOURCE}
+            COMMAND $<TARGET_FILE:rxas> ${ARGN} -o ${STEM} ${SOURCE}
             DEPENDS ${SOURCE} rxas rxvm mc_decimal_dynamic
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             COMMENT "cREXX RXLINK fixture ${STEM} ..."
@@ -54,7 +47,9 @@ function(crexx_add_vm_test)
     endif()
 endfunction()
 
-crexx_add_rxas_fixture(tests_link_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_root.rxas)
+# Keep the diagnostic register TRACE event in the root so this fixture tests
+# its retention or removal by the linker. The provider still carries O1 RXI1.
+crexx_add_rxas_fixture(tests_link_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_root.rxas -n)
 crexx_add_rxas_fixture(tests_link_provider_a ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_provider_a.rxas)
 crexx_add_rxas_fixture(tests_link_provider_b ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_provider_b.rxas)
 crexx_add_rxas_fixture(tests_link_interface_root ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_interface_root.rxas)
@@ -65,7 +60,7 @@ crexx_add_rxas_fixture(tests_link_srcmethod_root ${CMAKE_CURRENT_SOURCE_DIR}/tes
 crexx_add_rxas_fixture(tests_link_srcmethod_provider ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_srcmethod_provider.rxas)
 crexx_add_rxas_fixture(tests_link_signature_bad_impl ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_signature_bad_impl.rxas)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_success.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_linked_success tests_link_root.rxbin tests_link_provider_a.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_provider_a.rxbin rxlink
@@ -74,7 +69,7 @@ add_custom_command(
 )
 add_custom_target(tests_linked_success_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_success.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_inline.rxbin
         COMMAND $<TARGET_FILE:rxlink> -i -o tests_linked_inline tests_link_root.rxbin tests_link_provider_a.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_provider_a.rxbin rxlink
@@ -83,16 +78,17 @@ add_custom_command(
 )
 add_custom_target(tests_linked_inline_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_inline.rxbin)
 
-add_custom_command(
+# Hold the call shape fixed while checking which metadata stripping removes.
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_stripped.rxbin
-        COMMAND $<TARGET_FILE:rxlink> -s -o tests_linked_stripped tests_link_root.rxbin tests_link_provider_a.rxbin
+        COMMAND $<TARGET_FILE:rxlink> --no-inline -s -o tests_linked_stripped tests_link_root.rxbin tests_link_provider_a.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_provider_a.rxbin rxlink
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "cREXX RXLINK stripped fixture ..."
 )
 add_custom_target(tests_linked_stripped_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_stripped.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_omit.rxbin
         COMMAND $<TARGET_FILE:rxlink> -c ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_link_omit.ctl -o tests_linked_omit
                 tests_link_root.rxbin tests_link_provider_a.rxbin tests_link_provider_b.rxbin
@@ -103,7 +99,7 @@ add_custom_command(
 )
 add_custom_target(tests_linked_omit_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_omit.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_interface.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_linked_interface tests_link_interface_root.rxbin tests_link_interface_impl.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_interface_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_interface_impl.rxbin rxlink
@@ -112,7 +108,7 @@ add_custom_command(
 )
 add_custom_target(tests_linked_interface_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_interface.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_srcfproc.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_linked_srcfproc tests_link_srcfproc_root.rxbin tests_link_srcfproc_contract.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_srcfproc_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_srcfproc_contract.rxbin rxlink
@@ -121,7 +117,7 @@ add_custom_command(
 )
 add_custom_target(tests_linked_srcfproc_artifact ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_srcfproc.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/tests_linked_srcmethod.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o tests_linked_srcmethod tests_link_srcmethod_root.rxbin tests_link_srcmethod_provider.rxbin
         DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/tests_link_srcmethod_root.rxbin ${CMAKE_CURRENT_BINARY_DIR}/tests_link_srcmethod_provider.rxbin rxlink
@@ -172,17 +168,23 @@ crexx_add_vm_test(
         PASS_REGULAR_EXPRESSION "PASS: Interface Linked"
 )
 
-crexx_add_vm_test(
-        NAME rxlink_srcfproc_run
-        RXVM_ARGS tests_linked_srcfproc
-        PASS_REGULAR_EXPRESSION "PASS: SRCFPROC Linked"
-)
-
-crexx_add_vm_test(
-        NAME rxlink_srcmethod_run
-        RXVM_ARGS tests_linked_srcmethod
-        PASS_REGULAR_EXPRESSION "PASS: SRCMETHOD Linked"
-)
+foreach(kind IN ITEMS srcfproc srcmethod)
+    string(TOUPPER "${kind}" label)
+    # Linker tests are registered before interpreter/ declares its targets.
+    foreach(vm IN ITEMS rxbvm rxtvm)
+        if(vm STREQUAL "rxbvm" OR CREXX_THREADED_VM_SUPPORTED)
+            set(test "rxlink_${kind}_run")
+            if(vm STREQUAL "rxtvm")
+                string(APPEND test "_rxtvm")
+            endif()
+            add_test(NAME ${test} COMMAND $<TARGET_FILE:${vm}> --no-autoload
+                "${CMAKE_CURRENT_BINARY_DIR}/tests_linked_${kind}.rxbin")
+            set_tests_properties(${test} PROPERTIES PASS_REGULAR_EXPRESSION "PASS: ${label} Linked"
+                FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:|VM ERROR:")
+            crexx_register_test_prep_targets(TESTS ${test} TARGETS tests_linked_${kind}_artifact ${vm})
+        endif()
+    endforeach()
+endforeach()
 
 add_executable(test_linked_format tests/test_linked_format.c)
 target_link_libraries(test_linked_format PRIVATE rxbin)
@@ -308,5 +310,23 @@ crexx_label_smoke_tests(
             rxvm
             rxlink
 )
+
+add_test(NAME rxlink_core_provider_requirements
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXDAS=$<TARGET_FILE:rxdas>
+            -DSOURCE=${CMAKE_SOURCE_DIR}/tests/rxpa/external_sdk/core_native_installed.crexx
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/core-provider-requirements
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/core_provider_requirements.cmake)
+set_tests_properties(rxlink_core_provider_requirements PROPERTIES
+        LABELS "linker;metadata;native;regression" TIMEOUT 0
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas")
+
+add_test(NAME rxbin_publication
+        COMMAND ${CMAKE_COMMAND} -DRXAS=$<TARGET_FILE:rxas> -DRXLINK=$<TARGET_FILE:rxlink>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/publication
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rxbin_publication.cmake)
+set_tests_properties(rxbin_publication PROPERTIES LABELS "assembler;linker;regression"
+        TIMEOUT 0 CREXX_PREP_TARGETS "rxas;rxlink")
 
 crexx_finalize_directory_qa_tiers()

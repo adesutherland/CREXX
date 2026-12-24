@@ -1,0 +1,3 @@
+model 2 document-release-repaired
+use "release.model"
+checks check-rights from=rights-review to=image-rights

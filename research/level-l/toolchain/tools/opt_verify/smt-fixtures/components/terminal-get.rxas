@@ -1,0 +1,6 @@
+* r0 differs before the same terminal bounds failure.
+load r0,99
+null r1
+load r4,1
+attrgeti r3,r4,r1
+ret

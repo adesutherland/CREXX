@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astronomy Shop · Export comparison</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 24px auto 64px; padding: 0 20px; width: fit-content; max-width: 100%;
+    color: #192e3b; background: #f6f8fa; font: 16px/1.45 system-ui, sans-serif }
+  h1, h2 { line-height: 1.2 }
+  h1 { margin-bottom: 8px }
+  h2 { margin: 32px 0 4px }
+  fieldset { display: flex; flex-wrap: wrap; gap: 0 20px; padding: 0; margin: 20px 0; border: 0 }
+  legend { float: left; margin-right: 16px; font-weight: 600 }
+  label { cursor: pointer }
+  section > p { margin: 6px 0 12px }
+  .pair { display: flex; gap: 12px; flex-wrap: wrap }
+  figure { margin: 0; max-width: 100%; overflow-x: auto }
+  figcaption { padding-bottom: 4px; color: #485d68; font-size: 14px }
+  img { display: block; width: 640px; background: white }
+  a { color: #16566e; text-underline-offset: 3px }
+  nav { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px }
+</style>
+<main>
+  <h1>Astronomy Shop export comparison</h1>
+  <p>Compare the same drawing at 640 CSS pixels. The PDF preview is the rasterized first page.
+     The Canvas preview is a browser capture. Open the Canvas to select a mark.</p>
+  <fieldset>
+    <legend>Compare SVG with</legend>
+    <label><input type="radio" name="format" value="png" checked> PNG</label>
+    <label><input type="radio" name="format" value="pdf"> PDF</label>
+    <label><input type="radio" name="format" value="canvas"> HTML Canvas</label>
+  </fieldset>
+  <section data-fixture="checkout">
+    <h2>Checkout</h2>
+    <p>Trace the handoff to Kafka and the separate call to Money arithmetic.</p>
+    <div class="pair">
+      <figure><figcaption>SVG reference</figcaption><img src="checkout/diagram.svg" alt="Checkout reference"></figure>
+      <figure><figcaption class="format">PNG</figcaption><img class="export" src="checkout/diagram.png" alt="Checkout export"></figure>
+    </div>
+    <nav aria-label="Checkout files">
+      <a href="checkout/diagram.svg">SVG</a><a href="checkout/diagram.png">PNG</a>
+      <a href="checkout/diagram.pdf">Vector PDF</a><a href="checkout/diagram.html">Interactive Canvas</a>
+    </nav>
+  </section>
+  <section data-fixture="charts">
+    <h2>Embedded charts</h2>
+    <p>Trace the route from Fixture runner through the outcomes chart to Report reader. Read the 18% declined slice, the 24 payment cases and Thursday’s peak of 23 runs.</p>
+    <div class="pair">
+      <figure><figcaption>SVG reference</figcaption><img src="charts/diagram.svg" alt="Fixture graph and its three chart references"></figure>
+      <figure><figcaption class="format">PNG</figcaption><img class="export" src="charts/diagram.png" alt="Fixture graph and its three exported charts"></figure>
+    </div>
+    <nav aria-label="Chart files">
+      <a href="charts/diagram.svg">SVG</a><a href="charts/diagram.png">PNG</a>
+      <a href="charts/diagram.pdf">Vector PDF</a><a href="charts/diagram.html">Interactive Canvas</a>
+    </nav>
+  </section>
+</main>
+<script>
+  const formats = {png: ['PNG', 'diagram.png'], pdf: ['PDF', 'pdf-640.png'], canvas: ['HTML Canvas', 'canvas-640.png']};
+  document.querySelector('fieldset').addEventListener('change', event => {
+    const [label, filename] = formats[event.target.value];
+    for (const section of document.querySelectorAll('[data-fixture]')) {
+      section.querySelector('.format').textContent = label;
+      section.querySelector('.export').src = section.dataset.fixture + '/' + filename;
+    }
+  });
+</script>
+</html>

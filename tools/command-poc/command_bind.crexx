@@ -1,0 +1,23 @@
+/* PCL and Level-G action for a second generic REQUIRES example, BIND. */
+options levelg
+import rxfnsb
+
+namespace command_bind expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|BIND'
+  call arrayappend result,'help|command|BIND|Bind a source to a target'
+  call arrayappend result,'keyword|SOURCE|1'
+  call arrayappend result,'help|keyword|SOURCE|Source identifier'
+  call arrayappend result,'alias|SOURCE|SRC'
+  call arrayappend result,'keyword|TARGET|0'
+  call arrayappend result,'help|keyword|TARGET|Target identifier'
+  call arrayappend result,'requires|SOURCE|TARGET'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: BIND'
+  say pdl[2]
+  return

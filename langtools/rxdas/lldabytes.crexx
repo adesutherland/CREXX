@@ -1,0 +1,79 @@
+/* cREXX License (MIT). RXAS 1.0 spelling of byte strings and addresses. */
+options levelb
+namespace lldabytes expose hex quote addresshex padded
+import rxfnsb
+
+/** Lowercase hexadecimal address with a minimum number of digits. */
+addresshex: procedure = .string
+  arg value=.int, width=1
+  digits='0123456789abcdef' as .binary
+  out=.binary; at=.int
+  call binresize out,16
+  at=16
+  do until (value=0 & 16-at>=width) | at=0
+    at=at-1
+    <at..u8>(at) out=<at..u8>(value <and> 15) digits
+    value=value <shr> 4
+  end
+  return (<at..binary>(at,16-at) out) as .string
+
+/** Pad the display column in bytes, preserving long UTF-8 names intact. */
+padded: procedure = .string
+  arg text=.string, width=.int
+  raw=text as .binary
+  if <blen>(raw)>=width then return text
+  return text || copies(' ',width-<blen>(raw))
+
+/** One allocation even for a full Unicode table. Write both nibbles together
+ * for long inputs. Each table entry holds two little-endian ASCII bytes. */
+hex: procedure = .string
+  arg bytes=.binary
+  digits='0123456789abcdef' as .binary
+  n=.int; i=.int; c=.int; pairs=.binary; out=.binary
+  n=<blen>(bytes)
+  call binresize out,2+2*n
+  <at..u16>(0) out=30768
+  if n>=512 then do
+    call binresize pairs,512
+    do i=0 to 255
+      <at..u8>(i*2) pairs=<at..u8>(i <shr> 4) digits
+      <at..u8>(i*2+1) pairs=<at..u8>(i <and> 15) digits
+    end
+    do i=0 to n-1
+      <at..u16>(2+i*2) out=<at..u16>(2*(<at..u8>(i) bytes)) pairs
+    end
+  end
+  else do i=0 to n-1
+    c=<at..u8>(i) bytes
+    <at..u8>(i*2+2) out=<at..u8>(c <shr> 4) digits
+    <at..u8>(i*2+3) out=<at..u8>(c <and> 15) digits
+  end
+  return out as .string
+
+/** Emit the native disassembler's named escapes. Only STRING accepts a
+ * general hexadecimal escape. Preserve UTF-8 bytes in both forms. */
+quote: procedure = .string
+  arg bytes=.binary, delimiter=34
+  digits='0123456789abcdef' as .binary
+  names='abtnvfr' as .binary
+  n=.int; i=.int; c=.int; pos=.int; out=.binary
+  n=<blen>(bytes)
+  call binresize out,2+4*n
+  <at..u8>(0) out=delimiter; pos=1
+  do i=0 to n-1
+    c=<at..u8>(i) bytes
+    if c=92 | c=34 | c=39 | c=63 | c=0 | (c>=7 & c<=13) then do
+      <at..u8>(pos) out=92; pos=pos+1
+      if c=0 then c=48
+      else if c>=7 & c<=13 then c=<at..u8>(c-7) names
+    end
+    else if delimiter=34 & (c<32 | c=127) then do
+      <at..u8>(pos) out=92; <at..u8>(pos+1) out=120
+      <at..u8>(pos+2) out=<at..u8>(c <shr> 4) digits
+      c=<at..u8>(c <and> 15) digits; pos=pos+3
+    end
+    <at..u8>(pos) out=c; pos=pos+1
+  end
+  <at..u8>(pos) out=delimiter
+  call binresize out,pos+1
+  return out as .string

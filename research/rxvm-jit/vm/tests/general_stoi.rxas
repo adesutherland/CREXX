@@ -1,0 +1,152 @@
+.globals=1
+
+main() .locals=6
+    sigcalla on_conversion_error(),"CONVERSION_ERROR"
+    load r2,0
+    load r0,"42"
+    load r1,42
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"+19"
+    load r1,19
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"-0"
+    load r1,0
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"9223372036854775807"
+    load r1,9223372036854775807
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"-9223372036854775808"
+    load r1,-9223372036854775808
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0," \t-72\r "
+    load r1,-72
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"0000000000000000000023"
+    load r1,23
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    /* The interpreter's C-string scan currently accepts this prefix. */
+    load r0,"42\x00junk"
+    load r1,42
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+
+    load r2,1
+    load r0,"+"
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,""
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"4.0"
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"1e3"
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"9223372036854775808"
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+    load r0,"-9223372036854775809"
+    call3 r3,check_forms(),r0,r1,r2
+    brt fail,r3
+
+    /* The raw write leaves the separate reference payload live. */
+    load r0,"7"
+    load r4,91
+    mkref r1,r4
+    call3 r3,convert(),r0,r2,r1
+    bne fail,r1,7
+    refvalid r5,r1
+    brf fail,r5
+    deref r5,r1
+    bne fail,r5,91
+    say "PASS: STOI values, aliases, components and conversion errors"
+    ret 0
+fail:
+    say "FAIL: STOI values, aliases, components or conversion errors"
+    ret 1
+
+check_forms() .locals=5
+    load r2,0
+form:
+    scopy r0,a1
+    load r0,-1010
+    settp r0,512
+    setattrs r0,1
+    load r1,"separate destination"
+    load r1,-2020
+    settp r1,256
+    setattrs r1,2
+    load g0,0
+    beq aliased,r2,2
+    call3 r3,convert(),r0,r2,r1
+    br checked_call
+aliased:
+    call3 r3,convert(),r0,r2,r0
+checked_call:
+    bne bad,r3,0
+    bne bad,g0,a3
+    seq r4,r0,a1
+    brf bad,r4
+    seq r4,r1,"separate destination"
+    brf bad,r4
+    getandtp r4,r0,768
+    bne bad,r4,512
+    getandtp r4,r1,768
+    bne bad,r4,256
+    getattrs r4,r0
+    bne bad,r4,1
+    getattrs r4,r1
+    bne bad,r4,2
+    brt unchanged,a3
+    beq separate,r2,1
+    bne bad,r0,a2
+    bne bad,r1,-2020
+    br next_form
+separate:
+    bne bad,r0,-1010
+    bne bad,r1,a2
+    br next_form
+unchanged:
+    bne bad,r0,-1010
+    bne bad,r1,-2020
+next_form:
+    inc r2
+    blt form,r2,3
+    ret 0
+bad:
+    say "Unexpected STOI state for input:"
+    say a1
+    ret 1
+
+convert() .locals=0
+    beq in_place,a2,0
+    stoi a3,a1
+    ret 0
+in_place:
+    stoi a1
+    ret 0
+
+on_conversion_error() .locals=3
+    /* Global, argument count, then the three arguments in convert(). */
+    load r0,2
+    metalinkpreg r1,r0
+    bne bad_handler,r1,-1010
+    load r0,3
+    metalinkpreg r2,r0
+    beq report,r2,2
+    load r0,4
+    metalinkpreg r1,r0
+    bne bad_handler,r1,-2020
+report:
+    inc g0
+    ret "__rxsignal_skip"
+bad_handler:
+    ret "__rxsignal_fail"

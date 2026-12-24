@@ -77,6 +77,12 @@ emitAlmanacClass: procedure
    memberType = .string[]
    memberArgs = .string[]
 
+   tail = .string
+   name = .string
+   n = .int
+   rtype = .string
+   peq = .int
+
    extraUsed = 0
    classCount = 0
 
@@ -85,8 +91,9 @@ emitAlmanacClass: procedure
       low  = lower(line)
 
       if left(low,10) = 'namespace ' then do
-         parse var line . namespace_ namespaceTail
-         namespace_ = strip(namespace_)
+         namespace_ = word(line, 2)
+         if words(line) >= 3 then namespaceTail = substr(line, wordindex(line, 3))
+         else namespaceTail = ''
          namespaceExposes = ''
          if lower(word(namespaceTail,1)) = 'expose' then
             namespaceExposes = subword(namespaceTail,2)
@@ -635,6 +642,7 @@ return
 dumpRexxDoc: procedure
    arg title=.string, description=.string[], tagName=.string[], tagArg=.string[], tagText=.string[]
 
+   i = .int
    if title = '' then title = 'RexxDoc'
    say '=================================================='
    say title
@@ -870,8 +878,15 @@ expandInlineLink: procedure=.string
 
       inner = strip(substr(s, p1 + length(token), p2 - p1 - length(token)))
 
-      parse var inner target label
-      label = strip(label)
+      wlen = wordlength(inner, 1)
+      if wlen > 0 then do
+         target = left(inner, wlen)
+         label = strip(substr(inner, wlen + 1))
+      end
+      else do
+         target = ''
+         label = ''
+      end
 
       if label \= '' then
          repl = label
@@ -969,6 +984,12 @@ splittags: procedure=.int
    curTag = 0
    rest = .string
    line = .string
+   afterAt = .string
+   widx = .int
+   wlen = .int
+   name = .string
+   argx = .string
+   restText = .string
 
    do while text \= ''
       p = pos(nl, text)
@@ -1001,9 +1022,17 @@ splittags: procedure=.int
          end
 
          if left(sline,1) = '@' then do
-            parse var sline '@' name rest
-            name = lower(strip(name))
-            rest = strip(rest)
+            afterAt = substr(sline, 2)
+            if words(afterAt) > 0 then do
+               widx = wordindex(afterAt, 1)
+               wlen = wordlength(afterAt, 1)
+               name = lower(substr(afterAt, widx, wlen))
+               rest = strip(substr(afterAt, widx + wlen))
+            end
+            else do
+               name = ''
+               rest = ''
+            end
 
             tagName[tagName[0]+1] = name
             curTag = tagName[0]
@@ -1012,14 +1041,30 @@ splittags: procedure=.int
 
             select
                when name = 'param' then do
-                  parse var rest argx restText
+                  wlen = wordlength(rest, 1)
+                  if wlen > 0 then do
+                     argx = left(rest, wlen)
+                     restText = strip(substr(rest, wlen + 1))
+                  end
+                  else do
+                     argx = ''
+                     restText = ''
+                  end
                   tagArg[curTag]  = argx
-                  tagText[curTag] = strip(restText)
+                  tagText[curTag] = restText
                end
                when name = 'throws' | name = 'exception' then do
-                  parse var rest argx restText
+                  wlen = wordlength(rest, 1)
+                  if wlen > 0 then do
+                     argx = left(rest, wlen)
+                     restText = strip(substr(rest, wlen + 1))
+                  end
+                  else do
+                     argx = ''
+                     restText = ''
+                  end
                   tagArg[curTag]  = argx
-                  tagText[curTag] = strip(restText)
+                  tagText[curTag] = restText
                end
                otherwise do
                   tagText[curTag] = rest
@@ -1051,9 +1096,17 @@ splittags: procedure=.int
       if left(sline,1) = '@' then do
          inTags = 1
 
-         parse var sline '@' name rest
-         name = lower(strip(name))
-         rest = strip(rest)
+         afterAt = substr(sline, 2)
+         if words(afterAt) > 0 then do
+            widx = wordindex(afterAt, 1)
+            wlen = wordlength(afterAt, 1)
+            name = lower(substr(afterAt, widx, wlen))
+            rest = strip(substr(afterAt, widx + wlen))
+         end
+         else do
+            name = ''
+            rest = ''
+         end
 
          tagName[tagName[0]+1] = name
          curTag = tagName[0]
@@ -1062,14 +1115,30 @@ splittags: procedure=.int
 
          select
             when name = 'param' then do
-               parse var rest argx restText
+               wlen = wordlength(rest, 1)
+               if wlen > 0 then do
+                  argx = left(rest, wlen)
+                  restText = strip(substr(rest, wlen + 1))
+               end
+               else do
+                  argx = ''
+                  restText = ''
+               end
                tagArg[curTag]  = argx
-               tagText[curTag] = strip(restText)
+               tagText[curTag] = restText
             end
             when name = 'throws' | name = 'exception' then do
-               parse var rest argx restText
+               wlen = wordlength(rest, 1)
+               if wlen > 0 then do
+                  argx = left(rest, wlen)
+                  restText = strip(substr(rest, wlen + 1))
+               end
+               else do
+                  argx = ''
+                  restText = ''
+               end
                tagArg[curTag]  = argx
-               tagText[curTag] = strip(restText)
+               tagText[curTag] = restText
             end
             otherwise do
                tagText[curTag] = rest
@@ -1112,6 +1181,7 @@ rexxdocstrip: procedure=.string
    if ppj>0 then text = left(text, ppj - 1)
 
    line = .string
+   p = .int
 
    do while text \= ''
       p = pos(nl, text)
@@ -1179,6 +1249,7 @@ lintRexxDoc: procedure
 
    warnings = 0
    returnCount = 0
+   i = .int
 
    /* ------------------------------------------------------------
     * Rule 1: suspicious description lines that look like tags

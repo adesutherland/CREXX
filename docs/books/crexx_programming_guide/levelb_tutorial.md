@@ -61,10 +61,10 @@ say "Hello Level B"
 say "length=" || length("Rexx")
 ```
 
-From the repository root:
+Save this listing as `levelbtut1.crexx` and run it from the same directory.
 
 ```bash
-crexx hello.crexx
+crexx levelbtut1.crexx
 ```
 
 Expected output:
@@ -162,7 +162,7 @@ Level B values have types. The most common built-in source spellings are:
 | `.object` | object-shaped values |
 | `.void` | no return value |
 
-Write `.boolean` in current Level B source. Some Rexx or C habits may suggest
+Write `.boolean` in current Level B source. Some Rexx or C patterns may suggest
 `.bool`, but `.boolean` is the documented Level B spelling.
 
 A local variable can be inferred from its first assignment, or you can declare
@@ -195,8 +195,8 @@ people["grace.hopper"] = "compiler"
 tail = "ada"
 
 say title || ":" || count
-say typeof(price)
-say typeof(ready)
+say <typeof>(price)
+say <typeof>(ready)
 say binlength(payload)
 say words[0] || ":" || words.1 || "," || words[2] || "," || words.3
 say people.tail
@@ -273,7 +273,7 @@ Expected output:
 <!-- x=11 -->
 <!-- ``` -->
 
-The important habits are:
+The important patterns are:
 
 - `arg name = .type` is by value. Changes in the procedure do not update the
   caller's variable.
@@ -297,7 +297,7 @@ Use these idioms:
   compatible.
 - Use `expr as .type` when you need a checked conversion or object cast.
 - Use `expr is .type` for object/interface tests.
-- Use `typeof(expr)` for diagnostics and runtime type introspection.
+- Use `<typeof>(expr)` for diagnostics and runtime type introspection.
 - Use `=` for Rexx-style equality and `==` when you mean exact string
   comparison after string promotion.
 
@@ -532,7 +532,7 @@ main: procedure
   generic = .object
   generic = selected as .object
   restored = generic as .asset
-  say typeof(restored)
+  say <typeof>(restored)
   return
 
 asset: interface
@@ -603,7 +603,7 @@ checked casts:
 - `value.method()` invokes a method.
 - `value is .asset` tests whether the concrete object implements an interface.
 - `value as .asset` casts after a runtime check.
-- `typeof(value)` reports the concrete runtime type.
+- `<typeof>(value)` reports the concrete runtime type.
 
 Level B does not implicitly call a `toString()` method for arbitrary objects.
 If you want text, expose a method such as `format`, `describe`, or `name`, then
@@ -833,48 +833,48 @@ The explicit `rxvm` command matters here because interface factory providers
 are discovered from the modules present in the runtime image. For deployable
 programs, `rxlink` is the usual way to combine those modules into one image.
 
-## Migration Guide For Classic Rexx Habits
+## Migration Guide For Classic Rexx Patterns
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Rely on untyped variables.
 
-Level B habit:
+Level B pattern:
 : Let obvious literals infer types, or declare variables with `.string`,
   `.int`, `.float`, `.boolean`, `.binary`, arrays, or object contracts.
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Assume built-in functions are always visible.
 
-Level B habit:
+Level B pattern:
 : `import rxfnsb` in reusable source, unless you are deliberately writing a
   headerless `crexx` driver script.
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Use stems as flexible bags of values.
 
-Level B habit:
+Level B pattern:
 : Use typed arrays and array helper functions for ordered typed data. Use
   `.stem` for classic compound-variable style keyed strings. Treat `array[0]`
   as a count, not as a writable stem slot.
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Share state freely through globals.
 
-Level B habit:
+Level B pattern:
 : Prefer arguments and returns. Use `namespace ... expose`, `procedure expose`,
   or `arg expose` only for intentional sharing.
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Treat text and bytes as the same thing.
 
-Level B habit:
+Level B pattern:
 : Use `.string` for valid UTF-8 text and `.binary` for arbitrary bytes. Convert
   explicitly.
 
-Classic Rexx habit:
+Classic Rexx pattern:
 : Expect dynamic object behavior.
 
-Level B habit:
+Level B pattern:
 : Define an interface, implement it with classes, and use checked casts and
   type tests at boundaries.
 

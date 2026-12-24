@@ -1,0 +1,46 @@
+/* The leaf has zero owned registers but one private borrowed slot. Its g2
+ * operand is physical r3, whose module-global interpretation would be g3=99.
+ * A canonical call returns g2=73 and the first committed debit stays done. */
+.globals=4
+main() .locals=4
+    load g0,1
+    setattrs g0,1
+    load r2,10
+    isetattr1 g0,1,r2
+    load g2,73
+    load g3,99
+    call1 r1,charge(),g0
+    bne fail,r1,73
+    load r2,4
+    call1 r1,project(),r2
+    bne fail,r1,73
+    igetattr1 r3,1,g0
+    bne fail,r3,12
+    say "PASS: eligible caller declines borrowed-prefix leaf"
+    ret 0
+fail:
+    say "FAIL: wrong leaf cell or replayed debit"
+    ret 1
+
+project() .locals=2
+    beq body,a1,0
+    isub r0,a1,1
+    call1 r1,project(),r0
+    ret r1
+body:
+    call1 r1,charge(),g0
+    ret r1
+
+charge() .locals=3
+    linkattr1 r2,a1,1
+    iadd r1,r2,1
+    unlink r2
+    isetattr1 a1,1,r1
+    load r1,0
+    call r0,policyread(),r1
+    ret r0
+
+policyread() .locals=1
+.inlinedprivate r0,"borrowed_private_leaf.rxas",g3
+    numsci 23,1,1
+    ret g2

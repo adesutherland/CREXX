@@ -1,0 +1,17 @@
+diagram 1 c4-code
+// Purpose: Open the order handler in src/checkout/main.go to find its payment and shipping calls.
+// Question: Which Go method handles the request, and what happens if the charge fails?
+// Question: Which helper ships the order once the charge succeeds?
+focus-component handler Order handler
+code-element place-order 0 0 method PlaceOrder
+description place-order Stops if payment fails
+code-element charge-card 320 0 method chargeCard
+description charge-card Calls the Payment RPC
+code-element ship-order 0 200 method shipOrder
+description ship-order Sends shipping request
+inside place-order handler
+inside charge-card handler
+inside ship-order handler
+relationship debit place-order east charge-card west Requests charge
+relationship ship place-order south ship-order north Ships after charge
+caption-offset ship 72 0

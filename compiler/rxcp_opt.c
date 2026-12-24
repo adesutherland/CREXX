@@ -64,7 +64,7 @@
 #include <math.h>
 #include "platform.h"
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxvmplugin_framework.h"
 #include "rxbin.h" /* Needed for rxvmvars.h */
 #include "rxcp_val.h"
@@ -83,6 +83,7 @@ typedef struct Payload {
     Scope *current_scope;
     char changed;
     char explicit_constants_only;
+    char post_inline;
 } Payload;
 
 static void rewrite_to_string_constant(ASTNode* node, Payload* payload, char* string, size_t length);
@@ -90,6 +91,7 @@ static void rewrite_to_float_constant(ASTNode* node, Payload* payload, double va
 static void rewrite_to_decimal_constant(ASTNode* node, Payload* payload, char* value);
 static void rewrite_to_integer_constant(ASTNode* node, Payload* payload, rxinteger value);
 static void rewrite_to_boolean_constant(ASTNode* node, Payload* payload, int value);
+static void binary_to_type(ASTNode* node, ValueType new_type);
 static void rewrite_to_binary_constant(ASTNode* node, Payload* payload, char* string, size_t length);
 static void rewrite_to_parsed_literal_constant(ASTNode* node, Payload* payload, ASTNode* literal, ValueType literal_type);
 static int strict_string_compare_operand(ASTNode *node);
@@ -457,7 +459,7 @@ static int is_rxinteger_min_magnitude_literal(ASTNode *node) {
 
 /* Convert a CONSTANT node from a STRING to new_type */
 static void string_to_type(ASTNode* node, ValueType new_type) {
-        double f, floor_val;
+        rxinteger integer;
         char *buffer;
         size_t length;
         switch (new_type) {
@@ -482,12 +484,12 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
             case TP_BOOLEAN:
                 node->value_type = TP_BOOLEAN;
                 node->target_type = TP_BOOLEAN;
-                /* Convert it to a float and then to 1/0 - slow but safe */
-                if (string2float(&f,node->node_string,node->node_string_length)) {
+                /* Match STOI followed by the Boolean view of its payload. */
+                if (string2integer(&integer,node->node_string,node->node_string_length)) {
                     mknd_err(node, "BAD_CONVERSION");
+                    return;
                 }
-                if (f) node->int_value = 1;
-                else node->int_value = 0;
+                node->int_value = integer != 0;
                 update_string(node);
                 break;
 
@@ -502,37 +504,11 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
                         node->int_value = RXINTEGER_MIN;
                         return;
                     }
-                    /* Check if it is an int in float format */
-                    if (string2float(&f,node->node_string,node->node_string_length)) {
-                        mknd_err(node, "BAD_CONVERSION");
-                        return;
-                    }
-                    floor_val = floor(f);
-                    /* Less than an "EPSILON" above the floor? */
-                    if (f - floor_val < 1e-015 ) {
-                        /* Yes - so and integer */
-                        if (floor_val < -9223372036854775808.0 ||
-                            floor_val >= 9223372036854775808.0) {
-                            mknd_err(node, "OVERFLOW_UNDERFLOW");
-                            return;
-                        }
-                        node->int_value = (rxinteger)floor_val;
-                        return;
-                    }
-                    /* Less than an "EPSILON" below the next floor (ceiling)? */
-                    floor_val += 1.0;
-                    if (floor_val - f < 1e-015 ) {
-                        /* Yes - so and integer */
-                        if (floor_val < -9223372036854775808.0 ||
-                            floor_val >= 9223372036854775808.0) {
-                            mknd_err(node, "OVERFLOW_UNDERFLOW");
-                            return;
-                        }
-                        node->int_value = (rxinteger)floor_val;
-                        return;
-                    }
-                    /* Not an integer */
-                    mknd_err(node, "BAD_CONVERSION");
+                    /* Text casts use STOI, not a rounded binary64 detour.
+                     * A lexer-validated integer literal still reports range
+                     * overflow distinctly from an invalid text conversion. */
+                    mknd_err(node, node->token && node->token->token_type == TK_INTEGER &&
+                                   errno == ERANGE ? "OVERFLOW_UNDERFLOW" : "BAD_CONVERSION");
                 }
                 return;
 
@@ -558,6 +534,110 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
             default: ;
         }
     }
+
+/* Folded/propagated scalars already own typed payloads. Convert them with the
+ * same services as the VM; contextual node_string is for display only. */
+static void typed_constant_to_type(ASTNode *node, ValueType new_type) {
+    ValueType old_type = node->value_type;
+    decplugin *plugin;
+    value *number;
+    char *decimal;
+    int signal;
+
+    if (old_type == new_type) return;
+    if (old_type == TP_BINARY) {
+        binary_to_type(node, new_type);
+        return;
+    }
+    if (new_type == TP_STRING || old_type == TP_STRING || new_type == TP_BINARY) {
+        string_to_type(node, new_type);
+        return;
+    }
+
+    if (old_type == TP_DECIMAL || new_type == TP_DECIMAL) {
+        plugin = node->context->decimal_plugin;
+        plugin->num_context = node_to_num_context(node);
+        plugin->syncNumericContext(plugin);
+        plugin->base.signal_number = 0;
+        plugin->base.signal_string = NULL;
+        number = value_f();
+        if (old_type == TP_DECIMAL)
+            plugin->decimalFromString(plugin, number, node->decimal_value);
+        else if (old_type == TP_FLOAT)
+            plugin->decimalFromDouble(plugin, number, node->float_value);
+        else
+            plugin->decimalFromInt(plugin, number,
+                                  old_type == TP_BOOLEAN ? node->int_value != 0 : node->int_value);
+        signal = plugin->base.signal_number;
+        if (!signal) {
+            if (new_type == TP_FLOAT)
+                plugin->decimalToDouble(plugin, number, &node->float_value);
+            else if (new_type == TP_INTEGER)
+                plugin->decimalToInt(plugin, number, &node->int_value);
+            else if (new_type == TP_BOOLEAN)
+                node->int_value = !plugin->decimalIsZero(plugin, number);
+            signal = plugin->base.signal_number;
+        }
+        if (!signal && new_type == TP_DECIMAL) {
+            decimal = malloc(plugin->getRequiredStringSize(plugin, number));
+            plugin->decimalToString(plugin, number, decimal);
+            if (node->decimal_value) free(node->decimal_value);
+            node->decimal_value = decimal;
+        }
+        clear_value(number);
+        free(number);
+        if (signal) {
+            mknd_err(node, "BAD_CONVERSION");
+            return;
+        }
+    }
+    else if (new_type == TP_FLOAT) {
+        node->float_value = old_type == TP_BOOLEAN ?
+                           (node->int_value != 0 ? 1.0 : 0.0) : (double)node->int_value;
+    }
+    else if (new_type == TP_INTEGER && old_type == TP_FLOAT) {
+        double f = node->float_value;
+        if (!isfinite(f) || f < -9223372036854775808.0 || f >= 9223372036854775808.0) {
+            mknd_err(node, "OVERFLOW_UNDERFLOW");
+            return;
+        }
+        if (trunc(f) != f) {
+            mknd_err(node, "BAD_CONVERSION");
+            return;
+        }
+        node->int_value = (rxinteger)f;
+    }
+    else if (new_type == TP_BOOLEAN) {
+        node->int_value = old_type == TP_FLOAT ? node->float_value != 0.0 : node->int_value != 0;
+    }
+    else if (new_type == TP_INTEGER && old_type == TP_BOOLEAN) {
+        node->int_value = node->int_value != 0;
+    }
+    else {
+        string_to_type(node, new_type);
+        return;
+    }
+    node->value_type = new_type;
+    node->target_type = new_type;
+    update_string(node);
+}
+
+/* RXAS accepts binary64 literal overflow/underflow, unlike strict text casts.
+ * Keep that existing literal policy local to source literal evaluation. */
+static void parse_numeric_literal(ASTNode *node, ValueType type) {
+    if (type == TP_FLOAT) {
+        char *text = malloc(node->node_string_length + 1);
+        char *end;
+        memcpy(text, node->node_string, node->node_string_length);
+        text[node->node_string_length] = 0;
+        node->float_value = strtod(text, &end);
+        if (end == text || *end) mknd_err(node, "BAD_CONVERSION");
+        free(text);
+        node->value_type = TP_FLOAT;
+        node->target_type = TP_FLOAT;
+    }
+    else string_to_type(node, type);
+}
 
     static void binary_to_type(ASTNode* node, ValueType new_type) {
         unsigned char *bytes;
@@ -659,13 +739,6 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
         return buffer;
     }
 
-    static void parse_literal_string_value(ASTNode *node, NodeType literal_node_type) {
-        ValueType literal_type;
-
-        if (!literal_node_value_type(literal_node_type, &literal_type)) return;
-        string_to_type(node, literal_type);
-    }
-
     static void rewrite_to_parsed_literal_constant(ASTNode* node,
                                                    Payload* payload,
                                                    ASTNode* literal,
@@ -685,8 +758,8 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
         node->value_type = TP_STRING;
         node->node_type = CONSTANT;
         ast_sstr(node, buffer, length);
-        string_to_type(node, literal_type);
-        string_to_type(node, target_type);
+        parse_numeric_literal(node, literal_type);
+        typed_constant_to_type(node, target_type);
         payload->changed = 1;
     }
 
@@ -696,20 +769,20 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
         node->node_type = CONSTANT;
         node->float_value = value;
         update_string(node);
-        string_to_type(node, node->target_type);
+        typed_constant_to_type(node, node->target_type);
         payload->changed = 1;
     }
 
     static void rewrite_to_decimal_constant(ASTNode* node, Payload* payload, char* value) {
-        size_t length = strlen(value);
+        /* The source may belong to a child pruned by this rewrite. */
+        char *copy = strdup(value);
         ast_prnc(node);
         node->value_type = TP_DECIMAL;
         node->node_type = CONSTANT;
         if (node->decimal_value) free(node->decimal_value);
-        node->decimal_value = malloc(length + 1); // +1 for null terminator
-        strcpy(node->decimal_value, value);
+        node->decimal_value = copy;
         update_string(node);
-        string_to_type(node, node->target_type);
+        typed_constant_to_type(node, node->target_type);
         payload->changed = 1;
     }
 
@@ -719,7 +792,7 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
         node->node_type = CONSTANT;
         node->int_value = value;
         update_string(node);
-        string_to_type(node, node->target_type);
+        typed_constant_to_type(node, node->target_type);
         payload->changed = 1;
     }
 
@@ -730,15 +803,15 @@ static void string_to_type(ASTNode* node, ValueType new_type) {
         node->node_type = CONSTANT;
         node->int_value = value;
         update_string(node);
-        string_to_type(node, node->target_type);
+        typed_constant_to_type(node, node->target_type);
         payload->changed = 1;
     }
 
 #define MIN(a,b) (((a)<(b))?(a):(b))
+#define CONSTANT_COMPARE_UNORDERED 2
 
 /* Compares two typed numeric/string nodes returns -1, 0, 1 as appropriate. */
 static int compare_nodes(ASTNode* node1, ASTNode* node2, Scope* scope) {
-    double fdiff;
     int cmp;
 
     if (node1->value_type == TP_INTEGER) {
@@ -751,8 +824,10 @@ static int compare_nodes(ASTNode* node1, ASTNode* node2, Scope* scope) {
     }
 
     if (node1->value_type == TP_FLOAT) {
-        fdiff = node1->float_value - node2->float_value;
-        return fdiff>0 ? 1 : (fdiff<0 ? -1 : 0);
+        if (isnan(node1->float_value) || isnan(node2->float_value))
+            return CONSTANT_COMPARE_UNORDERED;
+        return (node1->float_value > node2->float_value) -
+               (node1->float_value < node2->float_value);
     }
 
     if (node1->value_type == TP_DECIMAL) {
@@ -1210,7 +1285,7 @@ static walker_result opt1_walker(walker_direction direction,
 
             if (can_do_code_folding)
                 switch (node->node_type) {
-                    case OP_TYPE_CAST:
+                    case OP_TYPE_CAST: {
                         if (child1 && child2 &&
                             (child1->node_type == CONSTANT ||
                              child1->node_type == STRING ||
@@ -1218,6 +1293,8 @@ static walker_result opt1_walker(walker_direction direction,
                              child1->node_type == FLOAT ||
                              child1->node_type == DECIMAL ||
                              child1->node_type == INTEGER)) {
+                            ValueType consumer_type = node->target_type;
+                            node->target_type = child2->target_type;
                             switch (child1->value_type) {
                                 case TP_STRING:
                                     buffer = malloc(child1->node_string_length ? child1->node_string_length : 1);
@@ -1270,8 +1347,16 @@ static walker_result opt1_walker(walker_direction direction,
                                 default:
                                     break;
                             }
+                            node->target_type = consumer_type;
+                            if (node->node_type == CONSTANT && !ast_hase(node) &&
+                                !(consumer_type == TP_STRING &&
+                                  node->value_type != TP_STRING &&
+                                  strict_string_compare_operand(node))) {
+                                typed_constant_to_type(node, consumer_type);
+                            }
                         }
                         break;
+                    }
 
                     case OP_COMPARE_EQUAL:
                         compare = compare_standard_constants(node, child1, child2);
@@ -1287,7 +1372,8 @@ static walker_result opt1_walker(walker_direction direction,
 
                     case OP_COMPARE_GT:
                         compare = compare_standard_constants(node, child1, child2);
-                        rewrite_to_boolean_constant(node, payload, compare > 0);
+                        rewrite_to_boolean_constant(node, payload,
+                                                    compare != CONSTANT_COMPARE_UNORDERED && compare > 0);
                         break;
 
                     case OP_COMPARE_LT:
@@ -1298,7 +1384,7 @@ static walker_result opt1_walker(walker_direction direction,
                     case OP_COMPARE_GTE:
                         compare = compare_standard_constants(node, child1, child2);
                         rewrite_to_boolean_constant(node, payload,
-                                                    compare >= 0);
+                                                    compare != CONSTANT_COMPARE_UNORDERED && compare >= 0);
                         break;
 
                     case OP_COMPARE_LTE:
@@ -1342,7 +1428,7 @@ static walker_result opt1_walker(walker_direction direction,
                         break;
 
                     case OP_SCONCAT:
-                        if (node->value_type == TP_BINARY || node->target_type == TP_BINARY) break;
+                        if (node->value_type == TP_BINARY) break;
                         buffer_length =
                                 child1->node_string_length +
                                 child2->node_string_length + 1;
@@ -1365,7 +1451,7 @@ static walker_result opt1_walker(walker_direction direction,
                         break;
 
                     case OP_CONCAT:
-                        if (node->value_type == TP_BINARY || node->target_type == TP_BINARY) break;
+                        if (node->value_type == TP_BINARY) break;
                         buffer_length =
                                 child1->node_string_length +
                                 child2->node_string_length;
@@ -1729,8 +1815,12 @@ static walker_result opt1_walker(walker_direction direction,
 
                     case OP_NEG:
                         if (node->value_type == TP_FLOAT) {
+                            /* Match emitted FMULT, including NaN sign/payload
+                             * propagation and signaling-NaN quieting. Prevent
+                             * the host C optimizer substituting unary minus. */
+                            volatile double multiplier = -1.0;
                             rewrite_to_float_constant(node, payload,
-                                                          -child1->float_value);
+                                                          child1->float_value * multiplier);
                         }
                         else if (node->value_type == TP_DECIMAL) {
                             /* Decimal negation */
@@ -1799,47 +1889,19 @@ static walker_result opt1_walker(walker_direction direction,
 
                         literal_node_type = node->node_type;
                         node->node_type = CONSTANT;
-                        if (node->target_type == TP_STRING && strict_string_compare_operand(node)) {
-                            literal_type = node->target_type;
-
-                            switch (literal_node_type) {
-                                case FLOAT:
-                                    literal_type = TP_FLOAT;
-                                    break;
-
-                                case DECIMAL:
-                                    literal_type = TP_DECIMAL;
-                                    break;
-
-                                case INTEGER:
-                                    literal_type = TP_INTEGER;
-                                    break;
-
-                                case STRING:
-                                    literal_type = TP_STRING;
-                                    break;
-
-                                case BINARY:
-                                    literal_type = TP_BINARY;
-                                    break;
-
-                                default:
-                                    if (node->value_type != TP_STRING) literal_type = node->value_type;
-                                    break;
-                            }
-
-                            if (node->value_type == TP_BINARY) binary_to_type(node, literal_type);
-                            else string_to_type(node, literal_type);
-                        }
-                        else {
+                        {
                             ValueType target_type = node->target_type;
-
-                            if (target_type == TP_STRING) {
-                                parse_literal_string_value(node, literal_node_type);
+                            literal_type = node->value_type == TP_BINARY ? TP_BINARY : TP_STRING;
+                            if (node->value_type == TP_DECIMAL) literal_type = TP_DECIMAL;
+                            else literal_node_value_type(literal_node_type, &literal_type);
+                            if (literal_type != TP_BINARY) {
+                                node->value_type = TP_STRING;
+                                parse_numeric_literal(node, literal_type);
                             }
-
-                            if (node->value_type == TP_BINARY) binary_to_type(node, target_type);
-                            else string_to_type(node, target_type);
+                            node->target_type = target_type;
+                            if (!(target_type == TP_STRING && literal_type != TP_STRING &&
+                                  strict_string_compare_operand(node)))
+                                typed_constant_to_type(node, target_type);
                         }
                         update_string(node);
                         payload->changed = 1;
@@ -2035,6 +2097,40 @@ static OperandType constant_substitution_assembler_operand_type(ASTNode *node,
     }
 }
 
+/* Resolve one validated source instruction through the canonical catalogue.
+ * The optional replacement is also used by immediate-form legality checks. */
+static const OpInfo *constant_assembler_form(ASTNode *assembler,
+                                            Symbol *symbol,
+                                            ValueType replacement_type) {
+    ASTNode *child;
+    OperandType *types;
+    size_t operand_count = 0, operand_index = 0;
+    char *name, *cursor;
+    const OpInfo *instruction;
+
+    if (!assembler || assembler->node_type != ASSEMBLER ||
+        !assembler->node_string) return NULL;
+    for (child = assembler->child; child; child = child->sibling) operand_count++;
+    types = operand_count ? malloc(operand_count * sizeof(*types)) : NULL;
+    if (operand_count && !types) return NULL;
+    for (child = assembler->child; child; child = child->sibling) {
+        types[operand_index++] = constant_substitution_assembler_operand_type(
+                child, symbol, replacement_type);
+    }
+    name = malloc(assembler->node_string_length + 1);
+    if (!name) {
+        free(types);
+        return NULL;
+    }
+    memcpy(name, assembler->node_string, assembler->node_string_length);
+    name[assembler->node_string_length] = 0;
+    for (cursor = name; *cursor; cursor++) *cursor = (char)tolower((unsigned char)*cursor);
+    instruction = src_instv(name, types, operand_count);
+    free(name);
+    free(types);
+    return instruction;
+}
+
 /* Inlining introduces ordinary assignments after the final assembler
  * validation pass. Constant propagation may remove one of those assignments,
  * but only when every affected assembler statement has a legal immediate
@@ -2046,44 +2142,49 @@ static int constant_substitution_preserves_assembler_forms(Symbol *symbol,
     if (!symbol) return 1;
     for (i = 0; i < sym_nond(symbol); i++) {
         ASTNode *use = sym_trnd(symbol, i)->node;
-        ASTNode *assembler;
-        ASTNode *child;
-        OperandType *types;
-        size_t operand_count;
-        size_t operand_index;
-        char *name;
-        char *cursor;
-        int legal;
-
         if (!use || !use->parent || use->parent->node_type != ASSEMBLER) continue;
-        assembler = use->parent;
-
-        operand_count = 0;
-        for (child = assembler->child; child; child = child->sibling) operand_count++;
-        types = operand_count ? malloc(operand_count * sizeof(*types)) : 0;
-        if (operand_count && !types) return 0;
-
-        operand_index = 0;
-        for (child = assembler->child; child; child = child->sibling) {
-            types[operand_index++] = constant_substitution_assembler_operand_type(
-                child, symbol, replacement_type);
-        }
-
-        name = malloc(assembler->node_string_length + 1);
-        if (!name) {
-            free(types);
-            return 0;
-        }
-        memcpy(name, assembler->node_string, assembler->node_string_length);
-        name[assembler->node_string_length] = 0;
-        for (cursor = name; *cursor; cursor++) *cursor = (char)tolower((unsigned char)*cursor);
-
-        legal = src_instv(name, types, operand_count) != 0;
-        free(name);
-        free(types);
-        if (!legal) return 0;
+        if (!constant_assembler_form(use->parent, symbol, replacement_type)) return 0;
     }
+    return 1;
+}
 
+/* After inlining, a call-site constant actual (such as sentinel 0 in isRed(0))
+ * may bind a formal whose array/vararg indexing site is dynamically guarded by
+ * an earlier branch (if node = 0 then return 0). Withhold post-inline literal
+ * substitution when it would manufacture an out-of-range compile-time subscript
+ * before dead-branch elimination; user-written constant subscripts were already
+ * folded and diagnosed before inlining. */
+static int constant_substitution_preserves_inlined_subscripts(Symbol *symbol,
+                                                              ValueType replacement_type,
+                                                              rxinteger int_value,
+                                                              int post_inline) {
+    size_t i;
+
+    if (!post_inline || !symbol || replacement_type != TP_INTEGER) return 1;
+    for (i = 0; i < sym_nond(symbol); i++) {
+        ASTNode *use = sym_trnd(symbol, i)->node;
+        ASTNode *parent;
+        if (!use || !(parent = use->parent)) continue;
+        if (parent->node_type == VAR_REFERENCE ||
+            parent->node_type == VAR_TARGET ||
+            parent->node_type == VAR_SYMBOL) {
+            Symbol *array_symbol = parent->symbolNode ? parent->symbolNode->symbol : NULL;
+            int ix = ast_chdi(use);
+            if (array_symbol && ix >= 0 &&
+                (size_t)ix < array_symbol->value_dims &&
+                array_symbol->dim_base && array_symbol->dim_elements) {
+                if (int_value < array_symbol->dim_base[ix]) return 0;
+                if (array_symbol->dim_elements[ix] &&
+                    int_value > (rxinteger)array_symbol->dim_base[ix] +
+                                array_symbol->dim_elements[ix] - 1) {
+                    return 0;
+                }
+            }
+        } else if (parent->node_type == OP_ARG_VALUE ||
+                   parent->node_type == OP_ARG_IX_EXISTS) {
+            if (int_value < 1) return 0;
+        }
+    }
     return 1;
 }
 
@@ -2188,7 +2289,7 @@ static void copy_constant_value_to_symbol_nodes(Symbol *symbol, Payload *payload
               n->value_type != TP_STRING &&
               strict_string_compare_operand(n))) {
             if (n->value_type == TP_BINARY) binary_to_type(n, n->target_type);
-            else string_to_type(n, n->target_type);
+            else typed_constant_to_type(n, n->target_type);
         }
         update_string(n);
         payload->changed = 1;
@@ -2248,6 +2349,163 @@ static void explicit_constant_in_scope(Symbol *symbol, Payload *payload) {
     ast_prun(target_node->parent);
 }
 
+/* These entries can bypass an otherwise source-linear initializer. The native
+ * flow overlay is built after this pass, so implicit promotion must withhold
+ * the proof here rather than infer dominance from symbol-use order. */
+static int implicit_constant_has_alternate_entry(ASTNode *node,
+                                                  ASTNode *callable,
+                                                  Symbol *symbol,
+                                                  int private_local) {
+    ASTNode *child;
+    if (!node) return 0;
+    if (node != callable &&
+        (node->node_type == PROCEDURE || node->node_type == METHOD ||
+         node->node_type == FACTORY || node->node_type == MATCH)) return 0;
+    switch (node->node_type) {
+        case LABEL: case FRAME_LABEL: case FRAME_BRANCH:
+        case SIGNAL_BLOCK: case SIGNAL_HANDLER:
+        case FRAME_HANDLER_ON: case FRAME_HANDLER_OFF:
+        case LEVELC_SIGNAL:
+            return 1;
+        case ASSEMBLER: {
+            const OpInfo *instruction = constant_assembler_form(node, NULL, TP_UNKNOWN);
+            RxOpEffects effects;
+            RxOpSignalContract signal;
+            unsigned int bindings = RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE |
+                    RXOP_SEM_REFERENCE_CREATE | RXOP_SEM_REFERENCE_READ |
+                    RXOP_SEM_REFERENCE_WRITE | RXOP_SEM_REFERENCE_RELEASE;
+            if (!instruction || instruction->flow != FLOW_NEXT ||
+                (instruction->flags & FLG_IMPLICIT_REG_USE)) return 1;
+            effects = rxop_effects(instruction->opcode);
+            signal = rxop_signal_contract(instruction->opcode);
+            if (effects.semantics & (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE)) {
+                Symbol *receiver = node->child && node->child->symbolNode
+                        ? node->child->symbolNode->symbol : NULL;
+                /* The factory owner already guarantees NULL before this
+                 * synthetic resize. It is distinct owned object storage,
+                 * not an alias/escape of the fresh private scalar formal. */
+                if (!private_local || node->source_provenance != AST_SOURCE_SYNTHETIC ||
+                    effects.semantics != (RXOP_SEM_LIFETIME_END | RXOP_SEM_INDIRECT_WRITE) ||
+                    rxop_component_writes(instruction->opcode, 0) != RXOP_COMPONENT_ATTRIBUTE_COUNT ||
+                    rxop_format_operand_type(instruction->format, 1) != OP_INT ||
+                    !receiver || receiver == symbol || !receiver->is_factory ||
+                    receiver->type != TP_OBJECT || receiver->scope != symbol->scope ||
+                    receiver->inline_value_alias || receiver->has_reference_target ||
+                    receiver->is_ref_arg) return 1;
+            }
+            if (effects.state != RXOP_EFFECT_CLASSIFIED ||
+                effects.implicit != RXOP_IMPLICIT_NONE ||
+                (effects.semantics & (RXOP_SEM_CALL | RXOP_SEM_DYNAMIC_CALL |
+                    RXOP_SEM_RETURN | RXOP_SEM_INDIRECT_BRANCH | RXOP_SEM_OPAQUE)) ||
+                rxop_callback_obligations(instruction->opcode) ||
+                signal.state == RXOP_SIGNAL_STATE_UNKNOWN ||
+                (signal.properties & (RXOP_SIGNAL_PROP_POLICY_WRITE |
+                    RXOP_SIGNAL_PROP_PENDING_WRITE))) return 1;
+            /* A failing guard is an outgoing edge, not an entry after init.
+             * Exact pointer operations on other storage do not expose this
+             * private scalar. A binding which names it still pins identity. */
+            if (effects.semantics & bindings) {
+                for (child = node->child; child; child = child->sibling) {
+                    if (child->symbolNode && child->symbolNode->symbol == symbol) return 1;
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    for (child = node->child; child; child = child->sibling) {
+        if (implicit_constant_has_alternate_entry(child, callable, symbol, private_local)) return 1;
+    }
+    return 0;
+}
+
+/* A bounded structural dominance proof for implicit constants only. Check
+ * each local in its actual owning instruction region, including fresh inline
+ * bindings. Private locals may be initialized after unrelated earlier work,
+ * but every substituted value use must still follow that direct initializer.
+ * A conditional first write is not the declaration's default value. */
+static int implicit_constant_entry_initializer(Symbol *symbol,
+                                                ASTNode *initializer) {
+    ASTNode *callable, *body, *region, *statement, *use, *top;
+    size_t i;
+    int found, private_local;
+
+    if (!symbol || !initializer) return 0;
+    callable = ast_proc(initializer);
+    if (!callable) return 0;
+    body = ast_chld(callable, INSTRUCTIONS, 0);
+    if (!body) return 0;
+    private_local = symbol->scope &&
+                    (symbol->scope->type == SCOPE_PROCEDURE ||
+                     symbol->scope->type == SCOPE_LOCAL) &&
+                    !symbol->is_arg && !symbol->is_ref_arg &&
+                    !symbol->exposed && !symbol->is_global_var &&
+                    !symbol->has_reference_target && !symbol->inline_value_alias;
+    if (initializer->parent != body) {
+        /* A nested region can prove entry only for its own private symbol.
+         * A conditional/loop first write to parent storage still fails here. */
+        region = symbol->scope ? symbol->scope->defining_node : NULL;
+        if (!region || !private_local) return 0;
+        if (region->node_type == BLOCK_EXPR || region->node_type == DO) {
+            body = ast_chld(region, INSTRUCTIONS, 0);
+        } else if (region->node_type == INSTRUCTIONS) {
+            body = region;
+        } else if (region == callable && initializer->parent &&
+                   initializer->parent->node_type == INSTRUCTIONS) {
+            /* Constant IF folding can retain an unconditional instruction
+             * carrier without moving its parent-owned symbols. Only plain
+             * instruction ancestors connect this region to callable entry. */
+            ASTNode *ancestor = initializer->parent;
+            while (ancestor && ancestor != body && ancestor->node_type == INSTRUCTIONS)
+                ancestor = ancestor->parent;
+            if (ancestor != body) return 0;
+            body = initializer->parent;
+        } else return 0;
+        if (!body || body->scope != symbol->scope ||
+            initializer->parent != body) return 0;
+    }
+    if (implicit_constant_has_alternate_entry(body, callable, symbol, private_local)) return 0;
+    for (statement = body->child; statement && statement != initializer;
+         statement = statement->sibling) {
+        switch (statement->node_type) {
+            case DEFINE: case CONSTANT_DEF: case ARGS: case NOP:
+                break;
+            case ASSIGN:
+                if ((!statement->child ||
+                     statement->child->node_type != VAR_TARGET ||
+                     !statement->child->sibling ||
+                     statement->child->sibling->node_type != CONSTANT ||
+                     statement->child->sibling->sibling) && !private_local) return 0;
+                break;
+            default:
+                if (!private_local) return 0;
+                break;
+        }
+    }
+    if (!statement) return 0;
+    for (i = 0; i < sym_nond(symbol); i++) {
+        use = sym_trnd(symbol, i)->node;
+        if (!use || !use->parent || ast_proc(use) != callable) return 0;
+        if (use->parent == initializer && use->node_type == VAR_TARGET) continue;
+        if (use->parent->node_type == DEFINE) {
+            if (use->parent->parent != body) return 0;
+            continue;
+        }
+        if (constant_symbol_use_keeps_identifier(use)) continue;
+        top = use;
+        while (top->parent && top->parent != body) top = top->parent;
+        if (top->parent != body) return 0;
+        found = 0;
+        for (statement = initializer->sibling; statement;
+             statement = statement->sibling) {
+            if (statement == top) { found = 1; break; }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
 /* Propagate constant symbols handler */
 static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
     /* TODO the logic here must be revisited once we have control flow analysis */
@@ -2287,6 +2545,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
 
     n = sym_trnd(symbol, 0)->node;
     if (n->parent->node_type == ASSIGN  && n->node_type == VAR_TARGET && n->sibling->node_type == CONSTANT) {
+        if (!implicit_constant_entry_initializer(symbol, n->parent)) return;
         /* OK this could be a constant symbol */
         value_node = n->sibling;
         /* Check to see if it is updated */
@@ -2301,7 +2560,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         node_string = value_node->node_string;
         node_string_length = value_node->node_string_length;
 
-        if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+        if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+            !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
         /* Prune the original assignment from the tree */
         ast_prun(n->parent);
@@ -2309,6 +2569,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
 
     else if (n->parent->node_type == DEFINE) {
         /* OK - an explicit declaration, this could be a constant symbol */
+        if (!implicit_constant_entry_initializer(symbol, n->parent)) return;
 
         /* After the "define" usage could be an "assign" - this is the value of the constant */
         if (sym_nond(symbol) < 2) m = 0;
@@ -2322,6 +2583,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
             }
 
             if (m->node_type == VAR_TARGET && m->sibling->node_type == CONSTANT) {
+                if (!implicit_constant_entry_initializer(symbol, m->parent)) return;
                 value_node = m->sibling;
                 value_type = value_node->value_type;
                 int_value = value_node->int_value;
@@ -2331,7 +2593,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string = value_node->node_string;
                 node_string_length = value_node->node_string_length;
 
-                if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+                if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+                    !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
                 /* Remove the assign */
                 ast_prun(m->parent);
@@ -2368,7 +2631,8 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
                 node_string_length = 1;
             }
 
-            if (!constant_substitution_preserves_assembler_forms(symbol, value_type)) return;
+            if (!constant_substitution_preserves_assembler_forms(symbol, value_type) ||
+                !constant_substitution_preserves_inlined_subscripts(symbol, value_type, int_value, payload->post_inline)) return;
 
             /* Remove the define */
             m = sym_trnd(symbol,0)->node->parent;
@@ -2412,7 +2676,7 @@ static void constant_symbols_in_scope(Symbol *symbol, void *pload) {
         if (!(n->target_type == TP_STRING &&
               n->value_type != TP_STRING &&
               strict_string_compare_operand(n))) {
-            string_to_type(n, n->target_type);
+            typed_constant_to_type(n, n->target_type);
         }
         update_string(n);
         payload->changed = 1;
@@ -2448,6 +2712,7 @@ void propagate_explicit_constants(Context *context) {
     payload.current_scope = 0;
     payload.context = context;
     payload.explicit_constants_only = 1;
+    payload.post_inline = 0;
 
     do {
         payload.changed = 0;
@@ -2519,6 +2784,7 @@ void mark_const_args(Context *context) {
     payload.context = context;
     payload.changed = 0;
     payload.explicit_constants_only = 0;
+    payload.post_inline = 0;
     /* This pass is intentionally callable outside optimise() so no-opt builds
      * use the same semantic copy-elision rule as optimised builds. */
     ast_wlkr(context->ast, opt2_walker, (void *) &payload);
@@ -2532,6 +2798,7 @@ void optimise(Context *context) {
     payload.context = context;
     payload.changed = 0;
     payload.explicit_constants_only = 0;
+    payload.post_inline = 0;
 
     /* Expose the same ordinary constant facts used by the mature optimizer
      * before body evaluation. A single-assignment value such as a loop-local
@@ -2586,6 +2853,7 @@ void optimise(Context *context) {
     }
 
     payload.changed = 0;
+    payload.post_inline = 1;
 
     fold_and_propagate_constants(context, &payload);
 

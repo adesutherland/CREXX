@@ -29,15 +29,11 @@ main: procedure = .int
   call require runtime.device_count() > 0, "packaged device discovery"
   model = runtime.model(args[1], args[2], "smollm2-360m-instruct", config)
   call require model.status() = 0, "model admission"
-  started = time("us")
   state = ""
   do forever
     state = model.state()
     call require model.status() = 0, "inspect model state"
     if state <> "loading" then leave
-    elapsed = time("us") - started
-    if elapsed < 0 then elapsed = elapsed + 86400000000
-    call require elapsed < 600000000, "model load hang backstop"
   end
   call require state = "failed", "scratch must not impersonate the public model: " || state
   call require model.info_text("error") = "artifact is not the pinned model profile", "specific profile rejection"

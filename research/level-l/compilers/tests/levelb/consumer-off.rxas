@@ -1,0 +1,29 @@
+/* With link-time expansion disabled the imported call must survive. */
+.meta "sample.box"="b" ".unknown" .class
+.meta "sample.box._number"="b" ".int" .attr 1
+.globals=0
+main() .locals=4
+   load r0,0x28
+   load r1,0
+   bgetu8 r2,r0,r1
+   setflags r2,768
+   call1 r0,newbox(),r2
+   call1 r2,readbox(),r0
+   setflags r2,768
+   call1 r3,increase(),r2
+   itos r3
+   say r3
+   ret 0
+newbox() .locals=1
+   .meta "sample.box.§factory"="b" ".box" newbox() "number=.int"
+   setattrs r0,1
+   objtype r0,"sample.box"
+   attrseti r0,1,a1
+   ret r0
+readbox() .locals=1
+   .meta "sample.box.read"="b" ".int" readbox() ""
+   checkinit a1
+   attrgeti r0,1,a1
+   ret r0
+increase() .expose=arithmetic.increase
+   .meta "arithmetic.increase"="b" ".int" increase() "x=.int"

@@ -37,11 +37,7 @@ import rexxvalue
  * @return normalized non-negative decimal as a RexxValue
  */
 rexxclassicbif_abs: procedure = .RexxValue
+  numeric digits inherited
+  numeric form inherited
   arg context_ref = reference .RexxBifCallContext
-  context = dereference context_ref
-  call context.clearError()
-  if rexxclassicbif_check_args(context_ref, "rNUM") = 0 then return .RexxValue("")
-  value = "0" as .decimal
-  value = context.argument(1).asDecimal()
-  if value < 0 then value = 0 - value
-  return .RexxValue(value as .string)
+  return .rexxclassicbifs..rexxclassicbif_abs(context_ref)

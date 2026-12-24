@@ -31,7 +31,6 @@ options levelb
 import rxfnsb
 namespace data_qfind expose matchResult fastFind qFind 
 /* ##cflags def nset niflink 1buf 2buf 3buf nvars nmaclist nincludes */
-a=2
 /**
  * QFIND implements a POS/QPOS-like operation with an object-based result.
  *

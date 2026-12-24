@@ -1,0 +1,1098 @@
+/* cREXX License (MIT). Optional typed RXAS records and whole-cell assignment. */
+options levelb
+namespace llrxas expose program allocation symbolkey metadataform metadatatransport tablemode tableuse tablealgorithm tablekey
+import rxfnsb
+import llrxascatalog
+
+/** Canonical key for ordinary RXAS symbols. Only ASCII A-Z are folded;
+ * callers retain authored spelling and never pass quoted literal data. */
+symbolkey: procedure = .string
+  arg text = .string
+  bytes = text as .binary
+  i = .int; c = .int
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
+
+/** Existing nonexecuting RXAS metadata envelope. Directive markers use the
+ * ordinary symbol role L; physical token adapters normalize their K marker.
+ * This validates shape/context, not class resolution, callable ABI or effects.
+ * @param signature Operand-kind sequence, including the leading name string.
+ * @param marker Exact normalized metadata marker, or the option in a two-string task declaration.
+ * @param context Zero for module header, one for import, two for local body.
+ * @return One for an existing admitted envelope, otherwise zero.
+ */
+metadataform: procedure = .int
+  arg signature = .string, marker = .string, context = .int
+  if context < 0 | context > 2 then return 0
+  if signature == 'SSSPS' | signature == 'SSS' | signature == 'SSB' then return 1
+  if signature == 'SS' then return marker == '.task1' | marker == '.task2' | marker == '.task3'
+  if context = 1 then return 0
+  if signature == 'SSSL' & (marker == '.class' | marker == '.interface') then return 1
+  if signature == 'SSSLI' & marker == '.attr' then return 1
+  if signature == 'SSL' & marker == '.implements' then return 1
+  if signature == 'SSSSSL' & marker == '.member' then return 1
+  if context = 2 & (signature == 'S' | signature == 'SSSR' | signature == 'SSSS') then return 1
+  return 0
+
+/** Validate only the existing three-field callable transport payload.
+ * Loading, provider selection, task binding and inline interpretation retain
+ * their existing downstream owners; this does not infer execution effects.
+ * @param option Exact existing dot option.
+ * @param kind Source payload kind S or B.
+ * @param payload Borrowed bytes; B retains its validated 0x literal spelling.
+ * @return Empty on success, otherwise a payload/option diagnostic.
+ * @note The caller funds payload copy and this bounded scan before calling.
+ */
+metadatatransport: procedure = .string
+  arg option = .string, kind = .string, expose payload = .binary
+  i = .int; c = .int; size = .int; message = .string
+  if option == '.inline' then do
+    if kind == 'S' then return ''
+    size = <blen>(payload)
+    if kind \== 'B' | size < 10 | size % 2 <> 0 then return 'inline metadata requires a string or RXI1 hex payload'
+    if <at..u8>(0) payload <> 48 | (<at..u8>(1) payload <> 120 & <at..u8>(1) payload <> 88) then return 'invalid RXI1 hex prefix'
+    if (<at..binary>(2,8) payload) as .string \== '52584931' then return 'binary inline metadata requires RXI1 magic'
+    do i = 10 to size - 1
+      c = <at..u8>(i) payload
+      if (c >= 48 & c <= 57) | (c >= 65 & c <= 70) | (c >= 97 & c <= 102) then iterate
+      return 'invalid RXI1 hex payload'
+    end
+    return ''
+  end
+  if option == '.autoload' | option == '.provider' | option == '.provider.required' | option == '.provider.optional' then do
+    message = 'invalid provider ID'
+    if option == '.autoload' then message = 'invalid autoload artifact stem'
+    if kind \== 'S' | <blen>(payload) = 0 then return message
+    do i = 0 to <blen>(payload) - 1
+      c = <at..u8>(i) payload
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) then iterate
+      if i > 0 & (c = 46 | c = 95 | c = 45) then iterate
+      return message
+    end
+    return ''
+  end
+  if option == '.task1' | option == '.task2' | option == '.task3' then do
+    if kind \== 'B' | <blen>(payload) <> 162 then return 'task metadata requires an 80-byte binary placeholder'
+    return ''
+  end
+  return 'unknown callable metadata option: ' || option
+
+/** Source key interpretation shared by declared-table consumers. Operand
+ * discovery independently requires the catalogue JUMP_TABLE relocation role.
+ * @param mnemonic Canonical source mnemonic.
+ * @return Existing physical key mode, or empty for a non-table instruction.
+ */
+tablemode: procedure = .string
+  arg mnemonic = .string
+  if mnemonic == 'jumps' then return 'S'
+  if mnemonic == 'jumpr' then return 'P'
+  if mnemonic == 'jumpn' then return 'N'
+  if mnemonic == 'jumpi' then return 'I'
+  if mnemonic == 'jumpb' then return 'B'
+  if mnemonic == 'jumpbs' then return 'X'
+  return ''
+
+/** Merge uses of one declaration, preserving the existing B/slice-compatible
+ * contract. Empty denotes unused; 'unknown' is incompatible input. */
+tableuse: procedure = .string
+  arg current = .string, requested = .string
+  if current = '' then return requested
+  if requested = '' | current == requested then return current
+  if (current == 'B' & requested == 'X') | (current == 'X' & requested == 'B') then return 'X'
+  return 'unknown'
+
+/** Existing physical encoding algorithms; this query performs no packing. */
+tablealgorithm: procedure = .int
+  arg name = .string
+  return name == 'auto' | name == 'linear' | name == 'openhash' | name == 'open-hash' | name == 'acph'
+
+/** Canonicalize one owned, decoded key buffer with the existing physical
+ * assembler rules. No table layout/hash/packing algorithm runs here.
+ * @param mode Existing S/P/N/I/B/X mode; empty retains an unused table's key.
+ * @param kind Source key kind S/I/B.
+ * @param bytes Caller-owned in/out buffer. Integer keys are signed i64 bytes.
+ * @return Empty on success, otherwise an existing declaration diagnostic.
+ * @note Callers prepay key scan/copy/storage in their enclosing allowance.
+ */
+tablekey: procedure = .string
+  arg mode = .string, kind = .string, expose bytes = .binary
+  expected = mode; size = .int; number = .float; bits = .int; text = .string
+  if mode == 'P' | mode == 'N' then expected = 'S'
+  if mode == 'X' then expected = 'B'
+  if kind \== 'S' & kind \== 'I' & kind \== 'B' then return 'invalid jump table key kind'
+  if expected <> '' & expected \== kind then return 'jump table key type does not match instruction'
+  if kind == 'I' then do; if <blen>(bytes) <> 8 then return 'invalid integer jump table key'; end
+  if mode == 'P' then do
+    size = <blen>(bytes)
+    do while size > 0
+      if <at..u8>(size - 1) bytes <> 32 then leave
+      size = size - 1
+    end
+    bytes = binsubstr(bytes,1,size)
+  end
+  if mode == 'N' then do
+    /* REQ and STOF use the same numeric parser. Leading HT leaves every
+     * parsed number unchanged. REQ's text fallback pads only with spaces,
+     * so it cannot equate nonnumeric text to its HT-prefixed spelling. */
+    text = bytes as .string; prefixed = ('09'x as .string) || text
+    validnumber = .int; assembler req validnumber,text,prefixed
+    if \validnumber then return 'jumpn case must be a non-NaN numeric string'
+    number = text as .float
+    call binresize bytes,8; <at..f64>(0) bytes = number; bits = <at..i64>(0) bytes
+    if (bits <and> 9218868437227405312) = 9218868437227405312 & (bits <and> 4503599627370495) <> 0 then return 'jumpn case must be a non-NaN numeric string'
+    if number = 0 then <at..i64>(0) bytes = 0
+  end
+  return ''
+
+fail: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+
+/** Byte-exact RXAS double-quoted string literal formatter. */
+quote_rxas: procedure = .string
+  arg expose bytes = .binary
+  out = .binary; n = .int; outlen = .int; pos = .int; i = .int; c = .int; nib = .int
+  n = <blen>(bytes)
+  outlen = 2
+  do i = 0 to n - 1
+    c = <at..u8>(i) bytes
+    if c >= 32 & c < 127 & c <> 34 & c <> 92 then outlen = outlen + 1
+    else outlen = outlen + 4
+  end
+  call binresize out,outlen
+  <at..u8>(0) out = 34
+  pos = 1
+  do i = 0 to n - 1
+    c = <at..u8>(i) bytes
+    if c >= 32 & c < 127 & c <> 34 & c <> 92 then do
+      <at..u8>(pos) out = c
+      pos = pos + 1
+    end
+    else do
+      <at..u8>(pos) out = 92
+      <at..u8>(pos + 1) out = 120
+      nib = c <idiv> 16
+      if nib < 10 then <at..u8>(pos + 2) out = 48 + nib
+      else <at..u8>(pos + 2) out = 55 + nib
+      nib = c % 16
+      if nib < 10 then <at..u8>(pos + 3) out = 48 + nib
+      else <at..u8>(pos + 3) out = 55 + nib
+      pos = pos + 4
+    end
+  end
+  <at..u8>(pos) out = 34
+  return out as .string
+
+valid_rxas_id: procedure = .int
+  arg name = .string
+  if name == '' then return 0
+  if pos(left(name,1),'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$') = 0 then return 0
+  return verify(name,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789$') = 0
+
+valid_jtable_mode: procedure = .int
+  arg mode = .string
+  return mode == 'auto' | mode == 'linear' | mode == 'openhash' | mode == 'acph'
+
+canonical_int64_key: procedure = .int
+  arg raw = .string, expose out = .string
+  text = strip(raw)
+  if text == '' then return 0
+  neg = 0
+  first = left(text,1)
+  if first == '-' then do; neg = 1; text = substr(text,2); end
+  else if first == '+' then text = substr(text,2)
+  if text == '' | verify(text,'0123456789') <> 0 then return 0
+  digits = strip(text,'L','0')
+  if digits == '' then digits = '0'
+  bound = '9223372036854775807'
+  if neg then bound = '9223372036854775808'
+  if length(digits) > 19 | (length(digits) = 19 & digits >> bound) then return 0
+  if neg & digits \== '0' then out = '-' || digits
+  else out = digits
+  return 1
+
+hex_nibble: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return b - 48
+  if b >= 65 & b <= 70 then return b - 55
+  if b >= 97 & b <= 102 then return b - 87
+  return -1
+
+unescape_rxas_quoted: procedure = .int
+  arg raw = .string, expose out = .binary
+  src = raw as .binary; n = <blen>(src)
+  if n < 2 then return 0
+  if <at..u8>(0) src <> 34 | <at..u8>(n - 1) src <> 34 then return 0
+  call binresize out,n
+  used = 0; i = 1
+  do while i < n - 1
+    c = <at..u8>(i) src
+    if c <> 92 then do
+      if c = 34 then return 0
+      <at..u8>(used) out = c; used = used + 1; i = i + 1
+      iterate
+    end
+    if i + 1 >= n - 1 then return 0
+    esc = <at..u8>(i + 1) src
+    select
+      when esc = 34 | esc = 92 | esc = 39 then do; <at..u8>(used) out = esc; used = used + 1; i = i + 2; end
+      when esc = 110 then do; <at..u8>(used) out = 10; used = used + 1; i = i + 2; end
+      when esc = 114 then do; <at..u8>(used) out = 13; used = used + 1; i = i + 2; end
+      when esc = 116 then do; <at..u8>(used) out = 9; used = used + 1; i = i + 2; end
+      when esc = 48 then do; <at..u8>(used) out = 0; used = used + 1; i = i + 2; end
+      when esc = 120 | esc = 88 then do
+        if i + 3 >= n - 1 then return 0
+        hi = hex_nibble(<at..u8>(i + 2) src); lo = hex_nibble(<at..u8>(i + 3) src)
+        if hi < 0 | lo < 0 then return 0
+        <at..u8>(used) out = hi * 16 + lo; used = used + 1; i = i + 4
+      end
+      otherwise do
+        <at..u8>(used) out = esc; used = used + 1; i = i + 2
+      end
+    end
+  end
+  call binresize out,used
+  return 1
+
+/** Selected operands are classified before allocation. Original token spans
+ * preserve quoted bytes and metadata; rendering substitutes location tokens only. */
+instruction: class
+  _mnemonic = .string
+  _raw = .string
+  _origin = .int
+  _opcode = .int
+  _parts = .string[]
+  _starts = .int[]
+  _lengths = .int[]
+  _locals = .int[]
+  _kinds = .string[]
+  _error = .string
+  _kind = .string
+  *: factory
+    arg mnemonic = .string, operands = .string, origin = .int
+    _mnemonic = mnemonic; _raw = operands; _origin = origin; _opcode = -1
+    _kind = 'instruction'
+    return
+  parse: method = .void
+    arg catalog_ref = reference .llrxascatalog..catalog, opcache_ref = reference .stem
+    catalog = dereference catalog_ref; opcache = dereference opcache_ref
+    mnemonic = _mnemonic; operands = _raw
+    mbytes = mnemonic as .binary; mlen = <blen>(mbytes)
+    if mlen = 0 then do; _kind = 'metadata'; return; end
+    lastb = <at..u8>(mlen - 1) mbytes
+    if lastb = 41 & mlen >= 2 then do
+      if <at..u8>(mlen - 2) mbytes = 40 then do; _kind = 'header'; return; end
+    end
+    if lastb = 58 then do; _kind = 'label'; return; end
+    if <at..u8>(0) mbytes = 46 then do
+      lowm = lower(mnemonic)
+      if lowm == '.jtable' then do
+        _kind = 'jtable'
+        wcount = words(operands)
+        if wcount < 1 | wcount > 2 then do; _error = 'LL_RXAS_JTABLE: expected .jtable <name> [mode]'; return; end
+        tname = word(operands,1); tmode = 'auto'
+        if wcount = 2 then tmode = lower(word(operands,2))
+        if \valid_rxas_id(tname) then do; _error = 'LL_RXAS_JTABLE: invalid jump table name'; return; end
+        if \valid_jtable_mode(tmode) then do; _error = 'LL_RXAS_JTABLE: invalid jump table mode'; return; end
+        _parts[1] = tname; _starts[1] = 1; _lengths[1] = length(tname); _locals[1] = -1; _kinds[1] = 'L'
+        _parts[2] = tmode; _starts[2] = 1; _lengths[2] = length(tmode); _locals[2] = -1; _kinds[2] = 'L'
+        return
+      end
+      if lowm == '.jcase' then do
+        _error = 'LL_RXAS_JCASE: .jcase requires a same-line label'
+        return
+      end
+      _kind = 'metadata'
+      if mnemonic == '.traceevent' then _kind = 'trace'
+      else if mnemonic \== '.meta' & mnemonic \== '.srcstep' & mnemonic \== '.srcfile' & mnemonic \== '.srcline' & mnemonic \== '.const' then _kind = 'opaque'
+    end
+    if _kind == 'metadata' | _kind == 'opaque' then return
+    rawbytes = operands as .binary; oplen = <blen>(rawbytes)
+    istrace = _kind == 'trace'; isinst = _kind == 'instruction'
+    i = .int; start = 1; escaped = 0; delimiter = .int
+    if oplen = length(operands) then do
+      qbyte = 0; cb = .int
+      do i = 1 to oplen + 1
+        if i <= oplen then cb = <at..u8>(i - 1) rawbytes
+        else cb = 0
+        if qbyte <> 0 then do
+          if escaped then escaped = 0
+          else if cb = 92 then escaped = 1
+          else if cb = qbyte then qbyte = 0
+          iterate
+        end
+        if cb = 34 | cb = 39 then do; qbyte = cb; iterate; end
+        if istrace then delimiter = (cb = 32 | cb = 9)
+        else delimiter = (cb = 44)
+        if delimiter | i > oplen then do
+          if i > start then call tokenbytes(reference rawbytes,start,i - start)
+          else if isinst & oplen > 0 then _error = 'LL_RXAS_RECORD: empty operand'
+          start = i + 1
+        end
+      end
+      if qbyte <> 0 then _error = 'LL_RXAS_RECORD: unterminated quoted operand'
+    end
+    else do
+      quoted = ''; c = .string; charlen = length(operands)
+      do i = 1 to charlen + 1
+        c = substr(operands,i,1)
+        if quoted \== '' then do
+          if escaped then escaped = 0
+          else if c == '\' then escaped = 1
+          else if c == quoted then quoted = ''
+          iterate
+        end
+        if c == '"' | c == "'" then do; quoted = c; iterate; end
+        delimiter = c == ','
+        if istrace then delimiter = c == ' ' | c == '09'x
+        if delimiter | i > charlen then do
+          if i > start then call token(start,i - start)
+          else if isinst & operands \== '' then _error = 'LL_RXAS_RECORD: empty operand'
+          start = i + 1
+        end
+      end
+      if quoted <> '' then _error = 'LL_RXAS_RECORD: unterminated quoted operand'
+    end
+    if _kind == 'trace' then do
+      if _parts[0] <> 11 then do; _error = 'LL_RXAS_RECORD: TRACE record arity'; return; end
+      if _parts[3] == '"R"' & _parts[5] == '"o"' then do
+        raw = _parts[6]
+        if datatype(raw,'W') = 0 then do; _error = 'LL_RXAS_RECORD: TRACE local location'; return; end
+        _kinds[6] = 'local'; _locals[6] = raw as .int
+      end
+      return
+    end
+    signature = ''
+    do i = 1 to _parts[0]
+      if _kinds[i] == 'L' then do
+        if opcache.get('binary:' || _parts[i]) == 'B' | opcache.get('jtable:' || lower(_parts[i])) == 'B' then _kinds[i] = 'B'
+      end
+      signature = signature || _kinds[i]
+    end
+    sigkey = mnemonic || '/' || signature
+    cached = opcache.get(sigkey)
+    if cached \== '' then _opcode = (cached as .int) - 2
+    else do
+      _opcode = catalog.find(mnemonic,signature)
+      call opcache.set(sigkey,(_opcode + 2) as .string)
+    end
+    if _opcode < 0 then _error = 'LL_RXAS_RECORD: unknown instruction/operand signature ' || mnemonic || '/' || signature
+    return
+  tokenbytes: method = .void
+    arg raw_ref = reference .binary, start = .int, size = .int
+    raw = dereference raw_ref
+    b0 = .int; b1 = .int; blast = .int; k = .int; b = .int; val = .int; alldigits = .int; digstart = .int
+    do while size > 0
+      if <at..u8>(start - 1) raw <> 32 then leave
+      start = start + 1; size = size - 1
+    end
+    do while size > 0
+      if <at..u8>(start + size - 2) raw <> 32 then leave
+      size = size - 1
+    end
+    if size = 0 then return
+    text = (<at..binary>(start - 1,size) raw) as .string
+    n = _parts[0] + 1
+    _parts[n] = text; _starts[n] = start; _lengths[n] = size
+    _locals[n] = -1; _kinds[n] = 'L'
+    if _kind == 'trace' then return
+    b0 = <at..u8>(start - 1) raw
+    if b0 = 34 then do; _kinds[n] = 'S'; return; end
+    if b0 = 39 then do; _kinds[n] = 'C'; return; end
+    if (b0 = 114 | b0 = 97 | b0 = 103) & size >= 2 & size <= 18 then do
+      alldigits = 1; val = 0
+      do k = 1 to size - 1
+        b = <at..u8>(start - 1 + k) raw
+        if b < 48 | b > 57 then do; alldigits = 0; leave; end
+        val = val * 10 + (b - 48)
+      end
+      if alldigits then do
+        _kinds[n] = 'R'
+        if b0 = 114 then _locals[n] = val
+        return
+      end
+    end
+    blast = <at..u8>(start + size - 2) raw
+    if blast = 41 & size >= 2 then do
+      if <at..u8>(start + size - 3) raw = 40 then do; _kinds[n] = 'P'; return; end
+    end
+    if b0 = 48 & size >= 2 then do
+      if <at..u8>(start) raw = 120 then do; _kinds[n] = 'B'; return; end
+    end
+    if (b0 >= 65 & b0 <= 90) | (b0 >= 97 & b0 <= 122) | b0 = 95 | b0 = 36 then do
+      if b0 <> 114 & b0 <> 97 & b0 <> 103 then return
+      if size = 1 then return
+      b1 = <at..u8>(start) raw
+      if b1 <> 32 & b1 <> 43 & b1 <> 45 & b1 <> 46 & (b1 < 48 | b1 > 57) then return
+    end
+    if size <= 18 then do
+      digstart = 0
+      if b0 = 43 | b0 = 45 then digstart = 1
+      if size > digstart then do
+        alldigits = 1
+        do k = digstart to size - 1
+          b = <at..u8>(start - 1 + k) raw
+          if b < 48 | b > 57 then do; alldigits = 0; leave; end
+        end
+        if alldigits then do; _kinds[n] = 'I'; return; end
+      end
+    end
+    call classifytext(n,text)
+    return
+  token: method = .void
+    arg start = .int, size = .int
+    do while size > 0 & substr(_raw,start,1) = ' '
+      start = start + 1; size = size - 1
+    end
+    do while size > 0 & substr(_raw,start + size - 1,1) = ' '
+      size = size - 1
+    end
+    if size = 0 then return
+    text = substr(_raw,start,size); n = _parts[0] + 1
+    _parts[n] = text; _starts[n] = start; _lengths[n] = size
+    _locals[n] = -1; _kinds[n] = 'L'
+    if _kind == 'trace' then return
+    call classifytext(n,text)
+    return
+  classifytext: method = .void
+    arg n = .int, text = .string
+    first = left(text,1); suffix = substr(text,2)
+    select
+      when (first = 'r' | first = 'a' | first = 'g') & datatype(suffix,'W') then do
+        if suffix as .int < 0 then _error = 'LL_RXAS_RECORD: negative register'
+        _kinds[n] = 'R'
+        if first = 'r' then _locals[n] = suffix as .int
+      end
+      when first = '"' then _kinds[n] = 'S'
+      when first = "'" then _kinds[n] = 'C'
+      when right(text,2) = '()' then _kinds[n] = 'P'
+      when left(text,2) = '0x' then _kinds[n] = 'B'
+      when right(lower(text),1) = 'd' & datatype(left(text,length(text) - 1),'N') then _kinds[n] = 'D'
+      when datatype(text,'N') & (pos('.',text) > 0 | pos('E',upper(text)) > 0) then _kinds[n] = 'F'
+      when datatype(text,'W') then _kinds[n] = 'I'
+      when datatype(text,'N') then _kinds[n] = 'F'
+      otherwise nop
+    end
+    return
+  error: method = .string
+    return _error
+  kind: method = .string
+    return _kind
+  mnemonic: method = .string
+    return _mnemonic
+  opcode: method = .int
+    return _opcode
+  origin: method = .int
+    return _origin
+  operands: method = .int
+    return _parts[0]
+  operand: method = .string
+    arg index = .int
+    return _parts[index]
+  local: method = .int
+    arg index = .int
+    return _locals[index]
+  render: method = .string
+    arg mapping_ref = reference .int[], locals = .int
+    mapping = dereference mapping_ref; text = .string; at = .int
+    if _kind = 'header' then do
+      at = pos('.locals=',_raw)
+      if at = 0 then do; call fail('LL_RXAS_RECORD: function header has no locals'); return ''; end
+      tail = at + 8
+      do while tail <= length(_raw) & datatype(substr(_raw,tail,1),'W')
+        tail = tail + 1
+      end
+      text = left(_raw,at + 7) || locals || substr(_raw,tail)
+    end
+    else do
+      text = ''; at = 1
+      do i = 1 to _parts[0]
+        v = _locals[i]
+        if v < 0 then iterate
+        begin = _starts[i]; size = _lengths[i]
+        text = text || substr(_raw,at,begin - at)
+        if _kind <> 'trace' then text = text || 'r'
+        text = text || mapping[v + 1]; at = begin + size
+      end
+      text = text || substr(_raw,at)
+    end
+    if text = '' then return _mnemonic
+    return _mnemonic || ' ' || text
+
+/** Immutable published result. Failed allocation has neither text nor mapping. */
+allocation: class
+  _texts = .string[]
+  _origins = .int[]
+  _mapping = .int[]
+  _locals = .int
+  _error = .string
+  *: factory
+    arg expose texts = .string[], expose origins = .int[], expose mapping = .int[], locals = .int, error = .string
+    _error = error
+    if error = '' then do
+      assembler move _texts,texts
+      assembler move _origins,origins
+      assembler move _mapping,mapping
+      _locals = locals
+    end
+    return
+  valid: method = .int
+    return _error = ''
+  error: method = .string
+    return _error
+  locals: method = .int
+    return _locals
+  records: method = .int
+    return _texts[0]
+  text: method = .string
+    arg index = .int
+    if _error <> '' then do; call fail(_error); return ''; end
+    return _texts[index]
+  origin: method = .int
+    arg index = .int
+    if _error <> '' then do; call fail(_error); return 0; end
+    return _origins[index]
+  assigned: method = .int
+    arg virtual = .int
+    if _error <> '' then do; call fail(_error); return -1; end
+    return _mapping[virtual + 1]
+
+/** Per-function bounded target. Pinned cells preserve unique storage identity;
+ * fixed cells additionally preserve their authored physical index. Calls use a
+ * contiguous pinned suffix. Unknown indirect/exceptional control uses the
+ * conservative identity profile. No object release is moved by scalar reuse. */
+program: class
+  _virtual = .int
+  _budget = .int
+  _work = .int
+  _error = .string
+  _catalog = .llrxascatalog..catalog
+  _records = .object[]
+  _candidates = .int[]
+  _pinned = .int[]
+  _fixed = .int[]
+  _suffix = .int
+  _identity = .int
+  _sealed = .int
+  _opcodes = .stem
+  _opcached = .int[]
+  _opimplicit = .int[]
+  _opidentity = .int[]
+  _oppinbase = .int[]
+  _opreadmask = .int[]
+  _opwritemask = .int[]
+  _opkillmask = .int[]
+  _opbranchmask = .int[]
+  _opreadnonint = .int[]
+  _opwritenonint = .int[]
+  _labelnames = .string[]
+  _labelpositions = .int[]
+  _jtableindex = .stem
+  _jtablenames = .string[]
+  _jtablemodes = .string[]
+  _jtablekinds = .string[]
+  _jtablecases = .int[]
+  _jtableused = .int[]
+  _jtablekeys = .stem
+  _jcasetables = .int[]
+  _jcaselabels = .string[]
+  *: factory
+    arg virtualLocals = .int, registerBudget = .int, workBudget = 1000000
+    _virtual = virtualLocals; _budget = registerBudget; _work = workBudget
+    _suffix = virtualLocals; _catalog = .llrxascatalog..catalog(); _opcodes = .stem()
+    _jtableindex = .stem(); _jtablekeys = .stem()
+    if virtualLocals < 1 | registerBudget < 1 | workBudget < 1 then _error = 'LL_RXAS_LIMIT: positive target budgets required'
+    if virtualLocals > workBudget then _error = 'LL_RXAS_LIMIT: target cells exceed work budget'
+    _fixed[1] = 1
+    return
+  ensureopcode: method = .void
+    arg opcode = .int
+    op1 = opcode + 1
+    if _opcached[op1] then return
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    implicit = cat.field(opcode,5) as .int
+    sem = cat.field(opcode,6) as .int
+    _opimplicit[op1] = implicit
+    _opidentity[op1] = (implicit = 1 | implicit = 2 | implicit = 6 | cat.field(opcode,26) <> '0' | cat.unbounded(opcode))
+    _oppinbase[op1] = (cat.field(opcode,4) <> '0' | (cat.executioncontinuations(opcode) <and> 14) <> 0 | (sem <> 0 & sem <> 8))
+    siglen = length(cat.signature(opcode))
+    rmask = 0; wmask = 0; kmask = 0; bmask = 0; rnonint = 0; wnonint = 0
+    j = .int; bit = .int
+    do j = 1 to siglen
+      bit = 1 <shl> (j - 1)
+      if cat.reads(opcode,j) then do
+        rmask = rmask + bit
+        if cat.readcomponents(opcode,j) <> 1 then rnonint = rnonint + bit
+      end
+      if cat.writes(opcode,j) then do
+        wmask = wmask + bit
+        if cat.writecomponents(opcode,j) <> 1 then wnonint = wnonint + bit
+      end
+      if cat.kills(opcode,j) then kmask = kmask + bit
+      if cat.branch(opcode,j) then bmask = bmask + bit
+    end
+    _opreadmask[op1] = rmask; _opwritemask[op1] = wmask; _opkillmask[op1] = kmask
+    _opbranchmask[op1] = bmask; _opreadnonint[op1] = rnonint; _opwritenonint[op1] = wnonint
+    _opcached[op1] = 1
+    return
+  charge: method = .int
+    arg cost = .int
+    if _error <> '' then return 0
+    if cost > _work then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return 0; end
+    _work = _work - cost; return 1
+  error: method = .string
+    return _error
+  candidate: method = .void
+    arg virtual = .int, kind = 'integer'
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if virtual < 0 | virtual >= _virtual | (kind <> 'integer' & kind <> 'boolean') then do
+      _error = 'LL_RXAS_RECORD: candidate requires a plain integer/boolean local'; return
+    end
+    _candidates[virtual + 1] = 1
+    return
+  pin: method = .void
+    arg virtual = .int
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if virtual < 0 | virtual >= _virtual then do; _error = 'LL_RXAS_RECORD: pin outside frame'; return; end
+    _pinned[virtual + 1] = 1
+    return
+  fixed: method = .void
+    arg virtual = .int
+    call pin(virtual)
+    if _error <> '' then return
+    _fixed[virtual + 1] = 1
+    return
+  window: method = .void
+    arg base = .int, count = .int
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if base < 0 | count < 1 | base > _virtual - count then do
+      _error = 'LL_RXAS_RECORD: call window outside frame'; return
+    end
+    /* Reserve the suffix, including intervening work cells, as one group. */
+    _suffix = min(_suffix,base)
+    return
+  recordline: method = .void
+    arg text = .string, origin = 0
+    text = strip(text)
+    at = pos(' ',text)
+    if at = 0 then call record(text,'',origin)
+    else call record(left(text,at - 1),substr(text,at + 1),origin)
+    return
+  /** Bind an immutable binary symbol emitted in the enclosing module's
+   * .const declarations. Undeclared identifiers retain label semantics.
+   * The colon separates symbols from cached mnemonic/signature keys. */
+  binaryconstant: method = .void
+    arg name = .string
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if name == '' | verify(name,'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789') <> 0 then do
+      _error = 'LL_RXAS_RECORD: invalid binary constant name'
+      return
+    end
+    if _work <= length(name) then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+    _work = _work-length(name)-1
+    call _opcodes.set('binary:' || name,'B')
+    return
+  /** Declare a procedure-local jump table (.jtable <name> [mode]) and bind its
+   * symbol as a binary constant operand for jumpi/jumps without disabling
+   * scalar register allocation. */
+  jumptable: method = .void
+    arg name = .string, mode = 'auto', origin = 0
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    tname = strip(name); lowmode = lower(strip(mode))
+    if lowmode == '' then lowmode = 'auto'
+    if \valid_rxas_id(tname) then do; _error = 'LL_RXAS_JTABLE: invalid jump table name'; return; end
+    if \valid_jtable_mode(lowmode) then do; _error = 'LL_RXAS_JTABLE: invalid jump table mode'; return; end
+    call record('.jtable',tname || ' ' || lowmode,origin)
+    return
+  addjcase: method = .void
+    arg labelname = .string, tablename = .string, kind = .string, canonkey = .string, literal = .string, origin = .int
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    if \valid_rxas_id(labelname) then do; _error = 'LL_RXAS_JCASE: invalid case label'; return; end
+    tidtext = _jtableindex.get(lower(tablename))
+    if tidtext == '' then do; _error = 'LL_RXAS_JCASE: undeclared jump table ' || tablename; return; end
+    tid = tidtext as .int
+    if _jtablekinds[tid] \== '' & _jtablekinds[tid] \== kind then do
+      _error = 'LL_RXAS_JCASE_KIND: jump table ' || tablename || ' requires ' || _jtablekinds[tid] || ' keys'
+      return
+    end
+    dupkey = tid || ':' || kind || ':' || canonkey
+    if _jtablekeys.get(dupkey) \== '' then do
+      _error = 'LL_RXAS_JCASE_DUPLICATE: duplicate key in jump table ' || tablename
+      return
+    end
+    operands = '.jcase ' || tablename || ' ' || literal
+    cost = length(labelname) + length(operands) + length(dupkey) + 4
+    if charge(cost) = 0 then return
+    call _jtablekeys.set(dupkey,'1')
+    _jtablekinds[tid] = kind
+    _jtablecases[tid] = _jtablecases[tid] + 1
+    item = .instruction(labelname || ':',operands,origin)
+    call item.parse(reference _catalog,reference _opcodes)
+    if item.error() \== '' then do; _error = item.error(); return; end
+    n = _records[0] + 1; _records[n] = item as .object
+    ln = _labelnames[0] + 1; _labelnames[ln] = labelname; _labelpositions[ln] = n
+    cn = _jcasetables[0] + 1; _jcasetables[cn] = tid; _jcaselabels[cn] = labelname
+    return
+  /** Emit a same-line integer jump-table case (<label>: .jcase <table> <int>). */
+  jumpintcase: method = .void
+    arg labelname = .string, tablename = .string, key = .string, origin = 0
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    canon = ''
+    if \canonical_int64_key(key,canon) then do
+      _error = 'LL_RXAS_JCASE: invalid integer case key ' || key
+      return
+    end
+    call addjcase(strip(labelname),strip(tablename),'int',canon,canon,origin)
+    return
+  /** Emit a same-line exact-UTF-8 string jump-table case (<label>: .jcase <table> "<str>"). */
+  jumpstrcase: method = .void
+    arg labelname = .string, tablename = .string, value = .string, origin = 0
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    vbytes = value as .binary
+    literal = quote_rxas(vbytes)
+    call addjcase(strip(labelname),strip(tablename),'str',bin2x(vbytes),literal,origin)
+    return
+  parse_raw_jcase: method = .void
+    arg labelname = .string, operands = .string, origin = .int
+    rest = strip(operands)
+    if lower(word(rest,1)) \== '.jcase' then do
+      _error = 'LL_RXAS_RECORD: unexpected trailing tokens after label ' || labelname
+      return
+    end
+    tname = word(rest,2)
+    if tname == '' then do; _error = 'LL_RXAS_JCASE: missing jump table or key'; return; end
+    p1 = wordindex(rest,2) + length(tname)
+    lit = strip(substr(rest,p1))
+    if lit == '' then do; _error = 'LL_RXAS_JCASE: missing case literal'; return; end
+    if left(lit,1) == '"' then do
+      rawbytes = .binary
+      if \unescape_rxas_quoted(lit,rawbytes) then do
+        _error = 'LL_RXAS_JCASE: invalid quoted string key'
+        return
+      end
+      call addjcase(labelname,tname,'str',bin2x(rawbytes),lit,origin)
+      return
+    end
+    canon = ''
+    if \canonical_int64_key(lit,canon) then do
+      _error = 'LL_RXAS_JCASE: invalid case literal ' || lit
+      return
+    end
+    call addjcase(labelname,tname,'int',canon,canon,origin)
+    return
+  record: method = .void
+    arg mnemonic = .string, operands = '', origin = 0
+    n = .int; tid = .int; ln = .int; knownjtable = .int
+    tname = .string; tmode = .string; tkey = .string; lowm = .string; tidtext = .string; needkind = .string
+    if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
+    if _error \== '' then return
+    if right(mnemonic,1) == ':' & strip(operands) \== '' then do
+      call parse_raw_jcase(left(mnemonic,length(mnemonic) - 1),operands,origin)
+      return
+    end
+    cost = length(mnemonic) + length(operands) + 1
+    if cost > _work then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+    _work = _work - cost
+    item = .instruction(mnemonic,operands,origin)
+    call item.parse(reference _catalog,reference _opcodes)
+    if item.error() \== '' then do; _error = item.error(); return; end
+    kind = item.kind()
+    if kind == 'jtable' then do
+      tname = item.operand(1); tmode = item.operand(2); tkey = lower(tname)
+      if _jtableindex.get(tkey) \== '' then do
+        _error = 'LL_RXAS_JTABLE: duplicate jump table ' || tname
+        return
+      end
+      if charge(length(tname) + 2) = 0 then return
+      tid = _jtablenames[0] + 1
+      _jtablenames[tid] = tname; _jtablemodes[tid] = tmode
+      _jtablekinds[tid] = ''; _jtablecases[tid] = 0; _jtableused[tid] = 0
+      call _jtableindex.set(tkey,tid as .string)
+      call _opcodes.set('binary:' || tname,'B')
+      call _opcodes.set('jtable:' || tkey,'B')
+      n = _records[0] + 1; _records[n] = item as .object
+      return
+    end
+    n = _records[0] + 1; _records[n] = item as .object
+    if kind == 'label' then do
+      ln = _labelnames[0] + 1
+      _labelnames[ln] = left(mnemonic,length(mnemonic) - 1)
+      _labelpositions[ln] = n
+    end
+    if kind == 'opaque' then _identity = 1
+    opcode = item.opcode(); op1 = opcode + 1
+    if opcode >= 0 then do
+      if _opcached[op1] = 0 then call ensureopcode(opcode)
+      knownjtable = 0
+      lowm = lower(mnemonic)
+      if (lowm == 'jumpi' | lowm == 'jumps') & item.operands() = 2 then do
+        tidtext = _jtableindex.get(lower(item.operand(2)))
+        if tidtext \== '' then do
+          tid = tidtext as .int
+          needkind = 'int'
+          if lowm == 'jumps' then needkind = 'str'
+          if _jtablekinds[tid] \== '' & _jtablekinds[tid] \== needkind then do
+            _error = 'LL_RXAS_JTABLE_KIND: ' || lowm || ' incompatible with ' || _jtablekinds[tid] || ' jump table ' || item.operand(2)
+            return
+          end
+          _jtablekinds[tid] = needkind
+          _jtableused[tid] = 1
+          knownjtable = 1
+        end
+      end
+      if _opidentity[op1] & knownjtable = 0 then _identity = 1
+      implicit = _opimplicit[op1]
+      if implicit >= 3 & implicit <= 5 then call fixed(implicit - 3)
+      else if implicit = 7 then do
+        base = item.local(3)
+        if base < 0 then _identity = 1
+        else call window(base,_virtual - base)
+      end
+    end
+    opcount = item.operands()
+    if opcount > 0 then do
+      pinbase = 0; rnonint = 0; wnonint = 0; notnull = (mnemonic \== 'null')
+      if opcode >= 0 then do
+        pinbase = _oppinbase[op1]; rnonint = _opreadnonint[op1]; wnonint = _opwritenonint[op1]
+      end
+      do i = 1 to opcount
+        v = item.local(i)
+        if v < 0 then iterate
+        if v >= _virtual then do; _error = 'LL_RXAS_RECORD: local outside virtual frame'; return; end
+        if kind == 'trace' then call pin(v)
+        if opcode >= 0 then do
+          bit = 1 <shl> (i - 1)
+          if pinbase | (rnonint <and> bit) <> 0 then call pin(v)
+          else if (wnonint <and> bit) <> 0 & notnull then call pin(v)
+        end
+      end
+    end
+    return
+  /** Independent assignment checker: reconstruct intervals from source records,
+   * then check pairwise overlap, stable identities and window/fixed constraints.
+   * It does not trust the allocator's colour order or cached endpoints. */
+  validate: method = .string
+    arg mapping_ref = reference .int[], locals = .int
+    mapping = dereference mapping_ref
+    if locals > _budget then return 'LL_RXAS_LIMIT: register budget'
+    if locals < 1 | mapping[0] <> _virtual then return 'LL_RXAS_ASSIGNMENT: frame or map bound'
+    first = .int[]; last = .int[]; members = .int[]; chain = .int[]
+    i = .int; j = .int; v = .int; w = .int
+    item = .instruction
+    do i = 1 to _records[0]
+      item = _records[i] as .instruction
+      do j = 1 to item.operands()
+        v = item.local(j) + 1
+        if v < 1 then iterate
+        if charge(1) = 0 then return _error
+        if first[v] = 0 then first[v] = i
+        last[v] = i
+      end
+    end
+    do v = 1 to _virtual
+      if charge(1) = 0 then return _error
+      assigned = mapping[v]
+      if assigned < 0 | assigned >= locals then return 'LL_RXAS_ASSIGNMENT: physical cell outside frame'
+      if _fixed[v] | _identity then do
+        if assigned <> v - 1 then return 'LL_RXAS_ASSIGNMENT: fixed physical cell moved'
+      end
+      if v - 1 >= _suffix then do
+        if assigned <> mapping[_suffix + 1] + v - _suffix - 1 then return 'LL_RXAS_ASSIGNMENT: call window is not contiguous'
+      end
+      w = members[assigned + 1]
+      do while w > 0
+        if charge(1) = 0 then return _error
+        if _candidates[v] = 0 | _candidates[w] = 0 | _pinned[v] | _pinned[w] | _fixed[v] | _fixed[w] | v - 1 >= _suffix | w - 1 >= _suffix then return 'LL_RXAS_ASSIGNMENT: distinct storage cells aliased'
+        if first[v] > 0 & first[w] > 0 then do
+          if first[v] <= last[w] & first[w] <= last[v] then return 'LL_RXAS_ASSIGNMENT: interfering scalar cells aliased'
+        end
+        w = chain[w]
+      end
+      chain[v] = members[assigned + 1]; members[assigned + 1] = v
+    end
+    return ''
+  finish: method = .llrxas..allocation
+    arg reuse = 1
+    texts = .string[]; origins = .int[]; mapping = .int[]
+    if _sealed then return .llrxas..allocation(texts,origins,mapping,0,'LL_RXAS_STATE: target already sealed')
+    _sealed = 1
+    if _error <> '' then return .llrxas..allocation(texts,origins,mapping,0,_error)
+    first = .int[]; last = .int[]; initial = .int[]; order = .int[]
+    arrivals = .int[]; following = .int[]; labeltargets = .stem(); locations = .int[]
+    loopstarts = .int[]; loopends = .int[]; members = .int[]; chain = .int[]; fixedat = .int[]
+    item = .instruction; other = .instruction; i = .int; j = .int; k = .int; v = .int; w = .int
+    n = .int; physical = .int; locals = .int; label = .string
+    tid = .int; target = .int; targettext = .string; lowm = .string; tidtext = .string; needkind = .string
+    do i = 1 to _records[0]
+      item = _records[i] as .instruction
+      if item.kind() <> 'label' then iterate
+      label = item.mnemonic()
+      if charge(length(label) + 1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+      /* Preserve the first target while retaining every storage boundary. */
+      if labeltargets.get(label) = '' then do
+        if charge(length(label) + 1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+        call labeltargets.set(label,i as .string)
+      end
+      n = locations[0] + 1; locations[n] = i
+    end
+    tablemintarget = .int[]
+    do i = 1 to _jtablenames[0]
+      if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+      if _jtablecases[i] < 1 then do
+        _error = 'LL_RXAS_JTABLE_EMPTY: jump table ' || _jtablenames[i] || ' has no cases'
+        return .llrxas..allocation(texts,origins,mapping,0,_error)
+      end
+      tablemintarget[i] = 0
+    end
+    do i = 1 to _jcasetables[0]
+      if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+      tid = _jcasetables[i]
+      targettext = labeltargets.get(_jcaselabels[i] || ':')
+      if targettext == '' then do
+        _error = 'LL_RXAS_RECORD: unresolved branch target'
+        return .llrxas..allocation(texts,origins,mapping,0,_error)
+      end
+      target = targettext as .int
+      if tablemintarget[tid] = 0 | target < tablemintarget[tid] then tablemintarget[tid] = target
+    end
+    do i = 1 to _records[0]
+      item = _records[i] as .instruction
+      opcode = item.opcode(); op1 = opcode + 1
+      if opcode >= 0 then if _opcached[op1] = 0 then call ensureopcode(opcode)
+      do j = 1 to item.operands()
+        v = item.local(j) + 1
+        if v < 1 then iterate
+        if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+        if first[v] = 0 then do
+          first[v] = i
+          n = order[0] + 1; order[n] = v
+          following[v] = arrivals[i]; arrivals[i] = v
+          if opcode >= 0 then do
+            bit = 1 <shl> (j - 1)
+            initial[v] = ((_opkillmask[op1] <and> bit) <> 0) & ((_opreadmask[op1] <and> bit) = 0)
+          end
+        end
+        last[v] = i
+      end
+      /* Any backward target closes a conservative protected interval. */
+      if opcode < 0 then iterate
+      lowm = lower(item.mnemonic())
+      if (lowm == 'jumpi' | lowm == 'jumps') & item.operands() = 2 then do
+        tidtext = _jtableindex.get(lower(item.operand(2)))
+        if tidtext \== '' then do
+          tid = tidtext as .int
+          needkind = 'int'
+          if lowm == 'jumps' then needkind = 'str'
+          if _jtablecases[tid] < 1 | _jtablekinds[tid] \== needkind then do
+            _error = 'LL_RXAS_JTABLE_KIND: invalid jump table key kind or empty table ' || item.operand(2)
+            return .llrxas..allocation(texts,origins,mapping,0,_error)
+          end
+          if tablemintarget[tid] > 0 & tablemintarget[tid] <= i & _identity = 0 & reuse then do
+            n = loopstarts[0] + 1; loopstarts[n] = tablemintarget[tid]; loopends[n] = i
+          end
+        end
+      end
+      bmask = _opbranchmask[op1]
+      if bmask = 0 then iterate
+      do j = 1 to item.operands()
+        if (bmask <and> (1 <shl> (j - 1))) = 0 then iterate
+        label = item.operand(j) || ':'
+        if charge(length(label) + 1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+        targettext = labeltargets.get(label)
+        if targettext = '' then do
+          _error = 'LL_RXAS_RECORD: unresolved branch target'
+          return .llrxas..allocation(texts,origins,mapping,0,_error)
+        end
+        target = targettext as .int
+        if target <= i & _identity = 0 & reuse then do
+          n = loopstarts[0] + 1; loopstarts[n] = target; loopends[n] = i
+        end
+      end
+    end
+    do v = 1 to _virtual
+      mapping[v] = v - 1
+      if initial[v] = 0 then _pinned[v] = 1
+      if _fixed[v] & v - 1 >= _suffix then _identity = 1
+      if _candidates[v] & _pinned[v] = 0 then do
+        /* A first textual definition need not dominate an entry after it.
+         * Keep cross-block cells unique until a checked CFG proof is supplied. */
+        do k = 1 to locations[0]
+          if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+          if first[v] < locations[k] & locations[k] <= last[v] then _pinned[v] = 1
+        end
+        do k = 1 to loopstarts[0]
+          if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+          if first[v] <= loopends[k] & last[v] >= loopstarts[k] then _pinned[v] = 1
+        end
+      end
+    end
+    if reuse = 0 | _identity then do
+      _identity = 1; locals = _virtual
+    end
+    else do
+      /* Greedy deterministic first-fit over inclusive intervals. Reserving r0
+       * and all exact fixed cells also preserves implicit short-form registers. */
+      do v = 1 to _virtual
+        mapping[v] = -1
+        if _fixed[v] then do; mapping[v] = v - 1; fixedat[v] = 1; end
+      end
+      do k = 1 to order[0]
+        if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+        v = order[k]
+        if v > _suffix | _candidates[v] = 0 | _pinned[v] | _fixed[v] then iterate
+        physical = 0; found = 0
+        do until found
+          found = fixedat[physical + 1] = 0
+          w = members[physical + 1]
+          do while w > 0 & found
+            if charge(1) = 0 then return .llrxas..allocation(texts,origins,mapping,0,_error)
+            if first[w] <= last[v] & first[v] <= last[w] then found = 0
+            w = chain[w]
+          end
+          if found = 0 then physical = physical + 1
+          if _error <> '' then leave
+        end
+        mapping[v] = physical
+        chain[v] = members[physical + 1]; members[physical + 1] = v
+      end
+      highest = 0
+      do v = 1 to _virtual
+        highest = max(highest,mapping[v])
+      end
+      do v = 1 to _suffix
+        if mapping[v] >= 0 then iterate
+        highest = highest + 1; mapping[v] = highest
+      end
+      do v = _suffix + 1 to _virtual
+        highest = highest + 1; mapping[v] = highest
+      end
+      locals = highest + 1
+    end
+    if _error = '' then _error = validate(reference mapping,locals)
+    if _error <> '' then return .llrxas..allocation(texts,origins,mapping,0,_error)
+    occupied = .int[]
+    do i = 1 to _records[0]
+      item = _records[i] as .instruction
+      v = arrivals[i]
+      do while v > 0
+        physical = mapping[v] + 1
+        if _candidates[v] & _pinned[v] = 0 & _fixed[v] = 0 & v - 1 < _suffix then do
+          if occupied[physical] > 0 then do
+            n = texts[0] + 1; texts[n] = 'null r' || (physical - 1); origins[n] = item.origin()
+          end
+          occupied[physical] = v
+        end
+        v = following[v]
+      end
+      n = texts[0] + 1
+      texts[n] = item.render(reference mapping,locals); origins[n] = item.origin()
+    end
+    return .llrxas..allocation(texts,origins,mapping,locals,'')

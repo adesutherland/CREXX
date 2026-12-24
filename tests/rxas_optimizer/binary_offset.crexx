@@ -1,0 +1,9 @@
+/* Same independent arithmetic as the handwritten binary_offset.rxas. */
+options levelb
+
+main: procedure = .int
+  data = '070809000A000000'x as .binary
+  first = <at..u8>(0) data
+  second = <at..u16>(2) data
+  say first + second + <blen>(data)
+  return 0

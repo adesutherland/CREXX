@@ -1,0 +1,9 @@
+* The library flag survives integer LOAD, so only the taken arm can return.
+setflags r2,65536
+load r2,5
+brflags hit,r2,65536
+load r0,0
+ret
+hit:
+load r0,1
+ret

@@ -45,6 +45,7 @@ errors = errors + check(i.cacheFlags() = RV_FLAGS_STRING_INT_TEXT + RV_FLAG_DECI
 
 d = .RexxValue.fromDecimal("2.5" as .decimal)
 errors = errors + check(d.asString() = "2.5", "decimal to string")
+errors = errors + check(nonclassicFormIsolation(), "non-Classic decimal display keeps default form")
 errors = errors + check(d.hasDecimal(), "decimal current")
 errors = errors + check(d.hasString(), "decimal string current")
 
@@ -60,6 +61,10 @@ sum = .RexxValue.fromInt(5).add(.RexxValue("7"))
 errors = errors + check(sum.hasDecimal(), "add result decimal current")
 errors = errors + check(\sum.hasString(), "add result string lazy")
 errors = errors + check(sum.asString() = "12", "add")
+errors = errors + check(.RexxValue("1.00").controlNumericAdd(.RexxValue("1")).asString() = "2.00", "Classic control step keeps fractional zeroes")
+errors = errors + check(.RexxValue("-1.0").controlNumericAdd(.RexxValue("1")).asString() = "0", "Classic control zero is canonical")
+errors = errors + check(.RexxValue("1.20E1").controlNumericAdd(.RexxValue("1")).asString() = "13.0", "Classic control exponent adjusts scale")
+errors = errors + check(.RexxValue("001").controlNumericAdd(.RexxValue.fromInt(0)).asString() = "1", "Classic control removes leading zeroes")
 diff = .RexxValue("9").subtract(.RexxValue.fromInt(4))
 errors = errors + check(diff.asString() = "5", "subtract")
 prod = .RexxValue("6").multiply(.RexxValue("7"))
@@ -91,6 +96,11 @@ errors = errors + check(rexxvalue_numeric_fuzz() = 2, "fuzz unchanged after reje
 errors = errors + check(rexxvalue_set_numeric_fuzz(0) = 0, "reset numeric fuzz")
 rounded = .RexxValue("1.23456789").add(.RexxValue("1.23456789"))
 errors = errors + check(rounded.asString() = "2.4692", "decimal digits applied")
+errors = errors + check(.RexxValue("1.200").controlNumericAdd(.RexxValue("0")).asString() = "1.200", "Classic control precision with five digits")
+errors = errors + check(rexxvalue_set_numeric_digits(3) = 3, "control precision setup")
+errors = errors + check(.RexxValue("1.200").controlNumericAdd(.RexxValue("0")).asString() = "1.20", "Classic control scale respects precision")
+errors = errors + check(.RexxValue("1.234").controlNumericAdd(.RexxValue("0")).asString() = "1.23", "Classic control significant digit rounding")
+errors = errors + check(rexxvalue_set_numeric_digits(5) = 5, "restore digits above fuzz")
 errors = errors + check(rexxvalue_set_numeric_digits(RV_NUMERIC_DEFAULT_DIGITS) = RV_NUMERIC_DEFAULT_DIGITS, "reset numeric digits")
 errors = errors + check(rexxvalue_set_numeric_fuzz(RV_NUMERIC_DEFAULT_FUZZ) = RV_NUMERIC_DEFAULT_FUZZ, "reset numeric fuzz")
 
@@ -106,12 +116,72 @@ errors = errors + check(.RexxValue("0").logicalNot().asString() = "1", "logical 
 errors = errors + check(.RexxValue("1").logicalXor(.RexxValue("0")).asString() = "1", "logical xor true")
 errors = errors + check(.RexxValue("1").logicalXor(.RexxValue("1")).asString() = "0", "logical xor false")
 errors = errors + check(.RexxValue("09").compareEqual(.RexxValue("9")).asString() = "1", "numeric loose equal")
+errors = errors + check(.RexxValue("+ 6").compareEqual(.RexxValue("6")).asString() = "0", "non-Classic sign blank stays text")
+errors = errors + check(.RexxValue(" + 6 ").compareEqual(.RexxValue("6"),1).asString() = "1", "Classic sign blank is numeric")
 errors = errors + check(.RexxValue("a").compareEqual(.RexxValue("a ")).asString() = "1", "padded loose equal")
 errors = errors + check(.RexxValue("a").strictCompareEqual(.RexxValue("a ")).asString() = "0", "strict equal keeps blanks")
 errors = errors + check(.RexxValue("b").compareGreaterThan(.RexxValue("a")).asString() = "1", "loose greater")
 errors = errors + check(.RexxValue("a").strictCompareLessOrEqual(.RexxValue("a")).asString() = "1", "strict less or equal")
 errors = errors + check(.RexxValue("same").equals(.RexxValue("same")), "equals")
 errors = errors + check(.RexxValue("a").compare(.RexxValue("b")) = -1, "compare less")
+
+parse_source = .RexxValue("  a  b   c  ")
+parse_fields = parse_source.parseThreeWords()
+errors = errors + check(parse_fields[1].asString() = "a", "parse first word")
+errors = errors + check(parse_fields[2].asString() = "b", "parse second word")
+errors = errors + check(parse_fields[3].asString() = "  c  ", "parse remaining tail")
+errors = errors + check(parse_source.asString() = "  a  b   c  ", "parse source unchanged")
+parse_fields = .RexxValue("a").parseThreeWords()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "" & parse_fields[3].asString() = "", "parse short input")
+
+parse_source = .RexxValue("  a  b   c  d e  ")
+parse_fields = parse_source.parseFourWords()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "c" &,
+    parse_fields[4].asString() = " d e  ", "parse four words with tail")
+errors = errors + check(parse_source.asString() = "  a  b   c  d e  ", "parse four source unchanged")
+parse_fields = .RexxValue("a b c").parseFourWords()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "c" &,
+    parse_fields[4].asString() = "", "parse four short input")
+
+parse_source = .RexxValue("  a  b   c d e  ")
+parse_fields = parse_source.parseThreeWordsDrop()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "c", "parse three words dropping tail")
+errors = errors + check(parse_source.asString() = "  a  b   c d e  ", "parse drop source unchanged")
+parse_fields = .RexxValue("a b").parseThreeWordsDrop()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "", "parse drop short input")
+
+parse_source = .RexxValue("  a  b   c  ")
+parse_fields = parse_source.parseWordAndRest()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = " b   c  ", "parse word and unparsed rest")
+errors = errors + check(parse_source.asString() = "  a  b   c  ", "parse two source unchanged")
+parse_fields = .RexxValue("a b c").parseWordAndRest()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b c", "parse word and single blank rest")
+parse_fields = .RexxValue("a").parseWordAndRest()
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "", "parse word and empty rest")
+parse_fields = .RexxValue("").parseWordAndRest()
+errors = errors + check(parse_fields[1].asString() = "" &,
+    parse_fields[2].asString() = "", "parse empty word and rest")
+
+parse_source = .RexxValue("  a  b   c  d e  ")
+parse_fields = parse_source.parseWordTemplate(5)
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "c" &,
+    parse_fields[4].asString() = "d" & parse_fields[5].asString() = "e  ", "parse generic five-item template")
+errors = errors + check(parse_source.asString() = "  a  b   c  d e  ", "parse generic source unchanged")
+parse_fields = .RexxValue("a b").parseWordTemplate(8)
+errors = errors + check(parse_fields[1].asString() = "a" &,
+    parse_fields[2].asString() = "b" & parse_fields[3].asString() = "" &,
+    parse_fields[4].asString() = "" & parse_fields[8].asString() = "", "parse generic short input")
+parse_fields = .RexxValue("a b").parseWordTemplate(1)
+errors = errors + check(parse_fields[1].asString() = "a b", "parse generic single item")
 
 b = .RexxValue.fromBinary("4142"x as .binary)
 errors = errors + check(b.cacheFlags() = RV_FLAG_BINARY, "binary factory flags")
@@ -134,6 +204,11 @@ errors = errors + check(copy.asString() = "AB", "copy text-capable value")
 
 if errors = 0 then say "ok"
 return errors
+
+nonclassicFormIsolation: procedure = .boolean
+  numeric form engineering
+  value = .RexxValue.fromDecimal("1E+20" as .decimal)
+  return value.asString() = "1E+20"
 
 check: procedure = .int
   arg passed = .boolean, label = .string

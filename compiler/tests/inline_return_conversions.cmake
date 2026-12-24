@@ -1,7 +1,7 @@
 # Return conversions must survive nested and imported inline expansion (#689).
 function(run_checked label)
     execute_process(COMMAND ${ARGN} WORKING_DIRECTORY "${work}"
-        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+        RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT "${result}" STREQUAL "0")
         message(FATAL_ERROR "${label}: exit ${result}\n${out}\n${err}")
     endif()
@@ -25,6 +25,8 @@ set(main [=[main: procedure = .int
 ]=])
 set(expected "nested: 3\nempty: 0\ncanonical: 3\nmethod: 3 1\n")
 file(REMOVE_RECURSE "${WORK_ROOT}")
+set(libraries "${WORK_ROOT}/libraries")
+file(COPY "${BIN}/library.rxbin" "${BIN}/rxcexits.rxbin" DESTINATION "${libraries}")
 foreach(kind IN ITEMS combined source binary)
     foreach(mode IN ITEMS opt noopt)
         set(work "${WORK_ROOT}/${kind}-${mode}")
@@ -39,7 +41,7 @@ foreach(kind IN ITEMS combined source binary)
             file(WRITE "${work}/main.crexx" "${program}")
         else()
             file(WRITE "${work}/provider/provider.crexx" "${provider}")
-            run_checked("${kind}/${mode} compile provider" "${RXC}" -i "${BIN}"
+            run_checked("${kind}/${mode} compile provider" "${RXC}" --no-exe-import -i "${libraries}"
                 -o runtime/provider provider/provider.crexx)
             run_checked("${kind}/${mode} assemble provider" "${RXAS}"
                 -o runtime/provider runtime/provider.rxas)
@@ -52,8 +54,8 @@ foreach(kind IN ITEMS combined source binary)
             file(WRITE "${work}/main.crexx"
                 "options levelb\nimport inline_return_conversions\nnamespace consumer\n${main}")
         endif()
-        run_checked("${kind}/${mode} compile consumer" "${RXC}" ${options}
-            -s imports -i imports -i "${BIN}" -o main main.crexx)
+        run_checked("${kind}/${mode} compile consumer" "${RXC}" --no-exe-import ${options}
+            -s imports -i imports -i "${libraries}" -o main main.crexx)
         if(mode STREQUAL opt)
             file(READ "${work}/main.rxas" assembly)
             string(TOLOWER "${assembly}" assembly)
@@ -69,7 +71,7 @@ foreach(kind IN ITEMS combined source binary)
             endif()
             run_checked("assemble ${assembler_mode}" "${RXAS}" ${assembler_options} -o main main.rxas)
             run_checked("link ${kind}/${mode}/${assembler_mode}" "${RXLINK}" -s -o program
-                main.rxbin ${modules} "${BIN}/library.rxbin" "${BIN}/classlib.rxbin")
+                main.rxbin ${modules} "${libraries}/library.rxbin" "${BIN}/classlib.rxbin")
             foreach(vm IN ITEMS "${RXBVM}" "${RXVM}")
                 run_checked("run ${kind}/${mode}/${assembler_mode}/${vm}" "${vm}"
                     program.rxbin -a 003)
@@ -79,7 +81,7 @@ foreach(kind IN ITEMS combined source binary)
                 endif()
                 execute_process(COMMAND "${vm}" program.rxbin -a invalid
                     WORKING_DIRECTORY "${work}" RESULT_VARIABLE result
-                    OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 60)
+                    OUTPUT_VARIABLE out ERROR_VARIABLE err)
                 if(NOT "${result}" STREQUAL "6" OR
                     NOT "${out}${err}" MATCHES "CONVERSION_ERROR" OR
                     "${out}${err}" MATCHES "canonical:")

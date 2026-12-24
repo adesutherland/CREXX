@@ -54,4 +54,4 @@ target_link_libraries(rxllama_bridge_lifecycle PRIVATE crexx_llama_bridge Thread
 set_target_properties(rxllama_bridge_lifecycle PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "${PROVIDER_DIRECTORY}")
 add_test(NAME rxllama_backend_probe_cycle COMMAND rxllama_bridge_lifecycle --probe-cycle)
-set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800)
+set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 0)

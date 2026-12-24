@@ -2,6 +2,19 @@
 
 The `rxlink` tool combines one or more assembled `.rxbin` modules into a linked image that keeps module boundaries while deduplicating compatible constant-pool leaves into one shared pool.
 
+The product [command](../../langtools/rxlink/llrxlink-cli.crexx) calls the
+[pure Rexx link job](../../langtools/doc/rxas-design.md#linking-rxbin-images).
+It owns selection, relocation, graph binding and inlining. The first link
+runs under `rxbvm --no-autoload` with the unlinked CLI, its declared seed
+modules and the host filesystem provider. The resulting command links the
+other Stage 1 tools and the product. A relocated bootstrap supplies its
+own VM, provider and producers.
+
+The [freestanding guest](../../ports/single-threaded/README.md) still uses
+[its own DD-based linker](../../ports/single-threaded/rxlink_guest.c) for
+CMS and TSO jobs. That source is confined to the guest port. Replacing it
+requires a guest Rexx launcher and DD staging.
+
 ## Purpose
 
 Use `rxlink` when you want to:
@@ -11,16 +24,83 @@ Use `rxlink` when you want to:
 - shrink downstream `rxcpack` / wrapped artifacts by removing duplicated pool entries
 - optionally strip source/TRACE debug metadata from deployable images
 
-This is now the normal native-packaging route for the shipped drivers too:
-`crexx`, `crxc`, `rxpp`, and related wrapped tools link a deployable image
-first and then pass that linked image to `rxcpack`.
+This is the normal bytecode-packaging route for native wrappers and multi-module
+projects: `crexx -native`, `crxc`, `rxpp`, and related wrapped tools link a
+deployable `RXBIN 008` image via `rxlink` first and pass that linked image to
+`rxcpack`, while project AOT builds (`crexx --program --forge`) link the project
+image via `rxlink` before invoking `rxforge`. By contrast, single-source AOT
+compilation (`crexx --forge <source>`) assembles its primary `.rxbin` and passes
+that `.rxbin` plus any explicit module inputs directly to `rxforge` without an
+intermediate `rxlink` step; `rxforge` embeds non-canonical `.rxbin` dependencies
+and links the pre-forged standard-library archive (`librxstdlib_forge.a` or
+`librxstdlib_forge_wasm.a`, or `librxlean_forge_wasm.a` in lean WebAssembly
+builds) depending on `--target`, archive availability, and `--no-stdlib`.
 
-`rxlink` is not a replacement for the VM loader. The output still contains multiple module records, and `rxvm` still performs the final runtime link/load work.
+For bootstrap execution before the pure-Rexx linker is built, the Release 1
+plan uses the existing VM loader. For example, `rxvm root.rxbin library.rxbin`
+loads both input files before running the program. The CLI passes each filename
+to `rxldmod()`. The RXBIN reader yields each module in a container's directory,
+then reads the next complete container in the same file until EOF. A file may
+therefore hold one standalone module, a linked multi-module image, or several
+complete `RXBIN 008` containers concatenated byte for byte. Each container
+retains its own graph and pool on disk. See the [VM CLI](../../interpreter/rxvmmain.c),
+[module loader](../../interpreter/rxvmload.c) and [RXBIN reader](../../binutils/rxbin008.c).
 
-`-E encoding` selects the external page for control files, link maps and
-provider-requirements text before those files are opened. The shared platform
-codec supplies the seven beta 3 native selectors; desktop behavior remains
-UTF-8. RXBIN inputs and output remain raw binary bytes.
+The two planned C bootstrap tools are the Level B compiler `rxc-boot` and
+assembler `rxas-boot`. There is no C bootstrap linker, disassembler, contract
+tool, debugger or profiler. Once built, the Rexx linker produces the deployable
+six-section `RXBIN 008` (`cReXx008`) container with one shared pool and one
+rebuilt graph for all selected modules. The VM performs final runtime linking
+and loading in either case.
+
+Research-only hidden-execution and entry-state metadata records
+(`.inlinedprivate` / `META_INLINED_PRIVATE`, `.entry=program-default` /
+`META_ENTRY_STATE`, `.inlineregion` / `.inlinerange` / `.inlineexit`, and
+`.inlineframe` / `.inlinemap`), together with container-header `feature_flags`,
+were retired in `ISA-1.0` and `RXBIN 008`. At runtime, `rxvm_run` and `rxvml_run`
+supply checked program entry directly.
+
+### Command-line invocation
+
+`rxlink [options] [input_file ...]` accepts case-insensitive
+options (`-o`, `-c`, `-r`, `-m`, `-p`, `-l`, `-E`, `-s`, `-i`, `-d`, `-h`, `-?`)
+before any positional input files:
+
+- `-o output_stem`: linked output stem or `.rxbin` path (an explicit output via
+  `-o` or control-file `OUTPUT` is required, along with at least one input via
+  positional arguments or control-file `INPUT`)
+- `-c control_file`: read link directives from `control_file` (opened directly
+  at the given path; `-l` does not locate control files)
+- `-r root_member`: add an explicit root module selector (repeatable)
+- `-m map_file`: write a text link map listing selected modules, unresolved
+  imports, and native providers
+- `-p providers`: write the native-provider requirements projection for packaging
+- `-l dirs` supplies semicolon-separated search locations for RXBIN,
+  map and provider files. Control files use their explicit paths.
+- `-E UTF8` or `-E UTF-8` selects desktop text encoding. Unsupported
+  encodings fail before linking. RXBIN files always use raw bytes.
+- `-s` or `--strip` removes source and TRACE debug metadata
+  (`META_SOURCE_STEP`, `META_TRACE_EVENT`), retained by default.
+- `-i` preserves inline capsules in library output.
+- `-d` is accepted for compatibility.
+- `-h`, `--help`, `-?`, `-v`, `--version` and `--license` report information.
+
+The command stages output in a sibling location. A failed write preserves
+the previous image and an identical image keeps its timestamp.
+
+Use `--no-inline` or a standalone `NOINLINE`
+control directive to disable intra/cross-module `RXI1` call-DAG expansion,
+and `--gc-procs` or `GC PROCS` (with `--keep-export sym` / `KEEP EXPORT sym`)
+to run closed-world Rapid Type Analysis dead-procedure, dead-import-stub,
+dead-provider, and empty-module garbage collection on executable builds.
+`crexx_add_packed_executable` (`cmake/CrexxPackExecutable.cmake`) runs
+`rxlink -s --no-inline --gc-procs` automatically before both `rxforge` and
+`rxcpack` CLI packaging unless a dynamic source-run host passes `NO_GC_PROCS`,
+and passes `-s` (`--strip`) plus host dead-section GC and symbol stripping to
+Release `rxforge` builds unless `NO_STRIP` is specified.
+Inlining and procedure selection are independent of stripping.
+The [command guide](../../langtools/doc/user-guide.md)
+describes the bootstrap invocation.
 
 ## Native-provider requirements
 
@@ -29,18 +109,46 @@ matching `META_FUNC` signatures. `rxlink` rejects the same callable when inputs
 associate it with different stable providers, return types, or argument
 signatures. Requiring-module provenance is retained for diagnostics.
 
+An indirect factory call can require a native provider even when the image
+has no local implementation of the requested interface. The compiler emits
+the native factory imports beside the caller. For each live factory query,
+`--gc-procs` keeps this module's imported native factories with the requested
+selector. A default query selects `§factory` and a named query selects
+`§factory.name`. The return type alone cannot identify the implemented
+interface. The same query in another module has its own candidates. A second
+link must preserve both the provider and its required or optional status.
+
+A native factory may also call methods on object arguments. For a live
+query with an imported factory or matcher, or no exact provider in the image,
+keep the dispatch methods of the argument types, including inherited methods
+and implementations from instantiated subtypes. Unrelated types and dead
+queries do not acquire this obligation.
+
 Use `-p requirements-file`, or `PROVIDERS requirements-file` in a control file,
-to write the packaging projection without loading native code:
+to write the packaging projection without loading native code. Each row records
+whether the dependency is `required` (`.provider` / `.provider.required`;
+dominates if a module declares both) or `optional` (`.provider.optional`):
 
 ```text
 CREXX-RXPA-REQUIREMENTS 1
-required<TAB>provider<TAB>callable<TAB>return-type<TAB>arguments<TAB>module
+<required|optional><TAB>provider<TAB>callable<TAB>return-type<TAB>arguments<TAB>module
 ```
 
 This is the authoritative input to `crexx -native`. Each provider value is the
 canonical artifact stem: native packaging prefers `<provider>.a`/`.lib` and
 falls back to the historical `<provider>_static.a`/`.lib` name. A native
 package therefore does not maintain a second hand-written provider list.
+
+Mandatory VM-core bindings (`rxparse` and `rxinvoke`) retain their provider
+identities in the linked `META_PROVIDER` records and link map. They do not
+appear in the external-archive projection. Binutils compiles the runtime
+owners' existing `DECL_ONLY` tables once for both compiler imports and linker
+classification; there is no second signature list or separate core-provider
+archive. The linker checks provider id, callable, options, result and ordered
+arguments against that catalogue. The shared RXPA signature equality retains
+argument names and modifiers while normalizing whitespace and `[]`/`[*]`.
+A claimed core id or callable with an unknown/conflicting contract fails
+linking. Ordinary external-provider requirements remain unchanged.
 
 ## Packaged bytecode autoload hints
 
@@ -57,13 +165,16 @@ because the original separately compiled consumer recorded its package stem.
 
 ## Module initializers
 
-Selected `META_INITIALIZER` records are runtime contract metadata. `rxlink`
-checks that each record names a local `META_FUNC`/procedure with `.void` return
-and no arguments, remaps its symbol and procedure references into the output
-pool, and preserves metadata order. Initializers do not make their procedures
+`META_INITIALIZER` records are runtime contract metadata. As input containers
+are loaded—before module selection runs—`rxlink` validates every loaded input
+module's `META_INITIALIZER` entries against a matching local `META_FUNC` and
+`PROC_CONST` with `.void` return and an empty argument signature. For selected
+modules it remaps the symbol and procedure references into the shared output
+pool and preserves metadata order. Initializers do not make their procedures
 exports or selection roots.
 
-Linked images retain their individual module records. This is essential for
+Linked `RXBIN 008` images preserve logical per-module boundaries in the decoded
+module directory and section ranges. This is essential for
 the once-per-mutable-module-instance state machine: multiple initializers in
 one module retain declaration order, while the VM can still initialize and
 poison each module overlay independently. Source and inline stripping never
@@ -71,15 +182,26 @@ removes initializer metadata.
 
 ## Output Format
 
-RXLINK reads and writes only RXBIN 007. The complete toolchain moved atomically;
-006 inputs are rejected and rebuilt rather than decoded through a compatibility
-path. The format and semantic graph design are in
-[RXBIN_007_SEMANTIC_GRAPH.md](RXBIN_007_SEMANTIC_GRAPH.md).
+RXLINK reads and writes only RXBIN 008 (`cReXx008`, section magics `RXM8`..`RXI8`,
+with header offset `12..15` reserved zero and container-level `feature_flags`
+retired; runtime capability ownership lives in the executing VM profile via
+`rxvmcaps.h`). Earlier `007`/`006` inputs are rejected immediately at header
+validation rather than decoded through a compatibility path. The format and
+semantic graph design are in
+[RXBIN_SEMANTIC_GRAPH.md](RXBIN_SEMANTIC_GRAPH.md).
 
-The 007 output is one fixed-width sectioned container with a module directory,
-module instruction ranges, shared constant/canonical metadata data, and one
-image-wide semantic graph. The current shared-pool/module record stream is not
-carried forward.
+The linker reads and writes RXBIN as raw bytes regardless of the text
+encoding chosen with `-E`. It must reject malformed section extents, invalid
+record references and inconsistent graph indexes under the same
+[RXBIN validation rules](RXBIN_SEMANTIC_GRAPH.md#32-validation-limits).
+
+The `008` output is a single six-section container (`cReXx008`: `MODULES`,
+`INSTRUCTIONS`, `CONSTANTS`, `METADATA`, `GRAPH_FACTS`, `GRAPH_INDEXES`) with
+one module-directory row and instruction range per selected module, shared
+constant and canonical metadata storage, and one image-wide semantic graph.
+Historical separate shared-pool and module record streams are retired on disk;
+logical shared-pool and selected-module boundaries exist through the decoded
+directory and section views.
 
 Milestone 1 retains metadata-driven module selection. For the selected modules
 RXLINK rebuilds canonical text-backed type/member/callable/factory
@@ -102,10 +224,11 @@ RXLINK rebuilds the graph. RXLINK continues to reject a genuine value/reference
 mismatch and adopts the selected definition's complete descriptor and
 procedure reference only after the import contract matches.
 
-The common `rxbin` graph library owns structural merge, remap, validation, and
-fast rule-neutral traversal. Future language-policy adapters may decide
-inheritance, assignability, override/default conflicts, and provider selection
-without embedding those language rules in RXBIN itself.
+For native consumers the common `rxbin` graph library owns structural
+merge, remap, validation, and fast rule-neutral traversal. Future
+language-policy adapters may decide inheritance, assignability, override/default
+conflicts, and provider selection without embedding those language rules in
+RXBIN itself.
 
 ## Selection Model
 
@@ -113,13 +236,19 @@ Inputs are read as a container stream, so one input file may contain a linked
 multi-module container or concatenated standalone library containers. Module
 selection then happens in this order:
 
-1. apply `OMIT`
-2. apply `INCLUDE`
-3. apply explicit `ROOT`
-4. if no roots were chosen, select modules containing `main`
-5. if there is still no root, select modules from the first input file
-6. walk imports, `srcfprocsel` interface references, and interface relationships to pull in required providers
-7. reject duplicate selected exports
+1. apply `OMIT` (failing if a selector matches no loaded module)
+2. apply `INCLUDE` (selecting matching non-omitted modules as roots and suppressing implicit root fallbacks)
+3. apply explicit `ROOT` (selecting matching non-omitted modules as roots)
+4. if neither `INCLUDE` nor `ROOT` selected any roots, select non-omitted modules containing `main`
+5. if there is still no root, select non-omitted modules from the first input file
+6. walk reachable procedure imports (`expose_head`), `META_INTERFACE` /
+   `META_IMPLEMENTS` relationships, `resolvefactory` interface references, and
+   `resolvemethod` member names across non-omitted modules: an ordinary imported
+   procedure with no provider among the link inputs remains unresolved for
+   runtime/native binding (and is listed under `unresolved:` in `-m` link maps),
+   whereas multiple non-omitted providers for the same imported procedure fail
+   selection immediately
+7. reject duplicate exports among all selected modules
 
 Selectors match by:
 
@@ -130,14 +259,26 @@ Selectors match by:
 
 ## What The Linker Reads From Metadata
 
+The linker selects modules using `RXBIN 008` metadata, procedure/exposure
+chains, and graph-bearing `resolvefactory` / `resolvemethod` operands (former
+pre-`ISA-1.0` sealed `INL1`, `QGR1`, and `QPR1` inline/global/procedure
+relocations are retired). The installed linker and the Release 1 Rexx port
+exclude experimental B/L service invocation (`--inline-service`) and
+compiler-prepared `LP1` splicing (`--inline-prepared`). Those adapters live only
+under `research/level-l/toolchain/native-tools/` when `research/` is present.
+
 `rxlink` does not need all metadata equally:
 
 - `proc_head` is used to find procedures and detect `main`
-- `expose_head` is used to discover imports and exports
-- `meta_head` is scanned for `META_INTERFACE` and `META_IMPLEMENTS` so interface definitions and implementations pull each other in
-- the instruction stream is scanned for `srcfprocsel` descriptor strings so
-  modules referenced only through runtime interface-factory lookup are still retained
-- the instruction stream is scanned for `srcmethodsel` member names. Because the
+- `expose_head` is used to discover procedure imports and exports
+- `meta_head` is scanned for `META_INTERFACE`, `META_IMPLEMENTS`, `META_MEMBER`,
+  `META_FUNC`, and `META_INITIALIZER` so interface definitions, implementations,
+  declared/exposed member names, and module initializers are validated and pull
+  in required providers
+- the instruction stream is scanned for `resolvefactory` operands (decoded via
+  the module's semantic graph to canonical descriptors) so modules referenced
+  only through runtime interface-factory lookup are still retained
+- the instruction stream is scanned for `resolvemethod` member names. Because the
   receiver's concrete class can be known only at runtime, modules that expose
   or declare a matching member name are selected conservatively.
 - selected class/interface contracts are then checked against callable
@@ -148,21 +289,72 @@ The linker preserves the metadata chain in output because the VM and tooling
 still consume it at runtime. This includes packaged bytecode autoload hints;
 they are transport metadata, not linker discovery instructions.
 
-Task metadata is also runtime contract metadata. `.task1`, `.task2` and
-`.task3` entries carry an 80-byte sealed binding containing image digest,
-callable id, signature digest and the optional adapter callable slot. Because
-RXLINK rebuilds and renumbers the semantic graph, it must regenerate these
-bindings from the linked graph rather than copy module-local bytes. Kind `2`
-relocates the receiver `from_channel` factory and kind `3` relocates the
-`.taskwork.run` method. Missing, malformed, stale or signature-incompatible
-bindings fail the link; they are never weakened to procedure-name dispatch.
-An imported task call contains the deterministic 80-byte relocation
-placeholder but does not duplicate the defining module's `META_TASK_TARGET`.
-The RXBIN writer therefore reseals both the metadata binding and every matching
-placeholder constant across all selected constant pools. This is required for
-separately compiled task-method clients: copying the defining module's old seal
-would retain the wrong final graph digest, while leaving the use-site
-placeholder would fail the `RXTB` magic check.
+Task metadata is also runtime contract metadata. `.task` entries (`META_TASK_TARGET`
+kinds 1, 2, and 3) carry an 80-byte sealed `"RXTB"` binding containing the
+rebuilt graph digest, target `RxCallableId`, callable-descriptor SHA-256 digest,
+and an optional 1-based auxiliary adapter callable slot. Rebuilding the
+semantic graph assigns new callable IDs. Both the native writer
+(`binutils/rxbin008.c`) and the Rexx linker must therefore validate
+each selected `META_TASK_TARGET` record's shape (`kind` in `1..3`,
+valid `STRING_CONST` symbol reference, and 80-byte `BINARY_CONST` binding
+reference), resolve the target callable in the rebuilt graph, and regenerate
+the sealed bytes for that graph. Kind `1` binds an
+ordinary procedure (no adapter); kind `2` requires and relocates the owner's
+`§factory.from_channel(.channelvalue) = <owner>` receiver factory whenever the
+target callable has an owning type (`owner_type != RX_GRAPH_NONE`); and kind `3`
+requires and relocates the returned `.taskwork` class's
+`run(.channelvalue, .taskcontext) = .channelvalue` adapter. Missing, malformed,
+or adapter/signature-incompatible `META_TASK_TARGET` definitions fail the link.
+An imported task call carries a deterministic 80-byte symbol-derived placeholder
+constant without duplicating the defining module's `META_TASK_TARGET`, so when
+the defining module is selected, the writer reseals both the metadata binding
+and every matching placeholder `BINARY_CONST` across the shared pool. When
+inlining or graph reconstruction changes a seal, the Rexx linker also updates
+uses matching the defining slot's entire previous 80-byte binding. At
+runtime, the VM executor (`rx_graph_task_binding_validate_digest`) verifies the
+supplied 80-byte sealed identity (`RXTB` magic/version, active graph digest,
+callable ID, descriptor digest, and required adapter slot) before execution,
+rejecting stale, malformed, or unresealed placeholder bindings rather than
+falling back to procedure-name dispatch.
+
+Procedure collection follows the live binding into the
+[executor](../../interpreter/rxvmexecutor.c) as well as the explicit calls
+in bytecode. Task work needs the channel decoder, task context factory and
+channel encoder. A bound method can need receiver decoding. Object arguments
+and results can require additional channel conversions. Preserve candidate
+factories when an unqualified lookup would otherwise lose its ambiguity.
+An unused task binding alone does not retain those procedures.
+
+### Release 1 cross-module inlining
+
+In the [Release 1 plan](../release-1-plan.md#expanded-release-1-product-target),
+source compilers handle in-module calls through the shared LLIR v2
+[`llirinline` pass](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir).
+The optimising pure-Rexx assembler uses `llrxi1capsule` to seal eligible
+callees (up to 40 normalized instructions by default) after optimisation.
+`llrxlink` passes selected procedure IDs to `llrxi1splice.splice_cells`
+for cross-module inlining. The selected provider's ordinary callable remains
+available.
+
+After provider selection, the linker checks the `RXI1` magic, build ISA
+digest and site eligibility in O(1). The digest identifies the instruction
+schema. Admission requires a valid assembler-sealed capsule bound to the
+selected callee. Its summary must admit the site's reflection, numeric,
+signal-policy, reference-lifetime, aliasing and module-scope duties.
+An absent, stale or non-`RXI1` capsule, or an ineligible site, leaves the
+ordinary call in place. The linker still validates the RXBIN container and
+its references.
+
+The linker admits eligible sites under a two-tier **160-instruction** per-caller
+growth budget in `O(|sites|)` time — admitting small leaves (`<= 12`
+instructions) in lexical order before medium bodies (`13..40` instructions) so
+setup helpers cannot starve hot-loop leaves — and splices admitted sites in a
+single pass, remapping the capsule's instruction cells, registers, targets and
+pool references. It neither reparses RXAS nor interprets the callee to
+reconstruct its semantics. It then invokes the assembler-owned linear and
+bitset cleanup only on callers changed by the batch. See the
+[assembler's four cleanup steps](RXAS_ASSEMBLER.md#release-1-capsule-production-and-caller-cleanup)
+and the [Release 1 RXI1 inlining contract](../../langtools/doc/rxas-design.md#cross-module-rxi1-inline-capsules-and-batch-splicing).
 
 ## Constant-Pool Rewriting
 
@@ -205,11 +397,17 @@ deployable stripped image, and they may still expose variable names, compound
 names, constants, or live values. Keep the linked image unstripped when TRACE,
 RXDB source stepping, or source-level diagnostics are needed.
 
-Inline-body metadata is different from runtime contract metadata. It is useful
-to libraries consumed by `rxc`, but it is not needed once a final linked image
-has been built. `rxlink` therefore strips `META_INLINE` by default. Use `-i` or
-`PRESERVE INLINE` only for diagnostic/tooling builds that need to inspect the
-inline transport after linking.
+`META_INLINE` carries optional build-time information. Both linkers strip it
+by default (`STRIP INLINE`). Pass `-i` or `PRESERVE INLINE` to keep legacy
+template strings or binary RXI1 seals. The callable name is a string.
+
+The Release 1 pure-Rexx linker applies the same output policy **after** it
+uses eligible capsules. Final images strip `META_INLINE` by default. With
+`-i` or `PRESERVE INLINE`, linked libraries retain the assembler's compact
+binary `RXI1` capsules under `META_INLINE` (tag 16) for downstream links.
+The output metadata refers to the relocated symbol and binary constant.
+Capsule operands reference the seal's own constants and symbolic names.
+Only a later expansion resolves them to the consuming image's pool IDs.
 
 It intentionally does not remove runtime contract metadata such as:
 
@@ -219,9 +417,17 @@ It intentionally does not remove runtime contract metadata such as:
 - `META_IMPLEMENTS`
 - `META_MEMBER`
 - `META_INITIALIZER`
-- sealed `.task1`/`.task2`/`.task3` bindings
+- sealed `.task` (`META_TASK_TARGET`) bindings
 
-That keeps interface/class dispatch and metadata-aware tooling behaviour stable while still removing source text/file path payloads and source-level TRACE value metadata.
+That keeps interface/class dispatch and metadata-aware tooling behaviour stable
+while removing `.srcstep` (`META_SOURCE_STEP`) source-line/file-path records and
+`.traceevent` (`META_TRACE_EVENT`) TRACE value metadata. Note the split across
+`REFLECTION` BIFs: Level B `symbol()` and `value()` inspect retained variable
+metadata (`META_REG`, `META_CONST`, `META_CLEAR`) and continue to work under
+`-s`, whereas `sourceinfo()` requires `.srcstep` (`META_SOURCE_STEP`) to report
+source filenames and line metadata (and module `name` / `description` strings in
+the `RXM8` module directory remain unstripped and can still carry path or module
+names).
 
 ## Control Files
 
@@ -233,15 +439,28 @@ Supported directives are:
 - `OMIT selector`
 - `OUTPUT path`
 - `MAP path`
+- `PROVIDERS path`
 - `STRIP SOURCE`
 - `STRIP INLINE`
 - `PRESERVE INLINE`
+- `NOINLINE`
+- `GC PROCS`
+- `KEEP EXPORT symbol`
 
 ## Testing Guidance
 
+For the Rexx linker, run `ts_llrxlink_opt_rxbvm` for the public job,
+cell witnesses, task binding and module work ladder. Run
+`llrxlink_parity_rxbvm` for unlinked bootstrap, the packed command,
+independent fixture checks and real SDK link recipes. The latter exercises
+both VM implementations when available. It redirects each recipe's output
+to a private directory, then runs consumers against those new libraries.
+
 When changing `rxlink`, keep three layers of coverage in mind:
 
-1. format tests: shared-pool/shared-module record layout
+1. format tests: `RXBIN 008` single six-section container (`cReXx008`) layout,
+   module-directory boundaries, shared constant/metadata storage, and rebuilt
+   semantic graph
 2. behavioural tests: linked images run correctly through product `rxvm`; add
    the concrete `rxbvm`/`rxtvm` dispatch contract only for execution-image or
    dispatch-sensitive changes

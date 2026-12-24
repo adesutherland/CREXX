@@ -136,7 +136,10 @@ static int inline_callable_has_unstructured_entry(ASTNode *node,
 
     if (!node) return 0;
     if (node != callable && inline_node_is_callable_def(node)) return 0;
-    if (node->node_type == LABEL || node->node_type == LEVELC_SIGNAL) return 1;
+    if (node->node_type == LABEL || node->node_type == LEVELC_SIGNAL ||
+        node->node_type == FRAME_LABEL || node->node_type == FRAME_BRANCH ||
+        node->node_type == FRAME_HANDLER_ON ||
+        node->node_type == FRAME_HANDLER_OFF) return 1;
     for (child = node->child; child; child = child->sibling) {
         if (inline_callable_has_unstructured_entry(child, callable)) return 1;
     }
@@ -1043,6 +1046,7 @@ static Scope *inline_find_callsite_instance_scope(ASTNode *call_node) {
             (inline_callable_is_method(association) || association->node_type == FACTORY) &&
             node->scope) {
             ASTNode lookup_node;
+            Scope *scope;
             const char *name;
 
             name = association->node_type == FACTORY ? "\xc2\xa7" "factory" : "\xc2\xa7" "this";
@@ -1050,7 +1054,21 @@ static Scope *inline_find_callsite_instance_scope(ASTNode *call_node) {
             lookup_node.node_string = (char *)name;
             lookup_node.node_string_length = strlen(name);
 
-            if (sym_lrsv(node->scope, &lookup_node)) return node->scope;
+            /* A caller capture can live in a nested DO/IF scope without its
+             * own reserved instance symbol. Keep its explicit callable
+             * association authoritative before considering a generated
+             * callee block further up the AST. Only a scope owned by that
+             * callable (or its inline clone) can supply the instance. */
+            for (scope = node->scope; scope; scope = scope->parent) {
+                ASTNode *defining_node;
+
+                defining_node = scope->defining_node;
+                if (defining_node &&
+                    (defining_node == association ||
+                     defining_node->association == association) &&
+                    sym_lrsv(scope, &lookup_node)) return scope;
+                if (inline_node_is_callable_def(defining_node)) break;
+            }
         }
 
         node = node->parent;
@@ -1265,7 +1283,7 @@ static int inline_link_locator_method_receiver(Context *context,
     link_instr = rxcp_remap_create_assembler_instr(context,
                                                    inline_scope,
                                                    call_node,
-                                                   "linkref",
+                                                   "reflink",
                                                    link_target,
                                                    reference_ref,
                                                    NULL);
@@ -1338,7 +1356,7 @@ static int inline_link_class_attribute_method_receiver(Context *context,
     link_instr = rxcp_remap_create_assembler_instr(context,
                                                    inline_scope,
                                                    receiver,
-                                                   "linkattr1",
+                                                   "attrlink",
                                                    link_target,
                                                    owner_ref,
                                                    attribute_index);
@@ -1899,6 +1917,8 @@ static int inline_prepare_method_receiver_copyback(Context *context,
     return 0;
 }
 
+static int inline_symbol_has_generated_storage_scope(Symbol *symbol);
+
 static int inline_register_ref_actual(Context *context,
                                       ASTNode *instr_list,
                                       Scope *inline_scope,
@@ -1932,6 +1952,34 @@ static int inline_register_ref_actual(Context *context,
     }
 
     state->ref_count++;
+    if (entry->locator.captured_count == 0 &&
+        entry->locator.source_node &&
+        entry->locator.source_node->node_type == VAR_SYMBOL &&
+        !entry->locator.source_node->child &&
+        entry->locator.source_node->symbolNode) {
+        Symbol *actual_sym = entry->locator.source_node->symbolNode->symbol;
+        Symbol *mapped_formal = inline_find_mapped_symbol(state, entry->formal_symbol);
+        if (actual_sym && actual_sym->inline_value_alias &&
+            !actual_sym->inline_borrowed_receiver) {
+            actual_sym = actual_sym->inline_value_alias;
+        }
+        if (actual_sym && actual_sym->symbol_type == VARIABLE_SYMBOL &&
+            actual_sym->type == TP_OBJECT && actual_sym->value_dims == 0 &&
+            !actual_sym->is_ref_arg && !inline_symbol_is_class_attribute(actual_sym) &&
+            (actual_sym->is_this ||
+             (!inline_symbol_has_generated_storage_scope(actual_sym) &&
+              !actual_sym->inline_value_alias))) {
+            size_t si;
+            for (si = 0; si < state->symbol_count; si++) {
+                Symbol *mapped = state->symbol_entries[si].new_symbol;
+                if (mapped && mapped != actual_sym &&
+                    (mapped->inline_value_alias == entry->formal_symbol ||
+                     (mapped_formal && mapped->inline_value_alias == mapped_formal))) {
+                    mapped->inline_value_alias = actual_sym;
+                }
+            }
+        }
+    }
     return 1;
 }
 
@@ -2274,30 +2322,37 @@ static int inline_symbol_has_generated_storage_scope(Symbol *symbol) {
     return 0;
 }
 
-/* C1b-R1 is deliberately a shape proof, not a no-write heuristic.  A guard
- * predicate may read one indexed Boolean receiver attribute, but only when it
- * is the condition of a top-level IF whose body is an immediate scalar
- * Boolean return.  The clone builder detaches each accepted predicate into a
- * statement-complete scalar snapshot before permitting direct receiver
- * storage. */
-static int inline_receiver_guard_boolean_return(ASTNode *node) {
+/* C1b-R1 / LB-COPY-01 shape proof for multi-return read-only §this sharing.
+ * A guard predicate may read at most one non-reference scalar or 1D scalar-array
+ * receiver attribute when it is the condition of a top-level IF whose body is
+ * an immediate scalar return.  The clone builder detaches each guard condition
+ * into a statement-complete scalar snapshot before the branch so no receiver
+ * link remains live across any early LEAVE_WITH exit. */
+static int inline_type_is_detached_guard_scalar(ValueType type) {
+    return type == TP_BOOLEAN || type == TP_INTEGER || type == TP_FLOAT ||
+           type == TP_DECIMAL || type == TP_STRING;
+}
+
+static int inline_receiver_guard_condition_walk(ASTNode *node,
+                                                size_t *attribute_reads);
+
+static int inline_receiver_guard_scalar_return(ASTNode *node) {
     ASTNode *value;
-    int integer_value;
+    size_t return_attr_reads = 0;
 
     if (!node || node->node_type != RETURN || node->sibling ||
-        node->value_type != TP_BOOLEAN || node->value_dims != 0) {
+        !inline_type_is_detached_guard_scalar(node->value_type) ||
+        node->value_dims != 0) {
         return 0;
     }
 
     value = node->child;
-    if (!value || value->sibling ||
-        (value->node_type != INTEGER && value->node_type != CONSTANT) ||
-        (value->value_type != TP_BOOLEAN && value->value_type != TP_INTEGER) ||
-        value->value_dims != 0) {
+    if (!value || value->sibling || value->value_dims != 0 ||
+        !inline_type_is_detached_guard_scalar(value->value_type)) {
         return 0;
     }
-    integer_value = node_to_integer(value);
-    return integer_value == 0 || integer_value == 1;
+    return inline_receiver_guard_condition_walk(value, &return_attr_reads) &&
+           return_attr_reads <= 1;
 }
 
 static int inline_receiver_guard_condition_walk(ASTNode *node,
@@ -2345,13 +2400,18 @@ static int inline_receiver_guard_condition_walk(ASTNode *node,
 
         if (node->node_type != VAR_SYMBOL ||
             !node->symbolNode->readUsage || node->symbolNode->writeUsage ||
-            node->value_type != TP_BOOLEAN || node->value_dims != 0 ||
-            symbol->type != TP_BOOLEAN || symbol->value_dims != 1) {
+            !inline_type_is_detached_guard_scalar(node->value_type) || node->value_dims != 0 ||
+            !inline_type_is_detached_guard_scalar(symbol->type) ||
+            (symbol->value_dims != 0 && symbol->value_dims != 1)) {
             return 0;
         }
-        index = node->child;
-        if (!index || index->sibling || index->value_dims != 0 ||
-            index->value_type != TP_INTEGER) {
+        if (symbol->value_dims == 1) {
+            index = node->child;
+            if (!index || index->sibling || index->value_dims != 0 ||
+                index->value_type != TP_INTEGER) {
+                return 0;
+            }
+        } else if (node->child) {
             return 0;
         }
         (*attribute_reads)++;
@@ -2373,13 +2433,13 @@ static int inline_receiver_guard_if_shape(ASTNode *node) {
     then_statement = condition ? condition->sibling : NULL;
     if (!condition || !then_statement || then_statement->sibling ||
         condition->value_type != TP_BOOLEAN || condition->value_dims != 0 ||
-        !inline_receiver_guard_boolean_return(then_statement)) {
+        !inline_receiver_guard_scalar_return(then_statement)) {
         return 0;
     }
 
     attribute_reads = 0;
     return inline_receiver_guard_condition_walk(condition, &attribute_reads) &&
-           attribute_reads == 1;
+           attribute_reads <= 1;
 }
 
 static int inline_receiver_guard_args_are_scalar_values(ASTNode *proc_def) {
@@ -2412,7 +2472,9 @@ static int inline_subtree_contains_local_signal(ASTNode *node,
     if (!node) return 0;
     if (node != root_callable && inline_node_is_callable_def(node)) return 0;
     if (node->node_type == SIGNAL_BLOCK || node->node_type == SIGNAL_HANDLER ||
-        node->node_type == LEVELC_SIGNAL) {
+        node->node_type == LEVELC_SIGNAL ||
+        node->node_type == FRAME_HANDLER_ON ||
+        node->node_type == FRAME_HANDLER_OFF) {
         return 1;
     }
     for (child = node->child; child; child = child->sibling) {
@@ -2429,7 +2491,8 @@ static int inline_receiver_guard_template_shape(ASTNode *proc_def,
 
     if (guard_count_out) *guard_count_out = 0;
     if (!proc_def || !inline_callable_is_method(proc_def) ||
-        proc_def->value_type != TP_BOOLEAN || proc_def->value_dims != 0 ||
+        !inline_type_is_detached_guard_scalar(proc_def->value_type) ||
+        proc_def->value_dims != 0 ||
         !inline_receiver_guard_args_are_scalar_values(proc_def)) {
         return 0;
     }
@@ -2444,7 +2507,7 @@ static int inline_receiver_guard_template_shape(ASTNode *proc_def,
         guard_count++;
         statement = statement->sibling;
     }
-    if (guard_count == 0 || !inline_receiver_guard_boolean_return(statement)) return 0;
+    if (guard_count == 0 || !inline_receiver_guard_scalar_return(statement)) return 0;
 
     if (guard_count_out) *guard_count_out = guard_count;
     return 1;
@@ -2461,8 +2524,9 @@ static int inline_method_receiver_has_detached_guard_shape(
 
     if (guard_count_out) *guard_count_out = 0;
     if (!proc_def || !call_node || !summary ||
-        proc_def->value_type != TP_BOOLEAN || proc_def->value_dims != 0 ||
-        summary->result_type != TP_BOOLEAN || summary->result_dims != 0 ||
+        !inline_type_is_detached_guard_scalar(proc_def->value_type) ||
+        proc_def->value_dims != 0 ||
+        summary->result_type != proc_def->value_type || summary->result_dims != 0 ||
         !(summary->result_flags & RXCP_INLINE_RESULT_MULTIPLE) ||
         !(summary->result_flags & RXCP_INLINE_RESULT_EXACT_SCALAR) ||
         (summary->result_flags & (RXCP_INLINE_RESULT_FALLTHROUGH |
@@ -2780,7 +2844,7 @@ static int inline_append_method_receiver_initialized_assert(Context *context,
     assert_instr = rxcp_remap_create_assembler_instr(context,
                                                       inline_scope,
                                                       proc_def,
-                                                      "assertinitialized",
+                                                      "checkinit",
                                                       receiver_ref,
                                                       NULL,
                                                       NULL);
@@ -2796,6 +2860,8 @@ static int inline_initialise_factory_instance(Context *context,
                                               InlineCloneState *clone_state) {
     Symbol *factory_symbol;
     ASTNode *class_node;
+    ASTNode *null_target;
+    ASTNode *null_instr;
     ASTNode *factory_target;
     ASTNode *attrs_count;
     ASTNode *setattrs_instr;
@@ -2809,6 +2875,26 @@ static int inline_initialise_factory_instance(Context *context,
 
     factory_symbol = inline_find_instance_symbol(proc_def, clone_state);
     if (!factory_symbol) return 0;
+
+    /* Actuals that read the caller's receiver have already been captured.
+       Clear only the new factory receiver before allocating its attributes. */
+    null_target = rxcp_remap_create_symbol_node(context,
+                                              inline_scope,
+                                              proc_def,
+                                              factory_symbol,
+                                              VAR_TARGET,
+                                              0,
+                                              1);
+    if (!null_target) return 0;
+    null_instr = rxcp_remap_create_assembler_instr(context,
+                                                  inline_scope,
+                                                  proc_def,
+                                                  "null",
+                                                  null_target,
+                                                  NULL,
+                                                  NULL);
+    if (!null_instr) return 0;
+    add_ast(instr_list, null_instr);
 
     factory_target = rxcp_remap_create_symbol_node(context,
                                                inline_scope,
@@ -2856,7 +2942,7 @@ static int inline_initialise_factory_instance(Context *context,
     setobjtype_instr = rxcp_remap_create_assembler_instr(context,
                                                      inline_scope,
                                                      proc_def,
-                                                     "setobjtype",
+                                                     "objtype",
                                                      setobjtype_target,
                                                      class_name_node,
                                                      NULL);
@@ -3247,7 +3333,8 @@ static int inline_bind_call_arguments_impl(Context *context,
 
         if (inline_node_is_plain_object(formal_target) &&
             param_arg->is_const_arg &&
-            !inline_is_missing_actual(actual_arg)) {
+            !inline_is_missing_actual(actual_arg) &&
+            inline_is_supported_ref_actual(actual_arg)) {
             if (!inline_register_ref_actual(context, instr_list, inline_scope, formal_target, actual_arg, clone_state)) {
                 INLINE_BIND_RETURN(0);
             }
@@ -3257,6 +3344,9 @@ static int inline_bind_call_arguments_impl(Context *context,
             continue;
         }
 
+        /* Computed read-only object actuals own a value rather than a caller
+         * locator. The ordinary assignment below evaluates them once and
+         * keeps their formal storage alive through the cloned inline body. */
         if (inline_readonly_value_formal_can_share_actual(param_arg,
                                                           formal_target,
                                                           actual_arg,

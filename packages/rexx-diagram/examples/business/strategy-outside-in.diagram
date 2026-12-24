@@ -1,0 +1,17 @@
+diagram 1 strategy
+// Purpose: Decide how to investigate reserved books that go uncollected.
+// Audience: Library branch managers
+// Question: What do staff observe?
+// Question: What might explain it?
+// Question: What would test the opening hours explanation?
+template outside-in
+title Why do reserved books go uncollected?
+item hours observation Readers arrive after closing
+item hours hypothesis Desk hours may rule out collection for people who work full time
+item hours test Compare work hours and desk hours in a reader survey
+item hours action Trial evening collection
+
+item notices observation Readers miss the collection date
+item notices hypothesis Notices may arrive late
+item notices test Check delivery times against the deadline
+item notices action Trial text alerts

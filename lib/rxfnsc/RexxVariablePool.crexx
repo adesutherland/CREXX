@@ -24,9 +24,13 @@
 
 options levelb comments_dash numeric_classic
 namespace rexxpool expose RexxVariablePool
+import rexxclassicunicodeproperties
 import rexxvalue
 import rexxstem
 import rexxclassicstate
+import rexxclassicconfig
+import rexxclassicdatatype
+import rexxclassiccharacterscan
 import rxfnsb
 import data
 -- import data_StringHashMap
@@ -39,14 +43,48 @@ rexxpool_constants: procedure expose RVP_BINDING_DROPPED RVP_BINDING_VALUE RVP_B
   constant RVP_BINDING_ALIAS_STEM = 4
   return
 
+/** Walk validated words in a captured Classic indirect variable list. */
+RexxVariableListCursor: class
+  source = .string
+  blanks = .string
+  config_ref = reference .RexxClassicConfig
+  position = .int
+
+  *: factory
+    arg list = .string, config = reference .RexxClassicConfig
+    source = list
+    config_ref = config
+    current = dereference config_ref
+    blanks = current.textOtherBlanks()
+    position = 0
+    return
+
+  nextName: method = .string
+    current = dereference config_ref
+    do while position < length(source)
+      word_start = rexxclassic_find_text_nonblank(source, position, blanks)
+      if word_start < 0 then do
+        position = length(source)
+        leave
+      end
+      word_end = rexxclassic_find_text_blank(source, word_start, blanks)
+      if word_end < 0 then word_end = length(source)
+      name = substr(source, word_start + 1, word_end - word_start)
+      position = word_end
+      if rexxclassic_datatype_symbol_kind(.RexxValue(name), current) = 1 then return name
+    end
+    return ""
+
 RexxPoolAlias: class
   parent_ref = reference .RexxVariablePool
   parent_name = .string
+  exact_compound = .boolean
 
   *: factory
-    arg parent = reference .RexxVariablePool, name = .string
+    arg parent = reference .RexxVariablePool, name = .string, compound = 0
     parent_ref = parent
     parent_name = name
+    exact_compound = compound
     return
 
   parent: method = .RexxVariablePool
@@ -58,15 +96,21 @@ RexxPoolAlias: class
 
   isDropped: method = .boolean
     pool = dereference parent_ref
+    if exact_compound then return \pool.resolvedHasValue(parent_name)
     return pool.isDropped(parent_name)
 
   value: method = .RexxValue
     pool = dereference parent_ref
+    if exact_compound then return pool.resolvedValue(parent_name)
     return pool.value(parent_name)
 
   setValue: method = .void
     arg item = .RexxValue
     pool = dereference parent_ref
+    if exact_compound then do
+      call pool.resolvedSetValue(parent_name, item)
+      return
+    end
     call pool.setValue(parent_name, item)
     return
 
@@ -88,6 +132,10 @@ RexxPoolAlias: class
 
   drop: method = .void
     pool = dereference parent_ref
+    if exact_compound then do
+      call pool.resolvedDrop(parent_name)
+      return
+    end
     call pool.drop(parent_name)
     return
 
@@ -97,19 +145,54 @@ RexxVariablePool: class
   values = .RexxValue[]
   stems = .RexxStem[]
   aliases = .RexxPoolAlias[]
+  compound_alias_slots = .StringHashMap
+  compound_aliases = .RexxPoolAlias[]
+  compound_alias_count = .int
   next_slot = .int
   address_state = .RexxAddressState
   trace_state = .RexxTraceState
   date_time_state = .RexxDateTimeState
   date_time_ready = .boolean
+  unicode_names_enabled = .boolean
 
   *: factory
+    arg unicode_names = 0
+    unicode_names_enabled = unicode_names <> 0
     slots = .StringHashMap()
+    compound_alias_slots = .StringHashMap()
+    compound_alias_count = 0
     next_slot = 0
     address_state = .RexxAddressState()
     trace_state = .RexxTraceState()
     date_time_state = .RexxDateTimeState()
     date_time_ready = 0
+    next_slot = 1
+    ignored = slots.put(".RC", "1")
+    kinds[1] = RVP_BINDING_VALUE
+    values[1] = .RexxValue("0")
+    next_slot = 2
+    ignored = slots.put(".RS", "2")
+    kinds[2] = RVP_BINDING_VALUE
+    values[2] = .RexxValue("0")
+    return
+
+  /** Reserved program state stays visible through PROCEDURE's private pool. */
+  inheritCommandStatus: method = .void
+    arg parent = reference .RexxVariablePool
+    current = dereference parent
+    unicode_names_enabled = current.unicodeNames()
+    call exposeValue(".RC", parent, ".RC")
+    call exposeValue(".RS", parent, ".RS")
+    call exposeValue(".MN", parent, ".MN")
+    call exposeValue(".SIGL", parent, ".SIGL")
+    call exposeValue(".RESULT", parent, ".RESULT")
+    return
+
+  /** Record the causing clause in ordinary and reserved SIGNAL state. */
+  setSignalLine: method = .void
+    arg clause_line = .int
+    call setSymbolValue("SIGL", .RexxValue.fromInt(clause_line))
+    call setSymbolValue(".SIGL", .RexxValue.fromInt(clause_line))
     return
 
   setAddressEnvironment: method = .void
@@ -121,6 +204,15 @@ RexxVariablePool: class
 
   addressEnvironment: method = .string
     return address_state.environment()
+
+  addressState: method = .RexxAddressState
+    return address_state
+
+  swapAddressEnvironment: method = .void
+    state = .RexxAddressState
+    assembler link state, address_state
+    call state.swapEnvironment()
+    return
 
   setAddressConnection: method = .void
     arg option = .string, position = .string, type = .string, resource = .string
@@ -148,10 +240,9 @@ RexxVariablePool: class
   inheritAddressState: method = .void
     arg parent = reference .RexxVariablePool
     parent_pool = dereference parent
-    call setAddressEnvironment(parent_pool.addressEnvironment())
-    call setAddressConnection("I", parent_pool.addressPosition("I"), parent_pool.addressType("I"), parent_pool.addressResource("I"))
-    call setAddressConnection("O", parent_pool.addressPosition("O"), parent_pool.addressType("O"), parent_pool.addressResource("O"))
-    call setAddressConnection("E", parent_pool.addressPosition("E"), parent_pool.addressType("E"), parent_pool.addressResource("E"))
+    state = .RexxAddressState
+    assembler link state, address_state
+    call state.copyFrom(parent_pool.addressState())
     return
 
   /** Return the current activation's Classic TRACE setting. */
@@ -159,12 +250,11 @@ RexxVariablePool: class
     return trace_state.current()
 
   /** Apply one validated Classic TRACE BIF option to this activation. */
-  setTraceOption: method = .void
+  setTraceOption: method = .boolean
     arg option = .string
     state = .RexxTraceState
     assembler link state, trace_state
-    call state.apply(option)
-    return
+    return state.apply(option)
 
   /** Copy Classic TRACE state when creating a child activation pool. */
   inheritTraceState: method = .void
@@ -225,7 +315,16 @@ RexxVariablePool: class
 
   normalizeName: method = .string
     arg name = .string
-    return upper(strip(name))
+    if \unicode_names_enabled then return upper(strip(name))
+    return rexxclassic_unicode_upper(strip(name))
+
+  unicodeNames: method = .boolean
+    return unicode_names_enabled
+
+  setUnicodeNames: method = .void
+    arg enabled = .boolean
+    unicode_names_enabled = enabled
+    return
 
   normalizeStemName: method = .string
     arg name = .string
@@ -242,6 +341,30 @@ RexxVariablePool: class
     next_slot = next_slot + 1
     rc = slots.put(normalized, next_slot as .string)
     return next_slot
+
+  /** Look up one already expanded, case-preserved compound alias. */
+  hasCompoundAlias: method = .boolean
+    arg resolved = .string
+    return compound_alias_slots.containsKey(resolved)
+
+  compoundAlias: method = .RexxPoolAlias
+    arg resolved = .string
+    slot = compound_alias_slots.get(resolved) as .int
+    return compound_aliases[slot]
+
+  /** Apply a whole-stem assignment or DROP to its exposed tails. */
+  updateExposedStemTails: method = .void
+    arg stem_name = .string, item = .RexxValue, is_drop = .boolean
+    keys = compound_alias_slots.keyArray()
+    do i = 1 to compound_alias_count
+      resolved = keys[i]
+      if left(resolved, length(stem_name)) == stem_name then do
+        alias = compoundAlias(resolved)
+        if is_drop then call alias.drop()
+        else call alias.setValue(item)
+      end
+    end
+    return
 
   hasBinding: method = .boolean
     arg name = .string
@@ -295,7 +418,6 @@ RexxVariablePool: class
       end
     end
 
-    derived_tail = upper(derived_tail)
     return stem_name || derived_tail
 
   /**
@@ -310,8 +432,13 @@ RexxVariablePool: class
    */
   symbolValue: method = .RexxValue
     arg name = .string
+    return resolvedValue(resolveSymbolName(name))
+
+  /** Read a name whose compound tail has already been substituted. */
+  resolvedValue: method = .RexxValue
+    arg resolved = .string
     item_stem = .RexxStem
-    resolved = resolveSymbolName(name)
+    alias = .RexxPoolAlias
     resolved_length = length(resolved)
     stem_end = pos(".", resolved)
 
@@ -335,6 +462,11 @@ RexxVariablePool: class
       return .RexxValue(resolved)
     end
 
+    if hasCompoundAlias(resolved) then do
+      alias = compoundAlias(resolved)
+      return alias.value()
+    end
+
     if hasBinding(resolved) then do
       slot = .int
       slot = slotFor(resolved)
@@ -352,21 +484,51 @@ RexxVariablePool: class
       item_stem = stems[slot]
     end
     else if kinds[slot] = RVP_BINDING_ALIAS_STEM then do
-      alias = .rexxpoolalias
       alias = aliases[slot]
       item_stem = alias.stem()
     end
     else return .RexxValue(resolved)
 
     if item_stem.containsTail(derived_tail) then return item_stem.value(derived_tail)
+    if item_stem.isDroppedTail(derived_tail) then return .RexxValue(resolved)
     if item_stem.hasDefault() then return item_stem.defaultValue()
     return .RexxValue(resolved)
 
   /** Assign one Classic scalar, stem default, or expanded compound name. */
   setSymbolValue: method = .void
     arg name = .string, item = .RexxValue
+    call resolvedSetValue(resolveSymbolName(name), item)
+    return
+
+  /**
+   * Apply one ordinary Classic CALL result to both visible result names.
+   * A bare RETURN or other value-less completion removes any prior values.
+   * Condition-handler calls skip this method because their result is ignored.
+   * @param present whether the invoked routine returned a value
+   * @param item the returned Unicode scalar, including an explicit empty value
+   */
+  applyCallResult: method = .void
+    arg present = .boolean, item = .RexxValue
+    if present then do
+      call setSymbolValue("RESULT", item)
+      call setSymbolValue(".RESULT", item)
+    end
+    else do
+      call dropSymbol("RESULT")
+      call dropSymbol(".RESULT")
+    end
+    return
+
+  /** Set the visible SIGL from a source line retained by delayed CALL. */
+  setCallTrapSigl: method = .void
+    arg line = .int
+    call setSymbolValue("SIGL", .RexxValue.fromInt(line))
+    return
+
+  /** Assign a name whose compound tail has already been substituted. */
+  resolvedSetValue: method = .void
+    arg resolved = .string, item = .RexxValue
     item_stem = .RexxStem
-    resolved = resolveSymbolName(name)
     resolved_length = length(resolved)
     stem_end = pos(".", resolved)
     if stem_end = 0 | stem_end = 1 then do
@@ -377,6 +539,7 @@ RexxVariablePool: class
       item_stem = stem(resolved)
       call item_stem.setDefault(item)
       call setStem(resolved, item_stem)
+      call updateExposedStemTails(resolved, item, 0)
       return
     end
     stem_name = substr(resolved, 1, stem_end)
@@ -392,12 +555,21 @@ RexxVariablePool: class
    */
   symbolHasValue: method = .boolean
     arg name = .string
+    return resolvedHasValue(resolveSymbolName(name))
+
+  /** Test a name whose compound tail has already been substituted. */
+  resolvedHasValue: method = .boolean
+    arg resolved = .string
     item_stem = .RexxStem
-    resolved = resolveSymbolName(name)
+    alias = .RexxPoolAlias
     resolved_length = length(resolved)
     stem_end = pos(".", resolved)
 
     if stem_end = 0 | stem_end = 1 | stem_end = resolved_length then return hasBinding(resolved)
+    if hasCompoundAlias(resolved) then do
+      alias = compoundAlias(resolved)
+      return \alias.isDropped()
+    end
     if hasBinding(resolved) then return 1
 
     stem_name = substr(resolved, 1, stem_end)
@@ -411,6 +583,7 @@ RexxVariablePool: class
       item_stem = alias.stem()
     end
     else return 0
+    if item_stem.isDroppedTail(derived_tail) then return 0
     return item_stem.containsTail(derived_tail) | item_stem.hasDefault()
 
   bindingKind: method = .int
@@ -501,9 +674,38 @@ RexxVariablePool: class
     item_stem = stem(name)
     return item_stem.value(tail)
 
+  /** Read a Classic compound tail without creating an unset binding. */
+  stemSymbolValue: method = .RexxValue
+    arg name = .string, tail = .string
+    normalized = normalizeStemName(name)
+    alias = .RexxPoolAlias
+    if hasCompoundAlias(normalized || tail) then do
+      alias = compoundAlias(normalized || tail)
+      return alias.value()
+    end
+    item_stem = .RexxStem
+    if \hasBinding(normalized) then return .RexxValue(normalized || tail)
+    slot = slotFor(normalized)
+    if kinds[slot] = RVP_BINDING_STEM then item_stem = stems[slot]
+    else if kinds[slot] = RVP_BINDING_ALIAS_STEM then do
+      alias = aliases[slot]
+      item_stem = alias.stem()
+    end
+    else return .RexxValue(normalized || tail)
+    if item_stem.containsTail(tail) then return item_stem.value(tail)
+    if item_stem.isDroppedTail(tail) then return .RexxValue(normalized || tail)
+    if item_stem.hasDefault() then return item_stem.defaultValue()
+    return .RexxValue(normalized || tail)
+
   setStemValue: method = .void
     arg name = .string, tail = .string, item = .RexxValue
     normalized = normalizeStemName(name)
+    alias = .RexxPoolAlias
+    if hasCompoundAlias(normalized || tail) then do
+      alias = compoundAlias(normalized || tail)
+      call alias.setValue(item)
+      return
+    end
     slot = .int
     item_stem = .RexxStem()
     if slots.containsKey(normalized) then do
@@ -564,6 +766,44 @@ RexxVariablePool: class
     aliases[slot] = .RexxPoolAlias(parent, parent_name)
     return
 
+  /** Expose one validated Classic symbol at its source-list position. */
+  exposeSymbol: method = .void
+    arg name = .string, parent = reference .RexxVariablePool
+    resolved = resolveSymbolName(name)
+    stem_end = pos(".", resolved)
+    slot = .int
+    if stem_end = 0 | stem_end = 1 then do
+      call exposeValue(resolved, parent, resolved)
+      return
+    end
+    if stem_end = length(resolved) then do
+      call exposeStem(resolved, parent, resolved)
+      return
+    end
+    if compound_alias_slots.containsKey(resolved) then do
+      slot = compound_alias_slots.get(resolved) as .int
+    end
+    else do
+      compound_alias_count = compound_alias_count + 1
+      slot = compound_alias_count
+      rc = compound_alias_slots.put(resolved, slot as .string)
+    end
+    compound_aliases[slot] = .RexxPoolAlias(parent, resolved, 1)
+    return
+
+  /** Expose an indirect list reference, then its validated words in order. */
+  exposeIndirect: method = .void
+    arg name = .string, parent = reference .RexxVariablePool, config_ref = reference .RexxClassicConfig
+    call exposeSymbol(name, parent)
+    list = symbolValue(name).asString()
+    cursor = .RexxVariableListCursor(list, config_ref)
+    do forever
+      word = cursor.nextName()
+      if word = "" then leave
+      call exposeSymbol(word, parent)
+    end
+    return
+
   drop: method = .void
     arg name = .string
     normalized = normalizeName(name)
@@ -586,6 +826,82 @@ RexxVariablePool: class
     arg name = .string
     normalized = normalizeStemName(name)
     call drop(normalized)
+    call updateExposedStemTails(normalized, .RexxValue(""), 1)
+    return
+
+  /** Drop one case-preserved compound tail through a local or exposed stem. */
+  dropStemTail: method = .void
+    arg name = .string, tail = .string
+    normalized = normalizeStemName(name)
+    if hasCompoundAlias(normalized || tail) then do
+      alias = compoundAlias(normalized || tail)
+      call alias.drop()
+      return
+    end
+    item_stem = .RexxStem
+    alias = .RexxPoolAlias
+    if \hasBinding(normalized) then return
+    slot = slotFor(normalized)
+    if kinds[slot] = RVP_BINDING_STEM then item_stem = stems[slot]
+    else if kinds[slot] = RVP_BINDING_ALIAS_STEM then do
+      alias = aliases[slot]
+      item_stem = alias.stem()
+    end
+    else return
+    call item_stem.dropTail(tail)
+    if kinds[slot] = RVP_BINDING_STEM then stems[slot] = item_stem
+    else call alias.setStem(item_stem)
+    return
+
+  /**
+   * Drop one validated Classic variable symbol through the visible pool.
+   *
+   * Compound tail substitution happens before choosing the binding to drop.
+   * A stem name drops its default and all tails; a compound name drops only
+   * its expanded, case-preserved tail. Exposed aliases are handled by the
+   * existing pool drop operations.
+   *
+   * @param name validated Classic variable-symbol spelling
+   */
+  dropSymbol: method = .void
+    arg name = .string
+    call resolvedDrop(resolveSymbolName(name))
+    return
+
+  /** Drop a name whose compound tail has already been substituted. */
+  resolvedDrop: method = .void
+    arg resolved = .string
+    stem_end = pos(".", resolved)
+    if stem_end = 0 | stem_end = 1 then do
+      call drop(resolved)
+      return
+    end
+    if stem_end = length(resolved) then do
+      call dropStem(resolved)
+      return
+    end
+    call dropStemTail(substr(resolved, 1, stem_end), substr(resolved, stem_end + 1))
+    return
+
+  /**
+   * Interpret one captured indirect DROP subsidiary list in source order.
+   *
+   * Words use the activation's Unicode blanks and configured extra blanks.
+   * Each word is checked with the same Classic configuration's symbol
+   * classifier. Regina ignores invalid words and continues with subsequent
+   * valid names.
+   *
+   * @param list captured value of the parenthesized variable reference
+   * @param config_ref reference to the current Classic activation configuration
+   */
+  dropIndirectList: method = .void
+    arg list = .string, config_ref = reference .RexxClassicConfig
+    cursor = .RexxVariableListCursor(list, config_ref)
+    do forever
+      name = cursor.nextName()
+      if name = "" then leave
+      call dropSymbol(name)
+    end
     return
 
   isDropped: method = .boolean
@@ -598,6 +914,64 @@ RexxVariablePool: class
       return alias.isDropped()
     end
     return kinds[slot] = RVP_BINDING_DROPPED
+
+  /**
+   * Snapshot visible assigned names in insertion order. Stem defaults and
+   * concrete tails are separate entries; exposed aliases use this pool's
+   * visible name and the existing shared alias/value owners. Dropped and
+   * implicit names are omitted. A consumer may recheck values after mutation.
+   */
+  visibleNames: method = .string[]
+    result = .string[]
+    index = .int
+    name = .string
+    ignored = .int
+    seen = .StringHashMap()
+    keys = slots.keyArray()
+    count = 0
+    item_stem = .RexxStem
+    alias = .RexxPoolAlias
+    do index = 1 to keys[0]
+      name = keys[index]
+      slot = slotFor(name)
+      kind = kinds[slot]
+      if kind = RVP_BINDING_STEM | kind = RVP_BINDING_ALIAS_STEM then do
+        if kind = RVP_BINDING_STEM then item_stem = stems[slot]
+        else do
+          alias = aliases[slot]
+          item_stem = alias.stem()
+        end
+        if item_stem.hasDefault() then do
+          count = count + 1
+          result[count] = name
+          ignored = seen.put(name,"1")
+        end
+        tails = item_stem.tailNames()
+        do tail_index = 1 to tails[0]
+          resolved = name || tails[tail_index]
+          if resolvedHasValue(resolved) & \seen.containsKey(resolved) then do
+            count = count + 1
+            result[count] = resolved
+            ignored = seen.put(resolved,"1")
+          end
+        end
+      end
+      else if resolvedHasValue(name) & \seen.containsKey(name) then do
+        count = count + 1
+        result[count] = name
+        ignored = seen.put(name,"1")
+      end
+    end
+    keys = compound_alias_slots.keyArray()
+    do index = 1 to keys[0]
+      name = keys[index]
+      if resolvedHasValue(name) & \seen.containsKey(name) then do
+        count = count + 1
+        result[count] = name
+        ignored = seen.put(name,"1")
+      end
+    end
+    return result
 
   free: method = .int
     return slots.free()

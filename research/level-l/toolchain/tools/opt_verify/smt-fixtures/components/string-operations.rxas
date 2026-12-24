@@ -1,0 +1,8 @@
+* CONCAT joins directly, SCONCAT inserts a blank, and STRLEN counts code points.
+load r1,"é"
+load r2,"x"
+scopy r0,r1
+concat r0,r0,r2
+sconcat r0,r0,r2
+strlen r3,r0
+ret

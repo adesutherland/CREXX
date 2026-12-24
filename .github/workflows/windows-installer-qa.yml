@@ -13,7 +13,6 @@ jobs:
   installer:
     name: Installer QA from retained Windows payload
     runs-on: windows-2025
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - name: Select the latest develop build payload

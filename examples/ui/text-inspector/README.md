@@ -1,4 +1,4 @@
-# Text Inspector: one feature, three hosts
+# Text Inspector: one feature, desktop, terminal and browser hosts
 
 Text Inspector is a **Level G** worked example. It counts physical text records,
 whitespace-delimited words and Unicode scalar values excluding line terminators.
@@ -33,6 +33,11 @@ macro. The three launcher files differ only in driver namespace/class.
 RXPP emits one source per invocation and retains source maps to the authored
 `.rxpp`. Stable view IDs and `root`/`below`/`right` layout are the builder
 seam; this is not yet a rich or responsive widget system.
+
+The browser uses a direct handwritten launcher with the same session factory.
+It runs unchanged in a local cREXX Wasm Worker or a hosted native process. Its
+form profile has no confirm dialog, so Clear follows the feature's existing
+capability fallback. See the [browser route guide](../../../web/ui/README.md).
 
 ## Build and run
 
@@ -88,6 +93,7 @@ cmake-build-ui-v0-gtk/bin/rxvm \
   cmake-build-ui-v0-gtk/bin/rx_ui_gtk_native \
   cmake-build-ui-v0-gtk/examples/ui/text-inspector/text_inspector \
   cmake-build-ui-v0-gtk/bin/ui_gtk \
+  cmake-build-ui-v0-gtk/bin/ui_scene \
   cmake-build-ui-v0-gtk/bin/ui_local_resources \
   cmake-build-ui-v0-gtk/bin/ui_contract \
   cmake-build-ui-v0-gtk/bin/ui_catalog \
@@ -99,6 +105,63 @@ Click Open, select a file, then Open/Cancel. Clear uses an explicit OK/Cancel
 dialog. Quit and the window close control go through the same vetoable intent.
 GTK uses its native loop and non-blocking dialog responses. Its idle mailbox
 enters cREXX through synchronous RXPA; callbacks never outlive the native run.
+
+The same GTK launch can be performed through the graph builder after the GTK
+CMake artifacts exist:
+
+```powershell
+.\cmake-build-release\bin\rxbuild.exe `
+  examples\ui\text-inspector\text_inspector_gtk.graph.build `
+  --verbose
+```
+
+The graph plan compiles the generated GTK launcher into its own
+`.crexx-build/ui-graph/text_inspector_gtk.rxbin` output and uses
+`RUNTIME_ARGUMENT` for the GTK provider and UI modules. CMake remains
+responsible for RXPP generation, the shared UI modules, and the native GTK
+plugin.
+
+### Scripted GUI handler
+
+[The generated source](text_inspector_gui_macro.rxpp) declares a bounded layout
+over the existing Text Inspector feature:
+
+```rexx
+##DALIAS DEFINE-GUI HANDLER UI_GUI
+DEFINE-GUI TextInspector
+  LABEL path
+  ROW
+    BUTTON open ACTION document.open EVENT document.open.requested SHORTCUT o
+    BUTTON open_again ACTION document.open EVENT document.open.requested SHORTCUT o
+  END ROW
+  BIND open_again open
+END DEFINE-GUI
+```
+
+The application supplies `make_gui_delegate(caps)`, which returns its ordinary
+`.uicomponent`. The generated controller forwards each event once and builds
+its view from the delegate's current view. There is no separate value store or
+Text Inspector callback in the macro. Two buttons may share one registered
+command. The current grammar accepts ROW, LABEL, LINE, STATUSBAR, TEXT,
+CHECKBOX, PROGRESS, BUTTON, SCENE, BIND and bounded ON declarations. Unknown
+controls, malformed declarations, duplicate IDs, conflicting commands and
+invalid references stop RXPP with the authored file and line. An ISPF form
+dialect can generate these declarations as an application adapter.
+
+CMake builds the generated module and GTK/ANSI launchers:
+
+```sh
+cmake --build cmake-build-ui --target text_inspector_gui_macro_tests \
+  text_inspector_gui_macro_gtk_artifact text_inspector_gui_macro_ansi_artifact
+ctest --test-dir cmake-build-ui -R '^text_inspector_gui_macro_' --output-on-failure
+```
+
+The generated-controller test checks current values and one command route.
+The GTK callback test and ANSI real-PTY test use the same generated session.
+`CheckGuiMacro.cmake` checks invalid declarations, authored locations and
+stable regeneration. The [graph recipe](text_inspector_gtk.graph.build) also
+contains authored GUI launcher and probe inputs; its Windows build/run route
+needs its own platform qualification.
 
 ## QA and extension
 

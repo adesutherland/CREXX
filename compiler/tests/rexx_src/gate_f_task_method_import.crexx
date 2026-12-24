@@ -10,21 +10,21 @@ main: procedure = .int
   implicit_answer = named_worker.result(2)
   if implicit_answer.answer() <> 42 then return 9
   pool = .taskpool.local(1, 2)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   answer = do parallel using scope
     leave with worker.increment(2)
   end
   if answer <> 42 then return 1
-  result_scope = .taskscope.collectall(pool, 60000)
+  result_scope = .taskscope.collectall(pool, -1)
   object_answer = do parallel using result_scope
     leave with worker.result(2)
   end
-  input_scope = .taskscope.collectall(pool, 60000)
+  input_scope = .taskscope.collectall(pool, -1)
   input_answer = do parallel using input_scope
     leave with worker.add(.inputbox(2))
   end
   input_value = .inputbox(2).to_channel()
-  channel_scope = .taskscope.collectall(pool, 60000)
+  channel_scope = .taskscope.collectall(pool, -1)
   channel_answer = do parallel using channel_scope
     leave with worker.inspect(input_value)
   end
@@ -34,19 +34,19 @@ main: procedure = .int
   if channel_answer <> 42 then return 4
 
   process_pool = .taskpool.process(1, 2)
-  process_scope = .taskscope.collectall(process_pool, 60000)
+  process_scope = .taskscope.collectall(process_pool, -1)
   process_answer = do parallel using process_scope
     leave with worker.increment(2)
   end
-  process_result_scope = .taskscope.collectall(process_pool, 60000)
+  process_result_scope = .taskscope.collectall(process_pool, -1)
   process_object_answer = do parallel using process_result_scope
     leave with worker.result(2)
   end
-  process_input_scope = .taskscope.collectall(process_pool, 60000)
+  process_input_scope = .taskscope.collectall(process_pool, -1)
   process_input_answer = do parallel using process_input_scope
     leave with worker.add(.inputbox(2))
   end
-  process_channel_scope = .taskscope.collectall(process_pool, 60000)
+  process_channel_scope = .taskscope.collectall(process_pool, -1)
   process_channel_answer = do parallel using process_channel_scope
     leave with worker.inspect(input_value)
   end

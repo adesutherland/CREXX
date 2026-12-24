@@ -1,0 +1,226 @@
+/* cREXX License (MIT). Host resource policy, separate from grammar meaning. */
+options levelb
+namespace lllimits expose policy describe names beginpolicy endpolicy advisory advisoryrequest allowance admit remaining
+import rxfnsb
+
+policystate: initialiser expose _policydepth _policymodes _policywarned _policyserial _policyrequest
+  _policydepth = 0; _policymodes = .int[]; _policywarned = .stem()
+  _policyserial = 0; _policyrequest = 0
+  return
+
+/** Select a synchronous tool policy in this worker's module instance.
+ * Nested scopes share the outer request's warning inventory. The caller
+ * closes the returned token, in LIFO order, after all lazy owners settle.
+ * Direct library requests remain strict outside an advisory scope.
+ * @param warn 1 continues after policy thresholds; 0 selects strict policy.
+ * @return Token passed to endpolicy on both normal and signal exits.
+ */
+beginpolicy: procedure = .int expose _policydepth _policymodes _policywarned _policyserial _policyrequest
+  arg warn = 1
+  if warn <> 0 & warn <> 1 then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: mode must be 0 or 1'
+    return 0
+  end
+  if _policydepth = 9223372036854775807 then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: scope depth overflow'
+    return 0
+  end
+  if _policydepth = 0 then do
+    _policywarned = .stem()
+    if _policyserial < 9223372036854775807 then _policyserial = _policyserial + 1
+  end
+  _policydepth = _policydepth + 1; _policymodes[_policydepth] = warn
+  _policyrequest = 0
+  if warn = 1 & _policyserial < 9223372036854775807 then _policyrequest = _policyserial
+  return _policydepth
+
+/** Restore the enclosing synchronous policy; never reset an owner counter. */
+endpolicy: procedure = .void expose _policydepth _policymodes _policywarned _policyserial _policyrequest
+  arg token = .int
+  if token < 1 | token <> _policydepth then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: scopes must close in LIFO order'
+    return
+  end
+  _policydepth = _policydepth - 1
+  _policyrequest = 0
+  if _policydepth = 0 then _policywarned = .stem()
+  else if _policymodes[_policydepth] = 1 & _policyserial < 9223372036854775807 then _policyrequest = _policyserial
+  return
+
+/** Whether the current synchronous scope treats resource policy as advice. */
+advisory: procedure = .int expose _policydepth _policymodes
+  if _policydepth = 0 then return 0
+  return _policymodes[_policydepth]
+
+/** Identity of the warning inventory while the current mode is advisory.
+ * A successful over-threshold admit in the same nonzero request establishes
+ * that its metric has warned. Strict mode and serial exhaustion return zero
+ * so consumers continue using admit. Serial exhaustion changes no policy.
+ * @return A nonzero request identity or zero when no reuse is available.
+ */
+advisoryrequest: procedure = .int expose _policyrequest
+  return _policyrequest
+
+/** Only derived child balances may be exhausted within an advisory scope.
+ * User configuration and requested dimensions keep their positive checks.
+ */
+allowance: procedure = .int
+  arg value = .int
+  if value > 0 then return 1
+  return advisory()
+
+/** Preserve a parent's exact signed remaining allowance at a child handoff.
+ * This is checked arithmetic, not a fresh allowance or a counter update.
+ */
+remaining: procedure = .int
+  arg limit = .int, used = .int
+  if used < 0 then do
+    assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: negative resource usage'
+    return 0
+  end
+  if limit < used - 9223372036854775807 - 1 then do
+    assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: resource balance underflow'
+    return 0
+  end
+  return limit - used
+
+/** Check one existing owner's prospective cumulative usage before allocation.
+ * Invalid dimensions and signed overflow always refuse. Policy crossings
+ * warn once per name in an advisory request and leave all counters untouched.
+ * A signed limit may be a parent's exhausted remaining allowance; it is not
+ * replaced, floored or replenished. The warning reports that owner allowance,
+ * never resident memory or an invented whole-request sum.
+ * @param name Stable owner/phase and metric, for example target.finish.bytes.
+ * @param limit Owner's original or derived remaining policy allowance.
+ * @param used Existing nonnegative cumulative owner usage.
+ * @param count Additional nonnegative reservation count.
+ * @param width Positive reservation width.
+ * @return 1 admits checked work; 0 retains strict or hard-size refusal.
+ */
+admit: procedure = .int expose _policywarned
+  arg name = .string, limit = .int, used = .int, count = 0, width = 1
+  if used < 0 | count < 0 | width < 1 then return 0
+  if count > (9223372036854775807 - used) <idiv> width then return 0
+  observed = used + count * width
+  if observed <= limit then return 1
+  if advisory() = 0 then return 0
+  if _policywarned.get(name) == '' then do
+    call _policywarned.set(name,'1')
+    call lineout 'stderr','LL_RESOURCE_WARNING|phase_metric=' || name || '|threshold=' || limit || '|used=' || used || '|count=' || count || '|width=' || width || '|observed=' || observed || '|basis=owner_allowance|action=continue'
+  end
+  return 1
+
+/** A resource outcome is separate from syntax rejection. A zero required
+ * count means only that the budget is insufficient; do not invent a count
+ * when calculating the full requirement could itself overflow.
+ */
+describe: procedure = .string
+  arg name = .string, limit = .int, required = .int
+  detail = ', more required'
+  if required > 0 then detail = ', required at least ' || required
+  return 'LL_RESOURCE_LIMIT: ' || name || ' budget ' || limit || detail || '. Increase the host budget or reduce the workload.'
+
+names: procedure = .string
+  return 'lr.states source.bytes scan.work parse.work earley.cells tree.entries grammar.clauses spec.tokens cfg.productions nfa.states dfa.states lr.items lr.rhs recovery.errors recovery.declarations stage.rules grammar.repeat lexer.clauses'
+
+/** Optional build/request budgets. Defaults are engineering policy, not
+ * mathematical language limits or promises about resident memory or time.
+ * Only connected budgets are accepted: unknown keys are never ignored.
+ */
+policy: class
+  _values = .int[]
+  _error = .string
+  *: factory
+    _error = ''
+    return
+  slot: method = .int
+    arg name = .string
+    slotcode = .int
+    selected = lower(name)
+    select
+      when selected == 'lr.states' then slotcode = 1
+      when selected == 'source.bytes' then slotcode = 2
+      when selected == 'scan.work' then slotcode = 3
+      when selected == 'parse.work' then slotcode = 4
+      when selected == 'earley.cells' then slotcode = 5
+      when selected == 'tree.entries' then slotcode = 6
+      when selected == 'grammar.clauses' then slotcode = 7
+      when selected == 'spec.tokens' then slotcode = 8
+      when selected == 'cfg.productions' then slotcode = 9
+      when selected == 'nfa.states' then slotcode = 10
+      when selected == 'dfa.states' then slotcode = 11
+      when selected == 'lr.items' then slotcode = 12
+      when selected == 'lr.rhs' then slotcode = 13
+      when selected == 'recovery.errors' then slotcode = 14
+      when selected == 'recovery.declarations' then slotcode = 15
+      when selected == 'stage.rules' then slotcode = 16
+      when selected == 'grammar.repeat' then slotcode = 17
+      when selected == 'lexer.clauses' then slotcode = 18
+      otherwise slotcode = 0
+    end
+    return slotcode
+  limit: method = .int
+    arg name = .string
+    which = slot(name)
+    if which = 0 then return 0
+    if _values[which] > 0 then return _values[which]
+    select which
+      when 1 then return 8192
+      when 2 then return 1048576
+      when 3 then return 10000000
+      when 4 then return 1000000
+      when 5 then return 8000000
+      when 6 then return 1000000
+      when 7 then return 512
+      when 8 then return 8192
+      when 9 then return 4096
+      when 10 then return 65536
+      when 11 then return 4096
+      when 12 then return 16384
+      when 13 then return 2048
+      when 14 then return 16
+      when 15 then return 512
+      when 16 then return 128
+      when 17 then return 256
+      when 18 then return 65536
+    end
+    return 0
+  /** Loader validation must not inherit the generating host's build defaults. */
+  artifact: factory
+    arg clauses = .int
+    _error = ''
+    if clauses < 1 | clauses > 2147483646 then do
+      _error = 'LL_REPRESENTATION_LIMIT: artifact grammar dimensions'; return
+    end
+    _values[7] = max(512,clauses)
+    _values[9] = 2147483647
+    return
+  ceiling: method = .int
+    arg name = .string
+    select lower(name)
+      when 'lr.states' then return 999998
+      when 'lr.items' then return 134217726
+      when 'lr.rhs' then return 4194303
+      otherwise return 2147483647
+    end
+    return 0
+  set: method = .int
+    arg name = .string, value = .int
+    which = slot(name)
+    if which = 0 then do
+      _error = 'unknown resource budget ' || name || '; supported: ' || names()
+      return 0
+    end
+    if value < 1 then do
+      _error = 'resource budget ' || name || ' must be a positive count'; return 0
+    end
+    if value > ceiling(name) then do
+      _error = 'resource budget ' || name || ' exceeds representation ceiling ' || ceiling(name); return 0
+    end
+    _values[which] = value
+    return 1
+  exhausted: method = .string
+    arg name = .string, used = .int
+    return describe(name,limit(name),used)
+  error: method = .string
+    return _error

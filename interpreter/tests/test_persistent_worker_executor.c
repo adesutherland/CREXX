@@ -134,6 +134,57 @@ static int seal_task_binding(const char *rxbin,
     return sealed;
 }
 
+/* Five sealed symbols, each with an inferred and an explicit result, give
+ * ten different keys to an eight-slot cache. Revisit every key after
+ * replacement and check observable state on the same worker. */
+static void check_task_plan_replacement(rxvm_executor *executor, const char *rxbin) {
+    static const char *symbols[] = {
+        "e5worker.add", "e5worker.get", "e5worker.identity",
+        "e5worker.spin", "e5worker.churn"
+    };
+    unsigned char bindings[5][RX_GRAPH_TASK_BINDING_SIZE];
+    rxvm_executor_register_image argument = {0};
+    size_t index, warm_entries = 0u;
+    int round, state = 100;
+
+    for (index = 0u; index < 5u; ++index) {
+        CHECK(seal_task_binding(rxbin, symbols[index], bindings[index]),
+              "seal task for cache replacement");
+    }
+    if (failures) return;
+    argument.type = RXVM_EXECUTOR_REGISTER_STRING;
+    for (round = 0; round < 64 && !failures; ++round) {
+        rxvm_executor_register_type type = (round % 2)
+                ? RXVM_EXECUTOR_REGISTER_INTEGER : RXVM_EXECUTOR_REGISTER_NONE;
+        for (index = 0u; index < 5u && !failures; ++index) {
+            rxvm_executor_request *request = 0;
+            rxvm_executor_completion completion;
+            rxvm_executor_result submitted;
+            argument.bytes = index == 4u ? "1024" : "7";
+            argument.length = index == 4u ? 4u : 1u;
+            submitted = rxvm_executor_submit_task_binding_registers_result(
+                    executor, 0u, bindings[index], 0u, 0,
+                    index == 1u ? 0u : 1u, index == 1u ? 0 : &argument, type, &request);
+            CHECK(submitted == RXVM_EXECUTOR_OK && request, "submit task after cache replacement");
+            if (!request) break;
+            if (index == 0u) state += 7;
+            CHECK(rxvm_executor_request_wait_completion(request, &completion) ==
+                          RXVM_EXECUTOR_REQUEST_COMPLETED &&
+                          completion.result.type == RXVM_EXECUTOR_REGISTER_INTEGER &&
+                          completion.result.integer == (index < 2u ? state : (index == 4u ? 1024 : 7)),
+                  "replacement preserves the sealed target and worker state");
+            destroy_terminal(&request);
+        }
+        if (round == 1) {
+            warm_entries = rxvm_executor_task_plan_cache_entry_count(executor, 0u);
+            CHECK(warm_entries > 1u && warm_entries <= 8u, "warm the bounded task plan cache");
+        } else if (round > 1) {
+            CHECK(rxvm_executor_task_plan_cache_entry_count(executor, 0u) == warm_entries,
+                  "replacing task plans preserves warm cache occupancy");
+        }
+    }
+}
+
 static void run_task_binding_cache(const char *rxbin) {
     unsigned char binding[RX_GRAPH_TASK_BINDING_SIZE];
     rxvm_executor *executor = 0;
@@ -173,6 +224,36 @@ static void run_task_binding_cache(const char *rxbin) {
         CHECK(rxvm_executor_task_plan_cache_entry_count(executor, 0u) == 1u,
               "reuse one validated task plan for repeated identical submissions");
     }
+    /* Keep the same worker alive across bursts of large transient values,
+     * cancellation and recovery. Compare idle state before destroying it. */
+    for (submission = 0u; submission < 3u && !failures; submission++) {
+        rxvm_executor_statistics stats;
+        rxvm_executor_request *request;
+        int result;
+        request = submit_one(executor, 0u, "e5worker.churn", "1024");
+        wait_completed(request, 1024, "large transient array completed");
+        destroy_terminal(&request);
+        request = submit_zero(executor, 0u, "e5worker.loop_forever");
+        if (request) {
+            CHECK(rxvm_executor_request_wait_started(request) == RXVM_EXECUTOR_REQUEST_RUNNING,
+                  "start cancellable work after allocation burst");
+            CHECK(rxvm_executor_cancel(request) == RXVM_EXECUTOR_OK,
+                  "cancel work on persistent worker");
+            CHECK(rxvm_executor_request_wait(request, &result) == RXVM_EXECUTOR_REQUEST_CANCELLED,
+                  "cancellation reaches a terminal state");
+            destroy_terminal(&request);
+        }
+        request = submit_one(executor, 0u, "e5worker.identity", "37");
+        wait_completed(request, 37, "recover after cancellation");
+        destroy_terminal(&request);
+        rxvm_executor_statistics_get(executor, &stats);
+        CHECK(stats.running_requests == 0u && stats.quarantined_workers == 0u &&
+              stats.completed_requests == 3u + 2u * (submission + 1u) &&
+              stats.cancelled_requests == submission + 1u &&
+              stats.accepted_requests == stats.completed_requests + stats.cancelled_requests,
+              "all work accounted for at each idle checkpoint");
+    }
+    if (!failures) check_task_plan_replacement(executor, rxbin);
     CHECK(rxvm_executor_destroy(executor) == 0u,
           "cached task-plan worker tears down without leaks");
 }
@@ -551,7 +632,6 @@ static int run_worker_topology(int argc, char **argv) {
     rxvm_executor_request **requests;
     rxvm_executor_result create_result;
     rxvm_executor_statistics statistics;
-    uint64_t deadline;
     size_t worker_count;
     size_t worker;
     size_t leaks;
@@ -584,21 +664,19 @@ static int run_worker_topology(int argc, char **argv) {
     }
 
     memset(&statistics, 0, sizeof(statistics));
-    deadline = monotonic_nanoseconds() + 5000000000ULL;
-    while (ok && monotonic_nanoseconds() < deadline) {
+    /* RUNNING is published just before each worker updates the counters.
+     * These requests loop until cancelled, so an early exit is a failure. */
+    while (ok) {
         rxvm_executor_statistics_get(executor, &statistics);
-        if (statistics.running_requests == worker_count &&
-            statistics.maximum_parallel_requests == worker_count) {
-            break;
+        if (statistics.running_requests >= worker_count) break;
+        for (worker = 0u; worker < worker_count; worker++) {
+            if (rxvm_executor_request_state_get(requests[worker]) !=
+                    RXVM_EXECUTOR_REQUEST_RUNNING) {
+                ok = 0;
+                break;
+            }
         }
-#if defined(_WIN32)
-        Sleep(1);
-#else
-        {
-            struct timespec delay = {0, 1000000L};
-            (void)nanosleep(&delay, 0);
-        }
-#endif
+        if (ok) sleep_milliseconds(1u);
     }
     if (statistics.worker_count != worker_count ||
         statistics.queue_capacity_per_worker != 1u ||

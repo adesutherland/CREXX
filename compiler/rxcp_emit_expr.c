@@ -28,10 +28,12 @@
 #include <string.h>
 #include <time.h>
 #include <ctype.h>
+#include <math.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_emit.h"
 #include "rxsignature.h"
+#include "rxfloatformat.h"
 
 static int emit_is_rxinteger_min_magnitude_literal(ASTNode *node) {
     static const char magnitude[] = "9223372036854775808";
@@ -55,7 +57,7 @@ static Symbol *dereference_assignment_target(ASTNode *node) {
     return target->symbolNode->symbol;
 }
 
-static int is_interface_member_call(ASTNode *node) {
+int is_interface_member_call(ASTNode *node) {
     Symbol *fsym;
     SymbolNode *defsn;
     ASTNode *defnode;
@@ -74,7 +76,7 @@ static int is_interface_member_call(ASTNode *node) {
            defnode->parent->node_type == INTERFACE_DEF;
 }
 
-static int is_interface_factory_call(ASTNode *node) {
+int is_interface_factory_call(ASTNode *node) {
     Symbol *fsym;
     SymbolNode *defsn;
     ASTNode *defnode;
@@ -183,51 +185,24 @@ static int semantic_context_is_internal_operand(ASTSemanticContextKind kind) {
     return kind == AST_SEMANTIC_CONTEXT_INTERNAL_OPERAND;
 }
 
-enum direct_call_prep_kind {
-    DIRECT_CALL_PREP_NONE,
-    DIRECT_CALL_PREP_SWAP,
-    DIRECT_CALL_PREP_SETTP_SWAP,
-    DIRECT_CALL_PREP_SETTP
-};
-
 static char *format_direct_call_instruction(char ret_type,
                                             int ret_num,
                                             const char *call_name,
-                                            int count_register,
-                                            enum direct_call_prep_kind prep_kind,
-                                            char prep_type,
-                                            int prep_num,
-                                            int prep_flags,
-                                            int prep_window) {
-    switch (prep_kind) {
-        case DIRECT_CALL_PREP_SWAP:
-            return mprintf("   swapcall %c%d,%s(),r%d,%c%d,r%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_type, prep_num, prep_window);
-        case DIRECT_CALL_PREP_SETTP_SWAP:
-            return mprintf("   settpswapcall %c%d,%s(),r%d,%c%d,%d,r%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_type, prep_num, prep_flags, prep_window);
-        case DIRECT_CALL_PREP_SETTP:
-            return mprintf("   settpcall %c%d,%s(),r%d,r%d,%d\n",
-                           ret_type, ret_num, call_name, count_register,
-                           prep_window, prep_flags);
-        case DIRECT_CALL_PREP_NONE:
-        default:
-            return mprintf("   call %c%d,%s(),r%d\n",
-                           ret_type, ret_num, call_name, count_register);
-    }
+                                            int count_register) {
+    return mprintf("   call %c%d,%s(),r%d\n",
+                   ret_type, ret_num, call_name, count_register);
 }
 
-static int fixed_call_local_bytecode(ASTNode *node) {
+static int fixed_call_target_eligible(ASTNode *node) {
     Symbol *symbol;
     SymbolNode *definition;
-    ASTNode *body;
 
-    if (!node || !node->symbolNode || !node->symbolNode->symbol ||
-        is_interface_member_call(node) || is_interface_factory_call(node)) return 0;
+    if (!node || is_interface_member_call(node) || is_interface_factory_call(node)) return 0;
+    if (!node->symbolNode || !node->symbolNode->symbol) {
+        return node->node_string != 0 && node->node_string_length > 0;
+    }
     symbol = node->symbolNode->symbol;
-    if (sym_nond(symbol) <= 0) return 0;
+    if (sym_nond(symbol) <= 0) return 1;
     definition = sym_trnd(symbol, 0);
     if (!definition || !definition->node) return 0;
     switch (definition->node->node_type) {
@@ -235,12 +210,60 @@ static int fixed_call_local_bytecode(ASTNode *node) {
         case METHOD:
         case FACTORY:
         case MATCH:
-            break;
+            return 1;
         default:
             return 0;
     }
-    body = ast_chld(definition->node, INSTRUCTIONS, NOP);
-    return body && body->node_type != NOP;
+}
+
+static char *resolve_direct_call_name(ASTNode *node) {
+    if (node->symbolNode) {
+        int use_mangled = 0;
+        Symbol *fsym = node->symbolNode->symbol;
+        if (fsym && sym_nond(fsym) > 0) {
+            SymbolNode *defsn = sym_trnd(fsym, 0);
+            if (defsn && defsn->node &&
+                (defsn->node->node_type == METHOD ||
+                 defsn->node->node_type == FACTORY ||
+                 defsn->node->node_type == MATCH)) {
+                use_mangled = 1;
+            }
+        }
+        if (use_mangled) return sym_mngd_frnm(fsym);
+        {
+            int is_imported = 0;
+            if (fsym) {
+                SymbolNode *defsn = sym_trnd(fsym, 0);
+                if (defsn && defsn->node && defsn->node->node_type == PROCEDURE) {
+                    if (ast_chld(defsn->node, INSTRUCTIONS, NOP)->node_type == NOP) {
+                        is_imported = 1;
+                    }
+                }
+            }
+            if (is_imported) return sym_frnm(fsym);
+            if (node->node_string &&
+                rxcp_source_symbol_is_qualified(node->node_string, node->node_string_length)) {
+                return strdup(fsym->name);
+            }
+            if (node->node_string) {
+                size_t start = 0;
+                size_t len = node->node_string_length;
+                char *call_name;
+                if (len >= 2 &&
+                    (node->node_string[0] == '\'' || node->node_string[0] == '\"') &&
+                    node->node_string[len - 1] == node->node_string[0]) {
+                    start = 1;
+                    len -= 2;
+                }
+                call_name = malloc(len + 1);
+                memcpy(call_name, node->node_string + start, len);
+                call_name[len] = 0;
+                return call_name;
+            }
+            return strdup(fsym->name);
+        }
+    }
+    return mprintf("%.*s", (int)node->node_string_length, node->node_string);
 }
 
 static int fixed_call_argument_status(ASTNode *argument, int *flags) {
@@ -267,7 +290,7 @@ static int fixed_call_eligible(ASTNode *node) {
     ASTNode *earlier;
     int arity = 0;
 
-    if (!fixed_call_local_bytecode(node)) return 0;
+    if (!fixed_call_target_eligible(node)) return 0;
     for (argument = node->child; argument; argument = argument->sibling) {
         arity++;
         if (arity > 4) return 0;
@@ -376,6 +399,60 @@ static void append_semantic_operation_trace_event(OutputFragment *output,
                                        0,
                                        "",
                                        "");
+}
+
+static int classic_trace_event_kind(ASTSemanticContextKind kind,
+                                    char *event_kind,
+                                    unsigned int *mode_mask) {
+    switch (kind) {
+        case AST_SEMANTIC_CONTEXT_CLASSIC_LITERAL:
+            *event_kind = RXBIN_TRACE_KIND_LITERAL;
+            *mode_mask = RXBIN_TRACE_MODE_I;
+            return 1;
+        case AST_SEMANTIC_CONTEXT_CLASSIC_READ:
+            *event_kind = RXBIN_TRACE_KIND_VARIABLE;
+            *mode_mask = RXBIN_TRACE_MODE_R | RXBIN_TRACE_MODE_I;
+            return 1;
+        case AST_SEMANTIC_CONTEXT_CLASSIC_BINARY:
+            *event_kind = RXBIN_TRACE_KIND_BINARY_OP;
+            *mode_mask = RXBIN_TRACE_MODE_I;
+            return 1;
+        case AST_SEMANTIC_CONTEXT_CLASSIC_UNARY:
+            *event_kind = RXBIN_TRACE_KIND_PREFIX_OP;
+            *mode_mask = RXBIN_TRACE_MODE_I;
+            return 1;
+        case AST_SEMANTIC_CONTEXT_CLASSIC_FUNCTION:
+            *event_kind = RXBIN_TRACE_KIND_FUNCTION;
+            *mode_mask = RXBIN_TRACE_MODE_I;
+            return 1;
+        case AST_SEMANTIC_CONTEXT_CLASSIC_ASSIGNMENT:
+            *event_kind = RXBIN_TRACE_KIND_ASSIGNMENT;
+            *mode_mask = RXBIN_TRACE_MODE_R | RXBIN_TRACE_MODE_I;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+void append_classic_value_trace_event(OutputFragment *output,
+                                             ASTNode *semantic_node,
+                                             ASTNode *value_node) {
+    char kind;
+    unsigned int mode_mask;
+    char *line;
+    const char *symbol;
+
+    if (!output || !value_node || value_node->register_num < 0 ||
+        !classic_trace_event_kind(ast_semantic_context_kind(semantic_node),
+                                  &kind, &mode_mask)) return;
+    symbol = semantic_node->semantic_context->node_string
+        ? semantic_node->semantic_context->node_string : "";
+    line = trace_event_metaline(kind, mode_mask, RXBIN_TRACE_VALUE_REGISTER,
+                                TP_OBJECT, value_node->register_type,
+                                value_node->register_num, 0, 0, 1,
+                                symbol, "");
+    if (line && line[0]) output_append_text(output, line);
+    free(line);
 }
 
 enum native_stem_call_kind {
@@ -760,10 +837,9 @@ static int call_arguments_share_register(ASTNode *left, ASTNode *right) {
            left->register_num == right->register_num;
 }
 
-/* Select one argument to carry a shared source through the existing swap/
- * restore path. Other occurrences are copied into their call-frame slots
- * before any source register can be mutated. Prefer an occurrence already in
- * its destination slot; otherwise use the first occurrence. */
+/* The exposed occurrence must carry shared caller storage through swap/restore.
+ * Within the same passing mode, prefer an occurrence already in its call slot.
+ * Other occurrences are snapshotted from that primary slot after marshalling. */
 static ASTNode *call_argument_group_primary(ASTNode *first,
                                             ASTNode *argument,
                                             int first_destination) {
@@ -773,12 +849,27 @@ static ASTNode *call_argument_group_primary(ASTNode *first,
 
     for (current = first; current; current = current->sibling, destination++) {
         if (!call_arguments_share_register(current, argument)) continue;
-        if (!primary) primary = current;
+        if (!primary || (current->is_ref_arg && !primary->is_ref_arg)) {
+            primary = current;
+        } else if (current->is_ref_arg != primary->is_ref_arg) {
+            continue;
+        }
         if (current->register_type == 'r' && current->register_num == destination) {
-            return current;
+            primary = current;
         }
     }
     return primary;
+}
+
+static int call_argument_destination(ASTNode *first,
+                                     ASTNode *argument,
+                                     int first_destination) {
+    ASTNode *current;
+    int destination = first_destination;
+
+    for (current = first; current && current != argument;
+         current = current->sibling, destination++) {}
+    return destination;
 }
 
 void emit_expression(ASTNode *node, void *payload) {
@@ -792,12 +883,9 @@ void emit_expression(ASTNode *node, void *payload) {
     int i, j, k;
     int loose_string_compare = 0;
     char ret_type;
+    char trace_kind;
+    unsigned int trace_mode_mask;
     int ret_num;
-    enum direct_call_prep_kind direct_prep_kind = DIRECT_CALL_PREP_NONE;
-    char direct_prep_type = 'r';
-    int direct_prep_num = -1;
-    int direct_prep_flags = 0;
-    int direct_prep_window = -1;
     ASTNode *child1 = node->child;
     ASTNode *child2 = node->child ? node->child->sibling : 0;
     ASTNode *child3 = node->child && node->child->sibling ? node->child->sibling->sibling : 0;
@@ -811,10 +899,8 @@ void emit_expression(ASTNode *node, void *payload) {
             {
             if (node->node_type == MEMBER_CALL && emit_native_stem_call(node))
                 break;
-            int can_fuse_direct_call =
-                    !is_interface_member_call(node) &&
-                    !is_interface_factory_call(node);
             int use_fixed_call = fixed_call_eligible(node);
+            int has_repeated_arguments = 0;
             /* Return Registers */
             ret_type = node->register_type;
             ret_num = node->register_num;
@@ -843,6 +929,11 @@ void emit_expression(ASTNode *node, void *payload) {
                 }
                 n = n->sibling;
             }
+            /* The call may consume or replace an object argument register.
+             * Capture the authored assignment value after RHS evaluation and
+             * before call-window marshalling. */
+            if (semantic_kind == AST_SEMANTIC_CONTEXT_CLASSIC_ASSIGNMENT)
+                append_classic_value_trace_event(node->output, node, child3);
 
             /* Fixed calls keep the existing per-argument status contract.
              * They separate SETTP from the call instead of fusing it with
@@ -850,7 +941,7 @@ void emit_expression(ASTNode *node, void *payload) {
             if (use_fixed_call) {
                 for (n = child1; n; n = n->sibling) {
                     if (fixed_call_argument_status(n, &j)) {
-                        temp1 = mprintf("   settp %c%d,%d\n",
+                        temp1 = mprintf("   setflags %c%d,%d\n",
                                         n->register_type,
                                         n->register_num,
                                         j);
@@ -871,134 +962,95 @@ void emit_expression(ASTNode *node, void *payload) {
                 free(temp1);
             }
 
-            /* A repeated source register is not a permutation and cannot be
-             * marshalled by destructive swaps alone. Snapshot every
-             * non-primary occurrence into its final call-frame slot first. */
+            /* Repeated sources need snapshots after primary marshalling. A
+             * fused final swap would run too late for those snapshots. */
             n = child1;
-            i = node->additional_registers + 1;
             while (!use_fixed_call && n) {
                 ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
-                if (primary && primary != n) {
-                    temp1 = mprintf("   copy r%d,%c%d\n",
-                                    i, n->register_type, n->register_num);
-                    output_append_text(node->output, temp1);
-                    free(temp1);
-                }
+                if (primary && primary != n) has_repeated_arguments = 1;
                 n = n->sibling;
-                i++;
             }
 
-            /* Now step through the arguments - marshalling them in order and
-             * setting argument flags as required */
+            /* Now step through the arguments - marshalling them in order via
+             * link/unlink into dedicated window slots and setting flags */
             n = child1;
             i = node->additional_registers + 1; /* The first one is the number of arguments */
             while (!use_fixed_call && n) {
                 ASTNode *primary = call_argument_group_primary(child1,
                                                                n,
                                                                node->additional_registers + 1);
-                int staged_duplicate = primary && primary != n;
-                char marshalled_type = staged_duplicate ? 'r' : n->register_type;
-                int marshalled_num = staged_duplicate ? i : n->register_num;
-                int needs_swap = !staged_duplicate &&
-                                 (n->register_type != 'r' || n->register_num != i);
-                int can_fuse_this_prep = can_fuse_direct_call && !n->sibling;
-                k = 0; /* 1 if we need to settp */
-                j = 0; /* The required value of settp */
+                int needs_link = n->register_type != 'r' || n->register_num != i;
+                if (primary && primary != n) {
+                    n = n->sibling;
+                    i++;
+                    continue;
+                }
+                k = 0; /* 1 if we need to setflags */
+                j = 0; /* The required value of setflags */
 
                 /* Set value provided flag */
                 if (n->node_type != NOVAL) j |= REGTP_VAL;
 
-                /* Used for "pass be value" large (strings, objects) registers ONLY
+                /* Used for "pass by value" large (strings, objects) registers ONLY
                  * set (2) means that it is not a symbol so its value does not need
                  * preserving */
                 if (!n->is_ref_arg &&
                     (n->value_dims || n->target_type == TP_STRING || n->target_type == TP_OBJECT ||
                      n->target_type == TP_BINARY || n->target_type == TP_REFERENCE)) {
-                    k = 1; /* This means we will settp */
+                    k = 1;
                     if (!n->symbolNode) j |= REGTP_NOTSYM; /* Mark it as not a symbol */
                 }
 
-                /* Optional arguments need to use the settp flag */
+                /* Optional arguments need to use the setflags flag */
                 if (n->is_opt_arg) {
-                    k = 1; /* means we have to settp */
-                }
-                if (can_fuse_this_prep && (k || needs_swap)) {
-                    direct_prep_type = marshalled_type;
-                    direct_prep_num = marshalled_num;
-                    direct_prep_flags = j;
-                    direct_prep_window = i;
-                    if (k && needs_swap) {
-                        direct_prep_kind = DIRECT_CALL_PREP_SETTP_SWAP;
-                    } else if (needs_swap) {
-                        direct_prep_kind = DIRECT_CALL_PREP_SWAP;
-                    } else {
-                        direct_prep_kind = DIRECT_CALL_PREP_SETTP;
-                    }
+                    k = 1;
                 }
 
-                if (k && direct_prep_kind == DIRECT_CALL_PREP_NONE) { /* We need to settp */
-                    temp1 = mprintf("   settp %c%d,%d\n",
-                                    marshalled_type,
-                                    marshalled_num,
-                                    j);
+                if (needs_link) {
+                    temp1 = mprintf("   link r%d,%c%d\n",
+                                    i, n->register_type, n->register_num);
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }
 
-                if (needs_swap) {
-                    /* We need to swap registers to get it right for the call */
-                    if (direct_prep_kind == DIRECT_CALL_PREP_NONE) {
-                        temp1 = mprintf("   swap r%d,%c%d\n",
-                                        i, n->register_type, n->register_num);
-                        output_append_text(node->output, temp1);
-                        free(temp1);
-                    }
-
-                    /* Map the call result through the restore-swap sequence so
-                     * it lands in the node's final register after marshalling
-                     * is unwound. */
-                    if (ret_type == 'r' && ret_num == i) {
-                        ret_type = n->register_type;
-                        ret_num = n->register_num;
-                    } else if (ret_type == n->register_type &&
-                               ret_num == n->register_num) {
-                        ret_type = 'r';
-                        ret_num = (int)i;
-                    }
+                if (k) {
+                    temp1 = mprintf("   setflags r%d,%d\n", i, j);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
                 }
 
                 n = n->sibling; i++;
             }
 
+            /* Repeated arguments are snapshotted into their own unlinked call
+             * slots after primary marshalling. */
+            n = child1;
+            i = node->additional_registers + 1;
+            while (!use_fixed_call && has_repeated_arguments && n) {
+                ASTNode *primary = call_argument_group_primary(child1,
+                                                               n,
+                                                               node->additional_registers + 1);
+                if (primary && primary != n) {
+                    int source = call_argument_destination(child1, primary,
+                                                           node->additional_registers + 1);
+                    temp1 = mprintf("   copy r%d,r%d\n", i, source);
+                    output_append_text(node->output, temp1);
+                    free(temp1);
+                    if (fixed_call_argument_status(n, &j)) {
+                        temp1 = mprintf("   setflags r%d,%d\n", i, j);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
+                }
+                n = n->sibling;
+                i++;
+            }
+
             /* Actual Call */
             if (use_fixed_call) {
-                char *call_name;
-                Symbol *fsym = node->symbolNode->symbol;
-                SymbolNode *defsn = sym_trnd(fsym, 0);
-                int use_mangled = defsn && defsn->node &&
-                                  (defsn->node->node_type == METHOD ||
-                                   defsn->node->node_type == FACTORY ||
-                                   defsn->node->node_type == MATCH);
-                if (use_mangled) call_name = sym_mngd_frnm(fsym);
-                else if (node->node_string &&
-                         rxcp_source_symbol_is_qualified(node->node_string,
-                                                         node->node_string_length)) {
-                    call_name = strdup(fsym->name);
-                } else if (node->node_string) {
-                    size_t start = 0;
-                    size_t len = node->node_string_length;
-                    if (len >= 2 &&
-                        (node->node_string[0] == '\'' || node->node_string[0] == '"') &&
-                        node->node_string[len - 1] == node->node_string[0]) {
-                        start = 1;
-                        len -= 2;
-                    }
-                    call_name = malloc(len + 1);
-                    memcpy(call_name, node->node_string + start, len);
-                    call_name[len] = 0;
-                } else call_name = strdup(fsym->name);
+                char *call_name = resolve_direct_call_name(node);
                 temp1 = format_fixed_call_instruction(ret_type,
                                                       ret_num,
                                                       call_name,
@@ -1009,7 +1061,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 Symbol *fsym = node->symbolNode->symbol;
                 char *descriptor = build_dynamic_callable_descriptor(fsym, fsym->name);
 
-                temp1 = mprintf("   srcmethodsel %c%d,r%d,\"%s\"\n",
+                temp1 = mprintf("   resolvemethod %c%d,r%d,\"%s\"\n",
                                 ret_type, ret_num,
                                 node->additional_registers + 1,
                                 descriptor ? descriptor : "");
@@ -1032,7 +1084,7 @@ void emit_expression(ASTNode *node, void *payload) {
                                                                                  selector ? selector : "",
                                                                                  resolved_return);
 
-                temp1 = mprintf("   srcfprocsel %c%d,\"%s\",r%d\n",
+                temp1 = mprintf("   resolvefactory %c%d,\"%s\",r%d\n",
                                 ret_type, ret_num,
                                 descriptor ? descriptor : "",
                                 node->additional_registers);
@@ -1047,78 +1099,18 @@ void emit_expression(ASTNode *node, void *payload) {
                                 ret_type, ret_num,
                                 node->additional_registers);
             }
-            else if (node->symbolNode) {
-                char *call_name;
-                int use_mangled = 0;
-                Symbol *fsym = node->symbolNode->symbol;
-                if (fsym && sym_nond(fsym) > 0) {
-                    SymbolNode *defsn = sym_trnd(fsym, 0);
-                    if (defsn && defsn->node &&
-                        (defsn->node->node_type == METHOD ||
-                         defsn->node->node_type == FACTORY ||
-                         defsn->node->node_type == MATCH)) {
-                        use_mangled = 1;
-                    }
-                }
-                if (use_mangled) call_name = sym_mngd_frnm(node->symbolNode->symbol);
-                else {
-                    int is_imported = 0;
-                    if (node->symbolNode->symbol) {
-                        SymbolNode *defsn = sym_trnd(node->symbolNode->symbol, 0);
-                        if (defsn && defsn->node && defsn->node->node_type == PROCEDURE) {
-                            if (ast_chld(defsn->node, INSTRUCTIONS, NOP)->node_type == NOP) {
-                                is_imported = 1;
-                            }
-                        }
-                    }
-                    if (is_imported) {
-                        call_name = sym_frnm(node->symbolNode->symbol);
-                    } else {
-                        /* For PROCEDURE, preserve case if possible */
-                        if (node->node_string && rxcp_source_symbol_is_qualified(node->node_string, node->node_string_length)) {
-                            call_name = strdup(node->symbolNode->symbol->name);
-                        } else if (node->node_string) {
-                            size_t start = 0;
-                            size_t len = node->node_string_length;
-                            if (len >= 2 && (node->node_string[0] == '\'' || node->node_string[0] == '\"') && node->node_string[len - 1] == node->node_string[0]) {
-                                start = 1;
-                                len -= 2;
-                            }
-                            call_name = malloc(len + 1);
-                            memcpy(call_name, node->node_string + start, len);
-                            call_name[len] = 0;
-                        } else call_name = strdup(node->symbolNode->symbol->name);
-                    }
-                }
+            else {
+                char *call_name = resolve_direct_call_name(node);
                 temp1 = format_direct_call_instruction(ret_type,
                                                        ret_num,
                                                        call_name,
-                                                       node->additional_registers,
-                                                       direct_prep_kind,
-                                                       direct_prep_type,
-                                                       direct_prep_num,
-                                                       direct_prep_flags,
-                                                       direct_prep_window);
-                free(call_name);
-            } else {
-                char *call_name = mprintf("%.*s",
-                                          (int)node->node_string_length,
-                                          node->node_string);
-                temp1 = format_direct_call_instruction(ret_type,
-                                                       ret_num,
-                                                       call_name,
-                                                       node->additional_registers,
-                                                       direct_prep_kind,
-                                                       direct_prep_type,
-                                                       direct_prep_num,
-                                                       direct_prep_flags,
-                                                       direct_prep_window);
+                                                       node->additional_registers);
                 free(call_name);
             }
             output_append_text(node->output, temp1);
             free(temp1);
 
-            /* Step through for swapping registers back */
+            /* Unlink staged call-window slots */
             n = child1;
             i = node->additional_registers + 1; /* First one is the number of arguments */
             while (n) {
@@ -1128,10 +1120,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 int staged_duplicate = primary && primary != n;
                 if (!use_fixed_call && !staged_duplicate &&
                     (n->register_type != 'r' || n->register_num != i)) {
-                    /* We need to swap registers */
-                    /* I have reversed arguments just for readability */
-                    temp1 = mprintf("   swap %c%d,r%d\n",
-                                    n->register_type, n->register_num, i);
+                    temp1 = mprintf("   unlink r%d\n", i);
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }
@@ -1140,7 +1129,11 @@ void emit_expression(ASTNode *node, void *payload) {
 	            }
 
 	            type_promotion(node);
-	            if (semantic_context_is_sugar_access(semantic_kind)) {
+	            if (semantic_kind != AST_SEMANTIC_CONTEXT_CLASSIC_ASSIGNMENT &&
+	                classic_trace_event_kind(semantic_kind, &trace_kind,
+	                                         &trace_mode_mask)) {
+	                append_classic_value_trace_event(node->output, node, node);
+	            } else if (semantic_context_is_sugar_access(semantic_kind)) {
 	                append_semantic_access_value_trace_event(node->output,
 	                                                         semantic_kind,
 	                                                         child1,
@@ -1166,7 +1159,10 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_SCONCAT:
             if (!op) op="sconcat";
             if (!node->output) node->output = output_f();
-            if (node->value_type == TP_BINARY || node->target_type == TP_BINARY) {
+            /* The expression's operands have been promoted to value_type.
+             * A binary destination alone still needs text concat followed by
+             * the ordinary result promotion. */
+            if (node->value_type == TP_BINARY) {
                 if (child1->output) output_concat(node->output, child1->output);
                 if (child2->output) output_concat(node->output, child2->output);
                 temp1 = mprintf("   bconcat %c%d,%c%d,%c%d\n",
@@ -1359,53 +1355,6 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!op) op="mod";
 
             if (!node->output) node->output = output_f();
-
-            /* The float expression (a / b) - constant commonly reuses b as
-             * the compiler-only division destination. Preserve that
-             * intermediate write for source TRACE, but execute the complete
-             * arithmetic unit in one dispatch. */
-            if (node->node_type == OP_MINUS &&
-                node->target_type == TP_FLOAT &&
-                child1->node_type == OP_DIV &&
-                child1->target_type == TP_FLOAT &&
-                child1->child && child1->child->sibling &&
-                same_register(child1, child1->child->sibling) &&
-                child2->register_num == DONT_ASSIGN_REGISTER) {
-                ASTNode *numerator = child1->child;
-                ASTNode *divisor = child1->child->sibling;
-                char *constant = format_constant(TP_FLOAT, child2);
-                char *old_div = mprintf("   fdiv %c%d,%c%d,%c%d\n",
-                                        child1->register_type,
-                                        child1->register_num,
-                                        numerator->register_type,
-                                        numerator->register_num,
-                                        divisor->register_type,
-                                        divisor->register_num);
-                char *new_div = mprintf("   fdivsub %c%d,%c%d,%c%d,%s\n",
-                                        node->register_type,
-                                        node->register_num,
-                                        numerator->register_type,
-                                        numerator->register_num,
-                                        divisor->register_type,
-                                        divisor->register_num,
-                                        constant);
-                int replaced = output_replace_text_once(child1->output,
-                                                        old_div,
-                                                        new_div);
-                free(constant);
-                free(old_div);
-                free(new_div);
-                if (replaced) {
-                    output_concat(node->output, child1->output);
-                    if (child1->cleanup) output_concat(node->output, child1->cleanup);
-                    type_promotion(node);
-                    append_semantic_operation_trace_event(node->output,
-                                                          RXBIN_TRACE_KIND_BINARY_OP,
-                                                          semantic_kind,
-                                                          node);
-                    break;
-                }
-            }
 
             /* One or other of the operands may be a constant */
             /* If the register is not set then the child is a constant */
@@ -1810,7 +1759,9 @@ void emit_expression(ASTNode *node, void *payload) {
             }
             else if (node->value_type == TP_FLOAT) {
                 if (child1->output) output_concat(node->output, child1->output);
-                temp1 = mprintf("   fsub %c%d,0.0,%c%d\n",
+                /* Subtracting from +0 loses the sign of zero. Multiplication
+                 * by -1 preserves both zero signs and negates finite values. */
+                temp1 = mprintf("   fmult %c%d,%c%d,-1.0\n",
                                 node->register_type,
                                 node->register_num,
                                 child1->register_type,
@@ -1877,7 +1828,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_REFERENCE:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   mkref %c%d,%c%d\n",
+            temp1 = mprintf("   refmake %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -1892,7 +1843,7 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
             temp1 = mprintf("   unlink %c%d\n"
-                            "   linkref %c%d,%c%d\n",
+                            "   reflink %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             node->register_type,
@@ -1909,7 +1860,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_SNAPSHOT:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   deref %c%d,%c%d\n",
+            temp1 = mprintf("   refcopy %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -1959,7 +1910,7 @@ void emit_expression(ASTNode *node, void *payload) {
         case OP_INITIALIZED:
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
-            temp1 = mprintf("   isinitialized %c%d,%c%d\n",
+            temp1 = mprintf("   isinit %c%d,%c%d\n",
                             node->register_type,
                             node->register_num,
                             child1->register_type,
@@ -1975,13 +1926,13 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!node->output) node->output = output_f();
             if (child1->output) output_concat(node->output, child1->output);
 
-            if (node->target_type != TP_OBJECT &&
+            if (node->value_type != TP_OBJECT &&
                 (node->register_type != child1->register_type ||
                  node->register_num != child1->register_num) &&
-                ((child1->value_type == TP_INTEGER && node->target_type == TP_FLOAT) ||
-                 (child1->value_type == TP_STRING && node->target_type == TP_INTEGER))) {
+                ((child1->value_type == TP_INTEGER && node->value_type == TP_FLOAT) ||
+                 (child1->value_type == TP_STRING && node->value_type == TP_INTEGER))) {
                 const char *direct_promotion =
-                        emit_promotion[child1->value_type][node->target_type];
+                        emit_promotion[child1->value_type][node->value_type];
                 if (direct_promotion) {
                     temp1 = mprintf("   %s %c%d,%c%d\n",
                                     direct_promotion,
@@ -1991,6 +1942,7 @@ void emit_expression(ASTNode *node, void *payload) {
                                     child1->register_num);
                     output_append_text(node->output, temp1);
                     free(temp1);
+                    type_promotion(node);
                     if (child1->cleanup) output_concat(node->output, child1->cleanup);
                     break;
                 }
@@ -2009,20 +1961,20 @@ void emit_expression(ASTNode *node, void *payload) {
                 free(temp1);
             }
 
-            if (node->target_type == TP_OBJECT &&
-                node->target_class &&
-                !is_builtin_object_contract_name(node->target_class)) {
+            if (node->value_type == TP_OBJECT &&
+                node->value_class &&
+                !is_builtin_object_contract_name(node->value_class)) {
                 temp2 = resolve_object_contract_name(child2);
-                if (!temp2) temp2 = strdup(node->target_class);
-                temp1 = mprintf("   asserttype %c%d,\"%s\"\n",
+                if (!temp2) temp2 = strdup(node->value_class);
+                temp1 = mprintf("   checktype %c%d,\"%s\"\n",
                                 node->register_type,
                                 node->register_num,
-                                temp2 ? temp2 : node->target_class);
+                                temp2 ? temp2 : node->value_class);
                 output_append_text(node->output, temp1);
                 free(temp1);
                 if (temp2) free(temp2);
-            } else if (node->target_type != TP_OBJECT) {
-                const char *promotion = emit_promotion[child1->value_type][node->target_type];
+            } else if (node->value_type != TP_OBJECT) {
+                const char *promotion = emit_promotion[child1->value_type][node->value_type];
                 if (promotion) {
                     temp1 = mprintf("   %s %c%d\n",
                                     promotion,
@@ -2033,6 +1985,7 @@ void emit_expression(ASTNode *node, void *payload) {
                 }
             }
 
+            type_promotion(node);
             if (child1->cleanup) output_concat(node->output, child1->cleanup);
             break;
 
@@ -2143,6 +2096,22 @@ void emit_expression(ASTNode *node, void *payload) {
                 base && offset) {
                 if (info.is_fixed) {
                     char *base_operand = binary_memory_operand_text(base, TP_BINARY);
+                    if (node->node_type == OP_PACKED_AT && node->additional_registers >= 0) {
+                        temp1 = mprintf("   blen r%d,%s\n"
+                                        "   ishr r%d,r%d,3\n"
+                                        "   dec r%d\n"
+                                        "   ichkrng %c%d,0,r%d\n",
+                                        node->additional_registers,
+                                        base_operand,
+                                        node->additional_registers,
+                                        node->additional_registers,
+                                        node->additional_registers,
+                                        offset->register_type,
+                                        offset->register_num,
+                                        node->additional_registers);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
                     temp1 = mprintf("   %s %c%d,%s,%c%d\n",
                                     info.rxas_get,
                                     node->register_type,
@@ -2190,10 +2159,14 @@ void emit_expression(ASTNode *node, void *payload) {
             if (!rxcp_binary_memory_is_lhs(node) &&
                 rxcp_binary_memory_at_parts(node, 0, &base, &offset) &&
                 base && offset && length) {
-                temp1 = mprintf("   bresize %c%d,%c%d\n"
-                                "   bcopy %c%d,%c%d,%c%d\n",
-                                node->register_type,
-                                node->register_num,
+                /* Check before writing: the result may share its source's
+                 * register, and a branch handler must see the prior result. */
+                temp1 = mprintf("   bcheckrange %c%d,%c%d,%c%d\n"
+                                "   bslice %c%d,%c%d,%c%d,%c%d\n",
+                                base->register_type,
+                                base->register_num,
+                                offset->register_type,
+                                offset->register_num,
                                 length->register_type,
                                 length->register_num,
                                 node->register_type,
@@ -2201,7 +2174,9 @@ void emit_expression(ASTNode *node, void *payload) {
                                 base->register_type,
                                 base->register_num,
                                 offset->register_type,
-                                offset->register_num);
+                                offset->register_num,
+                                length->register_type,
+                                length->register_num);
                 output_append_text(node->output, temp1);
                 free(temp1);
 
@@ -2340,14 +2315,20 @@ void emit_expression(ASTNode *node, void *payload) {
                     if (node->value_type == TP_STRING) skip_promotion = 1;
                 }
 
-                /* Get the constant string */
-                temp2 = format_constant(load_type, node);
-
-                /* Make the register load instruction */
-                temp1 = mprintf("   load %c%d,%s\n",
-                                node->register_type,
-                                node->register_num,
-                                temp2);
+                temp2 = NULL;
+                if (load_type == TP_DECIMAL &&
+                         rx_decimal_special_literal(node->decimal_value)) {
+                    temp1 = mprintf("   load %c%d,\"%s\"\n   stod %c%d\n",
+                                    node->register_type, node->register_num, node->decimal_value,
+                                    node->register_type, node->register_num);
+                }
+                else {
+                    temp2 = format_constant(load_type, node);
+                    temp1 = mprintf("   load %c%d,%s\n",
+                                    node->register_type,
+                                    node->register_num,
+                                    temp2);
+                }
 
                 /* Set the node output */
                 if (node->output) output_append_text(node->output, temp1);

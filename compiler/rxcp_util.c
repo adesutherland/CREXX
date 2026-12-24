@@ -33,33 +33,22 @@
 #include <ctype.h>
 #include "rxcp_util.h"
 #include "rxcp_token.h"
-#include "rxcpbgmr.h"
+#include "rxcpcsym.h"
+#include "rxcp_tokens.h"
+#include "rxcp_frontend.h"
 #include "rxcp_ast.h"
 #include "rxcp_sym.h"
 #include "rxcp_ctx.h"
 #include "rxcp_val.h"
-#include "rxsha256.h"
+#include "rxgraph.h"
 
 char* rxcp_task_placeholder_hex(const char* callable_identity) {
-    static const char digits[] = "0123456789abcdef";
-    unsigned char digest[32];
-    unsigned char byte;
     char *result;
-    size_t i;
 
     if (!callable_identity) return 0;
-    result = (char *)malloc(2u + 80u * 2u + 1u);
+    result = (char *)malloc(2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u);
     if (!result) return 0;
-    rx_sha256(callable_identity, strlen(callable_identity), digest);
-    result[0] = '0';
-    result[1] = 'x';
-    for (i = 0u; i < 80u; i++) {
-        byte = (unsigned char)(digest[i & 31u] ^
-                               (unsigned char)(i * 0x5bu + 0x31u));
-        result[2u + i * 2u] = digits[byte >> 4u];
-        result[3u + i * 2u] = digits[byte & 0x0fu];
-    }
-    result[162] = 0;
+    rx_graph_task_placeholder_hex(callable_identity, result);
     return result;
 }
 
@@ -247,6 +236,51 @@ char* mprintf(const char* format, ...) {
         va_end(argptr);
     }
     return buffer;
+}
+
+int rxcp_local_source_range(Context *context, const char *ptr,
+                               const char **start, const char **end) {
+    size_t i;
+    uintptr_t point = (uintptr_t)ptr;
+    if (!context || !ptr) return 0;
+    if (context->buff_start && point >= (uintptr_t)context->buff_start &&
+        point <= (uintptr_t)context->buff_end) {
+        *start = context->buff_start;
+        *end = context->buff_end;
+        return 1;
+    }
+    for (i = 0; i < context->extra_buffers_count; i++) {
+        char *buffer = context->extra_buffers[i];
+        char *limit = buffer + context->extra_buffer_lengths[i];
+        if (point >= (uintptr_t)buffer && point <= (uintptr_t)limit) {
+            *start = buffer;
+            *end = limit;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int rxcp_context_source_range(Context *context, const char *ptr,
+                               const char **start, const char **end) {
+    return rxcp_local_source_range(context, ptr, start, end) ||
+           rxcp_import_source_range(context, ptr, start, end, NULL);
+}
+
+/* Retain exact source ranges as well as ownership; embedded NUL is data. */
+int rxcp_retain_buffer(Context *context, char *buffer, size_t length) {
+    size_t count = context->extra_buffers_count + 1;
+    char **buffers = realloc(context->extra_buffers, count * sizeof(*buffers));
+    size_t *lengths;
+    if (!buffers) return 0;
+    context->extra_buffers = buffers;
+    lengths = realloc(context->extra_buffer_lengths, count * sizeof(*lengths));
+    if (!lengths) return 0;
+    context->extra_buffer_lengths = lengths;
+    buffers[count - 1] = buffer;
+    lengths[count - 1] = length;
+    context->extra_buffers_count = count;
+    return 1;
 }
 
 char* rx_strndup(const char* s, size_t n) {
@@ -790,6 +824,7 @@ const char* token_to_string(int token_id) {
         case TK_INTEGER: return "TK_INTEGER";
         case TK_FLOAT: return "TK_FLOAT";
         case TK_DECIMAL: return "TK_DECIMAL";
+        case TK_LEVELC_CONST_SYMBOL: return "TK_LEVELC_CONST_SYMBOL";
         case TK_STRING: return "TK_STRING";
         case TK_PLUS: return "TK_PLUS";
         case TK_MINUS: return "TK_MINUS";
@@ -1190,7 +1225,7 @@ int ast_grft_interpolated(Context *ctx, ASTNode *target_node, const char *rexx_c
 
     if (ctx->debug_mode >= 2) fprintf(stderr, "DEBUG_GRFT: Parsing replacement code: %s\n", interpolated);
     cntx_buf(frag, interpolated, int_pos);
-    if (rexbpars(frag)) {
+    if (rxcp_frontend_parse(frag)) {
         if (ctx->debug_mode >= 2) fprintf(stderr, "DEBUG_GRFT: Parsing FAILED\n");
         mknd_err(target_node, "EXIT_BRIDGE_PARSE_FAILED");
         fre_cntx(frag);
@@ -1265,9 +1300,8 @@ int ast_grft_interpolated(Context *ctx, ASTNode *target_node, const char *rexx_c
     }
 
     if (frag->buff_start) {
-        ctx->extra_buffers_count++;
-        ctx->extra_buffers = realloc(ctx->extra_buffers, sizeof(char*) * ctx->extra_buffers_count);
-        ctx->extra_buffers[ctx->extra_buffers_count - 1] = frag->buff_start;
+        if (!rxcp_retain_buffer(ctx, frag->buff_start, (size_t)(frag->buff_end - frag->buff_start)))
+            RX_PANIC_OOM("retain compiler source buffer", (size_t)(frag->buff_end - frag->buff_start), ctx->file_name);
         frag->buff_start = NULL;
     }
 
@@ -1319,6 +1353,11 @@ const char* node_type_to_string(NodeType type) {
         case INSTRUCTIONS: return "INSTRUCTIONS";
         case ITERATE: return "ITERATE";
         case LABEL: return "LABEL";
+        case FRAME_LABEL: return "FRAME_LABEL";
+        case TRACE_CLAUSE: return "TRACE_CLAUSE";
+        case FRAME_BRANCH: return "FRAME_BRANCH";
+        case FRAME_HANDLER_ON: return "FRAME_HANDLER_ON";
+        case FRAME_HANDLER_OFF: return "FRAME_HANDLER_OFF";
         case LEAVE: return "LEAVE";
         case FLOAT: return "FLOAT";
         case INTEGER: return "INTEGER";
@@ -1457,7 +1496,9 @@ const char* node_type_to_string(NodeType type) {
         case LEVELC_PUSH: return "LEVELC_PUSH";
         case LEVELC_QUEUE: return "LEVELC_QUEUE";
         case LEVELC_SIGNAL: return "LEVELC_SIGNAL";
+        case LEVELC_SIGNAL_VALUE: return "LEVELC_SIGNAL_VALUE";
         case LEVELC_TRACE: return "LEVELC_TRACE";
+        case LEVELC_TRACE_VALUE: return "LEVELC_TRACE_VALUE";
     }
     return "UNKNOWN";
 }

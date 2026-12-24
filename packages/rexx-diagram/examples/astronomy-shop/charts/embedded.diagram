@@ -1,0 +1,30 @@
+diagram 1 graph
+// Purpose: Follow the fixture producer and report reader around three fictional Shop charts.
+// Audience: Someone reviewing the example checkout test pipeline.
+// Question: Which chart is connected to both the fixture runner and the report reader?
+// Question: Which scenario has the most checkout test cases?
+theme daylight #F8FAFC #EEF3F7 #8EA2B2 #38536A #152D40
+paint daylight box #FFFFFF #638197
+routing square adaptive
+
+container fixture 18 Example test data
+node runner rectangle box Fixture runner
+chart outcomes pie.diagram
+chart scenarios bar.diagram
+chart runs line.diagram
+node report rectangle box Report reader
+inside outcomes fixture
+inside scenarios fixture
+inside runs fixture
+port runner results south 0.5
+port report results south 0.5
+port outcomes sample-in north 0.42
+port outcomes sample-out north 0.91
+edge results runner results outcomes sample-in
+edge publish outcomes sample-out report results
+
+place runner 134 0
+place report 322 0
+place outcomes 28 124
+place scenarios 28 363
+place runs 28 623

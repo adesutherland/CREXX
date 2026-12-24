@@ -1,0 +1,16 @@
+* W15 binary immediate substitution. Read byte 7, little-endian word 9
+* and length 8. Both reads and the length must retain the original value.
+.globals=0
+
+main() .locals=6
+    load r0,0x070809000a000000
+    load r1,0
+    bgetu8 r2,r0,r1
+    load r3,2
+    bgetu16 r4,r0,r3
+    iadd r2,r2,r4
+    blen r5,r0
+    iadd r2,r2,r5
+    itos r2
+    say r2
+    ret 0

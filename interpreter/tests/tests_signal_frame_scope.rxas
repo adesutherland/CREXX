@@ -24,7 +24,7 @@ child_ignore() .locals=0
     ret
 
 frame_handler() .locals=1
-    linkattr1 r0,a1,5
+    attrlink r0,a1,5
     sayx "frame-handler: "
     say r0
     ret

@@ -1,0 +1,52 @@
+/**
+ * Declare the Service diagram scorecard policy.
+ * @docType example
+ */
+options levelb
+namespace service_score_profile
+import rxfnsb
+import rxjson
+
+add_rule: procedure = .void
+  arg expose rules = .string[], group = .string, id = .string, metric = .string, args_json = .string, op = .string, threshold = .decimal
+  rule = '{"id":' || jsonquote(id) || ',"group":' || jsonquote(group) || ,
+         ',"metric":' || jsonquote(metric) || ',"args":' || args_json || ,
+         ',"op":' || jsonquote(op) || ',"threshold":' || (threshold as .string) || '}'
+  call arrayappend rules, rule
+  return
+
+/** @param args output directory @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 1 then do
+    say "Usage: service_score_profile OUTPUT_DIRECTORY"
+    return 2
+  end
+
+  roles = '{"box":["client","api","worker","cache","audit"],"storage":["db"]}'
+  rules = .string[]
+
+  call add_rule rules, "required", "api-pin", "pin_error", '["api",166,-90]', "le", 0.000001
+  call add_rule rules, "required", "worker-in-service", "parent_matches", '["worker","service"]', "eq", 1
+  call add_rule rules, "required", "cache-in-service", "parent_matches", '["cache","service"]', "eq", 1
+
+  call add_rule rules, "composition", "peer-alignment", "centre_x_difference", '["cache","worker"]', "le", 0.5
+  call add_rule rules, "composition", "peer-gap", "vertical_gap_error", '["cache","worker",36]', "le", 0.5
+
+  call add_rule rules, "traceability", "track-clearance", "route_ink_gap", '["db","cache-db","worker-db",24]', "ge", 4
+  call add_rule rules, "traceability", "frame-clearance", "frame_ink_gap", '["db","cache-db","service",24]', "ge", 1
+  call add_rule rules, "traceability", "separate-arrivals", "arrival_distance", '["db","cache-db","worker-db"]', "ge", 8
+
+  call add_rule rules, "palette", "label-contrast", "min_label_contrast", '["*"]', "ge", 4.5
+  call add_rule rules, "palette", "box-consistency", "role_paint_variants", '["box"]', "eq", 1
+  call add_rule rules, "palette", "storage-distinction", "role_fill_difference", '["box","storage"]', "eq", 1
+
+  rules_json = jsonarray(rules)
+  if rules_json = "" then do
+    say "Invalid Service scorecard rule JSON"
+    return 1
+  end
+  profile = ('{"version":1,"id":"service-v1","roles":' || roles || ',"rules":' || rules_json || '}' || '0a'x) as .binary
+  if writebinary(args[1] || "/service-profile.json", profile) \= binlength(profile) then return 1
+  say "RXDIAGRAM_SERVICE_PROFILE_OK"
+  return 0

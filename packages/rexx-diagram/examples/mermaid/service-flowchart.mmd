@@ -1,0 +1,16 @@
+flowchart LR
+    client[Client]
+    api[API]
+    subgraph service[Service]
+        worker[Worker]
+        cache[Cache]
+    end
+    db[(Database)]
+    audit[Audit]
+
+    client --> api
+    api --> worker
+    api --> cache
+    worker --> db
+    worker --> audit
+    cache --> db

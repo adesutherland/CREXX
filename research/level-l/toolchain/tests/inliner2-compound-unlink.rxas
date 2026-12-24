@@ -1,0 +1,25 @@
+* Captures precede formal reset; ISET writes through the old active pointer.
+.globals=0
+main() .locals=3 .entry=program-default
+null r0
+load r0,5
+null r1
+load r1,11
+call2 r2,compound_unlink(),r0,r1
+itos r2
+say r2
+itos r0
+say r0
+itos r1
+say r1
+ret 0
+
+compound_unlink() .locals=1
+null r0
+load r0,7
+link a2,r0
+igetunlink a2,a2
+link a1,r0
+inc a2
+isetunlink a1,a2
+ret a1

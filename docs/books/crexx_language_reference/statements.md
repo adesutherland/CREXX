@@ -561,6 +561,8 @@ If a `WHEN` condition is met, its associated `THEN` instruction is executed, and
 
 ## SIGNAL
 
+### Level B signal objects
+
 Signals are Level B error/condition objects implementing `.signal`.
 Rexx-created signals can be raised with a signal object or with the compact
 named forms:
@@ -610,17 +612,60 @@ the `DO` block. `ON SIGNAL` with no names catches all maskable signals.
 `AS name` binds the current `.signal` object; if `AS` is omitted, no signal
 object is available to that handler.
 
+The maskable set includes `CLASSIC_SYNTAX` and `CLASSIC_CONDITION` from the
+Classic runtime. Catch-all handlers retain their original payload and source
+origin, including when relayed through typed B cleanup code.
+
+The existing VM `CANCEL` event (code 18) is catchable for cleanup and relay,
+including by a catch-all block. Strong `KILL` remains uncatchable and uses native
+execution teardown. Catching cancellation does not provide general finally
+semantics for terminal execution or process destruction.
+
 Only a simple `DO ... END` group can carry `ON SIGNAL` clauses. Counted,
 conditional, forever, and expression-form `DO` loops do not carry handlers
 directly. To protect code inside a loop, put a simple signal-handling
 `DO ... END` group inside the loop body.
+
+### Level C Classic SIGNAL
+
+Classic `SIGNAL` transfers control within the current invocation to a label.
+The target can be a symbol, a quoted name, or an expression evaluated once:
+
+```rexx
+signal done
+signal 'done'
+signal value target_name
+signal ('done')
+```
+
+The last form has an implied `VALUE` because its expression begins with a
+special character. Label matching is case insensitive under the Level C
+Unicode text rules. If a label occurs more than once, an explicit transfer
+selects the first occurrence; ordinary execution can fall through later
+labels. A reached target with no matching label raises Classic error `16.1`.
+Transfer leaves active `DO` and `SELECT` control in that invocation; it does
+not return to the instruction after `SIGNAL`.
+
+Classic condition handlers use `SIGNAL ON condition [NAME label]` and
+`SIGNAL OFF condition`. The seven condition names are `SYNTAX`, `NOVALUE`,
+`ERROR`, `FAILURE`, `HALT`, `NOTREADY`, and `LOSTDIGITS`. Without `NAME`, the
+condition name is the label. `NAME` also accepts a quoted label. The latest
+executed `SIGNAL ON`, `CALL ON`, or corresponding `OFF` for a condition
+controls delivery in the current invocation. A delivered `SIGNAL` handler
+turns itself off before transferring;
+it can be enabled again with `SIGNAL ON`.
+
+The handler can inspect `CONDITION()` (or its `C`, `D`, `E`, `I`, and `S`
+options), `RC`, and `SIGL`. `SIGL` identifies the source line that raised the
+condition. A called invocation inherits condition policy and may change its
+own policy without changing its caller's policy.
 
 ## TRACE
 
 `TRACE` enables or disables VM breakpoint-backed tracing for the current call
 frame and procedures called from it.
 
-Supported forms are:
+For Level B/G, supported forms are:
 
 ```rexx
 trace off
@@ -642,9 +687,21 @@ trace results to stderr
 trace llm to file "trace.jsonl"
 ```
 
+Classic Level C uses the
+[approved practical profile](../../ai-context/CREXX_TRACE_REQUIREMENTS.md):
+bare TRACE resets Normal; static options use their first letter (`RAS` selects
+Results), and VALUE/TRACE() share activation-local state. `!` inhibits commands,
+`?` reports interactive state without prompting, and nonzero numeric counts are
+validated without enacting skip/suppression. SCAN is rejected; Labels is quiet;
+source/value coverage is partial. ENV selects Error. B/G output and namespace
+extensions below are separate. The experimental B/Level L C compiler follows
+this same scope; its
+[conformance profile](../../../research/level-l/compilers/doc/levelc-conformance.md)
+records its presentation limits and remaining full-compiler qualification.
+
 The standard Rexx option letters `A`, `C`, `E`, `F`, `I`, `L`, `N`, `O`, and
 `R` are accepted, including a leading `?` prefix and signed integer settings.
-Options use a minimum-abbreviation rule: the spelling must be a left-prefix of
+In B/G, options use a minimum-abbreviation rule: the spelling must be a left-prefix of
 the full option word. For example, `TRACE R`, `TRACE RE`, `TRACE RES`,
 `TRACE RESULT`, and `TRACE RESULTS` all select Results, while `TRACE RAS` is
 invalid. The cRexx extensions use `AS` as the minimum abbreviation for `ASM`
@@ -748,7 +805,7 @@ tracing on at a compiled `TRACE ENV` marker without editing the source. If
 has an invalid value, `TRACE ENV` turns tracing off and emits a `+++` trace
 message naming the invalid value.
 
-TRACE is implemented as a certified compiler exit. It requires normal compiler
+In B/G, TRACE is implemented as a certified compiler exit. It requires normal compiler
 exit loading; compiling with exits disabled rejects the statement rather than
 treating it as an implicit command.
 

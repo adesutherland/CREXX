@@ -27,6 +27,7 @@
 
 #include "rxas.h"
 #include "rxbin.h"
+#include "rxvmcaps.h"
 #include "rxpa.h"
 #include "rxpacompat.h"
 #include "rxvalue.h"
@@ -37,13 +38,14 @@
 #include "rxsignal.h"
 #include "rxsignature.h"
 #include "rxvminstrument.h"
-#include "crexx_version.h"
+#include "rxvminvoke.h"
 #include <assert.h>
 #include <signal.h>
 #ifndef CREXX_VM_SINGLE_THREADED
 #include <stdatomic.h>
 #endif
 #include <stdint.h>
+#include <stdio.h>
 
 typedef enum { RXVM_MOD_LOADED, RXVM_MOD_LINKED, RXVM_MOD_THREADED } rxvm_mod_state;
 typedef enum {
@@ -54,6 +56,7 @@ typedef enum {
 } rxvm_initializer_state;
 
 typedef struct module module;
+
 typedef struct proc_runtime {
     proc_constant *definition;
     int locals;
@@ -62,6 +65,7 @@ typedef struct proc_runtime {
     stack_frame **frame_free_list;
     stack_frame *frame_free_list_head;
     size_t start;
+    size_t end; /* Exclusive strict-next-start bound; zero for native/unresolved. */
     char *name;
 #ifdef CREXX_VM_PROFILING
     size_t profile_id;
@@ -69,6 +73,10 @@ typedef struct proc_runtime {
     /* Load-selected call policy; ordinary native calls do not test flags. */
     rxvm_native_invoker native_invoker;
 } proc_runtime;
+
+static inline int rxvm_owned_local_count(const proc_runtime *procedure) {
+    return procedure ? procedure->locals : 0;
+}
 
 typedef struct rxvm_graph_provider_binding {
     const char *class_name;
@@ -155,6 +163,9 @@ struct module {
     uint32_t *dynamic_site_cache_slots; /* Instruction-word index -> cache slot, or UINT32_MAX */
     rxvm_dynamic_site_cache *dynamic_site_caches;
     size_t dynamic_site_cache_count;
+    struct rxvm_meta_index *metadata_index; /* Optional canonical address -> first row. */
+    unsigned char metadata_index_ready;
+    unsigned char dynamic_site_caches_ready;
 };
 
 static inline proc_runtime *rxvm_bound_graph_callable(
@@ -207,7 +218,6 @@ static inline proc_runtime *rxvm_get_module_runtime_procedure(module *mod, size_
 /* Interrupt Response Codes */
 typedef enum interrupt_response {
     RXSIGNAL_RESPONSE_IGNORE = 0,   /* Ignore the interrupt */
-    RXSIGNAL_RESPONSE_RETURN,       /* Return to the stack frame - the stack is unwound to the frame */
     RXSIGNAL_RESPONSE_BRANCH,       /* Branch to an address in a stack frame - the stack is unwound to the frame */
     RXSIGNAL_RESPONSE_BRANCH_VALUE, /* Branch to an address and bind a .signal object in the handler frame */
     RXSIGNAL_RESPONSE_CALL,         /* Call a function - will return to the current instruction */
@@ -256,29 +266,38 @@ typedef struct rxvm_interface_method_entry {
 } rxvm_interface_method_entry;
 
 struct stack_frame {
+    rxvm_invocation *invocation; /* Owned checked-call pin, never caller storage. */
     stack_frame *prev_free;
     stack_frame *parent;
     proc_runtime *procedure;
     bin_code *return_pc;
+    size_t signal_parent_address; /* Actual suspended PC for a real signal handler; SIZE_MAX otherwise. */
     value *return_reg;
     size_t number_locals;
     size_t nominal_number_locals;
     size_t number_args;
-    unsigned char has_reference_lifetimes; /* Frame-owned storage has reference cells to release on exit */
+    unsigned char reference_lifetime_flags; /* Reference retirement and ancestor marks for this activation. */
     unsigned char is_interrupt;  /* Set to the interrupt number that the frame is handling (or zero) */
     unsigned char is_interrupt_action; /* Set when an interrupt handler return value is action-aware */
+    unsigned char reaper_grace_seen; /* Persistent grace/roster flags in baseline padding */
     uint32_t caller_arg_base; /* First caller call-window argument, or UINT32_MAX */
     interrupt_entry *interrupt_table; /* Inherited table; private after first frame-local mutation */
     unsigned char interrupt_table_owned; /* This frame owns and must release interrupt_table */
+    char decimal_loaded_here;
+    unsigned char decimal_is_builtin_mc; /* 1 iff decimal is built-in primary mc_decimal */
     interrupt_saved_entry *interrupt_stack; /* Block-scoped saved interrupt handlers */
     numeric_context num_context; /* Numeric context for the procedure */
     struct decplugin *decimal;
-    char decimal_loaded_here;
     struct uniplugin *unicode;
     char unicode_loaded_here;
     value **baselocals; /* Initial / base / fixed local pointers */
-    value **locals;     /* Locals pointer mapping (after swaps / links) */
+    value **locals;     /* Locals pointer mapping (after links) */
 };
+
+#if UINTPTR_MAX == UINT64_MAX
+typedef char rxvm_stack_frame_must_remain_176_bytes[
+        sizeof(stack_frame) == 176u ? 1 : -1];
+#endif
 
 #ifdef NDEBUG  // RELEASE
     #define DEBUG(...) (void)0
@@ -295,7 +314,11 @@ struct stack_frame {
 #define VM_CANONICAL_POINTER(index_) (current_canonical_base + (size_t)(index_))
 #define VM_EXECUTION_POINTER(index_) (current_execution_base + (size_t)(index_))
 
+#ifdef CREXX_VM_COMPACT
+#define VM_MODULE_EXECUTION_BASE(module_) ((module_)->segment.binary)
+#else
 #define VM_MODULE_EXECUTION_BASE(module_) ((module_)->execution_image)
+#endif
 
 #ifndef NDEBUG
 #define VM_ASSERT_ACTIVE_FRAME()                                                \
@@ -319,6 +342,13 @@ struct stack_frame {
         current_frame = vm_frame__;                                             \
         current_binary_space = vm_frame__->procedure->binarySpace;              \
         current_module = current_binary_space->module;                          \
+        if (__builtin_expect(current_module->state < RXVM_MOD_THREADED, 0)) {   \
+            if (!VM_PREPARE_EXECUTION_IMAGE(current_module)) {                  \
+                fprintf(stderr, "Invalid or unsealed qualified procedure operand in RXBIN image\n"); \
+                rc = RXSIGNAL_RXBIN_CORRUPTION;                                 \
+                RXVM_HANDLER_FINISH();                                          \
+            }                                                                   \
+        }                                                                       \
         current_execution_base = VM_MODULE_EXECUTION_BASE(current_module);      \
         current_canonical_base = current_binary_space->binary;                  \
         current_const_pool = current_binary_space->const_pool;                  \
@@ -399,8 +429,38 @@ struct stack_frame {
 #endif
 
 #ifndef RXVM_EXTERNAL_SAFEPOINT
-#define RXVM_EXTERNAL_SAFEPOINT() do { } while (0)
+#define RXVM_EXTERNAL_SAFEPOINT() RXVM_REAPER_SAFEPOINT()
 #endif
+
+/* Expanded only at completed return/unwind/native boundaries, never dispatch. */
+#define RXVM_REAPER_SAFEPOINT()                                                \
+    do {                                                                      \
+        if (context->reaper.pending &&                                        \
+                context->worker.execution_depth == 1u)                        \
+            rxvm_reaper_safe_point(context);                                  \
+    } while (0)
+
+/* Generic RETURN is used only by cold signal paths; ordinary RET uses the
+ * dedicated VM_SELECT_RETURN countdown continuation below. */
+#define RXVM_REAPER_TRANSITION(reason_)                                       \
+    do {                                                                      \
+        if ((reason_) == RXVM_TRANSITION_RETURN ||                             \
+                (reason_) == RXVM_TRANSITION_INTERRUPT_ENTRY)                  \
+            RXVM_REAPER_SAFEPOINT();                                          \
+    } while (0)
+
+#if UINTPTR_MAX == UINT64_MAX
+#define RXVM_REAPER_COUNTDOWN(context_) ((context_)->worker.reaper_countdown)
+#else
+#define RXVM_REAPER_COUNTDOWN(context_) ((context_)->reaper.countdown)
+#endif
+
+/* Ordinary continuing return: one canonical decrement and its zero edge. */
+#define RXVM_REAPER_CONTINUING_RETURN()                                        \
+    do {                                                                      \
+        if (--RXVM_REAPER_COUNTDOWN(context) == 0u)                             \
+            rxvm_reaper_retirement_due(context);                              \
+    } while (0)
 
 #define VM_SELECT_INDEX(index_, reason_)                                        \
     do {                                                                        \
@@ -408,6 +468,7 @@ struct stack_frame {
         next_pc = VM_EXECUTION_POINTER(vm_index__);                             \
         VM_RESOLVE_SELECTED();                                                  \
         RXVM_INSTRUMENTATION_TRANSITION(reason_);                               \
+        RXVM_REAPER_TRANSITION(reason_);                                       \
         RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, (reason_));                        \
     } while (0)
 
@@ -417,7 +478,20 @@ struct stack_frame {
         next_pc = vm_pointer__;                                                 \
         VM_RESOLVE_SELECTED();                                                  \
         RXVM_INSTRUMENTATION_TRANSITION(reason_);                               \
+        RXVM_REAPER_TRANSITION(reason_);                                       \
         RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, (reason_));                        \
+    } while (0)
+
+/* A continuing RET counts before sparse observation can dispatch an interrupt.
+ * Unlike cold signal/unwind completion, this has no ordinary pending test. */
+#define VM_SELECT_RETURN(pointer_)                                            \
+    do {                                                                      \
+        bin_code *vm_return_pointer__ = (pointer_);                            \
+        next_pc = vm_return_pointer__;                                        \
+        VM_RESOLVE_SELECTED();                                                \
+        RXVM_INSTRUMENTATION_TRANSITION(RXVM_TRANSITION_RETURN);                \
+        RXVM_REAPER_CONTINUING_RETURN();                                       \
+        RXVM_CONTROL_FLOW_SAFEPOINT(next_pc, RXVM_TRANSITION_RETURN);           \
     } while (0)
 
 #define RXVM_DISPATCH_PREPARE()                                                 \
@@ -472,7 +546,11 @@ struct stack_frame {
 #define FLOAT_OP(n)                  FLOAT_CONST_VALUE(current_const_pool, (pc+(n))->index)
 
 #define CONSTSTRING_OP(n)            ((string_constant *)(current_const_pool + (pc+(n))->index))
+#ifdef CREXX_VM_COMPACT
+#define PROC_OP(n)                   (rxvm_get_module_runtime_procedure(current_module, (pc+(n))->index))
+#else
 #define PROC_OP(n)                   ((proc_runtime *)((pc+(n))->handler))
+#endif
 #define INT_VAL(vx)                  vx->int_value
 #define FLOAT_VAL(vx)                vx->float_value
 
@@ -490,12 +568,12 @@ struct stack_frame {
 // maximum size of double is about 16 decimal digits plus sign
 
 #define S2INT(t,s)                 { if ((s)->string_length>20)  goto convlength;                       \
-                                    (s)->string_value[(s)->string_length]='\0';                         \
+                                    null_terminate_string_buffer((s));                                  \
                                     (t) = strtol((s)->string_value, &converr, 0);                         \
                                     if (converr[0] != '\0' && converr[0]!='.') goto converror; }
 
 #define S2FLOAT(t,s)              { if ((s)->string_length>16)  goto convlength;                       \
-                                    (s)->string_value[(s)->string_length]='\0';                         \
+                                    null_terminate_string_buffer((s));                                  \
                                     (t) = strtod((s)->string_value, &converr);                          \
                                     if (converr[0] != '\0') goto converror; }
 
@@ -554,12 +632,31 @@ struct stack_frame {
  * thread.  The TLS locator in rxvmactive.c contains no VM state: it only
  * identifies this context after the worker-affinity check has succeeded.
  */
+typedef struct rxvm_diagnostic_callout_scope {
+    struct rxvm_diagnostic_callout_scope *previous;
+    struct rxvm_context *context;
+    stack_frame *frame;
+    rxinteger module_number, address;
+    unsigned char has_callsite;
+} rxvm_diagnostic_callout_scope;
+
+enum { RXVM_CAPTURE_MESSAGE_BYTES = 128 };
+
+/* Private synchronous output: owned bytes and canonical coordinates only. */
+typedef struct rxvm_captured_signal {
+    int code;
+    rxinteger module_number, address;
+    size_t message_length;
+    unsigned char has_location, message_truncated;
+    char message[RXVM_CAPTURE_MESSAGE_BYTES + 1];
+} rxvm_captured_signal;
+
 typedef struct rxvm_active_state {
     void *rxvml_context;
     void *rxpa_context;
     void *rxpa_pool_head;
     void *crexx_command_state;
-    say_exit_func say_exit;
+    say_exit_bytes_func say_exit_bytes;
     volatile sig_atomic_t *pending_interrupts;
     /* Immutable, worker-owned compatibility carrier selected before prepare.
      * NULL keeps the accepted ordinary/native owner; non-NULL selects the
@@ -572,6 +669,16 @@ typedef struct rxvm_active_state {
     sig_atomic_t (*external_mailbox_claim)(void *owner);
     /* Optional synchronous callback outcome, scoped by run_with_signal(). */
     int *callback_signal;
+    rxvm_captured_signal *callback_capture;
+    rxvm_invocation_boundary *invocation_boundary; /* Stack-scoped native entry. */
+    value *invocation_fault_sink; /* Scoped checked-entry initializer failure. */
+    proc_runtime *invocation_fault_entry; /* Exact initializer run owner. */
+    value *callback_diagnostic; /* This synchronous callback's private owner. */
+    rxvm_diagnostic_callout_scope *diagnostic_callout;
+    /* Host-owned leaf callback; see rxvml_set_context_output_writer(). */
+    int (*output_writer)(int stream, const char *bytes, size_t length,
+                         void *userdata);
+    void *output_userdata;
 } rxvm_active_state;
 
 /* Runtime context */
@@ -593,6 +700,7 @@ typedef struct rxvm_context {
     struct avl_tree_node *exposed_proc_tree;
     struct avl_tree_node *exposed_reg_tree;
     char debug_mode;
+    unsigned char command_entry_pending; /* Cleared on entry to the command's main frame. */
 
     /* Extra fields for direct procedure call */
     proc_runtime *ext_proc;
@@ -627,10 +735,27 @@ typedef struct rxvm_context {
     rxpa_session_call_binding *rxpa_session_bindings;
     rxpa_compatibility_context rxpa_compatibility;
     struct rxvm_channel_context *channel_context;
+    /* Exact active initializer run; a context-global module alone cannot
+     * authorize calls while that module is INITIALIZING. */
+    proc_runtime *initializer_entry_procedure;
+    size_t initializer_entry_depth;
+    /* Cold collector state never shifts established runtime field offsets. */
+    rxvm_reaper_state reaper;
+    /* Cold JIT/forge options at context tail preserve hot field offsets. */
+    unsigned char jit_mode;      /* 0 = env default, 1 = force off, 2 = force auto */
+    unsigned char forge_package_count;
+    size_t *autoloaded_mod_begin;
+    size_t *autoloaded_mod_end;
+    const void *forge_packages[16]; /* registered const rxvm_forge_package_v1 * descriptors */
+    size_t forge_package_mod_begin[16]; /* direct loaded module range [begin, end), or 0/0 when external */
+    size_t forge_package_mod_end[16];
+    proc_runtime *snapshot_main_proc; /* direct main() pointer when loaded from closed-world snapshot */
 #ifdef CREXX_VM_PROFILING
     /* Keep optional build-local fields last so existing field offsets stay stable. */
     char profile_mode;
     const char *profile_output;
+    const char *profile_select;
+    int profile_panel_error;
     unsigned int sequence_count;
     const char *sequence_output;
 #endif
@@ -645,6 +770,36 @@ rxsignal rxvm_getsignalcode(char* signalText);
 int initialz();
 int finalize();
 int run(rxvm_context *context, int argc, char *argv[]);
+/* CLI/Forge launch errors use status 2. Preserve signed results after entry. */
+int rxvm_run_command(rxvm_context *context, int argc, char *argv[]);
+int rxvm_register_forge_package(rxvm_context *context, const void *forge_pkg);
+int rxvm_register_forge_package_range(rxvm_context *context,
+                                      const void *forge_pkg,
+                                      size_t mod_begin,
+                                      size_t mod_end);
+int rxvm_forge_compile_context_unit(rxvm_context *context,
+                                    size_t compile_mod_begin,
+                                    size_t compile_mod_end,
+                                    uint32_t base_proc_id,
+                                    int is_library_pkg,
+                                    uint32_t target_kind,
+                                    const unsigned char *rxbin_data,
+                                    size_t rxbin_size,
+                                    const char *package_symbol,
+                                    const char *sym_prefix,
+                                    const char *output_object_path,
+                                    int opt_level,
+                                    const uint32_t *module_base_overrides,
+                                    int emit_main_entry,
+                                    uint32_t extra_pkg_count,
+                                    const char *const *extra_pkg_symbols,
+                                    int strip_mode);
+/* Preserve normal program status while reporting an unhandled VM signal
+ * separately to an embedding host. */
+int rxvm_run_capturing_signal(rxvm_context *context, int argc, char *argv[],
+                              int *signal_out, rxvm_captured_signal *capture_out);
+/* Existing canonical VM signal names; NULL for an unknown code. */
+const char *interrupt_to_string(unsigned char interrupt);
 /* Internal typed external-call boundary: zero means successful RETURN;
  * genuine signals/startup/EXIT failures remain distinct from value fields. */
 int rxvm_run_external_status(rxvm_context *context, int argc, char *argv[]);
@@ -662,9 +817,19 @@ rxvm_context *rxvm_context_create_in_runtime(rxvm_runtime *runtime);
 /* Free Module Context */
 void rxfremod(rxvm_context *context);
 void completely_free_frame(stack_frame *frame);
+/* Private completed-transition service; deterministic controls stay internal. */
+void rxvm_reaper_safe_point(rxvm_context *context);
+void rxvm_reaper_retirement_due(rxvm_context *context);
+/* Private checked conversion used by the cold Windows clock and its fixture. */
+int rxvm_reaper_counter_ns(uint64_t ticks, uint64_t frequency, uint64_t *out);
 
 /* Link a loaded module */
 void rxvm_link_module(rxvm_context *context, size_t module_number_to_link);
+void rxvm_link_register_module(rxvm_context *context, size_t module_number_to_link);
+void rxvm_link_resolve_unresolved(rxvm_context *context);
+struct rxvm_meta_index *rxvm_ensure_module_meta_index(module *mod);
+void rxvm_ensure_module_dynamic_site_caches(module *mod);
+int rxvm_load_forge_snapshot(rxvm_context *context, const void *forge_pkg);
 void rxvm_rebuild_interface_factory_registry(rxvm_context *context);
 void rxvm_rebuild_interface_method_registry(rxvm_context *context);
 void rxvm_rebuild_graph_bindings(rxvm_context *context);
@@ -713,7 +878,22 @@ int rxvm_invoke_method_descriptor(rxvm_context *context,
                                   const char *method_descriptor,
                                   size_t argc,
                                   value **args,
-                                  value *result);
+                                  value *result,
+                                  value *diagnostic_out);
+
+/* Private signal-container ownership; never copies visible payload fields. */
+void rxvm_signal_diagnostic_copy(value *destination, const value *source);
+#ifdef CREXX_VM_INSTRUMENTATION_TEST
+void rxvm_signal_instruction_test_fail_after(size_t allocations);
+void rxvm_signal_instruction_test_reset(void);
+void rxvm_signal_instruction_test_observe(
+        void (*observer)(const stack_frame *, void *), void *userdata);
+void rxvm_signal_diagnostic_test_fail_after(size_t operations);
+void rxvm_signal_diagnostic_test_reset(void);
+int rxvm_signal_diagnostic_test_state(const value *container);
+size_t rxvm_signal_diagnostic_test_count(const value *container);
+size_t rxvm_signal_diagnostic_test_live_owners(void);
+#endif
 
 /* Function to call a native RXPA (CREXX Plugin Architecture) function */
 void rxvm_callfunc_direct(void* function, int args, value** argv,
@@ -732,6 +912,25 @@ RX_INLINE void rxvm_call_native_procedure(proc_runtime *procedure, int args,
     procedure->native_invoker((void *)procedure->start,
                               args, argv, ret, signal);
 }
+
+/* The interpreter owns checked child entry. Generated calls to the submission
+ * service must return to it before dispatching the provider. */
+int rxvm_native_requires_interpreter(const proc_runtime *procedure);
+
+/* Dispatch one native CALL in its caller's diagnostic and invocation scopes.
+ * call_pc is the canonical instruction index in caller's module. A synchronous
+ * fault is returned in signal. Only a submitted bytecode child remains owned
+ * by the caller on return: enter it with the returned request pin. */
+rxvm_invocation *rxvm_scoped_native_call(rxvm_context *context, stack_frame *caller,
+                                         size_t call_pc, proc_runtime *procedure,
+                                         int argc, value **argv, value *result,
+                                         value *signal);
+
+/* Deliver an isolated ignored synchronous RXPA signal in generated code. The
+ * call and successor indices name the installed caller image. Returns zero
+ * when the interpreter must arbitrate pending signals or deliver the fault. */
+int rxvm_consume_ignored_native_signal(void *host_env, const stack_frame *caller,
+                                      size_t call_pc, size_t next_pc, value *signal);
 
 /* Private structure for output to string thread */
 typedef struct redirect REDIRECT;
@@ -873,8 +1072,14 @@ void nullredr(value* redirect_reg);
 int redrwriteclose(value* redirect_reg, const char* data, size_t nBytes);
 
 /* EXIT Function Support */
-void rxvm_setsayexit(say_exit_func sayExitFunc);
+void rxvm_setsayexit_bytes(say_exit_bytes_func sayExitFunc);
 void rxvm_resetsayexit();
+void rxvm_say_write(const char *message, size_t length, int newline);
+int rxvm_say_write_checked(rxvm_context *context, const char *message,
+                           size_t length, int newline);
+int rxvm_console_text_write(rxvm_context *context, FILE *stream,
+                            const char *bytes, size_t length);
+int rxvm_console_flush(rxvm_context *context, FILE *stream);
 void rxvm_mprintf(const char* format, ...); /* printf replacement - prints to the say exit function (or stdout) */
 
 /**

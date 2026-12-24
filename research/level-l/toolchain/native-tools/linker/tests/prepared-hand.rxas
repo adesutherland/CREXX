@@ -1,0 +1,97 @@
+/* Independent values: 10+1,11+1,12+1,40+3,40+4,7,91,40+5,40+8,
+ * 1+root99, retained last-of-four15, root99. */
+.globals=1
+init() .expose=prepared.init
+  .meta "prepared.init"="b" ".void" init() ""
+global() .expose=prepared.global
+  .meta "prepared.global"="b" ".int" global() "x=.int"
+main() .locals=9
+  /* Published storage duty: caller g0 stays global, provider observation
+   * follows the exact borrowed provider slot even without an opcode read. */
+  .inlinedprivate r8,"provider.rxas",g0
+  .meta "prepared.caller.global"="g" ".int" g0
+  load g0,99
+  .traceevent "V" 4 "R" "I" "i" 9 0 0 0 "prepared.caller.global" ""
+  call init()
+  load r1,10
+  .meta "prepared.provider.observation"="g" ".int" r8
+  .traceevent "V" 4 "R" "I" "i" 8 0 0 0 "prepared.provider.observation" ""
+  iadd r0,r1,1
+  itos r0
+  say r0
+  load r1,11
+  .meta "prepared.provider.observation"="g" ".int" r8
+  .traceevent "V" 4 "R" "I" "i" 8 0 0 0 "prepared.provider.observation" ""
+  iadd r0,r1,1
+  itos r0
+  say r0
+  load r1,12
+  .meta "prepared.provider.observation"="g" ".int" r8
+  .traceevent "V" 4 "R" "I" "i" 8 0 0 0 "prepared.provider.observation" ""
+  iadd r0,r1,1
+  itos r0
+  say r0
+  iadd r0,r8,3
+  itos r0
+  say r0
+  iadd r0,r8,4
+  itos r0
+  say r0
+  .traceevent "V" 4 "R" "I" "i" 8 0 0 0 "prepared.provider.traceonly" ""
+  say "7"
+  .traceevent "V" 4 "R" "I" "i" 8 0 0 0 "prepared.provider.traceonly" ""
+  say "91"
+  iadd r0,r8,5
+  itos r0
+  say r0
+  iadd r0,r8,8
+  itos r0
+  say r0
+  load r1,1
+  settp r1,768
+  settp g0,768
+  iadd r0,r1,g0
+  itos r0
+  say r0
+  call r0,adversary()
+  itos r0
+  say r0
+  copy r0,g0
+  itos r0
+  say r0
+  ret 0
+/* Retained identical-layout aliases share one physical interval. */
+alias_a() .locals=2
+  .meta "prepared.alias_a"="b" ".int" alias_a() "x=.int"
+alias_b() .locals=2
+  .meta "prepared.alias_b"="b" ".int" alias_b() "x=.int"
+  copy r0,a1
+  call1 r1,global(),r0
+  ret r1
+window2() .locals=3
+  .meta "prepared.window2"="b" ".int" window2() "first=.int,second=.int"
+  copy r1,a1
+  copy r2,a2
+  iadd r0,r1,r2
+  ret r0
+/* This ordinary-call control intentionally remains in the hand target. */
+adversary() .locals=8
+  .meta "prepared.adversary"="b" ".int" adversary() ""
+  link r3,r1
+  load r2,13
+  load r4,14
+  load r5,15
+  load r1,2
+  load r3,4
+  call r0,last4(),r1
+  unlink r3
+  ret r0
+last4() .locals=1
+  .meta "prepared.last4"="b" ".int" last4() "a=.int,b=.int,c=.int,d=.int"
+  .meta "prepared.last4"=".inline" "LP1;prepared=lp_last4;arity=4;result=1"
+  copy r0,a4
+  ret r0
+lp_last4() .locals=1
+  copy r0,a4
+  copy a0,r0
+  ret

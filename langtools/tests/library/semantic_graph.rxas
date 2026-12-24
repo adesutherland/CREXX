@@ -1,0 +1,34 @@
+/* The implementing class inherits the final method. Its named factory
+ * and optional matcher both accept the interface argument by value. */
+.globals=0
+.meta "binding.shape"="b" ".unknown" .interface
+.meta "binding.box"="b" ".unknown" .class
+.meta "binding.box"="binding.shape" .implements
+.meta "binding.shape"="method final" "describe" ".string" "" .member
+.meta "binding.shape"="factory" "make" ".binding..shape" "name=.string" .member
+
+main() .locals=0
+   .meta "binding.main"="b" ".int" main() ""
+   .meta "binding.main"=".task1"
+   say "GRAPH|OK"
+   ret 0
+
+describe() .locals=0
+   .meta "binding.shape.describe"="b" ".string" describe() ""
+   ret "shape"
+
+create_box() .locals=1
+   .meta "binding.box.§factory.make"="b" ".binding..box" create_box() "input=.string"
+   objtype r0,"binding.box"
+   ret r0
+
+match_box() .locals=0
+   .meta "binding.box.§match.make"="b" ".int" match_box() "input=.string"
+   ret 1
+
+probe() .locals=3
+   istype r0,r1,"binding.box"
+   resolvemethod r0,r1,"rxsig1|describe|.string|"
+   dcall r0,r0,r2
+   resolvefactory r0,"rxsig1|binding.shape..make|.shape|arg=.string",r2
+   ret 0

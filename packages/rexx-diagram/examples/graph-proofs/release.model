@@ -1,0 +1,35 @@
+model 2 document-release
+type work-step meta=node desc="A step in the fictional document release process"
+type obligation meta=node desc="A release obligation recorded in the checklist"
+type inspection meta=node desc="A planned inspection"
+type next-step meta=relationship desc="Permitted next step"
+type requires meta=relationship desc="Dependent work step requires the target"
+type checks meta=relationship desc="An inspection checks the target obligation"
+type consults meta=relationship symmetric=true desc="Two work steps can consult each other"
+type emergency-step meta=relationship desc="Reserved for documented emergency routes"
+
+work-step draft label="Draft changes"
+work-step review label="Review changes"
+work-step release label="Publish document"
+work-step archive label="Archive withdrawn draft"
+work-step isolated label="Unconnected step"
+work-step invited-review label="Independent review entry"
+work-step expedited-entry label="Separate preparation"
+obligation correct-citations label="Citations are correct"
+obligation image-rights label="Illustration rights are documented"
+inspection citation-review label="Check against cited sources"
+inspection rights-review label="Inspect the rights register"
+
+next-step b-submit from=draft to=review label="Submit"
+next-step a-submit from=draft to=review label="Request review"
+next-step approve from=review to=release label="Approve"
+next-step amend from=review to=draft label="Revise and retry"
+next-step withdraw from=review to=archive label="Withdraw"
+next-step retain from=archive to=archive label="Retain withdrawn draft"
+next-step invite-review from=invited-review to=review label="Submit independent review"
+next-step prepare from=expedited-entry to=draft label="Prepare the draft"
+requires release-needs-review from=release to=review
+requires review-needs-draft from=review to=draft
+checks check-citations from=citation-review to=correct-citations
+checks wrong-kind from=release to=image-rights
+consults draft-review from=review to=draft

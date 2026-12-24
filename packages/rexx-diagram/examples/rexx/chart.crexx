@@ -1,0 +1,29 @@
+/** Render or check one chart through its measured Rexx definition. */
+options levelb
+namespace chart
+import diagram
+import diagram_chart
+import rxfnsb
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 1 | args[0] > 2 then do
+    say "Usage: chart SOURCE [OUTPUT_DIRECTORY]"
+    return 2
+  end
+  message = .string
+  document = diagram_chart..read_chart(args[1], message)
+  if message \== "" then do
+    say message
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if args[0] = 2 then do
+    svg = result.svg() as .binary
+    geometry = result.geometry() as .binary
+    if writebinary(args[2] || "/diagram.svg", svg) \= binlength(svg) then return 1
+    if writebinary(args[2] || "/diagram.json", geometry) \= binlength(geometry) then return 1
+  end
+  say "RXDIAGRAM_CHART_OK"
+  return 0

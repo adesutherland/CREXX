@@ -1,0 +1,25 @@
+diagram 1 c4-dynamic
+// Purpose: Follow selected calls of a successful order with Kafka enabled.
+// Question: In what order does Checkout charge, ship and publish a completed order?
+// Question: Who starts the scenario, and which receiver stores the order event?
+container frontend 243 0 Frontend
+technology frontend Next.js
+description frontend Serves the storefront
+container checkout 243 175 Checkout
+technology checkout Go
+description checkout Coordinates each order
+container payment 0 175 Payment
+technology payment Node.js
+description payment Processes card charges
+container shipping 486 175 Shipping
+technology shipping Rust
+description shipping Ships purchased items
+data-store kafka 243 350 Kafka
+technology kafka Apache Kafka
+description kafka Stores order events
+interaction order 1 frontend south checkout north Places order
+caption-offset order 57 0
+interaction charge 2 checkout west payment east Charges card
+interaction ship 3 checkout east shipping west Ships goods
+interaction publish 4 checkout south kafka north Publishes order
+caption-offset publish 67 0

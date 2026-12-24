@@ -1,0 +1,17 @@
+options levelb
+namespace local
+main: procedure = .int
+  p = .point(40)
+  say p.step(2)
+  say p.step(1)
+  return 0
+point: class
+  _x = .int
+  *: factory
+    arg seed = .int
+    _x = seed
+    return
+  step: method = .int
+    arg amount = .int
+    _x = _x + amount
+    return _x

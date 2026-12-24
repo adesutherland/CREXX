@@ -41,10 +41,19 @@ crexx_add_build_stage(stage-c0-native
         DESCRIPTION "C0 native foundations"
         REQUIRED_TARGETS platform avl_tree rxbin rxpa)
 
+crexx_add_build_stage(stage-0-boot
+        DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
+        REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen
+            crexx-import-image rxpa-contract crexx-provider-package llrxlink_seed)
+
+crexx_add_build_stage(stage-1-toolchain
+        DESCRIPTION "Rexx tools built from Stage 0"
+        REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract rxc-b rxc)
+
 crexx_add_build_stage(stage-c1-toolchain
-        DESCRIPTION "C1 core C toolchain"
-        REQUIRED_TARGETS rxc rxas rxlink rxdas rxbvm rxvm rxseq rxcpack crexx-contract
-        OPTIONAL_TARGETS rxtvm)
+        DESCRIPTION "C1 core toolchain"
+        REQUIRED_TARGETS rxc rxc-b rxc-boot rxas rxas-boot rxlink rxdas rxbvm rxvm rxforge rxseq rxcpack crexx-contract crexx-provider-package
+        OPTIONAL_TARGETS rxtvm rxlean)
 
 crexx_add_build_stage(stage-b0-bootstrap
         DESCRIPTION "B0 Level B bootstrap library"
@@ -60,32 +69,60 @@ crexx_add_build_stage(stage-b1-substrate
 
 crexx_add_build_stage(stage-c-rexx-tools
         DESCRIPTION "C core REXX-based tools and Level C library"
-        REQUIRED_TARGETS rxfnsc rexxscript rxpp rxdb
+        # rxfnsc's imports select the dynamic stream provider. Native consumers
+        # also need its static archive in a freshly built product payload.
+        REQUIRED_TARGETS rxfnsc cstream_static rxc-c llrexx llrexx_bytecode llctarget llcbrowser llccompiler llcdynamic rexxscript rxpp rxdb
         OPTIONAL_TARGETS rxpp_sh)
 
 crexx_add_build_stage(stage-g-library
         DESCRIPTION "G Level G library"
-        REQUIRED_TARGETS rxfnsg ui_tui ui_contract ui_ansi
+        # The ANSI host imports the dynamic console provider; native consumers
+        # also need its static archive in a fresh core distribution.
+        REQUIRED_TARGETS rxfnsg ui_tui ui_contract ui_ansi console_static
         OPTIONAL_TARGETS ui_gtk)
 
 crexx_add_build_stage(stage-l-libraries
-        DESCRIPTION "L Level L libraries"
-        REQUIRED_TARGETS rxfnsl)
+        DESCRIPTION "Level L SDK libraries"
+        # Normal delivery includes the separately selected import/link images.
+        # The individual rxfnsl target remains the minimal core/bootstrap root.
+        REQUIRED_TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute)
+crexx_add_build_stage(stage-l-tools
+        DESCRIPTION "Level L generator and callable tooling"
+        REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta llbcompiler
+        OPTIONAL_TARGETS rxlink rxas rxdas crexx-contract rxc-b rxc)
+if(CREXX_BUILD_RESEARCH_COMPILERS)
+    crexx_add_build_stage(stage-research-compilers
+        DESCRIPTION "Explicitly selected experimental compilers"
+        OPTIONAL_TARGETS llgcompiler llrxc-g)
+endif()
 
+# The installer consumes the rxvm compatibility alias as a file.
 crexx_add_build_stage(stage-product
         DESCRIPTION "Assembled cREXX product"
         REQUIRED_TARGETS
+            stage-1-toolchain
+            rxvm
+            compiler_exit_bin rxpp_support_files
+            rxc-b
+            rxc-c
+            llbcompiler
+            crexx-provider-package
             stage-c-rexx-tools
             stage-g-library
             stage-l-libraries
+            stage-l-tools
             crexx
             rexxscript_cli
+            rexxscript1_cli
             rxvme
             rxbvme
             rxvml
             rxbvml
             crexxsaa
-            crexxsaa_tool)
+            crexxsaa_tool
+        OPTIONAL_TARGETS
+            rxstdlib_forge
+            rxstdlib_forge_wasm)
 
 crexx_add_build_stage(stage-optional
         DESCRIPTION "Optional examples and demonstrations"

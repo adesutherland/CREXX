@@ -1,0 +1,79 @@
+/* cREXX License (MIT). Independent prepared-owner and retired-record controls. */
+options levelb
+import rxfnsb
+import lltarget
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+/** A prepared mutable owner returned after both original wrappers retire.
+ * Its cached catalogue/cursors must bind the receiving draft's own arena. */
+returneddraft: procedure = .lltarget..draft
+  original = .lltarget..draft('returned.draft','fixture:returned.draft',0)
+  at = original.synthetic('prepared draft value copy')
+  first = original.procedure('first',0,at); fields = .object[]
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = first.emit('ret',fields,at)
+  copied = original
+  at = copied.synthetic('copied prepared draft')
+  second = copied.procedure('second',0,at); ignored = second.emit('ret',fields,at)
+  return copied
+
+/** The returned module has already prepared all private indexes in another
+ * activation. Its old borrowed record must expire while copied facts rebind. */
+returnedmodule: procedure = .lltarget..module
+  arg expose expired = .lltarget..record
+  draft = .lltarget..draft('returned.module','fixture:returned.module',0)
+  at = draft.synthetic('prepared module value copy')
+  body = draft.procedure('main',1,at); fields = .object[]
+  fields[1] = .lltarget..operand.symbol('begin') as .object; ignored = body.record('label',fields,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(18) as .object
+  loaded = body.emit('load',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('saved') as .object; ignored = body.record('label',fields,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(19) as .object
+  observed = body.emit('load',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('end') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+  original = draft.finish(); ignored = original.valid(); expired = original.at(loaded)
+  copied = original; ignored = copied.valid()
+  return copied
+
+ownerreturns: procedure = .int
+  failures = 0; expired = .lltarget..record; observed = .int
+  draft = returneddraft(); at = draft.synthetic('stable returned owner')
+  third = draft.procedure('third',0,at); fields = .object[]; fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = third.emit('ret',fields,at); first = draft.finish()
+  failures = failures + check(first.valid() & first.procedures() = 3,'prepared draft copy/return rebuilds receiving catalogue and cursors')
+  source = returnedmodule(expired)
+  failures = failures + check(source.valid() & source.regions() = 0 & expired.valid() = 0,'prepared module copy survives original retirement while old external view expires')
+  if source.valid() = 0 then return failures
+  body = source.body(source.procedureid('main')); loads = 0
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() = 'instruction' & item.mnemonic() = 'load' then do
+      loads = loads + 1
+      failures = failures + check(source.inlineaddress(item.id()) = (loads - 1) * 3,'copied module retains each ordinary instruction cell address')
+      if loads = 2 then observed = item.id()
+    end
+  end
+  budget = source.exitactionwork(0); ids = source.exitactionids(0,observed,budget,budget * 8)
+  failures = failures + check(ids[0] = 0,'an ordinary instruction has no hidden action phase')
+  old = source.at(observed); source = first
+  failures = failures + check(old.valid() = 0 & source.regions() = 0,'replacing receiving module expires its external view and uses new revision facts')
+  return failures
+
+main: procedure = .int
+  failures = ownerreturns()
+  kinds = '.inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate'
+  do i = 1 to words(kinds)
+    draft = .lltarget..draft('retired','fixture:retired',0)
+    at = draft.synthetic('removed target record')
+    body = draft.procedure('main',0,at); fields = .object[]
+    ignored = body.record(word(kinds,i),fields,at)
+    result = draft.finish()
+    failures = failures + check(result.valid() = 0 & pos('unsupported record kind',result.error()) > 0,'target rejects ' || word(kinds,i))
+  end
+  say 'TARGET_COLD_METADATA|failures=' || failures
+  return failures

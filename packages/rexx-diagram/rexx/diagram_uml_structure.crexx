@@ -1,0 +1,683 @@
+/**
+ * Read the structural UML subsets in examples/uml/structural.md.
+ * @docType library
+ */
+options levelb
+namespace diagram_uml_structure expose read_structure
+import diagram
+import diagram_text
+import rxfnsb
+
+/**
+ * @param path UTF-8 structural UML source
+ * @param error receives source path, physical line and diagnostic
+ * @return laid-out document, or an uninitialized document on failure
+ */
+read_structure: procedure = .diagram..document
+  arg path = .string, expose error = .string
+  failure = .diagram..document
+  error = ""
+  line_number = 1
+  source = .string[]
+  source = diagram_text..read_v1_source(path, error)
+  if error \== "" then return failure
+
+  document = .diagram..document()
+  do
+    error = build_structure(source, document, line_number)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failure
+  end
+  if error == "" then return document
+  error = path || ":" || line_number || ": " || error
+  call document.close()
+  return failure
+
+build_structure: procedure = .string
+  arg source = .string[], document = .diagram..document, expose line_number = .int
+  if document.set_theme("#F8FAFC", "#EDF3F7", "#557085", "#354E62", "#142C40") \= 0 then
+    return document.diagnostic().message()
+
+  ids = .string[]
+  shapes = .string[]
+  labels = .string[]
+  owners = .string[]
+  origins_x = .float[]
+  origins_y = .float[]
+  widths = .float[]
+  heights = .float[]
+  declarations = .int[]
+  members = .int[]
+  relationships = .int[]
+  relationship_ids = .string[]
+  caption_offset_records = .int[]
+  caption_offset_ids = .string[]
+  relationship_sources = .int[]
+  relationship_targets = .int[]
+  target_sides = .string[]
+  target_percents = .int[]
+  arrival_projections = .float[]
+  target_side = .string
+  header = 0
+  kind = ""
+  node_count = 0
+  automatic = 0
+  line = .string
+  command = .string
+  id = .string
+  label = .string
+  expected = .string
+  elements_allowed = .string
+  rows_allowed = .string
+  relations_allowed = .string
+  slot = .int
+  row = .int
+  from_node = .int
+  to_node = .int
+  sx = .float
+  sy = .float
+  do record = 1 to source[0]
+    line_number = record
+    line = source[record]
+    count = words(line)
+    command = word(line, 1)
+    if count = 0 | left(command, 2) == "//" then iterate
+    if header = 0 then do
+      kind = word(line, 3)
+      if command \== "uml" | word(line, 2) \== "1" | count \= 3 then
+        return "expected uml 1 KIND"
+      if \in_list(kind, "class component composite-structure deployment package profile") then
+        return "unsupported structural UML kind '" || kind || "'"
+      elements_allowed = node_commands(kind)
+      rows_allowed = member_commands(kind)
+      relations_allowed = relationship_commands(kind)
+      header = record
+      iterate
+    end
+
+    id = word(line, 2)
+    select
+      when command == "layout" & kind == "class" then do
+        if count \= 2 | id \== "auto" then return "expected layout auto"
+        if automatic | node_count > 0 | members[0] > 0 | relationships[0] > 0 then
+          return "layout auto must be the first class declaration"
+        automatic = 1
+      end
+      when in_list(command, elements_allowed) then do
+        if \valid_id(id) then return "invalid element ID '" || id || "'"
+        if find_id(ids, id) > 0 then return "duplicate element '" || id || "'"
+        label_word = 5
+        owner = ""
+        x = 0.0
+        y = 0.0
+        if automatic | command == "structure" then label_word = 3
+        else do
+          if count < 5 | \valid_coordinate(word(line, 3)) | \valid_coordinate(word(line, 4)) then
+            return "expected " || command || " ID X Y LABEL"
+          x = word(line, 3) as .float
+          y = word(line, 4) as .float
+          if in_list(command, "part stereotype") then do
+            label_word = 6
+            owner = word(line, 5)
+          end
+        end
+        if command \== "structure" then node_count = node_count + 1
+        if count < label_word then return "missing " || command || " label"
+        label = subword(line, label_word)
+        if command == "part" then do
+          colon = pos(":", label)
+          if colon < 2 then return "expected part ID X Y STRUCTURE ROLE : TYPE"
+          if strip(left(label, colon - 1)) == "" | strip(substr(label, colon + 1)) == "" then
+            return "expected part ID X Y STRUCTURE ROLE : TYPE"
+        end
+        slot = ids[0] + 1
+        ids[slot] = id
+        shapes[slot] = command
+        labels[slot] = label
+        owners[slot] = owner
+        origins_x[slot] = x
+        origins_y[slot] = y
+        declarations[slot] = record
+      end
+      when in_list(command, rows_allowed) then do
+        if count < 3 then return "expected " || command || " ELEMENT LABEL"
+        members[members[0] + 1] = record
+      end
+      when in_list(command, relations_allowed) then do
+        if automatic then do
+          if count < 4 then return "expected " || command || " ID SOURCE TARGET [LABEL]"
+        end
+        else if count < 6 then return "expected " || command || " ID SOURCE SIDE TARGET SIDE [LABEL]"
+        if \valid_id(id) then return "invalid relationship ID '" || id || "'"
+        if find_id(relationship_ids, id) > 0 then return "duplicate relationship '" || id || "'"
+        relationship_ids[relationship_ids[0] + 1] = id
+        relationships[relationships[0] + 1] = record
+      end
+      when command == "caption-offset" & kind == "component" then do
+        if find_id(caption_offset_ids, id) > 0 then return "duplicate caption-offset for '" || id || "'"
+        caption_offset_ids[caption_offset_ids[0] + 1] = id
+        caption_offset_records[caption_offset_records[0] + 1] = record
+      end
+      otherwise return "declaration '" || command || "' is invalid for " || kind
+    end
+  end
+
+  line_number = 1
+  if header = 0 then return "expected uml 1 KIND"
+  line_number = header
+  if node_count = 0 then return "expected at least one UML element"
+
+  /* Validate owners after reading declarations, so records allow forward references. */
+  do row = 1 to members[0]
+    line_number = members[row]
+    line = source[line_number]
+    command = word(line, 1)
+    id = word(line, 2)
+    slot = find_id(ids, id)
+    if slot = 0 then return "unknown member owner '" || id || "'"
+    expected = "class"
+    if command == "deployed" then expected = "device environment"
+    if command == "tag" then expected = "stereotype"
+    if \in_list(shapes[slot], expected) then
+      return "invalid " || command || " owner '" || id || "'"
+  end
+
+  do slot = 1 to ids[0]
+    line_number = declarations[slot]
+    id = ids[slot]
+    shape = shapes[slot]
+    label = labels[slot]
+    if shape == "structure" then do
+      if find_id(owners, id) = 0 then return "structure '" || id || "' has no parts"
+      if document.add_container(id, label, 24.0) \= 0 then return document.diagnostic().message()
+      iterate
+    end
+    if owners[slot] \== "" then do
+      parent = find_id(ids, owners[slot])
+      if parent = 0 then return "unknown owner '" || owners[slot] || "'"
+      expected = "structure"
+      if shape == "stereotype" then expected = "profile"
+      if shapes[parent] \== expected then return "expected a " || expected || " owner"
+      if shape == "stereotype" then label = labels[parent] || "::" || label
+    end
+    attributes = .string[]
+    operations = .string[]
+    do row = 1 to members[0]
+      line = source[members[row]]
+      if word(line, 2) \== id then iterate
+      if word(line, 1) == "operation" then operations[operations[0] + 1] = subword(line, 3)
+      else attributes[attributes[0] + 1] = subword(line, 3)
+    end
+
+    width = .float
+    height = .float
+    if add_element(document, id, shape, label, attributes, operations, width, height) \= 0 then
+      return document.diagnostic().message()
+    widths[slot] = width
+    heights[slot] = height
+  end
+
+  do slot = 1 to ids[0]
+    if shapes[slot] \== "part" then iterate
+    line_number = declarations[slot]
+    if document.set_parent(ids[slot], owners[slot]) \= 0 then return document.diagnostic().message()
+  end
+
+  target_word = 5
+  if automatic then target_word = 4
+  do row = 1 to relationships[0]
+    line_number = relationships[row]
+    line = source[line_number]
+    from_node = find_id(ids, word(line, 3))
+    to_node = find_id(ids, word(line, target_word))
+    if from_node = 0 then return "unknown source element '" || word(line, 3) || "'"
+    if to_node = 0 then return "unknown target element '" || word(line, target_word) || "'"
+    if from_node = to_node then return "expected distinct relationship endpoints"
+
+    command = word(line, 1)
+    if \valid_relationship(command, shapes[from_node], shapes[to_node]) then
+      return "invalid " || command || " endpoints"
+    if command == "connector" & owners[from_node] \== owners[to_node] then
+      return "connector endpoints must belong to the same structure"
+
+    if \automatic then do
+      sides = "north east south west"
+      source_side = word(line, 4)
+      target_side = word(line, 6)
+      percent = 0
+      if kind == "component" then do
+        suffix = pos("@", target_side)
+        if suffix > 0 then do
+          percent = substr(target_side, suffix + 1) as .int
+          target_side = left(target_side, suffix - 1)
+          do peer = 1 to row - 1
+            if relationship_targets[peer] = to_node & target_sides[peer] == target_side & target_percents[peer] = percent then
+              return "duplicate target arrival '" || target_side || "@" || percent || "' on '" || ids[to_node] || "'"
+          end
+        end
+        call attachment shapes[from_node], widths[from_node], heights[from_node], source_side, sx, sy
+        if in_list(target_side, "north south") then arrival_projections[row] = origins_x[from_node] + sx
+        else arrival_projections[row] = origins_y[from_node] + sy
+      end
+      if \in_list(source_side, sides) | \in_list(target_side, sides) then
+        return "relationship side must be north, east, south or west"
+      target_sides[row] = target_side
+      target_percents[row] = percent
+    end
+    relationship_sources[row] = from_node
+    relationship_targets[row] = to_node
+  end
+
+  algorithm = "rexx-uml-" || kind
+  if automatic then do
+    line_number = header
+    message = place_classes(ids, widths, heights, source, relationships, origins_x, origins_y)
+    if message \== "" then return message
+    algorithm = "rexx-uml-class-dot"
+  end
+  arrival_fractions = .float[]
+  if kind == "component" then
+    arrival_fractions = component_arrival_fractions(relationship_ids, relationship_targets, target_sides, ,
+      target_percents, arrival_projections)
+
+  do row = 1 to relationships[0]
+    line_number = relationships[row]
+    line = source[line_number]
+    from_node = relationship_sources[row]
+    to_node = relationship_targets[row]
+    tx = .float
+    ty = .float
+    label = subword(line, 7)
+    if automatic then do
+      center_dx = origins_x[to_node] + widths[to_node] / 2.0 - origins_x[from_node] - widths[from_node] / 2.0
+      center_dy = origins_y[to_node] + heights[to_node] / 2.0 - origins_y[from_node] - heights[from_node] / 2.0
+      if center_dx = 0.0 & center_dy = 0.0 then return "relationship endpoints coincide"
+      call facing_attachment widths[from_node], heights[from_node], center_dx, center_dy, sx, sy
+      call facing_attachment widths[to_node], heights[to_node], -center_dx, -center_dy, tx, ty
+      label = subword(line, 5)
+    end
+    else do
+      call attachment shapes[from_node], widths[from_node], heights[from_node], word(line, 4), sx, sy
+      target_side = target_sides[row]
+      call attachment shapes[to_node], widths[to_node], heights[to_node], target_side, tx, ty
+      if kind == "component" then do
+        if in_list(target_side, "north south") then tx = widths[to_node] * arrival_fractions[row]
+        else ty = heights[to_node] * arrival_fractions[row]
+      end
+    end
+    dx = origins_x[from_node] + sx - origins_x[to_node] - tx
+    dy = origins_y[from_node] + sy - origins_y[to_node] - ty
+    if dx = 0.0 & dy = 0.0 then return "relationship endpoints coincide"
+    status = draw_relationship(document, word(line, 1), word(line, 2), ids[from_node], ids[to_node], label, sx, sy, tx, ty, dx, dy)
+    if status \== "" then return status
+  end
+
+  do row = 1 to caption_offset_records[0]
+    line_number = caption_offset_records[row]
+    id = caption_offset_ids[row]
+    slot = find_id(relationship_ids, id)
+    if slot = 0 then return "unknown relationship '" || id || "'"
+    relation_line = source[relationships[slot]]
+    if word(relation_line, 1) == "realization" & words(relation_line) = 6 then
+      return "relationship '" || id || "' has no caption"
+    line = source[line_number]
+    if document.set_span_caption_offset(id, word(line, 3) as .float, word(line, 4) as .float) \= 0 then
+      return document.diagnostic().message()
+  end
+
+  line_number = header
+  input = document.capture(.diagram..layout_settings(1, 0))
+  positions = .diagram..positions(input, algorithm, 0)
+  do slot = 1 to ids[0]
+    if shapes[slot] == "structure" then iterate
+    line_number = declarations[slot]
+    if positions.set(ids[slot], origins_x[slot], origins_y[slot]) \= 0 then
+      return positions.diagnostic().message()
+  end
+  line_number = header
+  result = document.reflow(input, positions)
+  if result.status() \= 0 then return result.diagnostic().message()
+  return ""
+
+node_commands: procedure = .string
+  arg kind = .string
+  select
+    when kind == "class" then return "class"
+    when kind == "component" then return "component interface"
+    when kind == "composite-structure" then return "structure part"
+    when kind == "deployment" then return "device environment"
+    when kind == "package" then return "package"
+    otherwise nop
+  end
+  return "profile package stereotype metaclass"
+
+member_commands: procedure = .string
+  arg kind = .string
+  select
+    when kind == "class" then return "attribute operation"
+    when kind == "deployment" then return "deployed"
+    when kind == "profile" then return "tag"
+    otherwise nop
+  end
+  return ""
+
+relationship_commands: procedure = .string
+  arg kind = .string
+  select
+    when kind == "class" then return "association generalization"
+    when kind == "component" then return "usage realization"
+    when kind == "composite-structure" then return "connector"
+    when kind == "deployment" then return "communication"
+    when kind == "package" then return "import access"
+    otherwise nop
+  end
+  return "extension apply"
+
+valid_relationship: procedure = .boolean
+  arg command = .string, from_kind = .string, to_kind = .string
+  select
+    when in_list(command, "association generalization") then
+      return from_kind == "class" & to_kind == "class"
+    when in_list(command, "usage realization") then
+      return from_kind == "component" & to_kind == "interface"
+    when command == "connector" then return from_kind == "part" & to_kind == "part"
+    when command == "communication" then
+      return in_list(from_kind, "device environment") & in_list(to_kind, "device environment")
+    when in_list(command, "import access") then return from_kind == "package" & to_kind == "package"
+    when command == "extension" then return from_kind == "stereotype" & to_kind == "metaclass"
+    otherwise nop
+  end
+  return from_kind == "package" & to_kind == "profile"
+
+valid_id: procedure = .boolean
+  arg id = .string
+  return length(id) > 0 & length(id) <= 80 & ,
+    verify(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") = 0
+
+valid_coordinate: procedure = .boolean
+  arg coordinate = .string
+  digits = coordinate
+  if left(digits, 1) == "-" then digits = substr(digits, 2)
+  return length(digits) > 0 & length(digits) <= 4 & verify(digits, "0123456789") = 0
+
+in_list: procedure = .boolean
+  arg value = .string, values = .string
+  return wordpos(value, values) > 0
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do slot = 1 to ids[0]
+    if ids[slot] == id then return slot
+  end
+  return 0
+
+place_classes: procedure = .string
+  arg ids = .string[], widths = .float[], heights = .float[], source = .string[], relationships = .int[], expose origins_x = .float[], expose origins_y = .float[]
+  graph = .diagram..document()
+  message = .string
+  do
+    message = layout_classes(graph, ids, widths, heights, source, relationships, origins_x, origins_y)
+  on signal as problem
+    call graph.close()
+    call signalrelay problem
+    return problem.message()
+  end
+  call graph.close()
+  return message
+
+layout_classes: procedure = .string
+  arg graph = .diagram..document, ids = .string[], widths = .float[], heights = .float[], source = .string[], relationships = .int[], expose origins_x = .float[], expose origins_y = .float[]
+  /* Use the actual relationships for dot ranks. The private layout graph
+     provides positions without adding its routed edges to the final drawing. */
+  reserve = 0.0
+  row = .int
+  slot = .int
+  do row = 1 to relationships[0]
+    reserve = max(reserve, text_width(subword(source[relationships[row]], 5)) - 36.0)
+  end
+  do slot = 1 to ids[0]
+    id = ids[slot]
+    if graph.add_node(id, id, widths[slot] + reserve, heights[slot]) \= 0 then
+      return graph.diagnostic().message()
+    if graph.add_port(id, "out", "east", 0.5) \= 0 then return graph.diagnostic().message()
+    if graph.add_port(id, "in", "west", 0.5) \= 0 then return graph.diagnostic().message()
+  end
+  do row = 1 to relationships[0]
+    record = source[relationships[row]]
+    from_id = word(record, 3)
+    to_id = word(record, 4)
+    if word(record, 1) == "generalization" then do
+      /* Put the more general classifier before its subclass in dot's rank. */
+      from_id = word(record, 4)
+      to_id = word(record, 3)
+    end
+    if graph.add_edge(word(record, 2), from_id, "out", to_id, "in") \= 0 then return graph.diagnostic().message()
+  end
+  input = graph.capture(.diagram..layout_settings(1, 0))
+  dot = .diagram..dot_positioner() as .diagram..positioner
+  arranged = dot.position(input)
+  if arranged.status() \= 0 then return arranged.diagnostic().message()
+  do slot = 1 to ids[0]
+    point = arranged.point(ids[slot])
+    if point[0] \= 2 then return "dot returned no position for '" || ids[slot] || "'"
+    origins_x[slot] = point[1] + reserve / 2.0
+    origins_y[slot] = point[2]
+  end
+  return ""
+
+add_element: procedure = .int
+  arg document = .diagram..document, id = .string, shape = .string, label = .string, attributes = .string[], operations = .string[], expose width = .float, expose height = .float
+  keyword = ""
+  if in_list(shape, "component interface device profile stereotype metaclass") then keyword = shape
+  if shape == "environment" then keyword = "executionEnvironment"
+  if keyword \== "" then keyword = "«" || keyword || "»"
+
+  row = .int
+  width = max(156.0, text_width(label) + 36.0, text_width(keyword) + 36.0)
+  do row = 1 to attributes[0]
+    width = max(width, text_width(attributes[row]) + 28.0)
+  end
+  do row = 1 to operations[0]
+    width = max(width, text_width(operations[row]) + 28.0)
+  end
+  if shape == "component" then width = width + 22.0
+  if in_list(shape, "device environment") then width = width + 18.0
+
+  header = 42.0
+  title_x = 0.5
+  top_margin = 0.0
+  if keyword \== "" then header = 56.0
+  if in_list(shape, "package profile device environment") then top_margin = 16.0
+  if in_list(shape, "device environment") then title_x = 0.46
+  attribute_height = compartment_height(attributes[0])
+  operation_height = compartment_height(operations[0])
+  height = top_margin + header + attribute_height + operation_height
+  outline = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  detail = ""
+  fill = "#FFFFFF"
+
+  if shape == "class" then fill = "#ECF4FA"
+  if shape == "component" then do
+    fill = "#EAF3FA"
+    /* UML component icon: box with two smaller tabs on its left edge. */
+    title_x = 0.44
+    detail = "M 0.87 0.22 L 0.95 0.22 L 0.95 0.60 L 0.87 0.60 L 0.87 0.50 M 0.87 0.40 L 0.87 0.35 M 0.87 0.26 L 0.87 0.22 " || ,
+      "M 0.84 0.26 L 0.89 0.26 L 0.89 0.35 L 0.84 0.35 Z M 0.84 0.40 L 0.89 0.40 L 0.89 0.50 L 0.84 0.50 Z"
+  end
+  if shape == "interface" then fill = "#EAF6F0"
+  if in_list(shape, "device environment") then do
+    fill = "#EDF3FA"
+    top = top_margin / height
+    outline = "M 0 " || top || " L 0.09 0 L 1 0 L 1 " || (1.0 - top) || " L 0.91 1 L 0 1 Z"
+    detail = "M 0 " || top || " L 0.91 " || top || " L 1 0 M 0.91 " || top || " L 0.91 1"
+  end
+  if in_list(shape, "package profile") then do
+    fill = "#F7F1E3"
+    tab = top_margin / height
+    outline = "M 0 0 L 0.42 0 L 0.42 " || tab || " L 1 " || tab || " L 1 1 L 0 1 Z"
+    detail = "M 0 " || tab || " L 0.42 " || tab
+  end
+  if shape == "stereotype" then fill = "#F2ECF8"
+
+  split = .float
+  divider_x = "1"
+  if in_list(shape, "device environment") then divider_x = "0.91"
+  if attribute_height + operation_height > 0.0 then do
+    split = (top_margin + header) / height
+    detail = detail || " M 0 " || split || " L " || divider_x || " " || split
+  end
+  if attribute_height > 0.0 & operation_height > 0.0 then do
+    split = (top_margin + header + attribute_height) / height
+    detail = detail || " M 0 " || split || " L " || divider_x || " " || split
+  end
+
+  status = document.add_node(id, label, width, height)
+  if status \= 0 then return status
+  status = document.set_node_drawing(id, "uml-" || shape, outline, strip(detail), fill, "#557085")
+  if status \= 0 then return status
+  title_y = (top_margin + header / 2.0) / height
+  if keyword \== "" then do
+    status = document.add_node_text(id, "keyword", keyword, title_x, (top_margin + 17.0) / height, "middle", "normal")
+    if status \= 0 then return status
+    title_y = (top_margin + 37.0) / height
+  end
+  status = document.add_node_text(id, "heading", label, title_x, title_y, "middle", "heading")
+  if status \= 0 then return status
+  prefix = "attribute-"
+  if in_list(shape, "device environment") then prefix = "artifact-"
+  if shape == "stereotype" then prefix = "tag-"
+  status = add_compartment(document, id, prefix, attributes, width, height, top_margin + header)
+  if status \= 0 then return status
+  return add_compartment(document, id, "operation-", operations, width, height, top_margin + header + attribute_height)
+
+text_width: procedure = .float
+  arg value = .string
+  return 8.0 * length(value) + 4.0 * (binlength(value as .binary) - length(value))
+
+compartment_height: procedure = .float
+  arg size = .int
+  if size = 0 then return 0.0
+  return 12.0 + 19.0 * size
+
+add_compartment: procedure = .int
+  arg document = .diagram..document, id = .string, prefix = .string, rows = .string[], width = .float, height = .float, top = .float
+  do row = 1 to rows[0]
+    y = top + 6.0 + 19.0 * (row - 0.5)
+    status = document.add_node_text(id, prefix || row, rows[row], 14.0 / width, y / height, "start", "normal")
+    if status \= 0 then return status
+  end
+  return 0
+
+attachment: procedure = .void
+  arg shape = .string, width = .float, height = .float, side = .string, expose x = .float, expose y = .float
+  x = width / 2.0
+  y = height / 2.0
+  select
+    when side == "north" then do
+      y = 0.0
+      if in_list(shape, "package profile") then x = width * 0.21
+    end
+    when side == "south" then y = height
+    when side == "east" then x = width
+    otherwise x = 0.0
+  end
+  return
+
+component_arrival_fractions: procedure = .float[]
+  arg relationship_ids = .string[], targets = .int[], sides = .string[], percents = .int[], projections = .float[]
+
+  /* Rank by the far attachment so nearby paths stay in the same order on
+     arrival. The relationship ID keeps equal projections order-independent. */
+  fractions = .float[]
+  peer = .int
+  do row = 1 to relationship_ids[0]
+    if percents[row] > 0 then do
+      fractions[row] = percents[row] / 100.0
+      iterate
+    end
+    arrivals = 0
+    fixed_arrivals = 0
+    rank = 1
+    do peer = 1 to relationship_ids[0]
+      if targets[peer] \= targets[row] | sides[peer] \== sides[row] then iterate
+      if percents[peer] > 0 then do
+        fixed_arrivals = fixed_arrivals + 1
+        iterate
+      end
+      arrivals = arrivals + 1
+      if projections[peer] < projections[row] | ,
+        (projections[peer] = projections[row] & relationship_ids[peer] << relationship_ids[row]) then rank = rank + 1
+    end
+    fractions[row] = rank / (arrivals + 1.0)
+    if fixed_arrivals = 0 then iterate
+
+    /* A common integer scale compares fixed percentages to automatic slots
+       exactly. Move a conflicting automatic tip into the interval immediately
+       before its slot, keeping neighboring automatic tips in projected order. */
+    slot_position = rank * 100
+    lower_bound = (rank - 1) * 100
+    collision = 0
+    do peer = 1 to relationship_ids[0]
+      if targets[peer] \= targets[row] | sides[peer] \== sides[row] | percents[peer] = 0 then iterate
+      fixed_position = percents[peer] * (arrivals + 1)
+      if fixed_position = slot_position then collision = 1
+      if fixed_position < slot_position & fixed_position > lower_bound then lower_bound = fixed_position
+    end
+    if collision then fractions[row] = (lower_bound + slot_position) / (200.0 * (arrivals + 1))
+  end
+  return fractions
+
+facing_attachment: procedure = .void
+  arg width = .float, height = .float, dx = .float, dy = .float, expose x = .float, expose y = .float
+  /* Intersect the ray between box centers with the box's first visible side. */
+  scale = .float
+  if abs(dx) * height > abs(dy) * width then scale = width / (2.0 * abs(dx))
+  else scale = height / (2.0 * abs(dy))
+  x = width / 2.0 + scale * dx
+  y = height / 2.0 + scale * dy
+  return
+
+draw_relationship: procedure = .string
+  arg document = .diagram..document, command = .string, id = .string, source = .string, target = .string, label = .string, sx = .float, sy = .float, tx = .float, ty = .float, dx = .float, dy = .float
+  line_style = "solid"
+  head = "none"
+  if in_list(command, "usage import access apply") then do
+    line_style = "dashed"
+    head = "open"
+    keyword = "«" || command || "»"
+    if command == "usage" then keyword = "«use»"
+    if label == "" then label = keyword
+    else label = keyword || " " || label
+  end
+  if command == "extension" then head = "filled"
+  if command == "realization" then line_style = "dashed"
+
+  if in_list(command, "generalization realization") then do
+    /* An open triangle has a visible base. Stop the body at that base so
+       neither the solid generalization nor dashed realization fills it. */
+    extent = (dx * dx + dy * dy) ** 0.5
+    if extent <= 15.0 then return "triangle relationship needs more than 15 points between endpoints"
+    ux = dx / extent
+    uy = dy / extent
+    base_x = tx + ux * 13.0
+    base_y = ty + uy * 13.0
+    left_x = base_x - uy * 6.0
+    left_y = base_y + ux * 6.0
+    right_x = base_x + uy * 6.0
+    right_y = base_y - ux * 6.0
+    /* The slash in each generated ID is outside the source ID alphabet. */
+    if document.add_span(id || "/tip-left", target, tx, ty, target, left_x, left_y, "", "solid", "none") \= 0 then
+      return document.diagnostic().message()
+    if document.add_span(id || "/tip-base", target, left_x, left_y, target, right_x, right_y, "", "solid", "none") \= 0 then
+      return document.diagnostic().message()
+    if document.add_span(id || "/tip-right", target, right_x, right_y, target, tx, ty, "", "solid", "none") \= 0 then
+      return document.diagnostic().message()
+    tx = base_x
+    ty = base_y
+  end
+
+  if document.add_span(id, source, sx, sy, target, tx, ty, label, line_style, head) \= 0 then
+    return document.diagnostic().message()
+  return ""

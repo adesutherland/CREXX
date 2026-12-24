@@ -1,0 +1,481 @@
+/*
+ * Pure Level B Rexx dev-snapshot Windows Authenticode signing and publication
+ * orchestrator (`scripts/sign-windows-snapshot.cjs`).
+ */
+options levelb
+namespace sign_windows_snapshot expose capture_snapshot_inputs find_manager_artifact download_manager_artifact sign_and_publish_snapshot
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import windows_release_assets
+import sign_windows_packages
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+resolve_gh_bin: procedure = .string
+  arg gh_in = .string
+  g = strip(gh_in)
+  if g == '' then g = strip(getenv('CREXX_GH_BIN'))
+  if g == '' then g = 'gh'
+  return g
+
+is_sha256_digest: procedure = .int
+  arg s = .string
+  if length(s) <> 71 | left(s, 7) \== 'sha256:' then return 0
+  if verify(substr(s, 8), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+capture_snapshot_inputs: procedure = .int
+  arg gh_in = .string, repo = .string, tag = .string, selected_asset = .string, expose out_state_json = .string, expose err_msg = .string
+  out_state_json = ''
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  gargs = .string[]
+  gargs[1] = 'api'; gargs[2] = 'repos/' || repo || '/releases/tags/' || tag
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, gargs, so, se) <> 0 then do
+    err_msg = 'gh api release lookup failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  rdoc = .rxjson..jsondocument(so)
+  if rdoc.valid() <> 1 then do
+    err_msg = 'Invalid release JSON for ' || repo || '@' || tag
+    return 1
+  end
+
+  core_name = 'CREXX-' || tag || '-windows-x64.zip'
+  allow_v = 'llama.rexx-' || tag || '-windows-x64-vulkan.zip'
+  allow_c = 'llama.rexx-' || tag || '-windows-x64-cuda.zip'
+
+  akids = .int[]; acnt = 0
+  if rdoc.find('assets') > 0 then acnt = rdoc.children(rdoc.find('assets'), akids)
+  plugins = .string[]
+  i = .int; anm = ''; ignored = 0
+  do i = 1 to acnt
+    anm = ''
+    ignored = rdoc.node_string(rdoc.member(akids[i], 'name'), anm)
+    if anm == allow_v | anm == allow_c then call arrayappend plugins, anm
+  end
+  call qa_common..sort_strings plugins
+
+  if selected_asset \== '' & selected_asset \== core_name then do
+    if qa_common..array_contains(plugins, selected_asset) <> 1 then do
+      err_msg = 'Select an unsigned Windows core or llama ZIP from this snapshot'
+      return 1
+    end
+    call arraydrop plugins
+    plugins[1] = selected_asset
+  end
+  if plugins[0] = 0 then do
+    err_msg = 'Snapshot has no Windows llama plugin ZIP'
+    return 1
+  end
+
+  core_state = ''
+  if windows_release_assets..capture_release_asset(gh_bin, repo, tag, core_name, core_state, err_msg) <> 0 then return 1
+  dep_states = .string[]; ds = ''
+  do i = 1 to plugins[0]
+    if windows_release_assets..capture_release_asset(gh_bin, repo, tag, plugins[i], ds, err_msg) <> 0 then return 1
+    dep_states[i] = strip(ds)
+  end
+
+  /* Inject "dependencies": [...] before closing brace of core_state */
+  trimmed_core = strip(core_state)
+  last_brace = lastpos('}', trimmed_core)
+  nl = '0a'x
+  deps_j = ',' || nl || '  "dependencies": [' || nl
+  do i = 1 to dep_states[0]
+    if i > 1 then deps_j = deps_j || ',' || nl
+    deps_j = deps_j || '    ' || dep_states[i]
+  end
+  deps_j = deps_j || nl || '  ]' || nl || '}' || nl
+  combined = strip(left(trimmed_core, last_brace - 1)) || deps_j
+
+  if windows_release_assets..verify_release_state(gh_bin, combined, err_msg) <> 0 then return 1
+  out_state_json = combined
+  return 0
+
+find_manager_artifact: procedure = .int
+  arg gh_in = .string, repo = .string, commit = .string, expose out_item_json = .string, expose err_msg = .string
+  out_item_json = ''
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  want_name = 'llama-manager-' || commit || '-windows-x64'
+  gargs = .string[]
+  gargs[1] = 'api'
+  gargs[2] = 'repos/' || repo || '/actions/artifacts?name=' || want_name || '&per_page=100'
+  gargs[3] = '--paginate'; gargs[4] = '--slurp'
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, gargs, so, se) <> 0 then do
+    err_msg = 'gh api artifacts lookup failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  pdoc = .rxjson..jsondocument(so)
+  if pdoc.valid() <> 1 | pdoc.node_type(pdoc.root()) \== 'array' then do
+    err_msg = 'Invalid paginated artifacts JSON'
+    return 1
+  end
+
+  pkids = .int[]; pcnt = pdoc.children(pdoc.root(), pkids)
+  cand_nodes = .int[]; cand_ids = .int[]
+  pi = .int; akids = .int[]; acnt = 0; ai = .int; anode = 0
+  do pi = 1 to pcnt
+    anode = pdoc.member(pkids[pi], 'artifacts')
+    if anode > 0 & pdoc.node_type(anode) == 'array' then do
+      acnt = pdoc.children(anode, akids)
+      do ai = 1 to acnt
+        cand_nodes[cand_nodes[0] + 1] = akids[ai]
+        cand_ids[cand_ids[0] + 1] = pdoc.node_get(pdoc.member(akids[ai], 'id')) as .int
+      end
+    end
+  end
+
+  /* Sort descending by artifact ID */
+  i = .int; j = .int; tmp_n = 0; tmp_id = 0
+  do i = 1 to cand_nodes[0] - 1
+    do j = i + 1 to cand_nodes[0]
+      if cand_ids[j] > cand_ids[i] then do
+        tmp_n = cand_nodes[i]; cand_nodes[i] = cand_nodes[j]; cand_nodes[j] = tmp_n
+        tmp_id = cand_ids[i]; cand_ids[i] = cand_ids[j]; cand_ids[j] = tmp_id
+      end
+    end
+  end
+
+  inm = ''; iexp = ''; wr_node = 0; wr_sha = ''; wr_id = ''; idg = ''; ignored = 0
+  bargs = .string[]; bout = ''; berr = ''; bdoc = .rxjson..jsondocument('{}')
+  b_repo = ''; bh_repo = ''; nl = '0a'x
+  do i = 1 to cand_nodes[0]
+    inm = ''; wr_sha = ''; idg = ''
+    ignored = pdoc.node_string(pdoc.member(cand_nodes[i], 'name'), inm)
+    iexp = pdoc.node_get(pdoc.member(cand_nodes[i], 'expired'))
+    wr_node = pdoc.member(cand_nodes[i], 'workflow_run')
+    if wr_node > 0 then do
+      ignored = pdoc.node_string(pdoc.member(wr_node, 'head_sha'), wr_sha)
+      wr_id = pdoc.node_get(pdoc.member(wr_node, 'id'))
+    end
+    if inm \== want_name | iexp == 'true' | wr_sha \== commit | wr_id == '' then iterate
+
+    call arraydrop bargs
+    bargs[1] = 'api'; bargs[2] = 'repos/' || repo || '/actions/runs/' || wr_id
+    if qa_common..run_tool_capture(gh_bin, bargs, bout, berr) <> 0 then iterate
+    bdoc = .rxjson..jsondocument(bout)
+    if bdoc.valid() <> 1 then iterate
+    b_repo = ''; bh_repo = ''
+    if bdoc.find('repository') > 0 then ignored = bdoc.node_string(bdoc.member(bdoc.find('repository'), 'full_name'), b_repo)
+    if bdoc.find('head_repository') > 0 then ignored = bdoc.node_string(bdoc.member(bdoc.find('head_repository'), 'full_name'), bh_repo)
+    if bdoc.get('head_sha') == commit & bdoc.get('status') == 'completed' & bdoc.get('conclusion') == 'success' & ,
+       bdoc.get('path') == '.github/workflows/build.yml' & b_repo == repo & bh_repo == repo then do
+      ignored = pdoc.node_string(pdoc.member(cand_nodes[i], 'digest'), idg)
+      if is_sha256_digest(idg) <> 1 then do
+        err_msg = 'Manager artifact has no GitHub SHA-256 digest'
+        return 1
+      end
+      out_item_json = '{' || nl || ,
+        '  "id": ' || cand_ids[i] || ',' || nl || ,
+        '  "name": ' || qa_plan..json_quote_ecma(inm) || ',' || nl || ,
+        '  "digest": ' || qa_plan..json_quote_ecma(idg) || ',' || nl || ,
+        '  "expired": false,' || nl || ,
+        '  "workflow_run": {"id": ' || wr_id || ', "head_sha": ' || qa_plan..json_quote_ecma(wr_sha) || '}' || nl || ,
+        '}' || nl
+      return 0
+    end
+  end
+
+  err_msg = 'No retained manager from a successful matching Build: ' || want_name
+  return 1
+
+download_manager_artifact: procedure = .int
+  arg gh_in = .string, repo = .string, item_json = .string, work_dir = .string, expose out_dir = .string, expose err_msg = .string
+  out_dir = ''
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  idoc = .rxjson..jsondocument(item_json)
+  if idoc.valid() <> 1 then do
+    err_msg = 'Invalid manager artifact JSON'
+    return 1
+  end
+  item_id = idoc.node_get(idoc.find('id'))
+  item_dg = idoc.get('digest')
+  arch_p = qa_common..join_path(work_dir, 'manager.zip')
+  resource = 'repos/' || repo || '/actions/artifacts/' || item_id || '/zip'
+
+  sargs = .string[]; so = ''; se = ''; run_rc = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '/c'; sargs[2] = '"' || gh_bin || '" api "' || resource || '" -H "Accept: application/octet-stream" > "' || arch_p || '"'
+    run_rc = qa_common..run_tool_capture('cmd', sargs, so, se)
+  end
+  else do
+    sargs[1] = '-c'; sargs[2] = '"$1" api "$2" -H "Accept: application/octet-stream" > "$3"'
+    sargs[3] = 'gh-mgr'; sargs[4] = gh_bin; sargs[5] = resource; sargs[6] = arch_p
+    run_rc = qa_common..run_tool_capture('sh', sargs, so, se)
+  end
+  if run_rc <> 0 | rxfs..pathkind(arch_p) <> 1 then do
+    err_msg = 'Manager artifact download failed: ' || strip(se)
+    return 1
+  end
+  if windows_release_assets..sha256_prefixed(arch_p) \== item_dg then do
+    err_msg = 'Manager download does not match GitHub SHA-256'
+    return 1
+  end
+  dest_d = qa_common..join_path(work_dir, 'manager')
+  if release_archive..extract_zip(arch_p, dest_d, err_msg) <> 0 then return 1
+  out_dir = dest_d
+  return 0
+
+serialize_dep_state_json: procedure = .string
+  arg sdoc = .rxjson..jsondocument, node = .int
+  nl = '0a'x
+  ignored = 0
+  rp = ''; tg = ''; cm = ''; anm = ''; adg = ''; aup = ''
+  ignored = sdoc.node_string(sdoc.member(node, 'repo'), rp)
+  ignored = sdoc.node_string(sdoc.member(node, 'tag'), tg)
+  ignored = sdoc.node_string(sdoc.member(node, 'commit'), cm)
+  rid = sdoc.node_get(sdoc.member(node, 'release_id'))
+  anode = sdoc.member(node, 'asset')
+  aid = sdoc.node_get(sdoc.member(anode, 'id'))
+  asz = sdoc.node_get(sdoc.member(anode, 'size'))
+  ignored = sdoc.node_string(sdoc.member(anode, 'name'), anm)
+  ignored = sdoc.node_string(sdoc.member(anode, 'digest'), adg)
+  ignored = sdoc.node_string(sdoc.member(anode, 'updated_at'), aup)
+  return '{' || nl || ,
+    '  "repo": ' || qa_plan..json_quote_ecma(rp) || ',' || nl || ,
+    '  "tag": ' || qa_plan..json_quote_ecma(tg) || ',' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(cm) || ',' || nl || ,
+    '  "release_id": ' || rid || ',' || nl || ,
+    '  "asset": {' || nl || ,
+    '    "id": ' || aid || ',' || nl || ,
+    '    "name": ' || qa_plan..json_quote_ecma(anm) || ',' || nl || ,
+    '    "size": ' || asz || ',' || nl || ,
+    '    "digest": ' || qa_plan..json_quote_ecma(adg) || ',' || nl || ,
+    '    "updated_at": ' || qa_plan..json_quote_ecma(aup) || nl || ,
+    '  }' || nl || ,
+    '}' || nl
+
+sign_and_publish_snapshot: procedure = .int
+  arg gh_in = .string, state_json = .string, item_json = .string, work_dir = .string, expose err_msg = .string
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  sdoc = .rxjson..jsondocument(state_json)
+  if sdoc.valid() <> 1 then do
+    err_msg = 'Invalid snapshot state JSON'
+    return 1
+  end
+
+  src_jsons = .string[]; src_names = .string[]
+  src_jsons[1] = serialize_dep_state_json(sdoc, sdoc.root())
+  src_names[1] = sdoc.get('asset.name')
+  dnode = sdoc.find('dependencies')
+  dkids = .int[]; dcnt = 0; i = .int; ignored = 0; dnm = ''
+  if dnode > 0 & sdoc.node_type(dnode) == 'array' then do
+    dcnt = sdoc.children(dnode, dkids)
+    do i = 1 to dcnt
+      dnm = ''
+      ignored = sdoc.node_string(sdoc.member(sdoc.member(dkids[i], 'asset'), 'name'), dnm)
+      src_jsons[i + 1] = serialize_dep_state_json(sdoc, dkids[i])
+      src_names[i + 1] = dnm
+    end
+  end
+
+  archives = .string[]
+  plug_archives = .string[]
+  arch_p = ''; mname = ''; chk_root = ''; chk_doc = .rxjson..jsondocument('{}')
+  com = sdoc.get('commit')
+  repo = sdoc.get('repo')
+  do i = 1 to src_jsons[0]
+    if qa_common..base_name(src_names[i]) \== src_names[i] then do
+      err_msg = 'Non-basename release asset: ' || src_names[i]
+      return 1
+    end
+    arch_p = qa_common..join_path(work_dir, src_names[i])
+    if windows_release_assets..download_release_asset(gh_bin, src_jsons[i], arch_p, err_msg) <> 0 then return 1
+    mname = 'llama-package.json'
+    if i = 1 then mname = 'core-package.json'
+    if sign_windows_packages..unpack_verified_zip(arch_p, qa_common..join_path(work_dir, 'check-' || (i - 1)), mname, chk_root, chk_doc, err_msg) <> 0 then return 1
+    if windows_release_assets..verify_release_payload(com, chk_root, err_msg) <> 0 then return 1
+    archives[i] = arch_p
+    if i > 1 then plug_archives[i - 1] = arch_p
+  end
+
+  mgr_dir = ''
+  if download_manager_artifact(gh_bin, repo, item_json, work_dir, mgr_dir, err_msg) <> 0 then return 1
+  signed_out = qa_common..join_path(work_dir, 'signed')
+  if windows_release_assets..verify_release_state(gh_bin, state_json, err_msg) <> 0 then return 1
+  if sign_windows_packages..sign_windows_packages_set(archives[1], plug_archives, mgr_dir, signed_out, err_msg) <> 0 then return 1
+
+  rec_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(signed_out, 'signed-delivery.json')))
+  if rec_doc.valid() <> 1 | rec_doc.get('commit') \== com then do
+    err_msg = 'Mismatched signed delivery'
+    return 1
+  end
+
+  expected = .string[]
+  do i = 1 to archives[0]
+    call arrayappend expected, qa_common..stem_name(archives[i]) || '-signed.zip'
+    call arrayappend expected, qa_common..stem_name(archives[i]) || '-signed-setup.exe'
+  end
+  call qa_common..sort_strings expected
+
+  fkids = .int[]; fcnt = 0
+  if rec_doc.find('files') > 0 then fcnt = rec_doc.children(rec_doc.find('files'), fkids)
+  got_names = .string[]
+  do i = 1 to fcnt
+    got_names[i] = rec_doc.node_name(fkids[i])
+  end
+  call qa_common..sort_strings got_names
+  if got_names[0] <> expected[0] then do
+    err_msg = 'Incomplete signed delivery'
+    return 1
+  end
+  do i = 1 to expected[0]
+    if got_names[i] \== expected[i] then do
+      err_msg = 'Incomplete signed delivery'
+      return 1
+    end
+  end
+
+  pub_paths = .string[]; rec_sha = ''
+  do i = 1 to expected[0]
+    pub_paths[i] = qa_common..join_path(signed_out, expected[i])
+    rec_sha = ''
+    ignored = rec_doc.node_string(rec_doc.member(rec_doc.find('files'), expected[i]), rec_sha)
+    if release_archive..digest(pub_paths[i]) \== rec_sha then do
+      err_msg = 'Signed output hash mismatch: ' || pub_paths[i]
+      return 1
+    end
+  end
+
+  if windows_release_assets..publish_release_assets(gh_bin, state_json, pub_paths, err_msg) <> 0 then return 1
+  say 'Signed core and llama ZIPs/setups published. Unsigned downloads retained.'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo = ''; tag = 'dev-snapshot'; asset_nm = ''; work_in = ''
+  del_unsigned = 0; dry_run = 0; keep_work = 0; want_help = 0
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if (a == '--repo' | a == '-R') & i < argv[0] then do; repo = argv[i + 1]; i = i + 2; iterate; end
+    if (a == '--tag' | a == '-t') & i < argv[0] then do; tag = argv[i + 1]; i = i + 2; iterate; end
+    if (a == '--asset' | a == '-a') & i < argv[0] then do; asset_nm = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--work-dir' & i < argv[0] then do; work_in = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--keep-unsigned' then do; i = i + 1; iterate; end
+    if a == '--delete-unsigned' then do; del_unsigned = 1; i = i + 1; iterate; end
+    if a == '--dry-run' then do; dry_run = 1; i = i + 1; iterate; end
+    if a == '--keep-work' then do; keep_work = 1; i = i + 1; iterate; end
+    if a == '--help' | a == '-h' then do; want_help = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+
+  if want_help = 1 then do
+    say 'Usage: sign-windows-dev-snapshot.sh [-R repo] [-t tag] [-a unsigned-plugin.zip] [--dry-run] [--work-dir directory] [--keep-work] [--keep-unsigned]'
+    return 0
+  end
+  if del_unsigned = 1 then do
+    call qa_common..write_stderr 'Snapshot signing retains unsigned assets. Omit --delete-unsigned.'
+    return 1
+  end
+
+  repo_root = resolve_repo_root()
+  gh_bin = resolve_gh_bin('')
+  gargs = .string[]; so = ''; se = ''
+  if repo == '' then do
+    gargs[1] = 'repo'; gargs[2] = 'view'; gargs[3] = '--json'; gargs[4] = 'nameWithOwner'; gargs[5] = '--jq'; gargs[6] = '.nameWithOwner'
+    if qa_common..run_tool_capture(gh_bin, gargs, so, se, repo_root) <> 0 | strip(so) == '' then do
+      call qa_common..write_stderr 'Could not determine GitHub repository; pass -R owner/repo'
+      return 1
+    end
+    repo = strip(changestr('0a'x, changestr('0d'x, so, ''), ''))
+  end
+
+  state_json = ''; item_json = ''; err = ''
+  if capture_snapshot_inputs(gh_bin, repo, tag, asset_nm, state_json, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  sdoc = .rxjson..jsondocument(state_json)
+  com = sdoc.get('commit')
+  if find_manager_artifact(gh_bin, repo, com, item_json, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+
+  say 'Source: ' || sdoc.get('asset.name') || ' @ ' || com
+  dnode = sdoc.find('dependencies')
+  dkids = .int[]; dcnt = 0; dnm = ''; ignored = 0
+  if dnode > 0 then dcnt = sdoc.children(dnode, dkids)
+  do i = 1 to dcnt
+    dnm = ''
+    ignored = sdoc.node_string(sdoc.member(sdoc.member(dkids[i], 'asset'), 'name'), dnm)
+    say 'Source: ' || dnm || ' @ ' || com
+  end
+  idoc = .rxjson..jsondocument(item_json)
+  say 'Manager: artifact ' || idoc.node_get(idoc.find('id')) || ' / Build ' || idoc.node_get(idoc.member(idoc.find('workflow_run'), 'id'))
+
+  if dry_run = 1 then do
+    say 'Would sign and publish core and selected plugin ZIPs, payloads, uninstallers and setups.'
+    return 0
+  end
+
+  cmds = .string[]
+  cmds[1] = 'gh'; cmds[2] = 'jsign'; cmds[3] = 'osslsigncode'; cmds[4] = 'makensis'
+  cmds[5] = 'unzip'; cmds[6] = 'zip'; cmds[7] = 'file'; cmds[8] = 'cmake'
+  do i = 1 to 8
+    call arraydrop gargs
+    gargs[1] = '-c'; gargs[2] = 'command -v "$1" >/dev/null'; gargs[3] = 'check'; gargs[4] = cmds[i]
+    if qa_common..run_tool_capture('bash', gargs, so, se) <> 0 then do
+      call qa_common..write_stderr 'Missing required command: ' || cmds[i]
+      return 1
+    end
+  end
+
+  prov = strip(getenv('PROVIDER'))
+  if prov == '' then prov = qa_common..join_path(qa_common..join_path(repo_root, 'scripts'), 'provider.macos.cfg')
+  if rxfs..isfile(prov) <> 1 then do
+    call qa_common..write_stderr 'Provider configuration not found: ' || prov
+    return 1
+  end
+
+  tmp_base = resolve_temp_root()
+  work = ''
+  if work_in \== '' then work = qa_common..norm_path(rxfs..abspath(work_in))
+  else work = qa_common..join_path(tmp_base, 'crexx-snapshot-sign-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    call qa_common..write_stderr 'Cannot create working directory ' || work
+    return 1
+  end
+  entries = .string[]
+  if rxfs..listdir(work, entries) <> 0 then do
+    call qa_common..write_stderr '--work-dir must be new or empty'
+    return 1
+  end
+  say 'Working directory: ' || work
+
+  ignored_rm = 0
+  if qa_common..write_text_file(qa_common..join_path(work, 'source.json'), state_json) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(work, 'manager-source.json'), item_json) <> 0 | ,
+     sign_and_publish_snapshot(gh_bin, state_json, item_json, work, err) <> 0 then do
+    if keep_work = 0 & work_in == '' then ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    call qa_common..write_stderr err
+    return 1
+  end
+  if keep_work = 0 & work_in == '' then ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  return 0

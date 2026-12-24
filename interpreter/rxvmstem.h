@@ -40,7 +40,9 @@
 #ifndef RXSTEM_TRY_SET_NUM_ATTRIBUTES
 #define RXSTEM_TRY_SET_NUM_ATTRIBUTES try_set_num_attributes
 #endif
-#ifndef RXSTEM_MALLOC
+#ifdef RXSTEM_MALLOC
+#define RXSTEM_EXTERNAL_TEST_ALLOCATOR 1
+#else
 #define RXSTEM_MALLOC RXVM_VALUE_MALLOC
 #endif
 #ifndef RXSTEM_FREE
@@ -259,14 +261,26 @@ RX_INLINE int rxstem_parts_equal(const rxstem_key_parts *parts,
 RX_INLINE int rxstem_set_parts_string(value *dest,
                                       const rxstem_key_parts *parts) {
     size_t length;
-    size_t buffer_length = RXVM_VALUE_STRING_CAPACITY(dest);
-    char *buffer = dest->string_value;
+    size_t buffer_length;
+    char *buffer;
     char *new_buffer = 0;
+    int dest_is_cow;
     int result = rxstem_parts_length(parts, &length);
     if (result != RXSTEM_OK) return result;
     if (!rxvm_value_string_metric_fits(length)) return RXSTEM_OVERFLOW;
 
-    if (length > buffer_length) {
+    dest_is_cow = RXVM_VALUE_STRING_IS_COW(dest);
+#ifndef RXSTEM_EXTERNAL_TEST_ALLOCATOR
+    if (dest_is_cow && dest->string_value &&
+        rxvm_memory_cow_is_unique(dest->string_value)) {
+        dest->string_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        dest_is_cow = 0;
+    }
+#endif
+    buffer_length = RXVM_VALUE_STRING_CAPACITY(dest);
+    buffer = dest->string_value;
+
+    if (dest_is_cow || !buffer || length > buffer_length) {
         buffer_length = buffer_size(length);
         if (buffer_length < length) return RXSTEM_OVERFLOW;
         new_buffer = RXSTEM_MALLOC(buffer_length);
@@ -306,11 +320,55 @@ RX_INLINE int rxstem_set_value_string(value *dest, const value *source) {
     size_t length;
     size_t buffer_length;
     char *new_buffer = 0;
+    int dest_is_cow;
 
     if (dest == source) return RXSTEM_OK;
     length = source->string_length;
+#ifndef RXSTEM_EXTERNAL_TEST_ALLOCATOR
+    if (length > RXVM_COW_MIN_BYTES) {
+        if (dest->reference_payload) rxvm_reference_value_release_payload(dest);
+        if (rxvm_value_native_ops(dest)) clear_binary_payload(dest);
+        if (rxvm_try_cow_share_string_payload(dest, (value *)source)) {
+            string_cache_reset(dest);
+#ifndef NUTF8
+            dest->string_chars = source->string_chars;
+            copy_vm_private_flags(dest, source);
+            copy_string_normalization_certificates(dest, source);
+#else
+            clear_vm_private_flags(dest);
+#endif
+            return RXSTEM_OK;
+        }
+    }
+#endif
+    dest_is_cow = RXVM_VALUE_STRING_IS_COW(dest);
+#ifndef RXSTEM_EXTERNAL_TEST_ALLOCATOR
+    if (dest_is_cow && dest->string_value &&
+        dest->string_value != source->string_value &&
+        rxvm_memory_cow_is_unique(dest->string_value)) {
+        dest->string_buffer_length &= ~RXVM_COW_SHARED_BIT;
+        dest_is_cow = 0;
+    }
+#endif
     buffer_length = RXVM_VALUE_STRING_CAPACITY(dest);
-    if (length > buffer_length) {
+    if (dest_is_cow || (length && !dest->string_value) || length > buffer_length) {
+        if (length == 0u && dest_is_cow) {
+            if (dest->reference_payload) rxvm_reference_value_release_payload(dest);
+            if (rxvm_value_native_ops(dest)) clear_binary_payload(dest);
+            if (dest->string_value) RXSTEM_FREE(dest->string_value);
+            dest->string_value = 0;
+            dest->string_buffer_length = 0u;
+            rxvm_value_set_string_length_known(dest, 0u);
+            string_cache_reset(dest);
+#ifndef NUTF8
+            dest->string_chars = 0u;
+            copy_vm_private_flags(dest, source);
+            copy_string_normalization_certificates(dest, source);
+#else
+            clear_vm_private_flags(dest);
+#endif
+            return RXSTEM_OK;
+        }
         buffer_length = buffer_size(length);
         if (buffer_length < length) return RXSTEM_OVERFLOW;
         new_buffer = RXSTEM_MALLOC(buffer_length);
@@ -464,6 +522,9 @@ RX_INLINE int rxstem_get_parts(value *out,
     hash = rxstem_hash_parts(parts);
     result = rxstem_find(stem, &header, parts, hash, &found);
     if (result != RXSTEM_OK) return result;
+    if (RXVM_VALUE_BINARY_IS_COW(stem) &&
+        rxvm_binary_ensure_writable(stem) != 0)
+        return RXSTEM_OUT_OF_MEMORY;
 
     source = stem->attributes[RXSTEM_DEFAULT_ATTRIBUTE];
     if (found != UINT32_MAX) {
@@ -492,6 +553,9 @@ RX_INLINE int rxstem_set_parts(value *stem,
     hash = rxstem_hash_parts(parts);
     result = rxstem_find(stem, &header, parts, hash, &found);
     if (result != RXSTEM_OK) return result;
+    if (RXVM_VALUE_BINARY_IS_COW(stem) &&
+        rxvm_binary_ensure_writable(stem) != 0)
+        return RXSTEM_OUT_OF_MEMORY;
 
     if (found == UINT32_MAX) {
         value *keys;
@@ -550,6 +614,9 @@ RX_INLINE int rxstem_reset(value *stem, value *new_default) {
     int result = rxstem_load(stem, &header);
     if (result != RXSTEM_OK) return result;
     if (header.generation == UINT64_MAX) return RXSTEM_OVERFLOW;
+    if (RXVM_VALUE_BINARY_IS_COW(stem) &&
+        rxvm_binary_ensure_writable(stem) != 0)
+        return RXSTEM_OUT_OF_MEMORY;
 
     result = rxstem_set_value_string(
             stem->attributes[RXSTEM_DEFAULT_ATTRIBUTE], new_default);

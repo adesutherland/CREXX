@@ -1,0 +1,87 @@
+/* VM-RETAIN-01 unchanged-input Release controls. Run through the native
+ * test_vm_reaper_bench driver so every sample stays in one root invocation.
+ * Each loop verifies sum == iterations * 37 before returning checksum 37.
+ * Binary scratch remains owned by the helper frame, never the return value.
+ */
+.globals=0
+.meta "retainedbench.scalar"="b" ".int" scalar() "iterations=.int,bytes=.int"
+.meta "retainedbench.hotlarge"="b" ".int" hotlarge() "iterations=.int,bytes=.int"
+.meta "retainedbench.hotsmall"="b" ".int" hotsmall() "iterations=.int,bytes=.int"
+
+scalar() .locals=8 .expose=retainedbench.scalar
+    copy r4,a1
+    stoi r4
+    copy r5,r4
+    load r6,0
+scalar_loop:
+    call r0,scalar_leaf()
+    iadd r6,r6,r0
+    isub r5,r5,1
+    igt r0,r5,0
+    brt scalar_loop,r0
+    imult r7,r4,37
+    ieq r0,r6,r7
+    brf scalar_fail,r0
+    ret 37
+scalar_fail:
+    signal "FAILURE","VM-RETAIN-01 scalar checksum mismatch"
+    ret 1
+
+scalar_leaf() .locals=0
+    ret 37
+
+hotlarge() .locals=12 .expose=retainedbench.hotlarge
+    copy r4,a1
+    stoi r4
+    copy r5,r4
+    load r6,0
+    load r10,1
+    copy r11,a2
+    stoi r11
+hotlarge_loop:
+    call r0,scratch(),r10
+    iadd r6,r6,r0
+    isub r5,r5,1
+    igt r0,r5,0
+    brt hotlarge_loop,r0
+    imult r7,r4,37
+    ieq r0,r6,r7
+    brf hotlarge_fail,r0
+    ret 37
+hotlarge_fail:
+    signal "FAILURE","VM-RETAIN-01 hotlarge checksum mismatch"
+    ret 1
+
+hotsmall() .locals=12 .expose=retainedbench.hotsmall
+    copy r4,a1
+    stoi r4
+    copy r5,r4
+    load r6,0
+    load r10,1
+    copy r11,a2
+    stoi r11
+    call r0,scratch(),r10
+    ieq r0,r0,37
+    brf hotsmall_fail,r0
+    load r11,1
+hotsmall_loop:
+    call r0,scratch(),r10
+    iadd r6,r6,r0
+    isub r5,r5,1
+    igt r0,r5,0
+    brt hotsmall_loop,r0
+    imult r7,r4,37
+    ieq r0,r6,r7
+    brf hotsmall_fail,r0
+    ret 37
+hotsmall_fail:
+    signal "FAILURE","VM-RETAIN-01 hotsmall checksum mismatch"
+    ret 1
+
+scratch() .locals=4
+    bresize r1,a1
+    load r2,0
+    load r3,37
+    bsetu8 r1,r2,r3
+    bgetu8 r0,r1,r2
+    ret r0

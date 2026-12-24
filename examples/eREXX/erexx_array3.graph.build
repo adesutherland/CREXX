@@ -1,0 +1,27 @@
+FORCE = "true";
+BUILD_DIR = "examples/eREXX/.build";
+SOURCE = "examples/eREXX/erexx_array3.rxpp";
+
+RULE compile_rxpp_program
+  ACTION = "COMPILE RXPP PROGRAM"
+END RULE;
+RULE run_rxbin
+  ACTION = "RUN"
+END RULE;
+
+BUILD "${BUILD_DIR}/erexx_array3.rxbin"
+  BUILD_NAME = erexx_array3
+  RULE = compile_rxpp_program
+  INPUT = "${SOURCE}"
+END BUILD;
+
+BUILD "${BUILD_DIR}/run-erexx-array3.stamp"
+  BUILD_NAME = run_erexx_array3
+  RULE = run_rxbin
+  INPUT = "${BUILD_DIR}/erexx_array3.rxbin"
+  DEPENDS_ON_BUILD = erexx_array3
+  WORK_DIR = "${BUILD_DIR}"
+  ARGUMENT = "-a"
+END BUILD;
+
+DEFAULT_BUILD = run_erexx_array3;

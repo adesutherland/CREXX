@@ -1,0 +1,172 @@
+/** Highlight a version 2 diagram or model buffer over DSLSH's stdio protocol. */
+options levelb
+import rxfnsb
+import llcore
+import lllanguage
+import diagram_v2_grammar
+import diagram_v2_syntax
+import dslshmodel
+import dslshsession
+import dslshstdio
+
+diagram_parser: class implements .dslshmodel..parser
+  _grammar = .lllanguage..definition
+  _line = .int
+  _comment = .int
+  _diagram = .int
+  _model = .int
+  _bare = .int
+  _quoted = .int
+  _equals = .int
+
+  *: factory
+    _grammar = diagram_v2_grammar..language()
+    _line = _grammar.tokenid("end_of_line")
+    _comment = _grammar.tokenid("comment")
+    _diagram = _grammar.tokenid("diagram")
+    _model = _grammar.tokenid("model")
+    _bare = _grammar.tokenid("bare")
+    _quoted = _grammar.tokenid("quoted")
+    _equals = _grammar.tokenid("equals")
+    return
+
+  parse: method = .dslshmodel..result
+    arg source = reference .binary, context = reference .dslshmodel..request
+    out = .dslshmodel..result()
+    request = dereference context
+    bytes = dereference source
+    local_positions = .dslshmodel..positions
+    index = reference .dslshmodel..positions
+    if request.haspositions() then index = request.positions()
+    else do
+      local_positions = .dslshmodel..positions(source)
+      index = reference local_positions
+    end
+    positions = dereference index
+    if positions.status() <> 0 then do
+      call out.fail(positions.error())
+      return out
+    end
+
+    tokens = .llcore..stream
+    line_starts = .int[]
+    document = diagram_v2_syntax..parse_v2_buffer(request.docid(), bytes, _grammar, tokens, line_starts)
+    extent = positions.count()
+    problem = .diagram_v2_syntax..source_diagnostic
+    if extent = 0 then do
+      problem = document.diagnostic(1)
+      call out.begin(71, 0, 0, 0, 3, problem.code(), problem.json())
+      call out.close()
+      call out.finish(0)
+      return out
+    end
+
+    points = .int[]
+    i = .int
+    do i = 1 to document.diagnostic_count()
+      problem = document.diagnostic(i)
+      point = positions.point(line_starts[problem.line()]) + problem.column() - 1
+      points[i] = min(point, extent - 1)
+    end
+    if out.begin(71, 0, extent) = 0 then return out
+    document_ref = reference document
+    points_ref = reference points
+    tokens_ref = reference tokens
+    next_problem = 1
+    cursor = 0
+    record_part = 0
+    do i = 0 to tokens.size() - 1
+      first = positions.point(tokens.start(i))
+      if first < cursor then do
+        call out.fail("DSLSH_RANGE: invalid diagram token start")
+        return out
+      end
+      if emit_span(out, cursor, first, 33, document_ref, points_ref, next_problem) = 0 then return out
+      cursor = first
+      if first = extent then leave  /* virtual final LF */
+      last = positions.point(tokens.finish(i + 1))
+      if last <= first then do
+        call out.fail("DSLSH_RANGE: invalid diagram token end")
+        return out
+      end
+      kind = token_kind(source, tokens_ref, i, record_part)
+      if emit_span(out, first, last, kind, document_ref, points_ref, next_problem) = 0 then return out
+      cursor = last
+      if tokens.symbol(i) = _line then record_part = 0
+      else record_part = record_part + 1
+    end
+    /* A resource-limited scanner may leave the final bytes unobserved. */
+    if emit_span(out, cursor, extent, 36, document_ref, points_ref, next_problem) = 0 then return out
+    if next_problem <= points[0] then do
+      call out.fail("DSLSH_RANGE: unprojected diagram diagnostic")
+      return out
+    end
+    call out.close()
+    call out.finish(extent)
+    return out
+
+  /** Categories from CB_NodeType. Context refines the grammar's bare tokens
+   * without changing the Level L token boundaries or recognizing new tokens. */
+  token_kind: method = .int
+    arg source = reference .binary, observed = reference .llcore..stream, i = .int, record_part = .int
+    tokens = dereference observed
+    symbol = tokens.symbol(i)
+    select
+      when symbol = _line then return 33
+      when symbol = _comment then return 38
+      when symbol = _equals then return 43
+      when symbol = _bare | symbol = _diagram | symbol = _model then do
+        if record_part = 0 then return 41
+        previous = tokens.symbol(i - 1)
+        if previous = _equals | (record_part = 1 & (previous = _diagram | previous = _model)) then do
+          first = tokens.start(i)
+          bytes = dereference source
+          value = binsubstr(bytes, first + 1, tokens.finish(i + 1) - first) as .string
+          if diagram_v2_syntax..valid_decimal(value) then return 40
+          return 54
+        end
+        if tokens.symbol(i + 1) = _equals then return 57
+        return 54
+      end
+      when symbol = _quoted then return 39
+      otherwise nop
+    end
+    return 36
+
+/** Keep annotations on the lexical owner. In whitespace or unobserved text,
+ * narrow the display range to the diagnostic. Preserve zero-width locations
+ * in the shared JSON even though DSLSH needs a visible codepoint to mark. */
+emit_span: procedure = .int
+  arg expose out = .dslshmodel..result, first = .int, last = .int, kind = .int, ,
+    document_ref = reference .diagram_v2_syntax..source_document, points_ref = reference .int[], expose next_problem = .int
+  points = dereference points_ref
+  do while next_problem <= points[0]
+    point = points[next_problem]
+    if point >= last then leave
+    if point < first then return out.fail("DSLSH_RANGE: invalid diagram diagnostic start")
+    document = dereference document_ref
+    problem = document.diagnostic(next_problem)
+    finish = last
+    if kind = 33 | kind = 36 then do
+      if point > first then do
+        if out.leaf(kind, first, point - first) = 0 then return 0
+      end
+      first = point
+      finish = min(last, point + max(1, problem.end_column() - problem.column()))
+    end
+    if out.leaf(kind, first, finish - first, 0, 3, problem.code(), problem.json()) = 0 then return 0
+    first = finish
+    next_problem = next_problem + 1
+  end
+  if first = last then return 1
+  return out.leaf(kind, first, last - first)
+
+main: procedure = .int
+  arg argv = .string[]
+  do i = 1 to argv[0]
+    if argv[i] \== "--syntaxhighlight" & argv[i] \== "--stdio" & argv[i] \== "-d" then return 2
+  end
+  parser = .diagram_parser()
+  policy = .dslshmodel..limits()
+  server = .dslshsession..service(parser, policy)
+  return dslshstdio..run(reference server)

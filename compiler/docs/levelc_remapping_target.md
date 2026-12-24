@@ -1,8 +1,19 @@
 # Level C Remapping And Tree Surgery Target
 
-Status: working design note. This document defines the intended remapping
-target and the first tracer-bullet path. It does not introduce approved source
-syntax or change compiler behaviour by itself.
+Status: historical early remapping design and tracer-slice record. Its
+first-slice limits and proposed implementation sequence are not current Level C
+status or an active delivery plan. Use the
+[compatibility worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md)
+for live coverage and the
+[working architecture](levelc_working_architecture.md) for the approved
+Unicode-first and one-frame label/SIGNAL design. This record does not
+introduce approved source syntax or change compiler behaviour by itself.
+
+For the current per-instruction and BIF mapping, test coverage, accepted
+boundaries and known defects, use the
+[detailed compatibility-layer review](levelc_compatibility_layer.md). The
+earlier slices retain their original evidence and status; they do not establish
+current full conformance.
 
 ## Purpose
 
@@ -19,18 +30,21 @@ rewrites. The common problem is tree surgery:
   and debug metadata;
 - leave downstream compiler phases with ordinary validated AST nodes.
 
-The recommended tracer bullet is to express the existing inlining rewrite
+The original recommended tracer bullet was to express the existing inlining rewrite
 rules in the new remapping model before enabling Level C compilation. Inlining
 is already production compiler tree surgery with broad tests. If the remapping
 model cannot describe the current inliner, it is not strong enough for Level C.
 
-## Current Situation
+## Situation at the early tracer stage
 
-Level C currently has a Classic REXX scanner/glue/grammar path used for syntax
-highlighting and parser diagnostics. Normal `rxc` compilation of
-`OPTIONS LEVELC` stops before code generation. The Level C parser builds AST
-nodes for Classic-only constructs such as `LEVELC_*` instructions and also
-uses canonical nodes where the Classic and Level B forms are already close.
+Level C has a Classic REXX scanner/glue/grammar path for syntax highlighting
+and parser diagnostics. Normal `rxc` compilation also accepts bounded,
+runtime-backed slices through canonical AST lowering. After scalar, expression,
+BIF, procedure and stem slices, `IF/THEN/ELSE` and simple `DO ... END` are
+accepted source control-flow shapes. Other Level C program shapes stop with an
+unsupported-shape diagnostic before code generation. The parser builds AST
+nodes for Classic-only constructs such as `LEVELC_*` instructions and uses
+canonical nodes where Classic and Level B forms are already close.
 
 The Level C runtime foundation exists in `lib/rxfnsc`:
 
@@ -95,9 +109,9 @@ import rexxpool
 __lc_pool = .RexxVariablePool()
 
 call __lc_pool.setValue("A", .RexxValue("1"))
-__lc_tmp = __lc_pool.value("A").add(.RexxValue("2"))
+__lc_tmp = __lc_pool.symbolValue("A").add(.RexxValue("2"))
 call __lc_pool.setValue("B", __lc_tmp)
-say __lc_pool.value("B").asString()
+say __lc_pool.symbolValue("B").asString()
 ```
 
 Important consequences:
@@ -424,7 +438,7 @@ rule levelc.variable.read
 phase levelc.pool-lower
 match Classic direct variable reference $name
 guard not assignment target
-build __lc_pool.value(normalizeName($name))
+build __lc_pool.symbolValue(normalizeName($name))
 effects reads variable-pool
 ```
 
@@ -894,7 +908,7 @@ with `rexcpars(context)`, prepares the Level C source tree and diagnostics,
 then attempts the fail-closed remap. Accepted programs are rewritten to a
 Level B-shaped work tree that imports `rexxvalue` and `rexxpool`, creates a
 hidden `RexxVariablePool`, lowers scalar assignments to `setValue`, lowers
-scalar reads to `value`, lowers literals to `RexxValue`, lowers proven Classic
+scalar reads to `symbolValue`, lowers literals to `RexxValue`, lowers proven Classic
 expression operators through named `RexxValue` helpers, lowers `SAY` through
 `asString`, and lowers the first local `CALL` plus `PROCEDURE EXPOSE` shape by
 passing a parent pool reference into a generated helper procedure. Arithmetic,
@@ -926,6 +940,35 @@ procedure pool, and uses `.RexxValue` return types only for routines with
 tails; expression-position local calls such as `x = f(a,b)` are supported when
 the callee has a value return.
 Rejected programs keep the existing unsupported Level C compilation diagnostic.
+The bounded `SELECT` slice accepts parser `SELECT > INSTRUCTIONS > WHEN`
+clauses with an optional final `OTHERWISE`. Reverse construction makes a
+nested canonical `IF` chain; each later condition and its generated prelude
+live inside the previous false arm, preserving lazy evaluation. The accepted
+shape includes supported nested statement arms and local procedures. The
+shared `RexxValue.logicalWhenValue()` supplies `34.2`; an unmatched chain
+without OTHERWISE calls `rexxvalue_select_missing(line)` for `7.3`.
+The bounded counted-DO slice recognizes the parser's
+`DO > REPEAT > FOR > INTEGER` header and materializes a fresh canonical
+`DO > REPEAT > FOR > INTEGER` tree through the neutral controlled-DO builder,
+which supplies the hidden control symbol needed by later transfer nodes. The
+existing one-shot block builder retains its neutral counted constructor with
+count one. The bounded `DO FOREVER` slice uses the same controlled builder
+without a FOR child. Dynamic and control-variable headers remain rejected
+pending their numeric and pool rules.
+Childless source LEAVE/ITERATE inside an accepted counted loop must not bind to
+the generated one-shot DO blocks used by IF, SELECT and simple DO lowering.
+The bounded transfer slice therefore gives each source counted loop a hidden
+canonical control symbol and lowers each transfer as a named canonical node
+pointing to that symbol. The ordinary association pass searches enclosing DO
+nodes for that control symbol, so it crosses generated wrappers without a
+change to global `ast_do()` behavior. The source-to-generated loop binding is
+held only during recursive lowering; unsupported named source transfers remain
+fail-closed.
+Accepted trees pass a production boundary walk before canonical validation:
+every child and sibling must have the expected parent, sibling chains must be
+acyclic, and no `LEVELC_*` instruction node may remain. The direct negative
+unit test and structural closure order are tracked in the
+[Level C worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md).
 
 The BIF proof layer is now `RexxValue`-native. `RexxBifCallContext` carries
 `RexxValue` argument slots plus a separate provided-argument mask, and
@@ -964,7 +1007,7 @@ Those mechanics are now shared as remap-builder commands:
 `rxcp_remap_append_builder_children()`,
 `rxcp_remap_create_named_assignment()`, and
 `rxcp_remap_create_member_call_statement()`. The Level C mapper uses them for
-short-circuit preludes, BIF dispatcher setup, compound-tail temporaries, pool
+eager logical operand capture, BIF dispatcher setup, compound-tail temporaries, pool
 writes, procedure exposes, ARG binding, and program/statement prelude shells.
 These names are intentionally command-like so a later table-driven or DSL-like
 mapper can call the same operations without learning the raw AST shape.

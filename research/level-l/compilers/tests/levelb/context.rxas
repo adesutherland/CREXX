@@ -1,0 +1,32 @@
+/* Inherit DIGITS and CASE only. Readsettings uses the file's Classic
+ * default even from a Common caller. Returning restores nonzero fuzz. */
+.globals=0
+main() .locals=1
+  numeng 12,2,1
+  setnumfuz 2
+  call r0,readsettings()
+  itos r0
+  say r0
+  getnumfuz r0
+  itos r0
+  say r0
+  ret 0
+readsettings() .locals=2
+  .meta "modes.readsettings"="b" ".int" readsettings() ""
+  setnumfuz 0
+  setnumfrm 1
+  setnumstd 2
+  getnumdgts r0
+  itos r0
+  getnumfuz r1
+  itos r1
+  sconcat r0,r0,r1
+  getnumfrm r1
+  itos r1
+  sconcat r0,r0,r1
+  getnumcas r1
+  itos r1
+  sconcat r0,r0,r1
+  say r0
+  getnumstd r0
+  ret r0

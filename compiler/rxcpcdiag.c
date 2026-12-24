@@ -22,9 +22,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcpmain.h"
 #include "rxcpcsym.h"
+#include "rxcp_source_tree.h"
 
 typedef enum {
     LEVELC_FB_FRAME_DO,
@@ -374,6 +375,70 @@ static int levelc_token_text_equals(Token *left, Token *right) {
     return 1;
 }
 
+static int levelc_token_is_word(Token *token, const char *word) {
+    size_t i;
+    size_t length = strlen(word);
+
+    if (!token || !token->token_string || token->length != (int)length) return 0;
+    for (i = 0; i < length; i++) {
+        if (toupper((unsigned char)token->token_string[i]) !=
+            toupper((unsigned char)word[i])) return 0;
+    }
+    return 1;
+}
+
+static void levelc_validate_leading_options(Context *context) {
+    Token *head = context->token_head;
+    Token *word;
+    int hash = 0;
+    int dash = 0;
+    int slash = 0;
+    int numeric = 0;
+    int setting;
+    int *prior;
+
+    while (head && (head->token_type == TK_EOC || head->token_type == TK_EOL))
+        head = head->token_next;
+    if (!head || head->token_type != TK_OPTIONS) return;
+
+    /* Only a clause of bare words is a compiler directive. Every other
+     * leading OPTIONS is solely a runtime Classic expression. */
+    for (word = levelc_next_clause_token(head); word;
+         word = levelc_next_clause_token(word)) {
+        if (word->token_type != TK_VAR_SYMBOL) return;
+    }
+
+    for (word = levelc_next_clause_token(head); word;
+         word = levelc_next_clause_token(word)) {
+        prior = NULL;
+        setting = 0;
+        if (levelc_token_is_word(word, "COMMENTS_HASH")) {
+            prior = &hash; setting = 1;
+        } else if (levelc_token_is_word(word, "COMMENTS_NOHASH")) {
+            prior = &hash; setting = -1;
+        } else if (levelc_token_is_word(word, "COMMENTS_DASH")) {
+            prior = &dash; setting = 1;
+        } else if (levelc_token_is_word(word, "COMMENTS_NODASH")) {
+            prior = &dash; setting = -1;
+        } else if (levelc_token_is_word(word, "COMMENTS_SLASH")) {
+            prior = &slash; setting = 1;
+        } else if (levelc_token_is_word(word, "COMMENTS_NOSLASH")) {
+            prior = &slash; setting = -1;
+        } else if (levelc_token_is_word(word, "NUMERIC_CLASSIC")) {
+            prior = &numeric; setting = 1;
+        } else if (levelc_token_is_word(word, "NUMERIC_COMMON")) {
+            prior = &numeric; setting = -1;
+        }
+        if ((prior && *prior && *prior != setting) ||
+            (prior == &slash && setting == 1) ||
+            (prior == &numeric && setting == -1)) {
+            levelc_append_detached_diagnostic(
+                context, word, rxcp_diag_create("INCOMPATIBLE_OPTIONS"));
+        }
+        if (prior) *prior = setting;
+    }
+}
+
 static int levelc_add_label(LevelCLabel **labels,
                             size_t *count,
                             size_t *capacity,
@@ -560,6 +625,10 @@ static int levelc_binary_digit(char ch) {
     return ch == '0' || ch == '1';
 }
 
+static int levelc_valid_suffix_group(int length, int group_size) {
+    return length == group_size || (group_size == 4 && length == 8);
+}
+
 static int levelc_validate_string_grouping(Context *context,
                                            Token *token,
                                            int raw_length,
@@ -594,7 +663,7 @@ static int levelc_validate_string_grouping(Context *context,
                 i++;
                 continue;
             }
-            if (group_length != group_size) {
+            if (!levelc_valid_suffix_group(group_length, group_size)) {
                 levelc_append_code_position(context, token, standard_code, i + 1);
                 return 0;
             }
@@ -609,7 +678,7 @@ static int levelc_validate_string_grouping(Context *context,
         i++;
     }
 
-    if (group_length != group_size) {
+    if (!levelc_valid_suffix_group(group_length, group_size)) {
         levelc_append_code_position(context, token, standard_code, raw_length + 1);
         return 0;
     }
@@ -645,27 +714,6 @@ static void levelc_validate_string_token(Context *context, Token *token) {
     }
 }
 
-static int levelc_simple_string_operand(Token *head,
-                                        char **value_text,
-                                        Token **anchor) {
-    Token *first;
-    Token *after;
-
-    if (value_text) *value_text = 0;
-    if (anchor) *anchor = 0;
-
-    first = levelc_next_clause_token(head);
-    if (!first || first->token_type != TK_STRING) return 0;
-    after = levelc_next_clause_token(first);
-    if (after) return 0;
-    if (anchor) *anchor = first;
-    if (value_text) {
-        *value_text = levelc_simple_string_value(first);
-        if (!*value_text) return 0;
-    }
-    return 1;
-}
-
 static int levelc_trace_letter_ok(char ch) {
     ch = (char)toupper((unsigned char)ch);
     return ch == 'A' || ch == 'C' || ch == 'E' || ch == 'F' ||
@@ -681,7 +729,7 @@ static void levelc_validate_trace_value(Context *context,
 
     if (!value) return;
     cursor = value;
-    while (*cursor == '?') cursor++;
+    while (*cursor == '?' || *cursor == '!') cursor++;
     if (*cursor == '\0') return;
     if (levelc_trace_letter_ok(*cursor)) return;
 
@@ -843,12 +891,17 @@ static void levelc_validate_address_with(Context *context, Token *address_token)
     }
 }
 
-static void levelc_scan_do_header(Token *do_token,
+static void levelc_scan_do_header(Context *context,
+                                  Token *do_token,
                                   Token **control,
                                   int *repetitive,
                                   Token **bad_forever_token) {
     Token *first;
     Token *second;
+    Token *item;
+    int seen_to = 0;
+    int seen_by = 0;
+    int seen_for = 0;
 
     if (control) *control = 0;
     if (repetitive) *repetitive = 0;
@@ -872,6 +925,20 @@ static void levelc_scan_do_header(Token *do_token,
         second = levelc_next_clause_token(first);
         if (second && second->token_type == TK_EQUAL && control) {
             *control = first;
+        }
+    }
+
+    if (!control || !*control) return;
+    for (item = first; item; item = levelc_next_clause_token(item)) {
+        if (item->token_type == TK_TO) {
+            if (seen_to) levelc_append_code_token(context, item, "27.1");
+            seen_to = 1;
+        } else if (item->token_type == TK_BY) {
+            if (seen_by) levelc_append_code_token(context, item, "27.1");
+            seen_by = 1;
+        } else if (item->token_type == TK_FOR) {
+            if (seen_for) levelc_append_code_token(context, item, "27.1");
+            seen_for = 1;
         }
     }
 }
@@ -925,6 +992,25 @@ static int levelc_has_controlled_do(LevelCFallbackFrame *frames,
         }
     }
     return 0;
+}
+
+static void levelc_validate_loop_transfer(Context *context, Token *keyword,
+                                          LevelCFallbackFrame *frames,
+                                          size_t frame_count, int is_leave) {
+    Token *target = levelc_leave_iterate_symbol(keyword);
+    Token *extra = target ? levelc_next_clause_token(target) : NULL;
+
+    if (extra) {
+        levelc_append_code_token(context, extra, "21.1");
+    } else if (levelc_leave_iterate_has_bad_target(keyword)) {
+        /* The source grammar reports 20.1 for a malformed name. */
+    } else if (context->levelc_strict_classic) {
+        /* A valid source form signals Error 28 only when reached. */
+    } else if (!levelc_has_repetitive_do(frames, frame_count)) {
+        levelc_append_code(context, keyword, is_leave ? "28.1" : "28.2");
+    } else if (target && !levelc_has_controlled_do(frames, frame_count, target)) {
+        levelc_append_code_token(context, target, is_leave ? "28.3" : "28.4");
+    }
 }
 
 static Token *levelc_fallback_anchor_token(Context *context) {
@@ -996,9 +1082,7 @@ static void levelc_validate_signal_target(Context *context,
     name = rxcp_levelc_upper_symbol_from_token(target, 0);
     if (!name) return;
     label = levelc_find_label(labels, label_count, name);
-    if (!label) {
-        levelc_append_code_name(context, target, "16.1", name);
-    } else if (label->group_depth > 0) {
+    if (label && label->group_depth > 0) {
         levelc_append_code_name(context, target, "16.2", name);
     }
     free(name);
@@ -1046,12 +1130,8 @@ static void levelc_validate_numeric_instruction(Context *context, Token *numeric
         if (levelc_simple_integer_operand(head, &value, &value_text, &anchor)) {
             if (value <= 0) levelc_append_code_value(context, anchor, "26.5", value_text);
             if (value_text) free(value_text);
-        } else if (levelc_simple_string_operand(head, &value_text, &anchor)) {
-            if (!levelc_parse_long_text(value_text, &value) || value <= 0) {
-                levelc_append_code_value(context, anchor, "26.5", value_text);
-            }
-            free(value_text);
         }
+        /* Quoted values use the configured Classic numeric alphabet at run time. */
         return;
     }
 
@@ -1059,12 +1139,8 @@ static void levelc_validate_numeric_instruction(Context *context, Token *numeric
         if (levelc_simple_integer_operand(head, &value, &value_text, &anchor)) {
             if (value < 0) levelc_append_code_value(context, anchor, "26.6", value_text);
             if (value_text) free(value_text);
-        } else if (levelc_simple_string_operand(head, &value_text, &anchor)) {
-            if (!levelc_parse_long_text(value_text, &value) || value < 0) {
-                levelc_append_code_value(context, anchor, "26.6", value_text);
-            }
-            free(value_text);
         }
+        /* The activation validates strings once, with its current configuration. */
         return;
     }
 
@@ -1106,7 +1182,6 @@ int rxcp_levelc_validate_control_diagnostics(Context *context) {
     Token *control;
     Token *bad_forever_token;
     Token *end_name;
-    Token *target_name;
     LevelCFallbackFrame *frames;
     LevelCFallbackFrame frame;
     LevelCLabel *labels;
@@ -1122,6 +1197,8 @@ int rxcp_levelc_validate_control_diagnostics(Context *context) {
     int procedure_allowed;
 
     if (!context) return 0;
+
+    levelc_validate_leading_options(context);
 
     diagnostics_before = 0;
     diag = (ASTNode *)context->diagnostics_list;
@@ -1189,7 +1266,8 @@ int rxcp_levelc_validate_control_diagnostics(Context *context) {
                 control = 0;
                 repetitive = 0;
                 bad_forever_token = 0;
-                levelc_scan_do_header(token, &control, &repetitive, &bad_forever_token);
+                levelc_scan_do_header(context, token, &control, &repetitive,
+                                      &bad_forever_token);
                 if (!levelc_push_frame(&frames, &frame_count, &frame_capacity,
                                        LEVELC_FB_FRAME_DO, token, control, repetitive)) {
                     free(frames);
@@ -1237,29 +1315,13 @@ int rxcp_levelc_validate_control_diagnostics(Context *context) {
                 break;
 
             case TK_LEAVE:
-                target_name = levelc_leave_iterate_symbol(token);
-                if (target_name) {
-                    if (!levelc_has_controlled_do(frames, frame_count, target_name)) {
-                        levelc_append_code_token(context, target_name, "28.3");
-                    }
-                } else if (levelc_leave_iterate_has_bad_target(token)) {
-                    /* The grammar reports Msg20.2 for the malformed target. */
-                } else if (!levelc_has_repetitive_do(frames, frame_count)) {
-                    levelc_append_code(context, token, "28.1");
-                }
+                levelc_validate_loop_transfer(context, token, frames,
+                                              frame_count, 1);
                 break;
 
             case TK_ITERATE:
-                target_name = levelc_leave_iterate_symbol(token);
-                if (target_name) {
-                    if (!levelc_has_controlled_do(frames, frame_count, target_name)) {
-                        levelc_append_code_token(context, target_name, "28.4");
-                    }
-                } else if (levelc_leave_iterate_has_bad_target(token)) {
-                    /* The grammar reports Msg20.2 for the malformed target. */
-                } else if (!levelc_has_repetitive_do(frames, frame_count)) {
-                    levelc_append_code(context, token, "28.2");
-                }
+                levelc_validate_loop_transfer(context, token, frames,
+                                              frame_count, 0);
                 break;
 
             case TK_NUMERIC:
@@ -1293,6 +1355,64 @@ int rxcp_levelc_validate_control_diagnostics(Context *context) {
     }
 
     return diagnostics_after - diagnostics_before;
+}
+
+int rxcp_levelc_validate_recovered_syntax(Context *context) {
+    SourceDiagnostic *existing;
+    LevelCFallbackFrame *frames = 0;
+    size_t frame_count = 0;
+    size_t frame_capacity = 0;
+    Token *token;
+    Token *bad;
+    Token *prior;
+
+    if (!context || !context->ast || !context->syntax_error_token) return 0;
+    for (existing = context->source_diagnostics_list; existing;
+         existing = existing->next_in_context) {
+        if (existing->severity == SOURCE_DIAG_ERROR) return 0;
+    }
+
+    bad = context->syntax_error_token;
+    /* Only a recovered instruction at a SELECT clause boundary is owned by
+     * this validator. Other parser recovery includes legal empty assignments
+     * and transparent labels; their grammar/owner handles those forms. */
+    if (bad->token_type == TK_LABEL || bad->token_type == TK_EOC ||
+        bad->token_type == TK_EOL || bad->token_type == TK_EOS ||
+        !bad->token_prev ||
+        (bad->token_prev->token_type != TK_EOC &&
+         bad->token_prev->token_type != TK_EOL)) return 0;
+    for (token = context->token_head; token && token != bad; token = token->token_next) {
+        if (token->token_type == TK_DO || token->token_type == TK_LOOP ||
+            token->token_type == TK_SELECT) {
+            LevelCFallbackFrameType type = token->token_type == TK_SELECT
+                ? LEVELC_FB_FRAME_SELECT : LEVELC_FB_FRAME_DO;
+            if (!levelc_push_frame(&frames, &frame_count, &frame_capacity,
+                                   type, token, 0, 0)) {
+                free(frames);
+                return 0;
+            }
+        } else if (token->token_type == TK_END && frame_count > 0) {
+            frame_count--;
+        }
+    }
+
+    prior = bad->token_prev;
+    while (prior && (prior->token_type == TK_EOC ||
+                     prior->token_type == TK_EOL ||
+                     prior->token_type == TK_LABEL)) {
+        prior = prior->token_prev;
+    }
+    if (frame_count > 0 && frames[frame_count - 1].type == LEVELC_FB_FRAME_SELECT &&
+        (!prior || (prior->token_type != TK_THEN &&
+                    prior->token_type != TK_ELSE &&
+                    prior->token_type != TK_OTHERWISE))) {
+        levelc_append_line_token(context, bad, "7.2",
+                                 frames[frame_count - 1].token, bad);
+        free(frames);
+        return 1;
+    }
+    free(frames);
+    return 0;
 }
 
 int rxcp_levelc_run_fallback_diagnostics(Context *context) {
@@ -1359,6 +1479,16 @@ int rxcp_levelc_run_fallback_diagnostics(Context *context) {
                 break;
 
             case TK_END:
+                {
+                    Token *prior = token->token_prev;
+                    while (prior && (prior->token_type == TK_EOC ||
+                                     prior->token_type == TK_EOL ||
+                                     prior->token_type == TK_LABEL)) {
+                        prior = prior->token_prev;
+                    }
+                    if (prior && prior->token_type == TK_THEN)
+                        levelc_append_code(context, prior, "14.3");
+                }
                 pending_if = 0;
                 pending_when = 0;
                 if (frame_count > 0) frame_count--;
@@ -1413,7 +1543,18 @@ int rxcp_levelc_run_fallback_diagnostics(Context *context) {
     }
 
     if (diagnostics_after == diagnostics_before) {
-        levelc_append_code_token(context, levelc_fallback_anchor_token(context), "21.1");
+        Token *last = context->token_tail;
+
+        while (last && (last->token_type == TK_EOS ||
+                        last->token_type == TK_EOC ||
+                        last->token_type == TK_EOL ||
+                        last->token_type == TK_LABEL)) {
+            last = last->token_prev;
+        }
+        if (last && last->token_type == TK_THEN)
+            levelc_append_code(context, last, "14.3");
+        else
+            levelc_append_code_token(context, levelc_fallback_anchor_token(context), "21.1");
         diagnostics_after++;
     }
 

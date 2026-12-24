@@ -1,0 +1,41 @@
+/**
+ * Declare the parcel and cache-miss reading tasks and their display criteria.
+ * @docType example
+ */
+options levelb
+namespace reading_profiles
+import rxfnsb
+import rxjson
+
+write_profile: procedure = .boolean
+  arg directory = .string, id = .string, notation = .string, task = .string, path = .string
+  viewport = '{"width_px":920,"height_px":1000}'
+  criteria = '{"min_glyph_height_px":7,"min_arrow_extent_px":4,"min_text_contrast":4.5,' || ,
+             '"min_graphic_contrast":3,"max_crossings":0,"max_shared_stroke_px":0}'
+  profile = ('{"version":1,"id":' || jsonquote(id) || ',"notation":' || jsonquote(notation) || ,
+            ',"task":' || jsonquote(task) || ',"viewport":' || viewport || ',"path":' || path || ,
+            ',"thresholds":' || criteria || '}' || '0a'x) as .binary
+  return writebinary(directory || "/reading-" || id || ".json", profile) = binlength(profile)
+
+/** @param args existing output directory @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 1 then do
+    say "Usage: reading_profiles OUTPUT_DIRECTORY"
+    return 2
+  end
+
+  if \write_profile(args[1], "graph", "graph", ,
+      "Trace the directed dependencies and identify distinguishable arrivals.", '[]') then return 1
+
+  parcel_path = '["checkout-intake","intake-stock","stock-release","release-pick",' || ,
+                '"pick-pack","pack-dispatch","dispatch-notify"]'
+  if \write_profile(args[1], "parcel", "graph", ,
+      "Follow the stock reservation branch through packing and buyer notification.", parcel_path) then return 1
+
+  cache_path = '["request","lookup","miss","read","records","assemble","populate","stored","assembled","response"]'
+  if \write_profile(args[1], "cache-miss", "sequence", ,
+      "Identify who requests the lookup, which execution writes the cache and when Client receives its reply.", ,
+      cache_path) then return 1
+  say "RXDIAGRAM_READING_PROFILES_OK"
+  return 0

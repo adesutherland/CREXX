@@ -1,0 +1,685 @@
+/*
+ * Pure Level B Rexx regression suite for `rxbuild` graph preview (`--dry-run`)
+ * and content/tool-identity freshness (`M6.2`, zero Node.js / zero Python).
+ */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+
+count_substr: procedure = .int
+  arg haystack = .string, needle = .string
+  if needle == '' then return 0
+  cnt = 0
+  cur = 1
+  nlen = length(needle)
+  do forever
+    p = pos(needle, haystack, cur)
+    if p = 0 then leave
+    cnt = cnt + 1
+    cur = p + nlen
+  end
+  return cnt
+
+record_check: procedure
+  arg ok = .int, label = .string, detail = .string, expose passes = .int, expose failures = .int
+  if ok = 1 then do
+    passes = passes + 1
+    say 'PASS:' label
+    return
+  end
+  failures = failures + 1
+  call qa_common..write_stderr 'FAIL: ' || label || ' :: ' || detail
+  return
+
+mk_argv2: procedure = .string[]
+  arg a1 = .string, a2 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2
+  return av
+
+mk_argv3: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3
+  return av
+
+mk_argv4: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string, a4 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3; av[4] = a4
+  return av
+
+mk_argv5: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string, a4 = .string, a5 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3; av[4] = a4; av[5] = a5
+  return av
+
+mk_argv6: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string, a4 = .string, a5 = .string, a6 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3; av[4] = a4; av[5] = a5; av[6] = a6
+  return av
+
+mk_argv7: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string, a4 = .string, a5 = .string, a6 = .string, a7 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3; av[4] = a4; av[5] = a5; av[6] = a6; av[7] = a7
+  return av
+
+mk_argv8: procedure = .string[]
+  arg a1 = .string, a2 = .string, a3 = .string, a4 = .string, a5 = .string, a6 = .string, a7 = .string, a8 = .string
+  av = .string[]
+  av[1] = a1; av[2] = a2; av[3] = a3; av[4] = a4; av[5] = a5; av[6] = a6; av[7] = a7; av[8] = a8
+  return av
+
+run_cmd_checked: procedure = .int
+  arg exe = .string, argv = .string[], expected_argc = .int, work_dir = .string, expose combined_out = .string
+  if argv[0] <> expected_argc then do
+    combined_out = 'ARGV_LEN_MISMATCH expected=' || expected_argc || ' actual=' || argv[0]
+    return 99
+  end
+  out_s = ''
+  err_s = ''
+  rc = qa_common..run_tool_capture(exe, argv, out_s, err_s, work_dir)
+  combined_out = changestr('0d0a'x, out_s || err_s, '0a'x)
+  return rc
+
+file_mtime: procedure = .int
+  arg target_path = .string
+  info = .string[]
+  errs = .string[]
+  address crexx 'stat :target_path' output info error errs
+  if rc <> 0 | info[0] = 0 then return -1
+  mpos = pos(' mtime=', info[1])
+  if mpos = 0 then return -1
+  stamp = substr(info[1], mpos + 7)
+  return stamp as .int
+
+capture_env_var: procedure = .int
+  arg var_name = .string, expose prev_val = .string
+  prev_val = ''
+  qout = .string[]
+  qerr = .string[]
+  address crexx 'env :var_name' output qout error qerr
+  if rc = 0 & qout[0] > 0 then do
+    prev_val = qout[1]
+    return 1
+  end
+  return 0
+
+set_env_var: procedure = .int
+  arg var_name = .string, val = .string
+  address crexx 'setenv :var_name :val'
+  return rc
+
+restore_env_var: procedure = .int
+  arg var_name = .string, was_present = .int, prev_val = .string
+  if was_present <> 0 then address crexx 'setenv :var_name :prev_val'
+  else address crexx 'unsetenv :var_name'
+  return rc
+
+cmake_copy_file: procedure = .int
+  arg src_file = .string, dst_file = .string
+  if qa_common..mkdir_p(qa_common..dir_name(dst_file)) <> 0 then return 1
+  cargs = mk_argv4('-E', 'copy', src_file, dst_file)
+  o = ''; e = ''
+  return qa_common..run_tool_capture('cmake', cargs, o, e)
+
+cmake_copy_dir: procedure = .int
+  arg src_dir = .string, dst_dir = .string
+  cargs = mk_argv4('-E', 'copy_directory', src_dir, dst_dir)
+  o = ''; e = ''
+  return qa_common..run_tool_capture('cmake', cargs, o, e)
+
+unix_touch_stamp: procedure = .int
+  arg stamp_str = .string, target_file = .string
+  if rxfs..windows() = 1 then return -1
+  targs = mk_argv3('-t', stamp_str, target_file)
+  o = ''; e = ''
+  if rxfs..isfile('/usr/bin/touch') = 1 then return qa_common..run_tool_capture('/usr/bin/touch', targs, o, e)
+  return qa_common..run_tool_capture('touch', targs, o, e)
+
+unix_touch_ref: procedure = .int
+  arg ref_file = .string, target_file = .string
+  if rxfs..windows() = 1 then return -1
+  targs = mk_argv3('-r', ref_file, target_file)
+  o = ''; e = ''
+  if rxfs..isfile('/usr/bin/touch') = 1 then return qa_common..run_tool_capture('/usr/bin/touch', targs, o, e)
+  return qa_common..run_tool_capture('touch', targs, o, e)
+
+make_rexx_prog: procedure = .string
+  arg tag = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+         'main: procedure = .int' || nl || ,
+         '  say "PROG_TAG=' || tag || '"' || nl || ,
+         '  return 0' || nl
+
+make_helper_script: procedure = .string
+  arg prefix_tag = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+         'import rxfnsb' || nl || ,
+         'main: procedure = .int' || nl || ,
+         '  arg argv = .string[]' || nl || ,
+         '  in_p = argv[1]' || nl || ,
+         '  out1 = argv[2]' || nl || ,
+         '  out2 = ""' || nl || ,
+         '  if argv[0] >= 3 then out2 = argv[3]' || nl || ,
+         '  fail_flag = strip(getenv("RXBUILD_TEST_FAIL_TOOL"))' || nl || ,
+         '  raw = readbinary(in_p) as .string' || nl || ,
+         '  payload = "' || prefix_tag || '|" || raw' || nl || ,
+         '  w1 = writebinary(out1, payload as .binary)' || nl || ,
+         '  if fail_flag == "1" then return 7' || nl || ,
+         '  if out2 \== "" then w2 = writebinary(out2, ("SEC|" || payload) as .binary)' || nl || ,
+         '  return 0' || nl
+
+main: procedure = .int
+  arg argv = .string[]
+  rxbuild_exe = ''
+  crexx_exe = ''
+  repo_root = ''
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--rxbuild' & i < argv[0] then do
+      rxbuild_exe = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--crexx' & i < argv[0] then do
+      crexx_exe = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--source' & i < argv[0] then do
+      repo_root = argv[i + 1]; i = i + 2; iterate
+    end
+    i = i + 1
+  end
+  if rxbuild_exe == '' | crexx_exe == '' | repo_root == '' then do
+    call qa_common..write_stderr 'usage: test_rxbuild_graph --rxbuild <path> --crexx <path> --source <repo>'
+    return 2
+  end
+
+  rxbuild_exe = qa_common..norm_path(rxfs..abspath(rxbuild_exe))
+  crexx_exe = qa_common..norm_path(rxfs..abspath(crexx_exe))
+  repo_root = qa_common..norm_path(rxfs..abspath(repo_root))
+  tc_dir = qa_common..dir_name(rxbuild_exe)
+  crexx_home_root = qa_common..dir_name(tc_dir)
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+
+  tmp_base = strip(getenv('TMPDIR'))
+  if tmp_base == '' then tmp_base = strip(getenv('TEMP'))
+  if tmp_base == '' then tmp_base = '/tmp'
+  if rxfs..isdir(tmp_base) = 1 then tmp_base = qa_common..physical_dir_path(tmp_base)
+  else tmp_base = qa_common..norm_path(rxfs..abspath(tmp_base))
+  work_root = qa_common..join_path(tmp_base, 'rxbuild-m62-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(qa_common..join_path(work_root, 'examples')) <> 0 then return 1
+  if qa_common..mkdir_p(qa_common..join_path(work_root, 'bin')) <> 0 then return 1
+  work_root = qa_common..physical_dir_path(work_root)
+
+  nl = '0a'x
+  passes = 0
+  failures = 0
+  out = ''
+
+  src_a = qa_common..join_path(work_root, 'src/prog_a.crexx')
+  src_b = qa_common..join_path(work_root, 'src/prog_b.crexx')
+  call qa_common..write_text_file src_a, make_rexx_prog('A1')
+  call qa_common..write_text_file src_b, make_rexx_prog('B1')
+
+  plan_main = qa_common..join_path(work_root, 'plans/main.graph.build')
+  bdir = '.crexx-build/m62'
+  plan_text = 'BUILD_DIR = "' || bdir || '";' || nl || ,
+    'RULE compile_program' || nl || ,
+    '  ACTION = "COMPILE PROGRAM"' || nl || ,
+    'END RULE;' || nl || ,
+    'RULE run_program' || nl || ,
+    '  ACTION = "RUN"' || nl || ,
+    'END RULE;' || nl || ,
+    'BUILD "${BUILD_DIR}/prepare.rxbin"' || nl || ,
+    '  BUILD_NAME = prepare' || nl || ,
+    '  RULE = compile_program' || nl || ,
+    '  INPUT = "src/prog_a.crexx"' || nl || ,
+    'END BUILD;' || nl || ,
+    'BUILD "${BUILD_DIR}/final.rxbin"' || nl || ,
+    '  BUILD_NAME = final_prog' || nl || ,
+    '  RULE = compile_program' || nl || ,
+    '  INPUT = "src/prog_b.crexx"' || nl || ,
+    '  DEPENDS_ON_BUILD = prepare' || nl || ,
+    'END BUILD;' || nl || ,
+    'BUILD "run-demo"' || nl || ,
+    '  RULE = run_program' || nl || ,
+    '  INPUT = "${BUILD_DIR}/final.rxbin"' || nl || ,
+    '  DEPENDS_ON = "${BUILD_DIR}/final.rxbin"' || nl || ,
+    '  WORK_DIR = "."' || nl || ,
+    'END BUILD;' || nl || ,
+    'DEFAULT_BUILD = final_prog;' || nl
+  call qa_common..write_text_file plan_main, plan_text
+
+  out_dir = qa_common..join_path(work_root, bdir)
+  prep_rxbin = qa_common..join_path(out_dir, 'prepare.rxbin')
+  final_rxbin = qa_common..join_path(out_dir, 'final.rxbin')
+
+  /* 1. Cold --dry-run on final_prog AND on run-demo (separate would build vs would run, zero disk mutation) */
+  av_cold_dry = mk_argv5(plan_main, '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_cold_dry, 5, work_root, out)
+  call record_check rc = 0 & pos('would build ' || bdir || '/prepare.rxbin', out) > 0 & ,
+    pos('would build ' || bdir || '/final.rxbin', out) > 0 & pos('targets=2', out) > 0 & ,
+    pos('built=0', out) > 0 & pos('would build=2', out) > 0 & pos('up-to-date=0', out) > 0 & ,
+    rxfs..isdir(out_dir) = 0, 'cold-dry-run-build-no-disk-mutation', out, passes, failures
+
+  av_run_dry = mk_argv6(plan_main, 'run-demo', '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_run_dry, 6, work_root, out)
+  call record_check rc = 0 & pos('would build ' || bdir || '/final.rxbin', out) > 0 & ,
+    pos('would run ' || bdir || '/final.rxbin', out) > 0 & pos('targets=3', out) > 0 & ,
+    pos('would build=2', out) > 0 & pos('would run=1', out) > 0 & pos('up-to-date=0', out) > 0 & ,
+    rxfs..isdir(out_dir) = 0 & rxfs..isfile(prep_rxbin) = 0, 'cold-dry-run-run-demo-separate-counts', out, passes, failures
+
+  /* Genuine missing input and unlinked missing input must fail closed on --dry-run */
+  bad_missing = qa_common..join_path(work_root, 'plans/missing_src.graph.build')
+  call qa_common..write_text_file bad_missing, 'RULE cp ACTION = "COMPILE PROGRAM" END RULE;' || nl || ,
+    'BUILD ".crexx-build/bad/x.rxbin" RULE = cp INPUT = "src/no_such_file.crexx" END BUILD;' || nl || ,
+    'DEFAULT ".crexx-build/bad/x.rxbin";' || nl
+  av_bad_miss = mk_argv4(bad_missing, '--toolchain-dir', tc_dir, '--dry-run')
+  rc = run_cmd_checked(rxbuild_exe, av_bad_miss, 4, work_root, out)
+  call record_check rc = 4 & pos('missing input src/no_such_file.crexx', out) > 0, ,
+    'dry-run-rejects-genuine-missing-source', out, passes, failures
+
+  bad_undeclared = qa_common..join_path(work_root, 'plans/undeclared_dep.graph.build')
+  call qa_common..write_text_file bad_undeclared, 'RULE cp ACTION = "COMPILE PROGRAM" END RULE;' || nl || ,
+    'RULE rp ACTION = "RUN" END RULE;' || nl || ,
+    'BUILD ".crexx-build/bad/p.rxbin" RULE = cp INPUT = "src/prog_a.crexx" END BUILD;' || nl || ,
+    'BUILD "run-unlinked" RULE = rp INPUT = ".crexx-build/bad/p.rxbin" END BUILD;' || nl || ,
+    'DEFAULT "run-unlinked";' || nl
+  av_bad_unlinked = mk_argv4(bad_undeclared, '--toolchain-dir', tc_dir, '--dry-run')
+  rc = run_cmd_checked(rxbuild_exe, av_bad_unlinked, 4, work_root, out)
+  call record_check rc = 4 & pos('missing input .crexx-build/bad/p.rxbin', out) > 0, ,
+    'dry-run-rejects-unlinked-missing-input', out, passes, failures
+
+  /* 2. Cold build, warm build, warm --dry-run, and normal `crexx` driver dispatch */
+  av_cold_build = mk_argv3(plan_main, '--toolchain-dir', tc_dir)
+  rc = run_cmd_checked(rxbuild_exe, av_cold_build, 3, work_root, out)
+  call record_check rc = 0 & count_substr(out, 'RXBUILD: built ') = 2 & ,
+    pos('built=2', out) > 0 & pos('up-to-date=0', out) > 0 & rxfs..isfile(final_rxbin) = 1, ,
+    'cold-rxbuild-two-targets', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_cold_build, 3, work_root, out)
+  call record_check rc = 0 & count_substr(out, 'RXBUILD: built ') = 0 & ,
+    count_substr(out, 'RXBUILD: up to date ') = 2 & pos('built=0', out) > 0 & pos('up-to-date=2', out) > 0, ,
+    'warm-rxbuild-zero-work', out, passes, failures
+
+  av_warm_dry = mk_argv5(plan_main, '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_warm_dry, 5, work_root, out)
+  call record_check rc = 0 & pos('targets=2', out) > 0 & pos('built=0', out) > 0 & ,
+    pos('would build=0', out) > 0 & pos('up-to-date=2', out) > 0 & count_substr(out, 'RXBUILD: would build ') = 0, ,
+    'warm-dry-run-zero-planned', out, passes, failures
+
+  prev_home = ''
+  had_home = capture_env_var('CREXX_HOME', prev_home)
+  call set_env_var 'CREXX_HOME', crexx_home_root
+  av_crexx_run = mk_argv4(plan_main, 'run-demo', '--toolchain-dir', tc_dir)
+  rc = run_cmd_checked(crexx_exe, av_crexx_run, 4, work_root, out)
+  call record_check rc = 0 & pos('PROG_TAG=B1', out) > 0 & pos('RXBUILD: ran ', out) > 0, ,
+    'crexx-driver-dispatch-run-demo', out, passes, failures
+
+  av_crexx_dry = mk_argv5(plan_main, 'run-demo', '--toolchain-dir', tc_dir, '--dry-run')
+  rc = run_cmd_checked(crexx_exe, av_crexx_dry, 5, work_root, out)
+  call restore_env_var 'CREXX_HOME', had_home, prev_home
+  call record_check rc = 0 & pos('would build=0', out) > 0 & pos('would run=1', out) > 0 & pos('up-to-date=2', out) > 0, ,
+    'crexx-driver-dispatch-warm-dry-run-counts', out, passes, failures
+
+  /* 3. Upstream edit preview propagates `would build` to downstream consumer without touching disk */
+  final_sha_before = rxhash..sha256filehex(final_rxbin)
+  prep_state_before = qa_common..read_text_file(prep_rxbin || '.rxbuild-state')
+  call qa_common..write_text_file src_a, make_rexx_prog('A2_PREVIEW')
+
+  av_sel_dry = mk_argv6(plan_main, 'prepare', '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_sel_dry, 6, work_root, out)
+  call record_check rc = 0 & pos('targets=1', out) > 0 & pos('would build=1', out) > 0, ,
+    'dry-run-named-selection-upstream', out, passes, failures
+
+  av_prop_dry = mk_argv5(plan_main, '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_prop_dry, 5, work_root, out)
+  call record_check rc = 0 & pos('would build ' || bdir || '/prepare.rxbin', out) > 0 & ,
+    pos('would build ' || bdir || '/final.rxbin', out) > 0 & pos('reason=dependency would rebuild:', out) > 0 & ,
+    pos('would build=2', out) > 0 & rxhash..sha256filehex(final_rxbin) == final_sha_before & ,
+    qa_common..read_text_file(prep_rxbin || '.rxbuild-state') == prep_state_before, ,
+    'dry-run-propagates-upstream-change-to-consumer', out, passes, failures
+
+  call qa_common..write_text_file src_a, make_rexx_prog('A1')
+
+  /* 4 & 5. Timestamp checks: touched unchanged input (future mtime > output mtime) AND changed bytes at restored mtime */
+  av_explain = mk_argv4(plan_main, '--toolchain-dir', tc_dir, '--explain')
+  out_mt = 0
+  trc = 0
+  trc2 = 0
+  new_mt = 0
+  ref_stamp = ''
+  base_mt = 0
+  rrc = 0
+  restored_mt = 0
+  to_s = ''
+  te_s = ''
+  if rxfs..windows() = 0 then do
+    out_mt = file_mtime(final_rxbin)
+    trc = unix_touch_stamp('203001010000', src_a)
+    trc2 = unix_touch_stamp('203001010000', src_b)
+    new_mt = file_mtime(src_b)
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check trc = 0 & trc2 = 0 & new_mt > out_mt & rc = 0 & ,
+      count_substr(out, 'RXBUILD: built ') = 0 & count_substr(out, 'reason=up to date') = 2 & pos('built=0', out) > 0, ,
+      'touched-unchanged-future-mtime-no-rebuild', 'src_mtime=' || new_mt || ' out_mtime=' || out_mt || ' ' || out, passes, failures
+
+    /* Save exact reference mtime, edit bytes, restore exact mtime, and prove actual numeric mtime equality */
+    ref_stamp = qa_common..join_path(work_root, 'src/mtime_ref.stamp')
+    call cmake_copy_file src_b, ref_stamp
+    call unix_touch_stamp '202401020304', ref_stamp
+    call unix_touch_ref ref_stamp, src_b
+    call qa_common..write_text_file src_b, make_rexx_prog('B_SYNC_BASE')
+    call unix_touch_ref ref_stamp, src_b
+    base_mt = file_mtime(src_b)
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+
+    /* Modify bytes and restore exact same timestamp `base_mt` */
+    call qa_common..write_text_file src_b, make_rexx_prog('B2_SAME_MTIME')
+    rrc = unix_touch_ref(ref_stamp, src_b)
+    restored_mt = file_mtime(src_b)
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check rrc = 0 & base_mt > 0 & restored_mt = base_mt & rc = 0 & ,
+      pos('RXBUILD: up to date ' || bdir || '/prepare.rxbin', out) > 0 & ,
+      pos('RXBUILD: built ' || bdir || '/final.rxbin', out) > 0 & pos('reason=content or action changed', out) > 0, ,
+      'changed-bytes-verified-identical-mtime-rebuilds', 'base_mt=' || base_mt || ' restored_mt=' || restored_mt || ' ' || out, passes, failures
+
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check rc = 0 & pos('built=0', out) > 0 & pos('up-to-date=2', out) > 0, ,
+      'changed-bytes-converges-on-next-run', out, passes, failures
+  end
+  else do
+    say 'INFO: POSIX touch -t/-r mtime-restoration assertion is Unix-only; running Windows content-change convergence check'
+    av_win_touch = mk_argv3('-E', 'touch_nocreate', src_a)
+    touch_rc = qa_common..run_tool_capture('cmake', av_win_touch, to_s, te_s)
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check touch_rc = 0 & rc = 0 & pos('built=0', out) > 0, 'windows-touch-unchanged-no-rebuild', out, passes, failures
+    call qa_common..write_text_file src_b, make_rexx_prog('B2_WIN_EDIT')
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check rc = 0 & pos('built=1', out) > 0, 'windows-content-change-rebuilds', out, passes, failures
+    rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+    call record_check rc = 0 & pos('built=0', out) > 0, 'windows-content-change-converges', out, passes, failures
+  end
+
+  /* 6. Selected `--rebuild` on upstream `prepare` then zero downstream work */
+  av_sel_reb = mk_argv5(plan_main, 'prepare', '--toolchain-dir', tc_dir, '--rebuild')
+  rc = run_cmd_checked(rxbuild_exe, av_sel_reb, 5, work_root, out)
+  call record_check rc = 0 & pos('targets=1', out) > 0 & pos('built=1', out) > 0, ,
+    'selected-rebuild-upstream-only', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_explain, 4, work_root, out)
+  call record_check rc = 0 & pos('built=0', out) > 0 & pos('up-to-date=2', out) > 0, ,
+    'selected-rebuild-converges-zero-downstream-work', out, passes, failures
+
+  /* 7. Self-contained packaged native helpers (`CREATE EXE`, `rxfnsb` only -> zero native plugin dependencies)
+   *    replaced at SAME path via relative `--env PATH=private` under `WORK_DIR`,
+   *    missing/corrupted secondary OUTPUT, and failed-action `.in-progress` recovery */
+  helper_v1_src = qa_common..join_path(work_root, 'helper/helper_v1.crexx')
+  helper_v2_src = qa_common..join_path(work_root, 'helper/helper_v2.crexx')
+  call qa_common..write_text_file helper_v1_src, make_helper_script('HELPER_V1')
+  call qa_common..write_text_file helper_v2_src, make_helper_script('HELPER_V2')
+
+  plan_helpers = qa_common..join_path(work_root, 'plans/helpers.graph.build')
+  helpers_text = 'RULE make_exe ACTION = "CREATE EXE" END RULE;' || nl || ,
+    'BUILD "' || bdir || '/helpers/helper_v1" BUILD_NAME = hv1 RULE = make_exe INPUT = "helper/helper_v1.crexx" END BUILD;' || nl || ,
+    'BUILD "' || bdir || '/helpers/helper_v2" BUILD_NAME = hv2 RULE = make_exe INPUT = "helper/helper_v2.crexx" DEPENDS_ON_BUILD = hv1 END BUILD;' || nl || ,
+    'DEFAULT_BUILD = hv2;' || nl
+  call qa_common..write_text_file plan_helpers, helpers_text
+
+  av_exe_build = mk_argv3(plan_helpers, '--toolchain-dir', tc_dir)
+  rc = run_cmd_checked(rxbuild_exe, av_exe_build, 3, work_root, out)
+  helper_v1_bin = qa_common..join_path(work_root, bdir || '/helpers/helper_v1' || exe_ext)
+  helper_v2_bin = qa_common..join_path(work_root, bdir || '/helpers/helper_v2' || exe_ext)
+  v1_v2_differ = 0
+  if rxfs..isfile(helper_v1_bin) = 1 & rxfs..isfile(helper_v2_bin) = 1 then do
+    if rxhash..sha256filehex(helper_v1_bin) \== rxhash..sha256filehex(helper_v2_bin) then v1_v2_differ = 1
+  end
+  call record_check rc = 0 & v1_v2_differ = 1, 'package-standalone-zero-dep-helper-pair', out, passes, failures
+
+  /* Execute the declared output in place before copying it. */
+  direct_in = qa_common..join_path(work_root, 'src/direct_exe_check.txt')
+  direct_out = qa_common..join_path(work_root, bdir || '/helpers/direct_exe.out')
+  call qa_common..write_text_file direct_in, 'direct-exe-ok'
+  av_direct_exe = mk_argv2(direct_in, direct_out)
+  direct_rc = run_cmd_checked(helper_v1_bin, av_direct_exe, 2, work_root, out)
+  call record_check direct_rc = 0 & qa_common..read_text_file(direct_out) == 'HELPER_V1|direct-exe-ok', ,
+    'create-exe-output-directly-executable-in-place', 'rc=' || direct_rc || ' ' || out, passes, failures
+
+  /* Recreate the second helper byte for byte with the default data-file
+   * mode. A Unix preview must notice the loss of execute permission. */
+  expected_passes = 39
+  if rxfs..windows() = 0 & v1_v2_differ = 1 then do
+    expected_passes = 40
+    original_hash = rxhash..sha256filehex(helper_v2_bin)
+    image = readbinary(helper_v2_bin)
+    delete_rc = rxfs..delete(helper_v2_bin)
+    written = writebinary(helper_v2_bin, image)
+    same_bytes = rxhash..sha256filehex(helper_v2_bin) == original_hash
+    av_native_preview = mk_argv5(plan_helpers, '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+    preview_rc = run_cmd_checked(rxbuild_exe, av_native_preview, 5, work_root, out)
+    preview_out = out
+    rc = run_cmd_checked(rxbuild_exe, av_exe_build, 3, work_root, out)
+    call record_check delete_rc = 0 & written = binlength(image) & preview_rc = 0 & ,
+      pos('reason=output is not executable:', preview_out) > 0 & pos('would build=1', preview_out) > 0 & ,
+      same_bytes & rc = 0 & pos('built=1', out) > 0, ,
+      'create-exe-repairs-lost-execute-permission', preview_out || out, passes, failures
+  end
+
+  cmd_workdir_rel = 'cmd_work'
+  cmd_workdir_abs = qa_common..join_path(work_root, cmd_workdir_rel)
+  rel_priv_tool = qa_common..join_path(cmd_workdir_abs, 'private/mytool' || exe_ext)
+  copy_v1_rc = cmake_copy_file(helper_v1_bin, rel_priv_tool)
+  call record_check copy_v1_rc = 0 & rxfs..isfile(rel_priv_tool) = 1, 'stage-standalone-helper-v1-in-workdir-private', rel_priv_tool, passes, failures
+
+  cmd_in = qa_common..join_path(work_root, 'src/data.txt')
+  call qa_common..write_text_file cmd_in, 'payload-alpha'
+  cmd_out1 = bdir || '/cmd/primary.out'
+  cmd_out2 = bdir || '/cmd/secondary.out'
+  cmd_out1_abs = qa_common..join_path(work_root, cmd_out1)
+  cmd_out2_abs = qa_common..join_path(work_root, cmd_out2)
+
+  plan_cmd = qa_common..join_path(work_root, 'plans/cmd.graph.build')
+  cmd_plan_text = 'RULE run_cmd' || nl || ,
+    '  ACTION = "COMMAND"' || nl || ,
+    'END RULE;' || nl || ,
+    'BUILD "' || cmd_out1 || '"' || nl || ,
+    '  RULE = run_cmd' || nl || ,
+    '  INPUT = "src/data.txt"' || nl || ,
+    '  OUTPUT = "' || cmd_out2 || '"' || nl || ,
+    '  WORK_DIR = "' || cmd_workdir_rel || '"' || nl || ,
+    '  ARGUMENT = "mytool"' || nl || ,
+    '  ARGUMENT = "${input}"' || nl || ,
+    '  ARGUMENT = "${output}"' || nl || ,
+    '  ARGUMENT = "' || cmd_out2_abs || '"' || nl || ,
+    'END BUILD;' || nl || ,
+    'DEFAULT "' || cmd_out1 || '";' || nl
+  call qa_common..write_text_file plan_cmd, cmd_plan_text
+
+  /* Search from WORK_DIR. A non-executable Unix file before the real
+   * tool must not hide a replacement of that tool from the reader. */
+  cmd_path = 'PATH=private'
+  if rxfs..windows() = 0 then do
+    stub_tool = qa_common..join_path(cmd_workdir_abs, 'stub/mytool')
+    if qa_common..write_text_file(stub_tool, 'not an executable') <> 0 then return 1
+    cmd_path = 'PATH=stub:private'
+  end
+  av_cmd_run = mk_argv6(plan_cmd, '--toolchain-dir', tc_dir, '--env', cmd_path, '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=1', out) > 0 & ,
+    qa_common..read_text_file(cmd_out1_abs) == 'HELPER_V1|payload-alpha' & ,
+    qa_common..read_text_file(cmd_out2_abs) == 'SEC|HELPER_V1|payload-alpha', ,
+    'workdir-relative-path-command-v1-cold-build', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=0', out) > 0 & pos('reason=up to date', out) > 0, ,
+    'workdir-relative-path-command-v1-warm-noop', out, passes, failures
+
+  /* Replace `cmd_work/private/mytool` AT THE EXACT SAME PATH with `helper_v2_bin` */
+  copy_v2_rc = cmake_copy_file(helper_v2_bin, rel_priv_tool)
+  if rxfs..windows() = 0 then call unix_touch_ref helper_v1_bin, rel_priv_tool
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check copy_v2_rc = 0 & rc = 0 & pos('built=1', out) > 0 & pos('reason=content or action changed', out) > 0 & ,
+    qa_common..read_text_file(cmd_out1_abs) == 'HELPER_V2|payload-alpha' & ,
+    qa_common..read_text_file(cmd_out2_abs) == 'SEC|HELPER_V2|payload-alpha', ,
+    'workdir-relative-path-same-path-tool-replacement-rebuilds', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=0', out) > 0, ,
+    'workdir-relative-path-same-path-tool-replacement-converges', out, passes, failures
+
+  /* Corrupt secondary output -> rebuilds and repairs */
+  call qa_common..write_text_file cmd_out2_abs, 'CORRUPTED_SECONDARY'
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=1', out) > 0 & pos('reason=content or action changed', out) > 0 & ,
+    qa_common..read_text_file(cmd_out2_abs) == 'SEC|HELPER_V2|payload-alpha', ,
+    'corrupted-secondary-output-rebuilds', out, passes, failures
+
+  /* Missing secondary output -> rebuilds with reason=output missing */
+  ignored = rxfs..delete(cmd_out2_abs)
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=1', out) > 0 & pos('reason=output missing:', out) > 0 & ,
+    rxfs..isfile(cmd_out2_abs) = 1, 'missing-secondary-output-rebuilds', out, passes, failures
+
+  /* Failed action recovery */
+  call qa_common..write_text_file cmd_in, 'payload-beta-fail'
+  av_cmd_fail = mk_argv7(plan_cmd, '--toolchain-dir', tc_dir, '--env', cmd_path, '--env', 'RXBUILD_TEST_FAIL_TOOL=1')
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_fail, 7, work_root, out)
+  call record_check rc <> 0 & rxfs..isfile(cmd_out1_abs || '.rxbuild-state.in-progress') = 1, ,
+    'failed-action-retains-in-progress-marker', out, passes, failures
+
+  av_cmd_dry = mk_argv7(plan_cmd, '--toolchain-dir', tc_dir, '--env', cmd_path, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_dry, 7, work_root, out)
+  call record_check rc = 0 & pos('reason=interrupted previous action', out) > 0 & pos('would build=1', out) > 0, ,
+    'preview-detects-failed-in-progress-action', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=1', out) > 0 & ,
+    rxfs..isfile(cmd_out1_abs || '.rxbuild-state.in-progress') = 0 & ,
+    qa_common..read_text_file(cmd_out1_abs) == 'HELPER_V2|payload-beta-fail', ,
+    'failed-action-recovery-succeeds', out, passes, failures
+
+  rc = run_cmd_checked(rxbuild_exe, av_cmd_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=0', out) > 0, 'failed-action-recovery-converges', out, passes, failures
+
+  /* 8. Private `--toolchain-dir`: negative control (unrelated `rxc-c`/`rxtvm` mutation ignored) +
+   *    positive control (real binary replacement at same path `rxcexits.rxbin` detected without binary-to-string cast) */
+  priv_home = qa_common..join_path(work_root, 'priv_tc')
+  priv_tc = qa_common..join_path(priv_home, 'bin')
+  copy_tc_rc = cmake_copy_dir(tc_dir, priv_tc)
+  call record_check copy_tc_rc = 0 & rxfs..isfile(qa_common..join_path(priv_tc, 'crexx' || exe_ext)) = 1, ,
+    'stage-private-toolchain-preserving-permissions', 'copy_rc=' || copy_tc_rc, passes, failures
+
+  plan_tc = qa_common..join_path(work_root, 'plans/priv_tc.graph.build')
+  call qa_common..write_text_file plan_tc, 'RULE cp ACTION = "COMPILE PROGRAM" END RULE;' || nl || ,
+    'BUILD "' || bdir || '/tc_prog.rxbin" RULE = cp INPUT = "src/prog_a.crexx" END BUILD;' || nl || ,
+    'DEFAULT "' || bdir || '/tc_prog.rxbin";' || nl
+
+  av_tc_run = mk_argv6(plan_tc, '--toolchain-dir', priv_tc, '--env', 'CREXX_HOME=' || priv_home, '--explain')
+  av_tc_dry = mk_argv7(plan_tc, '--toolchain-dir', priv_tc, '--env', 'CREXX_HOME=' || priv_home, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_tc_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=1', out) > 0, 'private-toolchain-cold-build', out, passes, failures
+
+  /* Negative control: mutate/remove unrelated `rxc-c` and `rxtvm` in `priv_tc` -> MUST stay current (`built=0`) */
+  unused_rxcc = qa_common..join_path(priv_tc, 'rxc-c' || exe_ext)
+  unused_rxtvm = qa_common..join_path(priv_tc, 'rxtvm' || exe_ext)
+  if rxfs..isfile(unused_rxcc) = 1 then ignored = rxfs..delete(unused_rxcc)
+  else call qa_common..write_text_file unused_rxcc, 'synthetic-unused-rxc-c'
+  call qa_common..write_text_file unused_rxtvm, 'synthetic-unused-rxtvm'
+  rc = run_cmd_checked(rxbuild_exe, av_tc_run, 6, work_root, out)
+  call record_check rc = 0 & pos('built=0', out) > 0 & pos('reason=up to date', out) > 0, ,
+    'negative-control-unused-rxcc-rxtvm-ignored', out, passes, failures
+
+  /* Positive control: replace used `rxcexits.rxbin` at the same path via `cmake -E copy` (zero binary-to-string cast!) */
+  orig_exits_src = qa_common..join_path(tc_dir, 'rxcexits.rxbin')
+  alt_tool_src = qa_common..join_path(priv_tc, 'classlib.rxbin')
+  priv_exits_dst = qa_common..join_path(priv_tc, 'rxcexits.rxbin')
+  swap_rc = cmake_copy_file(alt_tool_src, priv_exits_dst)
+  if rxfs..windows() = 0 then call unix_touch_ref orig_exits_src, priv_exits_dst
+  rc = run_cmd_checked(rxbuild_exe, av_tc_dry, 7, work_root, out)
+  call record_check swap_rc = 0 & rc = 0 & pos('would build=1', out) > 0 & pos('up-to-date=0', out) > 0 & ,
+    pos('reason=content or action changed', out) > 0, ,
+    'positive-control-same-path-side-tool-replacement-detected', out, passes, failures
+
+  restore_rc = cmake_copy_file(orig_exits_src, priv_exits_dst)
+  rc = run_cmd_checked(rxbuild_exe, av_tc_run, 6, work_root, out)
+  call record_check restore_rc = 0 & rc = 0 & pos('built=0', out) > 0 & pos('up-to-date=1', out) > 0, ,
+    'positive-control-restored-side-tool-converges', out, passes, failures
+
+  /* 9. BUILD_GROUP preview summary excludes synthetic `@group/...` aggregates while propagating downstream,
+   *    plus parallel worker wave (`--jobs 2`) and root `FORCE = "true"` */
+  call qa_common..write_text_file qa_common..join_path(work_root, 'bg_src/m1.crexx'), make_rexx_prog('M1')
+  call qa_common..write_text_file qa_common..join_path(work_root, 'bg_src/m2.crexx'), make_rexx_prog('M2')
+  plan_bg = qa_common..join_path(work_root, 'plans/bg.graph.build')
+  bg_text = 'G_SRCS = FILES IN "bg_src" EXTENSION ".crexx";' || nl || ,
+    'RULE cp ACTION = "COMPILE PROGRAM" END RULE;' || nl || ,
+    'BUILD_GROUP "grp_members"' || nl || ,
+    '  RULE = cp' || nl || ,
+    '  SOURCES = G_SRCS' || nl || ,
+    '  OUTPUT_DIR = "' || bdir || '/bg_out"' || nl || ,
+    'END BUILD_GROUP;' || nl || ,
+    'BUILD "' || bdir || '/bg_consumer.rxbin"' || nl || ,
+    '  BUILD_NAME = bg_consumer' || nl || ,
+    '  RULE = cp' || nl || ,
+    '  INPUT = "src/prog_a.crexx"' || nl || ,
+    '  DEPENDS_ON_BUILD = grp_members' || nl || ,
+    'END BUILD;' || nl || ,
+    'DEFAULT_BUILD = bg_consumer;' || nl
+  call qa_common..write_text_file plan_bg, bg_text
+
+  /* Cold dry-run on BUILD_GROUP + consumer: 2 members + 1 consumer = 3 real actions (synthetic group excluded from totals!) */
+  av_bg_dry = mk_argv5(plan_bg, '--toolchain-dir', tc_dir, '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_bg_dry, 5, work_root, out)
+  call record_check rc = 0 & count_substr(out, 'RXBUILD: would build ') = 3 & ,
+    pos('targets=3', out) > 0 & pos('would build=3', out) > 0 & pos('up-to-date=0', out) > 0, ,
+    'build-group-cold-dry-run-excludes-synthetic-group-from-total', out, passes, failures
+
+  /* Build BUILD_GROUP + consumer, then edit 1 member: dry-run plans edited member + downstream consumer = 2 (up-to-date=1) */
+  av_bg_run = mk_argv3(plan_bg, '--toolchain-dir', tc_dir)
+  rc = run_cmd_checked(rxbuild_exe, av_bg_run, 3, work_root, out)
+  call qa_common..write_text_file qa_common..join_path(work_root, 'bg_src/m1.crexx'), make_rexx_prog('M1_EDITED')
+  rc2 = run_cmd_checked(rxbuild_exe, av_bg_dry, 5, work_root, out)
+  call record_check rc = 0 & rc2 = 0 & count_substr(out, 'RXBUILD: would build ') = 2 & ,
+    pos('targets=3', out) > 0 & pos('would build=2', out) > 0 & pos('up-to-date=1', out) > 0, ,
+    'build-group-partial-edit-propagates-to-consumer-exact-counts', out, passes, failures
+
+  /* Parallel wave (`--jobs 2`) + root `FORCE = "true"` */
+  call qa_common..write_text_file qa_common..join_path(work_root, 'gsrc/k1.txt'), 'one'
+  call qa_common..write_text_file qa_common..join_path(work_root, 'gsrc/k2.txt'), 'two'
+  plan_grp = qa_common..join_path(work_root, 'plans/grp.graph.build')
+  grp_text = 'RULE copy_cmd ACTION = "COMMAND" END RULE;' || nl || ,
+    'BUILD "' || bdir || '/grp/k1.out" RULE = copy_cmd INPUT = "gsrc/k1.txt" WORK_DIR = "' || cmd_workdir_rel || '" ARGUMENT = "mytool" ARGUMENT = "${input}" ARGUMENT = "${output}" END BUILD;' || nl || ,
+    'BUILD "' || bdir || '/grp/k2.out" RULE = copy_cmd INPUT = "gsrc/k2.txt" WORK_DIR = "' || cmd_workdir_rel || '" ARGUMENT = "mytool" ARGUMENT = "${input}" ARGUMENT = "${output}" END BUILD;' || nl || ,
+    'BUILD "' || bdir || '/grp/join.out" RULE = copy_cmd INPUT = "gsrc/k1.txt" DEPENDS_ON = "' || bdir || '/grp/k1.out" DEPENDS_ON = "' || bdir || '/grp/k2.out" WORK_DIR = "' || cmd_workdir_rel || '" ARGUMENT = "mytool" ARGUMENT = "${input}" ARGUMENT = "${output}" END BUILD;' || nl || ,
+    'DEFAULT "' || bdir || '/grp/join.out";' || nl
+  call qa_common..write_text_file plan_grp, grp_text
+
+  av_grp_par = mk_argv8(plan_grp, '--toolchain-dir', tc_dir, '--env', 'PATH=private', '--jobs', '2', '--verbose')
+  rc = run_cmd_checked(rxbuild_exe, av_grp_par, 8, work_root, out)
+  call record_check rc = 0 & pos('RXBUILD SCHEDULER: parallel wave', out) > 0 & ,
+    rxfs..isfile(qa_common..join_path(work_root, bdir || '/grp/join.out')) = 1, ,
+    'parallel-worker-wave-cold-build', out, passes, failures
+
+  plan_force = qa_common..join_path(work_root, 'plans/force.graph.build')
+  call qa_common..write_text_file plan_force, 'FORCE = "true";' || nl || grp_text
+  av_grp_force = mk_argv7(plan_force, '--toolchain-dir', tc_dir, '--env', 'PATH=private', '--dry-run', '--explain')
+  rc = run_cmd_checked(rxbuild_exe, av_grp_force, 7, work_root, out)
+  call record_check rc = 0 & pos('reason=forced by root FORCE', out) > 0 & pos('would build=3', out) > 0, ,
+    'root-force-preview-plans-all', out, passes, failures
+
+  rm_rc = qa_common..remove_tree_verified(tmp_base, work_root)
+  call record_check rm_rc = 0 & rxfs..pathkind(work_root) = 0, 'cleanup-removes-test-workspace', ,
+    'rm_rc=' || rm_rc || ' work_root=' || work_root, passes, failures
+  if failures > 0 | passes <> expected_passes then do
+    call qa_common..write_stderr 'RXBUILD_REXX_TEST|FAIL|passes=' || passes || '|failures=' || failures
+    return 1
+  end
+  say 'RXBUILD_REXX_TEST|PASS|' || passes
+  return 0

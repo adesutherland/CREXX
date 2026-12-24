@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -21,6 +22,9 @@
 } while (0)
 
 static int failures;
+
+/* Independent private-geometry expectation, not an allocator API. */
+#define TEST_SLAB_HEADER_SIZE 80u
 
 typedef struct foreign_allocator_probe {
     rxvm_memory_worker *worker;
@@ -116,7 +120,7 @@ static void test_geometry_contract(rxvm_memory_context *context,
     void *standard;
     void *oversized;
     size_t maximum_slots =
-            (RXVM_MEMORY_SLAB_SIZE - 64u) /
+            (RXVM_MEMORY_SLAB_SIZE - TEST_SLAB_HEADER_SIZE) /
             RXVM_MEMORY_MAX_STANDARD_SIZE;
 
     CHECK((RXVM_MEMORY_SLAB_SIZE & (RXVM_MEMORY_SLAB_SIZE - 1u)) == 0u,
@@ -212,6 +216,190 @@ static void test_refill_return_and_trim(rxvm_memory_context *context,
     rxvm_memory_get_stats(context, &stats);
     CHECK(stats.standard_slabs_reserved == 0u,
           "safe-point trim releases the depot reserve");
+}
+
+static size_t release_slab_slots(void **pointers, size_t count) {
+    size_t i;
+    size_t released = 0u;
+    for (i = 0; i < count; i++) {
+        if (pointers[i]) {
+            rxvm_memory_result result = rxvm_memory_release(pointers[i]);
+            CHECK(result == RXVM_MEMORY_OK, "non-LIFO slab slot releases");
+            if (result == RXVM_MEMORY_OK) {
+                pointers[i] = 0;
+                released++;
+            }
+        }
+    }
+    return released;
+}
+
+/* Fill32 maximum-class slabs and four of the next byte class. First make
+ * every full slab available, retain a middle empty sentinel, then empty the
+ * other slabs in stride13 order: oldest, middle and head all occur. Both
+ * list splices must preserve live slots, reuse, depot bounds and teardown. */
+static void test_non_lifo_slab_return(void) {
+    rxvm_memory_context *context = rxvm_memory_context_create();
+    rxvm_memory_worker *worker = 0;
+    rxvm_memory_worker *previous = 0;
+    rxvm_memory_stats stats;
+    rxvm_memory_stats before_refill;
+    void **pointers[2] = {0, 0};
+    void *reusable[2];
+    uintptr_t bases[2][32];
+    const size_t slab_counts[2] = {32u, 4u};
+    const size_t requests[2] = {
+        RXVM_MEMORY_MAX_STANDARD_SIZE, RXVM_MEMORY_MAX_STANDARD_SIZE / 2u
+    };
+    size_t slots[2];
+    size_t classes = RXVM_MEMORY_MAX_STANDARD_SIZE > 16u ? 2u : 1u;
+    size_t c, i, j, slot, count, live = 0u, capacity = 0u, slabs = 0u;
+    size_t released, expected;
+    int entered = 0;
+
+    CHECK(context != 0, "non-LIFO context creates");
+    if (!context) return;
+    worker = rxvm_memory_worker_create(context);
+    CHECK(worker != 0, "non-LIFO worker creates");
+    if (!worker) goto cleanup;
+    previous = rxvm_memory_enter(worker);
+    entered = 1;
+    for (c = 0; c < classes; c++) {
+        slots[c] = (RXVM_MEMORY_SLAB_SIZE - TEST_SLAB_HEADER_SIZE) / requests[c];
+        count = slab_counts[c] * slots[c];
+        pointers[c] = (void **)calloc(count, sizeof(*pointers[c]));
+        CHECK(pointers[c] != 0, "non-LIFO pointer inventory allocates");
+        if (!pointers[c]) goto cleanup;
+        slabs += slab_counts[c];
+    }
+    /* Interleave the first slabs of both classes in the worker-owned list. */
+    for (i = 0; i < slab_counts[0]; i++) {
+        for (c = 0; c < classes; c++) {
+            if (i >= slab_counts[c]) continue;
+            for (j = 0; j < slots[c]; j++) {
+                slot = i * slots[c] + j;
+                pointers[c][slot] = rxvm_memory_alloc_bytes(worker, requests[c]);
+                CHECK(pointers[c][slot] != 0, "non-LIFO full-slab allocation succeeds");
+                if (!pointers[c][slot]) goto cleanup;
+                CHECK(rxvm_memory_owner(pointers[c][slot]) == worker &&
+                              rxvm_memory_capacity(pointers[c][slot]) == requests[c],
+                      "non-LIFO slot retains exact owner and class capacity");
+                CHECK(((uintptr_t)pointers[c][slot] & 15u) == 0u,
+                      "non-LIFO slot retains payload alignment");
+                if (j == 0u) {
+                    bases[c][i] = (uintptr_t)pointers[c][slot] &
+                            ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u);
+                    if (i > 0u) CHECK(bases[c][i] != bases[c][i - 1u],
+                                     "each full group occupies a new slab");
+                }
+                CHECK(((uintptr_t)pointers[c][slot] &
+                       ~((uintptr_t)RXVM_MEMORY_SLAB_SIZE - 1u)) == bases[c][i],
+                      "slots are grouped by their aligned slab base");
+                ((unsigned char *)pointers[c][slot])[0] = (unsigned char)(slot + c);
+                live++;
+                capacity += requests[c];
+            }
+        }
+    }
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.standard_slabs_owned == slabs && stats.standard_slabs_reserved == 0u &&
+                  stats.live_allocations == live && stats.live_capacity_bytes == capacity,
+          "full non-LIFO slab inventory has exact live ownership and capacity");
+
+    for (c = 0; c < classes; c++) {
+        reusable[c] = pointers[c][(slab_counts[c] - 1u) * slots[c]];
+        for (i = 0; i < slab_counts[c]; i++) {
+            released = release_slab_slots(pointers[c] + i * slots[c], 1u);
+            live -= released; capacity -= released * requests[c];
+        }
+        pointers[c][(slab_counts[c] - 1u) * slots[c]] =
+                rxvm_memory_alloc_bytes(worker, requests[c]);
+        CHECK(pointers[c][(slab_counts[c] - 1u) * slots[c]] == reusable[c],
+              "available head reuses its returned slot without a refill");
+        if (!pointers[c][(slab_counts[c] - 1u) * slots[c]]) goto cleanup;
+        CHECK(release_slab_slots(pointers[c] + (slab_counts[c] - 1u) * slots[c], 1u) == 1u,
+              "reused available head becomes available again");
+        for (slot = 0; slot < slab_counts[c] * slots[c]; slot++) {
+            if (pointers[c][slot]) CHECK(((unsigned char *)pointers[c][slot])[0] ==
+                                                (unsigned char)(slot + c),
+                                        "available-list changes preserve live payloads");
+        }
+        released = release_slab_slots(pointers[c] + (slab_counts[c] / 2u) * slots[c], slots[c]);
+        live -= released; capacity -= released * requests[c];
+    }
+    for (c = 0; c < classes; c++) {
+        for (i = 0; i < slab_counts[c]; i++) {
+            j = (i * 13u) % slab_counts[c];
+            if (j == slab_counts[c] / 2u) continue;
+            released = release_slab_slots(pointers[c] + j * slots[c], slots[c]);
+            live -= released; capacity -= released * requests[c]; slabs--;
+            rxvm_memory_get_stats(context, &stats);
+            CHECK(stats.standard_slabs_owned == slabs && stats.live_allocations == live &&
+                          stats.live_capacity_bytes == capacity,
+                  "oldest/middle/head return preserves the remaining owned list");
+        }
+    }
+    rxvm_memory_get_stats(context, &before_refill);
+    CHECK(before_refill.live_allocations == 0u && slabs == classes &&
+                  before_refill.standard_slabs_reserved == classes * 2u,
+          "one local empty and two depot reserves remain per class");
+    for (c = 0; c < classes; c++) {
+        for (slot = 0; slot < 3u * slots[c]; slot++) {
+            pointers[c][slot] = rxvm_memory_alloc_bytes(worker, requests[c]);
+            CHECK(pointers[c][slot] != 0, "local/depot refill succeeds");
+            if (!pointers[c][slot]) goto cleanup;
+            CHECK(rxvm_memory_owner(pointers[c][slot]) == worker &&
+                          rxvm_memory_capacity(pointers[c][slot]) == requests[c],
+                  "depot-prepared slots retain owner and capacity");
+        }
+    }
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.standard_slabs_from_system == before_refill.standard_slabs_from_system &&
+                  stats.depot_hits == before_refill.depot_hits + classes * 2u &&
+                  stats.standard_slabs_reserved == 0u && stats.standard_slabs_owned == classes * 3u,
+          "refill consumes local and depot slabs without new system storage");
+    for (c = 0; c < classes; c++) {
+        for (i = 0; i < 3u; i++) {
+            j = (i + 1u) % 3u;
+            (void)release_slab_slots(pointers[c] + j * slots[c], slots[c]);
+        }
+    }
+    rxvm_memory_trim(context);
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.live_allocations == 0u && stats.standard_slabs_reserved == 0u &&
+                  stats.standard_slabs_owned == classes,
+          "trim releases depot storage while retaining each local empty slab");
+    expected = 0u;
+    for (c = 0; c < classes; c++) {
+        for (slot = 0; slot < slots[c] + 1u; slot++) {
+            pointers[c][slot] = rxvm_memory_alloc_bytes(worker, requests[c]);
+            CHECK(pointers[c][slot] != 0, "post-trim full/partial slab refill succeeds");
+            if (!pointers[c][slot]) goto cleanup;
+            expected++;
+        }
+    }
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.standard_slabs_owned == classes * 2u && stats.live_allocations == expected,
+          "worker teardown starts with full and available partial slabs in both classes");
+    CHECK(rxvm_memory_worker_destroy(worker) == expected,
+          "worker teardown reports and releases every remaining live slot");
+    worker = 0;
+    rxvm_memory_leave(previous); entered = 0;
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.live_allocations == 0u && stats.standard_slabs_owned == 0u &&
+                  stats.standard_slabs_reserved == classes * 2u,
+          "destroyed worker leaves only bounded unowned depot slabs");
+    rxvm_memory_trim(context);
+    rxvm_memory_get_stats(context, &stats);
+    CHECK(stats.standard_slabs_reserved == 0u &&
+                  stats.standard_slabs_from_system == stats.standard_slabs_to_system,
+          "final trim balances every system slab after arbitrary returns and teardown");
+cleanup:
+    if (worker) (void)rxvm_memory_worker_destroy(worker);
+    if (entered) rxvm_memory_leave(previous);
+    CHECK(rxvm_memory_context_destroy(context) == 0u,
+          "non-LIFO context finishes without live storage");
+    for (c = 0; c < classes; c++) free(pointers[c]);
 }
 
 static void test_oversized_and_resize(rxvm_memory_worker *worker) {
@@ -364,6 +552,121 @@ static void test_unentered_compatibility_extent(rxvm_memory_worker *worker) {
           "unentered compatibility extent releases");
 }
 
+/* SAN-016 regression: neighbouring uninitialised slab slots and forged extent
+ * magic bytes immediately preceding a slab slot must never affect pointer
+ * classification across TLS-entered, unentered, resize, detach and release
+ * paths; non-allocator heap/stack pointers must fail without speculative reads. */
+static void test_san016_allocation_discriminator(void) {
+    static const uint64_t forged_extent_magic = UINT64_C(0xd34f5258564d4531);
+    rxvm_memory_context *context = rxvm_memory_context_create();
+    rxvm_memory_worker *worker = rxvm_memory_worker_create(context);
+    rxvm_memory_worker *previous;
+    unsigned char *uninit_prev;
+    unsigned char *uninit_next;
+    unsigned char *forged_prev;
+    unsigned char *forged_next;
+    unsigned char *resized;
+    unsigned char *oversized;
+    unsigned char *detached;
+    void *foreign_heap = malloc(256u);
+    uint64_t stack_buf[16];
+
+    CHECK(context != 0 && worker != 0 && foreign_heap != 0,
+          "SAN-016 fixture allocates context, worker and foreign control");
+    if (!context || !worker || !foreign_heap) {
+        free(foreign_heap);
+        if (worker) (void)rxvm_memory_worker_destroy(worker);
+        if (context) (void)rxvm_memory_context_destroy(context);
+        return;
+    }
+
+    previous = rxvm_memory_enter(worker);
+
+    /* 1. Adjacent 64-byte slab slots left completely uninitialised in slot 0. */
+    uninit_prev = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    uninit_next = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    CHECK(uninit_prev != 0 && uninit_next != 0, "SAN-016 uninitialised slab pair allocates");
+    if (uninit_prev && uninit_next) {
+        uninit_next[0] = 0x5au;
+        CHECK(rxvm_memory_is_owned(uninit_next) == 1,
+              "SAN-016 is_owned classifies slot following uninitialised bytes");
+        CHECK(rxvm_memory_owner(uninit_next) == worker,
+              "SAN-016 owner classifies slot following uninitialised bytes");
+        CHECK(rxvm_memory_capacity(uninit_next) == 64u,
+              "SAN-016 capacity classifies slot following uninitialised bytes");
+        resized = (unsigned char *)rxvm_memory_resize_bytes(
+                worker, uninit_next, 1u, RXVM_MEMORY_MAX_STANDARD_SIZE + 64u);
+        CHECK(resized != 0 && resized[0] == 0x5au &&
+                      rxvm_memory_capacity(resized) ==
+                      RXVM_MEMORY_MAX_STANDARD_SIZE + 64u,
+              "SAN-016 slab-to-oversized resize succeeds beside uninitialised neighbour");
+        /* Also query with TLS cleared so the global directory slow path runs. */
+        rxvm_memory_leave(previous);
+        CHECK(rxvm_memory_owner(uninit_prev) == worker &&
+                      rxvm_memory_owner(resized) == worker,
+              "SAN-016 unentered slow path classifies both slab and extent");
+        previous = rxvm_memory_enter(worker);
+        if (resized) {
+            resized = (unsigned char *)rxvm_memory_resize_bytes(
+                    worker, resized, 1u, 32u);
+            CHECK(resized != 0 && resized[0] == 0x5au &&
+                          rxvm_memory_capacity(resized) == 32u,
+                  "SAN-016 oversized-to-slab shrink succeeds");
+            CHECK(rxvm_memory_release(resized) == RXVM_MEMORY_OK,
+                  "SAN-016 shrunk slot releases");
+        }
+        CHECK(rxvm_memory_release(uninit_prev) == RXVM_MEMORY_OK,
+              "SAN-016 uninitialised neighbour slot releases");
+    }
+
+    /* 2. Forged RXVM_MEMORY_EXTENT_MAGIC planted at the start of slot 0 (64 bytes
+     * immediately preceding slot 1): slot 1 must still classify as a slab slot. */
+    forged_prev = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    forged_next = (unsigned char *)rxvm_memory_alloc_bytes(worker, 64u);
+    CHECK(forged_prev != 0 && forged_next != 0, "SAN-016 forged-magic slab pair allocates");
+    if (forged_prev && forged_next) {
+        memset(forged_prev, 0, 64u);
+        memcpy(forged_prev, &forged_extent_magic, sizeof(forged_extent_magic));
+        CHECK(rxvm_memory_owner(forged_next) == worker &&
+                      rxvm_memory_capacity(forged_next) == 64u,
+              "SAN-016 forged extent magic in preceding slot cannot spoof an extent");
+        rxvm_memory_leave(previous);
+        CHECK(rxvm_memory_owner(forged_next) == worker &&
+                      rxvm_memory_capacity(forged_next) == 64u,
+              "SAN-016 global directory rejects forged extent magic inside slab");
+        previous = rxvm_memory_enter(worker);
+        CHECK(rxvm_memory_release(forged_next) == RXVM_MEMORY_OK &&
+                      rxvm_memory_release(forged_prev) == RXVM_MEMORY_OK,
+              "SAN-016 forged-magic slab pair releases cleanly");
+    }
+
+    /* 3. Detached/unowned extent + owned oversized extent + non-allocator pointers. */
+    detached = (unsigned char *)rxvm_memory_alloc_unowned_bytes(96u);
+    oversized = (unsigned char *)rxvm_memory_alloc_bytes(
+            worker, RXVM_MEMORY_MAX_STANDARD_SIZE + 128u);
+    CHECK(detached != 0 && oversized != 0, "SAN-016 detached and oversized extents allocate");
+    CHECK(rxvm_memory_owner(detached) == 0 && rxvm_memory_capacity(detached) == 96u,
+          "SAN-016 detached extent reports null owner and exact capacity while worker entered");
+    CHECK(rxvm_memory_owner(oversized) == worker &&
+                  rxvm_memory_capacity(oversized) == RXVM_MEMORY_MAX_STANDARD_SIZE + 128u,
+          "SAN-016 oversized extent reports worker owner and exact capacity");
+    CHECK(rxvm_memory_is_owned(foreign_heap) == 0 &&
+                  rxvm_memory_owner(foreign_heap) == 0 &&
+                  rxvm_memory_capacity(foreign_heap) == 0u &&
+                  rxvm_memory_release(foreign_heap) == RXVM_MEMORY_INVALID_POINTER,
+          "SAN-016 foreign malloc pointer is rejected without speculative dereference");
+    CHECK(rxvm_memory_is_owned(stack_buf) == 0 &&
+                  rxvm_memory_release(stack_buf) == RXVM_MEMORY_INVALID_POINTER,
+          "SAN-016 stack pointer is rejected without speculative dereference");
+    if (detached) CHECK(rxvm_memory_release(detached) == RXVM_MEMORY_OK, "SAN-016 detached extent releases");
+    if (oversized) CHECK(rxvm_memory_release(oversized) == RXVM_MEMORY_OK, "SAN-016 oversized extent releases");
+
+    rxvm_memory_leave(previous);
+    free(foreign_heap);
+    CHECK(rxvm_memory_worker_destroy(worker) == 0u, "SAN-016 worker destroys cleanly");
+    CHECK(rxvm_memory_context_destroy(context) == 0u, "SAN-016 context destroys cleanly");
+}
+
 static void test_teardown_leak_detection(void) {
     rxvm_memory_context *context = rxvm_memory_context_create();
     rxvm_memory_worker *worker = rxvm_memory_worker_create(context);
@@ -430,7 +733,9 @@ int main(void) {
           "primary worker teardown is leak-free");
     CHECK(rxvm_memory_context_destroy(context) == 0u,
           "depot teardown is deterministic and leak-free");
+    test_non_lifo_slab_return();
     test_teardown_leak_detection();
+    test_san016_allocation_discriminator();
 
     if (failures) {
         fprintf(stderr, "%d allocator test failure(s)\n", failures);

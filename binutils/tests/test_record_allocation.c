@@ -28,7 +28,7 @@ static void fault_free(void *pointer) {
 #define calloc fault_calloc
 #define realloc fault_realloc
 #define free fault_free
-#include "../rxbin007.c"
+#include "../rxbin008.c"
 #undef calloc
 #undef realloc
 #undef free
@@ -51,11 +51,11 @@ int main(void) {
         constants[i].double_value = (double)i;
     }
     assert(write_module(&fixture, file) == 0);
-    pool_bytes = sizeof(rxbin007_pool_read);
+    pool_bytes = sizeof(rxbin008_pool_read);
     for (test = 0; test < 3u; test++) {
         rewind(file);
         fail_pool = test == 0u;
-        failure_bytes = (test == 2u ? 64u : 32u) * sizeof(rxbin007_record_view);
+        failure_bytes = (test == 2u ? 64u : 32u) * sizeof(rxbin008_record_view);
         loaded = NULL;
         assert(read_module(&loaded, file) == -1 && !loaded);
         assert(rxbin_last_error() && strstr(rxbin_last_error(), "out of memory"));

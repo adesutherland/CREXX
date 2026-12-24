@@ -4,10 +4,10 @@ set(_pprint_module "${CMAKE_CURRENT_BINARY_DIR}/Pprint.rxbin")
 set(_pprint_artifact_dir "${CREXX_EXAMPLE_ARTIFACT_ROOT}/exits/pprint")
 set(_pprint_bundle "${_pprint_artifact_dir}/pprint_example.rxbin")
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_pprint_module}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_DISABLE_EXIT=1
-                $<TARGET_FILE:rxc> -x
+                $<TARGET_FILE:rxc> -x --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/compiler/exits"
                 -i "${CMAKE_BINARY_DIR}/bin"
                 -o Pprint "${CMAKE_CURRENT_SOURCE_DIR}/Pprint.crexx"
@@ -28,10 +28,10 @@ add_custom_command(
         COMMENT "Bundling standalone pprint compiler-exit example")
 
 set(_pprint_program "${CMAKE_CURRENT_BINARY_DIR}/pprint_example_program.rxbin")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_pprint_program}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=pprint_example
-                $<TARGET_FILE:rxc>
+                $<TARGET_FILE:rxc> --no-exe-import
                 -i "${_pprint_artifact_dir}"
                 -i "${CREXX_EXAMPLE_ARTIFACT_ROOT}/functions/array-formatting"
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -61,9 +61,17 @@ if(BUILD_TESTING)
                     -DMODULE2=${CMAKE_BINARY_DIR}/bin/library.rxbin
                     -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/pprint_example.out
                     -P ${CMAKE_SOURCE_DIR}/examples/RunExample.cmake)
+    set_property(TEST example_pprint_exit APPEND PROPERTY LABELS examples smoke qa-applications)
 endif()
 
 install(FILES "${_pprint_bundle}"
         DESTINATION examples/exits/pprint)
 
+
+crexx_register_test_prep_targets(
+    TESTS example_pprint_exit
+    TARGETS example_pprint_exit_artifacts rxvm)
+
 crexx_finalize_directory_qa_tiers()
+
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS example_pprint_exit_artifacts)

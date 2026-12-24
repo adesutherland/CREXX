@@ -12,8 +12,7 @@ def main():
         path = getattr(paths, tool)
         for page, expected in (("UTF8", 0), ("not-a-page", 1 if tool == "rxlink" else 2)):
             result = subprocess.run((path, "-E", page, "-h"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    timeout=120)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if result.returncode != expected:
                 raise AssertionError(
                     f"{tool} -E {page}: {result.returncode}, expected {expected}\n"

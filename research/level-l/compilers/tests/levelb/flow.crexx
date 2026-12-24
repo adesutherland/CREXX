@@ -1,0 +1,30 @@
+options levelb
+main: procedure = .int
+  total = 0
+  do i = 5 to 1 by -1
+    if i = 4 then iterate
+    if i = 1 then leave
+    total = total + i
+  end
+  do while total < 12
+    total = total + 1
+  end
+  do until total = 13
+    total = total + 1
+  end
+  do forever
+    leave
+  end
+  answer = do
+    if total = 13 then leave with 42
+    leave with 0
+  end
+  select answer
+    when 42 then say "answer" answer
+    otherwise say "wrong"
+  end
+  select
+    when ("a" \== "A") & (answer >= 42) then say "ok" || "!"
+    otherwise nop
+  end
+  return 0

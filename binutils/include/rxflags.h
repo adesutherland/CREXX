@@ -53,6 +53,7 @@
 /* VM-private string content/cache flags. */
 #define RXFLAG_VM_UTF8_VALID         UINT32_C(0x00000001)
 #define RXFLAG_VM_UTF8_COUNT_VALID   UINT32_C(0x00000002)
+#define RXFLAG_VM_UTF8_MASK          (RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID)
 #define RXFLAG_VM_OBJECT_UNINITIALIZED UINT32_C(0x00000080)
 
 /* Compiler call ABI flags. */
@@ -65,6 +66,8 @@
 #define RXFLAG_LANG_NORMAL_NFKC      UINT32_C(0x00001000)
 #define RXFLAG_LANG_NORMAL_NFKD      UINT32_C(0x00002000)
 #define RXFLAG_LANG_NORMAL_FORM_MASK (RXFLAG_LANG_NORMAL_NFC | RXFLAG_LANG_NORMAL_NFD | RXFLAG_LANG_NORMAL_NFKC | RXFLAG_LANG_NORMAL_NFKD)
+/* Content-derived status transferred by a string-component operation. */
+#define RXFLAG_STRING_COMPONENT_MASK (RXFLAG_VM_UTF8_MASK | RXFLAG_LANG_NORMAL_FORM_MASK)
 #define RXFLAG_LANGUAGE_RESERVED_MASK UINT32_C(0x0000C000)
 
 static inline uint32_t rxflags_replace_requested_band(uint32_t current_flags,
@@ -94,6 +97,10 @@ static inline uint32_t rxflags_public_write(uint32_t current_flags,
 
 #define RXFLAGS_PUBLIC_OR(current_flags, requested_flags) \
     ((current_flags) | ((requested_flags) & RXFLAG_PUBLIC_WRITABLE_MASK))
+
+#define RXFLAGS_PUBLIC_MASKED_REPLACE(current_flags, requested_flags, mask) \
+    (((current_flags) & ~((uint32_t)(mask) & RXFLAG_PUBLIC_WRITABLE_MASK)) | \
+     ((requested_flags) & ((uint32_t)(mask) & RXFLAG_PUBLIC_WRITABLE_MASK)))
 
 #define RXFLAGS_SOURCE_MASKED_REPLACE(current_flags, requested_flags, mask) \
     (((current_flags) & ~((uint32_t)(mask) & RXFLAG_SOURCE_WRITABLE_MASK)) | \

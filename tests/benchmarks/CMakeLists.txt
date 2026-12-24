@@ -1,5 +1,9 @@
 set(LIBRPATH ${CMAKE_BINARY_DIR}/bin/library)
 
+# TRACE VALUE emits a helper that imports RexxValue from this runtime.
+# Consumers need it before compilation; the exit bundle remains a bootstrap input.
+set(_rexxcps_trace_runtime_depends rxfnsc "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin")
+
 configure_file(
         ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/awfy_json_rap_minified.json
         ${CMAKE_CURRENT_BINARY_DIR}/awfy_json_rap_minified.json
@@ -12,7 +16,9 @@ function(crexx_add_language_benchmark NAME SOURCE SMOKE_ARG PASS_REGEX)
     set(_runtime_args ${LIBRPATH} -a ${SMOKE_ARG})
     set(_test_labels "benchmark;language")
     set(_required_output_regex "${PASS_REGEX}")
+    set(_benchmark_depends library compiler_exit_bin)
     if(NAME STREQUAL "benchmark_rexxcps_levelb")
+        list(APPEND _benchmark_depends ${_rexxcps_trace_runtime_depends})
         set(_runtime_args ${LIBRPATH} -a --smoke-count ${SMOKE_ARG})
         list(APPEND _test_labels "rexxcps-smoke" "noncanonical")
         list(APPEND _required_output_regex
@@ -24,7 +30,7 @@ function(crexx_add_language_benchmark NAME SOURCE SMOKE_ARG PASS_REGEX)
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE}
             TARGET_GROUP language_benchmarks
             IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
-            DEPENDS library compiler_exit_bin
+            DEPENDS ${_benchmark_depends}
             RUNTIME_ARGS ${_runtime_args}
             TEST_LABELS ${_test_labels}
             REQUIRED_OUTPUT_REGEX ${_required_output_regex}
@@ -133,15 +139,18 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_rexxcps_decimal_registers.cmake
 )
 set_tests_properties(benchmark_rexxcps_decimal_register_integrity PROPERTIES
-        LABELS "benchmark;performance;decimal;optimizer-integrity;rexxcps-control"
+        LABELS "benchmark;performance;decimal;optimizer-integrity;rexxcps-control;qualification"
 )
+
+crexx_register_test_prep_targets(TESTS benchmark_rexxcps_decimal_register_integrity
+        TARGETS benchmark_rexxcps_levelb_opt_artifact)
 
 crexx_add_rexx_opt_matrix(
         NAME benchmark_rexxcps_levelb_opaque
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/rexxcps_levelb_opaque.crexx
         TARGET_GROUP language_benchmarks
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
-        DEPENDS library compiler_exit_bin
+        DEPENDS library compiler_exit_bin ${_rexxcps_trace_runtime_depends}
         RUNTIME_ARGS ${LIBRPATH} -a A Off 1 1
         TEST_LABELS "benchmark;language;optimizer-resistance"
         REQUIRED_OUTPUT_REGEX "PASS: RexxCPS 2.2d cREXX opaque/result-observation diagnostic"
@@ -172,10 +181,11 @@ crexx_add_rexx_opt_matrix(
         NAME nr03_evidence_tool_selftest
         SOURCE ${CMAKE_SOURCE_DIR}/performance/tools/run_evidence_bundle.crexx
         TARGET_GROUP language_benchmarks
+        RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a --self-test
-        TEST_LABELS "benchmark;runner;performance"
+        TEST_LABELS "benchmark;runner;performance;qualification"
         REQUIRED_OUTPUT_REGEX "PASS: NR-03 evidence tool self-test"
         FORBIDDEN_OUTPUT_REGEX "ERROR:|FAIL:|PANIC:"
 )
@@ -184,10 +194,11 @@ crexx_add_rexx_opt_matrix(
         NAME nr10_cross_runtime_matrix_selftest
         SOURCE ${CMAKE_SOURCE_DIR}/performance/tools/run_cross_runtime_matrix.crexx
         TARGET_GROUP language_benchmarks
+        RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a --self-test
-        TEST_LABELS "benchmark;runner;performance"
+        TEST_LABELS "benchmark;runner;performance;qualification"
         REQUIRED_OUTPUT_REGEX "PASS: compact cross-runtime matrix tool self-test"
         FORBIDDEN_OUTPUT_REGEX "ERROR:|FAIL:|PANIC:"
 )
@@ -196,10 +207,11 @@ crexx_add_rexx_opt_matrix(
         NAME nr10_lifecycle_tool_selftest
         SOURCE ${CMAKE_SOURCE_DIR}/performance/tools/run_lifecycle.crexx
         TARGET_GROUP language_benchmarks
+        RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a --self-test
-        TEST_LABELS "benchmark;runner;performance"
+        TEST_LABELS "benchmark;runner;performance;qualification"
         REQUIRED_OUTPUT_REGEX "PASS: lifecycle tool self-test"
         FORBIDDEN_OUTPUT_REGEX "ERROR:|FAIL:|PANIC:"
 )
@@ -208,10 +220,11 @@ crexx_add_rexx_opt_matrix(
         NAME nr10_artifact_inventory_selftest
         SOURCE ${CMAKE_SOURCE_DIR}/performance/tools/inventory_performance_artifacts.crexx
         TARGET_GROUP language_benchmarks
+        RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a --self-test
-        TEST_LABELS "benchmark;runner;performance"
+        TEST_LABELS "benchmark;runner;performance;qualification"
         REQUIRED_OUTPUT_REGEX "PASS: performance artifact inventory self-test"
         FORBIDDEN_OUTPUT_REGEX "ERROR:|FAIL:|PANIC:"
 )
@@ -220,10 +233,11 @@ crexx_add_rexx_opt_matrix(
         NAME perf3_fusion_inventory_selftest
         SOURCE ${CMAKE_SOURCE_DIR}/performance/tools/inventory_fusions.crexx
         TARGET_GROUP language_benchmarks
+        RUNNER rxvm
         IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
         DEPENDS library compiler_exit_bin
         RUNTIME_ARGS ${LIBRPATH} -a --self-test
-        TEST_LABELS "benchmark;runner;performance;fusion"
+        TEST_LABELS "benchmark;runner;performance;fusion;qualification"
         REQUIRED_OUTPUT_REGEX "PASS: fusion inventory tool self-test"
         FORBIDDEN_OUTPUT_REGEX "ERROR:|FAIL:|PANIC:"
 )
@@ -252,11 +266,6 @@ crexx_label_smoke_tests(
         benchmark_parse_frozen_opt
         benchmark_rexxcps_levelb_opt
         benchmark_rexxcps_levelb_opaque_opt
-        benchmark_runner_opt
-        nr03_evidence_tool_selftest_opt
-        nr10_cross_runtime_matrix_selftest_opt
-        nr10_lifecycle_tool_selftest_opt
-        nr10_artifact_inventory_selftest_opt
-        perf3_fusion_inventory_selftest_opt)
+        benchmark_runner_opt)
 
 crexx_finalize_directory_qa_tiers()

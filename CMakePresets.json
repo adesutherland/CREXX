@@ -1,0 +1,154 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "docs",
+      "displayName": "Documentation & Book Snippets (Prebuilt Host Tools)",
+      "description": "Zero-compiler-build preset for documentation authors using verified host tools in cmake-build-host-cache/current.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-docs",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "CREXX_BOOTSTRAP_DIR": "${sourceDir}/cmake-build-host-cache/current",
+        "CREXX_QA_IMPORT": "${sourceDir}/cmake-build-host-cache/qa-import",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "ENABLE_PARSER_MODE": "OFF",
+        "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF"
+      }
+    },
+    {
+      "name": "app-fast",
+      "displayName": "Application & Example Fast Path (Prebuilt Host Tools + Libraries)",
+      "description": "Rebuilds only edited application/example .crexx modules using verified host compilers and runtime libraries.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-app",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "CREXX_BOOTSTRAP_DIR": "${sourceDir}/cmake-build-host-cache/current",
+        "CREXX_QA_IMPORT": "${sourceDir}/cmake-build-host-cache/qa-import",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "ENABLE_PARSER_MODE": "OFF",
+        "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF",
+        "CREXX_EXAMPLE_HOST_TOOLS": "ON",
+        "CREXX_ENABLE_SPACE_CAMPAIGN_TESTS": "ON"
+      }
+    },
+    {
+      "name": "lib-dev",
+      "displayName": "Standard Library & RXPA Provider Fast Path (FORMAT=4 Host Compilers)",
+      "description": "Uses verified Stage-1 host compilers without stale runtime images so edited standard libraries and RXPA providers rebuild cleanly without building compilers.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-lib",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON",
+        "CREXX_BOOTSTRAP_DIR": "${sourceDir}/cmake-build-host-cache/current-stage1",
+        "CREXX_LIBRARY_HOST_TOOLS": "ON",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "ENABLE_PARSER_MODE": "OFF",
+        "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF"
+      }
+    },
+    {
+      "name": "compiler-debug",
+      "displayName": "Compiler, Assembler & Level L Source Debug",
+      "description": "Deliberate local source build for C rxc, pure-Rexx compilers, RXAS toolchain, and Level L development.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-compiler",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "BUILD_TESTING": "ON",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "CREXX_QA_CTEST_JOBS": "10"
+      }
+    },
+    {
+      "name": "bootstrap",
+      "displayName": "Minimal Stage-0 Bootstrap Runtime (Pre-Rexx Cold Bring-Up)",
+      "description": "Builds only Stage-0 C bootstrap tools (rxbvm, rxc-boot, rxas-boot, rxpa-contract, library-unlinked, fs, _hash) on a clean machine without cREXX.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/cmake-build-bootstrap",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "CREXX_BUILD_RESEARCH_COMPILERS": "OFF",
+        "CREXX_ENABLE_JIT": "OFF",
+        "ENABLE_LLAMA": "OFF",
+        "ENABLE_PARSER_MODE": "OFF",
+        "CREXX_ALLOW_NETWORK_DOWNLOADS": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "app-fast",
+      "configurePreset": "app-fast",
+      "targets": [
+        "crexx-examples"
+      ]
+    },
+    {
+      "name": "lib-dev",
+      "configurePreset": "lib-dev",
+      "targets": [
+        "library",
+        "classlib",
+        "rxfnsg",
+        "rxfnsc"
+      ]
+    },
+    {
+      "name": "compiler-debug",
+      "configurePreset": "compiler-debug",
+      "targets": [
+        "rxc",
+        "rxas",
+        "rxlink",
+        "rxbvm"
+      ]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "docs",
+      "configurePreset": "docs",
+      "filter": {
+        "include": {
+          "name": "^(rxunicode_contract_surface|gate_f_levelb_bridge_inspection)$"
+        }
+      },
+      "execution": {
+        "noTestsAction": "error"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "app-fast",
+      "configurePreset": "app-fast",
+      "execution": {
+        "noTestsAction": "error"
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "^qa-applications$"
+        }
+      }
+    }
+  ]
+}

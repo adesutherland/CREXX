@@ -1,0 +1,121 @@
+/* cREXX License (MIT). Focused RXPA diagram ownership and text contract checks. */
+options levelb
+namespace diagram_slice_test
+import diagram
+import rxfnsb
+
+/** @param okay independent expected condition @param message failure context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @param result owned snapshot @param prefix output path without extension */
+write_snapshot: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write SVG snapshot"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write JSON snapshot"
+  return
+
+/** @param args optional existing output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+
+  uninitialized = .diagram..document
+  caught = 0
+  do
+    ignored = uninitialized.add_node("uninitialized", "No owner", 80.0, 32.0)
+  on signal object_not_initialized
+    caught = 1
+  end
+  call require caught = 1, "ordinary uninitialized receiver guard"
+
+  document = .diagram..document()
+  missing = document.last_result()
+  call require missing.status() = -5, "no result before first layout"
+  call require missing.svg() = "" & missing.geometry() = "", "failed result has no artifact"
+  call require missing.diagnostic().code() = -5, "no-result diagnostic snapshot"
+  alias = document
+  source_id = 'source<&"\'
+  source_label = 'Alpha <& "quoted" \ café 中'
+  edge_id = 'edge<&"\'
+  call require alias.add_node(source_id, source_label, 280.0, 48.0) = 0, "add node through alias"
+  call require document.add_node("middle", "Beta's label", 160.0, 48.0) = 0, "add middle"
+  call require document.add_node("target", "Gamma", 120.0, 48.0) = 0, "add target"
+  call require document.add_edge(edge_id, source_id, "east", "middle", "west") = 0, "escaped edge identity"
+  call require document.add_edge("middle-target", "middle", "east", "target", "west") = 0, "chain edge"
+  call require document.add_edge("source-target", source_id, "east", "target", "west") = 0, "edge around middle obstacle"
+  first = document.layout()
+  call require first.status() = 0, first.diagnostic().message()
+  first_svg = first.svg()
+  first_geometry = first.geometry()
+  snapshot_copy = first
+  first = .diagram..result
+  call require snapshot_copy.svg() = first_svg, "copy retains result after original release"
+
+  call require document.add_node(source_id, "Duplicate", 80.0, 32.0) = -1, "duplicate node ID"
+  rejected = document.diagnostic()
+  call require rejected.code() = -1 & rejected.object_id() = source_id, "failure identifies duplicate ID"
+  call require document.add_node("", "Empty ID", 80.0, 32.0) = -1, "empty node ID"
+  call require document.add_node(copies("i", 257), "Long ID", 80.0, 32.0) = -1, "bounded IDs"
+  call require document.add_node("zero", "Zero width", 0.0, 32.0) = -1, "positive dimensions"
+  call require document.add_node("huge", "Oversized", 100001.0, 32.0) = -1, "bounded dimensions"
+  nul = '00'x as .string
+  call require document.add_node("nul", "A" || nul || "B", 80.0, 32.0) = -1, "counted embedded NUL rejected"
+  call require document.add_node("control", "A" || ('01'x as .string), 80.0, 32.0) = -1, "XML-forbidden control rejected"
+  call require document.add_node("newline", "A" || ('0a'x as .string), 80.0, 32.0) = -1, "single-line label policy"
+  call require document.add_node("long-label", copies("x", 4097), 80.0, 32.0) = -1, "bounded label input"
+  call require document.add_edge("unknown", source_id, "east", "missing", "west") = -1, "unknown endpoint rejected"
+  call require document.add_edge("bad-port", source_id, "north", "target", "west") = -1, "unknown named port rejected"
+  call require document.add_edge("self", source_id, "east", source_id, "west") = -1, "self-edge outside slice"
+  call require document.add_edge(edge_id, source_id, "east", "target", "west") = -1, "duplicate edge ID"
+  previous = document.last_result()
+  call require previous.status() = 0 & previous.geometry() = first_geometry, "failed edits preserve last result"
+
+  call require alias.add_node("later", "Later edit", 120.0, 48.0) = 0, "successful model edit"
+  call require alias.add_edge("target-later", "target", "east", "later", "west") = 0, "connect successful edit"
+  second = alias.layout()
+  call require second.status() = 0, second.diagnostic().message()
+  call require second.geometry() \= first_geometry, "successful edit changes new snapshot"
+  call require rejected.code() = -1 & rejected.object_id() = source_id, "diagnostic snapshot is immutable"
+  call require snapshot_copy.svg() = first_svg & snapshot_copy.geometry() = first_geometry, "earlier snapshot survives repeat layout"
+
+  independent = .diagram..document()
+  call require independent.add_node("independent", "Other document", 160.0, 40.0) = 0, "independent document"
+  independent_result = independent.layout()
+  call require independent_result.status() = 0, independent_result.diagnostic().message()
+  call require independent.close() = 0, "independent close"
+  call require snapshot_copy.geometry() = first_geometry, "independent layout does not mutate snapshot"
+
+  call require alias.close() = 0 & document.close() = 0, "shared idempotent close"
+  call require document.add_node("closed", "Closed", 80.0, 32.0) = -2, "close affects all aliases"
+  failed = document.layout()
+  call require failed.status() = -2 & failed.svg() = "" & failed.geometry() = "", "closed layout returns failed result"
+  after_close = document.last_result()
+  call require after_close.status() = 0 & after_close.geometry() = second.geometry(), "closed failure preserves last successful result"
+  call require snapshot_copy.svg() = first_svg, "snapshot readable after document close"
+  call write_snapshot snapshot_copy, output_dir || "/valid"
+  document = .diagram..document
+  alias = .diagram..document
+  call require snapshot_copy.geometry() = first_geometry, "snapshot outlives final document payload"
+
+  /* Escaping amplifies a bounded counted label into output beyond one MiB. */
+  long_document = .diagram..document()
+  long_label = copies("&", 4096)
+  do index = 1 to 64
+    call require long_document.add_node("long" || index, long_label, 50000.0, 24.0) = 0, "long-output node"
+  end
+  long_result = long_document.layout()
+  call require long_result.status() = 0, long_result.diagnostic().message()
+  call require long_document.close() = 0, "close long-output document"
+  long_svg = long_result.svg() as .binary
+  call require binlength(long_svg) > 1048576, "counted output beyond one MiB"
+  call write_snapshot long_result, output_dir || "/long"
+  say "RXDIAGRAM_SLICE_OK"
+  return 0

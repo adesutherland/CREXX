@@ -1,0 +1,43 @@
+/* Version 2 source records. The Rexx schema owns each declaration's fields.
+ * Keeping the newline token allows a failed record to recover independently. */
+namespace diagram_v2_grammar
+
+end_of_line: token
+comment: token
+diagram: token
+model: token
+bare: token
+quoted: token
+equals: token
+broken_quote: token
+
+scan: lexer input utf8
+  space: charset = unicode.White_Space except U+000A
+  record_char: charset = scalar except (U+000A | U+000D)
+  bare_char: charset = scalar except (unicode.White_Space | '"' | '=')
+  quoted_char: charset = record_char except ('"' | U+005C)
+  escaped: charset = '"' | U+005C
+  newline.lex: rule = U+000A then emit end_of_line
+  whitespace.lex: rule = space+ then skip
+  comment.lex: rule = '//' record_char* then emit comment
+  diagram.lex: rule = 'diagram' then emit diagram
+  model.lex: rule = 'model' then emit model
+  equals.lex: rule = '=' then emit equals
+  quoted.lex: rule = '"' (quoted_char | U+005C escaped)* '"' then emit quoted
+  broken_quote.lex: rule = '"' then emit broken_quote
+  bare.lex: rule = bare_char+ then emit bare
+
+parse: parser start document backend ll1
+  document: rule = record*
+  record: rule = (header | declaration)? comment? end_of_line
+  header: rule = (diagram | model) bare bare
+  declaration: rule = bare body?
+  body: rule = unquoted (assigned assignment* | assignment*) | quoted assignment*
+  assignment: rule = unquoted assigned
+  assigned: rule = equals value
+  value: rule = unquoted | quoted
+  unquoted: rule = bare | diagram | model
+
+value_error: diagnostic rule value = 'expected a named field value; found {found}'
+assignment_error: diagnostic rule assigned = 'expected FIELD=VALUE; found {found}'
+record_recovery: recovery rule document sync end_of_line

@@ -17,7 +17,7 @@ For Level B authoring, these sources are more reliable than model memory:
 - `docs/books/crexx_language_reference/classes_and_interfaces.md`
 - `docs/books/crexx_language_reference/data_types.md`
 - `docs/books/crexx_language_reference/statements.md`
-- nearby working `.crexx` files in `lib/`, `bin/`, `compiler/exits/`,
+- nearby working `.crexx` files in `lib/`, `driver/`, `compiler/exits/`,
   `debugger/`, and `tests/`
 
 ## Repo-Native Level B Patterns
@@ -56,7 +56,7 @@ address crexx "echo .crexx" output ordered_searches
 ```
 
 References:
-- `tests/demo/countlines.crexx`
+- `examples/basic/countlines.crexx`
 - `compiler/exits/address/test_address.crexx`
 
 ### 3. Tool-style entry point with procedure-exposed module state
@@ -410,7 +410,7 @@ Store concrete class instances with an explicit `as .object` upcast.
 
 References:
 
-- `tests/demo/countlines.crexx`
+- `examples/basic/countlines.crexx`
 - `compiler/exits/ExitTestSupport.crexx`
 - `docs/books/crexx_language_reference/data_types.md`
 
@@ -427,6 +427,30 @@ returns an initialized instance. Bare `.SomeClass` is a typed default object
 value and is intentionally uninitialized; it is useful for type defaults and
 can be probed with `initialized(value)`, but calling methods on it raises
 `OBJECT_NOT_INITIALIZED`.
+
+For optional class/interface attributes, assign that typed default explicitly in
+the factory, and initialize both sides of sparse parallel provider arrays. An
+attribute declaration alone can leave a plain null slot; `initialized()` treats
+non-object values as initialized, so it cannot identify that slot as an absent
+provider. Reuse an existing clear/reset method when it establishes the same
+typed absence contract. Classic host access and clock providers use this pattern.
+
+The `NULL` instruction clears a value to defined zero; `initialized(value)` therefore does not
+prove that a factory ran or that the value has a class payload. For a cached
+typed result cleared with `NULL`, keep an explicit ready flag, clear it with the
+cache and set it only after the result factory returns. When unready, construct
+and return a complete failed result instead of returning or calling methods on
+the cleared slot. The shared [LR parser's `records()`](../../lib/rxfnsl/rexx/lllr.crexx)
+and [language request's `records()`](../../lib/rxfnsl/rexx/lllanguage.crexx)
+use this pattern.
+
+For staged construction that calls instance helpers, receive the factory result
+before invoking preparation on that owner. The
+[`llrecords.plan` pattern](../../lib/rxfnsl/rexx/llrecords.crexx) uses a minimal
+factory followed by `call plan.prepare(...)` on the received value. Do not use
+an unqualified self-helper call inside that factory as if its result had already
+reached the receiving owner; that factory-self form is unsupported in this
+construction path. Direct attribute initialization remains in the factory.
 
 ```rexx
 vehicle: interface
@@ -506,6 +530,31 @@ Recent observations from the RexxScript evaluator refactor:
   `reference left[parent]`, then dereference it inside the helper and assign the
   linked local.
 
+### Dereference destinations use the assignment's lexical scope
+
+A `dereference` assignment destination must be a plain local register variable,
+not an argument or global, declared in the same lexical scope as that assignment.
+Declaring a receiver outside an `if` and rebinding it with `dereference` inside
+that block raises `#DEREFERENCE_TARGET_NOT_LOCAL`; moving the source reference
+to a local alias does not change the destination rule. Use a branch-local
+receiver, or call a helper whose receiver is bound at the helper's top level:
+
+```rexx
+update: procedure
+  arg target = reference .int
+  value = dereference target
+  value = 1
+  return
+```
+
+Keep validity/disabled guards before calling a helper that dereferences an
+optional reference. The owning validator is `compiler/rxcp_val_type.c`.
+
+A class field-layout change also invalidates compiled consumers that inlined its
+getters, including private fields accessed by those getters. Relinking alone
+cannot update embedded attribute ordinals. Rebuild through the owning CMake
+consumer closure so its staged import metadata and dependent bytecode agree.
+
 ### Keep hot Level B loops honest with RXAS
 
 Inlining correctness and inlining performance are separate questions. For
@@ -527,6 +576,34 @@ That is the current cost model. It is fine to use small inline assembler assists
 such as `SETATTRS array,0` for array clearing until the language has a typed
 array-clear surface, but record broader array-access needs as language/runtime
 backlog items instead of baking large hand-written RXAS into classlib code.
+
+### Review BIF calls in hot system code
+
+Treat a BIF call in a hot loop or frequently called helper of a Level B system
+program as a review red flag. For a known fixed case, prefer equivalent direct
+scalar comparisons, integer operations or simple primitive loops. For example,
+membership in a fixed set of exact status values may use explicit comparisons
+instead of repeated general `wordpos` calls. Inspect the generated RXAS and
+profile the caller; do not assume the research toolchain removes that cost.
+Manual source cleanup is the current route when the simpler form is proved
+equivalent.
+
+For a closed internal vocabulary, use strict scalar `==` / `\==` comparisons
+for membership and explicit strict `select` branches for ordinal decoding;
+reuse an already-held numeric tag instead of converting it to text. Preserve
+the original ordinal numbers, unknown/sentinel results and case normalization.
+Capture a method-valued tag once at its original conditional frontier, after
+earlier owner, arity or protected-input guards. Do not add a helper call, cached
+mirror or new code family merely to replace the search. A dynamically assembled
+name set needs its own ownership/ordinal contract; it is not a closed enum.
+Keep genuine word/list text processing on the BIF that supplies its semantics.
+
+Preserve the BIF wherever its full semantics are required, including word,
+Unicode, conversion, argument and error behavior. Profile both execution
+frequency and repeated algorithm work: a cheap helper called excessively may
+expose repeated graph/proof traversal, while a frequently called BIF may also
+have avoidable per-call work. Call counts alone do not establish CPU cost, and
+replacing a BIF does not resolve an independently repeated analysis.
 
 ### `address crexx` is the standard command-environment pattern
 
@@ -578,8 +655,8 @@ address path "rxas -h" output out error err
 References:
 
 - `compiler/exits/address/test_address.crexx`
-- `bin/crexx.crexx`
-- `tests/demo/countlines.crexx`
+- `driver/crexx.crexx`
+- `examples/basic/countlines.crexx`
 
 ### Signal handlers live on simple `do` groups
 
@@ -645,7 +722,7 @@ References:
 - `docs/books/crexx_language_reference/arguments.md`
 - `docs/ai-context/CREXX_ARCHITECTURE.md`
 - `debugger/rxdb.crexx`
-- `tests/demo/countlines.crexx`
+- `examples/basic/countlines.crexx`
 
 ## Wayfinding: Best Example Files By Task
 
@@ -657,8 +734,8 @@ References:
 
 ### Writing a top-level command/script
 
-- `tests/demo/countlines.crexx`
-- `bin/crexx.crexx`
+- `examples/basic/countlines.crexx`
+- `driver/crexx.crexx`
 - `compiler/exits/address/test_address.crexx`
 
 ### Writing a stateful tool
@@ -685,7 +762,7 @@ References:
 
 - `docs/books/crexx_language_reference/arguments.md`
 - `debugger/rxdb.crexx`
-- `tests/demo/countlines.crexx`
+- `examples/basic/countlines.crexx`
 
 ## Agent Guidance
 

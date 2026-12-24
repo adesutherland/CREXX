@@ -3,7 +3,7 @@
 Status: audit complete; imported-inline and status-bit boundaries accepted by
 Adrian on 2026-09-18. Entry-alias repair is implemented, locally qualified and
 published to develop in `f7a8b08c1`; combined-head hosted checks are tracked in
-the [selected defect batch](../../release-1-plan.md#selected-defect-batch-execution--18-september).
+the [historical selected defect batch](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/beta3-defect-batch-2026-09-18/README.md).
 Requested by Adrian on 2026-09-18. This records
 existing behavior and proposals for review; it does not approve new language,
 assembly, ABI, optimization or architecture contracts beyond the explicit
@@ -56,7 +56,7 @@ RXC framework and accepted metadata boundaries.
    finding status. This is correctness restoration, not a selected performance
    enhancement or new architecture; no broad performance programme is opened.
 
-Repair evidence: [local repair record](../../qa/optimization-boundary-audit-2026-09-18/repair/README.md).
+Repair evidence: [local repair record](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/qa/optimization-boundary-audit-2026-09-18/repair/README.md).
 The original probe now prints `42` in both modes. All 102 affected Debug
 RXAS/flow/runtime tests pass, including eight permanent alias/control cases.
 The correction adds incoming-base may-alias invalidation to shared SSA value
@@ -351,7 +351,7 @@ must therefore be explicit if this extension is retained.
 **Status: existing documented capability accepted by Adrian, 2026-09-18.**
 
 The language-band normalization certificates are real assertions. For example,
-`lib/rxfnsg/unicode/tools/unicode_d.crexx:1080–1086` reads a certificate and can
+`tools/unicode/unicode_d.crexx:1080–1086` reads a certificate and can
 return the source without running normalization; `1144–1147` sets certificates
 on a completed result. Trusted assembly may also set these bits through status
 instructions. RXAS does not prove the string content satisfies the assertion.
@@ -429,7 +429,7 @@ could provide more information; invisible assumptions cannot.
 ## 6. Evidence, limitations and handoff
 
 Permanent evidence is in
-[`docs/qa/optimization-boundary-audit-2026-09-18`](../../qa/optimization-boundary-audit-2026-09-18/README.md):
+[historical `docs/qa/optimization-boundary-audit-2026-09-18`](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/optimization-boundary-audit-2026-09-18/README.md):
 source revision and tool hashes, build log, full 23-test CTest log, exact probe
 commands/results, source/assembly fixtures, both disassemblies and the accepted
 but incorrect proof diagnostic. The probe harness can recreate the examples in

@@ -1,0 +1,2685 @@
+/* cREXX License (MIT). Level B source semantics on the checked IR adapter. */
+options levelb
+namespace llbbody expose builder
+import rxfnsb
+import lllimits
+import llrxi1capsule
+import llbfront
+import llbir
+
+/** Resolve one indexed Level B unit. The frontend and IR adapter remain
+ * caller-owned throughout run(). On failure the caller discards the draft.
+ *
+ * A positive expression ID is an immutable IR result. A negative ID names a
+ * place (local, global, or indexed field) whose address can be passed to an
+ * exposed formal. Keep the distinction until a consumer requests a value.
+ * This avoids reading a receiver twice or passing a copy as an alias.
+ */
+builder: class
+  _unit = reference .llbfront..unit
+  _draft = reference .llbir..unit
+  _limit = .int
+  _nesting = .int
+  _work = .int
+  _depth = .int
+  _error = .string
+  _offset = .int
+  _done = .int
+  _pos = .int
+  _stop = .int
+  _proc = .int
+  _owner = .string
+  _role = .string
+  _result = .string
+  _classic = .int
+  _decimals = .int
+  _floatsbin = .int
+  _inaddress = .int
+  _assignlhs = .string
+  _receiver = .int
+  _locals = .stem
+  _taken = .stem
+  _formal = .stem
+  _named = .stem
+  _binarynames = .stem
+  _places = .int
+  _cell = .int[]
+  _type = .string[]
+  _base = .string[]
+  _key = .string[]
+  _attrid = .int[]
+  _propowner = .string[]
+  _propslot = .int[]
+  _propkey = .int[]
+  _origin = .int[]
+  _upper = .int[]
+  _temporary = .int
+  _borrowed = .int
+  _borrow = .int[]
+  _links = .int
+  _link = .int[]
+  _alllinks = .int
+  _alllink = .int[]
+  _loop = .int
+  _control = .string[]
+  _repeat = .int[]
+  _after = .int[]
+  _scope = .int[]
+  _protect = .int[]
+  _yield = .int
+  _yields = .int[]
+  _merge = .int[]
+  _cross = .int[]
+  _protectyield = .int[]
+  _signals = .int
+  _mask = .string[]
+  _arm = .int[]
+  _handler = .int[]
+  _nextarm = .int[]
+  _lastarm = .int[]
+  _mark = .int[]
+  _signalvar = .int[]
+  _nextscope = .int
+  _active = .int
+  _parents = .int[]
+  _introduced = .int[]
+  _localname = .string[]
+  _prev = .int[]
+  _numvars = .int
+
+  *: factory
+    arg expose front = .llbfront..unit, expose ir = .llbir..unit, maxwork = 1000000, nesting = 512
+    _unit = reference front
+    _draft = reference ir
+    _limit = maxwork
+    _nesting = nesting
+    return
+
+  /** First located error. The offset is a zero-based UTF-8 byte index. */
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  work: method = .int
+    return _work
+
+  fail: method = .int
+    arg message = .string, where = 0
+    if _error == '' then do
+      u = dereference _unit
+      if where < 1 then where = _pos
+      if where > u.count() then where = u.count()
+      if where > 0 then _offset = u.start(where)
+      _error = message
+    end
+    return 0
+
+  account: method = .int
+    arg n = 1
+    if _error \== '' then return 0
+    if \lllimits..admit('levelb.body.work',_limit,_work,n) then return fail(lllimits..describe('levelb.body.work',_limit,_work+n))
+    _work = _work+n
+    return 1
+
+  token: method = .string
+    arg delta = 0
+    if _pos + delta >= _stop | _pos + delta < 1 then return ''
+    u = dereference _unit
+    return u.text(_pos+delta)
+
+  take: method = .int
+    arg wanted = .string
+    if token() \== wanted then return 0
+    _pos = _pos+1
+    return 1
+
+  expect: method = .int
+    arg wanted = .string
+    if take(wanted) then return 1
+    return fail('SYNTAX: expected' wanted)
+
+  separators: method = .void
+    do while take(';')
+      if \account() then leave
+    end
+    return
+
+  boundary: method = .int
+    text = token()
+    return text == ';' | text == '' | text == 'else'
+
+  temp: method = .int
+    arg t = .string
+    ir = dereference _draft
+    _temporary = _temporary + 1
+    return ir.slot('$b' || _temporary,t)
+
+  place: method = .int
+    arg t = .string, slot = 0, base = '', key = ''
+    _places = _places+1
+    _cell[_places] = slot; _type[_places] = t
+    _base[_places] = base; _key[_places] = key
+    _attrid[_places] = 0
+    _propowner[_places] = ''; _propslot[_places] = 0; _propkey[_places] = 0
+    _origin[_places] = 1; _upper[_places] = 0
+    return -_places
+
+  localcell: method = .int
+    arg name = .string, t = .string, formal = 0, defaultval = 0
+    ir = dereference _draft
+    x = place(t,ir.slot(name,t,formal,defaultval))
+    call _locals.set(name,x as .string)
+    if formal <> 0 then call _formal.set(name,formal as .string)
+    _numvars = _numvars+1
+    _localname[_numvars] = name
+    _prev[_numvars] = _introduced[_active]; _introduced[_active] = _numvars
+    return x
+
+  enterscope: method = .void
+    _nextscope = _nextscope+1
+    _parents[_nextscope] = _active; _introduced[_nextscope] = 0
+    _active = _nextscope
+    return
+
+  exitscope: method = .void
+    n = _introduced[_active]
+    do while n > 0
+      if left(_localname[n],7) == '$taken:' then call _taken.set(substr(_localname[n],8),'')
+      else call _locals.set(_localname[n],'')
+      n = _prev[n]
+    end
+    _active = _parents[_active]
+    return
+
+  marktaken: method = .void
+    arg name = .string
+    if _taken.get(name) == '' then do
+      call _taken.set(name,'1')
+      _numvars = _numvars+1
+      _localname[_numvars] = '$taken:' || name
+      _prev[_numvars] = _introduced[_active]; _introduced[_active] = _numvars
+    end
+    return
+
+  lookup: method = .int
+    arg name = .string
+    u = dereference _unit
+    found = _locals.get(name)
+    if found \== '' then return found as .int
+    if _receiver < 0 then do
+      if name == 'self' then return _receiver
+      aid = u.attrid(_owner,name)
+      if aid > 0 then do
+        field = u.slotbyid(aid)
+        fkey = ''
+        if field > 0 then fkey = field as .string
+        p = place(u.attrtypebyid(aid),0,'%s' || _cell[-_receiver],fkey)
+        _attrid[-p] = aid
+        return p
+      end
+    end
+    global = u.globalid(_proc,name)
+    if global >= 0 then return place(u.globaltype(_proc,name),0,'g' || global)
+    return 0
+
+  dtype: method = .string
+    arg x = .int
+    if x = 0 then return '.void'
+    if x < 0 then return _type[-x]
+    ir = dereference _draft
+    return ir.valuetype(x)
+
+  component: method = .string
+    arg t = .string
+    if t == '.int' | t == '.boolean' then return 'i'
+    if t == '.float' then return 'f'
+    if t == '.string' then return 's'
+    return ''
+
+  transport: method = .string
+    arg t = .string
+    if t == '.decimal' then return 'dcopy'
+    if t == '.binary' then return 'bcopy'
+    part = component(t)
+    if part == '' then return 'copy'
+    return part || 'copy'
+
+  /* A link owns a temporary slot until its last consumer, never the value.
+   * Retire links inside-out, also on early transfers out of a lexical scope. */
+  retire: method = .void
+    arg base = .int
+    ir = dereference _draft
+    do while _borrowed > base
+      call ir.raw('unlink','%s' || _borrow[_borrowed])
+      _borrowed = _borrowed-1
+    end
+    return
+
+  addressslot: method = .int
+    arg x = .int
+    ir = dereference _draft; u = dereference _unit
+    if x >= 0 then return fail('TYPE: a variable is required for an exposed argument')
+    id = -x
+    if _propowner[id] \== '' then return fail('TYPE: object property cannot be aliased')
+    if _attrid[id] > 0 & u.attrviewbyid(_attrid[id]) = 2 then do
+      return fail('TYPE: register flag view cannot be aliased')
+    end
+    if _cell[id] > 0 then return _cell[id]
+    if _key[id] == '' & left(_base[id],2) == '%s' then return substr(_base[id],3) as .int
+    s = temp(_type[id])
+    if _key[id] == '' then call ir.raw('link','%s' || s || ',' || _base[id])
+    else call ir.raw('attrlink','%s' || s || ',' || _base[id] || ',' || _key[id])
+    _borrowed = _borrowed+1; _borrow[_borrowed] = s
+    return s
+
+  operand: method = .string
+    arg x = .int
+    if x >= 0 then return '%v' || x
+    if _key[-x] == '' & _cell[-x] = 0 then return _base[-x]
+    return '%s' || addressslot(x)
+
+  readvalue: method = .int
+    arg x = .int
+    if x >= 0 | _error \== '' then return x
+    ir = dereference _draft; u = dereference _unit
+    id = -x; t = _type[id]
+    if _propowner[id] \== '' then do
+      owner = _propowner[id]
+      if _propkey[id] < 0 then return fail('TYPE: default property assignment cannot be read')
+      pget = u.resolve('get',owner)
+      if pget = 0 | u.argc(pget) < 1 then return fail('CALL: unknown routine ' || owner || '.get')
+      vals = .int[]; slots = .int[]; opts = .int[]
+      slots[1] = _propslot[id]; vals[1] = 0; opts[1] = 0
+      slots[2] = 0; vals[2] = convert(_propkey[id],u.ptype(pget,1)); opts[2] = u.optional(pget,1)
+      if _error \== '' then return 0
+      do pk = 2 to u.argc(pget)
+        if \u.optional(pget,pk) then return fail('CALL: missing argument ' || u.param(pget,pk) || ' for get')
+        slots[pk+1] = 0; vals[pk+1] = 0; opts[pk+1] = 1
+      end
+      if u.abstract(pget) then do
+        desc = 'rxsig1|get|' || u.wireresult(pget) || '|' || u.arguments(pget)
+        tgt = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || desc || '"')
+        return ir.indirect(tgt,u.result(pget),vals,slots,opts)
+      end
+      if u.vararg(pget) then return ir.variadic(u.symbol(pget),u.result(pget),vals,slots,opts)
+      return ir.invoke(u.symbol(pget),u.result(pget),vals,slots,opts)
+    end
+    if _attrid[id] > 0 then do
+      vw = u.attrviewbyid(_attrid[id])
+      if vw > 0 then do
+        before = _borrowed
+        tgt = _base[id]
+        if _key[id] \== '' then tgt = '%s' || addressslot(x)
+        if vw = 1 then v = ir.emit(u.attrtransbyid(_attrid[id]),t,'%out,' || tgt)
+        else v = ir.emit('getflags','.int','%out,' || tgt || ',' || u.attrmaskbyid(_attrid[id]))
+        if _key[id] \== '' then call retire(before)
+        return v
+      end
+    end
+    if _cell[id] > 0 then return ir.read(_cell[id])
+    suffix = component(t)
+    if _key[id] == '' then return ir.emit(transport(t),t,'%out,' || _base[id])
+    if suffix \== '' then return ir.emit('attrget' || suffix,t,'%out,' || _key[id] || ',' || _base[id])
+    before = _borrowed; s = addressslot(x)
+    v = ir.emit(transport(t),t,'%out,%s' || s)
+    call retire(before)
+    return v
+
+  assign: method = .void
+    arg dest = .int, source = .int
+    if _error \== '' then return
+    ir = dereference _draft; u = dereference _unit
+    if dest >= 0 then do; call fail('TYPE: expected assignable storage'); return; end
+    id = -dest; t = _type[id]
+    if _propowner[id] \== '' then do
+      owner = _propowner[id]
+      pset = u.resolve('set',owner)
+      if pset = 0 | u.argc(pset) < 2 then do; call fail('CALL: unknown routine ' || owner || '.set'); return; end
+      v = convert(source,u.ptype(pset,2))
+      if _error \== '' then return
+      vals = .int[]; slots = .int[]; opts = .int[]
+      slots[1] = _propslot[id]; vals[1] = 0; opts[1] = 0
+      if _propkey[id] < 0 then do
+        if \u.optional(pset,1) then do; call fail('CALL: missing required key argument for set'); return; end
+        slots[2] = 0; vals[2] = 0; opts[2] = 1
+      end
+      else do
+        slots[2] = 0; vals[2] = convert(_propkey[id],u.ptype(pset,1)); opts[2] = u.optional(pset,1)
+        if _error \== '' then return
+      end
+      slots[3] = 0; vals[3] = v; opts[3] = u.optional(pset,2)
+      do pk = 3 to u.argc(pset)
+        if \u.optional(pset,pk) then do; call fail('CALL: missing argument ' || u.param(pset,pk) || ' for set'); return; end
+        slots[pk+1] = 0; vals[pk+1] = 0; opts[pk+1] = 1
+      end
+      if u.abstract(pset) then do
+        desc = 'rxsig1|set|' || u.wireresult(pset) || '|' || u.arguments(pset)
+        tgt = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || desc || '"')
+        ignored = ir.indirect(tgt,u.result(pset),vals,slots,opts)
+      end
+      else if u.vararg(pset) then ignored = ir.variadic(u.symbol(pset),u.result(pset),vals,slots,opts)
+      else ignored = ir.invoke(u.symbol(pset),u.result(pset),vals,slots,opts)
+      return
+    end
+    if _attrid[id] > 0 then do
+      vw = u.attrviewbyid(_attrid[id])
+      if vw > 0 then do
+        if vw = 2 & \u.attrwritebyid(_attrid[id]) then do
+          call fail('READ_ONLY_REGISTER_FLAG_VIEW: register flag view is read-only'); return
+        end
+        v = convert(source,t)
+        if _error \== '' then return
+        before = _borrowed
+        tgt = _base[id]
+        if _key[id] \== '' then tgt = '%s' || addressslot(dest)
+        if vw = 1 then call ir.raw(u.attrtransbyid(_attrid[id]),tgt || ',%v' || v)
+        else call ir.raw('setflags',tgt || ',%v' || v || ',' || u.attrmaskbyid(_attrid[id]))
+        if _key[id] \== '' then call retire(before)
+        return
+      end
+    end
+    v = convert(source,t)
+    if _error \== '' then return
+    if _cell[id] > 0 then call ir.store(_cell[id],v)
+    else do
+      suffix = component(t)
+      if _key[id] \== '' & suffix \== '' then call ir.raw('attrset' || suffix,_base[id] || ',' || _key[id] || ',%v' || v)
+      else do
+        before = _borrowed
+        call ir.raw(transport(t),operand(dest) || ',%v' || v)
+        call retire(before)
+      end
+    end
+    return
+
+  simple: method = .int
+    arg t = .string
+    return t == '.int' | t == '.float' | t == '.string' | t == '.decimal' | t == '.boolean' | t == '.binary'
+
+  /* Casts change the selected component. Identity-preserving object casts
+   * still check the concrete class or interface at the explicit boundary. */
+  convert: method = .int
+    arg x = .int, t = .string, explicit = 0
+    if _error \== '' then return 0
+    if x = 0 then return fail('TYPE: expression does not produce a value',_pos-1)
+    u = dereference _unit; ir = dereference _draft
+    v = readvalue(x); from = dtype(v)
+    if t == from | t == '' | t == '.unknown' then return v
+    if left(t,10) == 'reference ' & u.actualtype(from) == u.actualtype(t) then return v
+    if simple(t) & simple(from) then do
+      if t == '.binary' & from == '.string' then return ir.op('stobin',t,v)
+      if from == '.binary' & t == '.string' & explicit then return ir.op('bintos',t,v)
+      if from == '.string' & t == '.boolean' then return ir.op('itob','.boolean',ir.op('stoi','.int',v))
+      if from \== '.binary' & t \== '.binary' then return ir.op(substr(from,2,1) || 'to' || substr(t,2,1),t,v)
+    end
+    else if \simple(t) & \simple(from) & left(t,10) \== 'reference ' & left(from,10) \== 'reference ' then do
+      if t == '.object' | u.actualtype(t) == u.actualtype(from) | u.implements(from,t) then do
+        if explicit then return ir.objectview(v,t)
+        return v
+      end
+      if explicit & right(t,2) \== '[]' then do
+        call ir.raw('checktype','%v' || v || ',"' || u.classid(t) || '"')
+        return ir.objectview(v,t)
+      end
+    end
+    return fail('TYPE: cannot convert' from 'to' t)
+
+  initial: method = .int
+    arg t = .string
+    ir = dereference _draft; u = dereference _unit
+    if t == '.string' | t == '.binary' then return ir.literal(t,'')
+    if t == '.float' | t == '.decimal' then return ir.literal(t,'0.0')
+    if t == '.int' | t == '.boolean' then return ir.literal(t,'0')
+    if t == '.void' | \u.known(t) then return fail('TYPE: unknown value type' t,_pos-1)
+    if right(t,2) == '[]' | left(t,10) == 'reference ' then return ir.emit('null',t,'%out')
+    if t == '.object' then return ir.emit('objuninit',t,'%out,"object"')
+    return ir.emit('objuninit',t,'%out,"' || u.classid(t) || '"')
+
+  /** Parse one invocation. Arguments are evaluated lexically. Value actuals
+   * become immutable IR inputs, whereas exposed actuals carry only a slot.
+   * A method adds the receiver before its source-level formal positions. */
+  invoke: method = .int
+    arg name = .string, owner = '', receiver = 0, parens = 1
+    ir = dereference _draft; u = dereference _unit
+    before = _borrowed
+    id = .int
+    if owner == '' & _owner \== '' then do
+      id = u.resolve(name,_owner)
+      if id > 0 then do; owner = _owner; receiver = _receiver; end
+    end
+    if id = 0 then id = u.resolve(name,owner)
+    if id = 0 then return fail('CALL: unknown routine' owner || name)
+    if u.role(id) == 'initialiser' then return fail('CALL: initialiser cannot be called')
+    if parens then if \expect('(') then return 0
+    values = .int[]; slots = .int[]; opts = .int[]; shift = 0
+    if receiver <> 0 then do
+      s = .int
+      shift = 1
+      if receiver > 0 | _propowner[-receiver] \== '' then do
+        s = temp(owner); call ir.store(s,readvalue(receiver))
+      end
+      else s = addressslot(receiver)
+      slots[1] = s; values[1] = 0; opts[1] = 0
+    end
+    i = 0; n = u.argc(id); variadic = u.vararg(id)
+    more = 1
+    if (parens & token() == ')') | (\parens & boundary()) then more = 0
+    do while more & _error == ''
+      i = i+1; j = i+shift; formal = i
+      if i > n & \variadic then return fail('CALL: too many arguments for' name)
+      if i > n then formal = n+1
+      slots[j] = 0; values[j] = 0; opts[j] = 0
+      if i <= n then opts[j] = u.optional(id,i)
+      if token() == ',' | (parens & token() == ')') | (\parens & boundary()) then do
+        /* metadata_conformance.md requires a non-optional typed ellipsis.
+         * E/O probes count that dense tail, unlike Classic ARG holes. */
+        if i > n then return fail('CALL: missing variadic argument for' name)
+        if \u.optional(id,i) then return fail('CALL: missing required argument for' name)
+      end
+      else do
+        want = u.ptype(id,formal)
+        a = expression(1,want)
+        if _error \== '' then return 0
+        if u.exposed(id,formal) then do
+          if u.actualtype(dtype(a)) \== u.actualtype(want) & want \== '.unknown' then return fail('TYPE: exposed argument requires' want)
+          /* A fixed exposed formal can borrow a computed argument for
+           * the duration of the call. It has no caller binding to update.
+           * The exposed variadic tail still requires actual variables. */
+          if a > 0 & i <= n then do
+            slots[j] = temp(dtype(a))
+            call ir.store(slots[j],a)
+          end
+          else slots[j] = addressslot(a)
+        end
+        else values[j] = convert(a,want)
+      end
+      more = take(',')
+    end
+    do k = i+1 to n
+      if \u.optional(id,k) then return fail('CALL: missing argument' u.param(id,k) 'for' name)
+      /* A missing named position still occupies an ABI cell. Imported and
+       * dynamic targets have no local procedure descriptor in the adapter.
+       * The variadic tail starts after the complete named prefix. */
+      slots[k+shift] = 0; values[k+shift] = 0; opts[k+shift] = 1
+    end
+    if parens then if \expect(')') then return 0
+    if _error \== '' then return 0
+    /* All four dispatch forms return through this enclosing binding. */
+    v = .int; t = u.result(id)
+    select
+      when u.abstract(id) & receiver <> 0 then do
+        descriptor = 'rxsig1|' || name || '|' || u.wireresult(id) || '|' || u.arguments(id)
+        target = ir.emit('resolvemethod','.int','%out,%s' || slots[1] || ',"' || descriptor || '"')
+        v = ir.indirect(target,t,values,slots,opts)
+      end
+      when u.abstract(id) then do
+        selector = u.classid(owner)
+        if name \== '*' then selector = selector || '..' || name
+        descriptor = 'rxsig1|' || selector || '|' || u.wireresult(id) || '|' || u.arguments(id)
+        v = ir.factory(descriptor,t,values,slots,opts)
+      end
+      when variadic then v = ir.variadic(u.symbol(id),t,values,slots,opts)
+      otherwise v = ir.invoke(u.symbol(id),t,values,slots,opts)
+    end
+    call retire(before)
+    return v
+
+  priority: method = .int
+    arg op = .string
+    select
+      when op == '|' | op == '&&' then return 1
+      when op == '&' then return 2
+      when op == '=' | op == '<>' | op == '\=' | op == '==' | op == '\==' | op == '<refsame>' | op == '<eq>' | op == 'is' then return 3
+      when op == '<' | op == '>' | op == '<=' | op == '>=' | op == '\<' | op == '\>' | op == '><' | op == '<<' | op == '>>' | op == '<<=' | op == '>>=' then return 3
+      when op == '||' then return 4
+      when op == '<or>' | op == '<set>' then return 5
+      when op == '<xor>' then return 6
+      when op == '<and>' | op == '<has>' | op == '<clear>' then return 7
+      when op == '<shl>' | op == '<shr>' then return 8
+      when op == '+' | op == '-' then return 9
+      when op == '*' | op == '/' | op == '%' | op == '//' | op == '<idiv>' | op == '<mod>' | op == '<rem>' then return 10
+      when op == '**' then return 11
+      when op == 'as' then return 13
+      otherwise nop
+    end
+    return 0
+
+  comparison: method = .int
+    arg op = .string, a = .int, b = .int
+    pre = .string; want = .string
+    ir = dereference _draft
+    l = dtype(a); r = dtype(b)
+    if op == '<eq>' then return fail('PROFILE: <eq> is outside Level B')
+    if op == '<refsame>' then do
+      if left(l,10) \== 'reference ' | l \== r then return fail('TYPE: <refsame> requires matching references')
+      return ir.op('refsame','.boolean',a,b)
+    end
+    if \simple(l) | \simple(r) then return fail('TYPE: invalid comparison of' l 'and' r)
+    select
+      when op == '=' | op == '==' then rel = 'eq'
+      when op == '<>' | op == '\=' | op == '\==' | op == '><' then rel = 'ne'
+      when op == '>' | op == '>>' then rel = 'gt'
+      when op == '<' | op == '<<' then rel = 'lt'
+      when op == '>=' | op == '>>=' | op == '\<' then rel = 'gte'
+      otherwise rel = 'lte'
+    end
+    strict = op == '==' | op == '\==' | left(op,2) == '<<' | left(op,2) == '>>'
+    select
+      when l == '.binary' | r == '.binary' then do
+        if rel \== 'eq' & rel \== 'ne' then return fail('TYPE: binary comparison must test equality')
+        pre = 'bin'; want = '.binary'
+      end
+      /* Canonical integer spellings are injective. Only equality and its
+       * inverse can use the integer evaluator. Ordering remains textual. */
+      when strict & l == '.int' & r == '.int' & (rel == 'eq' | rel == 'ne') then do; pre = 'i'; want = '.int'; end
+      when strict then do; pre = 's'; want = '.string'; end
+      when l == '.string' | r == '.string' then do; pre = 'r'; want = '.string'; end
+      when l == '.decimal' | r == '.decimal' then do; pre = 'd'; want = '.decimal'; end
+      when l == '.float' | r == '.float' then do; pre = 'f'; want = '.float'; end
+      otherwise do; pre = 'i'; want = '.int'; end
+    end
+    a = convert(a,want); b = convert(b,want)
+    if _error \== '' then return 0
+    return ir.op(pre || rel,'.boolean',a,b)
+
+  combine: method = .int
+    arg op = .string, a = .int, b = .int
+    if _error \== '' then return 0
+    ir = dereference _draft
+    l = dtype(a); r = dtype(b)
+    t = .string; code = .string
+    if priority(op) = 3 then return comparison(op,a,b)
+    if op == '||' | op == ' ' then do
+      if (l == '.binary' | r == '.binary') & op == '||' then do; code = 'bconcat'; t = '.binary'; end
+      else do
+        code = 'concat'; t = '.string'
+        if op == ' ' then code = 'sconcat'
+      end
+      a = convert(a,t); b = convert(b,t)
+      if _error \== '' then return 0
+      return ir.op(code,t,a,b)
+    end
+    if op == '&&' then return ir.op('ixor','.boolean',convert(a,'.boolean'),convert(b,'.boolean'))
+    t = '.int'
+    if op == '+' | op == '-' | op == '*' | op == '/' | op == '%' | op == '//' | op == '**' | op == '<idiv>' | op == '<mod>' | op == '<rem>' then do
+      if l == '.decimal' | r == '.decimal' then t = '.decimal'
+      else if l == '.float' | r == '.float' | (op == '/' & _classic) then t = '.float'
+    end
+    a = convert(a,t); b = convert(b,t)
+    if _error \== '' then return 0
+    select
+      when op == '+' then code = 'add'
+      when op == '-' then code = 'sub'
+      when op == '*' then code = 'mult'
+      when op == '/' then code = 'div'
+      when op == '**' then code = 'pow'
+      when op == '<idiv>' | (op == '%' & _classic) then do
+        if t == '.int' then code = 'div'
+        else code = 'idiv'
+      end
+      when op == '%' | op == '//' | op == '<mod>' | op == '<rem>' then code = 'mod'
+      when op == '<set>' then code = 'or'
+      when op == '<clear>' then do; code = 'and'; b = ir.op('inot','.int',b); end
+      when op == '<has>' then do
+        bits = ir.op('iand','.int',a,b)
+        return ir.op('ieq','.boolean',bits,b)
+      end
+      otherwise code = substr(op,2,length(op)-2)
+    end
+    return ir.op(substr(t,2,1) || code,t,a,b)
+
+  /* Both operands are evaluated exactly once. Only the path which needs
+   * the right operand executes its effects or conversion checks. */
+  logical: method = .int
+    arg op = .string, level = .int, leftvalue = .int
+    ir = dereference _draft
+    b = convert(leftvalue,'.boolean')
+    if _error \== '' then return 0
+    join = ir.label(); rhs = ir.label(); result = temp('.boolean')
+    call ir.store(result,b)
+    if op == '&' then call ir.branch(b,rhs,join)
+    else call ir.branch(b,join,rhs)
+    call ir.mark(rhs)
+    b = convert(expression(level+1),'.boolean')
+    if _error \== '' then return 0
+    call ir.store(result,b); call ir.jump(join)
+    call ir.mark(join)
+    return ir.read(result)
+
+  startsvalue: method = .int
+    arg op = .string
+    /* Infix intrinsics have already been consumed by priority(). */
+    if left(op,1) == '<' & right(op,1) == '>' & length(op) > 2 then return 1
+    if op == '' | op == 'then' | op == 'else' | op == 'to' | op == 'by' | op == 'for' | op == 'while' | op == 'until' then return 0
+    if op == 'end' | op == 'otherwise' | op == 'when' then return 0
+    if _inaddress & (op == 'output' | op == 'error' | op == 'input') then return 0
+    u = dereference _unit; k = u.kind(_pos)
+    return k == 'number' | k == 'string' | k == 'id' | k == 'type' | k == 'presence' | op == '('
+
+  /* Standard precedence climbing. The clause parser supplies a bounded
+   * token interval. A comma, bracket or control keyword belongs to its owner. */
+  expression: method = .int
+    arg level = 1, wanted = ''
+    if \account() then return 0
+    if _depth >= _nesting then return fail('LL_RESOURCE_LIMIT: Level B expression nesting')
+    _depth = _depth+1
+    u = dereference _unit; ir = dereference _draft
+    a = primary(wanted)
+    do while _error == '' & _pos < _stop
+      op = token(); rank = priority(op); implicit = 0
+      if rank = 0 then do
+        if \startsvalue(op) then leave
+        rank = 4; implicit = 1; op = '||'
+        if u.start(_pos) > u.finish(_pos-1) then op = ' '
+      end
+      if rank < level then leave
+      if \account() then leave
+      if \implicit then _pos = _pos+1
+      if op == 'as' | op == 'is' then do
+        t = token()
+        if left(t,1) \== '.' then do; call fail('TYPE: expected dotted type'); leave; end
+        _pos = _pos+1
+        if take('[') then do; call take('*'); call expect(']'); t = t || '[]'; end
+        if t == '.void' | \u.known(t) then do; call fail('TYPE: invalid type' t,_pos-1); leave; end
+        if left(dtype(a),10) == 'reference ' then do; call fail('TYPE: references cannot be cast or tested',_pos-1); leave; end
+        if op == 'as' then a = convert(a,t,1)
+        else a = ir.emit('istype','.boolean','%out,' || operand(a) || ',"' || u.classid(t) || '"')
+        iterate
+      end
+      a = readvalue(a)
+      if op == '&' | op == '|' then do
+        a = logical(op,rank,a)
+        iterate
+      end
+      nextlevel = rank+1
+      if op == '**' & \_classic then nextlevel = rank
+      b = expression(nextlevel,dtype(a))
+      if _error \== '' then leave
+      a = combine(op,a,readvalue(b))
+    end
+    _depth = _depth-1
+    return a
+
+  numbervalue: method = .int
+    arg text = .string, wanted = ''
+    ir = dereference _draft
+    if left(text,2) == '0x' then do
+      hex = substr(text,3)
+      if length(hex) > 16 | hex == '' then return fail('TYPE: invalid hexadecimal integer',_pos-1)
+      if length(hex) = 16 then text = x2d(hex,16)
+      else text = x2d(hex)
+    end
+    if right(text,1) == 'd' then do
+      if _floatsbin then return ir.literal('.float',left(text,length(text)-1))
+      return ir.literal('.decimal',left(text,length(text)-1))
+    end
+    if pos('.',text) > 0 | pos('e',text) > 0 then do
+      if \_floatsbin & (_decimals | wanted == '.decimal' | (token() == 'as' & token(1) == '.decimal')) then return ir.literal('.decimal',text)
+      return ir.literal('.float',text)
+    end
+    digits = text; bound = '9223372036854775807'
+    if left(text,1) == '-' then do; digits = substr(text,2); bound = '9223372036854775808'; end
+    digits = strip(digits,'L','0')
+    if digits == '' then digits = '0'
+    if length(digits) > 19 | (length(digits) = 19 & digits >> bound) then return fail('TYPE: integer outside signed 64-bit range',_pos-1)
+    if left(text,1) == '-' & digits \== '0' then digits = '-' || digits
+    return ir.literal('.int',digits)
+
+  /* Return 1 with validated hexadecimal digits for a radix literal, or
+   * 0 with ordinary unquoted text. The caller checks _error before use.
+   * Only text expressions require a UTF-8 conversion of the decoded bytes. */
+  literalparts: method = .int
+    arg spelling = .string, expose body = .string
+    quote = left(spelling,1)
+    suffix = lower(right(spelling,1))
+    if suffix \== quote then spelling = left(spelling,length(spelling)-1)
+    body = changestr(quote || quote,substr(spelling,2,length(spelling)-2),quote)
+    if suffix == 'x' | suffix == 'b' then do
+      raw = space(changestr('09'x,body,''),0)
+      if \account(length(raw)) then return 0
+      if suffix == 'b' then do
+        if length(raw) <mod> 8 <> 0 | verify(raw,'01') > 0 then return fail('TYPE: expected whole bytes of binary digits',_pos-1)
+        raw = b2x(raw)
+      end
+      else if length(raw) <mod> 2 <> 0 | verify(raw,'0123456789abcdefABCDEF') > 0 then return fail('TYPE: expected whole hexadecimal bytes',_pos-1)
+      body = raw
+      return 1
+    end
+    return 0
+
+  stringvalue: method = .int
+    arg spelling = .string, wanted = '', shared = 0
+    ir = dereference _draft
+    body = .string
+    radix = literalparts(spelling,body)
+    if _error \== '' then return 0
+    if radix then do
+      raw = body
+      if wanted == '.binary' | (token() == 'as' & token(1) == '.binary') then do
+        if shared > 0 then do
+          /* Keep one payload even for very large generated tables. The
+           * numeric suffix is a source token index, unique in this unit. */
+          u = dereference _unit
+          name = 'llbbin' || shared
+          call u.line('.const ' || name || ' binary 0x' || upper(raw))
+          call _binarynames.set(shared as .string,name)
+          return 0
+        end
+        return ir.literal('.binary',upper(raw))
+      end
+      do
+        body = x2bin(raw) as .string
+      on signal unicode_error
+        return fail('TYPE: invalid UTF-8 text literal, .binary required',_pos-1)
+      end
+    end
+    return ir.literal('.string',body)
+
+  parseintlit: method = .int
+    arg text = .string, expose ok = .int
+    ok = 0
+    t = lower(strip(text))
+    sign = 1
+    if left(t,1) == '-' then do; sign = -1; t = substr(t,2); end
+    else if left(t,1) == '+' then t = substr(t,2)
+    if left(t,2) == '0x' then do
+      hex = substr(t,3)
+      if hex == '' | length(hex) > 16 | verify(hex,'0123456789abcdef') > 0 then return 0
+      acc = 0
+      do k = 1 to length(hex)
+        d = pos(substr(hex,k,1),'0123456789abcdef')-1
+        acc = (acc <shl> 4) <or> d
+      end
+      if sign < 0 then acc = -acc
+      ok = 1
+      return acc
+    end
+    if t == '' | right(t,1) == 'd' | pos('.',t) > 0 | pos('e',t) > 0 | verify(t,'0123456789') > 0 then return 0
+    digits = strip(t,'L','0')
+    if digits == '' then digits = '0'
+    bound = '9223372036854775807'
+    if sign < 0 then bound = '9223372036854775808'
+    if length(digits) > 19 | (length(digits) = 19 & digits >> bound) then return 0
+    if sign < 0 & digits \== '0' then digits = '-' || digits
+    ok = 1
+    return digits as .int
+
+  intop_prec: method = .int
+    arg op = .string
+    select op
+      when '<or>' then return 1
+      when '<xor>' then return 2
+      when '<and>' then return 3
+      when '<shl>' then return 4
+      when '<shr>' then return 4
+      when '+' then return 5
+      when '-' then return 5
+      when '*' then return 6
+      when '%' then return 6
+      when '<idiv>' then return 6
+      when '//' then return 6
+      when '<mod>' then return 6
+      otherwise return 0
+    end
+
+  evalint_atom: method = .int
+    arg expose cur = .int, last = .int, expose ok = .int, depth = .int
+    u = dereference _unit
+    if cur >= last then do; ok = 0; return 0; end
+    tok = u.text(cur); k = u.kind(cur)
+    if tok == '+' then do; cur = cur+1; return evalint_atom(cur,last,ok,depth); end
+    if tok == '-' then do
+      cur = cur+1
+      v = evalint_atom(cur,last,ok,depth)
+      if \ok then return 0
+      do
+        return -v
+      on signal overflow_underflow
+        ok = 0; return 0
+      end
+    end
+    if tok == '(' then do
+      closep = u.match(cur)
+      if closep <= cur | closep >= last then do; ok = 0; return 0; end
+      icur = cur+1
+      v = evalint_bin(icur,closep,1,ok,depth)
+      if \ok | icur <> closep then do; ok = 0; return 0; end
+      cur = closep+1
+      return v
+    end
+    if k == 'number' then do; cur = cur+1; return parseintlit(tok,ok); end
+    if k == 'id' then do
+      cur = cur+1
+      ntext = _named.get(tok)
+      if ntext \== '' & ntext \== '#' then return parseintlit(ntext,ok)
+      lit = u.sharedconstant(tok)
+      if lit > 0 then return evalintconst(lit,u.endclause(lit),ok,depth+1)
+    end
+    ok = 0
+    return 0
+
+  evalint_bin: method = .int
+    arg expose cur = .int, last = .int, minprec = .int, expose ok = .int, depth = .int
+    u = dereference _unit
+    lhs = evalint_atom(cur,last,ok,depth)
+    if \ok then return 0
+    do while cur < last
+      op = u.text(cur); prec = intop_prec(op)
+      if prec < minprec then leave
+      cur = cur+1
+      rhs = evalint_bin(cur,last,prec+1,ok,depth)
+      if \ok then return 0
+      do
+        select op
+          when '<or>' then lhs = lhs <or> rhs
+          when '<xor>' then lhs = lhs <xor> rhs
+          when '<and>' then lhs = lhs <and> rhs
+          when '<shl>' then do
+            if rhs < 0 | rhs >= 64 then do; ok = 0; return 0; end
+            lhs = lhs <shl> rhs
+          end
+          when '<shr>' then do
+            if rhs < 0 | rhs >= 64 then do; ok = 0; return 0; end
+            lhs = lhs <shr> rhs
+          end
+          when '+' then lhs = lhs + rhs
+          when '-' then lhs = lhs - rhs
+          when '*' then lhs = lhs * rhs
+          when '%' then do
+            if rhs = 0 then do; ok = 0; return 0; end
+            lhs = lhs <idiv> rhs
+          end
+          when '<idiv>' then do
+            if rhs = 0 then do; ok = 0; return 0; end
+            lhs = lhs <idiv> rhs
+          end
+          when '//' then do
+            if rhs = 0 then do; ok = 0; return 0; end
+            lhs = lhs <mod> rhs
+          end
+          when '<mod>' then do
+            if rhs = 0 then do; ok = 0; return 0; end
+            lhs = lhs <mod> rhs
+          end
+          otherwise do; ok = 0; return 0; end
+        end
+      on signal overflow_underflow
+        ok = 0; return 0
+      end
+    end
+    return lhs
+
+  evalintconst: method = .int
+    arg first = .int, last = .int, expose ok = .int, depth = .int
+    ok = 0
+    if depth > 16 | first >= last then return 0
+    cur = first
+    v = evalint_bin(cur,last,1,ok,depth)
+    if \ok | cur <> last then do; ok = 0; return 0; end
+    return v
+
+  /* Shared constants have no runtime initializer. Join quoted pieces
+   * before interpreting the suffix, so byte boundaries can span lines. */
+  sharedvalue: method = .int
+    arg first = .int, declaring = 0
+    u = dereference _unit; ir = dereference _draft
+    name = _binarynames.get(first as .string)
+    if name \== '' then do
+      if declaring then return 0
+      return ir.emit('load','.binary','%out,%c' || name)
+    end
+    last = u.endclause(first)
+    if u.kind(first) == 'number' & first+1 = last then return numbervalue(u.text(first))
+    cok = 0; cval = evalintconst(first,last,cok,0)
+    if cok then return ir.literal('.int',cval as .string)
+    wanted = ''
+    if last > first+2 & u.text(last-2) == 'as' then do
+      wanted = u.text(last-1); last = last-2
+    end
+    if u.kind(first) \== 'string' then return fail('TYPE: expected a constant literal',first)
+    spelling = u.raw(first)
+    if first+1 < last then do
+      parts = .string[]; quote = left(spelling,1)
+      do j = first to last-1
+        part = u.raw(j)
+        if u.kind(j) \== 'string' | left(part,1) \== quote then return fail('TYPE: invalid literal continuation',j)
+        if j < last-1 then do
+          if right(part,1) \== quote then return fail('TYPE: misplaced radix suffix',j)
+          part = left(part,length(part)-1)
+        end
+        if j > first then part = substr(part,2)
+        parts[parts[0]+1] = part
+      end
+      spelling = u.joined(parts,first)
+    end
+    if \account(length(spelling)) then return 0
+    v = stringvalue(spelling,wanted,first)
+    if v = 0 then do
+      if declaring | _error \== '' then return 0
+      return ir.emit('load','.binary','%out,%c' || _binarynames.get(first as .string))
+    end
+    return convert(v,wanted,1)
+
+  hasprop: method = .int
+    arg t = .string
+    u = dereference _unit
+    if right(t,2) == '[]' | simple(t) | t == '.object' | t == '.void' | left(t,10) == 'reference ' then return 0
+    return u.resolve('get',t) > 0 | u.resolve('set',t) > 0
+
+  propplace: method = .int
+    arg receiver = .int, keyval = .int
+    ir = dereference _draft; u = dereference _unit
+    t = dtype(receiver)
+    pget = u.resolve('get',t); pset = u.resolve('set',t)
+    valtype = '.string'
+    if keyval >= 0 & pget > 0 then valtype = u.result(pget)
+    else if pset > 0 & u.argc(pset) >= 2 then valtype = u.ptype(pset,2)
+    else return fail('TYPE: expected method invocation',_pos-1)
+    if receiver > 0 | _propowner[-receiver] \== '' then do
+      rslot = temp(t); call ir.store(rslot,readvalue(receiver))
+    end
+    else rslot = addressslot(receiver)
+    if _error \== '' then return 0
+    p = place(valtype)
+    _propowner[-p] = t; _propslot[-p] = rslot; _propkey[-p] = keyval
+    return p
+
+  dottedprop: method = .int
+    arg receiver = .int, firsttok = .int
+    ir = dereference _draft; u = dereference _unit
+    raw0 = u.raw(firsttok)
+    if raw0 == '.' then do
+      if \(_pos < _stop & left(token(),1) == '.' & u.start(_pos) = u.finish(_pos-1)) then do
+        return propplace(receiver,-1)
+      end
+    end
+    hasconst = 0; conststr = ''; keyval = 0; count = 0
+    cur = firsttok
+    do forever
+      raw = u.raw(cur); low = u.text(cur); k = u.kind(cur)
+      count = count+1
+      segconst = 0; segstr = ''; segval = 0
+      if raw == '.' then do
+        segconst = 1; segstr = ''
+      end
+      else if k == 'number' then do
+        segconst = 1; segstr = substr(raw,2)
+      end
+      else do
+        seglow = substr(low,2); segraw = substr(raw,2)
+        vp = lookup(seglow)
+        if vp <> 0 then segval = convert(vp,'.string')
+        else do
+          lit = u.sharedconstant(seglow)
+          if lit > 0 then segval = convert(sharedvalue(lit),'.string')
+          else do
+            call marktaken(seglow)
+            segconst = 1; segstr = segraw
+          end
+        end
+      end
+      if _error \== '' then return 0
+      if count = 1 then do
+        if segconst then do; hasconst = 1; conststr = segstr; end
+        else keyval = segval
+      end
+      else do
+        if hasconst & segconst then conststr = conststr || '.' || segstr
+        else do
+          if hasconst then do
+            keyval = ir.literal('.string',conststr)
+            hasconst = 0
+          end
+          if segconst then keyval = ir.op('sconcat','.string',keyval,ir.literal('.string','.' || segstr))
+          else do
+            keyval = ir.op('sconcat','.string',keyval,ir.literal('.string','.'))
+            keyval = ir.op('sconcat','.string',keyval,segval)
+          end
+        end
+      end
+      if _pos >= _stop then leave
+      if left(token(),1) \== '.' | u.start(_pos) <> u.finish(_pos-1) then leave
+      if u.kind(_pos) == 'type' & token(1) == '(' then leave
+      cur = _pos; _pos = _pos+1
+    end
+    if hasconst then keyval = ir.literal('.string',conststr)
+    return propplace(receiver,keyval)
+
+  /* A growable one-based array uses element zero only for the count.
+   * Translate declared lower bounds before accessing the physical cell. */
+  indexed: method = .int
+    arg base = .int, index = .int, literalzero = 0
+    ir = dereference _draft
+    t = dtype(base)
+    if right(t,2) \== '[]' then do
+      if hasprop(t) then return propplace(base,readvalue(index))
+      return fail('TYPE: indexing requires an array')
+    end
+    lowerbound = 1; upperbound = 0
+    if base < 0 then do; lowerbound = _origin[-base]; upperbound = _upper[-base]; end
+    owner = operand(base)
+    if literalzero & lowerbound = 1 then return ir.emit('getattrs','.int','%out,' || owner)
+    ix = convert(index,'.int')
+    if lowerbound <> 1 then ix = ir.op('isub','.int',ix,ir.literal('.int',(lowerbound-1) as .string))
+    if upperbound > 0 then call ir.raw('ichkrng','%v' || ix || ',1,' || upperbound)
+    else call ir.raw('minattrs',owner || ',%v' || ix)
+    return place(left(t,length(t)-2),0,owner,'%v' || ix)
+
+  postfix: method = .int
+    arg x = .int
+    u = dereference _unit
+    do while _error == '' & _pos < _stop
+      if take('[') then do
+        zero = token() == '0' & token(1) == ']'
+        index = expression()
+        if take(',') then return fail('PROFILE: multi-dimensional arrays are outside Level B')
+        if \expect(']') then return 0
+        x = indexed(x,index,zero)
+      end
+      else if left(token(),1) == '.' & u.start(_pos) = u.finish(_pos-1) then do
+        tokat = _pos; name = substr(token(),2); kind = u.kind(_pos); _pos = _pos+1
+        if right(dtype(x),2) == '[]' then do
+          if kind == 'number' then x = indexed(x,numbervalue(name),name == '0')
+          else if token() == '(' then do
+            if name == 'append' | name == 'insert' | name == 'remove' | name == 'clear' then do
+              return fail('PROFILE: mutating array methods are outside Level B',tokat)
+            end
+            x = invoke(name,dtype(x),x,1)
+          end
+          else do
+            if name == '' then return fail('NAME: missing array subscript',tokat)
+            subscript = lookup(name)
+            if subscript = 0 then return fail('NAME: unknown array subscript' name,tokat)
+            x = indexed(x,subscript)
+          end
+        end
+        else if kind \== 'number' & name \== '' & token() == '(' then do
+          x = invoke(name,dtype(x),x,1)
+        end
+        else if hasprop(dtype(x)) then do
+          x = dottedprop(x,tokat)
+        end
+        else return fail('TYPE: expected method invocation',tokat)
+      end
+      else leave
+    end
+    return x
+
+  typename: method = .int
+    arg t = .string
+    u = dereference _unit
+    rawt = t
+    t = u.actualtype(t)
+    if token() == '[' then do
+      _pos = _pos+1; call take('*')
+      if \expect(']') then return 0
+      return initial(t || '[]')
+    end
+    name = '*'
+    if left(token(),1) == '.' & token(1) == '(' then do; name = substr(token(),2); _pos = _pos+1; end
+    if token() == '(' then do
+      if simple(t) | t == '.object' then do
+        _pos = _pos+1
+        if take(')') then return initial(t)
+        x = expression(1,t)
+        if \expect(')') then return 0
+        return convert(x,t,1)
+      end
+      if name == '*' & \u.known(t) & pos('..',substr(rawt,2)) > 0 then do
+        if u.resolve(substr(rawt,2)) > 0 then return invoke(substr(rawt,2),'',0,1)
+      end
+      return invoke(name,t,0,1)
+    end
+    return initial(t)
+
+  variadicarg: method = .int
+    arg writing = 0
+    ir = dereference _draft; u = dereference _unit
+    stop = ')'
+    if take('[') then stop = ']'
+    else if \expect('(') then return 0
+    n = u.argc(_proc)
+    count = .int
+    shift = n + (_role == 'method')
+    if u.vararg(_proc) then do
+      count = ir.emit('icopy','.int','%out,a0')
+      if shift > 0 then count = ir.op('isub','.int',count,ir.literal('.int',shift as .string))
+    end
+    else count = ir.literal('.int','0')
+    if take(stop) then return count
+    if token() == '0' & token(1) == stop then do; _pos = _pos+2; return count; end
+    index = convert(expression(),'.int')
+    if take(',') then do
+      mode = token(); _pos = _pos+1
+      if left(mode,1) == '"' | left(mode,1) == "'" then mode = substr(mode,2)
+      probe = lower(left(mode,1))
+      if probe \== 'e' & probe \== 'o' then return fail('ARG: expected E or O probe',_pos-1)
+      if \expect(')') then return 0
+      ok = ir.op('igte','.boolean',count,index)
+      if probe == 'o' then return ir.op('not','.boolean',ok)
+      return ok
+    end
+    if \expect(stop) then return 0
+    if \u.vararg(_proc) then return fail('ARG: variadic arguments required')
+    t = u.ptype(_proc,n+1); s = temp(t)
+    call ir.raw('ichkrng','%v' || index || ',1,%v' || count)
+    call ir.raw('linkarg','%s' || s || ',%v' || index || ',' || shift)
+    /* A value tail owns a writable private ABI cell. An exposed tail
+     * borrows the caller's cell. Keep the link through a write in either
+     * case, but snapshot value reads before evaluating later arguments. */
+    if writing | u.exposed(_proc,n+1) then do
+      _borrowed = _borrowed+1; _borrow[_borrowed] = s
+      return place(t,s)
+    end
+    result = ir.emit(transport(t),t,'%out,%s' || s)
+    call ir.raw('unlink','%s' || s)
+    return result
+
+  primary: method = .int
+    arg wanted = ''
+    ir = dereference _draft; u = dereference _unit
+    if _pos >= _stop then return fail('SYNTAX: expression expected')
+    /* A nested DO arm must write the same result used after SELECT. */
+    t = .string; x = .int
+    at = _pos; op = token(); kind = u.kind(at); _pos = _pos+1
+    select
+      when op == '(' then do
+        x = expression(1,wanted)
+        if \expect(')') then return 0
+      end
+      when op == 'do' then x = blockexpression(wanted)
+      when op == 'arg' & (token() == '(' | token() == '[') then x = variadicarg()
+      when op == '+' | op == '-' | op == '\' | op == '<not>' then do
+        if op == '-' & token() == '9223372036854775808' then do
+          _pos = _pos+1
+          return numbervalue('-9223372036854775808')
+        end
+        v = expression(11+_classic,wanted)
+        if _error \== '' then return 0
+        if op == '\' then return ir.op('not','.boolean',convert(v,'.boolean'))
+        if op == '<not>' then return ir.op('inot','.int',convert(v,'.int'))
+        if op == '+' then return readvalue(v)
+        return combine('-',initial(dtype(v)),readvalue(v))
+      end
+      when op == 'reference' then do
+        if left(token(),1) == '.' then do
+          t = token(); _pos = _pos+1
+          if take('[') then do; call take('*'); call expect(']'); t = t || '[]'; end
+          return initial('reference ' || u.actualtype(t))
+        end
+        v = expression(13)
+        if v >= 0 then return fail('TYPE: reference requires storage',at)
+        if _propowner[-v] \== '' then return fail('TYPE: reference requires storage',at)
+        if left(dtype(v),10) == 'reference ' then return fail('TYPE: nested references are invalid',at)
+        x = ir.emit('refmake','reference ' || dtype(v),'%out,' || operand(v))
+      end
+      when op == 'snapshot' then do
+        v = expression(13); t = dtype(v)
+        if left(t,10) \== 'reference ' then return fail('TYPE: snapshot requires a reference',at)
+        x = ir.op('refcopy',substr(t,11),readvalue(v))
+      end
+      when op == '<blen>' | op == '<refvalid>' | op == '<typeof>' | op == 'initialized' | op == 'typeof' then do
+        if \expect('(') then return 0
+        v = expression()
+        if \expect(')') then return 0
+        select
+          when op == '<blen>' then do
+            if dtype(v) \== '.binary' then return fail('TYPE: <blen> requires binary',at)
+            x = binaryread('blen','.int',v)
+          end
+          when op == '<refvalid>' then do
+            if left(dtype(v),10) \== 'reference ' then return fail('TYPE: <refvalid> requires a reference',at)
+            x = ir.op('refvalid','.boolean',readvalue(v))
+          end
+          when op == 'initialized' then x = ir.op('isinit','.boolean',readvalue(v))
+          otherwise x = ir.op('typeof','.string',readvalue(v))
+        end
+      end
+      when left(op,9) == '<sizeof..' then do
+        field = substr(op,10,length(op)-10)
+        select
+          when field == 'i8' | field == 'u8' then return numbervalue('1')
+          when field == 'i16' | field == 'u16' then return numbervalue('2')
+          when field == 'i32' | field == 'u32' | field == 'f32' then return numbervalue('4')
+          when field == 'int' | field == 'i64' | field == 'float' | field == 'f64' then return numbervalue('8')
+          otherwise return fail('TYPE: unknown fixed-width field',at)
+        end
+      end
+      when op == '<compare..binary>' then do
+        if \expect('(') then return 0
+        memory = expression(1,'.binary')
+        if \expect(',') then return 0
+        offset = convert(expression(1,'.int'),'.int')
+        if \expect(',') then return 0
+        needle = expression(1,'.binary')
+        if \expect(')') then return 0
+        if dtype(memory) \== '.binary' | dtype(needle) \== '.binary' then return fail('TYPE: binary comparison requires binary operands',at)
+        /* BCMPB consumes and overwrites the byte offset. Never lend it
+         * the caller's index or an aliased cell. */
+        cmp = temp('.int')
+        call ir.store(cmp,offset)
+        call ir.raw('bcmpb','%s' || cmp || ',' || operand(memory) || ',' || operand(needle))
+        x = ir.read(cmp)
+      end
+      when left(op,5) == '<at..' | left(op,9) == '<packed..' then x = binaryaccess(op,0)
+      when kind == 'string' then x = stringvalue(u.raw(at),wanted)
+      when kind == 'number' then x = numbervalue(op,wanted)
+      when kind == 'type' then x = typename(op)
+      when kind == 'presence' then do
+        ordinal = _formal.get(substr(op,2))
+        if ordinal == '' then return fail('ARG: unknown presence query' op,at)
+        x = ir.present(ordinal as .int)
+      end
+      when kind == 'id' then do
+        if token() == '(' & u.start(_pos) = u.finish(at) then x = invoke(op)
+        else do
+          x = lookup(op)
+          if x = 0 then do
+            literal = u.sharedconstant(op)
+            if literal > 0 then return sharedvalue(literal)
+          end
+          if x = 0 & _assignlhs \== '' & op == _assignlhs then do
+            x = localcell(op,'.string')
+            call ir.store(_cell[-x],ir.literal('.string',''))
+          end
+          if x = 0 then do
+            if token() == '[' | (left(token(),1) == '.' & u.start(_pos) = u.finish(at)) then do
+              return fail('NAME: unknown variable' op,at)
+            end
+            call marktaken(op)
+            return ir.literal('.string',u.raw(at))
+          end
+        end
+      end
+      otherwise return fail('SYNTAX: expected expression, found' op,at)
+    end
+    if _error \== '' then return 0
+    return postfix(x)
+
+  /* Indexed storage can hold an expanding arena. Reading its length or a
+   * field must not copy the arena. All operand expressions have finished
+   * before the link opens. For checked reads inside a local handler region
+   * keep the value path, so a taken branch never skips link retirement. */
+  binaryread: method = .int
+    arg code = .string, t = .string, x = .int, index = 0
+    ir = dereference _draft
+    if x < 0 & (_signals = 0 | code == 'blen') then do
+      if _key[-x] \== '' then do
+        before = _borrowed
+        args = '%out,' || operand(x)
+        if index > 0 then args = args || ',%v' || index
+        result = ir.emit(code,t,args)
+        call retire(before)
+        return result
+      end
+    end
+    return ir.op(code,t,readvalue(x),index)
+
+  /* The binary operations carry an explicit index unit. Packed accesses
+   * count host items while AT fields always count bytes. */
+  binaryaccess: method = .int
+    arg op = .string, writing = 0
+    ir = dereference _draft
+    if \expect('(') then return 0
+    index = convert(expression(),'.int')
+    count = 0
+    if take(',') then count = convert(expression(),'.int')
+    if \expect(')') then return 0
+    if _pos >= _stop then return fail('SYNTAX: expected a binary operand')
+    x = expression(14)
+    if _error \== '' then return 0
+    if dtype(x) \== '.binary' then return fail('TYPE: binary access requires a binary value')
+    t = '.int'; code = ''; suffix = ''; pre = 'b'
+    if left(op,9) == '<packed..' then do
+      pre = 'p'
+      if op == '<packed..int>' then suffix = 'i'
+      else if op == '<packed..float>' then do; t = '.float'; suffix = 'f'; end
+      else return fail('TYPE: unknown packed field type')
+    end
+    else do
+      suffix = substr(op,6,length(op)-6)
+      if suffix == 'int' then suffix = 'i64'
+      if suffix == 'float' then suffix = 'f64'
+      select
+        when suffix == 'binary' then do
+          t = '.binary'; code = 'bslice'
+          if writing then code = 'bupdate'
+          if (count = 0) = (writing = 0) then return fail('TYPE: binary slice reads require a length and writes omit it')
+        end
+        when suffix == 'string' then do; t = '.string'; suffix = 's'; end
+        when suffix == 'f32' | suffix == 'f64' then t = '.float'
+        when suffix == 'u8' | suffix == 'u16' | suffix == 'u32' | suffix == 'i8' | suffix == 'i16' | suffix == 'i32' | suffix == 'i64' then nop
+        otherwise return fail('TYPE: unknown encoded field type')
+      end
+    end
+    if count <> 0 then do
+      if writing | (t \== '.binary' & t \== '.string') then return fail('TYPE: length requires a binary or string read')
+      /* The counted RXCV representation carries a byte count. Check the
+       * span before BSLICE can overwrite a coalesced register. */
+      base = readvalue(x)
+      call ir.raw('bcheckrange','%v' || base || ',%v' || index || ',%v' || count)
+      slice = ir.op('bslice','.binary',base,index,count)
+      return convert(slice,t,1)
+    end
+    if writing then do
+      if x >= 0 then return fail('TYPE: binary write requires storage')
+      if \expect('=') then return 0
+      v = convert(expression(1,t),t)
+      if _error \== '' then return 0
+      if code == '' then code = pre || 'set' || suffix
+      call ir.raw(code,operand(x) || ',%v' || index || ',%v' || v)
+      return 0
+    end
+    if code == '' then code = pre || 'get' || suffix
+    return binaryread(code,t,x,index)
+
+  /* Inline assembly keeps symbolic places until physical register
+   * selection. The adapter validates the final shape on the ISA catalogue. */
+  assembly: method = .void
+    ir = dereference _draft
+    if take('do') then do
+      call separators()
+      do while _error == '' & _pos < _stop & \take('end')
+        if \account() then return
+        bsave = _borrowed
+        call assembly_one()
+        if _error == '' & ir.alive() then call retire(bsave)
+        call separators()
+      end
+      return
+    end
+    call assembly_one()
+    return
+
+  assembly_one: method = .void
+    ir = dereference _draft; u = dereference _unit
+    part = .string
+    at = _pos; name = token(); _pos = _pos+1; parts = .string[]
+    if name == '' | name == 'swap' | name == 'settp' then do; call fail('ASSEMBLER: unknown or retired mnemonic' name,_pos-1); return; end
+    do while \boundary() & _error == ''
+      if \account() then return
+      op = token(); kind = u.kind(_pos)
+      select
+        when kind == 'string' then do
+          spelling = u.raw(_pos); _pos = _pos+1
+          text = .string
+          radix = literalparts(spelling,text)
+          if _error \== '' then return
+          if radix then part = u.quotedbytes(x2bin(text))
+          else part = u.quoted(text)
+        end
+        when kind == 'number' then do; part = op; _pos = _pos+1; end
+        when op == '-' then do; part = '-' || token(1); _pos = _pos+2; end
+        when kind == 'id' then do
+          constanttext = _named.get(op)
+          literal = u.sharedconstant(op)
+          if literal > 0 then do
+            if u.kind(literal) == 'number' & literal+1 = u.endclause(literal) then constanttext = u.text(literal)
+            else do
+              cok = 0; cval = evalintconst(literal,u.endclause(literal),cok,0)
+              if cok then constanttext = cval as .string
+            end
+          end
+          _pos = _pos+1
+          if token() == '(' & token(1) == ')' then do
+            procid = u.resolve(op)
+            if procid = 0 then do; call fail('ASSEMBLER: unknown procedure' op,_pos-1); return; end
+            _pos = _pos+2
+            part = u.symbol(procid) || '()'
+          end
+          else if constanttext \== '' & constanttext \== '#' then part = constanttext
+          else if literal > 0 then do
+            ignored = sharedvalue(literal,1)
+            symbol = _binarynames.get(literal as .string)
+            if symbol == '' then do; call fail('ASSEMBLER: expected a binary or integer constant',_pos-1); return; end
+            part = '%c' || symbol
+          end
+          else do
+            x = lookup(op)
+            if x = 0 then do; call fail('ASSEMBLER: unknown variable' op,_pos-1); return; end
+            /* An indexed output must alias its cell through the instruction.
+             * Statement cleanup retires every borrowed operand together. */
+            if token() == '[' | left(token(),1) == '.' then x = postfix(x)
+            if _error \== '' then return
+            if x < 0 then do
+              if _cell[-x] > 0 then part = '%r' || _cell[-x]
+              else if _key[-x] == '' & left(_base[-x],2) == '%s' then part = '%r' || substr(_base[-x],3)
+              else part = operand(x)
+            end
+            else part = operand(x)
+          end
+        end
+        otherwise do; call fail('ASSEMBLER: invalid operand'); return; end
+      end
+      if parts[0] > 0 then part = ',' || part
+      parts[parts[0]+1] = part
+      if \take(',') then leave
+      if boundary() then do; call fail('ASSEMBLER: missing operand'); return; end
+    end
+    call ir.assembly(name,u.joined(parts,at))
+    if ir.error() \== '' then call fail(ir.error(),at)
+    return
+
+  bound: method = .int
+    sign = 1
+    if take('-') then sign = -1
+    digits = token()
+    if digits == '' | verify(digits,'0123456789') > 0 | length(digits) > 18 then return fail('TYPE: expected integral array bound')
+    _pos = _pos+1
+    return sign * (digits as .int)
+
+  assignment: method = .void
+    arg name = .string, constantdef = 0
+    ir = dereference _draft; u = dereference _unit
+    t = .string
+    at = _pos; _pos = _pos+1
+    dest = lookup(name)
+    literal = u.sharedconstant(name)
+    if literal > 0 then do
+      if \constantdef | literal <> at+2 then do; call fail('TYPE: cannot assign to constant' name,at); return; end
+      ignored = sharedvalue(literal,1)
+      _pos = u.endclause(literal)
+      return
+    end
+    if _named.get(name) \== '' then do; call fail('TYPE: cannot assign to constant' name,at); return; end
+    if dest = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,at); return; end
+    issimplelhs = (token() == '=' & \constantdef)
+    if token() \== '=' then do
+      if dest = 0 & \constantdef then do
+        subpos = _pos; eqpos = 0
+        if token() == '[' then do
+          closepos = u.match(_pos)
+          if closepos > _pos & u.text(closepos+1) == '=' then eqpos = closepos+1
+        end
+        else if left(token(),1) == '.' & u.start(_pos) = u.finish(at) & token(1) == '=' then do
+          if substr(token(),2) \== '0' then eqpos = _pos+1
+        end
+        if eqpos > 0 then do
+          _pos = eqpos+1
+          if token() \== 'dereference' & \(u.kind(_pos) == 'type' & token(1) == '[') then do
+            v = expression(1,'')
+            if _error \== '' then return
+            if v = 0 then do; call fail('TYPE: void value in assignment',at); return; end
+            vt = dtype(v)
+            if right(vt,2) == '[]' | left(vt,10) == 'reference ' then do
+              call fail('TYPE: invalid implicit array element type ' || vt,at); return
+            end
+            endpos = _pos
+            dest = localcell(name,vt || '[]')
+            call ir.raw('null',operand(dest))
+            _pos = subpos
+            dest = postfix(dest)
+            if _error \== '' then return
+            if dest >= 0 then do; call fail('OUT_OF_RANGE: array cardinality is read-only',at); return; end
+            _pos = endpos
+            call assign(dest,v)
+            return
+          end
+          _pos = subpos
+        end
+      end
+      if dest = 0 then do; call fail('NAME: unknown variable' name,at); return; end
+      dest = postfix(dest)
+      if dest >= 0 then do; call fail('OUT_OF_RANGE: array cardinality is read-only',at); return; end
+    end
+    if \expect('=') then return
+    want = ''
+    if dest < 0 then want = dtype(dest)
+    if take('dereference') then do
+      if u.globalid(_proc,name) >= 0 | _formal.get(name) \== '' then do; call fail('TYPE: dereference requires a plain local',at); return; end
+      if dest < 0 then if _cell[-dest] = 0 then do; call fail('TYPE: invalid dereference destination',at); return; end
+      ref = expression(); t = dtype(ref)
+      if left(t,10) \== 'reference ' then do; call fail('TYPE: dereference requires a reference',at); return; end
+      if dest = 0 then dest = localcell(name,substr(t,11))
+      if dtype(dest) \== substr(t,11) then do; call fail('TYPE: invalid dereference type',at); return; end
+      s = _cell[-dest]
+      call ir.raw('reflink','%s' || s || ',' || operand(ref))
+      _links = _links+1; _link[_links] = s
+      _alllinks = _alllinks+1; _alllink[_alllinks] = s
+      return
+    end
+    if _pos < _stop then if u.kind(_pos) == 'type' & token(1) == '[' then do
+      t = u.actualtype(token()) || '[]'; _pos = _pos+2
+      if \u.known(t) then do; call fail('TYPE: unknown array type' t,at); return; end
+      low = 1; high = 0
+      if token() \== ']' & \take('*') then do
+        n = bound()
+        if _error \== '' then return
+        if take('to') then do
+          low = n
+          if \take('*') then do
+            high = bound()-low+1
+            if _error \== '' then return
+            if high < 1 then do; call fail('TYPE: invalid array bounds'); return; end
+          end
+        end
+        else do
+          if n < 1 then do; call fail('TYPE: expected a positive array extent',at); return; end
+          high = n
+        end
+      end
+      if take(',') then do; call fail('PROFILE: multi-dimensional arrays are outside Level B',at); return; end
+      if \expect(']') then return
+      if dest = 0 then do
+        dest = localcell(name,t)
+        /* A fresh array has no elements, including on a second activation.
+         * Never reset an exposed array or an existing caller binding. */
+        call ir.raw('null',operand(dest))
+      end
+      if t \== dtype(dest) then do; call fail('TYPE: incompatible array declaration',at); return; end
+      _origin[-dest] = low; _upper[-dest] = high
+      if high > 0 then call ir.raw('minattrs',operand(dest) || ',' || high)
+      return
+    end
+    if constantdef then do
+      if dest <> 0 then do; call fail('NAME: duplicate constant' name,at); return; end
+      if u.kind(_pos) == 'number' & token(1) == ';' then call _named.set(name,token())
+      else do
+        cok = 0; cval = evalintconst(_pos,u.endclause(_pos),cok,0)
+        if cok then call _named.set(name,cval as .string)
+        else call _named.set(name,'#')
+      end
+    end
+    prevlhs = _assignlhs
+    if issimplelhs & dest = 0 then _assignlhs = name
+    v = expression(1,want)
+    _assignlhs = prevlhs
+    if _error \== '' then return
+    if v = 0 then do; call fail('TYPE: void value in assignment',at); return; end
+    if dest = 0 then dest = lookup(name)
+    if dest = 0 then dest = localcell(name,dtype(v))
+    else if dtype(dest) == '' then do
+      call u.registerglobal(name,dtype(v))
+      _type[-dest] = dtype(v)
+    end
+    call assign(dest,v)
+    return
+
+  conditional: method = .void
+    ir = dereference _draft
+    test = convert(expression(),'.boolean')
+    call separators()
+    if \expect('then') then return
+    call separators()
+    if _error \== '' then return
+    yes = ir.label(); no = ir.label(); done = ir.label()
+    call ir.branch(test,yes,no); call ir.mark(yes)
+    call statement()
+    call separators()
+    if _error \== '' then return
+    emitjoin = ir.alive()
+    if emitjoin then call ir.jump(done)
+    call ir.mark(no)
+    if take('else') then do; call separators(); call statement(); end
+    if _error \== '' then return
+    if emitjoin then do
+      if ir.alive() then call ir.jump(done)
+      call ir.mark(done)
+    end
+    return
+
+  whentopxor: method = .int
+    u = dereference _unit
+    k = _pos; pdepth = 0; limit = min(_stop,u.endclause(_pos))
+    tk = .string
+    do while k < limit
+      if \account() then return 1
+      tk = u.text(k)
+      if pdepth = 0 then do
+        if tk == ',' | tk == 'then' | tk == ';' then return 0
+        if tk == '&&' then return 1
+      end
+      if tk == '(' | tk == '[' | tk == 'do' then pdepth = pdepth+1
+      else if (tk == ')' | tk == ']' | tk == 'end') & pdepth > 0 then pdepth = pdepth-1
+      k = k+1
+    end
+    return 0
+
+  selection: method = .void
+    ir = dereference _draft
+    target = 0; test = .int; splitor = .int; nextitem = .int
+    if \boundary() then target = readvalue(expression())
+    call separators()
+    done = ir.label(); found = 0
+    do while take('when') & _error == ''
+      found = 1; yes = ir.label(); no = ir.label()
+      splitor = 0
+      if target = 0 & ir.optimising() then splitor = \whentopxor()
+      do forever
+        if splitor then test = readvalue(expression(2))
+        else test = readvalue(expression())
+        if target > 0 then test = comparison('=',target,test)
+        test = convert(test,'.boolean')
+        if _error \== '' then return
+        nextitem = 0
+        if take(',') then do
+          nextitem = 1
+          if target = 0 & ir.optimising() then splitor = \whentopxor()
+        end
+        else if splitor & take('|') then nextitem = 1
+        if \nextitem then leave
+        alt = ir.label(); call ir.branch(test,yes,alt); call ir.mark(alt)
+      end
+      call separators()
+      if \expect('then') then return
+      call separators()
+      call ir.branch(test,yes,no); call ir.mark(yes)
+      call statement(); call separators()
+      if ir.alive() then call ir.jump(done)
+      call ir.mark(no)
+    end
+    if found = 0 then do; call fail('SELECT: expected WHEN'); return; end
+    if take('otherwise') then call statements()
+    if \expect('end') then return
+    if ir.alive() then call ir.jump(done)
+    call ir.mark(done)
+    return
+
+  cleanup: method = .void
+    arg links = .int, handlers = .int
+    ir = dereference _draft
+    i = .int
+    do i = _links to links+1 by -1
+      call ir.raw('unlink','%s' || _link[i])
+    end
+    do i = _signals to handlers+1 by -1
+      call ir.raw('sigpop','"' || _mask[i] || '"')
+    end
+    return
+
+  transfer: method = .void
+    arg command = .string
+    ir = dereference _draft
+    if command == 'leave' & token() == 'with' then do
+      _pos = _pos+1
+      if _yield = 0 then do; call fail('LEAVE WITH outside a DO expression'); return; end
+      value = readvalue(expression())
+      if _error \== '' then return
+      if _yields[_yield] = 0 then _yields[_yield] = temp(dtype(value))
+      s = _yields[_yield]
+      call ir.store(s,convert(value,ir.slottype(s)))
+      call cleanup(_cross[_yield],_protectyield[_yield])
+      call ir.jump(_merge[_yield])
+      return
+    end
+    name = ''
+    if \boundary() then do; name = token(); _pos = _pos+1; end
+    n = _loop
+    if name \== '' then do while n > 0
+      if _control[n] == name then leave
+      n = n-1
+    end
+    if n < 1 then do; call fail('LOOP: no matching loop for' command name); return; end
+    call cleanup(_scope[n],_protect[n])
+    if command == 'leave' then call ir.jump(_after[n])
+    else call ir.jump(_repeat[n])
+    return
+
+  blockexpression: method = .int
+    arg wanted = .string
+    ir = dereference _draft
+    _yield = _yield+1
+    _merge[_yield] = ir.label()
+    _cross[_yield] = _links; _protectyield[_yield] = _signals
+    _yields[_yield] = 0
+    if wanted \== '' then _yields[_yield] = temp(wanted)
+    call enterscope()
+    call statements()
+    if \expect('end') then return 0
+    if _yields[_yield] = 0 | ir.alive() then return fail('DO: block expression requires LEAVE WITH on each path')
+    call ir.mark(_merge[_yield])
+    value = ir.read(_yields[_yield])
+    _links = _cross[_yield]; _yield = _yield-1
+    call exitscope()
+    return value
+
+  constintstep: method = .int
+    arg expose steptext = .string
+    u = dereference _unit
+    sign = .string; next = .string; raw = .string; digits = .string; limit = .string
+    tok = .int
+    sign = ''; tok = _pos
+    if token() == '+' | token() == '-' then do
+      sign = token(); tok = _pos+1
+    end
+    if tok >= _stop then return 0
+    if u.kind(tok) \== 'number' then return 0
+    next = token(tok+1-_pos)
+    if next \== ';' & next \== '' & next \== 'else' & next \== 'while' & next \== 'until' then return 0
+    raw = u.text(tok)
+    if right(raw,1) == 'd' | pos('.',raw) > 0 | pos('e',raw) > 0 then return 0
+    if left(raw,2) == '0x' then do
+      if sign \== '' then return 0
+      raw = substr(raw,3)
+      if length(raw) > 16 | raw == '' then return fail('TYPE: invalid hexadecimal integer',tok)
+      if length(raw) = 16 then raw = x2d(raw,16)
+      else raw = x2d(raw)
+    end
+    digits = strip(raw,'L','0')
+    if digits == '' then digits = '0'
+    limit = '9223372036854775807'
+    if sign == '-' then limit = '9223372036854775808'
+    if length(digits) > 19 | (length(digits) = 19 & digits >> limit) then return fail('TYPE: integer outside signed 64-bit range',tok)
+    if sign == '-' & digits \== '0' then digits = '-' || digits
+    steptext = digits
+    _pos = tok+1
+    return 1
+
+  /* Count and step are evaluated once at entry. ITERATE reaches the
+   * increment or UNTIL test, while LEAVE bypasses both. */
+  repetition: method = .void
+    arg start = .int, command = .string
+    ir = dereference _draft
+    if take('parallel') then do; call fail('PROFILE: DO PARALLEL is outside Level B',start); return; end
+    if boundary() & command == 'do' then do; call group(start); return; end
+    name = ''; control = 0; bound = 0; step = 0; forrem = 0; varying = 0; down = 0; steptext = '1'; test = .int
+    if token(1) == '=' then do
+      name = token(); _pos = _pos+2
+      if lookup(name) = 0 & _taken.get(name) \== '' then do; call fail('TYPE: cannot assign to taken constant' name,start); return; end
+      control = lookup(name)
+      if control = 0 then control = localcell(name,'.int')
+      call assign(control,expression())
+      seento = 0; seenby = 0; seenfor = 0
+      do while _error == ''
+        if \seento & take('to') then do; seento = 1; bound = convert(expression(),'.int'); end
+        else if \seenby & take('by') then do
+          seenby = 1
+          if constintstep(steptext) then down = (left(steptext,1) == '-')
+          else if _error == '' then do
+            step = convert(expression(),'.int')
+            varying = 1
+          end
+        end
+        else if \seenfor & take('for') then do
+          seenfor = 1
+          forval = convert(expression(),'.int')
+          if _error \== '' then return
+          forrem = place('.int',temp('.int'))
+          call assign(forrem,forval)
+        end
+        else leave
+      end
+    end
+    else if take('for') then do
+      forval = convert(expression(),'.int')
+      if _error \== '' then return
+      forrem = place('.int',temp('.int'))
+      call assign(forrem,forval)
+    end
+    else if token() \== 'while' & token() \== 'until' & token() \== 'forever' then do
+      bound = convert(expression(),'.int')
+      control = place('.int',temp('.int'))
+      call assign(control,ir.literal('.int','1'))
+    end
+    else call take('forever')
+    if _error \== '' then return
+    first = ir.label(); body = ir.label(); advance = ir.label(); done = ir.label()
+    call ir.jump(first); call ir.mark(first)
+    if forrem <> 0 then do
+      fortest = ir.op('igt','.boolean',readvalue(forrem),ir.literal('.int','0'))
+      if bound > 0 | token() == 'while' then do
+        afterfor = ir.label(); call ir.branch(fortest,afterfor,done); call ir.mark(afterfor)
+      end
+      else call ir.branch(fortest,body,done)
+    end
+    if bound > 0 then do
+      current = readvalue(control)
+      if varying then do
+        sign = ir.op('ilt','.boolean',step,ir.literal('.int','0'))
+        ascending = ir.op('ilte','.boolean',current,bound)
+        descending = ir.op('igte','.boolean',current,bound)
+        test = ir.op('or','.boolean',ir.op('and','.boolean',sign,descending),ir.op('and','.boolean',ir.op('not','.boolean',sign),ascending))
+      end
+      else if down then test = ir.op('igte','.boolean',current,bound)
+      else test = ir.op('ilte','.boolean',current,bound)
+      if token() == 'while' then do
+        more = ir.label(); call ir.branch(test,more,done); call ir.mark(more)
+      end
+      else call ir.branch(test,body,done)
+    end
+    if take('while') then do
+      test = convert(expression(),'.boolean')
+      if _error \== '' then return
+      call ir.branch(test,body,done)
+    end
+    else if bound = 0 & forrem = 0 then call ir.jump(body)
+    untilat = 0
+    if take('until') then do
+      untilat = _pos
+      u = dereference _unit
+      _pos = u.endclause(_pos)
+    end
+    if \boundary() then do; call fail('DO: unexpected loop option' token()); return; end
+    _loop = _loop+1; _control[_loop] = name
+    _repeat[_loop] = advance; _after[_loop] = done
+    _scope[_loop] = _links; _protect[_loop] = _signals
+    call ir.mark(body); call enterscope()
+    call statements()
+    if \expect('end') then return
+    if name \== '' then call take(name)
+    if ir.alive() then do; call cleanup(_scope[_loop],_signals); call ir.jump(advance); end
+    _links = _scope[_loop]; _loop = _loop-1
+    call ir.mark(advance)
+    if untilat > 0 then do
+      save = _pos; _pos = untilat
+      test = convert(expression(),'.boolean'); _pos = save
+      if _error \== '' then return
+      incblock = ir.label(); call ir.branch(test,done,incblock); call ir.mark(incblock)
+    end
+    if forrem <> 0 then call assign(forrem,ir.op('isub','.int',readvalue(forrem),ir.literal('.int','1')))
+    if control <> 0 then do
+      if step = 0 then step = ir.literal('.int',steptext)
+      call assign(control,ir.op('iadd','.int',readvalue(control),step))
+    end
+    call ir.jump(first); call ir.mark(done)
+    call exitscope()
+    return
+
+  /* Index each ON SIGNAL once, before emitting the protected clauses.
+   * Nested handlers attach only to their own DO. This avoids rescanning
+   * every enclosing group for each nested statement. */
+  handlers: method = .void
+    u = dereference _unit
+    stack = .int[]; depth = 0; n = u.count()
+    if n < 1 then return
+    _handler[n] = 0; _nextarm[n] = 0; _lastarm[n] = 0
+    i = _pos
+    do while i < _stop
+      if \account() then return
+      op = u.text(i)
+      if op == 'do' | op == 'loop' | op == 'select' then do
+        depth = depth+1; stack[depth] = i
+      end
+      else if op == 'end' & depth > 0 then depth = depth-1
+      else if op == 'on' & depth > 0 then do
+        if u.text(i+1) == 'signal' then do
+          entry = stack[depth]
+          if _lastarm[entry] = 0 then _handler[entry] = i
+          else _nextarm[_lastarm[entry]] = i
+          _lastarm[entry] = i
+        end
+      end
+      i = i+1
+    end
+    return
+
+  signalidentity: method = .string
+    arg name = .string
+    name = upper(name)
+    if name == 'SYNTAX' then return 'CLASSIC_SYNTAX'
+    return name
+
+  savehandler: method = .void
+    arg arm = .int, signalname = .string
+    ir = dereference _draft
+    if llrxi1capsule..signal_code(signalname) < 2 then do; call fail('SIGNAL: invalid handler' signalname,arm); return; end
+    _signals = _signals+1; _mask[_signals] = signalname; _arm[_signals] = arm
+    call ir.raw('sigpush','"' || signalname || '"')
+    return
+
+  group: method = .void
+    arg start = .int
+    ir = dereference _draft; u = dereference _unit
+    k = .int; slot = .int; m = .int; j = .int; keep = .int
+    saved = _signals; base = _links; all_start = _alllinks; arm = _handler[start]; done = 0
+    if arm > 0 then done = ir.label()
+    do while arm > 0 & _error == ''
+      _mark[arm] = ir.label()
+      stop = u.endclause(arm); first = arm+2; slot = 0
+      if stop >= first+2 then if u.text(stop-2) == 'as' then do
+        slot = temp('.signal'); stop = stop-2
+      end
+      _signalvar[arm] = slot
+      if first = stop then do k = 2 to 31
+        call savehandler(arm,llrxi1capsule..signal_name(k))
+      end
+      else do k = first to stop-1
+        if u.text(k) \== ',' then call savehandler(arm,signalidentity(u.text(k)))
+      end
+      arm = _nextarm[arm]
+    end
+    /* A handler captures a stack marker. Save the complete set before
+     * installing any handler so delivery keeps every save for this group.
+     * Install in reverse source order so named arms outrank a fallback. */
+    do k = _signals to saved+1 by -1
+      arm = _arm[k]; slot = _signalvar[arm]
+      head = '%b' || _mark[arm]
+      tag = ',"' || _mask[k] || '"'
+      if slot > 0 then call ir.raw('sigcatch',head || ',%s' || slot || tag)
+      else call ir.raw('sigbr',head || tag)
+    end
+    call enterscope()
+    call statements()
+    if _error \== '' then return
+    body_links = _links; all_end = _alllinks
+    if ir.alive() then do
+      call cleanup(base,saved)
+      if done > 0 then call ir.jump(done)
+    end
+    active = _signals; _signals = saved
+    arm = _handler[start]
+    do while arm <> 0 & _error == ''
+      if _pos <> arm then do; call fail('SIGNAL: malformed handler'); return; end
+      call ir.mark(_mark[arm])
+      _links = body_links; _signals = active
+      call cleanup(body_links,saved)
+      _signals = saved
+      do m = all_end to all_start+1 by -1
+        keep = 0
+        do j = base+1 to body_links
+          if _link[j] = _alllink[m] then do; keep = 1; leave; end
+        end
+        if \keep then call ir.raw('unlink','%s' || _alllink[m])
+      end
+      call enterscope()
+      if _signalvar[arm] > 0 then do
+        name = u.text(u.endclause(arm)-1)
+        x = localcell(name,'.signal')
+        call ir.store(_cell[-x],ir.read(_signalvar[arm]))
+      end
+      _pos = u.endclause(arm)
+      call statements()
+      if ir.alive() then do; call cleanup(base,saved); call ir.jump(done); end
+      call exitscope()
+      arm = _nextarm[arm]
+    end
+    _links = base
+    call exitscope()
+    call expect('end')
+    if done > 0 then call ir.mark(done)
+    return
+
+  raisesignal: method = .void
+    ir = dereference _draft; u = dereference _unit
+    if take('on') then do
+      first = _pos
+      do while \boundary() & token() \== 'call'; _pos = _pos+1; end
+      last = _pos-1
+      if \expect('call') then return
+      proc = u.resolve(token()); _pos = _pos+1
+      if proc = 0 then do; call fail('SIGNAL: missing handler procedure'); return; end
+      do j = first to last
+        if u.text(j) \== ',' then call ir.raw('sigtrap',u.symbol(proc) || '(),"' || signalidentity(u.text(j)) || '"')
+      end
+      return
+    end
+    if take('off') then do
+      do until \take(',')
+        call ir.raw('sigignore','"' || signalidentity(token()) || '"'); _pos = _pos+1
+      end
+      return
+    end
+    name = signalidentity(token())
+    if llrxi1capsule..signal_code(name) = 0 then do
+      obj = expression()
+      if _error \== '' then return
+      s = temp(dtype(obj)); call ir.store(s,readvalue(obj))
+      msg = ir.emit('resolvemethod','.int','%out,%s' || s || ',"rxsig1|name|.string|"')
+      vals = .int[]; slots = .int[]; vals[1] = 0; slots[1] = s
+      code = ir.indirect(msg,'.string',vals,slots)
+      call ir.raw('signal','%v' || code || ',%s' || s)
+      return
+    end
+    _pos = _pos+1
+    operands = '"' || name || '"'
+    if \boundary() then do
+      v = readvalue(expression())
+      operands = operands || ',%v' || v
+    end
+    if _error == '' then call ir.raw('signal',operands)
+    return
+
+  /* NUMERIC is a procedure declaration. Each component is declared at
+   * most once, including across adjacent clauses. The file's operator
+   * precedence option is independent of the runtime arithmetic standard. */
+  context: method = .void
+    ir = dereference _draft
+    setting = .int[]; seen = .int[]
+    setting[1] = 18; setting[2] = 0; setting[3] = 1; setting[4] = 1; setting[5] = 1+_classic
+    first = _pos
+    do while take('numeric')
+      do while \boundary()
+        if \account() then return
+        name = token()
+        select name
+          when 'digits' then slot = 1
+          when 'fuzz' then slot = 2
+          when 'form' then slot = 3
+          when 'case' then slot = 4
+          when 'standard' then slot = 5
+          otherwise do; call fail('NUMERIC: unknown setting' name); return; end
+        end
+        if seen[slot] then do; call fail('NUMERIC: duplicate setting' name); return; end
+        seen[slot] = 1; _pos = _pos+1
+        item = token()
+        select
+          when item == 'inherited' then value = -1
+          when slot <= 2 then do
+            if item == '' | verify(item,'0123456789') > 0 | length(item) > 18 then do
+              call fail('NUMERIC: expected whole number for' name); return
+            end
+            value = item as .int
+            if slot = 1 & value = 0 then do; call fail('NUMERIC: DIGITS must be positive'); return; end
+          end
+          when slot = 3 & item == 'scientific' then value = 1
+          when slot = 3 & item == 'engineering' then value = 2
+          when slot = 4 & item == 'lower' then value = 1
+          when slot = 4 & item == 'upper' then value = 2
+          when slot = 5 & item == 'common' then value = 1
+          when slot = 5 & item == 'classic' then value = 2
+          otherwise do; call fail('NUMERIC: invalid value for' name); return; end
+        end
+        setting[slot] = value; _pos = _pos+1
+      end
+      call separators()
+    end
+    if setting[1] > 0 & setting[2] >= setting[1] then do
+      call fail('NUMERIC: FUZZ must be smaller than DIGITS',first); return
+    end
+    call ir.context(setting[1],setting[2],setting[3],setting[4],setting[5])
+    return
+
+  midnumeric: method = .void
+    arg at = .int
+    ir = dereference _draft
+    if boundary() then do; call fail('NUMERIC: missing setting',at); return; end
+    do while \boundary() & _error == ''
+      if \account() then return
+      name = token(); _pos = _pos+1
+      item = token()
+      if item == 'inherited' then do
+        call fail('NUMERIC: inherited is only valid in leading procedure declarations',at); return
+      end
+      select name
+        when 'digits' then do
+          if item == '' | verify(item,'0123456789') > 0 | length(item) > 18 then do
+            call fail('NUMERIC: expected whole number for' name,at); return
+          end
+          val = item as .int
+          if val <= 0 then do; call fail('NUMERIC: DIGITS must be positive',at); return; end
+          call ir.raw('setnumdgts',val as .string)
+          _pos = _pos+1
+        end
+        when 'fuzz' then do
+          if item == '' | verify(item,'0123456789') > 0 | length(item) > 18 then do
+            call fail('NUMERIC: expected whole number for' name,at); return
+          end
+          val = item as .int
+          call ir.raw('setnumfuz',val as .string)
+          _pos = _pos+1
+        end
+        when 'form' then do
+          if item == 'scientific' then val = 1
+          else if item == 'engineering' then val = 2
+          else do; call fail('NUMERIC: invalid value for form',at); return; end
+          call ir.raw('setnumfrm',val as .string)
+          _pos = _pos+1
+        end
+        when 'case' then do
+          if item == 'lower' then val = 1
+          else if item == 'upper' then val = 2
+          else do; call fail('NUMERIC: invalid value for case',at); return; end
+          call ir.raw('setnumcas',val as .string)
+          _pos = _pos+1
+        end
+        when 'standard' then do
+          if item == 'common' then val = 1
+          else if item == 'classic' then val = 2
+          else do; call fail('NUMERIC: invalid value for standard',at); return; end
+          call ir.raw('setnumstd',val as .string)
+          _pos = _pos+1
+        end
+        otherwise do; call fail('NUMERIC: unknown setting' name,at); return; end
+      end
+    end
+    return
+
+  endroutine: method = .void
+    ir = dereference _draft; u = dereference _unit
+    v = 0
+    select
+      when _role == 'factory' then do
+        if boundary() then v = readvalue(_receiver)
+        else v = convert(expression(1,_result),_result)
+      end
+      when _result == '.void' then do
+        if \boundary() then do; call fail('RETURN: void routine cannot return a value'); return; end
+      end
+      when boundary() then do
+        if u.isscript(_proc) then v = ir.literal('.int','0')
+        else do; call fail('RETURN: value required for' _result); return; end
+      end
+      otherwise v = convert(expression(1,_result),_result)
+    end
+    if _error \== '' then return
+    call retire(0)
+    call cleanup(0,0)
+    call ir.ret(v)
+    return
+
+  command: method = .void
+    arg name = .string
+    u = dereference _unit
+    x = .int
+    if left(name,1) == '.' & pos('..',substr(name,2)) > 0 & \u.known(u.actualtype(name)) then do
+      if u.resolve(substr(name,2)) > 0 then name = substr(name,2)
+    end
+    if token() == '(' then do
+      x = invoke(name)
+      call postfix(x)
+      return
+    end
+    if token() == '[' | left(token(),1) == '.' then do
+      x = lookup(name)
+      if x = 0 then do; call fail('CALL: unknown receiver' name); return; end
+      do while token() == '['
+        _pos = _pos+1; index = expression()
+        if \expect(']') then return
+        x = indexed(x,index)
+      end
+      if left(token(),1) \== '.' then do; call fail('CALL: missing method'); return; end
+      methodname = substr(token(),2); _pos = _pos+1
+      x = invoke(methodname,dtype(x),x,token() == '(')
+      call postfix(x)
+      return
+    end
+    call invoke(name,'',0,0)
+    return
+
+  statement: method = .void
+    if \account() then return
+    if _depth >= _nesting then do; call fail('LL_RESOURCE_LIMIT: Level B statement nesting'); return; end
+    _depth = _depth+1
+    ir = dereference _draft; u = dereference _unit
+    at = _pos; op = token(); borrowed = _borrowed
+    if _pos >= _stop then do; call fail('SYNTAX: expected statement'); return; end
+    if \ir.alive() then call ir.mark(ir.label())
+    call ir.at(u.start(at),u.finish(u.endclause(at)-1))
+    _pos = _pos+1
+    is_idx_assign = 0
+    if u.kind(at) == 'id' & op \== 'arg' then do
+      if token() == '[' | (left(token(),1) == '.' & u.start(_pos) = u.finish(at)) then do
+        ia = _pos
+        do while ia < _stop
+          if u.text(ia) == '[' & u.match(ia) > ia then ia = u.match(ia)+1
+          else if left(u.text(ia),1) == '.' & u.start(ia) = u.finish(ia-1) then ia = ia+1
+          else leave
+        end
+        if u.text(ia) == '=' then is_idx_assign = 1
+      end
+    end
+    select
+      when u.kind(at) == 'id' & (token() == '=' | is_idx_assign) then do; _pos = at; call assignment(op); end
+      when op == 'return' then call endroutine()
+      when op == 'nop' then nop
+      when op == 'say' then do
+        if boundary() then v = ir.literal('.string','')
+        else v = convert(expression(),'.string')
+        if _error == '' then call ir.raw('say','%v' || v)
+      end
+      when op == 'call' then do; name = token(); _pos = _pos+1; call command(name); end
+      when op == 'assembler' then call assembly()
+      when op == 'numeric' then call midnumeric(at)
+      when op == 'parse' | op == 'append' | op == 'insert' | op == 'remove' | op == 'clear' | op == 'task' | op == 'interpret' | op == 'pull' | op == 'push' | op == 'queue' | op == 'drop' | op == 'trace' | op == 'procedure' then do
+        call fail('PROFILE: ' || op || ' is outside Level B',at)
+      end
+      when op == 'signal' then call raisesignal()
+      when op == 'address' then call environment()
+      when op == 'if' then call conditional()
+      when op == 'select' then call selection()
+      when op == 'do' | op == 'loop' then call repetition(at,op)
+      when op == 'leave' | op == 'iterate' then call transfer(op)
+      when op == 'arg' & token() == '[' then do
+        dest = variadicarg(1)
+        if dest >= 0 then call fail('ARG: expected a writable variadic position',at)
+        else if expect('=') then call assign(dest,expression(1,dtype(dest)))
+      end
+      when op == 'arg' then _pos = u.endclause(at)
+      when op == 'constant' then call assignment(token(),1)
+      when op == 'exit' then do
+        if boundary() then call ir.raw('exit','')
+        else call ir.raw('exit','%v' || convert(expression(),'.int'))
+      end
+      when left(op,5) == '<at..' | left(op,9) == '<packed..' then call binaryaccess(op,1)
+      when u.kind(at) == 'id' & (token() == '[' | left(token(),1) == '.') then do
+        i = _pos
+        do while i < _stop
+          if u.text(i) == '[' then i = u.match(i)+1
+          else if left(u.text(i),1) == '.' then i = i+1
+          else leave
+        end
+        if u.text(i) == '=' then do; _pos = at; call assignment(op); end
+        else if left(u.text(i-1),1) == '.' & u.kind(i-1) == 'type' & (u.text(i) == '(' | u.text(i) == ';') then call command(op)
+        else do; _pos = at; call environment(1); end
+      end
+      when u.kind(at) == 'id' & token() == '(' then call command(op)
+      when op == 'when' | op == 'otherwise' | op == 'else' | op == 'then' | op == 'end' | op == 'on' then do
+        call fail('SYNTAX: unsupported Level B statement' op,at)
+      end
+      when u.kind(at) == 'string' | u.kind(at) == 'number' | u.kind(at) == 'id' | op == '(' then do
+        _pos = at; call environment(1)
+      end
+      otherwise call fail('SYNTAX: unsupported Level B statement' op,at)
+    end
+    if _error == '' & ir.error() \== '' then call fail(ir.error(),at)
+    if _error == '' & ir.alive() then call retire(borrowed)
+    _depth = _depth-1
+    return
+
+  statements: method = .void
+    call separators()
+    do while _pos < _stop & _error == ''
+      op = token()
+      if op == 'end' | op == 'when' | op == 'otherwise' | op == 'on' | op == 'else' then leave
+      start = _pos
+      call statement()
+      if _error \== '' then return
+      if _pos <= start then do; call fail('SYNTAX: expected complete statement'); return; end
+      if \boundary() & op \== 'if' then do; call fail('SYNTAX: unexpected token' token()); return; end
+      call separators()
+    end
+    return
+
+  constdefault: method = .int
+    arg first = .int, last = .int, t = .string
+    u = dereference _unit; ir = dereference _draft
+    sign = .string; raw = .string
+    save = .int; v = .int; tok = .int
+    save = _pos; v = 0
+    if t == '.string' & last = first+1 then do
+      if u.kind(first) == 'string' then do
+        _pos = last
+        v = stringvalue(u.raw(first),t)
+        _pos = save
+        return v
+      end
+    end
+    sign = ''; tok = first
+    if last = first+2 & (u.text(first) == '+' | u.text(first) == '-') then do
+      sign = u.text(first); tok = first+1
+    end
+    else if last <> first+1 then return 0
+    if u.kind(tok) \== 'number' then return 0
+    raw = u.text(tok)
+    if right(raw,1) == 'd' then return 0
+    if t == '.int' & pos('.',raw) = 0 & pos('e',raw) = 0 then do
+      if sign \== '' & left(raw,2) == '0x' then return 0
+      if sign == '-' then raw = '-' || raw
+      _pos = last
+      v = numbervalue(raw,t)
+      _pos = save
+      return v
+    end
+    if t == '.float' & \_decimals & left(raw,2) \== '0x' & (pos('.',raw) > 0 | pos('e',raw) > 0) then do
+      if sign == '-' then do
+        if verify(raw,'0.e+-') = 0 then return 0
+        raw = '-' || raw
+      end
+      return ir.literal('.float',raw)
+    end
+    return 0
+
+  routine: method = .void
+    u = dereference _unit; ir = dereference _draft
+    last = .int; defval = .int
+    _locals = .stem(); _taken = .stem(); _formal = .stem(); _named = .stem()
+    _assignlhs = ''
+    _receiver = 0; _role = u.role(_proc); _owner = u.owner(_proc)
+    _result = u.result(_proc); _pos = u.body(_proc); _stop = u.stop(_proc)
+    _links = 0; _alllinks = 0; _loop = 0; _signals = 0; _yield = 0; _borrowed = 0
+    _active = 0; _temporary = 0
+    call enterscope()
+    call handlers()
+    if _error \== '' then return
+    call ir.begin(_proc)
+    if _pos <= u.count() then call ir.at(u.start(_pos),u.finish(_pos))
+    if token() == 'numeric' then do
+      call context()
+      if _error \== '' then return
+    end
+    shift = 0
+    if _role == 'method' then do
+      shift = 1
+      _receiver = localcell('$self',_owner,1)
+      call ir.raw('checkinit',operand(_receiver))
+    end
+    else if _role == 'factory' then do
+      _receiver = localcell('$self',_owner)
+      call ir.raw('null',operand(_receiver))
+      if u.attrs(_owner) > 0 then call ir.raw('setattrs',operand(_receiver) || ',' || u.attrs(_owner))
+      call ir.raw('objtype',operand(_receiver) || ',"' || u.classid(_owner) || '"')
+    end
+    do i = 1 to u.argc(_proc)
+      t = u.ptype(_proc,i)
+      first = u.defaultstart(_proc,i); defval = 0
+      if first > 0 & \u.exposed(_proc,i) then do
+        last = u.defaultend(_proc,i)
+        call ir.at(u.start(first),u.finish(last-1))
+        defval = constdefault(first,last,t)
+        if _error \== '' | ir.error() \== '' then return
+      end
+      else if u.optional(_proc,i) & \u.exposed(_proc,i) & \simple(t) then do
+        /* The IR object category also covers arrays and references. Only
+         * the declared type distinguishes their NULL from OBJUNINIT. */
+        defval = initial(t)
+        if _error \== '' | ir.error() \== '' then return
+      end
+      x = localcell(u.param(_proc,i),t,i+shift,defval)
+      if first > 0 & defval = 0 then do
+        resume = _pos; _pos = first
+        yes = ir.label(); no = ir.label()
+        call ir.branch(ir.present(i+shift),yes,no)
+        call ir.mark(no)
+        call assign(x,expression(1,t))
+        if _error \== '' then return
+        if _pos <> u.defaultend(_proc,i) then do; call fail('ARG: invalid default'); return; end
+        call ir.jump(yes); call ir.mark(yes)
+        _pos = resume
+      end
+    end
+    if _pos <= u.count() then call ir.at(u.start(_pos),u.finish(_pos))
+    call statements()
+    if _error \== '' then return
+    if _pos < _stop then do; call fail('SYNTAX: unexpected' token()); return; end
+    v = 0
+    if ir.alive() then do
+      if _role == 'factory' then v = readvalue(_receiver)
+      call cleanup(0,0)
+    end
+    call ir.finishfn(v)
+    return
+
+  /** Lower all local functions in declaration order. Imports have no body.
+   * No draft is submitted to verification after a source or budget error. */
+  run: method = .void
+    if _done then return
+    _done = 1
+    _binarynames = .stem()
+    ir = dereference _draft; u = dereference _unit
+    n = u.count(); _classic = u.numericclassic()
+    _decimals = (u.floatmode() = 1); _floatsbin = (u.floatmode() = 2)
+    do p = 1 to u.procedures() while _error == ''
+      _proc = p
+      call routine()
+      if ir.error() \== '' | u.error() \== '' then return
+    end
+    return
+
+  /* ADDRESS lowers to the same environment request protocol used by the B
+   * runtime. Input adapters snapshot values. Output adapters own a reference
+   * to the caller's destination for the duration of the request. */
+  runtimecall: method = .int
+    arg p = .int, expose vals = .int[], expose slots = .int[]
+    ir = dereference _draft; u = dereference _unit
+    opts = .int[]
+    shift = (u.role(p) == 'method')
+    do k = 1 to vals[0]
+      if shift & k = 1 then opts[1] = 0
+      else if k - shift <= u.argc(p) then opts[k] = u.optional(p,k - shift)
+      else opts[k] = 0
+    end
+    if u.vararg(p) then return ir.variadic(u.symbol(p),u.result(p),vals,slots,opts)
+    return ir.invoke(u.symbol(p),u.result(p),vals,slots,opts)
+
+  redirect: method = .int
+    arg name = .string, v = 0
+    u = dereference _unit
+    p = u.resolve('_rxsysb.._' || name)
+    if p = 0 then return fail('ADDRESS: missing runtime adapter' name)
+    values = .int[]; slots = .int[]
+    if v > 0 then do; values[1] = v; slots[1] = 0; end
+    return runtimecall(p,values,slots)
+
+  anchors: method = .void
+    arg text = .string, expose names = .string[], expose places = .int[], expose stems = .int[], expose hasstem = .int
+    n = length(text); i = 1
+    hasstem = 0
+    if \account(n) then return
+    do while i < n
+      braced = substr(text,i,2) == '${'
+      isstem = 0
+      if braced then i = i+2
+      else if substr(text,i,1) == ':' then do
+        if i > 1 then if substr(text,i-1,1) == ':' then do; i = i+1; iterate; end
+        if i < n then if substr(text,i+1,1) == ':' then do; i = i+2; iterate; end
+        i = i+1
+      end
+      else do; i = i+1; iterate; end
+      first = i
+      if i > n then leave
+      if pos(substr(text,i,1),'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_') = 0 then iterate
+      do while i <= n
+        if pos(substr(text,i,1),'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_') = 0 then leave
+        i = i+1
+      end
+      endname = i
+      if i+1 <= n & substr(text,i,2) == '[]' then do
+        isstem = 1; i = i+2
+      end
+      else if i <= n & substr(text,i,1) == '.' then do
+        nextch = ''
+        if i < n then nextch = substr(text,i+1,1)
+        if braced & nextch == '}' then do; isstem = 1; i = i+1; end
+        else if \braced & (nextch == '' | nextch == ' ' | nextch == "'" | nextch == '"') then do; isstem = 1; i = i+1; end
+      end
+      if braced then do
+        if i > n | substr(text,i,1) \== '}' then iterate
+        i = i+1
+      end
+      name = lower(substr(text,first,endname-first))
+      x = lookup(name)
+      if x = 0 then iterate
+      seen = 0
+      do dup = 1 to names[0]
+        if names[dup] == name & stems[dup] = isstem then do; seen = 1; leave; end
+      end
+      if seen then iterate
+      if isstem then do
+        if dtype(x) \== '.string[]' then do
+          call fail('ADDRESS: expected string[] binding for' name)
+          return
+        end
+        hasstem = 1
+      end
+      else if dtype(x) \== '.string' then do
+        call fail('ADDRESS: expected string binding for' name)
+        return
+      end
+      k = names[0]+1
+      names[k] = name; places[k] = x; stems[k] = isstem
+    end
+    return
+
+  environment: method = .void
+    arg implicit = 0
+    ir = dereference _draft; u = dereference _unit
+    values = .int[]; slots = .int[]
+    anames = .string[]; aplaces = .int[]; astems = .int[]; hasstem = 0
+    i = .int; x = .int
+    do i = 1 to 5
+      values[i] = 0; slots[i] = 0
+    end
+    if \implicit & u.kind(_pos) == 'id' then do
+      values[1] = ir.literal('.string',token())
+      _pos = _pos+1
+    end
+    else values[1] = ir.literal('.string','')
+    literal = ''
+    if boundary() then values[2] = ir.literal('.string','')
+    else do
+      if u.kind(_pos) == 'string' then literal = u.raw(_pos)
+      prevaddr = _inaddress; _inaddress = 1
+      values[2] = convert(expression(),'.string')
+      _inaddress = prevaddr
+    end
+    do while \boundary() & _error == ''
+      select
+        when take('input') then i = 3
+        when take('output') then i = 4
+        when take('error') then i = 5
+        otherwise do; call fail('ADDRESS: expected redirection'); return; end
+      end
+      if values[i] <> 0 then do; call fail('ADDRESS: duplicate redirection'); return; end
+      name = token(); x = lookup(name)
+      if x = 0 then do; call fail('ADDRESS: unknown redirection' name); return; end
+      _pos = _pos+1
+      select
+        when dtype(x) == '.string' then kind = 'string'
+        when dtype(x) == '.string[]' then kind = 'array'
+        otherwise do; call fail('ADDRESS: redirection requires string or string array'); return; end
+      end
+      if i = 3 then values[i] = redirect(kind || '2redir',readvalue(x))
+      else do
+        ref = ir.emit('refmake','reference ' || dtype(x),'%out,' || operand(x))
+        values[i] = redirect('redir2' || kind,ref)
+      end
+    end
+    do i = 3 to 5
+      if values[i] = 0 then values[i] = redirect('noredir')
+    end
+    if literal \== '' then do
+      unq = literal
+      qch = left(unq,1)
+      if (qch == '"' | qch == "'") & length(unq) >= 2 then do
+        if lower(right(unq,1)) \== lower(qch) then unq = left(unq,length(unq)-1)
+        unq = changestr(qch || qch,substr(unq,2,length(unq)-2),qch)
+      end
+      call anchors(unq,anames,aplaces,astems,hasstem)
+    end
+    if _error \== '' then return
+    rcval = 0
+    if \hasstem then do
+      p = u.resolve('_rxsysb.._address')
+      if p = 0 then do; call fail('ADDRESS: missing runtime procedure'); return; end
+      do i = 1 to anames[0]
+        j = values[0]+1
+        slots[j] = 0; values[j] = ir.literal('.string',anames[i])
+        slots[j+1] = addressslot(aplaces[i]); values[j+1] = 0
+      end
+      rcval = runtimecall(p,values,slots)
+    end
+    else do
+      pnewreq = u.resolve('_rxsysb.._address_new_request')
+      pstemnew = u.resolve('*','._rxsysb..standardaddressstem')
+      pstemset = u.resolve('set','._rxsysb..standardaddressstem')
+      pbindnew = u.resolve('*','._rxsysb..addressbinding')
+      psetsref = u.resolve('set_stem_ref','._rxsysb..addressbinding')
+      paddplan = u.resolve('add_binding_plan','._rxsysb..addressrequest')
+      pdispatch = u.resolve('_rxsysb.._address_dispatch_request')
+      papplyvar = u.resolve('_rxsysb.._address_apply_response_var')
+      papplystem = u.resolve('_rxsysb.._address_apply_response_request_stem')
+      pgetsval = u.resolve('get_binding_stem_value','._rxsysb..addressrequest')
+      pgetrc = u.resolve('get_rc','._rxsysb..addressresponse')
+      if pnewreq = 0 | pstemnew = 0 | pstemset = 0 | pbindnew = 0 | psetsref = 0 | paddplan = 0 | pdispatch = 0 | papplyvar = 0 | papplystem = 0 | pgetsval = 0 | pgetrc = 0 then do
+        call fail('ADDRESS: missing _rxsysb stem runtime procedures'); return
+      end
+      reqv = runtimecall(pnewreq,values,slots)
+      reqslot = temp(u.result(pnewreq))
+      call ir.store(reqslot,reqv)
+      emptys = ir.literal('.string','')
+      zeros = ir.literal('.string','0')
+      do i = 1 to anames[0]
+        nlit = ir.literal('.string',anames[i])
+        bindslot = temp(u.result(pbindnew))
+        if \astems[i] then do
+          klit = ir.literal('.string','var')
+          curval = readvalue(aplaces[i])
+          bv = .int[]; bs = .int[]
+          bv[1] = klit; bs[1] = 0; bv[2] = nlit; bs[2] = 0; bv[3] = nlit; bs[3] = 0
+          bv[4] = curval; bs[4] = 0; bv[5] = emptys; bs[5] = 0
+          call ir.store(bindslot,runtimecall(pbindnew,bv,bs))
+        end
+        else do
+          klit = ir.literal('.string','stem')
+          ev = .int[]; es = .int[]
+          stemslot = temp(u.result(pstemnew))
+          call ir.store(stemslot,runtimecall(pstemnew,ev,es))
+          arrslot = addressslot(aplaces[i])
+          cntv = ir.emit('getattrs','.int','%out,%s' || arrslot)
+          cntstr = ir.op('itos','.string',cntv)
+          sv = .int[]; ss = .int[]
+          sv[1] = 0; ss[1] = stemslot; sv[2] = zeros; ss[2] = 0; sv[3] = cntstr; ss[3] = 0
+          ignored = runtimecall(pstemset,sv,ss)
+          idxslot = temp('.int')
+          call ir.store(idxslot,ir.literal('.int','1'))
+          toplbl = ir.label(); bodylbl = ir.label(); endlbl = ir.label()
+          call ir.jump(toplbl); call ir.mark(toplbl)
+          condv = ir.op('ilte','.boolean',ir.read(idxslot),cntv)
+          call ir.branch(condv,bodylbl,endlbl)
+          call ir.mark(bodylbl)
+          idxv = ir.read(idxslot)
+          kstr = ir.op('itos','.string',idxv)
+          elink = temp('.string')
+          call ir.raw('attrlink','%s' || elink || ',%s' || arrslot || ',%v' || idxv)
+          evalv = ir.emit('scopy','.string','%out,%s' || elink)
+          call ir.raw('unlink','%s' || elink)
+          sv2 = .int[]; ss2 = .int[]
+          sv2[1] = 0; ss2[1] = stemslot; sv2[2] = kstr; ss2[2] = 0; sv2[3] = evalv; ss2[3] = 0
+          ignored = runtimecall(pstemset,sv2,ss2)
+          call ir.store(idxslot,ir.op('iadd','.int',ir.read(idxslot),ir.literal('.int','1')))
+          call ir.jump(toplbl); call ir.mark(endlbl)
+          bv = .int[]; bs = .int[]
+          bv[1] = klit; bs[1] = 0; bv[2] = nlit; bs[2] = 0; bv[3] = nlit; bs[3] = 0
+          bv[4] = emptys; bs[4] = 0; bv[5] = emptys; bs[5] = 0
+          call ir.store(bindslot,runtimecall(pbindnew,bv,bs))
+          stemref = ir.emit('refmake','reference ._rxsysb..addressstem','%out,%s' || stemslot)
+          rv = .int[]; rs = .int[]
+          rv[1] = 0; rs[1] = bindslot; rv[2] = stemref; rs[2] = 0
+          ignored = runtimecall(psetsref,rv,rs)
+        end
+        pv = .int[]; ps = .int[]
+        pv[1] = 0; ps[1] = reqslot; pv[2] = ir.read(bindslot); ps[2] = 0
+        ignored = runtimecall(paddplan,pv,ps)
+      end
+      dv = .int[]; ds = .int[]
+      dv[1] = ir.read(reqslot); ds[1] = 0
+      respslot = temp(u.result(pdispatch))
+      call ir.store(respslot,runtimecall(pdispatch,dv,ds))
+      do i = 1 to anames[0]
+        nlit = ir.literal('.string',anames[i])
+        if \astems[i] then do
+          vv = .int[]; vs = .int[]
+          vv[1] = ir.read(respslot); vs[1] = 0; vv[2] = nlit; vs[2] = 0
+          vv[3] = 0; vs[3] = addressslot(aplaces[i])
+          ignored = runtimecall(papplyvar,vv,vs)
+        end
+        else do
+          bidxv = ir.literal('.int',i as .string)
+          av = .int[]; as = .int[]
+          av[1] = ir.read(respslot); as[1] = 0; av[2] = ir.read(reqslot); as[2] = 0
+          av[3] = bidxv; as[3] = 0; av[4] = nlit; as[4] = 0
+          ignored = runtimecall(papplystem,av,as)
+          gv = .int[]; gs = .int[]
+          gv[1] = 0; gs[1] = reqslot; gv[2] = bidxv; gs[2] = 0; gv[3] = zeros; gs[3] = 0
+          cstrv = runtimecall(pgetsval,gv,gs)
+          ncntv = ir.op('stoi','.int',cstrv)
+          arrslot = addressslot(aplaces[i])
+          call ir.raw('setattrs','%s' || arrslot || ',%v' || ncntv)
+          idxslot2 = temp('.int')
+          call ir.store(idxslot2,ir.literal('.int','1'))
+          toplbl2 = ir.label(); bodylbl2 = ir.label(); endlbl2 = ir.label()
+          call ir.jump(toplbl2); call ir.mark(toplbl2)
+          condv2 = ir.op('ilte','.boolean',ir.read(idxslot2),ncntv)
+          call ir.branch(condv2,bodylbl2,endlbl2)
+          call ir.mark(bodylbl2)
+          idxv2 = ir.read(idxslot2)
+          kstr2 = ir.op('itos','.string',idxv2)
+          gv2 = .int[]; gs2 = .int[]
+          gv2[1] = 0; gs2[1] = reqslot; gv2[2] = bidxv; gs2[2] = 0; gv2[3] = kstr2; gs2[3] = 0
+          svalv = runtimecall(pgetsval,gv2,gs2)
+          elink2 = temp('.string')
+          call ir.raw('attrlink','%s' || elink2 || ',%s' || arrslot || ',%v' || idxv2)
+          call ir.raw('scopy','%s' || elink2 || ',%v' || svalv)
+          call ir.raw('unlink','%s' || elink2)
+          call ir.store(idxslot2,ir.op('iadd','.int',ir.read(idxslot2),ir.literal('.int','1')))
+          call ir.jump(toplbl2); call ir.mark(endlbl2)
+        end
+      end
+      rcv = .int[]; rcs = .int[]
+      rcv[1] = 0; rcs[1] = respslot
+      rcval = runtimecall(pgetrc,rcv,rcs)
+    end
+    x = lookup('rc')
+    if x = 0 then x = localcell('rc','.int')
+    call assign(x,rcval)
+    return

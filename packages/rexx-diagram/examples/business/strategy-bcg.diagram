@@ -1,0 +1,14 @@
+diagram 1 strategy
+// Purpose: Plot an illustrative portfolio of circulation products against relative market share and growth.
+// Audience: The cooperative board comparing where to invest.
+// Question: Which product has the highest growth and is already ahead of its largest competitor?
+// Question: Which offering has the highest relative share?
+// Question: Which high-growth offering is still below parity with its largest competitor?
+template bcg
+title Circulation software portfolio
+threshold 10
+
+plot mobile-checkout 1.6 19 Mobile checkout
+plot equipment-loans 0.52 15 Equipment lending
+plot desk-lending 2.4 5 Desk lending
+plot locker-control 0.3 -2 Locker control

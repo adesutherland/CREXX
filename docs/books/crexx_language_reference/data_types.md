@@ -270,11 +270,15 @@ codepoints. They do not use UTF-8 bytes and do not imply grapheme boundaries.
 Normalization and full case folding are explicit future Level G services; no
 string conversion or ordinary Level B operation normalizes implicitly.
 
-Level C direct BIFs retain the `.string`/`.binary` distinction but apply the
-character profile held by their call context. `BYTE` treats exact bytes as
-Classic character units; `UTF8` requires valid UTF-8 for text operations and
-uses codepoint units. A value's binary/text cache flags do not select that
-profile. See [Unicode](unicode.md).
+The approved Level C target uses valid Unicode `.string` values for ordinary
+scalar language values and codepoint character positions. Byte-valued Classic
+conversion BIFs use the fixed Latin-1 ordinal bridge (`00`–`FF` to
+`U+0000`–`U+00FF`) and signal on an unmappable scalar; raw `.binary` remains
+available in the shared `RexxValue` implementation for RexxScript and future
+explicit binary APIs. The conversion/bitwise BIF family and Level C source
+hex/binary literals use this mapping. Direct BIF consumers may still select
+the BYTE path; remaining character operations and host boundaries are under
+review. See [Unicode](unicode.md).
 
 The `rxfnsb` library provides byte-oriented helpers for common binary work:
 `binlength`, `binbyte`, `binsetbyte`, `binsubstr`, `binconcat`, `binoverlay`,
@@ -303,7 +307,7 @@ Level B supports:
 
 - `expr is .type` for boolean type tests
 - `expr as .type` for checked casts
-- `typeof(expr)` for concrete type introspection
+- `<typeof>(expr)` for concrete type introspection
 - `initialized(expr)` for testing whether an object value has completed factory
   initialization; non-object values are considered initialized
 

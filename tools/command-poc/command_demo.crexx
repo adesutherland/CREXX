@@ -1,0 +1,169 @@
+/* cREXX License (MIT). Dispatcher demonstration.
+ *
+ * Each command module owns its PCL and Level-G action routine. This program
+ * owns only command selection, shared parsing/validation and dispatch. Adding
+ * a command therefore means adding one module and one routing entry here.
+ */
+options levelg
+import rxfnsb
+import command_parser
+import command_scan
+import command_copy
+import command_archive
+import command_alloc
+import command_bind
+import command_trap_add
+import command_trap_show
+import command_report
+
+main: procedure = .int
+  call show_help 'SCAN', command_scan..pcl()
+  call show_help 'TRAP ADD', command_trap_add..pcl()
+  call show_help 'TRAP SHOW', command_trap_show..pcl()
+  call command_parser..show_help 'REPORT', command_report..pcl()
+  call execute 'SCAN input'
+  call execute 'SCAN input FORMAT=TEXT'
+  call execute 'COPY source target REPLACE=YES'
+  call execute 'ARCHIVE report FORMAT=TAR'
+  call execute 'ALLOC FILE=abc'
+  call execute 'ALLOC COUNT=12'
+  call execute 'ALLOC COUNT=12X'
+  call execute 'ALLOC ID=00001234'
+  call execute 'ALLOC ID=1234567'
+  call execute 'ALLOC ID=0000123X'
+  call execute 'ALLOC FILE(abc) DSN(my.file.text) SHR'
+  call execute 'ALLOC FILE(abc) FILE=def'
+  call execute 'ALLOC FORMAT=TEXT'
+  call execute 'ALLOC FORM(TEXT)'
+  call execute 'ALLOC FMT=TEXT'
+  call execute 'ALLOC FOR=TEXT'
+  call execute 'ALLOC F=TEXT'
+  call execute 'ALLOC FORMAT(TEXT) FMT=TEXT'
+  call execute 'ALLOC FORC=YES'
+  call execute 'ALLOC FILE=abc DSN=my.file.text'
+  call execute 'ALLOC TYPE(PDF,"A,B")'
+  call execute 'ALLOC PAGES(10:20)'
+  call execute 'ALLOC PAGES(10:)'
+  call execute 'ALLOC SPACE(5,UNIT(TRACK),SECONDARY(2))'
+  call execute 'ALLOC SPACE(5,UNKNOWN(X))'
+  call execute 'ALLOC NOFLAG'
+  call execute 'ALLOC FILE=abc FILE=def'
+  call execute 'ALLOC FILE(abc'
+  call execute 'ALLOC DSN=my.file.text'
+  call execute 'ALLOC DSN=pej.test FILE=abc'
+  call execute 'ALLOC DSN=PEJ.TEST FILE=XYZ'
+  call execute 'ALLOC DSN=OTHER.TEST FILE=ABC'
+  call execute 'BIND SOURCE=one TARGET=two'
+  call execute 'BIND SRC=one TARGET=two'
+  call execute 'BIND TARGET=two'
+  call execute 'REPORT sales.csv'
+  call execute 'REPORT sales.csv FORMAT(PDF) COLUMNS(REGION,PRODUCT,AMOUNT) ROWS(10:20) FILTER(REGION,VALUE("Munich, DE")) OUTPUT(sales.pdf) FORCE'
+  call execute 'REPORT sales.csv REPORTID(00001234)'
+  call execute 'REPORT sales.csv FORCE'
+  call execute 'REPORT sales.csv COLUMNS(UNKNOWN)'
+  call execute 'TRAP ADD failure MODE=SIGNAL'
+  call execute 'TRAP SHOW'
+  call execute 'COPY source'
+  call execute 'UNKNOWN value'
+  call show_parse 'ALLOC with invalid PCL', command_alloc..bad_pcl(), 'ALLOC FILE=abc'
+  call show_parse 'ALLOC with unknown abbreviation PCL', command_alloc..bad_abbrev_pcl(), 'ALLOC FILE=abc'
+  call show_parse 'ALLOC with colliding alias PCL', command_alloc..bad_alias_pcl(), 'ALLOC FILE=abc'
+  return 0
+
+show_help: procedure = .void
+  arg title = .string, pcl = .string[]
+  say '=== HELP ==='
+  say title
+  help = command_parser..describe(pcl)
+  do i = 1 to help[0]
+    say help[i]
+  end
+  return
+
+/*
+ * Common Level-G entry point. The selected module supplies the PCL. The
+ * shared parser performs syntax binding and REQUIRES validation; an action
+ * routine is called only for a successful PDL.
+ */
+execute: procedure = .void
+  arg command_line = .string
+  say '=== EXECUTE ==='
+  say command_line
+
+  root = upper(word(command_line,1))
+  second = upper(word(command_line,2))
+  route = ''
+  pcl = .string[]
+  select
+    when root = 'SCAN' then do
+      route = 'SCAN'
+      pcl = command_scan..pcl()
+    end
+    when root = 'COPY' then do
+      route = 'COPY'
+      pcl = command_copy..pcl()
+    end
+    when root = 'ARCHIVE' then do
+      route = 'ARCHIVE'
+      pcl = command_archive..pcl()
+    end
+    when root = 'ALLOC' then do
+      route = 'ALLOC'
+      pcl = command_alloc..pcl()
+    end
+    when root = 'BIND' then do
+      route = 'BIND'
+      pcl = command_bind..pcl()
+    end
+    when root = 'REPORT' then do
+      route = 'REPORT'
+      pcl = command_report..pcl()
+    end
+    when root = 'TRAP' & second = 'ADD' then do
+      route = 'TRAP ADD'
+      pcl = command_trap_add..pcl()
+    end
+    when root = 'TRAP' & second = 'SHOW' then do
+      route = 'TRAP SHOW'
+      pcl = command_trap_show..pcl()
+    end
+    otherwise do
+      say 'status=error'
+      say 'error=unknown command ' || root
+      return
+    end
+  end
+
+  pdl = command_parser..parse(command_line,pcl)
+  if pdl[1] <> 'status=ok' then do
+    do i = 1 to pdl[0]
+      say pdl[i]
+    end
+    return
+  end
+
+  say 'parse_status=ok'
+  do i = 2 to pdl[0]
+    say pdl[i]
+  end
+
+  select
+    when route = 'SCAN' then call command_scan..execute pdl
+    when route = 'COPY' then call command_copy..execute pdl
+    when route = 'ARCHIVE' then call command_archive..execute pdl
+    when route = 'ALLOC' then call command_alloc..execute pdl
+    when route = 'BIND' then call command_bind..execute pdl
+    when route = 'REPORT' then call command_report..execute pdl
+    when route = 'TRAP ADD' then call command_trap_add..execute pdl
+    when route = 'TRAP SHOW' then call command_trap_show..execute pdl
+  end
+  return
+
+show_parse: procedure = .void
+  arg title = .string, pcl = .string[], command_line = .string
+  say '=== ' || title || ' ==='
+  pdl = command_parser..parse(command_line,pcl)
+  do i = 1 to pdl[0]
+    say pdl[i]
+  end
+  return

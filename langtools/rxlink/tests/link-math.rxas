@@ -1,0 +1,7 @@
+.globals=0
+triple() .locals=1 .expose=math.triple
+   .meta "math.triple"="b" ".int" triple() "x=.int,y=.int"
+   numsci 18,1,1
+   imult r0,a1,3
+   iadd r0,r0,a2
+   ret r0

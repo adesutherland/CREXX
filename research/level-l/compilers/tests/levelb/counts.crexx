@@ -1,0 +1,12 @@
+options levelb
+main: procedure = .int
+  say collect(10)
+  say collect(10,20,30)
+  return 0
+collect: procedure = .int
+  arg initial = .int, ... = .int
+  total = initial
+  do i = 1 to arg()
+    total = total + arg(i)
+  end
+  return total

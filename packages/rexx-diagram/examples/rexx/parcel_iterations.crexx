@@ -1,0 +1,145 @@
+/**
+ * Render one parcel workflow with automatic placement, authored lanes and named ports.
+ * @docType example
+ */
+options levelb
+namespace parcel_iterations
+import diagram
+import diagram_shapes
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+add_nodes: procedure = .void
+  arg document = .diagram..document
+  box = .diagram_shapes..rectangle(124.0, 42.0)
+  order_fill = "#E7F0FA"
+  order_stroke = "#5A7698"
+  check_fill = "#F0ECFA"
+  check_stroke = "#7966A2"
+  warehouse_fill = "#E6F3ED"
+  warehouse_stroke = "#527F6E"
+  shipping_fill = "#FEF2DF"
+  shipping_stroke = "#99723E"
+  call require box.add_to(document, "checkout", "Checkout", order_fill, order_stroke) = 0, "add checkout"
+  call require box.add_to(document, "intake", "Order intake", order_fill, order_stroke) = 0, "add intake"
+  call require box.add_to(document, "stock", "Reserve stock", check_fill, check_stroke) = 0, "add stock check"
+  call require box.add_to(document, "pay", "Authorize payment", check_fill, check_stroke) = 0, "add payment check"
+  call require box.add_to(document, "fraud", "Screen fraud", check_fill, check_stroke) = 0, "add fraud check"
+  call require box.add_to(document, "release", "Release order", order_fill, order_stroke) = 0, "add release"
+  call require box.add_to(document, "pick", "Pick items", warehouse_fill, warehouse_stroke) = 0, "add picking"
+  call require box.add_to(document, "carrier", "Book carrier", shipping_fill, shipping_stroke) = 0, "add carrier booking"
+  call require box.add_to(document, "pack", "Pack parcel", warehouse_fill, warehouse_stroke) = 0, "add packing"
+  call require box.add_to(document, "dispatch", "Dispatch", shipping_fill, shipping_stroke) = 0, "add dispatch"
+  call require box.add_to(document, "notify", "Notify buyer", shipping_fill, shipping_stroke) = 0, "add notification"
+  call require box.add_to(document, "ledger", "Order ledger", "#EDF0F3", "#6C7B89") = 0, "add ledger"
+  return
+
+add_port: procedure = .void
+  arg document = .diagram..document, owner = .string, name = .string, side = .string, fraction = .float
+  if document.add_port(owner, name, side, fraction) \= 0 then
+    call require 0, document.diagnostic().message()
+  return
+
+connect: procedure = .void
+  arg document = .diagram..document, named = .boolean, source = .string, source_port = .string, target = .string, target_port = .string
+  if \named then do
+    source_port = "east"
+    target_port = "west"
+  end
+  if document.add_edge(source || "-" || target, source, source_port, target, target_port) \= 0 then
+    call require 0, document.diagnostic().message()
+  return
+
+add_routes: procedure = .void
+  arg document = .diagram..document, named = .boolean
+  /* Keep the same port inventory in each drawing. Only the last pass binds it. */
+  call add_port document, "intake", "to-stock", "east", 0.25
+  call add_port document, "intake", "to-fraud", "east", 0.75
+  call add_port document, "release", "from-stock", "west", 0.25
+  call add_port document, "release", "from-fraud", "west", 0.75
+  call add_port document, "release", "to-picking", "south", 0.50
+  call add_port document, "release", "to-carrier", "east", 0.75
+  call add_port document, "release", "to-ledger", "east", 0.25
+  call add_port document, "pick", "from-release", "north", 0.50
+  call add_port document, "dispatch", "from-packing", "east", 0.25
+  call add_port document, "dispatch", "from-carrier", "east", 0.75
+  call add_port document, "dispatch", "to-ledger", "south", 0.50
+  call add_port document, "ledger", "from-release", "east", 0.65
+  call add_port document, "ledger", "from-dispatch", "north", 0.50
+
+  call connect document, named, "checkout", "east", "intake", "west"
+  call connect document, named, "intake", "to-stock", "stock", "west"
+  call connect document, named, "intake", "east", "pay", "west"
+  call connect document, named, "intake", "to-fraud", "fraud", "west"
+  call connect document, named, "stock", "east", "release", "from-stock"
+  call connect document, named, "pay", "east", "release", "west"
+  call connect document, named, "fraud", "east", "release", "from-fraud"
+  call connect document, named, "release", "to-picking", "pick", "from-release"
+  call connect document, named, "release", "to-carrier", "carrier", "east"
+  call connect document, named, "release", "to-ledger", "ledger", "from-release"
+  call connect document, named, "pick", "west", "pack", "east"
+  call connect document, named, "pack", "west", "dispatch", "from-packing"
+  call connect document, named, "carrier", "west", "dispatch", "from-carrier"
+  call connect document, named, "dispatch", "west", "notify", "east"
+  call connect document, named, "dispatch", "to-ledger", "ledger", "from-dispatch"
+  return
+
+place_lanes: procedure = .diagram..result
+  arg document = .diagram..document
+  input = document.capture(.diagram..layout_settings(17, 0))
+  candidate = .diagram..positions(input, "parcel-lanes", 0)
+  /* The check branches reunite before fulfilment folds onto a return row. */
+  call require candidate.set("checkout", 0.0, 82.0) = 0, "place checkout"
+  call require candidate.set("intake", 156.0, 82.0) = 0, "place intake"
+  call require candidate.set("stock", 320.0, 0.0) = 0, "place stock check"
+  call require candidate.set("pay", 320.0, 82.0) = 0, "place payment check"
+  call require candidate.set("fraud", 320.0, 164.0) = 0, "place fraud check"
+  call require candidate.set("release", 491.0, 82.0) = 0, "place release"
+  call require candidate.set("pick", 491.0, 228.0) = 0, "place picking"
+  call require candidate.set("carrier", 320.0, 308.0) = 0, "place carrier booking"
+  call require candidate.set("pack", 320.0, 228.0) = 0, "place packing"
+  call require candidate.set("dispatch", 156.0, 266.0) = 0, "place dispatch"
+  call require candidate.set("notify", 0.0, 266.0) = 0, "place notification"
+  call require candidate.set("ledger", 156.0, 390.0) = 0, "place ledger"
+  return document.reflow(input, candidate)
+
+render: procedure = .void
+  arg stem = .string, authored = .boolean, named = .boolean
+  document = .diagram..document()
+  call require document.set_theme("#F8FAFC", "#EEF2F6", "#8092A4", "#40576B", "#233241") = 0, "set parcel theme"
+  call require document.set_connector_style("rounded") = 0, "set rounded connectors"
+  call require document.set_connector_spacing("adaptive") = 0, "set adaptive connector spacing"
+  call add_nodes document
+  call add_routes document, named
+  result = .diagram..result
+  if authored then result = place_lanes(document)
+  else result = document.layout()
+  if result.status() \= 0 then do
+    diagnostic = result.diagnostic()
+    call require 0, stem || ": " || diagnostic.object_id() || ": " || diagnostic.message()
+  end
+  call require document.close() = 0, "close parcel diagram"
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(stem || ".svg", svg) = binlength(svg), "write " || stem || ".svg"
+  call require writebinary(stem || ".json", geometry) = binlength(geometry), "write " || stem || ".json"
+  return
+
+/** @param args existing output directory @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 1 then do
+    say "Usage: parcel_iterations OUTPUT_DIRECTORY"
+    return 2
+  end
+  output = args[1] || "/"
+  call render output || "automatic", 0, 0
+  call render output || "lanes", 1, 0
+  call render output || "ports", 1, 1
+  say "RXDIAGRAM_PARCEL_OK"
+  return 0

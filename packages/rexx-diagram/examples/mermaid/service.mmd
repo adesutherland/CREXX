@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant client as Client
+    participant api as API
+    participant cache as Cache
+    participant database as Database
+
+    client->>+api: Fetch summary
+    api->>+cache: Look up summary
+    cache-->>-api: Cache miss
+    api->>+database: Read account & recent activity
+    database-->>-api: Account and activity
+    api->>+api: Assemble summary
+    api->>+cache: Cache summary
+    cache-->>-api: Stored
+    api-->>-api: Summary ready
+    api-->>-client: Account summary

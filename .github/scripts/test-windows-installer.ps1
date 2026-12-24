@@ -58,7 +58,7 @@ try {
     $env:CREXX_HOME = $installRoot
     $env:REXX_HOME = $installRoot
     $env:Path = "$bin;$env:Path"
-    foreach ($tool in 'crexx', 'rxc', 'rxas', 'rxvm') {
+    foreach ($tool in 'crexx', 'rxc', 'rxas', 'rxlink', 'rxvm') {
         $versionFlag = if ($tool -eq 'crexx') { '--version' } else { '-v' }
         $output = & (Join-Path $bin "$tool.exe") $versionFlag 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or !$output.Contains($Commit.Substring(0, 12))) {
@@ -66,10 +66,9 @@ try {
         }
         Write-Host $output.Trim()
     }
-    # rxlink has no version option. Its installed bytes were checked above;
-    # check startup/help here, then exercise linking through the driver below.
+    # Check the linker's command interface before exercising the installed driver.
     $output = & (Join-Path $bin 'rxlink.exe') -h 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or !$output.Contains('cREXX Linker')) {
+    if ($LASTEXITCODE -ne 0 -or !$output.StartsWith('Usage: rxlink ') -or !$output.Contains('--help')) {
         throw "Installed linker help check failed: $output"
     }
     Push-Location $env:RUNNER_TEMP
@@ -83,10 +82,9 @@ try {
 } finally {
     $uninstaller = Join-Path $installRoot 'Uninstall.exe'
     if (Test-Path $uninstaller) {
+        # Wait for the NSIS process tree. Check exit and leftovers independently.
         $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Uninstaller exited $($process.ExitCode)" }
-        $deadline = (Get-Date).AddSeconds(60)
-        while ((Test-Path $installRoot) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
     }
 }
 if (Test-Path $installRoot) { throw 'Uninstall left the installation directory behind' }

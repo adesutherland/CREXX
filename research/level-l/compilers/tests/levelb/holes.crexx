@@ -1,0 +1,11 @@
+options levelb
+main: procedure = .int
+  call probe
+  call probe ,5,6
+  call probe 9,8
+  return 0
+probe: procedure = .void
+  arg ?named = .int, ... = .int
+  say ?named arg() arg(1,'E') arg(2,O)
+  if arg(1,E) then say arg[1]
+  return

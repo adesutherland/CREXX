@@ -27,7 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_emit.h"
 #include "rxcp_util.h"
 
@@ -35,9 +35,10 @@ static const char *signal_block_catch_all_names[] = {
         "FAILURE", "ERROR", "OVERFLOW_UNDERFLOW", "DIVISION_BY_ZERO",
         "CONVERSION_ERROR", "INVALID_ARGUMENTS", "OUT_OF_RANGE", "UNICODE_ERROR",
         "REFERENCE_INVALID", "OBJECT_NOT_INITIALIZED", "RXBIN_CORRUPTION", "UNKNOWN_INSTRUCTION", "FUNCTION_NOT_FOUND", "NOT_IMPLEMENTED",
-        "INVALID_SIGNAL_CODE", "NOTREADY", "QUIT", "TERM", "POSIX_INT",
+        "INVALID_SIGNAL_CODE", "NOTREADY", "CANCEL", "QUIT", "TERM", "POSIX_INT",
         "POSIX_HUP", "POSIX_USR1", "POSIX_USR2", "POSIX_CHLD",
-        "CHANNEL_ERROR", "TASK_FAILURE", "OTHER", 0
+        "CHANNEL_ERROR", "TASK_FAILURE", "CLASSIC_SYNTAX",
+        "CLASSIC_CONDITION", "OTHER", 0
 };
 
 /* A direct final BLOCK_EXPR exit is immediately followed by the block-end
@@ -60,16 +61,29 @@ typedef struct signal_emit_names {
     size_t capacity;
 } signal_emit_names;
 
+static int signal_emit_names_contains(const signal_emit_names *names, const char *name) {
+    size_t i;
+    if (!names || !name) return 0;
+    for (i = 0; i < names->count; i++) {
+        if (strcmp(names->items[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
 static void signal_emit_names_add(signal_emit_names *names, const char *name) {
+    char *copy;
     if (!names || !name) return;
+    if (signal_emit_names_contains(names, name)) return;
     if (names->count == names->capacity) {
         size_t new_capacity = names->capacity ? names->capacity * 2 : 8;
         char **new_items = realloc(names->items, sizeof(char*) * new_capacity);
-        if (!new_items) return;
+        if (!new_items) RX_PANIC_OOM("grow compiler signal names", sizeof(char*) * new_capacity, 0);
         names->items = new_items;
         names->capacity = new_capacity;
     }
-    names->items[names->count++] = strdup(name);
+    copy = strdup(name);
+    if (!copy) RX_PANIC_OOM("copy compiler signal name", strlen(name) + 1, 0);
+    names->items[names->count++] = copy;
 }
 
 static void signal_emit_names_free(signal_emit_names *names) {
@@ -260,7 +274,6 @@ static void emit_dispatch(ASTNode *node) {
 
 static void flow_emit_scope_dereference_unlinks(OutputFragment *output, Scope *scope) {
     size_t i;
-    Symbol *pending = 0;
 
     if (!output || !scope) return;
     for (i = scp_dereference_symbol_count(scope); i > 0; i--) {
@@ -268,20 +281,8 @@ static void flow_emit_scope_dereference_unlinks(OutputFragment *output, Scope *s
         char *line;
 
         if (!symbol || symbol->register_num < 0 || symbol->register_type != 'r') continue;
-        if (!pending) {
-            pending = symbol;
-        } else {
-            line = mprintf("   unlinkn %c%d,%c%d\n",
-                           pending->register_type, pending->register_num,
-                           symbol->register_type, symbol->register_num);
-            output_append_text(output, line);
-            free(line);
-            pending = 0;
-        }
-    }
-    if (pending) {
-        char *line = mprintf("   unlink %c%d\n",
-                             pending->register_type, pending->register_num);
+        line = mprintf("   unlink %c%d\n",
+                       symbol->register_type, symbol->register_num);
         output_append_text(output, line);
         free(line);
     }
@@ -354,7 +355,7 @@ void emit_scope_reference_lifetimes(OutputFragment *output, ASTNode *node) {
 
         if (!flow_symbol_owns_scope_lifetime(symbol)) continue;
         if (flow_symbol_is_reference_lifetime_free_scalar(symbol)) continue;
-        line = mprintf("   endlife %c%d\n", symbol->register_type, symbol->register_num);
+        line = mprintf("   refexpire %c%d\n", symbol->register_type, symbol->register_num);
         output_append_text(output, line);
         free(line);
     }
@@ -466,6 +467,15 @@ static void signal_emit_unwind_for_control(OutputFragment *output,
     }
 }
 
+static const char *frame_vm_condition_name(ASTNode *node) {
+    if (!node || !node->node_string) return NULL;
+    /* Classic SYNTAX is a distinct VM signal from Level B ERROR. */
+    if (node->node_string_length == 6 &&
+        strncasecmp(node->node_string, "SYNTAX", 6) == 0)
+        return "CLASSIC_SYNTAX";
+    return node->node_string;
+}
+
 static void flow_append_output_copy(OutputFragment *output,
                                     OutputFragment *source) {
     if (!output || !source) return;
@@ -476,7 +486,8 @@ static void flow_append_output_copy(OutputFragment *output,
 }
 
 /* A structured exit may bypass the normal end of one or more lexical scopes
- * and counted loops.  Their cleanup cannot be moved into the exit path because
+ * and counted loops, including live IF-condition temporaries. Their cleanup
+ * cannot be moved into the exit path because
  * the ordinary fall-through path still needs it, so reproduce it for every
  * crossed ancestor.  The target itself is excluded: LEAVE branches to its
  * normal end cleanup, ITERATE keeps the target loop active, and LEAVE_WITH
@@ -485,11 +496,22 @@ static void flow_emit_crossed_cleanups(OutputFragment *output,
                                        ASTNode *node,
                                        ASTNode *stop_before) {
     ASTNode *ancestor;
+    ASTNode *crossed_child;
 
     if (!output || !node) return;
-    for (ancestor = node->parent;
+    for (crossed_child = node, ancestor = node->parent;
          ancestor && ancestor != stop_before;
-         ancestor = ancestor->parent) {
+         crossed_child = ancestor, ancestor = ancestor->parent) {
+        if (ancestor->node_type == IF) {
+            ASTNode *condition = ast_chdn(ancestor, 0);
+
+            /* The condition stays live until the IF's normal end. A branch
+             * exit bypasses that end, but an exit while evaluating the
+             * condition must not release a result that is not live yet. */
+            if (condition && crossed_child != condition) {
+                flow_append_output_copy(output, condition->cleanup);
+            }
+        }
         if (ancestor->node_type == DO) {
             ASTNode *repeat = ast_chdn(ancestor, 0);
             if (repeat && repeat->node_type == REPEAT && repeat->cleanup) {
@@ -593,8 +615,18 @@ void emit_flow(ASTNode *node, void *pl) {
             if (!node->output) node->output = output_f();
             n = child1;
             while (n) {
+                Symbol *borrowed;
                 if (n->output) output_concat(node->output, n->output);
                 if (n->cleanup) output_concat(node->output, n->cleanup);
+                for (borrowed = n->flow_borrowed_unlink_head;
+                     borrowed;
+                     borrowed = borrowed->flow_borrowed_unlink_next) {
+                    if (borrowed->register_type == 'r' && borrowed->register_num >= 0) {
+                        temp1 = mprintf("   unlink r%d\n", borrowed->register_num);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    }
+                }
                 n = ast_nsib(n);
             }
             if (flow_scope_owns_cleanup(node)) {
@@ -609,6 +641,7 @@ void emit_flow(ASTNode *node, void *pl) {
 
         case SIGNAL_BLOCK: {
             signal_emit_names installed = {0};
+            signal_emit_names claimed = {0};
             ASTNode *handler;
             size_t handler_index;
 
@@ -625,6 +658,7 @@ void emit_flow(ASTNode *node, void *pl) {
 
                 signal_emit_collect_names(handler->child, &handler_names);
                 for (j = 0; j < (int)handler_names.count; j++) {
+                    if (signal_emit_names_contains(&installed, handler_names.items[j])) continue;
                     temp1 = mprintf("   sigpush \"%s\"\n", handler_names.items[j]);
                     output_append_text(node->output, temp1);
                     free(temp1);
@@ -650,13 +684,17 @@ void emit_flow(ASTNode *node, void *pl) {
                     int binding_register = binding ? binding->register_num : UNSET_REGISTER;
                     char binding_register_type = binding ? binding->register_type : 'r';
 
+                    /* A catch-all may expand a tag owned by an earlier clause.
+                     * First source match wins; never replace its binding. */
+                    if (signal_emit_names_contains(&claimed, handler_names.items[j])) continue;
+                    signal_emit_names_add(&claimed, handler_names.items[j]);
                     if (binding && binding->symbolNode && binding->symbolNode->symbol) {
                         binding_register = binding->symbolNode->symbol->register_num;
                         binding_register_type = binding->symbolNode->symbol->register_type;
                     }
 
                     if (binding) {
-                        temp1 = mprintf("   sigbrv l%dsignalhandler%zu,%c%d,\"%s\"\n",
+                        temp1 = mprintf("   sigcatch l%dsignalhandler%zu,%c%d,\"%s\"\n",
                                         node->node_number,
                                         handler_index,
                                         binding_register_type,
@@ -675,6 +713,7 @@ void emit_flow(ASTNode *node, void *pl) {
                 handler = ast_nsib(handler);
                 handler_index++;
             }
+            signal_emit_names_free(&claimed);
 
             if (child1 && child1->output) output_concat(node->output, child1->output);
             if (child1 && child1->cleanup) output_concat(node->output, child1->cleanup);
@@ -722,6 +761,75 @@ void emit_flow(ASTNode *node, void *pl) {
 
         case NOP:
             if (!node->output) node->output = output_f();
+            break;
+
+        case TRACE_CLAUSE:
+            if (node->child) {
+                /* Inlining retains an authored value event after argument
+                 * evaluation and before the callee mutates its storage. */
+                node->output = output_f();
+                output_concat(node->output, node->child->output);
+                append_classic_value_trace_event(node->output, node, node->child);
+                output_concat(node->output, node->child->cleanup);
+                break;
+            }
+            comment_meta = get_metaline(node);
+            node->output = output_fs(comment_meta);
+            free(comment_meta);
+            break;
+
+        case FRAME_LABEL:
+            comment_meta = get_metaline(node);
+            node->output = output_fs(comment_meta);
+            free(comment_meta);
+            temp1 = mprintf("l%dframe:\n", node->node_number);
+            output_append_text(node->output, temp1);
+            free(temp1);
+            break;
+
+        case FRAME_BRANCH:
+            comment_meta = get_metaline(node);
+            node->output = output_fs(comment_meta);
+            free(comment_meta);
+            add_variable_metadata(node);
+            flow_emit_crossed_cleanups(node->output, node,
+                                       node->association->parent);
+            signal_emit_unwind_for_control(node->output, node,
+                                           node->association->parent);
+            temp1 = mprintf("   br l%dframe\n", node->association->node_number);
+            output_append_text(node->output, temp1);
+            free(temp1);
+            break;
+
+        case FRAME_HANDLER_ON:
+        case FRAME_HANDLER_OFF:
+            comment_meta = get_metaline(node);
+            node->output = output_fs(comment_meta);
+            free(comment_meta);
+            add_variable_metadata(node);
+            if (node->node_type == FRAME_HANDLER_ON && node->child) {
+                ASTNode *binding = node->child;
+                int binding_register = binding->register_num;
+                char binding_register_type = binding->register_type;
+                if (binding->symbolNode && binding->symbolNode->symbol) {
+                    binding_register = binding->symbolNode->symbol->register_num;
+                    binding_register_type = binding->symbolNode->symbol->register_type;
+                }
+                temp1 = mprintf("   sigcatch l%dframe,%c%d,\"%s\"\n",
+                                node->association->node_number,
+                                binding_register_type,
+                                binding_register,
+                                frame_vm_condition_name(node));
+            } else if (node->node_type == FRAME_HANDLER_ON) {
+                temp1 = mprintf("   sigbr l%dframe,\"%s\"\n",
+                                node->association->node_number,
+                                frame_vm_condition_name(node));
+            } else {
+                temp1 = mprintf("   sighalt \"%s\"\n",
+                                frame_vm_condition_name(node));
+            }
+            output_append_text(node->output, temp1);
+            free(temp1);
             break;
 
         case SAY:

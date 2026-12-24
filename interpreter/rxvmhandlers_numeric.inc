@@ -25,23 +25,37 @@
 /* Numeric RXAS handler definitions; body text is compiled by RXVM_HANDLER. */
 RXVM_HANDLER(MINATTRS_REG_REG_INT, VM_ADVANCE(3);
         DEBUG("TRACE - MINATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
-        if (op2RI + op3I > op1R->num_attributes) {
-            /* Set the number of attributes to the requested number */
-            set_num_attributes(op1R, op2RI + op3I);
+        {
+            rxinteger target;
+            if (!rxinteger_checked_add(op2RI, op3I, &target) ||
+                target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                              "Attribute count out of range");
+            }
+            if ((size_t)target > op1R->num_attributes) {
+                set_num_attributes(op1R, (size_t)target);
+            }
         }
         DISPATCH;
 
         /* ------------------------------------------------------------------------------------
-         *  MINATTRS_REG_REG_INT Ensure min number attributes op1.num_attributes >= op2 + op3
+         *  MINATTRS_REG_INT_INT Ensure min number attributes op1.num_attributes >= op2 + op3
          * ----------------------------------------------------------------------------------- */
 
 )
 
 RXVM_HANDLER(MINATTRS_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - MINATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
-            if (op2I + op3I > op1R->num_attributes) {
-                /* Set the number of attributes to the requested number */
-                set_num_attributes(op1R, op2I + op3I);
+            {
+                rxinteger target;
+                if (!rxinteger_checked_add(op2I, op3I, &target) ||
+                    target < 0 || (uintmax_t)target > (uintmax_t)RXVM_MAX_ATTRIBUTES) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(RXSIGNAL_OUT_OF_RANGE,
+                                                  "Attribute count out of range");
+                }
+                if ((size_t)target > op1R->num_attributes) {
+                    set_num_attributes(op1R, (size_t)target);
+                }
             }
             DISPATCH;
 
@@ -51,55 +65,7 @@ RXVM_HANDLER(MINATTRS_REG_INT_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(GETABUFS_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - GETABUFS R%lu,R%lu\n", REG_IDX(1),REG_IDX(1));
-            REG_RETURN_INT(rxvm_value_max_attributes(op2R))
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
-            if (rxvm_insert_attributes_checked(op1R, op2RI, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
-            if (rxvm_insert_attributes_checked(op1R, op2RI, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_INT_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
-            if (rxvm_insert_attributes_checked(op1R, op2I, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS_REG_INT_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - INSATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
-            if (rxvm_insert_attributes_checked(op1R, op2I, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(INSATTRS1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
             if (rxvm_insert_attributes1_checked(op1R, op2RI, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -109,7 +75,7 @@ RXVM_HANDLER(INSATTRS1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
             if (rxvm_insert_attributes1_checked(op1R, op2RI, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -119,7 +85,7 @@ RXVM_HANDLER(INSATTRS1_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
             if (rxvm_insert_attributes1_checked(op1R, op2I, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -129,7 +95,7 @@ RXVM_HANDLER(INSATTRS1_REG_INT_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(INSATTRS1_REG_INT_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRINS_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - INSATTRS1 R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
             if (rxvm_insert_attributes1_checked(op1R, op2I, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -139,47 +105,7 @@ RXVM_HANDLER(INSATTRS1_REG_INT_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS_REG_REG_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
-            if (rxvm_delete_attributes_checked(op1R, op2RI, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
-            if (rxvm_delete_attributes_checked(op1R, op2RI, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_INT_REG, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
-            if (rxvm_delete_attributes_checked(op1R, op2I, op3RI) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS_REG_INT_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - DELATTRS R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
-            if (rxvm_delete_attributes_checked(op1R, op2I, op3I) != 0) {
-                SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
-            }
-            DISPATCH;
-
-
-)
-
-RXVM_HANDLER(DELATTRS1_REG_REG_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,R%lu,R%lu\n", REG_IDX(1),REG_IDX(2),REG_IDX(3));
             if (rxvm_delete_attributes1_checked(op1R, op2RI, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -189,7 +115,7 @@ RXVM_HANDLER(DELATTRS1_REG_REG_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_REG_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,R%lu,%d\n", REG_IDX(1),REG_IDX(2),(int)op3I);
             if (rxvm_delete_attributes1_checked(op1R, op2RI, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -199,7 +125,7 @@ RXVM_HANDLER(DELATTRS1_REG_REG_INT, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_INT_REG, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,%d,R%lu\n", REG_IDX(1),(int)op2I,REG_IDX(3));
             if (rxvm_delete_attributes1_checked(op1R, op2I, op3RI) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -209,7 +135,7 @@ RXVM_HANDLER(DELATTRS1_REG_INT_REG, VM_ADVANCE(3);
 
 )
 
-RXVM_HANDLER(DELATTRS1_REG_INT_INT, VM_ADVANCE(3);
+RXVM_HANDLER(ATTRDEL_REG_INT_INT, VM_ADVANCE(3);
             DEBUG("TRACE - DELATTRS1 R%lu,%d,%d\n", REG_IDX(1),(int)op2I,(int)op3I);
             if (rxvm_delete_attributes1_checked(op1R, op2I, op3I) != 0) {
                 SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
@@ -224,11 +150,12 @@ RXVM_HANDLER(DEC0, VM_ADVANCE(0);
             DEBUG("TRACE - DEC0\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_sub(current_locals[0]->int_value, 1,
-                                           &result)) {
+                int ok = rxinteger_checked_sub(current_locals[0]->int_value, 1,
+                                               &result);
+                current_locals[0]->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else current_locals[0]->int_value = result;
                 DISPATCH;
             }
 
@@ -244,11 +171,12 @@ RXVM_HANDLER(DEC1, VM_ADVANCE(0);
             DEBUG("TRACE - DEC1\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_sub(current_locals[1]->int_value, 1,
-                                           &result)) {
+                int ok = rxinteger_checked_sub(current_locals[1]->int_value, 1,
+                                               &result);
+                current_locals[1]->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else current_locals[1]->int_value = result;
                 DISPATCH;
             }
 
@@ -264,11 +192,12 @@ RXVM_HANDLER(DEC2, VM_ADVANCE(0);
             DEBUG("TRACE - DEC2\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_sub(current_locals[2]->int_value, 1,
-                                           &result)) {
+                int ok = rxinteger_checked_sub(current_locals[2]->int_value, 1,
+                                               &result);
+                current_locals[2]->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else current_locals[2]->int_value = result;
                 DISPATCH;
             }
 
@@ -280,11 +209,12 @@ RXVM_HANDLER(DEC_REG, VM_ADVANCE(1);
             DEBUG("TRACE - DEC R%lu\n", REG_IDX(1));
             {
                 rxinteger result;
-                if (!rxinteger_checked_sub(
-                        current_locals[REG_IDX(1)]->int_value, 1, &result)) {
+                int ok = rxinteger_checked_sub(
+                        current_locals[REG_IDX(1)]->int_value, 1, &result);
+                current_locals[REG_IDX(1)]->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else current_locals[REG_IDX(1)]->int_value = result;
                 DISPATCH;
             }
 
@@ -594,8 +524,7 @@ RXVM_HANDLER(STEMGET_REG_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(STEMSET_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - STEMSET R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(2));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
+            REQUIRE_VALID_UTF8_REGISTERS_2(REG_OP(2), REG_OP(3));
             {
                 rxstem_key_parts parts = rxstem_one_part(REG_OP(2));
                 RXSTEM_REQUIRE_RESULT(
@@ -622,8 +551,7 @@ RXVM_HANDLER(STEMGET2_REG_REG_REG_REG, VM_ADVANCE(4);
             DEBUG("TRACE - STEMGET2 R%d,R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2),
                   (int)REG_IDX(3), (int)REG_IDX(4));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(4));
+            REQUIRE_VALID_UTF8_REGISTERS_2(REG_OP(3), REG_OP(4));
             {
                 rxstem_key_parts parts =
                         rxstem_two_parts(REG_OP(3), REG_OP(4));
@@ -640,9 +568,7 @@ RXVM_HANDLER(STEMSET2_REG_REG_REG_REG, VM_ADVANCE(4);
             DEBUG("TRACE - STEMSET2 R%d,R%d,R%d,R%d\n",
                   (int)REG_IDX(1), (int)REG_IDX(2),
                   (int)REG_IDX(3), (int)REG_IDX(4));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(2));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(3));
-            REQUIRE_VALID_UTF8_REGISTER(REG_OP(4));
+            REQUIRE_VALID_UTF8_REGISTERS_3(REG_OP(2), REG_OP(3), REG_OP(4));
             {
                 rxstem_key_parts parts =
                         rxstem_two_parts(REG_OP(2), REG_OP(3));
@@ -703,8 +629,10 @@ RXVM_HANDLER(TIME_REG, VM_ADVANCE(1);
             DEBUG("TRACE - TIME R%d\n", (int)REG_IDX(1));
             {
                 rxvm_timeval tv;
-                rxvm_get_timeval(&tv);
-                REG_RETURN_INT(tv.tv_sec - rxvm_timezone_seconds())
+                long timezone_seconds;
+                if (rxvm_get_timeval(&tv) || rxvm_timezone_seconds(&timezone_seconds)) {
+                    SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Clock service failed");
+                } else { REG_RETURN_INT(tv.tv_sec - timezone_seconds) }
             }
             DISPATCH;
 /* ------------------------------------------------------------------------------------
@@ -725,13 +653,27 @@ RXVM_HANDLER(XTIME_REG_STRING, VM_ADVANCE(2);
         DEBUG("TRACE - XTIME R%d,\"%s\"\n", (int)REG_IDX(1),(CONSTSTRING_OP(2))->string);
 
             switch ((CONSTSTRING_OP(2))->string[0]) {
-                case 'Z':
-                    op1R->int_value = rxvm_timezone_seconds();
+                case 'Z': {
+                    long timezone_seconds;
+                    if (rxvm_timezone_seconds(&timezone_seconds)) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Timezone service failed");
+                    } else op1R->int_value = timezone_seconds;
                     break;
-                case 'T':  op1R->int_value  = (rxinteger)clock(); break;
+                }
+                case 'T': {
+                    clock_t ticks = clock();
+                    if (ticks == (clock_t)-1) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Processor clock service failed");
+                    } else op1R->int_value = (rxinteger)ticks;
+                    break;
+                }
                 case 'C':  op1R->int_value  = CLOCKS_PER_SEC; break;
                 case 'N':  {
-                     (void) rxvm_timezone_seconds();
+                     long timezone_seconds;
+                     if (rxvm_timezone_seconds(&timezone_seconds) || !RXVM_TZNAME[0] || !RXVM_TZNAME[1]) {
+                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Timezone service failed");
+                         break;
+                     }
                      prep_string_buffer(op1R,2*SMALLEST_STRING_BUFFER_LENGTH); // Large enough for both time zone names
                      snprintf(op1R->string_value,2*SMALLEST_STRING_BUFFER_LENGTH,
                               "%s;%s", RXVM_TZNAME[0], RXVM_TZNAME[1]);
@@ -742,12 +684,19 @@ RXVM_HANDLER(XTIME_REG_STRING, VM_ADVANCE(2);
                      time_t ctime;
                      rxinteger tm;
                      rxvm_timeval tv;
-                     struct tm *tmdata;
-                     rxvm_get_timeval(&tv);
+                     struct tm tmdata;
+                     if (rxvm_get_timeval(&tv)) {
+                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Clock service failed");
+                         break;
+                     }
+                     /* The standard offset from XTIME 'Z' cannot undo DST
+                      * or reliably recover the UTC date across midnight. */
                      ctime = tv.tv_sec;
-                     tmdata = localtime(&ctime);
-                     tm = ((tmdata->tm_hour * 3600) + (tmdata->tm_min * 60) +
-                           tmdata->tm_sec) + rxvm_timezone_seconds();
+                     if (rxvm_gmtime(&ctime, &tmdata)) {
+                         SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "UTC conversion failed");
+                         break;
+                     }
+                     tm = tmdata.tm_hour * 3600 + tmdata.tm_min * 60 + tmdata.tm_sec;
                      op1R->int_value = tm*1000000+tv.tv_usec;
                      break;  // UTC Time
                 }
@@ -774,15 +723,19 @@ RXVM_HANDLER(MTIME_REG, VM_ADVANCE(1);
                 rxinteger tm;
                 rxvm_timeval tv;
                 time_t	ctime;
-                struct tm *tmdata;
+                struct tm tmdata;
 
-                rxvm_get_timeval(&tv);
-                ctime = tv.tv_sec;
-                tmdata = localtime(&ctime);
-                tm =
-                        ((tmdata->tm_hour * 3600) + (tmdata->tm_min * 60) +
-                        (tmdata->tm_sec));
-                REG_RETURN_INT(tm * 1000000 + tv.tv_usec)
+                if (rxvm_get_timeval(&tv)) {
+                    SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Clock service failed");
+                } else {
+                    ctime = tv.tv_sec;
+                    if (rxvm_localtime(&ctime, &tmdata)) {
+                        SET_SIGNAL_MSG(RXSIGNAL_FAILURE, "Local time conversion failed");
+                    } else {
+                        tm = ((tmdata.tm_hour * 3600) + (tmdata.tm_min * 60) + tmdata.tm_sec);
+                        REG_RETURN_INT(tm * 1000000 + tv.tv_usec)
+                    }
+                }
             }
             DISPATCH;
 
@@ -825,10 +778,15 @@ RXVM_HANDLER(TRIML_REG_REG, VM_ADVANCE(2);
                     op1R->string_length = 0;
                     null_terminate_string_buffer(op1R);
                 } else {
+                    if (i > 0) {
+                        rxvm_string_ensure_writable(op1R);
+                    }
                     rxvm_value_set_string_length_known(
                             op1R, op1R->string_length - i);
-                    memcpy(op1R->string_value, op1R->string_value + i,
-                           op1R->string_length);
+                    if (i > 0) {
+                        memmove(op1R->string_value, op1R->string_value + i,
+                                op1R->string_length);
+                    }
                     null_terminate_string_buffer(op1R);
                 }
                 finish_string_write(op1R, op1R->string_length);
@@ -846,10 +804,11 @@ RXVM_HANDLER(INC0, VM_ADVANCE(0);
             DEBUG("TRACE - INC0\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_add(REG_VAL(0)->int_value, 1, &result)) {
+                int ok = rxinteger_checked_add(REG_VAL(0)->int_value, 1, &result);
+                REG_VAL(0)->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else REG_VAL(0)->int_value = result;
                 DISPATCH;
             }
 
@@ -864,10 +823,11 @@ RXVM_HANDLER(INC1, VM_ADVANCE(0);
             DEBUG("TRACE - INC1\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_add(REG_VAL(1)->int_value, 1, &result)) {
+                int ok = rxinteger_checked_add(REG_VAL(1)->int_value, 1, &result);
+                REG_VAL(1)->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else REG_VAL(1)->int_value = result;
                 DISPATCH;
             }
 
@@ -882,10 +842,11 @@ RXVM_HANDLER(INC2, VM_ADVANCE(0);
             DEBUG("TRACE - INC2\n");
             {
                 rxinteger result;
-                if (!rxinteger_checked_add(REG_VAL(2)->int_value, 1, &result)) {
+                int ok = rxinteger_checked_add(REG_VAL(2)->int_value, 1, &result);
+                REG_VAL(2)->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else REG_VAL(2)->int_value = result;
                 DISPATCH;
             }
 /* ------------------------------------------------------------------------------------
@@ -895,39 +856,13 @@ RXVM_HANDLER(INC2, VM_ADVANCE(0);
 
 )
 
-RXVM_HANDLER(ISEX_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - INC R%lu\n", REG_IDX(1));
-            if (!rxinteger_checked_neg(current_locals[REG_IDX(1)]->int_value,
-                                       &current_locals[REG_IDX(1)]->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
-            }
-        DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  FSEX   op1 = -op1  decimal                                    pej 2. September 2021
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
-RXVM_HANDLER(FSEX_REG, VM_ADVANCE(1);
-            DEBUG("TRACE - INC R%lu\n", REG_IDX(1));
-            (current_locals[REG_IDX(1)]->float_value)=0-(current_locals[REG_IDX(1)]->float_value);
-        DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  ISUB_REG_REG_INT: Integer Subtract (op1=op2-op3)               pej 8. April 2021
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
 RXVM_HANDLER(ISUB_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - ISUB R%d,R%d,%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2RI, op3I, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_sub(op2RI, op3I, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -942,8 +877,9 @@ RXVM_HANDLER(ISUB_REG_INT_REG, VM_ADVANCE(3);
             DEBUG("TRACE - ISUB R%d,%d,R%d\n", (int)REG_IDX(1), (int)op2I, (int)REG_IDX(3));
             {
                 rxinteger result;
-                if (rxinteger_checked_sub(op2I, op3RI, &result)) REG_RETURN_INT(result)
-                else SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                int ok = rxinteger_checked_sub(op2I, op3RI, &result);
+                op1R->int_value = result;
+                if (!ok) SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
             }
             DISPATCH;
 
@@ -1435,7 +1371,7 @@ RXVM_HANDLER(FLTBR_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(SEQ_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - SEQ R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(!string_cmp_value(op2R, op3R))
+            REG_RETURN_INT(string_eq_value(op2R, op3R))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1449,7 +1385,7 @@ RXVM_HANDLER(SEQ_REG_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SEQ R%lu,R%lu,\"%.*s\"\n", REG_IDX(1),
                 REG_IDX(2), (int) (CONSTSTRING_OP(3))->string_len,
                 (CONSTSTRING_OP(3))->string);
-            REG_RETURN_INT(!string_cmp_const(op2R, op3S))
+            REG_RETURN_INT(string_eq_const(op2R, op3S))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1489,7 +1425,7 @@ RXVM_HANDLER(RSEQ_REG_REG_STRING, VM_ADVANCE(3);
 
 RXVM_HANDLER(SNE_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - SNE R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(string_cmp_value(op2R, op3R) != 0)
+            REG_RETURN_INT(!string_eq_value(op2R, op3R))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1503,7 +1439,7 @@ RXVM_HANDLER(SNE_REG_REG_STRING, VM_ADVANCE(3);
             DEBUG("TRACE - SNE R%lu,R%lu,\"%.*s\"\n", REG_IDX(1),
                 REG_IDX(2), (int) (CONSTSTRING_OP(3))->string_len,
                 (CONSTSTRING_OP(3))->string);
-            REG_RETURN_INT(string_cmp_const(op2R, op3S) != 0)
+            REG_RETURN_INT(!string_eq_const(op2R, op3S))
             DISPATCH;
 
 /* ------------------------------------------------------------------------------------
@@ -1830,6 +1766,7 @@ RXVM_HANDLER(RLTE_REG_STRING_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(COPY_REG_REG, VM_ADVANCE(2);
             DEBUG("TRACE - COPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
+            RXVM_PANEL_COPY_CANDIDATE(op1R, op2R);
             copy_value(op1R, op2R);
             DISPATCH;
 
@@ -1894,31 +1831,16 @@ RXVM_HANDLER(FCOPY_REG_REG, VM_ADVANCE(2);
 
 )
 
-RXVM_HANDLER(ACOPY_REG_REG, VM_ADVANCE(2);
-            DEBUG("TRACE - ACOPY R%lu,R%lu\n", REG_IDX(1), REG_IDX(2));
-            RXVM_INSTRUMENTATION_VALUE_TYPED(
-                    RXVM_PROFILE_VALUE_STATUS_COPY,
-                    RXVM_PROFILE_VALUE_SCALAR,
-                    sizeof(op2R->status.all_type_flags));
-            op1R->status.all_type_flags = op2R->status.all_type_flags;
-            DISPATCH;
-
-/* ------------------------------------------------------------------------------------
- *  INC_REG  Increment Int (op1++)                                      pej 10 Apr 2021
- *  -----------------------------------------------------------------------------------
- */
-
-)
-
 RXVM_HANDLER(INC_REG, VM_ADVANCE(1);
             DEBUG("TRACE - INC R%lu\n", REG_IDX(1));
             {
                 rxinteger result;
-                if (!rxinteger_checked_add(
-                        current_locals[REG_IDX(1)]->int_value, 1, &result)) {
+                int ok = rxinteger_checked_add(
+                        current_locals[REG_IDX(1)]->int_value, 1, &result);
+                current_locals[REG_IDX(1)]->int_value = result;
+                if (!ok) {
                     SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
                 }
-                else current_locals[REG_IDX(1)]->int_value = result;
                 DISPATCH;
             }
 
@@ -2051,16 +1973,9 @@ RXVM_HANDLER(FMOD_REG_REG_REG, VM_ADVANCE(3);
 RXVM_HANDLER(DMOD_REG_REG_DECIMAL, VM_ADVANCE(3);
     DEBUG("TRACE - DMOD R%d,R%d,%s\n", (int)REG_IDX(1), (int)REG_IDX(2), op3S->string);
     {
-        value *op = decimal_literal_value(current_frame->decimal, op3S->string);
-        value *work = value_f();
-        // First, Calculate the decimal division (truncated)
-        current_frame->decimal->decimalDiv(current_frame->decimal, work, op2R, op);
-        current_frame->decimal->decimalTruncate(current_frame->decimal, work, work);
-        // Now calculate the remainder
-        current_frame->decimal->decimalMul(current_frame->decimal, work, work, op);
-        current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, work);
-        // Clear the temporary value
-        value_free(work);
+        value *op = decimal_integer_literal_value(current_frame->decimal, op3S->string);
+        if (!current_frame->decimal->base.signal_number)
+            decimal_integer_arithmetic(current_frame->decimal, op1R, op2R, op, 1);
         free_decimal_literal_value(op);
     }
     // Check for errors
@@ -2076,16 +1991,9 @@ RXVM_HANDLER(DMOD_REG_REG_DECIMAL, VM_ADVANCE(3);
 RXVM_HANDLER(DMOD_REG_DECIMAL_REG, VM_ADVANCE(3);
     DEBUG("TRACE - FMOD R%d,%s,R%d\n", (int)REG_IDX(1), op2S->string, (int)REG_IDX(3));
     {
-        value *op = decimal_literal_value(current_frame->decimal, op2S->string);
-        value *work = value_f();
-        // First, Calculate the decimal division (truncated)
-        current_frame->decimal->decimalDiv(current_frame->decimal, work, op, op3R);
-        current_frame->decimal->decimalTruncate(current_frame->decimal, work, work);
-        // Now calculate the remainder
-        current_frame->decimal->decimalMul(current_frame->decimal, work, work, op3R);
-        current_frame->decimal->decimalSub(current_frame->decimal, op1R, op, work);
-        // Clear the temporary value
-        value_free(work);
+        value *op = decimal_integer_literal_value(current_frame->decimal, op2S->string);
+        if (!current_frame->decimal->base.signal_number)
+            decimal_integer_arithmetic(current_frame->decimal, op1R, op, op3R, 1);
         free_decimal_literal_value(op);
     }
     // Check for errors
@@ -2101,15 +2009,7 @@ RXVM_HANDLER(DMOD_REG_DECIMAL_REG, VM_ADVANCE(3);
 RXVM_HANDLER(DMOD_REG_REG_REG, VM_ADVANCE(3);
     DEBUG("TRACE - DMOD R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
     {
-        value *work = value_f();
-        // First, Calculate the decimal division (truncated)
-        current_frame->decimal->decimalDiv(current_frame->decimal, work, op2R, op3R);
-        current_frame->decimal->decimalTruncate(current_frame->decimal, work, work);
-        // Now calculate the remainder
-        current_frame->decimal->decimalMul(current_frame->decimal, work, work, op3R);
-        current_frame->decimal->decimalSub(current_frame->decimal, op1R, op2R, work);
-        // Clear the temporary value
-        value_free(work);
+        decimal_integer_arithmetic(current_frame->decimal, op1R, op2R, op3R, 1);
     }
     // Check for errors
     RXSIGNAL_IF_RXVM_PLUGIN_ERROR(current_frame->decimal)
@@ -2193,7 +2093,15 @@ RXVM_HANDLER(IXOR_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(ISHL_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - ISHL R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(op2RI << op3RI)
+            {
+                rxinteger shift = op3RI;
+                if (shift < 0 || shift >= 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Bit shift count out of range (must be 0..63)");
+                }
+                REG_RETURN_INT((rxinteger)((uint64_t)op2RI << (unsigned int)shift))
+            }
             DISPATCH;
 
 /* -----------------------------------------------------------------------------------
@@ -2205,7 +2113,12 @@ RXVM_HANDLER(ISHL_REG_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(ISHL_REG_REG_INT, VM_ADVANCE(3);
             DEBUG("TRACE - ISHL R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-            REG_RETURN_INT(op2RI << op3I)
+            if (op3I < 0 || op3I >= 64) {
+                RXVM_SIGNAL_INSTRUCTION_ERROR(
+                        RXSIGNAL_OUT_OF_RANGE,
+                        "Bit shift count out of range (must be 0..63)");
+            }
+            REG_RETURN_INT((rxinteger)((uint64_t)op2RI << (unsigned int)op3I))
             DISPATCH;
 /* -----------------------------------------------------------------------------------
  *  ISHR_REG_REG_REG  bitwise shift logical right (op1=op2>>op3)       pej 17 Oct 2021
@@ -2216,7 +2129,20 @@ RXVM_HANDLER(ISHL_REG_REG_INT, VM_ADVANCE(3);
 
 RXVM_HANDLER(ISHR_REG_REG_REG, VM_ADVANCE(3);
             DEBUG("TRACE - ISHR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)REG_IDX(3));
-            REG_RETURN_INT(op2RI >> op3RI)
+            {
+                rxinteger lhs = op2RI;
+                rxinteger shift = op3RI;
+                rxinteger shifted;
+                if (shift < 0 || shift >= 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Bit shift count out of range (must be 0..63)");
+                }
+                shifted = lhs >= 0
+                        ? (rxinteger)((uint64_t)lhs >> (unsigned int)shift)
+                        : (rxinteger)(~((~(uint64_t)lhs) >> (unsigned int)shift));
+                REG_RETURN_INT(shifted)
+            }
             DISPATCH;
 
 /* -----------------------------------------------------------------------------------
@@ -2227,8 +2153,20 @@ RXVM_HANDLER(ISHR_REG_REG_REG, VM_ADVANCE(3);
 )
 
 RXVM_HANDLER(ISHR_REG_REG_INT, VM_ADVANCE(3);
-            DEBUG("TRACE - IXSHL R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
-            REG_RETURN_INT(op2RI >> op3I)
+            DEBUG("TRACE - ISHR R%d,R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2), (int)op3I);
+            {
+                rxinteger lhs = op2RI;
+                rxinteger shifted;
+                if (op3I < 0 || op3I >= 64) {
+                    RXVM_SIGNAL_INSTRUCTION_ERROR(
+                            RXSIGNAL_OUT_OF_RANGE,
+                            "Bit shift count out of range (must be 0..63)");
+                }
+                shifted = lhs >= 0
+                        ? (rxinteger)((uint64_t)lhs >> (unsigned int)op3I)
+                        : (rxinteger)(~((~(uint64_t)lhs) >> (unsigned int)op3I));
+                REG_RETURN_INT(shifted)
+            }
             DISPATCH;
 /* -----------------------------------------------------------------------------------
  *  INOT_REG_REG  inverts all bits of an integer (op1=~op2)            pej 17 Oct 2021

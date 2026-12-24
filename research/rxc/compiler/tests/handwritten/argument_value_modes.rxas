@@ -1,0 +1,56 @@
+/* Independent target shared by inline_test_byvalue_arg_reuse,
+ * arg_semantics_scalar and inline_test_object_const_arg_mutation. Capture 7
+ * before an exposed write, also before a later actual is evaluated; isolate
+ * the owned object tree.
+ * Expected stdout: 78, 8, 78, seed (one value per line). */
+.meta "argument_value_modes.box"="b" ".unknown" .class
+.meta "argument_value_modes.box.name"="b" ".string" .attr 1
+.globals=0
+main() .locals=6
+  load r0,7
+  icopy r1,r0
+  call2 r2,snapshot_then_increment(),r1,r0
+  itos r2
+  say r2
+  icopy r2,r0
+  itos r2
+  say r2
+  load r0,7
+  icopy r1,r0
+  call1 r2,increment(),r0
+  call2 r3,pair(),r1,r2
+  itos r3
+  say r3
+  setattrs r3,1
+  setobjtype r3,"argument_value_modes.box"
+  linkattr1 r4,r3,1
+  load r4,"seed"
+  unlink r4
+  copy r5,r3
+  call1 r2,mutate_box(),r5
+  linkattr1 r4,r3,1
+  say r4
+  unlink r4
+  ret 0
+
+snapshot_then_increment() .locals=1
+  inc a2
+  imult r0,a1,10
+  iadd r0,r0,a2
+  ret r0
+
+increment() .locals=0
+  inc a1
+  ret a1
+
+pair() .locals=1
+  imult r0,a1,10
+  iadd r0,r0,a2
+  ret r0
+
+mutate_box() .locals=1
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  load r0,"changed"
+  unlink r0
+  ret 0

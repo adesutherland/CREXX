@@ -45,15 +45,15 @@ sourceinfo: procedure = .string
 
   /* Use the existing caller-address and source-step metadata facilities. */
   assembler metaloadcalleraddr address_object
-  assembler linkattr1 module,address_object,1
-  assembler linkattr1 source_address,address_object,2
+  assembler attrlink module,address_object,1
+  assembler attrlink source_address,address_object,2
 
   do a = source_address to 0 by -1
     assembler metaloaddata meta_array,module,a
     do i = 1 to meta_array
-      assembler linkattr1 meta_entry,meta_array,i
+      assembler attrlink meta_entry,meta_array,i
       if meta_entry = ".meta_source_step" then do
-        assembler linkattr1 candidate_file,meta_entry,4
+        assembler attrlink candidate_file,meta_entry,4
         /* Certified exit fragments carry synthetic source metadata. */
         if candidate_file <> "exit_fragment" then do
           source_file = candidate_file

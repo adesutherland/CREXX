@@ -1,0 +1,39 @@
+/* Only sibling() is called by main. The task binding independently names
+ * the method and its receiver factory. All three loops qualify for AOT,
+ * but the two task entries still need their full interpreter bodies. */
+.globals=0
+.meta "roots.counter"="b" ".unknown" .class
+
+main() .locals=1
+    call r0,sibling()
+    itos r0
+    say r0
+    ret 0
+
+sibling() .locals=2
+    load r0,0
+    load r1,3
+sum:
+    iadd r0,r0,r1
+    dec r1
+    bgt sum,r1,0
+    ret r0
+
+from_channel() .locals=2
+    .meta "roots.counter.§factory.from_channel"="b" ".roots..counter" from_channel() "input=.concurrency..channelvalue"
+    load r1,2
+factory_loop:
+    dec r1
+    bgt factory_loop,r1,0
+    objtype r0,"roots.counter"
+    ret r0
+
+worker() .locals=1
+    .meta "roots.counter.worker"="b" ".concurrency..channelvalue" worker() "input=.concurrency..channelvalue"
+    .meta "roots.counter.worker.§this"="b" ".counter" a1
+    .meta "roots.counter.worker"=".task2"
+    load r0,2
+method_loop:
+    dec r0
+    bgt method_loop,r0,0
+    ret a2

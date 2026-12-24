@@ -32,10 +32,117 @@
 #include "../binutils/include/rxjtable.h"
 #include "../binutils/include/rxnumparse.h"
 #include "../binutils/include/rxgraph.h"
+#include "rxfloatformat.h"
 #include "../binutils/include/opdata.c"
 #include <ctype.h>
 #include <limits.h>
 
+/* Gather the comma-separated operand tokens for the physical emitter. */
+void rxas_emit_span(Assembler_Context *context, Assembler_Token *instrToken,
+                  Assembler_Token *lastOperandToken) {
+    Assembler_Token **operands = 0;
+    Assembler_Token *operand = instrToken ? instrToken->token_next : 0;
+    size_t operandCount = 0;
+    size_t capacity = 0;
+
+    while (operand) {
+        if (operandCount == capacity) {
+            size_t newCapacity = capacity ? capacity * 2 : 4;
+            Assembler_Token **newOperands = realloc(operands,
+                                                     newCapacity * sizeof(*newOperands));
+            if (!newOperands) {
+                free(operands);
+                RX_PANIC_OOM("realloc rxas parsed operands",
+                             newCapacity * sizeof(*newOperands),
+                             context && context->file_name ? context->file_name : 0);
+            }
+            operands = newOperands;
+            capacity = newCapacity;
+        }
+        operands[operandCount++] = operand;
+        if (operand == lastOperandToken) break;
+        operand = operand->token_next;
+        if (operand) operand = operand->token_next; /* Skip the comma. */
+    }
+
+    promote_floats_to_decimalsv(instrToken, operands, operandCount);
+    rxasgenv(context, instrToken, operands, operandCount);
+    free(operands);
+}
+
+static int rxas_ascii_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (rxas_ascii_lower(*a++) != rxas_ascii_lower(*b++)) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+void rxas_emit_line(Assembler_Context *context, Assembler_Token *lineToken, Assembler_Token *fileToken) {
+    uint32_t step_num;
+    Assembler_Token *step, *clause, *flags, *zero, *empty;
+
+    if (!lineToken || lineToken->token_value.integer < 1 ||
+        (uint64_t)lineToken->token_value.integer > UINT32_MAX) {
+        rxaserat(context, lineToken, ".line number must be in 1..4294967295");
+        return;
+    }
+    if (fileToken) {
+        context->last_line_file = fileToken;
+    } else if (!context->last_line_file) {
+        context->last_line_file = rxas_tstr(
+                context, lineToken, context->file_name ? context->file_name : "");
+    }
+    if (context->next_line_step_id < UINT32_MAX) {
+        context->next_line_step_id++;
+    }
+    step_num = context->next_line_step_id;
+    step = rxas_tint(context, lineToken, (rxinteger)step_num);
+    clause = rxas_tint(context, lineToken, (rxinteger)step_num);
+    flags = rxas_tint(context, lineToken,
+                      (rxinteger)(RXBIN_SOURCE_AUTHORED | RXBIN_SOURCE_EXACT));
+    zero = rxas_tint(context, lineToken, 0);
+    empty = rxas_tstr(context, lineToken, "");
+    rxasmestp(context, step, clause, flags, context->last_line_file,
+              lineToken, zero, zero, empty);
+}
+
+void rxas_emit_task(Assembler_Context *context, Assembler_Token *symbol, Assembler_Token *kindToken) {
+    const char *option_str = ".task1";
+    Assembler_Token *option_tok;
+
+    if (!symbol || ((const char *)symbol->token_value.string)[0] == '\0') {
+        rxaserat(context, symbol, ".task requires a non-empty callable symbol");
+        return;
+    }
+    if (kindToken) {
+        if (kindToken->token_type == INT) {
+            if (kindToken->token_value.integer == 1) option_str = ".task1";
+            else if (kindToken->token_value.integer == 2) option_str = ".task2";
+            else if (kindToken->token_value.integer == 3) option_str = ".task3";
+            else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be 1 (procedure), 2 (method) or 3 (factory)");
+                return;
+            }
+        } else {
+            const char *k = (const char *)kindToken->token_value.string;
+            if (rxas_ascii_eq_ci(k, "procedure") || strcmp(k, "1") == 0 || strcmp(k, ".task1") == 0) {
+                option_str = ".task1";
+            } else if (rxas_ascii_eq_ci(k, "method") || strcmp(k, "2") == 0 || strcmp(k, ".task2") == 0) {
+                option_str = ".task2";
+            } else if (rxas_ascii_eq_ci(k, "factory") || strcmp(k, "3") == 0 || strcmp(k, ".task3") == 0) {
+                option_str = ".task3";
+            } else {
+                rxaserat(context, kindToken,
+                         "Task target kind must be procedure, method, factory or 1..3");
+                return;
+            }
+        }
+    }
+    option_tok = rxas_tstr(context, symbol, option_str);
+    rxasmeil(context, symbol, option_tok, 0);
+}
 
 static int mnemonic_matches(const char *mnemonic, const char *table_name) {
     int i = 0;
@@ -356,59 +463,6 @@ static void backpatch_procedures(Assembler_Context *context) {
     }
 }
 
-/* This finds the label backpatch index that branch source belongs to */
-static struct backpatching* find_patch_index(Assembler_Context *context, size_t source) {
-    struct string_wrapper *i;
-    struct backpatching *patch;
-    struct backpatching_references *ref;
-
-    avl_tree_for_each_in_postorder(i, context->label_constants_tree,
-                                       struct string_wrapper, index_node) {
-        patch = (struct backpatching *) (i->value);
-        ref = patch->refs;
-        while (ref) {
-            if (ref->index == source) return patch;
-            ref = ref->link;
-        }
-    }
-    return 0;
-}
-
-/* Optimise Labels - optimising branches to an unconditional branch by
- * converting the destination to go to the destination of the second branch */
-static void optimise_labels(Assembler_Context *context) {
-    struct string_wrapper *i;
-    struct backpatching *patch, *p;
-
-    const OpInfo *br = find_opcode("br", OP_ID, OP_NONE, OP_NONE);
-    int changed = 1;
-
-    /* Labels - walk and process the tree of labels */
-    while (changed) {
-        changed = 0;
-        avl_tree_for_each_in_postorder(i, context->label_constants_tree,
-                                       struct string_wrapper, index_node) {
-            patch = (struct backpatching *) (i->value);
-
-            if (patch->defined != 0) { /* Note that unknown Symbol Errors handled later */
-
-                /* Check if the destination is an unconditional branch */
-                if (context->binary.binary[patch->index].instruction.opcode == br->opcode) {
-                    /* Yes - find the patch index for this jump source */
-                    p = find_patch_index(context, patch->index + 1);
-                    if (p && p != patch && p->defined) {
-                        /* if found, and if not self referring, and if defined */
-                        /* Otherwise, an error - the optimiser should duck out */
-                        patch->index = p->index; /* make the target of this label the next
-                                                  * branch target */
-                        changed = 1;
-                    }
-                }
-            }
-        }
-    }
-}
-
 /* Backpatch Labels, check references and free backpatch information */
 static void backpatch_labels(Assembler_Context *context) {
     struct string_wrapper *i;
@@ -449,7 +503,6 @@ static void backpatch_jump_tables(Assembler_Context *context);
 
 /* Backpatch, check references and free backpatch information */
 void backptch(Assembler_Context *context) {
-    if (context->optimise) optimise_labels(context);
     backpatch_procedures(context);
     backpatch_jump_tables(context);
     backpatch_labels(context);
@@ -532,6 +585,31 @@ static size_t unescape_string(char *to, char* from) {
     return d - to;
 }
 
+/* CHAR is one decoded byte, using the same escapes as STRING. The scanner
+ * supplies one scalar or escaped scalar, so this bounded wrapper needs no
+ * allocation and does not introduce another escape parser. */
+int rxas_decode_char_literal(Assembler_Context *context, Assembler_Token *token,
+                             unsigned char *value) {
+    char raw[6], decoded[6];
+    size_t size;
+    if (!token || !token->token_source || !value) return 0;
+    if (token->length < 3 || (size_t)token->length - 2u >= sizeof(raw) ||
+        token->token_source[0] != '\'' ||
+        token->token_source[token->length - 1] != '\'') {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    size = (size_t)token->length - 2u;
+    memcpy(raw, token->token_source + 1, size);
+    raw[size] = 0;
+    if (unescape_string(decoded, raw) != 1u) {
+        rxaserat(context, token, "CHAR literal must decode to one byte");
+        return 0;
+    }
+    *value = (unsigned char)decoded[0];
+    return 1;
+}
+
 /* Reserves space in the constant pool for an entry and returns its index;
  * the caller can then populate the entry.
  * NOTE - THIS CALL MIGHT MOVE THE CONSTANT POOL - CHANGING ENTRY ADDRESSES (USE OFFSETS!)
@@ -606,9 +684,6 @@ static void add_extern_index(Assembler_Context *context, Assembler_Token *token)
 /* Set the number of globals */
 void rxassetg(Assembler_Context *context, Assembler_Token *globalsToken) {
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
-
     if (context->binary.globals)
         rxaserat(context, globalsToken, "duplicate .globals directive (ignored)");
     else {
@@ -644,9 +719,6 @@ void rxasexre(Assembler_Context *context, Assembler_Token *registerToken,
               Assembler_Token *exposeToken) {
     size_t entry_size, entry_index;
     expose_reg_constant *centry;
-
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
 
     if (registerToken->token_value.integer < 0 ||
         registerToken->token_value.integer >= context->binary.globals) {
@@ -790,6 +862,19 @@ static uint8_t trace_code_from_token(Assembler_Context *context, Assembler_Token
     return (uint8_t) value[0];
 }
 
+/* Source K used allocation-dependent native pool offsets. Persisted binary
+ * metadata remains readable; both source queue paths reject the retired form. */
+int rxas_trace_source_allowed(Assembler_Context *context, Assembler_Token *value_source) {
+    const char *value = value_source
+            ? (const char *)value_source->token_value.string : NULL;
+    if (value && value[0] == RXBIN_TRACE_VALUE_CONSTANT && !value[1]) {
+        rxaserat(context, value_source,
+                 "K source retired; materialize register/use R");
+        return 0;
+    }
+    return 1;
+}
+
 static size_t trace_ref_from_token(Assembler_Token *token) {
     if (!token || token->token_value.integer < 0) return RXBIN_TRACE_REF_NONE;
     return (size_t) token->token_value.integer;
@@ -908,49 +993,6 @@ static struct rxas_jump_table *find_jump_table(Assembler_Context *context, const
     while (table) {
         if (strcmp(table->name, name) == 0 && strcmp(table->proc_name, proc_name) == 0) return table;
         table = table->next;
-    }
-    return 0;
-}
-
-int rxas_jump_table_case_count(Assembler_Context *context,
-                               Assembler_Token *tableToken,
-                               size_t *count_out) {
-    struct rxas_jump_table *table;
-    struct rxas_jtable_case *entry;
-    size_t count;
-
-    if (count_out) *count_out = 0;
-    if (!context || !context->current_proc_name || !tableToken ||
-        tableToken->token_type != ID || !count_out)
-        return 0;
-    table = find_jump_table(context,
-                            (const char *)tableToken->token_value.string,
-                            context->current_proc_name);
-    if (!table || !table->declared) return 0;
-    count = 0;
-    for (entry = table->cases; entry; entry = entry->next) count++;
-    *count_out = count;
-    return 1;
-}
-
-Assembler_Token *rxas_jump_table_case_label(Assembler_Context *context,
-                                             Assembler_Token *tableToken,
-                                             size_t case_index) {
-    struct rxas_jump_table *table;
-    struct rxas_jtable_case *entry;
-    size_t index;
-
-    if (!context || !context->current_proc_name || !tableToken ||
-        tableToken->token_type != ID)
-        return 0;
-    table = find_jump_table(context,
-                            (const char *)tableToken->token_value.string,
-                            context->current_proc_name);
-    if (!table || !table->declared) return 0;
-    index = 0;
-    for (entry = table->cases; entry; entry = entry->next) {
-        if (index == case_index) return entry->label_token;
-        index++;
     }
     return 0;
 }
@@ -1264,7 +1306,7 @@ static void add_jump_table_case_for_label(Assembler_Context *context, Assembler_
 
 void rxasjcase(Assembler_Context *context, Assembler_Token *labelToken, Assembler_Token *tableToken,
                Assembler_Token *valueToken) {
-    rxasqlbl(context, labelToken);
+    rxaslabl(context, labelToken);
     context->last_label_token = labelToken;
     add_jump_table_case_for_label(context, labelToken, tableToken, valueToken);
 }
@@ -1973,8 +2015,22 @@ void rxasconst(Assembler_Context *context, Assembler_Token *nameToken, Assembler
         if (pool_index == SIZE_MAX) return;
         operand_type = OP_STRING;
     }
+    else if (strcmp(kind, "task") == 0) {
+        char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+        Assembler_Token *hex_tok;
+        if (valueToken->token_type != STRING ||
+            ((const char *)valueToken->token_value.string)[0] == '\0') {
+            rxaserat(context, valueToken, "task constant alias requires a non-empty callable symbol string");
+            return;
+        }
+        rx_graph_task_placeholder_hex((const char *)valueToken->token_value.string, hex_buf);
+        hex_tok = rxas_tstr(context, valueToken, hex_buf);
+        hex_tok->token_type = HEX;
+        pool_index = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        operand_type = OP_BINARY;
+    }
     else {
-        rxaserat(context, kindToken, "constant alias kind must be binary or string");
+        rxaserat(context, kindToken, "constant alias kind must be binary, string or task");
         return;
     }
 
@@ -2005,7 +2061,7 @@ static size_t add_func_to_pool(Assembler_Context *context, Assembler_Token* toke
     else {
         /* No - Create entry in the tree */
         proc_constant *centry;
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2119,7 +2175,7 @@ static void gen_operand(Assembler_Context *context, Assembler_Token *operandToke
             }
             else {
                 /* No - Create entry in the tree */
-                ref_header = malloc(sizeof(struct backpatching));
+                ref_header = calloc(1u, sizeof(struct backpatching));
                 if (!ref_header) {
                     RXAS_PANIC_OOM(context, "malloc rxas label backpatch header",
                                    sizeof(struct backpatching), 0);
@@ -2219,6 +2275,14 @@ static OperandType token_to_operand_type(Assembler_Context *context, Assembler_T
 }
 
 static void convert_float_to_decimal(Assembler_Token *token) {
+    /* Decimal overloads consume provider text, not binary64 NaN payloads. */
+    if (!isfinite(token->token_value.real)) {
+        const char *text = isnan(token->token_value.real) ? "nan" :
+                           signbit(token->token_value.real) ? "-inf" : "inf";
+        strcpy((char *)token->token_value.string, text);
+        token->token_type = DECIMAL;
+        return;
+    }
     token->token_type = DECIMAL;
     memcpy(token->token_value.string, token->token_source, token->length);
     token->token_value.string[token->length] = 0;
@@ -2419,7 +2483,9 @@ void rxasgenv(Assembler_Context *context, Assembler_Token *instrToken,
             return;
         }
         gen_instr(context, inst->opcode, (int)operandCount);
-        for (i = 0; i < operandCount; i++) gen_operand(context, operandTokens[i]);
+        for (i = 0; i < operandCount; i++) {
+            gen_operand(context, operandTokens[i]);
+        }
     }
     free(operandTypes);
 }
@@ -2444,7 +2510,7 @@ static size_t define_proc(Assembler_Context *context, Assembler_Token *funcToken
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined procedure backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2483,9 +2549,6 @@ void rxasproc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
 
     proc_constant *centry;
     size_t entry_index;
-
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
 
     entry_index = define_proc(context, funcToken);
     centry = (proc_constant*)(context->binary.const_pool + entry_index);
@@ -2530,7 +2593,7 @@ void rxaslabl(Assembler_Context *context, Assembler_Token *labelToken) {
     }
     else {
         /* No - Create entry in the tree */
-        ref_header = malloc(sizeof(struct backpatching));
+        ref_header = calloc(1u, sizeof(struct backpatching));
         if (!ref_header) {
             RXAS_PANIC_OOM(context, "malloc rxas defined label backpatch header",
                            sizeof(struct backpatching), 0);
@@ -2555,9 +2618,6 @@ void rxasexpc(Assembler_Context *context, Assembler_Token *funcToken, Assembler_
     proc_constant *pentry;
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
-
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
 
     /* Create Procedure Entry */
     pentry_index = define_proc(context, funcToken);
@@ -2617,8 +2677,6 @@ void rxasdecl(Assembler_Context *context, Assembler_Token *funcToken,
     size_t entry_size, entry_index, pentry_index;
     expose_proc_constant *centry;
 
-    /* Flush Keyhole Optimiser Queue */
-    flushopt(context);
     context->current_proc_name = 0;
 
     /* Create Procedure Entry */
@@ -2709,11 +2767,13 @@ void rxasmete(Assembler_Context *context, Assembler_Token *kind, Assembler_Token
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
               Assembler_Token *flags, Assembler_Token *symbol, Assembler_Token *resolved_name) {
-    size_t entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
-    size_t symbol_entry = add_optional_string_to_pool(context, symbol);
-    size_t resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
+    size_t entry, symbol_entry, resolved_name_entry;
     meta_trace_event_constant *meta;
 
+    if (!rxas_trace_source_allowed(context, value_source)) return;
+    entry = add_meta_entry(context, sizeof(meta_trace_event_constant), META_TRACE_EVENT);
+    symbol_entry = add_optional_string_to_pool(context, symbol);
+    resolved_name_entry = add_optional_string_to_pool(context, resolved_name);
     meta = (meta_trace_event_constant*)(context->binary.const_pool + entry);
     meta->kind = trace_code_from_token(context, kind, 0);
     meta->mode_mask = trace_u32_from_token(mode_mask);
@@ -2903,8 +2963,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_artifact;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Autoload metadata requires a string RXBIN artifact stem");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Autoload metadata requires a string RXBIN artifact stem");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -2940,8 +3000,8 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         const unsigned char *p;
         size_t s_provider;
 
-        if (payload->token_type != STRING) {
-            rxaserat(context, payload, "Provider metadata requires a string provider ID");
+        if (!payload || payload->token_type != STRING) {
+            rxaserat(context, payload ? payload : option, "Provider metadata requires a string provider ID");
             return;
         }
         p = (const unsigned char *)payload->token_value.string;
@@ -2978,17 +3038,26 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         meta_task_target_constant *target;
         size_t binding;
 
-        if (payload->token_type != HEX) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
+        if (!payload) {
+            char hex_buf[2u + RX_GRAPH_TASK_BINDING_SIZE * 2u + 1u];
+            Assembler_Token *hex_tok;
+            rx_graph_task_placeholder_hex((const char *)symbol->token_value.string, hex_buf);
+            hex_tok = rxas_tstr(context, symbol, hex_buf);
+            hex_tok->token_type = HEX;
+            binding = add_binary_to_pool(context, (char *)hex_tok->token_value.string);
+        } else {
+            if (payload->token_type != HEX) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            if (strlen((const char *)payload->token_value.string) !=
+                2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
+                rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
+                return;
+            }
+            binding = add_binary_to_pool(
+                    context, (char *)payload->token_value.string);
         }
-        if (strlen((const char *)payload->token_value.string) !=
-            2u + RX_GRAPH_TASK_BINDING_SIZE * 2u) {
-            rxaserat(context, payload, "Task-target metadata requires an 80-byte hex binding placeholder");
-            return;
-        }
-        binding = add_binary_to_pool(
-                context, (char *)payload->token_value.string);
         entry = add_meta_entry(
                 context, sizeof(meta_task_target_constant), META_TASK_TARGET);
         s_sym = add_string_to_pool(
@@ -3004,14 +3073,27 @@ void rxasmeil(Assembler_Context *context, Assembler_Token *symbol, Assembler_Tok
         rxaserat(context, option, "Expecting .autoload, .inline, .provider[.required|.optional] or .task1/.task2/.task3 metadata option");
         return;
     }
-    if (payload->token_type != STRING) {
-        rxaserat(context, payload, "Inline metadata requires a string payload");
+    if (!payload || (payload->token_type != STRING && payload->token_type != HEX)) {
+        rxaserat(context, payload ? payload : option, "Inline metadata requires a string or RXI1 hex payload");
         return;
+    }
+    if (payload->token_type == HEX) {
+        const char *hex_text = (const char *)payload->token_value.string;
+        size_t hex_len = hex_text ? strlen(hex_text) : 0u;
+        if (hex_len < 10u || (hex_len & 1u) != 0u ||
+            strncmp(hex_text + 2, "52584931", 8u) != 0) {
+            rxaserat(context, payload, "Binary inline metadata requires an RXI1 hex payload");
+            return;
+        }
     }
 
     entry = add_meta_entry(context, sizeof(meta_inline_constant), META_INLINE);
     s_sym = add_string_to_pool(context, symbol, (char*)symbol->token_value.string);
-    s_payload = add_string_to_pool(context, payload, (char*)payload->token_value.string);
+    if (payload->token_type == HEX) {
+        s_payload = add_binary_to_pool(context, (char*)payload->token_value.string);
+    } else {
+        s_payload = add_string_to_pool(context, payload, (char*)payload->token_value.string);
+    }
 
     mentry = (meta_inline_constant*)(context->binary.const_pool + entry);
     mentry->symbol = s_sym;

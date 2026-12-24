@@ -1,0 +1,11 @@
+/* Binary UTF-8 string write and read example */
+main() .locals=4
+    load r1,0x
+    load r2,16
+    bresize r1,r2
+
+    load r2,0
+    bsets r1,r2,"index"
+    bgets r3,r1,r2
+    say r3
+    ret

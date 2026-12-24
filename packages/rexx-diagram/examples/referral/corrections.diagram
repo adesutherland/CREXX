@@ -1,0 +1,23 @@
+diagram 2 graph
+view corrections purpose="Follow a referral with missing details." audience="Booking team" question="Where does the clinic’s update go before the team can offer a slot?"
+use "referral.model"
+layout reading style=rounded
+show receive width=136
+show check-details width=144 style=accent
+show offer width=136
+show ask width=144
+show reply width=136
+show review
+show ready
+show incomplete from-port=down to-port=ask-in
+show request from-port=west to-port=east
+show update from-port=up to-port=return
+pin receive x=0 y=0
+pin check-details x=232 y=0
+pin offer x=472 y=0
+pin ask x=232 y=154
+pin reply x=0 y=154
+port down node=check-details side=south
+port ask-in node=ask side=north
+port up node=reply side=north
+port return node=receive side=south

@@ -1,5 +1,10 @@
 # DATE - Level C Classic BIF
 
+Last reviewed: 2026-10-21. See the
+[detailed compatibility layer](../../compiler/docs/levelc_compatibility_layer.md#824-date)
+and [worklist](../../docs/planning/release-1/levelc-compatibility-worklist.md)
+for current compiled mapping, evidence and known defects.
+
 The standalone direct Level C entry point is:
 
 ```rexx
@@ -28,12 +33,22 @@ sliding window. For a current year of 2024, `74` means 1974 and `73` means
 2073. Input conversion is exact: formatting the parsed result back with the
 input option must reproduce the supplied text.
 
-The caller's `RexxVariablePool` owns the frozen clock. Future compiler lowering
-can call `beginClauseTime()` at clause boundaries; direct calls freeze on first
-use, while harnesses can use `injectClauseTime(...)` for deterministic values.
+Compiled DATE/TIME calls bind their current `RexxActivationArguments` through
+`RexxBifCallContext`. The activation owns the lazy clause sample;
+`beginClauseTime()` invalidates it and the first `ensureClauseTime()` observation
+samples once. Nested calls use independent activation samples. Direct library
+contexts without an activation retain the injectable pool-clock fallback.
+`injectClauseTime(...)` supplies deterministic harness values and does not by
+itself establish compiled clause progression. The research C compiler's
+[CLAUSE1 contract](../../research/level-l/compilers/doc/levelc-architecture.md#clause-clock-contract)
+owns begin placement and its bounded qualification; complete conditions/TRACE
+and wider host/platform clock behavior remain separate.
 
 Invalid input or supplying `inoption` without the second argument records
 `RXC-LC-40.19`. Standard count, omission, and option errors are recorded by the
 shared CheckArgs service. The direct optimized/unoptimized harness covers every
 format, sliding-window boundaries, leap-day conversion, state injection, and
-errors. Compiler/lowering changes remain outside this library batch.
+errors. Current compiler lowering reaches this standalone entry, and the
+compiled reference audit checks explicit-date conversion in direct/linked
+optimized/no-opt execution. Those results remain valid; they do not qualify
+clock refresh, every timezone or DST boundary, or wider host lifecycle.

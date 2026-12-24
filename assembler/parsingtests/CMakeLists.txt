@@ -1,9 +1,13 @@
 function(add_rxas_parser_test NAME SOURCE GOLDEN SCRIPT)
-    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+    set(parser rxas-boot)
+    if(ARGC GREATER 4)
+        set(parser "${ARGV4}")
+    endif()
+    set(_script "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${NAME}.cmake")
     set(_content "")
     string(APPEND _content
             "execute_process(\n"
-            "  COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:rxas>\" -s \"${SOURCE}\" \"${SCRIPT}\"\n"
+            "  COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:${parser}>\" -s \"${SOURCE}\" \"${SCRIPT}\"\n"
             "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
             "  OUTPUT_VARIABLE out\n"
             "  ERROR_VARIABLE err\n"
@@ -48,25 +52,35 @@ add_rxas_parser_test(test_rxas_04_errors
         "${CMAKE_CURRENT_SOURCE_DIR}/test_04_errors.golden"
         "${CMAKE_CURRENT_SOURCE_DIR}/test_04_errors.txt")
 
-add_test(NAME rxas_reject_non_source_mnemonics
-         COMMAND ${CMAKE_COMMAND}
-                 -DRXAS=$<TARGET_FILE:rxas>
-                 -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/reject_non_source_mnemonics.cmake)
+# The installed frontend forwards editor requests to the native service.
+foreach(case IN ITEMS 03_token_types 04_errors)
+    set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/test_${case}")
+    add_rxas_parser_test("test_rxas_${case}_product"
+            "${fixture}.rxas" "${fixture}.golden" "${fixture}.txt" rxas)
+endforeach()
 
-add_test(NAME rxas_constant_aliases
-         COMMAND ${CMAKE_COMMAND}
-                 -DRXAS=$<TARGET_FILE:rxas>
-                 -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
-                 -P ${CMAKE_CURRENT_SOURCE_DIR}/constant_aliases.cmake)
+foreach(assembler IN ITEMS rxas rxas-boot)
+    foreach(contract IN ITEMS reject_non_source_mnemonics constant_aliases)
+        set(name "${assembler}_${contract}")
+        add_test(NAME "${name}" COMMAND "${CMAKE_COMMAND}"
+            "-DRXAS=$<TARGET_FILE:${assembler}>" "-DASSEMBLER=${assembler}"
+            "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/${assembler}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/${contract}.cmake")
+        crexx_register_test_prep_targets(TESTS "${name}" TARGETS "${assembler}")
+    endforeach()
+endforeach()
 
 crexx_label_smoke_tests(
         test_rxas_01_init
         test_rxas_03_token_types
         test_rxas_04_errors
+        test_rxas_03_token_types_product
+        test_rxas_04_errors_product
         rxas_reject_non_source_mnemonics
         rxas_constant_aliases
-        PREP_TARGETS parser_tester rxas
+        PREP_TARGETS parser_tester rxas-boot rxas
 )
+
+crexx_register_test_prep_targets(TESTS test_rxas_02_edits TARGETS parser_tester rxas-boot)
 
 crexx_finalize_directory_qa_tiers()

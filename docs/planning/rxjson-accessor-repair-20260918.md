@@ -68,7 +68,7 @@ before transferring the repair: 451/451 unique normal correctness cases
 (287 Level-B functional and 169 smoke/essential, with overlap). The 14 JSON
 cases ran first and were excluded from the remaining selection. One missing
 terminal-test fixture was built and only its initially unrun case was run.
-The [qualification record](../qa/rxjson-accessor-20260918/README.md) retains
+The [historical qualification record](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/rxjson-accessor-20260918/README.md) retains
 all results, the initial not-run result, hashes and publication boundary.
 AC-05 is complete: repair `65275452d90dd1d9ed8146650f7059b27ff9c56c` was pushed
 to origin/hotfix and then origin/develop. Build CREXX run 35387480916 and CodeQL
@@ -76,7 +76,7 @@ run 35387480593 both completed successfully for that exact repair. All normal
 core platforms, optimizer parity and four selected plugin jobs passed. The
 concurrent develop advance to `47168a1f1` contains only documentation and retains
 the repair; hotfix was fast-forwarded to preserve it before this closeout.
-The [publication receipt](../qa/rxjson-accessor-20260918/publication.json) records
+The [publication receipt](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/qa/rxjson-accessor-20260918/publication.json) records
 every job conclusion. Closeout is documentation only, so the qualified product,
 test and build inputs remain unchanged; no new broad testing is warranted.
 Evidence: Scottish `reports/bge-migration-20260918/retrieval-repair-20260918/`.

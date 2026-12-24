@@ -1,0 +1,30 @@
+/* Runtime input only: native B performs no checksum or repeated kernel work.
+ * Keep this same object and runtime library in the ordinary/expanded/hand arms.
+ * Deliberately accept only nonempty ASCII decimal digits, without defaults. */
+options levelb
+namespace streaminput expose records seed
+import rxfnsb
+
+records: procedure = .int
+  return bounded('CREXX_PREPARED_RECORDS',100000000,1)
+
+seed: procedure = .int
+  return bounded('CREXX_PREPARED_SEED',65535,0)
+
+bounded: procedure = .int
+  arg name = .string, maximum = .int, minimum = .int
+  text = getenv(name)
+  if text = '' | length(text) > 9 then do
+    say 'STREAM_INPUT_ERROR: ' || name
+    exit 2
+  end
+  if verify(text,'0123456789') <> 0 then do
+    say 'STREAM_INPUT_ERROR: ' || name
+    exit 2
+  end
+  number = text as .int
+  if number < minimum | number > maximum then do
+    say 'STREAM_INPUT_ERROR: ' || name
+    exit 2
+  end
+  return number

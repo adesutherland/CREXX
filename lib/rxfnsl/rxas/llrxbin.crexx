@@ -1,0 +1,1858 @@
+/* cREXX License (MIT). Portable RXBIN 008 image reader and writer. */
+options levelb
+namespace llrxbin expose image compression pools graph modules
+import llrxascatalog
+
+/* The owning objects have admitted their cross-references before layout.
+ * Assemble the six wire sections using byte offsets relative to byte zero. */
+encode_image: procedure = .binary
+  arg expose m = .modules, expose p = .pools, expose g = .graph, compress = .int, expose diagnostic = .string, limit = 9223372036854775807
+  parts = .binary[]; stored = .binary[]; sizes = .int[]; offsets = .int[]
+  zip = .compression(); empty = .binary; out = .binary; block = .binary
+  size = .int; total = .int; k = .int; at = .int; flags = .int; padding = .int
+  if compress <> 0 & compress <> 1 then do
+    diagnostic = 'Expected compress=0 or 1'
+    return empty
+  end
+  if limit < 304 then do
+    diagnostic = 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit'
+    return empty
+  end
+  parts[2] = m.code(); parts[1] = m.table()
+  parts[3] = p.constants(); parts[4] = p.metadata()
+  parts[5] = g.facts(); parts[6] = g.indexes()
+  total = 304
+  do k = 1 to 6
+    block = parts[k]; size = <blen>(block)
+    if size = 0 then do
+      diagnostic = 'Invalid section during encode:' k
+      return empty
+    end
+    sizes[k] = size; stored[k] = block
+    if compress then do
+      block = zip.pack(block)
+      if <blen>(block) < size then stored[k] = block
+    end
+    padding = (0-total) <and> 7; block = stored[k]; size = <blen>(block)
+    if padding > limit-total | size > limit-total-padding then do
+      diagnostic = 'RXBIN_LIMIT: encoded output exceeds the explicit byte limit'
+      return empty
+    end
+    offsets[k] = total+padding; total = offsets[k]+size
+  end
+  assembler bresize out,total
+  block = 'cReXx008' as .binary
+  at = 0
+  assembler bupdate out,at,block
+  <at..u32>(8) out = 64; <at..i64>(16) out = total
+  <at..u32>(24) out = 6; <at..u32>(28) out = m.count()
+  <at..i64>(32) out = 64
+  do k = 1 to 6
+    at = 64 + (k-1)*40; block = stored[k]; size = <blen>(block)
+    flags = size < sizes[k]
+    <at..u32>(at) out = k; <at..u32>(at+4) out = flags; <at..u32>(at+8) out = 8
+    <at..i64>(at+16) out = offsets[k]; <at..i64>(at+24) out = size
+    <at..i64>(at+32) out = sizes[k]
+    at = offsets[k]
+    assembler bupdate out,at,block
+  end
+  diagnostic = ''
+  return out
+
+/** The RXBIN 008 LZSS section codec. All distances are measured backwards
+ * from the next output byte. Overlapping copies repeat the decoded bytes.
+ */
+compression: class
+  _message = .string
+  _work = .int
+
+  /** Start an independent section codec. */
+  *: factory
+    return
+
+  /** Diagnostic for the last operation, empty on success. */
+  error: method = .string
+    return _message
+
+  /** Count byte visits in the most recent compression or expansion. */
+  work: method = .int
+    return _work
+
+  /** Expand exactly size bytes and consume the entire token stream.
+   * @param input stored LZSS bytes
+   * @param size expected uncompressed length in bytes
+   * @return recovered bytes, or empty with error() on malformed input
+   */
+  expand: method = .binary
+    arg input = .binary, size = .int
+    extent = .int; at = .int; written = .int; mask = .int; control = .int
+    first = .int; distance = .int; count = .int; i = .int
+    result = .binary; empty = .binary
+    _message = 'Invalid LZSS length'; _work = 0; extent = <blen>(input)
+    if size < 0 | size > extent * 18 then return empty
+    assembler bresize result,size
+    _message = 'Invalid LZSS token'
+    do while written < size
+      if at >= extent then return empty
+      control = <at..u8>(at) input; at = at + 1
+      if control = 0 & at + 8 <= extent & written + 8 <= size then do
+        <at..i64>(written) result = <at..i64>(at) input
+        at = at + 8; written = written + 8
+        iterate
+      end
+      mask = 1
+      do while mask <= 128 & written < size
+        if (control <and> mask) = 0 then do
+          if at >= extent then return empty
+          <at..u8>(written) result = <at..u8>(at) input
+          written = written + 1; at = at + 1
+        end
+        else do
+          if extent - at < 2 then return empty
+          first = <at..u8>(at) input
+          count = (first <shr> 4) + 3
+          distance = (first <and> 15) * 256 + <at..u8>(at + 1) input + 1
+          if distance > written | count > size - written then return empty
+          at = at + 2
+          do while distance >= 8 & count >= 8
+            <at..i64>(written) result = <at..i64>(written - distance) result
+            written = written + 8; count = count - 8
+          end
+          do i = 1 to count
+            <at..u8>(written) result = <at..u8>(written - distance) result
+            written = written + 1
+          end
+        end
+        mask = mask <shl> 1
+      end
+    end
+    if at <> extent then return empty
+    _work = written + at; _message = ''
+    return result
+
+  /** Encode the section with the native writer's bounded hash-chain search.
+   * @param input expanded section bytes
+   * @return stored LZSS tokens, including literal groups for incompressible data
+   */
+  pack: method = .binary
+    arg input = .binary
+    heads = .binary; links = .binary; output = .binary
+    n = .int; posn = .int; used = .int; limit = .int; slot = .int
+    bit = .int; control = .int; ctrlpos = .int; key = .int; cand = .int
+    distance = .int; best = .int; bestdist = .int; matched = .int; tries = .int
+    stop = .int; probes = .int; i = .int
+    n = <blen>(input); _work = 0; _message = ''
+    if n = 0 then return output
+    limit = n + ((n + 7) <idiv> 8)
+    assembler bresize output,limit
+    /* Entries are position+1 so a zero-filled slot is the end sentinel. */
+    limit = 8192 * 8
+    assembler bresize heads,limit
+    limit = 4097 * 8
+    assembler bresize links,limit
+    do while posn < n
+      ctrlpos = used; used = used + 1; control = 0
+      do bit = 0 to 7 while posn < n
+        limit = n - posn
+        if limit > 18 then limit = 18
+        best = 0; bestdist = 0
+        if limit >= 3 then do
+          key = ((<at..u8>(posn) input * 251) + (<at..u8>(posn+1) input * 11) + <at..u8>(posn+2) input) <and> 8191
+          cand = <packed..int>(key) heads - 1
+          tries = 0
+          do while cand >= 0 & posn - cand <= 4096 & tries < 64
+            matched = 0
+            do while matched < limit
+              if <at..u8>(cand+matched) input <> <at..u8>(posn+matched) input then leave
+              matched = matched + 1
+            end
+            probes = probes + matched + 1
+            if matched >= 3 & matched > best then do
+              best = matched; bestdist = posn - cand
+              if best = 18 then leave
+            end
+            cand = <packed..int>(cand <mod> 4097) links - 1; tries = tries + 1
+          end
+        end
+        if best >= 3 then do
+          distance = bestdist - 1
+          <at..u8>(used) output = ((best-3) <shl> 4) <or> (distance <shr> 8)
+          <at..u8>(used+1) output = distance <and> 255
+          used = used + 2; control = control <or> (1 <shl> bit)
+        end
+        else do
+          <at..u8>(used) output = <at..u8>(posn) input
+          used = used + 1; best = 1
+        end
+        stop = posn + best
+        do i = posn to stop - 1 while i + 2 < n
+          key = ((<at..u8>(i) input * 251) + (<at..u8>(i+1) input * 11) + <at..u8>(i+2) input) <and> 8191
+          slot = i <mod> 4097
+          <packed..int>(slot) links = <packed..int>(key) heads
+          <packed..int>(key) heads = i + 1
+        end
+        posn = stop
+      end
+      <at..u8>(ctrlpos) output = control
+    end
+    assembler bresize output,used
+    _work = posn + used + probes
+    return output
+
+/** A checked multi-module RXBIN 008 image. After a successful decode the
+ * component getters return snapshots. A failed decode disables encode();
+ * consult error() before attempting to inspect a new input.
+ */
+image: class
+  _modules = .modules
+  _pools = .pools
+  _graph = .graph
+  _message = .string
+  _ready = .int
+  _work = .int
+
+  /** Construct an empty reader/writer. */
+  *: factory
+    _message = 'No image has been decoded'
+    return
+
+  /** Diagnostic for the last image operation. */
+  error: method = .string
+    return _message
+
+  /** Input and expanded byte visits plus structural visits in the last decode. */
+  work: method = .int
+    return _work
+
+  /** Return module headers and instruction cells for inspection or editing.
+   * Pass edited snapshots to compose() to regenerate the image.
+   */
+  moduledata: method = .modules
+    return _modules
+
+  /** Return a snapshot of the per-pool records, indexed by their wire IDs. */
+  pooldata: method = .pools
+    return _pools
+
+  /** Return a snapshot of the semantic graph facts and indexes. */
+  graphdata: method = .graph
+    return _graph
+
+  /** Decode and validate one complete file including all section references.
+   * @param bytes cReXx008 container starting at byte zero
+   * @return one on success, zero with error() on malformed input
+   */
+  decode: method = .int
+    arg bytes = .binary
+    parts = .binary[]; part = .binary; expected = .binary
+    zip = .compression(); n = .int; at = .int; nextpos = .int; flags = .int
+    offset = .int; stored = .int; expanded = .int; nmodules = .int; i = .int; k = .int; visits = .int
+    _ready = 0; _message = 'Invalid RXBIN 008 header'; _work = 0
+    n = <blen>(bytes)
+    if n < 304 then return 0
+    expected = 'cReXx008' as .binary
+    if <at..i64>(0) bytes <> <at..i64>(0) expected then return 0
+    nmodules = <at..u32>(28) bytes
+    if <at..u32>(8) bytes <> 64 | <at..u32>(12) bytes <> 0 | <at..i64>(16) bytes <> n then return 0
+    if <at..u32>(24) bytes <> 6 | nmodules = 0 | <at..i64>(32) bytes <> 64 then return 0
+    do i = 40 to 63
+      if <at..u8>(i) bytes <> 0 then return 0
+    end
+    _work = 64; nextpos = 304
+    do k = 1 to 6
+      at = 64 + (k-1)*40; _work = _work + 40
+      _message = 'Invalid RXBIN 008 directory entry' k
+      if <at..u32>(at) bytes <> k | <at..u32>(at+8) bytes <> 8 | <at..u32>(at+12) bytes <> 0 then return 0
+      flags = <at..u32>(at+4) bytes; offset = <at..i64>(at+16) bytes
+      stored = <at..i64>(at+24) bytes; expanded = <at..i64>(at+32) bytes
+      if flags > 1 | offset < nextpos | (offset <and> 7) <> 0 | offset > n then return 0
+      if stored < 0 | stored > n - offset | expanded < 0 then return 0
+      do i = nextpos to offset - 1
+        if <at..u8>(i) bytes <> 0 then return 0
+      end
+      _work = _work + offset - nextpos
+      part = <at..binary>(offset,stored) bytes
+      if flags = 1 then do
+        if stored = 0 | stored >= expanded | expanded > 18 * stored then return 0
+        parts[k] = zip.expand(part,expanded)
+        if zip.error() <> '' then do
+          _message = zip.error() 'in section' k
+          return 0
+        end
+        _work = _work + zip.work()
+      end
+      else do
+        if expanded <> stored then return 0
+        parts[k] = part; _work = _work + stored
+      end
+      nextpos = offset + stored
+    end
+    if nextpos <> n then return 0
+    visits = _work
+    if \parseparts(parts,nmodules) then return 0
+    _work = visits + _work
+    return 1
+
+  /** Admit the expanded sections directly when a caller owns the container.
+   * @param parts six binary values in RXM8, RXQ8, RXC8, RXD8, RXG8, RXI8 order
+   * @param count module count declared by the container
+   * @return one on success, zero with error() on invalid section contents
+   */
+  parseparts: method = .int
+    arg parts = .binary[], count = .int
+    g = .graph; p = .pools; m = .modules
+    _ready = 0; _work = 0
+    if parts[0] <> 6 then do; _message = 'Expected six sections'; return 0; end
+    if count <= 0 | count > ((<blen>(parts[1]) - 16) <idiv> 88) then do
+      _message = 'Module count exceeds RXM8 table'
+      return 0
+    end
+    g = .graph()
+    if \g.decode(parts[5],parts[6]) then do
+      _message = 'Graph:' g.error()
+      return 0
+    end
+    p = .pools()
+    if \p.decode(parts[3],parts[4],count) then do
+      _message = 'Pool:' p.error()
+      return 0
+    end
+    m = .modules()
+    if \m.decode(parts[1],parts[2],count,p,g) then do
+      _message = 'Module:' m.error()
+      return 0
+    end
+    _work = _work + g.work() + p.work() + m.work()
+    _graph = g; _pools = p; _modules = m; _message = ''; _ready = 1
+    return 1
+
+  /** Validate edited components together and encode their shared image.
+   * @param m module records and instruction cells
+   * @param p pool records used by the module headers and operands
+   * @param g graph facts and indexes used by graph operand IDs
+   * @param compress one permits section compression, zero disables it
+   * @return a complete image, or empty with error() identifying the failure
+   */
+  compose: method = .binary
+    arg m = .modules, p = .pools, g = .graph, compress = 1
+    return compose_bounded(m,p,g,compress,9223372036854775807)
+
+  /** Compose a validated image and check its final wire size before allocating
+   * the output. The component and compression arguments match compose().
+   * @param limit maximum number of output bytes, including header and padding
+   * @return complete RXBIN or empty with error() on refusal
+   */
+  compose_bounded: method = .binary
+    arg m = .modules, p = .pools, g = .graph, compress = .int, limit = .int
+    empty = .binary
+    if compress <> 0 & compress <> 1 then do; _message = 'Expected compress=0 or 1'; return empty; end
+    if \p.validate() then do; _message = 'Pool:' p.error(); return empty; end
+    if \g.validate() then do; _message = 'Graph:' g.error(); return empty; end
+    if \m.rebind(p,g) then do; _message = 'Module:' m.error(); return empty; end
+    return encode_image(m,p,g,compress,_message,limit)
+
+  /** Encode all six sections from their decoded representations.
+   * @param compress one selects LZSS independently on each section if smaller;
+   * zero writes uncompressed sections
+   * @return a complete image, or empty with error() on failure
+   */
+  encode: method = .binary
+    arg compress = 1
+    empty = .binary
+    if \_ready then return empty
+    return encode_image(_modules,_pools,_graph,compress,_message)
+
+
+/* Little-endian four-byte section signatures. */
+pool_magic: procedure = .int
+  arg metadata = .int
+  if metadata then return 944003154 /* RXD8 */
+  return 943937618 /* RXC8 */
+
+/* RXC8 and RXD8 share one dense record-ID space per pool. A reference names
+ * an ID in that pool, including when the target lies in the other section. */
+pool_reference: procedure = .int
+  arg expose tags = .binary, first = .int, entries = .int, id = .int, allowed = .int, optional = .int
+  tag = .int
+  if id = 4294967295 then return optional
+  if id < 0 | id >= entries then return 0
+  tag = <at..u8>(first + id) tags
+  if tag = 0 then return 0
+  return ((1 <shl> (tag - 1)) <and> allowed) <> 0
+
+/* Validate encoded material after all forward references have an indexed kind.
+ * The masks are sets of wire tags from binutils/include/rxbin.h. */
+pool_valid_payload: procedure = .int
+  arg expose bytes = .binary, tag = .int, expose tags = .binary, first = .int, entries = .int
+  constant STR = 1
+  constant BIN = 2
+  constant VALUE_KINDS = 15
+  constant PROC = 16
+  constant EXPOSE_KINDS = 96
+  constant META_KINDS = 8388480
+  n = .int; common = .int; expected_size = .int; i = .int; field = .int; id = .int
+  n = <blen>(bytes)
+  select
+    when tag = 0 | tag = 1 | tag = 2 then do
+      if n < 16 then return 0
+      return <at..i64>(0) bytes = n - 16
+    end
+    when tag = 3 then return n = 8
+    when tag = 4 then do
+      if n < 24 then return 0
+      if <at..u32>(20) bytes <> n - 24 then return 0
+      if \pool_reference(tags,first,entries,<at..u32>(0) bytes,PROC,1) then return 0
+      return pool_reference(tags,first,entries,<at..u32>(16) bytes,EXPOSE_KINDS,1)
+    end
+    when tag = 5 then do
+      if n < 12 then return 0
+      if <at..u32>(8) bytes <> n - 12 then return 0
+      return pool_reference(tags,first,entries,<at..u32>(0) bytes,EXPOSE_KINDS,1)
+    end
+    when tag = 6 then do
+      if n < 16 then return 0
+      if <at..u32>(12) bytes <> n - 16 | <at..u32>(8) bytes > 1 then return 0
+      if \pool_reference(tags,first,entries,<at..u32>(0) bytes,EXPOSE_KINDS,1) then return 0
+      return pool_reference(tags,first,entries,<at..u32>(4) bytes,PROC,0)
+    end
+    otherwise nop
+  end
+  /* All metadata starts with two optional metadata IDs and a u64 address.
+   * 'common' counts consecutive required STRING_CONST IDs following that
+   * base. Remaining fields have type-specific checks below. */
+  select
+    when tag = 7 then do; expected_size = 36; common = 3; end
+    when tag = 8 | tag = 12 then do; expected_size = 36; common = 3; end
+    when tag = 9 then do; expected_size = 32; common = 3; end
+    when tag = 10 then do; expected_size = 20; common = 1; end
+    when tag = 11 | tag = 13 then do; expected_size = 28; common = 3; end
+    when tag = 14 | tag = 22 then do; expected_size = 24; common = 2; end
+    when tag = 15 then do; expected_size = 36; common = 5; end
+    when tag = 16 | tag = 21 then do; expected_size = 24; common = 1; end
+    when tag = 17 then do; expected_size = 48; common = 2; end
+    when tag = 18 then do; expected_size = 52; common = 0; end
+    when tag = 19 then do; expected_size = 28; common = 1; end
+    when tag = 20 then do; expected_size = 28; common = 2; end
+    otherwise return 0
+  end
+  if n <> expected_size then return 0
+  if \pool_reference(tags,first,entries,<at..u32>(0) bytes,META_KINDS,1) then return 0
+  if \pool_reference(tags,first,entries,<at..u32>(4) bytes,META_KINDS,1) then return 0
+  do i = 0 to common - 1
+    field = 16 + i * 4
+    if \pool_reference(tags,first,entries,<at..u32>(field) bytes,STR,0) then return 0
+  end
+  select
+    when tag = 7 then do
+      if \pool_reference(tags,first,entries,<at..u32>(28) bytes,PROC,0) then return 0
+      return pool_reference(tags,first,entries,<at..u32>(32) bytes,STR,0)
+    end
+    when tag = 9 then return pool_reference(tags,first,entries,<at..u32>(28) bytes,VALUE_KINDS,0)
+    when tag = 16 then return pool_reference(tags,first,entries,<at..u32>(20) bytes,STR <or> BIN,0)
+    when tag = 18 then do
+      if \pool_reference(tags,first,entries,<at..u32>(36) bytes,STR,1) then return 0
+      if \pool_reference(tags,first,entries,<at..u32>(40) bytes,STR,1) then return 0
+      id = <at..i64>(28) bytes
+      if <at..u8>(17) bytes = 75 & id <> -1 then return pool_reference(tags,first,entries,id,VALUE_KINDS,0)
+    end
+    when tag = 19 then do
+      field = <at..u32>(24) bytes
+      if field < 1 | field > 3 then return 0
+      return pool_reference(tags,first,entries,<at..u32>(20) bytes,BIN,0)
+    end
+    when tag = 20 then return <at..u32>(24) bytes <= 1
+    when tag = 21 then return pool_reference(tags,first,entries,<at..u32>(20) bytes,PROC,0)
+    otherwise nop
+  end
+  return 1
+
+/* First count rows per pool; the second pass maps section-local offsets to
+ * dense pool slots. This accepts unordered records without allocating based
+ * on a potentially sparse ID. A zero tag slot means unoccupied. */
+pool_scan: procedure = .int
+  arg expose bytes = .binary, metadata = .int, pools_count = .int, load_rows = .int, expose counts = .int[], expose starts = .binary, expose tags = .binary, expose values = .binary[], expose visits = .int, sparse_limit = 0
+  n = .int; rows = .int; pos = .int; row = .int; pool = .int; id = .int
+  tag = .int; size = .int; endpos = .int; slot = .int; chunk = .binary
+  n = <blen>(bytes)
+  rows = <at..u32>(12) bytes
+  if rows * 24 > n - 16 then return 0
+  pos = 16
+  do row = 1 to rows
+    if n - pos < 24 then return 0
+    visits = visits + 1
+    pool = <at..u32>(pos) bytes
+    id = <at..u32>(pos + 4) bytes
+    tag = <at..u32>(pos + 8) bytes
+    if sparse_limit > 0 & id >= sparse_limit then return 0
+    if pool >= pools_count | tag > 22 | (tag >= 7) <> metadata then return 0
+    if <at..u32>(pos + 12) bytes <> 0 then return 0
+    size = <at..i64>(pos + 16) bytes
+    pos = pos + 24
+    if size < 0 | size > n - pos then return 0
+    if load_rows then do
+      if id >= counts[pool + 1] then return 0
+      slot = <packed..int>(pool) starts + id
+      if <at..u8>(slot) tags <> 0 then return 0
+      <at..u8>(slot) tags = tag + 1
+      visits = visits + size
+      assembler bslice chunk,bytes,pos,size
+      values[slot + 1] = chunk
+    end
+    else if sparse_limit > 0 then do
+      if id >= counts[pool + 1] then counts[pool + 1] = id+1
+    end
+    else counts[pool + 1] = counts[pool + 1] + 1
+    pos = pos + size
+    endpos = (pos + 7) <and> -8
+    if endpos > n then return 0
+    do while pos < endpos
+      visits = visits + 1
+      if <at..u8>(pos) bytes <> 0 then return 0
+      pos = pos + 1
+    end
+  end
+  return pos = n
+
+/** Constant and metadata records indexed by zero-based pool number and ID.
+ * Records retain their little-endian wire payloads, including arbitrary bytes.
+ * Set all forward targets before validation or serialization. Each operation
+ * returns its status directly; error() supplies the current diagnostic.
+ */
+pools: class
+  _pool_count = .int
+  _visits = .int
+  _first = .binary
+  _tags = .binary
+  _values = .binary[]
+  _checked = .int
+  _error = .string
+
+  /** Construct an empty table ready for decode() or reset(). */
+  *: factory
+    _pool_count = 0
+    return
+
+  /** Reserve the per-pool ID spaces for a newly constructed image.
+   * @param sizes one count for each pool, in wire pool order
+   * @return 1 on success, 0 on invalid counts
+   */
+  reset: method = .int
+    arg sizes = .int[]
+    i = .int; total = .int; n = .int; bytes = .int
+    _pool_count = 0; _checked = 0; _error = ''; total = 0
+    n = sizes[0]
+    if n < 1 | n > 4294967295 then do; _error = 'invalid pool count'; return 0; end
+    do i = 1 to n
+      if sizes[i] < 0 | sizes[i] > 4294967295 - total then do; _error = 'invalid record count'; return 0; end
+      total = total + sizes[i]
+    end
+    bytes = 8 * (n + 1)
+    assembler bresize _first,bytes
+    total = 0
+    do i = 1 to n
+      <packed..int>(i - 1) _first = total
+      total = total + sizes[i]
+    end
+    <packed..int>(n) _first = total
+    assembler setattrs _values,0
+    assembler setattrs _values,total
+    bytes = 0
+    assembler bresize _tags,bytes
+    assembler bresize _tags,total
+    _pool_count = n
+    return 1
+
+  /** Decode and validate the two expanded record sections.
+   * @param constants RXC8 bytes
+   * @param metadata RXD8 bytes
+   * @param modules module count from the outer image
+   * @return 1 on success, 0 with an empty visible pool set on malformed input
+   */
+  decode: method = .int
+    arg constants = .binary, metadata = .binary, modules = .int
+    if \load_sections(constants,metadata,modules,0) then return 0
+    if \validate() then do; _pool_count = 0; return 0; end
+    return 1
+
+  /** Load the envelopes of a single resolved assembler pool for admission.
+   * Inspect the record widths, then call validate() before using any record
+   * references. Missing IDs remain visible as kind -1, so native allocation
+   * failures and malformed records are observed in native encounter order.
+   * @param constants expanded RXC8 section
+   * @param metadata expanded RXD8 section
+   * @return 1 if envelopes, per-section tags and unique IDs are structurally valid
+   */
+  load_resolved: method = .int
+    arg constants = .binary, metadata = .binary
+    limit = .int; csize = .int; msize = .int
+    csize = <blen>(constants); msize = <blen>(metadata)
+    limit = (csize <idiv> 24) + (msize <idiv> 24) + (((csize <mod> 24)+(msize <mod> 24)) <idiv> 24)
+    if limit > 4294967295 then do
+      _pool_count = 0; _error = 'resolved record space exceeds 32-bit IDs'; return 0
+    end
+    return load_sections(constants,metadata,1,limit)
+
+  load_sections: method = .int
+    arg constants = .binary, metadata = .binary, modules = .int, sparse_limit = .int
+    sizes = .int[]; n = .int; i = .int
+    _pool_count = 0; _checked = 0; _visits = 0; _error = 'invalid RXC8/RXD8 header'
+    if <blen>(constants) < 16 | <blen>(metadata) < 16 then return 0
+    if <at..u32>(0) constants <> pool_magic(0) | <at..u32>(0) metadata <> pool_magic(1) then return 0
+    if <at..u32>(4) constants <> 1 | <at..u32>(4) metadata <> 1 then return 0
+    n = <at..u32>(8) constants
+    if n < 1 | n > modules | n <> <at..u32>(8) metadata then return 0
+    do i = 1 to n; sizes[i] = 0; end
+    if \pool_scan(constants,0,n,0,sizes,_first,_tags,_values,_visits,sparse_limit) | \pool_scan(metadata,1,n,0,sizes,_first,_tags,_values,_visits,sparse_limit) then do
+      _error = 'invalid pool record header, length or padding'; return 0
+    end
+    if \reset(sizes) then return 0
+    if \pool_scan(constants,0,n,1,sizes,_first,_tags,_values,_visits,sparse_limit) | \pool_scan(metadata,1,n,1,sizes,_first,_tags,_values,_visits,sparse_limit) then do
+      _error = 'duplicate or non-contiguous pool record ID'; _pool_count = 0; return 0
+    end
+    return 1
+
+  /** Return pool row visits, padding inspections and payload bytes sliced by
+   * the latest decode, including its whole-pool validation pass. */
+  work: method = .int
+    return _visits
+
+  /** Return the number of independent record pools. */
+  count: method = .int
+    return _pool_count
+
+  /** Look up the size of one pool.
+   * @param pool zero-based wire pool number
+   * @return record count or -1 if absent
+   */
+  records: method = .int
+    arg pool = .int
+    if pool < 0 | pool >= _pool_count then return -1
+    return <packed..int>(pool + 1) _first - <packed..int>(pool) _first
+
+  /** Look up the wire kind of one record.
+   * @param pool zero-based wire pool number
+   * @param id zero-based record ID within the pool
+   * @return wire kind 0..22, or -1 if absent
+   */
+  kind: method = .int
+    arg pool = .int, id = .int
+    if id < 0 | id >= records(pool) then return -1
+    return <at..u8>(<packed..int>(pool) _first + id) _tags - 1
+
+  /** Check a procedure (0), exposure (1) or metadata (2) module head.
+   * The wire NONE sentinel is valid for each of the three head fields.
+   */
+  admits_head: method = .int
+    arg pool = .int, id = .int, field = .int
+    k = .int
+    if field < 0 | field > 2 then return 0
+    if id = 4294967295 then return 1
+    k = kind(pool,id)
+    if field = 0 then return k = 4
+    if field = 1 then return k = 5 | k = 6
+    return k >= 7 & k <= 22
+
+  /** Copy a record's encoded payload.
+   * @param pool zero-based wire pool number
+   * @param id zero-based record ID within the pool
+   * @return binary payload, or an empty binary for an absent ID
+   */
+  payload: method = .binary
+    arg pool = .int, id = .int
+    empty = .binary
+    if kind(pool,id) < 0 then return empty
+    return _values[<packed..int>(pool) _first + id + 1]
+
+  /** Set a reserved record's kind and raw payload. Validation checks all
+   * forward references after callers finish editing.
+   * @param pool zero-based wire pool number
+   * @param id reserved zero-based ID
+   * @param tag wire record kind 0..22
+   * @param bytes raw wire payload without the record header or padding
+   * @return 1 for a valid slot and kind, or 0 on an invalid edit
+   */
+  setrecord: method = .int
+    arg pool = .int, id = .int, tag = .int, bytes = .binary
+    slot = .int
+    if tag < 0 | tag > 22 | id < 0 | id >= records(pool) then do
+      _error = 'invalid record slot or kind'; return 0
+    end
+    slot = <packed..int>(pool) _first + id
+    <at..u8>(slot) _tags = tag + 1
+    _values[slot + 1] = bytes
+    _checked = 0; _error = ''
+    return 1
+
+  /** Check every reserved slot, payload and typed intra-pool reference.
+   * @return 1 for a valid table, 0 on failure
+   */
+  validate: method = .int
+    pool = .int; id = .int; tag = .int; slot = .int; first = .int; entries = .int
+    if _pool_count < 1 then do; _error = 'empty pool set'; return 0; end
+    if _checked then do; _error = ''; return 1; end
+    do pool = 0 to _pool_count - 1
+      first = <packed..int>(pool) _first
+      entries = <packed..int>(pool + 1) _first - first
+      do id = 0 to entries - 1
+        slot = first + id
+        tag = <at..u8>(slot) _tags - 1
+        _visits = _visits + 1
+        if tag < 0 | \pool_valid_payload(_values[slot + 1],tag,_tags,first,entries) then do
+          _error = 'invalid payload or reference at pool' pool 'record' id 'kind' tag; return 0
+        end
+      end
+    end
+    _error = ''; _checked = 1
+    return 1
+
+  /** Encode RXC8 with records in pool/ID order, or return empty on failure. */
+  constants: method = .binary
+    return pool_encode(0)
+
+  /** Encode RXD8 with records in pool/ID order, or return empty on failure. */
+  metadata: method = .binary
+    return pool_encode(1)
+
+  /** Return the most recent pool diagnostic, or an empty string on success. */
+  error: method = .string
+    return _error
+
+  /** Serialize the selected section from the common record space. Count before
+   * allocating so padding and reserved fields are zero and each row is written once.
+   * @param meta 0 for RXC8, 1 for RXD8
+   * @return encoded section or empty binary on failure
+   */
+  pool_encode: method = .binary
+    arg meta = .int
+    out = .binary; n = .int; pos = .int; pool = .int; slot = .int; first = .int
+    limit = .int; pass = .int; tag = .int; rows = .int; size = .int; body = .binary
+    if meta <> 0 & meta <> 1 then do; _error = 'invalid record section'; return out; end
+    if \validate() then return out
+    do pass = 0 to 1
+      pos = 16; rows = 0
+      do pool = 0 to _pool_count - 1
+        first = <packed..int>(pool) _first
+        limit = <packed..int>(pool + 1) _first
+        do slot = first to limit - 1
+          tag = <at..u8>(slot) _tags - 1
+          if (tag >= 7) <> meta then iterate
+          rows = rows + 1
+          size = <blen>(_values[slot + 1])
+          if pass then do
+            <at..u32>(pos) out = pool
+            <at..u32>(pos + 4) out = slot - first
+            <at..u32>(pos + 8) out = tag
+            <at..i64>(pos + 16) out = size
+            if size > 0 then do
+              body = _values[slot + 1]
+              n = pos + 24
+              assembler bupdate out,n,body
+            end
+          end
+          pos = (pos + 24 + size + 7) <and> -8
+        end
+      end
+      if pass = 0 then do
+        assembler bresize out,pos
+        <at..u32>(0) out = pool_magic(meta)
+        <at..u32>(4) out = 1
+        <at..u32>(8) out = _pool_count
+        <at..u32>(12) out = rows
+      end
+    end
+    return out
+
+/* Calculate offsets once, before allocating table storage. Each index uses
+ * the corresponding fact count, with two adjacency views of the edges. */
+graph_layout: procedure = .int
+  arg sizes = .int[], widths = .int[], sources = .int[], expose counts = .int[], expose starts = .int[], expose fsize = .int, expose isize = .int
+  t = .int; n = .int
+  if sizes[0] \= 9 then return 0
+  fsize = 0; isize = 0
+  do t = 1 to 18
+    if t <= 9 then n = sizes[t]
+    else n = sizes[sources[t]]
+    if n < 0 | n > 4294967295 then return 0
+    counts[t] = n
+    if t <= 9 then do
+      starts[t] = fsize; fsize = fsize + n * widths[t]
+    end
+    else do
+      starts[t] = isize; isize = isize + n * widths[t]
+    end
+  end
+  return 1
+
+/* Byte offset and width of a logical column in the little-endian table row.
+ * The callable's second u64 follows its procedure offset. Hash references
+ * place their 32-bit ID after the 64-bit hash. */
+graph_column: procedure = .int
+  arg tab = .int, column = .int, expose wide = .int
+  at = .int
+  at = (column-1)*4
+  if (tab=6 & column=8) | (tab>=10 & tab<=12 & column=2) then at=at+4
+  wide = (tab=1 & column=5) | (tab=2 & column=7) | (tab=6 & column>=7) | (tab>=10 & tab<=12 & column=1)
+  return at
+
+/* Compare bounded NUL-terminated wire strings as unsigned bytes. Offsets
+ * have already passed validation, and equal offsets cost no string walk. */
+graph_compare_text: procedure = .int
+  arg pool_ref = reference .binary, lpos = .int, rpos = .int, expose visits = .int
+  lbyte = .int; rbyte = .int; pool=.binary
+  if lpos = rpos then return 0
+  pool=dereference pool_ref
+  do forever
+    lbyte = <at..u8>(lpos) pool; rbyte = <at..u8>(rpos) pool
+    visits = visits+1
+    if lbyte < rbyte then return -1
+    if lbyte > rbyte then return 1
+    if lbyte = 0 then return 0
+    lpos=lpos+1; rpos=rpos+1
+  end
+  return 0
+
+/* A used RESOLVEFACTORY operand materializes a callable from its member's
+ * descriptor (rx_graph_operand_text -> rx_sig_parse_descriptor). Names and
+ * empty return types are accepted by the native parser. Each argument needs
+ * an equals sign and a non-blank type; balanced square brackets protect
+ * embedded commas. Work on raw bytes, as does the native signature parser. */
+graph_factory_signature: procedure = .int
+  arg pool_ref = reference .binary, offset = .int, expose visits = .int
+  pool = .binary; prefix = .binary; size = .int; pos = .int; k = .int
+  c = .int; bars = .int; depth = .int; equals = .int; typed = .int
+  pool = dereference pool_ref; size = <blen>(pool); prefix = 'rxsig1|' as .binary
+  if offset < 0 | size-offset < 10 then return 0
+  do k=0 to 6
+    visits=visits+1
+    if <at..u8>(offset+k) pool \= <at..u8>(k) prefix then return 0
+  end
+  bars=0; pos=offset+7
+  do while bars<2
+    visits=visits+1; c=<at..u8>(pos) pool; pos=pos+1
+    if c=0 then return 0
+    if c=124 then bars=bars+1
+  end
+  if <at..u8>(pos) pool=0 then return 1
+  depth=0; equals=0; typed=0
+  do forever
+    visits=visits+1; c=<at..u8>(pos) pool; pos=pos+1
+    if c=0 | (c=44 & depth=0) then do
+      if depth>0 | \typed then return 0
+      if c=0 then return 1
+      equals=0; typed=0
+    end
+    else do
+      if c=91 then depth=depth+1
+      if c=93 then do
+        if depth=0 then return 0
+        depth=depth-1
+      end
+      if equals & c\=32 & (c<9 | c>13) then typed=1
+      if c=61 then equals=1
+    end
+  end
+  return 0
+
+/** A typed view of the two portable semantic graph sections.
+ * Selectors 1..9 are type, member, parameter, edge, declaration, callable,
+ * dispatch, factory and provider facts. Selectors 10..18 are the type, member
+ * and callable hash indexes, outgoing and incoming edges, declaration,
+ * dispatch, factory and provider indexes. Row IDs are zero-based; field
+ * numbers are one-based in RXG8/RXI8 wire order. All offsets below are bytes.
+ */
+graph: class
+  _width = .int[]; _fields = .int[]; _source = .int[]
+  _count = .int[]; _start = .int[]
+  _strings = .binary; _frows = .binary; _irows = .binary; _factory_status = .binary
+  _fsize = .int; _isize = .int; _state = .int; _work = .int; _error = .string
+
+  /** Construct an empty graph ready to decode or prepare. */
+  *: factory
+    _width[1]=24; _width[2]=32; _width[3]=8;  _width[4]=20; _width[5]=20
+    _width[6]=40; _width[7]=12; _width[8]=16; _width[9]=28
+    _width[10]=12; _width[11]=12; _width[12]=12; _width[13]=16; _width[14]=16
+    _width[15]=12; _width[16]=12; _width[17]=12; _width[18]=12
+    _fields[1]=5; _fields[2]=7; _fields[3]=2; _fields[4]=5; _fields[5]=5
+    _fields[6]=8; _fields[7]=3; _fields[8]=4; _fields[9]=7
+    _fields[10]=2; _fields[11]=2; _fields[12]=2; _fields[13]=4; _fields[14]=4
+    _fields[15]=3; _fields[16]=3; _fields[17]=3; _fields[18]=3
+    _source[10]=1; _source[11]=2; _source[12]=6; _source[13]=4; _source[14]=4
+    _source[15]=5; _source[16]=7; _source[17]=8; _source[18]=9
+    _state=-1; _error='graph has not been decoded or prepared'
+    return
+
+  /** Return the last graph diagnostic, empty on success. */
+  error: method = .string
+    return _error
+
+  /** Count structural entries/bytes visited by the latest decode or validation. */
+  work: method = .int
+    return _work
+
+  /** Return a fact or index row count; unknown table selectors return zero. */
+  count: method = .int
+    arg tab = .int
+    if _state < 0 | tab < 1 | tab > 18 then return 0
+    return _count[tab]
+
+  /** Check a used RESOLVEFACTORY graph operand. After the row ID and member
+   * bounds, the member must have a parseable rxsig1 descriptor. Cache its
+   * result across calls that refer to the same member. Writes clear the cache.
+   * @param id zero-based factory row ID
+   * @return 1 for a loadable factory operand, 0 otherwise
+   */
+  factory_operand: method = .int
+    arg id = .int
+    member = .int; offset = .int; cached = .int; n = .int; ok = .int
+    if \validate() then return 0
+    if id<0 | id>=_count[8] then return 0
+    member=<at..u32>(_start[8]+id*16+4) _frows
+    if <blen>(_factory_status)=0 then do
+      n=_count[2]; assembler bresize _factory_status,n
+    end
+    cached=<at..u8>(member) _factory_status
+    if cached>0 then return cached=1
+    offset=<at..u32>(_start[2]+member*32+4) _frows
+    ok=graph_factory_signature(reference _strings,offset,_work)
+    <at..u8>(member) _factory_status=2-ok
+    return ok
+
+  /** Return the complete binary string pool, including its NUL delimiters. */
+  strings: method = .binary
+    empty = .binary
+    if _state < 0 then return empty
+    return _strings
+
+  /** Read the NUL-terminated byte string at a wire offset.
+   * Invalid offsets return an empty binary value.
+   */
+  string_bytes: method = .binary
+    arg offset = .int
+    pos = .int; size = .int; empty = .binary
+    size = <blen>(_strings)
+    if _state < 0 | offset < 0 | offset >= size then return empty
+    do pos = offset to size-1
+      if <at..u8>(pos) _strings = 0 then do
+        if pos = offset then return empty
+        return <at..binary>(offset,pos-offset) _strings
+      end
+    end
+    return empty
+
+  /** Return a fixed-width field; 64-bit hashes and addresses keep all bits
+   * in a signed .int. Invalid table, row or field positions return zero.
+   * @param tab fact or index table selector (1..18)
+   * @param row zero-based wire row
+   * @param column one-based field number within the row
+   */
+  field: method = .int
+    arg tab = .int, row = .int, column = .int
+    at = .int; wide = .int
+    if _state < 0 | tab < 1 | tab > 18 then return 0
+    if row < 0 | row >= _count[tab] | column < 1 | column > _fields[tab] then return 0
+    at = _start[tab] + row*_width[tab] + graph_column(tab,column,wide)
+    if tab <= 9 then do
+      if wide then return <at..i64>(at) _frows
+      return <at..u32>(at) _frows
+    end
+    if wide then return <at..i64>(at) _irows
+    return <at..u32>(at) _irows
+
+  /** Set one structured field. Call validate after a batch of edits.
+   * @param tab fact or index table selector (1..18)
+   * @param row zero-based wire row
+   * @param column one-based field number within the row
+   * @param value wire integer, retaining all 64 bits for wide fields
+   * @return 1 on success, 0 for an invalid position or an unrepresentable value
+   */
+  put_field: method = .int
+    arg tab = .int, row = .int, column = .int, value = .int
+    at = .int; wide = .int; empty = .binary
+    if _state = 2 | _state < 0 | tab < 1 | tab > 18 then return 0
+    if row < 0 | row >= _count[tab] | column < 1 | column > _fields[tab] then return 0
+    at = _start[tab] + row*_width[tab] + graph_column(tab,column,wide)
+    if \wide & (value<0 | value>4294967295) then return 0
+    if tab <= 9 then do
+      if wide then <at..i64>(at) _frows=value
+      else <at..u32>(at) _frows=value
+    end
+    else do
+      if wide then <at..i64>(at) _irows=value
+      else <at..u32>(at) _irows=value
+    end
+    _factory_status=empty; _state=0
+    return 1
+
+  /** Open a structured graph builder with zero-filled rows.
+   * @param pool raw NUL-delimited byte strings; offsets in rows index this pool
+   * @param sizes nine fact counts, in wire order
+   * @return 1 on success, 0 if the section lengths cannot fit an RXVM binary
+   */
+  prepare: method = .int
+    arg pool = .binary, sizes = .int[]
+    size = .int; zero = .int
+    _state=-1; _error='invalid graph table sizes'; _work=0
+    if \graph_layout(sizes,_width,_source,_count,_start,_fsize,_isize) then return 0
+    size=<blen>(pool)
+    if size=0 | _fsize+size+48>4294967295 | _isize+40>4294967295 then return 0
+    _strings=pool
+    zero=0
+    assembler bresize _factory_status,zero
+    assembler bresize _frows,zero
+    assembler bresize _irows,zero
+    assembler bresize _frows,_fsize
+    assembler bresize _irows,_isize
+    _state=0; _error=''
+    return 1
+
+  /** Open a read-only view of an expanded RXG8 section supplied without
+   * RXI8. This checks table extents. Foreign IDs still need bounds checks by
+   * the caller. Only fact counts, fields and strings are available until a
+   * full decode or prepare. A facts-only view cannot validate or serialize.
+   */
+  readfacts: method = .int
+    arg facts_in = .binary
+    n = .int; t = .int; sizes = .int[]; tag = .binary; empty = .binary
+    _factory_status=empty; _irows=empty; _work=0; _state=-1; _error='truncated semantic graph header'
+    if <blen>(facts_in)<48 then return 0
+    tag='RXG8' as .binary
+    _error='invalid RXG8 graph header'
+    if <at..i32>(0) facts_in \= <at..i32>(0) tag | <at..u32>(4) facts_in \= 1 then return 0
+    n=<at..u32>(8) facts_in
+    do t=1 to 9; sizes[t]=<at..u32>(8+t*4) facts_in; end
+    _error='invalid semantic graph section length'
+    if \graph_layout(sizes,_width,_source,_count,_start,_fsize,_isize) then return 0
+    if n=0 | 48+n+_fsize\=<blen>(facts_in) then return 0
+    _strings=<at..binary>(48,n) facts_in
+    _frows=<at..binary>(48+n,_fsize) facts_in
+    /* Index tables become visible only after decode supplies RXI8. */
+    do t=10 to 18; _count[t]=0; end
+    _state=2; _error=''
+    return 1
+
+  /** Decode and structurally validate the sections, including every table's
+   * cardinality, foreign row IDs and NUL-terminated string references.
+   * @param facts_in expanded RXG8 section
+   * @param indexes_in expanded RXI8 section
+   * @return 1 on success; on failure, error() describes the rejected section
+   */
+  decode: method = .int
+    arg facts_in = .binary, indexes_in = .binary
+    at = .int; t = .int; tag = .binary
+    if \readfacts(facts_in) then return 0
+    _state=-1; _error='truncated semantic graph header'
+    if <blen>(indexes_in)<40 then return 0
+    tag='RXI8' as .binary
+    _error='invalid RXI8 graph header'
+    if <at..i32>(0) indexes_in \= <at..i32>(0) tag | <at..u32>(4) indexes_in \= 1 then return 0
+    _error='invalid semantic graph section length'
+    if 40+_isize\=<blen>(indexes_in) then return 0
+    at=8
+    do t=10 to 18
+      _count[t]=_count[_source[t]]
+      if t\=14 then do
+        if <at..u32>(at) indexes_in \= _count[t] then do
+          _error='RXG8 and RXI8 table counts differ'; return 0
+        end
+        at=at+4
+      end
+    end
+    _irows=<at..binary>(40,_isize) indexes_in
+    _state=0
+    if \validate() then do; _state=-1; return 0; end
+    return 1
+
+  /** Serialize the current RXG8 fields and rows, preserving string bytes. */
+  facts: method = .binary
+    out = .binary; tag = .binary; size = .int; n = .int; t = .int; at = .int
+    if \validate() then return out
+    n=<blen>(_strings); size=48+n+_fsize
+    assembler bresize out,size
+    tag='RXG8' as .binary
+    at=0; assembler bupdate out,at,tag
+    <at..u32>(4) out=1; <at..u32>(8) out=n
+    do t=1 to 9; <at..u32>(8+t*4) out=_count[t]; end
+    at=48; assembler bupdate out,at,_strings
+    at=48+n
+    if _fsize>0 then assembler bupdate out,at,_frows
+    return out
+
+  /** Serialize the current RXI8 table counts and rows. Both edge indexes
+   * share one cardinality in the 40-byte header.
+   */
+  indexes: method = .binary
+    out = .binary; tag = .binary; size = .int; t = .int; at = .int
+    if \validate() then return out
+    size=40+_isize; assembler bresize out,size
+    at=0; tag='RXI8' as .binary; assembler bupdate out,at,tag
+    <at..u32>(4) out=1; at=8
+    do t=10 to 18
+      if t\=14 then do; <at..u32>(at) out=_count[t]; at=at+4; end
+    end
+    at=40
+    if _isize>0 then assembler bupdate out,at,_irows
+    return out
+
+  /** Validate the serialized row bounds and references. Successful validation
+   * is cached until another field write. The native graph owns language-level
+   * identity, inheritance and factory resolution.
+   */
+  validate: method = .int
+    t = .int; i = .int; k = .int; pos = .int; row = .int; prev = .int
+    a = .int; b = .int; c = .int; d = .int; e = .int; id = .int; n = .int
+    src = .int; target = .int; endoff = .int
+    nextnul = .int; lastnul = .int
+    blocks = .binary; bytes = .int; v = .int; w = .int; h = .int
+    prev_id = .int; left_name = .int; right_name = .int; cmp = .int
+    if _state = 1 then return 1
+    if _state <> 0 then return 0
+    _work=0
+    /* One successor per 16 bytes bounds a type-name length lookup to a
+     * partial block. Repeated or overlapping wire string references cost O(1).
+     */
+    n=<blen>(_strings); nextnul=n; lastnul=-1
+    bytes=((n+15) <shr> 4)*4
+    assembler bresize blocks,bytes
+    do pos=n-1 to 0 by -1
+      if <at..u8>(pos) _strings = 0 then do
+        nextnul=pos
+        if lastnul<0 then lastnul=pos
+      end
+      if (pos <and> 15)=0 then <at..u32>((pos <shr> 4)*4) blocks=nextnul
+    end
+    _work=_work+n
+    do t=1 to 9
+      _error='invalid RXG8 fact row in table ' || t
+      do i=0 to _count[t]-1
+        _work=_work+1
+        row=_start[t]+i*_width[t]
+        a=<at..u32>(row) _frows; b=<at..u32>(row+4) _frows
+        select t
+          when 1 then do
+            if a>lastnul | b>n-1-a | <at..u32>(row+8) _frows>4 then return 0
+            pos=a
+            do while pos<n
+              if (pos <and> 15)=0 then do
+                pos=<at..u32>((pos <shr> 4)*4) blocks; leave
+              end
+              if <at..u8>(pos) _strings=0 then leave
+              pos=pos+1
+              _work=_work+1
+            end
+            if pos-a\=b then return 0
+          end
+          when 2 then do
+            c=<at..u32>(row+8) _frows; d=<at..u32>(row+12) _frows; e=<at..u32>(row+16) _frows
+            if a>lastnul | b>lastnul | c>=_count[1] | d+e>_count[3] then return 0
+          end
+          when 3 then do
+            if a>=_count[1] | b>7 then return 0
+          end
+          when 4 then do
+            c=<at..u32>(row+8) _frows
+            if a>=_count[1] | b>=_count[1] | a=b | c<1 | c>4 then return 0
+          end
+          when 5 then do
+            if a>=_count[1] | b>=_count[2] then return 0
+          end
+          when 6 then do
+            c=<at..u32>(row+8) _frows; d=<at..u32>(row+12) _frows
+            if a>lastnul | b>lastnul then return 0
+            if (c\=4294967295 & c>=_count[1]) | (d\=4294967295 & d>=_count[2]) then return 0
+          end
+          when 7 then do
+            if a>=_count[1] | b>=_count[2] | <at..u32>(row+8) _frows>=_count[6] then return 0
+          end
+          when 8 then do
+            if a>=_count[1] | b>=_count[2] | <at..u32>(row+12) _frows\=0 then return 0
+          end
+          otherwise do
+            c=<at..u32>(row+8) _frows; d=<at..u32>(row+12) _frows; e=<at..u32>(row+16) _frows
+            if a>=_count[1] | b>=_count[2] | c>=_count[1] | d>=_count[6] then return 0
+            if e\=4294967295 & e>=_count[6] then return 0
+          end
+        end
+      end
+    end
+    do t=10 to 18
+      _error='invalid RXI8 index row in table ' || t
+      src=_source[t]
+      do i=0 to _count[t]-1
+        _work=_work+1; row=_start[t]+i*_width[t]; prev=row-_width[t]
+        if t<=12 then do
+          h=<at..i64>(row) _irows; id=<at..u32>(row+8) _irows
+          if id>=_count[src] then return 0
+          target=_start[src]+(id+1)*_width[src]-8
+          if h\=<at..i64>(target) _frows then return 0
+          if i>0 then do
+            /* Comparing the unsigned high and low halves also covers bit 63. */
+            a=<at..u32>(row+4) _irows; b=<at..u32>(prev+4) _irows
+            if a<b then return 0
+            if a=b then do
+              a=<at..u32>(row) _irows; b=<at..u32>(prev) _irows
+              if a<b then return 0
+              if a=b then do
+                prev_id=<at..u32>(prev+8) _irows
+                if id<=prev_id then return 0
+                k=0
+                if t=11 then k=4   /* A member is keyed by its descriptor. */
+                left_name=<at..u32>(_start[src]+prev_id*_width[src]+k) _frows
+                right_name=<at..u32>(_start[src]+id*_width[src]+k) _frows
+                if graph_compare_text(reference _strings,left_name,right_name,_work)=0 then return 0
+              end
+            end
+          end
+        end
+        else do
+          a=<at..u32>(row) _irows; b=<at..u32>(row+4) _irows; c=<at..u32>(row+8) _irows
+          select
+            when t=13 | t=14 then do
+              id=<at..u32>(row+12) _irows
+              if id>=_count[4] then return 0
+              target=_start[4]+id*20
+              if b\=<at..u32>(target+8) _frows then return 0
+              if t=13 then do
+                if a\=<at..u32>(target) _frows | c\=<at..u32>(target+4) _frows then return 0
+              end
+              else do
+                if c\=<at..u32>(target) _frows | a\=<at..u32>(target+4) _frows then return 0
+              end
+            end
+            when t=16 then do
+              if a>=_count[1] | b>=_count[2] | c>=_count[6] then return 0
+            end
+            otherwise do
+              if c>=_count[src] then return 0
+              target=_start[src]+c*_width[src]
+              if a\=<at..u32>(target) _frows | b\=<at..u32>(target+4) _frows then return 0
+            end
+          end
+          if i>0 then do
+            /* A provider bucket's final ordering is by class name and ID.
+             * All remaining adjacency/lookup keys consist of u32 columns. */
+            endoff=_width[t]-4
+            if t=18 then endoff=4
+            do k=0 to endoff by 4
+              v=<at..u32>(row+k) _irows; w=<at..u32>(prev+k) _irows
+              if v<w then return 0
+              if v>w then leave
+            end
+            if t=13 & k>=12 then return 0  /* Repeated relationship. */
+            if t=18 & k>4 then do
+              prev_id=<at..u32>(prev+8) _irows
+              v=<at..u32>(_start[9]+prev_id*28+8) _frows
+              w=<at..u32>(_start[9]+c*28+8) _frows
+              left_name=<at..u32>(_start[1]+v*24) _frows
+              right_name=<at..u32>(_start[1]+w*24) _frows
+              cmp=graph_compare_text(reference _strings,left_name,right_name,_work)
+              if cmp>0 | (cmp=0 & prev_id>c) then return 0
+            end
+          end
+        end
+      end
+    end
+    _state=1; _error=''
+    return 1
+
+/** Modules and instruction cells in RXBIN wire order. Module, pool, word and
+ * record identifiers are zero-based. Cells keep signed immediates decoded;
+ * pool and graph operands keep their wire IDs. Names retain their raw bytes.
+ * The encoder regenerates both section layouts after edits.
+ */
+modules: class
+  _arity_start = .binary
+  _types = .binary
+  _opcount = .int
+  _headers = .binary
+  _defined = .binary
+  _cells = .binary[]
+  _names = .binary[]
+  _descriptions = .binary[]
+  _pools = .pools
+  _ownersok = .int
+  _type_count = .int
+  _member_count = .int
+  _factory_count = .int
+  _factory_graph = .graph
+  _count = .int
+  _error = .string
+  _work = .int
+  _valid = .int
+  _dirty = .int
+  _input = .binary
+  _at = .int
+  _end = .int
+  _queued = .int
+  _code = .binary
+  _table = .binary
+  _cursor = .int
+  _pending = .int
+
+  /** Construct an empty module table, using the generated catalogue's arities. */
+  *: factory
+    cat = .llrxascatalog..catalog
+    sig = .binary; op = .int; j = .int; c = .int; kind = .int
+    off = .int; used = .int; extent = .int; size = .int
+    cat = .llrxascatalog..catalog()
+    _opcount = cat.count()
+    size = (_opcount + 1) * 8
+    assembler bresize _arity_start,size
+    used = 0; extent = 0
+    do op = 0 to _opcount - 1
+      <packed..int>(op) _arity_start = used
+      sig = cat.signature(op) as .binary
+      off = <blen>(sig)
+      if used + off > extent then do
+        extent = 64 + 2 * (used + off)
+        assembler bresize _types,extent
+      end
+      do j = 0 to off - 1
+        c = <at..u8>(j) sig
+        /* 0 raw word, 1 signed, 2 byte, 3..7 pool kind + 3.
+         * Graph IDs replace string IDs only in these catalogue slots.
+         * j is the zero-based position used by rx_graph_operand_kind. */
+        select c
+          when 73 then kind = 1 /* I */
+          when 67 then kind = 2 /* C */
+          when 83 then do       /* S */
+            kind = 3
+            if (op = 51 | op = 56 | op = 57) & j = 1 then kind = 8
+            else if op = 55 & j = 2 then kind = 8
+            else if op = 52 & j = 2 then kind = 9
+            else if op = 53 & j = 1 then kind = 10
+          end
+          when 66 then kind = 4 /* B */
+          when 68 then kind = 5 /* D */
+          when 70 then kind = 6 /* F */
+          when 80 then kind = 7 /* P */
+          otherwise kind = 0   /* L, R */
+        end
+        <at..u8>(used) _types = kind
+        used = used + 1
+      end
+    end
+    <packed..int>(_opcount) _arity_start = used
+    return
+
+  /** Return the catalogue operand count, or -1 for an unknown opcode. */
+  arity: method = .int
+    arg opcode = .int
+    if opcode < 0 | opcode >= _opcount then return -1
+    return (<packed..int>(opcode + 1) _arity_start) - (<packed..int>(opcode) _arity_start)
+
+  /** Classify a zero-based operand before or after graph binding.
+   * @return 1 for a type, 2 for a member, 3 for a factory, otherwise zero.
+   */
+  graph_operand: method = .int
+    arg opcode = .int, operand = .int
+    first = .int; kind = .int
+    if operand < 0 | operand >= arity(opcode) then return 0
+    first = <packed..int>(opcode) _arity_start
+    kind = <at..u8>(first + operand) _types
+    if kind < 8 then return 0
+    return kind - 7
+
+  /** Return the wire pool kind for a resolved operand or -1 for an
+   * immediate, register, branch address or graph ID. Both indices start
+   * at zero, as in graph_operand(). */
+  pool_operand: method = .int
+    arg opcode = .int, operand = .int
+    kind = .int
+    if operand < 0 | operand >= arity(opcode) then return -1
+    kind = <at..u8>((<packed..int>(opcode) _arity_start) + operand) _types
+    if kind < 3 | kind > 7 then return -1
+    return kind - 3
+
+  /** Check a physical assembler operand, where graph references still name
+   * strings in the selected pool. Opcode and position use catalogue numbering.
+   * @return one for an admitted physical cell, zero for a bad value or slot.
+   */
+  admits_unresolved: method = .int
+    arg opcode = .int, operand = .int, value = .int, expose p = .pools, pool = .int
+    first = .int; kind = .int
+    if operand < 0 | operand >= arity(opcode) then return 0
+    first = <packed..int>(opcode) _arity_start
+    kind = <at..u8>(first + operand) _types
+    if kind <= 1 then return 1
+    if kind = 2 then return value >= 0 & value <= 255
+    if kind >= 8 then kind = 3
+    return p.kind(pool,value) = kind - 3
+
+  /** Start a new table with n slots. Define each slot, then use rebind()
+   * or image.compose() to validate references in the selected owners.
+   * @return 1 on success or 0 for an unrepresentable module count
+   */
+  reset: method = .int
+    arg n = .int
+    zero = .int; bytes = .int
+    _count = 0; _valid = 0; _ownersok = 0; _dirty = 1; _error = ''; _work = 0
+    assembler setattrs _cells,0
+    assembler setattrs _names,0
+    assembler setattrs _descriptions,0
+    /* RXM8 needs 16 header bytes, 88 row bytes and at least two NULs per
+     * module. Its eight-byte aligned section must fit a binary metric. */
+    if n < 1 | n > (4294967288 - 16) <idiv> 90 then return mod_fail('invalid module count')
+    bytes = 88 * n
+    assembler bresize _headers,zero
+    assembler bresize _headers,bytes
+    assembler bresize _defined,zero
+    assembler bresize _defined,n
+    _count = n; _valid = 1
+    return 1
+
+  /** Define or replace one module's fields and complete decoded instruction body.
+   * @param m zero-based module index
+   * @param name module name bytes without the terminating NUL
+   * @param description description bytes without the terminating NUL
+   * @param pool zero-based pool index
+   * @param native wire native flag (0 or 1)
+   * @param globals signed 32-bit globals field
+   * @param prochead procedure record ID or 0xffffffff
+   * @param exposehead exposed register/procedure record ID or 0xffffffff
+   * @param metahead metadata record ID or 0xffffffff
+   * @param cells native packed integer words, each opcode followed by its
+   * operands, signed immediates already decoded. An empty body is valid.
+   * @return 1 for a stored definition. On 0 the previous definition survives.
+   * Owner IDs and the instruction contract are checked when encoding.
+   */
+  define: method = .int
+    arg m = .int, name = .binary, description = .binary, pool = .int, native = .int, globals = .int, prochead = .int, exposehead = .int, metahead = .int, cells = .binary
+    row = .int; i = .int; words = .int; size = .int
+    if m < 0 | m >= _count then return mod_fail('module index outside table')
+    if pool < 0 | pool >= 4294967295 | native < 0 | native > 1 then return mod_fail('invalid pool index or native flag')
+    if globals < -2147483648 | globals > 2147483647 then return mod_fail('invalid module global count')
+    if prochead < 0 | prochead > 4294967295 | exposehead < 0 | exposehead > 4294967295 | metahead < 0 | metahead > 4294967295 then return mod_fail('invalid module head')
+    size = <blen>(cells)
+    if (size <mod> 8) <> 0 then return mod_fail('instruction cells must be packed integers')
+    words = size <idiv> 8
+    if <blen>(name) >= 16777216 | <blen>(description) >= 16777216 then return mod_fail('module text exceeds format limit')
+    do i = 0 to <blen>(name) - 1
+      if (<at..u8>(i) name) = 0 then return mod_fail('embedded NUL in module name')
+    end
+    do i = 0 to <blen>(description) - 1
+      if (<at..u8>(i) description) = 0 then return mod_fail('embedded NUL in module description')
+    end
+    row = m * 88
+    <at..i64>(row + 48) _headers = words
+    <at..u32>(row + 56) _headers = pool
+    <at..u32>(row + 60) _headers = native
+    <at..i32>(row + 64) _headers = globals
+    <at..u32>(row + 68) _headers = prochead
+    <at..u32>(row + 72) _headers = exposehead
+    <at..u32>(row + 76) _headers = metahead
+    _names[m + 1] = name; _descriptions[m + 1] = description
+    _cells[m + 1] = cells; <at..u8>(m) _defined = 1
+    _error = ''; _dirty = 1
+    return 1
+
+  /** Decode RXM8 and RXQ8 together against the image's pool and graph IDs.
+   * @param table expanded RXM8 bytes
+   * @param code expanded RXQ8 bytes
+   * @param n module count declared by the container
+   * @param p decoded pool records
+   * @param g decoded semantic graph
+   * @return 1 for a usable table or 0 with error() and no visible modules
+   */
+  decode: method = .int
+    arg table = .binary, code = .binary, n = .int, p = .pools, g = .graph
+    m = .int; pool = .int; row = .int; i = .int
+    start = .int; size = .int; words = .int; hdrsize = .int; nc = .int
+    part = .binary; cells = .binary; seen = .binary; textsize = .int
+    zero = .int; step = .int; w = .int; op = .int; first = .int; last = .int
+    j = .int; kind = .int; v = .int; poolcount = .int; val = .int
+    _count = 0; _valid = 0; _dirty = 1; _error = ''; _work = 0
+    assembler setattrs _cells,0
+    assembler setattrs _names,0
+    assembler setattrs _descriptions,0
+    if <blen>(table) < 16 | <blen>(code) < 8 then return mod_fail('short RXM8 or RXQ8 header')
+    if (<at..binary>(0,4) table) <> ('RXM8' as .binary) | (<at..binary>(0,4) code) <> ('RXQ8' as .binary) then return mod_fail('bad RXM8 or RXQ8 magic')
+    if (<at..u32>(4) table) <> 1 | (<at..u32>(4) code) <> 1 then return mod_fail('unsupported module or instruction schema')
+    poolcount = p.count()
+    if n < 1 | poolcount < 1 | poolcount > n | (<at..u32>(8) table) <> n | (<at..u32>(12) table) <> poolcount then return mod_fail('module or pool count mismatch')
+    if n > (<blen>(table) - 16) <idiv> 88 then return mod_fail('short RXM8 record table')
+    hdrsize = 88 * n
+    _headers = <at..binary>(16,hdrsize) table
+    assembler bresize _defined,n
+    _input = code
+    call mod_owners(p,g)
+    if \_ownersok then return mod_fail('invalid pool or graph sections')
+    assembler bresize seen,poolcount
+    do m = 0 to n - 1
+      row = m * 88
+      _work = _work + 1
+      if (<at..i64>(row + 80) _headers) <> 0 | (<at..u32>(row + 60) _headers) > 1 then return mod_fail('invalid module flags or reserved field')
+      pool = <at..u32>(row + 56) _headers
+      if pool >= poolcount then return mod_fail('module pool index out of range')
+      <at..u8>(pool) seen = 1
+      do step = 0 to 1
+        start = <at..i64>(row + 16 * step) _headers
+        size = <at..i64>(row + 16 * step + 8) _headers
+        if start < 0 | start > (<blen>(table)) then return mod_fail('invalid module text offset')
+        if size < 1 | size > 16777216 | size > (<blen>(table)) - start then return mod_fail('invalid module text span')
+        textsize = size - 1
+        if (<at..u8>(start + textsize) table) <> 0 then return mod_fail('unterminated module text')
+        do i = start to start + textsize - 1
+          if (<at..u8>(i) table) = 0 then return mod_fail('embedded NUL in module text')
+        end
+        _work = _work + size
+        part = <at..binary>(start,textsize) table
+        if step = 0 then _names[m + 1] = part
+        else _descriptions[m + 1] = part
+      end
+      if \mod_heads(pool,row) then return 0
+      start = <at..i64>(row + 32) _headers
+      size = <at..i64>(row + 40) _headers
+      words = <at..i64>(row + 48) _headers
+      if start < 8 | start > (<blen>(code)) then return mod_fail('invalid instruction offset')
+      if size < 0 | size > (<blen>(code)) - start then return mod_fail('invalid instruction range')
+      if words < 0 | words > size * 2 | words > 536870911 then return mod_fail('invalid instruction cell count')
+      nc = words * 8
+      assembler bresize cells,nc
+      _at = start; _end = start + size; _queued = -1; w = 0
+      do while w < words
+        op = mod_read()
+        if _error \== '' then return 0
+        if op < 0 | op >= _opcount then return mod_fail('invalid instruction opcode')
+        <packed..int>(w) cells = op
+        w = w + 1
+        first = <packed..int>(op) _arity_start
+        last = <packed..int>(op + 1) _arity_start
+        if last - first > words - w then return mod_fail('instruction operands run past module')
+        do j = first to last - 1
+          kind = <at..u8>(j) _types
+          v = mod_read()
+          if _error \== '' then return 0
+          if kind = 1 then do
+            val = (v <shr> 1) <and> 9223372036854775807
+            if (v <and> 1) <> 0 then val = val <xor> -1
+            v = val
+          end
+          else if kind > 1 then do
+            if \mod_operand(pool,kind,v) then return mod_fail('invalid character or operand ID')
+          end
+          <packed..int>(w) cells = v
+          w = w + 1
+        end
+      end
+      _work = _work + words
+      if _at <> _end | _queued <> -1 then return mod_fail('trailing instruction token or byte')
+      _cells[m + 1] = cells; <at..u8>(m) _defined = 1
+    end
+    do i = 0 to poolcount - 1
+      if (<at..u8>(i) seen) = 0 then return mod_fail('unreferenced constant pool')
+    end
+    assembler bresize _input,zero
+    _count = n; _valid = 1
+    return 1
+
+  mod_fail: method = .int
+    arg reason = .string
+    _error = reason
+    return 0
+
+  mod_heads: method = .int
+    arg pool = .int, row = .int
+    step = .int; head = .int
+    do step = 0 to 2
+      head = <at..u32>(row + 68 + step * 4) _headers
+      if \_pools.admits_head(pool,head,step) then do
+        if step = 0 then return mod_fail('invalid procedure head')
+        if step = 1 then return mod_fail('invalid expose head')
+        return mod_fail('invalid metadata head')
+      end
+    end
+    return 1
+
+  mod_owners: method = .void
+    arg expose p = .pools, expose g = .graph
+    _pools = p
+    _ownersok = p.error() == '' & g.error() == ''
+    _type_count = g.count(1); _member_count = g.count(2); _factory_count = g.count(8)
+    if _factory_count > 0 then _factory_graph = g
+    else _factory_graph = .graph()
+    return
+
+  /** Check this table against replacement pool and graph snapshots, including
+   * every referenced head and typed instruction operand. Composition always
+   * rebinds because separately constructed owners may reuse wire IDs.
+   * @param p pool table containing all module heads and pool operands
+   * @param g graph supplying the type, member and factory IDs
+   * @return 1 when both regenerated sections are ready, or 0 with error().
+   * After refusal code() and table() cannot publish the rejected combination.
+   * A corrected rebind or cell edit permits another encoding attempt.
+   */
+  rebind: method = .int
+    arg p = .pools, g = .graph
+    if \_valid then return mod_fail('no decoded module table')
+    _dirty = 1
+    call mod_owners(p,g)
+    return mod_encode()
+
+  mod_operand: method = .int
+    arg pool = .int, kind = .int, value = .int
+    if value < 0 | value > 4294967295 then return 0
+    if kind = 2 then return value <= 255
+    if kind <= 7 then return _pools.kind(pool,value) = kind - 3
+    if kind = 8 then return value < _type_count
+    if kind = 9 then return value < _member_count
+    if value >= _factory_count then return 0
+    return _factory_graph.factory_operand(value)
+
+  /* Each module owns a fresh paired-tiny queue. Longer unsigned tokens use
+   * big-endian payloads and the full eight-byte escape preserves bit 63. */
+  mod_read: method = .int
+    first = .int; n = .int; mask = .int; val = .int; i = .int
+    if _queued >= 0 then do
+      val = _queued; _queued = -1
+      return val
+    end
+    if _at >= _end then return mod_fail('truncated RXQ8 token')
+    first = <at..u8>(_at) _input; _at = _at + 1
+    if first < 128 then return first
+    if first < 192 then do
+      _queued = first <and> 7
+      return (first <shr> 3) <and> 7
+    end
+    select
+      when first < 224 then do; n = 1; mask = 31; end
+      when first < 240 then do; n = 2; mask = 15; end
+      when first < 248 then do; n = 3; mask = 7; end
+      when first < 252 then do; n = 4; mask = 3; end
+      when first < 254 then do; n = 5; mask = 1; end
+      when first = 254 then do; n = 6; mask = 0; end
+      otherwise do; n = 8; mask = 0; end
+    end
+    if n > _end - _at then return mod_fail('truncated RXQ8 multibyte token')
+    val = first <and> mask
+    do i = _at to _at + n - 1
+      val = (val <shl> 8) <or> (<at..u8>(i) _input)
+    end
+    _at = _at + n
+    return val
+
+  /** @return the number of modules from a successful decode, otherwise zero. */
+  count: method = .int
+    return _count
+  /** @return diagnostic for the most recent failed decode or encode. */
+  error: method = .string
+    return _error
+  /** @return module, bounded text-byte and cell visits in the latest decode. */
+  work: method = .int
+    return _work
+  /** @return the raw module name, excluding its NUL, or empty for an invalid module. */
+  namebytes: method = .binary
+    arg m = .int
+    empty = .binary
+    if m < 0 | m >= _count then return empty
+    if (<at..u8>(m) _defined) = 0 then return empty
+    return _names[m + 1]
+  /** @return the raw module description, excluding its NUL, or empty for an invalid module. */
+  descriptionbytes: method = .binary
+    arg m = .int
+    empty = .binary
+    if m < 0 | m >= _count then return empty
+    if (<at..u8>(m) _defined) = 0 then return empty
+    return _descriptions[m + 1]
+  /** @return the module's wire pool index or -1 for an invalid module. */
+  poolindex: method = .int
+    arg m = .int
+    if m < 0 | m >= _count then return -1
+    if (<at..u8>(m) _defined) = 0 then return -1
+    return <at..u32>(m * 88 + 56) _headers
+  /** Return native flag, signed global count, or procedure/expose/metadata head
+   * at field numbers 0..4. Absent heads retain the wire sentinel 0xffffffff.
+   * @return selected field or -1 on invalid arguments
+   */
+  headerfield: method = .int
+    arg m = .int, field = .int
+    if m < 0 | m >= _count | field < 0 | field > 4 then return -1
+    if (<at..u8>(m) _defined) = 0 then return -1
+    if field = 1 then return <at..i32>(m * 88 + 64) _headers
+    return <at..u32>(m * 88 + 60 + field * 4) _headers
+  /** @return module instruction cell count or -1 for an invalid module. */
+  wordcount: method = .int
+    arg m = .int
+    if m < 0 | m >= _count then return -1
+    if (<at..u8>(m) _defined) = 0 then return -1
+    return <at..i64>(m * 88 + 48) _headers
+  /** @return packed decoded integer cells of a module, or empty if absent. */
+  cellbytes: method = .binary
+    arg m = .int
+    empty = .binary
+    if m < 0 | m >= _count then return empty
+    if (<at..u8>(m) _defined) = 0 then return empty
+    return _cells[m + 1]
+  /** @return zero-based decoded cell, or zero outside wordcount(module). */
+  cell: method = .int
+    arg m = .int, word = .int
+    data = .binary
+    if m < 0 | m >= _count then return 0
+    if word < 0 | word >= (<at..i64>(m * 88 + 48) _headers) then return 0
+    data = _cells[m + 1]
+    return <packed..int>(word) data
+  /** Replace a single cell and invalidate both encoded sections. Encoding
+   * validates the resulting instruction layout and all typed IDs.
+   * @return 1 on replacement or zero for an out-of-range cell
+   */
+  setcell: method = .int
+    arg m = .int, word = .int, value = .int
+    if m < 0 | m >= _count then return 0
+    if word < 0 | word >= (<at..i64>(m * 88 + 48) _headers) then return 0
+    <packed..int>(word) _cells[m + 1] = value
+    _dirty = 1
+    return 1
+
+  /** @return regenerated RXM8 table, empty on failure; inspect error(). */
+  table: method = .binary
+    empty = .binary
+    if \_valid then return empty
+    if _dirty then do
+      if \mod_encode() then return empty
+    end
+    _error = ''
+    return _table
+  /** @return regenerated RXQ8 code, empty on failure; inspect error(). */
+  code: method = .binary
+    empty = .binary
+    if \_valid then return empty
+    if _dirty then do
+      if \mod_encode() then return empty
+    end
+    _error = ''
+    return _code
+
+  mod_encode: method = .int
+    m = .int; row = .int; step = .int; extent = .int; outtext = .int
+    start = .int; w = .int; words = .int; v = .int; opcode = .int
+    first = .int; last = .int; j = .int; k = .int; pool = .int
+    h = .binary; txt = .binary; data = .binary; size = .int; total = .int
+    zero = .int; offset = .int; maxmetric = .int
+    i = .int; poolcount = .int; seen = .binary
+    maxmetric = 4294967295
+    if \_ownersok then return mod_fail('invalid pool or graph sections')
+    poolcount = _pools.count()
+    if poolcount < 1 | poolcount > _count then return mod_fail('invalid number of module pools')
+    assembler bresize seen,poolcount
+    _error = ''; h = _headers; outtext = 16 + <blen>(h)
+    total = outtext
+    do m = 1 to _count
+      if (<at..u8>(m - 1) _defined) = 0 then return mod_fail('undefined module slot')
+      row = (m - 1) * 88; pool = <at..u32>(row + 56) h
+      if pool >= poolcount then return mod_fail('module pool index out of range')
+      <at..u8>(pool) seen = 1
+      if \mod_heads(pool,row) then return 0
+      txt = _names[m]; total = total + <blen>(txt) + 1
+      txt = _descriptions[m]; total = total + <blen>(txt) + 1
+    end
+    do i = 0 to poolcount - 1
+      if (<at..u8>(i) seen) = 0 then return mod_fail('unreferenced constant pool')
+    end
+    total = (total + 7) <and> -8
+    if total > maxmetric then return mod_fail('module table exceeds binary size limit')
+    assembler bresize _table,zero
+    assembler bresize _table,total
+    txt = 'RXM8' as .binary
+    assembler bupdate _table,zero,txt
+    <at..u32>(4) _table = 1
+    <at..u32>(8) _table = _count
+    <at..u32>(12) _table = poolcount
+    size = 64
+    assembler bresize _code,size
+    txt = 'RXQ8' as .binary
+    assembler bupdate _code,zero,txt
+    <at..u32>(4) _code = 1
+    _cursor = 8
+    do m = 0 to _count - 1
+      row = m * 88; pool = <at..u32>(row + 56) h
+      do step = 0 to 1
+        if step = 0 then txt = _names[m + 1]
+        else txt = _descriptions[m + 1]
+        size = <blen>(txt)
+        if size > 0 then assembler bupdate _table,outtext,txt
+        <at..u8>(outtext + size) _table = 0
+        <at..i64>(row + 16 * step) h = outtext
+        <at..i64>(row + 16 * step + 8) h = size + 1
+        outtext = outtext + size + 1
+      end
+      data = _cells[m + 1]; words = <blen>(data) <idiv> 8
+      start = _cursor; _pending = -1; w = 0
+      do while w < words
+        opcode = <packed..int>(w) data; w = w + 1
+        if opcode < 0 | opcode >= _opcount then return mod_fail('invalid opcode in edited module')
+        first = <packed..int>(opcode) _arity_start
+        last = <packed..int>(opcode + 1) _arity_start
+        if last - first > words - w then return mod_fail('edited instruction crosses module boundary')
+        /* At most nine bytes per cell plus a pending tiny. Reserve once per
+         * instruction, with geometric growth over the entire code section. */
+        extent = _cursor + 1 + (1 + last - first) * 9
+        if extent > (<blen>(_code)) then do
+          if extent > maxmetric then return mod_fail('instruction stream exceeds binary size limit')
+          size = 2 * <blen>(_code)
+          if size < extent then size = extent
+          if size > maxmetric then size = maxmetric
+          assembler bresize _code,size
+        end
+        call mod_emit(opcode)
+        do j = first to last - 1
+          v = <packed..int>(w) data; k = <at..u8>(j) _types
+          w = w + 1
+          if k = 1 then do
+            if v < 0 then v = (v <shl> 1) <xor> -1
+            else v = v <shl> 1
+          end
+          else if k > 1 then do
+            if \mod_operand(pool,k,v) then return mod_fail('invalid character or ID in edited module')
+          end
+          call mod_emit(v)
+        end
+      end
+      if _pending >= 0 then do
+        <at..u8>(_cursor) _code = _pending
+        _cursor = _cursor + 1
+      end
+      <at..i64>(row + 32) h = start
+      <at..i64>(row + 40) h = _cursor - start
+      <at..i64>(row + 48) h = words
+    end
+    assembler bresize _code,_cursor
+    offset = 16
+    assembler bupdate _table,offset,h
+    _dirty = 0
+    return 1
+
+  mod_emit: method = .void
+    arg v = .int
+    n = .int; prefix = .int; shift = .int
+    if v >= 0 & v <= 7 then do
+      if _pending < 0 then _pending = v
+      else do
+        <at..u8>(_cursor) _code = 128 <or> (_pending <shl> 3) <or> v
+        _cursor = _cursor + 1; _pending = -1
+      end
+      return
+    end
+    if _pending >= 0 then do
+      <at..u8>(_cursor) _code = _pending
+      _cursor = _cursor + 1; _pending = -1
+    end
+    if v >= 0 & v < 128 then do
+      <at..u8>(_cursor) _code = v
+      _cursor = _cursor + 1
+      return
+    end
+    select
+      when v < 0 | v > 281474976710655 then do; n = 8; prefix = 255; end
+      when v < 8192 then do; n = 1; prefix = 192; end
+      when v < 1048576 then do; n = 2; prefix = 224; end
+      when v < 134217728 then do; n = 3; prefix = 240; end
+      when v < 17179869184 then do; n = 4; prefix = 248; end
+      when v < 2199023255552 then do; n = 5; prefix = 252; end
+      otherwise do; n = 6; prefix = 254; end
+    end
+    if n < 7 then prefix = prefix <or> (v <shr> (n * 8))
+    <at..u8>(_cursor) _code = prefix; _cursor = _cursor + 1
+    do shift = (n - 1) * 8 to 0 by -8
+      <at..u8>(_cursor) _code = (v <shr> shift) <and> 255
+      _cursor = _cursor + 1
+    end
+    return

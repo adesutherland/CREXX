@@ -31,6 +31,25 @@ if(NOT EXISTS "${rxas_file}")
 endif()
 file(READ "${rxas_file}" rxas)
 
+# The promoted library has no C AST template. Its ordinary call still
+# receives the converted binary, in the very register written by STOBIN.
+string(REGEX MATCH "[\r\n][ \t]+stobin[ \t]+(r[0-9]+)[\r\n]" conversion "${rxas}")
+set(converted "${CMAKE_MATCH_1}")
+if(NOT conversion OR NOT rxas MATCHES
+   "call1[ \t]+r[0-9]+,rxfnsb\\.binlength\\(\\),${converted}[\r\n]")
+  message(FATAL_ERROR "public binlength() call did not consume the converted argument")
+endif()
+
+# Exercise the original C inlining regression independently of whether
+# the installed library publishes a C template for BINLENGTH.
+include("${CMAKE_CURRENT_LIST_DIR}/LegacyInlineFixture.cmake")
+crexx_legacy_inline_imports(inline_imports MODULES rxfnsb/rexx/binary)
+execute_process(
+  COMMAND "${RXC}" -x --no-exe-import -i "${inline_imports}"
+          -o "${output_base}_inline" "${SOURCE}"
+  WORKING_DIRECTORY "${WORK}"
+  COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${output_base}_inline.rxas" rxas)
 if(rxas MATCHES "call[0-9]*[^\n]*rxfnsb\\.binlength\\(\\)")
   message(FATAL_ERROR
     "optimized string-to-binary formal conversion retained binlength() call")

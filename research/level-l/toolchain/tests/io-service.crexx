@@ -1,0 +1,446 @@
+/* cREXX License (MIT). Independent RXAS service/ownership and admission controls. */
+options levelb
+import rxfnsb
+import lllimits
+import llir
+import lltarget
+import rrxasinput
+import rrxasoutput
+import rrxasrecords
+
+main: procedure = .int expose checks failures
+  i = .int; record = .lltarget..record; value = .lltarget..operand
+  normalized = .rrxasinput..parsed
+  emitted = .rrxasoutput..emission; refused = .rrxasoutput..emission; output = .llir..output
+  checks = 0; failures = 0; nl = '0a'x
+  frontend = .rrxasinput..reader()
+  source = '.globals=0' || nl || 'main() .locals=1' || nl || 'say "café\x00"' || nl || 'ret 0'
+  first = frontend.parse(source as .binary,'service-one.rxas','fixture:one')
+  call check(first.status() = 0,'ordinary source admitted without final newline')
+  if first.status() = 0 then do
+    call usagechecks(frontend,source as .binary,first)
+    firstmodule = first.result(); id = firstmodule.identity(); found = 0
+    do i = 1 to firstmodule.records()
+      record = firstmodule.record(i)
+      if record.kind() = 'instruction' & record.mnemonic() = 'say' then do
+        value = record.operand(1); found = upper(bin2x(value.bytes())) = '636166C3A900'
+      end
+    end
+    call check(found,'UTF-8 and escaped NUL preserve exact literal bytes')
+    emitted = rrxasoutput..render(reference firstmodule)
+    call check(emitted.error() = '','typed output rendered')
+    if emitted.error() = '' then do
+      output = emitted.output(); second = frontend.parse(output.text() as .binary,'service-two.rxas','fixture:two')
+      call check(second.status() = 0,'rendered current RXAS read through same public service')
+      call check(firstmodule.identity() = id & firstmodule.error() = '','interleaved result retains independent owner')
+    end
+    refused = rrxasoutput..render(reference firstmodule,8)
+    call check(refused.error() <> '' & refused.output().bytes() = 0,'output limit publishes no partial chunks')
+  end
+  literalSource = '.globals=+0' || nl || 'main() .locals=+3' || nl || 'load r0,+7' || nl || 'load r1,1D' || nl || 'load r2,0x00FF' || nl || 'ret +0' || nl
+  literals = frontend.parse(literalSource as .binary,'literals','fixture:literals')
+  call check(literals.status() = 0,'plus integers/counts and uppercase decimal syntax admitted')
+  if literals.status() = 0 then do
+    literalModule = literals.result(); foundInteger = 0; foundDecimal = 0; foundBinary = 0
+    do i = 1 to literalModule.records()
+      record = literalModule.record(i)
+      if record.kind() = 'instruction' & record.mnemonic() = 'load' then do
+        value = record.operand(2)
+        if value.kind() = 'I' then foundInteger = value.index() = 7
+        if value.kind() = 'D' then foundDecimal = value.text() = '1d'
+        if value.kind() = 'B' then foundBinary = value.text() = '0x00FF'
+      end
+    end
+    call check(foundInteger & foundDecimal,'adapter normalizes signed integer and native decimal spellings')
+    call check(foundBinary,'binary literal retains arbitrary FF and NUL byte spelling')
+    emitted = rrxasoutput..render(reference literalModule)
+    call check(emitted.error() = '','normalized literal module renders')
+    if emitted.error() = '' then do
+      output = emitted.output(); normalized = frontend.parse(output.text() as .binary,'normalized','fixture:normalized')
+      call check(normalized.status() = 0,'normalized literals read back through public service')
+    end
+  end
+  metadataSource = 'main() .locals=0' || nl || '.srcstep -1 4294967296 4294967297 "meta.crexx" -4294967297 4294967295 -9223372036854775808 "source"' || nl || '.traceevent "V" -1 "N" "I" "" -9 4294967296 -4294967297 4294967297 "symbol" ""' || nl || 'ret 0' || nl
+  metadata = frontend.parse(metadataSource as .binary,'metadata','fixture:metadata')
+  call check(metadata.status() = 0,'signed source/TRACE metadata integer spellings admitted')
+  if metadata.status() = 0 then do
+    metadataModule = metadata.result(); foundStep = 0; foundTrace = 0
+    do i = 1 to metadataModule.records()
+      record = metadataModule.record(i)
+      if record.kind() = '.srcstep' then do
+        value = record.operand(1); foundStep = value.index() = 4294967295
+        value = record.operand(2); foundStep = foundStep & value.index() = 0
+        value = record.operand(3); foundStep = foundStep & value.index() = 1
+        value = record.operand(5); foundStep = foundStep & value.index() = 4294967295
+        value = record.operand(6); foundStep = foundStep & value.index() = 4294967295
+        value = record.operand(7); foundStep = foundStep & value.index() = 0
+      end
+      if record.kind() = '.traceevent' then do
+        value = record.operand(2); foundTrace = value.index() = 0
+        value = record.operand(6); foundTrace = foundTrace & value.index() = -1
+        value = record.operand(7); foundTrace = foundTrace & value.index() = 0
+        value = record.operand(8); foundTrace = foundTrace & value.index() = 0
+        value = record.operand(9); foundTrace = foundTrace & value.index() = 1
+      end
+    end
+    call check(foundStep,'source metadata uses signed modulo-u32 canonical fields')
+    call check(foundTrace,'TRACE negatives clamp or become NONE before modulo-u32 storage')
+    emitted = rrxasoutput..render(reference metadataModule)
+    call check(emitted.error() = '','canonical metadata renders through the ordinary writer')
+    if emitted.error() = '' then do
+      output = emitted.output(); normalized = frontend.parse(output.text() as .binary,'metadata-normalized','fixture:metadata-normalized')
+      call check(normalized.status() = 0,'canonical metadata reads back through the public service')
+    end
+  end
+  rawCodes = '01090B1B1F7F3F'x as .binary
+  do i = 0 to <blen>(rawCodes)
+    code = .binary
+    if i > 0 then code = binsubstr(rawCodes,i,1)
+    spelling = code as .string
+    codeLine = '.traceevent "' || spelling || '" 0 "' || spelling || '" "' || spelling || '" "' || spelling || '" -1 0 0 0 "symbol" ""'
+    rawSource = 'main() .locals=0' || nl || codeLine || nl || 'ret 0' || nl
+    rawParsed = frontend.parse(rawSource as .binary,'raw-trace-' || i,'fixture:raw-trace')
+    call check(rawParsed.status() = 0,'literal TRACE byte admitted: ' || i)
+    if rawParsed.status() = 0 then do
+      rawModule = rawParsed.result()
+      call check(tracecodes(rawModule,code),'raw TRACE model fields retain exact byte: ' || i)
+      emitted = rrxasoutput..render(reference rawModule)
+      call check(emitted.error() = '','raw TRACE byte renders: ' || i)
+      if emitted.error() = '' then do
+        output = emitted.output()
+        call check(pos(codeLine,output.text()) > 0,'writer emits literal TRACE byte without ordinary escaping: ' || i)
+        normalized = frontend.parse(output.text() as .binary,'raw-trace-roundtrip-' || i,'fixture:raw-trace-roundtrip')
+        call check(normalized.status() = 0,'raw TRACE output reads back: ' || i)
+        if normalized.status() = 0 then call check(tracecodes(normalized.result(),code),'raw TRACE roundtrip fields retain exact byte: ' || i)
+      end
+    end
+  end
+  invalid = frontend.parse(('main() .locals=0' || nl || '.traceevent "\x01" 0 "N" "" "" -1 0 0 0 "" ""' || nl || 'ret 0' || nl) as .binary,'escaped-trace-code','fixture:negative')
+  call check(invalid.status() <> 0 & pos('one raw byte',invalid.error()) > 0,'TRACE code escape spelling is not decoded into a byte')
+  invalid = frontend.parse(('main() .locals=0' || nl || 'say "\xff"' || nl || 'ret 0' || nl) as .binary,'invalid-escaped-utf8','fixture:negative')
+  call check(invalid.status() <> 0,'escaped invalid UTF-8 string payload refused')
+  largeSource = 'main() .locals=0' || nl || 'say "' || copies('x',4096) || '"' || nl || 'ret 0' || nl
+  invalid = frontend.parse(largeSource as .binary,'decode-work','fixture:negative',.lllimits..policy(),1000000,67108864,64)
+  call check(invalid.status() = 2,'literal decoding shares the binding work allowance')
+  large = frontend.parse(largeSource as .binary,'render-work','fixture:large')
+  call check(large.status() = 0,'large literal control admitted under ordinary allowances')
+  if large.status() = 0 then do
+    largeModule = large.result(); refused = rrxasoutput..render(reference largeModule,67108864,10)
+    call check(refused.error() <> '' & refused.output().bytes() = 0,'render work limit rejects payload without partial output')
+  end
+  invalid = frontend.parse(('.globals=0' || nl || '.globals=1' || nl) as .binary,'duplicate','fixture:negative')
+  call check(invalid.status() <> 0 & pos('duplicate',invalid.error()) > 0,'duplicate global declaration refused')
+  invalid = frontend.parse(('main() .locals=1' || nl || 'load r2,1' || nl || 'ret 0' || nl) as .binary,'badreg','fixture:negative')
+  call check(invalid.status() <> 0,'register outside declared frame refused')
+  invalid = frontend.parse(('main() .locals=0' || nl || 'madeup' || nl) as .binary,'opcode','fixture:negative')
+  call check(invalid.status() <> 0,'unknown canonical instruction refused')
+  invalid = frontend.parse(('.unsupported' || nl) as .binary,'profile','fixture:negative')
+  call check(invalid.status() <> 0 & invalid.error() == 'LL_RXAS_PROFILE: unsupported directive .unsupported','unsupported structural directive explicitly refused')
+  limits = .lllimits..policy(); ok = limits.set('source.bytes',4)
+  invalid = frontend.parse(source as .binary,'limited','fixture:negative',limits)
+  call check(invalid.status() = 2,'input allowance refuses before target publication')
+  last = frontend.parse(('main() .locals=0' || nl || 'ret 0' || nl) as .binary,'last','fixture:last')
+  call check(last.status() = 0,'small request succeeds after malformed and over-budget requests')
+  call directivechecks(frontend,nl)
+  call entrychecks(frontend,nl)
+  call initializerchecks(frontend,nl)
+  boxed = boxedchecks(frontend,nl)
+  if boxed.status() = 0 then do
+    boxedrecord = boxed.record(4); boxedvalue = boxedrecord.operand(1)
+    call check(upper(bin2x(boxedvalue.bytes())) == '636166C3A900','boxed payload remains owned after helper and source owner end')
+  end
+  say 'RXAS_IO|checks=' || checks || '|failures=' || failures
+  if failures > 0 then return 1
+  return 0
+
+/* Independent public physical target, LF after first four lines and no final
+ * LF: five records at 0..11,11..28,28..48,48..64,64..70. UTF8 café is five
+ * source bytes; literal backslash-x00 is four. No observed output is the oracle.
+ * Boxed records own decoded fields after the reader and its source expire. */
+boxedchecks: procedure = .rrxasrecords..module
+  arg frontend = .rrxasinput..reader, nl = .string
+  text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,+4294967297' || nl || 'say "café\x00"' || nl || 'ret r0'
+  source = text as .binary; name = 'boxed-compat.rxas'; artifact = 'fixture:boxed-compat'
+  held = frontend.records(source,name,artifact)
+  call check(held.status() = 0 & held.records() = 5 & held.globals() = 0,'public physical boxed publication has five authored records: ' || held.error())
+  if held.status() <> 0 then return held
+  observed = held.source(); same = 0
+  assembler bineq same,observed,source
+  call check(same & held.name() == name & held.artifact() == artifact & <blen>(observed) = 70,'boxed module preserves exact source and logical identities')
+  starts = .int[]; finishes = .int[]; i = .int; item = .rrxasrecords..record
+  starts[1] = 0; starts[2] = 11; starts[3] = 28; starts[4] = 48; starts[5] = 64
+  finishes[1] = 11; finishes[2] = 28; finishes[3] = 48; finishes[4] = 64; finishes[5] = 70
+  do i = 1 to 5
+    item = held.record(i)
+    call check(item.start() = starts[i] & item.finish() = finishes[i] & item.procedure() = (i > 1),'boxed original span and procedure ordinal ' || i)
+  end
+  item = held.record(1); value = item.operand(1)
+  call check(item.kind() == 'globals' & item.operands() = 1 & value.kind() == 'I' & value.index() = 0,'boxed globals scalar')
+  item = held.record(2); procname = item.operand(1); locals = item.operand(2); exposure = item.operand(3)
+  call check(item.kind() == 'procedure' & item.operands() = 3 & procname.kind() == 'P' & procname.text() == 'main' & locals.kind() == 'I' & locals.index() = 1 & exposure.kind() == 'L' & exposure.text() == '','boxed procedure records carry a name, local count and exposure')
+  item = held.record(3); registervalue = item.operand(1); wide = item.operand(2)
+  call check(item.kind() == 'instruction' & item.mnemonic() == 'load' & item.operands() = 2 & registervalue.kind() == 'R' & registervalue.bank() == 'r' & registervalue.index() = 0 & wide.kind() == 'I' & wide.index() = 4294967297,'boxed register bank and full-width positive scalar')
+  item = held.record(4); retained = item.operand(1)
+  call check(item.mnemonic() == 'say' & item.operands() = 1 & retained.kind() == 'S' & upper(bin2x(retained.bytes())) == '636166C3A900','boxed decoded Unicode and NUL bytes')
+  item = held.record(5); value = item.operand(1)
+  call check(item.mnemonic() == 'ret' & item.operands() = 1 & value.kind() == 'R' & value.bank() == 'r' & value.index() = 0,'boxed final instruction without a final newline')
+  work = held.usedwork(); bytes = held.usedbytes(); limits = .lllimits..policy()
+  exactwork = frontend.records(source,name,artifact,limits,1000000,67108864,work)
+  shortwork = frontend.records(source,name,artifact,limits,1000000,67108864,work - 1)
+  exactbytes = frontend.records(source,name,artifact,limits,1000000,bytes,1000000)
+  shortbytes = frontend.records(source,name,artifact,limits,1000000,bytes - 1,1000000)
+  call check(exactwork.status() = 0 & exactwork.usedwork() = work & shortwork.status() = 2 & shortwork.records() = 0,'boxed exact and one-short total work frontier')
+  call check(exactbytes.status() = 0 & exactbytes.usedbytes() = bytes & shortbytes.status() = 2 & shortbytes.records() = 0,'boxed exact and one-short total byte frontier')
+  bad = frontend.records(('main() .locals=1' || nl || 'load r0,') as .binary,name,artifact)
+  call check(bad.status() = 1 & bad.records() = 0,'boxed malformed input exposes no partial records')
+  again = frontend.records(source,name,artifact)
+  call check(again.status() = 0 & again.records() = 5 & retained.kind() == 'S' & upper(bin2x(retained.bytes())) == '636166C3A900' & held.usedwork() = work & held.usedbytes() = bytes,'boxed valid reuse and old getters preserve prior values and usage')
+  return held
+
+/** Initializer registration is existing handwritable metadata. Its ordered
+ * typed rows survive the same reader/writer as ordinary callable metadata. */
+initializerchecks: procedure = .void
+  arg frontend = .rrxasinput..reader, nl = .string
+  mode = .int; registration = .string; expected = .string
+  text = '.globals=0' || nl
+  do mode = 1 to 2
+    name = word('boot_a boot_b',mode)
+    text = text || name || '() .locals=0' || nl
+    text = text || '.meta "fixture.' || name || '"="b" ".void" ' || name || '() ""' || nl
+    text = text || '.meta "fixture.' || name || '"=".initializer" ".void" ' || name || '() ""' || nl || 'ret' || nl
+  end
+  parsed = frontend.parse(text as .binary,'initializers','fixture:initializers')
+  call check(parsed.status() = 0,'canonical initializer registrations parse: ' || parsed.error())
+  if parsed.status() = 0 then do
+    source = parsed.result()
+    call check(initializerrows(source),'ordered private initializer fields retain exact types and values')
+    emitted = rrxasoutput..render(reference source)
+    call check(emitted.error() = '','initializer registrations render')
+    if emitted.error() = '' then do
+      output = emitted.output()
+      call check(output.text() = text,'initializer registrations retain their exact metadata-chain order and spelling')
+      again = frontend.parse(output.text() as .binary,'initializers-roundtrip','fixture:initializers-roundtrip')
+      call check(again.status() = 0,'rendered initializer registrations parse again: ' || again.error())
+      if again.status() = 0 then call check(initializerrows(again.result()),'roundtrip preserves ordered typed initializer registrations')
+    end
+  end
+  do mode = 1 to 4
+    select mode
+      when 1 then registration = '.meta "fixture.boot"=".initializer" ".void"'
+      when 2 then registration = '.meta "fixture.boot"=".initializer" ".int" boot() ""'
+      when 3 then registration = '.meta "fixture.boot"=".initializer" ".void" boot() "arg"'
+      otherwise registration = '.meta "fixture.boot"=".initializer" ".void" "boot" ""'
+    end
+    invalid = frontend.parse(('boot() .locals=0' || nl || registration || nl || 'ret' || nl) as .binary,'initializer-invalid-' || mode,'fixture:initializer-invalid')
+    expected = 'LL_RXAS_BINDING: initializer metadata requires a no-argument .void callable'
+    /* A quoted target makes SSSSS, rejected by the shared shape contract
+     * before the initializer's callable/type checks. */
+    if mode = 4 then expected = 'LL_RXAS_BINDING: unsupported metadata shape at this source position'
+    call check(invalid.status() <> 0 & invalid.error() == expected,'malformed initializer arity/type/arguments/target refuses ' || mode || ': ' || invalid.error())
+  end
+  return
+
+initializerrows: procedure = .int
+  arg source = .lltarget..module
+  i = .int; count = 0; item = .lltarget..record; value = .lltarget..operand
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> '.meta' | item.operands() < 2 then iterate
+    value = item.operand(2)
+    if value.text() <> '.initializer' then iterate
+    count = count + 1
+    if count > 2 | item.operands() <> 5 then return 0
+    name = word('boot_a boot_b',count)
+    value = item.operand(1); if value.kind() <> 'S' | value.text() <> ('fixture.' || name) then return 0
+    value = item.operand(3); if value.kind() <> 'S' | value.text() <> '.void' then return 0
+    value = item.operand(4); if value.kind() <> 'P' | value.text() <> name then return 0
+    body = source.body(source.procedureid(name)); if body.expose() <> '' then return 0
+    value = item.operand(5); if value.kind() <> 'S' | value.length() <> 0 then return 0
+  end
+  return count = 2
+
+/** An ordinary header and an exposed header both render and reparse. */
+entrychecks: procedure = .void
+  arg frontend = .rrxasinput..reader, nl = .string
+  mode = .int; item = .lltarget..record; body = .lltarget..body
+  header = .string; parsed = .rrxasinput..parsed; source = .lltarget..module
+  emitted = .rrxasoutput..emission; bounded = .rrxasoutput..emission
+  do mode = 0 to 1
+    header = 'main() .locals=0'; exposed = ''
+    if mode = 1 then do; exposed = 'published.main'; header = header || ' .expose=' || exposed; end
+    parsed = frontend.parse((header || nl || 'ret 0' || nl) as .binary,'entry-' || mode,'fixture:entry')
+    call check(parsed.status() = 0,'ordinary and exposed main headers parse ' || mode || ': ' || parsed.error())
+    if parsed.status() <> 0 then iterate
+    source = parsed.result(); body = source.body(source.procedureid('main')); expected = 0
+    call check(body.entrykind() = expected & body.expose() = exposed,'typed entry kind and exposure remain independent ' || mode)
+    emitted = rrxasoutput..render(reference source)
+    call check(emitted.error() = '','typed entry header renders ' || mode)
+    if emitted.error() <> '' then iterate
+    output = emitted.output()
+    call check(pos(header || nl,output.text()) > 0,'canonical exact entry option spelling renders ' || mode)
+    bounded = rrxasoutput..render(reference source,output.bytes())
+    call check(bounded.error() = '' & bounded.output().bytes() = output.bytes(),'entry rendering admits the exact output byte bound ' || mode)
+    bounded = rrxasoutput..render(reference source,output.bytes() - 1)
+    call check(bounded.error() <> '' & bounded.output().bytes() = 0,'entry rendering below its byte bound publishes nothing ' || mode)
+    again = frontend.parse(output.text() as .binary,'entry-roundtrip-' || mode,'fixture:entry-roundtrip')
+    call check(again.status() = 0,'typed entry output reads back ' || mode)
+    if again.status() = 0 then do
+      result = again.result(); body = result.body(result.procedureid('main'))
+      call check(body.entrykind() = expected & body.expose() = exposed,'entry kind survives RXAS roundtrip ' || mode)
+    end
+  end
+  draft = .lltarget..draft('typed-entry','fixture:typed-entry',0)
+  at = draft.synthetic('analysis-only program entry premise')
+  builder = draft.procedure('main',0,at,'',1); fields = .object[]
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = builder.emit('ret',fields,at)
+  synthetic = draft.finish(); body = synthetic.body(synthetic.procedureid('main'))
+  call check(synthetic.valid() & body.entrykind() = 1,'an explicit typed analysis premise is available to its owner')
+  emitted = rrxasoutput..render(reference synthetic)
+  serialized = emitted.output()
+  call check(emitted.error() = '' & pos('.entry',serialized.text()) = 0,'ordinary output omits the analysis premise')
+  restored = frontend.parse(serialized.text() as .binary,'typed-entry-roundtrip','fixture:typed-entry-roundtrip')
+  call check(restored.status() = 0,'ordinary output of a typed analysis graph parses')
+  if restored.status() = 0 then do
+    reparsed = restored.result(); body = reparsed.body(reparsed.procedureid('main'))
+    call check(body.entrykind() = 0,'roundtrip produces an ordinary procedure with unknown entry context')
+  end
+  do mode = 0 to 4
+    select mode
+      when 0 then header = 'main() .locals=0 .entry=program-default'
+      when 1 then header = 'helper() .locals=0 .entry=program-default'
+      when 2 then header = 'main() .locals=0 .entry=program-default .entry=program-default'
+      when 3 then header = 'main() .locals=0 .entry=program-default .expose=published.main'
+      otherwise header = 'main() .locals=0 .expose=published.main .entry=program-default .entry=program-default'
+    end
+    invalid = frontend.parse((header || nl || 'ret 0' || nl) as .binary,'entry-invalid-' || mode,'fixture:entry-invalid')
+    call check(invalid.status() <> 0,'malformed or unsupported entry header refuses ' || mode)
+  end
+  parsed = frontend.parse(('main() .locals=0' || nl || '.meta "main.entry"="b" "program-default" main() ""' || nl || 'ret 0' || nl) as .binary,'entry-string','fixture:entry-string')
+  call check(parsed.status() = 0,'ordinary metadata string remains ordinary metadata')
+  if parsed.status() = 0 then do
+    source = parsed.result(); body = source.body(source.procedureid('main'))
+    call check(body.entrykind() = 0,'metadata text confers no executable entry contract')
+  end
+  return
+
+/** One existing source exercises the composed allowance boundary, without
+ * charging lexer/parser policy to target binding or rendering. */
+usagechecks: procedure = .void
+  arg frontend = .rrxasinput..reader, source = .binary, parsed = .rrxasinput..parsed
+  usagework = parsed.usedwork(); usagebytes = parsed.usedbytes()
+  call check(usagework > 0 & usagework <= 1000000 & usagebytes > 0 & usagebytes <= 67108864,'completed binding reports bounded nonzero usage')
+  call check(parsed.usedwork() = usagework & parsed.usedbytes() = usagebytes,'binding usage queries are stable')
+  exact = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes,usagework)
+  call check(exact.status() = 0 & exact.usedwork() <= usagework & exact.usedbytes() <= usagebytes,'exact reported binding allowance is sufficient')
+  short = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes,usagework - 1)
+  call check(short.status() = 2 & short.usedwork() = usagework - 1 & short.usedbytes() = usagebytes,'one-short binding work refuses without renewing quota')
+  short = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes - 1,usagework)
+  call check(short.status() = 2 & short.usedbytes() = usagebytes - 1,'one-short binding bytes refuses')
+  legacy = .rrxasinput..parsed(source,'legacy',1,'fixture',0)
+  call check(legacy.usedwork() = 0 & legacy.usedbytes() = 0,'existing parsed factory keeps zero usage defaults')
+  module = parsed.result(); rendered = rrxasoutput..render(reference module); output = rendered.output()
+  usagework = rendered.usedwork(); usagebytes = rendered.usedbytes()
+  call check(rendered.error() = '' & usagework > 0 & usagebytes = output.bytes(),'completed rendering reports work and exact output bytes')
+  call check(rendered.usedwork() = usagework & rendered.usedbytes() = usagebytes,'render usage queries are stable')
+  rendered = rrxasoutput..render(reference module,usagebytes,usagework)
+  call check(rendered.error() = '' & rendered.usedwork() = usagework & rendered.usedbytes() = usagebytes,'exact reported render allowance is sufficient')
+  rendered = rrxasoutput..render(reference module,usagebytes,usagework - 1)
+  call check(rendered.error() <> '' & rendered.output().bytes() = 0 & rendered.usedwork() = usagework - 1,'one-short render work refuses atomically')
+  rendered = rrxasoutput..render(reference module,usagebytes - 1,usagework)
+  call check(rendered.error() <> '' & rendered.output().bytes() = 0 & rendered.usedbytes() = usagebytes - 1,'one-short render bytes refuses atomically')
+  oldemission = .rrxasoutput..emission(module,output)
+  call check(oldemission.usedwork() = 0 & oldemission.usedbytes() = 0,'existing emission factory keeps zero usage defaults')
+  return
+
+tracecodes: procedure = .int
+  arg module = .lltarget..module, expected = .binary
+  item = .lltarget..record; value = .lltarget..operand; count = 0
+  do i = 1 to module.records()
+    item = module.record(i)
+    if item.kind() <> '.traceevent' then iterate
+    count = count + 1
+    do j = 1 to 5
+      if j = 2 then iterate
+      value = item.operand(j)
+      if bin2x(value.bytes()) <> bin2x(expected) then return 0
+    end
+  end
+  return count = 1
+
+/** Both readers lower shorthand to the same portable records. The authored
+ * step counter and filename belong to the module and survive procedure changes. */
+directivechecks: procedure = .void
+  arg frontend = .rrxasinput..reader, nl = .string
+  j = .int; emitted = .rrxasoutput..emission
+  text = '.task "main"' || nl || '.meta "main"=".inline" 0X52584931Ff' || nl || 'main() .locals=0' || nl || '.line 42' || nl || '.line 4294967295,"logical.rx"' || nl || 'ret 0' || nl || 'second() .locals=0' || nl || '.line 1' || nl || 'ret 0' || nl
+  parsed = frontend.parse(text as .binary,'authored.rxas','fixture:authored')
+  physical = frontend.records(text as .binary,'authored.rxas','fixture:authored')
+  call check(parsed.status() = 0 & physical.status() = 0,'both readers accept binary inline, task and authored lines: ' || parsed.error() || ' ' || physical.error())
+  if parsed.status() = 0 then do
+    module = parsed.result(); emitted = rrxasoutput..render(reference module)
+    output = emitted.output(); canonical = output.text()
+    call check(pos('.meta "main"=".task1"' || nl,canonical) > 0,'default task kind renders as two-field task metadata')
+    call check(pos('.meta "main"=".inline" 0X52584931Ff' || nl,canonical) > 0,'binary inline transport retains its literal bytes')
+    call check(pos('.srcstep 1 1 3 "authored.rxas" 42 0 0 ""' || nl,canonical) > 0,'first line defaults to logical source')
+    call check(pos('.srcstep 2 2 3 "logical.rx" 4294967295 0 0 ""' || nl,canonical) > 0,'explicit file and maximum line remain exact')
+    call check(pos('.srcstep 3 3 3 "logical.rx" 1 0 0 ""' || nl,canonical) > 0,'next procedure inherits file and counter')
+  end
+  kinds = '.task "one"' || nl || '.task "two", MeThOd' || nl || '.task "three" .task3' || nl || '.task "four" +2' || nl || '.meta "five"=".task1"' || nl
+  kinds = kinds || 'main() .locals=0' || nl || '.line 11,""' || nl || '.line 12' || nl || 'ret 0' || nl
+  parsed = frontend.parse(kinds as .binary,'kinds.rxas','fixture:kinds')
+  physical = frontend.records(kinds as .binary,'kinds.rxas','fixture:kinds')
+  call check(parsed.status() = 0 & physical.status() = 0,'named, numeric and directive task kinds and empty source file read through both adapters')
+  if parsed.status() = 0 & physical.status() = 0 then do
+    typed = parsed.result(); expected = '.task1 .task2 .task3 .task2 .task1'; count = 0; lines = 0
+    do j = 1 to physical.records()
+      row = physical.record(j)
+      if row.kind() == '.meta' then do
+        count = count + 1; opt = row.operand(2)
+        call check(row.operands() = 2 & opt.kind() == 'S' & opt.text() == word(expected,count),'physical task option and arity ' || count)
+      end
+      if row.kind() == '.srcstep' then do
+        lines = lines + 1; step = row.operand(1); clause = row.operand(2); flags = row.operand(3)
+        file = row.operand(4); number = row.operand(5); first = row.operand(6); last = row.operand(7); snippet = row.operand(8)
+        call check(step.index() = lines & clause.index() = lines & flags.index() = 3 & file.length() = 0 & number.index() = 10 + lines & first.index() = 0 & last.index() = 0 & snippet.length() = 0,'physical source step preserves explicitly empty sticky filename and all integer fields ' || lines)
+      end
+    end
+    call check(count = 5 & lines = 2,'each shorthand publishes exactly one physical record')
+    emitted = rrxasoutput..render(reference typed); rendered = emitted.output()
+    do j = 1 to 5
+      name = word('one two three four five',j)
+      call check(pos('.meta "' || name || '"="' || word(expected,j) || '"' || nl,rendered.text()) > 0,'typed task option renders canonically ' || name)
+    end
+  end
+  invalid = .string[]
+  invalid[1] = '.inlineframe 1 0 "file" "callee" 1'
+  invalid[2] = '.inlinemap a,b,1'
+  invalid[3] = '.inlineregion 1,0'
+  invalid[4] = '.inlinerange a,b,1'
+  invalid[5] = '.inlineexit 1,a,b,0,"unlink",r0'
+  invalid[6] = '.inlinedprivate r0,"self",g0'
+  invalid[7] = 'call @0::1()'
+  invalid[8] = '.meta "main"=".inline" 0x52584930'
+  invalid[9] = '.line 4294967296'
+  invalid[10] = '.line 0'
+  invalid[11] = '.task "main",4'
+  invalid[12] = '.task ""'
+  invalid[13] = '.meta "main"=".inline" 0X525849'
+  invalid[14] = '.meta "main"=".inline" 0x525849310'
+  invalid[15] = '.meta "main"=".inline" 0x52584931GG'
+  invalid[16] = '.entry "main"'
+  do i = 1 to invalid[0]
+    text = 'main() .locals=1' || nl || invalid[i] || nl || 'ret 0' || nl
+    parsed = frontend.parse(text as .binary,'rejected','fixture:rejected')
+    physical = frontend.records(text as .binary,'rejected','fixture:rejected')
+    call check(parsed.status() = 1 & physical.status() = 1 & physical.records() = 0,'both readers refuse ' || invalid[i])
+  end
+  text = 'main() .locals=1' || nl || 'swap r0,r0' || nl || 'ret 0'
+  parsed = frontend.parse(text as .binary,'retired-swap','fixture:retired-swap')
+  call check(parsed.status() = 1,'the current target catalogue rejects the retired SWAP instruction')
+  return
+
+check: procedure = .void expose checks failures
+  arg condition = .int, name = .string
+  checks = checks + 1
+  if condition = 0 then do; failures = failures + 1; say 'FAIL|' || name; end
+  return

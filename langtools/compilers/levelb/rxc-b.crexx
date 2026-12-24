@@ -1,0 +1,8 @@
+/* cREXX License (MIT). Production Pure-Rexx Level B compiler command (bin/rxc-b). */
+options levelb
+import rxfnsb
+import llbcompilecli
+
+main: procedure = .int
+  arg argv = .string[]
+  return llbcompilecli..run(argv,'rxc-b')

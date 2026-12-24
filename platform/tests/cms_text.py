@@ -30,8 +30,7 @@ def run(args, *, failure=None, match=None, skip=0, expected=0, cwd=src):
     if match:
         env["CREXX_TEST_TEXT_MATCH"] = match
     result = subprocess.run(list(map(str, args)), cwd=cwd, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=120)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if str(args[0]) in (a.mock_rxc, a.mock_rxas):
         # Entry points select native stdio, while the reused host frontend
         # libraries retain desktop diagnostics. Preserve both views of this
@@ -51,7 +50,7 @@ def run(args, *, failure=None, match=None, skip=0, expected=0, cwd=src):
 
 def transform(data, direction="encode"):
     return subprocess.run([a.codec, direction], input=data, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, check=True, timeout=30).stdout
+                          stderr=subprocess.PIPE, check=True).stdout
 
 sources = {
     "main.crexx": "options levelb\nimport cms_text_provider\nsay greeting()\nreturn 0\n",

@@ -1,0 +1,43 @@
+* Marked root forwards its unknown original a tail without inherited handlers.
+* Define only each actual's integer component; n+first+last is 2*n+1 for n>0.
+.globals=0
+main() .locals=4 .entry=program-default
+icopy r3,a0
+load r0,1
+root_tail.define:
+bgt root_tail.ready,r0,a0
+linkarg r2,r0,0
+icopy r2,r0
+inc r0
+br root_tail.define
+root_tail.ready:
+unlink r2
+null r1
+ble root_tail.expected,a0,0
+iadd r1,a0,a0
+iadd r1,r1,1
+root_tail.expected:
+call r0,root_tail_forward(),a0
+isub r0,r0,r1
+itos r0
+say r0
+isub r3,a0,r3
+itos r3
+say r3
+ret 0
+
+root_tail_forward() .locals=0
+call a0,root_tail_child(),a0
+ret a0
+
+root_tail_child() .locals=3
+setnumdgts 7
+null r0
+icopy r0,a0
+ble root_tail_child.done,a0,0
+linkarg r1,1
+linkarg r2,a0,0
+iadd r0,r0,r1
+iadd r0,r0,r2
+root_tail_child.done:
+ret r0

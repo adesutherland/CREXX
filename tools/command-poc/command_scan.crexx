@@ -1,0 +1,27 @@
+/* PCL and Level-G action for SCAN. */
+options levelg
+import rxfnsb
+
+namespace command_scan expose pcl execute
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|SCAN'
+  call arrayappend result,'help|command|SCAN|Scan input using the selected format'
+  call arrayappend result,'position|source|1|'
+  call arrayappend result,'help|position|source|Input source name'
+  call arrayappend result,'position|pattern|0|*'
+  call arrayappend result,'help|position|pattern|Pattern to match'
+  call arrayappend result,'keyword|FORMAT|0|TEXT'
+  call arrayappend result,'help|keyword|FORMAT|Input format'
+  call arrayappend result,'keyword|START|0|0'
+  call arrayappend result,'help|keyword|START|First input position'
+  call arrayappend result,'keyword|LENGTH|0'
+  call arrayappend result,'help|keyword|LENGTH|Maximum input length; absent when omitted'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  say 'ACTION: SCAN'
+  say pdl[2]
+  return

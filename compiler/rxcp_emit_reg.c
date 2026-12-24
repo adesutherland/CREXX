@@ -312,6 +312,19 @@ static int call_argument_symbol_register(ASTNode *argument) {
     return symbol->register_num;
 }
 
+static int call_argument_symbol_register_repeated(ASTNode *first,
+                                                  ASTNode *argument,
+                                                  int reg) {
+    ASTNode *current;
+
+    if (reg < 0) return 0;
+    for (current = first; current; current = current->sibling) {
+        if (current == argument) continue;
+        if (call_argument_symbol_register(current) == reg) return 1;
+    }
+    return 0;
+}
+
 static int reserve_call_window_at(ASTNode *call, int base) {
     ASTNode *argument;
     int *reserved;
@@ -328,7 +341,8 @@ static int reserve_call_window_at(ASTNode *call, int base) {
 
     for (argument = call->child; argument; argument = argument->sibling, position++) {
         slot = base + position;
-        if (call_argument_symbol_register(argument) == slot) continue;
+        if (call_argument_symbol_register(argument) == slot &&
+            !call_argument_symbol_register_repeated(call->child, argument, slot)) continue;
         if (!take_reg_exact(call->scope, slot)) goto failed;
         reserved[reserved_count++] = slot;
     }
@@ -344,8 +358,17 @@ failed:
 
 static int get_call_window(ASTNode *call) {
     ASTNode *argument;
+    ASTNode *ancestor;
     int position = 1;
     int previous_base = -1;
+
+    /* An UNTIL expression runs on each loop back edge. A call window that
+     * aliases a captured caller symbol can destroy a value required on the
+     * next iteration, so use the disjoint window for this shape. */
+    for (ancestor = call ? call->parent : NULL; ancestor; ancestor = ancestor->parent) {
+        if (ancestor->node_type == UNTIL)
+            return get_regs(call->scope, call->num_additional_registers);
+    }
 
     if (call && call->context && call->context->optimise) {
         for (argument = call->child; argument; argument = argument->sibling, position++) {
@@ -461,13 +484,17 @@ static void inline_scan_owned_block_return(ASTNode *node,
  * make the block result be the returned local's register, so LEAVE_WITH emits
  * no deep copy. Caller storage, formals, aliases, aggregates and reference
  * values retain the established copy path. */
-static int inline_block_expr_owned_return_register(ASTNode *node,
-                                                   int *register_num,
-                                                   char *register_type) {
+static int block_expr_has_crossed_cleanup_exit(ASTNode *node,
+                                               ASTNode *block_expr);
+
+static int inline_block_expr_owned_return_symbol(ASTNode *node,
+                                                 Symbol **symbol_out) {
     InlineOwnedReturnScan scan;
     Symbol *symbol;
     NodeType association_type;
+    int is_owned_factory;
 
+    if (symbol_out) *symbol_out = NULL;
     if (!node || node->node_type != BLOCK_EXPR || !node->association || !node->scope) return 0;
     association_type = node->association->node_type;
     if (association_type != PROCEDURE && association_type != METHOD &&
@@ -478,16 +505,34 @@ static int inline_block_expr_owned_return_register(ASTNode *node,
     inline_scan_owned_block_return(node, &scan);
     if (scan.invalid || scan.leave_count != 1 || !(symbol = scan.symbol)) return 0;
 
+    is_owned_factory = association_type == FACTORY &&
+                       symbol->is_factory &&
+                       symbol->type == TP_OBJECT &&
+                       node->value_type == TP_OBJECT &&
+                       (!node->parent || node->parent->node_type != OP_REFERENCE) &&
+                       !block_expr_has_crossed_cleanup_exit(node, node);
+
     if (symbol->symbol_type != VARIABLE_SYMBOL || symbol->scope != node->scope ||
         symbol->register_type != 'r' || symbol->register_num < 0 ||
         symbol->inline_value_alias || symbol->exposed || symbol->is_global_var ||
-        symbol->is_arg || symbol->is_ref_arg || symbol->is_this || symbol->is_factory ||
+        symbol->is_arg || symbol->is_ref_arg || symbol->is_this ||
+        (symbol->is_factory && !is_owned_factory) ||
         symbol->has_reference_target || symbol_is_class_attribute(symbol) ||
         symbol->value_dims || node->value_dims ||
         symbol->type != node->value_type ||
-        symbol->type == TP_OBJECT || symbol->type == TP_REFERENCE ||
-        symbol->type == TP_BINARY) return 0;
+        ((symbol->type == TP_OBJECT && !is_owned_factory) ||
+         symbol->type == TP_REFERENCE ||
+         symbol->type == TP_BINARY)) return 0;
 
+    if (symbol_out) *symbol_out = symbol;
+    return 1;
+}
+
+static int inline_block_expr_owned_return_register(ASTNode *node,
+                                                   int *register_num,
+                                                   char *register_type) {
+    Symbol *symbol = NULL;
+    if (!inline_block_expr_owned_return_symbol(node, &symbol) || !symbol) return 0;
     if (register_num) *register_num = symbol->register_num;
     if (register_type) *register_type = symbol->register_type;
     return 1;
@@ -559,14 +604,20 @@ static int block_expr_has_crossed_cleanup_exit(ASTNode *node,
     if (!node || !block_expr) return 0;
     if (node->node_type == LEAVE_WITH && node->association == block_expr) {
         ASTNode *ancestor;
+        ASTNode *crossed_child;
 
-        for (ancestor = node->parent;
+        for (crossed_child = node, ancestor = node->parent;
              ancestor && ancestor != block_expr;
-             ancestor = ancestor->parent) {
+             crossed_child = ancestor, ancestor = ancestor->parent) {
             ASTNode *repeat = ancestor->node_type == DO ?
                               ast_chdn(ancestor, 0) : 0;
 
-            if ((repeat && repeat->node_type == REPEAT) ||
+            /* A branch exit must unlink its still-live IF condition. Reserve
+             * the block result before those condition/helper registers are
+             * allocated, just as for crossed repeat expressions. */
+            if ((ancestor->node_type == IF &&
+                 crossed_child != ast_chdn(ancestor, 0)) ||
+                (repeat && repeat->node_type == REPEAT) ||
                 (ancestor->scope &&
                  ancestor->scope->defining_node == ancestor &&
                  block_expr_scope_has_runtime_cleanup(ancestor->scope))) {
@@ -836,8 +887,17 @@ static void release_borrowed_receiver_registers_for_node(ASTNode *node) {
 
 /* Returns a child's register to the pool, potentially deferring it if linked */
 static void return_child_reg(ASTNode* child) {
+    Symbol *owned_symbol = NULL;
     if (!child || child->register_num == DONT_ASSIGN_REGISTER || child->register_num == UNSET_REGISTER) return;
     if (use_symbol_reg(child)) return;
+    if (child->node_type == BLOCK_EXPR &&
+        inline_block_expr_owned_return_symbol(child, &owned_symbol) &&
+        owned_symbol &&
+        owned_symbol->register_type == child->register_type &&
+        owned_symbol->register_num == child->register_num &&
+        !symbol_uses_scoped_register(owned_symbol)) {
+        return;
+    }
     ret_reg_later(child->scope, child->register_num);
 }
 
@@ -900,8 +960,8 @@ static int allocate_call_result_reg(ASTNode *node) {
 
         new_skipped = realloc(skipped, sizeof(int) * (skipped_count + 1));
         if (!new_skipped) {
-            if (skipped) free(skipped);
-            return reg;
+            RX_PANIC_OOM("realloc call-result register reservations",
+                         sizeof(int) * (skipped_count + 1), 0);
         }
 
         skipped = new_skipped;
@@ -940,6 +1000,37 @@ static int defer_reg_return(ASTNode* node) {
         default: ;
     }
     return 0;
+}
+
+static int indexed_variable_helper_count(ASTNode *node) {
+    ASTNode *index;
+    int base;
+    int unlink_needed = 0;
+    int needs_extra_reg = 0;
+    int property_regs = 0;
+
+    if (!node || !node->child || !node->symbolNode ||
+        !node->symbolNode->symbol) return 0;
+
+    for (index = node->child; index && !needs_extra_reg; index = index->sibling) {
+        base = node->symbolNode->symbol->dim_base[ast_chdi(index)];
+        if (node->node_type == VAR_SYMBOL && index->node_type == NOVAL) {
+            if (unlink_needed &&
+                !node->symbolNode->symbol->dim_elements[ast_chdi(index)]) {
+                needs_extra_reg = 1;
+            }
+            break;
+        }
+        if (!(index->node_type == INTEGER || index->node_type == CONSTANT || base == 1)) {
+            needs_extra_reg = 1;
+        }
+        unlink_needed = 1;
+    }
+
+    if (symbol_is_class_attribute(node->symbolNode->symbol)) {
+        property_regs = class_attribute_is_complex(node->symbolNode->symbol) ? 2 : 1;
+    }
+    return needs_extra_reg + property_regs;
 }
 
 /* Assign registers */
@@ -1018,8 +1109,8 @@ walker_result register_walker(walker_direction direction,
             case BLOCK_EXPR:
                 assign_scoped_registers_for_node(node, payload);
                 /* A block result written by an early exit must remain distinct
-                 * from any linked repeat-expression register cleaned up on
-                 * that path. Reserve it before allocating the loop subtree;
+                 * from linked condition/repeat registers cleaned up on that
+                 * path. Reserve it before allocating the crossed subtree;
                  * ordinary block expressions retain the established late
                  * allocation and register reuse. */
                 if (block_expr_has_crossed_cleanup_exit(node, node)) {
@@ -1065,6 +1156,24 @@ walker_result register_walker(walker_direction direction,
             case ASSIGN:
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
                     break;
+                }
+                if (node->node_type == ASSIGN && node->flow_borrow_object_slot &&
+                    child1 && child2 && child1->symbolNode && child1->symbolNode->symbol) {
+                    Symbol *lhs_sym = child1->symbolNode->symbol;
+                    if (lhs_sym->register_num == UNSET_REGISTER && lhs_sym->register_type != 'a' &&
+                        !symbol_is_class_attribute(lhs_sym) && !lhs_sym->exposed) {
+                        if (symbol_uses_scoped_register(lhs_sym)) {
+                            lhs_sym->register_num = get_reg(lhs_sym->scope);
+                        } else {
+                            lhs_sym->register_num = get_reg_perm(lhs_sym->scope);
+                        }
+                        lhs_sym->register_type = 'r';
+                    }
+                    if (lhs_sym->register_type == 'r' && lhs_sym->register_num >= 0) {
+                        child2->register_num = lhs_sym->register_num;
+                        child2->register_type = 'r';
+                        break;
+                    }
                 }
                 /*
                  * If an assignment from an expression (rather than a symbol) then
@@ -1215,10 +1324,18 @@ walker_result register_walker(walker_direction direction,
             case OP_DIV:
             case OP_IDIV:
             case OP_MOD:
-            case OP_CONCAT:
-            case OP_SCONCAT:
                 /* one or the other can be a constant - not both */
                 if (node->value_type != TP_BINARY && node->target_type != TP_BINARY) {
+                    if (is_constant(child1)) child1->register_num = DONT_ASSIGN_REGISTER;
+                    else if (is_constant(child2)) child2->register_num = DONT_ASSIGN_REGISTER;
+                }
+                break;
+
+            case OP_CONCAT:
+            case OP_SCONCAT:
+                /* Text concat accepts an immediate even when its result is
+                 * subsequently promoted into a binary destination. */
+                if (node->value_type != TP_BINARY) {
                     if (is_constant(child1)) child1->register_num = DONT_ASSIGN_REGISTER;
                     else if (is_constant(child2)) child2->register_num = DONT_ASSIGN_REGISTER;
                 }
@@ -1272,6 +1389,25 @@ walker_result register_walker(walker_direction direction,
                     }
                 }
 
+                if (child1 && node->parent->node_type != DEFINE) {
+                    /* The first linked dimension stays live while later
+                     * index expressions run. Reserve its result before their
+                     * temporaries and call windows can claim that storage. */
+                    if (child1->sibling) {
+                        node->register_num = get_reg(node->scope);
+                    }
+                    /* Array-attribute emission links the receiver before
+                     * evaluating any index. Its helpers therefore interfere
+                     * with every descendant, including an earlier nested
+                     * call result already recycled by the bottom-up walk. */
+                    if (node->symbolNode &&
+                        symbol_is_class_attribute(node->symbolNode->symbol)) {
+                        node->num_additional_registers = indexed_variable_helper_count(node);
+                        node->additional_registers = get_regs(node->scope,
+                                                              node->num_additional_registers);
+                    }
+                }
+
                 for (c=child1; c; c = c->sibling) {
                     if (is_constant(c)) c->register_num = DONT_ASSIGN_REGISTER; /* Don't assign register */
                 }
@@ -1311,6 +1447,7 @@ walker_result register_walker(walker_direction direction,
             case OP_PACKED_AT:
                 if (child1) child1->register_num = DONT_ASSIGN_REGISTER;
                 if (node->node_type == OP_BINARY_AT &&
+                    (!node->parent || node->parent->node_type != OP_BINARY_FOR) &&
                     child2 && is_constant(child2)) {
                     child2->register_num = DONT_ASSIGN_REGISTER;
                 }
@@ -1459,57 +1596,25 @@ walker_result register_walker(walker_direction direction,
 
                 if (node->child) {
                     /* If it has a child it is an array element - so we need registers for the node */
-                    char unlink_needed = 0;
-                    int base = node->symbolNode->symbol->dim_base[ast_chdi(child1)];
-                    node->register_num = get_reg(node->scope);
-
-                    /* Do we need a temporary register for making array parameters 1-base or for getting the array size */
-                    char needs_extra_reg = 0;
-                    c = node->child;
-                    while (c && !needs_extra_reg) {
-
-                        if (node->node_type == VAR_SYMBOL && c->node_type == NOVAL) {
-                            /* This is the logic for getting the number of elements in an array */
-                            /* This is last parameter - we may have done earlier parameters */
-
-                            if (unlink_needed) {
-                                /* The register of the attribute is linked so ... */
-                                unlink_needed = 0;   /* ... we will unlink it here */
-                                if (!(node->symbolNode->symbol->dim_elements[ast_chdi(c)])) {
-                                    /* For fixed arrays we just return the upperbound (taking into the base)
-                                     * But variable arrays the max array element we need to copy via the additional
-                                     * register so we can unlink correctly */
-                                    needs_extra_reg = 1;
-                                }
-                            }
-                            /* Should be no more dimensions so we are done */
-                            break;
+                    if (!child1->sibling) {
+                        if (node->register_num == UNSET_REGISTER ||
+                            node->register_num == DONT_ASSIGN_REGISTER) {
+                            node->register_num = get_reg(node->scope);
+                            node->register_type = 'r';
+                        } else if (!node->register_type) {
+                            node->register_type = 'r';
                         }
-
-                        /* This is the logic to get the register attribute for this parameter (child1) */
-                        /* Link Array element */
-                        if (!(c->node_type == INTEGER || c->node_type == CONSTANT || base == 1)) {
-                            /* Need to make it 1 base */
-                            needs_extra_reg = 1;
-                        }
-
-                        unlink_needed = 1; /* We will need to define a cleanup action to unlink */
-
-                        c = c->sibling;
                     }
 
-                    char needs_prop_reg = 0;
-                    if (node->symbolNode && symbol_is_class_attribute(node->symbolNode->symbol)) {
-                        needs_prop_reg = class_attribute_is_complex(node->symbolNode->symbol) ? 2 : 1;
+                    if (!node->num_additional_registers) {
+                        node->num_additional_registers = indexed_variable_helper_count(node);
                     }
-
-                    if (needs_extra_reg || needs_prop_reg) {
-                        /* Yes we do need an additional register */
-                        node->num_additional_registers = needs_extra_reg + needs_prop_reg;
+                    if (node->num_additional_registers &&
+                        !symbol_is_class_attribute(node->symbolNode->symbol)) {
                         node->additional_registers = get_regs(node->scope, node->num_additional_registers);
-                        /* Array/property helpers may stay linked until the parent emits cleanup. */
-                        return_additional_regs_later(node);
                     }
+                    /* Array/property helpers may stay linked until the parent emits cleanup. */
+                    return_additional_regs_later(node);
 
                     /* Release child registers */
                     c = node->child;
@@ -1613,6 +1718,13 @@ walker_result register_walker(walker_direction direction,
                     node->register_num != DONT_ASSIGN_REGISTER) {
                     node->register_num = get_reg(node->scope);
                 }
+                if (node->node_type == OP_PACKED_AT &&
+                    !rxcp_binary_memory_is_lhs(node) &&
+                    (!node->parent || node->parent->node_type != OP_BINARY_FOR)) {
+                    node->num_additional_registers = 1;
+                    node->additional_registers = get_reg(node->scope);
+                    ret_reg(node->scope, node->additional_registers);
+                }
                 if (!rxcp_binary_memory_is_lhs(node) &&
                     (!node->parent || node->parent->node_type != OP_BINARY_FOR)) {
                     return_binary_memory_operand_regs(node);
@@ -1668,8 +1780,11 @@ walker_result register_walker(walker_direction direction,
             case MEMBER_CALL:
             case FUNCTION:
                 /* Set result temporary register */
-                if (node->register_num != DONT_ASSIGN_REGISTER)
-                    /* DONT_ASSIGN_REGISTER means that the register number will be set later (or is not needed) */
+                if (node->register_num != DONT_ASSIGN_REGISTER ||
+                    is_interface_member_call(node) || is_interface_factory_call(node))
+                    /* Dynamic selection writes this cell before DCALL reads
+                     * argc. Keep it outside the live call window even when a
+                     * parent would otherwise supply a deferred destination. */
                     node->register_num = allocate_call_result_reg(node);
 
                 /* Assign additional Registers for arguments if assignment was deferred  */
@@ -1735,6 +1850,11 @@ walker_result register_walker(walker_direction direction,
             case ASSIGN: {
                 int propagated = 0;
                 if (node->node_type == ASSIGN && rxcp_binary_memory_is_access(child1)) {
+                    if (child1->node_type == OP_PACKED_AT) {
+                        child1->num_additional_registers = 1;
+                        child1->additional_registers = get_reg(node->scope);
+                        ret_reg(node->scope, child1->additional_registers);
+                    }
                     return_child_reg(child2);
                     return_binary_memory_operand_regs(child1);
                     break;

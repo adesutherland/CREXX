@@ -1,0 +1,540 @@
+/* cREXX License (MIT). Command entry for the relocatable shared-graph alpha. */
+options levelb
+namespace diagram_alpha
+import diagram
+import diagram_model
+import diagram_strategy
+import diagram_v2_syntax
+import diagram_proofs
+import diagram_views
+import rxfnsb
+import rxjson
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 2 then return 2
+  select
+    when args[1] == "proof" then return diagram_proofs..run(args)
+    when args[1] == "guide" & args[0] = 2 then return diagram_views..guide(args[2])
+    when args[1] == "model" & args[0] = 2 then return print_model(args[2], 0)
+    when args[1] == "model" & args[0] = 3 & args[3] == "--projection" then return print_model(args[2], 1)
+    when args[1] == "check" & args[0] = 2 then return shared_graph(args[2], "")
+    when args[1] == "draw" & args[0] = 3 then return shared_graph(args[2], args[3])
+    when args[1] == "inspect" & args[0] = 2 then return inspect_drawing(args[2], "", "")
+    when args[1] == "inspect" & args[0] = 4 then return inspect_drawing(args[2], args[3], args[4])
+    otherwise nop
+  end
+  return 2
+
+print_model: procedure = .int
+  arg source = .string, projected = .int
+  other_views = .string[]
+  model = diagram_model..load(source, other_views)
+  if projected then say model.projection()
+  else say model.facts()
+  if model.diagnostics() == "[]" then return 0
+  return 1
+
+member_value: procedure = .string
+  arg data = .rxjson..jsondocument, object = .int, key = .string, fallback = ""
+  slot = data.member(object, key)
+  if slot > 0 then return data.node_get(slot)
+  return fallback
+
+failure: procedure = .int
+  arg source = .string, message = .string
+  say source || ": " || message
+  return 1
+
+provider_failure: procedure = .int
+  arg source = .string, diagnostic = .diagram..diagnostic
+  return failure(source, diagnostic.operation() || " " || diagnostic.object_id() || ": " || diagnostic.message())
+
+save: procedure = .int
+  arg path = .string, text = .string
+  data = text as .binary
+  if writebinary(path, data) = binlength(data) then return 0
+  return failure(path, "could not write drawing output")
+
+shared_graph: procedure = .int
+  arg source = .string, output_stem = .string
+  other_views = .string[]
+  model = diagram_model..load(source, other_views)
+  parsed = model.root_document()
+  if parsed.kind() == "strategy" & parsed.route() == "notation" then
+    return strategy_view(parsed, output_stem)
+  projection = model.projection()
+  data = .rxjson..jsondocument(projection)
+  if data.valid() = 0 then return failure(source, "could not read the model projection")
+  root = data.root()
+  problems = .int[]
+  if data.children(data.member(root, "diagnostics"), problems) > 0 then do
+    do i = 1 to problems[0]
+      problem = problems[i]
+      path = member_value(data, problem, "path", source)
+      say path || ":" || member_value(data, problem, "line", "1") || ":" || member_value(data, problem, "column", "1") ,
+        member_value(data, problem, "code") member_value(data, problem, "message")
+    end
+    return 1
+  end
+  kind = member_value(data, root, "kind")
+  if wordpos(kind, "graph screen-flow requirement-trace wireframe coverage-matrix") = 0 then
+    return failure(source, "unsupported diagram kind " || kind)
+  if kind == "screen-flow" | kind == "requirement-trace" then do
+    if diagram_views..validate(data, source) \= 0 then return 1
+  end
+  status = .int
+  document = .diagram..document()
+  if kind \== "graph" then do
+    if diagram_views..theme(document) \= 0 then do
+      status = provider_failure(source, document.diagnostic())
+      call document.close()
+      return status
+    end
+  end
+  if kind == "graph" | kind == "screen-flow" | kind == "requirement-trace" then
+    status = render_graph(document, data, source, output_stem)
+  else do
+    facts = .rxjson..jsondocument(model.facts())
+    status = diagram_views..render(document, data, facts, source, output_stem)
+  end
+  call document.close()
+  return status
+
+/* Standalone strategy items are paired by the strategy library. A repeated
+ * row name in different slots does not define duplicate domain objects. */
+strategy_view: procedure = .int
+  arg parsed = .diagram_v2_syntax..source_document, output_stem = .string
+  source = parsed.path()
+  if parsed.diagnostic_count() > 0 then do
+    problem = parsed.diagnostic(1)
+    say problem.display()
+    return 1
+  end
+  template = ""
+  title = ""
+  i = .int
+  do i = 1 to parsed.count()
+    row = parsed.row(i)
+    at = source || ":" || row.line() || ":" || row.column()
+    select row.keyword()
+      when "template" then do
+        if template \== "" then return failure(at, "duplicate template")
+        template = row.id()
+        if wordpos(template, "comparison roadmap matrix outside-in") = 0 then
+          return failure(at, "expected template comparison, roadmap, matrix or outside-in")
+      end
+      when "title" then do
+        if title \== "" then return failure(at, "duplicate title")
+        title = row.field("label")
+        if strip(title) == "" | length(title) > 100 then return failure(at, "expected a strategy title of 1 to 100 characters")
+      end
+      when "item" then nop
+      otherwise return failure(at, "expected a title, template or item declaration")
+    end
+  end
+  if template == "" then return failure(source, "expected a strategy template. Run guide strategy")
+  entries = .diagram_strategy..strategy_rows(template)
+  do i = 1 to parsed.count()
+    item = parsed.row(i)
+    if item.keyword() \== "item" then iterate
+    message = entries.add(item.id(), item.field("slot"), item.field("label"), item.line(), item.field_column("slot"))
+    if message \== "" then do
+      say source || ":" || message
+      return 1
+    end
+  end
+  document = .diagram..document()
+  error = entries.draw(document, title)
+  if error \== "" then do
+    call document.close()
+    say source || ":" || error
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if output_stem == "" then do
+    say "Valid strategy" template
+    return 0
+  end
+  if save(output_stem || ".svg", result.svg()) \= 0 then return 1
+  if save(output_stem || ".json", result.geometry()) \= 0 then return 1
+  return save(output_stem || ".projection.json", entries.projection(title))
+
+/* The default sizes, paint, ports and layout agree with shared graph reflow.
+ * A single RXPA document supplies the SVG and the matching measured geometry. */
+render_graph: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, source = .string, output_stem = .string
+  root = data.root()
+  nodes = .int[]
+  edges = .int[]
+  intent = .int[]
+  call data.children(data.member(root, "nodes"), nodes)
+  call data.children(data.member(root, "relationships"), edges)
+  call data.children(data.member(root, "intent"), intent)
+  engine = "dot"
+  seed = 17
+  style = "square"
+  spacing = "compact"
+  layout_seen = 0
+  i = .int
+  item = .int
+  fields = .int
+  status = .int
+  keyword = .string
+  id = .string
+  do i = 1 to intent[0]
+    item = intent[i]
+    keyword = member_value(data, item, "keyword")
+    select
+      when keyword == "layout" then do
+        if layout_seen then return failure(source, "a view can declare only one layout")
+        layout_seen = 1
+        fields = data.member(item, "fields")
+        engine = member_value(data, fields, "engine", engine)
+        seed_text = strip(member_value(data, fields, "seed", "17"), "L", "0")
+        if seed_text == "" | length(seed_text) > 10 | (length(seed_text) = 10 & seed_text >> "2147483647") then
+          return failure(source, "layout seed must be an integer in 1..2147483647")
+        seed = seed_text as .int
+        style = member_value(data, fields, "style", style)
+        spacing = member_value(data, fields, "spacing", spacing)
+      end
+      when keyword == "pin" | keyword == "port" then nop
+      otherwise return failure(source, "the alpha does not support the layout declaration " || keyword)
+    end
+  end
+  if document.set_connector_style(style) \= 0 then return provider_failure(source, document.diagnostic())
+  if document.set_connector_spacing(spacing) \= 0 then
+    return provider_failure(source, document.diagnostic())
+  do i = 1 to nodes[0]
+    status = add_node(document, data, nodes[i], source)
+    if status \= 0 then return status
+  end
+  pins = .string[]
+  do i = 1 to intent[0]
+    item = intent[i]
+    keyword = member_value(data, item, "keyword")
+    id = member_value(data, item, "id")
+    fields = data.member(item, "fields")
+    if keyword == "pin" then do
+      x = member_value(data, fields, "x")
+      y = member_value(data, fields, "y")
+      if x == "" & y == "" then return failure(source, "pin " || id || " needs x or y")
+      if x \== "" then do
+        status = pin_axis(document, source, pins, id, "x", x as .float)
+        if status \= 0 then return status
+      end
+      if y \== "" then do
+        status = pin_axis(document, source, pins, id, "y", y as .float)
+        if status \= 0 then return status
+      end
+    end
+    if keyword == "port" then do
+      fraction = member_value(data, fields, "fraction")
+      percent = member_value(data, fields, "percent")
+      if fraction \== "" & percent \== "" then return failure(source, "port " || id || " needs one position unit")
+      if fraction == "" then fraction = (member_value(data, fields, "percent", "50") as .float / 100.0) as .string
+      status = document.add_port(member_value(data, fields, "node", id), member_value(data, fields, "name", id), ,
+        member_value(data, fields, "side"), fraction as .float)
+      if status \= 0 then return provider_failure(source, document.diagnostic())
+    end
+  end
+  do i = 1 to edges[0]
+    item = edges[i]
+    fields = data.member(item, "fields")
+    id = member_value(data, item, "id")
+    if document.add_edge(id, member_value(data, item, "from"), member_value(data, fields, "from-port", "east"), ,
+      member_value(data, item, "to"), member_value(data, fields, "to-port", "west")) \= 0 then
+      return provider_failure(source, document.diagnostic())
+    label = member_value(data, item, "label")
+    if label \== "" then do
+      if document.set_edge_label(id, label) \= 0 then return provider_failure(source, document.diagnostic())
+    end
+    direction = member_value(data, item, "direction")
+    if direction == "undirected" | direction == "symmetric" then do
+      if document.set_edge_head(id, "none") \= 0 then return provider_failure(source, document.diagnostic())
+    end
+  end
+  drawing = document.layout_view(engine, seed)
+  if drawing.status() \= 0 then return provider_failure(source, drawing.diagnostic())
+  if output_stem == "" then do
+    say "Valid shared graph" member_value(data, root, "view")
+    return 0
+  end
+  if save(output_stem || ".svg", drawing.svg()) \= 0 then return 1
+  if save(output_stem || ".json", drawing.geometry()) \= 0 then return 1
+  return save(output_stem || ".projection.json", data.source())
+
+add_node: procedure = .int
+  arg document = .diagram..document, data = .rxjson..jsondocument, item = .int, source = .string
+  id = member_value(data, item, "id")
+  label = member_value(data, item, "label")
+  fields = data.member(item, "fields")
+  if data.member(fields, "frame") > 0 | data.member(fields, "x") > 0 | data.member(fields, "y") > 0 then
+    return failure(source, "the alpha does not support frame or preferred coordinates on " || id)
+  width = intmax(104, 24 + 8 * length(label))
+  if document.add_node(id, label, member_value(data, fields, "width", width as .string) as .float, ,
+      member_value(data, fields, "height", "44") as .float) \= 0 then
+    return provider_failure(source, document.diagnostic())
+  style = member_value(data, fields, "style", "default")
+  select
+    when style == "default" then return 0
+    when style == "accent" then paint = "#dbeafe #1d4ed8"
+    when style == "muted" then paint = "#f1f5f9 #64748b"
+    when style == "warning" then paint = "#fef3c7 #92400e"
+    otherwise return failure(source, "unknown node style " || style)
+  end
+  outline = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  if document.set_node_drawing(id, style, outline, "", word(paint, 1), word(paint, 2)) \= 0 then
+    return provider_failure(source, document.diagnostic())
+  return 0
+
+pin_axis: procedure = .int
+  arg document = .diagram..document, source = .string, expose pins = .string[], id = .string, ,
+    axis = .string, position = .float
+  key = id || " " || axis
+  do i = 1 to pins[0]
+    if subword(pins[i], 1, 2) \== key then iterate
+    if (word(pins[i], 3) as .float) = position then return 0
+    return failure(source, "conflicting " || axis || " pins for " || id)
+  end
+  if document.pin_axis(id, axis, position) \= 0 then return provider_failure(source, document.diagnostic())
+  pins[pins[0] + 1] = key || " " || position
+  return 0
+
+inspect_drawing: procedure = .int
+  arg source = .string, selector = .string, mark_id = .string
+  data = .rxjson..jsondocument((readbinary(source)) as .string)
+  if data.valid() = 0 then return failure(source, "expected diagram geometry JSON")
+  root = data.root()
+  nodes = .int[]
+  edges = .int[]
+  boxes = .int[]
+  if data.node_type(data.member(root, "nodes")) \== "array" | ,
+     data.node_type(data.member(root, "edges")) \== "array" | member_value(data, root, "units") \== "pt" then
+    return failure(source, "expected graph nodes and edges measured in points")
+  call data.children(data.member(root, "nodes"), nodes)
+  call data.children(data.member(root, "edges"), edges)
+  call data.children(data.member(root, "anchored_boxes"), boxes)
+  report = .string
+  if selector == "--mark" then do
+    mark = find_mark(data, nodes, mark_id)
+    if mark = 0 then mark = find_mark(data, boxes, mark_id)
+    if mark = 0 then return failure(source, "no drawn node or box " || mark_id)
+    say data.node_get(mark)
+    return 0
+  end
+  if selector == "--edge" then do
+    edge = find_mark(data, edges, mark_id)
+    if edge = 0 then return failure(source, "no drawn relationship " || mark_id)
+    report = edge_report(data, nodes, edges, edge)
+    if report == "" then return failure(source, "incomplete geometry for relationship " || mark_id)
+    say report
+    return 0
+  end
+  marks = .string[]
+  do i = 1 to edges[0]
+    marks[i] = edge_report(data, nodes, edges, edges[i])
+    if marks[i] == "" then return failure(source, "incomplete geometry for relationship " || member_value(data, edges[i], "id"))
+  end
+  report = '{"units":"pt","node_count":' || nodes[0] || ',"box_count":' || boxes[0] || ',"edge_count":' || edges[0] || ',"edges":' || jsonarray(marks)
+  algorithm = member_value(data, data.member(root, "layout"), "algorithm")
+  if algorithm == "rexx-strategy-comparison" then
+    report = report || ',"comparison_rows":' || strategy_report(data, nodes, "comparison", "topic current proposed")
+  if algorithm == "rexx-strategy-roadmap" then
+    report = report || ',"roadmap_rows":' || strategy_report(data, nodes, "roadmap", "workstream now next later")
+  if algorithm == "rexx-strategy-matrix" then
+    report = report || ',"matrix_rows":' || strategy_report(data, nodes, "matrix", matrix_columns(data, nodes))
+  if algorithm == "rexx-strategy-outside-in" then
+    report = report || ',"outside_in_rows":' || strategy_report(data, nodes, "outside-in", "observation hypothesis test action")
+  say report || '}'
+  return 0
+
+/* Read the first run of each wrapped heading. IDs may contain hyphens,
+ * including a numeric ending, so remove only the final line suffix. */
+matrix_columns: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[]
+  node = find_mark(data, nodes, "@columns")
+  runs = .int[]
+  count = data.children(data.member(node, "texts"), runs)
+  columns = ""
+  do i = 1 to count
+    id = member_value(data, runs[i], "id")
+    if right(id, 2) == "-1" then columns = strip(columns left(id, length(id)-2))
+  end
+  return columns
+
+/* Count visible lines, including continuations of an unbroken word. Use
+ * the IDs and measurements in the rendered drawing, never a second layout. */
+strategy_report: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], template = .string, slots = .string
+  rows = .string[]
+  runs = .int[]
+  do i = 1 to nodes[0]
+    node = nodes[i]
+    if member_value(data, node, "shape") \== template || "-row" then iterate
+    count = data.children(data.member(node, "texts"), runs)
+    entry = '{"id":' || jsonquote(member_value(data, node, "id"))
+    first = 1
+    if template == "comparison" | template == "roadmap" then do
+      entry = entry || ',' || jsonquote(word(slots, 1)) || ':' || jsonquote(member_value(data, node, "label"))
+      first = 2
+    end
+    tallest = 0
+    do k = first to words(slots)
+      part = word(slots, k)
+      lines = 0
+      do j = 1 to count
+        run = member_value(data, runs[j], "id")
+        if left(run, length(part)+1) == part || "-" then do
+          if verify(substr(run, length(part)+2), "0123456789") = 0 then lines = lines + 1
+        end
+      end
+      entry = entry || ',' || jsonquote(part || "_lines") || ':' || lines
+      tallest = intmax(tallest, lines)
+    end
+    if tallest > 4 then entry = entry || ',"suggestion":"Try shorter captions. Preserve scope and exceptions."'
+    rows[rows[0]+1] = entry || '}'
+  end
+  return jsonarray(rows)
+
+find_mark: procedure = .int
+  arg data = .rxjson..jsondocument, rows = .int[], id = .string
+  do i = 1 to rows[0]
+    if member_value(data, rows[i], "id") == id then return rows[i]
+  end
+  return 0
+
+edge_report: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], edges = .int[], edge = .int
+  id = member_value(data, edge, "id")
+  source_id = member_value(data, edge, "source")
+  target_id = member_value(data, edge, "target")
+  source = find_mark(data, nodes, source_id)
+  target = find_mark(data, nodes, target_id)
+  path = member_value(data, edge, "path")
+  points = .int[]
+  if source = 0 | target = 0 | path == "" then return ""
+  if data.children(data.member(edge, "points"), points) < 2 then return ""
+  source_port = member_value(data, edge, "source_port")
+  target_port = member_value(data, edge, "target_port")
+  source_end = '{"id":' || jsonquote(source_id) || ',"label":' || jsonquote(member_value(data, source, "label")) || ,
+    ',"port":' || jsonquote(source_port) || '}'
+  target_end = '{"id":' || jsonquote(target_id) || ',"label":' || jsonquote(member_value(data, target, "label")) || ,
+    ',"port":' || jsonquote(target_port) || '}'
+  shared_departures = .string[]
+  shared_arrivals = .string[]
+  do index = 1 to edges[0]
+    other = edges[index]
+    if other = edge then iterate
+    other_id = member_value(data, other, "id")
+    if member_value(data, other, "source") == source_id & member_value(data, other, "source_port") == source_port then
+      shared_departures[shared_departures[0] + 1] = jsonquote(other_id)
+    if member_value(data, other, "target") == target_id & member_value(data, other, "target_port") == target_port then
+      shared_arrivals[shared_arrivals[0] + 1] = jsonquote(other_id)
+  end
+  report = '{"id":' || jsonquote(id) || ',"label":' || jsonquote(member_value(data, edge, "label")) || ,
+    ',"source":' || source_end || ',"target":' || target_end || ',"path":' || path || ,
+    ',"shared_departure_with":' || jsonarray(shared_departures) || ',"shared_arrival_with":' || jsonarray(shared_arrivals) || ,
+    ',"label_bounds_pt":' || member_value(data, edge, "label_bounds", "null")
+  length_pt = 0.0
+  x = .float
+  y = .float
+  next_x = .float
+  next_y = .float
+  route_x = .float[]
+  route_y = .float[]
+  closest = ""
+  minimum = 0.0
+  do point = 1 to points[0]
+    if data.node_float(data.element(points[point], 1), next_x) \= 0 then return ""
+    if data.node_float(data.element(points[point], 2), next_y) \= 0 then return ""
+    if points[0] = 4 then do
+      route_x[point] = next_x
+      route_y[point] = next_y
+    end
+    if point > 1 then do
+      /* The routing skeleton uses orthogonal segments. A styled SVG path
+       * can deviate from these segments between its recorded points. */
+      if x \= next_x & y \= next_y then return report || ',"routing_measurement":"non-orthogonal skeleton"}'
+      length_pt = length_pt + floatmax(x, next_x) - floatmin(x, next_x) + ,
+        floatmax(y, next_y) - floatmin(y, next_y)
+      do i = 1 to nodes[0]
+        node = nodes[i]
+        if node = source | node = target then iterate
+        clearance = segment_box_gap(data, node, x, y, next_x, next_y)
+        if closest == "" | clearance < minimum then do
+          closest = member_value(data, node, "id")
+          minimum = clearance
+        end
+      end
+    end
+    x = next_x
+    y = next_y
+  end
+  report = report || ',"routing_skeleton_length_pt":' || (length_pt as .string) || ,
+    ',"routing_skeleton_bends":' || ((points[0] - 2) as .string)
+  if points[0] = 4 & source \= target & data.member(edge, "routing_group") <= 0 & ,
+      data.member(edge, "reporting_group") <= 0 & ,
+      member_value(data, source, "parent") == member_value(data, target, "parent") then do
+    if route_x[1] = route_x[2] then
+      report = report || dogleg(data, nodes, source, target, route_y, route_x, "x", "width")
+    else report = report || dogleg(data, nodes, source, target, route_x, route_y, "y", "height")
+  end
+  if closest == "" then return report || ',"nearest_unrelated_node":null}'
+  report = report || ',"nearest_unrelated_node":{"id":' || jsonquote(closest) || ,
+    ',"box_clearance_linf_pt":' || (minimum as .string) || '}'
+  if minimum = 0.0 then return report || ',"warning":"Routing skeleton touches an unrelated node box"}'
+  return report || '}'
+
+/* The route skeleton survives changes to the corner style. A short step
+ * between facing centre ports warrants a comparison even with fixed pins.
+ * A clear box corridor is only a trial: recheck other ink after redraw. */
+dogleg: procedure = .string
+  arg data = .rxjson..jsondocument, nodes = .int[], source = .int, target = .int, ,
+    along = .float[], across = .float[], axis = .string, extent = .string
+  if along[2] \= along[3] | across[3] \= across[4] then return ""
+  if (along[2] - along[1]) * (along[4] - along[3]) <= 0.0 then return ""
+  a = .float
+  b = .float
+  first = .float
+  last = .float
+  if data.node_float(data.member(source, extent), a) \= 0 then return ""
+  if data.node_float(data.member(target, extent), b) \= 0 then return ""
+  offset = floatabs(across[1] - across[4])
+  run = floatabs(along[1] - along[4])
+  if offset < 2.0 | offset * 4.0 > floatmin(run, floatmin(a, b)) then return ""
+  if data.node_float(data.member(source, axis), first) \= 0 then return ""
+  if data.node_float(data.member(target, axis), last) \= 0 then return ""
+  if floatabs(first + a / 2.0 - across[1]) > 0.0001 | floatabs(last + b / 2.0 - across[4]) > 0.0001 then return ""
+  do end_index = 1 to 4 by 3
+    line = across[end_index]
+    clear = 1
+    do i = 1 to nodes[0]
+      node = nodes[i]
+      if node = source | node = target then iterate
+      if axis == "x" then gap = segment_box_gap(data, node, line, along[1], line, along[4])
+      else gap = segment_box_gap(data, node, along[1], line, along[4], line)
+      if gap < 2.0 then do
+        clear = 0
+        leave
+      end
+    end
+    if clear then return ',"dogleg":{"status":"compare","axis":' || jsonquote(axis) || ,
+      ',"style":' || jsonquote(member_value(data, data.root(), "connector_style", "unknown")) || ,
+      ',"offset_pt":' || (offset as .string) || ',"trial_centre_pt":' || (line as .string) || ,
+      ',"suggestion":"Compare aligned centres or equal box sizes. Respect pins and port roles. Redraw and check labels and other routes."}'
+  end
+  return ""
+
+/* For an orthogonal segment this is the exact minimum L-infinity distance
+ * between the segment and the rectangle, including corner separations. */
+segment_box_gap: procedure = .float
+  arg data = .rxjson..jsondocument, node = .int, ax = .float, ay = .float, bx = .float, end_y = .float
+  x = member_value(data, node, "x") as .float
+  y = member_value(data, node, "y") as .float
+  right = x + member_value(data, node, "width") as .float
+  bottom = y + member_value(data, node, "height") as .float
+  dx = floatmax(x - floatmax(ax, bx), floatmin(ax, bx) - right)
+  dy = floatmax(y - floatmax(ay, end_y), floatmin(ay, end_y) - bottom)
+  return floatmax(0.0, floatmax(dx, dy))

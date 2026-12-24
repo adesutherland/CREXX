@@ -1,6 +1,10 @@
 options levelb
 namespace address_cms_host expose address_cms_host
 
+/* The VM fixture starts at main. Embedded hosts call address_cms_host. */
+main: procedure = .int
+  return address_cms_host()
+
 address_cms_host: procedure = .int
   errors = 0
 

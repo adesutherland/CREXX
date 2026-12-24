@@ -1,0 +1,30 @@
+options levelg
+namespace gc_task
+
+unused: task = .int
+  return 99
+
+imagework: class implements .taskwork
+  _delta = .int
+
+  *: factory
+    arg delta = .int
+    _delta = delta
+    return
+
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.null_value()
+    return .channelvalue.integer_value(request.as_integer() + _delta)
+
+main: procedure = .int
+  pool = .taskpool.local(1, 2)
+  scope = .taskscope.collectall(pool, -1)
+  target = task .imagework(2)
+  child = scope.submit(target, .channelvalue.integer_value(40))
+  completion = child.wait(-1)
+  call scope.finish()
+  call pool.close()
+  if completion.succeeded() = 0 then return 1
+  say completion.value().as_integer()
+  return 0

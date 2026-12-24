@@ -1,0 +1,21 @@
+diagram 1 strategy
+// Purpose: Explore a possible order for introducing a library collection locker.
+// Audience: Library branch managers
+// Question: When could readers first try the locker?
+// Question: What needs testing before the trial?
+// Question: Which workstream has no later activity listed?
+template roadmap
+title A possible rollout for the library locker
+
+item collection workstream Collection
+item collection now Check that readers can reach the locker entrance after the desk closes
+item collection next Trial one locker
+item collection later Extend to other branches
+
+item notice workstream Text alerts
+item notice now Test the code by text
+item notice next Send codes to trial readers
+
+item help workstream Lost codes
+item help next Offer help at the desk
+item help later Test a way to replace codes online

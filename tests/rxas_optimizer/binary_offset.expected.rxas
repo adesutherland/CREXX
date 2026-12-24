@@ -1,0 +1,15 @@
+* Handwritten W15 target for O1 and O2. No binary load or extra copy.
+* The integer register numbers are illustrative, not an allocation contract.
+.globals=0
+
+main() .locals=3
+    load r0,0
+    bgetu8 r1,0x070809000a000000,r0
+    load r0,2
+    bgetu16 r2,0x070809000a000000,r0
+    iadd r1,r1,r2
+    blen r2,0x070809000a000000
+    iadd r1,r1,r2
+    itos r1
+    say r1
+    ret 0

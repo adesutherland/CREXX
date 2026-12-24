@@ -1,0 +1,129 @@
+/* cREXX License (MIT). Owned source-to-RXAS service, implemented in Level B. */
+options levelb
+namespace llccompiler expose request
+import rxfnsb
+import llcfrontend
+import llcbindings
+import llcdiagnostics
+import llcrxas
+import llir
+import llirservices
+import llsource
+import lltypedimports
+
+/** A request never spawns a compiler, writes a file, prints or exits. The
+ * output owns its chunks independently of this request and its source graph. */
+request: class
+  _frontend = .llcfrontend..request
+  _providers = .llcbindings..binding[]
+  _snapshot = .llcbindings..prepared
+  _frontready = .int
+  _nesting = .int
+  _routine = .string
+  _host = .string
+  _bound = .int
+  _backend = .llcrxas..compilation
+  _source = .binary
+  _filename = .string
+  _path = .string
+  _bytes = .int
+  _registers = .int
+  _budget = .int
+  _optimise = .int
+  _emission = .llir..module
+  _ready = .int
+  _error = .string
+  _offset = .int
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, registers = 65536, optimise = 1, ?providers = .llcbindings..binding[], routine_export = '', host_export = ''
+    /* Early provider/export refusals leave a typed absent frontend. */
+    absent_frontend = .llcfrontend..request
+    _frontend = absent_frontend
+    _source = source; _filename = lltypedimports..sourcename(filename); _path = artifacts
+    _bytes = bytes; _registers = registers; _ready = 0; _error = ''; _offset = 0
+    _budget = budget; _optimise = optimise; _nesting = nesting
+    _providers = providers; _routine = routine_export; _host = host_export
+    return
+  /** Both graph-only and full compilation prepare children only after this
+   * request owns a stable snapshot field. No factory-self borrow can escape. */
+  prepare: method = .void
+    if _frontready then return
+    _frontready = 1
+    if _routine <> '' & _host <> '' then do; _error = 'LL_COMPILER_IMPORT: routine and host exports are mutually exclusive'; return; end
+    _bound = _providers[0] > 0 | _routine <> '' | _host <> ''
+    if _bound then do
+      _snapshot = .llcbindings..prepared(_path,_providers,_bytes,_bytes)
+      if _snapshot.status() then do; _error = _snapshot.error(); return; end
+      _frontend = .llcfrontend..request.bound(_source,reference _snapshot,_filename,_budget,_nesting)
+    end
+    else _frontend = .llcfrontend..request(_source,_path,_filename,_budget,_nesting)
+    return
+  run: method = .void
+    if _ready then return
+    _ready = 1
+    call prepare()
+    if _error <> '' then return
+    if _frontend.status() <> 0 then do
+      _error = _frontend.error(); _offset = _frontend.offset(); return
+    end
+    _emission = _frontend.graph()
+    sourceidentity = _emission.identity()
+    if _optimise then do
+      change = llirservices..optimise(reference _emission,_budget,1000000,_bytes)
+      if change.status() = 'invalid' | change.status() = 'limit' then do
+        _error = change.message(); return
+      end
+      _emission = change.result()
+    end
+    if _emission.identity() = sourceidentity then do
+      entries = _frontend.entryproof(); signals = _frontend.signalproof()
+      loops = _frontend.loopproof(); clauses = _frontend.clauseproof()
+      if _bound then _backend = .llcrxas..compilation.boundprecheckedclauses(_emission,entries,signals,loops,clauses,reference _snapshot,_bytes,_registers,_routine,_host)
+      else _backend = .llcrxas..compilation.precheckedclauses(_emission,entries,signals,loops,clauses,_path,_bytes,_registers)
+    end
+    else do
+      if _bound then _backend = .llcrxas..compilation.bound(_emission,reference _snapshot,_bytes,_registers,_routine,_host)
+      else _backend = .llcrxas..compilation(_emission,_path,_bytes,_registers)
+    end
+    if _backend.status() <> 0 then do
+      _error = _backend.error(); _offset = _backend.offset()
+    end
+    return
+  status: method = .int
+    call run(); return _error <> ''
+  error: method = .string
+    call run(); return _error
+  offset: method = .int
+    call run(); return _offset
+  diagnostic: method = .string
+    call run()
+    if _error = '' then return ''
+    if initialized(_frontend) then return llcdiagnostics..format(_frontend.bytes(),_source,_offset,_error,_filename,_frontend.mapping())
+    split = pos(':',_error)
+    if split = 0 then return _filename || ': ' || _error
+    return _filename || ': ' || llsource..diagnostic(_source,_offset,left(_error,split - 1),strip(substr(_error,split + 1)))
+  output: method = .llir..output
+    call run()
+    if _error <> '' then do
+      chunks = .binary[]; origins = .int[]
+      return .llir..output(chunks,origins,0,_error)
+    end
+    return _backend.output()
+  graph: method = .llir..module
+    call prepare()
+    if _error <> '' then do
+      empty = .llir..schema(); contract = empty.finish()
+      return llir..loadbinary(contract,''x)
+    end
+    graph = _frontend.graph()
+    if _frontend.status() then do; _error = _frontend.error(); _offset = _frontend.offset(); end
+    return graph
+  /** Prepare only the frontend; completed records remain owned on failure. */
+  warnings: method = .llcdiagnostics..warning[]
+    call prepare()
+    if initialized(_frontend) = 0 then do
+      empty = .llcdiagnostics..warning[]; return empty
+    end
+    return _frontend.warnings()
+  emissiongraph: method = .llir..module
+    call run(); return _emission

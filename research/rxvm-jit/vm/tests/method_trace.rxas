@@ -1,0 +1,58 @@
+/* Attribute 3 is bound to caller storage. Check that the native path,
+ * cold branch and signal handler all observe the same cell. */
+.globals=2
+
+main() .locals=6
+    sigcall stopped(),"POSIX_USR1"
+    load g0,1
+    load g1,0
+    load r0,1
+    setattrs r1,3
+    load r4,4
+    isetattr1 r1,2,r4
+    linktoattr1 3,r1,g0
+    call r3,advance(),r0
+    bne fail,r3,7
+    bne fail,g0,5
+    call r3,advance(),r0
+    bne fail,r3,7
+    bne fail,g0,9
+    call r3,advance(),r0
+    bne fail,r3,11
+    bne fail,g0,13
+    say "PASS: method returns, forward exit and shared field"
+    ret 0
+fail:
+    ret 1
+
+advance() .locals=5
+    assertinitialized a1
+    numsci 18,1,1
+    load r0,7
+    linkattr1 r3,a1,3
+    linkattr1 r2,a1,2
+    iadd r4,r2,r3
+    unlinkn r3,r2
+    isetattr1 a1,3,r4
+after_store:
+    linkattr1 r2,a1,3
+    igt r4,r2,10
+    unlink r2
+    brf finished,r4
+    load r0,11
+finished:
+    ret r0
+
+stopped() .locals=3
+    inc g1
+    sayx "interrupt at "
+    linkattr1 r1,a1,3
+    icopy r2,r1
+    unlink r1
+    itos r2
+    sayx r2
+    sayx " after write "
+    icopy r2,g0
+    itos r2
+    say r2
+    ret 0

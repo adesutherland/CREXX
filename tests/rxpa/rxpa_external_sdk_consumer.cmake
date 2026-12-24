@@ -7,6 +7,13 @@ set(mismatch_build "${WORK_ROOT}/mismatch-build")
 set(plugin_dir "${consumer_build}/plugin")
 set(command_log "${WORK_ROOT}/commands-and-results.txt")
 set(manifest "${WORK_ROOT}/artifact-manifest.txt")
+set(parent_configuration)
+if(DEFINED PARENT_SANITIZER_CACHE AND NOT PARENT_SANITIZER_CACHE STREQUAL "")
+    if(NOT EXISTS "${PARENT_SANITIZER_CACHE}")
+        message(FATAL_ERROR "Missing owning sanitizer SDK configuration")
+    endif()
+    set(parent_configuration -C "${PARENT_SANITIZER_CACHE}")
+endif()
 
 file(MAKE_DIRECTORY "${consumer_source}")
 file(WRITE "${WORK_ROOT}/rx-hash-installed-fixture.bin" "abc")
@@ -17,6 +24,8 @@ foreach(consumer_file IN ITEMS
         sdk_probe.crexx
         sdk_const_probe.cpp
         sdk_incremental_link.cmake
+        core_native_installed.crexx
+        core_classic_installed.rexx
         rx_hash_installed.crexx
         rxsqlite_installed.crexx
         rxsqlite_address_installed.crexx
@@ -74,6 +83,9 @@ set(required_sdk_files
         "${prefix}/bin/providers/rxid.rxplugin"
         "${prefix}/bin/providers/rxid${STATIC_SUFFIX}"
         "${prefix}/bin/providers/rxid_static${STATIC_SUFFIX}"
+        "${prefix}/bin/contracts/rxfs.rxbin"
+        "${prefix}/bin/rxpa-contract${EXE_SUFFIX}"
+        "${prefix}/${PACKAGE_RELATIVE_DIR}/contract_table_adapter.c"
         "${prefix}/bin/rxfs.rxplugin"
         "${prefix}/bin/providers/rxfs.rxplugin"
         "${prefix}/bin/providers/rxfs${STATIC_SUFFIX}"
@@ -119,13 +131,12 @@ foreach(package_file IN ITEMS
 endforeach()
 
 execute_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${consumer_source}" -B "${mismatch_build}"
+        COMMAND "${CMAKE_COMMAND}" ${parent_configuration} -S "${consumer_source}" -B "${mismatch_build}"
                 -G "${CMAKE_GENERATOR_NAME}"
                 "-DCMAKE_PREFIX_PATH=${prefix}"
                 "-DEXPECTED_CREXX_CORE_VERSION=${CREXX_VERSION_CORE}"
                 "-DEXPECTED_CREXX_PREFIX=${prefix}"
                 "-DEXPECTED_CREXX_VERSION=definitely-not-${CREXX_VERSION}"
-                "-DFORBIDDEN_CREXX_SOURCE_DIR=${CREXX_SOURCE_DIR}"
         OUTPUT_VARIABLE mismatch_out
         ERROR_VARIABLE mismatch_err
         RESULT_VARIABLE mismatch_res)
@@ -136,13 +147,12 @@ if(mismatch_res EQUAL 0 OR NOT "${mismatch_out}${mismatch_err}" MATCHES "CREXX S
 endif()
 
 run_checked("configure external plugin from installed CREXX package"
-        COMMAND "${CMAKE_COMMAND}" -S "${consumer_source}" -B "${consumer_build}"
+        COMMAND "${CMAKE_COMMAND}" ${parent_configuration} -S "${consumer_source}" -B "${consumer_build}"
                 -G "${CMAKE_GENERATOR_NAME}"
                 "-DCMAKE_PREFIX_PATH=${prefix}"
                 "-DEXPECTED_CREXX_CORE_VERSION=${CREXX_VERSION_CORE}"
                 "-DEXPECTED_CREXX_PREFIX=${prefix}"
                 "-DEXPECTED_CREXX_VERSION=${CREXX_VERSION}"
-                "-DFORBIDDEN_CREXX_SOURCE_DIR=${CREXX_SOURCE_DIR}"
         WORKING_DIRECTORY "${WORK_ROOT}")
 
 run_checked("build external plugin verbosely"
@@ -155,6 +165,26 @@ foreach(consumer IN LISTS incremental_consumers)
     run_checked("initial static archive value: ${consumer}"
         COMMAND "${consumer}" 41 WORKING_DIRECTORY "${WORK_ROOT}")
 endforeach()
+# Older Make implementations compare whole-second mtimes. A fresh archive can
+# otherwise share the initial executable's second and legitimately look current.
+# Advance a private filesystem timestamp before editing the library; retain the
+# real archive dependency and value assertion rather than forcing the relink.
+set(latest_consumer_timestamp 0)
+foreach(consumer IN LISTS incremental_consumers)
+    file(TIMESTAMP "${consumer}" consumer_timestamp "%s" UTC)
+    if(consumer_timestamp GREATER latest_consumer_timestamp)
+        set(latest_consumer_timestamp "${consumer_timestamp}")
+    endif()
+endforeach()
+set(timestamp_probe "${consumer_build}/incremental-timestamp-probe")
+file(TOUCH "${timestamp_probe}")
+file(TIMESTAMP "${timestamp_probe}" probe_timestamp "%s" UTC)
+while(probe_timestamp LESS_EQUAL latest_consumer_timestamp)
+    run_checked("wait for filesystem timestamp tick"
+        COMMAND "${CMAKE_COMMAND}" -E sleep 1 WORKING_DIRECTORY "${WORK_ROOT}")
+    file(TOUCH "${timestamp_probe}")
+    file(TIMESTAMP "${timestamp_probe}" probe_timestamp "%s" UTC)
+endwhile()
 file(WRITE "${consumer_build}/incremental-library.c"
     "int rxincremental_init_;\nint incremental_value(void) { return 42; }\n")
 run_checked("rebuild after static archive source changes"
@@ -180,6 +210,28 @@ set(rxas "${prefix}/bin/rxas${EXE_SUFFIX}")
 set(rxvm "${prefix}/bin/rxvm${EXE_SUFFIX}")
 set(rxbvm "${prefix}/bin/rxbvm${EXE_SUFFIX}")
 set(crexx "${prefix}/bin/crexx${EXE_SUFFIX}")
+
+foreach(core_source IN ITEMS core_native_installed.crexx core_classic_installed.rexx)
+    get_filename_component(core_stem "${core_source}" NAME_WE)
+    if(core_stem STREQUAL "core_native_installed")
+        set(core_expected "CORE_NATIVE_PACKAGE_PASS\n")
+    else()
+        set(core_expected "CORE_CLASSIC_PACKAGE_PASS\n")
+    endif()
+    run_checked("native-package installed mandatory core consumer ${core_stem}"
+            COMMAND "${crexx}" -native "${core_source}"
+            WORKING_DIRECTORY "${consumer_source}")
+    run_checked("run native-packaged mandatory core consumer ${core_stem}"
+            COMMAND "${consumer_source}/${core_stem}${EXE_SUFFIX}"
+            WORKING_DIRECTORY "${consumer_source}")
+    if(NOT last_stdout STREQUAL core_expected)
+        message(FATAL_ERROR "Mandatory core native output mismatch: ${last_stdout}")
+    endif()
+    file(READ "${consumer_source}/${core_stem}_linked.rxproviders" core_requirements)
+    if(core_requirements MATCHES "[\t](rxparse|rxinvoke)[\t]")
+        message(FATAL_ERROR "Mandatory core leaked into external archive requirements: ${core_requirements}")
+    endif()
+endforeach()
 
 foreach(mode IN ITEMS opt noopt)
     set(mode_flag)
@@ -361,8 +413,12 @@ execute_process(
         RESULT_VARIABLE missing_import_res)
 file(APPEND "${command_log}"
         "\n[reject missing compiler import path]\nexit=${missing_import_res}\nstdout:\n${missing_import_out}\nstderr:\n${missing_import_err}\n")
-if(missing_import_res EQUAL 0)
-    message(FATAL_ERROR "Compiler unexpectedly found the external plugin without its import path")
+# Qualify one call from each provider so missing declarations cannot be
+# mistaken for unused imports. An unrelated compiler failure is not a pass.
+if(NOT missing_import_res MATCHES "^[1-9][0-9]*$" OR
+        NOT "${missing_import_out}${missing_import_err}" MATCHES "#FUNCTION_NOT_FOUND[^\n]*cri07_sdk_probe[.][.]sdkversion" OR
+        NOT "${missing_import_out}${missing_import_err}" MATCHES "#FUNCTION_NOT_FOUND[^\n]*cri08_const_cpp[.][.]cppconst")
+    message(FATAL_ERROR "Expected both missing SDK declarations.\n${missing_import_out}${missing_import_err}")
 endif()
 
 foreach(mode IN ITEMS opt noopt)

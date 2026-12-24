@@ -7,8 +7,8 @@
 main() .locals=8
     say "Test Suite: Object Initialization RXAS Operations"
 
-    setobjuninit r1,"object_initialization.box"
-    isinitialized r2,r1
+    objuninit r1,"object_initialization.box"
+    isinit r2,r1
     ieq r0,r2,0
     brf fail_uninitialized_state,r0
 
@@ -17,17 +17,17 @@ main() .locals=8
     brf fail_object_contract,r0
 
     sigbr caught_uninitialized,"OBJECT_NOT_INITIALIZED"
-    assertinitialized r1
+    checkinit r1
     signal "FAILURE","assertinitialized did not signal"
 
 caught_uninitialized:
     say "caught-object-not-initialized"
     setattrs r1,0
-    setobjtype r1,"object_initialization.box"
-    isinitialized r2,r1
+    objtype r1,"object_initialization.box"
+    isinit r2,r1
     ieq r0,r2,1
     brf fail_initialized_state,r0
-    assertinitialized r1
+    checkinit r1
 
     say "PASS: Object Initialization RXAS Ops"
     ret 0

@@ -1,0 +1,34 @@
+* Independent positive hand target. The unchanged alias supplies A at its use;
+* constant safe lanes use literals. Keep the ordinary call and real loop.
+.globals=1
+main() .locals=5 .entry=program-default
+null r2
+load r2,0
+null r3
+load r3,0
+null r4
+load g0,0
+loop.again:
+call r4,tick()
+null r0
+icopy r0,r3
+iadd r0,r0,10
+null r1
+link r1,r0
+iadd r2,r2,r1
+@HAND_LANES@
+unlink r1
+inc r3
+blt loop.again,r3,3
+itos r2
+say r2
+null r4
+icopy r4,g0
+itos r4
+say r4
+itos r0
+say r0
+ret 0
+tick() .locals=0
+inc g0
+ret 0

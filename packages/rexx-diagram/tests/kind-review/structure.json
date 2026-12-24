@@ -1,0 +1,325 @@
+[
+  {
+    "selector": "graph",
+    "purpose": "Trace which Service node sends to Audit and distinguish its database arrival from Cache’s.",
+    "alternative": "component",
+    "why_kind": "The routed graph shows the enclosure, branching transfers and distinct named Database arrivals. A component view would answer questions about interface dependencies.",
+    "edits": [
+      {
+        "old": "place db 546 -132",
+        "new": "place db 546 -60"
+      },
+      {
+        "old": "place audit 546 -48",
+        "new": "place audit 546 12"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Worker to Audit and Cache to Database become straight, and Database still shows two separate arrowheads. The Worker to Audit routing spine falls from 138 to 78 pt. The inspector still measures about 25 px of shared stem at Worker, where the reader must choose a branch.",
+    "witness": "worker-audit",
+    "answer": "Worker sends to Audit and to Database’s lower arrival. Cache sends to Database’s upper arrival. Worker and Cache are both inside Service.",
+    "expect": {
+      "collection": "edges",
+      "id": "worker-audit",
+      "field": [
+        "points",
+        1,
+        0
+      ],
+      "original": 519,
+      "trial": 546
+    },
+    "purpose_choice": {
+      "selector": "graph",
+      "why": "Directed paths and their destination ports distinguish the Service-to-Audit transfer and the two database arrivals."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Where does the transfer begin?",
+      "answer": "Client starts the overall flow. Worker starts the branch to Audit. Cache and Worker enter Database on separate arrows.",
+      "reason": "The question could mean the whole flow or the Audit branch, and B shows both as straight runs with a separately curved Worker-to-Database branch.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "class",
+    "purpose": "Locate the type that declares a loan’s due date and check which type StudentMember specializes.",
+    "alternative": "object",
+    "why_kind": "A class diagram can show the type declarations, their association and their generalization regardless of any particular library loan.",
+    "edits": [
+      {
+        "old": "class copy 684 0 BookCopy",
+        "new": "class copy 362 220 BookCopy"
+      },
+      {
+        "old": "association identifies-copy loan east copy west records",
+        "new": "association identifies-copy loan south copy north records"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Moving BookCopy below Loan makes both Loan attributes and the StudentMember attribute row larger. Four glyph-size failures clear at 640 px. The records caption interrupts the new vertical line, but it remains easy to follow directly down to BookCopy. The hollow generalization remains clear in both proofs.",
+    "witness": "student-member",
+    "answer": "Loan declares dueOn : Date and records a BookCopy. StudentMember specializes Member, which is associated with Loan.",
+    "expect": {
+      "metric": "glyph-extent",
+      "change": "fewer"
+    },
+    "purpose_choice": {
+      "selector": "class",
+      "why": "Class members and generalization show which type declares the due date and which superclass StudentMember specializes."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which class records the due date?",
+      "answer": "Loan declares dueOn : Date. StudentMember specializes Member.",
+      "reason": "A has visibly larger attribute lettering and leaves the hollow generalization arrow clearly visible beneath Member.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "object",
+    "purpose": "Check who holds loan42, its current state and which copy barcode is recorded.",
+    "alternative": "class",
+    "why_kind": "The object snapshot shows ada, loan42 and copy7 with their actual slot values and links between those instances.",
+    "edits": [
+      {
+        "old": "edge member-loan reader east loan west",
+        "new": "edge member-loan reader east-lower loan west-lower"
+      },
+      {
+        "old": "edge loan-copy loan east copy west\nhead loan-copy none",
+        "new": "edge loan-copy loan east-lower copy west-lower\nhead loan-copy none\nplace reader 0 0\nplace loan 234 0\nplace copy 468 0"
+      }
+    ],
+    "selected": "original",
+    "reason": "The trial aligns the headings but adds two visible jogs and brings the links level with individual slot text. The original’s two straight plain links make the three-card snapshot easier to scan.",
+    "witness": "loan",
+    "answer": "ada : Member holds loan42 : Loan, which is active and due on 21 May. Its copy7 : BookCopy has barcode B7.",
+    "expect": {
+      "collection": "edges",
+      "id": "member-loan",
+      "field": [
+        "points",
+        1,
+        0
+      ],
+      "original": 234,
+      "trial": 207
+    },
+    "purpose_choice": {
+      "selector": "object",
+      "why": "The named loan instance, its slots and its links to related instances provide the current holder, state and barcode."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "What is the state of loan42?",
+      "answer": "loan42 is active. The linked member is ada, and the linked copy has barcode B7.",
+      "reason": "The state is equally legible in both drawings, and A’s straight connectors make the linked member and copy easier to scan.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "component",
+    "purpose": "Choose the software contract through which Loan service can reach Catalogue.",
+    "alternative": "deployment",
+    "why_kind": "The component view identifies the interface a component uses and the provider that realizes it. The deployment view would locate installed artifacts.",
+    "edits": [
+      {
+        "old": "usage service-lookup service south lookup north",
+        "new": "usage service-lookup service south lookup north@70\ncaption-offset service-lookup 0 -10"
+      }
+    ],
+    "selected": "trial",
+    "reason": "The 70% arrival shortens the service usage by 29.0 pt and leaves its head on the top of ICatalogLookup, distinct from Catalogue’s arrival on the right. Lifting the caption makes the diagonal easier to follow. Both «use» captions still measure 5 CSS px.",
+    "witness": "service-lookup",
+    "answer": "Loan service uses ICatalogLookup and Catalogue realizes it. Self-check kiosk uses ILending, which Loan service realizes.",
+    "expect": {
+      "collection": "spans",
+      "id": "service-lookup",
+      "field": [
+        "points",
+        1,
+        0
+      ],
+      "original": 394,
+      "trial": 425.2
+    },
+    "purpose_choice": {
+      "selector": "component",
+      "why": "A component view shows the software interface Loan service uses and the unit that provides it."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which interface does the kiosk use?",
+      "answer": "The Self-check kiosk uses ILending. Loan service uses ICatalogLookup, which Catalogue provides.",
+      "reason": "The kiosk link is equally clear in both drawings, and A gives the diagonal «use» label more space above the dash pattern.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "composite-structure",
+    "purpose": "Follow the internal roles that handle a scanned code and connect checkout to the receipt printer.",
+    "alternative": "component",
+    "why_kind": "The composite view places named internal roles and types inside the specific station and shows the connectors between them.",
+    "edits": [
+      {
+        "old": "part ui 0 0 station ui : KioskPanel",
+        "new": "part ui 28 0 station ui : KioskPanel"
+      },
+      {
+        "old": "part printer 332 138 station printer : ReceiptPrinter",
+        "new": "part printer 336 138 station printer : ReceiptPrinter"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Centring both pairs makes the slightly sloped scan and receipt connectors vertical. The intentional left-edge offsets leave room for unequal role/type labels. Both proofs pass the assessed reading checks.",
+    "witness": "scan",
+    "answer": "Inside Self-check station, scanned code joins reader : BarcodeReader to ui : KioskPanel. Request joins ui to flow : CheckoutController, and receipt joins flow to printer : ReceiptPrinter.",
+    "expect": {
+      "collection": "spans",
+      "id": "scan",
+      "field": [
+        "points",
+        1,
+        0
+      ],
+      "original": 78,
+      "trial": 106
+    },
+    "purpose_choice": {
+      "selector": "composite-structure",
+      "why": "The internal parts and their wiring show how the scanned code reaches checkout and how checkout connects to the printer."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which whole contains the reader and the printer?",
+      "answer": "Self-check station contains reader : BarcodeReader and printer : ReceiptPrinter.",
+      "reason": "Both show the enclosing station clearly, and B aligns the reader directly below the kiosk panel so the scanned-code connector is as easy to trace as the receipt connector.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "deployment",
+    "purpose": "Find the hosts for the kiosk client and circulation runtime, then check the database connection protocol.",
+    "alternative": "component",
+    "why_kind": "The deployment view names execution nodes, contains each deployed artifact in its host, and labels the communication between hosts.",
+    "edits": [
+      {
+        "old": "environment runtime 328 0 Circulation runtime",
+        "new": "environment runtime 256 0 Circulation runtime"
+      },
+      {
+        "old": "device database 700 0 Catalogue host",
+        "new": "device database 613 0 Catalogue host"
+      }
+    ],
+    "selected": "trial",
+    "reason": "The closer row makes artifact and device text easier to read and clears all five original glyph-size failures at 640 px. The TLS / PostgreSQL caption still fits because its connector keeps more room than HTTPS.",
+    "witness": "runtime-database",
+    "answer": "Branch kiosk contains kiosk-ui.rxbin and communicates with Circulation runtime over HTTPS. Circulation runtime contains lending-api.rxbin and connects to Catalogue host, which contains catalogue.db, over TLS / PostgreSQL.",
+    "expect": {
+      "metric": "glyph-extent",
+      "change": "fewer"
+    },
+    "purpose_choice": {
+      "selector": "deployment",
+      "why": "Host placement and the protocol on the database connection are the evidence the reader needs."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Where is the kiosk client deployed?",
+      "answer": "kiosk-ui.rxbin is deployed on the Branch kiosk. lending-api.rxbin is in Circulation runtime, which connects to Catalogue host using TLS / PostgreSQL.",
+      "reason": "A gives the artifact names larger type while keeping both connection labels readable in their gaps.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "package",
+    "purpose": "Work out which namespaces publicly import Circulation and which dependency on Catalogue is private.",
+    "alternative": "component",
+    "why_kind": "Package dependencies use visibility keywords with directed arrows, which are the facts needed to read the namespace boundary.",
+    "edits": [
+      {
+        "old": "package staff 319 165 StaffPortal",
+        "new": "package staff 364 165 StaffPortal"
+      }
+    ],
+    "selected": "trial",
+    "reason": "StaffPortal’s tab lines up with the underside of Circulation, so the dashed import rises almost straight. The other two arrows remain on the main row and «access» still measures 5 CSS px.",
+    "witness": "staff-circulation",
+    "answer": "Both SelfCheck and StaffPortal publicly import Circulation. Circulation privately accesses Catalogue.",
+    "expect": {
+      "collection": "spans",
+      "id": "staff-circulation",
+      "field": [
+        "points",
+        0,
+        0
+      ],
+      "original": 351.76,
+      "trial": 396.76
+    },
+    "purpose_choice": {
+      "selector": "package",
+      "why": "Package dependencies show which namespaces have public imports and which dependency has private visibility."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which package does SelfCheck import?",
+      "answer": "SelfCheck imports Circulation. StaffPortal also imports Circulation, and Circulation privately accesses Catalogue.",
+      "reason": "A aligns StaffPortal directly under Circulation, making the second public import easier to follow alongside SelfCheck’s horizontal import.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "profile",
+    "purpose": "Identify which profile Circulation applies, and which UML metaclass and tag belong to each stereotype.",
+    "alternative": "class",
+    "why_kind": "The profile view shows application, stereotype ownership, tagged properties and extension to UML metaclasses.",
+    "edits": [
+      {
+        "old": "package circulation 0 0 Circulation",
+        "new": "package circulation 0 7 Circulation"
+      },
+      {
+        "old": "profile policy 314 0 LendingPolicy",
+        "new": "profile policy 242 0 LendingPolicy"
+      },
+      {
+        "old": "stereotype time 314 146 policy TimeBound",
+        "new": "stereotype time 242 134 policy TimeBound"
+      },
+      {
+        "old": "metaclass operation 666 162 Operation",
+        "new": "metaclass operation 530 149 Operation"
+      },
+      {
+        "old": "stereotype record 314 274 policy LoanRecord",
+        "new": "stereotype record 242 262 policy LoanRecord"
+      },
+      {
+        "old": "metaclass class 666 290 Class",
+        "new": "metaclass class 530 277 Class"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Bringing the columns closer keeps the application above two distinct extension rows and makes the tag rows easier to read. Both metaclass keywords now pass the 7 CSS px threshold. The larger application-to-extension gap still separates the two tasks.",
+    "witness": "bound-operation",
+    "answer": "Circulation applies LendingPolicy. TimeBound extends Operation and adds maxDays : Integer. LoanRecord extends Class and adds retentionDays : Integer.",
+    "expect": {
+      "metric": "glyph-extent",
+      "change": "fewer"
+    },
+    "purpose_choice": {
+      "selector": "profile",
+      "why": "The applied profile, stereotype extensions and tagged properties describe how Circulation extends UML."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which profile does Circulation apply?",
+      "answer": "Circulation applies LendingPolicy. TimeBound extends Operation and has maxDays : Integer. LoanRecord extends Class and has retentionDays : Integer.",
+      "reason": "B sets the profile and stereotype tags in larger type and places the horizontal «apply» arrow directly between the package boxes.",
+      "proof_a": "original"
+    }
+  }
+]

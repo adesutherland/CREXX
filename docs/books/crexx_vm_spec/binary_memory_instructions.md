@@ -7,6 +7,9 @@ binary-memory instructions raise `OUT_OF_RANGE` for negative offsets, negative
 lengths, ranges outside the logical binary length, or integer values that cannot
 be represented in the target field width.
 
+The two `bgetu8` forms are trusted byte reads with a caller-owned in-range
+precondition. They do not perform those checks or raise a catchable condition.
+
 The instruction database source and focused binary-memory operand diagrams are
 refreshed from the current `rxops.h`-backed assembler instruction dump. Until
 the full VM specification instruction chapter is regenerated through the legacy
@@ -62,16 +65,17 @@ value must be in `0..255`.
 at `rOffset` into `rDst`. `rSrc` may be a binary register or a binary constant.
 The destination must already have the required length.
 
-\lstinputlisting[language=rxas]{bcopy.rxas}
+\lstinputlisting[language=rxas]{../../examples/binary_bcopy.rxas}
 
-<!--splice--rxas bcopy -->
-<!--splice--rxvme bcopy -->
+<!--splice--rxas ../../examples/binary_bcopy -->
+<!--splice--rxvme ../../examples/binary_bcopy -->
 
 ## `getbyte` and `setbyte`
 
 `getbyte rOut,rBin,rOffset` is the legacy tolerant byte read. It stores the byte
 at `rOffset`, or `-1` when the offset is outside the logical binary length. It
-has no binary-constant form; use `bgetu8` for strict constant byte reads.
+has no binary-constant form. `bgetu8` supports trusted register and constant
+byte reads when the caller supplies an in-range offset.
 
 `setbyte rBin,rOffset,rByte` writes one byte into mutable binary memory. The
 offset must be in range and the byte value must be in `0..255`.
@@ -85,6 +89,12 @@ forms sign-extend into the destination integer register. Unsigned forms raise
 `OUT_OF_RANGE` if the result cannot be represented by the active VM integer
 type.
 
+Both `bgetu8` forms require `0 <= offset < source logical byte length`.
+They capture the unsigned byte before writing only the destination integer
+component, preserving its other components, status and reference/native
+ownership. Checked owners may admit a complete span with `bcheckrange` and
+must skip reads on failure. Other fixed-width reads retain their range checks.
+
 `.int` maps to signed 64-bit storage through `bgeti64`. `.f32` is IEEE binary32
 storage and widens to the VM float register. `.float` maps to the current VM
 float representation, which is binary64 for Release 1.
@@ -96,10 +106,10 @@ float representation, which is binary64 for Release 1.
 They use the same little-endian storage widths as the matching read
 instructions.
 
-\lstinputlisting[language=rxas]{fixedwidth.rxas}
+\lstinputlisting[language=rxas]{../../examples/binary_fixed_width.rxas}
 
-<!--splice--rxas fixedwidth >null -->
-<!--splice--rxvme fixedwidth -->
+<!--splice--rxas ../../examples/binary_fixed_width >null -->
+<!--splice--rxvme ../../examples/binary_fixed_width -->
 
 ## `bcheckrange`
 
@@ -155,19 +165,14 @@ zero byte into mutable binary memory. `bsets rBin,rOffset,"literal"` writes a
 string constant. The complete write, including the terminator, must fit in the
 existing binary length.
 
-## `sget`
+When `rSrc` is a `BINARY` constant, `bgets` extracts zero-terminated UTF-8
+entries directly from an immutable binary table at byte offset `rOffset` without
+allocating or mutating a register buffer:
 
-`sget rString,sConst,rOffset` extracts from a `STRING_CONST`, not from binary
-memory. `rOffset` is a byte offset into the UTF-8 string constant and must be a
-codepoint boundary. The current codepoint length of `rString` is the requested
-copy length. The VM scans that many codepoints, copies the exact bytes, sets the
-destination string byte length and codepoint count, and writes the safety NUL
-outside the logical value.
+\lstinputlisting[language=rxas]{../../examples/binary_text_fields.rxas}
 
-\lstinputlisting[language=rxas]{textfields.rxas}
-
-<!--splice--rxas textfields >null -->
-<!--splice--rxvme textfields -->
+<!--splice--rxas ../../examples/binary_text_fields >null -->
+<!--splice--rxvme ../../examples/binary_text_fields -->
 
 ## `bmove` and `bmemmove`
 
@@ -183,10 +188,10 @@ behave like C `memmove`.
 ```rxas <!--binarymove.rxas-->
 
 ```
-\lstinputlisting[language=rxas]{move.rxas}
+\lstinputlisting[language=rxas]{../../examples/binary_move.rxas}
 
-<!--splice--rxas move -->
-<!--splice--rxvme move -->
+<!--splice--rxas ../../examples/binary_move -->
+<!--splice--rxvme ../../examples/binary_move -->
 
 ## `bcmpb` and `bcmps`
 
@@ -206,7 +211,7 @@ temporary string is allocated.
 If the caller needs the offset after a compare, it must copy the offset into a
 scratch compare register first.
 
-\lstinputlisting[language=rxas]{compare.rxas}
+\lstinputlisting[language=rxas]{../../examples/binary_compare.rxas}
 
-<!--splice--rxas compare -->
-<!--splice--rxvme compare -->
+<!--splice--rxas ../../examples/binary_compare -->
+<!--splice--rxvme ../../examples/binary_compare -->

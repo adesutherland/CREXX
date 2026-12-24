@@ -28,7 +28,9 @@
 #ifndef CREXX_PA_H_
 #define CREXX_PA_H_
 
+#ifndef CREXX_LINKED_BUILD_IDENTITY
 #include "crexx_version.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include "../platform/rxinteger.h"
@@ -48,7 +50,16 @@ typedef void* rxpa_attribute_value;
 
 typedef struct rxvm_native_payload_ops {
     const char *type_name;
+    /* Transparent value clone/retain into destination-owned payload storage.
+     * Private allocation/refcounts are allowed; source/other program state,
+     * ordinary value components, Rexx reentry and queued/catchable signals are
+     * not. Programs must not observe or depend on the number of COPY hooks.
+     * Preserve the payload type's value/handle semantics, including sharing.
+     * Full COPY preserves source value flags across destination installation;
+     * standalone SETNATIVEPAYLOAD and BCOPY keep their own flag semantics. */
     void (*copy)(void *dest_value, void *source_value);
+    /* Last-resort release in an unspecified Rexx context. No Rexx reentry or
+     * catchable/resumable signal; ordered release belongs in explicit APIs. */
     void (*finalize)(void *value);
 } rxvm_native_payload_ops;
 #endif
@@ -127,13 +138,47 @@ typedef int (*rxpa_object_set_type_v1)(rxpa_attribute_value value,
  * string views, including a view of the destination itself, may be supplied. */
 typedef int (*rxpa_string_set_v1)(rxpa_attribute_value value,
                                  const char *data, size_t byte_length);
+/* Synchronous declaration view of an explicitly selected native provider.
+ * Strings borrow the current VM's loaded module and must be copied before the
+ * enclosing native call returns. No source compiler or declaration parser is
+ * invoked. kind is 0 procedure, 1 method or 2 factory. Logical query budgets do
+ * not bound trusted provider initialization work or its own allocations. */
+typedef struct rxpa_native_declaration_v1 {
+    size_t struct_size;
+    const char *provider_id, *name, *flags, *result, *arguments, *owner;
+    uint32_t kind, task;
+} rxpa_native_declaration_v1;
+/* 0 success, 1 invalid/missing declaration, 2 logical limit, 3 allocation,
+ * 4 unavailable. error_out is a static diagnostic. A failed query publishes no
+ * declaration; used counters include reserved failed work. Same-context nested
+ * acquisition is refused. Existing loaded providers retain their normal owner. */
+typedef int (*rxpa_native_declaration_query_v1)(const char *artifact,
+        const char *callable, size_t bytes, size_t work,
+        rxpa_native_declaration_v1 *declaration, const char **error_out,
+        size_t *used_bytes, size_t *used_work);
+/* Copy the active execution context's current resource directory into VM text.
+ * No process-wide cwd fallback. Returns -1 when the execution context or its
+ * resource view is unavailable, without changing the destination. */
+typedef int (*rxpa_resource_view_v1)(rxpa_attribute_value working_directory);
 typedef struct rxpa_host_services_v1 {
     size_t struct_size;
     uint32_t abi_version;
     rxpa_string_view_v1 string_view;
     rxpa_object_set_type_v1 object_set_type; /* Optional complete sized tail. */
     rxpa_string_set_v1 string_set; /* Optional complete sized tail. */
+    rxpa_native_declaration_query_v1 native_declaration; /* Optional sized tail. */
+    rxpa_resource_view_v1 resource_view; /* Optional complete sized tail. */
 } rxpa_host_services_v1;
+static inline int rxpa_host_has_resource_view(const rxpa_host_services_v1 *host) {
+    return host && host->struct_size >=
+            offsetof(rxpa_host_services_v1, resource_view) + sizeof(host->resource_view) &&
+            host->abi_version == RXPA_HOST_SERVICES_ABI_V1 && host->resource_view;
+}
+static inline int rxpa_host_has_native_declaration(const rxpa_host_services_v1 *host) {
+    return host && host->struct_size >=
+            offsetof(rxpa_host_services_v1, native_declaration) + sizeof(host->native_declaration) &&
+            host->abi_version == RXPA_HOST_SERVICES_ABI_V1 && host->native_declaration;
+}
 static inline int rxpa_host_has_string_view(const rxpa_host_services_v1 *host) {
     return host && host->struct_size >=
             offsetof(rxpa_host_services_v1, string_view) + sizeof(host->string_view) &&
@@ -204,6 +249,8 @@ typedef enum rxsignal {
     SIGNAL_INVALID_ARGUMENTS = 7,    /* Triggered when invalid arguments are passed to a function or subroutine */
     SIGNAL_DIVISION_BY_ZERO = 5,     /* Triggered when the REXX program attempts to divide by zero */
     SIGNAL_UNICODE_ERROR = 9,        /* Triggered when an unicode error occurs */
+    SIGNAL_CLASSIC_SYNTAX = 28,      /* Classic REXX SYNTAX condition */
+    SIGNAL_CLASSIC_CONDITION = 29,   /* Typed non-SYNTAX Classic REXX condition */
     SIGNAL_OTHER = 30                /* Triggered when an unknown error occurs */
 } rxsignal;
 
@@ -258,9 +305,10 @@ typedef void (*rxpa_func_removeattr)(rxpa_attribute_value attributeValue, rxinte
 /* Swap the nth child attribute with the mth child attribute */
 typedef void (*rxpa_func_swapattrs)(rxpa_attribute_value attributeValue, rxinteger index1, rxinteger index2);
 
-// Exit Functions
-typedef void (*say_exit_func)(char* message);
-typedef void (*rxpa_set_say_exit)(say_exit_func sayExitFunc); /* Set Say exit function */
+// Exit Functions. SAY callbacks receive the exact span, including SAY's LF.
+// The former terminated-text callback ABI is no longer supported.
+typedef void (*say_exit_bytes_func)(const char* message, size_t length);
+typedef void (*rxpa_set_say_exit_bytes)(say_exit_bytes_func sayExitFunc); /* Set Say exit function */
 typedef void (*rxpa_reset_say_exit)(); /* Set Say exit function */
 
 // The initialization context struct
@@ -292,7 +340,7 @@ struct RXPA_INITCTX_TAG {
     rxpa_func_removeattr removeattr;
     rxpa_func_swapattrs swapattrs;
     // Exit Function Management
-    rxpa_set_say_exit setsayexit;
+    rxpa_set_say_exit_bytes setsayexit_bytes;
     rxpa_reset_say_exit resetsayexit;
     /* Appended so existing initializer-field offsets remain stable. */
     rxpa_func_isinitialized isinitialized;
@@ -323,8 +371,13 @@ struct RXPA_INITCTX_TAG {
 // Global context variable declaration
 static rxpa_initctx _rxpa_initctx;
 static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
-// Macro is used to register a procedure - dynamic linkage
+// A host-compiled DECL_ONLY table captures signatures without referring to
+// the provider's runtime functions, which may only exist on the target.
+#ifdef DECL_ONLY
+#define ADDPROC(func, name, option, type, args) _rxpa_context->addfunc(0,(name),(option),(type),(args))
+#else
 #define ADDPROC(func, name, option, type, args) _rxpa_context->addfunc((func),(name),(option),(type),(args))
+#endif
 #define ADDCLASS(name) _rxpa_context->addclass((name),"b",".unknown")
 #define ADDCLASSX(name, option, type) _rxpa_context->addclass((name),(option),(type))
 #define ADDINTERFACE(name) _rxpa_context->addinterface((name),"b",".unknown")
@@ -378,7 +431,7 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
 #define REMOVEATTR(attr, index) _rxpa_context->removeattr((attr),(index))
 #define SWAPATTRS(attr, index1, index2) _rxpa_context->swapattrs((attr),(index1),(index2))
 #define SWAPARRAY(attr, index1, index2) _rxpa_context->swapattrs((attr),(index1),(index2))
-#define SET_SAY_EXIT(func) _rxpa_context->setsayexit((func))
+#define SET_SAY_EXIT_BYTES(func) _rxpa_context->setsayexit_bytes((func))
 #define RESET_SAY_EXIT() _rxpa_context->resetsayexit()
 
 // The plugin is being built as a DLL
@@ -402,6 +455,7 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
     RXPA_EXTERN_C EXPORT void f(rxpa_initctxptr context); \
     RXPA_EXTERN_C EXPORT void f(rxpa_initctxptr context) { memcpy(&_rxpa_initctx, context, sizeof(_rxpa_initctx));
 #define RXPA_PLUGIN_MANIFEST_NAME(plugin_id) EXPAND_AND_CONCATENATE(plugin_id, _manifest_v1)
+#ifndef DECL_ONLY
 #define RXPA_PLUGIN_PROCESS_REENTRANT \
     static const rxpa_plugin_manifest_v1 RXPA_PLUGIN_MANIFEST_NAME(PLUGIN_ID) = { \
         sizeof(rxpa_plugin_manifest_v1), RXPA_PLUGIN_MANIFEST_ABI_V1, \
@@ -436,7 +490,17 @@ static rxpa_initctxptr _rxpa_context = &_rxpa_initctx;
     RXPA_EXTERN_C EXPORT const rxpa_plugin_manifest_v2 *_rxpa_query_v2(void) { \
         return &RXPA_PLUGIN_MANIFEST_V2_NAME(PLUGIN_ID); \
     }
+#else
+#define RXPA_PLUGIN_PROCESS_REENTRANT
+#define RXPA_PLUGIN_PROCEDURE_CAPABILITIES(query_function)
+#define RXPA_PLUGIN_SESSION_AWARE(create_function, destroy_function, enter_function, leave_function, query_function)
+#define RXPA_PLUGIN_SESSION_WITH_HOST(create_function, destroy_function, enter_function, leave_function, query_function, host_create_function)
+#endif
+#ifdef RXPA_CONTRACT_TABLE
+#define LOADFUNCS INITIALIZER(rxpa_contract_table_init)
+#else
 #define LOADFUNCS INITIALIZER(_initfuncs)
+#endif
 #if defined(_MSC_VER)
 #pragma section(".CRT$XTU",read)
 #define RXPA_C_FINALIZER2_(f,p) \
@@ -552,7 +616,7 @@ void rxpa_removeattr(rxpa_attribute_value attributeValue, rxinteger index); /* R
 void rxpa_swapattrs(rxpa_attribute_value attributeValue, rxinteger index1, rxinteger index2); /* Swap the nth child attribute with the mth child attribute */
 
 // Exit Functions
-void rxpa_setsayexit(say_exit_func sayExitFunc); /* Set Say exit function */
+void rxpa_setsayexit_bytes(say_exit_bytes_func sayExitFunc); /* Set Say exit function */
 void rxpa_resetsayexit(); /* Set Say exit function */
 #ifdef __cplusplus
 }
@@ -641,7 +705,7 @@ void rxpa_resetsayexit(); /* Set Say exit function */
 #define INSERTATTR(attr, index) rxpa_insertattr((attr),(index))
 #define REMOVEATTR(attr, index) rxpa_removeattr((attr),(index))
 #define SWAPATTRS(attr, index1, index2) rxpa_swapattrs((attr),(index1),(index2))
-#define SET_SAY_EXIT(func) rxpa_setsayexit((func))
+#define SET_SAY_EXIT_BYTES(func) rxpa_setsayexit_bytes((func))
 #define RESET_SAY_EXIT() rxpa_resetsayexit()
 #define RETURNSTR(value) rxpa_setstring(RETURN,(value))
 #define RETURNSTRX(value) {rxpa_setstring(RETURN,(value));PROCRETURN}

@@ -1,0 +1,53 @@
+model 2 referral-strategy
+// Fictional observations and evidence used to discuss the proposal.
+type observation meta=node desc="A reported finding about the current service"
+type hypothesis meta=node desc="A possible explanation to test"
+type evidence meta=node desc="A result claimed to bear on an explanation"
+type intervention meta=node desc="A possible change to the service"
+type outcome meta=node desc="An intended result of a possible change"
+type measure meta=node desc="A proposed way to observe an outcome"
+type suggests meta=relationship from-types=observation to-types=hypothesis
+type supports meta=relationship from-types=evidence to-types=hypothesis
+type contradicts meta=relationship from-types=evidence to-types=hypothesis
+type addresses meta=relationship from-types=intervention to-types=hypothesis
+type delivers meta=relationship from-types=intervention to-types=outcome
+type tracks meta=relationship from-types=measure to-types=outcome
+
+observation status-observation label="Patients phone the clinic for an update."
+observation status-repeat-observation label="Some callers ask whether their referral arrived."
+hypothesis status-hypothesis label="Patients who cannot see receipt sometimes call to check it."
+evidence status-evidence label="In a fictional call sample, several patients said they called to confirm receipt."
+observation status-reassurance label="Some patients who knew their status still wanted reassurance."
+intervention status-action label="Show progress online"
+outcome status-outcome label="Patients could check progress online."
+measure status-measure label="Weekly receipt and progress enquiries per 100 referrals"
+suggests status-suggests from=status-observation to=status-hypothesis
+suggests status-repeat-suggests from=status-repeat-observation to=status-hypothesis
+supports status-supports from=status-evidence to=status-hypothesis
+addresses status-addresses from=status-action to=status-hypothesis
+delivers status-delivers from=status-action to=status-outcome
+tracks status-tracks from=status-measure to=status-outcome
+
+observation missing-observation label="The booking team asks the clinic for missing details."
+hypothesis missing-hypothesis label="Clinics are unsure which details the booking team needs."
+evidence missing-evidence label="In a fictional form walkthrough, staff disagreed about which fields were required."
+intervention missing-action label="Flag gaps before referrers send the form"
+outcome missing-outcome label="The clinic would see which details to add before sending a referral."
+measure missing-measure label="Referrals returned for missing details per 100 referrals"
+suggests missing-suggests from=missing-observation to=missing-hypothesis
+supports missing-supports from=missing-evidence to=missing-hypothesis
+addresses missing-addresses from=missing-action to=missing-hypothesis
+delivers missing-delivers from=missing-action to=missing-outcome
+tracks missing-tracks from=missing-measure to=missing-outcome
+
+observation contact-observation label="Staff phone patients to offer an appointment."
+hypothesis contact-hypothesis label="Missed calls can delay an appointment offer."
+evidence contact-evidence label="A fictional call log records repeat attempts before some offers."
+intervention contact-action label="Test online booking at one specialist clinic"
+outcome contact-outcome label="Patients could choose a time online or ask staff to book by phone."
+measure contact-measure label="Time to book and booking completion by channel"
+suggests contact-suggests from=contact-observation to=contact-hypothesis
+supports contact-supports from=contact-evidence to=contact-hypothesis
+addresses contact-addresses from=contact-action to=contact-hypothesis
+delivers contact-delivers from=contact-action to=contact-outcome
+tracks contact-tracks from=contact-measure to=contact-outcome

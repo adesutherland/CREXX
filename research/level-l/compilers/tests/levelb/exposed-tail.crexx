@@ -1,0 +1,21 @@
+options levelb
+namespace aliases
+main: procedure = .int
+  x = 11
+  y = 20
+  call edit 2,x,y
+  say x
+  say y
+  call edit 2,x,x
+  say x
+  say y
+  return 0
+edit: procedure = .void
+  arg which = .int, expose ... = .int
+  arg[1] = arg[1] + 1
+  call bump arg[which]
+  return
+bump: procedure = .void
+  arg expose target = .int
+  target = target + 7
+  return

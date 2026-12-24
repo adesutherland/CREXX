@@ -1,0 +1,164 @@
+/* Independent default/check witness for receiver_argument_modes.crexx.
+ * Both receiver arguments select live storage. Replacing their shared target
+ * must immediately affect the receiver, and indexed selection runs once.
+ * The signal action repairs the same exposed-formal receiver through an ordinary
+ * wrapper before continuing after its initialization check. The omitted getter
+ * default observes the repair count only after that check and its returning
+ * handler. The ordinary getter loop borrows an array-owning value;
+ * it adds only status 3 four times, without copying the owner in that loop.
+ * This hand target covers the small defaults; the source's optional bench mode
+ * supplies parameterized cost comparisons through real source/method calls. */
+.meta "receiver_argument_modes.hand_box"="b" ".unknown" .class
+.meta "receiver_argument_modes.hand_box.value"="b" ".int" .attr 1
+.meta "receiver_argument_modes.hand_owner"="b" ".unknown" .class
+.meta "receiver_argument_modes.hand_owner.padding"="b" ".int[*]" .attr 1
+.meta "receiver_argument_modes.hand_owner.code"="b" ".int" .attr 2
+.globals=4
+
+main() .locals=10
+  load g3,0
+  load r8,1
+  call1 r0,box(),r8
+  load r8,2
+  call3 r4,replace(),r0,r0,r8
+  load r9,"direct "
+  call2 r4,show(),r9,r4
+  call1 r4,get(),r0
+  load r9,"direct-kept "
+  call2 r4,show(),r9,r4
+
+  setattrs r1,2
+  linkattr1 r2,r1,1
+  load r8,3
+  call1 r2,box(),r8
+  unlink r2
+  linkattr1 r2,r1,2
+  load r8,4
+  call1 r2,box(),r8
+  unlink r2
+  load g2,0
+  call r5,next_index()
+  linkattr1 r2,r1,r5
+  linkattr1 r3,r1,2
+  load r8,5
+  call3 r4,replace(),r2,r3,r8
+  unlink r3
+  unlink r2
+  load r9,"indexed "
+  call2 r4,show(),r9,r4
+  linkattr1 r2,r1,2
+  call1 r4,get(),r2
+  unlink r2
+  load r9,"indexed-kept "
+  call2 r4,show(),r9,r4
+  linkattr1 r2,r1,1
+  call1 r4,get(),r2
+  unlink r2
+  load r9,"other "
+  call2 r4,show(),r9,r4
+  load r9,"selected "
+  call2 r4,show(),r9,g2
+
+  setobjuninit g0,"receiver_argument_modes.hand_box"
+  load g1,0
+  sigcalla repair(),"OBJECT_NOT_INITIALIZED"
+  call1 r4,read_repaired(),g0
+  sighalt "OBJECT_NOT_INITIALIZED"
+  load r9,"signal "
+  call2 r4,show(),r9,r4
+  load r9,"repairs "
+  call2 r4,show(),r9,g1
+
+  load r8,8
+  call1 r6,owner(),r8
+  load r8,4
+  call2 r4,hot_loop(),r6,r8
+  load r9,"checksum "
+  call2 r4,show(),r9,r4
+  load r9,"loops "
+  call2 r4,show(),r9,g3
+  ret 0
+
+box() .locals=2
+  setattrs r0,2
+  setobjtype r0,"receiver_argument_modes.hand_box"
+  linkattr1 r1,r0,1
+  icopy r1,a1
+  unlink r1
+  ret r0
+
+replace() .locals=2
+  assertinitialized a1
+  call1 a2,box(),a3
+  linkattr1 r0,a1,1
+  icopy r1,r0
+  unlink r0
+  ret r1
+
+get() .locals=3
+  assertinitialized a1
+  /* All authored calls omit stamp. Validate before reading its default. */
+  icopy r2,g1
+  bne get_stamp_mismatch,r2,g1
+  linkattr1 r0,a1,1
+  icopy r1,r0
+  unlink r0
+  ret r1
+get_stamp_mismatch:
+  ret -1
+
+next_index() .locals=0
+  inc g2
+  ret 2
+
+read_repaired() .locals=1
+  call1 r0,get(),a1
+  ret r0
+
+repair() .locals=1
+  load r0,9
+  call1 g0,box(),r0
+  inc g1
+  /* Published SIGCALLA transport for .signalaction.skip(). */
+  ret "__rxsignal_skip"
+
+owner() .locals=3
+  setattrs r0,3
+  setobjtype r0,"receiver_argument_modes.hand_owner"
+  linkattr1 r1,r0,1
+  setattrs r1,a1
+  linkattr1 r2,r1,a1
+  icopy r2,a1
+  unlink r2
+  unlink r1
+  linkattr1 r1,r0,2
+  load r1,3
+  unlink r1
+  ret r0
+
+hot_loop() .locals=3
+  inc g3
+  load r0,0
+  load r1,1
+hot_next:
+  bgt hot_done,r1,a2
+  call1 r2,status(),a1
+  iadd r0,r0,r2
+  inc r1
+  br hot_next
+hot_done:
+  ret r0
+
+status() .locals=2
+  assertinitialized a1
+  linkattr1 r0,a1,2
+  icopy r1,r0
+  unlink r0
+  ret r1
+
+show() .locals=1
+  icopy r0,a2
+  itos r0
+  concat r0,a1,r0
+  say r0
+  ret

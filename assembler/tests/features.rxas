@@ -1,0 +1,40 @@
+/* Static RXBIN 008 records /* nested */ and operand boundaries */
+* A directive-shaped comment .globals=99
+.GloBals=2
+G1 .Expose=demo.total
+.meta "demo.box"="b" ".unknown" .class
+.meta "demo.box.value"="b" ".int" .attr 1
+.meta "demo.shape"="b" ".unknown" .interface
+.meta "demo.box"="demo.shape" .implements
+.meta "demo.shape"="method final" "read" ".int" "" .member
+.const §bytes binary 0X0080FF
+.const §message string "§quoted \"text\""
+.task "demo.answer" procedure
+main() .Locals=4 .expose=demo.answer
+  .meta "demo.answer"="b" ".int" main() ""
+  .meta "demo.answer"=".inline" 0x5258493100FF0180
+  .meta "demo.temp"="b" ".int" R0
+  .meta "demo.constant"="b" ".string" "§"
+  .line 2,"source.crexx"
+  .srcstep 1 1 17 "location" 1 1 2 "example"
+  .traceevent "V" 6 "R" "I" "r" 0 1 1 0 "example" ""
+  LOAD R0,-9223372036854775808
+  load r1,9223372036854775807
+  load r1,+Inf
+  load r1,-inf
+  load r1,nan
+  load r1,NaN(fff8000000001234)
+  load r1,-.25e+2
+  load r1,12.34d
+  load r2,§message
+  blen r3,§bytes
+  .jtable words linear
+  br r1tail
+nan: .jcase words "§"
+  ret 42
+r1tail:
+  jumps r2,words
+  .meta "demo.temp"
+  ret 0
+r0() .expose=other.fn
+  .meta "other.fn"="b" ".int" r0() ""

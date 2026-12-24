@@ -52,7 +52,7 @@ arrayinsert: procedure = .int
   if count = 0 then return hi
 
   if from > hi + 1 then from = hi + 1
-  assembler INSATTRS1 array,from,count
+  assembler ATTRINS array,from,count
 
   i = from
   do count

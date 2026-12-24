@@ -30,7 +30,7 @@ lines and `CHARIN` counts codepoints. Text output writes the string's UTF-8
 encoding. Arbitrary file or protocol bytes belong in `.binary` and byte-oriented
 I/O APIs rather than being smuggled through `.string`.
 
-The VM whitespace table and the Level C UTF8 profile are pinned to the same
+The VM whitespace table and the Level C Unicode text route are pinned to the same
 Unicode version. U+180E is not whitespace in that version.
 
 ## Level G
@@ -101,29 +101,26 @@ guide.
 
 ## Level C
 
-Classic compatibility selects a character profile through the
-`RexxBifCallContext` configuration object. The profile is call/runtime state;
-it is not selected by flags on an individual `RexxValue`.
+The approved 2026-10-09 contract uses Unicode scalar strings. LENGTH,
+substring/search, PARSE positions and table TRANSLATE count codepoints.
+Unicode White_Space plus configured additions remains the word-blank default.
+Values and comparisons preserve exact text without implicit normalization.
+Symbols use Unicode letters and simple non-expanding case mappings; full case
+mapping, folding, normalization and grapheme operations are explicit BIFs.
 
-Two profiles are defined:
+Byte `XX` maps exactly to U+00XX for all 256 values, including NUL. Each is one
+character irrespective of internal UTF-8 storage size. C2X('é') is E9;
+C2X('漢') raises Classic SYNTAX 23.1. X2C('C3A9') is two ordinal characters.
+SAY writes them as text; raw CHAROUT writes the two original bytes.
 
-| Profile | Meaning |
-| --- | --- |
-| `BYTE` | Default Classic compatibility profile. Character units are exact bytes. Arbitrary binary values remain valid inputs, PAD means one byte, positions are byte positions, and the configured range is `00` through `FF`. |
-| `UTF8` | Opt-in text profile. Inputs used as text must be valid UTF-8; character positions are Unicode codepoints, PAD means one codepoint, and default blanks use Unicode 17.0.0 `White_Space`. |
+Named streams default to raw ordinals. Default console streams retain UTF-8.
+STREAM OPEN ENCODING selects external codepages explicitly; CP1252 byte 80
+maps to Euro even though it is above U+00FF. ENCODE returns byte ordinals and
+DECODE consumes them. Source remains UTF-8. No codec adds a BOM or NFC.
 
-Both profiles can add configured blank characters. BYTE additions are bytes;
-UTF8 additions are codepoints. With no additions, the UTF8 word scanner uses
-the VM fast path.
-
-`RexxValue` text/binary flags only describe which representations are current
-and whether held bytes are valid UTF-8. They never change the active profile.
-There is no implicit fallback from UTF8 to BYTE and no implicit normalization.
-
-The direct Level C conversion BIFs preserve exact encoded bytes. C2X and C2D
-read those bytes; X2C and D2C produce them. In the UTF8 profile, a produced
-value is marked as text only when its exact bytes are canonical valid UTF-8;
-otherwise it remains binary-authoritative. BYTE XRANGE provides the inclusive,
-wrapping 256-byte configured range. UTF8 XRANGE is intentionally unavailable
-because it is not a Unicode range API; Level B `sequence` is the non-wrapping
-Unicode-codepoint operation.
+See the [complete Classic contract](../../../compiler/docs/levelc_unicode_and_streams.md)
+for the 23 Unicode BIFs, eight stream BIFs, commands, positions, line endings,
+strict/replacement policy and whole-file conversion cost. The authoritative
+LC-UNICODE worklist retains qualification; this does not claim complete Classic
+or Release 1 conformance. RexxValue's binary caches remain available to direct
+B/G clients and RexxScript without changing their existing policy.

@@ -1,5 +1,13 @@
 # Understanding the cREXX UI framework and contract v0
 
+The v0 forms, message and session contract described here remains available.
+The additive version 1 scene, normalized pointer and precise host-operation
+surface is documented in [`../README.md`](../README.md#additive-scene-and-host-support-contract)
+and [`../PLAN.md`](../PLAN.md). It does not reinterpret the v0 catalogue.
+The catalogue has two additive input events for adopted hosts:
+`ui.view.refused` carries a typed operation refusal, and `ui.scene.resync`
+requests a full authoritative snapshot after a revision error.
+
 The cREXX UI framework lets you write an application's behaviour in Level G and
 present it through different user interfaces. You describe the information to
 show, the actions a user can take, and how those actions change application
@@ -7,11 +15,13 @@ state. A **driver** connects those descriptions to a particular interface, such
 as a terminal or a GTK window.
 
 The working example is Text Inspector: the same feature opens a text file,
-counts its contents and displays the results through three drivers—line-oriented
-terminal, ANSI full-screen terminal and GTK. This is an experimental framework
-with a small reference implementation. Browser and mobile requirements inform
-the design, but those drivers do not exist yet. The current views support a
-small set of controls; the framework is not yet a complete widget toolkit.
+counts its contents and displays the results through the line-oriented
+terminal, ANSI full-screen terminal and GTK v0 drivers. The additive browser
+host runs that feature through local WebAssembly and hosted native routes; see
+the [browser guide](../../../web/ui/README.md) for its current support profile.
+This is an experimental framework with a small reference implementation. The
+current views support a small set of controls; the framework is not yet a
+complete widget toolkit.
 
 The **contract** is the agreement that lets application code and drivers work
 together. It defines the messages they exchange, who handles each message, how
@@ -255,9 +265,10 @@ such as text, node IDs, command IDs and logical placement. It does not contain
 live GTK widgets, terminal handles or callbacks. The driver may use successive
 descriptions to update an existing display or rebuild it.
 
-The current `uiview_impl` is a flat logical grid. Its node kinds are `label`,
-`line`, `button` and `input`; the editable `input` is used by ANSI dialogs and
-is not supported by every driver. Placement uses `root` to start the layout,
+The current `uiview_impl` is a flat logical grid. Its node kinds include
+`label`, `statusbar`, `line`, `button`, `input`, `checkbox`, `progress`, `choice`,
+`combo` and `integer`; not every driver supports every kind. Placement uses
+`root` to start the layout,
 then `below` or `right` relative to an earlier node's stable ID. These resolve
 to logical rows and columns, which each driver presents in its own way.
 
@@ -620,3 +631,7 @@ asynchronous file I/O, accessibility implementation, and browser/mobile hosts
 remain subsequent work. Use the existing application and contract as a starting
 point for those extensions, with explicit view semantics, host support and
 conformance tests for each addition.
+
+The [UI expansion plan](../PLAN.md) specifies the proposed browser Wasm and 2D
+scene work, including the dynamic-view and generated-controller ownership gates.
+Its planned pointer/viewport vocabulary does not yet constitute a graphics API.

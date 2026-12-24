@@ -8,8 +8,10 @@
 #include "rxvmchannel_internal.h"
 
 #include "rxvmchannel_byte.h"
+#ifndef CREXX_VM_NO_PROCESS_SPAWN
 #include "rxvmchannel_child.h"
 #include "rxvmchannel_process.h"
+#endif
 #include "rxvmexecutor.h"
 #include "rxvmintp.h"
 #include "rxvmprogram.h"
@@ -1589,8 +1591,10 @@ static rxvm_channel_runtime *channel_runtime_for(rxvm_runtime *runtime) {
     rxvm_channel_runtime *candidate;
     rxvm_channel_provider_descriptor local_descriptor;
     rxvm_channel_provider_descriptor byte_descriptor;
+#ifndef CREXX_VM_NO_PROCESS_SPAWN
     rxvm_channel_provider_descriptor child_descriptor;
     rxvm_channel_provider_descriptor process_descriptor;
+#endif
 
     state = (rxvm_channel_runtime *)rxvm_runtime_channel_state(runtime);
     if (state) return state;
@@ -1632,6 +1636,7 @@ static rxvm_channel_runtime *channel_runtime_for(rxvm_runtime *runtime) {
         channel_runtime_destroy(candidate);
         return 0;
     }
+#ifndef CREXX_VM_NO_PROCESS_SPAWN
     rxvm_channel_process_provider_descriptor(&process_descriptor);
     if (channel_provider_register_in_state(
             candidate, &process_descriptor, 1) !=
@@ -1639,6 +1644,7 @@ static rxvm_channel_runtime *channel_runtime_for(rxvm_runtime *runtime) {
         channel_runtime_destroy(candidate);
         return 0;
     }
+#endif
     rxvm_channel_byte_provider_descriptor(
             candidate->byte_registry, &byte_descriptor);
     if (channel_provider_register_in_state(
@@ -1647,6 +1653,7 @@ static rxvm_channel_runtime *channel_runtime_for(rxvm_runtime *runtime) {
         channel_runtime_destroy(candidate);
         return 0;
     }
+#ifndef CREXX_VM_NO_PROCESS_SPAWN
     rxvm_channel_child_provider_descriptor(
             candidate->byte_registry, &child_descriptor);
     if (channel_provider_register_in_state(
@@ -1655,6 +1662,7 @@ static rxvm_channel_runtime *channel_runtime_for(rxvm_runtime *runtime) {
         channel_runtime_destroy(candidate);
         return 0;
     }
+#endif
     if (rxvm_runtime_install_channel_state(
             runtime, candidate, channel_runtime_destroy)) return candidate;
     channel_runtime_destroy(candidate);
@@ -2160,8 +2168,9 @@ static rxvm_channel_status channel_local_open(
         free(shared);
         return RXVM_CHANNEL_RESOURCE_EXHAUSTED;
     }
-    shared->executor = rxvm_executor_create_attached(
+    shared->executor = rxvm_executor_create_attached_with_output(
             context->worker.runtime, generation, context->provider_location,
+            context->active.output_writer, context->active.output_userdata,
             worker_count,
             admission_capacity, &executor_result);
     if (!shared->executor) {

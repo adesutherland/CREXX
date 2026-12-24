@@ -1,0 +1,6 @@
+diagram 2 graph
+view checkout-overview purpose="See where Checkout sends completed orders" audience="Service maintainers" question="Which store receives the event when Checkout finishes an order?"
+use "shop.model"
+show checkout
+show kafka
+summary order-events from=checkout to=kafka type=publishes label="Publishes order"

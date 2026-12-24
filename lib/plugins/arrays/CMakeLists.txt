@@ -11,6 +11,7 @@ include(${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake)
 # Deprecated legacy plugin. Prefer the standard rxfnsb array BIFs, which are
 # backed by VM bulk attribute instructions for insert/delete/move operations.
 add_dynamic_plugin_target(_arrays arrays.c)
+target_link_libraries(_arrays PRIVATE ${CREXX_MATH_LIBRARY})
 
 add_custom_target(arrays_test ALL)
 crexx_add_rexx_opt_matrix(
@@ -24,3 +25,5 @@ crexx_add_rexx_opt_matrix(
 )
 
 enable_testing()
+
+crexx_install_targets(_arrays)

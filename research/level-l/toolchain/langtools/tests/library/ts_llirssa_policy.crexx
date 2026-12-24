@@ -1,0 +1,81 @@
+/* cREXX License (MIT). Rule out stale persistent allowance warnings.
+ * Hand target: empty graph body, initial inventory 2048 work / 17472 bytes.
+ * Expected stderr (exact order, one row per metric per outer request):
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.work|threshold=2049|used=2049|count=2|width=1|observed=2051|basis=owner_allowance|action=continue
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.bytes|threshold=17473|used=17473|count=3|width=1|observed=17476|basis=owner_allowance|action=continue
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.work|threshold=2045|used=2056|count=7|width=1|observed=2063|basis=owner_allowance|action=continue
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.bytes|threshold=17469|used=17477|count=8|width=1|observed=17485|basis=owner_allowance|action=continue
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.work|threshold=2048|used=2048|count=1|width=1|observed=2049|basis=owner_allowance|action=continue
+ * LL_RESOURCE_WARNING|phase_metric=ir.persistent.bytes|threshold=17472|used=17472|count=2|width=1|observed=17474|basis=owner_allowance|action=continue
+ */
+options levelb
+import llir
+import llirgraph
+import llirssa
+import lllimits
+
+main: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('persistent reservation hand target')
+  fn = draft.function('hand',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','empty hand target verifies')
+
+  owner = .llirssa..persistent(reference index,'allowance.hand',2049,17473)
+  accepted = owner.reserve(1,1)
+  failures = failures + check(accepted & owner.usedwork() = 2049 & owner.usedbytes() = 17473,'equality is admitted without advice')
+  outer = lllimits..beginpolicy()
+  accepted = owner.reserve(2)
+  failures = failures + check(accepted & owner.usedwork() = 2051 & owner.usedbytes() = 17473,'initial work crossing charges only work')
+  inner = lllimits..beginpolicy()
+  accepted = owner.reserve(4,3)
+  failures = failures + check(accepted & owner.usedwork() = 2055 & owner.usedbytes() = 17476,'nested advisory first warns for bytes')
+  copy = owner
+  accepted = copy.reserve(5,6)
+  failures = failures + check(accepted & copy.usedwork() = 2060 & copy.usedbytes() = 17482 & owner.usedwork() = 2055 & owner.usedbytes() = 17476,'value copy shares advice and keeps independent debits')
+  call lllimits..endpolicy(inner)
+  strict = lllimits..beginpolicy(0)
+  copy = owner
+  accepted = copy.reserve(0,0)
+  failures = failures + check(accepted = 0 & copy.effortshortage() = 1 & copy.usedwork() = 2055 & copy.usedbytes() = 17476,'nested strict refusal uses the live mode even for zero work')
+  call lllimits..endpolicy(strict)
+  accepted = owner.reserve(1,1)
+  failures = failures + check(accepted & owner.usedwork() = 2056 & owner.usedbytes() = 17477,'restored advisory admits both debits')
+  call lllimits..endpolicy(outer)
+
+  copy = owner
+  accepted = copy.reserve(0,0)
+  failures = failures + check(accepted = 0 & copy.effortshortage() = 1,'outside policy remains strict after reuse')
+  outer = lllimits..beginpolicy()
+  tightened = owner.tighten(-11,-8)
+  accepted = owner.reserve(7,8)
+  failures = failures + check(tightened & accepted & owner.usedwork() = 2063 & owner.usedbytes() = 17485,'new outer request warns at the new owner limits')
+  call lllimits..endpolicy(outer)
+
+  outer = lllimits..beginpolicy()
+  maximum = 9223372036854775807
+  full = .llirssa..persistent(reference index,'allowance.full',maximum,17472)
+  accepted = full.reserve(maximum - 2048)
+  failures = failures + check(accepted & full.usedwork() = maximum,'signed maximum remains representable')
+  accepted = full.reserve(1,1)
+  failures = failures + check(accepted = 0 & full.effortshortage() = 0 & full.usedwork() = maximum & full.usedbytes() = 17472,'work overflow suppresses later bytes advice and changes neither counter')
+  hard = .llirssa..persistent(reference index,'allowance.badbytes',2048,17472)
+  accepted = hard.reserve(1,maximum)
+  failures = failures + check(accepted = 0 & hard.effortshortage() = 0 & hard.usedwork() = 2048 & hard.usedbytes() = 17472,'work advice precedes byte overflow without a partial debit')
+  negative = .llirssa..persistent(reference index,'allowance.badwork',2048,17472)
+  accepted = negative.reserve(-1,1)
+  failures = failures + check(accepted = 0 & negative.effortshortage() = 0 & negative.usedwork() = 2048 & negative.usedbytes() = 17472,'negative work suppresses later bytes advice')
+  byteowner = .llirssa..persistent(reference index,'allowance.byteowner',2048,17472)
+  accepted = byteowner.reserve(0,2)
+  failures = failures + check(accepted & byteowner.usedwork() = 2048 & byteowner.usedbytes() = 17474,'bytes-only advice retains its own exact count')
+  call lllimits..endpolicy(outer)
+  accepted = byteowner.reserve(0,0)
+  failures = failures + check(accepted = 0 & byteowner.effortshortage() = 2 & byteowner.usedwork() = 2048 & byteowner.usedbytes() = 17474,'bytes-only strict refusal retains its shortage')
+  say 'failures=' || failures
+  return failures
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1

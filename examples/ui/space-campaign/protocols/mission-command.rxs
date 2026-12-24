@@ -1,0 +1,20 @@
+/* Layer 3 Military Protocol: Decentralized Naval Mission Command */
+/* Pure RexxScript (.rxs) — emits typed protocol records without JSON. */
+
+say 'protocol id=mission-command title="Naval Mission Command" version=1';
+
+/* Command latitude & standing courier automation */
+say 'command delegation=mission_command courier_circuit=continuous_shuttle';
+
+/* Reporting triggers & routine consolidation cadence (12 ticks = 3 days) */
+say 'reporting routine_cadence_ticks=12 urgent_triggers="contact damage inability survey_done monitor_active arrival"';
+
+/* Default combat & hull-preservation thresholds (damage: 1=damaged, 2=disabled) */
+say 'thresholds reserve_ammo=1 combat_preserve_at=2 support_preserve_at=1 screen_priority=transport';
+
+/* Side-private role charters and signal format */
+say 'signal_format text="State unit, place, observed@tick, material change, local action taken, and any support required."';
+say 'charter role=hq text="Set campaign priorities across claims, allocate scarce escorts/rigs/fuel, name clear squadron objectives and courier rendezvous, and leave local tactical execution to commodores."';
+say 'charter role=staff text="Distinguish dated receipts from current estimates, flag overdue couriers and fuel bottlenecks, and draft complete squadron order sets without micromanaging individual hulls."';
+say 'charter role=commodore text="Achieve delivered HQ purpose with full local initiative. Assign distinct captain duties, maintain the rendezvous packet shuttle, forward urgent contact/survey news promptly, consolidate routine status every 12 ticks, and withdraw or shift rendezvous if outmatched."';
+say 'charter role=captain text="Execute your delivered duty with seamanship. Check route and endurance before jumping, screen assigned charges if armed, withdraw unarmed hulls when damaged, and pass carried packets at every lawful contact."';

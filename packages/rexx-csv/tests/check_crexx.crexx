@@ -1,0 +1,557 @@
+/*
+ * Run the shared oracle and cREXX ownership/limit tests with an explicit SDK
+ * (`packages/rexx-csv/tests/check_crexx.py`).
+ */
+options levelb
+namespace check_crexx expose inspect_shape run_check
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import build_crexx
+
+crexx_hex_lit: procedure = .string
+  arg val = .string
+  return "(('" || lower(bin2x(val as .binary)) || "'x as .binary) as .string)"
+
+emit_int_check: procedure
+  arg expose lines_out = .string[], label = .string, actual_expr = .string, exp_int = .int
+  call arrayappend lines_out, 'call check_int(' || crexx_hex_lit(label) || ', ' || actual_expr || ', ' || exp_int || ')'
+  return
+
+emit_str_check: procedure
+  arg expose lines_out = .string[], label = .string, actual_expr = .string, exp_str = .string
+  call arrayappend lines_out, 'call check_text(' || crexx_hex_lit(label) || ', ' || actual_expr || ', ' || crexx_hex_lit(exp_str) || ')'
+  return
+
+emit_table_checks: procedure
+  arg expose lines_out = .string[], expose doc = .rxjson..jsondocument, label = .string, obj_name = .string, rows_node = .int
+  row_nodes = .int[]
+  rcnt = 0
+  if rows_node > 0 then rcnt = doc.children(rows_node, row_nodes)
+  call emit_int_check lines_out, label || ' row count', obj_name || '.row_count()', rcnt
+  r = .int
+  c = .int
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  do r = 1 to rcnt
+    ccnt = doc.children(row_nodes[r], col_nodes)
+    call emit_int_check lines_out, label || ' row ' || r || ' width', obj_name || '.field_count(' || r || ')', ccnt
+    do c = 1 to ccnt
+      cell_val = ''
+      if doc.node_string(col_nodes[c], cell_val) <> 0 then cell_val = ''
+      call emit_str_check lines_out, label || ' (' || r || ',' || c || ')', obj_name || '.field(' || r || ',' || c || ')', cell_val
+    end
+  end
+  return
+
+generate_common_source: procedure = .string
+  arg expose doc = .rxjson..jsondocument, expose case_nodes = .int[]
+  lines_out = .string[]
+  call arrayappend lines_out, 'options levelb'
+  call arrayappend lines_out, 'import rxfnsb'
+  call arrayappend lines_out, 'import rexx_csv'
+  call arrayappend lines_out, 'values = .string[]'
+  call arrayappend lines_out, 'rows = .csvrow[]'
+  call arrayappend lines_out, 'empty = csvparse("")'
+  call arrayappend lines_out, 'emptyrows = empty.rows()'
+
+  i = .int
+  r = .int
+  c = .int
+  cnode = 0
+  ident = ''
+  op = ''
+  inp = ''
+  exp_node = 0
+  ok_flag = 0
+  obj_name = ''
+  rows_node = 0
+  row_nodes = .int[]
+  rcnt = 0
+  col_nodes = .int[]
+  ccnt = 0
+  cell_val = ''
+  exp_txt = ''
+  err_node = 0
+  err_code = ''
+  err_lim = ''
+  err_rec = 0
+  err_fld = 0
+  ignored = 0
+
+  do i = 1 to case_nodes[0]
+    cnode = case_nodes[i]
+    ident = ''
+    op = ''
+    ignored = doc.node_string(doc.member(cnode, 'id'), ident)
+    ignored = doc.node_string(doc.member(cnode, 'operation'), op)
+    exp_node = doc.member(cnode, 'expected')
+    ok_flag = 0
+    ignored = doc.node_boolean(doc.member(exp_node, 'ok'), ok_flag)
+
+    if op == 'parse' then do
+      inp = ''
+      ignored = doc.node_string(doc.member(cnode, 'input'), inp)
+      call arrayappend lines_out, 'parsed = csvparse(' || crexx_hex_lit(inp) || ')'
+      obj_name = 'parsed'
+    end
+    else do
+      call arrayappend lines_out, 'rows = emptyrows'
+      rows_node = doc.member(cnode, 'rows')
+      rcnt = doc.children(rows_node, row_nodes)
+      do r = 1 to rcnt
+        call arrayappend lines_out, 'call arraydrop values'
+        ccnt = doc.children(row_nodes[r], col_nodes)
+        do c = 1 to ccnt
+          cell_val = ''
+          ignored = doc.node_string(col_nodes[c], cell_val)
+          call arrayappend lines_out, 'values[' || c || '] = ' || crexx_hex_lit(cell_val)
+        end
+        call arrayappend lines_out, 'rows[' || r || '] = .csvrow(values)'
+      end
+      call arrayappend lines_out, 'written = csvwrite(rows)'
+      obj_name = 'written'
+    end
+
+    call emit_int_check lines_out, ident || ' status', obj_name || '.ok()', ok_flag
+    if ok_flag = 1 then do
+      call emit_str_check lines_out, ident || ' error_code', obj_name || '.error_code()', ''
+      call emit_str_check lines_out, ident || ' error_limit', obj_name || '.error_limit()', ''
+      call emit_str_check lines_out, ident || ' error', obj_name || '.error()', ''
+      call emit_int_check lines_out, ident || ' diagnostic record', obj_name || '.error_record()', 0
+      call emit_int_check lines_out, ident || ' diagnostic field', obj_name || '.error_field()', 0
+      if op == 'parse' then do
+        rows_node = doc.member(exp_node, 'rows')
+        call emit_table_checks lines_out, doc, ident, 'parsed', rows_node
+        call arrayappend lines_out, 'rows = parsed.rows()'
+        call arrayappend lines_out, 'written = .csvoutput(rows)'
+        call arrayappend lines_out, 'again = .csvdocument(written.text())'
+        call emit_int_check lines_out, ident || ' writer status', 'written.ok()', 1
+        call emit_int_check lines_out, ident || ' round trip status', 'again.ok()', 1
+        call emit_table_checks lines_out, doc, ident || ' round trip', 'again', rows_node
+      end
+      else do
+        exp_txt = ''
+        ignored = doc.node_string(doc.member(exp_node, 'text'), exp_txt)
+        call emit_str_check lines_out, ident || ' canonical bytes', 'written.text()', exp_txt
+        call arrayappend lines_out, 'again = csvparse(written.text())'
+        call emit_int_check lines_out, ident || ' round trip status', 'again.ok()', 1
+        call emit_table_checks lines_out, doc, ident || ' round trip', 'again', doc.member(cnode, 'rows')
+      end
+    end
+    else do
+      err_node = doc.member(exp_node, 'error')
+      err_code = ''; err_lim = ''; err_rec = 0; err_fld = 0
+      ignored = doc.node_string(doc.member(err_node, 'code'), err_code)
+      if doc.member(err_node, 'limit') > 0 then ignored = doc.node_string(doc.member(err_node, 'limit'), err_lim)
+      ignored = doc.node_int(doc.member(err_node, 'record'), err_rec)
+      ignored = doc.node_int(doc.member(err_node, 'field'), err_fld)
+      call emit_str_check lines_out, ident || ' code', obj_name || '.error_code()', err_code
+      call emit_str_check lines_out, ident || ' limit', obj_name || '.error_limit()', err_lim
+      call emit_int_check lines_out, ident || ' record', obj_name || '.error_record()', err_rec
+      call emit_int_check lines_out, ident || ' field', obj_name || '.error_field()', err_fld
+      call emit_int_check lines_out, ident || ' message', 'length(' || obj_name || '.error()) > 0', 1
+      if op == 'parse' then do
+        call emit_int_check lines_out, ident || ' atomic rows', 'parsed.row_count()', 0
+        call emit_int_check lines_out, ident || ' invalid count', 'parsed.field_count(1)', -1
+        call arrayappend lines_out, 'rows = parsed.rows()'
+        call emit_int_check lines_out, ident || ' atomic row array', 'rows[0]', 0
+      end
+      else do
+        call emit_str_check lines_out, ident || ' atomic output', 'written.text()', ''
+      end
+    end
+  end
+
+  call arrayappend lines_out, 'say "PASS: ' || case_nodes[0] || ' common fixtures and valid round trips"'
+  call arrayappend lines_out, 'exit 0'
+  call arrayappend lines_out, 'check_int: procedure = .void'
+  call arrayappend lines_out, '  arg label = .string, actual = .int, expected = .int'
+  call arrayappend lines_out, '  if actual \= expected then do'
+  call arrayappend lines_out, '    say "FAIL" label "expected" expected "got" actual'
+  call arrayappend lines_out, '    exit 1'
+  call arrayappend lines_out, '  end'
+  call arrayappend lines_out, '  return'
+  call arrayappend lines_out, 'check_text: procedure = .void'
+  call arrayappend lines_out, '  arg label = .string, actual = .string, expected = .string'
+  call arrayappend lines_out, '  if actual \== expected then do'
+  call arrayappend lines_out, '    say "FAIL" label "text bytes differ"'
+  call arrayappend lines_out, '    exit 1'
+  call arrayappend lines_out, '  end'
+  call arrayappend lines_out, '  return'
+  return build_crexx..chunked_join_lines(lines_out)
+
+extract_proc_block: procedure = .int
+  arg expose all_lines = .string[], proc_sig = .string, expose out_lines = .string[]
+  call arraydrop out_lines
+  found = 0
+  i = .int
+  ln = ''
+  st = ''
+  ch1 = ''
+  plen = length(proc_sig)
+  do i = 1 to all_lines[0]
+    ln = all_lines[i]
+    if found = 0 then do
+      if left(ln, plen + 1) == proc_sig || ' ' & pos('.locals=', ln) > 0 then found = 1
+    end
+    else do
+      ch1 = left(ln, 1)
+      if ln \== '' & ch1 \== ' ' & ch1 \== '09'x & pos('() .locals=', ln) > 0 then leave
+      st = strip(ln)
+      if left(st, 5) == '.meta' | left(st, 4) == '.src' | left(st, 6) == '.trace' then iterate
+      call arrayappend out_lines, ln
+    end
+  end
+  if found = 0 then return 1
+  return 0
+
+block_has_opcode: procedure = .int
+  arg expose blk = .string[], opcode = .string
+  i = .int
+  st = ''
+  do i = 1 to blk[0]
+    st = translate(strip(blk[i]), ' ', '09'x)
+    if word(st, 1) == opcode then return 1
+  end
+  return 0
+
+block_copies_to_a1: procedure = .int
+  arg expose blk = .string[]
+  i = .int
+  st = ''
+  rest = ''
+  cp = 0
+  rhs = ''
+  do i = 1 to blk[0]
+    st = translate(strip(blk[i]), ' ', '09'x)
+    if word(st, 1) == 'copy' then do
+      rest = strip(subword(st, 2))
+      cp = pos(',', rest)
+      if cp > 0 then do
+        rhs = word(strip(substr(rest, cp + 1)), 1)
+        if rhs == 'a1' then return 1
+      end
+    end
+  end
+  return 0
+
+inspect_shape: procedure = .int
+  arg rxas_path = .string, sdk_version = .string, csv_root = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..isfile(rxas_path) <> 1 then do
+    err_msg = 'Missing emitted RXAS: ' || rxas_path
+    return 1
+  end
+  txt = (readbinary(rxas_path)) as .string
+  all_lines = .string[]
+  call qa_common..split_lines txt, all_lines
+
+  parse_blk = .string[]
+  span_blk = .string[]
+  field_blk = .string[]
+  if extract_proc_block(all_lines, '_csv_parse()', parse_blk) <> 0 then do
+    err_msg = 'Missing _csv_parse() block in rexx_csv.rxas'
+    return 1
+  end
+  has_span_proc = (extract_proc_block(all_lines, '_csv_append_span()', span_blk) = 0)
+  if has_span_proc = 0 & sdk_version == 'crexx-1.0.0-beta.3' then do
+    err_msg = 'Missing _csv_append_span() block in rexx_csv.rxas'
+    return 1
+  end
+  if extract_proc_block(all_lines, '§rexx_csv.csvdocument.field()', field_blk) <> 0 then do
+    err_msg = 'Missing §rexx_csv.csvdocument.field() block in rexx_csv.rxas'
+    return 1
+  end
+
+  parse_joined = build_crexx..chunked_join_lines(parse_blk)
+  if pos('bgetu8', parse_joined) = 0 then do
+    err_msg = 'Missing bgetu8 in _csv_parse()'
+    return 1
+  end
+
+  slice_op = 'bslice'
+  fop1 = 'attrlink'
+  fop2 = 'minattrs'
+  if sdk_version == 'crexx-1.0.0-beta.3' then do
+    slice_op = 'bcopy'
+    fop1 = 'linkattr1'
+    fop2 = 'minlinkattr1'
+  end
+
+  span_joined = ''
+  if has_span_proc = 1 then do
+    span_joined = build_crexx..chunked_join_lines(span_blk)
+    if pos('_csv_append_span()', parse_joined) = 0 then do
+      err_msg = 'Missing _csv_append_span() call in _csv_parse()'
+      return 1
+    end
+    if block_has_opcode(span_blk, slice_op) <> 1 then do
+      err_msg = 'missing ' || slice_op || ' in _csv_append_span'
+      return 1
+    end
+    if pos('bappend a1,', span_joined) = 0 then do
+      err_msg = 'span must append to the exposed target'
+      return 1
+    end
+  end
+  else do
+    /* Current develop rxc inlines _csv_append_span() directly into _csv_parse(). */
+    if block_has_opcode(parse_blk, slice_op) <> 1 then do
+      err_msg = 'missing inlined ' || slice_op || ' in _csv_parse'
+      return 1
+    end
+  end
+  if block_has_opcode(field_blk, fop1) <> 1 then do
+    err_msg = 'missing ' || fop1 || ' in csvdocument.field'
+    return 1
+  end
+  if block_has_opcode(field_blk, fop2) <> 1 then do
+    err_msg = 'missing ' || fop2 || ' in csvdocument.field'
+    return 1
+  end
+  if block_copies_to_a1(field_blk) = 1 then do
+    err_msg = 'field access copied the table receiver'
+    return 1
+  end
+  parent_dir = qa_common..dir_name(rxas_path)
+  if (csv_root \== '' & pos(csv_root, txt) > 0) | (parent_dir \== '' & pos(parent_dir, txt) > 0) then do
+    err_msg = 'host path leaked into emitted source'
+    return 1
+  end
+  return 0
+
+run_checked_tool: procedure = .int
+  arg prog = .string, expose targs = .string[], work_dir = .string, label = .string, ,
+      expose out_text = .string, expose err_msg = .string
+  err_msg = ''
+  out_text = ''
+  sout = ''; serr = ''
+  run_rc = qa_common..run_tool_capture(prog, targs, sout, serr, work_dir)
+  combined = sout
+  if serr \== '' then do
+    if combined \== '' & right(combined, 1) \== '0a'x then combined = combined || '0a'x
+    combined = combined || serr
+  end
+  out_text = combined
+  ignored_w = 0
+  ignored_w = writebinary(qa_common..join_path(work_dir, 'command.log'), combined as .binary)
+  if run_rc <> 0 | pos('Warning', combined) > 0 | pos('FAIL', combined) > 0 then do
+    err_msg = label || ': exit ' || run_rc || '0a'x || left(combined, 3500)
+    return 1
+  end
+  return 0
+
+run_check: procedure = .int
+  arg bin_dir_in = .string, expose modes = .string[], expose vms = .string[], inspect_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if bin_dir_in == '' | rxfs..isdir(bin_dir_in) <> 1 then do
+    err_msg = 'Missing cREXX SDK bin directory: ' || bin_dir_in
+    return 1
+  end
+  bin_dir = qa_common..physical_dir_path(bin_dir_in)
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+
+  csv_root = build_crexx..csv_root_dir()
+  doc = .rxjson..jsondocument('{}')
+  case_nodes = .int[]
+  if build_crexx..load_csv_cases(csv_root, doc, case_nodes, err_msg) <> 0 then return 1
+  common_src = generate_common_source(doc, case_nodes)
+
+  tmp_parent = ''
+  tp = ''
+  ignored_mk = 0
+  ignored_cp = 0
+  if inspect_dir \== '' then do
+    if rxfs..isdir(inspect_dir) <> 1 then do
+      err_msg = 'Missing --inspect-dir directory: ' || inspect_dir
+      return 1
+    end
+    tmp_parent = qa_common..physical_dir_path(inspect_dir)
+  end
+  else do
+    tp = strip(getenv('RUNNER_TEMP'))
+    if tp == '' then tp = strip(getenv('TMPDIR'))
+    if tp == '' then tp = strip(getenv('TEMP'))
+    if tp == '' then tp = strip(getenv('TMP'))
+    if tp == '' then do
+      if rxfs..windows() = 1 then tp = 'C:\Temp'
+      else tp = '/tmp'
+    end
+    ignored_mk = qa_common..mkdir_p(tp)
+    tmp_parent = qa_common..physical_dir_path(tp)
+  end
+
+  work_dir = qa_common..join_path(tmp_parent, 'rexx-csv checks ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  ignored_rm = 0
+  vargs = .string[]
+  vargs[1] = '-v'
+  sdk_version = ''
+  if run_checked_tool(qa_common..join_path(bin_dir, 'rxc' || ext), vargs, work_dir, 'version', sdk_version, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  sdk_version = strip(translate(sdk_version, '', '0d0a'x))
+  say sdk_version
+
+  mods = .string[]
+  mods[1] = 'rexx_csv'
+  mods[2] = 'common'
+  mods[3] = 'contracts'
+  mods[4] = 'crexx_demo'
+
+  m_idx = .int
+  mod_idx = .int
+  v_idx = .int
+  mode = ''
+  mdir = ''
+  mod_nm = ''
+  cargs = .string[]
+  out_txt = ''
+  insp_target = ''
+  sdk_parent_nm = qa_common..base_name(qa_common..dir_name(bin_dir))
+
+  do m_idx = 1 to modes[0]
+    mode = modes[m_idx]
+    mdir = qa_common..join_path(work_dir, mode)
+    if qa_common..mkdir_p(mdir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Cannot create mode directory ' || mdir
+      return 1
+    end
+    if rxfs..copy(qa_common..join_path(csv_root, 'crexx/rexx_csv.crexx'), qa_common..join_path(mdir, 'rexx_csv.crexx')) <> 0 | ,
+       writebinary(qa_common..join_path(mdir, 'common.crexx'), common_src as .binary) < 0 | ,
+       rxfs..copy(qa_common..join_path(csv_root, 'crexx/tests/contracts.crexx'), qa_common..join_path(mdir, 'contracts.crexx')) <> 0 | ,
+       rxfs..copy(qa_common..join_path(csv_root, 'examples/crexx_demo.crexx'), qa_common..join_path(mdir, 'crexx_demo.crexx')) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed staging cREXX CSV sources into ' || mdir
+      return 1
+    end
+
+    do mod_idx = 1 to mods[0]
+      mod_nm = mods[mod_idx]
+      call arraydrop cargs
+      if mode == 'noopt' then call arrayappend cargs, '-n'
+      call arrayappend cargs, '-i'
+      call arrayappend cargs, mdir
+      call arrayappend cargs, '-o'
+      call arrayappend cargs, mod_nm
+      call arrayappend cargs, mod_nm || '.crexx'
+      if run_checked_tool(qa_common..join_path(bin_dir, 'rxc' || ext), cargs, mdir, mode || ' compile ' || mod_nm, out_txt, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        return 1
+      end
+      if mod_nm == 'rexx_csv' & mode == 'opt' then do
+        if inspect_shape(qa_common..join_path(mdir, 'rexx_csv.rxas'), sdk_version, csv_root, err_msg) <> 0 then do
+          ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+          return 1
+        end
+      end
+
+      call arraydrop cargs
+      if mode == 'noopt' then call arrayappend cargs, '-n'
+      call arrayappend cargs, mod_nm
+      if run_checked_tool(qa_common..join_path(bin_dir, 'rxas' || ext), cargs, mdir, mode || ' assemble ' || mod_nm, out_txt, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        return 1
+      end
+
+      if mod_nm == 'rexx_csv' then iterate
+
+      call arraydrop cargs
+      cargs[1] = '-o'
+      cargs[2] = mod_nm || '-linked'
+      cargs[3] = mod_nm
+      cargs[4] = 'rexx_csv'
+      cargs[5] = qa_common..join_path(bin_dir, 'library.rxbin')
+      if run_checked_tool(qa_common..join_path(bin_dir, 'rxlink' || ext), cargs, mdir, mode || ' link ' || mod_nm, out_txt, err_msg) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        return 1
+      end
+
+      do v_idx = 1 to vms[0]
+        call arraydrop cargs
+        cargs[1] = '--no-autoload'
+        cargs[2] = mod_nm || '-linked.rxbin'
+        if run_checked_tool(qa_common..join_path(bin_dir, vms[v_idx] || ext), cargs, mdir, mode || '/' || vms[v_idx] || '/' || mod_nm, out_txt, err_msg) <> 0 then do
+          ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+          return 1
+        end
+        say mode || '/' || vms[v_idx] || ': ' || strip(translate(out_txt, ' ', '0d'x), 'B', '0a'x)
+      end
+    end
+
+    if inspect_dir \== '' then do
+      insp_target = qa_common..join_path(tmp_parent, 'inspect-' || sdk_parent_nm || '-' || mode)
+      if qa_common..mkdir_p(insp_target) = 0 then do
+        ignored_cp = qa_common..copy_file_overwrite(qa_common..join_path(mdir, 'rexx_csv.rxas'), qa_common..join_path(insp_target, 'rexx_csv.rxas'))
+        ignored_cp = qa_common..copy_file_overwrite(qa_common..join_path(mdir, 'crexx_demo.rxas'), qa_common..join_path(insp_target, 'crexx_demo.rxas'))
+      end
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  bin_arg = ''
+  inspect_arg = ''
+  modes = .string[]
+  vms = .string[]
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--bin' & i < argv[0] then do
+      bin_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--inspect-dir' & i < argv[0] then do
+      inspect_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--modes' then do
+      i = i + 1
+      do while i <= argv[0] & left(argv[i], 2) \== '--'
+        call arrayappend modes, argv[i]
+        i = i + 1
+      end
+    end
+    else if a == '--vms' then do
+      i = i + 1
+      do while i <= argv[0] & left(argv[i], 2) \== '--'
+        call arrayappend vms, argv[i]
+        i = i + 1
+      end
+    end
+    else do
+      call qa_common..write_stderr 'usage: check_crexx.crexx --bin <dir> [--modes opt noopt] [--vms rxtvm rxbvm] [--inspect-dir <dir>]'
+      return 1
+    end
+  end
+  if modes[0] = 0 then do
+    modes[1] = 'opt'
+    modes[2] = 'noopt'
+  end
+  if vms[0] = 0 then do
+    if rxfs..windows() = 1 then vms[1] = 'rxbvm'
+    else do
+      vms[1] = 'rxtvm'
+      vms[2] = 'rxbvm'
+    end
+  end
+  err = ''
+  if run_check(bin_arg, modes, vms, inspect_arg, err) <> 0 then do
+    call qa_common..write_stderr 'check_crexx: ' || err
+    return 1
+  end
+  return 0

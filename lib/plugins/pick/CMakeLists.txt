@@ -24,7 +24,7 @@ add_dynamic_plugin_target(_pick pick.c)
 target_link_libraries(_pick PRIVATE ${GTK3_LIBRARIES})
 
 # Build Test Rexx
-add_custom_command(
+crexx_add_tool_command(
         COMMAND $<TARGET_FILE:rxc>
         -i \"${CMAKE_BINARY_DIR}/bin\;${CMAKE_CURRENT_BINARY_DIR}\"
         -o pick_test \"${CMAKE_CURRENT_SOURCE_DIR}/pick_test\" &&

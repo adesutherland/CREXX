@@ -20,6 +20,23 @@ static void print_last_error(rxvml_context* ctx, const char* prefix) {
     fprintf(stderr, "%s: %s\n", prefix, err ? err : "unknown error");
 }
 
+/* Exercise an earlier module without a qualified environment type. Its
+ * nonzero status must be delivered unchanged to the embedding host. */
+static int legacy_registration(void) {
+    rxvml_context* ctx = rxvml_create(NULL, 0);
+    rxvml_value* obj = NULL;
+    int rc = -1;
+    if (!ctx) return -1;
+    if (rxvml_load_module_file(ctx, CREXX_TEST_LEGACY_REGISTRATION) > 0) {
+        obj = rxvml_value_new(ctx);
+        if (obj) rc = rxvml_address_register_environment(ctx, "CHECK", obj);
+    }
+    if (rc != 37) print_last_error(ctx, "Legacy ADDRESS registration failed");
+    if (obj) rxvml_value_free(obj);
+    rxvml_destroy(ctx);
+    return rc;
+}
+
 int main(void) {
     rxvml_context* ctx = NULL;
     rxvml_value* env_obj = NULL;
@@ -32,6 +49,7 @@ int main(void) {
     int set_rc = -1;
     int status = 1;
 
+    if (legacy_registration() != 37) return 1;
     ctx = rxvml_create(NULL, 0);
     if (!ctx) {
         fprintf(stderr, "Failed to create rxvml context\n");

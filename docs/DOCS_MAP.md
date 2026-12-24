@@ -24,18 +24,21 @@ code before editing user-facing docs.
 | --- | --- | --- | --- | --- |
 | `README.md` | GitHub front door | New visitors, contributors | What CREXX is, current baseline, build/run, links | Short and welcoming |
 | `docs/index.md` | GitHub Pages landing page | Users and contributors | Release documentation index | Clear and navigable |
-| `docs/release-1-plan.md` | Live Release 1 plan | Maintainers, contributors | Rebaselined beta cadence and release gates plus original scope tiers, dependencies, owners, and issue candidates | Planning-oriented and explicit |
+| `docs/QA.md` | Routine and hosted QA | Contributors and release maintainers | Local incremental checks, qualification stages and portable bundle admission | Keep checks with the affected owner |
+| `docs/qa-bootstrap.md` | Bootstrap and developer presets | Contributors | Local host tools, source generations and the [portable exporter](../scripts/portable_bundle.crexx) | Task-oriented guidance |
+| `docs/BUILDING-DOCS.md` | Documentation build guide | Maintainers and contributors | Source/generated classification, generation scripts, dependencies and verification limits | Procedural and explicit |
+| `docs/release-1-plan.md` | Live Release 1 plan | Maintainers, contributors | Rebaselined beta cadence and release gates with current scope tiers, dependencies, owners and acceptance criteria | Planning-oriented and explicit |
 | `docs/ROADMAP.md` | Consolidated project roadmap | Maintainers, contributors, interested users | Current portfolio order, below-cut queue, future direction, and explicit non-commitments | Directional and conservative |
 | `docs/releases` | Release notes | Users, packagers, contributors | Milestone summaries, release scope, signing status, known beta limitations | Concise and release-focused |
 | `docs/packaging` | Distribution operations | Maintainers, release engineers | Signing, notarization, packaging setup, GitHub secret setup | Procedural and security-conscious |
 | `docs/books/crexx_language_reference` | Language reference | CREXX programmers | Syntax, types, statements, classes, libraries | Formal, as-implemented |
 | `docs/books/crexx_programming_guide` | Practical guide | Users and integrators | Build, run, tools, host integration, plugins | Practical and task-oriented |
 | `docs/books/crexx_vm_spec` | VM and bytecode reference | Implementers | VM model, instruction set, platform notes | Precise and technical |
-| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | Instruction prose skeletons and inventory intended to feed generated docs later | Reader-focused and structured |
-| `concurrency` | Concurrency control plane | Maintainers and contributors | Live task/channel/provider worklist, accepted decisions and dated development history | Status-oriented and explicit |
+| `docs/reference/rxas` | Human RXAS reference source | RXAS authors, VM/toolchain implementers | 1-to-1 human `RXAS 1.0` instruction and syntax reference (333 mnemonics, 527 forms) | Reader-focused and structured |
+| `concurrency` | Concurrency control plane | Maintainers and contributors | Live task/channel/provider worklist, accepted decisions and current qualification summaries | Status-oriented and explicit |
 | `rexxscript/doc` | RexxScript product docs | Users, integrators, RexxScript developers | User guide, developer guide, runtime/product source of truth | Product-owned and current |
 | `docs/ai-context` | Current implementation context | Agents and maintainers | Architecture facts, debugging, Level B authoring, library/runtime notes | Operational and explicit |
-| `compiler/docs` | Compiler implementation notebook | Compiler maintainers | Parser, validation, emitter, exits, inlining, retired working notes | Deep technical notes with status labels |
+| `compiler/docs` | Compiler implementation notebook | Compiler maintainers | Parser, validation, emitter, exits, inlining and current worklists | Maintained contracts and unresolved scope |
 | `docs/bifs`, `docs/functions`, `docs/instructions` | Data and generation assets | Maintainers | Reference inputs and old generation data | Source material, not prose docs |
 | GitHub wiki | Vision, direction, and history | Project followers | Why CREXX exists, where it is going, historical milestones | Contextual, not current technical reference |
 | `AGENTS.md` | Repository working rules | Agents and contributors | Required trust sources, workflow rules, debug discipline | Canonical and concise |
@@ -50,8 +53,8 @@ code before editing user-facing docs.
 - Release milestone summaries belong in `docs/releases` and may be copied into
   GitHub Releases.
 - Fixed-date release plans belong in `docs/release-1-plan.md`. When a plan is
-  rebaselined, preserve its original gates as history and add the new cadence
-  explicitly rather than silently rewriting dates. Product ordering belongs in
+  rebaselined, preserve unmet criteria explicitly in the current plan; use Git
+  for superseded schedules and completed execution records. Product ordering belongs in
   `docs/ROADMAP.md`; concrete work belongs in GitHub issues.
 - Future direction that should survive discussion cleanup belongs in
   `docs/ROADMAP.md`. A roadmap entry is not a release promise; create an issue
@@ -61,15 +64,59 @@ code before editing user-facing docs.
   `concurrency/WORKLIST.md`; performance timing remains under `performance/`.
 - Deep compiler mechanisms belong in `compiler/docs`; promote summaries into
   public docs only when they help users or integrators.
-- Working notes may stay in `compiler/docs` or `docs/ai-context`, but they must
-  carry a status line if they are not final.
+- Keep only enduring contracts and current plans with unresolved scope.
+  Consolidate lasting findings into their owner and delete completed notes.
 - The wiki must not contain current command syntax, grammar, VM internals,
   build recipes, or API facts. Link to release docs instead.
 
-## Current Cleanup Status
+## Source ownership
 
-The first Release 1 beta documentation pass updated the public front doors and
-pruned the wiki to project vision/history. The second pass promotes selected
-as-built technical content from `docs/ai-context` into the language reference,
-programming guide, and VM specification. Further work should focus on detailed
-examples and optional plugin pages.
+The [Release 1 plan](release-1-plan.md) calls for self-hosted Level B, G and C
+compilers, the `crexx` wrapper, `rxpp`, optimising `rxas`, `rxlink`, `rxdas`,
+`crexx-contract`, `rxdb`, Level L tools and profilers in pure Rexx. Their
+production sources must support the default build, ordinary QA and install
+with `research/` absent. Level N (NetRexx) and Level O (ooRexx) are later
+dialect targets.
+
+| Source owner | Responsibility |
+| --- | --- |
+| `compiler`, `assembler` | Transitional C compiler, hand-written C99 bootstrap assembler and parser service. The [Rexx assembler](../langtools/rxas/) owns optimisation. |
+| `linker`, `disassembler`, `contract` | Maintained consumer tests for [rxlink](../langtools/rxlink/), [rxdas](../langtools/doc/user-guide.md#inspecting-rxbin-008-images) and [crexx-contract](../langtools/contract/README.md). Command implementations live in `langtools`. Shared graph and encoding services live in `lib/rxfnsl/rxas`. |
+| `interpreter`, `preprocessor`, `debugger`, `cpacker` | VM execution, preprocessing, debugging and native packaging, with their component tests |
+| `binutils`, `platform`, `rxpa`, `messages` | Shared binary/platform/provider contracts and diagnostic data |
+| `driver` | `crexx`, build worker, supported `crxc` wrapper and driver tests |
+| `langtools` | Level L tool implementation, common tool libraries, guides, examples, and Level L SDK/tool tests (`langtools/tests/`) |
+| `lib/rxfnsl` | Generic Level L SDK libraries and build inputs (SDK and tool tests live in `langtools/tests/`) |
+| `research/level-l/compilers` | Research implementations for Classic C and typed G/B and their compiler plan |
+| `research/level-l/toolchain`, `research/level-l/rxir` | The [toolchain plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns the pure-Rexx assembler work leading to production promotion. Native adapters and the LLVM/RXIR prototype remain comparative research. |
+| `research/rxc`, `research/rxvm-jit` | Dormant native compiler experiment and standalone hot-region LLVM JIT experiments |
+| `agents` | Role instructions, operating notes, and roadmaps (`agents/build-steward`, `agents/rxas`) |
+| `tools/rxbuild`, `tools/build-system/{levelg,audit}`, `tools/texttools` | Named build tools, build-graph observation and document generation |
+| `third_party` | Vendored re2c, Lemon, AVL and UTF-8 inputs. Release 1 retires re2c and Lemon once handwritten bootstrap parsers replace them and remaining consumers, including Classic Unicode data generation, use independent inputs. |
+| `examples`, component `tests`, `tests` | User examples, component regressions, cross-component regressions |
+| `packages` | Independently distributed source packages; each owns its specification, variants, examples, fixtures and packaging |
+| `research/pipes` | The unshipped pipe proposal and its two prototypes |
+| `ports` | Maintained constrained-host build/package adapters |
+| `scripts`, `packaging`, `.github` | Automation, packaging assets and workflow definitions |
+
+`bin/` is a build/install destination, not a source owner. Component CMake
+files explicitly register published targets and bytecode; provider manifests
+select their dependency closure. Files left in a shared build output directory
+do not thereby become installable products. Native support archives deliberately
+remain in installed `bin/` for `crexx -native`.
+
+`ports/single-threaded` owns the minimal `rxlean` / `librxlean.a` static-only VM
+leaf and maintained CMS/TSO build and package recipes; `ports/mobile` owns the
+shared UTF-8/ANSI console host plus the native Android (Compose + JNI) and iOS
+(SwiftUI + XCFramework) applications; `ports/ui-web-wasm` owns the converged
+`rxwasm` / `crexx_ui_vm` and `librxlean_forge_wasm.a` WebAssembly builds; and
+`platform` owns shared services and explicit target selection. The obsolete
+S370 Docker/GCCLIB route and its legacy compiler hooks are retired. No archive
+or duplicate `ports/cms` subtree replaces them. Guest qualification remains
+separate from desktop and source-layout checks.
+
+Current plans, supported documentation, maintained inputs and concise results
+belong in HEAD. Raw logs and completed run bundles do not. Book-local symlinks,
+figures and required generation inputs remain governed by
+[BUILDING-DOCS.md](BUILDING-DOCS.md). Historical published material is recoverable
+from Git; no archive tree replaces deleted output.

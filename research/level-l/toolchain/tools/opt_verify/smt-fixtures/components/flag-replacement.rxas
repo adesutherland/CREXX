@@ -1,0 +1,14 @@
+* Within a band SETFLAGS replaces bits. Zero clears library but keeps language.
+setflags r1,1024
+setflags r1,65536
+setflags r1,131072
+brflags failed,r1,65536
+setflags r1,0
+brflags failed,r1,131072
+brflags hit,r1,1024
+failed:
+load r0,0
+ret
+hit:
+load r0,1
+ret

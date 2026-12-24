@@ -1,0 +1,100 @@
+/* Independent counted-LIVE call witness. Both authored classes have slot 1:
+ * Holder.child owns Child; Child.code is integer 7. AND/OR execute a real
+ * counted predicate call. Its receiver slot r3 borrows Child, so result r4
+ * must remain separate through CALL return and the following UNLINK.
+ * The readbacks establish that the caller-owned Child still exists unchanged.
+ */
+.meta "deferred_live_call.hand_child"="b" ".unknown" .class
+.meta "deferred_live_call.hand_child.code"="b" ".int" .attr 1
+.meta "deferred_live_call.hand_holder"="b" ".unknown" .class
+.meta "deferred_live_call.hand_holder.child"="b" ".deferred_live_call.hand_child" .attr 1
+.globals=0
+
+main() .locals=3
+  call r0,holder()
+  load r2,1
+  call2 r1,and_check(),r0,r2
+  itos r1
+  concat r1,"and ",r1
+  say r1
+  call1 r1,child_code(),r0
+  itos r1
+  concat r1,"and-kept ",r1
+  say r1
+  load r2,0
+  call2 r1,or_check(),r0,r2
+  itos r1
+  concat r1,"or ",r1
+  say r1
+  call1 r1,child_code(),r0
+  itos r1
+  concat r1,"or-kept ",r1
+  say r1
+  ret 0
+
+holder() .locals=2
+  setattrs r0,1
+  setobjtype r0,"deferred_live_call.hand_holder"
+  linkattr1 r1,r0,1
+  call r1,child()
+  unlink r1
+  ret r0
+
+child() .locals=2
+  setattrs r0,1
+  setobjtype r0,"deferred_live_call.hand_child"
+  linkattr1 r1,r0,1
+  load r1,7
+  unlink r1
+  ret r0
+
+and_check() .locals=5
+  assertinitialized a1
+  icopy r0,a2
+  brf and_done,r0
+  linkattr1 r1,a1,1
+  load r2,1
+  link r3,r1
+  call r4,valid(),r2
+  unlink r3
+  unlink r1
+  icopy r0,r4
+and_done:
+  ret r0
+
+or_check() .locals=5
+  assertinitialized a1
+  icopy r0,a2
+  brt or_done,r0
+  linkattr1 r1,a1,1
+  load r2,1
+  link r3,r1
+  call r4,valid(),r2
+  unlink r3
+  unlink r1
+  icopy r0,r4
+or_done:
+  ret r0
+
+valid() .locals=2
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  icopy r1,r0
+  unlink r0
+  ieq r1,r1,7
+  btoi r1
+  ret r1
+
+child_code() .locals=2
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  call1 r1,code(),r0
+  unlink r0
+  ret r1
+
+code() .locals=2
+  assertinitialized a1
+  linkattr1 r0,a1,1
+  icopy r1,r0
+  unlink r0
+  ret r1

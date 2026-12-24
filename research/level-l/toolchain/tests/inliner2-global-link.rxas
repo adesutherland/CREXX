@@ -1,0 +1,18 @@
+* Caller and callee have independent active global slots. Rebinding the
+* caller's g0 cannot change the provider-global backing seen by a new callee.
+* Original result is 11; mapping the callee g0 to the caller's linked g0
+* incorrectly returns the caller-local value 22.
+.globals=1
+main() .locals=2 .entry=program-default
+null g0
+load g0,11
+null r0
+load r0,22
+link g0,r0
+call1 r1,read_global(),r0
+itos r1
+say r1
+unlink g0
+ret 0
+read_global() .locals=0
+ret g0

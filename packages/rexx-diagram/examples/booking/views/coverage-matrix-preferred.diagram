@@ -1,0 +1,8 @@
+diagram 2 coverage-matrix
+view booking-coverage label="Coverage by criterion" audience="Booking reviewers" purpose="Compare both declared tests against the acceptance criteria" question="Which criterion has no declared verification?"
+use "../booking.model"
+show ac-check-slot
+show ac-retry
+show test-free-slot
+show test-slot-taken
+links type=verifies

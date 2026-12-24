@@ -1,0 +1,6 @@
+* NULL clears the preceding data and leaves zero attributes.
+load r0,93
+setflags r0,65536
+null r0
+getattrs r1,r0
+ret

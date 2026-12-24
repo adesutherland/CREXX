@@ -1,0 +1,3 @@
+/* This cannot be admitted for all unconstrained signed inputs. */
+iadd r0,r1,1
+ret

@@ -1,0 +1,53 @@
+/**
+ * Open a routing channel in a dot diagram using hard spacing and a soft edge length.
+ * @docType example
+ */
+options levelb
+namespace controlled_layout
+import diagram
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @param result layout to export @param path output stem */
+export_layout: procedure = .void
+  arg result = .diagram..result, path = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(path || ".svg", svg) = binlength(svg), "write SVG"
+  call require writebinary(path || ".json", geometry) = binlength(geometry), "write geometry"
+  return
+
+/** @param args optional output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  directory = "."
+  if args[0] = 1 then directory = args[1]
+  doc = .diagram..document()
+  call require doc.add_node("api", "API", 90.0, 44.0) = 0, "add API"
+  call require doc.add_node("worker", "Worker", 90.0, 44.0) = 0, "add Worker"
+  call require doc.add_node("db", "Database", 90.0, 44.0) = 0, "add Database"
+  call require doc.add_edge("dispatch", "api", "east", "worker", "west") = 0, "connect API"
+  call require doc.add_edge("write", "worker", "east", "db", "west") = 0, "connect Database"
+  call export_layout doc.layout(), directory || "/controlled-dot"
+  input = doc.capture(.diagram..layout_settings(17, 1))
+  initial_x = .float[]
+  initial_y = .float[]
+  initial_x = input.previous_x()
+  initial_y = input.previous_y()
+  call require doc.pin_axis("api", "x", initial_x[1]) = 0, "fix API column"
+  call require doc.pin_axis("worker", "y", initial_y[2]) = 0, "fix Worker row"
+  call require doc.add_alignment("same-row", "y", "worker", "db") = 0, "align Database with Worker"
+  call require doc.add_separation("channel", "x", "worker", "db", 96.0) = 0, "reserve a 96-point channel"
+  call require doc.set_movement_weight("worker", 4.0) = 0, "give Worker greater resistance to movement"
+  call require doc.add_edge_length("longer-write", "write", 240.0, 2.0) = 0, "prefer 240 points between centres"
+  call export_layout doc.refine(), directory || "/controlled-refined"
+  call require doc.close() = 0, "close diagram"
+  say "RXDIAGRAM_CONTROLLED_OK"
+  return 0

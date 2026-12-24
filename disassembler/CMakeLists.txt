@@ -7,14 +7,6 @@ set(CMAKE_C_STANDARD 90)
 include(CMakeParseArguments)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxSmokeTests.cmake)
 
-add_executable(rxdas rxdamain.c rxdadism.h rxdadism.c ../binutils/include/rxbin.h)
-
-add_dependencies(rxdas avl_tree platform)
-
-target_link_libraries(rxdas avl_tree rxbin platform)
-
-target_include_directories(rxdas PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ../assembler ../platform ../binutils/include)
-
 add_custom_target(rxdas_test_prereqs ALL
         DEPENDS rxdas rxas rxvm rxbvm mc_decimal_dynamic)
 
@@ -34,7 +26,7 @@ function(crexx_add_rxdas_roundtrip)
     get_filename_component(_crexx_stem "${CREXX_SOURCE}" NAME_WE)
     set(_crexx_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_crexx_stem}.rxbin")
 
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT ${_crexx_artifact}
             COMMAND $<TARGET_FILE:rxas> -o ${_crexx_stem} ${CREXX_SOURCE}
             DEPENDS ${CREXX_SOURCE} rxas rxvm rxbvm mc_decimal_dynamic
@@ -45,28 +37,33 @@ function(crexx_add_rxdas_roundtrip)
     add_custom_target(${CREXX_NAME}_artifact ALL DEPENDS ${_crexx_artifact})
     add_dependencies(${CREXX_NAME}_artifact rxdas_test_prereqs)
 
-    add_test(
-            NAME ${CREXX_NAME}
-            COMMAND ${CMAKE_COMMAND}
-            -DRXDAS=$<TARGET_FILE:rxdas>
-            -DRXAS=$<TARGET_FILE:rxas>
-            -DRXVM=${CREXX_RXVM_EXECUTABLE}
-            -DRXBVM=$<TARGET_FILE:rxbvm>
-            -DINPUT_RXBIN=${_crexx_artifact}
-            -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
-            -DTEST_BASENAME=${CREXX_NAME}
-            -DREQUIRE_NO_UNKNOWN=ON
-            -DEXPECT_DISASSEMBLY_TEXT_1=${CREXX_EXPECT_DISASSEMBLY_TEXT_1}
-            -DEXPECT_DISASSEMBLY_TEXT_2=${CREXX_EXPECT_DISASSEMBLY_TEXT_2}
-            -DEXPECT_DISASSEMBLY_TEXT_3=${CREXX_EXPECT_DISASSEMBLY_TEXT_3}
-            -DEXPECT_DISASSEMBLY_TEXT_4=${CREXX_EXPECT_DISASSEMBLY_TEXT_4}
-            -DEXPECT_DISASSEMBLY_TEXT_5=${CREXX_EXPECT_DISASSEMBLY_TEXT_5}
-            -DEXPECT_DISASSEMBLY_TEXT_6=${CREXX_EXPECT_DISASSEMBLY_TEXT_6}
-            -DEXPECT_DISASSEMBLY_TEXT_7=${CREXX_EXPECT_DISASSEMBLY_TEXT_7}
-            -DEXPECT_DISASSEMBLY_TEXT_8=${CREXX_EXPECT_DISASSEMBLY_TEXT_8}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_roundtrip.cmake
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    )
+    foreach(_tool IN ITEMS rxdas)
+        string(REPLACE "rxdas_" "${_tool}_" _test "${CREXX_NAME}")
+        add_test(
+                NAME ${_test}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXDAS=$<TARGET_FILE:${_tool}>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DRXBVM=$<TARGET_FILE:rxbvm>
+                -DINPUT_RXBIN=${_crexx_artifact}
+                -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}
+                -DTEST_BASENAME=${_test}
+                -DREQUIRE_NO_UNKNOWN=ON
+                -DEXPECT_DISASSEMBLY_TEXT_1=${CREXX_EXPECT_DISASSEMBLY_TEXT_1}
+                -DEXPECT_DISASSEMBLY_TEXT_2=${CREXX_EXPECT_DISASSEMBLY_TEXT_2}
+                -DEXPECT_DISASSEMBLY_TEXT_3=${CREXX_EXPECT_DISASSEMBLY_TEXT_3}
+                -DEXPECT_DISASSEMBLY_TEXT_4=${CREXX_EXPECT_DISASSEMBLY_TEXT_4}
+                -DEXPECT_DISASSEMBLY_TEXT_5=${CREXX_EXPECT_DISASSEMBLY_TEXT_5}
+                -DEXPECT_DISASSEMBLY_TEXT_6=${CREXX_EXPECT_DISASSEMBLY_TEXT_6}
+                -DEXPECT_DISASSEMBLY_TEXT_7=${CREXX_EXPECT_DISASSEMBLY_TEXT_7}
+                -DEXPECT_DISASSEMBLY_TEXT_8=${CREXX_EXPECT_DISASSEMBLY_TEXT_8}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_roundtrip.cmake
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        )
+        crexx_register_test_prep_targets(TESTS ${_test}
+                TARGETS ${CREXX_NAME}_artifact ${_tool} rxas rxvm rxbvm)
+    endforeach()
 endfunction()
 
 crexx_add_rxdas_roundtrip(
@@ -96,8 +93,37 @@ crexx_add_rxdas_roundtrip(
 crexx_add_rxdas_roundtrip(
         NAME rxdas_roundtrip_wide_operands
         SOURCE ${CMAKE_SOURCE_DIR}/interpreter/tests/tests_wide_operands.rxas
-        EXPECT_DISASSEMBLY_TEXT_1 "cnop r0,r1,r2,r3,r4,r5,r6,r7,r8"
+        EXPECT_DISASSEMBLY_TEXT_1 "call4 r0,wide_callee(),r1,r2,r3,r4"
 )
+
+foreach(_tool IN ITEMS rxdas)
+    add_test(NAME ${_tool}_inline_quote_roundtrip
+            COMMAND ${CMAKE_COMMAND}
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXDAS=$<TARGET_FILE:${_tool}>
+                -DRUNNER=$<TARGET_FILE:rxbvm>
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_tool}-inline-quote-work
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_inline_quote_roundtrip.cmake)
+    set_tests_properties(${_tool}_inline_quote_roundtrip PROPERTIES
+            LABELS "disassembler;inline;roundtrip" TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS ${_tool}_inline_quote_roundtrip
+            TARGETS rxas ${_tool} rxbvm)
+    add_test(NAME ${_tool}_binary_inline_roundtrip
+            COMMAND ${CMAKE_COMMAND}
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXDAS=$<TARGET_FILE:${_tool}>
+                -DRXLINK=$<TARGET_FILE:rxlink>
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXBVM=$<TARGET_FILE:rxbvm>
+                -DRXTVM=$<$<TARGET_EXISTS:rxtvm>:$<TARGET_FILE:rxtvm>>
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_tool}-binary-inline-work
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_binary_inline_roundtrip.cmake)
+    set_tests_properties(${_tool}_binary_inline_roundtrip PROPERTIES
+            PASS_REGULAR_EXPRESSION "BINARY_INLINE_ROUNDTRIP[|]failures=0"
+            LABELS "disassembler;inline;roundtrip;smoke" TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS ${_tool}_binary_inline_roundtrip
+            TARGETS rxas ${_tool} rxlink rxc rxbvm)
+endforeach()
 
 add_executable(mutate_graph_rxbin tests/mutate_graph_rxbin.c)
 set_target_properties(mutate_graph_rxbin PROPERTIES
@@ -114,12 +140,16 @@ add_custom_command(
         COMMENT "cREXX RXDAS invalid semantic-graph fixture ...")
 add_custom_target(rxdas_graph_error_artifact ALL DEPENDS ${_crexx_corrupt_graph_rxbin})
 add_dependencies(rxdas_graph_error_artifact rxdas)
-add_test(
-        NAME rxdas_graph_error
-        COMMAND ${CMAKE_COMMAND}
-                -DRXDAS=$<TARGET_FILE:rxdas>
-                -DINPUT_RXBIN=${_crexx_corrupt_graph_rxbin}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_error.cmake)
+foreach(_tool IN ITEMS rxdas)
+    add_test(
+            NAME ${_tool}_graph_error
+            COMMAND ${CMAKE_COMMAND}
+                    -DRXDAS=$<TARGET_FILE:${_tool}>
+                    -DINPUT_RXBIN=${_crexx_corrupt_graph_rxbin}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_graph_error.cmake)
+    crexx_register_test_prep_targets(TESTS ${_tool}_graph_error
+            TARGETS rxdas_graph_error_artifact ${_tool})
+endforeach()
 
 crexx_add_rxdas_roundtrip(
         NAME rxdas_roundtrip_interfaces
@@ -136,6 +166,8 @@ crexx_add_rxdas_roundtrip(
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/tests_disassembler_imported.rxas
         EXPECT_DISASSEMBLY_TEXT_1 ".provider.optional"
         EXPECT_DISASSEMBLY_TEXT_2 "rx_test_words"
+        EXPECT_DISASSEMBLY_TEXT_3 [=[.meta "disassembler_imported.box"="b" ".unknown" .class]=]
+        EXPECT_DISASSEMBLY_TEXT_4 [=[.meta "disassembler_imported.box.value"="b" ".int" .attr 7]=]
 )
 
 crexx_add_rxdas_roundtrip(
@@ -163,7 +195,8 @@ crexx_add_rxdas_roundtrip(
         NAME rxdas_roundtrip_large_binary_alias
         SOURCE "${_rxdas_large_binary_source}"
         EXPECT_DISASSEMBLY_TEXT_1 ".const §rxdas.const."
-        EXPECT_DISASSEMBLY_TEXT_2 "load r0,§rxdas.const."
+        # Both a load and an optimized binary operand must use the declared alias.
+        EXPECT_DISASSEMBLY_TEXT_2 ",§rxdas.const."
 )
 
 crexx_add_rxdas_roundtrip(
@@ -194,37 +227,16 @@ crexx_add_rxdas_roundtrip(
         EXPECT_DISASSEMBLY_TEXT_3 ".jcase jtable_"
 )
 
-add_executable(test_disassembler_dump tests/test_disassembler_dump.c rxdadism.c)
-add_dependencies(test_disassembler_dump avl_tree platform rxdas_test_prereqs)
-target_link_libraries(test_disassembler_dump avl_tree rxbin platform)
-target_include_directories(test_disassembler_dump PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ../assembler
-        ../platform
-        ../binutils/include)
-set_target_properties(test_disassembler_dump PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-add_custom_command(TARGET test_disassembler_dump POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/bin/test_disassembler_dump)
-
-add_test(
-        NAME rxdas_dump_support
-        COMMAND test_disassembler_dump
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
 crexx_label_smoke_tests(
         rxdas_roundtrip_basic
         rxdas_roundtrip_interfaces
         rxdas_roundtrip_large_binary_alias
         rxdas_graph_error
-        rxdas_dump_support
         PREP_TARGETS
             rxdas_roundtrip_basic_artifact
             rxdas_roundtrip_interfaces_artifact
             rxdas_roundtrip_large_binary_alias_artifact
             rxdas_graph_error_artifact
-            test_disassembler_dump
 )
 
 crexx_finalize_directory_qa_tiers()

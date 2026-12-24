@@ -29,8 +29,8 @@ static uint64_t read_u64_le(const unsigned char *bytes) {
 }
 
 static int patch_serialized_opcode(FILE *output, long surrogate, long opcode) {
-    unsigned char header[RXBIN007_HEADER_SIZE];
-    unsigned char directory_entry[RXBIN007_DIRECTORY_ENTRY_SIZE];
+    unsigned char header[RXBIN008_HEADER_SIZE];
+    unsigned char directory_entry[RXBIN008_DIRECTORY_ENTRY_SIZE];
     unsigned char instruction_prefix[10];
     unsigned char expected[2];
     unsigned char replacement[2];
@@ -40,22 +40,22 @@ static int patch_serialized_opcode(FILE *output, long surrogate, long opcode) {
     if (surrogate < 128 || surrogate > 8191 || opcode < 128 || opcode > 8191 ||
         fflush(output) != 0 || fseek(output, 0, SEEK_SET) != 0 ||
         fread(header, 1u, sizeof(header), output) != sizeof(header) ||
-        memcmp(header, RXBIN007_MAGIC, 8u) != 0) return 0;
+        memcmp(header, RXBIN008_MAGIC, 8u) != 0) return 0;
     directory_offset = read_u64_le(header + 32u);
     if (directory_offset > LONG_MAX ||
         fseek(output,
-              (long)directory_offset + RXBIN007_DIRECTORY_ENTRY_SIZE,
+              (long)directory_offset + RXBIN008_DIRECTORY_ENTRY_SIZE,
               SEEK_SET) != 0 ||
         fread(directory_entry, 1u, sizeof(directory_entry), output) !=
                 sizeof(directory_entry) ||
-        read_u32_le(directory_entry) != RXBIN007_SECTION_INSTRUCTIONS ||
+        read_u32_le(directory_entry) != RXBIN008_SECTION_INSTRUCTIONS ||
         read_u32_le(directory_entry + 4u) != 0u) return 0;
     instruction_offset = read_u64_le(directory_entry + 16u);
     if (instruction_offset > LONG_MAX ||
         fseek(output, (long)instruction_offset, SEEK_SET) != 0 ||
         fread(instruction_prefix, 1u, sizeof(instruction_prefix), output) !=
                 sizeof(instruction_prefix) ||
-        memcmp(instruction_prefix, "RXQ7\1\0\0\0", 8u) != 0) return 0;
+        memcmp(instruction_prefix, "RXQ8\1\0\0\0", 8u) != 0) return 0;
 
     expected[0] = (unsigned char)(0xc0u | (((unsigned long)surrogate >> 8u) & 0x1fu));
     expected[1] = (unsigned char)((unsigned long)surrogate & 0xffu);
@@ -84,8 +84,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     opcode = strtol(argv[3], &end, 10);
-    if (!end || *end || opcode < 466 || opcode > 471) {
-        fprintf(stderr, "retired opcode must be in 466..471\n");
+    if (!end || *end || opcode < OP_MAX_INSTRUCTIONS || opcode > 8191) {
+        fprintf(stderr, "out-of-range opcode must be in %d..8191\n", OP_MAX_INSTRUCTIONS);
         return 2;
     }
     input = fopen(argv[1], "rb");
@@ -106,10 +106,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "retired-opcode fixture has an unexpected instruction shape\n");
         goto done;
     }
-    operand_count = opcode == 466 ? 3 : (opcode == 471 ? 1 : 2);
-    surrogate = operand_count == 3
+    operand_count = 0;
+    surrogate = operand_count == 0 ? OP_CNOP : (operand_count == 3
             ? OP_FADD_REG_REG_REG
-            : (operand_count == 2 ? OP_APPENDCHAR_REG_REG : OP_STOBIN_REG);
+            : (operand_count == 2 ? OP_APPENDCHAR_REG_REG : OP_STOBIN_REG));
     instructions[0].instruction.opcode = surrogate;
     instructions[0].instruction.no_ops = operand_count;
     instructions[operand_count + 1] = instructions[4];

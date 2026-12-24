@@ -1,0 +1,129 @@
+/* Reduce verified paired replay samples to one report_optimizer_impact bucket. */
+options levelb numeric_classic
+import rxfnsb
+
+main: procedure = .int
+  numeric digits 34
+  arg argv = .string[]
+  if argv[0] <> 1 then return invalid(0,'usage: price_optimizer_replay EVIDENCE_FILE')
+  if argv[1] == '--help' | argv[1] == '-h' then do
+    say 'Usage: price_optimizer_replay EVIDENCE_FILE'
+    say 'Input: crexx-optimizer-replay|1 (see performance/README.md)'
+    return 0
+  end
+  records = readlines(argv[1], 1, 0, 'return')
+  if records[0] < 2 then return invalid(0,'expected a readable replay header and scope')
+  if strip(records[1],'T','0d'x) \== 'crexx-optimizer-replay|1' then return invalid(1,'expected crexx-optimizer-replay|1')
+  int64_max = '9223372036854775807'
+  scope = fields(strip(records[2],'T','0d'x),'|',8)
+  if scope[0] <> 7 | scope[1] \== 'scope' then return invalid(2,'expected scope with six fields')
+  do index = 2 to 7
+    if scope[index] == '' | (scope[index] == '?' & index <> 4) then return invalid(2,'missing scope field')
+  end
+  if \unsigned(scope[5],int64_max) then return invalid(2,'invalid eligible population')
+
+  rounds = .int[]
+  low = .decimal[]
+  high = .decimal[]
+  occurrences = 0
+  output_id = ''
+  cold_output = ''
+  unknown_setup = ''
+  value = .decimal
+  do row = 3 to records[0]
+    if row = records[0] & records[row] == '' then leave
+    sample = fields(strip(records[row],'T','0d'x),'|',10)
+    kind = sample[1]
+    if kind == 'cold' & sample[2] == 'unknown' then do
+      if sample[0] <> 3 | sample[3] == '' | sample[3] == '?' | unknown_setup \== '' | rounds[2] <> 0 then
+        return invalid(row,'invalid or contradictory unknown cold setup')
+      unknown_setup = sample[3]
+      iterate
+    end
+
+    if kind == 'kernel' then slot = 1
+    else if kind == 'cold' & unknown_setup == '' then slot = 2
+    else return invalid(row,'expected kernel or cold evidence')
+    if sample[0] <> 9 then return invalid(row,'expected one complete pair')
+    if \unsigned(sample[2],int64_max) then return invalid(row,'invalid round number')
+    if (sample[2] as .int) <> rounds[slot] + 1 then return invalid(row,'rounds must be consecutive for each kind')
+    if sample[3] \== 'old-first' & sample[3] \== 'new-first' then return invalid(row,'invalid serial order')
+    if \unsigned(sample[4],int64_max) | \unsigned(sample[5],int64_max) then
+      return invalid(row,'invalid occurrence count')
+    old_count = sample[4] as .int
+    if old_count <> (sample[5] as .int) then return invalid(row,'paired counts differ')
+    if sample[8] == '' | sample[8] == '?' | sample[8] \== sample[9] then
+      return invalid(row,'paired output identities differ or are missing')
+    if \unsigned(sample[6],int64_max) | \unsigned(sample[7],int64_max) then
+      return invalid(row,'invalid duration in nanoseconds')
+
+    difference = (sample[6] as .decimal) - (sample[7] as .decimal)
+    if slot = 1 then do
+      if old_count = 0 then return invalid(row,'kernel count must be positive')
+      if rounds[1] = 0 then do
+        occurrences = old_count
+        output_id = sample[8]
+      end
+      if old_count <> occurrences | sample[8] \== output_id then
+        return invalid(row,'kernel repetitions must use the same workload and result')
+      value = difference / (old_count as .decimal)
+    end
+    else do
+      if old_count <> 0 then return invalid(row,'cold runs must have zero replay occurrences')
+      if rounds[2] = 0 then cold_output = sample[8]
+      if sample[8] \== cold_output then return invalid(row,'cold repetitions must have the same result')
+      value = 0d
+      if difference < 0d then value = -difference / 1000000000d
+    end
+    if rounds[slot] = 0 | value < low[slot] then low[slot] = value
+    if rounds[slot] = 0 | value > high[slot] then high[slot] = value
+    rounds[slot] = rounds[slot] + 1
+  end
+  if rounds[1] = 0 then return invalid(0,'missing kernel pairs')
+  setup_low = '?'
+  setup_high = '?'
+  provenance = scope[7] || ' (paired kernels=' || rounds[1] || ', cold pairs=' || rounds[2]
+  if rounds[2] > 0 then do
+    setup_low = decimal_text(low[2])
+    setup_high = decimal_text(high[2])
+  end
+  else do
+    if unknown_setup == '' then return invalid(0,'provide cold pairs or an explicit cold unknown reason')
+    provenance = provenance || ', cold unknown ' || unknown_setup
+  end
+  say 'bucket|' || scope[2] || '|' || scope[3] || '|' || scope[4] || '|' || scope[5] || '|' || scope[6] || '|' || ,
+      decimal_text(low[1]) || '|' || decimal_text(high[1]) || '|' || ,
+      setup_low || '|' || setup_high || '|' || provenance || ')'
+  if unknown_setup \== '' then return 3
+  return 0
+
+fields: procedure = .string[]
+  arg text = .string, delimiter = .string, cap = .int
+  result = .string[]
+  start = 1
+  do while result[0] < cap - 1
+    separator = pos(delimiter,text,start)
+    if separator = 0 then leave
+    result[result[0] + 1] = substr(text,start,separator-start)
+    start = separator + 1
+  end
+  result[result[0] + 1] = substr(text,start)
+  return result
+
+unsigned: procedure = .boolean
+  arg text = .string, maximum = .string
+  if text == '' | length(text) > length(maximum) | verify(text,'0123456789') <> 0 then return 0
+  return length(text) < length(maximum) | ('x' || text) <= ('x' || maximum)
+
+/* The impact reader accepts at most 24 fixed-point characters. */
+decimal_text: procedure = .string
+  numeric digits 34
+  arg value = .decimal
+  whole = strip(format(value, , 0, 0))
+  if whole == '0' & value < 0d then whole = '-0'
+  return strip(format(value, , 23 - length(whole), 0))
+
+invalid: procedure = .int
+  arg row = .int, reason = .string
+  call lineout 'stderr','Invalid replay evidence (line ' || row || ') ' || reason
+  return 2

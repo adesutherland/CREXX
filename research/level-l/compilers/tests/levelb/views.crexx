@@ -1,0 +1,26 @@
+options levelb
+namespace casting
+main: procedure = .int
+  slots = .object[]
+  slots[1] = .entry(42) as .object
+  item = slots[1] as .entry
+  say item.value()
+  do
+    bad = slots[1] as .other
+    say "wrong type"
+  on signal conversion_error
+    say "rejected"
+  end
+  return 0
+entry: class
+  _value = .int
+  *: factory
+    arg value = .int
+    _value = value
+    return
+  value: method = .int
+    return _value
+other: class
+  _x = .int
+  *: factory
+    return

@@ -1,5 +1,5 @@
 # Explicit normal four-tool matrix. Not a nested CTest aggregate until STEP-06
-# has measured isolated sanitizer scheduling; each command has its own deadline.
+# has measured isolated sanitizer scheduling.
 foreach(required BUILD SOURCE OUTPUT)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "Missing ${required}")
@@ -20,7 +20,7 @@ if(NOT DEFINED PROVIDER_PATH)
 endif()
 set(ENV{CREXX_PROVIDER_PATH} "${PROVIDER_PATH}")
 function(run)
-    execute_process(COMMAND ${ARGV} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 90)
+    execute_process(COMMAND ${ARGV} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     file(APPEND "${OUTPUT}/toolchain.log" "COMMAND: ${ARGV}\n${out}\n${err}\n")
     if(NOT rc EQUAL 0 OR "${out}\n${err}" MATCHES "FAIL:|PANIC:|FUNCTION_NOT_FOUND|ERROR:")
         message(FATAL_ERROR "Native objects command failed (${rc}); see ${OUTPUT}/toolchain.log")

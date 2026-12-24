@@ -1,0 +1,68 @@
+/** Exercise an author-defined template through the shared Rexx renderer. */
+options levelb
+namespace strategy_extension
+import diagram
+import diagram_syntax
+import diagram_strategy
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  say "FAIL: " || message
+  exit 1
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] \= 1 then return 2
+  error = .string
+  data = diagram_syntax..parse_file(args[1], error)
+  call require error == "", error
+  settings = .diagram..layout_settings(1, 0)
+  document = .diagram..document()
+  base = document.capture(settings).revision()
+  headings = .string[]
+  headings[1] = "Demand"
+  headings[2] = "Budget"
+  headings[3] = "Pilot capacity"
+  headings[4] = "Privacy"
+  headings[5] = "Network"
+  slots = "demand budget capacity privacy network"
+
+  error = diagram_strategy..build(data, document)
+  call require left(error, 5) == "7:10:", "the built-in reader rejects the author-defined ID"
+  error = diagram_strategy..build_category_template(data, document, "different-name", "radial", slots, headings)
+  call require left(error, 5) == "7:10:", "the authored template ID must match the supplied definition"
+  error = diagram_strategy..build_category_template(data, document, "branch-pressures", "radial", "demand budget capacity privacy demand", headings)
+  call require pos("duplicate category slot 'demand'", error) > 0, "duplicate slot is rejected"
+  error = diagram_strategy..build_category_template(data, document, "branch-pressures", "radial", "supply budget capacity privacy network", headings)
+  call require left(error, 6) == "10:14:" & pos("expected branch-pressures slot", error) > 0, "undefined authored slot is source located"
+  call require document.capture(settings).revision() = base, "validation failures preserve the document"
+
+  error = diagram_strategy..build_category_template(data, document, "branch-pressures", "radial", slots, headings)
+  call require error == "", error
+  result = document.last_result()
+  call require result.status() = 0, result.diagnostic().message()
+  input = document.capture(settings)
+  node_ids = input.node_ids()
+  xs = input.previous_x()
+  ys = input.previous_y()
+  call require node_ids[0] = 6 & node_ids[3] == "@slot-capacity", "radial centre uses its authored slot"
+  call require xs[1] = xs[3] & xs[3] = xs[5], "north, centre and south align"
+  call require ys[1] < ys[3] & ys[3] < ys[5], "north and south flank the centre"
+  call require ys[2] = ys[3] & ys[3] = ys[4], "west, centre and east align"
+  call require xs[2] < xs[3] & xs[3] < xs[4], "west and east flank the centre"
+  geometry = result.geometry()
+  call require countstr('"target":"@slot-capacity"', geometry) = 4, "the four pressures point to the centre"
+  svg = result.svg()
+  call require pos("Pilot capacity", svg) > 0 & pos("Evening visits keep rising", svg) > 0, "custom headings and findings are visible"
+  call document.close()
+
+  document = .diagram..document()
+  error = diagram_strategy..build_category_template(data, document, "branch-pressures", "grid", slots, headings)
+  call require error == "", error
+  result = document.last_result()
+  call require result.status() = 0 & pos('"spans"', result.geometry()) = 0, "the same finding categories can use a panel grid"
+  call document.close()
+  say "RXDIAGRAM_STRATEGY_EXTENSION_OK"
+  return 0

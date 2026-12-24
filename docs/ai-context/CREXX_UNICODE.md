@@ -8,14 +8,54 @@ mathematical algorithms in `docs/books/crexx_vm_spec/unicode_algorithms.md`.
 Decisions and future work remain in
 `docs/planning/unicode/PRODUCT-SURFACE-AND-ROADMAP.md`.
 
+The 2026-10-09 [Level C Unicode and stream contract](../../compiler/docs/levelc_unicode_and_streams.md) supersedes the earlier Level C
+Unicode/I/O deferral. Classic ordinary strings preserve codepoints, with the
+fixed U+0000–U+00FF byte ordinal bridge. Unicode symbols/simple casing,
+23 explicit algorithm/codec BIFs and eight stream BIFs are implemented through
+rxfnsc. Stream ENCODING is an explicit extension; named files default to raw
+ordinals and consoles to UTF-8. Existing Unicode whitespace defaults remain.
+No implicit normalization is added. B/G typed values and RexxScript retain
+their separate contracts. The LC-UNICODE worklist owns qualification.
+
+Ordinary Classic UPPER/LOWER, default TRANSLATE, PARSE UPPER (including ARG/PULL)
+and canonical names share the generated simple-case authority. An input scalar
+in U+0000–U+00FF changes case only when the simple result remains within that
+range; otherwise it stays unchanged. Ordinary uppercase therefore preserves
+`µ` and `ÿ`. Inputs above U+00FF keep the pinned simple Unicode mappings, so
+LOWER(`Ÿ`) produces `ÿ`; the ordinary canonical names `ÿ` and `Ÿ` stay distinct.
+LENGTH/positions still count codepoints, with no change to the byte-ordinal
+bridge. This is an input-domain rule, not an upper/lower reversibility promise.
+
+`cmake/CrexxClassicUnicode.cmake` produces the native Classic C and B-implemented
+Classic runtime case tables from one pinned data input and applies that Latin-1
+boundary in both directions. This is a Classic Level C policy, also agreed for
+future Level O; this increment adds no Level O implementation. Ordinary Level
+B/G casing and `rxunicode` are unchanged.
+Its letter categories and lexer grammar are unchanged. Explicit Unicode
+TOUPPERCASE/TOLOWERCASE retain the full `rxunicode` contracts, including mapping
+`ÿ` to `Ÿ` and expanding `ß` to `SS`; their algorithms/tables are separate from
+ordinary Classic policy. Group 3's all-256 ordinary-case and higher-character
+controls qualify the changed consumer boundary; unchanged Unicode algorithm
+qualification remains reusable under its existing owner.
+
+## Agreed source boundary (2026-10-08, clarified 2026-10-09)
+
+Source input remains UTF-8 Unicode across B/C/G/L. NUL is source data rather
+than EOF: literals/comments and imported source preserve it; invalid lexical
+positions receive a diagnostic. STREAM encoding selection changes external
+stream conversion, never source decoding. Non-Latin Level C behavior admitted
+by the new contract is defined; general mapped-source and host APIs remain
+separate Release 1 obligations.
+
 ## Non-negotiable boundary
 
 - `.string` is valid UTF-8 text and ordinary Level B positions count
   codepoints.
 - `.binary` is arbitrary bytes. Only an explicit codec assigns an encoding.
 - Normalization, full case mapping, folding, and grapheme segmentation are
-  explicit Level G services; none changes equality, assignment, or ordinary
-  BIF semantics.
+  explicit services backed by the shared B procedural API/runtime, Level G
+  collections and Classic adapters; none changes equality, assignment, or ordinary BIF
+  semantics.
 - Public Level G source contains no assembler. It delegates VM-adjacent work to
   the private Level B `_rxunicode` namespace.
 - Generated tables, numeric form selectors, build parsers, and executor
@@ -26,21 +66,23 @@ Decisions and future work remain in
 
 Runtime surface and templates:
 
-- `lib/rxfnsg/rexx/unicode.crexx`: pure Level G facade, `.graphemes`, and
-  `.graphemeiterator`.
-- `lib/rxfnsg/unicode/tools/unicode_d.crexx`: private normalization executor
+- `lib/rxfnsb/unicode/rexx/unicode_api.crexx`: the existing 23 public
+  `rxunicode` procedures in Level B, preserving signatures and presence.
+- `lib/rxfnsg/rexx/unicode.crexx`: Level G `.graphemes` and
+  `.graphemeiterator`; its aggregate includes the B procedures once.
+- `tools/unicode/unicode_d.crexx`: private normalization executor
   source adapted by the product generator into the build-tree module.
-- `lib/rxfnsg/rexx/unicode_case_mapping.crexx.in`: private full default
+- `lib/rxfnsb/unicode/rexx/unicode_case_mapping.crexx.in`: private full default
   upper/lower executor template.
-- `lib/rxfnsg/rexx/unicode_casefold.crexx.in`: private case-fold executor
+- `lib/rxfnsb/unicode/rexx/unicode_casefold.crexx.in`: private case-fold executor
   template.
-- `lib/rxfnsg/rexx/unicode_grapheme.crexx.in`: private grapheme executor
+- `lib/rxfnsb/unicode/rexx/unicode_grapheme.crexx.in`: private grapheme executor
   template.
-- `lib/rxfnsg/rexx/unicode_codec.crexx.in`: private strict/replacement codec
+- `lib/rxfnsb/unicode/rexx/unicode_codec.crexx.in`: private strict/replacement codec
   template.
 
 Build-time table compilers and source generators live in
-`lib/rxfnsg/unicode/tools/`. Their paired entry points are:
+`tools/unicode/`. Their paired entry points are:
 
 - normalization: `unicode_data`, `unicode_normprops`, `unicode_gennorm2`,
   `level_l_gennorm2`, and `generate_normalization`;
@@ -51,9 +93,20 @@ Build-time table compilers and source generators live in
 
 Pinned inputs are under:
 
-- `lib/rxfnsg/unicode/data/unicode-17.0.0/` for UCD normalization, casing,
+- `lib/rxfnsb/unicode/data/unicode-17.0.0/` for UCD normalization, casing,
   folding, and segmentation data; and
-- `lib/rxfnsg/unicode/data/legacy/` for TUTOR-compatible single-byte mappings.
+- `lib/rxfnsb/unicode/data/legacy/` for TUTOR-compatible single-byte mappings.
+
+These are also the canonical raw inputs for the independent Level L property
+index, including `PropList.txt`. Level L reads the data directly using the
+minimal B library; it never imports the optional core or G facade.
+
+The public B member compiles after the five private members from their exact
+metadata, never from its own final image. C adapters stage only the standalone
+core's Unicode metadata; G retains the complete existing surface by explicitly
+selecting `unicode_api`. A linked image uses either core or the G aggregate,
+not both. See the [component contract](../../lib/rxfnsb/unicode/README.md#public-b-interface)
+for optional argument, provider and error boundaries.
 
 Every data directory carries `SOURCES.md` and `SHA256SUMS`. Generated runtime
 `.crexx` files are build-tree artifacts. Never edit or commit them.
@@ -208,7 +261,8 @@ C1 controls, matching the retained TUTOR mapping policy.
 - Public argument policy errors signal `INVALID_ARGUMENTS`.
 - Strict text/byte conversion failures signal `UNICODE_ERROR`.
 - Invalid indexed access signals `OUT_OF_RANGE` where documented.
-- Corrupt generated data and internal invariant failures signal `FAILURE`.
+- Prepared-data guards normally signal `FAILURE`; normalization retains some
+  internal `UNICODE_ERROR` paths. Preserve each family's actual propagation.
 
 Private fixed conditions use the source `SIGNAL` instruction and the ordinary
 compiler-exit lowering pipeline. Do not restore source-level `assembler signal`
@@ -224,23 +278,56 @@ cycle.
 
 ## Build and qualification
 
-The normal `rxfnsg` build verifies input hashes, compiles the Level B table
-tools, generates source constants with `rxbvm`, compiles the private modules,
-and links them with the public facade into `rxfnsg.rxbin`.
+The independently selectable `rxunicode_core` target verifies input hashes,
+compiles the existing B table tools, generates source constants with `rxbvm`,
+and links five private executors plus the public B `unicode_api` member into
+`rxunicode-core.rxbin`. The public member compiles from exact private-member
+metadata. `rxfnsg` compiles its retained classes against core and explicitly
+includes all six B members. Classic adapters use core metadata directly.
+The core has no G/C dependency, and its large tables never enter the minimal
+`library.rxbin`. G and standalone core are alternative providers per image.
+
+Minimal B builds the independent L bootstrap and gennorm2. Minimal B also
+supports classlib and certified compiler exits; the prepared prerequisites feed
+Unicode generation → private members → public B core → G classes/C adapters. The native B seed compiles the
+controller and the one shared compiler-sealed task worker, whose legacy source
+path remains under `tools/build-system/levelg/`; the worker is build
+infrastructure, not a G runtime dependency. Runtime programs need neither L
+nor generation tools. See `lib/rxfnsb/unicode/README.md` for component ownership.
+
+One producer owns the core, generated sources, member RXAS/RXBIN and table-tool
+outputs. A completion stamp prevents repeated work when linking preserves
+identical core bytes. A required successful producer invocation refreshes its
+declared artifact timestamps once; an unchanged subsequent build does no work.
+Deleting a declared output re-enters that producer. The controller also requires
+both member RXAS and RXBIN before accepting its existing action key. Raw data
+changes re-enter the pinned configure-time checksum gate before generation.
+
+The direct `ts_unicode_core` B fixture compiles and links during build
+preparation against only the minimal B library and private core metadata. Its
+four runtime-only CTest cells cover both engines and compiler/assembler modes
+with VM autoload disabled. It reuses focused expected-value rows from the
+unchanged conformance fixtures; it is packaging proof, not a new public API or
+replacement for full Unicode conformance. The companion `ts_unicode_public`
+fixture checks all 23 public entries and omitted/empty/default/error behavior
+with the same isolated closure. Compiled metadata checks require B23 and G23+2
+exports; the Classic provider regression reuses existing semantic fixtures
+under standalone, combined and static provider selection.
 
 Focused product qualification starts with:
 
 ```text
 cmake --build cmake-build-debug --parallel 10 --target \
   ts_unicode_normalization ts_unicode_case_mapping ts_unicode_casefold \
-  ts_unicode_grapheme ts_unicode_codec ts_fileio_binary
+  ts_unicode_grapheme ts_unicode_codec ts_fileio_binary ts_unicode_core ts_unicode_public
 
 ctest --test-dir cmake-build-debug --parallel 4 --output-on-failure \
-  -R 'ts_unicode_(normalization|case_mapping|casefold|grapheme|codec)|ts_fileio_binary'
+  -R 'ts_unicode_(normalization|case_mapping|casefold|grapheme|codec|core|public)|ts_fileio_binary'
 ```
 
-Every Unicode functional harness is compiled optimized and no-opt for both
-`rxbvm` and `rxtvm`. Normalization consumes the complete Unicode 17
+Unicode functional controls retain optimized and no-opt consumer images on
+both `rxbvm` and `rxtvm`; these modes do not rebuild the already prepared Unicode
+product. Normalization consumes the complete Unicode 17
 `NormalizationTest.txt`, including all normative cross-form relations and
 unlisted-scalar identity. Graphemes consume every retained
 `GraphemeBreakTest.txt` record and exercise every public boundary consumer.
@@ -261,15 +348,41 @@ exhaustive. The four legacy mapping sources are parsed independently and all
 1,024 byte/codepoint relations are checked in both directions as well as by
 `isDecodable`; ordinary all-256-byte round trips remain as a second invariant.
 
+The codec owner prepares two linked images shared by the concrete engines.
+Four explicit `boundary` cells retain every exact vector, malformed/replacement,
+BOM, ASCII/Latin-1 and legacy-mapping assertion, plus a 4,096-scalar batch made
+from the retained width/surrogate/extrema vectors. `ts_unicode_codec_full` runs
+the complete scalar sweep once with the optimized image on the product engine.
+This extra full-sweep entry is ordinary-only. Instrumented codec cells retain
+their original full sweep in all four mode/engine cells, without a fifth copy.
+The four mapping-file arguments alone retain the full manual workload; an
+explicit fifth argument selects `full` or `boundary`.
+
+The scalar interior uses one prepared codec algorithm and shared
+STRCHAR/APPENDCHAR/typed-byte handlers in both VM cores; dispatch differs.
+Retained boundary cells therefore cross both modes and engines without
+repeating that exhaustive interior. The retained
+`ts_unicode_{core,public}_{rxbvm,rxtvm}_{opt,noopt}` cells cover caller/result
+lifetime, exposed/default/optional and error controls; `rxpa_utf_validation`
+and `rxvml_utf_boundaries` retain native strict
+byte/string boundaries. Independent compiler/assembler combinations remain in
+`float_constant_folding_contract` and `iterate_condition_cleanup_*`; they
+complement these ownership controls. Normalization retains every corpus and
+predicate in all four cells. Its global serialization applies only to maintained
+sanitizer builds; ordinary cells use private process/link paths and read-only
+inputs, with scheduling selected from representative resource observations.
+
 RXAS shape tests supplement semantic tests. They must retain one named constant,
 direct codepoint/table access, bounded state, and the appropriate result path;
 they reject table attributes, repeated large literals, input copies, and
 separate UTF-8 decoding for `.string` algorithms. Shape checks protect the
 selected architecture but never replace conformance tests.
 
-After code and focused tests are unchanged, follow repository guidance for the
-full Debug, sanitizer, Release, install/package, and hosted gates. Do not repeat
-an unchanged expensive suite merely because documentation or history changed.
+Follow AGENTS.md for the relevant normal correctness, product, installation and
+publication gates. Overnight assurance remains separate unless explicitly
+required; an actual sanitizer finding retains its worklist and platform closure
+requirements. Do not repeat an unchanged expensive suite merely because
+documentation or history changed.
 
 ## Performance guardrails
 

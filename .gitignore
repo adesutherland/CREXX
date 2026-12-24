@@ -45,6 +45,7 @@
 
 # Kernel Module Compile Results
 *.mod*
+!packages/rexx-diagram/examples/**/*.model
 *.cmd
 .tmp_versions/
 modules.order
@@ -52,8 +53,11 @@ Module.symvers
 Mkfile.old
 dkms.conf
 
-# CMAKE
+# CMAKE / local build & test output roots
 cmake-build*/
+/build/
+/build-asan-logs/
+/output/
 CMakeLists.txt.user
 CMakeCache.txt
 CMakeFiles
@@ -71,7 +75,14 @@ _deps
 
 # cREXX
 *.rxbin
-!performance/evidence/**/lifecycle_probe.rxbin
+*.crexx-driver.lock
+
+# Python tooling caches
+__pycache__/
+
+# Generated output from the maintained single-threaded build drivers
+/ports/single-threaded/mainframe-build.rxas
+/ports/single-threaded/mainframe-classic-pack.rxas
 
 # emacs backup files
 *~
@@ -87,3 +98,6 @@ docs/books/.DS_Store
 # Temp Items
 /.tmp*
 /tests/repro.rexx
+
+# Operational sanitizer assurance cache summaries, never source/evidence.
+.ci-assurance/

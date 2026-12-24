@@ -397,6 +397,11 @@ cmake --build build --target des --verbose
 - `CREXX_VERSION_STRING`, `CREXX_VERSION_DISPLAY`, `CREXX_PACKAGE_PREFIX`,
   and `CREXX_BUILDINFO_FILE` for machine-readable identity checks.
 
+The installed `<rxpa/crexxpa.h>` exposes the generated
+`crexx_version.h`. Both `rxversion` and `rxpa_version` remain string
+literal macros and identify the SDK used to build the plugin. The plugin
+needs no link dependency on the host build identity object.
+
 The helper builds the platform-appropriate module with the `.rxplugin` suffix
 on Windows, macOS, and Linux. Dynamic plugins receive the RXPA callback table
 from the VM and do not link a private cRexx archive.

@@ -1,0 +1,387 @@
+/** Vocabulary for named source, versioned help and positional conversion. */
+options levelb
+namespace diagram_v2_schema expose kinds notation_fields source_fields builtin_structure model_fields spec_name spec_type spec_default spec_required spec_role schema_json notation_accepts protected_axis booking_view
+import rxfnsb
+import rxjson
+
+kinds: procedure = .string
+  return "graph object sequence class component composite-structure deployment package profile use-case activity" ,
+    "state-machine communication interaction-overview timing org-chart gantt strategy archimate chart" ,
+    "c4-context c4-container c4-component c4-code c4-landscape c4-dynamic c4-deployment" ,
+    "screen-flow wireframe requirement-trace coverage-matrix"
+
+/** Typed interface/design views whose declarations select facts from a shared model. */
+booking_view: procedure = .int
+  arg kind = .string
+  return kind == "screen-flow" | kind == "wireframe" | kind == "requirement-trace" | kind == "coverage-matrix"
+
+builtin_structure: procedure = .string
+  arg keyword = .string
+  select
+    when keyword == "contains" then return "containment"
+    when wordpos(keyword, "edge relationship association generalization usage realization connector communication" ,
+      "import access apply extension include extend flow transition link reports-to advises depends") > 0 then return "relationship"
+    when wordpos(keyword, "node container component data-store person system external-system interface class" ,
+      "device environment package profile stereotype metaclass actor use-case action decision merge initial final" ,
+      "state participant lifeline role task milestone code-element host logical-container logical-system instance") > 0 then return "node"
+    otherwise return ""
+  end
+  return ""
+
+model_fields: procedure = .string
+  arg structure = .string
+  fields = "@id:id ?label:text ?desc:text ?detail:text ?criticality:text"
+  if structure == "relationship" | structure == "containment" then
+    return fields "from:reference to:reference ?from-role:text ?to-role:text"
+  return fields
+
+/* A descriptor is [optional marker][positional role]name:type[=default].
+ * @ denotes the declaration ID and ^ denotes an exact legacy point axis.
+ * Enum values live in the type string, separated by a vertical bar. */
+spec_name: procedure = .string
+  arg spec = .string
+  name = strip(substr(spec, 1, pos(":", spec) - 1), "L", "?")
+  return strip(strip(name, "L", "@"), "L", "^")
+
+spec_type: procedure = .string
+  arg spec = .string
+  detail = substr(spec, pos(":", spec) + 1)
+  equal = pos("=", detail)
+  if equal > 0 then return left(detail, equal - 1)
+  return detail
+
+spec_default: procedure = .string
+  arg spec = .string
+  equal = pos("=", spec)
+  if equal = 0 then return ""
+  return substr(spec, equal + 1)
+
+spec_required: procedure = .int
+  arg spec = .string
+  return left(spec, 1) \== "?"
+
+spec_role: procedure = .string
+  arg spec = .string
+  role = left(strip(spec, "L", "?"), 1)
+  if role == "@" then return "id"
+  if role == "^" then return "pin"
+  return "field"
+
+source_fields: procedure = .string
+  arg kind = .string, keyword = .string, automatic = 0
+  fields = .string
+  model = kind == "model"
+  if model | kind == "graph" | booking_view(kind) then do
+    select
+      when keyword == "type" then
+        return "@id:id meta:node|relationship|containment ?desc:text ?detail:text ?directed:boolean ?symmetric:boolean" ,
+          "?from-types:text ?to-types:text"
+      when keyword == "use" then return "@path:path ?as:id"
+      when keyword == "map" then return "@type:reference as:id"
+      otherwise nop
+    end
+    structure = builtin_structure(keyword)
+    if model then do
+      if structure \== "" then return model_fields(structure)
+      return ""
+    end
+    select
+      when keyword == "view" then return "@id:id ?label:text ?purpose:text ?audience:text ?question:text ?focus:reference"
+      when keyword == "show" then
+        return "@id:reference ?label:text ?desc:text ?detail:text ?style:default|accent|muted|warning=default ?from-port:id ?to-port:id" ,
+          "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?frame:id"
+      when keyword == "omit" then return "@id:reference"
+      when keyword == "expand" then return "@id:reference ?depth:depth=descendants"
+      when keyword == "links" then return "?type:reference"
+      when keyword == "summary" then
+        return "@id:id from:reference to:reference type:reference ?label:text ?desc:text ?from-port:id ?to-port:id"
+      when keyword == "pin" then return "@id:reference ?x:point ?y:point"
+      when keyword == "prefer" then return "@id:reference ?x:point ?y:point ?weight:positive=1"
+      when keyword == "gap" then return "@id:id from:reference to:reference axis:x|y gap:nonnegative"
+      when keyword == "align" then return "@id:id from:reference to:reference axis:x|y"
+      when keyword == "frame" then return "@id:id ?label:text ?padding:nonnegative=16"
+      when keyword == "port" then return "@id:reference ?node:reference ?name:id side:north|east|south|west ?percent:nonnegative ?fraction:number"
+      when keyword == "layout" then
+        return "@id:id ?engine:dot|neato=dot ?seed:unsigned ?style:square|rounded|flowing=square ?spacing:compact|adaptive=compact"
+      otherwise nop
+    end
+    if structure == "node" then do
+      fields = model_fields(structure) "?x:point ?y:point ?weight:positive=1 ?width:positive ?height:positive ?style:default|accent|muted|warning=default ?frame:id"
+      if keyword == "node" then return fields "?shape:id ?role:id"
+      if keyword == "container" then return fields "?padding:nonnegative"
+      return fields
+    end
+    if structure == "relationship" then
+      return model_fields(structure) "?from-port:id ?to-port:id ?alternate-port:id"
+    if structure == "containment" then return model_fields(structure)
+  end
+
+  if kind == "sequence" & (keyword == "call" | keyword == "reply") then
+    return notation_fields(kind, keyword) "?order:unsigned"
+  if keyword == "pin" & has_fixed_axes(kind) then return "@id:id x:integer-point y:integer-point"
+  fields = notation_fields(kind, keyword, automatic)
+  result = ""
+  do i = 1 to words(fields)
+    descriptor = word(fields, i)
+    if spec_role(descriptor) == "pin" then iterate
+    result = strip(result descriptor)
+  end
+  return result
+
+has_fixed_axes: procedure = .int
+  arg kind = .string
+  return wordpos(kind, "class component composite-structure deployment package profile" ,
+    "c4-context c4-container c4-component c4-code c4-landscape c4-dynamic c4-deployment") > 0
+
+notation_fields: procedure = .string
+  arg kind = .string, keyword = .string, automatic = 0
+  named = "@id:id label:text"
+  positioned = "@id:id ^x:integer-point ^y:integer-point label:text"
+  cell = "@id:id column:unsigned row:unsigned"
+  relation = "@id:id from:id to:id ?label:text"
+  sides = "@id:id from:id from-side:side to:id to-side:side ?label:text"
+  attachments = "@id:id from:id from-side:attachment to:id to-side:attachment label:text"
+  route = "@id:id style:straight|elbow|curved ?axis:horizontal|vertical"
+  if kind == "graph" | kind == "object" then return graph_fields(keyword)
+  if left(kind, 3) == "c4-" then do
+    select
+      when keyword == "inside" & kind \== "c4-landscape" & kind \== "c4-dynamic" then return "@id:id parent:id"
+      when keyword == "caption-offset" then return "@id:id dx:integer-point dy:integer-point"
+      when keyword == "route" then return route
+      when keyword == "description" then return "@id:id desc:text"
+      when keyword == "technology" & kind \== "c4-landscape" then return "@id:id technology:text"
+      when keyword == "relationship" & kind \== "c4-dynamic" then return attachments
+      when kind == "c4-dynamic" & keyword == "interaction" then
+        return "@id:id order:unsigned from:id from-side:attachment to:id to-side:attachment label:text"
+      when kind == "c4-deployment" then do
+        if wordpos(keyword, "host logical-container logical-system") > 0 then return named
+        if keyword == "instance" then return "@id:id ^x:integer-point ^y:integer-point logical:id label:text"
+      end
+      when kind == "c4-code" then do
+        if keyword == "focus-component" then return named
+        if keyword == "code-element" then return "@id:id ^x:integer-point ^y:integer-point role:module|class|interface|function|method|type label:text"
+        if wordpos(keyword, "component container external-system") > 0 then return positioned
+      end
+      when kind == "c4-component" then do
+        if keyword == "focus-container" then return named
+        if wordpos(keyword, "component person system external-system container data-store") > 0 then return positioned
+      end
+      when kind == "c4-landscape" then do
+        if wordpos(keyword, "person system external-system") > 0 then return positioned
+      end
+      when kind == "c4-dynamic" then do
+        if wordpos(keyword, "person system external-system container data-store component") > 0 then return positioned
+      end
+      when kind == "c4-context" | kind == "c4-container" then do
+        if keyword == "system" & kind == "c4-container" then return named
+        if wordpos(keyword, "person system external-system container data-store") > 0 then return positioned
+      end
+      otherwise nop
+    end
+    return ""
+  end
+  select
+    when kind == "chart" then do
+      if keyword == "chart" then return "@id:id type:pie|bar|line label:text"
+      if keyword == "unit" then return "label:text"
+      if keyword == "datum" then return "@id:id value:number label:text"
+    end
+    when kind == "sequence" then do
+      if keyword == "participant" then return named
+      if keyword == "activations" then return "mode:on"
+      if keyword == "call" | keyword == "reply" then return "@id:word from:id to:id label:text"
+    end
+    when kind == "class" then do
+      if keyword == "layout" then return "mode:auto"
+      if keyword == "class" & automatic then return named
+      if keyword == "class" then return positioned
+      if wordpos(keyword, "attribute operation") > 0 then return "@id:id label:text"
+      if wordpos(keyword, "association generalization") > 0 then do
+        if automatic then return relation
+        return sides
+      end
+    end
+    when kind == "component" then do
+      if wordpos(keyword, "component interface") > 0 then return positioned
+      if wordpos(keyword, "usage realization") > 0 then return "@id:id from:id from-side:side to:id to-side:attachment ?label:text"
+      if keyword == "caption-offset" then return "@id:id dx:integer-point dy:integer-point"
+    end
+    when kind == "composite-structure" then do
+      if keyword == "structure" then return named
+      if keyword == "part" then return "@id:id ^x:integer-point ^y:integer-point owner:id label:text"
+      if keyword == "connector" then return sides
+    end
+    when kind == "deployment" then do
+      if wordpos(keyword, "device environment") > 0 then return positioned
+      if keyword == "deployed" then return named
+      if keyword == "communication" then return sides
+    end
+    when kind == "package" then do
+      if keyword == "package" then return positioned
+      if wordpos(keyword, "import access") > 0 then return sides
+    end
+    when kind == "profile" then do
+      if wordpos(keyword, "profile package metaclass") > 0 then return positioned
+      if keyword == "stereotype" then return "@id:id ^x:integer-point ^y:integer-point owner:id label:text"
+      if keyword == "tag" then return named
+      if wordpos(keyword, "apply extension") > 0 then return sides
+    end
+    when kind == "use-case" then do
+      if keyword == "system" then return named
+      if wordpos(keyword, "actor use-case") > 0 then return cell "label:text"
+      if wordpos(keyword, "association include") > 0 then return "@id:id from:id to:id"
+      if keyword == "extend" then return relation
+    end
+    when kind == "activity" then do
+      if keyword == "layout" then return "mode:auto"
+      if keyword == "lane" & automatic then return named
+      if keyword == "inside" & automatic then return "@id:id parent:id"
+      if wordpos(keyword, "initial decision merge final") > 0 then do
+        if automatic then return "@id:id"
+        return cell
+      end
+      if keyword == "action" then do
+        if automatic then return named
+        return cell "label:text"
+      end
+      if keyword == "flow" then return relation
+      if keyword == "route" then return route
+    end
+    when kind == "state-machine" then do
+      if wordpos(keyword, "initial final") > 0 then return cell
+      if keyword == "state" then return cell "label:text"
+      if keyword == "transition" then return relation
+      if keyword == "route" then return route
+    end
+    when kind == "communication" then do
+      if keyword == "participant" then return cell "label:text"
+      if keyword == "link" then return "@id:id from:id to:id"
+      if keyword == "message" then return "@id:id order:message-order from:id to:id label:text"
+    end
+    when kind == "interaction-overview" then do
+      if wordpos(keyword, "initial decision merge final") > 0 then return cell
+      if keyword == "interaction" then return cell "label:text"
+      if keyword == "flow" then return relation
+      if keyword == "route" then return route
+    end
+    when kind == "timing" then do
+      if keyword == "axis" then return "@id:id limit:unsigned ?label:text"
+      if keyword == "lifeline" then return named
+      if keyword == "level" then return "@id:id lifeline:id label:text"
+      if keyword == "change" then return "@id:id lifeline:id time:unsigned level:id"
+    end
+    when kind == "org-chart" then do
+      if keyword == "role" then return named
+      if wordpos(keyword, "reports-to advises") > 0 then return "@id:id from:id to:id"
+    end
+    when kind == "gantt" then do
+      if keyword == "task" then return "@id:id start:date end:date label:text"
+      if keyword == "milestone" then return "@id:id date:date label:text"
+      if keyword == "depends" then return "@id:id from:id to:id"
+    end
+    when kind == "strategy" then do
+      if keyword == "template" then return "@id:id"
+      if keyword == "title" then return "label:text"
+      if keyword == "item" then return "@id:id slot:id label:text"
+      if keyword == "option" then return "@id:id row:id column:id label:text"
+      if keyword == "plot" then return "@id:id x-value:number y-value:number label:text"
+      if keyword == "threshold" then return "value:number"
+    end
+    when kind == "archimate" then do
+      if keyword == "element" then return "@id:id type:id label:text"
+      if keyword == "relationship" then return "@id:id type:id from:id to:id"
+      if keyword == "view" then return named
+      if keyword == "show" then return "@id:id node:id"
+    end
+    otherwise nop
+  end
+  return ""
+
+graph_fields: procedure = .string
+  arg keyword = .string
+  select
+    when keyword == "theme" then return "@id:id canvas:color frame-fill:color frame-stroke:color connector:color text:color"
+    when keyword == "paint" then return "@theme:id role:id fill:color stroke:color"
+    when keyword == "routing" then return "style:square|rounded|flowing spacing:compact|adaptive"
+    when keyword == "node" then return "@id:id shape:id role:id label:text"
+    when keyword == "container" then return "@id:id padding:nonnegative label:text"
+    when keyword == "chart" then return "@id:id file:path"
+    when keyword == "inside" then return "@id:id parent:id"
+    when keyword == "edge" then return "@id:id from:id from-port:id to:id to-port:id ?alternate-port:id"
+    when keyword == "head" then return "@id:id type:none|filled|open"
+    when keyword == "port" then return "@id:id name:id side:side fraction:number"
+    when keyword == "trunk" then return "@id:id members:id-list"
+    when keyword == "place" | keyword == "pin" then return "@id:id x:point y:point"
+    when keyword == "above" then return "@id:id upper:id lower:id gap:nonnegative"
+    otherwise return ""
+  end
+  return ""
+
+notation_accepts: procedure = .int
+  arg kind = .string, keyword = .string
+  if booking_view(kind) then return builtin_structure(keyword) \== ""
+  return notation_fields(kind, keyword) \== "" | notation_fields(kind, keyword, 1) \== ""
+
+schema_json: procedure = .string
+  arg kind = .string
+  keywords = "theme paint routing node container chart inside edge head port trunk place pin above" ,
+    "participant activations call reply class layout attribute operation association generalization component" ,
+    "interface usage realization caption-offset structure part connector device environment deployed communication" ,
+    "package import access profile stereotype metaclass tag apply extension system actor use-case include extend" ,
+    "lane initial action decision merge final flow route state transition link message interaction axis lifeline level" ,
+    "change role reports-to advises task milestone depends template title item option plot threshold element" ,
+    "relationship view show unit datum focus-container focus-component code-element host logical-container" ,
+    "logical-system instance person external-system data-store description technology contains type use map omit" ,
+    "expand links summary prefer gap align frame"
+  declarations = .string[]
+  do i = 1 to words(keywords)
+    keyword = word(keywords, i)
+    fields = source_fields(kind, keyword)
+    automatic = source_fields(kind, keyword, 1)
+    if fields == "" & automatic == "" then iterate
+    declaration = '{"keyword":' || jsonquote(keyword) || ',"fields":' || field_json(fields)
+    if automatic \== fields then declaration = declaration || ',"automatic_fields":' || field_json(automatic)
+    legacy = notation_fields(kind, keyword)
+    if legacy \== "" then do
+      declaration = declaration || ',"version_1_positions":' || field_json(legacy)
+      if kind == "graph" then declaration = declaration || ',"palette_fields":' || field_json(legacy)
+    end
+    declarations[declarations[0] + 1] = declaration || '}'
+  end
+  header = "diagram 2" kind
+  if kind == "model" then header = "model 2 ID"
+  axes = protected_axis(kind)
+  return '{"version":2,"kind":' || jsonquote(kind) || ',"header":' || jsonquote(header) || ,
+    ',"protected_axis":' || jsonquote(axes) || ',"shared_model_drawing":' || shared_drawing(kind) || ,
+    ',"declarations":' || jsonarray(declarations) || '}'
+
+protected_axis: procedure = .string
+  arg kind = .string
+  select
+    when kind == "sequence" | kind == "communication" | kind == "c4-dynamic" then return "message order"
+    when kind == "timing" then return "time"
+    when kind == "gantt" then return "calendar dates"
+    when kind == "chart" | kind == "strategy" then return "data values"
+    otherwise return ""
+  end
+  return ""
+
+shared_drawing: procedure = .string
+  arg kind = .string
+  if kind == "graph" then return "true"
+  return "false"
+
+field_json: procedure = .string
+  arg fields = .string
+  entries = .string[]
+  do i = 1 to words(fields)
+    descriptor = word(fields, i)
+    required = "false"
+    if spec_required(descriptor) then required = "true"
+    entry = '{"name":' || jsonquote(spec_name(descriptor)) || ',"type":' || jsonquote(spec_type(descriptor)) || ,
+      ',"role":' || jsonquote(spec_role(descriptor)) || ',"required":' || required
+    default_value = spec_default(descriptor)
+    if default_value \== "" then entry = entry || ',"default":' || jsonquote(default_value)
+    entries[entries[0] + 1] = entry || '}'
+  end
+  return jsonarray(entries)

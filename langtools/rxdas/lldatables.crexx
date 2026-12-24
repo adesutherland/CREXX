@@ -1,0 +1,245 @@
+/* cREXX License (MIT). RXAS jump-table reconstruction in a module listing. */
+options levelb
+namespace lldatables expose tables
+import llrxas
+import lldabytes
+import lldaliterals
+
+/* Each layout ultimately supplies the same key-offset, key-length, target
+ * triple. A table stays an ordinary binary operand if any row is invalid. */
+valid_leaf: procedure = .int
+  arg expose payload = .binary, at = .int, words = .int
+  n = <blen>(payload)
+  if at > n - 12 then return 0
+  start = <at..u32>(at) payload; size = <at..u32>(at+4) payload
+  return start <= n & size <= n - start & <at..u32>(at+8) payload < words
+
+/* The physical ACPH order is leaf slots first at each visited node; pending
+ * child nodes are popped in reverse slot order, as in rx_jtable_visit_acph.
+ * Bound visits and reject repeated nodes before printing any part of a table. */
+acph_rows: procedure = .int
+  arg expose payload = .binary, words = .int, count = .int, expose rows = .binary
+  n = <blen>(payload); first = <at..u32>(12) payload
+  pending = .int[]; pending[1] = first; top = 1; visits = 0; found = 0
+  seen = .binary; size = (n + 7) <idiv> 8; assembler bresize seen,size
+  do while top > 0
+    node = pending[top]; top = top - 1
+    if node < 16 | node > n - 8 then return 0
+    byte_at = node <shr> 3; mask = 1 <shl> (node <and> 7)
+    prior = <at..u8>(byte_at) seen
+    if (prior <and> mask) <> 0 then return 0
+    <at..u8>(byte_at) seen = prior <or> mask; visits = visits + 1
+    slots = <at..u16>(node+4) payload; prime = <at..u8>(node+6) payload
+    if slots < 1 | slots > 257 | (slots <> 257 & prime = 0) then return 0
+    if slots > (n-node-8) <idiv> 8 then return 0
+    do i = 0 to slots - 1
+      slot = node + 8 + i*8; kind = <at..u8>(slot+2) payload
+      if kind = 0 then iterate
+      sym = <at..u16>(slot) payload
+      if sym > 256 then return 0
+      bucket = sym
+      if slots <> 257 then bucket = (((prime-1) <xor> sym)*prime) <mod> slots
+      if bucket <> i then return 0
+      offset = <at..u32>(slot+4) payload
+      if offset < 16 then return 0
+      if kind = 2 then do
+        if visits + top >= count + 1 then return 0
+        top = top + 1; pending[top] = offset
+      end
+      else do
+        if kind <> 1 | found >= count then return 0
+        if \valid_leaf(payload,offset,words) then return 0
+        <at..u32>(found*4) rows = offset; found = found + 1
+      end
+    end
+  end
+  return found = count
+
+/* The packed result contains one offset per case, in C disassembly order.
+ * Returning empty discards every provisional row after a failed decode. */
+table_rows: procedure = .binary
+  arg expose payload = .binary, words = .int
+  empty = .binary; n = <blen>(payload)
+  if n < 12 then return empty
+  alg = <at..u8>(0) payload; header = <at..u16>(2) payload
+  count = <at..u32>(8) payload
+  if count = 0 | count > (n-header) <idiv> 12 then return empty
+  width = 12; slots = count
+  select
+    when alg = 1 then do
+      if header <> 12 then return empty
+    end
+    when alg = 2 then do
+      if header <> 16 | n < 16 then return empty
+      slots = <at..u32>(12) payload; width = 16
+      if slots = 0 | (slots <and> (slots-1)) <> 0 then return empty
+      if slots > (n-header) <idiv> width then return empty
+    end
+    when alg = 3 then do
+      if header <> 16 | n < 16 then return empty
+    end
+    otherwise return empty
+  end
+  rows = .binary; size = count * 4; assembler bresize rows,size
+  if alg = 3 then do
+    if acph_rows(payload,words,count,rows) then return rows
+    return empty
+  end
+  found = 0
+  do i = 0 to slots - 1
+    entry = header + i*width
+    if alg = 2 then do
+      entry = entry + 4
+      if <at..u32>(entry) payload = 4294967295 then iterate
+    end
+    if found >= count then return empty
+    if \valid_leaf(payload,entry,words) then return empty
+    <at..u32>(found*4) rows = entry; found = found + 1
+  end
+  if found <> count then return empty
+  return rows
+
+/* Numeric NaN is a generated dispatch entry for the first .jcase; the
+ * assembler recreates it. Its physical ordinal still counts in label names. */
+case_literal: procedure = .string
+  arg mode = .string, key = .binary
+  if mode == 'B' then return lldabytes..hex(key)
+  if mode == 'I' then return (<at..i64>(0) key) as .string
+  if mode == 'N' then do
+    if <blen>(key) <> 8 then return ''
+    bits = <at..i64>(0) key
+    if (bits <and> 9223372036854775807) > 9218868437227405312 then return ''
+    return '"' || lldaliterals..float_literal(key) || '"'
+  end
+  return lldabytes..quote(key)
+
+/* Chain the lines against their module-local PC. Fill the exact-size result
+ * backwards along that chain to preserve arrival order in linear time. */
+lines: class
+  _head = .int[]
+  _previous = .int[]
+  _chunk = .binary[]
+  *: factory
+    return
+
+  add: method = .void
+    arg pc = .int, text = .string
+    slot = pc+1; last = 0
+    if slot <= _head[0] then last = _head[slot]
+    id = _previous[0]+1
+    _previous[id] = last; _chunk[id] = text as .binary; _head[slot] = id
+    return
+
+  at_pc: method = .string
+    arg pc = .int
+    if pc < 0 | pc >= _head[0] then return ''
+    first = _head[pc+1]; id = first; bytes = .binary; n = 0
+    do while id > 0
+      bytes = _chunk[id]; n = n + <blen>(bytes); id = _previous[id]
+    end
+    if n = 0 then return ''
+    out = .binary; assembler bresize out,n
+    id = first
+    do while id > 0
+      bytes = _chunk[id]; n = n - <blen>(bytes)
+      assembler bupdate out,n,bytes
+      id = _previous[id]
+    end
+    return out as .string
+
+/** Collect jump uses during a module scan, then render symbolic tables for
+ * structurally valid, procedure-local uses in the same matching mode. */
+tables: class
+  _index = .int[]
+  _record = .int[]
+  _display = .int[]
+  _owner = .int[]
+  _mode = .string[]
+  _payload = .binary[]
+  _name = .string[]
+  _words = .int
+  _declarations = .lines
+  _cases = .lines
+
+  *: factory
+    _declarations = .lines(); _cases = .lines()
+    return
+
+  /** Observe a jump instruction. pool_id is a zero-based wire record ID.
+   * proc_pc and words are module-local cell coordinates; -1 denotes no proc.
+   * payload is the unframed binary constant named by the last operand.
+   * display_offset is its native pool byte offset for listing symbols. */
+  observe: method = .void
+    arg mnemonic = .string, pool_id = .int, proc_pc = .int, payload = .binary, words = .int, display_offset = .int
+    mode = llrxas..tablemode(mnemonic)
+    if mode == '' | pool_id < 0 then return
+    if mode == 'X' then mode = 'B'
+    slot = pool_id+1; id = 0
+    if slot <= _index[0] then id = _index[slot]
+    if id = 0 then do
+      id = _record[0]+1; _index[slot] = id; _record[id] = pool_id
+      _owner[id] = proc_pc; _mode[id] = mode; _payload[id] = payload
+      _name[id] = ''; _words = words; _display[id] = display_offset
+    end
+    else if _owner[id] <> proc_pc | _mode[id] \== mode then _owner[id] = -1
+    return
+
+  /** Call once after observing the module's final instruction. */
+  finish: method = .void
+    payload = .binary; rows = .binary
+    do i = 1 to _record[0]
+      if _owner[i] < 0 then iterate
+      payload = _payload[i]; rows = table_rows(payload,_words)
+      if <blen>(rows) = 0 then iterate
+      mode = _mode[i]
+      if mode == 'I' then do
+        if \integer_keys(payload,rows) then iterate
+      end
+      digits_text = lldabytes..addresshex(_display[i]); symbol = 'jtable_' || digits_text
+      _name[i] = symbol
+      algorithm = 'linear'
+      if <at..u8>(0) payload = 2 then algorithm = 'openhash'
+      if <at..u8>(0) payload = 3 then algorithm = 'acph'
+      call _declarations.add(_owner[i],'                .jtable ' || symbol || ' ' || algorithm || '0a'x)
+      call emit_cases(payload,rows,mode,digits_text,symbol)
+    end
+    return
+
+  integer_keys: method = .int
+    arg expose payload = .binary, expose rows = .binary
+    do i = 0 to <blen>(rows) <idiv> 4 - 1
+      entry = <at..u32>(i*4) rows
+      if <at..u32>(entry+4) payload <> 8 then return 0
+    end
+    return 1
+
+  emit_cases: method = .void
+    arg expose payload = .binary, expose rows = .binary, mode = .string, digits_text = .string, symbol = .string
+    do i = 0 to <blen>(rows) <idiv> 4 - 1
+      entry = <at..u32>(i*4) rows
+      start = <at..u32>(entry) payload; size = <at..u32>(entry+4) payload
+      target = <at..u32>(entry+8) payload; key = <at..binary>(start,size) payload
+      literal = case_literal(mode,key)
+      if literal == '' then iterate
+      text = 'jt_' || digits_text || '_case_' || i || ': .jcase ' || symbol || ' ' || literal || '0a'x
+      call _cases.add(target,text)
+    end
+    return
+
+  /** Return the reconstructed symbol; empty selects binary operand rendering. */
+  name: method = .string
+    arg pool_id = .int
+    if pool_id < 0 | pool_id >= _index[0] then return ''
+    id = _index[pool_id+1]
+    if id = 0 then return ''
+    return _name[id]
+
+  /** Complete declaration lines after the procedure header, or empty. */
+  declarations: method = .string
+    arg pc = .int
+    return _declarations.at_pc(pc)
+
+  /** Complete .jcase label lines preceding a target instruction, or empty. */
+  cases: method = .string
+    arg pc = .int
+    return _cases.at_pc(pc)

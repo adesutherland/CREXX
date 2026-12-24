@@ -1,0 +1,190 @@
+/* cREXX License (MIT). Pure Level B multi-facet byte-copy & cross-frame RXAS fixture generator. */
+options levelb
+import rxfnsb
+import llir
+import llfileoutput
+
+hex_slice: procedure = .string
+  arg src = .binary, start_idx = .int, count = .int
+  part = .binary
+  if count <= 0 then return ''
+  assembler bslice part,src,start_idx,count
+  return lower(bin2x(part))
+
+kernel_text: procedure = .string
+  arg name = .string, linked = .int
+  nl = '0a'x
+  link_line = ''
+  if linked then link_line = '    link r14,r10' || nl
+  out = name || '() .locals=19' || nl
+  out = out || '    link r10,a1' || nl
+  out = out || '    icopy r3,a2' || nl
+  out = out || '    icopy r16,a3' || nl
+  out = out || '    load r14,"destination"' || nl
+  out = out || '    load r1,873' || nl
+  out = out || '    icopy r14,r1' || nl
+  out = out || '    load r1,9.5' || nl
+  out = out || '    fcopy r14,r1' || nl
+  out = out || '    load r4,-44' || nl
+  out = out || '    load r17,-55' || nl
+  out = out || link_line || '    setattrs r14,7' || nl
+  out = out || '    bresize r14,r3' || nl
+  out = out || '    blen r9,r14' || nl
+  out = out || '    load r6,0' || nl
+  out = out || '    isub r15,r3,1' || nl
+  out = out || name || '_loop:' || nl
+  out = out || '    igt r12,r6,r15' || nl
+  out = out || '    brt ' || name || '_end,r12' || nl
+  out = out || '    iadd r4,r16,3' || nl
+  out = out || '    iadd r4,r4,r6' || nl
+  out = out || '    bgetu8 r17,r10,r4' || nl
+  out = out || '    bsetu8 r14,r6,r17' || nl
+  out = out || '    bctp ' || name || '_loop,r6' || nl
+  out = out || name || '_end:' || nl
+  out = out || '    attrgeti r1,1,r10' || nl
+  out = out || '    attrseti r14,1,r6' || nl
+  out = out || '    attrseti r14,2,r12' || nl
+  out = out || '    attrseti r14,3,r4' || nl
+  out = out || '    attrseti r14,4,r17' || nl
+  out = out || '    attrseti r14,5,r10' || nl
+  out = out || '    attrsetf r14,6,r10' || nl
+  out = out || '    attrsets r14,6,r10' || nl
+  out = out || '    attrseti r14,7,r1' || nl
+  out = out || '    ret r14' || nl
+  return out
+
+eq_check: procedure = .string
+  arg op = .string, args_text = .string, fail_lbl = .string
+  nl = '0a'x
+  return '    ' || op || ' r0,' || args_text || nl || '    brf ' || fail_lbl || ',r0' || nl
+
+build_fixture: procedure = .string
+  source = .binary
+  nl = '0a'x
+  sz = 274
+  assembler bresize source,sz
+  do i = 0 to 273
+    <at..u8>(i) source = (i * 73 + 131) <mod> 256
+  end
+
+  proc_names = .string[]; case_n = .int[]; case_sup = .int[]; case_lnk = .int[]
+  proc_names[1] = 'copy_sparrow'; case_n[1] = 0;   case_sup[1] = 274; case_lnk[1] = 0
+  proc_names[2] = 'copy_sparrow'; case_n[2] = 9;   case_sup[2] = 274; case_lnk[2] = 0
+  proc_names[3] = 'copy_sparrow'; case_n[3] = 256; case_sup[3] = 274; case_lnk[3] = 0
+  proc_names[4] = 'copy_sparrow'; case_n[4] = 257; case_sup[4] = 274; case_lnk[4] = 0
+  proc_names[5] = 'copy_sparrow'; case_n[5] = 258; case_sup[5] = 274; case_lnk[5] = 0
+  proc_names[6] = 'copy_sparrow'; case_n[6] = 269; case_sup[6] = 274; case_lnk[6] = 0
+  proc_names[7] = 'copy_sparrow'; case_n[7] = 265; case_sup[7] = 270; case_lnk[7] = 0
+  proc_names[8] = 'copy_mirror';  case_n[8] = 9;   case_sup[8] = 274; case_lnk[8] = 1
+
+  out = '.globals=1' || nl || nl || 'main() .locals=16' || nl
+  out = out || '    load r5,"source"' || nl
+  out = out || '    load r6,-437' || nl
+  out = out || '    load r7,-4.75' || nl
+  out = out || '    sigcall bounds_response(),"OUT_OF_RANGE"' || nl
+  out = out || '    load g0,0' || nl
+  out = out || '    load r10,0x' || hex_slice(source, 0, 270) || nl
+  out = out || '    load r11,269' || nl
+  out = out || '    load r12,5' || nl
+  out = out || '    load r8,-55' || nl
+  out = out || '    bcheckrange r10,r12,r11' || nl
+  out = out || eq_check('ieq', 'g0,1', 'signals_fail')
+  out = out || eq_check('ieq', 'r8,-55', 'live_fail')
+
+  do c = 1 to 8
+    pname = proc_names[c]; n = case_n[c]; sup_len = case_sup[c]; linked = case_lnk[c]
+    origin = 5
+    if linked then origin = 0
+    out = out || '    load g0,0' || nl
+    out = out || '    load r10,0x' || hex_slice(source, 0, sup_len) || nl
+    out = out || '    scopy r10,r5' || nl
+    out = out || '    icopy r10,r6' || nl
+    out = out || '    fcopy r10,r7' || nl
+    out = out || '    setattrs r10,1' || nl
+    out = out || '    attrseti r10,1,618' || nl
+    out = out || '    load r11,' || n || nl
+    out = out || '    load r12,' || (origin - 3) || nl
+    out = out || '    call3 r13,' || pname || '(),r10,r11,r12' || nl
+    if n > 0 then do
+      out = out || eq_check('bineq', 'r13,0x' || hex_slice(source, origin, n), 'bytes_fail')
+    end
+    else do
+      out = out || '    blen r8,r13' || nl
+      out = out || eq_check('ieq', 'r8,0', 'bytes_fail')
+    end
+    out = out || eq_check('ieq', 'g0,0', 'signals_fail')
+    if linked then do
+      out = out || eq_check('ieq', 'r13,-437', 'facets_fail')
+      out = out || eq_check('seq', 'r13,"source"', 'facets_fail')
+      out = out || eq_check('feq', 'r13,-4.75', 'facets_fail')
+    end
+    else do
+      out = out || eq_check('ieq', 'r13,873', 'facets_fail')
+      out = out || eq_check('seq', 'r13,"destination"', 'facets_fail')
+      out = out || eq_check('feq', 'r13,9.5', 'facets_fail')
+    end
+
+    live_vals = .int[]
+    live_vals[1] = n
+    live_vals[2] = 1
+    if n > 0 then do
+      live_vals[3] = origin + n - 1
+      live_vals[4] = <at..u8>(origin + n - 1) source
+    end
+    else do
+      live_vals[3] = -44
+      live_vals[4] = -55
+    end
+    live_vals[5] = -437
+    do field = 1 to 5
+      out = out || '    attrgeti r8,' || field || ',r13' || nl
+      out = out || eq_check('ieq', 'r8,' || live_vals[field], 'live_fail')
+    end
+    out = out || '    attrgetf r8,6,r13' || nl
+    out = out || eq_check('feq', 'r8,-4.75', 'facets_fail')
+    out = out || '    attrgets r8,6,r13' || nl
+    out = out || eq_check('seq', 'r8,"source"', 'facets_fail')
+    out = out || '    attrgeti r8,7,r13' || nl
+    out = out || eq_check('ieq', 'r8,618', 'facets_fail')
+  end
+
+  out = out || '    say "BYTECOPY_FACETS|PASS"' || nl || '    ret 0' || nl
+  fails = .string[]
+  fails[1] = 'bytes'; fails[2] = 'signals'; fails[3] = 'facets'; fails[4] = 'live'
+  do f = 1 to 4
+    out = out || fails[f] || '_fail:' || nl
+    out = out || '    say "BYTECOPY_FACETS|FAIL|' || fails[f] || '"' || nl
+    out = out || '    ret 1' || nl
+  end
+  out = out || nl || 'bounds_response() .locals=0' || nl
+  out = out || '    iadd g0,g0,1' || nl || '    ret' || nl || nl
+  out = out || kernel_text('copy_sparrow', 0) || nl
+  out = out || kernel_text('copy_mirror', 1)
+  return out
+
+write_text: procedure = .int
+  arg path = .string, text = .string
+  chunks = .binary[]; origins = .int[]
+  raw = text as .binary
+  chunks[1] = raw; origins[1] = 0
+  payload = .llir..output(chunks, origins, <blen>(raw), '')
+  err = llfileoutput..publish(payload, path)
+  if err \== '' then do
+    say 'FAIL|write|' || err
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 2 then do
+    say 'Usage: bytecopy-driver ordinary.rxas foreign.rxas'
+    return 2
+  end
+  nl = '0a'x
+  ordinary = build_fixture()
+  foreign = ordinary || nl || 'foreign_entry() .locals=3' || nl || '    br copy_sparrow_loop' || nl
+  if write_text(argv[1], ordinary) <> 0 then return 1
+  if write_text(argv[2], foreign) <> 0 then return 1
+  say 'BYTECOPY_GENERATED|PASS'
+  return 0

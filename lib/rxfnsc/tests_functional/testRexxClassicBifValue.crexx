@@ -15,7 +15,8 @@ call pool.setString("blank", " ")
 call pool.setString("empty", "")
 call pool.setString(".RC", "7")
 call pool.setStemString("A.", "3", "three")
-call pool.setStemString("A.", "X", "ex")
+call pool.setStemString("A.", "x", "ex")
+call pool.setStemString("A.", "X", "upper")
 call pool.setStemString("A.", ".3", "dot-three")
 
 errors = errors + check_value(reference pool, "10", "mary")
@@ -26,6 +27,7 @@ errors = errors + check_value(reference pool, "", "empty")
 errors = errors + check_value(reference pool, "7", ".RC")
 errors = errors + check_value(reference pool, "three", "A.J")
 errors = errors + check_value(reference pool, "ex", "A.T")
+errors = errors + check_value(reference pool, "upper", "A.X")
 errors = errors + check_value(reference pool, "dot-three", "A..J")
 errors = errors + check_value(reference pool, "A.K", "A.K")
 
@@ -120,7 +122,7 @@ check_error: procedure = .int
   return 1
 
 check_external_value: procedure = .int
-  arg config = .RexxClassicConfig, expected = .string, subject = .string, replacement = .string, pool_name = .string, replacement_exists = .boolean
+  arg expose config = .RexxClassicConfig, expected = .string, subject = .string, replacement = .string, pool_name = .string, replacement_exists = .boolean
   args = .RexxValue[]
   exists = .int[]
   args[1] = .RexxValue(subject)

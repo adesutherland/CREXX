@@ -1,0 +1,1460 @@
+/* cREXX License (MIT). Reusable generated-language definition and parse request. */
+options levelb
+namespace lllanguage expose definition request prepared compiled compiledrecords
+import rxfnsb
+import llcore
+import lllr
+import llmunch
+import llstage
+import llsource
+import llcomments
+import llpeg
+import llearley
+import llforest
+import llpratt
+import llregional
+import llproject
+import llast
+import lllimits
+import llprepared
+import llrecords
+import llcfg
+
+/* Snapshot tokens qualify immutable grammar/mapping contents across ordinary
+ * value copies. This is identity bookkeeping, never a cache or wire field. */
+recordsnapshots: initialiser expose record_snapshot_serial
+  record_snapshot_serial = 0
+  return
+nextrecordsnapshot: procedure = .int expose record_snapshot_serial
+  if record_snapshot_serial = 9223372036854775807 then assembler signal "ERROR","LL_RECORD_OWNER: snapshot identities exhausted"
+  record_snapshot_serial = record_snapshot_serial + 1
+  return record_snapshot_serial
+
+/* Fixed envelope directory access; only the compiled header admits it. */
+frozenfirst: procedure = .int
+  arg owner_ref = reference .binary, id = .int, profile = .int, length = 0
+  data = dereference owner_ref
+  entry = id - 1
+  if profile = 0 & id > 1 then entry = id - 5
+  return <at..u32>(24 + entry * 12 + length * 4) data
+
+frozenheader: procedure = .void
+  arg output_ref = reference .llprepared..writer, magic = .binary, count = .int, auxiliary = .int, rows = .int, extra = .int, index = .int, pool = .int
+  output = dereference output_ref
+  call output.raw(magic); call output.u32(1); call output.u32(count); call output.u32(auxiliary)
+  call output.u32(rows); call output.u32(extra); call output.u32(index); call output.u32(pool)
+  return
+
+frozenstrings: procedure = .binary
+  arg values_ref = reference .string[], budget_ref = reference .llprepared..budget, magic = .binary
+  values = dereference values_ref; output = .llprepared..writer(budget_ref)
+  rows = .llprepared..writer(budget_ref); pool = .llprepared..writer(budget_ref)
+  cursor = 32 + values[0] * 8
+  call frozenheader(reference output,magic,values[0],0,32,0,0,cursor)
+  do i = 1 to values[0]
+    bytes = values[i] as .binary; size = <blen>(bytes)
+    call rows.u32(cursor); call rows.u32(size); call pool.raw(bytes); cursor = cursor + size
+  end
+  call output.raw(rows.finish()); call output.raw(pool.finish())
+  absent = .binary
+  if rows.status() <> 0 then do; call llprepared..reject(rows.status(),rows.error()); return absent; end
+  if pool.status() <> 0 then do; call llprepared..reject(pool.status(),pool.error()); return absent; end
+  if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+  return output.finish()
+
+/* One generated-profile configuration predicate serves encoding and loading. */
+configuration: procedure = .int
+  arg backend = .string, encoding = .string, eof = .int, sync = .int, hasparser = .int, root = .int, presence = .int
+  if backend == 'lr1' then do
+    if hasparser <> 1 then return 0
+  end
+  else if backend \== 'none' | hasparser <> 0 then return 0
+  return (encoding == 'utf8' | encoding == 'utf8bytes' | encoding == 'bytes') & eof >= -1 & eof <= 255 & sync >= -1 & sync <= 255 & root = 0 & presence = 0
+
+definition: class
+  _frozen = .int
+  _frozenconfig = .binary
+  _frozenstages = .binary
+  _frozentokens = .binary
+  _frozendiags = .binary
+  _dfa = .llmunch..automaton
+  _parser = .lllr..tables
+  _graph = .llcore..grammar
+  _root = .int
+  _backend = .string
+  _operators = .llpratt..operators
+  _regional = .llregional..plan
+  _expressionname = .string
+  _schema = .llproject..schema
+  _ast = .llast..schema
+  _encoding = .string
+  _unicodeversion = .string
+  _open = .string
+  _close = .string
+  _comments = .llcomments..rules
+  _stages = .llstage..rules[]
+  _tokens = .string[]
+  _malformed = .string
+  _unmatched = .string
+  _eof = .int
+  _hasparser = .int
+  _sync = .int
+  _diagnosticname = .string[]
+  _diagnosticrule = .string[]
+  _diagnostictext = .string[]
+  _diagnosticmask = .binary[]
+  _recordsnapshot = .int
+  _recordparser = .lllr..tables
+  _compactid = .int
+  *: factory
+    arg dfa = .llmunch..automaton, parser = .lllr..tables, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
+    _dfa = dfa; _parser = parser; _encoding = encoding; _open = opening; _close = closing
+    _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
+    _backend = 'lr1'; _root = 0; _sync = -1
+    _schema = .llproject..schema(); _ast = .llast..schema()
+    _comments = .llcomments..rules()
+    if opening <> '' then ok = _comments.add('nested','nested',opening,closing)
+    return
+  interpreted: factory
+    arg dfa = .llmunch..automaton, graph = .llcore..grammar, root = .int, backend = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
+    _dfa = dfa; _graph = graph; _root = root; _backend = backend
+    _encoding = encoding; _open = opening; _close = closing
+    _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
+    _sync = -1
+    _schema = .llproject..schema(); _ast = .llast..schema()
+    _comments = .llcomments..rules()
+    if opening <> '' then ok = _comments.add('nested','nested',opening,closing)
+    return
+  scanner: factory
+    arg dfa = .llmunch..automaton, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
+    _dfa = dfa; _encoding = encoding; _open = opening; _close = closing
+    _hasparser = 0; _malformed = ''; _unmatched = ''; _eof = -1
+    _backend = 'none'; _root = 0; _sync = -1
+    _schema = .llproject..schema(); _ast = .llast..schema()
+    _comments = .llcomments..rules()
+    if opening <> '' then ok = _comments.add('nested','nested',opening,closing)
+    return
+  operatorform: factory
+    arg dfa = .llmunch..automaton, operators = .llpratt..operators, name = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
+    _dfa = dfa; _operators = operators; _expressionname = name; _backend = 'pratt'
+    _encoding = encoding; _open = opening; _close = closing; _sync = -1
+    _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1; _root = 0
+    _schema = .llproject..schema(); _ast = .llast..schema()
+    _comments = .llcomments..rules()
+    if opening <> '' then ok = _comments.add('nested','nested',opening,closing)
+    return
+  regional: factory
+    arg dfa = .llmunch..automaton, parser = .lllr..tables, operators = .llpratt..operators, virtual = .int, open = .int, close = .int, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
+    _dfa = dfa; _parser = parser; _operators = operators; _backend = 'regional'
+    _regional = .llregional..plan.loaded(parser,operators,virtual,open,close)
+    _encoding = encoding; _open = opening; _close = closing; _sync = -1
+    _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1; _root = 0
+    _schema = .llproject..schema(); _ast = .llast..schema()
+    _comments = .llcomments..rules()
+    if opening <> '' then ok = _comments.add('nested','nested',opening,closing)
+    return
+  /** Trusted generated data. All retained references are owning values. */
+  compiled: factory
+    arg source_ref = reference .binary, profile = .int
+    _recordsnapshot = nextrecordsnapshot()
+    source = dereference source_ref
+    _frozen = 1; _hasparser = profile; _root = 0; _backend = 'none'
+    if profile then _backend = 'lr1'
+    first = frozenfirst(source_ref,1,profile); size = frozenfirst(source_ref,1,profile,1)
+    call binresize _frozenconfig,size
+    assembler bcopy _frozenconfig,source,first
+    first = frozenfirst(source_ref,8,profile); size = frozenfirst(source_ref,8,profile,1)
+    call binresize _frozenstages,size
+    assembler bcopy _frozenstages,source,first
+    first = frozenfirst(source_ref,9,profile); size = frozenfirst(source_ref,9,profile,1)
+    call binresize _frozentokens,size
+    assembler bcopy _frozentokens,source,first
+    first = frozenfirst(source_ref,12,profile); size = frozenfirst(source_ref,12,profile,1)
+    call binresize _frozendiags,size
+    assembler bcopy _frozendiags,source,first
+    _dfa = .llmunch..automaton.compiled(source_ref,frozenfirst(source_ref,6,profile),frozenfirst(source_ref,6,profile,1))
+    _comments = .llcomments..rules.compiled(source_ref,frozenfirst(source_ref,7,profile),frozenfirst(source_ref,7,profile,1))
+    _schema = .llproject..schema.compiled(source_ref,frozenfirst(source_ref,10,profile),frozenfirst(source_ref,10,profile,1))
+    _ast = .llast..schema.compiled(source_ref,frozenfirst(source_ref,11,profile),frozenfirst(source_ref,11,profile,1))
+    if profile then do
+      graph = .llcore..grammar.compiled(source_ref,frozenfirst(source_ref,2,profile),frozenfirst(source_ref,2,profile,1))
+      layout = .llcfg..productions.compiled(graph,source_ref,frozenfirst(source_ref,3,profile))
+      _parser = .lllr..tables.compiled(layout,source_ref,frozenfirst(source_ref,4,profile),frozenfirst(source_ref,4,profile,1),frozenfirst(source_ref,5,profile),frozenfirst(source_ref,5,profile,1))
+    end
+    return
+
+  configtext: method = .string
+    arg item = .int
+    if item < 1 | item > 8 then return ''
+    rows = <at..u32>(16) _frozenconfig; at = rows + (item - 1) * 8
+    first = <at..u32>(at) _frozenconfig; size = <at..u32>(at + 4) _frozenconfig
+    return llprepared..packedtext(reference _frozenconfig,first,size)
+  confignumber: method = .int
+    arg item = .int
+    if item < 1 | item > 5 then return 0
+    return <at..i64>(32 + (item - 1) * 8) _frozenconfig
+
+  stagecount: method = .int
+    if _frozen then return <at..u32>(8) _frozenstages
+    return _stages[0]
+  stageat: method = .llstage..rules
+    arg item = .int
+    if _frozen = 0 then return _stages[item]
+    absent = .llstage..rules
+    count = <at..u32>(8) _frozenstages
+    if item < 1 | item > count then return absent
+    at = 32 + (item - 1) * 8
+    first = <at..u32>(at) _frozenstages; size = <at..u32>(at + 4) _frozenstages
+    return .llstage..rules.compiled(reference _frozenstages,first,size)
+  tokencount: method = .int
+    if _frozen then return <at..u32>(8) _frozentokens
+    return _tokens[0]
+  messagecount: method = .int
+    if _frozen then return <at..u32>(8) _frozendiags
+    return _diagnosticname[0]
+  messagetext: method = .string
+    arg item = .int, field = .int
+    if _frozen = 0 then do
+      if field = 1 then return _diagnosticname[item]
+      if field = 2 then return _diagnosticrule[item]
+      return _diagnostictext[item]
+    end
+    count = <at..u32>(8) _frozendiags
+    if item < 1 | item > count then return ''
+    at = 32 + (item - 1) * 32 + (field - 1) * 8
+    first = <at..u32>(at) _frozendiags; size = <at..u32>(at + 4) _frozendiags
+    return llprepared..packedtext(reference _frozendiags,first,size)
+  messagemask: method = .binary
+    arg item = .int
+    if _frozen = 0 then return _diagnosticmask[item]
+    absent = .binary
+    count = <at..u32>(8) _frozendiags
+    if item < 1 | item > count then return absent
+    at = 32 + (item - 1) * 32 + 24
+    first = <at..u32>(at) _frozendiags; size = <at..u32>(at + 4) _frozendiags
+    return llprepared..packedbytes(reference _frozendiags,first,size)
+
+  /** Explicit compatibility export may rebuild v1; creation never calls it. */
+  frozenexport: method = .binary
+    arg bytes = .int
+    owner_ref = reference self; owner = dereference owner_ref
+    result = .definition
+    if _hasparser then result = .definition(_dfa,_parser,owner.encoding(),owner.opening(),owner.closing())
+    else result = .definition.scanner(_dfa,owner.encoding(),owner.opening(),owner.closing())
+    call result.usecomments(_comments); call result.unicode(owner.unicodeversion())
+    call result.lexical(owner.malformed(),owner.unmatched(),owner.eof()); call result.recovery(owner.sync())
+    i = .int; ok = .int
+    do i = 1 to _schema.size()
+      ok = result.keep(_schema.name(i),_schema.kind(i),_schema.arity(i))
+    end
+    do i = 1 to _ast.size()
+      ok = result.astmap(_ast.rule(i),_ast.kind(i))
+    end
+    do i = 1 to _ast.fields()
+      ok = result.astfield(_ast.rule(_ast.owner(i)),_ast.name(i),_ast.source(i),_ast.mode(i),_ast.card(i))
+    end
+    do i = 1 to owner.stagecount()
+      call result.addstage(owner.stageat(i))
+    end
+    do i = 0 to owner.tokencount() - 1
+      call result.token(i,owner.tokenname(i))
+    end
+    do i = 1 to owner.messagecount()
+      call result.diagnostic(owner.messagetext(i,1),owner.messagetext(i,2),owner.messagetext(i,3),owner.messagemask(i))
+    end
+    return result.image(bytes)
+
+  /** Validate through the checked path before producing trusted compiled data. */
+  frozenimage: method = .binary
+    arg bytes = 67108864
+    absent = .binary; wire = image(bytes)
+    if <blen>(wire) = 0 then return absent
+    checked = lllanguage..prepared(wire,,bytes)
+    if initialized(checked) = 0 then return absent
+    return checked.packfrozen(bytes)
+
+  /** Encoder-only row/pool construction. Never called by compiled(). */
+  packfrozen: method = .binary
+    arg bytes = .int
+    owner_ref = reference self; owner = dereference owner_ref
+    budget = .llprepared..budget(bytes); sections = .binary[]; absent = .binary; raw = .binary
+    profile = _hasparser; i = .int; size = .int; cursor = .int; total = .int
+    config = .llprepared..writer(reference budget)
+    rows = .llprepared..writer(reference budget); pool = .llprepared..writer(reference budget)
+    settings = .string[]
+    settings[1] = owner.backend(); settings[2] = owner.encoding(); settings[3] = owner.unicodeversion()
+    settings[4] = owner.opening(); settings[5] = owner.closing(); settings[6] = owner.malformed()
+    settings[7] = owner.unmatched(); settings[8] = owner.expressionname()
+    call frozenheader(reference config,'46444546'x as .binary,8,5,72,32,0,136)
+    call config.i64(owner.eof()); call config.i64(owner.sync()); call config.i64(_hasparser)
+    call config.i64(0); call config.i64(0)
+    cursor = 136
+    do i = 1 to 8
+      raw = settings[i] as .binary; size = <blen>(raw)
+      call rows.u32(cursor); call rows.u32(size); call pool.raw(raw); cursor = cursor + size
+    end
+    call config.raw(rows.finish()); call config.raw(pool.finish())
+    if rows.status() <> 0 then do; call llprepared..reject(rows.status(),rows.error()); return absent; end
+    if pool.status() <> 0 then do; call llprepared..reject(pool.status(),pool.error()); return absent; end
+    if config.status() <> 0 then do; call llprepared..reject(config.status(),config.error()); return absent; end
+    sections[1] = config.finish()
+    if profile then do
+      layout = _parser.grammar(); graph = layout.source()
+      sections[2] = graph.frozenimage(reference budget); sections[3] = layout.frozenimage(reference budget)
+      if budget.take(_parser.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      sections[4] = _parser.image()
+      tables_ref = reference _parser; tables = dereference tables_ref
+      if budget.take(tables.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      sections[5] = _parser.directory()
+    end
+    if budget.take(_dfa.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections[6] = _dfa.image(); sections[7] = _comments.frozenimage(reference budget)
+    passes = .llprepared..writer(reference budget)
+    pass_rows = .llprepared..writer(reference budget); pass_pool = .llprepared..writer(reference budget)
+    count = owner.stagecount(); cursor = 32 + count * 8
+    call frozenheader(reference passes,'46535453'x as .binary,count,0,32,0,0,cursor)
+    do i = 1 to count
+      stage = owner.stageat(i); data = stage.frozenimage(reference budget); size = <blen>(data)
+      call pass_rows.u32(cursor); call pass_rows.u32(size); call pass_pool.raw(data); cursor = cursor + size
+    end
+    call passes.raw(pass_rows.finish()); call passes.raw(pass_pool.finish())
+    if pass_rows.status() <> 0 then do; call llprepared..reject(pass_rows.status(),pass_rows.error()); return absent; end
+    if pass_pool.status() <> 0 then do; call llprepared..reject(pass_pool.status(),pass_pool.error()); return absent; end
+    if passes.status() <> 0 then do; call llprepared..reject(passes.status(),passes.error()); return absent; end
+    sections[8] = passes.finish(); names = .string[]
+    do i = 0 to owner.tokencount() - 1
+      names[i + 1] = owner.tokenname(i)
+    end
+    sections[9] = frozenstrings(reference names,reference budget,'46544f4b'x as .binary)
+    sections[10] = _schema.frozenimage(reference budget); sections[11] = _ast.frozenimage(reference budget)
+    diagnostics = .llprepared..writer(reference budget)
+    diagnostic_rows = .llprepared..writer(reference budget); diagnostic_pool = .llprepared..writer(reference budget)
+    count = owner.messagecount(); cursor = 32 + count * 32
+    call frozenheader(reference diagnostics,'46444941'x as .binary,count,0,32,0,0,cursor)
+    field = .int
+    do i = 1 to count
+      do field = 1 to 4
+        if field = 4 then raw = owner.messagemask(i)
+        else raw = owner.messagetext(i,field) as .binary
+        size = <blen>(raw)
+        call diagnostic_rows.u32(cursor); call diagnostic_rows.u32(size)
+        call diagnostic_pool.raw(raw); cursor = cursor + size
+      end
+    end
+    call diagnostics.raw(diagnostic_rows.finish()); call diagnostics.raw(diagnostic_pool.finish())
+    if diagnostic_rows.status() <> 0 then do; call llprepared..reject(diagnostic_rows.status(),diagnostic_rows.error()); return absent; end
+    if diagnostic_pool.status() <> 0 then do; call llprepared..reject(diagnostic_pool.status(),diagnostic_pool.error()); return absent; end
+    if diagnostics.status() <> 0 then do; call llprepared..reject(diagnostics.status(),diagnostics.error()); return absent; end
+    sections[12] = diagnostics.finish()
+    count = 8; if profile then count = 12
+    total = 20 + count * 12
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      size = <blen>(sections[i])
+      if size < 1 then do; call llprepared..reject(3,'empty frozen section after encoding refusal'); return absent; end
+      if size > 4294967295 - total then do; call llprepared..reject(4,'frozen image exceeds u32 extent'); return absent; end
+      total = total + size
+    end
+    output = .llprepared..writer(reference budget)
+    call output.raw('4c465031'x as .binary); call output.u32(1); call output.u32(total)
+    call output.u32(profile); call output.u32(count); cursor = 20 + count * 12
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      size = <blen>(sections[i]); call output.u32(i); call output.u32(cursor); call output.u32(size)
+      cursor = cursor + size
+    end
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      call output.raw(sections[i])
+    end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+
+  /** Freeze the complete generated scanner/LR profile into one owned image. */
+  image: method = .binary
+    arg bytes = 67108864
+    if _frozen then return frozenexport(bytes)
+    absent = .binary; profile = 0
+    i = .int; size = .int; total = .int; cursor = .int; count = .int
+    if _backend = 'lr1' & _hasparser = 1 then profile = 1
+    else if _backend <> 'none' | _hasparser <> 0 then do
+      call llprepared..reject(2,'unsupported prepared definition profile'); return absent
+    end
+    if configuration(_backend,_encoding,_eof,_sync,_hasparser,_root,0) = 0 then do
+      call llprepared..reject(3,'invalid prepared definition configuration'); return absent
+    end
+    if ((_graph is .llcore..grammar) & initialized(_graph)) | ((_operators is .llpratt..operators) & initialized(_operators)) | ((_regional is .llregional..plan) & initialized(_regional)) | _root <> 0 then do
+      call llprepared..reject(2,'prepared profile requires generated definition fields'); return absent
+    end
+    if initialized(_comments) = 0 | initialized(_schema) = 0 | initialized(_ast) = 0 then do
+      call llprepared..reject(3,'absent prepared metadata owner'); return absent
+    end
+    if initialized(_dfa) = 0 then do; call llprepared..reject(3,'missing definition DFA'); return absent; end
+    if _dfa.packed() = 0 then do; call llprepared..reject(2,'mutable DFA is outside prepared profile'); return absent; end
+    if _dfa.verify() = 0 then do
+      dfa_ref = reference _dfa; dfa = dereference dfa_ref
+      call llprepared..reject(3,dfa.error()); return absent
+    end
+    if profile then do
+      if initialized(_parser) = 0 then do; call llprepared..reject(3,'missing definition LR tables'); return absent; end
+      if _parser.status() <> 0 then do; call llprepared..reject(_parser.status(),_parser.error()); return absent; end
+      if _parser.packed() = 0 then do; call llprepared..reject(2,'mutable LR tables are outside prepared profile'); return absent; end
+    end
+    budget = .llprepared..budget(bytes)
+    if budget.take(_tokens[0],256) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    if budget.take(_stages[0],256) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    if budget.take(_diagnosticname[0],1024) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections = .binary[]; config = .llprepared..writer(reference budget)
+    call config.raw('4c444546'x as .binary); call config.u32(1)
+    call config.text(_backend); call config.text(_encoding); call config.text(_unicodeversion)
+    call config.text(_open); call config.text(_close); call config.text(_malformed); call config.text(_unmatched)
+    call config.i64(_eof); call config.i64(_sync); call config.u32(_hasparser)
+    call config.i64(_root); call config.u32(0); call config.text(_expressionname)
+    sections[1] = config.finish()
+    if config.status() <> 0 then do; call llprepared..reject(config.status(),config.error()); return absent; end
+    if profile then do
+      if budget.take(_parser.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      layout = _parser.grammar(); graph = layout.source()
+      sections[2] = graph.image(reference budget); sections[3] = layout.image(reference budget)
+      sections[4] = _parser.image()
+      tables_ref = reference _parser; tables = dereference tables_ref
+      if budget.take(tables.states(),16) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+      sections[5] = _parser.directory()
+    end
+    if budget.take(_dfa.packed()) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections[6] = _dfa.image(); sections[7] = _comments.image(reference budget)
+    passes = .llprepared..writer(reference budget)
+    call passes.raw('4c535453'x as .binary); call passes.u32(1); call passes.u32(_stages[0])
+    do i = 1 to _stages[0]
+      stage_ref = reference _stages[i]; stage = dereference stage_ref
+      if stage.error() <> '' then do; call llprepared..reject(3,stage.error()); return absent; end
+      call passes.binary(stage.image(reference budget))
+    end
+    sections[8] = passes.finish()
+    names = .llprepared..writer(reference budget)
+    call names.raw('4c544f4b'x as .binary); call names.u32(1); call names.u32(_tokens[0])
+    do i = 1 to _tokens[0]
+      call names.text(_tokens[i])
+    end
+    sections[9] = names.finish(); sections[10] = _schema.image(reference budget); sections[11] = _ast.image(reference budget)
+    diagnostics = .llprepared..writer(reference budget)
+    call diagnostics.raw('4c444941'x as .binary); call diagnostics.u32(1); call diagnostics.u32(_diagnosticname[0])
+    do i = 1 to _diagnosticname[0]
+      call diagnostics.text(_diagnosticname[i]); call diagnostics.text(_diagnosticrule[i])
+      call diagnostics.text(_diagnostictext[i]); call diagnostics.binary(_diagnosticmask[i])
+    end
+    sections[12] = diagnostics.finish()
+    if passes.status() <> 0 then do; call llprepared..reject(passes.status(),passes.error()); return absent; end
+    if names.status() <> 0 then do; call llprepared..reject(names.status(),names.error()); return absent; end
+    if diagnostics.status() <> 0 then do; call llprepared..reject(diagnostics.status(),diagnostics.error()); return absent; end
+    count = 8; if profile then count = 12
+    total = 20 + count * 12
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      size = <blen>(sections[i])
+      if size = 0 then do; call llprepared..reject(3,'empty required prepared section'); return absent; end
+      if size > 4294967295 - total then do; call llprepared..reject(4,'prepared image exceeds u32 extent'); return absent; end
+      total = total + size
+    end
+    output = .llprepared..writer(reference budget)
+    call output.raw('4c445031'x as .binary); call output.u32(1); call output.u32(total)
+    call output.u32(profile); call output.u32(count)
+    cursor = 20 + count * 12
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      size = <blen>(sections[i])
+      call output.u32(i); call output.u32(cursor); call output.u32(size)
+      cursor = cursor + size
+    end
+    do i = 1 to 12
+      if profile = 0 & i >= 2 & i <= 5 then iterate
+      call output.raw(sections[i])
+    end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    if budget.error() <> '' then do; call llprepared..reject(4,budget.error()); return absent; end
+    return output.finish()
+
+  /** Internal atomic metadata install after every section has been checked. */
+  installprepared: method = .int
+    arg settings_ref = reference .string[], numbers_ref = reference .int[], comments_ref = reference .llcomments..rules, stages_ref = reference .llstage..rules[], tokens_ref = reference .string[], projection_ref = reference .llproject..schema, ast_ref = reference .llast..schema, names_ref = reference .string[], rules_ref = reference .string[], texts_ref = reference .string[], masks_ref = reference .binary[]
+    if _frozen then return llprepared..frozenmutation('language definition')
+    settings = dereference settings_ref; config_numbers = dereference numbers_ref
+    policies = dereference comments_ref; passes = dereference stages_ref; token_names = dereference tokens_ref
+    projection = dereference projection_ref; ast_schema = dereference ast_ref
+    diag_names = dereference names_ref; diag_rules = dereference rules_ref; diag_texts = dereference texts_ref; diag_masks = dereference masks_ref
+    if settings[0] <> 8 | config_numbers[0] <> 5 then return 0
+    if settings[1] <> _backend | config_numbers[3] <> _hasparser | config_numbers[4] <> 0 | config_numbers[5] <> 0 then return 0
+    if policies.error() <> '' | projection.error() <> '' | ast_schema.error() <> '' then return 0
+    if diag_names[0] <> diag_rules[0] | diag_names[0] <> diag_texts[0] | diag_names[0] <> diag_masks[0] then return 0
+    _unicodeversion = settings[3]; _malformed = settings[6]; _unmatched = settings[7]; _expressionname = settings[8]
+    _eof = config_numbers[1]; _sync = config_numbers[2]
+    _comments = policies; _stages = passes; _tokens = token_names; _schema = projection; _ast = ast_schema
+    _diagnosticname = diag_names; _diagnosticrule = diag_rules; _diagnostictext = diag_texts; _diagnosticmask = diag_masks
+    _recordsnapshot = nextrecordsnapshot()
+    return 1
+
+  usecomments: method = .void
+    arg policies = .llcomments..rules
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _comments = policies
+    return
+  comments: method = .llcomments..rules
+    return _comments
+  unicode: method = .void
+    arg version = .string
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _unicodeversion = version
+    return
+  unicodeversion: method = .string
+    if _frozen then return configtext(3)
+    return _unicodeversion
+  keep: method = .int
+    arg name = .string, kind = .int, arity = .int
+    if _frozen then return llprepared..frozenmutation('language definition')
+    return _schema.keep(name,kind,arity)
+  astmap: method = .int
+    arg rule = .string, kind = .string
+    if _frozen then return llprepared..frozenmutation('language definition')
+    _compactid = 0
+    accepted = _ast.mapping(rule,kind)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
+  astfield: method = .int
+    arg rule = .string, name = .string, source = .string, mode = .string, card = .string
+    if _frozen then return llprepared..frozenmutation('language definition')
+    _compactid = 0
+    accepted = _ast.field(rule,name,source,mode,card)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
+  /** Prepare the tree-free LR output mode once. These explicit allowances
+   * belong to preparation, independently of per-input recognition limits. */
+  recordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _backend <> 'lr1' | _hasparser = 0 then return .llrecords..plan.failed(1,'LL_RECORD_BACKEND: semantic records require LR1')
+    if ?limits then return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes)
+  /** Explicit generated record profile; ordinary recordplan() stays canonical. */
+  compactrecordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _compactid < 1 then return .llrecords..plan.failed(1,'LL_RECORD_COMPACT: no generated execution bundle')
+    if ?limits then return _recordparser.recordplan(reference _ast,_compactid,work,bytes,limits)
+    return _recordparser.recordplan(reference _ast,_compactid,work,bytes)
+  recordidentity: method = .int
+    arg compact = 0
+    if compact then return _compactid
+    return _recordsnapshot
+  /** Generation-only sibling construction. LR states are built here, never
+   * by compactrecordplan() or a source parsing request. */
+  recordimage: method = .binary
+    arg canonical_ref = reference .binary, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    absent = .binary
+    if _backend <> 'lr1' | _hasparser <> 1 | <refvalid>(canonical_ref) = 0 then do; call llprepared..reject(2,'compact records require a generated LR definition'); return absent; end
+    base = _parser.grammar()
+    if ?limits = 0 then limits = .lllimits..policy.artifact(base.nonterminals() - 1)
+    plan = _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    if plan.status() <> 0 then do
+      status = 3; if plan.status() = 2 then status = 4
+      call llprepared..reject(status,plan.error()); return absent
+    end
+    size = plan.programsize()
+    remainingwork = lllimits..remaining(work,plan.usedwork()); remainingbytes = lllimits..remaining(bytes,plan.usedbytes())
+    if lllimits..admit('record.compact.work',remainingwork,0,size) = 0 | lllimits..admit('record.compact.bytes',remainingbytes,0,size) = 0 then do; call llprepared..reject(4,'compact program transfer exceeds preparation allowance'); return absent; end
+    remainingwork = lllimits..remaining(remainingwork,size); remainingbytes = lllimits..remaining(remainingbytes,size)
+    program = plan.program(); layout = .llcfg..productions.recording()
+    call layout.specialize(reference base,reference program,remainingwork,remainingbytes,limits)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return absent; end
+    budget = .llprepared..budget(lllimits..remaining(remainingbytes,layout.recordbytes()))
+    tables = .lllr..tables.recording(layout,limits)
+    if tables.status() <> 0 then do; call llprepared..reject(tables.status(),tables.error()); return absent; end
+    if budget.take(4,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections = .binary[]
+    sections[1] = recordkey(canonical_ref,reference budget)
+    sections[2] = layout.recordimage(reference budget)
+    sections[3] = tables.image(reference budget)
+    if budget.take(tables.states(),48) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    loaded = .lllr..tables.recordloaded(layout,sections[3])
+    if loaded.status() <> 0 then do; call llprepared..reject(loaded.status(),loaded.error()); return absent; end
+    sections[4] = loaded.directory()
+    total = 68; i = .int; cursor = .int
+    do i = 1 to 4
+      size = <blen>(sections[i])
+      if size < 1 | size > 4294967295 - total then do; call llprepared..reject(4,'compact sibling extent'); return absent; end
+      total = total + size
+    end
+    output = .llprepared..writer(reference budget)
+    call output.raw('4c524331'x as .binary); call output.u32(1); call output.u32(total)
+    call output.u32(1); call output.u32(4); cursor = 68
+    do i = 1 to 4
+      size = <blen>(sections[i]); call output.u32(i); call output.u32(cursor); call output.u32(size); cursor = cursor + size
+    end
+    do i = 1 to 4; call output.raw(sections[i]); end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+  /** Install a complete generated sibling only after this receiver is owned. */
+  installrecords: method = .void
+    arg canonical_ref = reference .binary, sibling = .binary, bytes = 67108864
+    if _compactid > 0 then do; assembler signal 'ERROR','LL_RECORD_COMPACT: sibling already installed'; return; end
+    if _frozen <> 1 | _hasparser <> 1 then do; call llprepared..reject(3,'compact sibling requires frozen canonical LR owner'); return; end
+    extent = <blen>(sibling)
+    if extent < 68 then do; call llprepared..reject(3,'truncated compact sibling'); return; end
+    if bytes < extent then do; call llprepared..reject(4,'compact sibling exceeds byte allowance'); return; end
+    if <at..u32>(0) sibling <> 826495564 | <at..u32>(4) sibling <> 1 | <at..u32>(8) sibling <> extent | <at..u32>(12) sibling <> 1 | <at..u32>(16) sibling <> 4 then do; call llprepared..reject(3,'invalid compact sibling header'); return; end
+    budget = .llprepared..budget(bytes)
+    if budget.take(8,8) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    offsets = .int[]; sizes = .int[]; cursor = 68; i = .int; at = .int; first = .int; size = .int
+    do i = 1 to 4
+      at = 20 + (i - 1) * 12; first = <at..u32>(at + 4) sibling; size = <at..u32>(at + 8) sibling
+      if <at..u32>(at) sibling <> i | first <> cursor | size < 1 | size > extent - cursor then do; call llprepared..reject(3,'invalid compact sibling directory'); return; end
+      offsets[i] = first; sizes[i] = size; cursor = cursor + size
+    end
+    if cursor <> extent then do; call llprepared..reject(3,'compact sibling trailing extent'); return; end
+    if budget.take(extent) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    expected = recordkey(canonical_ref,reference budget)
+    if budget.take(sizes[1],2) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    actual = binsubstr(sibling,offsets[1] + 1,sizes[1]); same = 0
+    assembler bineq same,expected,actual
+    if same = 0 then do; call llprepared..reject(3,'LL_RECORD_OWNER: sibling differs from canonical grammar/CFG/AST'); return; end
+    if budget.take(sizes[2] + sizes[3] + sizes[4]) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    layoutbytes = binsubstr(sibling,offsets[2] + 1,sizes[2])
+    image = binsubstr(sibling,offsets[3] + 1,sizes[3]); directory = binsubstr(sibling,offsets[4] + 1,sizes[4])
+    base = _parser.grammar(); layout = .llcfg..productions.recording()
+    call layout.loadrecord(reference base,layoutbytes,reference budget)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return; end
+    candidate = .lllr..tables.recordloaded(layout,image,directory)
+    if candidate.status() <> 0 then do; call llprepared..reject(candidate.status(),candidate.error()); return; end
+    _recordparser = candidate; _compactid = nextrecordsnapshot()
+    return
+  astschema: method = .llast..schema
+    return _ast
+  schema: method = .llproject..schema
+    return _schema
+  recovery: method = .void
+    arg sync = .int
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _sync = sync
+    return
+  sync: method = .int
+    if _frozen then return confignumber(2)
+    return _sync
+  lexical: method = .void
+    arg malformed = .string, unmatched = .string, eof = .int
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _malformed = malformed; _unmatched = unmatched; _eof = eof
+    return
+  malformed: method = .string
+    if _frozen then return configtext(6)
+    return _malformed
+  unmatched: method = .string
+    if _frozen then return configtext(7)
+    return _unmatched
+  eof: method = .int
+    if _frozen then return confignumber(1)
+    return _eof
+  hasparser: method = .int
+    return _hasparser
+  addstage: method = .void
+    arg stage = .llstage..rules
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _stages[_stages[0] + 1] = stage
+    return
+  token: method = .void
+    arg id = .int, name = .string
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    _tokens[id + 1] = name
+    return
+  diagnostic: method = .void
+    arg name = .string, rule = .string, template = .string, mask = .binary
+    if _frozen then do; call llprepared..frozenmutation('language definition'); return; end
+    i = _diagnosticname[0] + 1
+    _diagnosticname[i] = name; _diagnosticrule[i] = rule
+    _diagnostictext[i] = template; _diagnosticmask[i] = mask
+    return
+  /** A shared/ambiguous state keeps the generic explanation. No arbitrary
+   * winner is chosen between authored messages. */
+  explain: method = .string
+    arg contexts = .binary, found = .string, expected = .string, fallback = .string
+    selected = 0; i = .int; state = .int; matches = .int
+    if _frozen then do
+      count = <at..u32>(8) _frozendiags
+      do i = 1 to count
+        at = 32 + (i - 1) * 32 + 24
+        first = <at..u32>(at) _frozendiags; size = <at..u32>(at + 4) _frozendiags; matches = 0
+        if <blen>(contexts) = size then do state = 0 to size - 1
+          if <at..u8>(state) contexts then do
+            if <at..u8>(first + state) _frozendiags = 0 then do; matches = 0; leave; end
+            matches = 1
+          end
+        end
+        if matches then do
+          if selected > 0 then return fallback
+          selected = i
+        end
+      end
+      if selected = 0 then return fallback
+      return messagetext(selected,1) || ': ' || llsource..message(messagetext(selected,3),found,expected,messagetext(selected,2))
+    end
+    do i = 1 to _diagnosticname[0]
+      mask = _diagnosticmask[i]; matches = 0
+      if <blen>(contexts) = <blen>(mask) then do state = 0 to <blen>(mask) - 1
+        if <at..u8>(state) contexts then do
+          if <at..u8>(state) mask = 0 then do
+            matches = 0; leave
+          end
+          matches = 1
+        end
+      end
+      if matches then do
+        if selected > 0 then return fallback
+        selected = i
+      end
+    end
+    if selected = 0 then return fallback
+    return _diagnosticname[selected] || ': ' || llsource..message(_diagnostictext[selected],found,expected,_diagnosticrule[selected])
+  tokenname: method = .string
+    arg id = .int
+    if _frozen then do
+      count = <at..u32>(8) _frozentokens
+      if id < 0 | id >= count then return ''
+      at = 32 + id * 8
+      first = <at..u32>(at) _frozentokens; size = <at..u32>(at + 4) _frozentokens
+      return llprepared..packedtext(reference _frozentokens,first,size)
+    end
+    return _tokens[id + 1]
+  tokenid: method = .int
+    arg name = .string
+    i = .int
+    if _frozen then do
+      count = <at..u32>(8) _frozentokens
+      do i = 0 to count - 1
+        if tokenname(i) = name then return i
+      end
+      return -1
+    end
+    do i = 1 to _tokens[0]
+      if _tokens[i] = name then return i - 1
+    end
+    return -1
+  automaton: method = .llmunch..automaton
+    return _dfa
+  tables: method = .lllr..tables
+    return _parser
+  /** Borrow fields of this anchored, live, unchanged definition. The caller
+   * must retain this receiver, in the same worker, until its readers end. */
+  borrowedscanner: method = .llmunch..scanner
+    arg source = .binary, mode = .string, fuel = 10000000
+    return .llmunch..scanner.borrowed(reference _dfa,source,mode,fuel)
+  borrowedparser: method = .lllr..parser
+    arg input = .llcore..stream, fuel = 1000000
+    return .lllr..parser.borrowed(reference _parser,input,fuel)
+  borrowedrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _parser,input,plan,_recordsnapshot,fuel,entries)
+  borrowedcompactrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _recordparser,input,plan,_compactid,fuel,entries)
+  backend: method = .string
+    return _backend
+  grammar: method = .llcore..grammar
+    return _graph
+  root: method = .int
+    return _root
+  operators: method = .llpratt..operators
+    return _operators
+  expressionname: method = .string
+    if _frozen then return configtext(8)
+    return _expressionname
+  region: method = .llregional..plan
+    return _regional
+  encoding: method = .string
+    if _frozen then return configtext(2)
+    return _encoding
+  opening: method = .string
+    if _frozen then return configtext(4)
+    return _open
+  closing: method = .string
+    if _frozen then return configtext(5)
+    return _close
+  stages: method = .llstage..rules[]
+    owner_ref = reference self; owner = dereference owner_ref
+    if _frozen then do
+      result = .llstage..rules[]
+      do item = 1 to owner.stagecount()
+        result[item] = owner.stageat(item)
+      end
+      return result
+    end
+    return _stages
+
+/** Explicit trusted compiled entry: only fixed-size header admission. */
+compiled: procedure = .definition
+  arg image = .binary
+  absent = .definition; extent = <blen>(image)
+  if extent < 20 then do; call llprepared..reject(3,'truncated frozen header'); return absent; end
+  magic = <at..u32>(0) image; version = <at..u32>(4) image; total = <at..u32>(8) image
+  profile = <at..u32>(12) image; count = <at..u32>(16) image
+  expected = 8; if profile = 1 then expected = 12
+  if magic <> 827344460 | version <> 1 | total <> extent | profile > 1 | count <> expected then do
+    call llprepared..reject(3,'invalid frozen header'); return absent
+  end
+  cursor = 20 + count * 12
+  if extent < cursor then do; call llprepared..reject(3,'truncated frozen directory'); return absent; end
+  do entry = 0 to count - 1
+    at = 20 + entry * 12; id = entry + 1
+    if profile = 0 & entry > 0 then id = id + 4
+    actual = <at..u32>(at) image; first = <at..u32>(at + 4) image; size = <at..u32>(at + 8) image
+    if actual <> id | first <> cursor | size < 1 | size > extent - cursor then do
+      call llprepared..reject(3,'invalid frozen directory'); return absent
+    end
+    cursor = cursor + size
+  end
+  if cursor <> extent then do; call llprepared..reject(3,'frozen extent mismatch'); return absent; end
+  do
+    return .definition.compiled(reference image,profile)
+  on signal as problem
+    original = problem as .runtime_signal
+    call rxfnsb..signalrelay(original)
+    return absent
+  end
+  return absent
+
+/** Explicit generated sibling entry. Both values are prevalidated generated
+ * artifacts; fixed envelopes/pairing/derived layout are admitted atomically. */
+compiledrecords: procedure = .definition
+  arg canonical = .binary, sibling = .binary, bytes = 67108864
+  absent = .definition
+  candidate = compiled(canonical)
+  call candidate.installrecords(reference canonical,sibling,bytes)
+  return candidate
+
+/** Exact grammar/CFG/AST pairing key. Lexer policy remains canonical authority. */
+recordkey: procedure = .binary
+  arg source_ref = reference .binary, budget_ref = reference .llprepared..budget
+  absent = .binary
+  if <refvalid>(source_ref) = 0 | <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired record pairing owner'); return absent; end
+  data = dereference source_ref; budget = dereference budget_ref
+  extent = <blen>(data)
+  if extent < 164 | <at..u32>(12) data <> 1 then do; call llprepared..reject(3,'record pairing requires canonical frozen LR data'); return absent; end
+  output = .llprepared..writer(budget_ref)
+  if budget.take(3,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+  ids = .int[]; ids[1] = 2; ids[2] = 3; ids[3] = 11
+  do i = 1 to 3
+    first = frozenfirst(source_ref,ids[i],1); size = frozenfirst(source_ref,ids[i],1,1)
+    if first < 164 | size < 1 | size > extent - first then do; call llprepared..reject(3,'canonical pairing section extent'); return absent; end
+    if budget.take(size) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    part = (<at..binary>(first,size) data)
+    call output.binary(part)
+  end
+  if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+  return output.finish()
+
+/** Load one complete data-only definition. A handled failure returns absence,
+ * never the local candidate. No new factory-return convention is required. */
+prepared: procedure = .definition
+  arg image = .binary, ?limits = .lllimits..policy, bytes = 67108864
+  absent = .definition
+  item = .int; entry = .int; id = .int; first = .int; size = .int; cursor = .int; remaining = .int
+  extent = <blen>(image)
+  if bytes < 0 | extent > bytes then do; call llprepared..reject(4,'prepared image exceeds byte budget'); return absent; end
+  if ?limits then do
+    if initialized(limits) = 0 then do; call llprepared..reject(3,'absent explicit prepared policy'); return absent; end
+    if limits.error() <> '' then do; call llprepared..reject(3,limits.error()); return absent; end
+  end
+  explicit_limits = ?limits
+  do
+    budget = .llprepared..budget(bytes); input = .llprepared..reader(image,reference budget)
+    ok = input.expect('4c445031'x as .binary)
+    version = input.u32(); total = input.u32(); profile = input.u32(); count = input.u32()
+    if input.status() <> 0 then do; call llprepared..reject(input.status(),input.error()); return absent; end
+    remaining = input.remaining()
+    if version <> 1 | total <> extent | profile > 1 | count < 1 | count > 12 | count > remaining <idiv> 12 then do
+      call llprepared..reject(3,'invalid prepared envelope dimensions/version'); return absent
+    end
+    expected_count = 8; if profile then expected_count = 12
+    if count <> expected_count then do; call llprepared..reject(3,'prepared profile section count mismatch'); return absent; end
+    if input.claim(count,1024) = 0 then do; call llprepared..reject(input.status(),input.error()); return absent; end
+    offsets = .int[]; lengths = .int[]; previous = 0; cursor = 20 + count * 12
+    do entry = 1 to count
+      id = input.u32(); first = input.u32(); size = input.u32()
+      if id <= previous | id > 12 | first <> cursor | size < 1 | size > extent - cursor then do
+        call llprepared..reject(3,'invalid prepared section directory'); return absent
+      end
+      if profile = 0 & id >= 2 & id <= 5 then do; call llprepared..reject(3,'unexpected scanner parser section'); return absent; end
+      offsets[id] = first; lengths[id] = size; previous = id; cursor = cursor + size
+    end
+    if cursor <> extent then do; call llprepared..reject(3,'prepared directory does not consume image'); return absent; end
+    sections = .binary[]; section = .binary
+    do id = 1 to 12
+      if profile = 0 & id >= 2 & id <= 5 then iterate
+      if lengths[id] = 0 then do; call llprepared..reject(3,'missing prepared section'); return absent; end
+      if input.claim(lengths[id],1) = 0 then do; call llprepared..reject(input.status(),input.error()); return absent; end
+      call binresize section,lengths[id]
+      offset = offsets[id]
+      assembler bcopy section,image,offset
+      sections[id] = section
+    end
+    config = .llprepared..reader(sections[1],reference budget)
+    ok = config.expect('4c444546'x as .binary); config_version = config.u32()
+    settings = .string[]; config_numbers = .int[]
+    if config.claim(13,256) = 0 then do; call llprepared..reject(config.status(),config.error()); return absent; end
+    do item = 1 to 7
+      settings[item] = config.text()
+    end
+    config_numbers[1] = config.i64(); config_numbers[2] = config.i64(); config_numbers[3] = config.u32()
+    config_numbers[4] = config.i64(); config_numbers[5] = config.u32(); settings[8] = config.text()
+    if config.finish() = 0 then do; call llprepared..reject(config.status(),config.error()); return absent; end
+    expected_backend = 'none'; if profile then expected_backend = 'lr1'
+    if config_version <> 1 | settings[1] <> expected_backend | config_numbers[3] <> profile then do
+      call llprepared..reject(3,'invalid prepared definition field presence/profile'); return absent
+    end
+    if configuration(settings[1],settings[2],config_numbers[1],config_numbers[2],config_numbers[3],config_numbers[4],config_numbers[5]) = 0 then do
+      call llprepared..reject(3,'invalid prepared encoding/lexical settings'); return absent
+    end
+    machine_header = sections[6]; machine_extent = <blen>(machine_header)
+    if explicit_limits & machine_extent >= 1040 then do
+      if <at..i32>(0) machine_header = 1279542833 then do
+        machine_states = <at..i32>(4) machine_header
+        if machine_states > limits.limit('dfa.states') then do; call llprepared..reject(4,limits.exhausted('dfa.states',machine_states)); return absent; end
+      end
+    end
+    dfa = .llmunch..automaton.loaded(machine_header)
+    if dfa.verify() = 0 then do; call llprepared..reject(3,dfa.error()); return absent; end
+    if explicit_limits then do
+      if dfa.states() > limits.limit('dfa.states') then do; call llprepared..reject(4,limits.exhausted('dfa.states',dfa.states())); return absent; end
+    end
+    tables = .lllr..tables
+    if profile then do
+      graph = .llcore..grammar.prepared(sections[2],reference budget)
+      if ?limits = 0 then limits = .lllimits..policy.artifact(graph.size())
+      layout_header = sections[3]; layout_extent = <blen>(layout_header)
+      if layout_extent < 16 then do; call llprepared..reject(3,'truncated prepared CFG header'); return absent; end
+      root = <at..i64>(8) layout_header
+      lr_header = sections[4]; lr_extent = <blen>(lr_header)
+      if explicit_limits & lr_extent >= 12 then do
+        if <at..i32>(0) lr_header = 1279414833 then do
+          lr_states = <at..i32>(4) lr_header
+          if lr_states > limits.limit('lr.states') then do; call llprepared..reject(4,limits.exhausted('lr.states',lr_states)); return absent; end
+        end
+      end
+      tables = .lllr..tables.prepared(graph,root,sections[3],sections[4],sections[5],reference budget,limits)
+      if tables.status() <> 0 then do; call llprepared..reject(tables.status(),tables.error()); return absent; end
+      if explicit_limits then do
+        if tables.states() > limits.limit('lr.states') then do; call llprepared..reject(4,limits.exhausted('lr.states',tables.states())); return absent; end
+        if tables.grammar().maxrhs() > limits.limit('lr.rhs') then do; call llprepared..reject(4,limits.exhausted('lr.rhs',tables.grammar().maxrhs())); return absent; end
+      end
+    end
+    policies = .llcomments..rules
+    if explicit_limits then policies = .llcomments..rules.loaded(sections[7],reference budget,limits)
+    else policies = .llcomments..rules.loaded(sections[7],reference budget)
+    projection = .llproject..schema.loaded(sections[10],reference budget)
+    ast_schema = .llast..schema.loaded(sections[11],reference budget)
+    if policies.error() <> '' then do; call llprepared..reject(3,policies.error()); return absent; end
+    if projection.error() <> '' then do; call llprepared..reject(3,projection.error()); return absent; end
+    if ast_schema.error() <> '' then do; call llprepared..reject(3,ast_schema.error()); return absent; end
+    stages_input = .llprepared..reader(sections[8],reference budget)
+    ok = stages_input.expect('4c535453'x as .binary); stages_version = stages_input.u32(); stages_count = stages_input.u32()
+    if stages_input.status() <> 0 then do; call llprepared..reject(stages_input.status(),stages_input.error()); return absent; end
+    remaining = stages_input.remaining()
+    if stages_version <> 1 | stages_count > remaining <idiv> 4 then do; call llprepared..reject(3,'invalid prepared stage list'); return absent; end
+    if stages_input.claim(stages_count,256) = 0 then do; call llprepared..reject(stages_input.status(),stages_input.error()); return absent; end
+    passes = .llstage..rules[]; pass = .llstage..rules
+    do item = 1 to stages_count
+      packed_stage = stages_input.binary()
+      if stages_input.status() <> 0 then do; call llprepared..reject(stages_input.status(),stages_input.error()); return absent; end
+      pass = .llstage..rules.loaded(packed_stage,reference budget)
+      if pass.error() <> '' then do; call llprepared..reject(3,pass.error()); return absent; end
+      if explicit_limits then do
+        if pass.count() > limits.limit('stage.rules') then do; call llprepared..reject(4,limits.exhausted('stage.rules',pass.count())); return absent; end
+      end
+      passes[item] = pass
+    end
+    if stages_input.finish() = 0 then do; call llprepared..reject(stages_input.status(),stages_input.error()); return absent; end
+    token_input = .llprepared..reader(sections[9],reference budget)
+    ok = token_input.expect('4c544f4b'x as .binary); token_version = token_input.u32(); token_count = token_input.u32()
+    if token_input.status() <> 0 then do; call llprepared..reject(token_input.status(),token_input.error()); return absent; end
+    remaining = token_input.remaining()
+    if token_version <> 1 | token_count > remaining <idiv> 4 then do; call llprepared..reject(3,'invalid prepared token list'); return absent; end
+    if token_input.claim(token_count,256) = 0 then do; call llprepared..reject(token_input.status(),token_input.error()); return absent; end
+    token_names = .string[]
+    do item = 1 to token_count
+      token_names[item] = token_input.text()
+    end
+    if token_input.finish() = 0 then do; call llprepared..reject(token_input.status(),token_input.error()); return absent; end
+    diagnostic_input = .llprepared..reader(sections[12],reference budget)
+    ok = diagnostic_input.expect('4c444941'x as .binary); diagnostic_version = diagnostic_input.u32(); diagnostic_count = diagnostic_input.u32()
+    if diagnostic_input.status() <> 0 then do; call llprepared..reject(diagnostic_input.status(),diagnostic_input.error()); return absent; end
+    remaining = diagnostic_input.remaining()
+    if diagnostic_version <> 1 | diagnostic_count > remaining <idiv> 16 then do; call llprepared..reject(3,'invalid prepared diagnostic list'); return absent; end
+    if diagnostic_input.claim(diagnostic_count,1024) = 0 then do; call llprepared..reject(diagnostic_input.status(),diagnostic_input.error()); return absent; end
+    diag_names = .string[]; diag_rules = .string[]; diag_texts = .string[]; diag_masks = .binary[]
+    do item = 1 to diagnostic_count
+      diag_names[item] = diagnostic_input.text(); diag_rules[item] = diagnostic_input.text()
+      diag_texts[item] = diagnostic_input.text(); diag_masks[item] = diagnostic_input.binary()
+    end
+    if diagnostic_input.finish() = 0 then do; call llprepared..reject(diagnostic_input.status(),diagnostic_input.error()); return absent; end
+    /* Reserve the final owned component copy before constructing the candidate. */
+    if budget.take(extent) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    candidate = .definition
+    if profile then candidate = .definition(dfa,tables,settings[2],settings[4],settings[5])
+    else candidate = .definition.scanner(dfa,settings[2],settings[4],settings[5])
+    installed = candidate.installprepared(reference settings,reference config_numbers,reference policies,reference passes,reference token_names,reference projection,reference ast_schema,reference diag_names,reference diag_rules,reference diag_texts,reference diag_masks)
+    if installed = 0 then do; call llprepared..reject(3,'prepared metadata did not install atomically'); return absent; end
+    return candidate
+  on signal as problem
+    original = problem as .runtime_signal
+    call rxfnsb..signalrelay(original)
+    return absent
+  end
+  return absent
+
+/** Lexing may be used independently; parsing also accepts a consumer-supplied
+ * token stream. Original bytes remain owned by every resulting tree. */
+request: class
+  _language = .definition
+  _borrowed = .int
+  _admitted = .int
+  _owner = reference .definition
+  _comments = .llcomments..rules
+  _source = .binary
+  _tokens = .llcore..stream
+  _tree = .llcore..tree
+  _root = .int
+  _status = .int
+  _offset = .int
+  _error = .string
+  _lexed = .int
+  _forest = .llforest..arena
+  _forestroot = .int
+  _limits = .lllimits..policy
+  _trivialimit = .int
+  _triviasealed = .int
+  _trivia = .llcomments..regions
+  _recordresult = .llrecords..result
+  _recordselected = .int
+  _recordready = .int
+  *: factory
+    arg language = .definition, source = .binary, ?limits = .lllimits..policy
+    _borrowed = 0; _admitted = 1; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
+    empty_owner = reference .definition; _owner = empty_owner
+    _language = language; _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
+    _tokens = .llcore..stream.tokens(source)
+    _forestroot = 0
+    if ?limits = 0 then limits = .lllimits..policy()
+    _limits = limits
+    if initialized(_limits) = 0 then _limits = .lllimits..policy()
+    if _limits.error() <> '' then do
+      _status = 3; _error = _limits.error(); _lexed = 1
+    end
+    return
+  /** Borrow a fully prepared DFA/LR definition, without copying its tables.
+   * The owner stays live, anchored and unchanged for every reader operation.
+   * Source, limits, comments and all results remain request-owned. */
+  borrowed: factory
+    arg language = reference .definition, source = .binary, ?limits = .lllimits..policy, ?comments = .llcomments..rules
+    _borrowed = 1; _admitted = 0; _owner = language; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
+    _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
+    _tokens = .llcore..stream.tokens(source)
+    _forestroot = 0
+    if ?limits = 0 then limits = .lllimits..policy()
+    _limits = limits
+    if initialized(_limits) = 0 then _limits = .lllimits..policy()
+    if languagealive(_owner) = 0 then do
+      _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'; _lexed = 1; return
+    end
+    owner = dereference _owner
+    if ?comments then _comments = comments
+    else _comments = owner.comments()
+    if initialized(_comments) = 0 then do
+      _status = 3; _error = 'LL_COMMENT_CONTRACT: comment override requires initialized rules'; _lexed = 1; return
+    end
+    if _comments.validate() = 0 then do
+      _status = 3; _error = _comments.error(); _lexed = 1; return
+    end
+    if _limits.error() <> '' then do
+      _status = 3; _error = _limits.error(); _lexed = 1; return
+    end
+    _admitted = 1
+    return
+  /** Select outer-comment observations before any lexing. Zero disables them. */
+  capturetrivia: method = .int
+    arg limit = .int
+    if _lexed | _triviasealed | limit < 0 then do
+      _status = 3; _error = 'LL_COMMENT_TRIVIA: select a nonnegative region limit before lexing or parsing'; _lexed = 1; return 0
+    end
+    _trivialimit = min(limit,_limits.limit('tree.entries'))
+    if limit > 0 & _trivialimit = 0 then do
+      _status = 2; _error = _limits.exhausted('tree.entries',1); _lexed = 1; return 0
+    end
+    return 1
+  trivia: method = .llcomments..regions
+    if initialized(_trivia) then do
+      if _trivia is .llcomments..regions then return _trivia
+    end
+    return .llcomments..regions(0)
+  lex: method = .int
+    arg classify = 1
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do
+        _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
+        return _status
+      end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _lexed then return _status
+    _lexed = 1
+    lim_ref = reference _limits; lim = dereference lim_ref
+    tok_ref = reference _tokens; tok = dereference tok_ref
+    comments = .llcomments..rules
+    if _borrowed then comments = _comments
+    else comments = language.comments()
+    prepared = .llsource..prepared(_source,language.encoding(),'','',lim.limit('source.bytes'),0,comments,lim.limit('scan.work'),_trivialimit)
+    _status = prepared.status()
+    if _trivialimit > 0 then _trivia = prepared.trivia()
+    if _status <> 0 then do
+      _error = prepared.error(); _offset = prepared.offset()
+      if left(_error,8) = 'LL_UTF8:' & language.malformed() <> '' then _error = language.malformed()
+      return _status
+    end
+    scan = .llmunch..scanner
+    if _borrowed then scan = language.borrowedscanner(prepared.bytes(),'munch',lim.limit('scan.work'))
+    else scan = .llmunch..scanner(language.automaton(),prepared.bytes(),'munch',lim.limit('scan.work'))
+    _status = scan.run()
+    /* Preserve already accepted lexical tokens for inspection/ABI adapters.
+     * A nonzero status still prevents parsing or execution of this request. */
+    masked = scan.tokens()
+    do i = 0 to masked.size() - 1
+      ok = tok.append(masked.symbol(i),masked.start(i),masked.finish(i + 1))
+    end
+    if _status <> 0 then do
+      _error = scan.error(); _offset = scan.offset()
+      if _status = 1 then _error = 'LL_LEXICAL: ' || _error
+      if _status = 1 & language.unmatched() <> '' then _error = language.unmatched()
+      return _status
+    end
+    if classify then return classify_tokens(_tokens)
+    return 0
+  /** Run declared token stages after a consumer has normalized layout. */
+  classify_tokens: method = .int
+    arg tokens = .llcore..stream
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do
+        _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
+        return _status
+      end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if tokens.source() <> _source | tokens.error() <> '' then do
+      _status = 3; _error = 'LL_SOURCE_OWNER: invalid staged token source'; return _status
+    end
+    _tokens = tokens
+    do i = 1 to language.stagecount()
+      stage = .llstage..transducer(language.stageat(i),_tokens,_limits.limit('parse.work'))
+      _status = stage.run()
+      if _status <> 0 then do
+        _error = stage.error(); return _status
+      end
+      _tokens = stage.output()
+    end
+    return 0
+  parse: method = .int
+    if lex() <> 0 then return _status
+    return parse_tokens(_tokens)
+  parse_tokens: method = .int
+    arg tokens = .llcore..stream
+    _recordready = 0; _recordselected = 0
+    assembler null _recordresult
+    _triviasealed = 1
+    at = .int; bytes = .binary; found = .string; fallback = .string
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do
+        _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
+        return _status
+      end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do
+      _status = 3; _error = _limits.error(); return _status
+    end
+    if tokens.source() <> _source then do
+      _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status
+    end
+    if _borrowed & language.backend() <> 'lr1' then do
+      _status = 3; _error = 'LL_BORROW_BACKEND: borrowed parsing requires LR1'; return _status
+    end
+    if language.hasparser() = 0 then do
+      _status = 3; _error = 'LL_NO_PARSER: this specification defines a lexer only'; return _status
+    end
+    _tokens = tokens
+    backend = language.backend()
+    if backend = 'pratt' then do
+      expression = .llpratt..parser(language.operators(),tokens,_limits.limit('parse.work'))
+      _status = expression.run(); _tree = expression.namedtree(); _root = expression.root()
+      _offset = expression.offset(); _error = expression.error()
+      if _status = 0 then _root = _tree.add(5,language.expressionname(),_tree.start(_root),_tree.finish(_root),_root,0)
+      if _status = 1 then do
+        at = 0
+        do while at < tokens.size() & tokens.start(at) < _offset
+          at = at + 1
+        end
+        bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+        found = llsource..lexeme(bytes,at >= tokens.size())
+        _error = 'unexpected ' || found || '; ' || _error
+      end
+      return _status
+    end
+    if backend = 'regional' then do
+      composite = .llregional..parser(language.region(),tokens,_limits.limit('parse.work'),1)
+      _status = composite.run(); _tree = composite.tree(); _root = composite.root()
+      _offset = composite.offset(); _error = composite.error()
+      if _status = 1 then do
+        contexts = composite.contexts()
+          at = 0
+          do while at < tokens.size() & tokens.start(at) < _offset
+            at = at + 1
+          end
+          bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+          found = llsource..lexeme(bytes,at >= tokens.size())
+          _error = 'unexpected ' || found || '; ' || _error
+          if <blen>(contexts) > 0 then _error = language.explain(contexts,found,composite.expected(),_error)
+      end
+      return _status
+    end
+    if backend = 'll1' | backend = 'packrat' then do
+      predictive = .llpeg..parser(language.grammar(),language.root(),tokens,backend,_limits.limit('parse.work'),_limits)
+      _status = predictive.run(); _tree = predictive.arena(); _root = predictive.root()
+      _offset = predictive.offset(); _error = predictive.error()
+      if _status = 1 then do
+        at = predictive.position()
+        bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+        found = llsource..lexeme(bytes,at >= tokens.size())
+        fallback = 'unexpected ' || found || '; expected ' || predictive.expectations()
+        _error = language.explain(predictive.contexts(),found,predictive.expectations(),fallback)
+      end
+      return _status
+    end
+    if backend = 'earley' then do
+      chart = .llearley..parser(language.grammar(),language.root(),tokens,_limits.limit('parse.work'),_limits.limit('earley.cells'),_limits)
+      _status = chart.run(); _offset = chart.offset(); _error = chart.error()
+      _forest = chart.forest(); _forestroot = chart.root()
+      if _status = 1 then do
+        at = chart.position()
+        bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+        found = llsource..lexeme(bytes,at >= tokens.size())
+        fallback = 'unexpected ' || found || '; expected ' || chart.expected()
+        _error = language.explain(chart.contexts(),found,chart.expected(),fallback)
+      end
+      if _status = 0 then do
+        _root = chart.treeroot(); _tree = chart.tree()
+        if chart.status() <> 0 then do
+          _status = chart.status(); _error = chart.error(); return _status
+        end
+        if _root = 0 then do
+          _status = 5; _error = 'LL_FOREST: accepted input has no unique finite tree; inspect the forest and choose an explicit policy'
+        end
+      end
+      return _status
+    end
+    parser = .lllr..parser
+    if _borrowed then parser = language.borrowedparser(tokens,_limits.limit('parse.work'))
+    else parser = .lllr..parser(language.tables(),tokens,_limits.limit('parse.work'))
+    _status = parser.run(); _tree = parser.tree(); _root = parser.root()
+    _offset = parser.offset(); _error = parser.error()
+    if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+    end
+    return _status
+  tokens: method = .llcore..stream
+    return _tokens
+  /** Recognize with the same prepared LR tables, producing compact semantic
+   * records directly. It constructs neither a derivation tree nor an AST. */
+  parse_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    _tokens = tokens
+    parser = language.borrowedrecordparser(tokens,plan,_limits.limit('parse.work'),_limits.limit('tree.entries'))
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
+    _recordready = 1
+    if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+      _recordresult = .llrecords..result(_status,_error,_offset,_recordresult.usedwork(),_recordresult.usedbytes())
+    end
+    return _status
+  /** Explicit generated record execution. Rejected input alone obtains its
+   * canonical diagnostic with the remaining SAME work and entry allowance. */
+  parse_compact_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan, canonicalplan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    lim_ref = reference _limits; lim = dereference lim_ref
+    if lim.error() <> '' then do; _status = 3; _error = lim.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    if <refvalid>(plan) = 0 | <refvalid>(canonicalplan) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: both prepared record plans required'; return _status; end
+    selected = dereference plan; original = dereference canonicalplan
+    if initialized(selected) = 0 | initialized(original) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if (selected is .llrecords..plan) = 0 | (original is .llrecords..plan) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if selected.status() <> 0 | original.status() <> 0 then do
+      _status = 3; if selected.status() = 2 | original.status() = 2 then _status = 2
+      _error = selected.error() || original.error(); return _status
+    end
+    if language.recordidentity(1) < 1 | selected.identity() <> language.recordidentity(1) | original.identity() <> language.recordidentity() then do
+      _status = 3; _error = 'LL_RECORD_OWNER: compact/canonical plan snapshot differs'; return _status
+    end
+    _tokens = tokens; workcap = lim.limit('parse.work'); entrycap = lim.limit('tree.entries')
+    parser = language.borrowedcompactrecordparser(tokens,plan,workcap,entrycap)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
+    _recordready = 1
+    if _status = 0 | parser.recordrejected() = 0 then return _status
+    firstwork = max(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
+    if lllimits..advisory() = 0 then firstwork = min(workcap,firstwork)
+    remainingwork = lllimits..remaining(workcap,firstwork); remainingentries = lllimits..remaining(entrycap,firstentries)
+    /* The engine's failed local vectors have ended; release remaining owners
+     * before starting the existing canonical throwaway failure path. */
+    assembler null parser
+    _recordready = 0
+    assembler null _recordresult
+    if lllimits..allowance(remainingwork) = 0 | lllimits..allowance(remainingentries) = 0 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic remainder'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes)
+      _recordready = 1
+      return _status
+    end
+    parser = language.borrowedrecordparser(tokens,canonicalplan,remainingwork,remainingentries)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    replayed = parser.records()
+    if replayed.usedwork() < 0 | replayed.usedbytes() < 0 | replayed.usedwork() > 9223372036854775807 - firstwork | replayed.usedbytes() > 9223372036854775807 - firstbytes then do
+      _status = 3; _error = 'LL_REPRESENTATION_LIMIT: canonical record accounting'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes); _recordready = 1; return _status
+    end
+    usedwork = firstwork + replayed.usedwork(); usedbytes = firstbytes + replayed.usedbytes()
+    if _status = 0 then do
+      _status = 3; _error = 'LL_RECORD_COMPACT_INCONSISTENCY: canonical parser accepted rejected input'
+    end
+    else if lllimits..admit('lr.parse.work',workcap,usedwork) = 0 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic work'
+      usedwork = workcap
+    end
+    else if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+    end
+    _recordresult = .llrecords..result(_status,_error,_offset,usedwork,usedbytes)
+    _recordready = 1
+    return _status
+  /** Transfer the successful result once into private destination storage.
+   * The destination must carry no live borrowed references. Refusal leaves
+   * the destination unchanged. An ordinary records() snapshot stays owned. */
+  take_records: method = .int
+    arg expose destination = .llrecords..result
+    if _recordready = 0 | _status <> 0 then return 0
+    assembler move destination,_recordresult
+    _recordready = 0
+    return 1
+  records: method = .llrecords..result
+    if _recordready then return _recordresult
+    if _status = 0 then return .llrecords..result(3,'LL_RECORD_RESULT: no completed semantic record result',_offset,0,0)
+    return .llrecords..result(_status,_error,_offset,0,0)
+  tree: method = .llcore..tree
+    if _recordselected = 0 & (_tree is .llcore..tree) = 0 then _tree = .llcore..tree.from_source(_source)
+    return _tree
+  root: method = .int
+    return _root
+  forest: method = .llforest..arena
+    return _forest
+  forestroot: method = .int
+    return _forestroot
+  /** Projection is explicit and refuses failed/forest requests. The original
+   * derivation remains available even if an application arity check fails. */
+  projection: method = .llproject..projection
+    /* Its factory reads source bytes before run() rejects root zero. Keep
+     * that complete failure contract even before an ordinary parse, or when
+     * projection is explicitly requested after selecting semantic records. */
+    source = tree()
+    if (source is .llcore..tree) = 0 then source = .llcore..tree.from_source(_source)
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do
+        _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
+        return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
+      end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
+    root = _root
+    if _status <> 0 then root = 0
+    return .llproject..projection(source,root,language.schema(),_limits.limit('tree.entries'))
+  /** Construct an owned AST only from a successful unique parse. */
+  ast: method = .llast..tree
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do
+        _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
+        return .llast..tree.failed(_error)
+      end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return .llast..tree.failed(_error)
+    if _status <> 0 | _root = 0 then return .llast..tree.failed('LL_AST_PARSE: AST construction requires a successful unique parse; ' || _error)
+    return .llast..tree(_tree,_root,language.astschema(),_limits.limit('tree.entries'))
+  offset: method = .int
+    return _offset
+  error: method = .string
+    return _error
+
+/** A weak borrow never prolongs storage lifetime; inspect validity first. */
+languagealive: procedure = .int
+  arg owner = reference .definition
+  if <refvalid>(owner) = 0 then return 0
+  language = dereference owner
+  return initialized(language)

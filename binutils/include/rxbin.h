@@ -42,45 +42,26 @@
 #include "rxdefs.h"
 #include "rxgraph.h"
 
-#define BIN_VERSION "007"
+#define BIN_VERSION "008"
 
 #define BIN_HEADER "cReXx" /* Do not change */
-#define RXBIN007_MAGIC "cReXx007"
-#define RXBIN007_HEADER_SIZE 64u
-#define RXBIN007_DIRECTORY_ENTRY_SIZE 40u
-#define RXBIN007_SECTION_COUNT 6u
-#define RXBIN007_NONE UINT32_MAX
+#define RXBIN008_MAGIC "cReXx008"
+#define RXBIN008_HEADER_SIZE 64u
+#define RXBIN008_DIRECTORY_ENTRY_SIZE 40u
+#define RXBIN008_SECTION_COUNT 6u
+#define RXBIN008_NONE UINT32_MAX
 
-enum rxbin007_section_kind {
-    RXBIN007_SECTION_MODULES = 1,
-    RXBIN007_SECTION_INSTRUCTIONS = 2,
-    RXBIN007_SECTION_CONSTANTS = 3,
-    RXBIN007_SECTION_METADATA = 4,
-    RXBIN007_SECTION_GRAPH_FACTS = 5,
-    RXBIN007_SECTION_GRAPH_INDEXES = 6
+enum rxbin008_section_kind {
+    RXBIN008_SECTION_MODULES = 1,
+    RXBIN008_SECTION_INSTRUCTIONS = 2,
+    RXBIN008_SECTION_CONSTANTS = 3,
+    RXBIN008_SECTION_METADATA = 4,
+    RXBIN008_SECTION_GRAPH_FACTS = 5,
+    RXBIN008_SECTION_GRAPH_INDEXES = 6
 };
 
-enum rxbin007_section_flags {
-    RXBIN007_SECTION_LZSS = 1u << 0
-};
-
-enum rxbin007_feature_flags {
-    RXBIN007_FEATURE_FIXED_CALLS = 1u << 0,
-    RXBIN007_FEATURE_FROZEN_PARSE = 1u << 1,
-    RXBIN007_FEATURE_NATIVE_STEM = 1u << 2,
-    RXBIN007_FEATURE_CHANNELS = 1u << 3,
-    RXBIN007_FEATURE_NATIVE_PROVIDERS = 1u << 4,
-    RXBIN007_FEATURE_INITIALIZERS = 1u << 5,
-    RXBIN007_FEATURE_AUTOLOAD_HINTS = 1u << 6,
-    RXBIN007_FEATURE_CHANNEL_RELEASE = 1u << 7,
-    RXBIN007_SUPPORTED_FEATURES = RXBIN007_FEATURE_FIXED_CALLS |
-                                   RXBIN007_FEATURE_FROZEN_PARSE |
-                                   RXBIN007_FEATURE_NATIVE_STEM |
-                                   RXBIN007_FEATURE_CHANNELS |
-                                   RXBIN007_FEATURE_CHANNEL_RELEASE |
-                                   RXBIN007_FEATURE_NATIVE_PROVIDERS |
-                                   RXBIN007_FEATURE_INITIALIZERS |
-                                   RXBIN007_FEATURE_AUTOLOAD_HINTS
+enum rxbin008_section_flags {
+    RXBIN008_SECTION_LZSS = 1u << 0
 };
 
 typedef struct bin_space bin_space;
@@ -418,7 +399,7 @@ typedef struct module_file {
     rxbin_shared_constant_pool *shared_constant_pool; /* Shared pool backing, if any */
     unsigned char fromfile : 1; /* Marks if the module owns heap allocations that free_module() should release */
     unsigned char native : 1;    /* Marks if the module is a native module */
-    unsigned char graph_operands : 1; /* Graph-bearing string operands contain RXBIN 007 graph IDs. */
+    unsigned char graph_operands : 1; /* Graph-bearing string operands contain RXBIN 008 graph IDs. */
 } module_file;
 
 typedef struct rxbin_reader {
@@ -470,6 +451,7 @@ int write_modules(module_file *const *modules,
                   size_t module_count,
                   RxGraph *semantic_graph,
                   FILE *outFile);
+/* Borrowed calling-thread text, until the next RXBIN operation on that thread. */
 const char *rxbin_last_error(void);
 void rxbin_reader_init_file(rxbin_reader *reader, FILE *inFile);
 void rxbin_reader_init_mem(rxbin_reader *reader,
@@ -477,6 +459,7 @@ void rxbin_reader_init_mem(rxbin_reader *reader,
                            const char *end_of_buffer);
 void rxbin_reader_close(rxbin_reader *reader);
 int rxbin_reader_next_module(rxbin_reader *reader, module_file **module);
+/* Serial-only convenience cursors. Concurrent owners use explicit readers. */
 int read_module(module_file **module, FILE *inFile);
 int read_module_mem(module_file **module,
                     char **in_buffer,

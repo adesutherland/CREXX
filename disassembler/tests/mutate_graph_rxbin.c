@@ -5,10 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RXBIN007_HEADER_SIZE 64u
-#define RXBIN007_DIRECTORY_ENTRY_SIZE 40u
-#define RXBIN007_GRAPH_FACTS_SECTION 5u
-#define RXBIN007_SECTION_LZSS 1u
+#define RXBIN008_HEADER_SIZE 64u
+#define RXBIN008_DIRECTORY_ENTRY_SIZE 40u
+#define RXBIN008_GRAPH_FACTS_SECTION 5u
+#define RXBIN008_SECTION_LZSS 1u
 
 static uint32_t read_u32le(const unsigned char *bytes) {
     uint32_t value;
@@ -55,16 +55,16 @@ int main(int argc, char **argv) {
     }
     result = fread(bytes, 1u, (size_t)length, input) == (size_t)length;
     fclose(input);
-    facts_row = RXBIN007_HEADER_SIZE +
-        (RXBIN007_GRAPH_FACTS_SECTION - 1u) * RXBIN007_DIRECTORY_ENTRY_SIZE;
-    if (!result || (size_t)length < facts_row + RXBIN007_DIRECTORY_ENTRY_SIZE) {
+    facts_row = RXBIN008_HEADER_SIZE +
+        (RXBIN008_GRAPH_FACTS_SECTION - 1u) * RXBIN008_DIRECTORY_ENTRY_SIZE;
+    if (!result || (size_t)length < facts_row + RXBIN008_DIRECTORY_ENTRY_SIZE) {
         free(bytes);
         return 6;
     }
     facts_flags = read_u32le(bytes + facts_row + 4u);
     facts_offset = read_u64le(bytes + facts_row + 16u);
     facts_stored_size = read_u64le(bytes + facts_row + 24u);
-    if ((facts_flags & ~RXBIN007_SECTION_LZSS) ||
+    if ((facts_flags & ~RXBIN008_SECTION_LZSS) ||
         facts_offset > (uint64_t)length ||
         facts_stored_size > (uint64_t)length - facts_offset ||
         facts_stored_size == 0u) {
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
         return 7;
     }
     magic_offset = (size_t)facts_offset;
-    if (facts_flags & RXBIN007_SECTION_LZSS) {
+    if (facts_flags & RXBIN008_SECTION_LZSS) {
         /* The first decoded byte must be a literal following the control byte. */
         if (facts_stored_size < 2u || (bytes[magic_offset] & 1u)) {
             free(bytes);

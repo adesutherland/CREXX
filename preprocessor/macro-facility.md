@@ -248,6 +248,27 @@ generated call may use an explicit `##` prefix as well, for example
 a guard for `.mcall` nesting specifically; it does not classify other ways of
 generating RXPP source as nested `.mcall` calls.
 
+### `.mnote`
+
+`.mnote` evaluates a RexxScript expression and emits a generated CREXX comment
+without invoking another macro:
+
+```rexx
+##MACRO BUILD_TABLE
+    .mnote "Using compatibility implementation"
+    .gen say "generated source"
+##MEND
+```
+
+RXPP writes the note using the currently executing macro name:
+
+```text
+/* MNOTE ##BUILD_TABLE: Using compatibility implementation */
+```
+
+Nested scripted macros use the name of the macro that issued the note. The
+note does not change the macro result or invoke another macro.
+
 ### Factorial Macro
 
 The following macro calculates a factorial during macro expansion and generates the corresponding CREXX statements:
@@ -418,6 +439,20 @@ those surrounding quotes:
     .gen &name = .int[]
 ##MEND
 ```
+
+When interpolating a value into a generated string literal, prefer double
+quotes around the `&value` substitution:
+
+```rexx
+value = unquote(value)
+.gen say "value=&value"
+```
+
+Avoid using single quotes as the interpolation wrapper, for example
+`.gen say 'value=&value'`. The `.gen` expression is assembled internally from
+single-quoted RexxScript fragments, so that form becomes ambiguous when the
+value contains a single quote. Single quotes remain valid for ordinary
+RexxScript literals that do not contain an interpolated macro value.
 
 The macro-time variable `name` and the generated CREXX variable named by its
 value are separate. They may have the same spelling, but they do not share

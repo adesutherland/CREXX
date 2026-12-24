@@ -28,7 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxasgrmr.h"
+#include "rxas_tokens.h"
 #include "rxas.h"
 
 /* Compares the position (line / column) of a and b
@@ -115,9 +115,9 @@ void rxasfrer(Assembler_Context* context) {
 
 void rxaseaft(Assembler_Context* context, Assembler_Token* after_token, char* message) {
     char buffer[MAX_ERROR_LENGTH];
-    if (after_token->optimised) {
-        snprintf(buffer, MAX_ERROR_LENGTH, "INTERNAL ERROR after \"%.*s\" optimised to \"%s\", %s",
-                 (int) after_token->length, after_token->token_source, after_token->token_value.string, message);
+    if (after_token->synthetic) {
+        snprintf(buffer, MAX_ERROR_LENGTH, "INTERNAL ERROR after \"%.*s\" (synthetic token), %s",
+                 (int) after_token->length, after_token->token_source, message);
         rxaserrf(context, (int) after_token->line, (int) after_token->column, 2, buffer);
     }
     else {
@@ -131,9 +131,9 @@ void rxaseaft(Assembler_Context* context, Assembler_Token* after_token, char* me
 
 void rxaserat(Assembler_Context* context, Assembler_Token* after_token, char* message) {
     char buffer[MAX_ERROR_LENGTH];
-    if (after_token->optimised) {
-        snprintf(buffer, MAX_ERROR_LENGTH, "INTERNAL ERROR at \"%.*s\" optimised to \"%s\", %s",
-                 (int) after_token->length, after_token->token_source, after_token->token_value.string, message);
+    if (after_token->synthetic) {
+        snprintf(buffer, MAX_ERROR_LENGTH, "INTERNAL ERROR at \"%.*s\" (synthetic token), %s",
+                 (int) after_token->length, after_token->token_source, message);
         rxaserrf(context, (int) after_token->line, (int) after_token->column, 2, buffer);
     }
     else {

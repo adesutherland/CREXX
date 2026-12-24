@@ -1,6 +1,6 @@
 # Program Control
 
-If we go further than scrips that are straightforward lists of clauses and external commands, we need keywords to manipulate the flow of control in a program. These are shown in this chapter.
+If we go further than scripts that are straightforward lists of clauses and external commands, we need keywords to manipulate the flow of control in a program. These are shown in this chapter.
 
 ## Changing the flow of a program
 

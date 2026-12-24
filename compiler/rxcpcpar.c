@@ -21,7 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcpcgmr.h"
 #include "rxcpmain.h"
 #include "rxcpcsym.h"
@@ -87,6 +87,8 @@ static int levelc_parser_token_for_raw(Token *token, int token_type) {
         case TK_VAR_SYMBOL: return CTK_VAR_SYMBOL;
         case TK_LABEL: return CTK_LABEL;
         case TK_INTEGER: return CTK_INTEGER;
+        case TK_DECIMAL: return CTK_DECIMAL;
+        case TK_LEVELC_CONST_SYMBOL: return CTK_CONST_SYMBOL;
         case TK_STRING: return CTK_STRING;
         case TK_DOT: return CTK_DOT;
         case TK_EQUAL: return CTK_EQUAL;
@@ -435,10 +437,23 @@ static int levelc_token_expects_expression_rhs(int parser_token) {
         case CTK_AND:
         case CTK_OR:
         case CTK_XOR:
+        case CTK_TO:
+        case CTK_BY:
+        case CTK_FOR:
+        case CTK_WHILE:
+        case CTK_UNTIL:
             return 1;
         default:
             return 0;
     }
+}
+
+static int levelc_implicit_signal_value_start(int parser_token) {
+    return parser_token == CTK_PLUS ||
+           parser_token == CTK_MINUS ||
+           parser_token == CTK_HIGH_PRIORITY_MINUS ||
+           parser_token == CTK_NOT ||
+           parser_token == CTK_OPEN_BRACKET;
 }
 
 int rexcpars(Context *context) {
@@ -457,6 +472,11 @@ int rexcpars(Context *context) {
     int do_header_first;
     int do_condition_expr;
     int paren_depth;
+    int implicit_signal_value;
+    int pending_continuation;
+    const char *continuation_text;
+    int continuation_line;
+    int continuation_column;
     LevelCTailMode tail_mode;
     LevelCParseStage parse_stage;
     LevelCTailStage tail_stage;
@@ -478,6 +498,10 @@ int rexcpars(Context *context) {
     do_header_first = 0;
     do_condition_expr = 0;
     paren_depth = 0;
+    pending_continuation = 0;
+    continuation_text = NULL;
+    continuation_line = 0;
+    continuation_column = 0;
     tail_mode = LEVELC_TAIL_NONE;
     parse_stage = LEVELC_PARSE_TYPE;
     tail_stage = LEVELC_TAIL_STAGE_HEAD;
@@ -488,6 +512,17 @@ int rexcpars(Context *context) {
         token_type = token->token_type;
 
         if (token_type == TK_EOS || token_type == TK_BADCOMMENT) {
+            if (pending_continuation && token_type == TK_EOS) {
+                Token *trailing = tok_splt(context, token, 0);
+                trailing->token_type = TK_COMMA;
+                trailing->token_string = (char *)continuation_text;
+                trailing->length = 1;
+                trailing->line = continuation_line;
+                trailing->column = continuation_column;
+                context->current_parser_token = trailing;
+                context->next_parser_token = token;
+                RexxC(parser, CTK_COMMA, trailing, context);
+            }
             if (last_parser_token != CTK_EOC) {
                 context->current_parser_token = token;
                 context->next_parser_token = token;
@@ -515,15 +550,21 @@ int rexcpars(Context *context) {
         peek_token = token_f(context, rexcscan(context));
 
         if (token_type == TK_COMMA && peek_token->token_type == TK_EOL) {
+            pending_continuation = 1;
+            continuation_text = token->token_string;
+            continuation_line = token->line;
+            continuation_column = token->column;
             token_r(context);
             token_r(context);
             peek_token = token_f(context, rexcscan(context));
             continue;
         }
 
+        if (token_type != TK_EOL && token_type != TK_EOC)
+            pending_continuation = 0;
+
         if (token_type == TK_EOC &&
-            (last_parser_token == CTK_THEN || last_parser_token == CTK_ELSE ||
-             last_parser_token == CTK_OTHERWISE) &&
+            (last_parser_token == CTK_THEN || last_parser_token == CTK_ELSE) &&
             peek_token->token_type != TK_EOS) {
             continue;
         }
@@ -590,10 +631,15 @@ int rexcpars(Context *context) {
             }
         }
         else if (clause_start &&
-                 token_type == TK_INTEGER &&
+                 (token_type == TK_INTEGER || token_type == TK_DECIMAL ||
+                  token_type == TK_LEVELC_CONST_SYMBOL) &&
                  peek_token->token_type == TK_EQUAL) {
             parser_token = CTK_BAD_ASSIGN_NUMBER;
         }
+
+        implicit_signal_value = tail_mode == LEVELC_TAIL_SIGNAL &&
+            tail_stage == LEVELC_TAIL_STAGE_HEAD &&
+            levelc_implicit_signal_value_start(parser_token);
 
         if (parser_token == CTK_EOC || parser_token == CTK_LABEL) {
             clause_start = 1;
@@ -728,6 +774,17 @@ int rexcpars(Context *context) {
                 RexxC(parser, CTK_MISSING_RPAREN, token, context);
                 paren_depth--;
             }
+        }
+        if (implicit_signal_value) {
+            /* The source starts with an operator or parenthesis, so Classic
+             * treats it as an evaluated target even without VALUE. Keep a
+             * zero-width token at the authored expression start, preserving
+             * source order and the ordinary VALUE AST/emission route. */
+            Token *value = tok_splt(context, token, 0);
+            value->token_type = TK_LEVELC_VALUE;
+            context->current_parser_token = value;
+            RexxC(parser, CTK_VALUE, value, context);
+            context->current_parser_token = token;
         }
         RexxC(parser, parser_token, token, context);
         if (parser_token == CTK_OPEN_BRACKET) {

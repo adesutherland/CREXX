@@ -1,15 +1,81 @@
 # cRexx Architecture
 
-`crexx` is a custom Rexx-to-bytecode toolchain that translates Classic Rexx semantics into an optimized bytecode format executed by a specialized VM. The core bytecode path happens through four main binaries:
+`crexx` is a custom Rexx-to-bytecode and native-AOT toolchain built around the
+`RXAS 1.0` (530-opcode ISA) and `RXBIN 008` contracts. On **10 December 2026**,
+Adrian approved the **Release 1 Self-Hosted Pure-Rexx & Simplified C Bootstrap
+Architecture** (**Rexx implemented in Rexx**), dividing the system into two
+clear layers:
 
-1. `rxc` - The Compiler
-2. `rxas` - The Assembler
-3. `rxlink` - The Linker
-4. `rxvm` - The Virtual Machine (Interpreter)
+1. **Pure-Rexx Production Compilers & RXAS Toolchain (promoted outside `research/`):**
+   - **Language Compilers (`rxc` family):** separate pure-Rexx production
+     compilers for **Level B**, **Level G**, and **Level C** built on the
+     Level L (`langtools/` + `lib/rxfnsl/`) foundation. Future planned
+     **post-Release-1** dialects on this same pure-Rexx foundation are **Level N
+     (`NetRexx`)** and **Level O (`ooRexx`)** (Level O dynamic message dispatch
+     and concurrency ISA extensions will be coordinated with RXVM when scoped).
+   - **Build Driver & Preprocessor:** pure-Rexx `crexx` (`driver/crexx.crexx`,
+     `crexx_build_worker.crexx`), `tools/rxbuild/`, and `rxpp`.
+   - **RXAS Toolchain & Developer Tools:** pure-Rexx **optimising `rxas`**,
+     **`rxlink`**, **`rxdas`**, **`crexx-contract`**, **`rxdb`**, Level L
+     **`rxlang`** (`llgenerate`) / **`rxfnsl`**, and **`llperf`** / profiling
+     tools — all promoted into production directories outside `research/`
+     (default build, ordinary QA, and install work with `research/` absent).
+   - **Pure Rexx Policy (no C helper crutches; `~10x` interim budget):**
+     compiler and optimising `rxas` passes ship in pure Rexx with **no** C/RXPA
+     or LLVM/RXIR acceleration shims. If a C helper speeds up a pass, treat that
+     as exposing an algorithmic defect in the Rexx code or a specific weakness
+     in Rexx / `rxforge` / `rxvm` to fix at its owner (`~10x` slower than
+     comparable native C is acceptable in the meantime).
+2. **Native C/C++ Execution/AOT Engines & Simplified Zero-`lemon`/Zero-`re2c` C Bootstrap:**
+   - **Execution, AOT & Packaging Engines (`interpreter/ROADMAP.md`):**
+     - `rxvm` (`rxbvm` / `rxtvm` + `--jit`) - RXVM Frontier interpreter & automatic LLVM ORC JIT
+     - `rxforge` (`crexx --forge [--lean] [--target=wasm32]`) - Zero-LLVM native & WebAssembly/WASI AOT compiler (with pre-forged `librxstdlib_forge.a`)
+     - `rxlean` (`librxlean.a`) - Compact static-only VM scaling from VM/370 CMS & MVS/TSO (`ports/single-threaded/`) up to full 6-capability Android & iOS apps (`ports/mobile/`) and WebAssembly (`rxwasm` in `ports/ui-web-wasm/`)
+     - `rxcpack` (`cpacker/`) - Serializes `.rxbin` bytes into C byte arrays for `crexx -native` executable packaging, alongside native `platform/`, `rxpa/`, and `binutils/` (`rxbin008`).
+   - **Simplified C Bootstrap (`rxc-boot` + `rxas-boot`):** the current C Level B
+     compiler and C `rxas` simplify into bootstrap-only **`rxc-boot`** and
+     **`rxas-boot`**, used solely to compile and assemble the initial Rexx
+     standard library, Level L (`lib/rxfnsl/` and `langtools/`, already
+     bootstrapped from Level B), and the Stage-1 pure-Rexx compilers/tools. Both
+     use **hand-written C lexers/parsers** with **zero `lemon` and zero `re2c`
+     dependencies**, carry **minimal ASCII + permissive UTF-8 high-byte
+     pass-through** (no full Unicode classification tables), and require **no C
+     bootstrap `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, or profiler**
+     (pre-`rxlink` bootstrap stages execute and import multi-file or
+     concatenated `RXBIN 008` module streams directly via `rxvm` / `rxbin008`).
 
 `rxpp` is a first-class preprocessor component for `.rxpp` sources. It runs
 before `rxc` when the wrapper or a build step asks for preprocessing, but `rxc`
 does not run RXPP internally.
+
+The [repository ownership map](../DOCS_MAP.md#source-ownership) separates the
+`driver/` implementation of `crexx` from `tools/rxbuild/`, which owns the build-plan
+reader, grammar and command. Installed companion CLIs include `crexx-contract`
+(currently in C under `contract/`, porting to pure Rexx for Release 1 to export
+and compatibility-check deterministic `crexx.operation-contract/1` JSON
+artifacts from `.rxbin` modules) and `cpacker/` (`rxcpack`, remaining native C
+for `crexx -native` executable packaging). TextTools belongs to
+`tools/texttools/`; user demos belong to categorized `examples/`, and pipe
+prototypes to `research/pipes/`. Root-level vendor sources live under
+`third_party/`; in the current transitional C baseline `third_party/lemon`,
+`third_party/re2c`, and `platform/encoding.re` still feed the legacy C scanners
+and parsers, and all three retire once `rxc-boot` and `rxas-boot` complete their
+hand-written lexer/parser simplification (decoupling
+`cmake/CrexxClassicUnicode.cmake` from
+`third_party/re2c/include/unicode_categories.re` in favor of vendored
+`UnicodeData.txt` / Rexx stages). The VM lifecycle header is
+`interpreter/rxvml/rxvm.h`.
+
+Maintained CMS/TSO build recipes belong to `ports/single-threaded`; shared
+services use the explicit profiles in `platform/platform_config.h`. The old
+S370 Docker/GCCLIB route and its `__CMS__` hooks are retired; they are not part
+of the maintained native-platform contract.
+
+Components register their installed native targets and bytecode explicitly.
+`stage-product` depends on those selected producers, while provider manifests
+name and hash-check their dependency closure. Installation does not harvest the
+shared build `bin/` directory. The installed `bin/` layout, native support
+archives, RXPP helper and mathematical compatibility aliases are preserved.
 
 The opt-in [single-threaded port](../../ports/single-threaded/README.md) builds
 the same compiler with a constrained embedded VM, retaining compiler exits.
@@ -17,7 +83,7 @@ It leaves the normal desktop configuration and language contracts intact.
 Source buffering accepts sequential streams and retains two scanner sentinels.
 The optional [CMS text adapter](../../ports/single-threaded/CMS-TEXT.md) converts
 external text before source/header/import lexical analysis and after RXC
-assembly emission. It does not change UTF-8 buffers or RXBIN 007. RXC/RXAS
+assembly emission. It does not change UTF-8 buffers or RXBIN 008. RXC/RXAS
 `-E` selects external encoding before opening files. The beta 3 native raw
 route uses the shared seven-page codec in the platform layer; `rxlink`, `rxdas`
 and the VM accept the same `-E` selector for supported text files. RXBIN and
@@ -28,27 +94,207 @@ The platform layer wraps raw native text files with the shared codec and convert
 first-party stdout/stderr diagnostics. Binary opens remain raw; sequential text
 update modes are rejected before opening. See [the mainframe text guide](../../ports/single-threaded/CMS-TEXT.md).
 
+## Language compiler components
+
+**Release 1 pure-Rexx target vs transitional C baseline:** under Adrian's
+2026-12-10 architecture, production compilation for **Level B**, **Level G**,
+and **Level C** (plus `crexx-contract`) transitions to separate **pure-Rexx**
+executables built on Level L (`langtools/` + `lib/rxfnsl/`) and promoted into
+production directories outside `research/`. At cutover, C `rxc-c` and C
+`crexx-contract` (`contract/`) retire, and C Level B `rxc` simplifies into
+bootstrap-only **`rxc-boot`** (hand-written C lexer/parser, zero `lemon`/`re2c`,
+minimal ASCII + permissive UTF-8 pass-through). The subsections below document
+the active C compiler baseline (`rxc`, `rxc-c`, `rxclib`) and the enduring
+`RXBIN 008` metadata contract preserved across the transition.
+
+In the current C baseline, the C-first extraction provides `rxc-c`, which links `rxcc_lib` from
+`rxc_backend_objects` and `rxc_classic_objects`. The backend's validation,
+optimizer, flow analysis, register allocation and emitter are compiled once
+per build configuration. The standalone closure excludes the B/G parser,
+task mapper and typed exit host. `rxc` and the existing `rxclib` compatibility
+API also link `rxc_typed_objects`; desktop editor services remain there until
+the pure-Rexx frontend/DSLSH cutover.
+
+Shared code and C use checked stable identities in `compiler/rxcp_tokens.h`.
+The typed grammar build verifies its generated table against that header;
+building C alone needs only the options and C parser generators. Metadata
+imports use the independent binutils `rxcontract` reader and a separate
+`rxcp_contract` AST adapter without generating B source, while the installed
+`contract/` CLI (`crexx-contract`) exports and compatibility-checks deterministic
+`crexx.operation-contract/1` JSON from `.rxbin` modules. The
+[metadata conformance boundary](../../compiler/docs/metadata_conformance.md)
+documents admitted B/G/provider contract fields, failure, ownership and versions.
+Both generated optional type fields and older authored
+RXAS literal defaults are retained. A C-only source import uses its owning
+typed compiler outside the C process to materialize RXAS contracts, with
+argument-vector execution and private temporary files. Install/stage the
+ordinary `rxc` alongside `rxc-c` for typed source imports and editor service.
+
+`compiler/rxcc.h` exposes an internal exact-length frontend request API.
+`rxcc_parse()` returns an owned parsed/mapped unit, status and diagnostics;
+`rxcc_destroy()` releases source, trees, import records and request state.
+`rxcc_status()==0` describes frontend success, before ordinary backend semantic
+validation/emission. It is not an in-process source-to-RXBIN service or Classic
+INTERPRET. Malformed source, concurrent live units and teardown after backend
+import failure have focused tests. Concurrent embedded compilation remains
+outside this phase.
+
+## Level L and experimental compilers
+
+`langtools/` owns Level L itself: the `rxlang` command, callable `llgenerate` service,
+specification frontend, bootstrap and generic RXAS/metadata/file-output helpers.
+`lib/rxfnsl/` owns SDK implementation, optional analysis/execution/RXAS packages
+and required Unicode build inputs.
+All Level L guides/examples and independent library tests live in `langtools/`.
+The SDK has no dependency on a source-language compiler or the Level L command.
+`rxfnsl.rxbin` is the SDK; `rxlanglib.rxbin` is the tool service package.
+Optional `rxfnsl-analysis`, `rxfnsl-rxas` and `rxfnsl-execute` images have
+separate build/link selections. The first supplies neutral graph/effect/proof
+services, the second canonical instruction records and checked allocation,
+and the third bounded IR execution through trusted runtime handlers. They do
+not enter grammar bootstrap or static application targets. Source-language
+policy and runtime algorithms stay in their existing owners; see the public
+[IR guide](../../langtools/doc/ir-design.md) and
+[execution prototype](../../langtools/doc/execute-design.md).
+`stage-l-libraries` prepares all four SDK images for normal installation;
+optional refers to import/link/runtime selection. The individual `rxfnsl`
+target and grammar bootstrap retain their core/library closure.
+
+Production `langtools/` (`rxlang`, `llgenerate`, `llperf`) and `lib/rxfnsl/`
+are already self-bootstrapped from Level B as active `stage-product` components
+and form the **Release 1 Pure-Rexx Toolchain & Optimisation Foundation** (see
+the [toolchain plan](../../research/level-l/toolchain/PLAN.md)). Under Adrian's
+**10 December 2026 Pure Rexx Policy**, the optimising **`rxas`**, **`rxlink`**,
+**`rxdas`**, **`crexx-contract`**, **`rxdb`**, and profiling tools all ship in
+**pure Rexx** promoted outside `research/`, and the earlier static LLVM/RXIR
+RXPA optimizer-provider track is **retired**. Do not ship C/RXPA or LLVM/RXIR
+acceleration shims for compiler or optimising `rxas` passes: if a C helper
+speeds up a pass, treat that as exposing an algorithmic defect in the Rexx code
+or a specific weakness in Rexx / `rxforge` / `rxvm` to fix at its owner (`~10x`
+slower than comparable native C is acceptable in the interim). Language, VM and
+codec contracts retain their existing owners.
+
+The shared `llast` result owns its original bytes and field records. Original
+text fields retain checked source spans and materialize owned strings on read;
+changed or synthetic fields own their `settext` values. Captured UTF-8 is still
+validated during construction with a span-sized temporary conversion. Unchanged
+reconstruction carries spans into its own source copy. Semantic field values
+remain distinct from the original ranges used for provenance and diagnostics.
+
+The pure-Rexx compilers currently being developed in
+`research/level-l/compilers/` form the basis of the Release 1 production
+compiler suite and promote into production directories outside `research/` as
+their milestones complete (because default builds, ordinary QA, and installs
+must work with `research/` absent). Classic C owns an
+independent frontend, semantic family, RXAS selector, service and main. Level G
+uses `typed/`, the common typed B/G core, and proper pure-Rexx Level B joins C
+and G as a Release 1 production deliverable (with **Level N (`NetRexx`)** and
+**Level O (`ooRexx`)** planned as **post-Release-1** pure-Rexx dialects on the
+same foundation, coordinating Level O dynamic message dispatch/concurrency ISA
+extensions with RXVM when scoped). Shared Level L IR, transformations, writer
+and tool utilities remain language-neutral; there is no common
+language-dispatch main. Compiler algorithms are pure Rexx; `rxc-boot` and
+`rxas-boot` build the Stage 0/1 seed via link-free `rxvm`/`rxbin008` loading and
+are absent from user compilation requests.
+
+`stage-product` already includes `stage-l-libraries` and `stage-l-tools`. While
+individual compiler slices remain in `research/level-l/compilers/` prior to
+their production promotion, they use `CREXX_BUILD_RESEARCH_COMPILERS=ON`,
+optional selection through `CREXX_RESEARCH_LANGUAGES=C` or `G`, and
+`stage-research-compilers` (`ResearchCompilers` install component, selected in
+normal CI). Once promoted to production directories for Release 1, the pure-Rexx
+B, G, and C compilers and pure-Rexx RXAS toolchain become standard
+`stage-product` targets.
+See [tool documentation](../../langtools/README.md), the
+[compiler architecture](../../research/level-l/compilers/doc/levelc-architecture.md)
+and [programme plan](../../research/level-l/PLAN.md).
+
+## Remaining compiler separation proposal
+
+The [B/C/G compiler split proposal](../../compiler/docs/compiler_frontend_split_proposal.md)
+is a source-grounded architecture review dated 2026-10-08, with the
+[COMP-PIPE-01 plan](../ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01)
+owning implementation acceptance. Under Adrian's **2026-12-10 Release 1
+decision**, its language-level separation delivers as separate **pure-Rexx**
+Level B, Level G, and Level C compilers over shared Level L IR/optimisation/emission
+(rather than maintaining three permanent C production compilers), while C
+simplifies to bootstrap-only `rxc-boot` and `rxas-boot` (retiring C `rxc-c` on
+cutover).
+It defines B's bootstrap/infrastructure role, G's application/extension role,
+and C's Classic runtime mapping, including a reusable same-frontend compilation
+service for future `INTERPRET`. G exits may be implemented in B but must emit G
+source. All stored B class attributes require explicit mappings; authored G
+classes use automatic layout only, while still importing B layouts.
+
+Fast no-opt compilation and physically lite constrained-host execution remain
+distinct concerns. Mandatory constant evaluation, semantic lowering, ownership
+and metadata remain in all profiles. The 24-bit CMS/C89 target runs standalone
+stages separately over `rxlean`/`rxvm` (plus optional compact `rxc-boot` /
+`rxas-boot`) rather than holding compiler, assembler and VM concurrently in
+memory. Remaining B/G capability boundaries, low-latency handoff modes, and
+`INTERPRET` activation/lifetime work retain their explicit `COMP-PIPE-01`
+decision gates.
+
 ## The Compilation Pipeline
 
-The pipeline of transforming Rexx source code into executable bytecode is structured as follows:
+**Bootstrap vs self-hosted production flow (approved 2026-12-10):**
+- **Stage 0 (Simplified C Bootstrap):** hand-written zero-`lemon` / zero-`re2c`
+  C **`rxc-boot`** and **`rxas-boot`** (minimal ASCII + permissive UTF-8
+  high-byte pass-through) compile and assemble the core Rexx runtime libraries,
+  Level L (`lib/rxfnsl/` and `langtools/`), and the Stage-1 pure-Rexx compilers
+  and tools. Because there is **no C bootstrap `rxlink`, `rxdas`,
+  `crexx-contract`, `rxdb`, or profiler**, pre-`rxlink` bootstrap stages execute
+  and import multi-file or concatenated `RXBIN 008` module streams directly via
+  `rxvm` / `rxbin008`.
+- **Production Self-Hosted Pipeline:** pure-Rexx `rxpp` (optional) -> pure-Rexx
+  Level B / G / C compiler (using `rxlang`/`llast` frontends and Level L
+  IR/optimisation/emission) -> pure-Rexx optimising `rxas` -> pure-Rexx `rxlink`
+  (optional, with companion pure-Rexx `rxdas`, `crexx-contract`, `rxdb`, and
+  `llperf`) -> native C/C++ execution, AOT, or packaging (`rxvm`, `rxforge`,
+  `rxlean`, `rxcpack`).
 
-0. **RXPP Preprocessor (optional)**
-   - Lives in the root `preprocessor/` component and builds the `rxpp` tool plus
-     its native `precomp` helper.
+The numbered stages below document the pipeline contracts alongside the current
+transitional C compiler in `compiler/`, the C99 bootstrap assembler in
+`assembler/` and the Rexx toolchain in `langtools/` and `lib/rxfnsl/`.
+
+0. **RXPP Preprocessor (optional, `rxpp` — porting to pure Rexx for Release 1)**
+   - Lives in the root `preprocessor/` component (currently building `rxpp` plus
+     its transitional native `precomp` helper, migrating to pure Rexx for
+     Release 1).
    - Expands `.rxpp` macro/directive source into generated CREXX source.
    - Emits `options ... srcmap` and raw `@` source-map markers by default so
      `rxc` diagnostics and source-step metadata can point back to the original
      `.rxpp` file. `##CFLAG nosrcmap` is the explicit legacy escape hatch for
      plain generated CREXX.
 
-1. **re2c (Lexical Analyzer)**
-   - Used to generate the scanner/lexer from `.re` rules (e.g.,  
-   `compiler/rxcpbscn.re` and `assembler/rxasscan.re`).
-   - Converts the raw Rexx source text into a stream of discrete tokens (`Token` structs).
+The installed `rxas`, `rxlink`, `rxdas` and `crexx-contract` commands
+are Level B programs in [langtools](../../langtools/). Stage 0 uses the
+hand-written C99 `rxaslib` for compiler imports and `rxas-boot` for seed
+assembly. It loads the unlinked Rexx linker directly on `rxbvm`. Stage 1
+uses private packages under `stage0/`. The product rebuilds the libraries
+with the Rexx assembler and linker. See the [staged build guide](../books/crexx_programming_guide/Building_cRexx.md#bootstrapping-without-installed-crexx-tools).
+The remaining generated C scanner and parser dependencies belong to the
+source compiler. Its planned replacement is a separate migration.
 
-2. **Lemon (Parser Generator)**
-   - The token stream is parsed using a grammar defined in `Lemon` (e.g., `compiler/rxcpbgmr.y` and `compiler/rxcpopgr.y`).
-   - Lemon applies the grammar rules to recognize the syntactic structures of the Rexx language and translates them into an Abstract Syntax Tree (AST).
+1. **Lexical Analysis (Current C `re2c` -> Hand-Written C `rxc-boot`/`rxas-boot` & Pure-Rexx Level L)**
+   - In the current transitional C baseline, `re2c` generates scanners from `.re`
+     rules (e.g., `compiler/rxcpbscn.re` and
+     `platform/encoding.re`), converting raw source text into `Token` structs.
+   - Under the 2026-12-10 Release 1 architecture, `third_party/re2c` and
+     `platform/encoding.re` are retired: `rxc-boot` and `rxas-boot` use small
+     hand-written C lexers with minimal ASCII + permissive UTF-8 high-byte
+     pass-through, while production B/G/C compilers and RXAS tools lex in pure
+     Rexx via `langtools/` (`rxlang`) and enforce strict Unicode classes through
+     Rexx Unicode libraries.
+
+2. **Parsing (Current C `Lemon` -> Hand-Written C `rxc-boot`/`rxas-boot` & Pure-Rexx Level L)**
+   - In the current transitional C baseline, `Lemon` parses the token stream
+     using `.y` grammars (e.g., `compiler/rxcpbgmr.y` and `compiler/rxcpopgr.y`)
+     into an Abstract Syntax Tree (AST).
+   - Under the 2026-12-10 Release 1 architecture, `third_party/lemon` is
+     retired: `rxc-boot` and `rxas-boot` use hand-written C parsers, while
+     production compilers use pure-Rexx Level L (`rxlang`/`llgenerate`) parsers
+     producing `llast` / Level L IR.
    - `DO ... END` is overloaded: statement-leading `DO` remains the normal grouped/loop form, while expression-position `DO ... END` becomes `BLOCK_EXPR`. The grammar resolves the command-start ambiguity by routing top-level command expressions through a restricted `command_expression` spine while leaving the general expression grammar free to accept block expressions.
 
 3. **AST (Abstract Syntax Tree) & Compiler Exits**
@@ -57,21 +303,64 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
    - Standard comparison operators (`=`, `<>`, `>`, `<`, `>=`, `<=`) retain loose Rexx comparison semantics for string-targeted operands. The compiler emits the `r*` opcode family (`req`, `rne`, `rgt`, `rlt`, `rgte`, `rlte`), and the VM compares numerically only when both runtime string forms parse as numbers; otherwise it performs blank-padded string comparison. This prevents dynamic nonnumeric text such as `"a" > 1` from raising `CONVERSION_ERROR`.
    - String comparison operators (`==`, `>>`, `<<`, `>>=`, `<<=`) are carried as a distinct `OP_COMPARE_S_*` family. During type validation both operands are retargeted to `TP_STRING`, but the optimiser still preserves intrinsic numeric constant types long enough to stringify from value rather than source spelling. That keeps folded behaviour aligned with runtime cases like `01 == 1`.
    - Inline cloning must preserve the callee scope's numeric context when it builds replacement scopes. Without that, folded float/decimal string comparisons can silently drift from runtime behaviour under local `NUMERIC DIGITS` / `FORM` / `CASE` settings.
+   - Numeric constants have separate typed and display representations.
+     Folding and constant propagation must retain integer/Boolean payloads and `ASTNode.float_value` without
+     reparsing contextual `node_string` (float display caps at `DBL_DIG`). RXAS
+     emission of typed float constants uses 17 significant digits to round-trip
+     binary64; raw unoptimized literals retain their original numeric spelling.
+     `update_string()` and effective-string comparisons keep the existing
+     numeric display context. The `float_constant_folding_contract` regression
+     covers B/G, compiler/assembler modes, both supported concrete VMs, and
+     source/RXAS/RXBIN imports through linked shared-pool images.
+     Typed cross-conversions use checked VM rules and the selected decimal
+     provider (`decimalFromDouble`, currently 16 significant digits), rather
+     than display text. Fractional float-to-int casts fail without tolerance;
+     explicit `as` casts execute before consumer promotion, including SAY.
+     Typed NaN comparisons are unordered. Unary float negation uses multiply
+     by -1 to preserve signed zero. Folding uses the same multiplication, with
+     a volatile multiplier to retain NaN sign/payload/quieting under host C
+     optimization. Literal folding admits binary64 subnormals
+     accepted by RXAS without changing strict text conversion policy.
+     Non-finite float operands/inline fields use the RXAS `inf`/`nan` family
+     with exact NaN bits when required. `numeric_constant_contract` covers
+     these boundaries, rejection, imports and disassembler round trips.
    - Expression-level control flow is supported through `BLOCK_EXPR` (`DO ... END` used as an expression) and `LEAVE_WITH` (`LEAVE WITH expr`). The `association` pointer links each `LEAVE_WITH` back to its owning `BLOCK_EXPR`, similar to how loop `LEAVE` / `ITERATE` link to `DO`.
    - Contains the **Exit Bridge Framework** (`rxcp_exit.c`), which intercepts unrecognized `IMPLICIT_CMD` nodes, invokes user-provided `rxplugin` macros to generate replacement source code, parses the interpolated strings (preserving literal quotes), and surgically grafts the resulting AST back into the main tree without violating return-type constraints. Compiler-exit dispatch is keyed by the first source token in the instruction, not by the first marshalled AST node; this matters for command-position member calls such as `x.add(...)`, whose AST node token is the member name but whose command head is `x`. A non-implicit exit that returns `REJECT` falls through to the certified implicit ADDRESS exit; `ERROR` remains a compiler error.
    - **Implicit Main Argument Bridge**: when the compiler synthesizes the file-level `main()` wrapper, that procedure is marked `is_implicit_main`. Later typing and emission use that marker to interpret `arg[]` / `arg[n]` access against the hidden command-line `.string[]` that the VM already passes to `main`. Ordinary procedures still use normal vararg semantics, and explicit zero-argument `main()` does not gain accidental source-level visibility of the hidden VM argv payload.
    - **Exit Fragment Scope Lifecycle**: replacement fragments from exits are parsed and structurally normalized before grafting, but any new lexical block scopes created by structured replacements are finalized later during symbol structuring/build. Nested `DO` / `IF` / `INSTRUCTIONS` emitted by exits are therefore a supported shape, and debug validation is staged after that scope rebuild so the validator sees the stabilized tree rather than the transient pre-scope fragment form.
    - **Expose and Initializer Mechanics**: Implements automatic scope resolution that allows `namespace ... expose` global variables to implicitly bind into local `PROCEDURE` scopes. Procedure-level `name: procedure [= .type] expose var ...` remains the local form for selected private module state shared by specific procedures. `name: initialiser [expose var ...]` creates a private zero-argument `.void` lifecycle procedure. Multiple initializers are retained in declaration order; the compiler rejects calls to them, namespace exposure, arguments, and returned values, then emits dedicated `.initializer` metadata.
-   - **Automatic Register Allocation**: Within `rxcp_val_sym.c` (Step 3 - Pass 3), the compiler walks the AST (`build_symbols_walker`) to identify explicit `NODE_REGISTER` allocations via the `with register.N[.view]` clause on class attributes. `register.0` is the source-level convention for a typed view of the containing value itself; `register.1` and above are one-based child attribute slots. `register.0` and duplicate typed views of the same physical `register.N` slot are complex attributes: ordinary emitted reads copy the linked physical payload view into a local register before expression manipulation, and writes copy the selected payload view back through the physical slot. A bounded packed or encoded binary-memory operation is the narrow exception: exact `register.0.binary` storage is passed directly as the operation's receiver, while a child binary attribute may be linked only until that one operation consumes it. This compiler-managed borrow cannot escape, and ordinary binary-value reads still detach with `bcopy`. The compiler does not copy status flags as hidden cache maintenance for these typed views; runtime classes such as `RexxValue` own their library/user flag protocol explicitly. Register flag views are direct masked status-word views, with VM/compiler/readable partitions validated as read-only source views and writable source partitions lowered through `settpmask`. The compiler automatically maps any remaining unmapped attributes of a class to unused VM registers (`r1`, `r2`, etc.) by synthesizing implicit `NODE_REGISTER` AST nodes. For normal classes, prefer this implicit allocation and keep callers on factories/methods; explicit `with register...` mappings should be reserved for genuine physical interop where a fixed layout is required.
+   - **Automatic Register Allocation**: Within `rxcp_val_sym.c` (Step 3 - Pass 3), the compiler walks the AST (`build_symbols_walker`) to identify explicit `NODE_REGISTER` allocations via the `with register.N[.view]` clause on class attributes. `register.0` is the source-level convention for a typed view of the containing value itself; `register.1` and above are one-based child attribute slots. `register.0` and duplicate typed views of the same physical `register.N` slot are complex attributes: ordinary emitted reads copy the linked physical payload view into a local register before expression manipulation, and writes copy the selected payload view back through the physical slot. A bounded packed or encoded binary-memory operation is the narrow exception: exact `register.0.binary` storage is passed directly as the operation's receiver, while a child binary attribute may be linked only until that one operation consumes it. This compiler-managed borrow cannot escape, and ordinary binary-value reads still detach with `bcopy`. The compiler does not copy status flags as hidden cache maintenance for these typed views; runtime classes such as `RexxValue` own their library/user flag protocol explicitly. Register flag views are direct masked status-word views, with VM/compiler/readable partitions validated as read-only source views and writable source partitions lowered through `setflags` (`setflags rDst,rSrc,mask`). The compiler automatically maps any remaining unmapped attributes of a class to unused VM registers (`r1`, `r2`, etc.) by synthesizing implicit `NODE_REGISTER` AST nodes. For normal classes, prefer this implicit allocation and keep callers on factories/methods; explicit `with register...` mappings should be reserved for genuine physical interop where a fixed layout is required.
 
 4. **Emitter (IR -> Assembly)**
    - AST walkers (e.g., `rxcp_ast_walk.c`, `rxcp_emit_*.c`) traverse the tree.
    - Outputs intermediate string fragments representing the `rxas` Assembly instructions.
+   - Direct calls inside a canonical `UNTIL` end-check use a contiguous
+     register window separate from caller-owned symbols. That check executes
+     on a loop back edge, so a captured control value must survive the call
+     for the next iteration. Other calls retain the ordinary register-affinity
+     selection and argument marshalling.
+   - Indexed class attributes reserve their receiver/property helpers before
+     allocating index expressions, because emission links the receiver first.
+     Multidimensional accesses also reserve the linked intermediate before later
+     indices. Nested call results and argument windows cannot reuse that live
+     storage; ordinary one-dimensional local arrays keep their existing path.
+     `array_index_live_receiver` checks values, once-only effects and structural
+     lifetime separation without fixed register snapshots.
    - Short-circuit `AND`/`OR` result-register donation checks each operand's
      cleanup lifetime independently. A linked left attribute must remain live
      through cleanup without preventing a computed right operand from receiving
      the shared result register. `short_circuit_linked_left` covers both truth
      paths, skipped side effects, and subsequent attribute reads in opt/noopt.
+   - Structured exits copy the cleanup of already-live ancestor `IF` conditions
+     before branching past their normal end. The crossed child distinguishes
+     an entered THEN/ELSE branch from a condition still being evaluated. This
+     keeps register reuse safe after ITERATE while preserving scalar-accessor
+     inlining. A BLOCK_EXPR return crossing an IF body reserves its result
+     before condition/helper allocation, so the copied value survives unlinking.
+     Direct final packed-load donation remains supported. The target loop/block
+     remains governed by its existing cleanup
+     contract; see `compiler/docs/emitter_architecture.md` and the permanent
+     `iterate_condition_cleanup` RXC/RXAS opt/noopt matrix.
    - The optimiser performs opportunity-based AST inlining before emission. A
      callable may be structurally available for inlining, but each call site is
      still validated against the supported rewrite shapes. The release slice
@@ -87,6 +376,10 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      the call with a stable left operand, avoiding BLOCK_EXPR result-register
      aliasing without giving up the inline opportunity.
    - Inlining is implemented as AST tree surgery, not textual substitution.
+     Explicit caller callable provenance remains authoritative through nested
+     lexical blocks when capturing actuals. Reserved instance lookup follows
+     those lexical scopes before considering a generated foreign callee scope,
+     preserving method/factory expansion and once-only caller-field reads.
      The cloned body must preserve callee-local scopes, remap symbols, bind
      arguments exactly as a real call would, preserve source/debug metadata,
      and leave the downstream emitter with an ordinary validated tree. This is
@@ -116,7 +409,7 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      method-entry initialization check may be omitted only for a direct factory
      receiver or a non-aliased local with one dominating factory binding;
      arguments, replacement writes, aliases, labels and dynamic `SIGNAL`
-     retain `assertinitialized`.
+     retain `checkinit`.
    - Cross-file inlining uses compiler-owned `META_INLINE` payloads alongside
      normal callable metadata. The current `I6`/`I7` payloads begin with a versioned
      callable summary containing formal read/write/escape and exact-shape
@@ -143,32 +436,39 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      profitability thresholds, and regression invariants are documented in
      [RXC_DISPATCH_OPTIMIZATION.md](RXC_DISPATCH_OPTIMIZATION.md).
 
-5. **Assembler (`rxas`)**
-   - Parses the generated `rxas` Assembly instructions.
-   - Applies a bounded local peephole, then whole-procedure CFG, component
-     SSA, alias/storage, signal and observation proofs before emission.
+5. **Assembler (`rxas` — Pure-Rexx Optimising Production Assembler & C `rxas-boot`)**
+   - Parses generated `RXAS 1.0` assembly instructions. In bootstrap Stage 0,
+     C **`rxas-boot`** uses a hand-written zero-`lemon`/zero-`re2c` parser (with
+     minimal ASCII + permissive UTF-8 pass-through) to emit unlinked `RXBIN 008`
+     modules directly; in production, pure-Rexx **optimising `rxas`** owns both
+     assembly and RXAS-level optimisation (under the Pure Rexx policy, with no
+     C/RXPA or LLVM/RXIR helper shims).
+   - Applies bounded local peephole cleanup, whole-procedure CFG, component
+     SSA/graph, alias/storage, signal and observation proofs before emission.
      These analyses consume the assembly and shared opcode-semantics tables;
-     they do not consume RXC's callable summaries or ASTs. Inlining in RXC
-     expands the caller body seen by this procedure-level analysis.
-   - Translates human-readable IR assembly into packed binary format (`rxbin` bytecode).
+     they do not consume RXC's callable summaries or ASTs. Inlining in the
+     compiler expands the caller body seen by this procedure-level analysis.
+   - Translates human-readable IR assembly into packed binary format (`RXBIN 008` bytecode).
    - Validates `.initializer` metadata against its local `.void`, zero-argument
-     bytecode procedure and sets the RXBIN 007 initializer feature bit.
-   - Generates the final executable bytecode file.
+     bytecode procedure (`META_INITIALIZER` in `RXBIN 008`).
+   - Generates the final executable `.rxbin` bytecode module.
 
-6. **Linker (`rxlink`, optional)**
-   - Combines one or more `.rxbin` modules into a single linked image with one shared constant-pool record and one shared-backed module record per selected module.
+6. **Linker (`rxlink`, optional — Pure Rexx in Release 1; no C bootstrap linker)**
+   - Combines one or more `.rxbin` modules into a single six-section `RXBIN 008` (`cReXx008`) container with one module-directory entry per selected module, shared constant and canonical metadata storage, and one rebuilt image-wide semantic graph (rather than separate on-disk shared-pool and module record streams).
+   - Has **no C bootstrap version** (alongside `rxdas`, `crexx-contract`, `rxdb`, and profiling tools, all of which ship in pure Rexx): bootstrap stages before pure-Rexx `rxlink` is built execute and import multi-file or concatenated `RXBIN 008` module streams directly via `rxvm` / `rxbin008`.
    - Resolves imports and interface-provider relationships up front, while preserving the module boundaries needed by the VM loader.
    - Remaps and preserves ordered initializer metadata without turning the
      private lifecycle procedures into exports.
    - Can strip source-level debug metadata (`META_SOURCE_STEP` and `META_TRACE_EVENT`) for smaller deployable artifacts without removing runtime contract metadata.
+   - Feeds downstream packaging and contract tools: native C `cpacker/` (`rxcpack`) serializes linked `.rxbin` bytes into C arrays for `crexx -native` executable packaging, and pure-Rexx `crexx-contract` (replacing transitional C `contract/`) exports and checks `crexx.operation-contract/1` JSON contracts.
 
-7. **Interpreter (`rxvm`)**
-   - `rxvm` reads and executes the `rxbin` bytecode.
-   - Modules are loaded via `rxldmod`.
+7. **Execution & AOT Engines (`rxvm`, `rxforge`, `rxlean` — Native C/C++)**
+   - `rxvm` (alongside static `rxlean` and AOT `rxforge`) reads and executes or translates `RXBIN 008` bytecode, including direct multi-file or concatenated `RXBIN 008` module streams during link-free bootstrap stages.
+   - Modules are loaded via `rxldmod` / `rxbin008`.
    - Provider resolution and linking precede execution-image preparation;
      `rxvm_initialize()` then advances each mutable module overlay through its
      once-only initializer state before `main` or a public call can enter it.
-   - The execution loop happens inside the `rxvm_run` function (e.g., in `rxvmmain.c` / `rxvmintp.c`).
+   - The interpreter execution loop happens inside `rxvm_run` (e.g., in `rxvmmain.c` / `rxvmintp.c`).
 
 The [2026-09-18 optimization-boundary audit](../planning/release-1/optimization-boundary-audit-2026-09-18.md)
 maps every optimization stage and the cross-tool trust surfaces. The RXAS
@@ -269,13 +569,24 @@ it validates the source bytes and raises `UNICODE_ERROR` in UTF builds when they
 are not valid text. Most character and string opcodes still take string operands
 and assume valid UTF-8 in UTF builds.
 
-Level C text and binary behavior should be treated as design space, not as
-settled current compiler behavior. Classic Rexx is byte-oriented and commonly
-stores binary data in the same text values used for strings, while current
-Level B separates the intended surfaces as `.string` and `.binary`. Any Level C
-compatibility mode therefore has to choose where Classic byte-text semantics
-map: to UTF-8 `.string` semantics, to `.binary`, or to an explicit option such
-as `bytetext`. Classic Rexx BIFs will need to be audited against that decision.
+Classic Rexx is byte-oriented and commonly stores binary data in the same
+values used for strings, while Level B separates `.string` and `.binary`.
+Adrian's 2026-10-04 Level C decision settles the compiled scalar boundary:
+valid Unicode text in `.string`, codepoint character positions, and a fixed
+Latin-1 ordinal bridge for byte-valued Classic BIFs. A scalar above U+00FF
+signals when a byte-valued BIF needs to convert it. Raw binary I/O and explicit
+Unicode BIFs remain separate future designs; no implicit BYTE/UTF8 or
+`bytetext` Level C mode is planned. The
+[Level C worklist](../planning/release-1/levelc-compatibility-worklist.md)
+tracks qualification and the deliberate byte-exact Classic departures.
+Adrian's 2026-10-07 compatibility scope preserves the current Unicode/I/O
+infrastructure and defers changes pending architectural assessment. Within
+that B/C/G compatibility work, Unicode-caused signals and logic errors are
+currently undefined. This does not change the concrete typed text/binary
+mechanisms described here or implicitly add Level G Unicode APIs to Classic C.
+The [detailed Level C layer](../../compiler/docs/levelc_compatibility_layer.md)
+distinguishes accepted direction, actual implementations, tests and open proof.
+
 Level G and library work use the explicit `rxunicode` extension path above the
 core codepoint-level VM string contract. The current Unicode 17.0.0 baseline
 provides normalization, full default case mapping, case folding, default
@@ -291,13 +602,26 @@ The architecture direction is:
 - `.binary` means arbitrary bytes.
 - Level B keeps those surfaces strict and typed; invalid byte streams should not
   silently become `.string` values.
-- Level C may provide Classic Rexx byte-text compatibility through an explicit
-  compatibility mode such as `bytetext`, but that mode must not weaken the
-  Level B/G `.string` contract.
-- Level G's `rxunicode` module owns richer Unicode services. Its production
-  executors are Level B codepoint algorithms over pinned, generated Unicode
+- Compiled Level C uses Unicode scalar text in `.string`; its fixed Latin-1
+  ordinal bridge handles byte-valued Classic operations without weakening the
+  Level B/G `.string` contract. Shared `RexxValue` retains binary storage for
+  RexxScript and future explicit binary facilities.
+- Shared B `rxunicode` procedures own explicit Unicode services; G owns
+  collection/iterator objects and C owns Classic adapters. The optional
+  `rxunicode-core.rxbin` and G aggregate contain the same B members; select
+  one provider per linked image. Their executors use pinned, generated Unicode
   17.0.0 constants; they do not require an external Unicode provider or make
   provider choice part of application semantics.
+- **Bootstrap vs production compiler Unicode enforcement (2026-12-10):**
+  bootstrap C tools (**`rxc-boot`** and **`rxas-boot`**) carry **no full Unicode
+  classification tables** — they use minimal ASCII lexical rules plus permissive
+  UTF-8 high-byte pass-through (retiring `platform/encoding.re` and decoupling
+  `cmake/CrexxClassicUnicode.cmake` from
+  `third_party/re2c/include/unicode_categories.re` in favor of vendored
+  `UnicodeData.txt` / Rexx build stages). Strict lexical/character-class Unicode
+  validation and blocking are enforced only by the **production pure-Rexx
+  compilers** via Rexx Unicode libraries, while `rxvm` continues to enforce
+  UTF-8 codepoint validity on runtime `.string` boundaries below.
 
 Trust boundaries for `.string` validation are compiler/assembler string
 constants, RXVML string setters, CREXXSAA ADDRESS variable setters, RXPA native
@@ -338,16 +662,16 @@ The VM register/value status word is a `uint32_t` field partitioned in
 - `0x7F000000`: user/experimental flags.
 - `0x80000000`: reserved to avoid signed integer ambiguity.
 
-`SETTP`, `SETORTP`, and `LOADSETTP` mask external writes so VM-private bits are
-preserved or cleared only by VM internals. Trusted RXAS may explicitly assert
-language certificates, but compiler ABI writes preserve that separate band and
-`SETTP reg,0` does not clear it. Level B exposes `.flags.language` as read-only.
-Non-zero writes replace only the requested public bands. This lets compiler
-call-ABI setup update `REGTP_*` without destroying protected language facts or
-runtime/library flags stored on the same value.
-`GETTP`, `GETANDTP`, and explicit `BRTPANDT` masks may observe readable
-VM-private and language bits; unmasked `BRTPT` excludes both bands so cached
-facts do not change old branch semantics.
+`SETFLAGS` (`SETFLAGS rDst,imm` and masked `SETFLAGS rDst,rSrc,mask`) masks
+external writes so VM-private bits are preserved or cleared only by VM
+internals. Trusted RXAS may explicitly assert language certificates, but
+compiler ABI writes preserve that separate band and `SETFLAGS reg,0` does not
+clear it. Level B exposes `.flags.language` as read-only. Non-zero writes
+replace only the requested public bands. This lets compiler call-ABI setup
+update `REGTP_*` without destroying protected language facts or runtime/library
+flags stored on the same value. `GETFLAGS` (`GETFLAGS rDst,rSrc,mask`) and
+`BRFLAGS` (`BRFLAGS label,rSrc,mask`) observe readable VM-private, language,
+compiler, library, and user bits according to their explicit mask.
 
 The four normalization bits are positive certificates about the current whole
 `.string` byte span: absence means unknown, not false. Exact whole-string copy
@@ -364,8 +688,8 @@ RXAS/RXBIN integer operands remain `rxinteger`. The canonical definition is
 compiler, assembler, VM, and RXPA ABI. Host pointer width is not the language
 integer width. Status instructions cast masks to the 32-bit flag word before
 applying the partition.
-Level B flag-view assignments use `SETTPMASK`, a masked replacement operation
-restricted to the source-writable library/user bands, so `.flags.compiler` and
+Level B flag-view assignments use masked `SETFLAGS rDst,rSrc,mask`, restricted
+to the source-writable library/user bands, so `.flags.compiler` and
 `.flags.language` remain read-only to source code while generated call setup
 and trusted language algorithms maintain their respective bands.
 
@@ -419,7 +743,7 @@ The completed UTF baseline is:
 
 The remaining work has moved to its owning levels:
 
-- Level G's implemented `rxunicode` baseline owns explicit normalization,
+- The shared B `rxunicode` baseline owns explicit normalization,
   default casing/folding, grapheme segmentation, and codecs. Four positive
   normalization certificates are stored in the VM value/register status word
   because the VM owns copy and mutation, but they occupy the protected
@@ -430,10 +754,10 @@ The remaining work has moved to its owning levels:
   further segmentation, locale services, and collation remain separately
   designed follow-on work. See `CREXX_UNICODE.md` and
   `performance/UNICODE-CERT-01-WORKLIST.md`.
-- Level C owns Classic Rexx migration and byte-text compatibility. Classic
-  byte-text behavior should be isolated behind an explicit compatibility option
-  such as `bytetext`; Classic BIFs then need auditing so users can choose UTF
-  text semantics, byte semantics, or explicit `.binary` operations predictably.
+- Level C owns Classic Rexx migration under the approved Unicode scalar and
+  Latin-1 ordinal boundary. Its BIFs need full reference and host qualification
+  against that boundary; raw binary and richer Unicode operations retain their
+  separate design and delivery decisions.
 
 ## Compiler Import Discovery
 
@@ -464,12 +788,13 @@ import candidate.
 
 Within a binary root, same-stem artifacts are collapsed to the freshest
 candidate. If timestamps tie, `.rxbin` is preferred over `.rxas`.
-Directory entries are sorted by name, and discovery prefers two consecutive
-scans with the same entry set. If a root stays active, discovery merges a
-bounded number of scans and drops entries that no longer exist. This prevents
-native filesystem enumeration order or concurrent generated-library
-publication from silently changing the imported contract set without letting
-continuous unrelated activity block compilation.
+Discovery sorts filenames within each source root and extension before
+processing candidates. Source root and extension precedence follow the order
+above. For binary roots, discovery prefers two consecutive sorted scans with
+the same entry set. If a binary root stays active, discovery merges a bounded
+number of scans and drops entries that no longer exist. This keeps import order
+independent of native directory enumeration and handles concurrent generated
+binary publication without blocking indefinitely.
 
 `rxc --import-resolution-report <path>` writes an observe-only JSON record of
 those discovery decisions. The v1 report records ordered logical roots,
@@ -508,8 +833,8 @@ values, legacy caller declarations and incompatible or incomplete contracts.
 
 ### Project member invalidation and declaration lookup
 
-`bin/crexx.crexx` owns project/member action keys, worker selection and atomic
-link publication. `bin/crexx_build_worker.crexx` constructs the same compiler
+`driver/crexx.crexx` owns project/member action keys, worker selection and atomic
+link publication. `driver/crexx_build_worker.crexx` constructs the same compiler
 argv for compilation and dependency checking. A successful member compile uses
 `rxc --project-dependencies path`; `--check-project-dependencies path` checks
 that snapshot without compiling bodies or loading executable providers.
@@ -612,7 +937,9 @@ imported file, the imported declaration block is suppressed entirely.
 
 For each retained callable that was actually reconstructed from a packaged
 `.rxbin`, `rxc` also emits an `.autoload` metadata hint containing that
-package's filename stem. It deliberately emits no hint for source or RXAS
+package's filename stem. If a linked tool also bundles the same module and
+callable declaration, package discovery order determines the hint, even when
+recursive type resolution visits the tool first. It emits no hint for source or RXAS
 imports: those inputs do not prove a distributable runtime filename. The hint
 is enabled by default and can be suppressed with `--no-autoload`. It is a
 deployment convenience, not a build dependency mechanism and not an alternate
@@ -670,7 +997,7 @@ Dynamic RXPA discovery stages initializer callbacks before reconstructing any
 declaration. The initializer runs under the platform loader mutex, so `ADDPROC`
 and class/interface callbacks only collect their metadata at that point. After
 the initializer returns and releases the mutex, `rxc` imports class/interface
-metadata first and then parses the procedure declarations while the provider
+metadata first and then reads the procedure contracts while the provider
 remains open. This ordering permits a native procedure to return a namespaced
 Rexx class such as `.rxfnsg..packedfloat` (returned by `rxvector`) without recursively reopening the
 provider or deadlocking the loader.
@@ -683,13 +1010,13 @@ contract calls through load/link-time registries:
 - a method registry keyed by concrete class plus method descriptor
 - a factory-provider registry keyed by interface plus factory member name
 
-`srcmethodsel` resolves the effective method for an interface/class receiver.
+`resolvemethod` resolves the effective method for an interface/class receiver.
 The registry prefers a concrete class method and otherwise falls back to a
 final interface default method. The selector is a callable descriptor
 (`rxsig1|name|return_type|args`), and the resolved procedure metadata must
 match it.
 
-`srcfprocsel` resolves interface factories from the same descriptor form. Every
+`resolvefactory` resolves interface factories from the same descriptor form. Every
 candidate provider is evaluated through its effective `match`; omitted `match`
 behaves as score `1`, scores `<= 0` reject, highest positive score wins, and
 tied scores are broken alphabetically by concrete class name.
@@ -736,7 +1063,7 @@ For RXPP build shape, wrapper role, and source-map marker rules, see
 ## Core Data Structures
 
 ### `ASTNode` (from `compiler/rxcp_ast.h`)
-The `ASTNode` forms the backbone of the compilation process, maintaining context, tree structure (parent/child/sibling relations), value/target typing details, code generation fragments, and parser token details.
+The `ASTNode` forms the backbone of the compilation process, maintaining context, tree structure (parent/child/sibling relations), value/target typing details, code generation fragments, and parser token details. The listing below is an abbreviated excerpt of `struct ASTNode` from `compiler/rxcp_ast.h`:
 
 ```c
 struct ASTNode {
@@ -788,15 +1115,20 @@ struct ASTNode {
     OutputFragment *loopstartchecks; /* Begin Loop exit checks */
     OutputFragment *loopinc;         /* Loop increments */
     OutputFragment *loopendchecks;   /* End Loop exit checks */
+    /* ... additional source-anchor, flow, diagnostic, and emitter fields in compiler/rxcp_ast.h ... */
 };
 ```
 
 ## Abstract Syntax Tree: Scope & Block Construction
 
 ### Mapping `DO` loops from Lemon Parser to AST
-In the compiler, block scopes such as `DO` loops are strictly translated from Lemon grammar tokens into a parent-child AST topology.
+In the current transitional C compiler (`compiler/`), block scopes such as `DO`
+loops are translated from Lemon grammar tokens into a parent-child `ASTNode`
+topology (prior to retiring `third_party/lemon` in favor of a hand-written
+recursive-descent C parser in `rxc-boot` and pure-Rexx `rxlang` / `llast`
+grammars in the production B/G/C compilers).
 
-**Example from `compiler/rxcpbgmr.y`:**
+**Example from transitional C `compiler/rxcpbgmr.y`:**
 ```yacc
 tk_doloop(D)  ::= TK_DO(T).
                   { D = ast_f(context, DO, T); }
@@ -814,6 +1146,7 @@ do(G)         ::= tk_doloop(T) dorep(R) TK_EOC instruction_list(I) TK_END.
 Once compilation via `rxc` and `rxas` is complete, `rxvm` handles the execution.
 Modules are ingested into memory mapping via functions like `rxldmod`. The VM
 spins up its contexts, resolves dynamically or statically linked providers,
-links and prepares the modules, runs each declared initializer once for that
+links the modules, runs each declared initializer once for that
 context's mutable module overlay, and only then invokes the requested program
-entry through `rxvm_run`/`rxvm_call`.
+entry through `rxvm_run`/`rxvm_call`. Dispatch preparation happens on first
+use of each module unless the embedder calls `rxvm_prepare` explicitly.

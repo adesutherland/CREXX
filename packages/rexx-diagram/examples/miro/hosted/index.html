@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cREXX hosted diagram review</title>
+  <script src="https://miro.com/app/static/sdk/v2/miro.js"></script>
+</head>
+<body>
+  <p id="status">Open this app from the toolbar on your Miro board.</p>
+  <script type="module">
+    const board = window.miro?.board;
+    if (board && window.parent !== window) {
+      board.ui.on('icon:click', async () => {
+        try {
+          await board.ui.openPanel({url: '/app/panel.html'});
+        } catch {
+          document.querySelector('#status').textContent = 'Could not open the review panel. Try the toolbar again.';
+          await board.notifications.showError('Could not open the cREXX review panel. Try the toolbar again.');
+        }
+      });
+    }
+  </script>
+</body>
+</html>

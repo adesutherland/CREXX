@@ -30,7 +30,7 @@
 #define CREXX_RXCP_VAL_H
 
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "../binutils/include/rxdefs.h"
 #include "rxcp_ast_rewrite.h"
 
@@ -45,8 +45,8 @@ int rxcp_task_result_contract_valid(Context *context, Scope *scope,
                                     const char *class_name);
 void rxcp_set_symbol_reference_type_from_node(Symbol *symbol, ASTNode *type_node);
 void rxcp_set_node_value_reference_type_from_node(ASTNode *node, ASTNode *type_node);
-int rxcp_same_reference_value_and_target_type(ASTNode *node);
-int rxcp_same_reference_value_type(ASTNode *left, ASTNode *right);
+int rxcp_same_reference_value_and_target_type(Context *context, ASTNode *node);
+int rxcp_same_reference_value_type(Context *context, ASTNode *left, ASTNode *right);
 void promote_symbol_from_target(Context *context, ASTNode *node);
 void validate_node_promotion(Context *context, ASTNode* node);
 int rxcp_contextualize_exact_decimal_literals(Context *context, ASTNode *node);
@@ -75,6 +75,7 @@ walker_result build_symbols_walker(walker_direction direction, ASTNode* node, vo
 walker_result resolve_functions_walker(walker_direction direction, ASTNode* node, void *payload);
 walker_result exposed_symbols_walker(walker_direction direction, ASTNode* node, void *payload);
 void validate_symbols(Context *context, Scope *scope);
+void validate_imported_callable_symbol(Context *context, Symbol *symbol);
 int ast_hoist_var(Context* ctx, ASTNode* current_node, const char* var_name, int levels);
 int ast_hoist_var_typed(Context* ctx, ASTNode* current_node, const char* var_name, int levels, const char* type_name, size_t dims);
 int ast_hoist_internal_var_typed(Context* ctx, ASTNode* current_node, const char* var_name, int levels, const char* type_name, size_t dims);

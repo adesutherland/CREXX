@@ -1,0 +1,15 @@
+model 2 referral
+type step meta=node desc="An action in the fictional referral service"
+type next-step meta=relationship desc="A permitted transition in the booking process"
+
+step receive label="Log referral" desc="The booking team logs the clinic’s referral or update."
+step check-details label="Check details" desc="The booking team checks the referral for missing details."
+step offer label="Offer a slot" desc="The booking team offers an appointment."
+step ask label="Ask the clinic" desc="The booking team requests the missing details."
+step reply label="Clinic replies" desc="The clinic sends the missing details to the booking team."
+
+next-step review from=receive to=check-details label=""
+next-step ready from=check-details to=offer label="Complete"
+next-step incomplete from=check-details to=ask label="Incomplete"
+next-step request from=ask to=reply label=""
+next-step update from=reply to=receive label="Update"

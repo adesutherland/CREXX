@@ -29,7 +29,7 @@
 #include <time.h>
 #include <ctype.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_emit.h"
 #include "rxcp_val.h"
 #include "rxcp_util.h"
@@ -211,7 +211,14 @@ char *callable_effective_return_type(ASTNode *node) {
          node->symbolNode->symbol->value_class ||
          node->symbolNode->symbol->value_dims)) {
         Symbol *symbol = node->symbolNode->symbol;
-        if (symbol->type == TP_REFERENCE) return sym_2tp(symbol);
+        if (symbol->type == TP_REFERENCE) {
+            return metadata_reference_type_string(context,
+                                                  symbol->reference_type,
+                                                  symbol->reference_dims,
+                                                  symbol->reference_dim_base,
+                                                  symbol->reference_dim_elements,
+                                                  symbol->reference_class);
+        }
         return metadata_type_string(context,
                                     symbol->type,
                                     symbol->value_dims,
@@ -424,9 +431,11 @@ void add_global_symbol(Symbol *symbol, void *payload) {
     if (symbol->symbol_type == VARIABLE_SYMBOL && symbol->exposed) {
 
         symbol_fqn = sym_frnm(symbol);
+        /* A headerless Classic file has no namespace. Its synthetic file
+         * scope contributes a leading separator that is not an RXAS name. */
         buffer = mprintf("%c%d .expose=%s\n",
                          symbol->register_type, symbol->register_num,
-                         symbol_fqn
+                         symbol_fqn[0] == '.' ? symbol_fqn + 1 : symbol_fqn
         );
         free(symbol_fqn);
 
@@ -763,6 +772,14 @@ void add_all_class_metadata(ASTNode* scope_node, ASTNode* output_node) {
 }
 
 char *meta_narg(ASTNode *node) {
+    return meta_import_args(node, NULL);
+}
+
+char *meta_import_args(ASTNode *node, const imported_func *imported) {
+    /* The VM matches the provider's published type names. Resolving a short
+     * RXPA class in the consumer's namespace changes that ABI. Keep the
+     * declared names while still formatting defaults, arrays and modifiers. */
+    int native = imported && imported->provider_id && *imported->provider_id;
     size_t args;
     size_t i;
     size_t buffer_len;
@@ -797,14 +814,55 @@ char *meta_narg(ASTNode *node) {
     for (i=0; i<args; i++) {
         a = ast_chdn(node, i);
         if (a->child->node_type == VARG || a->child->node_type == VARG_REFERENCE) {
-            type[i] = ast_n2tp(a->child->sibling);
+            ASTNode *tnode = a->child->sibling;
+            if (!native && node->context && tnode) {
+                size_t dims = 0;
+                int *dim_base = 0;
+                int *dim_elements = 0;
+                char *class_name = 0;
+                ValueType vtype = node_to_type(node->context, tnode, &dims, &dim_base, &dim_elements, &class_name);
+                if (vtype == TP_REFERENCE) {
+                    type[i] = metadata_reference_type_string(node->context,
+                                                             tnode->value_reference_type,
+                                                             tnode->value_reference_dims,
+                                                             tnode->value_reference_dim_base,
+                                                             tnode->value_reference_dim_elements,
+                                                             tnode->value_reference_class);
+                } else {
+                    type[i] = metadata_type_string(node->context, vtype, dims, dim_base, dim_elements, class_name);
+                }
+                if (dim_base) free(dim_base);
+                if (dim_elements) free(dim_elements);
+                if (class_name) free(class_name);
+            } else {
+                type[i] = ast_n2tp(tnode);
+            }
             name[i] = malloc(4);
             strcpy(name[i], "...");
         }
         else {
-            type[i] = sym_2tp(a->child->symbolNode->symbol);
-            name[i] = malloc(strlen(a->child->symbolNode->symbol->name) + 1);
-            strcpy(name[i], a->child->symbolNode->symbol->name);
+            Symbol *asym = a->child->symbolNode->symbol;
+            if (!native && node->context && asym) {
+                if (asym->type == TP_REFERENCE) {
+                    type[i] = metadata_reference_type_string(node->context,
+                                                             asym->reference_type,
+                                                             asym->reference_dims,
+                                                             asym->reference_dim_base,
+                                                             asym->reference_dim_elements,
+                                                             asym->reference_class);
+                } else {
+                    type[i] = metadata_type_string(node->context,
+                                                   asym->type,
+                                                   asym->value_dims,
+                                                   asym->dim_base,
+                                                   asym->dim_elements,
+                                                   asym->value_class);
+                }
+            } else {
+                type[i] = sym_2tp(asym);
+            }
+            name[i] = malloc(strlen(asym->name) + 1);
+            strcpy(name[i], asym->name);
         }
 
         /* Workout length */

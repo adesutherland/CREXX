@@ -1,0 +1,66 @@
+options levelb
+namespace vm_qual_opcodes_types
+import rxfnsb
+
+bump_exposed: procedure = .int
+  arg expose acc = .int, by_val = .int
+  acc = acc + by_val
+  by_val = 9999
+  return acc
+
+wide_decimal_product: procedure = .string
+  numeric digits 34
+  left_val = .decimal
+  left_val = 1000000000000000000000000000001d
+  prod = left_val * 3d
+  return prod || ":" || digits()
+
+counter_box: class
+  _label = .string
+  _total = .int
+
+  *: factory
+    arg label = .string, start_val = .int
+    _label = label
+    _total = start_val
+    return
+
+  add: method = .int
+    arg delta = .int
+    _total = _total + delta
+    return _total
+
+  summary: method = .string
+    return _label || "=" || _total
+
+main: procedure = .int
+  isum = 0
+  i = .int
+  do i = 1 to 100
+    isum = isum + i
+  end
+
+  fval = .float
+  fval = 12.5 * 4.0 + 0.25
+
+  dec_info = wide_decimal_product()
+  restored_digits = digits()
+
+  text_utf8 = "alpha-beta-gamma"
+  sliced = upper(substr(text_utf8, 7, 4))
+
+  nums = .int[]
+  nums[1] = 10
+  nums[2] = 20
+  nums[3] = 35
+  arr_sum = nums[1] + nums[2] + nums[3] + nums[0]
+
+  shared = 40
+  kept = 7
+  after_bump = bump_exposed(shared, kept)
+
+  box = .counter_box("box", 11)
+  call box.add(31)
+
+  say "VM_QUAL_OPCODES|int=" || isum || "|float=" || fval || "|dec=" || dec_info || "|restored=" || restored_digits || "|str=" || sliced || "|arr=" || arr_sum || "|ref=" || shared || ":" || kept || ":" || after_bump || "|obj=" || box.summary()
+  return 0

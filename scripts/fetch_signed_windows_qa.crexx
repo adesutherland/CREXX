@@ -1,0 +1,234 @@
+/*
+ * Pure Level B Rexx private draft Windows signed QA release fetcher and
+ * unsigned-input hash pin verifier (`scripts/fetch-signed-windows-qa.py`).
+ */
+options levelb
+namespace fetch_signed_windows_qa expose fetch_signed_windows_draft
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+gh_download_asset: procedure = .int
+  arg gh_bin = .string, repo = .string, asset_id = .string, dest_file = .string, expose err_msg = .string
+  err_msg = ''
+  resource = 'repos/' || repo || '/releases/assets/' || asset_id
+  sargs = .string[]; so = ''; se = ''; run_rc = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '/c'
+    sargs[2] = '"' || gh_bin || '" api "' || resource || '" -H "Accept: application/octet-stream" > "' || dest_file || '"'
+    run_rc = qa_common..run_tool_capture('cmd', sargs, so, se)
+  end
+  else do
+    sargs[1] = '-c'
+    sargs[2] = '"$1" api "$2" -H "Accept: application/octet-stream" > "$3"'
+    sargs[3] = 'gh-draft-dl'; sargs[4] = gh_bin; sargs[5] = resource; sargs[6] = dest_file
+    run_rc = qa_common..run_tool_capture('sh', sargs, so, se)
+  end
+  if run_rc <> 0 | rxfs..pathkind(dest_file) <> 1 then do
+    err_msg = 'Failed downloading private draft asset ' || asset_id || ': ' || strip(se)
+    return 1
+  end
+  return 0
+
+download_verified_draft_asset: procedure = .int
+  arg gh_bin = .string, repo = .string, output_dir = .string, want_name = .string, ,
+      expose asset_names = .string[], expose asset_ids = .string[], expose asset_digests = .string[], ,
+      expose out_path = .string, expose err_msg = .string
+  out_path = ''
+  err_msg = ''
+  if want_name == '' | qa_common..base_name(want_name) \== want_name | pos('/', want_name) > 0 | pos('\', want_name) > 0 then do
+    err_msg = 'Nonlocal asset name'
+    return 1
+  end
+  idx = 0; i = .int
+  do i = 1 to asset_names[0]
+    if asset_names[i] == want_name then do; idx = i; leave; end
+  end
+  if idx = 0 then do
+    err_msg = 'Missing asset in private draft release: ' || want_name
+    return 1
+  end
+  target_p = qa_common..join_path(output_dir, want_name)
+  if gh_download_asset(gh_bin, repo, asset_ids[idx], target_p, err_msg) <> 0 then return 1
+  if asset_digests[idx] \== ('sha256:' || release_archive..digest(target_p)) then do
+    err_msg = 'GitHub asset digest mismatch: ' || want_name
+    return 1
+  end
+  out_path = target_p
+  return 0
+
+fetch_signed_windows_draft: procedure = .int
+  arg gh_in = .string, repo_in = .string, release_id = .string, commit = .string, work_in = .string, expose err_msg = .string
+  err_msg = ''
+  repo = strip(repo_in)
+  if repo == '' then repo = strip(getenv('GITHUB_REPOSITORY'))
+  if repo == '' | is_pos_digits(release_id) <> 1 | commit == '' | work_in == '' then do
+    err_msg = 'Missing GITHUB_REPOSITORY, --release-id, --commit, or --work'
+    return 1
+  end
+  gh_bin = strip(gh_in)
+  if gh_bin == '' then gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+
+  work_dir = qa_common..norm_path(rxfs..abspath(work_in))
+  gargs = .string[]; rout = ''; rerr = ''
+  gargs[1] = 'api'; gargs[2] = 'repos/' || repo || '/releases/' || release_id
+  if qa_common..run_tool_capture(gh_bin, gargs, rout, rerr) <> 0 then do
+    err_msg = 'gh api draft release lookup failed: ' || strip(rerr)
+    return 1
+  end
+  idoc = .rxjson..jsondocument(rout)
+  if idoc.valid() <> 1 | idoc.node_type(idoc.find('draft')) \== 'boolean' | ,
+     idoc.node_get(idoc.find('draft')) \== 'true' | idoc.get('target_commitish') \== commit | ,
+     idoc.get('tag_name') \== ('qa-llama-signing-' || commit) then do
+    err_msg = 'Not the private draft for this qualified candidate'
+    return 1
+  end
+
+  akids = .int[]; acnt = 0
+  if idoc.find('assets') > 0 then acnt = idoc.children(idoc.find('assets'), akids)
+  a_names = .string[]; a_ids = .string[]; a_digests = .string[]
+  i = .int; nm = ''; dg = ''; ignored = 0
+  do i = 1 to acnt
+    nm = ''; dg = ''
+    ignored = idoc.node_string(idoc.member(akids[i], 'name'), nm)
+    ignored = idoc.node_string(idoc.member(akids[i], 'digest'), dg)
+    a_names[i] = nm
+    a_ids[i] = idoc.node_get(idoc.member(akids[i], 'id'))
+    a_digests[i] = dg
+  end
+
+  out_dir = qa_common..join_path(work_dir, 'signed')
+  if rxfs..pathkind(out_dir) <> 0 then do
+    err_msg = 'Signed staging directory already exists: ' || out_dir
+    return 1
+  end
+  if qa_common..mkdir_p(out_dir) <> 0 then do
+    err_msg = 'Cannot create signed staging directory ' || out_dir
+    return 1
+  end
+
+  rec_p = ''
+  if download_verified_draft_asset(gh_bin, repo, out_dir, 'signed-delivery.json', a_names, a_ids, a_digests, rec_p, err_msg) <> 0 then return 1
+  rec_raw = strip(qa_common..read_text_file(rec_p))
+  rdoc = .rxjson..jsondocument(rec_raw)
+  if rdoc.valid() <> 1 | rdoc.get('commit') \== commit | rdoc.get('platform') \== 'windows-x64' then do
+    err_msg = 'Signed delivery identity mismatch'
+    return 1
+  end
+
+  /* Verify every input matches a retained unsigned artifact */
+  retained_dir = qa_common..join_path(work_dir, 'retained')
+  ret_subs = .string[]; ret_cnt = rxfs..listdir(retained_dir, ret_subs)
+  ikids = .int[]; icnt = 0
+  if rdoc.find('inputs') > 0 then icnt = rdoc.children(rdoc.find('inputs'), ikids)
+  src_key = ''; exp_sha = ''; base_nm = ''; matches = .string[]; j = .int; cand_p = ''
+  do i = 1 to icnt
+    src_key = rdoc.node_name(ikids[i])
+    exp_sha = ''
+    ignored = rdoc.node_string(ikids[i], exp_sha)
+    base_nm = qa_common..base_name(src_key)
+    call arraydrop matches
+    do j = 1 to ret_cnt
+      cand_p = qa_common..join_path(qa_common..join_path(retained_dir, ret_subs[j]), base_nm)
+      if rxfs..pathkind(cand_p) = 1 then call arrayappend matches, cand_p
+    end
+    if matches[0] <> 1 | release_archive..digest(matches[1]) \== exp_sha then do
+      err_msg = 'Signed input differs from qualified Build artifact: ' || base_nm
+      return 1
+    end
+  end
+
+  fkids = .int[]; fcnt = 0
+  if rdoc.find('files') > 0 then fcnt = rdoc.children(rdoc.find('files'), fkids)
+  dl_p = ''
+  do i = 1 to fcnt
+    nm = rdoc.node_name(fkids[i])
+    exp_sha = ''
+    ignored = rdoc.node_string(fkids[i], exp_sha)
+    if download_verified_draft_asset(gh_bin, repo, out_dir, nm, a_names, a_ids, a_digests, dl_p, err_msg) <> 0 then return 1
+    if release_archive..digest(dl_p) \== exp_sha then do
+      err_msg = 'Signed output digest mismatch: ' || nm
+      return 1
+    end
+  end
+
+  out_entries = .string[]; out_cnt = rxfs..listdir(out_dir, out_entries)
+  core_zips = .string[]
+  do i = 1 to out_cnt
+    if left(out_entries[i], 6) == 'CREXX-' & right(out_entries[i], 11) == '-signed.zip' then do
+      call arrayappend core_zips, qa_common..join_path(out_dir, out_entries[i])
+    end
+  end
+  if core_zips[0] <> 1 then do
+    err_msg = 'Expected one CREXX-*-signed.zip in private draft'
+    return 1
+  end
+  if release_archive..extract_zip(core_zips[1], qa_common..join_path(work_dir, 'core'), err_msg) <> 0 then return 1
+
+  backends = .string[]; backends[1] = 'vulkan'; backends[2] = 'cuda'
+  bi = .int; bk = ''; b_suf = ''; b_zips = .string[]; dest_b = ''; dentries = .string[]; dcnt = 0
+  do bi = 1 to 2
+    bk = backends[bi]
+    b_suf = '-' || bk || '-signed.zip'
+    call arraydrop b_zips
+    do i = 1 to out_cnt
+      if left(out_entries[i], 11) == 'llama.rexx-' & right(out_entries[i], length(b_suf)) == b_suf then do
+        call arrayappend b_zips, out_entries[i]
+      end
+    end
+    if b_zips[0] = 0 then iterate
+    dest_b = qa_common..join_path(retained_dir, bk)
+    if qa_common..mkdir_p(dest_b) <> 0 then return 1
+    dcnt = rxfs..listdir(dest_b, dentries)
+    do i = 1 to dcnt
+      if length(dentries[i]) > 4 & lower(right(dentries[i], 4)) == '.zip' then do
+        ignored = qa_common..unlink_any(qa_common..join_path(dest_b, dentries[i]))
+      end
+    end
+    if qa_common..copy_file_overwrite(qa_common..join_path(out_dir, b_zips[1]), qa_common..join_path(dest_b, b_zips[1])) <> 0 then do
+      err_msg = 'Failed staging signed plugin archive ' || b_zips[1]
+      return 1
+    end
+  end
+
+  nl = '0a'x
+  proof_json = '{' || nl || ,
+    '  "release_id": ' || idoc.node_get(idoc.find('id')) || ',' || nl || ,
+    '  "draft": true,' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(commit) || ',' || nl || ,
+    '  "delivery": ' || rec_raw || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'proof/signed-source.json'), proof_json) <> 0 then do
+    err_msg = 'Failed writing proof/signed-source.json'
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  rel_id = ''; com = ''; work_d = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--release-id' & i < argv[0] then do; rel_id = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--commit' & i < argv[0] then do; com = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--work' & i < argv[0] then do; work_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  err = ''
+  if fetch_signed_windows_draft('', '', rel_id, com, work_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

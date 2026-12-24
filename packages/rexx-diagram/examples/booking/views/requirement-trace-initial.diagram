@@ -1,0 +1,13 @@
+diagram 2 requirement-trace
+view booking-trace label="Booking requirement trace" audience="Booking maintainers" purpose="Review the requirements and implementing model items" question="What implements the recovery criterion?"
+use "../booking.model"
+show req-available
+show ac-check-slot
+show validate-slot
+show req-recovery
+show ac-retry
+show change-slot-button
+show check-criterion label="Specifies"
+show retry-criterion label="Specifies"
+show enforce-check label="Satisfies"
+show offer-retry label="Satisfies"

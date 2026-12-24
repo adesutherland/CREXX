@@ -1,0 +1,1007 @@
+/* cREXX License (MIT). Pure-Rexx typed import contracts and metadata projection.
+ * Replaces native langtools/native/rxcontract.c with zero plugin dlopen and
+ * zero RXAS/execute closure dependencies.
+ */
+options levelb
+namespace lltypedimports expose catalog signature validtype sourcename project acquire acquirecore
+import rxfnsb
+import llir
+import llbinmeta
+
+/** Logical source identity at compiler boundaries. A physical CLI path always
+ * becomes a basename; service callers may retain deliberate relative names.
+ * Recognise both host path spellings independently of the executing platform. */
+sourcename: procedure = .string
+  arg name = .string, physical = 0
+  absolute = left(name,1) = '/' | left(name,1) = '\'
+  if length(name) >= 3 then absolute = absolute | (substr(name,2,1) = ':' & (substr(name,3,1) = '/' | substr(name,3,1) = '\'))
+  if physical | absolute then do
+    split = max(lastpos('/',name),lastpos('\',name))
+    if split > 0 then return substr(name,split + 1)
+  end
+  return name
+
+/** Compiler admission over the independent Level L metadata reader. */
+catalog: class
+  _records = .llbinmeta..catalog
+  *: factory
+    arg image = .binary, budget = 16777216
+    _records = .llbinmeta..catalog(image,budget)
+    return
+  error: method = .string
+    return changestr('LL_RXBIN_IMPORT',_records.error(),'LL_COMPILER_IMPORT')
+  field: method = .string
+    arg kind = .int, owner = .string, member = '', ordinal = 1
+    return _records.field(kind,owner,member,ordinal)
+  lookup: method = .signature
+    arg name = .string
+    raw = _records.lookup(name)
+    if raw.error() <> '' then return .signature.failed(changestr('LL_RXBIN_IMPORT',raw.error(),'LL_COMPILER_IMPORT'))
+    return .signature(raw.name(),raw.result(),raw.arguments(),raw.flags())
+
+/** Exact selected signature fields. The frontend profile admits scalar by-value
+ * calls; other complete metadata is retained by catalog and rejected if used. */
+signature: class
+  _name = .string
+  _result = .string
+  _types = .string[]
+  _names = .string[]
+  _optional = .int[]
+  _exposed = .int[]
+  _vararg = .int[]
+  _defaultkinds = .string[]
+  _defaults = .string[]
+  _kind = .int
+  _task = .int
+  _error = .string
+  _options = .string
+  *: factory
+    arg name = .string, result = .string, arguments = .string, flags_text = ''
+    _name = name; _result = lower(strip(result)); _options = flags_text; _error = ''
+    if validtype(_result) = 0 then do
+      _error = 'invalid result type'; return
+    end
+    if strip(arguments) = '' then return
+    start = 1; depth = 0
+    do i = 1 to length(arguments) + 1
+      ch = substr(arguments,i,1)
+      if ch = '[' then depth = depth + 1
+      if ch = ']' then depth = depth - 1
+      if depth < 0 then do
+        _error = 'unbalanced argument type'; return
+      end
+      if (ch = ',' & depth = 0) | i > length(arguments) then do
+        item = strip(substr(arguments,start,i - start)); start = i + 1
+        split = pos('=',item)
+        if split < 2 then do
+          _error = 'argument needs name=type'; return
+        end
+        name_part = strip(translate(left(item,split - 1),'      ','090A0B0C0D20'x as .string),'L')
+        exposed = left(name_part,7) == 'expose '
+        if exposed then name_part = substr(name_part,8)
+        name_part = strip(name_part); type = lower(strip(substr(item,split + 1)))
+        optional = left(name_part,1) = '?'
+        if optional then name_part = strip(substr(name_part,2))
+        if validtype(type) = 0 then do
+          type = literaltype(type)
+          if type <> '' then optional = 1
+        end
+        if validtype(type) = 0 | type = '.void' then do
+          _error = 'unsupported or invalid argument contract'; return
+        end
+        if llbinmeta..validname(name_part) = 0 then do
+          _error = 'invalid formal name'; return
+        end
+        do j = 1 to _names[0]
+          if upper(_names[j]) == upper(name_part) then do; _error = 'duplicate formal name'; return; end
+        end
+        n = _types[0] + 1; _types[n] = type; _names[n] = name_part; _optional[n] = optional; _exposed[n] = exposed
+      end
+    end
+    if depth <> 0 then _error = 'unbalanced argument type'
+    return
+  /** Adapt the owned rxcontract1 projection without re-parsing signature text.
+   * @param fields Complete successful projection from project().
+   * @return Owned signature fields, or an ordinary failed signature.
+   */
+  projected: factory
+    arg fields = .string[]
+    count = .int; bytes = .binary
+    _error = 'invalid metadata projection'
+    if fields[0] < 13 then return
+    if fields[1] \== 'rxcontract1' | fields[2] \== 'ok' then return
+    do
+      codec = .llir..intcodec()
+      bytes = codec.parse(fields[9]); _kind = <at..i64>(0) bytes
+      bytes = codec.parse(fields[10]); _task = <at..i64>(0) bytes
+      bytes = codec.parse(fields[13]); count = <at..i64>(0) bytes
+    on signal
+      return
+    end
+    if _kind < 0 | _kind > 2 | _task < 0 | _task > 1 | count < 0 then return
+    if count > (fields[0] - 13) <idiv> 7 | fields[0] <> 13 + count * 7 then return
+    if (llbinmeta..validname(fields[8]) = 0 & (_kind <> 2 | fields[8] \== '*')) | fields[11] = '' then return
+    _name = fields[8]; _result = lower(fields[11]); _options = fields[12]
+    do i = 1 to count
+      at = 14 + (i - 1) * 7
+      pname = fields[at]; type = lower(fields[at + 1])
+      if type = '' | pos('00'x as .string,type) > 0 then return
+      if fields[at + 2] \== '0' & fields[at + 2] \== '1' then return
+      if fields[at + 3] \== '0' & fields[at + 3] \== '1' then return
+      if fields[at + 4] \== '0' & fields[at + 4] \== '1' then return
+      variable = fields[at + 4] == '1'
+      if variable then do
+        if pname \== '...' | i <> count | fields[at + 3] \== '0' then return
+      end
+      else if llbinmeta..validname(pname) = 0 then return
+      do j = 1 to i - 1
+        if upper(_names[j]) == upper(pname) then do; _error = 'duplicate formal name'; return; end
+      end
+      defaultkind = fields[at + 5]
+      if defaultkind \== 'none' & defaultkind \== 'integer' & defaultkind \== 'float' & defaultkind \== 'string' then return
+      _names[i] = pname; _types[i] = type
+      _exposed[i] = fields[at + 2] == '1'; _optional[i] = fields[at + 3] == '1'
+      _vararg[i] = variable; _defaultkinds[i] = defaultkind; _defaults[i] = fields[at + 6]
+    end
+    _error = ''
+    return
+  failed: factory
+    arg reason = .string
+    _error = reason; _name = ''; _result = ''; _options = ''
+    return
+  error: method = .string
+    return _error
+  name: method = .string
+    return _name
+  result: method = .string
+    return _result
+  arguments: method = .int
+    return _types[0]
+  type: method = .string
+    arg ordinal = .int
+    return _types[ordinal]
+  paramname: method = .string
+    arg ordinal = .int
+    return _names[ordinal]
+  optional: method = .int
+    arg ordinal = .int
+    return _optional[ordinal]
+  exposed: method = .int
+    arg ordinal = .int
+    return _exposed[ordinal]
+  vararg: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _vararg[0] then return 0
+    return _vararg[ordinal]
+  defaultkind: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _defaultkinds[0] then return 'none'
+    return _defaultkinds[ordinal]
+  defaultliteral: method = .string
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _defaults[0] then return ''
+    return _defaults[ordinal]
+  kind: method = .int
+    return _kind
+  task: method = .int
+    return _task
+  flags_text: method = .string
+    return _options
+
+validtype: procedure = .int
+  arg text = .string
+  text = lower(text)
+  if left(lower(text),10) = 'reference ' then do
+    text = strip(substr(text,11))
+    if text = '.void' | left(lower(text),10) = 'reference ' then return 0
+  end
+  if right(text,3) = '[*]' then do
+    text = left(text,length(text) - 3)
+    if text = '.void' then return 0
+  end
+  if left(text,1) <> '.' | length(text) < 2 then return 0
+  rest = substr(text,2)
+  do while pos('..',rest) > 0
+    split = pos('..',rest); part = left(rest,split - 1)
+    if part = '' | verify(part,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_') <> 0 then return 0
+    rest = substr(rest,split + 2)
+  end
+  return rest <> '' & verify(left(rest,1),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_') = 0 & verify(rest,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_') = 0
+
+/** Legacy metadata contains literal defaults, never general expressions. */
+literaltype: procedure = .string
+  arg text = .string
+  dkind = .string; dtype = .string; dlit = .string
+  if parse_default_value(text,dkind,dtype,dlit) = 0 then return ''
+  return dtype
+
+is_ws_byte: procedure = .int
+  arg c = .int
+  return c = 32 | (c >= 9 & c <= 13)
+
+is_id_byte: procedure = .int
+  arg c = .int
+  if c >= 128 | (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) then return 1
+  return c = 95 | c = 33 | c = 63 | c = 36 | c = 64 | c = 35
+
+is_digit_byte: procedure = .int
+  arg c = .int
+  return c >= 48 & c <= 57
+
+trim_ascii_ws: procedure = .string
+  arg text = .string
+  raw = text as .binary; n = <blen>(raw); a = 0; b = n
+  do while a < b
+    if is_ws_byte(<at..u8>(a) raw) = 0 then leave
+    a = a + 1
+  end
+  do while b > a
+    if is_ws_byte(<at..u8>(b - 1) raw) = 0 then leave
+    b = b - 1
+  end
+  if b <= a then return ''
+  return (<at..binary>(a,b - a) raw) as .string
+
+skip_ws: procedure = .int
+  arg raw = .binary, at = .int, n = .int
+  do while at < n
+    if is_ws_byte(<at..u8>(at) raw) = 0 then leave
+    at = at + 1
+  end
+  return at
+
+match_word_ci: procedure = .int
+  arg raw = .binary, expose at = .int, n = .int, word_lc = .string
+  wraw = word_lc as .binary; wn = <blen>(wraw); i = .int; c = .int
+  if at + wn >= n then return 0
+  do i = 0 to wn - 1
+    c = <at..u8>(at + i) raw
+    if c >= 65 & c <= 90 then c = c + 32
+    if c <> <at..u8>(i) wraw then return 0
+  end
+  if is_ws_byte(<at..u8>(at + wn) raw) = 0 then return 0
+  at = skip_ws(raw,at + wn,n)
+  return 1
+
+parse_bound: procedure = .int
+  arg raw = .binary, expose at = .int, n = .int, expose out_bound = .string
+  start = .int
+  at = skip_ws(raw,at,n)
+  if at >= n then return 0
+  if (<at..u8>(at) raw) = 42 then do
+    out_bound = '*'
+    at = skip_ws(raw,at + 1,n)
+    return 1
+  end
+  start = at
+  if (<at..u8>(at) raw) = 45 then at = at + 1
+  if at >= n | is_digit_byte(<at..u8>(at) raw) = 0 then return 0
+  do while at < n
+    if is_digit_byte(<at..u8>(at) raw) = 0 then leave
+    at = at + 1
+  end
+  out_bound = (<at..binary>(start,at - start) raw) as .string
+  at = skip_ws(raw,at,n)
+  return 1
+
+/** Recursive contract type parser matching binutils/rxcontract.c. */
+parse_type_rec: procedure = .int
+  arg raw = .binary, expose at = .int, n = .int, depth = .int, expose canon = .string, expose is_void = .int, expose err_off = .int
+  sub_canon = .string; sub_void = 0; start = .int; base = .string; stem = 0; dims = ''
+  b1 = .string; b2 = .string; more = 0; c = .int
+  if depth > 64 then do; err_off = at; return 0; end
+  at = skip_ws(raw,at,n)
+  if match_word_ci(raw,at,n,'reference') then do
+    if parse_type_rec(raw,at,n,depth + 1,sub_canon,sub_void,err_off) = 0 then return 0
+    if sub_void then do; err_off = at; return 0; end
+    canon = 'reference ' || sub_canon
+    is_void = 0
+    return 1
+  end
+  if at >= n | (<at..u8>(at) raw) <> 46 then do; err_off = at; return 0; end
+  start = at; at = at + 1
+  if at >= n then do; err_off = at; return 0; end
+  c = <at..u8>(at) raw
+  if is_id_byte(c) = 0 | is_digit_byte(c) then do; err_off = at; return 0; end
+  do while at < n
+    if is_id_byte(<at..u8>(at) raw) = 0 then leave
+    at = at + 1
+  end
+  do while at + 2 < n
+    if (<at..u8>(at) raw) <> 46 | (<at..u8>(at + 1) raw) <> 46 then leave
+    c = <at..u8>(at + 2) raw
+    if is_id_byte(c) = 0 | is_digit_byte(c) then leave
+    at = at + 2
+    do while at < n
+      if is_id_byte(<at..u8>(at) raw) = 0 then leave
+      at = at + 1
+    end
+  end
+  base = (<at..binary>(start,at - start) raw) as .string
+  is_void = lower(base) == '.void'
+  if at < n & (<at..u8>(at) raw) = 46 then stem = 1
+  at = skip_ws(raw,at,n)
+  if stem | (at < n & (<at..u8>(at) raw) = 91) then do
+    if is_void then do; err_off = at; return 0; end
+    if stem = 0 then at = at + 1
+    more = 1
+    do while more
+      if stem then at = at + 1
+      at = skip_ws(raw,at,n)
+      b1 = '*'
+      if (stem = 0 & at < n & ((<at..u8>(at) raw) = 93 | (<at..u8>(at) raw) = 44)) |,
+         (stem & (at >= n | (<at..u8>(at) raw) = 46)) then do
+        b1 = '*'
+      end
+      else do
+        if parse_bound(raw,at,n,b1) = 0 then do; err_off = at; return 0; end
+        if stem = 0 & match_word_ci(raw,at,n,'to') then do
+          if parse_bound(raw,at,n,b2) = 0 then do; err_off = at; return 0; end
+          b1 = b1 || ' to ' || b2
+        end
+      end
+      if dims == '' then dims = b1
+      else dims = dims || ',' || b1
+      at = skip_ws(raw,at,n)
+      more = 0
+      if stem then do
+        if at < n & (<at..u8>(at) raw) = 46 then more = 1
+      end
+      else do
+        if at < n & (<at..u8>(at) raw) = 44 then do; more = 1; at = at + 1; end
+      end
+    end
+    if stem = 0 then do
+      if at >= n | (<at..u8>(at) raw) <> 93 then do; err_off = at; return 0; end
+      at = at + 1
+    end
+    canon = base || '[' || dims || ']'
+    is_void = 0
+  end
+  else canon = base
+  at = skip_ws(raw,at,n)
+  return 1
+
+parse_contract_type: procedure = .int
+  arg text = .string, expose canon = .string, expose is_void = .int, expose err_off = .int
+  raw = text as .binary; n = <blen>(raw); at = 0
+  canon = ''; is_void = 0; err_off = 0
+  if pos('00'x as .string,text) > 0 then return 0
+  if parse_type_rec(raw,at,n,0,canon,is_void,err_off) = 0 then return 0
+  if at <> n then do; err_off = at; return 0; end
+  return 1
+
+parse_default_value: procedure = .int
+  arg raw_text = .string, expose dkind = .string, expose dtype = .string, expose dlit = .string
+  s = trim_ascii_ws(raw_text)
+  n = length(s)
+  i = 0
+  dkind = 'none'; dtype = ''; dlit = ''
+  if n = 0 then return 0
+  q = left(s,1)
+  if q == "'" | q == '"' then do
+    if n < 2 | right(s,1) \== q then return 0
+    i = 2
+    do while i <= n
+      if substr(s,i,1) == q then do
+        if i = n then do
+          dkind = 'string'; dtype = '.string'; dlit = s
+          return 1
+        end
+        if substr(s,i + 1,1) \== q then return 0
+        i = i + 1
+      end
+      i = i + 1
+    end
+    return 0
+  end
+  folded = lower(s)
+  body = folded
+  if left(body,1) == '+' | left(body,1) == '-' then body = substr(body,2)
+  if body == 'inf' | body == 'nan' then do
+    dkind = 'float'; dtype = '.float'; dlit = s
+    return 1
+  end
+  if left(body,4) == 'nan(' & right(body,1) == ')' then do
+    bits = substr(body,5,length(body) - 5)
+    if length(bits) <> 16 | verify(bits,'0123456789abcdef') <> 0 then return 0
+    top3 = left(bits,3)
+    if (top3 \== '7ff' & top3 \== 'fff') | verify(substr(bits,4),'0') = 0 then return 0
+    dkind = 'float'; dtype = '.float'; dlit = s
+    return 1
+  end
+  num = s
+  sign = ''
+  if left(num,1) == '+' | left(num,1) == '-' then do
+    sign = left(num,1); num = substr(num,2)
+  end
+  if length(num) > 2 & (left(num,2) == '0x' | left(num,2) == '0X') then do
+    hexpart = substr(num,3)
+    if verify(hexpart,'0123456789abcdefABCDEF') <> 0 then return 0
+    val = 0; max64 = 9223372036854775807
+    do i = 1 to length(hexpart)
+      hc = lower(substr(hexpart,i,1))
+      hd = pos(hc,'0123456789abcdef') - 1
+      if sign == '-' then do
+        if val > (max64 - hd + 1) <idiv> 16 then do
+          if val = 576460752303423488 & hd = 0 & i = length(hexpart) then nop
+          else return 0
+        end
+      end
+      else if val > (max64 - hd) <idiv> 16 then return 0
+      if sign == '-' & val = 576460752303423488 & hd = 0 then val = -9223372036854775808
+      else val = val * 16 + hd
+    end
+    dkind = 'integer'; dtype = '.int'; dlit = s
+    return 1
+  end
+  if length(num) = 0 then return 0
+  c1 = left(num,1)
+  if verify(c1,'0123456789') <> 0 & \(c1 == '.' & length(num) >= 2 & verify(substr(num,2,1),'0123456789') = 0) then return 0
+  i = 1; digits = 0; dot = 0; exponent = 0
+  do while i <= length(num)
+    ch = substr(num,i,1)
+    if verify(ch,'0123456789') = 0 then digits = digits + 1
+    else if ch == '.' & dot = 0 & exponent = 0 then dot = 1
+    else if (ch == 'e' | ch == 'E') & exponent = 0 & digits > 0 then do
+      exponent = 1; digits = 0
+      if i < length(num) & (substr(num,i + 1,1) == '+' | substr(num,i + 1,1) == '-') then i = i + 1
+    end
+    else return 0
+    i = i + 1
+  end
+  if digits = 0 then return 0
+  if dot = 0 & exponent = 0 then do
+    do
+      int_txt = num
+      if sign == '-' then int_txt = '-' || num
+      codec = .llir..intcodec(); ignored = codec.parse(int_txt)
+      dkind = 'integer'; dtype = '.int'; dlit = s
+      return 1
+    on signal
+      nop
+    end
+  end
+  do
+    fval = s as .float
+    dkind = 'float'; dtype = '.float'; dlit = s
+    return 1
+  on signal
+    return 0
+  end
+  return 0
+
+fail_contract: procedure = .string[]
+  arg status = .string, field = .string, message = .string, offset = .int, used_bytes = .int, used_work = .int
+  out = .string[]
+  out[1] = 'rxcontract1'; out[2] = status; out[3] = field; out[4] = message
+  out[5] = offset as .string; out[6] = used_bytes as .string; out[7] = used_work as .string
+  out[8] = ''; out[9] = '0'; out[10] = '0'; out[11] = ''; out[12] = ''; out[13] = '0'
+  return out
+
+fail_native: procedure = .string[]
+  arg status = .string, message = .string, used_bytes = .int, used_work = .int
+  out = .string[]
+  out[1] = 'rxnative1'; out[2] = status; out[3] = message
+  out[4] = used_bytes as .string; out[5] = used_work as .string
+  out[6] = ''; out[7] = ''; out[8] = ''; out[9] = ''
+  out[10] = ''; out[11] = ''; out[12] = ''; out[13] = ''
+  return out
+
+reserve_budget: procedure = .int
+  arg amount = .int, cap = .int, expose used = .int
+  if amount < 0 | amount > cap - used then return 0
+  used = used + amount
+  return 1
+
+/** Pure-Rexx rxcontract1 signature projection matching binutils/rxcontract.c. */
+project: procedure = .string[]
+  arg name = .string, result_type = .string, args_text = .string, flags_text = .string, kind = .int, task = .int, bytes_budget = .int, work_budget = .int
+  used_bytes = 0; used_work = 0; inputs = .string[]; idx = .int; ext = .int
+  canon_res = .string; is_void = 0; err_off = 0
+  eff_res = .string; trimmed_args = .string; araw = .binary; alen = .int
+  depth = 0; count = 0; seg_start = 0; cursor = 0; c = 0
+  arg_names = .string[]; arg_types = .string[]; arg_refs = .int[]; arg_opts = .int[]; arg_vars = .int[]
+  arg_dkinds = .string[]; arg_dlits = .string[]
+  out = .string[]
+
+  if bytes_budget < 0 | work_budget < 0 then return fail_contract('limit','input','Invalid contract projection arguments',0,0,0)
+  if kind < 0 | kind > 2 | (task <> 0 & task <> 1) then return fail_contract('invalid','input','Invalid contract projection arguments',0,0,0)
+
+  inputs[1] = name; inputs[2] = result_type; inputs[3] = args_text; inputs[4] = flags_text
+  do idx = 1 to 4
+    if pos('00'x as .string,inputs[idx]) > 0 then return fail_contract('invalid','input','Invalid contract projection arguments',0,used_bytes,used_work)
+    ext = <blen>(inputs[idx] as .binary)
+    if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+      return fail_contract('limit','input','Contract input budget',0,used_bytes,used_work)
+    end
+  end
+  if used_work > (work_budget - used_work) <idiv> 7 then return fail_contract('limit','input','Contract decode work budget',0,used_bytes,used_work)
+  used_work = used_work * 8
+
+  if llbinmeta..validname(name) = 0 & \(kind = 2 & name == '*') then do
+    return fail_contract('invalid','name','invalid callable name',0,used_bytes,used_work)
+  end
+
+  eff_res = result_type
+  if eff_res == '' then eff_res = '.void'
+  if parse_contract_type(eff_res,canon_res,is_void,err_off) = 0 then do
+    return fail_contract('invalid','return','invalid metadata type',err_off,used_bytes,used_work)
+  end
+
+  araw = args_text as .binary; alen = <blen>(araw)
+  seg_start = skip_ws(araw,0,alen)
+  if seg_start < alen then do
+    count = 1; depth = 0
+    do cursor = seg_start to alen - 1
+      c = <at..u8>(cursor) araw
+      if c = 91 then depth = depth + 1
+      else if c = 93 then do
+        if depth = 0 then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+        depth = depth - 1
+      end
+      else if c = 44 & depth = 0 then count = count + 1
+    end
+    if depth <> 0 then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+
+    idx = 0; depth = 0; cursor = seg_start
+    do while cursor <= alen
+      c = -1
+      if cursor < alen then c = <at..u8>(cursor) araw
+      if c = 91 then depth = depth + 1
+      else if c = 93 then depth = depth - 1
+      if (c = 44 & depth = 0) | cursor = alen then do
+        item = ''
+        if cursor > seg_start then item = trim_ascii_ws((<at..binary>(seg_start,cursor - seg_start) araw) as .string)
+        if item == '' then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+        idx = idx + 1
+        is_ref = 0; is_opt = 0; is_var = 0
+        iraw = item as .binary; ilen = <blen>(iraw); icur = 0
+        if match_word_ci(iraw,icur,ilen,'expose') then do
+          if left(item,6) \== 'expose' then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+          is_ref = 1
+        end
+        if icur < ilen & (<at..u8>(icur) iraw) = 63 then do
+          is_opt = 1
+          icur = skip_ws(iraw,icur + 1,ilen)
+        end
+        rest = ''
+        if icur < ilen then rest = (<at..binary>(icur,ilen - icur) iraw) as .string
+        eq = pos('=',rest)
+        if eq < 2 then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+        pname = trim_ascii_ws(left(rest,eq - 1))
+        ptype = trim_ascii_ws(substr(rest,eq + 1))
+        if pname == '' | ptype == '' then return fail_contract('invalid','arguments','invalid argument fields',0,used_bytes,used_work)
+        if pname == '...' then is_var = 1
+        if is_var = 0 & llbinmeta..validname(pname) = 0 then return fail_contract('invalid','arguments','invalid argument contract',0,used_bytes,used_work)
+        dkind = 'none'; dlit = ''; canon_arg = ''; arg_void = 0; aoff = 0
+        if parse_contract_type(ptype,canon_arg,arg_void,aoff) then do
+          if arg_void then return fail_contract('invalid','arguments','invalid argument contract',0,used_bytes,used_work)
+        end
+        else do
+          dtype = ''
+          if parse_default_value(ptype,dkind,dtype,dlit) = 0 then return fail_contract('invalid','arguments','invalid argument contract',0,used_bytes,used_work)
+          canon_arg = dtype
+          is_opt = 1
+        end
+        if is_var & (is_opt | idx <> count) then return fail_contract('invalid','arguments','invalid argument contract',0,used_bytes,used_work)
+        arg_names[idx] = pname; arg_types[idx] = canon_arg
+        arg_refs[idx] = is_ref; arg_opts[idx] = is_opt; arg_vars[idx] = is_var
+        arg_dkinds[idx] = dkind; arg_dlits[idx] = dlit
+        seg_start = cursor + 1
+      end
+      cursor = cursor + 1
+    end
+  end
+
+  total_fields = 13 + count * 7
+  if reserve_budget(total_fields,work_budget,used_work) = 0 then return fail_contract('limit','input','Contract field budget',0,used_bytes,used_work)
+
+  trimmed_name = trim_ascii_ws(name)
+  out[1] = 'rxcontract1'; out[2] = 'ok'; out[3] = ''; out[4] = ''; out[5] = '0'
+  out[8] = trimmed_name; out[9] = kind as .string; out[10] = task as .string
+  out[11] = canon_res; out[12] = flags_text; out[13] = count as .string
+
+  if reserve_budget(<blen>(trimmed_name as .binary),bytes_budget,used_bytes) = 0 |,
+     reserve_budget(<blen>(trimmed_name as .binary),work_budget,used_work) = 0 |,
+     reserve_budget(<blen>(canon_res as .binary),bytes_budget,used_bytes) = 0 |,
+     reserve_budget(<blen>(canon_res as .binary),work_budget,used_work) = 0 |,
+     reserve_budget(<blen>(flags_text as .binary),bytes_budget,used_bytes) = 0 |,
+     reserve_budget(<blen>(flags_text as .binary),work_budget,used_work) = 0 then do
+    return fail_contract('limit','input','Contract output budget',0,used_bytes,used_work)
+  end
+
+  do idx = 1 to count
+    at = 14 + (idx - 1) * 7
+    out[at] = arg_names[idx]
+    out[at + 1] = arg_types[idx]
+    out[at + 2] = arg_refs[idx] as .string
+    out[at + 3] = arg_opts[idx] as .string
+    out[at + 4] = arg_vars[idx] as .string
+    out[at + 5] = arg_dkinds[idx]
+    out[at + 6] = arg_dlits[idx]
+    ext = <blen>(arg_names[idx] as .binary) + <blen>(arg_types[idx] as .binary) + <blen>(arg_dkinds[idx] as .binary) + <blen>(arg_dlits[idx] as .binary)
+    if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+      return fail_contract('limit','input','Contract output budget',0,used_bytes,used_work)
+    end
+  end
+  out[6] = used_bytes as .string
+  out[7] = used_work as .string
+  return out
+
+/** Project a mandatory VM-core declaration row from llrxascatalog.core_declaration. */
+acquirecore: procedure = .string[]
+  arg core_row = .string[], artifact_spec = .string, callable_name = .string, bytes_budget = .int, work_budget = .int
+  used_bytes = 0; used_work = 0; out = .string[]; prov = .string; ext = .int
+  if bytes_budget < 0 | work_budget < 0 then return fail_native('limit','Native acquisition input budget',0,0)
+  if pos('00'x as .string,artifact_spec) > 0 | pos('00'x as .string,callable_name) > 0 then return fail_native('invalid','Invalid native acquisition arguments',0,0)
+  ext = <blen>(artifact_spec as .binary) + <blen>(callable_name as .binary)
+  if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+    return fail_native('limit','Native acquisition input budget',used_bytes,used_work)
+  end
+  if callable_name == '' | left(artifact_spec,9) \== 'provider:' then do
+    return fail_native('invalid','Native declaration requires an explicit provider:<id>',used_bytes,used_work)
+  end
+  prov = substr(artifact_spec,10)
+  if prov == '' | llbinmeta..validname(prov) = 0 | pos('.',prov) > 0 then do
+    return fail_native('invalid','Invalid mandatory provider identity',used_bytes,used_work)
+  end
+  if reserve_budget(32,work_budget,used_work) = 0 then do
+    return fail_native('limit','Native declaration metadata budget',used_bytes,used_work)
+  end
+  if core_row[0] < 8 then do
+    return fail_native('invalid','Loaded native provider callable is unavailable',used_bytes,used_work)
+  end
+  if core_row[1] \== prov | core_row[2] \== callable_name then do
+    return fail_native('invalid','Native callable or provider declaration is missing',used_bytes,used_work)
+  end
+  ext = <blen>(core_row[1] as .binary) + <blen>(core_row[2] as .binary) + <blen>(core_row[4] as .binary) +,
+        <blen>(core_row[5] as .binary) + <blen>(core_row[6] as .binary) + <blen>(core_row[7] as .binary)
+  if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+    return fail_native('limit','Native declaration output budget',used_bytes,used_work)
+  end
+  out[1] = 'rxnative1'; out[2] = 'ok'; out[3] = ''
+  out[4] = used_bytes as .string; out[5] = used_work as .string
+  out[6] = core_row[1]; out[7] = core_row[2]; out[8] = core_row[3]; out[9] = core_row[4]
+  out[10] = core_row[5]; out[11] = core_row[6]; out[12] = core_row[7]; out[13] = core_row[8]
+  return out
+
+lzss_expand: procedure = .int
+  arg input = .binary, size = .int, bytes_budget = .int, work_budget = .int, expose used_bytes = .int, expose used_work = .int, expose output = .binary
+  extent = <blen>(input); at = 0; written = 0
+  output = ''x
+  if size < 1 | extent >= size | size > extent * 18 then return -1
+  if reserve_budget(size,bytes_budget,used_bytes) = 0 then return -2
+  if reserve_budget(extent * 2,work_budget,used_work) = 0 then return -2
+  if reserve_budget(size,work_budget,used_work) = 0 then return -2
+  call binresize output,size
+  do while written < size
+    if at >= extent then return -1
+    control = <at..u8>(at) input; at = at + 1
+    if control = 0 & at + 8 <= extent & written + 8 <= size then do
+      <at..i64>(written) output = <at..i64>(at) input
+      written = written + 8; at = at + 8; iterate
+    end
+    mask = 1
+    do bit = 0 to 7 while written < size
+      if control <and> mask then do
+        if at + 2 > extent then return -1
+        first = <at..u8>(at) input; second = <at..u8>(at + 1) input; at = at + 2
+        count = (first <shr> 4) + 3; distance = (first <and> 15) * 256 + second + 1
+        if distance > written | count > size - written then return -1
+        do while distance >= 8 & count >= 8
+          <at..i64>(written) output = <at..i64>(written - distance) output
+          written = written + 8; count = count - 8
+        end
+        do copied = 1 to count
+          <at..u8>(written) output = <at..u8>(written - distance) output
+          written = written + 1
+        end
+      end
+      else do
+        if at >= extent then return -1
+        <at..u8>(written) output = <at..u8>(at) input
+        written = written + 1; at = at + 1
+      end
+      mask = mask <shl> 1
+    end
+  end
+  if at <> extent then return -1
+  return 0
+
+contract_candidates: procedure = .string[]
+  arg artifact_spec = .string
+  candidates = .string[]
+  if lower(right(artifact_spec,6)) == '.rxbin' then do
+    candidates[1] = artifact_spec
+  end
+  else if lower(right(artifact_spec,9)) == '.rxplugin' | lower(right(artifact_spec,3)) == '.so' | lower(right(artifact_spec,6)) == '.dylib' | lower(right(artifact_spec,4)) == '.dll' then do
+    split = max(lastpos('/',artifact_spec),lastpos('\',artifact_spec))
+    dir = '.'
+    fname = artifact_spec
+    if split > 0 then do
+      dir = left(artifact_spec,split - 1)
+      fname = substr(artifact_spec,split + 1)
+    end
+    dot = lastpos('.',fname)
+    stem = fname
+    if dot > 1 then stem = left(fname,dot - 1)
+    if left(stem,3) == 'lib' & left(stem,6) \== 'librx_' then nop
+    if stem == '' then return candidates
+    candidates[1] = dir || '/contracts/' || stem || '.rxbin'
+    candidates[2] = dir || '/../contracts/' || stem || '.rxbin'
+    candidates[3] = dir || '/' || stem || '.rxbin'
+  end
+  return candidates
+
+pool_find: procedure = .int
+  arg keys = .int[], target = .int, first = .int, last = .int
+  do while first <= last
+    mid = first + (last - first) <idiv> 2
+    if keys[mid] = target then return mid
+    if keys[mid] < target then first = mid + 1
+    else last = mid - 1
+  end
+  return 0
+
+pool_string: procedure = .int
+  arg constants = .binary, keys = .int[], kinds = .int[], starts = .int[], lengths = .int[], ccount = .int, pool = .int, id = .int, expose text = .string
+  text = ''
+  if pool < 0 | id < 0 | id > 1000000 then return 0
+  idx = pool_find(keys,pool * 1000001 + id,1,ccount)
+  if idx = 0 then return 0
+  if kinds[idx] <> 0 | lengths[idx] < 16 then return 0
+  st = starts[idx]; slen = <at..i64>(st) constants
+  if slen < 0 | slen <> lengths[idx] - 16 then return 0
+  if slen > 0 then text = (<at..binary>(st + 16,slen) constants) as .string
+  if pos('00'x as .string,text) > 0 then return 0
+  return 1
+
+parse_pool_section: procedure = .int
+  arg data = .binary, is_meta = .int, expected_pools = .int, expose out_pools = .int, expose keys = .int[], expose kinds = .int[], expose starts = .int[], expose lengths = .int[], expose work_used = .int, work_cap = .int
+  extent = <blen>(data); magic = 'RXC8'
+  if is_meta then magic = 'RXD8'
+  if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then return -1
+  pools = <at..u32>(8) data; count = <at..u32>(12) data
+  if <at..u32>(4) data <> 1 | pools < 1 | pools > 65536 | count > 1000000 | count > (extent - 16) <idiv> 24 then return -1
+  if is_meta & pools <> expected_pools then return -1
+  out_pools = pools
+  if count > (work_cap - work_used) <idiv> 8 then return -2
+  work_used = work_used + count * 8
+  at = 16; previous = -1
+  do i = 1 to count
+    if at > extent - 24 then return -1
+    pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
+    size = <at..i64>(at + 16) data; key = pool * 1000001 + id
+    if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> is_meta then return -1
+    n = keys[0] + 1; keys[n] = key; kinds[n] = kind; starts[n] = at + 24; lengths[n] = size
+    previous = key; at = at + 24 + size
+    padding = (8 - at <mod> 8) <mod> 8
+    if at + padding > extent then return -1
+    if padding > 0 then do
+      if bin2x(<at..binary>(at,padding) data) <> copies('00',padding) then return -1
+    end
+    at = at + padding
+  end
+  if at <> extent then return -1
+  return 0
+
+/** Pure-Rexx rxnative1 declaration acquisition from declaration-only RXBIN 008
+ * contract images (contracts/<id>.rxbin). Never dlopens a native .rxplugin. */
+acquire: procedure = .string[]
+  arg artifact_spec = .string, callable_name = .string, bytes_budget = .int, work_budget = .int
+  used_bytes = 0; used_work = 0; fileid = 0; sym = ''; mode = 'rb'; cand_idx = 0
+  candidates = .string[]
+  image = .binary; chunk = .binary; eof = 0; status = 0; closed = 0
+  table_sec = .binary; const_sec = .binary; meta_sec = .binary
+  keys = .int[]; kinds = .int[]; starts = .int[]; lengths = .int[]
+  out = .string[]
+
+  if bytes_budget < 0 | work_budget < 0 then return fail_native('limit','Native acquisition input budget',0,0)
+  if pos('00'x as .string,artifact_spec) > 0 | pos('00'x as .string,callable_name) > 0 then return fail_native('invalid','Invalid native acquisition arguments',0,0)
+  ext = <blen>(artifact_spec as .binary) + <blen>(callable_name as .binary)
+  if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+    return fail_native('limit','Native acquisition input budget',used_bytes,used_work)
+  end
+  if callable_name == '' then return fail_native('invalid','Native declaration requires a callable name',used_bytes,used_work)
+  if left(artifact_spec,9) == 'provider:' then return fail_native('unavailable','Core provider declarations require acquirecore with llrxascatalog',used_bytes,used_work)
+  candidates = contract_candidates(artifact_spec)
+  if candidates[0] = 0 then do
+    return fail_native('invalid','Native declaration requires an explicit plugin or .rxbin contract artifact',used_bytes,used_work)
+  end
+  do cand_idx = 1 to candidates[0]
+    fileid = 0
+    assembler fopen fileid,candidates[cand_idx],mode
+    if fileid <> 0 then leave
+  end
+  if fileid = 0 then return fail_native('invalid','Cannot open native declaration contract artifact',used_bytes,used_work)
+
+  do while eof = 0
+    wanted = bytes_budget - used_bytes + 1
+    if wanted > 32768 then wanted = 32768
+    if wanted < 1 then wanted = 1
+    assembler freadb chunk,fileid,wanted
+    size = <blen>(chunk)
+    assembler ferror status,fileid
+    assembler feof eof,fileid
+    if status <> 0 | (size = 0 & eof = 0) then do
+      assembler fclose closed,fileid
+      return fail_native('invalid','Cannot read native declaration contract artifact',used_bytes,used_work)
+    end
+    if reserve_budget(size,bytes_budget,used_bytes) = 0 | reserve_budget(size,work_budget,used_work) = 0 then do
+      assembler fclose closed,fileid
+      return fail_native('limit','Native declaration contract byte budget',used_bytes,used_work)
+    end
+    if size > 0 then assembler bappend image,chunk
+  end
+  assembler fclose closed,fileid
+  if closed <> 0 then return fail_native('invalid','Cannot close native declaration contract artifact',used_bytes,used_work)
+
+  img_size = <blen>(image)
+  if reserve_budget(304,work_budget,used_work) = 0 then return fail_native('limit','Native declaration header work budget',used_bytes,used_work)
+  if img_size < 304 | (<at..binary>(0,8) image) <> 'cReXx008' as .binary then return fail_native('invalid','Invalid native contract RXBIN 008 header',used_bytes,used_work)
+  nmodules = <at..u32>(28) image
+  if <at..u32>(8) image <> 64 | <at..u32>(12) image <> 0 | <at..i64>(16) image <> img_size | <at..u32>(24) image <> 6 | nmodules = 0 | <at..i64>(32) image <> 64 then do
+    return fail_native('invalid','Invalid native contract RXBIN 008 envelope',used_bytes,used_work)
+  end
+  if bin2x(<at..binary>(40,24) image) <> copies('00',24) then return fail_native('invalid','Nonzero reserved native contract header',used_bytes,used_work)
+
+  previous = 304
+  do section = 1 to 6
+    row = 64 + (section - 1) * 40
+    flags = <at..u32>(row + 4) image
+    offset = <at..i64>(row + 16) image; stored = <at..i64>(row + 24) image; expanded = <at..i64>(row + 32) image
+    if <at..u32>(row) image <> section | flags > 1 | <at..u32>(row + 8) image <> 8 | <at..u32>(row + 12) image <> 0 | offset < previous | offset <mod> 8 <> 0 | stored < 0 | offset > img_size | stored > img_size - offset | expanded < 0 then do
+      return fail_native('invalid','Invalid native contract section directory',used_bytes,used_work)
+    end
+    if offset > previous then do
+      if bin2x(<at..binary>(previous,offset - previous) image) <> copies('00',offset - previous) then return fail_native('invalid','Nonzero native contract section padding',used_bytes,used_work)
+    end
+    previous = offset + stored
+    if flags = 0 & stored <> expanded then return fail_native('invalid','Uncompressed native contract section size mismatch',used_bytes,used_work)
+    if section = 1 | section = 3 | section = 4 then do
+      part = .binary
+      if stored > 0 then part = <at..binary>(offset,stored) image
+      if flags = 1 then do
+        exp_part = .binary
+        rc_lz = lzss_expand(part,expanded,bytes_budget,work_budget,used_bytes,used_work,exp_part)
+        if rc_lz = -2 then return fail_native('limit','Native contract decompression budget',used_bytes,used_work)
+        if rc_lz <> 0 then return fail_native('invalid','Invalid compressed native contract section',used_bytes,used_work)
+        part = exp_part
+      end
+      else do
+        if reserve_budget(expanded,work_budget,used_work) = 0 then return fail_native('limit','Native contract section work budget',used_bytes,used_work)
+      end
+      if section = 1 then table_sec = part
+      else if section = 3 then const_sec = part
+      else meta_sec = part
+    end
+  end
+  if previous <> img_size then return fail_native('invalid','Trailing bytes in native contract RXBIN 008',used_bytes,used_work)
+
+  if <blen>(table_sec) < 16 + nmodules * 88 | (<at..binary>(0,4) table_sec) <> 'RXM8' as .binary | <at..u32>(4) table_sec <> 1 | <at..u32>(8) table_sec <> nmodules then do
+    return fail_native('invalid','Invalid RXM8 table in native contract',used_bytes,used_work)
+  end
+
+  pools = 0; dummy_pools = 0
+  rc_p = parse_pool_section(const_sec,0,0,pools,keys,kinds,starts,lengths,used_work,work_budget)
+  if rc_p = -2 then return fail_native('limit','Native contract constant pool budget',used_bytes,used_work)
+  if rc_p <> 0 then return fail_native('invalid','Invalid RXC8 section in native contract',used_bytes,used_work)
+  ccount = keys[0]
+  rc_p = parse_pool_section(meta_sec,1,pools,dummy_pools,keys,kinds,starts,lengths,used_work,work_budget)
+  if rc_p = -2 then return fail_native('limit','Native contract metadata pool budget',used_bytes,used_work)
+  if rc_p <> 0 then return fail_native('invalid','Invalid RXD8 section in native contract',used_bytes,used_work)
+
+  found_total = 0
+  sel_prov = ''; sel_name = ''; sel_kind = '0'; sel_owner = ''; sel_res = ''; sel_args = ''; sel_flags = ''; sel_task = '0'
+
+  do m = 0 to nmodules - 1
+    mrow = 16 + m * 88
+    name_off = <at..i64>(mrow) table_sec; name_len = <at..i64>(mrow + 8) table_sec
+    words = <at..i64>(mrow + 48) table_sec
+    pool = <at..u32>(mrow + 56) table_sec
+    expose_head = <at..u32>(mrow + 72) table_sec
+    meta_head = <at..u32>(mrow + 76) table_sec
+    table_size = <blen>(table_sec)
+    if name_off < 16 + nmodules * 88 | name_len < 2 | name_off + name_len > table_size then return fail_native('invalid','Invalid module name in native contract',used_bytes,used_work)
+    mod_name = (<at..binary>(name_off,name_len - 1) table_sec) as .string
+    /* BC-AC01: Native declaration contract must live in a zero-instruction module named for its provider. */
+    if words <> 0 then iterate
+
+    stub_proc = -1; cur_id = expose_head; visits = 0
+    do while cur_id <> 4294967295
+      visits = visits + 1
+      if visits > ccount + 1 then return fail_native('invalid','Cyclic exposure chain in native contract',used_bytes,used_work)
+      eidx = pool_find(keys,pool * 1000001 + cur_id,1,ccount)
+      if eidx = 0 then return fail_native('invalid','Missing exposure record in native contract',used_bytes,used_work)
+      ekind = kinds[eidx]; est = starts[eidx]; elen = lengths[eidx]
+      if ekind <> 5 & ekind <> 6 then return fail_native('invalid','Invalid exposure tag in native contract',used_bytes,used_work)
+      if ekind = 6 then do
+        if elen < 16 then return fail_native('invalid','Truncated procedure exposure in native contract',used_bytes,used_work)
+        exp_name = ''
+        if elen > 16 then exp_name = (<at..binary>(est + 16,elen - 16) const_sec) as .string
+        if <at..u32>(est + 8) const_sec <> 0 & exp_name == callable_name then do
+          stub_proc = <at..u32>(est + 4) const_sec
+        end
+      end
+      cur_id = <at..u32>(est) const_sec
+    end
+    if stub_proc < 0 then iterate
+
+    m_found = 0; m_prov = ''; m_kind = '0'; m_owner = ''; m_res = ''; m_args = ''; m_flags = ''; m_task = '0'
+    cur_id = meta_head; visits = 0; mtotal = keys[0] - ccount
+    do while cur_id <> 4294967295
+      visits = visits + 1
+      if visits > mtotal + 1 then return fail_native('invalid','Cyclic metadata chain in native contract',used_bytes,used_work)
+      midx = pool_find(keys,pool * 1000001 + cur_id,ccount + 1,keys[0])
+      if midx = 0 then return fail_native('invalid','Missing metadata record in native contract',used_bytes,used_work)
+      mkind = kinds[midx]; mst = starts[midx]; mlen = lengths[midx]
+      if reserve_budget(mlen,work_budget,used_work) = 0 then return fail_native('limit','Native declaration metadata budget',used_bytes,used_work)
+      cur_id = <at..u32>(mst + 4) meta_sec
+      if mkind = 7 & mlen >= 36 then do
+        sym = ''
+        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 then return fail_native('invalid','Invalid callable string in native contract',used_bytes,used_work)
+        if sym == callable_name & (<at..u32>(mst + 28) meta_sec) = stub_proc then do
+          if m_found > 0 then return fail_native('invalid','Ambiguous native declaration',used_bytes,used_work)
+          m_found = 1
+          if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,m_flags) = 0 |,
+             pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 24) meta_sec,m_res) = 0 |,
+             pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 32) meta_sec,m_args) = 0 then do
+            return fail_native('invalid','Invalid callable metadata fields in native contract',used_bytes,used_work)
+          end
+        end
+      end
+      else if mkind = 20 & mlen >= 28 then do
+        sym = ''; pval = ''
+        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 |,
+           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,pval) = 0 then do
+          return fail_native('invalid','Invalid provider record in native contract',used_bytes,used_work)
+        end
+        if sym == callable_name then m_prov = pval
+      end
+      else if mkind = 15 & mlen >= 36 then do
+        mown = ''; mrole = ''; mmem = ''
+        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,mown) = 0 |,
+           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 20) meta_sec,mrole) = 0 |,
+           pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 24) meta_sec,mmem) = 0 then do
+          return fail_native('invalid','Invalid member record in native contract',used_bytes,used_work)
+        end
+        expected_call = ''
+        if mrole == 'factory' then do
+          if mmem == '*' then expected_call = mown || '.§factory'
+          else expected_call = mown || '.§factory.' || mmem
+          if expected_call == callable_name then do; m_owner = mown; m_kind = '2'; end
+        end
+        else if mrole == 'method' | mrole == 'method final' then do
+          expected_call = mown || '.' || mmem
+          if expected_call == callable_name then do; m_owner = mown; m_kind = '1'; end
+        end
+      end
+      else if mkind = 19 & mlen >= 28 then do
+        sym = ''
+        if pool_string(const_sec,keys,kinds,starts,lengths,ccount,pool,<at..u32>(mst + 16) meta_sec,sym) = 0 then return fail_native('invalid','Invalid task target in native contract',used_bytes,used_work)
+        if sym == callable_name then m_task = '1'
+      end
+    end
+
+    if m_found > 0 & m_prov \== '' & m_prov == mod_name then do
+      if found_total > 0 then return fail_native('invalid','Ambiguous native declaration across modules',used_bytes,used_work)
+      found_total = 1
+      sel_prov = m_prov; sel_name = callable_name; sel_kind = m_kind; sel_owner = m_owner
+      sel_res = m_res; sel_args = m_args; sel_flags = m_flags; sel_task = m_task
+    end
+  end
+
+  if found_total = 0 then return fail_native('invalid','Native callable or provider declaration is missing',used_bytes,used_work)
+
+  ext = <blen>(sel_prov as .binary) + <blen>(sel_name as .binary) + <blen>(sel_flags as .binary) +,
+        <blen>(sel_res as .binary) + <blen>(sel_args as .binary) + <blen>(sel_owner as .binary)
+  if reserve_budget(ext,bytes_budget,used_bytes) = 0 | reserve_budget(ext,work_budget,used_work) = 0 then do
+    return fail_native('limit','Native declaration output budget',used_bytes,used_work)
+  end
+
+  out[1] = 'rxnative1'; out[2] = 'ok'; out[3] = ''
+  out[4] = used_bytes as .string; out[5] = used_work as .string
+  out[6] = sel_prov; out[7] = sel_name; out[8] = sel_kind; out[9] = sel_owner
+  out[10] = sel_res; out[11] = sel_args; out[12] = sel_flags; out[13] = sel_task
+  return out

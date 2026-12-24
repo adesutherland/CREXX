@@ -1,0 +1,7 @@
+* Preserve the bounds check on both branches. A supplied argument is read directly.
+attrgeti r0,1,r1
+brflags supplied,r2,256
+ret
+supplied:
+icopy r0,r2
+ret

@@ -1,0 +1,9 @@
+diagram 2 wireframe
+view confirmation-states label="Confirm or recover" audience="Library service designers" purpose="Show the reader what happens when confirming and when a time has been taken" question="What message accompanies the recovery action?"
+use "../booking.model"
+show review-booking
+show slot-unavailable
+show confirm-button
+show change-slot-button
+show review-confirm
+show unavailable-retry

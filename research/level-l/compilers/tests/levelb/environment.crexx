@@ -1,0 +1,13 @@
+options levelb
+import rxfnsb
+main: procedure = .int
+  out = .string
+  address crexx "echo hello" output out
+  say rc
+  say out
+  do
+    signal error 'Message'
+  on signal error as problem
+    say problem.name() problem.message()
+  end
+  return 0

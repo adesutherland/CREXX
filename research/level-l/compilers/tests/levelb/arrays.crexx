@@ -1,0 +1,13 @@
+options levelb
+main: procedure = .int
+  a = .int[3]
+  a[1] = 5
+  a[3] = 7
+  say a[0]
+  call increment a
+  say a[1] a[3]
+  return 0
+increment: procedure = .void
+  arg expose vals = .int[*]
+  vals[1] = vals[1] + 1
+  return

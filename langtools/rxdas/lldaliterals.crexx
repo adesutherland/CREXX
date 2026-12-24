@@ -1,0 +1,107 @@
+/* cREXX License (MIT). RXAS numeric literals from RXBIN 008 wire values. */
+options levelb
+namespace lldaliterals expose float_literal decimal_literal
+import rxfnsb
+
+/** Preserve the RXAS decimal operand's stored spelling and select its family.
+ * @param bytes unframed DECIMAL_CONST bytes from the binary reader
+ */
+decimal_literal: procedure = .string
+  arg bytes = .binary
+  return (bytes as .string) || 'd'
+
+/* m * 2^e is exactly m * 5^(-e) * 10^e when e is negative.
+ * Return the unsigned decimal coefficient. Limbs have base 10^9. Multiplying
+ * by at most 5^13 or 2^30 keeps every intermediate within signed i64. */
+coefficient: procedure = .string
+  arg m = .int, e = .int
+  constant BASE = 1000000000
+  limbs = .int[]
+  count = 1; limbs[1] = m <mod> BASE
+  if m >= BASE then do; count = 2; limbs[2] = m <idiv> BASE; end
+  factor = .int; n = .int; i = .int
+  do while e <> 0
+    if e > 0 then do
+      n = e; if n > 30 then n = 30
+      factor = 1 <shl> n; e = e - n
+    end
+    else do
+      n = -e; if n > 13 then n = 13
+      if n = 13 then factor = 1220703125
+      else do
+        factor = 1
+        do n; factor = factor * 5; end
+      end
+      e = e + n
+    end
+    carry = 0
+    do i = 1 to count
+      product = limbs[i] * factor + carry
+      limbs[i] = product <mod> BASE; carry = product <idiv> BASE
+    end
+    do while carry > 0
+      count = count + 1; limbs[count] = carry <mod> BASE
+      carry = carry <idiv> BASE
+    end
+  end
+  text = limbs[count] as .string
+  do i = count - 1 to 1 by -1
+    text = text || right(limbs[i] as .string,9,'0')
+  end
+  return text
+
+/* Round once, to nearest with ties to even, then apply the %.17g
+ * exponent thresholds. An all-nines carry changes the exponent. */
+finite_text: procedure = .string
+  arg digits_text = .string, exponent = .int
+  n = length(digits_text)
+  if n > 17 then do
+    head = left(digits_text,17) as .int
+    guard_digit = substr(digits_text,18,1) as .int
+    if guard_digit > 5 | (guard_digit = 5 & ((head <and> 1) <> 0 | verify(substr(digits_text,19),'0') <> 0)) then head = head + 1
+    digits_text = head as .string
+    if length(digits_text) = 18 then do; exponent = exponent + 1; digits_text = '1'; end
+  end
+  digits_text = strip(digits_text,'T','0')
+  n = length(digits_text)
+  if exponent < -4 | exponent >= 17 then do
+    tail_text = ''
+    if n > 1 then tail_text = '.' || substr(digits_text,2)
+    exp_sign = '+'
+    if exponent < 0 then do; exp_sign = '-'; exponent = -exponent; end
+    suffix = exponent as .string
+    if exponent < 10 then suffix = '0' || suffix
+    return left(digits_text,1) || tail_text || 'e' || exp_sign || suffix
+  end
+  if exponent < 0 then return '0.' || copies('0',-exponent-1) || digits_text
+  if n <= exponent + 1 then return digits_text || copies('0',exponent+1-n) || '.0'
+  return left(digits_text,exponent+1) || '.' || substr(digits_text,exponent+2)
+
+/** Format eight little-endian IEEE 754 bits as a round-tripping RXAS float.
+ * Includes signed zero, infinities and all binary64 NaN payloads. The caller
+ * supplies a FLOAT_CONST or an eight-byte numeric jump key.
+ */
+float_literal: procedure = .string
+  arg bytes = .binary
+  bits = <at..i64>(0) bytes
+  magnitude = bits <and> 9223372036854775807
+  fraction = magnitude <and> 4503599627370495
+  biased = magnitude <shr> 52
+  sign = ''; if bits < 0 then sign = '-'
+  if biased = 2047 then do
+    if fraction = 0 then return sign || 'inf'
+    if bits = 9221120237041090560 then return 'nan'
+    return 'nan(' || lower(d2x(bits,16)) || ')'
+  end
+  if magnitude = 0 then return sign || '0.0'
+  power = -1074
+  if biased <> 0 then do
+    fraction = fraction + 4503599627370496; power = biased - 1075
+  end
+  do while power < 0 & (fraction <and> 1) = 0
+    fraction = fraction <shr> 1; power = power + 1
+  end
+  digits_text = coefficient(fraction,power)
+  exponent = length(digits_text) - 1
+  if power < 0 then exponent = exponent + power
+  return sign || finite_text(digits_text,exponent)

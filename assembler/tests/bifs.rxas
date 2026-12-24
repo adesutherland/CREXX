@@ -1,0 +1,13 @@
+.globals=0
+main() .locals=3
+  load r1,"Bootstrap"
+  setflags r1,768
+  call1 r0,reverse(),r1
+  say r0
+  setflags r0,768
+  call1 r2,length(),r0
+  itos r2
+  say r2
+  ret 0
+reverse() .expose=rxfnsb.reverse
+length() .expose=rxfnsb.length

@@ -1,0 +1,16 @@
+/* Two distinct formals alias one live actual. The second read sees
+ * the first write. The returned value and the live caller both become 14. */
+.globals=0
+main() .locals=1
+   load r0,7
+   iadd r0,r0,3
+   iadd r0,r0,4
+   itos r0
+   say r0
+   say r0
+   ret 0
+both() .locals=1
+   .meta "alias.both"="b" ".int" both() "expose x=.int,expose y=.int"
+   iadd a1,a1,3
+   iadd a2,a2,4
+   ret a1

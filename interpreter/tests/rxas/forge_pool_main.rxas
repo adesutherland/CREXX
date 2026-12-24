@@ -1,0 +1,21 @@
+/* The interpreter retains main and its first callee. The nested AOT leaf
+ * shares their pool after linking and can shed its literal operands. */
+.globals=0
+literals() .expose=witness.literals
+    .meta "witness.literals"="b" ".int" literals() "offset=.int"
+main() .locals=2
+    call r0,driver()
+    itos r0
+    say r0
+    say "live fallback text"
+    ret 0
+
+driver() .locals=4
+    load r1,0
+    load r2,0
+again:
+    call1 r3,literals(),r2
+    iadd r1,r1,r3
+    inc r2
+    blt again,r2,2
+    ret r1

@@ -1,0 +1,12 @@
+appName: cREXX Checkout
+sdkVersion: SDK_V2
+sdkUri: http://localhost:4173/index.html
+scopes:
+  - boards:read
+  - boards:write
+boardPicker:
+  allowedDomains:
+    - localhost
+icons:
+  outline: >-
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M2 3h9v7H7v5h5v2H5v-7H2zm2 2v3h5V5zm9 8h9v8h-9zm2 2v4h5v-4z"/></svg>

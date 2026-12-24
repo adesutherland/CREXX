@@ -16,7 +16,7 @@ sign_windows_payload() {
   local file_path count=0 selected_vm="" entry="$directory/bin/rxvm.exe"
   local scripts_dir
   scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  python3 "$scripts_dir/refresh-package-manifests.py" "$directory" --verify
+  bash "$scripts_dir/crexx-qa.sh" "$scripts_dir/refresh_package_manifests.crexx" "$directory" --verify
   # rxvm is an exact copy of the selected VM on Windows. Signing the two
   # copies independently can give them different timestamps and break that
   # public-entry contract. Sign the selected binary once, then copy it.
@@ -45,7 +45,7 @@ sign_windows_payload() {
   [[ "$count" -gt 0 ]] || { echo "No signable Windows files in $directory" >&2; return 1; }
   echo "Verified signatures on $count Windows files."
   if [[ -d "$directory/bin/providers" ]]; then
-    python3 "$scripts_dir/refresh-provider-manifests.py" "$directory/bin/providers"
+    bash "$scripts_dir/crexx-qa.sh" "$scripts_dir/refresh_provider_manifests.crexx" "$directory/bin/providers"
   fi
-  python3 "$scripts_dir/refresh-package-manifests.py" "$directory"
+  bash "$scripts_dir/crexx-qa.sh" "$scripts_dir/refresh_package_manifests.crexx" "$directory"
 }

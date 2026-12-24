@@ -1,0 +1,129 @@
+/* PCL and Level-G action for the integrated REPORT show-and-tell command. */
+options levelg
+import rxfnsb
+import command_parser
+
+namespace command_report expose pcl help execute
+
+/* The command owns the help identity and PCL.  Formatting remains shared in
+ * command_parser, so callers only need to ask the command for its help. */
+help: procedure = .void
+  call command_parser..show_help 'REPORT', pcl()
+  return
+
+pcl: procedure = .string[]
+  result = .string[]
+  call arrayappend result,'command|REPORT'
+  call arrayappend result,'help|command|REPORT|Create a formatted report'
+  call arrayappend result,'position|SOURCE|1|'
+  call arrayappend result,'help|position|SOURCE|Input report source'
+  call arrayappend result,'keyword|FORMAT|0|TEXT'
+  call arrayappend result,'help|keyword|FORMAT|Output format'
+  call arrayappend result,'abbrev|FORMAT|2'
+  call arrayappend result,'alias|FORMAT|FMT'
+  call arrayappend result,'list|COLUMNS'
+  call arrayappend result,'help|keyword|COLUMNS|Selected report columns'
+  call arrayappend result,'range|ROWS'
+  call arrayappend result,'help|keyword|ROWS|Selected row range'
+  call arrayappend result,'subfield|FILTER'
+  call arrayappend result,'subposition|FILTER|COLUMN|1'
+  call arrayappend result,'subkeyword|FILTER|VALUE|1'
+  call arrayappend result,'help|keyword|FILTER|Column filter'
+  call arrayappend result,'keyword|OUTPUT|0'
+  call arrayappend result,'help|keyword|OUTPUT|Output file'
+  call arrayappend result,'flag|FORCE'
+  call arrayappend result,'help|keyword|FORCE|Replace an existing output'
+  call arrayappend result,'abbrev|FORCE|2'
+  call arrayappend result,'keyword|LIMIT|0'
+  call arrayappend result,'help|keyword|LIMIT|Maximum row count'
+  call arrayappend result,'integer|LIMIT'
+  call arrayappend result,'keyword|REPORTID|0'
+  call arrayappend result,'help|keyword|REPORTID|Eight or more decimal digits'
+  call arrayappend result,'digits|REPORTID'
+  call arrayappend result,'minlen|REPORTID|8'
+  call arrayappend result,'requires|FORCE|OUTPUT'
+  return result
+
+execute: procedure = .void
+  arg pdl = .string[]
+  source_info = command_parser..get(pdl,'SOURCE')
+  format_info = command_parser..get(pdl,'FORMAT')
+  output_info = command_parser..get(pdl,'OUTPUT')
+  force_info = command_parser..get(pdl,'FORCE')
+  reportid_info = command_parser..get(pdl,'REPORTID')
+  columns = command_parser..list(pdl,'COLUMNS')
+    rows = command_parser..range(pdl,'ROWS')
+  filter = command_parser..subfields(pdl,'FILTER')
+
+  if report_columns_valid(columns) = 0 then return
+  filter_column = report_filter_column(filter)
+  if filter_column <> '' & report_column_valid(filter_column) = 0 then do
+    say 'status=error'
+    say 'error=REPORT: unknown filter column ' || filter_column
+    return
+  end
+
+  say 'REPORT SOURCE=' || report_value(source_info)
+  say 'REPORT FORMAT=' || report_value(format_info)
+  say 'REPORT OUTPUT=' || report_value(output_info)
+  say 'REPORT FORCE=' || report_value(force_info)
+  say 'REPORT REPORTID=' || report_value(reportid_info)
+    call report_show_list columns
+    call report_show_range rows
+    call report_show_filter filter
+  say 'ACTION: REPORT'
+  return
+
+  report_show_list: procedure
+    arg items = .string[]
+    do i = 1 to items[0]
+      if left(items[i],5) = 'item|' then say 'REPORT COLUMN ' || items[i]
+    end
+    return
+
+  report_show_range: procedure
+    arg item = .string[]
+    do i = 1 to item[0]
+      say 'REPORT ROWS ' || item[i]
+    end
+    return
+
+  report_show_filter: procedure
+    arg fields = .string[]
+    do i = 1 to fields[0]
+      if left(fields[i],6) = 'field|' then say 'REPORT FILTER ' || fields[i]
+    end
+    return
+
+report_columns_valid: procedure = .int
+  arg items = .string[]
+  do i = 1 to items[0]
+    if left(items[i],5) <> 'item|' then iterate
+    parse var items[i] 'item|' item_index '|' item_value '|' item_status
+    if report_column_valid(item_value) = 0 then do
+      say 'status=error'
+      say 'error=REPORT: unknown column ' || item_value
+      return 0
+    end
+  end
+  return 1
+
+report_filter_column: procedure = .string
+  arg fields = .string[]
+  do i = 1 to fields[0]
+    if left(fields[i],6) <> 'field|' then iterate
+    parse var fields[i] 'field|' field_name '|' field_value '|' field_status
+    if upper(field_name) = 'COLUMN' then return field_value
+  end
+  return ''
+
+report_column_valid: procedure = .int
+  arg wanted = .string
+  wanted = upper(strip(wanted))
+  if wanted = 'REGION' | wanted = 'PRODUCT' | wanted = 'AMOUNT' then return 1
+  return 0
+
+report_value: procedure = .string
+  arg info = .string[]
+  if info[0] < 2 then return ''
+  return substr(info[2],length('value=') + 1)

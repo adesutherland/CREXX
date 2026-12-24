@@ -1,0 +1,8 @@
+* The result is dead. The original count no longer proves slot 1 exists.
+main() .locals=3
+    setattrs r0,1
+    link r1,r0
+    setattrs r1,0
+    unlink r1
+    attrgets r2,1,r0
+    ret

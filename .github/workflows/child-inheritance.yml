@@ -12,7 +12,6 @@ jobs:
   inheritance:
     name: Inheritance ${{ matrix.toolchain }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

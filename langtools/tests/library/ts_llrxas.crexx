@@ -1,0 +1,332 @@
+/* cREXX License (MIT). Independent optional RXAS target contract fixtures. */
+options levelb
+import rxfnsb
+import llrxas
+import llrxascatalog
+
+main: procedure = .int
+  failures = 0
+  mapping = .int[]; v = .int; i = .int
+  catalog = .llrxascatalog..catalog()
+  failures = failures + check(catalog.version() = 'llrxas.catalog.v1','catalog profile')
+  failures = failures + check(catalog.fingerprint() <> '','catalog freshness identity')
+  loadop = catalog.find('load','RI'); copyop = catalog.find('icopy','RR')
+  failures = failures + check(loadop >= 0 & copyop >= 0,'canonical overload lookup')
+  failures = failures + check(catalog.find('load','RRRR') = -1 & catalog.find('inull','') = -1,'unknown/internal instructions refused')
+  failures = failures + check(catalog.kills(loadop,1) & catalog.reads(copyop,2),'canonical explicit effects')
+  failures = failures + check(catalog.writecomponents(loadop,1) = 1,'native integer component')
+  addop = catalog.find('iadd','RRR')
+  failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 2 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals after writing wrapped result')
+  sayop = catalog.find('say','R')
+  failures = failures + check(catalog.signalstate(sayop) = 2,'native unknown host signal stays unknown')
+
+  target = .llrxas..program(5,4)
+  call target.record('demo()','.locals=5 .expose=sample',7)
+  call target.candidate(1); call target.candidate(2)
+  call target.candidate(3); call target.candidate(4)
+  call target.record('load','r1,1',8)
+  call target.record('icopy','r2,r1',9)
+  call target.record('say','r2',10)
+  call target.record('load','r3,3',11)
+  call target.record('icopy','r4,r3',12)
+  call target.record('ret','r4',13)
+  result = target.finish()
+  if result.error() <> '' then say result.error()
+  failures = failures + check(result.valid(),'physical budget checked after reuse')
+  if result.valid() then do
+    failures = failures + check(result.locals() = 4,'frame follows live scalar demand')
+    failures = failures + check(result.assigned(1) = result.assigned(3),'dead scalar cells reused')
+    failures = failures + check(result.assigned(1) <> result.assigned(2),'same instruction endpoints interfere')
+    failures = failures + check(result.text(1) = 'demo() .locals=4 .expose=sample','header locals only rewritten')
+    failures = failures + check(result.records() = 8 & result.text(5) = 'null r1','new scalar lifetime clears stale components')
+    failures = failures + check(result.origin(5) = 11,'reset retains semantic origin')
+    do v = 0 to 4
+      mapping[v + 1] = result.assigned(v)
+    end
+    mapping[1] = 1
+    failures = failures + check(pos('fixed physical',target.validate(reference mapping,4)) > 0,'independent checker rejects a moved fixed cell')
+    mapping[1] = 0; mapping[3] = mapping[2]
+    failures = failures + check(pos('storage cells aliased',target.validate(reference mapping,4)) > 0,'independent checker rejects pinned alias corruption')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('checked_arithmetic() .locals=4')
+  call target.candidate(1); call target.candidate(2); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('load r2,2')
+  call target.recordline('iadd r3,r1,r2'); call target.recordline('ret r3')
+  result = target.finish()
+  failures = failures + check(result.valid(),'checked arithmetic conservative program remains executable')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2) & result.assigned(2) <> result.assigned(3),'signalling arithmetic operands retain distinct storage')
+
+  target = .llrxas..program(4,3)
+  call target.recordline('terminal_panic_reuse() .locals=4')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,4'); call target.recordline('ishl r2,r1,1')
+  call target.recordline('load r3,7'); call target.recordline('icopy r2,r3')
+  call target.recordline('ret r2')
+  result = target.finish()
+  failures = failures + check(result.valid(),'terminal panic op unpins dead scalar slot reuse')
+  if result.valid() then failures = failures + check(result.locals() = 3 & result.assigned(3) = result.assigned(1),'terminal panic op reuses dead input scalar slot')
+
+  target = .llrxas..program(8,8)
+  call target.recordline('window_test() .locals=8')
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('load r1,4'); call target.recordline('say r1')
+  call target.recordline('load r2,5'); call target.recordline('say r2')
+  call target.window(5,3)
+  call target.recordline('load r5,1'); call target.recordline('copy r6,r2')
+  call target.recordline('setflags r6,768'); call target.recordline('call r0,callee(),r5')
+  call target.recordline('null r6'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'count/argument call window accepted')
+  if result.valid() then do
+    failures = failures + check(result.assigned(6) = result.assigned(5) + 1 & result.assigned(7) = result.assigned(5) + 2,'whole call suffix remains contiguous')
+    do v = 0 to 7
+      mapping[v + 1] = result.assigned(v)
+    end
+    mapping[7] = mapping[6]
+    failures = failures + check(pos('window is not contiguous',target.validate(reference mapping,result.locals())) > 0,'independent checker rejects call window corruption')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('trace_test() .locals=4')
+  call target.recordline('load r3,1',31)
+  call target.record('.traceevent','"L" 1 "R" "O" "o" 3 31 2 1 "r3,quoted" ""',31)
+  call target.recordline('say r3'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'TRACE local observation admitted')
+  if result.valid() then do
+    expected = '"L" 1 "R" "O" "o" ' || result.assigned(3) || ' 31 2 1 "r3,quoted" ""'
+    failures = failures + check(result.text(3) = '.traceevent ' || expected,'numeric TRACE location remapped, quoted bytes exact')
+  end
+
+  target = .llrxas..program(4,4)
+  call target.recordline('loop_test() .locals=4')
+  call target.candidate(1); call target.candidate(2)
+  call target.recordline('again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('brt again,r2')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'backedge conservative profile')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2),'loop storage remains distinct')
+
+  target = .llrxas..program(1,1,8192)
+  call target.recordline('dense_targets() .locals=1')
+  do i = 1 to 128
+    call target.record('br','dense128')
+  end
+  do i = 1 to 128
+    call target.record('dense' || i || ':')
+  end
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'dense forward targets fit bounded indexed work')
+  if result.valid() then failures = failures + check(result.records() = 258,'indexed lookup preserves selected records')
+
+  target = .llrxas..program(5,5)
+  call target.recordline('first_target() .locals=5')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('br again')
+  call target.recordline('again:'); call target.recordline('load r3,3')
+  call target.recordline('icopy r4,r3'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'repeated label retains existing first-match lookup')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(3),'first-match backedge keeps overlapping storage distinct')
+
+  target = .llrxas..program(5,5)
+  call target.recordline('case_target() .locals=5')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('Again:'); call target.recordline('load r1,1')
+  call target.recordline('icopy r2,r1'); call target.recordline('br again')
+  call target.recordline('again:'); call target.recordline('load r3,3')
+  call target.recordline('icopy r4,r3'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'label index retains exact case-sensitive spellings')
+  if result.valid() then failures = failures + check(result.assigned(1) = result.assigned(3),'different-case label does not invent a backward target')
+
+  target = .llrxas..program(1,1)
+  call target.recordline('missing_target() .locals=1')
+  call target.recordline('br absent')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'unresolved target refusal is atomic')
+  failures = failures + check(result.error() = 'LL_RXAS_RECORD: unresolved branch target','missing target retains record error identity')
+
+  /* Construction fits exactly; finalization has no work left for its index. */
+  target = .llrxas..program(1,1,38)
+  call target.recordline('fuel_branch() .locals=1')
+  call target.recordline('br later'); call target.recordline('later:')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'finish-time work refusal is atomic')
+  failures = failures + check(result.error() = 'LL_RXAS_LIMIT: target.work budget','finish-time work refusal is not replaced by missing target')
+
+  target = .llrxas..program(1,1,37)
+  call target.recordline('fuel_branch() .locals=1')
+  call target.recordline('br later'); call target.recordline('later:')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'admission work refusal is atomic with pending branch')
+  failures = failures + check(result.error() = 'LL_RXAS_LIMIT: target.work budget','pending branch cannot replace admission work error')
+
+  target = .llrxas..program(4,4)
+  call target.recordline('forward_entry() .locals=4')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('icopy r2,r1')
+  call target.recordline('br skip_definition'); call target.recordline('load r3,3')
+  call target.recordline('skip_definition:'); call target.recordline('icopy r2,r3')
+  call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'forward-entry conservative profile')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(3),'bypassed first definition cannot expose stale reused storage')
+
+  target = .llrxas..program(3,3)
+  call target.recordline('identity_test() .locals=3')
+  call target.recordline('linkarg r2,1'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid(),'numeric indirect addressing admitted conservatively')
+  if result.valid() then failures = failures + check(result.assigned(2) = 2 & result.locals() = 3,'numeric addressing exact identity fallback')
+
+  target = .llrxas..program(3,2)
+  call target.recordline('fixed_test() .locals=3'); call target.fixed(2)
+  call target.recordline('load r2,1'); call target.recordline('ret')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'physical budget refusal is atomic')
+  failures = failures + check(left(result.error(),14) = 'LL_RXAS_LIMIT:','physical budget has a resource-limit identity')
+  target = .llrxas..program(3,3,1)
+  call target.recordline('fuel_test() .locals=3'); result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'work refusal is atomic')
+  target = .llrxas..program(3,3)
+  call target.recordline('invalid_test() .locals=3'); call target.recordline('not_an_instruction r1')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'unclassified instruction never publishes output')
+  target = .llrxas..program(3,3)
+  call target.fixed(-1); result = target.finish()
+  failures = failures + check(result.valid() = 0 & result.records() = 0,'invalid fixed identity is refused before array mutation')
+  failures = failures + check_jumptables()
+  if failures = 0 then say 'RXAS target checks passed'
+  say 'failures=' || failures
+  return failures
+
+check_jumptables: procedure = .int
+  failures = 0
+  /* 1. jumptable + jumpi + jumpintcase keeps scalar register reuse enabled. */
+  target = .llrxas..program(6,5)
+  call target.recordline('jtable_int_reuse() .locals=6')
+  call target.jumptable('sw_int','auto')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,10'); call target.recordline('icopy r2,r1')
+  call target.recordline('jumpi r2,sw_int')
+  call target.recordline('br jt_default')
+  call target.jumpintcase('jt_neg','sw_int','-7')
+  call target.recordline('load r3,77'); call target.recordline('icopy r4,r3')
+  call target.recordline('ret r4')
+  call target.jumpintcase('jt_pos','sw_int','42')
+  call target.recordline('ret 42')
+  call target.recordline('jt_default:')
+  call target.recordline('ret 0')
+  result = target.finish()
+  if result.error() \== '' then say result.error()
+  failures = failures + check(result.valid(),'jumpi with declared .jtable auto validates')
+  if result.valid() then do
+    failures = failures + check(result.locals() = 5 & result.assigned(1) = result.assigned(3),'jumpi .jtable preserves scalar register reuse')
+    failures = failures + check(result.text(2) == '.jtable sw_int auto','.jtable header rendered verbatim')
+    failures = failures + check(pos(': .jcase sw_int -7', joined_records(result)) > 0,'same-line negative int .jcase rendered')
+  end
+
+  /* 2. Raw .jtable via recordline + jumps + jumpstrcase with escaping + reuse. */
+  target = .llrxas..program(6,5)
+  call target.recordline('jtable_str_reuse() .locals=6')
+  call target.recordline('.jtable Sw_Str openhash')
+  call target.candidate(1); call target.candidate(3)
+  call target.recordline('load r1,1'); call target.recordline('icopy r5,r1'); call target.recordline('say r5')
+  call target.recordline('load r2,"A "')
+  call target.recordline('jumps r2,sw_str')
+  call target.recordline('br str_def')
+  call target.jumpstrcase('str_a','Sw_Str','A')
+  call target.recordline('load r3,2'); call target.recordline('icopy r4,r3')
+  call target.recordline('ret r4')
+  call target.jumpstrcase('str_a_sp','Sw_Str','A ')
+  call target.recordline('ret 20')
+  call target.jumpstrcase('str_quote','Sw_Str','a"b')
+  call target.recordline('ret 30')
+  call target.recordline('str_def:')
+  call target.recordline('ret 0')
+  result = target.finish()
+  if result.error() \== '' then say result.error()
+  failures = failures + check(result.valid(),'raw .jtable + case-insensitive jumps + jumpstrcase validates')
+  if result.valid() then do
+    failures = failures + check(result.assigned(1) = result.assigned(3),'raw .jtable + jumps preserves scalar reuse')
+    rendered = joined_records(result)
+    failures = failures + check(pos('str_a: .jcase Sw_Str "A"',rendered) > 0 & pos('str_a_sp: .jcase Sw_Str "A "',rendered) > 0,'exact trailing-space string .jcase keys preserved')
+    failures = failures + check(pos('str_quote: .jcase Sw_Str "a\x22b"',rendered) > 0,'byte-exact quote escaping in jumpstrcase')
+  end
+
+  /* 3. Backward .jcase target pins scalar register live across loop interval. */
+  target = .llrxas..program(4,4)
+  call target.recordline('jtable_backedge() .locals=4')
+  call target.jumptable('sw_loop','linear')
+  call target.candidate(1); call target.candidate(2)
+  call target.jumpintcase('loop_head','sw_loop','1')
+  call target.recordline('load r1,5'); call target.recordline('icopy r2,r1')
+  call target.recordline('jumpi a1,sw_loop')
+  call target.recordline('ret r2')
+  result = target.finish()
+  failures = failures + check(result.valid(),'backward .jcase target validates')
+  if result.valid() then failures = failures + check(result.assigned(1) <> result.assigned(2),'backward .jcase pins live loop storage cells')
+
+  /* 4. Duplicate canonical integer and string keys rejected. */
+  target = .llrxas..program(2,2)
+  call target.recordline('dup_int() .locals=2')
+  call target.jumptable('sw_dup')
+  call target.jumpintcase('c1','sw_dup','+0')
+  call target.jumpintcase('c2','sw_dup','-0')
+  call target.recordline('jumpi a1,sw_dup'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JCASE_DUPLICATE',result.error()) > 0,'duplicate canonical integer key (+0 vs -0) rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('dup_str() .locals=2')
+  call target.jumptable('sw_dups')
+  call target.jumpstrcase('s1','sw_dups','A')
+  call target.recordline('s2: .jcase sw_dups "\x41"')
+  call target.recordline('jumps a1,sw_dups'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JCASE_DUPLICATE',result.error()) > 0,'duplicate canonical string key ("A" vs "\x41") rejected')
+
+  /* 5. Key kind mismatch, empty table, and invalid mode rejected. */
+  target = .llrxas..program(2,2)
+  call target.recordline('kind_mismatch() .locals=2')
+  call target.jumptable('sw_kind')
+  call target.jumpintcase('k1','sw_kind','1')
+  call target.recordline('jumps a1,sw_kind'); call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE_KIND',result.error()) > 0,'jumps on integer .jtable rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('empty_jtable() .locals=2')
+  call target.jumptable('sw_empty','acph')
+  call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE_EMPTY',result.error()) > 0,'empty .jtable without .jcase rejected')
+
+  target = .llrxas..program(2,2)
+  call target.recordline('bad_mode() .locals=2')
+  call target.jumptable('sw_bad','fancy')
+  call target.recordline('ret 0')
+  result = target.finish()
+  failures = failures + check(result.valid() = 0 & pos('LL_RXAS_JTABLE',result.error()) > 0,'unknown .jtable mode rejected')
+  return failures
+
+joined_records: procedure = .string
+  arg alloc = .llrxas..allocation
+  out = ''; i = .int
+  do i = 1 to alloc.records()
+    if i > 1 then out = out || '0a'x
+    out = out || alloc.text(i)
+  end
+  return out
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL ' || message
+  return 1

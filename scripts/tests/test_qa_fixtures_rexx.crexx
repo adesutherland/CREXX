@@ -1,0 +1,134 @@
+/* Check the sanitizer handoff with a separate, fixed inventory and
+ * independently generated digests. No installed compilers required. */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_fixtures
+
+record_check: procedure
+  arg cond = .int, label = .string, detail = .string, expose passes = .int, expose failures = .int
+  if cond = 1 then do
+    passes = passes + 1
+    say 'PASS:' label
+    return
+  end
+  failures = failures + 1
+  call qa_common..write_stderr 'FAIL: ' || label || ' (' || detail || ')'
+  return
+
+git_cmd: procedure = .int
+  arg repo_dir = .string, a1 = .string, a2 = .string, a3 = .string, a4 = .string
+  g = .string[]
+  g[1] = '-C'; g[2] = repo_dir; g[3] = a1
+  if a2 \== '' then g[4] = a2
+  if a3 \== '' then g[5] = a3
+  if a4 \== '' then g[6] = a4
+  o = ''; e = ''
+  return qa_common..run_tool_capture('git', g, o, e)
+
+init_synthetic_repo: procedure = .int
+  arg repo_dir = .string
+  if qa_common..mkdir_p(qa_common..join_path(repo_dir, 'cmake')) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(repo_dir, 'VERSION'), 'test') <> 0 then return 1
+
+  if git_cmd(repo_dir, 'init', '-q', '', '') <> 0 then return 1
+  if git_cmd(repo_dir, 'config', 'user.email', 'qa@example.invalid', '') <> 0 then return 1
+  if git_cmd(repo_dir, 'config', 'user.name', 'QA Test', '') <> 0 then return 1
+  if git_cmd(repo_dir, 'add', '.', '', '') <> 0 then return 1
+  if git_cmd(repo_dir, 'commit', '-q', '-m', 'init') <> 0 then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  tmp_parent = strip(getenv('TMPDIR'))
+  if tmp_parent == '' then tmp_parent = strip(getenv('TEMP'))
+  if tmp_parent == '' then tmp_parent = '/tmp'
+  if qa_common..mkdir_p(tmp_parent) <> 0 then return 1
+  tmp_parent = qa_common..physical_dir_path(tmp_parent)
+  tmp_root = qa_common..join_path(tmp_parent, 'qafix-rexx-test-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(tmp_root) <> 0 then return 1
+  tmp_root = qa_common..physical_dir_path(tmp_root)
+
+  passes = 0
+  failures = 0
+  ignored_rm = 0
+  ignored_del = 0
+  err = ''
+
+  srepo = qa_common..join_path(tmp_root, 'synth-repo')
+  if init_synthetic_repo(srepo) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, tmp_root)
+    call qa_common..write_stderr 'Failed initializing synthetic repo'
+    return 1
+  end
+  srepo = qa_common..physical_dir_path(srepo)
+  donor = qa_common..join_path(tmp_root, 'debug')
+  bundle = qa_common..join_path(tmp_root, 'portable')
+  staged = qa_common..join_path(tmp_root, 'vm-inputs')
+  ignored = qa_common..mkdir_p(qa_common..join_path(donor, 'CMakeFiles'))
+  cfg = '{"CMAKE_GENERATOR":"Ninja","CMAKE_BUILD_TYPE":"Debug","CMAKE_HOME_DIRECTORY":' || ,
+        qa_plan..json_quote_ecma(srepo) || ',"CMAKE_BINARY_DIR":' || qa_plan..json_quote_ecma(qa_common..physical_dir_path(donor)) || '}'
+  ignored = qa_common..write_text_file(qa_common..join_path(donor, 'qa-fixture-config.json'), cfg)
+  wanted = 'bin/library.rxbin bin/rxcexits.rxbin interpreter/test_rxvml_spans.rxbin interpreter/test_context_output.rxbin' || ,
+    ' interpreter/test_initializer_lineage.rxbin interpreter/test_persistent_worker_executor.rxbin' || ,
+    ' interpreter/test_reentrancy.rxbin interpreter/test_initializer_dependency.rxbin interpreter/test_initializer_root.rxbin' || ,
+    ' interpreter/test_initializer_late.rxbin interpreter/test_initializer_failure.rxbin interpreter/test_initializers_linked.rxbin' || ,
+    ' interpreter/test_initializer_cycle_a.rxbin interpreter/test_initializer_cycle_b.rxbin' || ,
+    ' interpreter/test_program_generation_control.rxbin interpreter/test_program_generation_late.rxbin' || ,
+    ' interpreter/tests_signal_delivery-linked.rxbin interpreter/tests_return_retirement.rxbin' || ,
+    ' tests/rxpa/parse_cursor_core.rxas tests/rxpa/parse_cursor_core.rxbin' || ,
+    ' langtools/tests/sustained-vm/values.rxas langtools/tests/sustained-vm/values.rxbin langtools/tests/sustained-vm/values-linked.rxbin' || ,
+    ' langtools/tests/sustained-vm/providers.rxas langtools/tests/sustained-vm/providers.rxbin langtools/tests/sustained-vm/providers-linked.rxbin' || ,
+    ' qa-fixture-validator/sanitizer_fixture_integrity.rxbin qa-fixture-validator/qa_common.rxbin' || ,
+    ' qa-fixture-validator/qa_plan.rxbin qa-fixture-validator/qa_fixtures.rxbin'
+  raw = '{"files":{'
+  i = .int; rel = ''; dest = ''
+  do i = 1 to words(wanted)
+    rel = word(wanted, i)
+    dest = qa_common..join_path(bundle, rel)
+    ignored = qa_common..mkdir_p(qa_common..dir_name(dest))
+    ignored = qa_common..write_text_file(dest, rel)
+    if i > 1 then raw = raw || ','
+    raw = raw || '"' || rel || '":"' || rxhash..sha256hex(rel as .binary) || '"'
+  end
+  raw = raw || '}}'
+  manifest = qa_common..join_path(bundle, 'portable-manifest.json')
+  ignored = qa_common..write_text_file(manifest, raw)
+  key = rxhash..sha256hex(raw as .binary)
+  ignored = qa_common..write_text_file(qa_common..join_path(donor, 'CMakeFiles/portable-manifest.sha256'), key || '0a'x)
+  bad = qa_common..join_path(tmp_root, 'invalid')
+  ignored = qa_common..write_text_file(manifest, '{}')
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, bad, err)
+  call record_check rc <> 0 & rxfs..pathkind(bad) = 0, 'reject-unadmitted-manifest', err, passes, failures
+  ignored = qa_common..write_text_file(manifest, raw)
+  ignored = qa_common..write_text_file(dest, 'changed')
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, bad, err)
+  call record_check rc <> 0 & rxfs..pathkind(bad) = 0, 'reject-tampered-validator', err, passes, failures
+  ignored = qa_common..write_text_file(dest, rel)
+  rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, staged, err)
+  call record_check rc = 0, 'stage-admitted-inputs', err, passes, failures
+  if rc = 0 then do
+    doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(staged, 'qa-fixtures.json')))
+    call record_check doc.get('fixture_package') == key & doc.node_count(doc.find('artifacts')) = 30, ,
+                      'sealed-inventory', err, passes, failures
+    do i = 1 to words(wanted)
+      rel = word(wanted, i)
+      call record_check qa_common..read_text_file(qa_common..join_path(staged, rel)) == rel, 'payload-' || rel, err, passes, failures
+    end
+    rc = qa_fixtures..stage_portable_vm(srepo, donor, bundle, staged, err)
+    call record_check rc <> 0, 'refuse-overwrite', err, passes, failures
+  end
+
+  rm_rc = qa_common..remove_tree_verified(tmp_parent, tmp_root)
+  call record_check rm_rc = 0 & rxfs..pathkind(tmp_root) = 0, 'cleanup-removes-test-workspace', 'rm_rc=' || rm_rc, passes, failures
+
+  if failures > 0 then do
+    call qa_common..write_stderr 'QA_FIXTURES_REXX_TEST|FAIL|passes=' || passes || '|failures=' || failures
+    return 1
+  end
+  say 'QA_FIXTURES_REXX_TEST|PASS|' || passes
+  return 0

@@ -1,11 +1,33 @@
 # Pinned upstream Unicode and legacy mapping inputs are retained byte-for-byte.
 # Force LF on every platform because their published checksums cover exact bytes.
-lib/rxfnsg/unicode/data/**/*.txt text eol=lf -whitespace
+lib/rxfnsb/unicode/data/**/*.txt text eol=lf -whitespace
 
 # The pinned official SQLite amalgamation is also retained byte-for-byte.
 lib/plugins/sqlite/vendor/sqlite3.c text eol=lf -whitespace
 lib/plugins/sqlite/vendor/sqlite3.h text eol=lf -whitespace
 
-# Retained QA evidence has byte-level SHA256SUMS, including Windows CRLF logs.
-docs/qa/native-inference-ci/local/** -text -whitespace
-docs/qa/native-inference-ci/remote/** -text -whitespace
+# SOURCELINE must exercise literal CRLF input, including after checkout.
+compiler/tests/rexx_src/levelc_bif_sourceline_crlf.rexx -text -whitespace
+
+# crexx-contract emits LF bytes. Keep parity fixtures identical on Windows.
+contract/tests/**/*.rxcontract.json text eol=lf
+
+# The RXAS catalogue and RXBIN/provider ABI fingerprints cover exact bytes.
+binutils/include/rxops.h text eol=lf
+binutils/include/rxopeffects.h text eol=lf
+binutils/include/rxopsignals.h text eol=lf
+binutils/include/rxdefs.h text eol=lf
+binutils/include/rxflags.h text eol=lf
+binutils/rxopmeta.c text eol=lf
+binutils/include/opdata.c text eol=lf
+binutils/include/rxas_local_rules.h text eol=lf
+binutils/include/rxas_queue_kind.h text eol=lf
+interpreter/rxvmentry.h text eol=lf
+interpreter/rxsignal.h text eol=lf
+interpreter/rxvalue.h text eol=lf
+binutils/include/rxbin.h text eol=lf
+rxpa/rxpa.h text eol=lf
+rxpa/crexxpa.h text eol=lf
+rxpa/contract.h text eol=lf
+
+*.crexx linguist-language=REXX

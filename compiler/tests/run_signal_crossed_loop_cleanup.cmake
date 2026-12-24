@@ -17,7 +17,7 @@ if(NOT image MATCHES "signalhandler[0-9]+:[\n\r]+[ \t]+sigpop[^\n\r]*[\n\r]+[ \t
     message(FATAL_ERROR
             "SIGNAL handler did not restore a descendant linked register on entry:\n${image}")
 endif()
-if(NOT image MATCHES "signalhandler[0-9]+:([^\n]*[\n\r]+)*[ \t]+endlife r[0-9]+")
+if(NOT image MATCHES "signalhandler[0-9]+:([^\n]*[\n\r]+)*[ \t]+refexpire r[0-9]+")
     message(FATAL_ERROR
             "SIGNAL handler did not end descendant reference lifetimes on entry:\n${image}")
 endif()

@@ -1,0 +1,1281 @@
+/* cREXX License (MIT). Structured effect premises and checked proof results. */
+options levelb
+namespace llireffects expose summary model proof formalborrows switchplan
+import rxfnsb
+import lllimits
+import llir
+import llirgraph
+
+boot: initialiser expose serial
+  serial = 0
+  return
+nextidentity: procedure = .int expose serial
+  if serial = 9223372036854775807 then assembler signal "ERROR","LL_IR_EFFECT: identities exhausted"
+  serial = serial + 1
+  return serial
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+
+/** Version 1 trusted semantic premises, with separate state, observation,
+ * lifetime, operand and result fields. Domains are opaque exact names; '*' is
+ * the sole wildcard. Core storage uses reserved core.slot.ID domains and says
+ * nothing about a runtime pool binding. A sealed record cannot be modified.
+ * Inserting this record describes semantics; it does not prove an optimisation.
+ * @param inputs Exact operation operand count.
+ * @param results Exact operation result count.
+ * @param version Structured record version (currently 1).
+ */
+summary: class
+  _inputs = .int
+  _results = .int
+  _version = .int
+  _sealed = .int
+  _opaque = .int
+  _failure = .string
+  _transfer = .string
+  _resume = .string
+  _domains = .string[]
+  _kinds = .string[]
+  _operands = .string[]
+  _availability = .string[]
+  _error = .string
+  _bytes = .int
+  *: factory
+    arg inputs = .int, results = .int, version = 1
+    i = .int
+    _inputs = inputs; _results = results; _version = version; _sealed = 0; _opaque = 0; _error = ''; _bytes = 0
+    _failure = 'unknown'; _transfer = 'unknown'; _resume = 'unknown'
+    if version <> 1 | inputs < 0 | results < 0 | inputs > 1000000 | results > 1000000 then do
+      _error = 'LL_IR_EFFECT: unsupported version or invalid arity'; return
+    end
+    do i = 1 to inputs; _operands[i] = 'unknown'; end
+    do i = 1 to results; _availability[i] = 'unknown'; end
+    _bytes = (inputs + results) * 16 + 64
+    return
+  mutable: method = .int
+    if _sealed then call bad('LL_IR_EFFECT_FROZEN: summary is sealed')
+    return _error = ''
+  add: method = .void
+    arg kind = .string, domain = .string
+    i = .int
+    if mutable() = 0 then return
+    if domain == '' | (kind \== 'read' & kind \== 'write' & kind \== 'observe' & kind \== 'allocate' & kind \== 'release') then do; _error = 'LL_IR_EFFECT: invalid domain or kind'; return; end
+    do i = 1 to _domains[0]
+      if _kinds[i] = kind & _domains[i] = domain then return
+    end
+    bits = domain as .binary; amount = <blen>(bits) + 32
+    if _domains[0] >= 1000000 | amount > 67108864 - _bytes then do
+      _error = 'LL_RESOURCE_LIMIT: ir.effect.summary exhausted'; return
+    end
+    i = _domains[0] + 1; _domains[i] = domain; _kinds[i] = kind; _bytes = _bytes + amount
+    return
+  read: method = .void
+    arg domain = .string
+    call add('read',domain); return
+  write: method = .void
+    arg domain = .string
+    call add('write',domain); return
+  observe: method = .void
+    arg domain = .string
+    call add('observe',domain); return
+  allocate: method = .void
+    arg domain = .string
+    call add('allocate',domain); return
+  release: method = .void
+    arg domain = .string
+    call add('release',domain); return
+  operand: method = .void
+    arg i = .int, mode = .string
+    if mutable() = 0 then return
+    if i < 1 | i > _inputs | (mode \== 'value' & mode \== 'borrow' & mode \== 'escape' & mode \== 'unknown') then do
+      _error = 'LL_IR_EFFECT: invalid operand mode'; return
+    end
+    _operands[i] = mode
+    return
+  result: method = .void
+    arg i = .int, availability = .string
+    if mutable() = 0 then return
+    if i < 1 | i > _results | (availability \== 'normal' & availability \== 'conditional' & availability \== 'unknown') then do
+      _error = 'LL_IR_EFFECT: invalid result availability'; return
+    end
+    _availability[i] = availability
+    return
+  control: method = .void
+    arg failure = 'unknown', transfer = 'unknown', resume = 'unknown'
+    if mutable() = 0 then return
+    if (failure \== 'none' & failure \== 'possible' & failure \== 'unknown') | (transfer \== 'none' & transfer \== 'possible' & transfer \== 'unknown') | (resume \== 'none' & resume \== 'possible' & resume \== 'unknown') then do
+      _error = 'LL_IR_EFFECT: invalid control summary'; return
+    end
+    _failure = failure; _transfer = transfer; _resume = resume
+    return
+  opaque: method = .void
+    if mutable() then _opaque = 1
+    return
+  seal: method = .int
+    _sealed = 1
+    return _error = ''
+  sealed: method = .int
+    return _sealed & _error = ''
+  error: method = .string
+    return _error
+  version: method = .int
+    return _version
+  inputs: method = .int
+    return _inputs
+  results: method = .int
+    return _results
+  bytes: method = .int
+    return _bytes
+  count: method = .int
+    return _domains[0]
+  kind: method = .string
+    arg i = .int
+    if i < 1 | i > _domains[0] then call bad('LL_IR_EFFECT_ID: domain outside summary')
+    return _kinds[i]
+  domain: method = .string
+    arg i = .int
+    if i < 1 | i > _domains[0] then call bad('LL_IR_EFFECT_ID: domain outside summary')
+    return _domains[i]
+  has: method = .int
+    arg kind = .string, domain = .string
+    do i = 1 to _domains[0]
+      if _kinds[i] = kind & (_domains[i] = domain | _domains[i] = '*' | domain = '*') then return 1
+    end
+    return 0
+  operandmode: method = .string
+    arg i = .int
+    if i < 1 | i > _inputs then call bad('LL_IR_EFFECT_ID: operand outside summary')
+    return _operands[i]
+  availability: method = .string
+    arg i = .int
+    if i < 1 | i > _results then call bad('LL_IR_EFFECT_ID: result outside summary')
+    return _availability[i]
+  failure: method = .string
+    return _failure
+  transfer: method = .string
+    return _transfer
+  resume: method = .string
+    return _resume
+  isopaque: method = .int
+    return _opaque
+  complete: method = .int
+    i = .int
+    if _error <> '' | _sealed = 0 | _opaque then return 0
+    if _failure = 'unknown' | _transfer = 'unknown' | _resume = 'unknown' then return 0
+    do i = 1 to _inputs; if _operands[i] = 'unknown' then return 0; end
+    do i = 1 to _results; if _availability[i] = 'unknown' then return 0; end
+    return 1
+
+/** A sealed profile snapshots effect premises against exact graph/schema and
+ * model identities. Missing extensions are opaque, never inferred pure from a
+ * mnemonic. Core operations receive exact storage/control defaults. Failed
+ * construction publishes no usable model; another attempt is independent.
+ */
+model: class
+  _owner = reference .llir..module
+  _revision = .int
+  _schema = .int
+  _identity = .int
+  _profile = .string
+  _version = .int
+  _sealed = .int
+  _entries = .int
+  _bytes = .int
+  _entrylimit = .int
+  _bytelimit = .int
+  _error = .string
+  _records = .llireffects..summary[]
+  _present = .int[]
+  *: factory
+    arg owner = reference .llir..module, profile = .string, version = 1, entries = 1000000, bytes = 67108864
+    _owner = owner; _profile = profile; _version = version; _identity = nextidentity()
+    _sealed = 0; _entries = 0; _bytes = 0; _entrylimit = entries; _bytelimit = bytes; _error = ''
+    if version <> 1 | profile = '' | entries < 1 | bytes < 1 then do
+      _error = 'LL_IR_EFFECT: invalid model version, profile or budgets'; return
+    end
+    if <refvalid>(owner) = 0 then do; _error = 'LL_IR_EFFECT_OWNER: module expired'; return; end
+    graph = dereference owner; _revision = graph.identity(); _error = graph.error()
+    if _error <> '' then return
+    store = dereference graph.storage(); contract = dereference store.contract(); _schema = contract.identity()
+    /* Preflight the operation index before sparse insertion can resize it. */
+    if graph.operations() > entries | graph.operations() > bytes <idiv> 16 then do
+      _error = 'LL_RESOURCE_LIMIT: ir.effect.model index exhausted'; return
+    end
+    profilebits = profile as .binary
+    if <blen>(profilebits) > bytes - graph.operations() * 16 then do
+      _error = 'LL_RESOURCE_LIMIT: ir.effect.model profile exhausted'; return
+    end
+    _bytes = graph.operations() * 16 + <blen>(profilebits)
+    do op = 1 to graph.operations(); _present[op] = 0; end
+    return
+  ownerlive: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    graph = dereference _owner
+    return graph.identity() = _revision & graph.error() = ''
+  valid: method = .int
+    return _sealed & _error = '' & ownerlive()
+  matches: method = .int
+    arg owner = reference .llir..module
+    return valid() & (_owner <refsame> owner)
+  error: method = .string
+    if _error <> '' then return _error
+    if ownerlive() = 0 then return 'LL_IR_EFFECT_OWNER: model owner expired or replaced'
+    return ''
+  identity: method = .int
+    return _identity
+  schemaid: method = .int
+    return _schema
+  profile: method = .string
+    return _profile
+  version: method = .int
+    return _version
+  usedbytes: method = .int
+    return _bytes
+  entries: method = .int
+    return _entries
+  put: method = .void
+    arg op = .int, record = .llireffects..summary
+    if _sealed then call bad('LL_IR_EFFECT_FROZEN: model is sealed')
+    if error() <> '' then return
+    graph = dereference _owner
+    if op < 1 | op > graph.operations() then do; _error = 'LL_IR_EFFECT_ID: operation outside model'; return; end
+    store = dereference graph.storage()
+    if store.get(3,op,1) <= 16 then do
+      _error = 'LL_IR_EFFECT: core operation summaries are canonical'; return
+    end
+    operation = graph.operation(op)
+    if record.sealed() = 0 | record.version() <> _version | record.inputs() <> operation.inputs() | record.results() <> operation.results() then do
+      _error = 'LL_IR_EFFECT: unsealed, version or arity mismatch'; return
+    end
+    /* Single assignment makes profile construction deterministic and removes
+     * replacement accounting/partially overwritten premises. */
+    if _present[op] then do; _error = 'LL_IR_EFFECT: duplicate operation summary'; return; end
+    if _entries >= _entrylimit | record.bytes() > _bytelimit - _bytes then do
+      _error = 'LL_RESOURCE_LIMIT: ir.effect.model exhausted'; return
+    end
+    _records[op] = record; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
+    return
+  seal: method = .int
+    if _sealed then return valid()
+    if error() <> '' then do; _sealed = 1; return 0; end
+    graph = dereference _owner; store = dereference graph.storage(); i = .int
+    do op = 1 to graph.operations() while _error = ''
+      if _present[op] then iterate
+      operation = graph.operation(op); opcode = store.get(3,op,1)
+      record = .llireffects..summary(operation.inputs(),operation.results(),_version)
+      if opcode > 16 then call record.opaque()
+      else do
+        do i = 1 to operation.inputs(); call record.operand(i,'value'); end
+        do i = 1 to operation.results(); call record.result(i,'normal'); end
+        call record.control('none','none','none')
+        if opcode = 3 then call record.read('core.slot.' || store.get(3,op,12))
+        if opcode = 4 then call record.write('core.slot.' || store.get(3,op,12))
+        if opcode = 10 then do
+          call record.control('none','possible','possible'); call record.observe('*')
+        end
+      end
+      sealed = record.seal()
+      if sealed = 0 then do; _error = record.error(); leave; end
+      /* Only this canonical construction can insert a core record. There is
+       * no public insertion helper accepting a caller-supplied core premise. */
+      if _entries >= _entrylimit | record.bytes() > _bytelimit - _bytes then do
+        _error = 'LL_RESOURCE_LIMIT: ir.effect.model exhausted'; leave
+      end
+      _records[op] = record; _present[op] = 1; _entries = _entries + 1; _bytes = _bytes + record.bytes()
+    end
+    _sealed = 1
+    return valid()
+  require: method = .void
+    if valid() = 0 then call bad('LL_IR_EFFECT_OWNER: model unavailable, expired or replaced: ' || error())
+    return
+  at: method = .llireffects..summary
+    arg op = .int
+    call require(); graph = dereference _owner
+    if op < 1 | op > graph.operations() then call bad('LL_IR_EFFECT_ID: operation outside model')
+    return _records[op]
+  atref: method = reference .llireffects..summary
+    arg op = .int
+    call require(); graph = dereference _owner
+    if op < 1 | op > graph.operations() then call bad('LL_IR_EFFECT_ID: operation outside model')
+    return reference _records[op]
+  known: method = .int
+    arg op = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.complete()
+  reads: method = .int
+    arg op = .int, domain = .string
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('read',domain)
+  writes: method = .int
+    arg op = .int, domain = .string
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('write',domain)
+  observes: method = .int
+    arg op = .int, domain = .string
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('observe',domain)
+  allocates: method = .int
+    arg op = .int, domain = .string
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('allocate',domain)
+  releases: method = .int
+    arg op = .int, domain = .string
+    rec_ref = atref(op); record = dereference rec_ref; return record.isopaque() | record.has('release',domain)
+  operand: method = .string
+    arg op = .int, i = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.operandmode(i)
+  availability: method = .string
+    arg op = .int, i = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.availability(i)
+  failure: method = .string
+    arg op = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.failure()
+  transfer: method = .string
+    arg op = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.transfer()
+  resume: method = .string
+    arg op = .int
+    rec_ref = atref(op); record = dereference rec_ref; return record.resume()
+
+/** Checked conclusions have no arbitrary result setter. The public constructor
+ * executes the selected bounded rule against exact live index/model owners.
+ * Rules deliberately refuse unknown premises. 'preserves' admits only an
+ * ordered interval in one acyclic block; it proves no cross-block/all-path claim.
+ * 'available' checks an actual producer/result input and normal availability.
+ * 'cells' compares static core slots within one function invocation only.
+ */
+proof: class
+  _index = reference .llirgraph..index
+  _effects = reference .llireffects..model
+  _indexid = .int
+  _modelid = .int
+  _schema = .int
+  _profile = .string
+  _status = .string
+  _reason = .string
+  _rule = .string
+  _generator = .int
+  _candidate = .int
+  _domain = .string
+  _result = .int
+  _work = .int
+  *: factory
+    arg index = reference .llirgraph..index, effects = reference .llireffects..model, rule = .string, generator = .int, candidate = .int, domain = '', result = 0, work = 1000000
+    i = .int; amount = .int
+    _index = index; _effects = effects; _rule = rule; _generator = generator; _candidate = candidate; _domain = domain; _result = result
+    _status = 'invalid'; _reason = 'owner.unavailable'; _work = 0
+    if <refvalid>(index) = 0 | <refvalid>(effects) = 0 then return
+    graph = dereference index; model = dereference effects
+    if graph.valid() = 0 | model.valid() = 0 then return
+    if model.matches(graph.owner()) = 0 | graph.schemaid() <> model.schemaid() then do; _reason = 'owner.foreign'; return; end
+    _indexid = graph.identity(); _modelid = model.identity(); _schema = model.schemaid(); _profile = model.profile()
+    if work < 1 then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+    _status = 'unknown'
+    if rule = 'cells' then do
+      if generator < 1 | generator > graph.slots() | candidate < 1 | candidate > graph.slots() then do; _status = 'invalid'; _reason = 'slot.outside'; return; end
+      if graph.slotfunction(generator) <> graph.slotfunction(candidate) then do; _reason = 'invocation.unknown'; return; end
+      _work = 1; _status = 'proved'; _reason = 'core.cells.disjoint'
+      if generator = candidate then _reason = 'core.cells.identical'
+      return
+    end
+    if generator < 1 | generator > graph.operations() | candidate < 1 | candidate > graph.operations() then do; _status = 'invalid'; _reason = 'operation.outside'; return; end
+    gb = graph.opblock(generator); cb = graph.opblock(candidate); _work = 1
+    if rule = 'available' then do
+      if result < 1 then do; _status = 'invalid'; _reason = 'result.outside'; return; end
+      owner = dereference graph.owner(); operation = owner.operation(generator)
+      if result > operation.results() then do; _status = 'invalid'; _reason = 'result.outside'; return; end
+      rec_ref = model.atref(generator); record = dereference rec_ref
+      amount = record.inputs() * 2 + record.results() * 2 + record.count() + 4
+      if amount > work - _work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+      _work = _work + amount
+      if record.complete() = 0 then do; _reason = 'effect.unknown'; return; end
+      if record.availability(result) <> 'normal' then do; _reason = 'result.unavailable'; return; end
+      if record.failure() <> 'none' | record.transfer() <> 'none' | record.resume() <> 'none' then do; _reason = 'completion.edge.unknown'; return; end
+      do i = 1 to record.inputs()
+        if record.operandmode(i) <> 'value' then do; _reason = 'borrow.or.escape.unknown'; return; end
+      end
+      if graph.pinnedfunction(graph.blockfunction(gb)) then do; _reason = 'control.or.lifetime.incomplete'; return; end
+      if gb <> cb then do
+        if graph.dominates(gb,cb) = 0 then do; _reason = 'not.dominated'; return; end
+      end
+      else if graph.opposition(generator) >= graph.opposition(candidate) then do; _reason = 'not.ordered'; return; end
+      value = operation.result(result); use = owner.operation(candidate); found = 0
+      do i = 1 to use.inputs()
+        if _work >= work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+        _work = _work + 1; input = use.input(i)
+        if input.id() = value.id() then found = 1
+      end
+      if found = 0 then do; _reason = 'result.not.input'; return; end
+      _status = 'proved'; _reason = 'result.normal.and.ordered'; return
+    end
+    if rule <> 'preserves' then do; _status = 'invalid'; _reason = 'rule.unknown'; return; end
+    if domain = '' then do; _status = 'invalid'; _reason = 'domain.empty'; return; end
+    if gb <> cb then do; _reason = 'cross.block.unsupported'; return; end
+    if graph.opposition(generator) >= graph.opposition(candidate) then do; _reason = 'not.ordered'; return; end
+    if graph.pinnedfunction(graph.blockfunction(gb)) then do; _reason = 'control.or.lifetime.incomplete'; return; end
+    loops = graph.loops(work - _work)
+    if loops.status() <> 'ok' then do
+      _status = loops.status(); _reason = loops.message(); return
+    end
+    _work = _work + loops.usedwork()
+    component = loops.component(gb)
+    if component = 0 then do; _reason = 'unreachable'; return; end
+    if loops.cyclic(component) then do; _reason = 'cyclic.block.unsupported'; return; end
+    op = graph.nextop(generator)
+    do while op <> candidate & op > 0
+      if _work >= work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+      _work = _work + 1; rec2_ref = model.atref(op); record2 = dereference rec2_ref
+      amount = record2.count() * 4 + record2.inputs() * 2 + record2.results() + 4
+      if amount > work - _work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+      _work = _work + amount
+      /* Unknown and lifetime effects refuse the proof even if a domain spelling
+       * appears unrelated. Without an alias contract that relation is unknown. */
+      if record2.complete() = 0 then do; _reason = 'effect.unknown'; return; end
+      if record2.failure() <> 'none' | record2.transfer() <> 'none' | record2.resume() <> 'none' then do; _reason = 'control.changed'; return; end
+      if record2.has('write',domain) | record2.has('observe',domain) | record2.has('allocate',domain) | record2.has('release',domain) then do; _reason = 'state.or.observation.changed'; return; end
+      do i = 1 to record2.inputs()
+        if _work >= work then do; _status = 'limit'; _reason = 'work.exhausted'; return; end
+        _work = _work + 1
+        if record2.operandmode(i) <> 'value' then do; _reason = 'borrow.or.escape.unknown'; return; end
+      end
+      op = graph.nextop(op)
+    end
+    if op <> candidate then do; _status = 'invalid'; _reason = 'interval.invalid'; return; end
+    _status = 'proved'; _reason = 'state.preserved.in.acyclic.interval'
+    return
+  valid: method = .int
+    if _status <> 'proved' then return 0
+    if <refvalid>(_index) = 0 | <refvalid>(_effects) = 0 then return 0
+    graph = dereference _index; model = dereference _effects
+    return graph.valid() & model.valid() & graph.identity() = _indexid & model.identity() = _modelid & model.schemaid() = _schema & model.profile() = _profile
+  matches: method = .int
+    arg index = reference .llirgraph..index, effects = reference .llireffects..model
+    return valid() & (_index <refsame> index) & (_effects <refsame> effects)
+  status: method = .string
+    if _status = 'proved' & valid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    if _status = 'proved' & valid() = 0 then return 'owner.expired.or.replaced'
+    return _reason
+  rule: method = .string
+    return _rule
+  generator: method = .int
+    return _generator
+  candidate: method = .int
+    return _candidate
+  domain: method = .string
+    return _domain
+  result: method = .int
+    return _result
+  usedwork: method = .int
+    return _work
+
+/** Certified read-only non-escaping by-value formal parameter borrows.
+ * Certifies (fnid, ordinal) -> slotid (0 when not borrowable) when:
+ * 1. Defined function (entry > 0), 1 <= ordinal <= formals, optional(ordinal) = 0.
+ * 2. slot has exactly 1 write (in entry, storing core.argument(ordinal)) and >= 1
+ *    read, with every read in entry ordered strictly after that write.
+ * 3. Zero pinned/%s uses and zero write/observe/allocate/release effects on
+ *    'core.slot.' || slot.
+ * 4. Caller-alias safety: no core.load(slot) is reachable after an operation in
+ *    fn that mutates an expose formal, writes external/global storage, or
+ *    executes a call when globals > 0 or fn has any expose formal.
+ */
+formalborrows: class
+  _owner = reference .llir..module
+  _index = reference .llirgraph..index
+  _effects = reference .llireffects..model
+  _haseffects = .int
+  _globals = .int
+  _haspinned = .int
+  _pinnedin = .int[]
+  _hasexpose = .int
+  _exposein = .int[]
+  _revision = .int
+  _indexid = .int
+  _modelid = .int
+  _schema = .int
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _functions = .int
+  _slots = .int
+  _fnbase = .int[]
+  _fnformals = .int[]
+  _fncount = .int[]
+  _formalslot = .int[]
+  _slotordinal = .int[]
+  *: factory
+    arg owner = reference .llir..module, index = reference .llirgraph..index, ?effects = reference .llireffects..model, globals = 0, ?pinnedslots = .int[], ?exposeslots = .int[], work = 1000000, bytes = 67108864
+    _owner = owner; _index = index; _haseffects = 0; _globals = globals
+    _haspinned = 0; _hasexpose = 0
+    if ?effects then do; _effects = effects; _haseffects = 1; end
+    if ?pinnedslots then do; _pinnedin = pinnedslots; _haspinned = 1; end
+    if ?exposeslots then do; _exposein = exposeslots; _hasexpose = 1; end
+    _status = 'building'; _message = ''; _work = 0; _bytes = 0
+    _worklimit = work; _bytelimit = bytes
+    return
+  run: method = .void
+    if _status \== 'building' then return
+    work = _worklimit; bytes = _bytelimit; globals = _globals
+    owner = _owner; index = _index
+    f = .int; i = .int; j = .int; s = .int; r = .int; op = .int; b = .int; k = .int
+    opcode = .int; totalformals = .int; base = .int; entry = .int; wop = .int
+    argval = .int; argop = .int; ord = .int; frow = .int; rop = .int; rb = .int
+    rpos = .int; wpos = .int; eord = .int; ws = .int; ds = .int; oi = .int
+    inval = .int; defop = .int; ob = .int; opos = .int; head = .int; tail = .int
+    u = .int; succ = .int; ishazard = .int; anyhazard = .int; hasprotect = .int
+    fnopaque = .int; ok = .int; state = .string; dk = .string; dd = .string
+    stail = .string; omode = .string
+    slotpinned = .int[]; slotexpose = .int[]; slotbad = .int[]
+    fnexpose = .int[]; fnexposeord = .int[]; ordbad = .int[]
+    firsthazard = .int[]; hazardin = .int[]; bfsqueue = .int[]
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.formalborrows budgets must be positive'); return
+    end
+    if globals < 0 then do
+      call reject('invalid','LL_IR_EFFECT: negative global count'); return
+    end
+    if <refvalid>(owner) = 0 | <refvalid>(index) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index expired'); return
+    end
+    graph = dereference owner; idx = dereference index
+    if graph.error() \== '' | idx.valid() = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index unavailable'); return
+    end
+    if idx.matches(owner) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: index belongs to foreign module'); return
+    end
+    if _haseffects then do
+      if <refvalid>(_effects) = 0 then do
+        call reject('invalid','LL_IR_EFFECT_OWNER: effects model expired'); return
+      end
+      eff = dereference _effects
+      if eff.valid() = 0 | eff.matches(owner) = 0 | eff.schemaid() <> idx.schemaid() then do
+        call reject('invalid','LL_IR_EFFECT_OWNER: effects model foreign or unsealed'); return
+      end
+      _modelid = eff.identity()
+    end
+    _revision = graph.identity(); _indexid = idx.identity(); _schema = idx.schemaid()
+    store = dereference graph.storage(); contract = dereference store.contract()
+    schema = dereference contract.data()
+    _functions = idx.functions(); _slots = idx.slots()
+    totalformals = store.count(12)
+    if reserve(_functions,32) = 0 then return
+    if reserve(_slots,40) = 0 then return
+    if reserve(totalformals,24) = 0 then return
+    if reserve(idx.blocks(),24) = 0 then return
+    if spend(_functions + _slots + totalformals + 1) = 0 then return
+    base = 0
+    do f = 1 to _functions
+      _fnbase[f] = base; _fnformals[f] = store.get(1,f,5); _fncount[f] = 0
+      fnexpose[f] = 0
+      base = base + _fnformals[f]
+    end
+    do i = 1 to totalformals
+      _formalslot[i] = 0; fnexposeord[i] = 0; ordbad[i] = 0
+    end
+    do s = 1 to _slots
+      _slotordinal[s] = 0; slotpinned[s] = 0; slotexpose[s] = 0; slotbad[s] = 0
+      f = idx.slotfunction(s)
+      if _haspinned then do
+        if s <= _pinnedin[0] then if _pinnedin[s] <> 0 then slotpinned[s] = 1
+      end
+      if _hasexpose then do
+        if s <= _exposein[0] then if _exposein[s] > 0 then do
+          eord = _exposein[s]
+          slotexpose[s] = eord; fnexpose[f] = 1
+          if eord >= 1 & eord <= _fnformals[f] then fnexposeord[_fnbase[f] + eord] = 1
+        end
+      end
+    end
+    do i = 1 to idx.blocks()
+      firsthazard[i] = 0; hazardin[i] = 0
+    end
+    do f = 1 to _functions
+      if spend(1) = 0 then return
+      entry = idx.functionentry(f)
+      if entry <= 0 | _fnformals[f] <= 0 then iterate
+      anyhazard = 0; hasprotect = 0; fnopaque = 0
+      do i = 1 to idx.functionoperations(f)
+        if spend(1) = 0 then return
+        op = idx.functionoperation(f,i); opcode = idx.opcode(op)
+        ishazard = 0
+        if opcode = 10 then hasprotect = 1
+        else if opcode = 4 then do
+          ws = idx.opslot(op)
+          if ws > 0 then if slotexpose[ws] > 0 then ishazard = 1
+        end
+        else if opcode > 16 then do
+          state = schema.effectvalue(opcode - 16,1)
+          if _haseffects then do
+            eff2 = dereference _effects
+            rec_ref = eff2.atref(op); rec = dereference rec_ref
+            if rec.isopaque() then fnopaque = 1
+            else do
+              if spend(rec.count() + rec.inputs()) = 0 then return
+              do j = 1 to rec.count()
+                dk = rec.kind(j); dd = rec.domain(j)
+                if dk == 'read' then iterate
+                if dd == '*' then fnopaque = 1
+                else if left(dd,10) == 'core.slot.' then do
+                  stail = substr(dd,11)
+                  if datatype(stail,'W') then do
+                    ds = stail as .int
+                    if ds >= 1 & ds <= _slots then do
+                      slotbad[ds] = 1
+                      if slotexpose[ds] > 0 then ishazard = 1
+                    end
+                  end
+                end
+                else if dk == 'write' then do
+                  if dd == 'call' then do
+                    if globals > 0 | fnexpose[f] then ishazard = 1
+                  end
+                  else ishazard = 1
+                end
+              end
+              do oi = 1 to rec.inputs()
+                omode = rec.operandmode(oi)
+                if omode == 'escape' | omode == 'unknown' then do
+                  inval = store.operand(op,oi); defop = idx.definition(inval)
+                  if idx.opcode(defop) = 3 then slotbad[idx.opslot(defop)] = 1
+                  else if idx.opcode(defop) = 2 then do
+                    eord = store.get(3,defop,12)
+                    if eord >= 1 & eord <= _fnformals[f] then ordbad[_fnbase[f] + eord] = 1
+                  end
+                end
+              end
+              if state == 'call' & (globals > 0 | fnexpose[f]) then ishazard = 1
+            end
+          end
+          else do
+            if state == 'storage' then ishazard = 1
+            else if state == 'call' then do
+              if globals > 0 | fnexpose[f] then ishazard = 1
+            end
+            else if state \== 'none' then fnopaque = 1
+          end
+        end
+        if ishazard then do
+          anyhazard = 1; ob = idx.opblock(op); opos = idx.opposition(op)
+          if firsthazard[ob] = 0 | opos < firsthazard[ob] then firsthazard[ob] = opos
+        end
+      end
+      if fnopaque then iterate
+      if anyhazard then do
+        head = 1; tail = 0
+        do i = 1 to idx.functionblocks(f)
+          if spend(1) = 0 then return
+          b = idx.functionblock(f,i)
+          if firsthazard[b] > 0 then do
+            do k = 1 to idx.successors(b)
+              if spend(1) = 0 then return
+              succ = idx.successor(b,k)
+              if hazardin[succ] = 0 then do
+                hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+              end
+            end
+          end
+        end
+        if hasprotect then do
+          do i = 1 to idx.functionoperations(f)
+            if spend(1) = 0 then return
+            op = idx.functionoperation(f,i)
+            if idx.opcode(op) = 10 then do
+              succ = store.successor(op,2)
+              if hazardin[succ] = 0 then do
+                hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+              end
+            end
+          end
+        end
+        do while head <= tail
+          if spend(1) = 0 then return
+          u = bfsqueue[head]; head = head + 1
+          do k = 1 to idx.successors(u)
+            if spend(1) = 0 then return
+            succ = idx.successor(u,k)
+            if hazardin[succ] = 0 then do
+              hazardin[succ] = 1; tail = tail + 1; bfsqueue[tail] = succ
+            end
+          end
+        end
+      end
+      do i = 1 to idx.functionslots(f)
+        if spend(1) = 0 then return
+        s = idx.functionslot(f,i)
+        if slotpinned[s] | slotexpose[s] > 0 | slotbad[s] then iterate
+        if idx.slotwrites(s) <> 1 | idx.slotreads(s) < 1 then iterate
+        wop = idx.slotwrite(s,1)
+        if idx.opcode(wop) <> 4 | idx.opblock(wop) <> entry then iterate
+        argval = store.operand(wop,1); argop = idx.definition(argval)
+        if idx.opcode(argop) <> 2 | idx.opblock(argop) <> entry then iterate
+        ord = store.get(3,argop,12)
+        if ord < 1 | ord > _fnformals[f] then iterate
+        frow = store.get(1,f,4) + ord - 1
+        if store.get(12,frow,3) <> 0 then iterate
+        if fnexposeord[_fnbase[f] + ord] | ordbad[_fnbase[f] + ord] then iterate
+        if _formalslot[_fnbase[f] + ord] <> 0 then do
+          /* Ambiguous duplicate entry copy of same formal; disqualify both. */
+          ds = _formalslot[_fnbase[f] + ord]
+          if ds > 0 then do
+            _slotordinal[ds] = 0; _fncount[f] = _fncount[f] - 1
+          end
+          _formalslot[_fnbase[f] + ord] = -1
+          iterate
+        end
+        wpos = idx.opposition(wop); ok = 1
+        if anyhazard & firsthazard[entry] > 0 then do
+          do r = 1 to idx.uses(argval)
+            if spend(1) = 0 then return
+            rop = idx.use(argval,r)
+            if rop <> wop & idx.opposition(rop) > firsthazard[entry] then do; ok = 0; leave; end
+          end
+        end
+        do r = 1 to idx.slotreads(s) while ok
+          if spend(1) = 0 then return
+          rop = idx.slotread(s,r); rb = idx.opblock(rop); rpos = idx.opposition(rop)
+          if idx.opcode(rop) <> 3 | idx.reachable(rb) = 0 then do; ok = 0; leave; end
+          if rb = entry & rpos <= wpos then do; ok = 0; leave; end
+          if anyhazard then do
+            if hazardin[rb] | (firsthazard[rb] > 0 & rpos > firsthazard[rb]) then do
+              ok = 0; leave
+            end
+          end
+        end
+        if ok then do
+          _formalslot[_fnbase[f] + ord] = s
+          _slotordinal[s] = ord
+          _fncount[f] = _fncount[f] + 1
+        end
+      end
+    end
+    do i = 1 to totalformals
+      if _formalslot[i] < 0 then _formalslot[i] = 0
+    end
+    _status = 'ok'
+    return
+  reject: method = .void
+    arg status = .string, message = .string
+    if _status == 'building' then do; _status = status; _message = message; end
+    return
+  spend: method = .int
+    arg amount = .int
+    if _status \== 'building' then return 0
+    if \lllimits..admit('ir.effects.formalborrows.work',_worklimit,_work,amount) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.formalborrows.work exhausted'); return 0
+    end
+    _work = _work + amount
+    return 1
+  reserve: method = .int
+    arg count = .int, width = .int
+    if _status \== 'building' then return 0
+    if width = 0 | count = 0 then return 1
+    if \lllimits..admit('ir.effects.formalborrows.bytes',_bytelimit,_bytes,count,width) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.formalborrows.bytes exhausted'); return 0
+    end
+    _bytes = _bytes + count * width
+    return 1
+  valid: method = .int
+    call run()
+    if _status \== 'ok' then return 0
+    if <refvalid>(_owner) = 0 | <refvalid>(_index) = 0 then return 0
+    graph = dereference _owner; idx = dereference _index
+    if graph.error() \== '' | graph.identity() <> _revision then return 0
+    if idx.valid() = 0 | idx.identity() <> _indexid | idx.schemaid() <> _schema then return 0
+    if _haseffects then do
+      if <refvalid>(_effects) = 0 then return 0
+      eff = dereference _effects
+      if eff.valid() = 0 | eff.identity() <> _modelid | eff.schemaid() <> _schema then return 0
+    end
+    return 1
+  require: method = .void
+    if valid() = 0 then call bad('LL_IR_EFFECT_OWNER: formalborrows unavailable, expired or replaced: ' || _message)
+    return
+  status: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'LL_IR_EFFECT_OWNER: formalborrows owner expired or replaced'
+    return _message
+  usedwork: method = .int
+    call run(); return _work
+  usedbytes: method = .int
+    call run(); return _bytes
+  count: method = .int
+    arg fn = .int
+    call require()
+    if fn < 1 | fn > _functions then call bad('LL_IR_EFFECT_ID: function outside formalborrows')
+    return _fncount[fn]
+  slot: method = .int
+    arg fn = .int, ordinal = .int
+    call require()
+    if fn < 1 | fn > _functions then call bad('LL_IR_EFFECT_ID: function outside formalborrows')
+    if ordinal < 1 | ordinal > _fnformals[fn] then return 0
+    return _formalslot[_fnbase[fn] + ordinal]
+  ordinal: method = .int
+    arg fn = .int, slotid = .int
+    call require()
+    if fn < 1 | fn > _functions | slotid < 1 | slotid > _slots then return 0
+    idx = dereference _index
+    if idx.slotfunction(slotid) <> fn then return 0
+    return _slotordinal[slotid]
+
+/** Maximal constant-equality branch ladder planner for .jtable lowering.
+ * Recognizes maximal chains b_1 -> b_2 -> ... -> b_m (yes_k <> no_k) testing
+ * the same unmutated selector slot/value against int64 (int_eq_op) or exact
+ * UTF-8 string (str_strict_eq_op) constants, optionally via truth_op, where
+ * each interior b_k (k >= 2) is a single-predecessor pure test block.
+ * Deduplicates canonical keys in first-arm-wins order and accepts iff distinct
+ * case count >= min_cases.
+ */
+switchplan: class
+  _owner = reference .llir..module
+  _index = reference .llirgraph..index
+  _int_eq_op = .int
+  _str_strict_eq_op = .int
+  _truth_op = .int
+  _min_cases = .int
+  _revision = .int
+  _indexid = .int
+  _schema = .int
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _blocks = .int
+  _operations = .int
+  _switches = .int
+  _blockheader = .int[]
+  _collapsed = .int[]
+  _deadarm = .int[]
+  _deadop = .int[]
+  _swheader = .int[]
+  _swfn = .int[]
+  _swkind = .string[]
+  _swslot = .int[]
+  _swvalue = .int[]
+  _swdefault = .int[]
+  _swcasestart = .int[]
+  _swcasecount = .int[]
+  _casekeys = .string[]
+  _casetargets = .int[]
+  _targetstart = .int[]
+  _targetcount = .int[]
+  _targetsw = .int[]
+  _targetcase = .int[]
+  *: factory
+    arg owner = reference .llir..module, index = reference .llirgraph..index, int_eq_op = .int, str_strict_eq_op = .int, truth_op = 0, min_cases = 4, work = 1000000, bytes = 67108864
+    _owner = owner; _index = index
+    _int_eq_op = int_eq_op; _str_strict_eq_op = str_strict_eq_op
+    _truth_op = truth_op; _min_cases = min_cases
+    _status = 'building'; _message = ''; _work = 0; _bytes = 0; _switches = 0
+    _worklimit = work; _bytelimit = bytes
+    return
+  run: method = .void
+    if _status \== 'building' then return
+    work = _worklimit; bytes = _bytelimit
+    owner = _owner; index = _index
+    int_eq_op = _int_eq_op; str_strict_eq_op = _str_strict_eq_op
+    truth_op = _truth_op; min_cases = _min_cases
+    intop = .int; strop = .int; truthop = .int; ri = .int; b1 = .int; fn = .int
+    entry = .int; m = .int; j = .int; k = .int; bk = .int; op = .int; sw = .int
+    c = .int; totalcases = .int; start = .int; at = .int
+    k1 = .string; key1 = .string; hex1 = .string
+    selval1 = .int; cval1 = .int; cop1 = .int; cmpop1 = .int; top1 = .int; brop1 = .int
+    yes1 = .int; no1 = .int
+    kk = .string; keyk = .string; hexk = .string
+    selvalk = .int; cvalk = .int; copk = .int; cmpopk = .int; topk = .int; bropk = .int
+    yesk = .int; nok = .int; selopk = .int; selslot = .int; opcount = .int
+    anchor = .int; cmppos1 = .int; tailok = .int; opcode = .int; defaultb = .int
+    ok = .int; armb = .int
+    claimed = .int[]; visited = .int[]; inchain = .int[]
+    chainb = .int[]; chainyes = .int[]; chainno = .int[]
+    chainkey = .string[]; chainhex = .string[]
+    uniqkey = .string[]; uniqyes = .int[]
+    emptystr = .string[]; emptyint = .int[]
+    droppedarms = .int[]; droppedcnt = .int[]; winning = .int[]
+    seen = .stem; tc = .int[]
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.switchplan budgets must be positive'); return
+    end
+    if min_cases < 1 then do
+      call reject('invalid','LL_IR_EFFECT: switchplan min_cases must be positive'); return
+    end
+    if <refvalid>(owner) = 0 | <refvalid>(index) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index expired'); return
+    end
+    graph = dereference owner; idx = dereference index
+    if graph.error() \== '' | idx.valid() = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: module or index unavailable'); return
+    end
+    if idx.matches(owner) = 0 then do
+      call reject('invalid','LL_IR_EFFECT_OWNER: index belongs to foreign module'); return
+    end
+    _revision = graph.identity(); _indexid = idx.identity(); _schema = idx.schemaid()
+    store = dereference graph.storage(); contract = dereference store.contract()
+    schema = dereference contract.data()
+    _blocks = idx.blocks(); _operations = idx.operations()
+    if reserve(_blocks,64) = 0 then return
+    if reserve(_operations,8) = 0 then return
+    if spend(_blocks + _operations + 1) = 0 then return
+    do j = 1 to _blocks
+      _blockheader[j] = 0; _collapsed[j] = 0; _deadarm[j] = 0
+      _targetstart[j] = 1; _targetcount[j] = 0
+      claimed[j] = 0; visited[j] = 0; inchain[j] = 0
+      droppedcnt[j] = 0; winning[j] = 0
+    end
+    do j = 1 to _operations
+      _deadop[j] = 0
+    end
+    intop = 0; strop = 0; truthop = 0
+    if int_eq_op > 0 then intop = 16 + int_eq_op
+    if str_strict_eq_op > 0 then strop = 16 + str_strict_eq_op
+    if truth_op > 0 then truthop = 16 + truth_op
+    if intop = 0 & strop = 0 then do
+      _status = 'ok'; return
+    end
+    totalcases = 0
+    do ri = 1 to idx.rposize()
+      if spend(1) = 0 then return
+      b1 = idx.rpo(ri)
+      if claimed[b1] | visited[b1] then iterate
+      k1 = ''; key1 = ''; hex1 = ''
+      selval1 = 0; cval1 = 0; cop1 = 0; cmpop1 = 0; top1 = 0; brop1 = 0; yes1 = 0; no1 = 0
+      if \parsetest(store,idx,b1,intop,strop,truthop,k1,selval1,cval1,cop1,cmpop1,top1,brop1,yes1,no1,key1,hex1) then iterate
+      if _status \== 'building' then return
+      fn = idx.blockfunction(b1); entry = idx.functionentry(fn)
+      /* Determine selector slot from b_2 (or b_1 load when min_cases = 1). */
+      selslot = 0; m = 1
+      chainb[1] = b1; chainyes[1] = yes1; chainno[1] = no1
+      chainkey[1] = key1; chainhex[1] = hex1
+      inchain[b1] = 1
+      bk = no1
+      if bk <> b1 & bk <> entry & claimed[bk] = 0 & idx.predecessors(bk) = 1 then do
+        kk = ''; keyk = ''; hexk = ''
+        selvalk = 0; cvalk = 0; copk = 0; cmpopk = 0; topk = 0; bropk = 0; yesk = 0; nok = 0
+        if parsetest(store,idx,bk,intop,strop,truthop,kk,selvalk,cvalk,copk,cmpopk,topk,bropk,yesk,nok,keyk,hexk) then do
+          selopk = idx.definition(selvalk)
+          opcount = countblockops(idx,bk)
+          if _status \== 'building' then return
+          if kk == k1 & idx.opcode(selopk) = 3 & idx.uses(selvalk) = 1 & idx.uses(cvalk) = 1 & opcount = 4 + (topk > 0) then do
+            selslot = idx.opslot(selopk)
+          end
+        end
+        if _status \== 'building' then return
+      end
+      if selslot = 0 & min_cases = 1 then do
+        selopk = idx.definition(selval1)
+        if idx.opcode(selopk) = 3 then selslot = idx.opslot(selopk)
+      end
+      if selslot = 0 then do
+        inchain[b1] = 0; iterate
+      end
+      /* Verify b_1 establishes selval1 == slot[selslot] cleanly through brop1. */
+      anchor = 0; cmppos1 = idx.opposition(cmpop1); tailok = 1
+      op = idx.firstop(b1)
+      do while op > 0
+        if spend(1) = 0 then return
+        opcode = idx.opcode(op)
+        if op = idx.definition(selval1) & opcode = 3 & idx.opslot(op) = selslot then anchor = op
+        else if opcode = 4 & idx.opslot(op) = selslot then do
+          if store.operand(op,1) = selval1 then anchor = op
+          else anchor = 0
+        end
+        else if anchor > 0 & opcode > 16 then do
+          if schema.effectvalue(opcode - 16,1) \== 'none' then anchor = 0
+        end
+        if idx.opposition(op) > cmppos1 & op <> brop1 & op <> top1 then tailok = 0
+        op = idx.nextop(op)
+      end
+      if anchor = 0 | tailok = 0 then do
+        inchain[b1] = 0; iterate
+      end
+      /* Extend maximal single-predecessor pure interior chain b_2..b_m. */
+      bk = no1
+      do while bk <> b1 & bk <> entry & claimed[bk] = 0 & inchain[bk] = 0 & idx.predecessors(bk) = 1
+        if spend(1) = 0 then return
+        kk = ''; keyk = ''; hexk = ''
+        selvalk = 0; cvalk = 0; copk = 0; cmpopk = 0; topk = 0; bropk = 0; yesk = 0; nok = 0
+        if \parsetest(store,idx,bk,intop,strop,truthop,kk,selvalk,cvalk,copk,cmpopk,topk,bropk,yesk,nok,keyk,hexk) then leave
+        if _status \== 'building' then return
+        selopk = idx.definition(selvalk)
+        opcount = countblockops(idx,bk)
+        if _status \== 'building' then return
+        if kk \== k1 | idx.opcode(selopk) <> 3 | idx.opslot(selopk) <> selslot then leave
+        if idx.uses(selvalk) <> 1 | idx.uses(cvalk) <> 1 | opcount <> 4 + (topk > 0) then leave
+        m = m + 1
+        chainb[m] = bk; chainyes[m] = yesk; chainno[m] = nok
+        chainkey[m] = keyk; chainhex[m] = hexk
+        inchain[bk] = 1
+        bk = nok
+      end
+      do j = 2 to m
+        visited[chainb[j]] = 1
+      end
+      /* Ensure no arm target or default target jumps back into interior b_2..b_m. */
+      defaultb = chainno[m]; ok = 1
+      if defaultb <> b1 & inchain[defaultb] then ok = 0
+      do j = 1 to m while ok
+        if chainyes[j] <> b1 & inchain[chainyes[j]] then ok = 0
+      end
+      do j = 1 to m
+        inchain[chainb[j]] = 0
+      end
+      if \ok then iterate
+      /* First-arm-wins canonical key deduplication. */
+      seen = .stem(); uniqkey = emptystr; uniqyes = emptyint; droppedarms = emptyint
+      do j = 1 to m
+        if spend(1) = 0 then return
+        if seen.get('k:' || chainhex[j]) == '' then do
+          call seen.set('k:' || chainhex[j],'1')
+          c = uniqkey[0] + 1
+          uniqkey[c] = chainkey[j]; uniqyes[c] = chainyes[j]
+        end
+        else do
+          armb = chainyes[j]
+          if droppedcnt[armb] = 0 then droppedarms[droppedarms[0] + 1] = armb
+          droppedcnt[armb] = droppedcnt[armb] + 1
+        end
+      end
+      if uniqkey[0] < min_cases then do
+        do j = 1 to droppedarms[0]
+          droppedcnt[droppedarms[j]] = 0
+        end
+        iterate
+      end
+      if reserve(1,80) = 0 then return
+      if reserve(uniqkey[0],48) = 0 then return
+      sw = _switches + 1; _switches = sw
+      _blockheader[b1] = sw
+      _swheader[sw] = b1; _swfn[sw] = fn; _swkind[sw] = k1
+      _swslot[sw] = selslot; _swvalue[sw] = selval1; _swdefault[sw] = defaultb
+      _swcasestart[sw] = totalcases + 1; _swcasecount[sw] = uniqkey[0]
+      claimed[b1] = 1
+      _deadop[cmpop1] = 1
+      if top1 > 0 then _deadop[top1] = 1
+      if idx.uses(cval1) = 1 then _deadop[cop1] = 1
+      do j = 2 to m
+        bk = chainb[j]
+        claimed[bk] = 1; _collapsed[bk] = 1
+        op = idx.firstop(bk)
+        do while op > 0
+          _deadop[op] = 1; op = idx.nextop(op)
+        end
+      end
+      do c = 1 to uniqkey[0]
+        totalcases = totalcases + 1
+        _casekeys[totalcases] = uniqkey[c]
+        _casetargets[totalcases] = uniqyes[c]
+        _targetcount[uniqyes[c]] = _targetcount[uniqyes[c]] + 1
+        winning[uniqyes[c]] = 1
+      end
+      do j = 1 to droppedarms[0]
+        armb = droppedarms[j]
+        if armb <> defaultb & armb <> entry & winning[armb] = 0 & idx.predecessors(armb) = droppedcnt[armb] then do
+          _deadarm[armb] = 1
+        end
+        droppedcnt[armb] = 0
+      end
+      do c = 1 to uniqkey[0]
+        winning[uniqyes[c]] = 0
+      end
+    end
+    /* Build O(1) CSR target-block -> (sw, case) index for emission. */
+    if reserve(totalcases,16) = 0 then return
+    start = 1
+    do j = 1 to _blocks
+      _targetstart[j] = start; tc[j] = 0
+      start = start + _targetcount[j]
+    end
+    do sw = 1 to _switches
+      do c = 1 to _swcasecount[sw]
+        if spend(1) = 0 then return
+        armb = _casetargets[_swcasestart[sw] + c - 1]
+        at = _targetstart[armb] + tc[armb]
+        _targetsw[at] = sw; _targetcase[at] = c
+        tc[armb] = tc[armb] + 1
+      end
+    end
+    _status = 'ok'
+    return
+  countblockops: method = .int
+    arg expose idx = .llirgraph..index, b = .int
+    n = 0; op = idx.firstop(b)
+    do while op > 0
+      if spend(1) = 0 then return 0
+      n = n + 1; op = idx.nextop(op)
+    end
+    return n
+  parsetest: method = .int
+    arg expose store = .llir..arena, expose idx = .llirgraph..index, b = .int, intop = .int, strop = .int, truthop = .int, expose kind = .string, expose selval = .int, expose cval = .int, expose cop = .int, expose cmpop = .int, expose top = .int, expose brop = .int, expose yes = .int, expose no = .int, expose keystr = .string, expose hexkey = .string
+    condval = .int; condop = .int; cmpval = .int; copcode = .int
+    in1 = .int; in2 = .int; op1 = .int; op2 = .int; cid = .int; pid = .int
+    bits = .binary; utf8ok = .int
+    if spend(1) = 0 then return 0
+    brop = store.get(2,b,3)
+    if brop <= 0 then return 0
+    if idx.opcode(brop) <> 6 then return 0
+    yes = store.successor(brop,1); no = store.successor(brop,2)
+    if yes = no then return 0
+    condval = store.operand(brop,1); condop = idx.definition(condval)
+    top = 0; cmpval = condval; cmpop = condop
+    if truthop > 0 & idx.opcode(condop) = truthop then do
+      if idx.uses(condval) <> 1 | idx.opblock(condop) <> b | store.get(3,condop,5) <> 1 then return 0
+      top = condop
+      cmpval = store.operand(top,1); cmpop = idx.definition(cmpval)
+    end
+    if idx.uses(cmpval) <> 1 | idx.opblock(cmpop) <> b then return 0
+    if store.get(3,cmpop,5) <> 2 | store.get(3,cmpop,7) <> 1 then return 0
+    copcode = idx.opcode(cmpop)
+    if intop > 0 & copcode = intop then kind = 'int'
+    else if strop > 0 & copcode = strop then kind = 'str'
+    else return 0
+    in1 = store.operand(cmpop,1); in2 = store.operand(cmpop,2)
+    op1 = idx.definition(in1); op2 = idx.definition(in2)
+    if idx.opcode(op2) = 1 & idx.opcode(op1) <> 1 then do
+      selval = in1; cval = in2; cop = op2
+    end
+    else if idx.opcode(op1) = 1 & idx.opcode(op2) <> 1 then do
+      selval = in2; cval = in1; cop = op1
+    end
+    else return 0
+    if idx.opblock(cop) <> b | idx.opblock(idx.definition(selval)) <> b then return 0
+    cid = store.get(3,cop,12); pid = store.get(8,cid,2)
+    bits = store.bits(pid)
+    if spend(1 + (<blen>(bits) <idiv> 16)) = 0 then return 0
+    if kind == 'int' then do
+      if <blen>(bits) <> 8 then return 0
+      keystr = '' || (<at..i64>(0) bits)
+      hexkey = bin2x(bits)
+      return 1
+    end
+    utf8ok = 1
+    do
+      keystr = bits as .string
+    on signal unicode_error
+      utf8ok = 0
+    end
+    if \utf8ok then return 0
+    hexkey = bin2x(bits)
+    return 1
+  reject: method = .void
+    arg status = .string, message = .string
+    if _status == 'building' then do; _status = status; _message = message; end
+    return
+  spend: method = .int
+    arg amount = .int
+    if _status \== 'building' then return 0
+    if \lllimits..admit('ir.effects.switchplan.work',_worklimit,_work,amount) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.switchplan.work exhausted'); return 0
+    end
+    _work = _work + amount
+    return 1
+  reserve: method = .int
+    arg count = .int, width = .int
+    if _status \== 'building' then return 0
+    if width = 0 | count = 0 then return 1
+    if \lllimits..admit('ir.effects.switchplan.bytes',_bytelimit,_bytes,count,width) then do
+      call reject('limit','LL_RESOURCE_LIMIT: ir.effects.switchplan.bytes exhausted'); return 0
+    end
+    _bytes = _bytes + count * width
+    return 1
+  valid: method = .int
+    call run()
+    if _status \== 'ok' then return 0
+    if <refvalid>(_owner) = 0 | <refvalid>(_index) = 0 then return 0
+    graph = dereference _owner; idx = dereference _index
+    return graph.error() == '' & graph.identity() = _revision & idx.valid() & idx.identity() = _indexid & idx.schemaid() = _schema
+  require: method = .void
+    if valid() = 0 then call bad('LL_IR_EFFECT_OWNER: switchplan unavailable, expired or replaced: ' || _message)
+    return
+  status: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    call run()
+    if _status == 'ok' & valid() = 0 then return 'LL_IR_EFFECT_OWNER: switchplan owner expired or replaced'
+    return _message
+  usedwork: method = .int
+    call run(); return _work
+  usedbytes: method = .int
+    call run(); return _bytes
+  count: method = .int
+    call require(); return _switches
+  header: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _blockheader[b]
+  collapsed: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _collapsed[b]
+  deadarm: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _deadarm[b]
+  deadop: method = .int
+    arg op = .int
+    call require()
+    if op < 1 | op > _operations then return 0
+    return _deadop[op]
+  checksw: method = .void
+    arg sw = .int
+    call require()
+    if sw < 1 | sw > _switches then call bad('LL_IR_EFFECT_ID: switch outside switchplan')
+    return
+  headerblock: method = .int
+    arg sw = .int
+    call checksw(sw); return _swheader[sw]
+  function: method = .int
+    arg sw = .int
+    call checksw(sw); return _swfn[sw]
+  kind: method = .string
+    arg sw = .int
+    call checksw(sw); return _swkind[sw]
+  selectorslot: method = .int
+    arg sw = .int
+    call checksw(sw); return _swslot[sw]
+  selectorvalue: method = .int
+    arg sw = .int
+    call checksw(sw); return _swvalue[sw]
+  defaultblock: method = .int
+    arg sw = .int
+    call checksw(sw); return _swdefault[sw]
+  cases: method = .int
+    arg sw = .int
+    call checksw(sw); return _swcasecount[sw]
+  casekey: method = .string
+    arg sw = .int, c = .int
+    call checksw(sw)
+    if c < 1 | c > _swcasecount[sw] then call bad('LL_IR_EFFECT_ID: case outside switch')
+    return _casekeys[_swcasestart[sw] + c - 1]
+  casetarget: method = .int
+    arg sw = .int, c = .int
+    call checksw(sw)
+    if c < 1 | c > _swcasecount[sw] then call bad('LL_IR_EFFECT_ID: case outside switch')
+    return _casetargets[_swcasestart[sw] + c - 1]
+  targetcases: method = .int
+    arg b = .int
+    call require()
+    if b < 1 | b > _blocks then return 0
+    return _targetcount[b]
+  targetswitch: method = .int
+    arg b = .int, k = .int
+    call require()
+    if b < 1 | b > _blocks | k < 1 | k > _targetcount[b] then call bad('LL_IR_EFFECT_ID: target case outside block')
+    return _targetsw[_targetstart[b] + k - 1]
+  targetcase: method = .int
+    arg b = .int, k = .int
+    call require()
+    if b < 1 | b > _blocks | k < 1 | k > _targetcount[b] then call bad('LL_IR_EFFECT_ID: target case outside block')
+    return _targetcase[_targetstart[b] + k - 1]

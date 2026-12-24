@@ -1,0 +1,12 @@
+options levelb
+import lllimits
+main: procedure = .int
+  say lllimits..advisory()
+  token = lllimits..beginpolicy(1)
+  say lllimits..advisory()
+  say lllimits..remaining(10,7)
+  call lllimits..endpolicy token
+  say lllimits..advisory()
+  say lllimits..admit('sample',10,5,2,2)
+  say lllimits..admit('sample',10,5,3,2)
+  return 0

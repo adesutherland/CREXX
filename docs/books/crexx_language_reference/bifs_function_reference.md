@@ -764,7 +764,7 @@ C2D('α')  == 945
 C2D('🔥') == 128293
 C2D('00'x) == 0
 ```
- The  **c2x** function %% (see page refc2x)
+ The **c2x** function (see [C2X(s)](#c2xs) on page \pageref{c2xs})
  can be used to
 convert the encoding of a character to a hexadecimal representation.
 
@@ -784,8 +784,9 @@ multi-character input is valid, and leading zero digits are retained.
 
 The current Level B implementation preserves RXAS `hexchar` behavior for
 Unicode: a code point beyond the single-byte range contributes its low eight
-bits. Classic Level C C2X instead converts the exact coded bytes selected by
-the call context's BYTE or UTF8 profile.
+bits. Compiled Classic Level C C2X maps each `U+00XX` scalar to byte `XX` and
+returns its two hexadecimal digits. A scalar above `U+00FF` raises Classic
+`23.1`. The direct BIF library retains BYTE mode for binary callers.
 
 **Examples:**
 ```
@@ -794,7 +795,7 @@ C2X('72s')   == '373273' -- ASCII/Unicode build
 C2X('0123'x) == '0123'
 C2X('')      == ''
 ```
- The  **c2d** function %% (see page refc2d)
+ The **c2d** function (see [C2D(s)](#c2ds) on page \pageref{c2ds})
  can be used to
 convert the encoding of a character to a decimal number.
 
@@ -805,20 +806,19 @@ See the separate [Level C BIF contract](../../../lib/rxfnsc/c2x.md) and
 
 ## D2C(number [,length])
 
-Classic Level C D2C converts a decimal whole number to
-configuration-coded characters. Without *length*, the number must be
+Classic Level C D2C converts a decimal whole number to Latin-1 ordinal
+characters: each output byte `XX` becomes `U+00XX`. Without *length*, the number must be
 non-negative and the result uses the minimum encoded width. With a
 non-negative *length*, negative numbers use twos-complement and the result is
-padded or truncated to exactly that many coded characters. The configuration,
-not Unicode code-point numbering, defines those characters.
+padded or truncated to exactly that many characters.
 
 Level B deliberately provides a different typed helper:
 `d2c(codepoint=.int [,output_length=.int])`. It emits one Unicode scalar value;
 its explicit output length may only be zero or one.
 
 See the separate [Level C BIF contract](../../../lib/rxfnsc/d2c.md) and
-[native Level B API](../../../lib/rxfnsb/rexx/d2c.md). The direct Level C
-implementation returns exact bytes and records valid UTF-8 text when applicable.
+[native Level B API](../../../lib/rxfnsb/rexx/d2c.md). Direct BYTE-profile
+consumers of the shared BIF library continue to receive binary values.
 
 
 
@@ -895,21 +895,19 @@ See the separate [Level C BIF contract](../../../lib/rxfnsc/x2b.md) and
 ## X2C(hexadecimal)
 
 Classic Level C X2C validates hexadecimal text, removes valid interior
-grouping blanks, left-pads an odd leading nibble, and converts each full byte
-through the implementation's configured coded-character encoding. Empty input
+grouping blanks, left-pads an odd leading nibble, and maps each full byte
+`XX` to Unicode `U+00XX`. Empty input
 returns empty and encoded leading zero bytes are retained.
 
 Hexadecimal letters are case-insensitive. Leading/trailing blanks,
-mis-grouped blanks, and non-hexadecimal characters are errors. Because the
-character encoding is configured, the character produced by a byte such as
-`4D` is not portable across ASCII/Unicode and EBCDIC configurations.
+mis-grouped blanks, and non-hexadecimal characters are errors. The mapping is
+fixed across platforms: `4D` produces `U+004D`.
 
-Level B deliberately provides a different typed helper that maps every parsed
-byte to Unicode U+0000 through U+00FF.
+Level B provides a separate typed helper with the same ordinal mapping.
 
 See the separate [Level C BIF contract](../../../lib/rxfnsc/x2c.md) and
-[native Level B API](../../../lib/rxfnsb/rexx/x2c.md). Direct Level C X2C
-preserves exact configured bytes and records a text view only for valid UTF-8.
+[native Level B API](../../../lib/rxfnsb/rexx/x2c.md). Direct binary consumers
+can still select the BYTE profile in the shared BIF library.
 
 
 
@@ -956,7 +954,7 @@ X2D('F081', 2) == -127
 X2D('F081', 1) == 1
 X2D('0031', 0) == 0
 ```
- The  **c2d** function %% (see page refc2d)
+ The **c2d** function (see [C2D(s)](#c2ds) on page \pageref{c2ds})
  can be used to convert
 a character to a decimal representation of its encoding.
 
@@ -989,8 +987,8 @@ end loses or gains one more character than the left hand end.
 The Level B helper types *length* as `.int`; an invalid length or pad signals
 `INVALID_ARGUMENTS`. The standalone Level C BIF accepts Classic whole-number
 text and reports the standard `RXC-LC-40.*` context errors. Level B measures
-Unicode codepoints. Level C measures configured units: octets in the default
-BYTE profile and Unicode codepoints in the opt-in UTF8 profile. See the separate
+Unicode codepoints. Compiled Level C measures Unicode codepoints. Direct
+`rxfnsc` BYTE consumers can still measure octets. See the separate
 [Level B CENTER](../../../lib/rxfnsb/rexx/center.md) and
 [Level C CENTER](../../../lib/rxfnsc/center.md) pages for their distinct
 contracts.
@@ -1024,8 +1022,8 @@ end loses or gains one more character than the left hand end.
 The Level B helper types *length* as `.int`; an invalid length or pad signals
 `INVALID_ARGUMENTS`. The standalone Level C BIF accepts Classic whole-number
 text and reports the standard `RXC-LC-40.*` context errors. Level B measures
-Unicode codepoints. Level C measures configured units: octets in the default
-BYTE profile and Unicode codepoints in the opt-in UTF8 profile. See the separate
+Unicode codepoints. Compiled Level C measures Unicode codepoints. Direct
+`rxfnsc` BYTE consumers can still measure octets. See the separate
 [Level B CENTRE](../../../lib/rxfnsb/rexx/centre.md) and
 [Level C CENTRE](../../../lib/rxfnsc/centre.md) pages for their distinct
 contracts.
@@ -1127,7 +1125,8 @@ needle returns `0`.
 The Level B helper takes two `.string` arguments and returns `.int`. The
 standalone Level C BIF accepts any two RexxValue texts and reports standard
 `RXC-LC-40.*` argument-presence errors. Level B matches at codepoint boundaries;
-Level C matches exact octets in BYTE and codepoint-aligned text in UTF8. See the
+compiled Level C matches codepoint-aligned text. Direct `rxfnsc` BYTE callers
+can still match exact octets. See the
 separate
 [Level B COUNTSTR](../../../lib/rxfnsb/rexx/countstr.md) and
 [Level C COUNTSTR](../../../lib/rxfnsc/countstr.md) pages.
@@ -1154,8 +1153,8 @@ positive whole number. A start beyond the string returns it unchanged.
 The Level B helper types *start* and *length* as `.int` and signals
 `INVALID_ARGUMENTS` for invalid values. The standalone Level C BIF accepts
 Classic whole-number text and reports standard `RXC-LC-40.*` errors. Level B
-positions and lengths are codepoints. Level C uses octets in BYTE and codepoints
-in UTF8. See the
+positions and lengths are codepoints. Compiled Level C also uses codepoints;
+direct `rxfnsc` BYTE callers can still use octets. See the
 separate [Level B DELSTR](../../../lib/rxfnsb/rexx/delstr.md) and
 [Level C DELSTR](../../../lib/rxfnsc/delstr.md) pages.
 
@@ -1208,8 +1207,8 @@ one character.
 The Level B helper uses `.string` text and `.int` position/length values and
 signals `INVALID_ARGUMENTS` for invalid values. The standalone Level C BIF
 accepts RexxValue text and reports standard `RXC-LC-40.*` context errors. Level
-B measures codepoints. Level C measures octets in BYTE and codepoints in UTF8,
-including the one-unit pad rule. See
+B measures codepoints. Compiled Level C measures codepoints, including the
+one-codepoint pad rule; direct `rxfnsc` BYTE callers use octets. See
 the separate [Level B INSERT](../../../lib/rxfnsb/rexx/insert.md) and
 [Level C INSERT](../../../lib/rxfnsc/insert.md) pages for their distinct
 contracts and implementation notes.
@@ -1244,8 +1243,8 @@ A supplied pad must contain exactly one character.
 The Level B helper requires `.int` *length* and signals `INVALID_ARGUMENTS` for
 an invalid length or pad. The standalone Level C BIF accepts Classic
 whole-number text and reports standard `RXC-LC-40.*` context errors. Level B
-counts Unicode codepoints. Level C counts exact octets in BYTE and codepoints in
-UTF8. See the separate
+counts Unicode codepoints. Compiled Level C does too; direct `rxfnsc` BYTE
+callers count octets. See the separate
 [Level B LEFT](../../../lib/rxfnsb/rexx/left.md) and
 [Level C LEFT](../../../lib/rxfnsc/left.md) pages.
 
@@ -1263,7 +1262,8 @@ LEFT('abc defg', 6)  == 'abc de'
 Returns the character-unit length of *string*. Level B returns its Unicode
 codepoint count, not the number of bytes in its UTF-8 representation; a
 combining codepoint is counted separately from the base character it follows.
-Level C returns the exact octet count in BYTE and the codepoint count in UTF8.
+Compiled Level C returns the codepoint count. Direct `rxfnsc` BYTE callers
+can still obtain the octet count.
 
 The Level B helper accepts `.string` and returns `.int`. The standalone Level C
 BIF accepts RexxValue text and returns the decimal count in a RexxValue, with
@@ -1320,8 +1320,8 @@ character. The default pad is blank.
 The Level B helper uses `.string` text and `.int` start/length values and
 signals `INVALID_ARGUMENTS` for invalid values. The standalone Level C BIF
 accepts RexxValue text and reports standard `RXC-LC-40.*` context errors. Level
-B measures codepoints. Level C measures octets in BYTE and codepoints in UTF8,
-including the one-unit pad rule. See
+B measures codepoints. Compiled Level C measures codepoints, including the
+one-codepoint pad rule; direct `rxfnsc` BYTE callers use octets. See
 the separate [Level B OVERLAY](../../../lib/rxfnsb/rexx/overlay.md) and
 [Level C OVERLAY](../../../lib/rxfnsc/overlay.md) pages.
 
@@ -1353,8 +1353,8 @@ is returned.
 The Level B helper types *start* as `.int` and signals `INVALID_ARGUMENTS` for
 a non-positive value. The standalone Level C BIF accepts Classic whole-number
 text and reports standard `RXC-LC-40.*` context errors. Level B returns Unicode
-codepoint positions. Level C returns octet positions in BYTE and codepoint
-positions in UTF8. See the separate
+codepoint positions. Compiled Level C also returns codepoint positions;
+direct `rxfnsc` BYTE callers use octet positions. See the separate
 [Level B POS](../../../lib/rxfnsb/rexx/pos.md) and
 [Level C POS](../../../lib/rxfnsc/pos.md) pages for their contracts and direct
 search implementation.
@@ -1374,8 +1374,8 @@ POS(' ', 'abc def ghi', 5) == 8
 
 Returns the position of the last occurrence of *needle* whose final character
 unit is at or before *start*. The search is case-sensitive. Level B positions
-are 1-based Unicode codepoints; Level C positions are octets in BYTE and
-codepoints in UTF8. When *start* is omitted, the complete haystack is considered.
+are 1-based Unicode codepoints; compiled Level C uses the same positions,
+while direct `rxfnsc` BYTE callers use octets. When *start* is omitted, the complete haystack is considered.
 A value beyond the haystack has the same effect as omission. A null or absent
 needle returns `0`.
 
@@ -1409,8 +1409,8 @@ A supplied pad must contain exactly one character.
 The Level B helper requires `.int` *length* and signals `INVALID_ARGUMENTS` for
 an invalid length or pad. The standalone Level C BIF accepts Classic
 whole-number text and reports standard `RXC-LC-40.*` context errors. Level B
-counts Unicode codepoints. Level C counts exact octets in BYTE and codepoints in
-UTF8. See the separate
+counts Unicode codepoints. Compiled Level C does too; direct `rxfnsc` BYTE
+callers count octets. See the separate
 [Level B RIGHT](../../../lib/rxfnsb/rexx/right.md) and
 [Level C RIGHT](../../../lib/rxfnsc/right.md) pages.
 
@@ -1427,8 +1427,8 @@ RIGHT('12', 5, '0')  == '00012'
 
 Returns a copy of *string* with its character units in reverse order. Level B
 reverses Unicode codepoints, so combining marks are independent and grapheme
-clusters are not preserved as units. Level C reverses exact octets in BYTE and
-Unicode codepoints in UTF8.
+clusters are not preserved as units. Compiled Level C reverses Unicode
+codepoints; direct `rxfnsc` BYTE callers can still reverse octets.
 
 The Level B helper accepts and returns `.string` and has no domain error for
 valid text. The standalone Level C BIF accepts RexxValue text and reports
@@ -1449,9 +1449,9 @@ REVERSE('')       == ''
 ## SPACE(string [,count [,pad]])
 
 Returns a copy of *string* with its blank-delimited words joined by exactly
-*count* copies of *pad*. Level B uses Unicode 17.0.0 `White_Space`. Level C BYTE
-uses ASCII space plus configured blank octets; Level C UTF8 uses Unicode
-`White_Space` plus configured blank codepoints. Leading/trailing blanks are
+*count* copies of *pad*. Level B and compiled Level C use Unicode 17.0.0
+`White_Space`; Level C also uses configured blank codepoints. Direct
+`rxfnsc` BYTE callers use ASCII space plus configured blank octets. Leading/trailing blanks are
 removed and each internal blank run becomes the requested separator. *count*
 must be non-negative; zero joins words directly. The default count is one and
 the default pad is blank. A supplied pad must contain one active character unit.
@@ -1480,9 +1480,9 @@ Returns a copy of *string* with a leading, trailing, or both leading and
 trailing runs removed. The first codepoint of *option* is `L`, `T`, or `B`
 respectively, case-insensitively; the default is `B`.
 
-When *char* is omitted, Level B removes Unicode 17.0.0 `White_Space`; Level C
-BYTE removes ASCII space plus configured blank octets and Level C UTF8 removes
-Unicode `White_Space` plus configured blank codepoints. When supplied, *char*
+When *char* is omitted, Level B and compiled Level C remove Unicode 17.0.0
+`White_Space`; Level C also removes configured blank codepoints. Direct
+`rxfnsc` BYTE callers remove ASCII space plus configured blank octets. When supplied, *char*
 must contain exactly one active unit and only that unit is removed. Thus an
 explicit blank differs from omission when other configured whitespace occurs at
 an edge.
@@ -1585,12 +1585,14 @@ truncated on the right as necessary to be the same length as
 *tablei*.
 The default *pad* is a blank.
 
-When both tables are omitted, TRANSLATE applies the active profile's uppercase
-mapping. When the output table is supplied and the input table is omitted,
-Level B uses its fixed U+0000 through U+00FF codepoint domain and Level C BYTE
-uses its exact `00` through `FF` XRANGE. Level C UTF8 rejects that form because
-Classic XRANGE is not a Unicode range. Level B tables are codepoint based;
-Level C table units follow its BYTE or UTF8 profile. See the separate
+When both tables are omitted, compiled Level C applies Unicode uppercase
+mapping. Direct `rxfnsc` BYTE callers retain their ASCII uppercase route.
+When the output table is supplied and the input table is omitted, compiled
+Level C and Level B use U+0000 through U+00FF codepoint ordinals as the implicit
+input table. A source character above U+00FF is unchanged. An ordinal beyond
+the output table uses the supplied pad, or blank by default. Direct BYTE
+callers use their exact `00` through `FF` XRANGE.
+Explicit Level C tables use codepoints. See the separate
 [Level B API](../../../lib/rxfnsb/rexx/translate.md) and
 [Level C BIF contract](../../../lib/rxfnsc/translate.md).
 
@@ -1920,10 +1922,10 @@ must contain exactly one character, and invalid endpoints signal
 `INVALID_ARGUMENTS`. It is retained for legacy byte-range use; `SEQUENCE` is
 the non-wrapping Unicode range API.
 
-Classic Level C `XRANGE([start [,end]])` is different. In the default BYTE
-profile it returns the inclusive wrapping exact-byte range, defaulting to
-`00` through `FF`. It is intentionally unavailable in UTF8 because it is not a
-Unicode scalar or grapheme range.
+Classic Level C `XRANGE([start [,end]])` defaults to the inclusive ordinal
+range `U+0000` through `U+00FF` and wraps after `U+00FF`. Endpoints above
+`U+00FF` raise `23.1`. This is a byte-domain range with text scalars as its
+representation, not a general Unicode scalar or grapheme range.
 See the separate [Level B API](../../../lib/rxfnsb/rexx/xrange.md) and
 [Level C contract](../../../lib/rxfnsc/xrange.md).
 
@@ -2045,8 +2047,8 @@ This allows a default keyword to be selected automatically if desired.
 
 The typed Level B and direct `RexxValue` contracts are documented separately in
 `lib/rxfnsb/rexx/abbrev.md` and `lib/rxfnsc/abbrev.md`. Level B measures the
-prefix and minimum in codepoints. Level C measures octets in BYTE and codepoints
-in UTF8.
+prefix and minimum in codepoints. Compiled Level C does too; direct
+`rxfnsc` BYTE callers measure octets.
 
 
 **Example:**

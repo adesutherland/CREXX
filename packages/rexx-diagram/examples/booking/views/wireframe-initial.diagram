@@ -1,0 +1,9 @@
+diagram 2 wireframe
+view confirmation-states label="Confirm or recover" audience="Library service designers" purpose="Review the controls available during confirmation and conflict recovery" question="What can the reader do on each screen?"
+use "../booking.model"
+show review-booking detail=""
+show slot-unavailable detail=""
+show confirm-button
+show change-slot-button
+show review-confirm
+show unavailable-retry

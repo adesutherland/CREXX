@@ -20,27 +20,28 @@ static uint64_t read_u64le(const unsigned char *bytes) {
     return value;
 }
 
-static int check_007_header(FILE *fp, uint32_t expected_modules) {
-    unsigned char header[RXBIN007_HEADER_SIZE];
-    unsigned char directory[RXBIN007_SECTION_COUNT * RXBIN007_DIRECTORY_ENTRY_SIZE];
+static int check_008_header(FILE *fp, uint32_t expected_modules) {
+    unsigned char header[RXBIN008_HEADER_SIZE];
+    unsigned char directory[RXBIN008_SECTION_COUNT * RXBIN008_DIRECTORY_ENTRY_SIZE];
     uint32_t i;
 
     if (fread(header, 1u, sizeof(header), fp) != sizeof(header) ||
-        memcmp(header, RXBIN007_MAGIC, 8u) != 0 ||
-        read_u32le(header + 8u) != RXBIN007_HEADER_SIZE ||
-        read_u32le(header + 24u) != RXBIN007_SECTION_COUNT ||
+        memcmp(header, RXBIN008_MAGIC, 8u) != 0 ||
+        read_u32le(header + 8u) != RXBIN008_HEADER_SIZE ||
+        read_u32le(header + 12u) != 0u ||
+        read_u32le(header + 24u) != RXBIN008_SECTION_COUNT ||
         read_u32le(header + 28u) != expected_modules ||
-        read_u64le(header + 32u) != RXBIN007_HEADER_SIZE ||
+        read_u64le(header + 32u) != RXBIN008_HEADER_SIZE ||
         fread(directory, 1u, sizeof(directory), fp) != sizeof(directory)) return 0;
-    for (i = 0u; i < RXBIN007_SECTION_COUNT; i++) {
-        const unsigned char *row = directory + (size_t)i * RXBIN007_DIRECTORY_ENTRY_SIZE;
+    for (i = 0u; i < RXBIN008_SECTION_COUNT; i++) {
+        const unsigned char *row = directory + (size_t)i * RXBIN008_DIRECTORY_ENTRY_SIZE;
         uint32_t flags = read_u32le(row + 4u);
         uint64_t stored_size = read_u64le(row + 24u);
         uint64_t expanded_size = read_u64le(row + 32u);
         if (read_u32le(row) != i + 1u ||
-            (flags != 0u && flags != RXBIN007_SECTION_LZSS) ||
+            (flags != 0u && flags != RXBIN008_SECTION_LZSS) ||
             read_u32le(row + 8u) != 8u || read_u32le(row + 12u) != 0u ||
-            (flags == RXBIN007_SECTION_LZSS
+            (flags == RXBIN008_SECTION_LZSS
                 ? stored_size >= expanded_size
                 : stored_size != expanded_size)) return 0;
     }
@@ -172,8 +173,8 @@ static int check_linked_success_format(void) {
         return 0;
     }
 
-    if (!check_007_header(fp, 2u)) {
-        fprintf(stderr, "Linked image is not a canonical two-module RXBIN 007 container\n");
+    if (!check_008_header(fp, 2u)) {
+        fprintf(stderr, "Linked image is not a canonical two-module RXBIN 008 container\n");
         goto done;
     }
 
@@ -352,7 +353,7 @@ static int check_record_stream_concatenation(void) {
 
     if (!modules[0]->shared_constant_pool || !modules[3]->shared_constant_pool ||
         modules[0]->shared_constant_pool == modules[3]->shared_constant_pool) {
-        fprintf(stderr, "Standalone RXBIN 007 containers did not retain distinct pool ownership\n");
+        fprintf(stderr, "Standalone RXBIN 008 containers did not retain distinct pool ownership\n");
         goto done;
     }
 
@@ -373,7 +374,7 @@ static int check_record_stream_concatenation(void) {
     if (modules[1]->semantic_graph != modules[2]->semantic_graph ||
         modules[4]->semantic_graph != modules[5]->semantic_graph ||
         modules[1]->semantic_graph == modules[4]->semantic_graph) {
-        fprintf(stderr, "Concatenated RXBIN 007 containers have invalid graph ownership boundaries\n");
+        fprintf(stderr, "Concatenated RXBIN 008 containers have invalid graph ownership boundaries\n");
         goto done;
     }
 

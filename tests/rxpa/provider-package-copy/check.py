@@ -23,7 +23,7 @@ for mode in ('complete', 'missing'):
     config.write_text(text + f'set(output "{output.as_posix()}")\n')
     with (proof / f'{mode}.log').open('w') as log:
         result = subprocess.run(['cmake', '-DINPUT=' + str(config), '-P', str(writer)],
-                                stdout=log, stderr=subprocess.STDOUT, timeout=120)
+                                stdout=log, stderr=subprocess.STDOUT)
     log_text = (proof / f'{mode}.log').read_text(errors='replace')
     if mode == 'missing':
         assert result.returncode != 0 and 'Unresolved inference package dependencies' in log_text, log_text

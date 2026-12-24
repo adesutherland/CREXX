@@ -1,8 +1,8 @@
 # Functions to add a rxvm plugin target
 # Create a dynamic link module
 function(add_dynamic_rxvmplugin_target plugin_name)
-    # Assuming the rest of the source files are passed as additional arguments
-    set(sources ${ARGN})
+    cmake_parse_arguments(PARSE_ARGV 1 plugin "" "" "LINK_LIBRARIES")
+    set(sources ${plugin_UNPARSED_ARGUMENTS})
 
     if(NOT sources)
         message(FATAL_ERROR "No source files provided for dynamic plugin ${plugin_name}")
@@ -17,7 +17,8 @@ function(add_dynamic_rxvmplugin_target plugin_name)
     target_include_directories(${plugin_name} PRIVATE ${CMAKE_SOURCE_DIR}/interpreter)
     target_include_directories(${plugin_name} PRIVATE ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin)
     target_include_directories(${plugin_name} PRIVATE ${CMAKE_SOURCE_DIR}/platform)
-    target_link_libraries(${plugin_name} platform)
+    # Put consumers such as decnumber first so the linker needs platform only once.
+    target_link_libraries(${plugin_name} ${plugin_LINK_LIBRARIES} platform)
     target_compile_definitions(${plugin_name} PRIVATE BUILD_DLL)
     set_target_properties(${plugin_name} PROPERTIES PREFIX "rxvm_")
     set_target_properties(${plugin_name} PROPERTIES SUFFIX ".rxvmplugin")

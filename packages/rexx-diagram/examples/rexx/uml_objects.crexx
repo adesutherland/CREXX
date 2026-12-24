@@ -1,0 +1,84 @@
+/**
+ * A UML object shape for the diagram text reader.
+ * @docType example
+ */
+options levelb
+namespace uml_objects expose object_card
+import diagram
+import diagram_shapes
+import rxfnsb
+
+/** An underlined instance heading with a compartment for one to three slots. */
+object_card: class implements .diagram_shapes..shape
+  *: factory
+    return
+
+  name: method = .string
+    return "object"
+
+  /** The label is instance : Class | name = value | ... */
+  add_to: method = .int
+    arg document = .diagram..document, id = .string, label = .string, fill = .string, stroke = .string
+    separator = pos("|", label)
+    if separator = 0 then return -1
+    heading = left(label, separator - 1)
+    colon = pos(":", heading)
+    if colon = 0 | colon \= lastpos(":", heading) then return -1
+    instance_name = strip(left(heading, colon - 1))
+    class_name = strip(substr(heading, colon + 1))
+    if instance_name == "" | class_name == "" then return -1
+    heading = instance_name || " : " || class_name
+
+    longest = binlength(heading as .binary)
+    slots = .string[]
+    remainder = substr(label, separator + 1)
+    do forever
+      if slots[0] = 3 then return -1
+      separator = pos("|", remainder)
+      assignment = remainder
+      if separator > 0 then assignment = left(remainder, separator - 1)
+      equals = pos("=", assignment)
+      if equals = 0 then return -1
+      slot_name = strip(left(assignment, equals - 1))
+      slot_value = strip(substr(assignment, equals + 1))
+      if slot_name == "" | slot_value == "" then return -1
+      row = slot_name || " = " || slot_value
+      slots[slots[0] + 1] = row
+      bytes = binlength(row as .binary)
+      if bytes > longest then longest = bytes
+      if separator = 0 then leave
+      remainder = substr(remainder, separator + 1)
+    end
+
+    /* Use a comfortable minimum width and grow the box for longer labels. */
+    padding = 14.0
+    width = 2.0 * padding + 9.0 * longest
+    if width < 180.0 then width = 180.0
+    header_height = 36.0
+    row_height = 19.0
+    body_padding = 10.0
+    height = header_height + 2.0 * body_padding + row_height * slots[0]
+    status = document.add_node(id, heading, width, height)
+    if status \= 0 then return status
+
+    outline = "M 0.04 0 L 0.96 0 C 0.982 0 1 0.035 1 0.08 L 1 0.92 C 1 0.965 0.982 1 0.96 1 L 0.04 1 C 0.018 1 0 0.965 0 0.92 L 0 0.08 C 0 0.035 0.018 0 0.04 0 Z"
+    divider = header_height / height
+    detail = "M 0 " || divider || " L 1 " || divider
+    status = document.set_node_drawing(id, name(), outline, detail, fill, stroke)
+    if status \= 0 then return status
+    status = document.add_node_text(id, "heading", heading, 0.5, divider / 2.0, "middle", "underline")
+    if status \= 0 then return status
+    do index = 1 to slots[0]
+      y = header_height + body_padding + row_height * (index - 0.5)
+      status = document.add_node_text(id, "slot-" || index, slots[index], padding / width, y / height, "start", "normal")
+      if status \= 0 then return status
+    end
+
+    /* Distinct terminals keep associations readable at branch and join nodes. */
+    status = document.add_port(id, "east-upper", "east", 0.27)
+    if status \= 0 then return status
+    status = document.add_port(id, "east-lower", "east", 0.73)
+    if status \= 0 then return status
+    status = document.add_port(id, "west-upper", "west", 0.27)
+    if status \= 0 then return status
+    return document.add_port(id, "west-lower", "west", 0.73)

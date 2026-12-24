@@ -28,9 +28,12 @@
 
 %include {
 #include <assert.h>
+#include <ctype.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "rxcp_tokens.h"
 #include "rxcpmain.h"
 
 static char *levelc_diag_token_text(Token *token) {
@@ -40,11 +43,143 @@ static char *levelc_diag_token_text(Token *token) {
     return rx_strndup(token->token_string, (size_t)token->length);
 }
 
+static int levelc_token_same_word(Token *left, Token *right) {
+    int i;
+    if (!left || !right || !left->token_string || !right->token_string ||
+        left->length != right->length) return 0;
+    for (i = 0; i < left->length; i++)
+        if (toupper((unsigned char)left->token_string[i]) !=
+            toupper((unsigned char)right->token_string[i])) return 0;
+    return 1;
+}
+
+static int levelc_token_is_word(Token *token, const char *word) {
+    size_t i;
+    size_t length = strlen(word);
+    if (!token || !token->token_string || token->length < 0 ||
+        (size_t)token->length != length) return 0;
+    for (i = 0; i < length; i++)
+        if (toupper((unsigned char)token->token_string[i]) !=
+            toupper((unsigned char)word[i])) return 0;
+    return 1;
+}
+
 static char *levelc_diag_line_text(Token *token) {
     char buffer[32];
 
     snprintf(buffer, sizeof(buffer), "%d", token ? token->line + 1 : 0);
     return strdup(buffer);
+}
+
+static int levelc_tokens_touch(Token *left, Token *right) {
+    return left && right && left->line == right->line &&
+           left->column + left->length == right->column;
+}
+
+static int levelc_tokens_touch_ignoring_comments(Context *context,
+                                                 Token *left,
+                                                 Token *right) {
+    const char *cursor;
+    const char *end;
+    uintptr_t source_start, source_end, left_start, right_start;
+
+    if (levelc_tokens_touch(left, right)) return 1;
+    if (!context || !left || !right || left->line != right->line ||
+        !context->buff_start || !context->buff_end ||
+        !left->token_string || !right->token_string || left->length < 0) return 0;
+    source_start = (uintptr_t)context->buff_start;
+    source_end = (uintptr_t)context->buff_end;
+    left_start = (uintptr_t)left->token_string;
+    right_start = (uintptr_t)right->token_string;
+    if (left_start < source_start || left_start > source_end ||
+        right_start < source_start || right_start > source_end ||
+        (uintptr_t)left->length > source_end - left_start ||
+        left_start + (uintptr_t)left->length >= right_start) return 0;
+    cursor = left->token_string + left->length;
+    end = right->token_string;
+
+    while (cursor < end) {
+        int depth = 0;
+        if (end - cursor < 2 || cursor[0] != '/' || cursor[1] != '*') return 0;
+        cursor += 2;
+        depth = 1;
+        while (cursor < end && depth > 0) {
+            if (end - cursor >= 2 && cursor[0] == '/' && cursor[1] == '*') {
+                depth++;
+                cursor += 2;
+            } else if (end - cursor >= 2 && cursor[0] == '*' && cursor[1] == '/') {
+                depth--;
+                cursor += 2;
+            } else cursor++;
+        }
+        if (depth != 0) return 0;
+    }
+    return 1;
+}
+
+static Token *levelc_expression_edge_token(ASTNode *node, int last) {
+    ASTNode *child;
+    Token *edge;
+
+    if (!node) return NULL;
+    edge = node->token;
+    for (child = node->child; child; child = child->sibling) {
+        Token *candidate = levelc_expression_edge_token(child, last);
+        if (candidate && (!edge ||
+            (last ? candidate->token_number > edge->token_number
+                  : candidate->token_number < edge->token_number)))
+            edge = candidate;
+    }
+    return edge;
+}
+
+static ASTNode *levelc_implicit_concat(Context *context, ASTNode *left, ASTNode *right) {
+    Token *start = levelc_expression_edge_token(left, 1);
+    Token *cursor = start;
+    Token *end = levelc_expression_edge_token(right, 0);
+    int abutted = cursor && end && cursor->token_number < end->token_number;
+    ASTNode *node;
+
+    while (abutted && cursor != end) {
+        if (cursor != start &&
+            cursor->token_type != TK_OPEN_BRACKET &&
+            cursor->token_type != TK_CLOSE_BRACKET) {
+            abutted = 0;
+            break;
+        }
+        if (!cursor->token_next ||
+            !levelc_tokens_touch_ignoring_comments(context, cursor, cursor->token_next)) {
+            abutted = 0;
+            break;
+        }
+        cursor = cursor->token_next;
+        if (cursor->token_number > end->token_number) abutted = 0;
+    }
+
+    node = ast_ft(context, abutted ? OP_CONCAT : OP_SCONCAT);
+    add_ast(node, left);
+    add_ast(node, right);
+    return node;
+}
+
+static ASTNode *levelc_continuation_call_or_concat(Context *context,
+                                                    Token *name,
+                                                    Token *open,
+                                                    ASTNode *args) {
+    ASTNode *node;
+
+    if (levelc_tokens_touch(name, open)) {
+        node = ast_f(context, FUNCTION, name);
+        add_ast(node, args ? args : ast_ft(context, NOVAL));
+        return node;
+    }
+
+    if (!args || args->node_type == NOVAL || args->sibling)
+        return rxcp_levelc_ast_error(context, "37.1", open);
+    node = ast_ft(context, OP_SCONCAT);
+    add_ast(node, ast_f(context, VAR_SYMBOL, name));
+    add_ast(node, args);
+    return node;
 }
 
 static ASTNode *levelc_error_then_or_else(Context *context,
@@ -112,7 +247,8 @@ static ASTNode *levelc_missing_then(Context *context,
 
 static ASTNode *levelc_select_missing_when(Context *context,
                                            Token *select_token,
-                                           Token *found_token) {
+                                           Token *found_token,
+                                           const char *standard_code) {
     ASTNode *node;
     char *line;
     char *found;
@@ -120,11 +256,25 @@ static ASTNode *levelc_select_missing_when(Context *context,
     node = ast_f(context, SELECT, select_token);
     line = levelc_diag_line_text(select_token);
     found = levelc_diag_token_text(found_token);
-    add_ast(node, rxcp_levelc_ast_error_insert2(context, "7.1", found_token ? found_token : select_token,
+    add_ast(node, rxcp_levelc_ast_error_insert2(context, standard_code, found_token ? found_token : select_token,
                                                 "linenumber", line,
                                                 "token", found));
     free(line);
     free(found);
+    return node;
+}
+
+static ASTNode *levelc_otherwise_node(Context *context, Token *token,
+                                     ASTNode *first, ASTNode *body) {
+    ASTNode *node = ast_f(context, OTHERWISE, token);
+
+    if (first) {
+        ASTNode *remaining = body->child;
+        body->child = 0;
+        add_ast(body, first);
+        add_ast(body, remaining);
+    }
+    add_ast(node, body);
     return node;
 }
 
@@ -345,7 +495,7 @@ static ASTNode *levelc_implicit_cmd_warning(Context *context, ASTNode *expressio
 }
 
 %token CTK_UNKNOWN CTK_BAD_STRING CTK_BADCOMMENT CTK_EOS CTK_EOC CTK_MISSING_EXPR CTK_MISSING_RPAREN.
-%token CTK_VAR_SYMBOL CTK_COMMAND_SYMBOL CTK_DO_CONTROL_SYMBOL CTK_BAD_ASSIGN_NUMBER CTK_LABEL CTK_INTEGER CTK_STRING.
+%token CTK_VAR_SYMBOL CTK_COMMAND_SYMBOL CTK_DO_CONTROL_SYMBOL CTK_BAD_ASSIGN_NUMBER CTK_LABEL CTK_INTEGER CTK_DECIMAL CTK_CONST_SYMBOL CTK_STRING.
 %token CTK_EQUAL CTK_ADDRESS CTK_ARG CTK_CALL CTK_DROP CTK_EXIT CTK_INTERPRET CTK_NOP CTK_NUMERIC.
 %token CTK_OPTIONS CTK_PARSE CTK_PROCEDURE CTK_PULL CTK_PUSH CTK_QUEUE CTK_RETURN CTK_SAY CTK_SIGNAL CTK_TRACE.
 %token CTK_IF CTK_THEN CTK_ELSE CTK_SELECT CTK_WHEN CTK_OTHERWISE CTK_DO CTK_END.
@@ -367,21 +517,25 @@ static ASTNode *levelc_implicit_cmd_warning(Context *context, ASTNode *expressio
 %nonassoc CTK_OTHERWISE.
 %nonassoc CTK_DO.
 %nonassoc CTK_ELSE.
-%left CTK_STRING CTK_INTEGER CTK_VAR_SYMBOL.
+%left CTK_STRING CTK_INTEGER CTK_DECIMAL CTK_CONST_SYMBOL CTK_VAR_SYMBOL CTK_COMMAND_SYMBOL.
 %left CTK_OPEN_BRACKET.
 
 %type bad_expression_start {Token*}
 %type bad_condition_start {Token*}
 %type bad_form_option_start {Token*}
 %type bad_instruction_tail_start {Token*}
+%type call_extra_tail_start {Token*}
 %type bad_name_target_start {Token*}
+%type bad_call_target_start {Token*}
 %type bad_variable_ref_start {Token*}
 
 %stack_size 0
 
 %syntax_error {
-    context->syntax_error_clause_token = context->current_clause_token;
-    context->syntax_error_token = TOKEN;
+    if (!context->syntax_error_token) {
+        context->syntax_error_clause_token = context->current_clause_token;
+        context->syntax_error_token = TOKEN;
+    }
 }
 
 program(P) ::= top_instruction_list(I) CTK_EOS.
@@ -615,7 +769,14 @@ address_instruction(I) ::= CTK_ADDRESS(T) address_value_opt(V) address_with_opt(
 {
     I = ast_f(context, LEVELC_ADDRESS, T);
     if (V) add_ast(I, V);
-    if (W) add_ast(I, W);
+    if (W) {
+        if (!V && W->child && W->child->node_type == ARGS &&
+            W->child->child && W->child->child->token)
+            add_ast(W, levelc_expected_keywords(
+                context, "25.5", W->child->child->token,
+                "INPUT OUTPUT ERROR"));
+        add_ast(I, W);
+    }
 }
 
 arg_instruction(I) ::= CTK_ARG(T) template_list_opt(L).
@@ -624,11 +785,19 @@ arg_instruction(I) ::= CTK_ARG(T) template_list_opt(L).
     if (L) add_ast(I, L);
 }
 
-call_instruction(I) ::= CTK_CALL(T) call_target(C) simple_tail(L).
+call_instruction(I) ::= CTK_CALL(T) call_routine_target(C).
 {
     I = ast_f(context, CALL, T);
     add_ast(I, C);
-    if (L) add_ast(I, L);
+}
+
+call_instruction(I) ::= CTK_CALL(T) call_routine_target(C) levelc_call_args(L).
+{
+    ASTNode *args = ast_ft(context, ARGS);
+    I = ast_f(context, CALL, T);
+    add_ast(I, C);
+    add_ast(args, L);
+    add_ast(I, args);
 }
 
 call_instruction(I) ::= CTK_CALL(T) CTK_ON(O) callable_condition(C) call_name_opt(N).
@@ -664,6 +833,15 @@ call_instruction(I) ::= CTK_CALL(T) CTK_OFF(O) callable_condition(C).
     add_ast(I, C);
 }
 
+call_instruction(I) ::= CTK_CALL(T) CTK_OFF(O) callable_condition(C) call_extra_tail_start(B) simple_tail(L).
+{
+    I = ast_f(context, CALL, T);
+    add_ast(I, ast_f(context, LITERAL, O));
+    add_ast(I, C);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "21.1", B));
+    if (L) add_ast(I, L);
+}
+
 call_instruction(I) ::= CTK_CALL(T) CTK_OFF(O) bad_condition_start(B) simple_tail(L).
 {
     I = ast_f(context, CALL, T);
@@ -682,7 +860,7 @@ call_instruction(I) ::= CTK_CALL(T) CTK_OFF(O).
                                         "ERROR FAILURE HALT NOTREADY"));
 }
 
-call_instruction(I) ::= CTK_CALL(T) bad_name_target_start(B) simple_tail(L).
+call_instruction(I) ::= CTK_CALL(T) bad_call_target_start(B) simple_tail(L).
 {
     I = ast_f(context, CALL, T);
     add_ast(I, rxcp_levelc_ast_error_token(context, "19.2", B));
@@ -692,7 +870,7 @@ call_instruction(I) ::= CTK_CALL(T) bad_name_target_start(B) simple_tail(L).
 call_instruction(I) ::= CTK_CALL(T).
 {
     I = ast_f(context, CALL, T);
-    add_ast(I, rxcp_levelc_ast_error(context, "19.2", T));
+    add_ast(I, levelc_current_token_error(context, "19.2", T));
 }
 
 drop_instruction(I) ::= CTK_DROP(T) variable_list(L).
@@ -720,6 +898,22 @@ exit_instruction(I) ::= CTK_EXIT(T) expression(E).
     add_ast(I, E);
 }
 
+exit_instruction(I) ::= CTK_EXIT(T) expression(E) CTK_COMMA(B) simple_tail(L).
+{
+    I = ast_f(context, EXIT, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
+exit_instruction(I) ::= CTK_EXIT(T) expression(E) CTK_CLOSE_BRACKET(B) simple_tail(L).
+{
+    I = ast_f(context, EXIT, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
 exit_instruction(I) ::= CTK_EXIT(T).
 {
     I = ast_f(context, EXIT, T);
@@ -740,6 +934,20 @@ interpret_instruction(I) ::= CTK_INTERPRET(T).
 nop_instruction(I) ::= CTK_NOP(T).
 {
     I = ast_f(context, NOP, T);
+}
+
+nop_instruction(I) ::= CTK_NOP(T) CTK_VAR_SYMBOL(B) simple_tail(L).
+{
+    I = ast_f(context, NOP, T);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "21.1", B));
+    if (L) add_ast(I, L);
+}
+
+nop_instruction(I) ::= CTK_NOP(T) bad_instruction_tail_start(B) simple_tail(L).
+{
+    I = ast_f(context, NOP, T);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "21.1", B));
+    if (L) add_ast(I, L);
 }
 
 numeric_instruction(I) ::= CTK_NUMERIC(T) CTK_DIGITS(D) expression_opt(E).
@@ -1023,6 +1231,22 @@ push_instruction(I) ::= CTK_PUSH(T) expression(E).
     add_ast(I, E);
 }
 
+push_instruction(I) ::= CTK_PUSH(T) expression(E) CTK_COMMA(B) simple_tail(L).
+{
+    I = ast_f(context, LEVELC_PUSH, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
+push_instruction(I) ::= CTK_PUSH(T) expression(E) CTK_CLOSE_BRACKET(B) simple_tail(L).
+{
+    I = ast_f(context, LEVELC_PUSH, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
 push_instruction(I) ::= CTK_PUSH(T).
 {
     I = ast_f(context, LEVELC_PUSH, T);
@@ -1034,6 +1258,22 @@ queue_instruction(I) ::= CTK_QUEUE(T) expression(E).
     add_ast(I, E);
 }
 
+queue_instruction(I) ::= CTK_QUEUE(T) expression(E) CTK_COMMA(B) simple_tail(L).
+{
+    I = ast_f(context, LEVELC_QUEUE, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
+queue_instruction(I) ::= CTK_QUEUE(T) expression(E) CTK_CLOSE_BRACKET(B) simple_tail(L).
+{
+    I = ast_f(context, LEVELC_QUEUE, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
 queue_instruction(I) ::= CTK_QUEUE(T).
 {
     I = ast_f(context, LEVELC_QUEUE, T);
@@ -1043,6 +1283,22 @@ return_instruction(I) ::= CTK_RETURN(T) expression(E).
 {
     I = ast_f(context, RETURN, T);
     add_ast(I, E);
+}
+
+return_instruction(I) ::= CTK_RETURN(T) expression(E) CTK_COMMA(B) simple_tail(L).
+{
+    I = ast_f(context, RETURN, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
+}
+
+return_instruction(I) ::= CTK_RETURN(T) expression(E) CTK_CLOSE_BRACKET(B) simple_tail(L).
+{
+    I = ast_f(context, RETURN, T);
+    add_ast(I, E);
+    add_ast(I, rxcp_levelc_ast_error_token(context, "35.1", B));
+    if (L) add_ast(I, L);
 }
 
 return_instruction(I) ::= CTK_RETURN(T).
@@ -1107,17 +1363,20 @@ signal_instruction(I) ::= CTK_SIGNAL(T) CTK_OFF(O).
                                         "ERROR FAILURE HALT NOTREADY NOVALUE SYNTAX LOSTDIGITS"));
 }
 
-signal_instruction(I) ::= CTK_SIGNAL(T) CTK_VALUE expression(E).
+signal_instruction(I) ::= CTK_SIGNAL(T) CTK_VALUE(V) expression(E).
 {
     I = ast_f(context, LEVELC_SIGNAL, T);
-    add_ast(I, E);
+    ASTNode *value_form = ast_f(context, LEVELC_SIGNAL_VALUE, V);
+    add_ast(value_form, E);
+    add_ast(I, value_form);
 }
 
 signal_instruction(I) ::= CTK_SIGNAL(T) CTK_VALUE(V).
 {
     I = ast_f(context, LEVELC_SIGNAL, T);
-    add_ast(I, ast_f(context, LITERAL, V));
-    add_ast(I, levelc_current_token_error(context, "19.4", V));
+    ASTNode *value_form = ast_f(context, LEVELC_SIGNAL_VALUE, V);
+    add_ast(value_form, levelc_current_token_error(context, "19.4", V));
+    add_ast(I, value_form);
 }
 
 signal_instruction(I) ::= CTK_SIGNAL(T) bad_name_target_start(B) simple_tail(L).
@@ -1144,10 +1403,12 @@ trace_instruction(I) ::= CTK_TRACE(T) trace_target(C).
     add_ast(I, C);
 }
 
-trace_instruction(I) ::= CTK_TRACE(T) CTK_VALUE expression(E).
+trace_instruction(I) ::= CTK_TRACE(T) CTK_VALUE(V) expression(E).
 {
     I = ast_f(context, LEVELC_TRACE, T);
-    add_ast(I, E);
+    ASTNode *value_form = ast_f(context, LEVELC_TRACE_VALUE, V);
+    add_ast(value_form, E);
+    add_ast(I, value_form);
 }
 
 trace_instruction(I) ::= CTK_TRACE(T) CTK_BAD_STRING(B).
@@ -1176,7 +1437,10 @@ trace_instruction(I) ::= CTK_TRACE(T) CTK_HIGH_PRIORITY_MINUS(B).
 
 command_instruction(I) ::= command_expression(E).
 {
-    I = ast_ft(context, IMPLICIT_CMD);
+    ASTNode *first = levelc_first_implicit_cmd_leaf(E);
+    I = first && first->token
+        ? ast_f(context, IMPLICIT_CMD, first->token)
+        : ast_ft(context, IMPLICIT_CMD);
     add_ast(I, E);
     if (!levelc_implicit_cmd_starts_with_string(E)) {
         ASTNode *W;
@@ -1203,21 +1467,10 @@ say_instruction(S) ::= CTK_SAY(T) CTK_CLOSE_BRACKET(R).
     add_ast(S, rxcp_levelc_ast_error(context, "37.2", R));
 }
 
-options_instruction(O) ::= CTK_OPTIONS(T) option_tail(L).
+options_instruction(O) ::= CTK_OPTIONS(T) expression_opt(E).
 {
     O = ast_f(context, REXX_OPTIONS, T);
-    if (L) add_ast(O, L);
-}
-
-option_tail(L) ::= option_tail(L0) CTK_VAR_SYMBOL(S).
-{
-    L = L0 ? L0 : ast_ft(context, OPTIONS);
-    add_ast(L, ast_f(context, LITERAL, S));
-}
-
-option_tail(L) ::= .
-{
-    L = 0;
+    if (E) add_ast(O, E);
 }
 
 expression_opt(E) ::= expression(V).
@@ -1247,16 +1500,32 @@ address_value_opt(V) ::= CTK_VALUE(T).
     add_ast(V, levelc_current_token_error(context, "19.1", T));
 }
 
-address_value_opt(V) ::= CTK_VAR_SYMBOL(T) simple_tail(L).
+address_value_opt(V) ::= CTK_VAR_SYMBOL(T) expression(E).
 {
     V = ast_f(context, LITERAL, T);
-    if (L) add_ast(V, L);
+    add_ast(V, E);
 }
 
-address_value_opt(V) ::= CTK_STRING(T) simple_tail(L).
+address_value_opt(V) ::= CTK_VAR_SYMBOL(T).
+{
+    V = ast_f(context, LITERAL, T);
+}
+
+address_value_opt(V) ::= CTK_STRING(T) expression(E).
 {
     V = ast_f(context, STRING, T);
-    if (L) add_ast(V, L);
+    add_ast(V, E);
+}
+
+address_value_opt(V) ::= CTK_STRING(T).
+{
+    V = ast_f(context, STRING, T);
+}
+
+address_value_opt(V) ::= CTK_OPEN_BRACKET(T) expression(E) CTK_CLOSE_BRACKET.
+{
+    V = ast_f(context, LITERAL, T);
+    add_ast(V, E);
 }
 
 address_with_opt(W) ::= .
@@ -1303,8 +1572,19 @@ address_with_opt(W) ::= CTK_WITH(T).
 
 address_connection(C) ::= address_connection(C0) address_connection_clause(A).
 {
+    ASTNode *prior;
+    int repeated = 0;
     C = C0;
+    for (prior = C0 ? C0->child : NULL; prior; prior = prior->sibling) {
+        if (prior->node_type == LITERAL && A &&
+            levelc_token_same_word(prior->token, A->token)) {
+            repeated = 1;
+            break;
+        }
+    }
     add_ast(C, A);
+    if (repeated) add_ast(C, levelc_expected_keywords(
+        context, "25.5", A->token, "INPUT OUTPUT ERROR"));
 }
 
 address_connection(C) ::= address_connection_clause(A).
@@ -1315,8 +1595,23 @@ address_connection(C) ::= address_connection_clause(A).
 
 address_connection_clause(A) ::= address_connection_head(H) address_connection_tail(T).
 {
+    ASTNode *kind = T ? T->child : NULL;
+    ASTNode *extra = NULL;
     A = H;
     if (T) add_ast(A, T);
+    if (kind && (levelc_token_is_word(kind->token, "APPEND") ||
+                 levelc_token_is_word(kind->token, "REPLACE")))
+        kind = kind->sibling;
+    if (kind && kind->token) {
+        if (levelc_token_is_word(kind->token, "NORMAL"))
+            extra = kind->sibling;
+        else if (levelc_token_is_word(kind->token, "STREAM") ||
+                 levelc_token_is_word(kind->token, "STEM"))
+            extra = kind->sibling ? kind->sibling->sibling : NULL;
+    }
+    if (extra && extra->token)
+        add_ast(A, levelc_expected_keywords(
+            context, "25.5", extra->token, "INPUT OUTPUT ERROR"));
 }
 
 address_connection_head(A) ::= CTK_INPUT(T).
@@ -1395,6 +1690,12 @@ call_target(T) ::= CTK_STRING(S).
     T = ast_f(context, STRING, S);
 }
 
+call_routine_target(T) ::= call_target(S). { T = S; }
+call_routine_target(T) ::= CTK_INTEGER(S). { T = ast_f(context, LITERAL, S); }
+call_routine_target(T) ::= CTK_DECIMAL(S). { T = ast_f(context, LITERAL, S); }
+call_routine_target(T) ::= CTK_CONST_SYMBOL(S). { T = ast_f(context, LITERAL, S); }
+call_routine_target(T) ::= CTK_DOT(S). { T = ast_f(context, LITERAL, S); }
+
 callable_condition(C) ::= CTK_ERROR(T).
 {
     C = ast_f(context, LITERAL, T);
@@ -1446,6 +1747,14 @@ call_name_opt(N) ::= CTK_NAME(T) call_target(C).
     add_ast(N, C);
 }
 
+call_name_opt(N) ::= CTK_NAME(T) call_target(C) call_extra_tail_start(B) simple_tail(L).
+{
+    N = ast_f(context, LITERAL, T);
+    add_ast(N, C);
+    add_ast(N, rxcp_levelc_ast_error_token(context, "19.3", B));
+    if (L) add_ast(N, L);
+}
+
 call_name_opt(N) ::= CTK_NAME(T) bad_name_target_start(B) simple_tail(L).
 {
     N = ast_f(context, LITERAL, T);
@@ -1466,7 +1775,7 @@ signal_target(S) ::= CTK_VAR_SYMBOL(T).
 
 signal_target(S) ::= CTK_STRING(T).
 {
-    S = ast_f(context, STRING, T);
+    S = ast_fstr(context, T);
 }
 
 trace_target(C) ::= CTK_VAR_SYMBOL(T).
@@ -1544,6 +1853,8 @@ bad_form_option_start(T) ::= CTK_VAR_SYMBOL(S). { T = S; }
 bad_form_option_start(T) ::= bad_instruction_tail_start(S). { T = S; }
 
 bad_variable_ref_start(T) ::= CTK_INTEGER(S). { T = S; }
+bad_variable_ref_start(T) ::= CTK_DECIMAL(S). { T = S; }
+bad_variable_ref_start(T) ::= CTK_CONST_SYMBOL(S). { T = S; }
 bad_variable_ref_start(T) ::= CTK_STRING(S). { T = S; }
 bad_variable_ref_start(T) ::= CTK_DOT(S). { T = S; }
 bad_variable_ref_start(T) ::= CTK_CLOSE_BRACKET(S). { T = S; }
@@ -1575,37 +1886,42 @@ bad_variable_ref_start(T) ::= CTK_OR(S). { T = S; }
 bad_variable_ref_start(T) ::= CTK_XOR(S). { T = S; }
 
 bad_name_target_start(T) ::= CTK_INTEGER(S). { T = S; }
+bad_name_target_start(T) ::= CTK_DECIMAL(S). { T = S; }
+bad_name_target_start(T) ::= CTK_CONST_SYMBOL(S). { T = S; }
 bad_name_target_start(T) ::= CTK_DOT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_OPEN_BRACKET(S). { T = S; }
-bad_name_target_start(T) ::= CTK_CLOSE_BRACKET(S). { T = S; }
-bad_name_target_start(T) ::= CTK_COMMA(S). { T = S; }
-bad_name_target_start(T) ::= CTK_EQUAL(S). { T = S; }
-bad_name_target_start(T) ::= CTK_PLUS(S). { T = S; }
-bad_name_target_start(T) ::= CTK_MINUS(S). { T = S; }
-bad_name_target_start(T) ::= CTK_HIGH_PRIORITY_MINUS(S). { T = S; }
-bad_name_target_start(T) ::= CTK_NOT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_CONCAT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_MULT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_DIV(S). { T = S; }
-bad_name_target_start(T) ::= CTK_IDIV(S). { T = S; }
-bad_name_target_start(T) ::= CTK_MOD(S). { T = S; }
-bad_name_target_start(T) ::= CTK_POWER(S). { T = S; }
-bad_name_target_start(T) ::= CTK_NEQ(S). { T = S; }
-bad_name_target_start(T) ::= CTK_GT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_LT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_GTE(S). { T = S; }
-bad_name_target_start(T) ::= CTK_LTE(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_EQ(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_NEQ(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_GT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_LT(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_GTE(S). { T = S; }
-bad_name_target_start(T) ::= CTK_S_LTE(S). { T = S; }
-bad_name_target_start(T) ::= CTK_AND(S). { T = S; }
-bad_name_target_start(T) ::= CTK_OR(S). { T = S; }
-bad_name_target_start(T) ::= CTK_XOR(S). { T = S; }
+bad_name_target_start(T) ::= bad_call_target_start(S). { T = S; }
+bad_call_target_start(T) ::= CTK_OPEN_BRACKET(S). { T = S; }
+bad_call_target_start(T) ::= CTK_CLOSE_BRACKET(S). { T = S; }
+bad_call_target_start(T) ::= CTK_COMMA(S). { T = S; }
+bad_call_target_start(T) ::= CTK_EQUAL(S). { T = S; }
+bad_call_target_start(T) ::= CTK_PLUS(S). { T = S; }
+bad_call_target_start(T) ::= CTK_MINUS(S). { T = S; }
+bad_call_target_start(T) ::= CTK_HIGH_PRIORITY_MINUS(S). { T = S; }
+bad_call_target_start(T) ::= CTK_NOT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_CONCAT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_MULT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_DIV(S). { T = S; }
+bad_call_target_start(T) ::= CTK_IDIV(S). { T = S; }
+bad_call_target_start(T) ::= CTK_MOD(S). { T = S; }
+bad_call_target_start(T) ::= CTK_POWER(S). { T = S; }
+bad_call_target_start(T) ::= CTK_NEQ(S). { T = S; }
+bad_call_target_start(T) ::= CTK_GT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_LT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_GTE(S). { T = S; }
+bad_call_target_start(T) ::= CTK_LTE(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_EQ(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_NEQ(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_GT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_LT(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_GTE(S). { T = S; }
+bad_call_target_start(T) ::= CTK_S_LTE(S). { T = S; }
+bad_call_target_start(T) ::= CTK_AND(S). { T = S; }
+bad_call_target_start(T) ::= CTK_OR(S). { T = S; }
+bad_call_target_start(T) ::= CTK_XOR(S). { T = S; }
 
 bad_instruction_tail_start(T) ::= CTK_INTEGER(S). { T = S; }
+bad_instruction_tail_start(T) ::= CTK_DECIMAL(S). { T = S; }
+bad_instruction_tail_start(T) ::= CTK_CONST_SYMBOL(S). { T = S; }
 bad_instruction_tail_start(T) ::= CTK_STRING(S). { T = S; }
 bad_instruction_tail_start(T) ::= CTK_DOT(S). { T = S; }
 bad_instruction_tail_start(T) ::= CTK_OPEN_BRACKET(S). { T = S; }
@@ -1637,6 +1953,10 @@ bad_instruction_tail_start(T) ::= CTK_AND(S). { T = S; }
 bad_instruction_tail_start(T) ::= CTK_OR(S). { T = S; }
 bad_instruction_tail_start(T) ::= CTK_XOR(S). { T = S; }
 
+call_extra_tail_start(T) ::= CTK_VAR_SYMBOL(S). { T = S; }
+call_extra_tail_start(T) ::= CTK_NAME(S). { T = S; }
+call_extra_tail_start(T) ::= bad_instruction_tail_start(S). { T = S; }
+
 simple_tail(L) ::= simple_tail(L0) simple_tail_atom(A).
 {
     L = L0 ? L0 : ast_ft(context, ARGS);
@@ -1656,6 +1976,16 @@ simple_tail_atom(A) ::= CTK_VAR_SYMBOL(T).
 simple_tail_atom(A) ::= CTK_INTEGER(T).
 {
     A = ast_f(context, INTEGER, T);
+}
+
+simple_tail_atom(A) ::= CTK_DECIMAL(T).
+{
+    A = ast_f(context, DECIMAL, T);
+}
+
+simple_tail_atom(A) ::= CTK_CONST_SYMBOL(T).
+{
+    A = ast_f(context, CONST_SYMBOL, T);
 }
 
 simple_tail_atom(A) ::= CTK_STRING(T).
@@ -1829,10 +2159,17 @@ template_list(L) ::= template(T).
     if (T) add_ast(L, T);
 }
 
+template_list(L) ::= CTK_COMMA template_opt(T).
+{
+    L = ast_ft(context, TEMPLATES);
+    add_ast(L, ast_ft(context, TEMPLATES));
+    add_ast(L, T ? T : ast_ft(context, TEMPLATES));
+}
+
 template_list(L) ::= template_list(L0) CTK_COMMA template_opt(T).
 {
     L = L0;
-    if (T) add_ast(L, T);
+    add_ast(L, T ? T : ast_ft(context, TEMPLATES));
 }
 
 template_opt(T) ::= template(T0).
@@ -1889,10 +2226,20 @@ template_item(I) ::= CTK_EQUAL(T) parse_position(P).
     add_ast(I, P);
 }
 
+template_item(I) ::= CTK_EQUAL(T) CTK_MISSING_EXPR.
+{
+    I = rxcp_levelc_ast_error_token(context, "38.1", T);
+}
+
 template_item(I) ::= CTK_PLUS(T) parse_position(P).
 {
     I = ast_f(context, REL_POS, T);
     add_ast(I, P);
+}
+
+template_item(I) ::= CTK_PLUS(T) CTK_MISSING_EXPR.
+{
+    I = rxcp_levelc_ast_error_token(context, "38.1", T);
 }
 
 template_item(I) ::= CTK_MINUS(T) parse_position(P).
@@ -1901,10 +2248,20 @@ template_item(I) ::= CTK_MINUS(T) parse_position(P).
     add_ast(I, P);
 }
 
+template_item(I) ::= CTK_MINUS(T) CTK_MISSING_EXPR.
+{
+    I = rxcp_levelc_ast_error_token(context, "38.1", T);
+}
+
 template_item(I) ::= CTK_HIGH_PRIORITY_MINUS(T) parse_position(P).
 {
     I = ast_f(context, REL_POS, T);
     add_ast(I, P);
+}
+
+template_item(I) ::= CTK_HIGH_PRIORITY_MINUS(T) CTK_MISSING_EXPR.
+{
+    I = rxcp_levelc_ast_error_token(context, "38.1", T);
 }
 
 template_item(I) ::= CTK_UNKNOWN(T).
@@ -1941,19 +2298,19 @@ parse_pattern_variable(V) ::= CTK_OPEN_BRACKET(O) CTK_VAR_SYMBOL(T) CTK_CLOSE_BR
 parse_pattern_variable(V) ::= CTK_OPEN_BRACKET(O) CTK_VAR_SYMBOL(T).
 {
     V = ast_f(context, VAR_REFERENCE, T);
-    add_ast(V, rxcp_levelc_ast_error(context, "46.1", O));
+    add_ast(V, rxcp_levelc_ast_error(context, "38.1", O));
 }
 
 parse_pattern_variable(V) ::= CTK_OPEN_BRACKET(O) CTK_CLOSE_BRACKET(C).
 {
     V = ast_f(context, TOKEN, O);
-    add_ast(V, rxcp_levelc_ast_error_token(context, "19.7", C));
+    add_ast(V, rxcp_levelc_ast_error_token(context, "38.1", C));
 }
 
 parse_pattern_variable(V) ::= CTK_OPEN_BRACKET(O) CTK_STRING(S) CTK_CLOSE_BRACKET.
 {
     V = ast_f(context, TOKEN, O);
-    add_ast(V, rxcp_levelc_ast_error_token(context, "19.7", S));
+    add_ast(V, rxcp_levelc_ast_error_token(context, "38.1", S));
 }
 
 assignment(A) ::= CTK_VAR_SYMBOL(V) CTK_EQUAL(T) expression(E).
@@ -1966,11 +2323,23 @@ assignment(A) ::= CTK_VAR_SYMBOL(V) CTK_EQUAL(T) expression(E).
     add_ast(A, E);
 }
 
+assignment(A) ::= CTK_VAR_SYMBOL(V) CTK_EQUAL(T).
+{
+    A = ast_f(context, ASSIGN, T);
+    add_ast(A, ast_f(context, VAR_TARGET, V));
+}
+
 assignment(A) ::= CTK_BAD_ASSIGN_NUMBER(V) CTK_EQUAL(T) expression(E).
 {
     A = ast_f(context, ASSIGN, T);
     add_ast(A, rxcp_levelc_ast_error_token(context, "31.1", V));
     add_ast(A, E);
+}
+
+assignment(A) ::= CTK_BAD_ASSIGN_NUMBER(V) CTK_EQUAL(T).
+{
+    A = ast_f(context, ASSIGN, T);
+    add_ast(A, rxcp_levelc_ast_error_token(context, "31.1", V));
 }
 
 if_instruction(I) ::= CTK_IF(T) expression(C) CTK_THEN then_instruction(Then) else_clause(Else).
@@ -2019,16 +2388,31 @@ select_instruction(S) ::= CTK_SELECT(T) CTK_EOC select_body(B) end_clause.
     add_ast(S, B);
 }
 
+select_instruction(S) ::= CTK_SELECT(T) expression(E) CTK_EOC select_body(B) end_clause.
+{
+    S = ast_f(context, SELECT, T);
+    add_ast(S, rxcp_levelc_ast_error_token(context, "21.1",
+                                          levelc_expression_edge_token(E, 0)));
+    add_ast(S, B);
+}
+
+select_instruction(S) ::= CTK_SELECT(T) expression(E) CTK_EOC end_clause.
+{
+    S = ast_f(context, SELECT, T);
+    add_ast(S, rxcp_levelc_ast_error_token(context, "21.1",
+                                          levelc_expression_edge_token(E, 0)));
+}
+
 select_instruction(S) ::= CTK_SELECT(T) CTK_EOC end_clause(E).
 {
-    S = levelc_select_missing_when(context, T, levelc_end_clause_token(E));
+    S = levelc_select_missing_when(context, T, levelc_end_clause_token(E), "7.1");
 }
 
 select_instruction(S) ::= CTK_SELECT(T) CTK_EOC CTK_OTHERWISE(O) CTK_EOC select_inner_list(L) end_clause.
 {
     ASTNode *other;
 
-    S = levelc_select_missing_when(context, T, O);
+    S = levelc_select_missing_when(context, T, O, "7.2");
     other = ast_f(context, OTHERWISE, O);
     add_ast(other, L);
     add_ast(S, other);
@@ -2036,13 +2420,8 @@ select_instruction(S) ::= CTK_SELECT(T) CTK_EOC CTK_OTHERWISE(O) CTK_EOC select_
 
 select_instruction(S) ::= CTK_SELECT(T) CTK_EOC CTK_OTHERWISE(O) recovery_instruction(I) CTK_EOC select_inner_list(L) end_clause.
 {
-    ASTNode *other;
-
-    S = levelc_select_missing_when(context, T, O);
-    other = ast_f(context, OTHERWISE, O);
-    add_ast(other, I);
-    add_ast(other, L);
-    add_ast(S, other);
+    S = levelc_select_missing_when(context, T, O, "7.2");
+    add_ast(S, levelc_otherwise_node(context, O, I, L));
 }
 
 select_body(B) ::= when_list(W).
@@ -2062,10 +2441,34 @@ when_list(L) ::= when_clause(W).
     add_ast(L, W);
 }
 
+select_leading_labels(L) ::= CTK_LABEL(T) CTK_EOC.
+{
+    L = ast_ft(context, INSTRUCTIONS);
+    add_ast(L, ast_f(context, LABEL, T));
+}
+
+select_leading_labels(L) ::= select_leading_labels(L0) CTK_LABEL(T) CTK_EOC.
+{
+    L = L0;
+    add_ast(L, ast_f(context, LABEL, T));
+}
+
+when_list(L) ::= select_leading_labels(P) when_clause(W).
+{
+    L = P;
+    add_ast(L, W);
+}
+
 when_list(L) ::= when_list(L0) when_clause(W).
 {
     L = L0;
     add_ast(L, W);
+}
+
+when_list(L) ::= when_list(L0) CTK_LABEL(T) CTK_EOC.
+{
+    L = L0;
+    add_ast(L, ast_f(context, LABEL, T));
 }
 
 when_clause(W) ::= CTK_WHEN(T) expression(C) CTK_THEN then_instruction(Then) CTK_EOC.
@@ -2082,6 +2485,20 @@ when_clause(W) ::= CTK_WHEN(T) expression(C) CTK_THEN CTK_EOC.
     add_ast(W, rxcp_levelc_ast_error(context, "14.3", T));
 }
 
+when_clause(W) ::= CTK_WHEN(T) CTK_THEN(Th) then_instruction(Then) CTK_EOC.
+{
+    W = ast_f(context, WHEN, T);
+    add_ast(W, rxcp_levelc_ast_error_token(context, "35.1", Th));
+    add_ast(W, Then);
+}
+
+when_clause(W) ::= CTK_WHEN(T) CTK_THEN(Th) CTK_EOC.
+{
+    W = ast_f(context, WHEN, T);
+    add_ast(W, rxcp_levelc_ast_error_token(context, "35.1", Th));
+    add_ast(W, rxcp_levelc_ast_error(context, "14.3", Th));
+}
+
 when_clause(W) ::= CTK_WHEN(T) expression(C) CTK_EOC.
 {
     W = levelc_missing_then(context, "18.2", T, C);
@@ -2089,15 +2506,12 @@ when_clause(W) ::= CTK_WHEN(T) expression(C) CTK_EOC.
 
 otherwise_clause(O) ::= CTK_OTHERWISE(T) CTK_EOC select_inner_list(L).
 {
-    O = ast_f(context, OTHERWISE, T);
-    add_ast(O, L);
+    O = levelc_otherwise_node(context, T, 0, L);
 }
 
 otherwise_clause(O) ::= CTK_OTHERWISE(T) recovery_instruction(I) CTK_EOC select_inner_list(L).
 {
-    O = ast_f(context, OTHERWISE, T);
-    add_ast(O, I);
-    add_ast(O, L);
+    O = levelc_otherwise_node(context, T, I, L);
 }
 
 select_inner_list(L) ::= .
@@ -2206,6 +2620,11 @@ recovery_instruction(I) ::= do_instruction(D).
     I = D;
 }
 
+recovery_instruction(I) ::= select_instruction(S).
+{
+    I = S;
+}
+
 do_instruction(D) ::= CTK_DO(T) do_header(H) CTK_EOC select_inner_list(L) end_clause.
 {
     D = ast_f(context, DO, T);
@@ -2296,9 +2715,21 @@ do_control_item(I) ::= CTK_TO(T) expression(E).
     I = levelc_condition_node(context, TO, T, E);
 }
 
+do_control_item(I) ::= CTK_TO(T) missing_expression_rhs.
+{
+    I = levelc_condition_node(context, TO, T,
+                              rxcp_levelc_ast_error_token(context, "35.1", T));
+}
+
 do_control_item(I) ::= CTK_BY(T) expression(E).
 {
     I = levelc_condition_node(context, BY, T, E);
+}
+
+do_control_item(I) ::= CTK_BY(T) missing_expression_rhs.
+{
+    I = levelc_condition_node(context, BY, T,
+                              rxcp_levelc_ast_error_token(context, "35.1", T));
 }
 
 do_control_item(I) ::= CTK_FOR(T) expression(E).
@@ -2306,14 +2737,32 @@ do_control_item(I) ::= CTK_FOR(T) expression(E).
     I = levelc_condition_node(context, FOR, T, E);
 }
 
+do_control_item(I) ::= CTK_FOR(T) missing_expression_rhs.
+{
+    I = levelc_condition_node(context, FOR, T,
+                              rxcp_levelc_ast_error_token(context, "35.1", T));
+}
+
 do_condition(C) ::= CTK_WHILE(T) expression(E).
 {
     C = levelc_condition_node(context, WHILE, T, E);
 }
 
+do_condition(C) ::= CTK_WHILE(T) missing_expression_rhs.
+{
+    C = levelc_condition_node(context, WHILE, T,
+                              rxcp_levelc_ast_error_token(context, "35.1", T));
+}
+
 do_condition(C) ::= CTK_UNTIL(T) expression(E).
 {
     C = levelc_condition_node(context, UNTIL, T, E);
+}
+
+do_condition(C) ::= CTK_UNTIL(T) missing_expression_rhs.
+{
+    C = levelc_condition_node(context, UNTIL, T,
+                              rxcp_levelc_ast_error_token(context, "35.1", T));
 }
 
 do_forever_invalid(B) ::= CTK_TO(T).
@@ -2375,7 +2824,7 @@ leave_instruction(L) ::= CTK_LEAVE(T) CTK_VAR_SYMBOL(S).
 leave_instruction(L) ::= CTK_LEAVE(T) bad_name_target_start(B) simple_tail(S).
 {
     L = ast_f(context, LEAVE, T);
-    add_ast(L, rxcp_levelc_ast_error_token(context, "20.2", B));
+    add_ast(L, rxcp_levelc_ast_error_token(context, "20.1", B));
     if (S) add_ast(L, S);
 }
 
@@ -2393,7 +2842,7 @@ iterate_instruction(I) ::= CTK_ITERATE(T) CTK_VAR_SYMBOL(S).
 iterate_instruction(I) ::= CTK_ITERATE(T) bad_name_target_start(B) simple_tail(S).
 {
     I = ast_f(context, ITERATE, T);
-    add_ast(I, rxcp_levelc_ast_error_token(context, "20.2", B));
+    add_ast(I, rxcp_levelc_ast_error_token(context, "20.1", B));
     if (S) add_ast(I, S);
 }
 
@@ -2442,6 +2891,16 @@ unexpected_otherwise(E) ::= CTK_OTHERWISE(T).
     E = rxcp_levelc_ast_error(context, "9.2", T);
 }
 
+command_primary_expr(T) ::= CTK_COMMAND_SYMBOL(S) CTK_OPEN_BRACKET(O) levelc_call_args(A) CTK_CLOSE_BRACKET. [CTK_COMMAND_SYMBOL]
+{
+    T = levelc_continuation_call_or_concat(context, S, O, A);
+}
+
+command_primary_expr(T) ::= CTK_COMMAND_SYMBOL(S) CTK_OPEN_BRACKET(O) CTK_CLOSE_BRACKET. [CTK_COMMAND_SYMBOL]
+{
+    T = levelc_continuation_call_or_concat(context, S, O, ast_ft(context, NOVAL));
+}
+
 command_primary_expr(T) ::= CTK_COMMAND_SYMBOL(S).
 {
     T = ast_f(context, VAR_SYMBOL, S);
@@ -2450,6 +2909,16 @@ command_primary_expr(T) ::= CTK_COMMAND_SYMBOL(S).
 command_primary_expr(T) ::= CTK_INTEGER(S).
 {
     T = ast_f(context, INTEGER, S);
+}
+
+command_primary_expr(T) ::= CTK_DECIMAL(S).
+{
+    T = ast_f(context, DECIMAL, S);
+}
+
+command_primary_expr(T) ::= CTK_CONST_SYMBOL(S).
+{
+    T = ast_f(context, CONST_SYMBOL, S);
 }
 
 command_primary_expr(T) ::= CTK_STRING(S).
@@ -2666,9 +3135,7 @@ command_concat_expr(E) ::= command_concat_expr(L) CTK_CONCAT(T) missing_expressi
 
 command_concat_expr(E) ::= command_concat_expr(L) addition_c(R).
 {
-    E = ast_ft(context, OP_SCONCAT);
-    add_ast(E, L);
-    add_ast(E, R);
+    E = levelc_implicit_concat(context, L, R);
 }
 
 command_comparison(E) ::= command_concat_expr(P).
@@ -2927,6 +3394,16 @@ primary_expr(T) ::= CTK_INTEGER(S).
     T = ast_f(context, INTEGER, S);
 }
 
+primary_expr(T) ::= CTK_DECIMAL(S).
+{
+    T = ast_f(context, DECIMAL, S);
+}
+
+primary_expr(T) ::= CTK_CONST_SYMBOL(S).
+{
+    T = ast_f(context, CONST_SYMBOL, S);
+}
+
 primary_expr(T) ::= CTK_STRING(S).
 {
     T = ast_fstr(context, S);
@@ -3117,6 +3594,16 @@ addition(E) ::= addition(L) CTK_HIGH_PRIORITY_MINUS(T) missing_expression_rhs.
     E = levelc_missing_expression_rhs(context, OP_MINUS, T, L);
 }
 
+primary_expr_c(T) ::= CTK_VAR_SYMBOL(S) CTK_OPEN_BRACKET(O) levelc_call_args(A) CTK_CLOSE_BRACKET. [CTK_VAR_SYMBOL]
+{
+    T = levelc_continuation_call_or_concat(context, S, O, A);
+}
+
+primary_expr_c(T) ::= CTK_VAR_SYMBOL(S) CTK_OPEN_BRACKET(O) CTK_CLOSE_BRACKET. [CTK_VAR_SYMBOL]
+{
+    T = levelc_continuation_call_or_concat(context, S, O, 0);
+}
+
 primary_expr_c(T) ::= CTK_VAR_SYMBOL(S).
 {
     T = ast_f(context, VAR_SYMBOL, S);
@@ -3125,6 +3612,16 @@ primary_expr_c(T) ::= CTK_VAR_SYMBOL(S).
 primary_expr_c(T) ::= CTK_INTEGER(S).
 {
     T = ast_f(context, INTEGER, S);
+}
+
+primary_expr_c(T) ::= CTK_DECIMAL(S).
+{
+    T = ast_f(context, DECIMAL, S);
+}
+
+primary_expr_c(T) ::= CTK_CONST_SYMBOL(S).
+{
+    T = ast_f(context, CONST_SYMBOL, S);
 }
 
 primary_expr_c(T) ::= CTK_STRING(S).
@@ -3233,9 +3730,7 @@ concat_expr_c(E) ::= concat_expr_c(L) CTK_CONCAT(T) addition_c(R).
 
 concat_expr_c(E) ::= concat_expr_c(L) addition_c(R).
 {
-    E = ast_ft(context, OP_SCONCAT);
-    add_ast(E, L);
-    add_ast(E, R);
+    E = levelc_implicit_concat(context, L, R);
 }
 
 comparison_c(E) ::= concat_expr_c(P).
@@ -3387,9 +3882,7 @@ concat_expr(E) ::= concat_expr(L) CTK_CONCAT(T) missing_expression_rhs.
 
 concat_expr(E) ::= concat_expr(L) addition_c(R).
 {
-    E = ast_ft(context, OP_SCONCAT);
-    add_ast(E, L);
-    add_ast(E, R);
+    E = levelc_implicit_concat(context, L, R);
 }
 
 comparison(E) ::= concat_expr(P).

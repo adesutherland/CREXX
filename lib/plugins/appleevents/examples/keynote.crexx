@@ -1,0 +1,80 @@
+options levelg comments_dash
+import rxfnsb
+import rxfs
+
+arg args = .string[]
+if args.0 < 1 then return 2
+destination = args[1]
+if left(destination, 1) \== "/" | right(destination, 4) \== ".key" then return 2
+if rxfs..isfile(destination) == 1 | rxfs..isdir(destination) == 1 then return 3
+verify = 0
+if args.0 > 1 then do
+  if args[2] \== "--verify" then return 2
+  verify = 1
+end
+heading = "The cRexx Project"
+author = "René Vincent Jansen"
+secondTitle = "Compiler, assembler and virtual machine"
+slides = .string
+address keynote "BEGIN"
+if rc <> 0 then return failed(0)
+address keynote "set deckRef to make new document"
+if rc <> 0 then return failed(1)
+address keynote "tell deckRef"
+if rc <> 0 then return failed(1)
+address keynote "set title showing of slide 1 to true"
+if rc <> 0 then return failed(1)
+address keynote "set object text of default title item of slide 1 to ${heading}"
+if rc <> 0 then return failed(1)
+address keynote "set body showing of slide 1 to true"
+if rc <> 0 then return failed(1)
+address keynote "set object text of default body item of slide 1 to ${author}"
+if rc <> 0 then return failed(1)
+address keynote "set detailSlide to make new slide at end of slides"
+if rc <> 0 then return failed(1)
+address keynote "set title showing of detailSlide to true"
+if rc <> 0 then return failed(1)
+address keynote "set object text of default title item of detailSlide to ${secondTitle}"
+if rc <> 0 then return failed(1)
+address keynote "end tell"
+if rc <> 0 then return failed(1)
+address keynote "save deckRef in (POSIX file ${destination})"
+if rc <> 0 then return failed(1)
+if verify == 1 then do
+  address keynote "close deckRef saving no"
+  if rc <> 0 then return failed(1)
+  address keynote "set reopenedDeck to open (POSIX file ${destination} as alias)"
+  if rc <> 0 then return failed(1)
+  address keynote "tell reopenedDeck"
+  if rc <> 0 then return failed(1)
+  address keynote "set slideTotal to count of slides"
+  if rc <> 0 then return failed(1)
+  address keynote "if (object text of default title item of slide 1 as text) is not ${heading} then set slideTotal to -1"
+  if rc <> 0 then return failed(1)
+  address keynote "if (object text of default body item of slide 1 as text) is not ${author} then set slideTotal to -1"
+  if rc <> 0 then return failed(1)
+  address keynote "if (object text of default title item of slide 2 as text) is not ${secondTitle} then set slideTotal to -1"
+  if rc <> 0 then return failed(1)
+  address keynote "end tell"
+  if rc <> 0 then return failed(1)
+  address keynote "close reopenedDeck saving no"
+  if rc <> 0 then return failed(1)
+  address keynote "return slideTotal"
+  if rc <> 0 then return failed(1)
+end
+else do
+  address keynote "return count of slides of deckRef"
+  if rc <> 0 then return failed(1)
+end
+address keynote "EXECUTE" output slides
+if rc <> 0 then return failed(0)
+if slides \== "2" then return 4
+say "Slides saved" slides
+return 0
+
+failed: procedure = .int
+  arg pending = .int
+  message = addresscall("keynote", "error")
+  if pending == 1 then address keynote "CANCEL"
+  say message
+  return 1

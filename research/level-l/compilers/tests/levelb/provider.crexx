@@ -1,0 +1,5 @@
+options levelb
+namespace arithmetic expose increase
+increase: procedure = .int
+  arg x = .int
+  return x + 2

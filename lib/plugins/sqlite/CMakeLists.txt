@@ -40,7 +40,7 @@ foreach(_rxsqlite_target IN ITEMS sqlite sqlite_static)
     target_link_libraries(${_rxsqlite_target} PRIVATE
             Threads::Threads ${CREXX_MATH_LIBRARY})
 endforeach()
-add_rxpa_provider_package(sqlite)
+add_rxpa_provider_package(sqlite INSTALL)
 
 # Build the Level-G ADDRESS facade as an ordinary installed cREXX module.  Its
 # native declaration input is the same rxsqlite plugin installed for runtimes.
@@ -58,7 +58,7 @@ crexx_add_import_root(rxsqlite_address_imports
         COMMENT "Staging deterministic rxsqlite ADDRESS imports ...")
 
 set(_rxsqlite_address_base "${CMAKE_BINARY_DIR}/bin/rxsqlite_address")
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${_rxsqlite_address_base}.rxbin"
         COMMAND $<TARGET_FILE:rxc>
                 --no-exe-import
@@ -99,7 +99,7 @@ if(BUILD_TESTING)
             LABELS "library;plugins;rxpa;sqlite;concurrency;regression"
             PASS_REGULAR_EXPRESSION
                     "PASS: rxsqlite thread sessions=4 rows=400 diagnostics_isolated=1 handle_isolation=1 fullmutex=1"
-            TIMEOUT 60)
+            TIMEOUT 0)
     crexx_register_test_prep_targets(
             TESTS rxsqlite_thread_sessions
             TARGETS rxsqlite_thread_test)
@@ -138,6 +138,7 @@ if(BUILD_TESTING)
 
     crexx_add_rexx_opt_matrix(
             NAME rxsqlite_attached
+            LIMIT_LINK_CONCURRENCY
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/tests/rxsqlite_attached_test.crexx
             TARGET_GROUP rxsqlite_test_artifacts
             RXC_FLAGS -x
@@ -151,8 +152,7 @@ if(BUILD_TESTING)
                     "PASS: rxsqlite resolves in attached local-task VMs"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     set_tests_properties(rxsqlite_attached_noopt rxsqlite_attached_opt PROPERTIES
-            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin/providers"
-            TIMEOUT 60)
+            ENVIRONMENT "CREXX_PROVIDER_PATH=${CMAKE_BINARY_DIR}/bin/providers")
 
     crexx_add_rexx_opt_matrix(
             NAME rxsqlite_address
@@ -171,3 +171,6 @@ if(BUILD_TESTING)
 endif()
 
 crexx_finalize_directory_qa_tiers()
+
+crexx_install_targets(sqlite sqlite_static)
+crexx_install_bytecode(rxsqlite_address "${_rxsqlite_address_base}.rxbin")

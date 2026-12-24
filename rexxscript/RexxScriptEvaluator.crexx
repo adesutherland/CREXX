@@ -179,7 +179,7 @@ rexxscriptcoreevaluator: class
 
     if quote \== "" then do
       call _set_error("unterminated_string", "unterminated string literal", stmtno, length(statements))
-      call _export_vars()
+      call _export_vars(seed_names)
       return _build_result(error_message)
     end
 
@@ -197,7 +197,7 @@ rexxscriptcoreevaluator: class
         label_name = strip(substr(text, 1, length(text) - 1))
         if _find_label(label_name) <> 0 then do
           call _set_error("duplicate_label", "duplicate label", statement_numbers[i] + 0, 1)
-          call _export_vars()
+          call _export_vars(seed_names)
           return _build_result(error_message)
         end
         label_count = label_count + 1
@@ -211,17 +211,17 @@ rexxscriptcoreevaluator: class
       stmtno = statement_numbers[pc] + 0
       jump_target = 0
       if _execute_statement(statement_texts[pc], stmtno, pc) = 0 then do
-        call _export_vars()
+        call _export_vars(seed_names)
         return _build_result(error_message)
       end
       if forced_return = 1 then do
-        call _export_vars()
+        call _export_vars(seed_names)
         return _build_result("OK")
       end
       if jump_target <> 0 then pc = jump_target + 0
       else pc = pc + 1
     end
-    call _export_vars()
+    call _export_vars(seed_names)
     return _build_result("OK")
 
   export_content: method = .string
@@ -263,8 +263,8 @@ rexxscriptcoreevaluator: class
       if output_count > 0 then base = base + output_count + 1
       result[base] = "__REXXSCRIPT_COLLECT__"
       result[base + 1] = collect_count
-      do i = 1 to collect_count
-        result[base + 1 + i] = collect_values[i]
+      do collect_index = 1 to collect_count
+        result[base + 1 + collect_index] = collect_values[collect_index]
       end
     end
     return result
@@ -538,6 +538,7 @@ rexxscriptcoreevaluator: class
     if fileid = 0 then return 0
     line = args[2].asString()
     nl = '0a'x
+    rc = 0
     assembler fwrite fileid,line
     assembler fwrite fileid,nl
     assembler fflush rc,fileid
@@ -605,9 +606,9 @@ rexxscriptcoreevaluator: class
       return 1
     end
     if _starts_keyword(text, "COLLECT") = 1 then do
-      expr = strip(substr(text, 8))
-      if expr == "" then return _set_error("missing_expression", "missing COLLECT expression", stmtno, 1)
-      if _eval_expression(expr, stmtno) = 0 then return 0
+      collect_expr = strip(substr(text, 8))
+      if collect_expr == "" then return _set_error("missing_expression", "missing COLLECT expression", stmtno, 1)
+      if _eval_expression(collect_expr, stmtno) = 0 then return 0
       collect_count = collect_count + 1
       collect_values[collect_count] = eval_value
       return 1
@@ -631,6 +632,16 @@ rexxscriptcoreevaluator: class
            if _eval_expression(expr, stmtno) = 0 then return 0
            output_count = output_count + 1
            output_lines[output_count] = '@.mcall@'eval_value
+           return 1
+        end
+    if _starts_keyword(text, ".MNOTE") = 1 then do
+           expr = .string
+           expr = strip(substr(text, 7))
+           if expr == "" then return _set_error("missing_expression", "missing .MNOTE expression", stmtno, 1)
+           expr=_modify_var_symbol(expr)
+           if _eval_expression(expr, stmtno) = 0 then return 0
+           output_count = output_count + 1
+           output_lines[output_count] = '@.mnote@'eval_value
            return 1
         end
     if _starts_keyword(text, ".TAIL") = 1 then do
@@ -688,6 +699,7 @@ rexxscriptcoreevaluator: class
       if condition == "" then return _set_error("missing_expression", "missing IF condition", stmtno, 1)
       if action == "" then return _set_error("missing_expression", "missing IF body", stmtno, then_pos + 4)
       if else_pos > 0 & else_action == "" then return _set_error("missing_expression", "missing ELSE body", stmtno, else_pos + 1)
+      if else_pos > 0 & _starts_keyword(else_action, "IF") = 1 then return _set_error("syntax_error", "ELSE IF is not supported; use ELSE DO with a nested IF", stmtno, else_pos + 1)
 
       is_block_if = translate(action) == "DO"
       end_pc = 0
@@ -707,6 +719,7 @@ rexxscriptcoreevaluator: class
             block_else_pc = candidate_else
             block_else_action = strip(substr(candidate_text, 5))
             if block_else_action == "" then return _set_error("missing_expression", "missing ELSE body", statement_numbers[candidate_else] + 0, 1)
+            if _starts_keyword(block_else_action, "IF") = 1 then return _set_error("syntax_error", "ELSE IF is not supported; use ELSE DO with a nested IF", statement_numbers[candidate_else] + 0, 1)
             if translate(block_else_action) == "DO" then do
               block_else_end_pc = _find_matching_end(candidate_else + 1)
               if block_else_end_pc = 0 then return _set_error("syntax_error", "missing END for ELSE DO block", statement_numbers[candidate_else] + 0, 1)
@@ -971,7 +984,8 @@ rexxscriptcoreevaluator: class
     name = strip(substr(text, 1, eq - 1))
     expr = .string
     expr = strip(substr(text, eq + 1))
-    if _is_identifier(name) = 0 then return _set_error("invalid_assignment", "invalid assignment target", stmtno, 1)
+    name = _normalize_array_name(name, stmtno)
+    if name == "" then return 0
     if expr == "" then return _set_error("missing_expression", "missing assignment expression", stmtno, eq + 1)
     if _eval_expression(expr, stmtno) = 0 then return 0
     call _set_var(name, eval_value || "", eval_type)
@@ -1360,6 +1374,17 @@ rexxscriptcoreevaluator: class
         expr_pos = expr_pos + 1
       end
       name = substr(expr_text, start, expr_pos - start)
+      if expr_pos <= length(expr_text) & substr(expr_text, expr_pos, 1) == "." then do
+        expr_pos = expr_pos + 1
+        suffix_start = expr_pos
+        do while expr_pos <= length(expr_text) & _is_identifier_part(substr(expr_text, expr_pos, 1)) = 1
+          expr_pos = expr_pos + 1
+        end
+        if expr_pos = suffix_start then return _set_error("invalid_array", "array suffix is missing", stmtno, expr_pos)
+        name = name || "." || substr(expr_text, suffix_start, expr_pos - suffix_start)
+        name = _normalize_array_name(name, stmtno)
+        if name == "" then return 0
+      end
       call _skip_spaces()
       if expr_pos <= length(expr_text) & substr(expr_text, expr_pos, 1) == "(" then do
         if _read_builtin(name, stmtno) = 0 then return 0
@@ -1391,6 +1416,11 @@ rexxscriptcoreevaluator: class
 
   _set_var: method = .void
     arg name = .string, value = .string, value_type = .string
+    dot = .int
+    element_index = .int
+    count_index = .int
+    stem = .string
+    count_name = .string
     key = translate(name)
     index = _find_var(name)
     if index = 0 then do
@@ -1402,6 +1432,18 @@ rexxscriptcoreevaluator: class
     env_values[index] = value || ""
     env_types[index] = value_type
     call script_pool.setString(name, value || "")
+
+    /* Dotted array elements maintain the conventional .0 cardinality. */
+    dot = pos(".", name)
+    if dot > 0 & right(name, 2) <> ".0" then do
+      if _is_integer_text(substr(name, dot + 1)) = 1 then do
+        element_index = substr(name, dot + 1) + 0
+        stem = left(name, dot - 1)
+        count_name = stem || ".0"
+        count_index = _find_var(count_name)
+        if count_index = 0 | _env_value(count_index) + 0 < element_index then call _set_var(count_name, element_index || "", "int")
+      end
+    end
     return
 
   _find_var: method = .int
@@ -1501,12 +1543,116 @@ rexxscriptcoreevaluator: class
     return fn_arg_count
 
   _export_vars: method = .void
+    arg exposed_names = .string[]
+    i = .int
+    index = .int
+    j = .int
+    dot = .int
+    stem = .string
+    candidate = .string
+    if exposed_names[0] > 0 then do
+      export_count = 0
+      do i = 1 to exposed_names[0]
+        dot = pos(".", exposed_names[i])
+        if dot > 0 & right(exposed_names[i], 2) = ".0" then do
+          stem = left(exposed_names[i], dot - 1)
+          do j = 1 to env_count
+            candidate = env_names[j]
+            if translate(left(candidate, length(stem) + 1)) = translate(stem || ".") then do
+              if _export_has(candidate) = 0 then do
+                export_count = export_count + 1
+                export_variables[export_count] = candidate
+                export_contents[export_count] = env_values[j]
+              end
+            end
+          end
+        end
+        else do
+          candidate = exposed_names[i]
+          if _export_has(candidate) = 0 then do
+            export_count = export_count + 1
+            export_variables[export_count] = candidate
+            index = _find_var(candidate)
+            if index = 0 then export_contents[export_count] = ""
+            else export_contents[export_count] = env_values[index]
+          end
+        end
+      end
+      return
+    end
     export_count = env_count
-    do i = 1 to env_count
+    do i = 1 to export_count
       export_variables[i] = env_names[i]
       export_contents[i] = env_values[i]
     end
     return
+
+  _export_has: method = .int
+    arg name = .string
+    i = .int
+    do i = 1 to export_count
+      if translate(export_variables[i]) = translate(name) then return 1
+    end
+    return 0
+
+  _normalize_array_name: method = .string
+    arg name = .string, stmtno = .int
+    dot = .int
+    index = .int
+    index_var = .int
+    index_text = .string
+    stem = .string
+    suffix = .string
+    name = strip(name)
+    dot = pos(".", name)
+    if dot = 0 then do
+      if _is_identifier(name) = 0 then do
+        call _set_error("invalid_assignment", "invalid variable name", stmtno, 1)
+        return ""
+      end
+      return name
+    end
+
+    if pos(".", substr(name, dot + 1)) > 0 then do
+      call _set_error("invalid_array", "one-dimensional arrays allow one suffix", stmtno, dot)
+      return ""
+    end
+    stem = substr(name, 1, dot - 1)
+    suffix = substr(name, dot + 1)
+    if _is_identifier(stem) = 0 | suffix == "" then do
+      call _set_error("invalid_array", "invalid array name", stmtno, dot)
+      return ""
+    end
+
+    if _is_integer_text(suffix) = 1 then do
+      index = suffix + 0
+      if index < 0 then do
+        call _set_error("invalid_array", "array index must not be negative", stmtno, dot + 1)
+        return ""
+      end
+      return stem || "." || index
+    end
+
+    if _is_identifier(suffix) = 0 then do
+      call _set_error("invalid_array", "array suffix must be an index or variable", stmtno, dot + 1)
+      return ""
+    end
+    index_var = _find_var(suffix)
+    if index_var = 0 then do
+      call _set_error("undefined_variable", "undefined array index variable " || suffix, stmtno, dot + 1)
+      return ""
+    end
+    index_text = _env_value(index_var)
+    if _is_integer_text(index_text) = 0 then do
+      call _set_error("type_mismatch", "array index variable must be an integer", stmtno, dot + 1)
+      return ""
+    end
+    index = index_text + 0
+    if index < 0 then do
+      call _set_error("invalid_array", "array index must not be negative", stmtno, dot + 1)
+      return ""
+    end
+    return stem || "." || index
 
   _is_identifier: method = .int
     arg name = .string
@@ -1564,6 +1710,7 @@ rexxscriptcoreevaluator: class
       when name = "MIN" then return 1
       when name = "OVERLAY" then return 1
       when name = "POS" then return 1
+      when name = "QPOS" then return 1
       when name = "RANDOM" then return 1
       when name = "RIGHT" then return 1
       when name = "SIGN" then return 1
@@ -1576,6 +1723,8 @@ rexxscriptcoreevaluator: class
       when name = "VERIFY" then return 1
       when name = "WORD" then return 1
       when name = "WORDS" then return 1
+      when name = "QWORD" then return 1
+      when name = "QWORDS" then return 1
       when name = "WORDPOS" then return 1
       when name = "SUBWORD" then return 1
       when name = "LINEIN" then return 1
@@ -1584,12 +1733,13 @@ rexxscriptcoreevaluator: class
       when name = "ERASEFILE" then return 1
       when name = "QUOTE" then return 1
       when name = "UNQUOTE" then return 1
+      when name = "VALUE" then return 1
       otherwise return 0
     end
     return 0
 
   _dispatch_builtin: method = .int
-    arg name = .string, bif_args = .RexxValue[], bif_exists = .int[], stmtno = .int
+    arg name = .string, bif_args = .RexxValue[], bif_exists = .int[], stmtno = .int, argc = .int
     if name = "LINEIN" then return _dispatch_linein(bif_args, bif_exists, stmtno)
     if name = "LINEOUT" then return _dispatch_lineout(bif_args, bif_exists, stmtno)
     if name = "LINES" then return _dispatch_lines(bif_args, bif_exists, stmtno)
@@ -1634,6 +1784,15 @@ rexxscriptcoreevaluator: class
       when name = "VERIFY" then bif_result = rexxclassicbif_verify(reference context)
       when name = "WORD" then bif_result = rexxclassicbif_word(reference context)
       when name = "WORDS" then bif_result = rexxclassicbif_words(reference context)
+      when name = "QPOS" then do
+        return _dispatch_qpos(bif_args, bif_exists, argc, stmtno)
+      end
+      when name = "QWORD" then do
+        return _dispatch_qword(bif_args, bif_exists, argc, stmtno)
+      end
+      when name = "QWORDS" then do
+        return _dispatch_qwords(bif_args, bif_exists, argc, stmtno)
+      end
       when name = "WORDPOS" then bif_result = rexxclassicbif_wordpos(reference context)
       when name = "SUBWORD" then bif_result = rexxclassicbif_subword(reference context)
       when name = "TRANSLATE" then bif_result = rexxclassicbif_translate(reference context)
@@ -1687,8 +1846,22 @@ rexxscriptcoreevaluator: class
          */
         if upper_name = "QUOTE" then return _intrinsic_quote(bif_args, bif_exists, parsed_arg_count, stmtno)
         if upper_name = "UNQUOTE" then return _intrinsic_unquote(bif_args, bif_exists, parsed_arg_count, stmtno)
+        if upper_name = "VALUE" then return _intrinsic_value(bif_args, bif_exists, parsed_arg_count, stmtno)
 
-    return _dispatch_builtin(upper_name, bif_args, bif_exists, stmtno)
+    return _dispatch_builtin(upper_name, bif_args, bif_exists, stmtno, parsed_arg_count)
+
+  _intrinsic_value: method = .int
+    arg args = .RexxValue[], exists = .int[], argc = .int, stmtno = .int
+    if argc <> 1 then return _set_error("invalid_arguments", "VALUE requires exactly one argument", stmtno, 1)
+    if exists[1] = 0 then return _set_error("invalid_arguments", "VALUE argument must not be omitted", stmtno, 1)
+    name = strip(args[1].asString())
+    name = _normalize_array_name(name, stmtno)
+    if name == "" then return 0
+    index = _find_var(name)
+    if index = 0 then return _set_error("undefined_variable", "undefined variable " || name, stmtno, 1)
+    eval_value = _env_value(index)
+    eval_type = _env_type(index)
+    return 1
 
   _intrinsic_quote: method = .int
     arg args = .RexxValue[], exists = .int[], argc = .int, stmtno = .int
@@ -1705,6 +1878,52 @@ rexxscriptcoreevaluator: class
     eval_value = _quote_String(value)
     eval_type = "string"
    return 1
+
+  _dispatch_qpos: method = .int
+    arg args = .RexxValue[], exists = .int[], argc = .int, stmtno = .int
+    if argc < 2 | argc > 3 then return _set_error("invalid_arguments", "QPOS requires two or three arguments", stmtno, 1)
+    if exists[1] = 0 | exists[2] = 0 then return _set_error("invalid_arguments", "QPOS arguments must not be omitted", stmtno, 1)
+
+    start = 1
+    if argc = 3 then do
+      if exists[3] = 0 then return _set_error("invalid_arguments", "QPOS start argument must not be omitted", stmtno, 1)
+      start = args[3].asString() as .int
+    end
+
+    do
+      eval_value = qpos(args[1].asString(), args[2].asString(), start) || ""
+    on signal invalid_arguments as problem
+      return _set_error("invalid_arguments", problem.message(), stmtno, 1)
+    end
+    eval_type = "int"
+    return 1
+
+  _dispatch_qword: method = .int
+    arg args = .RexxValue[], exists = .int[], argc = .int, stmtno = .int
+    if argc <> 2 then return _set_error("invalid_arguments", "QWORD requires exactly two arguments", stmtno, 1)
+    if exists[1] = 0 | exists[2] = 0 then return _set_error("invalid_arguments", "QWORD arguments must not be omitted", stmtno, 1)
+
+    word_number = args[2].asString() as .int
+    do
+      eval_value = qword(args[1].asString(), word_number)
+    on signal invalid_arguments as problem
+      return _set_error("invalid_arguments", problem.message(), stmtno, 1)
+    end
+    eval_type = "string"
+    return 1
+
+  _dispatch_qwords: method = .int
+    arg args = .RexxValue[], exists = .int[], argc = .int, stmtno = .int
+    if argc <> 1 then return _set_error("invalid_arguments", "QWORDS requires exactly one argument", stmtno, 1)
+    if exists[1] = 0 then return _set_error("invalid_arguments", "QWORDS argument must not be omitted", stmtno, 1)
+
+    do
+      eval_value = qwords(args[1].asString()) || ""
+    on signal invalid_arguments as problem
+      return _set_error("invalid_arguments", problem.message(), stmtno, 1)
+    end
+    eval_type = "int"
+    return 1
 
    /* Allows intrinsic functions to return a string value */
 

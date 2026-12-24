@@ -68,8 +68,8 @@ typedef struct dbcontext {
     #define CLEAR_ERRNO
 #endif
 
-/* Update the plugin internals with the Numeric Context */
- static void syncNumericContext(decplugin *plugin) {
+/* ABI 3 sync: cache effective values only; preserve diagnostics, not addresses. */
+static void syncNumericContext(decplugin *plugin) {
     numeric_context default_context = {DEFAULT_NUMERIC_DIGITS, DEFAULT_NUMERIC_FUZZ, DEFAULT_NUMERIC_FORM, DEFAULT_NUMERIC_CASE, NUMERIC_STANDARD_COMMON};
 
     numeric_context *num_context = plugin->num_context;
@@ -179,8 +179,8 @@ static long double round_scaled(long double value, numeric_standard standard) {
 
 
 // Rounding a long double to a given number of significant digits
-static long double round_decimal(long double value, size_t significant_digits,
-                                 numeric_standard standard) {
+static long double round_decimal_with_tie(long double value, size_t significant_digits,
+                                          numeric_standard standard, int exact_half_tie) {
     // NaN is preserved for the caller's normal decimal signal handling.
     if (isnan(value)) {
         return value;
@@ -260,11 +260,47 @@ static long double round_decimal(long double value, size_t significant_digits,
     // Scale the value
     long double scaled = value * multiplier;
 
+    /* Decimal text can identify an exact half before strtold/scaling moves it
+     * by a binary ULP. Do not infer ties for other binary values. */
+    if (exact_half_tie) scaled = floorl(scaled) + 0.5L;
+
     // Round to the nearest integer
     long double rounded = round_scaled(scaled, standard);
 
     // Scale back to the original magnitude
     return rounded / multiplier;
+}
+
+static long double round_decimal(long double value, size_t significant_digits,
+                                 numeric_standard standard) {
+    return round_decimal_with_tie(value, significant_digits, standard, 0);
+}
+
+/* Exponents move the radix point but do not change significant-digit order.
+ * Restrict this hint to decimal text consumed by strtold, retaining its existing
+ * parsing boundary and binary/hex behavior. */
+static int decimal_text_half_tie(const char *text, const char *end, size_t digits) {
+    const char *p = text;
+    size_t significant = 0;
+    int started = 0, radix = 0, half = 0;
+    while (p < end && isspace((unsigned char)*p)) ++p;
+    if (p < end && (*p == '+' || *p == '-')) ++p;
+    for (; p < end; ++p) {
+        if (*p == '.' && !radix) { radix = 1; continue; }
+        if (*p < '0' || *p > '9') break;
+        if (!started && *p == '0') continue;
+        started = 1;
+        ++significant;
+        if (significant == digits + 1) half = *p == '5';
+        else if (significant > digits + 1 && *p != '0') half = 0;
+    }
+    if (p < end && (*p == 'e' || *p == 'E')) {
+        ++p;
+        if (p < end && (*p == '+' || *p == '-')) ++p;
+        if (p == end) return 0;
+        for (; p < end && *p >= '0' && *p <= '9'; ++p) {}
+    }
+    return p == end && half;
 }
 
 /* Ensure that the decNumber is big enough to hold the number */
@@ -339,9 +375,11 @@ static void decimalFromString(decplugin *plugin, value *result, const char *stri
     // Convert to double
     *number = strtold(string, &endptr);
     if (endptr == string) *number = NAN;
-    else *number = round_decimal(*number,
-                                 ((dbcontext*)(plugin->base.private_context))->digits,
-                                 getNumericStandard(plugin));
+    else {
+        size_t digits = ((dbcontext*)(plugin->base.private_context))->digits;
+        *number = round_decimal_with_tie(*number, digits, getNumericStandard(plugin),
+                                        decimal_text_half_tie(string, endptr, digits));
+    }
     check_signal(plugin, *number);
 }
 
@@ -434,7 +472,8 @@ static const rxinteger int_powers_of_10[] = {
 };
 
 void decimalToInt(decplugin *plugin, const value *number, rxinteger *int_value) {
-    char coefficient[64];
+    /* Sign, two rounded integer digits, decimal point, fraction and NUL. */
+    char coefficient[LDBL_DIG + 4];
     rxinteger exponent;
     char* c = coefficient;
     size_t sig_digits;
@@ -760,13 +799,14 @@ static void trim_numeric_trailing_zeros(char *str) {
 /* Extract the coefficient, exponent and sign from a rxvmplugin number.
  * - `decimal` contains the float value.
  * - `coefficient' will store the coefficient as a string (or nan, inf, -inf).
- *    It must be allocated by the caller and should be at least
- *    getRequiredStringSize(plugin, decimal)
- *    bytes (too big but simple for the caller)
+ *    The callback contract requires getRequiredStringSize(plugin, decimal)
+ *    bytes. The normalized output needs at most getDigits(plugin) + 4 bytes,
+ *    including a sign, rounding to two integer digits and the NUL.
  * - `exponent` will store the exponent as an integer.
  * Normalized, round to context precision/digits, trim trailing zeros.
  */
-static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *exponent, value *decimal) {
+static void decimalExtract(decplugin *plugin, char *coefficient,
+                           rxinteger *exponent, value *decimal) {
 
     *exponent = 0;
     long double value = *(long double*)decimal->decimal_value;
@@ -815,7 +855,7 @@ static void decimalExtract(decplugin *plugin, char *coefficient, rxinteger *expo
     *exponent = exp;
 
     // Format the coefficient string with precision upto digits fractional digits
-    sprintf(coefficient, is_negative ? "-%.*Lf" : "%.*Lf", (int)((dbcontext*)(plugin->base.private_context))->digits - 1, coeff);
+    snprintf(coefficient, getDigits(plugin) + 4u, is_negative ? "-%.*Lf" : "%.*Lf", (int)((dbcontext*)(plugin->base.private_context))->digits - 1, coeff);
 
 
     // Logic to [re-]check for edge case where rounding the coefficient could change the exponent - we look at the string
@@ -928,7 +968,7 @@ static rxvm_plugin *new_decplugin() {
 }
 
 // Register the rxvmplugin plugin factory
-REGISTER_PLUGIN(new_decplugin)
+REGISTER_DECIMAL_PLUGIN(new_decplugin)
 
 #ifdef MANUAL_PLUGIN_LINK
 /*

@@ -1,0 +1,50 @@
+/* cREXX License (MIT). The parent changes after capture, before the copied
+ * child is read. The old snapshot still yields 7; the source yields 9. */
+.globals=1
+main() .locals=4
+  null r0
+  setattrs r0,1
+  attrlink r2,r0,1
+  load r2,7
+  unlink r2
+  copy r1,r0
+  attrlink r2,r0,1
+  load r2,9
+  unlink r2
+  attrlink r2,r1,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  attrlink r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  objuninit g0,"box"
+  setattrs g0,1
+  attrlink r0,g0,1
+  load r0,7
+  unlink r0
+  sigcall mutate_original(),"OBJECT_NOT_INITIALIZED"
+  call1 r3,recovering_getter(),g0
+  itos r3
+  say r3
+  ret 0
+
+/* A returning handler changes g0 after this snapshot has captured child 7. */
+recovering_getter() .locals=3
+  null r1
+  copy r0,a1
+  checkinit r0
+  attrlink r1,r0,1
+  icopy r2,r1
+  unlink r1
+  ret r2
+
+mutate_original() .locals=1
+  objtype g0,"box"
+  attrlink r0,g0,1
+  load r0,9
+  unlink r0
+  ret 0

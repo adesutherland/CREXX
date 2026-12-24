@@ -29,9 +29,9 @@ library. The parent is counted as an active legacy-capable executor throughout
 worker's startup. The worker replays the static provider catalogue; registering
 the second legacy-capable VM waits in `rxpa_compatibility_bind_legacy()` for the
 parent to leave execution. Neither can proceed. The retained
-[native stack sample](../qa/native-inference-step03/native-worker-startup-sample.txt)
+[native stack sample](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/qa/native-inference-step03/native-worker-startup-sample.txt)
 shows both ends; the
-[provider-free negative control](../qa/native-inference-step03/native-worker-positive-red.log)
+[provider-free negative control](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/qa/native-inference-step03/native-worker-positive-red.log)
 records the independent timeout. Loading the dynamic controls from a complete
 installed bytecode search directory succeeds; a missing `classlib.rxbin` is a
 separate harness configuration error, not this deadlock.
@@ -141,7 +141,7 @@ remaining native-model and broader Debug qualification. The session-affine llama
 does not use the newly tracked direct legacy route. This is a non-representative
 call-mechanism result, not an inference throughput or overall product verdict.
 The first Release decision gate is satisfied; no timing rerun or tuning is
-needed. The [evidence bundle](../qa/native-inference-s3d01/README.md) retains
+needed. The [historical evidence bundle](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/native-inference-s3d01/README.md) retains
 raw samples, commands, source/build identities and the pre-repair failures.
 
 | Criterion | Disposition |

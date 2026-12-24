@@ -1,0 +1,12 @@
+options levelb
+main: procedure = .int
+  numeric digits 12
+  a = 11
+  b = 4
+  say (a + b) (a - b) (a * b) (a % b) (a // b) (b ** 3)
+  say 12 / 4
+  say (a = b) (a <> b) (a < b) (a <= b) (a > b) (a >= b)
+  say ("a" == "a") ("a" \== "b") ("a" << "b") ("b" <<= "b") ("c" >> "a") ("c" >>= "d")
+  say (\0 & 1) | 0
+  say 'a'a || 'c'
+  return 0

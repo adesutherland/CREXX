@@ -29,29 +29,22 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rxasgrmr.h"
 #include "rxas.h"
 #include "rxasassm.h"
 #include "rxbin.h"
 #include "rxdefs.h"
+#include "rxas_boot.h"
 
 /* Main Assembler Function
  * Returns: 0 on success, -1 on an error
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name
  *   scanner->output_file_name
  *   scanner->location
  */
 int rxasmble(Assembler_Context *scanner) {
-    FILE *outFile;
-    int token_type;
-    Assembler_Token *token;
-    bin_space *pgm;
-    module_file module;
-
     /* Opening and Assemble file */
     if (scanner->debug_mode) printf("Assembling %s\n", scanner->file_name);
     if (rxasinfl(scanner, has_any_extension(scanner->file_name))) return -1;
@@ -82,7 +75,6 @@ int rxasmble(Assembler_Context *scanner) {
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -90,8 +82,6 @@ int rxasmble(Assembler_Context *scanner) {
  *   scanner->buff_end
  */
 int rxasinbf(Assembler_Context *scanner) {
-    size_t optimiser_queue_count;
-    size_t optimiser_queue_bytes;
     char detail[256];
 
     /* Initialize scanner */
@@ -101,25 +91,10 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->line = 1;
     scanner->token_head = 0;
     scanner->token_tail = 0;
+    scanner->synth_token_head = 0;
     scanner->token_counter = 0;
     scanner->error_tail = 0;
     scanner->severity = 0;
-    optimiser_queue_count = OPTIMISER_TARGET_MAX_QUEUE_SIZE +
-                            OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE;
-    optimiser_queue_bytes = sizeof(instruction_queue) * optimiser_queue_count;
-    scanner->optimiser_queue = calloc(optimiser_queue_count,
-                                      sizeof(instruction_queue));
-    if (!scanner->optimiser_queue) {
-        snprintf(detail, sizeof(detail), "input=%s; queue_items=%llu",
-                 scanner->file_name ? scanner->file_name : "(none)",
-                 (unsigned long long)optimiser_queue_count);
-        RX_PANIC_OOM("calloc rxas optimiser queue", optimiser_queue_bytes, detail);
-    }
-    scanner->optimiser_queue_items = 0;
-    scanner->procedure_queue = 0;
-    scanner->procedure_queue_items = 0;
-    scanner->procedure_queue_capacity = 0;
-    scanner->optimiser_counter = 0;
 
     scanner->binary.globals = 0;
     scanner->binary.const_size = 0;
@@ -158,6 +133,8 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->extern_regs = 0;
     scanner->current_proc_name = 0;
     scanner->last_label_token = 0;
+    scanner->next_line_step_id = 0;
+    scanner->last_line_file = 0;
     scanner->proc_head = -1;
     scanner->proc_tail = -1;
     scanner->expose_head = -1;
@@ -165,16 +142,6 @@ int rxasinbf(Assembler_Context *scanner) {
     scanner->meta_head = -1;
     scanner->meta_tail = -1;
 
-    /* Create parser and set up tracing */
-    scanner->parser = RxasmAlloc(malloc);
-    if (!scanner->parser) {
-        snprintf(detail, sizeof(detail), "input=%s",
-                 scanner->file_name ? scanner->file_name : "(none)");
-        RX_PANIC_OOM("malloc rxas parser", RX_OOM_UNKNOWN_SIZE, detail);
-    }
-#ifndef NDEBUG
-    if (scanner->debug_mode && scanner->traceFile) RxasmTrace(scanner->traceFile, "parser >> ");
-#endif
     return 0;
 }
 
@@ -183,7 +150,6 @@ int rxasinbf(Assembler_Context *scanner) {
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -225,6 +191,8 @@ int rxasinfl(Assembler_Context *scanner, int file_name_includes_type_extension) 
 int rxaspars(Assembler_Context *scanner) {
     int token_type;
     Assembler_Token *token;
+    enum rxas_boot_section section = RXAS_HEADER;
+    Assembler_Token *first = NULL;
 
     /* Parse & Process */
     while((token_type = rx_scan(scanner, scanner->buff_end))) {
@@ -238,27 +206,22 @@ int rxaspars(Assembler_Context *scanner) {
             continue;
         }
         if (scanner->debug_mode) printf("DEBUG: Token %d (%s) at line %zu\n", token_type, rxas_tpn(token_type), (size_t)scanner->line);
-        // EOS Special Processing
-        if(token_type == EOS) {
-            // Send a NEWLINE
-            token = rxast_f(scanner, NEWLINE);
-            Rxasm(scanner->parser, NEWLINE, token, scanner);
-
-            // Send EOS
-            token = rxast_f(scanner, token_type);
-            Rxasm(scanner->parser, token_type, token, scanner);
-
-            // Send a null
-            Rxasm(scanner->parser, 0, NULL, scanner);
+        /* EOS supplies a final newline even
+         * when the source lacks one. A physical blank line counts as a
+         * procedure instruction. Recover at the next newline on error. */
+        token = rxast_f(scanner, token_type == EOS ? NEWLINE : token_type);
+        if (token_type == EOS) token->token_subtype = EOS;
+        if (!first) first = token;
+        if (token->token_type == NEWLINE) {
+            rxas_boot_line(scanner, &section, first);
+            first = NULL;
+        }
+        if (token_type == EOS) {
+            if (section == RXAS_PROCEDURE_START)
+                rxaserrf(scanner, 0, 0, 1, "Error unexpected parse failure (1)");
             break;
         }
-        // Setup and parse token
-        token = rxast_f(scanner, token_type);
-        Rxasm(scanner->parser, token_type, token, scanner);
     }
-
-    /* Flush the Keyhole Optimiser Queue */
-    flushopt(scanner);
 
     /* Backpatch and check references */
     backptch(scanner);
@@ -271,6 +234,7 @@ int rxaspars(Assembler_Context *scanner) {
  * scanner has to have been initiated and parsed and scanner->output_file_name set
  */
 int rxasoutf(Assembler_Context *scanner) {
+    platform_output output;
     FILE *outFile;
     bin_space *pgm;
     module_file module;
@@ -286,7 +250,7 @@ int rxasoutf(Assembler_Context *scanner) {
 
         if (scanner->debug_mode) printf("Writing to %s\n", effective_output_file_name);
 
-        outFile = openfile(effective_output_file_name, "rxbin", scanner->location, "wb");
+        outFile = platform_output_open(&output, effective_output_file_name, "rxbin", scanner->location);
         if (outFile == NULL) {
             fprintf(stderr, "Can't open output file: %s\n", effective_output_file_name);
             if (allocated_output_file_name) free(allocated_output_file_name);
@@ -308,15 +272,15 @@ int rxasoutf(Assembler_Context *scanner) {
         module.instructions = pgm->binary;
         module.constant = pgm->const_pool;
         if (write_module(&module,outFile) != 0) {
-            fprintf(stderr, "Can't write RXBIN 007 output %s: %s\n",
+            fprintf(stderr, "Can't write RXBIN 008 output %s: %s\n",
                     effective_output_file_name,
                     rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
-            fclose(outFile);
+            platform_output_finish(&output, 0);
             if (allocated_output_file_name) free(allocated_output_file_name);
             return -1;
         }
-        if (fclose(outFile) != 0) {
-            fprintf(stderr, "Can't close output file: %s\n", effective_output_file_name);
+        if (platform_output_finish(&output, 1) != 0) {
+            fprintf(stderr, "Can't finish output file: %s\n", effective_output_file_name);
             if (allocated_output_file_name) free(allocated_output_file_name);
             return -1;
         }
@@ -332,30 +296,14 @@ int rxasoutf(Assembler_Context *scanner) {
 
 /* Clear and Free Assembler Context */
 void rxasclrc(Assembler_Context *scanner) {
-    size_t i;
     /* Deallocate Binary */
     if (scanner->binary.binary) free(scanner->binary.binary);
     if (scanner->binary.const_pool) free(scanner->binary.const_pool);
 
-    /* Free Optimiser Queue */
-    if (scanner->optimiser_queue) {
-        for (i = 0; i < scanner->optimiser_queue_items; i++) {
-            rxas_free_queue_item(&scanner->optimiser_queue[i]);
-        }
-        free(scanner->optimiser_queue);
-    }
-    if (scanner->procedure_queue) {
-        for (i = 0; i < scanner->procedure_queue_items; i++) {
-            rxas_free_queue_item(&scanner->procedure_queue[i]);
-        }
-        free(scanner->procedure_queue);
-    }
 
     /* Free Assembler Work Data */
     freeasbl(scanner);
 
-    /* Deallocate parser */
-    if (scanner->parser) RxasmFree(scanner->parser, free);
 
     /* Deallocate Tokens */
     rxasf_t(scanner);

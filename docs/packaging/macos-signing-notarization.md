@@ -208,6 +208,24 @@ normal end-user macOS installer. A notarized ZIP can still require online ticket
 lookup or quarantine workarounds because the ZIP itself is not the stapled
 installer container CREXX needs for offline Gatekeeper assessment.
 
+### Intel hosted-runner ticket transport
+
+GitHub tracks an Intel macOS runner networking defect in
+[actions/runner-images#14924](https://github.com/actions/runner-images/issues/14924):
+Apple accepts notarization, but the HTTP/3 CloudKit ticket connection can drop
+with `NSURLErrorDomain -1005` and stapler error 68. The existing helper already
+retries staple and validate independently four times, with 15/30/45-second
+delays. Repeated retries do not correct the affected transport path.
+
+The CI countermeasure is GitHub's UDP/443 packet-filter workaround,
+which forces ordinary HTTPS/TCP for ticket retrieval. The
+`scripts/prepare-macos-stapling-network.sh` refuses to change networking outside
+a disposable GitHub-hosted Intel Mac. Core and optional-plugin packaging use
+the same helper; developer, self-hosted and ARM hosts retain their networking.
+The disposable runner is destroyed at job completion. Keep the signature,
+accepted-notarization, staple, validate and Gatekeeper publication gates intact.
+Review and remove this workaround when GitHub resolves the upstream issue.
+
 ## Add Secrets With GitHub CLI
 
 From the repository root:
@@ -282,11 +300,21 @@ The `.pkg` workflow implements the recommended flow above:
    for the payload and `productbuild` for the final branded installer package.
 4. Sign the final product package with `Developer ID Installer`.
 5. Submit the package to notarization with `xcrun notarytool submit --wait`.
-6. Staple the notarization ticket with `xcrun stapler staple`.
+6. Staple and validate the notarization ticket with
+   `bash scripts/staple-macos-installer.sh installer.pkg`.
 7. Verify with `spctl --assess --type install`.
 8. Upload the `.pkg` alongside the existing ZIP.
 
 Keep ZIP assets even after `.pkg` assets exist.
+
+The core, plugin and retained-plugin packaging paths share the stapling helper.
+It retries only ticket-service exit 68, independently for `staple` and
+`validate`: at most four attempts per action, with 15, 30 and 45 second delays.
+A validation retry does not repeat successful stapling. Other errors or exhausted
+retries fail packaging, and the subsequent Gatekeeper assessment remains required.
+Notarization acceptance alone does not establish that these checks passed.
+`python3 -B scripts/test-macos-stapling.py` checks the retry and failure policy
+with controlled commands, without signing credentials or Apple service access.
 
 ## Sources
 

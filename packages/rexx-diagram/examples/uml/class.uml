@@ -1,0 +1,28 @@
+diagram 1 class
+// Purpose: Explain the types involved in recording a loan and the student specialisation.
+// Audience: Library application developer
+// Question: Which class records the due date?
+// Question: Which class does StudentMember specialise?
+// Question: What connects a Member to a BookCopy?
+class member 0 0 Member
+attribute member - cardNumber : String
+attribute member - expiresOn : Date
+operation member + canBorrow() : Boolean
+
+class loan 338 0 Loan
+attribute loan - issuedOn : Date
+attribute loan - dueOn : Date
+operation loan + close(returnedOn : Date)
+
+class copy 684 0 BookCopy
+attribute copy - barcode : String
+attribute copy - shelfMark : String
+operation copy + markReturned()
+
+class student 0 220 StudentMember
+attribute student - enrollmentEnds : Date
+operation student + loanPeriod() : Days
+
+association takes-loan member east loan west borrows through
+association identifies-copy loan east copy west records
+generalization student-member student north member south

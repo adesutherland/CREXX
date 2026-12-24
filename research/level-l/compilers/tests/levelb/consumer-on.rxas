@@ -1,0 +1,31 @@
+/* Reading byte 0 gives 40. Bottom-up intra+cross-module RXI1 call-DAG
+ * splicing (4A) expands the .box factory, box.read(), and arithmetic.increase()
+ * directly into main() without removing the callable bodies in the image. */
+.meta "sample.box"="b" ".unknown" .class
+.meta "sample.box._number"="b" ".int" .attr 1
+.globals=0
+main() .locals=3
+   load r0,0x28
+   load r1,0
+   bgetu8 r2,r0,r1
+   null r0
+   setattrs r0,1
+   objtype r0,"sample.box"
+   attrseti r0,1,r2
+   checkinit r0
+   attrgeti r1,1,r0
+   iadd r0,r1,2
+   itos r0
+   say r0
+   ret 0
+newbox() .locals=1
+   .meta "sample.box.§factory"="b" ".box" newbox() "number=.int"
+   setattrs r0,1
+   objtype r0,"sample.box"
+   attrseti r0,1,a1
+   ret r0
+readbox() .locals=1
+   .meta "sample.box.read"="b" ".int" readbox() ""
+   checkinit a1
+   attrgeti r0,1,a1
+   ret r0

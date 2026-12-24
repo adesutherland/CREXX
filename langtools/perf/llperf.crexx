@@ -1,0 +1,3304 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Level L & RXVM Performance Toolkit (llperf) - Pure Level B cREXX CLI.
+ *
+ * Subcommands:
+ *   scan     Static Level L / Level B / RXAS performance & anti-pattern scanner
+ *   profile  Run rxbvm_audit (sample + census) on an RXVM command and print report
+ *   report   Format existing rxbvm_audit JSON file(s) and optional JIT .o object
+ *   scale    Source-overlay-free asymptotic scaling probe (alpha = ln(I2/I1)/ln(N2/N1))
+ */
+
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] = 0 then do
+    call print_help
+    return 1
+  end
+
+  first = argv[1]
+  if first == '-h' | first == '--help' then do
+    call print_help
+    return 0
+  end
+
+  sub_args = .string[]
+  i = .int
+  if first == 'scan' | first == 'profile' | first == 'report' | first == 'scale' then do
+    do i = 2 to argv[0]
+      call arrayappend sub_args, argv[i]
+    end
+    select
+      when first == 'scan' then return cmd_scan(sub_args)
+      when first == 'profile' then return cmd_profile(sub_args)
+      when first == 'report' then return cmd_report(sub_args)
+      otherwise return cmd_scale(sub_args)
+    end
+  end
+
+  /* Convenience shortcut: treat existing file or *.json argument as 'report <args...>' */
+  if lower(right(first, 5)) == '.json' | rxfs..isfile(first) = 1 then do
+    return cmd_report(argv)
+  end
+
+  say 'error: unknown subcommand' first
+  call print_help
+  return 1
+
+print_help: procedure = .void
+  say 'Usage: llperf <subcommand> [options]'
+  say ''
+  say 'Level L & RXVM Performance Toolkit (llperf)'
+  say ''
+  say 'Subcommands:'
+  say '  scan <paths...> [--top N] [--kind k1,k2] [--max-sites N] [--include-tests] [--include-rxas] [--json-out FILE]'
+  say '      Static Level L / Level B / RXAS performance & anti-pattern scanner.'
+  say '  profile [--audit-vm PATH] [--root SUBSTR] [--hz N] [--top N] [--json-prefix PREFIX] -- <vm_cmd...>'
+  say '      Run rxbvm_audit (sample + census) on an RXVM command and print merged report.'
+  say '  report [audit_json] [--census FILE] [--top N] [--jit-object FILE] [--objdump TOOL]'
+  say '      Format existing rxbvm_audit JSON file(s) and optional JIT .o object.'
+  say '  scale [--audit-vm PATH] [--sizes 64,128,256,512] [--root SUBSTR] [--cap-seconds 10.0] -- <cmd_template>'
+  say '      Measure exact instruction scaling exponent alpha across N ({N} template).'
+  return
+
+/* =========================================================================
+ * Formatting, Math & String Helpers
+ * ========================================================================= */
+
+clean_name: procedure = .string
+  arg name = .string
+  if left(name, 1) == '§' then return substr(name, 2)
+  return name
+
+pad_right: procedure = .string
+  arg s = .string, w = .int
+  len = length(s)
+  if len >= w then return s
+  return s || copies(' ', w - len)
+
+pad_left: procedure = .string
+  arg s = .string, w = .int
+  len = length(s)
+  if len >= w then return s
+  return copies(' ', w - len) || s
+
+clip_str: procedure = .string
+  arg s = .string, max_len = .int
+  if length(s) <= max_len then return s
+  return substr(s, 1, max_len)
+
+float_trunc_int: procedure = .int
+  arg x = .float
+  return floattrunc(x, 0) as .int
+
+int_div: procedure = .int
+  arg a = .int, b = .int
+  rem = a % b
+  return trunc((a - rem) / b, 0) as .int
+
+int_mod: procedure = .int
+  arg a = .int, b = .int
+  return a % b
+
+fmt_int_commas: procedure = .string
+  arg val = .int
+  neg = 0
+  s = .string
+  if val < 0 then do
+    neg = 1
+    s = (0 - val) as .string
+  end
+  else s = val as .string
+
+  n = length(s)
+  if n <= 3 then do
+    if neg then return '-' || s
+    return s
+  end
+
+  rem = int_mod(n, 3)
+  out = ''
+  idx = 1
+  if rem > 0 then do
+    out = substr(s, 1, rem)
+    idx = rem + 1
+  end
+  do while idx <= n
+    if out \== '' then out = out || ','
+    out = out || substr(s, idx, 3)
+    idx = idx + 3
+  end
+  if neg then return '-' || out
+  return out
+
+fmt_fixed: procedure = .string
+  arg val = .float, decimals = .int
+  constant HALF = 0.5
+  constant ZERO_F = 0.0
+  neg = 0
+  v = val
+  if v < ZERO_F then do
+    neg = 1
+    v = ZERO_F - v
+  end
+  scale = 1
+  d = .int
+  do d = 1 to decimals
+    scale = scale * 10
+  end
+  half_f = HALF as .float
+  scaled = float_trunc_int((v * (scale as .float)) + half_f)
+  whole = int_div(scaled, scale)
+  frac = int_mod(scaled, scale)
+  res = whole as .string
+  if decimals > 0 then do
+    fs = frac as .string
+    if length(fs) < decimals then fs = copies('0', decimals - length(fs)) || fs
+    res = res || '.' || fs
+  end
+  if neg & scaled > 0 then return '-' || res
+  return res
+
+fmt_float_commas_0: procedure = .string
+  arg val = .float
+  constant HALF = 0.5
+  constant ZERO_F = 0.0
+  v = val
+  half_f = HALF as .float
+  rounded = .int
+  if v < ZERO_F then do
+    rounded = float_trunc_int((ZERO_F - v) + half_f)
+    if rounded = 0 then return '0'
+    return '-' || fmt_int_commas(rounded)
+  end
+  rounded = float_trunc_int(v + half_f)
+  return fmt_int_commas(rounded)
+
+/** Pure Level B natural logarithm ln(x) via binary exponent reduction x = m * 2^e
+ *  with m in [0.75, 1.5) and atanh power series ln(m) = 2 * sum_{j=0..14} y^(2j+1)/(2j+1). */
+math_ln: procedure = .float
+  arg x = .float
+  constant LN2 = 0.69314718055994530942
+  if x <= 0.0 then return 0.0
+  m = x
+  e = 0
+  do while m >= 1.5
+    m = m * 0.5
+    e = e + 1
+  end
+  do while m < 0.75
+    m = m * 2.0
+    e = e - 1
+  end
+  y = (m - 1.0) / (m + 1.0)
+  y2 = y * y
+  term = y
+  acc = y
+  k = 3
+  j = .int
+  do j = 1 to 14
+    term = term * y2
+    acc = acc + (term / (k as .float))
+    k = k + 2
+  end
+  return (2.0 * acc) + ((e as .float) * LN2)
+
+replace_str: procedure = .string
+  arg src = .string, needle = .string, repl = .string
+  nlen = length(needle)
+  if nlen = 0 then return src
+  out = ''
+  cur = 1
+  slen = length(src)
+  do while cur <= slen
+    p = pos(needle, src, cur)
+    if p = 0 then do
+      out = out || substr(src, cur)
+      leave
+    end
+    if p > cur then out = out || substr(src, cur, p - cur)
+    out = out || repl
+    cur = p + nlen
+  end
+  return out
+
+split_char: procedure = .int
+  arg text = .string, sep = .string, expose parts = .string[]
+  call arraydrop parts
+  if text == '' then return 0
+  cur = 1
+  tlen = length(text)
+  do while cur <= tlen
+    p = pos(sep, text, cur)
+    if p = 0 then do
+      call arrayappend parts, substr(text, cur)
+      leave
+    end
+    if p = cur then call arrayappend parts, ''
+    else call arrayappend parts, substr(text, cur, p - cur)
+    cur = p + 1
+    if cur > tlen then do
+      call arrayappend parts, ''
+      leave
+    end
+  end
+  return parts[0]
+
+split_top_level_commas: procedure = .int
+  arg text = .string, expose parts = .string[]
+  call arraydrop parts
+  tlen = length(text)
+  if tlen = 0 then return 0
+  in_q = ''
+  depth = 0
+  start = 1
+  i = 1
+  do while i <= tlen
+    ch = substr(text, i, 1)
+    if in_q \== '' then do
+      if ch == in_q then do
+        if i < tlen & substr(text, i + 1, 1) == in_q then do
+          i = i + 2
+          iterate
+        end
+        in_q = ''
+      end
+      i = i + 1
+      iterate
+    end
+    if ch == "'" | ch == '"' then do
+      in_q = ch
+      i = i + 1
+      iterate
+    end
+    if ch == '(' | ch == '[' then depth = depth + 1
+    else if (ch == ')' | ch == ']') & depth > 0 then depth = depth - 1
+    else if ch == ',' & depth = 0 then do
+      if i = start then call arrayappend parts, ''
+      else call arrayappend parts, substr(text, start, i - start)
+      start = i + 1
+    end
+    i = i + 1
+  end
+  if start <= tlen then call arrayappend parts, substr(text, start)
+  else call arrayappend parts, ''
+  return parts[0]
+
+split_whitespace: procedure = .int
+  arg text = .string, expose toks = .string[]
+  call arraydrop toks
+  tlen = length(text)
+  i = 1
+  do while i <= tlen
+    do while i <= tlen & is_space_char(substr(text, i, 1))
+      i = i + 1
+    end
+    if i > tlen then leave
+    start = i
+    do while i <= tlen & \is_space_char(substr(text, i, 1))
+      i = i + 1
+    end
+    call arrayappend toks, substr(text, start, i - start)
+  end
+  return toks[0]
+
+is_space_char: procedure = .int
+  arg ch = .string
+  if ch == ' ' | ch == '09'x | ch == '0d'x then return 1
+  return 0
+
+is_ident_char: procedure = .int
+  arg ch = .string
+  if length(ch) \= 1 then return 0
+  if pos(ch, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_§') > 0 then return 1
+  return 0
+
+is_expr_target_char: procedure = .int
+  arg ch = .string
+  if ch == '.' then return 1
+  return is_ident_char(ch)
+
+is_digit_char: procedure = .int
+  arg ch = .string
+  if length(ch) \= 1 then return 0
+  if pos(ch, '0123456789') > 0 then return 1
+  return 0
+
+is_hex_char: procedure = .int
+  arg ch = .string
+  if length(ch) \= 1 then return 0
+  if pos(ch, '0123456789abcdefABCDEF') > 0 then return 1
+  return 0
+
+is_all_digits: procedure = .int
+  arg s = .string
+  slen = length(s)
+  if slen = 0 then return 0
+  i = .int
+  do i = 1 to slen
+    if \is_digit_char(substr(s, i, 1)) then return 0
+  end
+  return 1
+
+is_reg_r: procedure = .int
+  arg tok = .string
+  if length(tok) < 2 then return 0
+  if left(tok, 1) \== 'r' then return 0
+  return is_all_digits(substr(tok, 2))
+
+is_numeric_literal_str: procedure = .int
+  arg val = .string
+  s = strip(val)
+  slen = length(s)
+  if slen = 0 then return 0
+  i = 1
+  ch = substr(s, i, 1)
+  if ch == '+' | ch == '-' then i = i + 1
+  if i > slen then return 0
+  digits = 0
+  do while i <= slen & is_digit_char(substr(s, i, 1))
+    digits = digits + 1
+    i = i + 1
+  end
+  if i <= slen & substr(s, i, 1) == '.' then do
+    i = i + 1
+    do while i <= slen & is_digit_char(substr(s, i, 1))
+      digits = digits + 1
+      i = i + 1
+    end
+  end
+  if digits = 0 then return 0
+  if i <= slen then do
+    ech = substr(s, i, 1)
+    if ech \== 'e' & ech \== 'E' then return 0
+    i = i + 1
+    if i <= slen & (substr(s, i, 1) == '+' | substr(s, i, 1) == '-') then i = i + 1
+    edigits = 0
+    do while i <= slen & is_digit_char(substr(s, i, 1))
+      edigits = edigits + 1
+      i = i + 1
+    end
+    if edigits = 0 then return 0
+  end
+  if i <= slen then return 0
+  return 1
+
+normalize_slashes: procedure = .string
+  arg p = .string
+  return replace_str(p, '\', '/')
+
+path_basename: procedure = .string
+  arg p = .string
+  np = normalize_slashes(p)
+  if right(np, 1) == '/' & length(np) > 1 then np = substr(np, 1, length(np) - 1)
+  lp = lastpos('/', np)
+  if lp = 0 then return np
+  return substr(np, lp + 1)
+
+relative_to_root: procedure = .string
+  arg target_path = .string, root_dir = .string
+  abs_t = normalize_slashes(rxfs..abspath(target_path))
+  abs_r = normalize_slashes(root_dir)
+  if right(abs_r, 1) \== '/' then abs_r = abs_r || '/'
+  rlen = length(abs_r)
+  if left(abs_t, rlen) == abs_r then return substr(abs_t, rlen + 1)
+  return target_path
+
+read_text_safe: procedure = .string
+  arg path = .string, expose ok = .int
+  ok = 1
+  raw = .binary
+  do
+    raw = readbinary(path)
+  on signal
+    ok = 0
+    return ''
+  end
+  text = ''
+  do
+    text = raw as .string
+  on signal
+    ok = 0
+    return ''
+  end
+  return text
+
+write_text_safe: procedure = .int
+  arg path = .string, content = .string
+  ok = 1
+  do
+    ignored = writebinary(path, content as .binary)
+  on signal
+    ok = 0
+  end
+  return ok
+
+split_lines: procedure = .int
+  arg text = .string, expose lines_out = .string[]
+  call arraydrop lines_out
+  slen = length(text)
+  if slen = 0 then return 0
+  nl_ch = '0a'x
+  cr_ch = '0d'x
+  cur = 1
+  do while cur <= slen
+    nl = pos(nl_ch, text, cur)
+    if nl = 0 then do
+      seg = substr(text, cur)
+      if right(seg, 1) == cr_ch then seg = substr(seg, 1, length(seg) - 1)
+      call arrayappend lines_out, seg
+      leave
+    end
+    seg = ''
+    if nl > cur then seg = substr(text, cur, nl - cur)
+    if right(seg, 1) == cr_ch then seg = substr(seg, 1, length(seg) - 1)
+    call arrayappend lines_out, seg
+    cur = nl + 1
+  end
+  return lines_out[0]
+
+/* =========================================================================
+ * Static Anti-Pattern Scanner (llperf scan)
+ * ========================================================================= */
+
+/* Anti-pattern kind codes:
+ *   1 = inlined-self-copy
+ *   2 = inlined-member-copy
+ *   3 = safe-expose-arg
+ *   4 = mutated-val-arg
+ *   5 = quad-word-loop
+ *   6 = word-bif
+ *   7 = composite-str-key
+ *   8 = loose-str-cmp
+ *   9 = self-recursion
+ */
+kind_name_from_id: procedure = .string
+  arg kid = .int
+  select
+    when kid = 1 then return 'inlined-self-copy'
+    when kid = 2 then return 'inlined-member-copy'
+    when kid = 3 then return 'safe-expose-arg'
+    when kid = 4 then return 'mutated-val-arg'
+    when kid = 5 then return 'quad-word-loop'
+    when kid = 6 then return 'word-bif'
+    when kid = 7 then return 'composite-str-key'
+    when kid = 8 then return 'loose-str-cmp'
+    when kid = 9 then return 'self-recursion'
+    otherwise nop
+  end
+  return 'unknown'
+
+kind_id_from_name: procedure = .int
+  arg kname = .string
+  select
+    when kname == 'inlined-self-copy' then return 1
+    when kname == 'inlined-member-copy' then return 2
+    when kname == 'safe-expose-arg' then return 3
+    when kname == 'mutated-val-arg' then return 4
+    when kname == 'quad-word-loop' then return 5
+    when kname == 'word-bif' then return 6
+    when kname == 'composite-str-key' then return 7
+    when kname == 'loose-str-cmp' then return 8
+    when kname == 'self-recursion' then return 9
+    otherwise nop
+  end
+  return 0
+
+is_scalar_type_name: procedure = .int
+  arg rhs_type = .string
+  if left(rhs_type, 4) == '.int' then return 1
+  if left(rhs_type, 6) == '.float' then return 1
+  if left(rhs_type, 8) == '.decimal' then return 1
+  if left(rhs_type, 7) == '.string' then return 1
+  if left(rhs_type, 8) == '.boolean' then return 1
+  if left(rhs_type, 7) == '.binary' then return 1
+  return 0
+
+has_mutating_method_prefix: procedure = .int
+  arg mname = .string
+  if left(mname, 3) == 'set' | left(mname, 3) == 'add' | left(mname, 3) == 'put' then return 1
+  if left(mname, 3) == 'pop' | left(mname, 3) == 'inc' | left(mname, 3) == 'dec' then return 1
+  if left(mname, 4) == 'push' | left(mname, 4) == 'emit' | left(mname, 4) == 'mark' then return 1
+  if left(mname, 4) == 'grow' | left(mname, 4) == 'bind' | left(mname, 4) == 'seal' then return 1
+  if left(mname, 4) == 'note' then return 1
+  if left(mname, 5) == 'clear' | left(mname, 5) == 'reset' | left(mname, 5) == 'write' then return 1
+  if left(mname, 5) == 'solve' | left(mname, 5) == 'merge' | left(mname, 5) == 'enter' then return 1
+  if left(mname, 5) == 'leave' | left(mname, 5) == 'debit' | left(mname, 5) == 'touch' then return 1
+  if left(mname, 6) == 'append' | left(mname, 6) == 'insert' | left(mname, 6) == 'remove' then return 1
+  if left(mname, 6) == 'delete' | left(mname, 6) == 'record' | left(mname, 6) == 'unlink' then return 1
+  if left(mname, 6) == 'retire' | left(mname, 6) == 'finish' | left(mname, 6) == 'update' then return 1
+  if left(mname, 6) == 'charge' then return 1
+  if left(mname, 7) == 'prepend' | left(mname, 7) == 'reserve' | left(mname, 7) == 'consume' then return 1
+  if left(mname, 7) == 'advance' then return 1
+  if left(mname, 8) == 'register' then return 1
+  return 0
+
+is_mutating_array_bif: procedure = .int
+  arg bfn = .string
+  select
+    when bfn == 'intarrayappend' | bfn == 'intarrayinsert' | bfn == 'intarraydelete' then return 1
+    when bfn == 'stringarrayappend' | bfn == 'stringarrayinsert' | bfn == 'stringarraydelete' then return 1
+    when bfn == 'objectarrayappend' | bfn == 'objectarrayprepend' then return 1
+    when bfn == 'objectarrayinsert' | bfn == 'objectarraydelete' | bfn == 'objectarraydrop' then return 1
+    when bfn == 'arrayappend' | bfn == 'arrayprepend' | bfn == 'arrayinsert' then return 1
+    when bfn == 'arraydelete' | bfn == 'arraydrop' | bfn == 'arraypop' | bfn == 'arrayshift' then return 1
+    otherwise nop
+  end
+  return 0
+
+is_scanned_word_bif: procedure = .int
+  arg fn_low = .string
+  /* Checks scanned source identifiers in user files; never invokes the word-position BIF. */
+  if fn_low == 'word' | fn_low == 'words' | fn_low == 'wordpos' then return 1
+  if fn_low == 'subword' | fn_low == 'wordindex' | fn_low == 'wordlength' then return 1
+  return 0
+
+strip_comments_preserve_lines: procedure = .void
+  arg expose raw_lines = .string[], expose clean_lines = .string[]
+  call arraydrop clean_lines
+  in_block = 0
+  li = .int
+  do li = 1 to raw_lines[0]
+    line = raw_lines[li]
+    trimmed_l = strip(line, 'L')
+    if in_block = 0 & left(trimmed_l, 1) == '*' then do
+      call arrayappend clean_lines, ''
+      iterate
+    end
+    in_str = ''
+    buf = ''
+    i = 1
+    n = length(line)
+    do while i <= n
+      ch = substr(line, i, 1)
+      nxt = ''
+      if i < n then nxt = substr(line, i + 1, 1)
+      if in_block > 0 then do
+        if ch == '/' & nxt == '*' then do
+          in_block = in_block + 1
+          i = i + 2
+        end
+        else if ch == '*' & nxt == '/' then do
+          in_block = in_block - 1
+          i = i + 2
+        end
+        else i = i + 1
+        iterate
+      end
+      if in_str \== '' then do
+        buf = buf || ch
+        if ch == in_str then do
+          if nxt == in_str then do
+            buf = buf || nxt
+            i = i + 2
+            iterate
+          end
+          in_str = ''
+        end
+        i = i + 1
+        iterate
+      end
+      if ch == "'" | ch == '"' then do
+        in_str = ch
+        buf = buf || ch
+        i = i + 1
+        iterate
+      end
+      if ch == '/' & nxt == '*' then do
+        in_block = in_block + 1
+        i = i + 2
+        iterate
+      end
+      if ch == '-' & nxt == '-' then leave
+      buf = buf || ch
+      i = i + 1
+    end
+    call arrayappend clean_lines, buf
+  end
+  return
+
+blank_strings_line: procedure = .string
+  arg line = .string
+  out = ''
+  in_str = ''
+  i = 1
+  n = length(line)
+  do while i <= n
+    ch = substr(line, i, 1)
+    nxt = ''
+    if i < n then nxt = substr(line, i + 1, 1)
+    if in_str \== '' then do
+      if ch == in_str then do
+        if nxt == in_str then do
+          out = out || '  '
+          i = i + 2
+          iterate
+        end
+        in_str = ''
+        out = out || ch
+      end
+      else out = out || ' '
+      i = i + 1
+    end
+    else do
+      if ch == "'" | ch == '"' then in_str = ch
+      out = out || ch
+      i = i + 1
+    end
+  end
+  return out
+
+parse_header_line: procedure = .int
+  arg nolit = .string, clean = .string, expose out_name = .string, expose out_kw = .string
+  out_name = ''
+  out_kw = ''
+  nlen = length(nolit)
+  i = 1
+  do while i <= nlen & is_space_char(substr(nolit, i, 1))
+    i = i + 1
+  end
+  if i > nlen then return 0
+  name_start = i
+  if substr(nolit, i, 1) == '*' then do
+    i = i + 1
+  end
+  else do
+    if \is_ident_char(substr(nolit, i, 1)) then return 0
+    do while i <= nlen & is_ident_char(substr(nolit, i, 1))
+      i = i + 1
+    end
+  end
+  name_len = i - name_start
+  do while i <= nlen & is_space_char(substr(nolit, i, 1))
+    i = i + 1
+  end
+  if i > nlen | substr(nolit, i, 1) \== ':' then return 0
+  if i < nlen & substr(nolit, i + 1, 1) == ':' then return 0
+  i = i + 1
+  do while i <= nlen & is_space_char(substr(nolit, i, 1))
+    i = i + 1
+  end
+  if i > nlen | \is_ident_char(substr(nolit, i, 1)) then return 0
+  kw_start = i
+  do while i <= nlen & is_ident_char(substr(nolit, i, 1))
+    i = i + 1
+  end
+  kw = lower(substr(nolit, kw_start, i - kw_start))
+  if kw == 'class' | kw == 'interface' | kw == 'method' | kw == 'procedure' | kw == 'factory' then do
+    out_name = substr(clean, name_start, name_len)
+    out_kw = kw
+    return 1
+  end
+  return 0
+
+line_starts_with_arg: procedure = .int
+  arg trimmed = .string
+  tlen = length(trimmed)
+  if tlen < 3 then return 0
+  if lower(left(trimmed, 3)) \== 'arg' then return 0
+  if tlen = 3 then return 1
+  if is_space_char(substr(trimmed, 4, 1)) then return 1
+  return 0
+
+clause_passes_param_to_call_or_mut_stmt: procedure = .int
+  arg clause_low = .string, plow = .string
+  toks = .string[]
+  nt = split_whitespace(clause_low, toks)
+  if nt < 2 then return 0
+  first = toks[1]
+  if first == 'append' | first == 'insert' | first == 'remove' | first == 'clear' then do
+    if toks[2] == plow then return 1
+  end
+  ti = 1
+  do while ti <= nt - 2
+    if toks[ti] == 'call' then do
+      if pos('call', clause_low) > 0 then do
+        if clause_has_ident_after_call(clause_low, plow) then return 1
+      end
+    end
+    ti = ti + 1
+  end
+  return 0
+
+clause_has_ident_after_call: procedure = .int
+  arg cl = .string, plow = .string
+  clen = length(cl)
+  plen = length(plow)
+  i = 1
+  do while i <= clen
+    p = pos('call', cl, i)
+    if p = 0 then return 0
+    before_ok = (p = 1)
+    if p > 1 then before_ok = \is_ident_char(substr(cl, p - 1, 1))
+    after_pos = p + 4
+    after_ok = (after_pos <= clen)
+    if after_ok then after_ok = is_space_char(substr(cl, after_pos, 1))
+    if before_ok & after_ok then do
+      q = after_pos
+      do while q <= clen & is_space_char(substr(cl, q, 1))
+        q = q + 1
+      end
+      cal_start = q
+      do while q <= clen & is_expr_target_char(substr(cl, q, 1))
+        q = q + 1
+      end
+      if q > cal_start & q <= clen & is_space_char(substr(cl, q, 1)) then do
+        r = q + 1
+        do while r <= clen
+          hit = pos(plow, cl, r)
+          if hit = 0 then leave
+          b_ok = \is_ident_char(substr(cl, hit - 1, 1))
+          a_ok = (hit + plen > clen)
+          if \a_ok then a_ok = \is_ident_char(substr(cl, hit + plen, 1))
+          if b_ok & a_ok then return 1
+          r = hit + 1
+        end
+      end
+    end
+    i = p + 1
+  end
+  return 0
+
+check_param_readonly: procedure = .int
+  arg pname = .string, expose nolit_lines = .string[], from_line = .int, to_line = .int
+  plow = lower(pname)
+  plen = length(plow)
+  clauses = .string[]
+  li = .int
+  ci = .int
+  do li = from_line to to_line
+    llow = lower(nolit_lines[li])
+    if pos(plow, llow) = 0 then iterate
+    llen = length(llow)
+
+    nc = split_char(llow, ';', clauses)
+    do ci = 1 to nc
+      if pos(plow, clauses[ci]) > 0 then do
+        if clause_passes_param_to_call_or_mut_stmt(clauses[ci], plow) then return 0
+      end
+    end
+
+    cur = 1
+    do while cur <= llen
+      p = pos(plow, llow, cur)
+      if p = 0 then leave
+      prev_ch = ''
+      if p > 1 then prev_ch = substr(llow, p - 1, 1)
+      next_pos = p + plen
+      next_ch = ''
+      if next_pos <= llen then next_ch = substr(llow, next_pos, 1)
+
+      if \is_ident_char(prev_ch) & \is_ident_char(next_ch) then do
+        if prev_ch \== '.' then do
+          q = next_pos
+          do while q <= llen & is_space_char(substr(llow, q, 1))
+            q = q + 1
+          end
+          qa = q
+          if qa <= llen & substr(llow, qa, 1) == '[' then do
+            qa = qa + 1
+            do while qa <= llen & substr(llow, qa, 1) \== ']'
+              qa = qa + 1
+            end
+            if qa <= llen & substr(llow, qa, 1) == ']' then qa = qa + 1
+            do while qa <= llen & is_space_char(substr(llow, qa, 1))
+              qa = qa + 1
+            end
+          end
+          if qa <= llen & substr(llow, qa, 1) == '=' then do
+            if qa = llen | substr(llow, qa + 1, 1) \== '=' then return 0
+          end
+
+          if q <= llen & substr(llow, q, 1) == '.' then do
+            if q = llen | substr(llow, q + 1, 1) \== '.' then do
+              qm = q + 1
+              do while qm <= llen & is_space_char(substr(llow, qm, 1))
+                qm = qm + 1
+              end
+              ms = qm
+              do while qm <= llen & is_ident_char(substr(llow, qm, 1))
+                qm = qm + 1
+              end
+              if qm > ms then do
+                mname = substr(llow, ms, qm - ms)
+                do while qm <= llen & is_space_char(substr(llow, qm, 1))
+                  qm = qm + 1
+                end
+                if qm <= llen & substr(llow, qm, 1) == '(' then do
+                  if has_mutating_method_prefix(mname) then return 0
+                end
+              end
+            end
+          end
+        end
+
+        qb = p - 1
+        do while qb >= 1 & is_space_char(substr(llow, qb, 1))
+          qb = qb - 1
+        end
+        if qb >= 1 & substr(llow, qb, 1) == '(' then do
+          qb = qb - 1
+          do while qb >= 1 & is_space_char(substr(llow, qb, 1))
+            qb = qb - 1
+          end
+          be = qb
+          do while qb >= 1 & is_ident_char(substr(llow, qb, 1))
+            qb = qb - 1
+          end
+          if be > qb then do
+            bfn = substr(llow, qb + 1, be - qb)
+            if is_mutating_array_bif(bfn) then return 0
+          end
+        end
+      end
+      cur = p + 1
+    end
+  end
+  return 1
+
+match_quad_words_header: procedure = .int
+  arg nlow = .string, expose out_var = .string, expose out_tgt = .string
+  out_var = ''
+  out_tgt = ''
+  llen = length(nlow)
+  cur = 1
+  do while cur <= llen
+    p = pos('do', nlow, cur)
+    if p = 0 then return 0
+    b_ok = (p = 1)
+    if p > 1 then b_ok = \is_ident_char(substr(nlow, p - 1, 1))
+    q = p + 2
+    a_ok = (q <= llen)
+    if a_ok then a_ok = is_space_char(substr(nlow, q, 1))
+    if b_ok & a_ok then do
+      do while q <= llen & is_space_char(substr(nlow, q, 1))
+        q = q + 1
+      end
+      vs = q
+      do while q <= llen & is_ident_char(substr(nlow, q, 1))
+        q = q + 1
+      end
+      if q > vs then do
+        cand_var = substr(nlow, vs, q - vs)
+        do while q <= llen & is_space_char(substr(nlow, q, 1))
+          q = q + 1
+        end
+        if q <= llen & substr(nlow, q, 1) == '=' then do
+          r = q + 1
+          do while r <= llen
+            tp = pos('to', nlow, r)
+            if tp = 0 then leave
+            tb_ok = \is_ident_char(substr(nlow, tp - 1, 1))
+            tq = tp + 2
+            ta_ok = (tq <= llen)
+            if ta_ok then ta_ok = is_space_char(substr(nlow, tq, 1))
+            if tb_ok & ta_ok then do
+              do while tq <= llen & is_space_char(substr(nlow, tq, 1))
+                tq = tq + 1
+              end
+              if substr(nlow, tq, 5) == 'words' then do
+                wq = tq + 5
+                do while wq <= llen & is_space_char(substr(nlow, wq, 1))
+                  wq = wq + 1
+                end
+                if wq <= llen & substr(nlow, wq, 1) == '(' then do
+                  wq = wq + 1
+                  do while wq <= llen & is_space_char(substr(nlow, wq, 1))
+                    wq = wq + 1
+                  end
+                  ts = wq
+                  do while wq <= llen & is_expr_target_char(substr(nlow, wq, 1))
+                    wq = wq + 1
+                  end
+                  if wq > ts then do
+                    cand_tgt = substr(nlow, ts, wq - ts)
+                    do while wq <= llen & is_space_char(substr(nlow, wq, 1))
+                      wq = wq + 1
+                    end
+                    if wq <= llen & substr(nlow, wq, 1) == ')' then do
+                      out_var = cand_var
+                      out_tgt = cand_tgt
+                      return 1
+                    end
+                  end
+                end
+              end
+            end
+            r = tp + 1
+          end
+        end
+      end
+    end
+    cur = p + 1
+  end
+  return 0
+
+has_self_call_on_line: procedure = .int
+  arg nlow = .string, self_low = .string
+  slen = length(self_low)
+  llen = length(nlow)
+  if slen = 0 | llen < slen + 1 then return 0
+  cur = 1
+  do while cur <= llen
+    p = pos(self_low, nlow, cur)
+    if p = 0 then return 0
+    b_ok = (p = 1)
+    if p > 1 then b_ok = \is_ident_char(substr(nlow, p - 1, 1))
+    q = p + slen
+    a_ok = (q > llen)
+    if \a_ok then a_ok = \is_ident_char(substr(nlow, q, 1))
+    if b_ok & a_ok then do
+      do while q <= llen & is_space_char(substr(nlow, q, 1))
+        q = q + 1
+      end
+      if q <= llen & substr(nlow, q, 1) == '(' then return 1
+    end
+    cur = p + 1
+  end
+  return 0
+
+has_composite_key_on_line: procedure = .int
+  arg ln = .string
+  llen = length(ln)
+  if llen < 7 then return 0
+  in_q = ''
+  i = 1
+  do while i <= llen
+    ch = substr(ln, i, 1)
+    if in_q \== '' then do
+      if ch == in_q then do
+        if i < llen & substr(ln, i + 1, 1) == in_q then do
+          i = i + 2
+          iterate
+        end
+        in_q = ''
+      end
+      i = i + 1
+      iterate
+    end
+    if ch == "'" | ch == '"' then do
+      in_q = ch
+      i = i + 1
+      iterate
+    end
+    if substr(ln, i, 2) == '||' then do
+      q = i + 2
+      do while q <= llen & is_space_char(substr(ln, q, 1))
+        q = q + 1
+      end
+      if q + 2 <= llen then do
+        qc = substr(ln, q, 1)
+        if qc == "'" | qc == '"' then do
+          sep = substr(ln, q + 1, 1)
+          if substr(ln, q + 2, 1) == qc then do
+            if sep == ':' | sep == '|' | sep == '~' | sep == '/' | sep == ' ' then do
+              r = q + 3
+              do while r <= llen & is_space_char(substr(ln, r, 1))
+                r = r + 1
+              end
+              if substr(ln, r, 2) == '||' then return 1
+            end
+          end
+        end
+      end
+    end
+    i = i + 1
+  end
+  return 0
+
+scan_results: class
+  _file_count = .int
+  _tot_loc = .int
+  _f_path = .string[]
+  _f_loc = .int[]
+  _f_score = .int[]
+  _f_kind_counts = .int[]
+  _totals = .int[]
+
+  _finding_count = .int
+  _fd_file_idx = .int[]
+  _fd_kind_id = .int[]
+  _fd_line = .int[]
+  _fd_proc = .string[]
+  _fd_detail = .string[]
+
+  *: factory
+    _file_count = 0
+    _tot_loc = 0
+    _finding_count = 0
+    k = .int
+    do k = 1 to 9
+      _totals[k] = 0
+    end
+    return
+
+  add_file: method = .int
+    arg rel_path = .string, loc_val = .int
+    _file_count = _file_count + 1
+    idx = _file_count
+    _tot_loc = _tot_loc + loc_val
+    _f_path[idx] = rel_path
+    _f_loc[idx] = loc_val
+    _f_score[idx] = 0
+    base = (idx - 1) * 9
+    k = .int
+    do k = 1 to 9
+      _f_kind_counts[base + k] = 0
+    end
+    return idx
+
+  add_finding: method = .void
+    arg fidx = .int, kid = .int, line_no = .int, proc_name = .string, detail_text = .string
+    _finding_count = _finding_count + 1
+    fi = _finding_count
+    _fd_file_idx[fi] = fidx
+    _fd_kind_id[fi] = kid
+    _fd_line[fi] = line_no
+    _fd_proc[fi] = proc_name
+    _fd_detail[fi] = detail_text
+
+    _totals[kid] = _totals[kid] + 1
+    slot = ((fidx - 1) * 9) + kid
+    _f_kind_counts[slot] = _f_kind_counts[slot] + 1
+    w = 0
+    select
+      when kid = 1 | kid = 2 then w = 10
+      when kid = 3 then w = 6
+      when kid = 4 then w = 2
+      when kid = 5 then w = 15
+      when kid = 6 then w = 3
+      when kid = 7 then w = 5
+      when kid = 8 then w = 1
+      when kid = 9 then w = 4
+      otherwise w = 0
+    end
+    _f_score[fidx] = _f_score[fidx] + w
+    return
+
+  file_kind_count: method = .int
+    arg fidx = .int, kid = .int
+    return _f_kind_counts[((fidx - 1) * 9) + kid]
+
+  file_total_findings: method = .int
+    arg fidx = .int
+    base = (fidx - 1) * 9
+    acc = 0
+    k = .int
+    do k = 1 to 9
+      acc = acc + _f_kind_counts[base + k]
+    end
+    return acc
+
+  build_json: method = .string
+    nl = '0a'x
+    tot_keys = .string[]
+    tot_vals = .string[]
+    k = .int
+    do k = 1 to 9
+      tot_keys[k] = kind_name_from_id(k)
+      tot_vals[k] = _totals[k] as .string
+    end
+    totals_json = rxjson..jsonobject(tot_keys, tot_vals)
+
+    file_keys = .string[]
+    file_vals = .string[]
+    fi = .int
+    do fi = 1 to _file_count
+      ck = .string[]
+      cv = .string[]
+      cslot = 0
+      base = (fi - 1) * 9
+      do k = 1 to 9
+        cnt = _f_kind_counts[base + k]
+        if cnt > 0 then do
+          cslot = cslot + 1
+          ck[cslot] = kind_name_from_id(k)
+          cv[cslot] = cnt as .string
+        end
+      end
+      counts_obj = '{}'
+      if cslot > 0 then counts_obj = rxjson..jsonobject(ck, cv)
+      fk = .string[]
+      fv = .string[]
+      fk[1] = 'loc'; fv[1] = _f_loc[fi] as .string
+      fk[2] = 'score'; fv[2] = _f_score[fi] as .string
+      fk[3] = 'counts'; fv[3] = counts_obj
+      file_keys[fi] = _f_path[fi]
+      file_vals[fi] = rxjson..jsonobject(fk, fv)
+    end
+    files_json = '{}'
+    if _file_count > 0 then files_json = rxjson..jsonobject(file_keys, file_vals)
+
+    fnd_items = .string[]
+    di = .int
+    do di = 1 to _finding_count
+      dk = .string[]
+      dv = .string[]
+      f_idx = _fd_file_idx[di]
+      dk[1] = 'file'; dv[1] = rxjson..jsonquote(_f_path[f_idx])
+      dk[2] = 'line'; dv[2] = _fd_line[di] as .string
+      dk[3] = 'kind'; dv[3] = rxjson..jsonquote(kind_name_from_id(_fd_kind_id[di]))
+      dk[4] = 'proc'; dv[4] = rxjson..jsonquote(_fd_proc[di])
+      dk[5] = 'detail'; dv[5] = rxjson..jsonquote(_fd_detail[di])
+      fnd_items[di] = rxjson..jsonobject(dk, dv)
+    end
+    findings_json = '[]'
+    if _finding_count > 0 then findings_json = rxjson..jsonarray(fnd_items)
+
+    root_keys = .string[]
+    root_vals = .string[]
+    root_keys[1] = 'totals'; root_vals[1] = totals_json
+    root_keys[2] = 'files'; root_vals[2] = files_json
+    root_keys[3] = 'findings'; root_vals[3] = findings_json
+    return rxjson..jsonobject(root_keys, root_vals) || nl
+
+  print_report: method = .void
+    arg top_n = .int, kind_arg = .string, max_sites = .int
+    say '=== LLPERF STATIC SCAN (' || _file_count || ' files, ' || fmt_int_commas(_tot_loc) || ' LOC) ==='
+    say 'Anti-Pattern Totals:'
+    any_total = 0
+    k = .int
+    do k = 1 to 9
+      if _totals[k] > 0 then do
+        any_total = 1
+        say '  ' || pad_right(kind_name_from_id(k), 20) || ': ' || pad_left(fmt_int_commas(_totals[k]), 6)
+      end
+    end
+    if \any_total then say '  (none)'
+
+    order = .int[]
+    fi = .int
+    do fi = 1 to _file_count
+      order[fi] = fi
+    end
+    a_idx = .int
+    b_idx = .int
+    do a_idx = 2 to _file_count
+      key_f = order[a_idx]
+      key_sc = _f_score[key_f]
+      b_idx = a_idx - 1
+      do while b_idx >= 1
+        if _f_score[order[b_idx]] >= key_sc then leave
+        order[b_idx + 1] = order[b_idx]
+        b_idx = b_idx - 1
+      end
+      order[b_idx + 1] = key_f
+    end
+
+    limit_top = top_n
+    if _file_count < limit_top then limit_top = _file_count
+    say ''
+    say 'Top Hot Files:'
+    shown_files = 0
+    do fi = 1 to limit_top
+      idx = order[fi]
+      base = (idx - 1) * 9
+      file_tot = 0
+      do k = 1 to 9
+        file_tot = file_tot + _f_kind_counts[base + k]
+      end
+      if file_tot = 0 then iterate
+      shown_files = shown_files + 1
+      c_self = _f_kind_counts[base + 1]
+      c_mem = _f_kind_counts[base + 2]
+      c_safe = _f_kind_counts[base + 3]
+      c_mut = _f_kind_counts[base + 4]
+      c_quad = _f_kind_counts[base + 5]
+      c_word = _f_kind_counts[base + 6]
+      c_key = _f_kind_counts[base + 7]
+      c_loose = _f_kind_counts[base + 8]
+      c_rec = _f_kind_counts[base + 9]
+      rxas_part = ''
+      if c_self > 0 | c_mem > 0 then do
+        rxas_part = 'self_cp=' || pad_left(c_self as .string, 3) || ' mem_cp=' || pad_left(c_mem as .string, 3) || ' '
+      end
+      mut_part = ''
+      if c_mut > 0 then mut_part = 'mut_val=' || pad_left(c_mut as .string, 3) || ' '
+      say '  ' || pad_right(_f_path[idx], 58) || ' LOC=' || pad_left(_f_loc[idx] as .string, 5) || ' | ' || rxas_part || 'safe_exp=' || pad_left(c_safe as .string, 3) || ' ' || mut_part || 'quad_w=' || pad_left(c_quad as .string, 2) || ' word=' || pad_left(c_word as .string, 3) || ' key=' || pad_left(c_key as .string, 2) || ' rec=' || pad_left(c_rec as .string, 3) || ' loose=' || pad_left(c_loose as .string, 4)
+    end
+    if shown_files = 0 then say '  (no hotspot files)'
+
+    want_kind = .int[]
+    kid = .int
+    do k = 1 to 9
+      if kind_arg == '' then want_kind[k] = 1
+      else want_kind[k] = 0
+    end
+    if kind_arg \== '' then do
+      kparts = .string[]
+      nk = split_char(kind_arg, ',', kparts)
+      ki = .int
+      do ki = 1 to nk
+        kid = kind_id_from_name(strip(kparts[ki]))
+        if kid > 0 then want_kind[kid] = 1
+      end
+    end
+
+    matching_total = 0
+    di = .int
+    do di = 1 to _finding_count
+      if want_kind[_fd_kind_id[di]] then matching_total = matching_total + 1
+    end
+    will_show = matching_total
+    if will_show > max_sites then will_show = max_sites
+
+    say ''
+    say 'Findings (showing ' || will_show || ' of ' || matching_total || '):'
+    shown = 0
+    do di = 1 to _finding_count
+      kid = _fd_kind_id[di]
+      if want_kind[kid] then do
+        if shown >= max_sites then do
+          say '  ... truncated at --max-sites=' || max_sites
+          leave
+        end
+        f_idx = _fd_file_idx[di]
+        say '  ' || _f_path[f_idx] || ':' || _fd_line[di] || ' [' || kind_name_from_id(kid) || '] ' || _fd_proc[di] || ': ' || _fd_detail[di]
+        shown = shown + 1
+      end
+    end
+    return
+
+scan_crexx_file: procedure = .void
+  arg path = .string, rel_path = .string, expose res = .scan_results
+  ok = 0
+  raw_text = read_text_safe(path, ok)
+  if \ok then return
+  raw_lines = .string[]
+  clean_lines = .string[]
+  nolit_lines = .string[]
+  ignored_n = split_lines(raw_text, raw_lines)
+  call strip_comments_preserve_lines raw_lines, clean_lines
+  n = clean_lines[0]
+  li = .int
+  do li = 1 to n
+    call arrayappend nolit_lines, blank_strings_line(clean_lines[li])
+  end
+
+  fidx = res.add_file(rel_path, n)
+
+  bcount = 0
+  b_class = .string[]
+  b_name = .string[]
+  b_kind = .string[]
+  b_start = .int[]
+  b_end = .int[]
+  cur_class = ''
+  in_block = 0
+  hdr_name = ''
+  hdr_kw = ''
+
+  do li = 1 to n
+    if parse_header_line(nolit_lines[li], clean_lines[li], hdr_name, hdr_kw) then do
+      if hdr_kw == 'class' & hdr_name \== '*' then do
+        if in_block then do
+          b_end[bcount] = li - 1
+          in_block = 0
+        end
+        cur_class = hdr_name
+      end
+      else if hdr_kw == 'interface' & hdr_name \== '*' then do
+        if in_block then do
+          b_end[bcount] = li - 1
+          in_block = 0
+        end
+        cur_class = ''
+      end
+      else if hdr_kw == 'method' | hdr_kw == 'procedure' | hdr_kw == 'factory' then do
+        if in_block then b_end[bcount] = li - 1
+        bcount = bcount + 1
+        if hdr_kw == 'procedure' then b_class[bcount] = ''
+        else b_class[bcount] = cur_class
+        b_name[bcount] = hdr_name
+        b_kind[bcount] = hdr_kw
+        b_start[bcount] = li
+        b_end[bcount] = n
+        in_block = 1
+      end
+    end
+  end
+
+  arg_parts = .string[]
+  lhs_toks = .string[]
+  bi = .int
+  pi = .int
+  ti = .int
+
+  do bi = 1 to bcount
+    s = b_start[bi]
+    e = b_end[bi]
+    braw = b_name[bi]
+    bfull = braw
+    if b_class[bi] \== '' then bfull = b_class[bi] || '.' || braw
+
+    li = s + 1
+    arg_end_line = s
+    do while li <= e
+      trimmed = strip(clean_lines[li])
+      if trimmed == '' then do
+        li = li + 1
+        iterate
+      end
+      if \line_starts_with_arg(trimmed) then leave
+      arg_line_no = li
+      arg_text = ''
+      if length(trimmed) > 3 then arg_text = substr(trimmed, 4)
+      do while right(strip(arg_text, 'T'), 1) == ',' & li < e
+        li = li + 1
+        arg_text = arg_text || ' ' || strip(clean_lines[li])
+      end
+      arg_end_line = li
+      np = split_top_level_commas(arg_text, arg_parts)
+      do pi = 1 to np
+        p = strip(arg_parts[pi])
+        eq_p = pos('=', p)
+        if p == '' | eq_p = 0 then iterate
+        lhs = strip(substr(p, 1, eq_p - 1))
+        rhs_orig = strip(substr(p, eq_p + 1))
+        rhs_type = lower(rhs_orig)
+        nt = split_whitespace(lhs, lhs_toks)
+        has_expose = 0
+        do ti = 1 to nt
+          if lower(lhs_toks[ti]) == 'expose' then has_expose = 1
+        end
+        pname = ''
+        if nt >= 1 then do
+          pname = lhs_toks[nt]
+          if left(pname, 1) == '?' then pname = substr(pname, 2)
+        end
+        is_array = (pos('[', rhs_type) > 0)
+        is_reference = (rhs_type == 'reference' | left(rhs_type, 10) == 'reference ')
+        is_scalar_default = (\is_array) & (\is_reference) & (left(rhs_type, 1) \== '.')
+        is_scalar = (\is_array) & (is_scalar_type_name(rhs_type) | is_scalar_default)
+        if (\has_expose) & (\is_scalar) & (\is_reference) & (pname \== '') then do
+          ro = check_param_readonly(pname, nolit_lines, arg_end_line + 1, e)
+          if ro then call res.add_finding(fidx, 3, arg_line_no, bfull, 'arg ' || pname || ' = ' || rhs_orig)
+          else call res.add_finding(fidx, 4, arg_line_no, bfull, 'arg ' || pname || ' = ' || rhs_orig)
+        end
+      end
+      li = li + 1
+    end
+
+    self_low = lower(braw)
+    has_word_loop = 0
+    active_loop_var = ''
+    active_loop_tgt = ''
+    wv = ''
+    wt = ''
+
+    do li = s + 1 to e
+      ln = clean_lines[li]
+      nln = nolit_lines[li]
+      nlow = lower(nln)
+      detail_90 = clip_str(strip(ln), 90)
+
+      if li > arg_end_line & braw \== '*' then do
+        if pos(self_low, nlow) > 0 then do
+          if has_self_call_on_line(nlow, self_low) then do
+            call res.add_finding(fidx, 9, li, bfull, detail_90)
+          end
+        end
+      end
+
+      call scan_line_loose_str_cmp ln, li, bfull, fidx, res
+
+      if pos('do', nlow) > 0 & pos('words', nlow) > 0 then do
+        if match_quad_words_header(nlow, wv, wt) then do
+          has_word_loop = 1
+          active_loop_var = wv
+          active_loop_tgt = wt
+        end
+      end
+      if pos('word', nlow) > 0 then do
+        call scan_line_word_bifs nlow, detail_90, li, bfull, has_word_loop, active_loop_var, active_loop_tgt, fidx, res
+      end
+
+      if pos('||', ln) > 0 then do
+        if has_composite_key_on_line(ln) then do
+          call res.add_finding(fidx, 7, li, bfull, detail_90)
+        end
+      end
+    end
+  end
+  return
+
+scan_line_loose_str_cmp: procedure = .void
+  arg ln = .string, line_no = .int, bfull = .string, fidx = .int, expose res = .scan_results
+  llen = length(ln)
+  if llen < 3 then return
+  in_q = ''
+  i = 1
+  do while i <= llen
+    ch = substr(ln, i, 1)
+    if in_q \== '' then do
+      if ch == in_q then do
+        if i < llen & substr(ln, i + 1, 1) == in_q then do
+          i = i + 2
+          iterate
+        end
+        in_q = ''
+      end
+      i = i + 1
+      iterate
+    end
+    if ch == "'" | ch == '"' then do
+      in_q = ch
+      i = i + 1
+      iterate
+    end
+
+    prev_ch = ''
+    if i > 1 then prev_ch = substr(ln, i - 1, 1)
+    bad_prev = (prev_ch == '=' | prev_ch == '!' | prev_ch == '<' | prev_ch == '>' | prev_ch == '\')
+    if \bad_prev then do
+      op = ''
+      after_op = 0
+      two = substr(ln, i, 2)
+      if two == '<>' then do
+        if i + 2 > llen | substr(ln, i + 2, 1) \== '=' then do
+          op = '<>'
+          after_op = i + 2
+        end
+      end
+      else if two == '\=' then do
+        if i + 2 > llen | substr(ln, i + 2, 1) \== '=' then do
+          op = '\='
+          after_op = i + 2
+        end
+      end
+      else if ch == '=' then do
+        if i + 1 > llen | substr(ln, i + 1, 1) \== '=' then do
+          op = '='
+          after_op = i + 1
+        end
+      end
+
+      if op \== '' then do
+        q = after_op
+        do while q <= llen & is_space_char(substr(ln, q, 1))
+          q = q + 1
+        end
+        if q <= llen then do
+          qc = substr(ln, q, 1)
+          if qc == "'" | qc == '"' then do
+            r = q + 1
+            valid_lit = 1
+            do while r <= llen & substr(ln, r, 1) \== qc
+              rc_ch = substr(ln, r, 1)
+              if rc_ch == "'" | rc_ch == '"' then do
+                valid_lit = 0
+                leave
+              end
+              r = r + 1
+            end
+            if valid_lit & r <= llen & substr(ln, r, 1) == qc then do
+              lit = ''
+              if r > q + 1 then lit = substr(ln, q + 1, r - q - 1)
+              if \is_numeric_literal_str(lit) then do
+                call res.add_finding(fidx, 8, line_no, bfull, op || " '" || lit || "'")
+              end
+              i = r + 1
+              iterate
+            end
+          end
+        end
+        i = after_op
+        iterate
+      end
+    end
+    i = i + 1
+  end
+  return
+
+scan_line_word_bifs: procedure = .void
+  arg nlow = .string, detail_90 = .string, line_no = .int, bfull = .string, has_word_loop = .int, loop_var = .string, loop_tgt = .string, fidx = .int, expose res = .scan_results
+  llen = length(nlow)
+  i = 1
+  do while i <= llen
+    if \is_ident_char(substr(nlow, i, 1)) then do
+      i = i + 1
+      iterate
+    end
+    ts = i
+    do while i <= llen & is_ident_char(substr(nlow, i, 1))
+      i = i + 1
+    end
+    tok = substr(nlow, ts, i - ts)
+    if is_scanned_word_bif(tok) then do
+      q = i
+      do while q <= llen & is_space_char(substr(nlow, q, 1))
+        q = q + 1
+      end
+      if q <= llen & substr(nlow, q, 1) == '(' then do
+        is_quad = 0
+        if has_word_loop & tok == 'word' then do
+          r = q + 1
+          do while r <= llen & is_space_char(substr(nlow, r, 1))
+            r = r + 1
+          end
+          a1s = r
+          do while r <= llen & is_expr_target_char(substr(nlow, r, 1))
+            r = r + 1
+          end
+          if r > a1s then do
+            arg1 = substr(nlow, a1s, r - a1s)
+            do while r <= llen & is_space_char(substr(nlow, r, 1))
+              r = r + 1
+            end
+            if r <= llen & substr(nlow, r, 1) == ',' then do
+              r = r + 1
+              do while r <= llen & is_space_char(substr(nlow, r, 1))
+                r = r + 1
+              end
+              a2s = r
+              do while r <= llen & is_ident_char(substr(nlow, r, 1))
+                r = r + 1
+              end
+              if r > a2s then do
+                arg2 = substr(nlow, a2s, r - a2s)
+                if arg1 == loop_tgt & arg2 == loop_var then is_quad = 1
+              end
+            end
+          end
+        end
+        if is_quad then call res.add_finding(fidx, 5, line_no, bfull, detail_90)
+        else call res.add_finding(fidx, 6, line_no, bfull, detail_90)
+      end
+    end
+  end
+  return
+
+scan_rxas_file: procedure = .void
+  arg path = .string, rel_path = .string, expose res = .scan_results
+  ok = 0
+  raw_text = read_text_safe(path, ok)
+  if \ok then return
+  lines = .string[]
+  n = split_lines(raw_text, lines)
+  fidx = res.add_file(rel_path, n)
+
+  cur_proc = ''
+  last_link_reg = ''
+  toks = .string[]
+  op_parts = .string[]
+  idx = .int
+
+  do idx = 1 to n
+    s = strip(lines[idx])
+    if s == '' then iterate
+    if left(s, 8) == '.srcstep' | left(s, 11) == '.traceevent' | left(s, 5) == '.meta' then iterate
+    if pos('.locals=', s) > 0 & pos('()', s) > 0 then do
+      if split_whitespace(s, toks) >= 1 then cur_proc = clean_name(toks[1])
+      else cur_proc = ''
+      last_link_reg = ''
+      iterate
+    end
+    if cur_proc == '' then iterate
+
+    nt = split_whitespace(s, toks)
+    if nt = 2 & lower(toks[1]) == 'copy' then do
+      if split_char(toks[2], ',', op_parts) = 2 then do
+        lhs = op_parts[1]
+        rhs = op_parts[2]
+        if (is_reg_r(lhs) & rhs == 'a1') | (lhs == 'a1' & is_reg_r(rhs)) then do
+          call res.add_finding(fidx, 1, idx, cur_proc, s)
+          last_link_reg = ''
+          iterate
+        end
+        if last_link_reg \== '' & is_reg_r(lhs) & rhs == last_link_reg then do
+          call res.add_finding(fidx, 2, idx, cur_proc, s)
+          last_link_reg = ''
+          iterate
+        end
+      end
+    end
+
+    if nt = 2 & (lower(toks[1]) == 'attrlink' | lower(toks[1]) == 'linkattr' | lower(toks[1]) == 'linkattr1') then do
+      if split_char(toks[2], ',', op_parts) = 3 then do
+        if is_reg_r(op_parts[1]) & op_parts[2] == 'a1' & is_all_digits(op_parts[3]) then do
+          last_link_reg = op_parts[1]
+          iterate
+        end
+      end
+    end
+    last_link_reg = ''
+  end
+  return
+
+should_skip_scan_dir: procedure = .int
+  arg dname = .string, include_tests = .int
+  if dname == '.git' | dname == 'CMakeFiles' | dname == '__pycache__' then return 1
+  if \include_tests then do
+    low = lower(dname)
+    if low == 'test' | low == 'tests' | low == 'examples' then return 1
+  end
+  return 0
+
+should_include_scan_file: procedure = .int
+  arg fname = .string, include_tests = .int, include_rxas = .int
+  low = lower(fname)
+  if \include_tests then do
+    if left(low, 3) == 'ts_' | left(low, 5) == 'test_' then return 0
+  end
+  if right(low, 6) == '.crexx' | right(low, 5) == '.rexx' then return 1
+  if include_rxas & right(low, 5) == '.rxas' then return 1
+  return 0
+
+collect_scan_dir_recursive: procedure = .void
+  arg dir_path = .string, include_tests = .int, include_rxas = .int, expose files = .string[]
+  entries = .string[]
+  cnt = rxfs..listdir(dir_path, entries)
+  if cnt <= 0 then return
+  call arraysort entries
+  base = normalize_slashes(dir_path)
+  if right(base, 1) == '/' & length(base) > 1 then base = substr(base, 1, length(base) - 1)
+  i = .int
+  do i = 1 to entries[0]
+    ename = entries[i]
+    full = base || '/' || ename
+    if rxfs..isdir(full) = 1 then do
+      if \should_skip_scan_dir(ename, include_tests) then do
+        call collect_scan_dir_recursive full, include_tests, include_rxas, files
+      end
+    end
+    else if rxfs..isfile(full) = 1 then do
+      if should_include_scan_file(ename, include_tests, include_rxas) then do
+        call arrayappend files, full
+      end
+    end
+  end
+  return
+
+cmd_scan: procedure = .int
+  arg expose argv = .string[]
+  top_n = 20
+  kind_arg = ''
+  max_sites = 150
+  include_tests = 0
+  include_rxas = 0
+  json_out = ''
+  paths = .string[]
+
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    select
+      when a == '-h' | a == '--help' then do
+        call print_help
+        return 0
+      end
+      when a == '--include-tests' then include_tests = 1
+      when a == '--include-rxas' then include_rxas = 1
+      when a == '--top' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --top requires N'; return 1; end
+        top_n = argv[i] as .int
+      end
+      when left(a, 6) == '--top=' then top_n = substr(a, 7) as .int
+      when a == '--kind' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --kind requires value'; return 1; end
+        kind_arg = argv[i]
+      end
+      when left(a, 7) == '--kind=' then kind_arg = substr(a, 8)
+      when a == '--max-sites' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --max-sites requires N'; return 1; end
+        max_sites = argv[i] as .int
+      end
+      when left(a, 12) == '--max-sites=' then max_sites = substr(a, 13) as .int
+      when a == '--json-out' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --json-out requires FILE'; return 1; end
+        json_out = argv[i]
+      end
+      when left(a, 11) == '--json-out=' then json_out = substr(a, 12)
+      when left(a, 1) == '-' then do
+        say 'error: unknown scan option' a
+        return 1
+      end
+      otherwise call arrayappend paths, a
+    end
+    i = i + 1
+  end
+
+  if paths[0] = 0 then do
+    say 'error: scan requires one or more file or directory paths'
+    return 1
+  end
+
+  root_dir = rxfs..cwd()
+  files = .string[]
+  pi = .int
+  do pi = 1 to paths[0]
+    raw_p = paths[pi]
+    if rxfs..isfile(raw_p) = 1 then do
+      call arrayappend files, raw_p
+    end
+    else if rxfs..isdir(raw_p) = 1 then do
+      call collect_scan_dir_recursive raw_p, include_tests, include_rxas, files
+    end
+  end
+
+  res = .scan_results()
+  fi = .int
+  do fi = 1 to files[0]
+    fp = files[fi]
+    rel = relative_to_root(fp, root_dir)
+    if lower(right(fp, 5)) == '.rxas' then call scan_rxas_file fp, rel, res
+    else call scan_crexx_file fp, rel, res
+  end
+
+  call res.print_report(top_n, kind_arg, max_sites)
+
+  if json_out \== '' then do
+    payload = res.build_json()
+    if \write_text_safe(json_out, payload) then do
+      say 'error: failed writing JSON output to' json_out
+      return 1
+    end
+  end
+  return 0
+
+/* =========================================================================
+ * Audit JSON Model, Canonicalization, Merge & Report (llperf report/profile)
+ * ========================================================================= */
+
+opcode_family: procedure = .string
+  arg name = .string
+  if left(name, 4) == 'CALL' | left(name, 5) == 'DCALL' | left(name, 3) == 'RET' then return 'calls_returns'
+  if left(name, 14) == 'RESOLVEFACTORY' | left(name, 13) == 'RESOLVEMETHOD' then return 'calls_returns'
+  if pos('ATTR', name) > 0 | left(name, 6) == 'UNLINK' | left(name, 6) == 'LINKTO' then return 'object_attributes_links'
+  if pos('REF', name) > 0 | name == 'ENDLIFE_REG' then return 'references_lifetimes'
+  if left(name, 4) == 'REQ_' | left(name, 4) == 'RNE_' | left(name, 4) == 'SEQ_' | left(name, 4) == 'SNE_' then return 'strings_parsing_loose_cmp'
+  if left(name, 4) == 'SGT_' | left(name, 4) == 'SLT_' | left(name, 6) == 'CONCAT' | left(name, 6) == 'APPEND' then return 'strings_parsing_loose_cmp'
+  if left(name, 6) == 'STRLEN' | left(name, 6) == 'SUBSTR' | left(name, 7) == 'FNDBLNK' | left(name, 8) == 'FNDNBLNK' then return 'strings_parsing_loose_cmp'
+  if left(name, 3) == 'STR' | left(name, 4) == 'TRIM' | left(name, 4) == 'ITOS' | left(name, 4) == 'STOI' then return 'strings_parsing_loose_cmp'
+  if left(name, 5) == 'COPY_' | left(name, 6) == 'ICOPY_' | left(name, 6) == 'SCOPY_' | left(name, 6) == 'BCOPY_' then return 'copies_moves_resets_flags'
+  if left(name, 9) == 'BYTECOPY_' | left(name, 5) == 'MOVE_' | left(name, 4) == 'NULL' then return 'copies_moves_resets_flags'
+  if left(name, 8) == 'SETFLAGS' | left(name, 8) == 'GETFLAGS' then return 'copies_moves_resets_flags'
+  if left(name, 2) == 'BR' | left(name, 3) == 'BEQ' | left(name, 3) == 'BNE' | left(name, 3) == 'BGT' | left(name, 3) == 'BGE' then return 'branches_jumps'
+  if left(name, 3) == 'BLT' | left(name, 3) == 'BLE' | left(name, 3) == 'BCT' | left(name, 3) == 'BCF' | left(name, 4) == 'JUMP' then return 'branches_jumps'
+  if left(name, 4) == 'IADD' | left(name, 4) == 'ISUB' | left(name, 4) == 'IMUL' | left(name, 4) == 'IDIV' | left(name, 4) == 'IMOD' then return 'integer_scalar_alu'
+  if left(name, 3) == 'IEQ' | left(name, 3) == 'INE' | left(name, 3) == 'IGT' | left(name, 3) == 'IGE' | left(name, 3) == 'ILT' | left(name, 3) == 'ILE' then return 'integer_scalar_alu'
+  if left(name, 3) == 'INC' | left(name, 3) == 'DEC' | left(name, 12) == 'LOAD_REG_INT' | left(name, 4) == 'BTOI' | left(name, 4) == 'ITOB' then return 'integer_scalar_alu'
+  if left(name, 3) == 'AND' | left(name, 2) == 'OR' | left(name, 3) == 'XOR' then return 'integer_scalar_alu'
+  if left(name, 4) == 'FADD' | left(name, 4) == 'FSUB' | left(name, 4) == 'FMUL' | left(name, 4) == 'FDIV' then return 'float_scalar_alu'
+  if left(name, 3) == 'FEQ' | left(name, 3) == 'FNE' | left(name, 3) == 'FGT' | left(name, 4) == 'FGTE' | left(name, 3) == 'FLT' | left(name, 4) == 'FLTE' then return 'float_scalar_alu'
+  if left(name, 4) == 'ITOF' | left(name, 4) == 'FTOI' then return 'float_scalar_alu'
+  if left(name, 4) == 'DADD' | left(name, 4) == 'DSUB' | left(name, 4) == 'DMUL' | left(name, 4) == 'DDIV' then return 'decimal_numeric_context'
+  if left(name, 3) == 'DEQ' | left(name, 3) == 'DNE' | left(name, 3) == 'DGT' | left(name, 3) == 'DLT' then return 'decimal_numeric_context'
+  if left(name, 4) == 'DTOS' | left(name, 4) == 'STOD' | left(name, 3) == 'NUM' then return 'decimal_numeric_context'
+  if pos('STEM', name) > 0 then return 'stems'
+  return 'other_vm_ops'
+
+jdoc_int: procedure = .int
+  arg expose doc = .rxjson..jsondocument, parent = .int, key = .string
+  if parent <= 0 then return 0
+  node = doc.member(parent, key)
+  if node <= 0 then return 0
+  val = 0
+  if doc.node_int(node, val) = 0 then return val
+  return 0
+
+jdoc_str: procedure = .string
+  arg expose doc = .rxjson..jsondocument, parent = .int, key = .string
+  if parent <= 0 then return ''
+  node = doc.member(parent, key)
+  if node <= 0 then return ''
+  val = ''
+  if doc.node_string(node, val) = 0 then return val
+  return ''
+
+remap_id: procedure = .int
+  arg old_id = .int, expose old_ids = .int[], expose new_ids = .int[], cnt = .int
+  i = .int
+  do i = 1 to cnt
+    if old_ids[i] = old_id then return new_ids[i]
+  end
+  return old_id
+
+sort_pair_desc: procedure = .void
+  arg count = .int, expose k1 = .int[], expose k2 = .int[], expose order = .int[]
+  i = .int
+  j = .int
+  do i = 1 to count
+    order[i] = i
+  end
+  do i = 2 to count
+    id = order[i]
+    v1 = k1[id]
+    v2 = k2[id]
+    j = i - 1
+    do while j >= 1
+      oj = order[j]
+      if k1[oj] > v1 | (k1[oj] = v1 & k2[oj] >= v2) then leave
+      order[j + 1] = oj
+      j = j - 1
+    end
+    order[j + 1] = id
+  end
+  return
+
+audit_dataset: class
+  _valid = .int
+  _elapsed_ns = .int
+  _sample_enabled = .int
+  _census_enabled = .int
+  _root_filter = .string
+  _total_samples = .int
+  _root_samples = .int
+  _total_insns = .int
+  _root_insns = .int
+
+  _copy_total = .int
+  _copy_scalar = .int
+  _copy_string = .int
+  _copy_object = .int
+  _copy_reference = .int
+  _loose_cmp_total = .int
+  _loose_cmp_fast_ascii = .int
+  _ret_reg_total = .int
+  _ret_reg_scalar = .int
+  _ret_reg_string = .int
+  _ret_reg_object = .int
+  _ret_reg_reference = .int
+
+  _proc_count = .int
+  _p_id = .int[]
+  _p_module_id = .int[]
+  _p_name = .string[]
+  _p_start_pc = .int[]
+  _p_inst_span = .int[]
+  _p_locals = .int[]
+  _p_native = .int[]
+  _p_excl_samples = .int[]
+  _p_incl_samples = .int[]
+  _p_root_excl_samples = .int[]
+  _p_root_incl_samples = .int[]
+  _p_calls = .int[]
+  _p_returns = .int[]
+  _p_root_calls = .int[]
+  _p_recursive_calls = .int[]
+  _p_max_depth = .int[]
+  _p_self_insns = .int[]
+  _p_root_self_insns = .int[]
+  _p_subtree_insns = .int[]
+  _p_backedges = .int[]
+  _p_ref_dirty_returns = .int[]
+  _p_ref_slots_scanned = .int[]
+  _p_memo_probes = .int[]
+  _p_memo_arg_hits = .int[]
+  _p_memo_same_res_hits = .int[]
+  _p_memo_diff_res_hits = .int[]
+
+  _op_count = .int
+  _op_code = .int[]
+  _op_name = .string[]
+  _op_samples = .int[]
+  _op_root_samples = .int[]
+  _op_cnt = .int[]
+  _op_root_cnt = .int[]
+
+  _edge_count = .int
+  _e_caller = .int[]
+  _e_callee = .int[]
+  _e_samples = .int[]
+  _e_root_samples = .int[]
+  _e_calls = .int[]
+
+  _loop_count = .int
+  _l_proc = .int[]
+  _l_to_pc = .int[]
+  _l_from_pc = .int[]
+  _l_backedges = .int[]
+  _l_root_backedges = .int[]
+
+  *: factory
+    _valid = 0
+    _elapsed_ns = 0
+    _sample_enabled = 0
+    _census_enabled = 0
+    _root_filter = ''
+    _total_samples = 0
+    _root_samples = 0
+    _total_insns = 0
+    _root_insns = 0
+    _copy_total = 0; _copy_scalar = 0; _copy_string = 0; _copy_object = 0; _copy_reference = 0
+    _loose_cmp_total = 0; _loose_cmp_fast_ascii = 0
+    _ret_reg_total = 0; _ret_reg_scalar = 0; _ret_reg_string = 0; _ret_reg_object = 0; _ret_reg_reference = 0
+    _proc_count = 0
+    _op_count = 0
+    _edge_count = 0
+    _loop_count = 0
+    return
+
+  is_valid: method = .int
+    return _valid
+
+  elapsed_ns: method = .int
+    return _elapsed_ns
+
+  total_samples: method = .int
+    return _total_samples
+
+  root_samples: method = .int
+    return _root_samples
+
+  proc_count: method = .int
+    return _proc_count
+
+  p_id: method = .int
+    arg i = .int
+    return _p_id[i]
+
+  p_module_id: method = .int
+    arg i = .int
+    return _p_module_id[i]
+
+  p_name: method = .string
+    arg i = .int
+    return _p_name[i]
+
+  p_start_pc: method = .int
+    arg i = .int
+    return _p_start_pc[i]
+
+  p_excl_samples: method = .int
+    arg i = .int
+    return _p_excl_samples[i]
+
+  p_incl_samples: method = .int
+    arg i = .int
+    return _p_incl_samples[i]
+
+  p_root_excl_samples: method = .int
+    arg i = .int
+    return _p_root_excl_samples[i]
+
+  p_root_incl_samples: method = .int
+    arg i = .int
+    return _p_root_incl_samples[i]
+
+  op_count: method = .int
+    return _op_count
+
+  op_code: method = .int
+    arg i = .int
+    return _op_code[i]
+
+  op_name: method = .string
+    arg i = .int
+    return _op_name[i]
+
+  op_samples: method = .int
+    arg i = .int
+    return _op_samples[i]
+
+  op_root_samples: method = .int
+    arg i = .int
+    return _op_root_samples[i]
+
+  op_cnt: method = .int
+    arg i = .int
+    return _op_cnt[i]
+
+  op_root_cnt: method = .int
+    arg i = .int
+    return _op_root_cnt[i]
+
+  edge_count: method = .int
+    return _edge_count
+
+  e_caller: method = .int
+    arg i = .int
+    return _e_caller[i]
+
+  e_callee: method = .int
+    arg i = .int
+    return _e_callee[i]
+
+  e_samples: method = .int
+    arg i = .int
+    return _e_samples[i]
+
+  e_root_samples: method = .int
+    arg i = .int
+    return _e_root_samples[i]
+
+  find_proc_by_id: method = .int
+    arg target_id = .int
+    i = .int
+    do i = 1 to _proc_count
+      if _p_id[i] = target_id then return i
+    end
+    return 0
+
+  scale_metrics: method = .void
+    arg use_root = .int, expose out_insns = .int, expose out_calls = .int
+    if use_root then out_insns = _root_insns
+    else out_insns = _total_insns
+    out_calls = 0
+    i = .int
+    do i = 1 to _proc_count
+      if _p_native[i] = 0 then do
+        if use_root then out_calls = out_calls + _p_root_calls[i]
+        else out_calls = out_calls + _p_calls[i]
+      end
+    end
+    return
+
+  load_file: method = .int
+    arg path = .string
+    _valid = 0
+    ok = 0
+    text = read_text_safe(path, ok)
+    if \ok then return 0
+    doc = .rxjson..jsondocument(text)
+    if \doc.valid() then return 0
+    root = doc.root()
+    if root <= 0 then return 0
+
+    _valid = 1
+    _elapsed_ns = jdoc_int(doc, root, 'elapsed_ns')
+    _sample_enabled = jdoc_int(doc, root, 'sample_enabled')
+    _census_enabled = jdoc_int(doc, root, 'census_enabled')
+    _root_filter = jdoc_str(doc, root, 'root_filter')
+    _total_samples = jdoc_int(doc, root, 'total_samples')
+    _root_samples = jdoc_int(doc, root, 'root_samples')
+    _total_insns = jdoc_int(doc, root, 'total_insns')
+    if _total_insns = 0 then _total_insns = jdoc_int(doc, root, 'total_instructions')
+    _root_insns = jdoc_int(doc, root, 'root_insns')
+    if _root_insns = 0 then do
+      rs_node = doc.member(root, 'root_subtree')
+      if rs_node > 0 then _root_insns = jdoc_int(doc, rs_node, 'instructions')
+    end
+
+    vs = doc.member(root, 'value_shapes')
+    if vs > 0 then do
+      _copy_total = jdoc_int(doc, vs, 'copy_total')
+      _copy_scalar = jdoc_int(doc, vs, 'copy_scalar')
+      _copy_string = jdoc_int(doc, vs, 'copy_string')
+      _copy_object = jdoc_int(doc, vs, 'copy_object')
+      _copy_reference = jdoc_int(doc, vs, 'copy_reference')
+      _loose_cmp_total = jdoc_int(doc, vs, 'loose_cmp_total')
+      _loose_cmp_fast_ascii = jdoc_int(doc, vs, 'loose_cmp_fast_ascii')
+      _ret_reg_total = jdoc_int(doc, vs, 'ret_reg_total')
+      _ret_reg_scalar = jdoc_int(doc, vs, 'ret_reg_scalar')
+      _ret_reg_string = jdoc_int(doc, vs, 'ret_reg_string')
+      _ret_reg_object = jdoc_int(doc, vs, 'ret_reg_object')
+      _ret_reg_reference = jdoc_int(doc, vs, 'ret_reg_reference')
+    end
+
+    kids = .int[]
+    raw_procs = .int[]
+    old_ids = .int[]
+    new_ids = .int[]
+    map_count = 0
+    _proc_count = 0
+    i = .int
+    j = .int
+
+    /* Load and canonicalize procedures on ingestion */
+    pnode = doc.member(root, 'procedures')
+    if pnode > 0 then do
+      pc = doc.children(pnode, raw_procs)
+      do i = 1 to pc
+        pn = raw_procs[i]
+        orig_id = jdoc_int(doc, pn, 'id')
+        mod_id = jdoc_int(doc, pn, 'module_id')
+        nm = jdoc_str(doc, pn, 'name')
+        spc = jdoc_int(doc, pn, 'start_pc')
+        is_nat = jdoc_int(doc, pn, 'native')
+        found = 0
+        do j = 1 to _proc_count
+          if _p_native[j] = is_nat & _p_module_id[j] = mod_id & _p_start_pc[j] = spc & _p_name[j] == nm then do
+            found = j
+            leave
+          end
+        end
+        if found = 0 then do
+          _proc_count = _proc_count + 1
+          found = _proc_count
+          _p_id[found] = found
+          _p_module_id[found] = mod_id
+          _p_name[found] = nm
+          _p_start_pc[found] = spc
+          _p_inst_span[found] = jdoc_int(doc, pn, 'inst_span')
+          _p_locals[found] = jdoc_int(doc, pn, 'locals')
+          _p_native[found] = is_nat
+          _p_excl_samples[found] = jdoc_int(doc, pn, 'excl_samples')
+          _p_incl_samples[found] = jdoc_int(doc, pn, 'incl_samples')
+          _p_root_excl_samples[found] = jdoc_int(doc, pn, 'root_excl_samples')
+          _p_root_incl_samples[found] = jdoc_int(doc, pn, 'root_incl_samples')
+          _p_calls[found] = jdoc_int(doc, pn, 'calls')
+          _p_returns[found] = jdoc_int(doc, pn, 'returns')
+          _p_root_calls[found] = jdoc_int(doc, pn, 'root_calls')
+          _p_recursive_calls[found] = jdoc_int(doc, pn, 'recursive_calls')
+          _p_max_depth[found] = jdoc_int(doc, pn, 'max_depth')
+          _p_self_insns[found] = jdoc_int(doc, pn, 'self_insns')
+          _p_root_self_insns[found] = jdoc_int(doc, pn, 'root_self_insns')
+          _p_subtree_insns[found] = jdoc_int(doc, pn, 'subtree_insns')
+          _p_backedges[found] = jdoc_int(doc, pn, 'backedges')
+          _p_ref_dirty_returns[found] = jdoc_int(doc, pn, 'ref_dirty_returns')
+          _p_ref_slots_scanned[found] = jdoc_int(doc, pn, 'ref_slots_scanned')
+          _p_memo_probes[found] = jdoc_int(doc, pn, 'memo_probes')
+          _p_memo_arg_hits[found] = jdoc_int(doc, pn, 'memo_arg_hits')
+          _p_memo_same_res_hits[found] = jdoc_int(doc, pn, 'memo_same_res_hits')
+          _p_memo_diff_res_hits[found] = jdoc_int(doc, pn, 'memo_diff_res_hits')
+        end
+        else do
+          _p_excl_samples[found] = _p_excl_samples[found] + jdoc_int(doc, pn, 'excl_samples')
+          _p_incl_samples[found] = _p_incl_samples[found] + jdoc_int(doc, pn, 'incl_samples')
+          _p_root_excl_samples[found] = _p_root_excl_samples[found] + jdoc_int(doc, pn, 'root_excl_samples')
+          _p_root_incl_samples[found] = _p_root_incl_samples[found] + jdoc_int(doc, pn, 'root_incl_samples')
+          _p_calls[found] = _p_calls[found] + jdoc_int(doc, pn, 'calls')
+          _p_returns[found] = _p_returns[found] + jdoc_int(doc, pn, 'returns')
+          _p_root_calls[found] = _p_root_calls[found] + jdoc_int(doc, pn, 'root_calls')
+          _p_recursive_calls[found] = _p_recursive_calls[found] + jdoc_int(doc, pn, 'recursive_calls')
+          md = jdoc_int(doc, pn, 'max_depth')
+          if md > _p_max_depth[found] then _p_max_depth[found] = md
+          _p_self_insns[found] = _p_self_insns[found] + jdoc_int(doc, pn, 'self_insns')
+          _p_root_self_insns[found] = _p_root_self_insns[found] + jdoc_int(doc, pn, 'root_self_insns')
+          _p_subtree_insns[found] = _p_subtree_insns[found] + jdoc_int(doc, pn, 'subtree_insns')
+          _p_backedges[found] = _p_backedges[found] + jdoc_int(doc, pn, 'backedges')
+          _p_ref_dirty_returns[found] = _p_ref_dirty_returns[found] + jdoc_int(doc, pn, 'ref_dirty_returns')
+          _p_ref_slots_scanned[found] = _p_ref_slots_scanned[found] + jdoc_int(doc, pn, 'ref_slots_scanned')
+          _p_memo_probes[found] = _p_memo_probes[found] + jdoc_int(doc, pn, 'memo_probes')
+          _p_memo_arg_hits[found] = _p_memo_arg_hits[found] + jdoc_int(doc, pn, 'memo_arg_hits')
+          _p_memo_same_res_hits[found] = _p_memo_same_res_hits[found] + jdoc_int(doc, pn, 'memo_same_res_hits')
+          _p_memo_diff_res_hits[found] = _p_memo_diff_res_hits[found] + jdoc_int(doc, pn, 'memo_diff_res_hits')
+        end
+        map_count = map_count + 1
+        old_ids[map_count] = orig_id
+        new_ids[map_count] = found
+      end
+    end
+
+    onode = doc.member(root, 'opcodes')
+    if onode > 0 then do
+      oc = doc.children(onode, kids)
+      if oc > 0 then do
+        _op_count = oc
+        do i = 1 to oc
+          op_nid = kids[i]
+          _op_code[i] = jdoc_int(doc, op_nid, 'opcode')
+          _op_name[i] = jdoc_str(doc, op_nid, 'name')
+          _op_samples[i] = jdoc_int(doc, op_nid, 'samples')
+          _op_root_samples[i] = jdoc_int(doc, op_nid, 'root_samples')
+          _op_cnt[i] = jdoc_int(doc, op_nid, 'count')
+          _op_root_cnt[i] = jdoc_int(doc, op_nid, 'root_count')
+        end
+      end
+    end
+
+    _edge_count = 0
+    enode = doc.member(root, 'edges')
+    if enode > 0 then do
+      ec = doc.children(enode, kids)
+      do i = 1 to ec
+        edge_nid = kids[i]
+        c = remap_id(jdoc_int(doc, edge_nid, 'caller'), old_ids, new_ids, map_count)
+        d = remap_id(jdoc_int(doc, edge_nid, 'callee'), old_ids, new_ids, map_count)
+        es = jdoc_int(doc, edge_nid, 'samples')
+        ers = jdoc_int(doc, edge_nid, 'root_samples')
+        ecl = jdoc_int(doc, edge_nid, 'calls')
+        efound = 0
+        do j = 1 to _edge_count
+          if _e_caller[j] = c & _e_callee[j] = d then do
+            efound = j
+            leave
+          end
+        end
+        if efound = 0 then do
+          _edge_count = _edge_count + 1
+          efound = _edge_count
+          _e_caller[efound] = c
+          _e_callee[efound] = d
+          _e_samples[efound] = es
+          _e_root_samples[efound] = ers
+          _e_calls[efound] = ecl
+        end
+        else do
+          _e_samples[efound] = _e_samples[efound] + es
+          _e_root_samples[efound] = _e_root_samples[efound] + ers
+          _e_calls[efound] = _e_calls[efound] + ecl
+        end
+      end
+    end
+
+    lnode = doc.member(root, 'loops')
+    if lnode > 0 then do
+      lc = doc.children(lnode, kids)
+      if lc > 0 then do
+        _loop_count = lc
+        do i = 1 to lc
+          ln_id = kids[i]
+          _l_proc[i] = remap_id(jdoc_int(doc, ln_id, 'proc'), old_ids, new_ids, map_count)
+          _l_to_pc[i] = jdoc_int(doc, ln_id, 'to_pc')
+          _l_from_pc[i] = jdoc_int(doc, ln_id, 'from_pc')
+          _l_backedges[i] = jdoc_int(doc, ln_id, 'backedges')
+          _l_root_backedges[i] = jdoc_int(doc, ln_id, 'root_backedges')
+        end
+      end
+    end
+    return 1
+
+  /* Overlay sample timing/CPU tick fields onto this already-canonicalized census receiver */
+  overlay_sample: method = .void
+    arg expose sample = .audit_dataset
+    _elapsed_ns = sample.elapsed_ns()
+    _sample_enabled = 1
+    _total_samples = sample.total_samples()
+    _root_samples = sample.root_samples()
+
+    s_pcount = sample.proc_count()
+    i = .int
+    j = .int
+
+    do i = 1 to _proc_count
+      do j = 1 to s_pcount
+        if _p_module_id[i] = sample.p_module_id(j) & _p_start_pc[i] = sample.p_start_pc(j) & _p_name[i] == sample.p_name(j) then do
+          _p_excl_samples[i] = sample.p_excl_samples(j)
+          _p_incl_samples[i] = sample.p_incl_samples(j)
+          _p_root_excl_samples[i] = sample.p_root_excl_samples(j)
+          _p_root_incl_samples[i] = sample.p_root_incl_samples(j)
+          leave
+        end
+      end
+    end
+
+    s_ocount = sample.op_count()
+    do j = 1 to s_ocount
+      sop = sample.op_code(j)
+      ofound = 0
+      do i = 1 to _op_count
+        if _op_code[i] = sop then do
+          ofound = i
+          leave
+        end
+      end
+      if ofound > 0 then do
+        _op_samples[ofound] = sample.op_samples(j)
+        _op_root_samples[ofound] = sample.op_root_samples(j)
+      end
+      else do
+        _op_count = _op_count + 1
+        ni = _op_count
+        _op_code[ni] = sop
+        _op_name[ni] = sample.op_name(j)
+        _op_samples[ni] = sample.op_samples(j)
+        _op_root_samples[ni] = sample.op_root_samples(j)
+        _op_cnt[ni] = sample.op_cnt(j)
+        _op_root_cnt[ni] = sample.op_root_cnt(j)
+      end
+    end
+
+    sp_to_cp = .int[]
+    do j = 1 to s_pcount
+      sp_to_cp[j] = 0
+      s_mid = sample.p_module_id(j)
+      s_spc = sample.p_start_pc(j)
+      s_nm = sample.p_name(j)
+      do i = 1 to _proc_count
+        if _p_module_id[i] = s_mid & _p_start_pc[i] = s_spc & _p_name[i] == s_nm then do
+          sp_to_cp[j] = _p_id[i]
+          leave
+        end
+      end
+    end
+
+    s_ecount = sample.edge_count()
+    do j = 1 to s_ecount
+      sc_idx = sample.find_proc_by_id(sample.e_caller(j))
+      sd_idx = sample.find_proc_by_id(sample.e_callee(j))
+      ck = 0
+      dk = 0
+      if sc_idx > 0 then ck = sp_to_cp[sc_idx]
+      if sd_idx > 0 then dk = sp_to_cp[sd_idx]
+      if ck > 0 & dk > 0 then do
+        efound = 0
+        do i = 1 to _edge_count
+          if _e_caller[i] = ck & _e_callee[i] = dk then do
+            efound = i
+            leave
+          end
+        end
+        if efound > 0 then do
+          _e_samples[efound] = sample.e_samples(j)
+          _e_root_samples[efound] = sample.e_root_samples(j)
+        end
+        else do
+          _edge_count = _edge_count + 1
+          ne = _edge_count
+          _e_caller[ne] = ck
+          _e_callee[ne] = dk
+          _e_samples[ne] = sample.e_samples(j)
+          _e_root_samples[ne] = sample.e_root_samples(j)
+          _e_calls[ne] = 0
+        end
+      end
+    end
+    return
+
+  print_report: method = .void
+    arg top_n = .int
+    elapsed_s = (_elapsed_ns as .float) / 1000000000.0
+    safe_elapsed = elapsed_s
+    if safe_elapsed < 0.000000001 then safe_elapsed = 0.000000001
+
+    tot_samp = _total_samples
+    if tot_samp < 1 then tot_samp = 1
+    root_samp = _root_samples
+    safe_root_samp = root_samp
+    if safe_root_samp < 1 then safe_root_samp = 1
+
+    tot_insns = _total_insns
+    safe_tot_insns = tot_insns
+    if safe_tot_insns < 1 then safe_tot_insns = 1
+    root_insns = _root_insns
+
+    tot_calls = 0
+    tot_native_calls = 0
+    tot_backedges = 0
+    i = .int
+    do i = 1 to _proc_count
+      if _p_native[i] \= 0 then tot_native_calls = tot_native_calls + _p_calls[i]
+      else tot_calls = tot_calls + _p_calls[i]
+      tot_backedges = tot_backedges + _p_backedges[i]
+    end
+    safe_calls = tot_calls
+    if safe_calls < 1 then safe_calls = 1
+    safe_backedges = tot_backedges
+    if safe_backedges < 1 then safe_backedges = 1
+
+    mips = ((tot_insns as .float) / safe_elapsed) / 1000000.0
+    avg_insns_call = (tot_insns as .float) / (safe_calls as .float)
+    insns_per_be = (tot_insns as .float) / (safe_backedges as .float)
+
+    say '=== 1. WHOLE-COMMAND & SUBTREE OVERVIEW ==='
+    say 'Elapsed: ' || fmt_fixed(elapsed_s, 3) || 's | Samples: ' || fmt_int_commas(_total_samples) || ' | Bytecode insns: ' || fmt_int_commas(tot_insns) || ' (' || fmt_fixed(mips, 1) || ' MIPS)'
+    say 'Bytecode calls: ' || fmt_int_commas(tot_calls) || ' (avg ' || fmt_fixed(avg_insns_call, 1) || ' insns/call) | Native plugin calls: ' || fmt_int_commas(tot_native_calls) || ' | Loop backedges: ' || fmt_int_commas(tot_backedges) || ' (1 backedge per ' || fmt_fixed(insns_per_be, 1) || ' insns)'
+    if _root_filter \== '' then do
+      samp_pct = (100.0 * (root_samp as .float)) / (tot_samp as .float)
+      ins_pct = (100.0 * (root_insns as .float)) / (safe_tot_insns as .float)
+      say "Subtree filter '" || _root_filter || "': CPU samples = " || fmt_int_commas(root_samp) || '/' || fmt_int_commas(_total_samples) || ' (' || fmt_fixed(samp_pct, 1) || '%), Insns = ' || fmt_int_commas(root_insns) || '/' || fmt_int_commas(safe_tot_insns) || ' (' || fmt_fixed(ins_pct, 1) || '%)'
+    end
+
+    say ''
+    say '=== 2. DYNAMIC VALUE & FAST-PATH SPECIALIZATION POTENTIAL ==='
+    if _copy_total > 0 | _ret_reg_total > 0 | _loose_cmp_total > 0 then do
+      if _copy_total > 0 then do
+        ct = _copy_total as .float
+        say 'COPY_REG_REG (' || fmt_int_commas(_copy_total) || '): scalar=' || fmt_fixed((100.0 * (_copy_scalar as .float)) / ct, 1) || '%, string=' || fmt_fixed((100.0 * (_copy_string as .float)) / ct, 1) || '%, object=' || fmt_fixed((100.0 * (_copy_object as .float)) / ct, 1) || '%, ref=' || fmt_fixed((100.0 * (_copy_reference as .float)) / ct, 1) || '%'
+      end
+      if _ret_reg_total > 0 then do
+        rt = _ret_reg_total as .float
+        say 'RET_REG (' || fmt_int_commas(_ret_reg_total) || '): scalar=' || fmt_fixed((100.0 * (_ret_reg_scalar as .float)) / rt, 1) || '%, string=' || fmt_fixed((100.0 * (_ret_reg_string as .float)) / rt, 1) || '%, object=' || fmt_fixed((100.0 * (_ret_reg_object as .float)) / rt, 1) || '%, ref=' || fmt_fixed((100.0 * (_ret_reg_reference as .float)) / rt, 1) || '%'
+      end
+      if _loose_cmp_total > 0 then do
+        lt = _loose_cmp_total as .float
+        say 'REQ/RNE const-string (' || fmt_int_commas(_loose_cmp_total) || '): non-numeric-ASCII fast-path=' || fmt_fixed((100.0 * (_loose_cmp_fast_ascii as .float)) / lt, 1) || '%'
+      end
+    end
+    else say '  (no dynamic copy/return/loose-cmp census events recorded)'
+
+    say ''
+    say '=== 3. OPCODE FAMILY BREAKDOWN ==='
+    fam_names = .string[]
+    fam_s = .int[]
+    fam_rs = .int[]
+    fam_c = .int[]
+    fam_count = 0
+    j = .int
+    do i = 1 to _op_count
+      fn = opcode_family(_op_name[i])
+      ff = 0
+      do j = 1 to fam_count
+        if fam_names[j] == fn then do
+          ff = j
+          leave
+        end
+      end
+      if ff = 0 then do
+        fam_count = fam_count + 1
+        ff = fam_count
+        fam_names[ff] = fn
+        fam_s[ff] = 0
+        fam_rs[ff] = 0
+        fam_c[ff] = 0
+      end
+      fam_s[ff] = fam_s[ff] + _op_samples[i]
+      fam_rs[ff] = fam_rs[ff] + _op_root_samples[i]
+      fam_c[ff] = fam_c[ff] + _op_cnt[i]
+    end
+    fam_order = .int[]
+    idx = .int
+    cpu_p = .string
+    rcpu_p = .string
+    incl_p = .string
+    excl_p = .string
+    pc_denom = .int
+    avg_self = .float
+    est_saved = .float
+    call sort_pair_desc fam_count, fam_s, fam_c, fam_order
+    do i = 1 to fam_count
+      idx = fam_order[i]
+      cpu_p = pad_left(fmt_fixed((100.0 * (fam_s[idx] as .float)) / (tot_samp as .float), 1), 5)
+      rcpu_p = pad_left(fmt_fixed((100.0 * (fam_rs[idx] as .float)) / (safe_root_samp as .float), 1), 5)
+      ins_p = pad_left(fmt_fixed((100.0 * (fam_c[idx] as .float)) / (safe_tot_insns as .float), 1), 5)
+      say '  ' || pad_right(fam_names[idx], 28) || ' CPU=' || cpu_p || '% (root ' || rcpu_p || '%) | insns=' || pad_left(fmt_int_commas(fam_c[idx]), 11) || ' (' || ins_p || '%)'
+    end
+
+    say ''
+    say '=== 4. TOP ' || top_n || ' INDIVIDUAL OPCODES (BY CPU SAMPLES / COUNT) ==='
+    op_order = .int[]
+    call sort_pair_desc _op_count, _op_samples, _op_cnt, op_order
+    op_lim = top_n
+    if _op_count < op_lim then op_lim = _op_count
+    do i = 1 to op_lim
+      idx = op_order[i]
+      cpu_p = pad_left(fmt_fixed((100.0 * (_op_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      rcpu_p = pad_left(fmt_fixed((100.0 * (_op_root_samples[idx] as .float)) / (safe_root_samp as .float), 1), 5)
+      say '  ' || pad_right(_op_name[idx], 32) || ' CPU=' || cpu_p || '% (root ' || rcpu_p || '%) | count=' || pad_left(fmt_int_commas(_op_cnt[idx]), 11)
+    end
+
+    say ''
+    say '=== 5. HOTTEST PROCEDURES BY INCLUSIVE CPU % (TOP ' || top_n || ') ==='
+    p_order = .int[]
+    call sort_pair_desc _proc_count, _p_incl_samples, _p_subtree_insns, p_order
+    p_lim = top_n
+    if _proc_count < p_lim then p_lim = _proc_count
+    do i = 1 to p_lim
+      idx = p_order[i]
+      flag_str = ''
+      if _p_native[idx] \= 0 then flag_str = 'NATIVE'
+      if _p_inst_span[idx] > 512 then do
+        if flag_str \== '' then flag_str = flag_str || ' '
+        flag_str = flag_str || 'span=' || _p_inst_span[idx] || '>512'
+      end
+      if _p_locals[idx] > 40 then do
+        if flag_str \== '' then flag_str = flag_str || ' '
+        flag_str = flag_str || 'locals=' || _p_locals[idx] || '>40'
+      end
+      if _p_recursive_calls[idx] > 0 then do
+        if flag_str \== '' then flag_str = flag_str || ' '
+        flag_str = flag_str || 'rec(d=' || _p_max_depth[idx] || ')'
+      end
+      tag = ''
+      if flag_str \== '' then tag = ' [' || flag_str || ']'
+      pc_denom = _p_calls[idx]
+      if pc_denom < 1 then pc_denom = 1
+      avg_self = (_p_self_insns[idx] as .float) / (pc_denom as .float)
+      incl_p = pad_left(fmt_fixed((100.0 * (_p_incl_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      excl_p = pad_left(fmt_fixed((100.0 * (_p_excl_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      say '  incl=' || incl_p || '% excl=' || excl_p || '% | calls=' || pad_left(fmt_int_commas(_p_calls[idx]), 9) || ' self/call=' || pad_left(fmt_fixed(avg_self, 1), 6) || ' backedges=' || pad_left(fmt_int_commas(_p_backedges[idx]), 8) || ' | ' || clean_name(_p_name[idx]) || tag
+    end
+
+    say ''
+    say '=== 6. HOTTEST PROCEDURES BY EXCLUSIVE (SELF) CPU % (TOP ' || top_n || ') ==='
+    call sort_pair_desc _proc_count, _p_excl_samples, _p_self_insns, p_order
+    do i = 1 to p_lim
+      idx = p_order[i]
+      pc_denom = _p_calls[idx]
+      if pc_denom < 1 then pc_denom = 1
+      avg_self = (_p_self_insns[idx] as .float) / (pc_denom as .float)
+      ref_note = ''
+      if _p_ref_slots_scanned[idx] > 0 then ref_note = ' ref_scan=' || fmt_int_commas(_p_ref_slots_scanned[idx])
+      excl_p = pad_left(fmt_fixed((100.0 * (_p_excl_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      incl_p = pad_left(fmt_fixed((100.0 * (_p_incl_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      say '  excl=' || excl_p || '% incl=' || incl_p || '% | calls=' || pad_left(fmt_int_commas(_p_calls[idx]), 9) || ' self_insns=' || pad_left(fmt_int_commas(_p_self_insns[idx]), 10) || ' (' || pad_left(fmt_fixed(avg_self, 1), 5) || '/call) backedges=' || pad_left(fmt_int_commas(_p_backedges[idx]), 8) || ref_note || ' | ' || clean_name(_p_name[idx])
+    end
+
+    say ''
+    say '=== 7. TOP ' || top_n || ' HOT CALL EDGES (BY INCLUSIVE CPU % / CALLS) ==='
+    e_order = .int[]
+    call sort_pair_desc _edge_count, _e_samples, _e_calls, e_order
+    e_lim = top_n
+    if _edge_count < e_lim then e_lim = _edge_count
+    do i = 1 to e_lim
+      idx = e_order[i]
+      ci = 0
+      di = 0
+      do j = 1 to _proc_count
+        if _p_id[j] = _e_caller[idx] then ci = j
+        if _p_id[j] = _e_callee[idx] then di = j
+      end
+      caller_nm = '?'
+      callee_nm = '?'
+      if ci > 0 then caller_nm = clean_name(_p_name[ci])
+      if di > 0 then callee_nm = clean_name(_p_name[di])
+      cpu_p = pad_left(fmt_fixed((100.0 * (_e_samples[idx] as .float)) / (tot_samp as .float), 1), 5)
+      say '  CPU=' || cpu_p || '% | calls=' || pad_left(fmt_int_commas(_e_calls[idx]), 9) || ' | ' || caller_nm || ' -> ' || callee_nm
+    end
+
+    say ''
+    say '=== 8. ALGORITHMIC REDUNDANCY & VALUE/MEMO DIAGNOSTICS ==='
+    mc_count = 0
+    mc_proc_idx = .int[]
+    mc_saved = .float[]
+    do i = 1 to _proc_count
+      if _p_memo_probes[i] >= 500 & _p_memo_same_res_hits[i] > 0 then do
+        pc_denom = _p_calls[i]
+        if pc_denom < 1 then pc_denom = 1
+        avg_sub = (_p_subtree_insns[i] as .float) / (pc_denom as .float)
+        est_saved = (_p_memo_same_res_hits[i] as .float) * avg_sub
+        mc_count = mc_count + 1
+        mc_proc_idx[mc_count] = i
+        mc_saved[mc_count] = est_saved
+      end
+    end
+    if mc_count = 0 then do
+      say '  (no high-volume repeated-argument memoization candidates >= 500 probes)'
+    end
+    else do
+      do i = 2 to mc_count
+        sv = mc_saved[i]
+        pi = mc_proc_idx[i]
+        j = i - 1
+        do while j >= 1
+          if mc_saved[j] >= sv then leave
+          mc_saved[j + 1] = mc_saved[j]
+          mc_proc_idx[j + 1] = mc_proc_idx[j]
+          j = j - 1
+        end
+        mc_saved[j + 1] = sv
+        mc_proc_idx[j + 1] = pi
+      end
+      mc_lim = top_n
+      if mc_lim > 15 then mc_lim = 15
+      if mc_count < mc_lim then mc_lim = mc_count
+      do i = 1 to mc_lim
+        idx = mc_proc_idx[i]
+        est_saved = mc_saved[i]
+        hit_pct = (100.0 * (_p_memo_arg_hits[idx] as .float)) / (_p_memo_probes[idx] as .float)
+        ah_denom = _p_memo_arg_hits[idx]
+        if ah_denom < 1 then ah_denom = 1
+        pure_pct = (100.0 * (_p_memo_same_res_hits[idx] as .float)) / (ah_denom as .float)
+        impure = ''
+        if _p_memo_diff_res_hits[idx] > 0 then impure = ' IMPURE-DIFF!'
+        tot_pct = (100.0 * est_saved) / (safe_tot_insns as .float)
+        say '  est_redundant_insns=' || pad_left(fmt_float_commas_0(est_saved), 11) || ' (' || pad_left(fmt_fixed(tot_pct, 1), 4) || '% of total) | calls=' || pad_left(fmt_int_commas(_p_calls[idx]), 8) || ' repeat_args=' || pad_left(fmt_fixed(hit_pct, 1), 5) || '% same_res=' || pad_left(fmt_fixed(pure_pct, 1), 5) || '%' || impure || ' | ' || clean_name(_p_name[idx])
+      end
+    end
+    return
+
+/* =========================================================================
+ * JIT Object Disassembly Inspection (--jit-object)
+ * ========================================================================= */
+
+resolve_objdump_tool: procedure = .string
+  arg requested = .string
+  if rxfs..isfile(requested) = 1 then return requested
+  w_out = .string[]
+  w_err = .string[]
+  address crexx 'which :requested' output w_out error w_err
+  if rc = 0 & w_out[0] >= 1 & strip(w_out[1]) \== '' then return strip(w_out[1])
+
+  xc_argv = .string[]
+  xc_argv[1] = 'xcrun'
+  xc_argv[2] = '-f'
+  xc_argv[3] = 'llvm-objdump'
+  xc_out = .string[]
+  xc_err = .string[]
+  address crexx 'run :xc_argv[]' output xc_out error xc_err
+  if rc = 0 & xc_out[0] >= 1 & strip(xc_out[1]) \== '' then return strip(xc_out[1])
+  return requested
+
+parse_objdump_func_header: procedure = .string
+  arg line = .string
+  llen = length(line)
+  i = 1
+  do while i <= llen & is_hex_char(substr(line, i, 1))
+    i = i + 1
+  end
+  if i = 1 | i > llen | \is_space_char(substr(line, i, 1)) then return ''
+  do while i <= llen & is_space_char(substr(line, i, 1))
+    i = i + 1
+  end
+  if i > llen | substr(line, i, 1) \== '<' then return ''
+  gt = pos('>:', line, i + 1)
+  if gt = 0 then return ''
+  return substr(line, i + 1, gt - i - 1)
+
+is_objdump_insn_line: procedure = .int
+  arg line = .string
+  llen = length(line)
+  if llen < 4 | \is_space_char(substr(line, 1, 1)) then return 0
+  i = 1
+  do while i <= llen & is_space_char(substr(line, i, 1))
+    i = i + 1
+  end
+  hs = i
+  do while i <= llen & is_hex_char(substr(line, i, 1))
+    i = i + 1
+  end
+  if i = hs | i > llen | substr(line, i, 1) \== ':' then return 0
+  i = i + 1
+  if i > llen | \is_space_char(substr(line, i, 1)) then return 0
+  do while i <= llen & is_space_char(substr(line, i, 1))
+    i = i + 1
+  end
+  if i <= llen then return 1
+  return 0
+
+extract_objdump_mnemonic: procedure = .string
+  arg trimmed_insn = .string
+  cp = pos(':', trimmed_insn)
+  if cp = 0 then return ''
+  rest = strip(substr(trimmed_insn, cp + 1), 'L')
+  rlen = length(rest)
+  i = 1
+  do while i <= rlen & \is_space_char(substr(rest, i, 1))
+    i = i + 1
+  end
+  return lower(substr(rest, 1, i - 1))
+
+report_jit_object: procedure = .int
+  arg obj_path = .string, objdump_req = .string
+  if rxfs..isfile(obj_path) = 0 then do
+    say 'error: JIT object file not found:' obj_path
+    return 1
+  end
+  raw_obj = readbinary(obj_path)
+  obj_bytes = 0
+  assembler blen obj_bytes, raw_obj
+
+  tool = resolve_objdump_tool(objdump_req)
+  cmd_argv = .string[]
+  cmd_argv[1] = tool
+  cmd_argv[2] = '-d'
+  cmd_argv[3] = '--no-show-raw-insn'
+  cmd_argv[4] = obj_path
+  dis_out = .string[]
+  dis_err = .string[]
+  address crexx 'run :cmd_argv[]' output dis_out error dis_err
+  if rc \= 0 then do
+    say 'error: objdump failed with rc=' || rc
+    return 1
+  end
+
+  f_count = 0
+  f_name = .string[]
+  f_insns = .int[]
+  f_acq = .int[]
+  f_calls = .int[]
+  f_lds = .int[]
+  f_sts = .int[]
+  f_brs = .int[]
+  cur_f = 0
+
+  tot_i = 0; tot_acq = 0; tot_calls = 0; tot_ld = 0; tot_st = 0; tot_br = 0
+  li = .int
+  do li = 1 to dis_out[0]
+    line = dis_out[li]
+    hdr = parse_objdump_func_header(line)
+    if hdr \== '' then do
+      f_count = f_count + 1
+      cur_f = f_count
+      f_name[cur_f] = hdr
+      f_insns[cur_f] = 0
+      f_acq[cur_f] = 0
+      f_calls[cur_f] = 0
+      f_lds[cur_f] = 0
+      f_sts[cur_f] = 0
+      f_brs[cur_f] = 0
+      iterate
+    end
+    if cur_f > 0 & is_objdump_insn_line(line) then do
+      mn = extract_objdump_mnemonic(strip(line))
+      f_insns[cur_f] = f_insns[cur_f] + 1
+      tot_i = tot_i + 1
+      if left(mn, 4) == 'ldar' | left(mn, 5) == 'ldapr' | left(mn, 3) == 'dmb' then do
+        f_acq[cur_f] = f_acq[cur_f] + 1
+        tot_acq = tot_acq + 1
+      end
+      if mn == 'bl' | mn == 'blr' then do
+        f_calls[cur_f] = f_calls[cur_f] + 1
+        tot_calls = tot_calls + 1
+      end
+      if left(mn, 3) == 'ldr' | left(mn, 3) == 'ldp' | left(mn, 4) == 'ldur' | left(mn, 4) == 'ldar' | left(mn, 5) == 'ldapr' then do
+        f_lds[cur_f] = f_lds[cur_f] + 1
+        tot_ld = tot_ld + 1
+      end
+      if left(mn, 3) == 'str' | left(mn, 3) == 'stp' | left(mn, 4) == 'stur' | left(mn, 4) == 'stlr' then do
+        f_sts[cur_f] = f_sts[cur_f] + 1
+        tot_st = tot_st + 1
+      end
+      if left(mn, 2) == 'b.' | left(mn, 3) == 'cbz' | left(mn, 4) == 'cbnz' | left(mn, 3) == 'tbz' | left(mn, 4) == 'tbnz' | mn == 'b' then do
+        f_brs[cur_f] = f_brs[cur_f] + 1
+        tot_br = tot_br + 1
+      end
+    end
+  end
+
+  say ''
+  say '=== JIT OBJECT CODE AMPLIFICATION (' || path_basename(obj_path) || ', ' || fmt_int_commas(obj_bytes) || ' bytes) ==='
+  say 'Total functions: ' || f_count || ' | Native insns: ' || fmt_int_commas(tot_i) || ' | Acquire barriers: ' || fmt_int_commas(tot_acq) || ' | Calls: ' || fmt_int_commas(tot_calls) || ' | Loads: ' || fmt_int_commas(tot_ld) || ' | Stores: ' || fmt_int_commas(tot_st) || ' | Branches: ' || fmt_int_commas(tot_br)
+
+  f_order = .int[]
+  call sort_pair_desc f_count, f_insns, f_calls, f_order
+  lim = 15
+  if f_count < lim then lim = f_count
+  do li = 1 to lim
+    idx = f_order[li]
+    say '  ' || pad_right(f_name[idx], 26) || ' insns=' || pad_left(fmt_int_commas(f_insns[idx]), 5) || ' acq=' || pad_left(fmt_int_commas(f_acq[idx]), 4) || ' calls=' || pad_left(fmt_int_commas(f_calls[idx]), 3) || ' ld=' || pad_left(fmt_int_commas(f_lds[idx]), 4) || ' st=' || pad_left(fmt_int_commas(f_sts[idx]), 4) || ' br=' || pad_left(fmt_int_commas(f_brs[idx]), 4)
+  end
+  return 0
+
+cmd_report: procedure = .int
+  arg expose argv = .string[]
+  audit_json = ''
+  census_json = ''
+  top_n = 25
+  jit_object = ''
+  objdump_tool = 'llvm-objdump'
+
+  i = 1
+  do while i <= argv[0]
+    a = argv[i]
+    select
+      when a == '-h' | a == '--help' then do
+        call print_help
+        return 0
+      end
+      when a == '--census' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --census requires FILE'; return 1; end
+        census_json = argv[i]
+      end
+      when left(a, 9) == '--census=' then census_json = substr(a, 10)
+      when a == '--top' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --top requires N'; return 1; end
+        top_n = argv[i] as .int
+      end
+      when left(a, 6) == '--top=' then top_n = substr(a, 7) as .int
+      when a == '--jit-object' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --jit-object requires FILE'; return 1; end
+        jit_object = argv[i]
+      end
+      when left(a, 13) == '--jit-object=' then jit_object = substr(a, 14)
+      when a == '--objdump' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --objdump requires TOOL'; return 1; end
+        objdump_tool = argv[i]
+      end
+      when left(a, 10) == '--objdump=' then objdump_tool = substr(a, 11)
+      when left(a, 1) == '-' then do
+        say 'error: unknown report option' a
+        return 1
+      end
+      otherwise do
+        if audit_json == '' then audit_json = a
+        else do
+          say 'error: unexpected positional argument' a
+          return 1
+        end
+      end
+    end
+    i = i + 1
+  end
+
+  if audit_json == '' & jit_object == '' then do
+    say 'error: report requires an audit JSON path and/or --jit-object'
+    return 1
+  end
+
+  if audit_json \== '' then do
+    primary_ds = .audit_dataset()
+    if \primary_ds.load_file(audit_json) then do
+      say 'error: invalid or unreadable audit JSON:' audit_json
+      return 1
+    end
+    if census_json \== '' then do
+      census_ds = .audit_dataset()
+      if \census_ds.load_file(census_json) then do
+        say 'error: invalid or unreadable census JSON:' census_json
+        return 1
+      end
+      call census_ds.overlay_sample(primary_ds)
+      call census_ds.print_report(top_n)
+    end
+    else call primary_ds.print_report(top_n)
+  end
+
+  if jit_object \== '' then do
+    rc_jit = report_jit_object(jit_object, objdump_tool)
+    if rc_jit \= 0 then return rc_jit
+  end
+  return 0
+
+/* =========================================================================
+ * Dynamic Profiler & Asymptotic Scaling Runner (llperf profile / scale)
+ * ========================================================================= */
+
+get_env_value: procedure = .string
+  arg var_name = .string
+  e_out = .string[]
+  e_err = .string[]
+  address crexx 'env :var_name' output e_out error e_err
+  if rc = 0 & e_out[0] >= 1 then return strip(e_out[1])
+  return ''
+
+resolve_audit_vm: procedure = .string
+  arg explicit_path = .string
+  if explicit_path \== '' then return explicit_path
+  env_vm = get_env_value('CREXX_AUDIT_VM')
+  if env_vm \== '' & rxfs..isfile(env_vm) = 1 then return env_vm
+
+  lp = normalize_slashes(rxfs..loadpath())
+  if right(lp, 1) == '/' & length(lp) > 1 then lp = substr(lp, 1, length(lp) - 1)
+  c1 = lp || '/rxbvm_audit'
+  if rxfs..isfile(c1) = 1 then return c1
+  c2 = lp || '/rxbvm_audit.exe'
+  if rxfs..isfile(c2) = 1 then return c2
+  c3 = lp || '/../../bin/rxbvm_audit'
+  if rxfs..isfile(c3) = 1 then return c3
+  c4 = lp || '/../../bin/rxbvm_audit.exe'
+  if rxfs..isfile(c4) = 1 then return c4
+
+  w_out = .string[]
+  w_err = .string[]
+  address crexx 'which rxbvm_audit' output w_out error w_err
+  if rc = 0 & w_out[0] >= 1 & strip(w_out[1]) \== '' then return strip(w_out[1])
+  return ''
+
+make_temp_dir: procedure = .string
+  arg prefix = .string
+  base = get_env_value('TMPDIR')
+  if base == '' then base = get_env_value('TEMP')
+  if base == '' then base = get_env_value('TMP')
+  if base == '' | rxfs..isdir(base) = 0 then base = rxfs..cwd()
+  base = normalize_slashes(base)
+  if right(base, 1) == '/' & length(base) > 1 then base = substr(base, 1, length(base) - 1)
+
+  p_out = .string[]
+  p_err = .string[]
+  pid_str = '0'
+  address crexx 'pid' output p_out error p_err
+  if rc = 0 & p_out[0] >= 1 & strip(p_out[1]) \== '' then pid_str = strip(p_out[1])
+
+  attempt = .int
+  do attempt = 1 to 200
+    cand = base || '/' || prefix || pid_str || '-' || attempt
+    if rxfs..mkdir(cand) = 0 then return cand
+  end
+  return ''
+
+clear_audit_env: procedure = .void
+  u_out = .string[]
+  u_err = .string[]
+  address crexx 'unsetenv CREXX_RXVM_AUDIT CREXX_RXVM_AUDIT_JSON CREXX_RXVM_AUDIT_OUT CREXX_RXVM_AUDIT_MODE CREXX_RXVM_AUDIT_HZ CREXX_RXVM_AUDIT_ROOT CREXX_RXVM_AUDIT_WALL_SEC' output u_out error u_err
+  return
+
+set_audit_env: procedure = .void
+  arg out_file = .string, mode_val = .string, hz_val = .int, root_val = .string, wall_sec = .int
+  s_out = .string[]
+  s_err = .string[]
+  address crexx 'setenv CREXX_RXVM_AUDIT :out_file' output s_out error s_err
+  address crexx 'setenv CREXX_RXVM_AUDIT_JSON :out_file' output s_out error s_err
+  address crexx 'setenv CREXX_RXVM_AUDIT_OUT :out_file' output s_out error s_err
+  address crexx 'setenv CREXX_RXVM_AUDIT_MODE :mode_val' output s_out error s_err
+  if hz_val > 0 then do
+    hz_str = hz_val as .string
+    address crexx 'setenv CREXX_RXVM_AUDIT_HZ :hz_str' output s_out error s_err
+  end
+  else address crexx 'unsetenv CREXX_RXVM_AUDIT_HZ' output s_out error s_err
+
+  if root_val \== '' then address crexx 'setenv CREXX_RXVM_AUDIT_ROOT :root_val' output s_out error s_err
+  else address crexx 'unsetenv CREXX_RXVM_AUDIT_ROOT' output s_out error s_err
+
+  if wall_sec > 0 then do
+    wall_str = wall_sec as .string
+    address crexx 'setenv CREXX_RXVM_AUDIT_WALL_SEC :wall_str' output s_out error s_err
+  end
+  else address crexx 'unsetenv CREXX_RXVM_AUDIT_WALL_SEC' output s_out error s_err
+  return
+
+cmd_profile: procedure = .int
+  arg expose argv = .string[]
+  explicit_vm = ''
+  root_filter = ''
+  hz = 2500
+  top_n = 20
+  json_prefix = ''
+  vm_args = .string[]
+
+  i = 1
+  in_rem = 0
+  do while i <= argv[0]
+    a = argv[i]
+    if in_rem then do
+      call arrayappend vm_args, a
+      i = i + 1
+      iterate
+    end
+    select
+      when a == '--' then in_rem = 1
+      when a == '-h' | a == '--help' then do
+        call print_help
+        return 0
+      end
+      when a == '--audit-vm' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --audit-vm requires PATH'; return 1; end
+        explicit_vm = argv[i]
+      end
+      when left(a, 11) == '--audit-vm=' then explicit_vm = substr(a, 12)
+      when a == '--root' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --root requires SUBSTR'; return 1; end
+        root_filter = argv[i]
+      end
+      when left(a, 7) == '--root=' then root_filter = substr(a, 8)
+      when a == '--hz' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --hz requires N'; return 1; end
+        hz = argv[i] as .int
+      end
+      when left(a, 5) == '--hz=' then hz = substr(a, 6) as .int
+      when a == '--top' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --top requires N'; return 1; end
+        top_n = argv[i] as .int
+      end
+      when left(a, 6) == '--top=' then top_n = substr(a, 7) as .int
+      when a == '--json-prefix' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --json-prefix requires PREFIX'; return 1; end
+        json_prefix = argv[i]
+      end
+      when left(a, 14) == '--json-prefix=' then json_prefix = substr(a, 15)
+      when left(a, 1) == '-' then do
+        say 'error: unknown profile option' a
+        return 1
+      end
+      otherwise do
+        call arrayappend vm_args, a
+        in_rem = 1
+      end
+    end
+    i = i + 1
+  end
+
+  if vm_args[0] = 0 then do
+    say "error: pass RXVM arguments after '--'"
+    return 1
+  end
+
+  audit_vm = resolve_audit_vm(explicit_vm)
+  if audit_vm == '' then do
+    say 'error: could not locate rxbvm_audit; pass --audit-vm PATH'
+    return 1
+  end
+
+  td = ''
+  sf = ''
+  cf = ''
+  if json_prefix \== '' then do
+    sf = json_prefix || '.sample.json'
+    cf = json_prefix || '.census.json'
+  end
+  else do
+    td = make_temp_dir('llperf-prof-')
+    if td == '' then do
+      say 'error: failed to create temporary profile directory'
+      return 1
+    end
+    sf = td || '/sample.json'
+    cf = td || '/census.json'
+  end
+
+  run_argv = .string[]
+  call arrayappend run_argv, audit_vm
+  do i = 1 to vm_args[0]
+    call arrayappend run_argv, vm_args[i]
+  end
+
+  r_out = .string[]
+  r_err = .string[]
+  ignored = .int
+  call set_audit_env sf, 'sample', hz, root_filter, 0
+  address crexx 'run :run_argv[]' output r_out error r_err
+  sample_rc = rc
+  if sample_rc \= 0 then do
+    call clear_audit_env
+    do i = 1 to r_err[0]
+      say r_err[i]
+    end
+    if td \== '' then do
+      ignored = rxfs..delete(sf)
+      ignored = rxfs..delete(cf)
+      ignored = rxfs..rmdir(td)
+    end
+    say 'rxbvm_audit sample run failed with rc=' || sample_rc
+    return 1
+  end
+
+  call set_audit_env cf, 'census', 0, root_filter, 0
+  address crexx 'run :run_argv[]' output r_out error r_err
+  census_rc = rc
+  call clear_audit_env
+  if census_rc \= 0 then do
+    do i = 1 to r_err[0]
+      say r_err[i]
+    end
+    if td \== '' then do
+      ignored = rxfs..delete(sf)
+      ignored = rxfs..delete(cf)
+      ignored = rxfs..rmdir(td)
+    end
+    say 'rxbvm_audit census run failed with rc=' || census_rc
+    return 1
+  end
+
+  sample_ds = .audit_dataset()
+  census_ds = .audit_dataset()
+  ok_s = sample_ds.load_file(sf)
+  ok_c = census_ds.load_file(cf)
+  if td \== '' then do
+    ignored = rxfs..delete(sf)
+    ignored = rxfs..delete(cf)
+    ignored = rxfs..rmdir(td)
+  end
+
+  if \ok_s | \ok_c then do
+    say 'error: failed to parse rxbvm_audit sample/census JSON output'
+    return 1
+  end
+
+  call census_ds.overlay_sample(sample_ds)
+  call census_ds.print_report(top_n)
+  return 0
+
+cmd_scale: procedure = .int
+  arg expose argv = .string[]
+  explicit_vm = ''
+  sizes_str = '64,128,256,512'
+  root_filter = ''
+  cap_seconds = 10.0
+  tmpl = .string[]
+
+  i = 1
+  in_rem = 0
+  do while i <= argv[0]
+    a = argv[i]
+    if in_rem then do
+      call arrayappend tmpl, a
+      i = i + 1
+      iterate
+    end
+    select
+      when a == '--' then in_rem = 1
+      when a == '-h' | a == '--help' then do
+        call print_help
+        return 0
+      end
+      when a == '--audit-vm' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --audit-vm requires PATH'; return 1; end
+        explicit_vm = argv[i]
+      end
+      when left(a, 11) == '--audit-vm=' then explicit_vm = substr(a, 12)
+      when a == '--sizes' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --sizes requires list'; return 1; end
+        sizes_str = argv[i]
+      end
+      when left(a, 8) == '--sizes=' then sizes_str = substr(a, 9)
+      when a == '--root' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --root requires SUBSTR'; return 1; end
+        root_filter = argv[i]
+      end
+      when left(a, 7) == '--root=' then root_filter = substr(a, 8)
+      when a == '--cap-seconds' then do
+        i = i + 1
+        if i > argv[0] then do; say 'error: --cap-seconds requires FLOAT'; return 1; end
+        cap_seconds = argv[i] as .float
+      end
+      when left(a, 14) == '--cap-seconds=' then cap_seconds = substr(a, 15) as .float
+      when left(a, 1) == '-' then do
+        say 'error: unknown scale option' a
+        return 1
+      end
+      otherwise do
+        call arrayappend tmpl, a
+        in_rem = 1
+      end
+    end
+    i = i + 1
+  end
+
+  has_placeholder = 0
+  do i = 1 to tmpl[0]
+    if pos('{N}', tmpl[i]) > 0 then has_placeholder = 1
+  end
+  if tmpl[0] = 0 | \has_placeholder then do
+    say "error: command template after '--' must contain '{N}'"
+    return 1
+  end
+
+  audit_vm = resolve_audit_vm(explicit_vm)
+  if audit_vm == '' then do
+    say 'error: could not locate rxbvm_audit; pass --audit-vm PATH'
+    return 1
+  end
+
+  sparts = .string[]
+  ns_raw = split_char(sizes_str, ',', sparts)
+  sizes = .int[]
+  scount = 0
+  do i = 1 to ns_raw
+    st = strip(sparts[i])
+    if st \== '' then do
+      scount = scount + 1
+      sizes[scount] = st as .int
+    end
+  end
+  if scount = 0 then do
+    say 'error: --sizes must list at least one integer N'
+    return 1
+  end
+
+  td = make_temp_dir('llperf-scale-')
+  if td == '' then do
+    say 'error: failed to create temporary scale directory'
+    return 1
+  end
+
+  wall_ceil = 0
+  eps_f = 0.999999 as .float
+  zero_f = 0.0 as .float
+  if cap_seconds > zero_f then do
+    wall_ceil = float_trunc_int(cap_seconds + eps_f)
+    if wall_ceil < 1 then wall_ceil = 1
+  end
+
+  row_count = 0
+  row_n = .int[]
+  row_ok = .int[]
+  row_has_dt = .int[]
+  row_ins = .int[]
+  row_calls = .int[]
+  row_dt = .float[]
+  row_status = .string[]
+
+  use_root = (root_filter \== '')
+  ignored = .int
+  si = .int
+  ti = .int
+  do si = 1 to scount
+    n_val = sizes[si]
+    n_str = n_val as .string
+    cf = td || '/census-' || n_str || '.json'
+
+    run_argv = .string[]
+    call arrayappend run_argv, audit_vm
+    do ti = 1 to tmpl[0]
+      call arrayappend run_argv, replace_str(tmpl[ti], '{N}', n_str)
+    end
+
+    r_out = .string[]
+    r_err = .string[]
+    call set_audit_env cf, 'census', 0, root_filter, wall_ceil
+    ignored_t = time('R')
+    address crexx 'run :run_argv[]' output r_out error r_err
+    run_rc = rc
+    dt = time('E') as .float
+    call clear_audit_env
+
+    if run_rc = 124 | (cap_seconds > 0.0 & dt > cap_seconds) then do
+      ignored = rxfs..delete(cf)
+      row_count = row_count + 1
+      row_n[row_count] = n_val
+      row_ok[row_count] = 0
+      row_has_dt[row_count] = 0
+      row_ins[row_count] = 0
+      row_calls[row_count] = 0
+      row_dt[row_count] = 0.0
+      row_status[row_count] = 'CUTOFF'
+      leave
+    end
+
+    if run_rc \= 0 | rxfs..isfile(cf) = 0 then do
+      ignored = rxfs..delete(cf)
+      row_count = row_count + 1
+      row_n[row_count] = n_val
+      row_ok[row_count] = 0
+      row_has_dt[row_count] = 1
+      row_ins[row_count] = 0
+      row_calls[row_count] = 0
+      row_dt[row_count] = dt
+      row_status[row_count] = 'ERR(' || run_rc || ')'
+      leave
+    end
+
+    cd = .audit_dataset()
+    ok_cd = cd.load_file(cf)
+    ignored = rxfs..delete(cf)
+    if \ok_cd then do
+      row_count = row_count + 1
+      row_n[row_count] = n_val
+      row_ok[row_count] = 0
+      row_has_dt[row_count] = 1
+      row_ins[row_count] = 0
+      row_calls[row_count] = 0
+      row_dt[row_count] = dt
+      row_status[row_count] = 'ERR(JSON)'
+      leave
+    end
+
+    ins_val = 0
+    calls_val = 0
+    call cd.scale_metrics(use_root, ins_val, calls_val)
+
+    row_count = row_count + 1
+    row_n[row_count] = n_val
+    row_ok[row_count] = 1
+    row_has_dt[row_count] = 1
+    row_ins[row_count] = ins_val
+    row_calls[row_count] = calls_val
+    row_dt[row_count] = dt
+    row_status[row_count] = 'OK'
+  end
+
+  ignored = rxfs..rmdir(td)
+
+  say 'N|Instructions|Calls|CensusWall_s|InsnsAlpha|Status'
+  has_alpha = 0
+  max_alpha = 0.0
+  do i = 1 to row_count
+    alpha_s = '-'
+    if i > 1 & row_ok[i] & row_ok[i - 1] then do
+      if row_ins[i] > 0 & row_ins[i - 1] > 0 & row_n[i] \= row_n[i - 1] & row_n[i] > 0 & row_n[i - 1] > 0 then do
+        ratio_i = (row_ins[i] as .float) / (row_ins[i - 1] as .float)
+        ratio_n = (row_n[i] as .float) / (row_n[i - 1] as .float)
+        al = math_ln(ratio_i) / math_ln(ratio_n)
+        if \has_alpha | al > max_alpha then do
+          max_alpha = al
+          has_alpha = 1
+        end
+        alpha_s = fmt_fixed(al, 3)
+      end
+    end
+    ins_s = 'UNRESOLVED'
+    cal_s = 'UNRESOLVED'
+    dt_s = 'UNRESOLVED'
+    if row_ok[i] then do
+      ins_s = row_ins[i] as .string
+      cal_s = row_calls[i] as .string
+    end
+    if row_has_dt[i] then dt_s = fmt_fixed(row_dt[i], 4)
+    say row_n[i] || '|' || ins_s || '|' || cal_s || '|' || dt_s || '|' || alpha_s || '|' || row_status[i]
+  end
+  if has_alpha then say 'MAX_INSNS_ALPHA=' || fmt_fixed(max_alpha, 3)
+  return 0

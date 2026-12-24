@@ -1,0 +1,52 @@
+/* Select an existing attribute, an externally bound attribute, and a slot
+ * that must grow. MKREF and the writes through its alias stay interpreted. */
+.globals=0
+
+main() .locals=10
+    setattrs r0,3
+    load r7,-1
+    linktoattr1 3,r0,r7
+    load r1,0
+    load r2,3
+header:
+    igt r3,r1,r2
+    brt done,r3
+    minlinkattr1 r4,r0,r1,1
+    mkref r5,r4
+    unlink r4
+    linkref r6,r5
+    iadd r6,r1,20
+    unlink r6
+    bctp header,r1
+done:
+    bne fail,r3,1
+    bne fail,r7,22
+    linkattr1 r4,r0,2
+    bne fail,r4,21
+    unlink r4
+    linkattr1 r4,r0,4
+    bne fail,r4,23
+    unlink r4
+    call r9,extraentry()
+    bne fail,r9,4
+    say "PASS: attribute binding, growth, taken branch and graph refusal"
+    ret 0
+fail:
+    ret 1
+
+/* The cold edge enters inside the candidate prefix. */
+extraentry() .locals=8
+    setattrs r4,4
+    load r0,1
+    load r2,3
+    beq lookup,r0,99
+refused_header:
+    igt r1,r0,r2
+    brt refused_done,r1
+lookup:
+    minlinkattr1 r3,r4,r0,0
+    mkref r5,r3
+    unlink r3
+    bctp refused_header,r0
+refused_done:
+    ret r0

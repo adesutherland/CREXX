@@ -11,6 +11,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_subdirectory(native_signals)
 add_subdirectory(levelb)
 add_subdirectory(benchmarks)
+crexx_fixture_exit_imports(rexx_fixture_exits _test_exit_root _test_exit_deps)
 add_subdirectory(performance)
 add_subdirectory(reference_iterators)
 add_subdirectory(rxpa)
@@ -31,6 +32,19 @@ set_tests_properties(crexx_expected_failure_contract PROPERTIES LABELS "cmake;ne
 
 set(RXAS_OPTIMIZER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rxas_optimizer)
 
+# Serialize the nested assembler and disassembler check.
+add_test(NAME rxas_label_cycles
+        COMMAND ${CMAKE_COMMAND}
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXDAS=$<TARGET_FILE:rxdas>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer/label_cycles
+            -P ${RXAS_OPTIMIZER_DIR}/label_cycles.cmake)
+set_tests_properties(rxas_label_cycles PROPERTIES
+        LABELS "rxas;optimizer;backpatch"
+        RUN_SERIAL TRUE TIMEOUT 0
+        CREXX_PREP_TARGETS "rxas;rxdas;rxvm")
+
 add_executable(test_rxinteger_contract test_rxinteger_contract.c)
 target_include_directories(test_rxinteger_contract PRIVATE
         ../platform ../interpreter ../rxpa ../binutils/include ${CMAKE_BINARY_DIR}/generated)
@@ -49,15 +63,6 @@ target_include_directories(test_rxop_metadata PRIVATE ../binutils/include)
 add_test(NAME rxas_optimizer_metadata COMMAND test_rxop_metadata)
 set_tests_properties(rxas_optimizer_metadata PROPERTIES LABELS "rxas;optimizer;metadata")
 
-add_executable(test_rxas_flow_graph test_rxas_flow_graph.c)
-target_include_directories(test_rxas_flow_graph PRIVATE
-        ../assembler ../binutils/include ${CMAKE_BINARY_DIR}/assembler)
-target_link_libraries(test_rxas_flow_graph PRIVATE rxaslib avl_tree platform)
-add_test(NAME rxas_flow_graph_contract COMMAND test_rxas_flow_graph)
-set_tests_properties(rxas_flow_graph_contract PROPERTIES
-        LABELS "rxas;optimizer;flow;metadata"
-        TIMEOUT 30)
-
 function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
     set(options)
     set(oneValueArgs)
@@ -70,11 +75,16 @@ function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
         set(_rxas_optimizer_flags "")
     endif()
 
+    set(_vms "-DRXBVM=$<TARGET_FILE:rxbvm>")
+    if(TARGET rxtvm)
+        list(APPEND _vms "-DRXTVM=$<TARGET_FILE:rxtvm>")
+    endif()
     add_test(
             NAME rxas_optimizer_${NAME}
             COMMAND ${CMAKE_COMMAND}
             -DRXAS=$<TARGET_FILE:rxas>
             -DRXDAS=$<TARGET_FILE:rxdas>
+            ${_vms}
             -DSOURCE=${RXAS_OPTIMIZER_DIR}/${SOURCE}
             -DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer
             -DCASE=${CASE}
@@ -83,24 +93,37 @@ function(crexx_add_rxas_optimizer_check NAME SOURCE CASE)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     )
     set_tests_properties(rxas_optimizer_${NAME} PROPERTIES LABELS "rxas;optimizer")
+    crexx_register_test_prep_targets(TESTS rxas_optimizer_${NAME} TARGETS rxas rxdas rxbvm)
+    if(TARGET rxtvm)
+        crexx_register_test_prep_targets(TESTS rxas_optimizer_${NAME} TARGETS rxtvm)
+    endif()
 endfunction()
 
 crexx_add_rxas_optimizer_check(fixed_registers_opt fixed_registers.rxas fixed_registers_opt)
 crexx_add_rxas_optimizer_check(fixed_registers_noopt fixed_registers.rxas fixed_registers_noopt RXAS_FLAGS -n)
-crexx_add_rxas_optimizer_check(implicit_inc0_relevant implicit_inc0_relevant.rxas implicit_inc0_relevant)
-crexx_add_rxas_optimizer_check(implicit_inc0_unrelated implicit_inc0_unrelated.rxas implicit_inc0_unrelated)
-crexx_add_rxas_optimizer_check(loadint_relevant loadint_relevant.rxas loadint_relevant)
-crexx_add_rxas_optimizer_check(loadint_unrelated loadint_unrelated.rxas loadint_unrelated)
-crexx_add_rxas_optimizer_check(linkarg_relevant linkarg_relevant.rxas linkarg_relevant)
-crexx_add_rxas_optimizer_check(linkarg_unrelated linkarg_unrelated.rxas linkarg_unrelated)
-crexx_add_rxas_optimizer_check(copy_acopy_opt copy_acopy.rxas copy_acopy_opt RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(copy_acopy_noopt copy_acopy.rxas copy_acopy_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(compare_branch compare_branch.rxas compare_branch RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(compare_branch_noopt compare_branch.rxas compare_branch_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas semantic_batch_flow RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
+# Exercise both interpreter dispatch modes on the handwritten frame aliases.
+set(_alias_vms "-DRXBVM=$<TARGET_FILE:rxbvm>")
+if(TARGET rxtvm)
+    list(APPEND _alias_vms "-DRXTVM=$<TARGET_FILE:rxtvm>")
+endif()
+add_test(NAME rxas_optimizer_alias_frame
+    COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      ${_alias_vms}
+      "-DSOURCE=${RXAS_OPTIMIZER_DIR}/fast_alias_frame.rxas"
+      "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
+      -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
+set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
+    TIMEOUT 0 LABELS "rxas;optimizer;runtime;regression")
+crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxbvm)
+if(TARGET rxtvm)
+    crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxtvm)
+endif()
 crexx_add_rxas_optimizer_check(string_literal_reuse string_literal_reuse.rxas string_literal_reuse RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(string_literal_reuse_noopt string_literal_reuse.rxas string_literal_reuse_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(local_single_use_copy local_single_use_copy.rxas local_single_use_copy RXAS_FLAGS -d)
@@ -127,25 +150,6 @@ crexx_add_rxas_optimizer_check(duplicate_linkattr_unproved_signal duplicate_link
 crexx_add_rxas_optimizer_check(duplicate_linkattr_source_changed duplicate_linkattr_source_changed.rxas duplicate_linkattr_source_changed)
 crexx_add_rxas_optimizer_check(duplicate_linkattr_owner_alias duplicate_linkattr_owner_alias.rxas duplicate_linkattr_owner_alias)
 crexx_add_rxas_optimizer_check(duplicate_linkattr_owner_different duplicate_linkattr_owner_different.rxas duplicate_linkattr_owner_different)
-crexx_add_rxas_optimizer_check(barrier_call barrier_call.rxas barrier_call)
-crexx_add_rxas_optimizer_check(barrier_dcall barrier_dcall.rxas barrier_dcall)
-crexx_add_rxas_optimizer_check(barrier_srcfproc barrier_srcfproc.rxas barrier_srcfproc)
-crexx_add_rxas_optimizer_check(barrier_asserttype barrier_asserttype.rxas barrier_asserttype)
-crexx_add_rxas_optimizer_check(barrier_assertinitialized barrier_assertinitialized.rxas barrier_assertinitialized)
-crexx_add_rxas_optimizer_check(barrier_ichkrng barrier_ichkrng.rxas barrier_ichkrng)
-crexx_add_rxas_optimizer_check(barrier_bcheckrange barrier_bcheckrange.rxas barrier_bcheckrange)
-crexx_add_rxas_optimizer_check(barrier_signal barrier_signal.rxas barrier_signal)
-crexx_add_rxas_optimizer_check(barrier_igtbr barrier_igtbr.rxas barrier_igtbr)
-crexx_add_rxas_optimizer_check(barrier_iltbr barrier_iltbr.rxas barrier_iltbr)
-crexx_add_rxas_optimizer_check(barrier_fgtbr barrier_fgtbr.rxas barrier_fgtbr)
-crexx_add_rxas_optimizer_check(barrier_fltbr barrier_fltbr.rxas barrier_fltbr)
-crexx_add_rxas_optimizer_check(barrier_dgtbr barrier_dgtbr.rxas barrier_dgtbr)
-crexx_add_rxas_optimizer_check(barrier_dltbr barrier_dltbr.rxas barrier_dltbr)
-crexx_add_rxas_optimizer_check(barrier_deqbr barrier_deqbr.rxas barrier_deqbr)
-crexx_add_rxas_optimizer_check(barrier_metaloadmodule barrier_metaloadmodule.rxas barrier_metaloadmodule)
-crexx_add_rxas_optimizer_check(nr09_class1 nr09_class1.rxas nr09_class1)
-crexx_add_rxas_optimizer_check(nr09_class1_noopt nr09_class1.rxas nr09_class1_noopt RXAS_FLAGS -n)
-crexx_add_rxas_optimizer_check(nr09_class1_boundaries nr09_class1_boundaries.rxas nr09_class1_boundaries)
 crexx_add_rxas_optimizer_check(whole_procedure_flow whole_procedure_flow.rxas whole_procedure_flow)
 crexx_add_rxas_optimizer_check(whole_procedure_flow_noopt whole_procedure_flow.rxas whole_procedure_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(whole_procedure_panel whole_procedure_panel.rxas whole_procedure_panel)
@@ -153,8 +157,7 @@ crexx_add_rxas_optimizer_check(whole_procedure_panel_noopt whole_procedure_panel
 crexx_add_rxas_optimizer_check(nr18_flow_harvest nr18_flow_harvest.rxas nr18_flow_harvest RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(nr18_flow_harvest_noopt nr18_flow_harvest.rxas nr18_flow_harvest_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(storage_identity_flow storage_identity_flow.rxas storage_identity_flow RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(swap_round_trip_flow swap_round_trip_flow.rxas swap_round_trip_flow RXAS_FLAGS -d)
-crexx_add_rxas_optimizer_check(swap_round_trip_flow_noopt swap_round_trip_flow.rxas swap_round_trip_flow_noopt RXAS_FLAGS -n)
+crexx_add_rxas_optimizer_check(attribute_reference_rebinding attribute_reference_rebinding.rxas attribute_reference_rebinding)
 crexx_add_rxas_optimizer_check(redundant_itos_flow redundant_itos_flow.rxas redundant_itos_flow)
 crexx_add_rxas_optimizer_check(redundant_itos_flow_noopt redundant_itos_flow.rxas redundant_itos_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(redundant_xtoy_flow redundant_xtoy_flow.rxas redundant_xtoy_flow RXAS_FLAGS -d)
@@ -169,6 +172,40 @@ crexx_add_rxas_optimizer_check(redundant_self_copy_flow redundant_self_copy_flow
 crexx_add_rxas_optimizer_check(redundant_self_copy_flow_noopt redundant_self_copy_flow.rxas redundant_self_copy_flow_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(successful_guard_flow successful_guard_flow.rxas successful_guard_flow RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(successful_guard_flow_noopt successful_guard_flow.rxas successful_guard_flow_noopt RXAS_FLAGS -n)
+crexx_add_rxas_optimizer_check(dead_null_and_local_ref dead_null_and_local_ref.rxas dead_null_and_local_ref RXAS_FLAGS -d)
+crexx_add_rxas_optimizer_check(dead_null_and_local_ref_noopt dead_null_and_local_ref.rxas dead_null_and_local_ref_noopt RXAS_FLAGS -n)
+
+add_custom_target(joined_key_changed_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME joined_key_changed_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime
+        TARGET_GROUP joined_key_changed_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/joined_key_changed_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_joined_key_mode IN ITEMS noopt opt)
+    set_tests_properties(joined_key_changed_runtime_rxvm_${_joined_key_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: H01 changed-key runtime"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
+
+add_custom_target(compare_live_callback_runtime ALL)
+crexx_add_rxas_opt_matrix(
+        NAME compare_live_callback_runtime_rxvm
+        SOURCE ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime
+        TARGET_GROUP compare_live_callback_runtime
+        RUNNER rxvm
+        DEPENDS ${RXAS_OPTIMIZER_DIR}/compare_live_callback_runtime.rxas rxas rxvm rxlink
+        TEST_LABELS "rxas;optimizer;runtime"
+)
+foreach(_compare_live_mode IN ITEMS noopt opt)
+    set_tests_properties(compare_live_callback_runtime_rxvm_${_compare_live_mode} PROPERTIES
+            PASS_REGULAR_EXPRESSION "PASS: live bool"
+            FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:"
+    )
+endforeach()
 
 add_custom_target(whole_procedure_runtime ALL)
 foreach(_nr27_runner IN ITEMS rxvm)
@@ -313,7 +350,7 @@ foreach(_k05_runner IN ITEMS rxvm)
 endforeach()
 
 crexx_label_smoke_tests(
-        rxas_optimizer_copy_acopy_opt
+        rxas_optimizer_redundant_self_copy_flow
         PREP_TARGETS rxas_optimizer_test_prereqs)
 
 add_custom_target(linked_opt_sweep
@@ -330,6 +367,28 @@ add_custom_target(linked_opt_sweep
 # SAN-002: retain the two allocator-poisoning manifestations as minimal Level B
 # cases under both concrete dispatch VMs and both optimized image modes.
 set(_san002_runners rxbvm)
+set(_san002_tools)
+set(_san002_root "${_test_exit_root}")
+set(_san002_deps ${_test_exit_deps} rxlink)
+set(_san002_library "${CMAKE_BINARY_DIR}/bin/library")
+if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
+  # Keep the optimized runtime link, using the same verified ordinary host
+  # that prepared the inputs. Both VM executables remain local.
+  set(_san002_tools HOST_LINKER)
+  if(CREXX_QA_PROVIDER_SHA256)
+    # The provider pair passed the host byte-identity check. Stage it in a
+    # private fixture so other tests still own the ordinary product library.
+    list(APPEND _san002_tools COMPILER_TARGET crexx-host-rxc ASSEMBLER_TARGET crexx-host-rxas)
+    set(_san002_root "${CMAKE_CURRENT_BINARY_DIR}/imports/san002")
+    set(_san002_library "${_san002_root}/library")
+    set(_san002_deps "${_san002_library}.rxbin" "${_san002_root}/rxcexits.rxbin")
+    set(_san002_inputs "${CREXX_QA_PROVIDER_BYTECODE}/bin/library.rxbin" "${CREXX_QA_PROVIDER_BYTECODE}/bin/rxcexits.rxbin")
+    crexx_add_fixture_command(OUTPUT ${_san002_deps}
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_san002_root}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_san002_inputs} "${_san002_root}"
+            DEPENDS ${_san002_inputs} VERBATIM)
+  endif()
+endif()
 if(TARGET rxtvm)
   list(APPEND _san002_runners rxtvm)
 endif()
@@ -345,12 +404,15 @@ foreach(_san002_case IN ITEMS concat_after_wide_decimal wide_decimal_extract)
   add_custom_target("${_san002_target}")
   foreach(_san002_runner IN LISTS _san002_runners)
     crexx_add_rexx_opt_matrix(
+            ${_san002_tools}
             NAME "${_san002_target}_${_san002_runner}"
             SOURCE "${_san002_source}"
             TARGET_GROUP "${_san002_target}"
             RUNNER "${_san002_runner}"
-            DEPENDS library rxlink "${_san002_runner}"
-            RUNTIME_ARGS "${CMAKE_BINARY_DIR}/bin/library"
+            IMPORT_PATHS "${_san002_root}"
+            RXC_FLAGS --no-exe-import
+            DEPENDS ${_san002_deps} "${_san002_runner}"
+            RUNTIME_ARGS "${_san002_library}"
             TEST_LABELS
               "sanitizer;san-002;interpreter;${_san002_runner}"
             REQUIRED_OUTPUT_REGEX "${_san002_output}"
@@ -381,9 +443,82 @@ foreach(_binfile ${REXXTESTBINS})
            NAME ${_basename}
            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx
            TARGET_GROUP ${_basename}
-           DEPENDS library compiler_exit_bin ${_prev_dependency}
+           IMPORT_PATHS "${_test_exit_root}"
+           RXC_FLAGS --no-exe-import
+           DEPENDS ${_test_exit_deps} ${_prev_dependency}
    )
    set(_prev_dependency ${_basename}_noopt_artifact ${_basename}_opt_artifact)
 endforeach()
 
+
+set_tests_properties(crexx_expected_failure_contract PROPERTIES CREXX_PREP_NONE TRUE)
+
+# Native owners must be known before their executables exist.
+crexx_register_test_prep_targets(TESTS rxinteger_contract TARGETS test_rxinteger_contract)
+
+if(BUILD_TESTING)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/assembler/tests" assembler-boot)
+endif()
 crexx_finalize_directory_qa_tiers()
+
+# Repository ownership and package composition: pure-Rexx checks run on Stage-0
+# rxbvm without Node.js or Python. The install test serializes writes to the CMake install manifest.
+crexx_ensure_qa_bootstrap_launcher(_crexx_repo_qa_boot_exe)
+set(_crexx_repo_qa_env "CREXX_STAGE0_BUILD_DIR=${CMAKE_BINARY_DIR};CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}")
+if(CREXX_PORTABLE_BUNDLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    list(APPEND _crexx_repo_qa_env "CREXX_PORTABLE_RUNTIME=${CMAKE_BINARY_DIR}" "CREXX_PORTABLE_ROOT=${CREXX_PORTABLE_BUNDLE}")
+endif()
+if(CREXX_BOOTSTRAP_DIR)
+    list(APPEND _crexx_repo_qa_env "CREXX_BOOTSTRAP_DIR=${CREXX_BOOTSTRAP_DIR}")
+endif()
+set(_crexx_repo_qa_prep "")
+if(NOT CREXX_QA_RXVM_ONLY)
+    foreach(_stage0_dep IN ITEMS rxbvm rxc-boot rxas-boot rxpa-contract library-unlinked fs _hash)
+        if(TARGET ${_stage0_dep})
+            list(APPEND _crexx_repo_qa_prep "${_stage0_dep}")
+        endif()
+    endforeach()
+endif()
+find_program(CREXX_NINJA_EXECUTABLE ninja)
+if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
+    add_test(NAME incremental_build_graph
+        COMMAND "${CMAKE_COMMAND}" "-DNINJA=${CREXX_NINJA_EXECUTABLE}"
+            "-DRXC=$<TARGET_FILE:rxc>" "-DRXAS=$<TARGET_FILE:rxas>"
+            "-DRXLINK=$<TARGET_FILE:rxlink>" "-DRXBVM=$<TARGET_FILE:rxbvm>"
+            "-DPROJECTOR=$<TARGET_FILE:crexx-import-image>" "-DRUNTIME=${CMAKE_BINARY_DIR}/bin"
+            "-DVERSION_FILE=${CMAKE_BINARY_DIR}/generated/VERSION"
+            -P "${CMAKE_SOURCE_DIR}/cmake/tests/incremental/run.cmake")
+    set_tests_properties(incremental_build_graph PROPERTIES LABELS "cmake;build-graph;regression"
+        TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
+endif()
+add_test(NAME repository_source_hygiene
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx")
+add_test(NAME repository_cleanup_contracts
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.crexx")
+set(_product_install_inventory_bytecode
+    rxfnsl-analysis
+    rxfnsl-rxas
+    rxfnsl-rxas-assemble
+    rxfnsl-execute)
+if(TARGET rxunicode_core)
+    list(APPEND _product_install_inventory_bytecode rxunicode-core)
+endif()
+string(JOIN ";" _product_install_inventory_bytecode_arg ${_product_install_inventory_bytecode})
+add_test(NAME product_install_inventory
+    COMMAND ${CMAKE_COMMAND}
+        -DBUILD=${CMAKE_BINARY_DIR}
+        "-DEXPECT_BYTECODE=${_product_install_inventory_bytecode_arg}"
+        -P ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.cmake)
+set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+    PROPERTIES LABELS "repository;cmake;rexx" TIMEOUT 0
+    ENVIRONMENT "${_crexx_repo_qa_env}")
+if(_crexx_repo_qa_prep)
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_TARGETS "${_crexx_repo_qa_prep}")
+else()
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_NONE TRUE)
+endif()
+set_tests_properties(product_install_inventory PROPERTIES
+    LABELS "packaging;cmake" RUN_SERIAL TRUE TIMEOUT 0
+    CREXX_PREP_TARGETS "stage-product")

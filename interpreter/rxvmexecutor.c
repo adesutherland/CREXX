@@ -384,6 +384,8 @@ struct rxvm_executor {
     rxvm_runtime *runtime;
     const rxvm_program_generation *generation;
     char *provider_location;
+    rxvm_executor_output_writer output_writer;
+    void *output_userdata;
     rxvm_executor_worker *workers;
     size_t worker_count;
     size_t queue_capacity;
@@ -1775,6 +1777,10 @@ static void executor_worker_run(rxvm_executor_worker *worker) {
         if (!worker->context->provider_location) {
             worker->startup_result = RXVM_EXECUTOR_OUT_OF_MEMORY;
         }
+        worker->context->active.output_writer =
+                worker->executor->output_writer;
+        worker->context->active.output_userdata =
+                worker->executor->output_userdata;
         worker->context->active.external_mailbox_owner = &worker->mailbox;
         worker->context->active.external_mailbox_claim =
                 executor_mailbox_claim;
@@ -1901,7 +1907,15 @@ static void *executor_worker_entry(void *argument) {
     return 0;
 }
 static int executor_thread_start(rxvm_executor_worker *worker) {
-    return pthread_create(&worker->thread, 0, executor_worker_entry, worker) == 0;
+    pthread_attr_t attr;
+    int rc;
+    if (pthread_attr_init(&attr) != 0) return 0;
+    /* Secondary threads default to 512 KiB on Darwin/iOS and 1 MiB on Android;
+     * give worker VMs room for deep REXX recursion and PARSE/initializer calls. */
+    (void)pthread_attr_setstacksize(&attr, (size_t)8u * 1024u * 1024u);
+    rc = pthread_create(&worker->thread, &attr, executor_worker_entry, worker);
+    pthread_attr_destroy(&attr);
+    return rc == 0;
 }
 static void executor_thread_join(rxvm_executor_worker *worker) {
     if (pthread_join(worker->thread, 0) != 0) abort();
@@ -2141,6 +2155,20 @@ rxvm_executor *rxvm_executor_create_attached(
         size_t worker_count,
         size_t queue_capacity,
         rxvm_executor_result *result_out) {
+    return rxvm_executor_create_attached_with_output(
+            runtime, generation, provider_location, 0, 0,
+            worker_count, queue_capacity, result_out);
+}
+
+rxvm_executor *rxvm_executor_create_attached_with_output(
+        rxvm_runtime *runtime,
+        const rxvm_program_generation *generation,
+        const char *provider_location,
+        rxvm_executor_output_writer output_writer,
+        void *output_userdata,
+        size_t worker_count,
+        size_t queue_capacity,
+        rxvm_executor_result *result_out) {
     rxvm_executor *executor = 0;
     rxvm_executor_result result = RXVM_EXECUTOR_INVALID;
     size_t i;
@@ -2219,6 +2247,8 @@ rxvm_executor *rxvm_executor_create_attached(
     }
     executor->runtime = runtime;
     executor->generation = generation;
+    executor->output_writer = output_writer;
+    executor->output_userdata = output_userdata;
     executor->worker_count = worker_count;
     executor->queue_capacity = queue_capacity;
     executor->statistics.worker_count = worker_count;

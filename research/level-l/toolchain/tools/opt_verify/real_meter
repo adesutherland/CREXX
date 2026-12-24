@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+usage() {
+  echo 'Usage: real_meter [--ordinary] --seconds SECONDS INPUT.rxas OUTPUT.rxas'
+}
+mode=metered
+variant=real_meter-meter
+if [ "${1:-}" = --ordinary ]; then
+  mode=ordinary
+  variant=real_meter
+  shift
+fi
+if [ "${1:-}" = --help ]; then usage; exit 0; fi
+if [ "$#" -ne 4 ] || [ "$1" != --seconds ]; then usage >&2; exit 2; fi
+case "$2" in
+  ''|0*|*[!0-9]*) usage >&2; exit 2 ;;
+esac
+input=$3
+output=$4
+if [ ! -f "$input" ] || [ -z "$output" ] || [ -d "$output" ] || [ "$input" -ef "$output" ]; then
+  echo 'real_meter: specify an existing input and a distinct output file' >&2
+  exit 2
+fi
+case "$output" in
+  /*) ;;
+  *) output="$PWD/$output" ;;
+esac
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repo=$(CDPATH= cd -- "$root/../../.." && pwd)
+cache=${OPT_VERIFY_CACHE:-"$repo/cmake-build-release/tools/opt_verify"}
+if [ ! -f "$cache/prepared" ] || [ ! -f "$cache/native.path" ] || [ ! -f "$cache/$variant-linked.rxbin" ]; then
+  echo 'real_meter: prepare a cache with OPT_VERIFY_TOOLS first' >&2
+  exit 2
+fi
+IFS= read -r native < "$cache/native.path"
+providers=${OPT_VERIFY_PROVIDER_PATH:-"$native/bin/providers"}
+work=$(mktemp -d "$(dirname -- "$output")/crexx-opt-verify-run.XXXXXX")
+: > "$work/.opt-verify-owned"
+trap 'cmake "-DWORK=$work" -P "$root/tools/opt_verify/cleanup.cmake"' EXIT
+trap 'exit 2' HUP INT TERM
+cmake "-DTOOL=real_meter" "-DVM=$native/bin/rxbvm" "-DIMAGE=$cache/$variant-linked.rxbin" \
+  "-DPROVIDERS=$providers" "-DROOT=$root" "-DNATIVE=$native" "-DCACHE=$cache" \
+  "-DWORK=$work" "-DLIMIT_SECONDS=$2" "-DREAL_INPUT=$input" "-DREAL_OUTPUT=$output" \
+  "-DREAL_MODE=$mode" -P "$root/tools/opt_verify/run-cli.cmake"
+IFS= read -r status < "$work/status"
+case "$status" in
+  ''|*[!0-9]*) echo 'real_meter: invalid bounded CLI status' >&2; exit 2 ;;
+esac
+exit "$status"

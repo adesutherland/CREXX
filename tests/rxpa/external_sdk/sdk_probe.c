@@ -4,7 +4,8 @@ RXPA_PLUGIN_PROCESS_REENTRANT
 
 PROCEDURE(sdkversion)
 {
-    const char *version = rxpa_version;
+    /* Both public aliases must remain usable as adjacent string literals. */
+    static const char version[sizeof("" rxversion)] = rxpa_version "";
     (void)_arg;
     if (NUM_ARGS != 0)
         RETURNSIGNAL(SIGNAL_INVALID_ARGUMENTS, "sdkversion takes no arguments")

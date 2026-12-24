@@ -14,6 +14,7 @@ errors = errors + check(registry.lookup("claude_sonnet") = "ANTHROPIC", "second 
 errors = errors + check(registry.lookup("missing") = "", "unknown driver")
 errors = errors + check(registry.drivers() = "OPENAI ANTHROPIC", "driver inventory")
 
+stem = .addressstem
 stem = .standardaddressstem()
 call stem.set("One", "first")
 call stem.set("two", "second")
@@ -26,6 +27,7 @@ errors = errors + check(stem.exists("ONE") = 0, "stem drop")
 errors = errors + check(stem.next(0) = "TWO", "stem cursor skips dropped entry")
 errors = errors + check(stem.next(2) = "", "stem cursor end")
 
+sandbox = .addresssandbox
 sandbox = .standardaddresssandbox()
 call sandbox.set("Mode", "safe")
 call sandbox.set("count", "2")
@@ -66,6 +68,35 @@ errors = errors + check(request.get_binding_count() = 2, "request binding count"
 errors = errors + check(request.get_binding_value("EXTERNAL") = "value", "request binding alias lookup")
 errors = errors + check(request.get_binding_stem_value(2, "1") = "alpha", "request stem lookup")
 
+/* Directory presence is independent of its value. Both access paths use
+   the existing sandbox, including a caller-owned interface reference. */
+errors = errors + check(request.has_working_directory() = 0, "directory omitted")
+call request.set_working_directory("")
+errors = errors + check(request.has_working_directory() = 1, "empty directory present")
+errors = errors + check(request.get_working_directory() == "", "empty directory preserved")
+call request.set_working_directory(" My Work ")
+errors = errors + check(request.get_sandbox_value(" working_directory ") == " My Work ", "path preserved")
+call request.clear_working_directory()
+errors = errors + check(request.has_working_directory() = 0, "directory cleared")
+errors = errors + check(request.get_sandbox_value("phase") == "test", "clear preserved other keys")
+shared_box = .addresssandbox
+shared_box = .standardaddresssandbox()
+call shared_box.set("working_directory", "first")
+call request.set_sandbox_ref(reference shared_box)
+errors = errors + check(request.get_working_directory() == "first", "borrowed directory")
+call request.set_working_directory("second")
+errors = errors + check(shared_box.get("WORKING_DIRECTORY") == "second", "borrowed directory updated")
+call request.clear_working_directory()
+errors = errors + check(shared_box.exists("WORKING_DIRECTORY") = 0, "borrowed directory dropped")
+
+raw_input = "61626300ff"x as .binary
+raw_redirect = .addressredirect.input_binary(raw_input)
+errors = errors + check(raw_redirect.has_input(), "binary redirect has input")
+errors = errors + check(bincompare(raw_redirect.input_snapshot(), raw_input) = 0, "binary redirect preserves bytes")
+errors = errors + check(binlength(raw_redirect.input_snapshot()) = 5, "binary redirect does not append newline")
+raw_input = "00"x as .binary
+errors = errors + check(binlength(raw_redirect.input_snapshot()) = 5, "binary redirect owns snapshot")
+
 response = .addressresponse(7, "ERROR")
 call response.add_diagnostic("problem")
 call response.add_updated_binding("var", "local", "external", "updated", "")
@@ -86,6 +117,52 @@ call _address_apply_response_stem(response, "items", stem)
 errors = errors + check(stem.get("1") = "changed", "response stem writeback")
 call _address_apply_response_request_stem(response, request, 2, "items")
 errors = errors + check(request.get_binding_stem_value(2, "1") = "changed", "request stem writeback")
+
+/* Borrowed workers preserve the old matching loop and never own the inputs. */
+payload = "é雪" || ('00'x as .string) || "tail "
+updates = .addressresponse(11, "FAILURE")
+call updates.add_updated_binding("var", "first", "alias", "earlier", "")
+call updates.add_updated_binding("VAR", "second", "ALIAS", payload, "")
+call updates.add_updated_binding("var", "empty", "empty", "", "")
+call updates.add_updated_binding("stem", "items.1", "items", "earlier", "")
+call updates.add_updated_binding("stem", "1", "ITEMS", payload, "")
+call updates.add_updated_binding("stem", "items.2", "items", "", "")
+target = "unchanged"
+matched = _address_apply_response_var_ref(reference updates, "absent", reference target)
+errors = errors + check(matched = 0 & target == "unchanged", "borrowed VAR no match leaves target")
+matched = _address_apply_response_var_ref(reference updates, " alias ", reference target)
+errors = errors + check(matched = 1 & target == payload, "borrowed VAR alias last match exact Unicode NUL")
+target = "old"
+matched = _address_apply_response_var_ref(reference updates, "empty", reference target)
+errors = errors + check(matched = 1 & target == "", "borrowed VAR matched empty is a write")
+target = "old"
+call _address_apply_response_var(updates, "alias", target)
+errors = errors + check(target == payload, "old VAR delegate exact Unicode NUL")
+call _address_apply_response_var(updates, "absent", target)
+errors = errors + check(target == payload, "old VAR delegate no match")
+call _address_apply_response_var(updates, "empty", target)
+errors = errors + check(target == "", "old VAR delegate matched empty")
+
+first_stem = .addressstem
+second_stem = .addressstem
+first_stem = .standardaddressstem()
+second_stem = .standardaddressstem()
+borrowed_request = .addressrequest("cms", "pure", _noredir(), _noredir(), _noredir())
+call borrowed_request.add_stem_binding_plan("items", "items", first_stem)
+call borrowed_request.add_stem_binding_plan("other", "other", second_stem)
+call borrowed_request.set_binding_stem_value(1, "0", "2")
+call borrowed_request.set_binding_stem_value(1, "1", "old first")
+call borrowed_request.set_binding_stem_value(1, "2", "old second")
+call borrowed_request.set_binding_stem_value(2, "1", "keep other")
+call _address_apply_response_request_stem_ref(reference updates, reference borrowed_request, 1, " items ")
+errors = errors + check(borrowed_request.get_binding_stem_value(1, "1") == payload, "borrowed STEM alias last match exact Unicode NUL")
+errors = errors + check(borrowed_request.get_binding_stem_value(1, "2") == "", "borrowed STEM explicit empty")
+errors = errors + check(borrowed_request.get_binding_stem_value(1, "0") == "2", "borrowed STEM untouched count")
+errors = errors + check(borrowed_request.get_binding_stem_value(2, "1") == "keep other", "borrowed STEM selects only one binding")
+call _address_apply_response_request_stem(updates, borrowed_request, 1, "items")
+errors = errors + check(borrowed_request.get_binding_stem_value(1, "1") == payload, "old STEM delegate exact Unicode NUL")
+errors = errors + check(updates.get_updated_binding_count() = 6 & updates.get_rc() = 11, "workers leave response container unchanged")
+errors = errors + check(updates.get_updated_binding(2).get_value() == payload, "workers retain original response payload")
 
 arguments = .string[]
 arguments[1] = "one"

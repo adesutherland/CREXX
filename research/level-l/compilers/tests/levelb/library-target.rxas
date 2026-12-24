@@ -1,0 +1,18 @@
+/* Read characters, not UTF-8 byte offsets. An empty input skips the loop. */
+.globals=0
+length() .locals=1 .expose=rxfnsb.length
+   .meta "rxfnsb.length"="b" ".int" length() "string=.string"
+   strlen r0,a1
+   ret r0
+reverse() .locals=3 .expose=rxfnsb.reverse
+   .meta "rxfnsb.reverse"="b" ".string" reverse() "string=.string"
+   load r0,""
+   strlen r1,a1
+next:
+   isub r1,r1,1
+   blt done,r1,0
+   strchar r2,a1,r1
+   appendchar r0,r2
+   br next
+done:
+   ret r0

@@ -1,0 +1,62 @@
+/** JSON command adapter for the shared diagram model. */
+options levelb
+namespace diagram_model_cli
+import diagram_model
+import rxjson
+import rxfnsb
+
+/** @param args SOURCE projection|facts, SOURCE query OP ID OTHER DEPTH [VIEWFILE ...],
+ * or SOURCE view-evidence COUNT ID ... [VIEWFILE ...] */
+main: procedure = .int
+  arg args = .string[]
+  operation = ""
+  if args[0] > 1 then operation = args[2]
+  if args[0] = 2 & (operation == "projection" | operation == "facts") then do
+    no_views = .string[]
+    model = diagram_model..load(args[1], no_views)
+    if operation == "projection" then say model.projection()
+    else say model.facts()
+    return 0
+  end
+  if operation == "query" & args[0] >= 6 then do
+    views = .string[]
+    do i = 7 to args[0]
+      views[i - 6] = args[i]
+    end
+    requested = diagram_model..load(args[1], views)
+    say requested.query(args[3], args[4], args[5], args[6])
+    return 0
+  end
+  if operation == "view-evidence" then return view_evidence(args)
+  return argument_error("D10_QUERY_ARGUMENTS", ,
+    "Expected SOURCE projection|facts, SOURCE query OP ID OTHER DEPTH [VIEWFILE ...], " || ,
+    "or SOURCE view-evidence COUNT ID ... [VIEWFILE ...]")
+
+view_evidence: procedure = .int
+  arg args = .string[]
+  usage = "Expected SOURCE view-evidence COUNT ID ... [VIEWFILE ...] with at least one ID"
+  if args[0] < 4 then return argument_error("D10_VIEW_EVIDENCE_ARGUMENTS", usage)
+  count_text = strip(args[3], "L", "0")
+  if count_text == "" | verify(count_text, "0123456789") > 0 then
+    return argument_error("D10_VIEW_EVIDENCE_ARGUMENTS", usage)
+  available = (args[0] - 3) as .string
+  if length(count_text) > length(available) | (length(count_text) = length(available) & count_text > available) then
+    return argument_error("D10_VIEW_EVIDENCE_ARGUMENTS", usage)
+  count = count_text as .int
+  ids = .string[]
+  views = .string[]
+  i = .int
+  do i = 1 to count
+    ids[i] = args[i + 3]
+  end
+  do i = count + 4 to args[0]
+    views[i - count - 3] = args[i]
+  end
+  model = diagram_model..load(args[1], views)
+  say model.view_evidence(ids)
+  return 0
+
+argument_error: procedure = .int
+  arg code = .string, usage = .string
+  say '{"diagnostics":[{"code":' || jsonquote(code) || ',"message":' || jsonquote(usage) || '}]}'
+  return 2

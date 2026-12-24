@@ -1,0 +1,20 @@
+diagram 1 strategy
+// Purpose: Show branch managers how a collection locker would change the service for readers.
+// Audience: Library branch managers
+// Question: How would readers collect a book after the desk closes?
+// Question: How would readers know their book is ready?
+// Question: Who would still need to visit the desk?
+template comparison
+title How a collection locker would change library visits
+
+item collection topic Collection
+item collection current Readers collect reserved books at the desk during opening hours.
+item collection proposed Readers could open a locker with a code, even after the desk closes.
+
+item notice topic Notification
+item notice current Staff phone readers when a book arrives.
+item notice proposed Readers would receive a collection code by text.
+
+item help topic Lost code
+item help current Readers show their card at the desk.
+item help proposed Readers who lose their code could still use their card at the desk.

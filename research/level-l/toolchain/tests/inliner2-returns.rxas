@@ -1,0 +1,26 @@
+* Integer RET changes only its integer field; three return sites join one continuation.
+.globals=0
+main() .locals=5 .entry=program-default
+null r0
+load r0,0
+null r1
+load r1,"kept"
+again:
+call1 r1,select(),r0
+icopy r4,r1
+strlen r2,r1
+itos r4
+say r4
+itos r2
+say r2
+inc r0
+blt again,r0,3
+ret 0
+select() .locals=0
+beq zero,a1,0
+beq one,a1,1
+ret 2
+zero:
+ret 0
+one:
+ret 1

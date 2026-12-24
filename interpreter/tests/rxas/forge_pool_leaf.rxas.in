@@ -1,0 +1,11 @@
+.globals=0
+literals() .locals=5 .expose=witness.literals
+    .meta "witness.literals"="b" ".int" literals() "offset=.int"
+    .srcstep 1 1 17 "fixture.rexx" 1 1 5 "@SOURCE@"
+    load r1,"@TEXT@"
+    strlen r2,r1
+    bgetu8 r3,0x@BINARY@,a1
+    iadd r0,r2,r3
+    sne r4,r1,"live fallback text"
+    iadd r0,r0,r4
+    ret r0

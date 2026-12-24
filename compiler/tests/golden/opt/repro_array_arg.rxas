@@ -4,14 +4,15 @@
 
 .globals=0
 
-main() .locals=6
+main() .locals=5
    .meta "repro_array_arg.main"="b" ".int" main() ""
    numsci 18,1,1
    .meta "repro_array_arg.main.s"="b" ".string[*]" r1
    .srcstep 1 1 17 "repro_array_arg.crexx" 4 1 14 "s.1 = \"first\""
    null r1
    .srcstep 2 2 17 "repro_array_arg.crexx" 4 1 14 "s.1 = \"first\""
-   minlinkattr1 r2,r1,1
+   minattrs r1,1
+   attrlink r2,r1,1
    load r3,"first"
    .traceevent "L" 4 "R" "S" "r" 3 2 2 0 "" ""
    scopy r2,r3
@@ -19,7 +20,8 @@ main() .locals=6
    unlink r2
    .srcstep 3 3 17 "repro_array_arg.crexx" 6 1 22 "say \"Before: [\"s.i\"]\""
    .meta "repro_array_arg.main.i"="b" ".int" "1"
-   minlinkattr1 r3,r1,1
+   minattrs r1,1
+   attrlink r3,r1,1
    .traceevent "V" 6 "R" "S" "r" 3 3 3 0 "s" ""
    concat r2,"Before: [",r3
    unlink r3
@@ -27,57 +29,58 @@ main() .locals=6
    concat r2,r2,"]"
    .traceevent "O" 4 "R" "S" "r" 2 3 3 0 "" ""
    say r2
-   .srcstep 7 7 17 "repro_array_arg.crexx" 8 1 15 "c = upper(s.i)"
-   .meta "repro_array_arg.main.result"="b" ".string" r4
-   .srcstep 4 4 25 "upper.crexx" 42 3 19 "  result = .string"
-   .srcstep 5 5 33 "repro_array_arg.crexx" 8 15 15 "c = upper(s.i)"
-   minlinkattr1 r3,r1,1
-   .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "s" ""
-   scopy r5,r3
-   .traceevent "A" 6 "R" "S" "r" 5 5 5 0 "string" ""
-   unlink r3
-   .srcstep 6 6 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
-   .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "result" ""
-   .traceevent "V" 6 "R" "S" "r" 5 0 0 0 "string" ""
-   strupper r4,r5
-   .traceevent "V" 6 "R" "S" "r" 4 0 0 0 "result" ""
-   copy r0,r4
-   .traceevent "A" 6 "R" "S" "r" 0 0 0 0 "c" ""
-   .srcstep 8 8 17 "repro_array_arg.crexx" 9 1 20 "say \"Upper:  [\"c\"]\""
+   .srcstep 4 4 17 "repro_array_arg.crexx" 8 1 15 "c = upper(s.i)"
    .meta "repro_array_arg.main.c"="b" ".string" r0
-   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "c" ""
-   concat r3,"Upper:  [",r0
-   .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
+   minattrs r1,1
+   attrlink r4,r1,1
+   .traceevent "V" 6 "R" "S" "r" 4 4 4 0 "s" ""
+   setflags r4,256
+   call1 r0,rxfnsb.upper(),r4
+   unlink r4
+   .traceevent "F" 4 "R" "S" "r" 0 4 4 0 "upper" ""
+   .traceevent "A" 6 "R" "S" "r" 0 4 4 0 "c" ""
+   .srcstep 5 5 17 "repro_array_arg.crexx" 9 1 20 "say \"Upper:  [\"c\"]\""
+   .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "c" ""
+   concat r4,"Upper:  [",r0
+   .traceevent "O" 4 "R" "S" "r" 4 5 5 0 "" ""
+   concat r4,r4,"]"
+   .traceevent "O" 4 "R" "S" "r" 4 5 5 0 "" ""
+   say r4
+   .srcstep 6 6 17 "repro_array_arg.crexx" 10 1 22 "say \"After:  [\"s.i\"]\""
+   minattrs r1,1
+   attrlink r4,r1,1
+   .traceevent "V" 6 "R" "S" "r" 4 6 6 0 "s" ""
+   concat r3,"After:  [",r4
+   unlink r4
+   .traceevent "O" 4 "R" "S" "r" 3 6 6 0 "" ""
    concat r3,r3,"]"
-   .traceevent "O" 4 "R" "S" "r" 3 8 8 0 "" ""
+   .traceevent "O" 4 "R" "S" "r" 3 6 6 0 "" ""
    say r3
-   .srcstep 9 9 17 "repro_array_arg.crexx" 10 1 22 "say \"After:  [\"s.i\"]\""
-   minlinkattr1 r3,r1,1
-   .traceevent "V" 6 "R" "S" "r" 3 9 9 0 "s" ""
-   concat r2,"After:  [",r3
-   unlink r3
-   .traceevent "O" 4 "R" "S" "r" 2 9 9 0 "" ""
-   concat r2,r2,"]"
-   .traceevent "O" 4 "R" "S" "r" 2 9 9 0 "" ""
-   say r2
-   .srcstep 12 12 17 "repro_array_arg.crexx" 12 1 18 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
-   minlinkattr1 r3,r1,1
-   .traceevent "V" 6 "R" "S" "r" 3 12 12 0 "s" ""
-   rne r2,r3,"first"
-   unlink r3
-   .traceevent "O" 4 "R" "B" "r" 2 12 12 0 "" ""
-   brf l46iffalse,r2
-   .srcstep 13 13 17 "repro_array_arg.crexx" 12 19 23 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
-   .srcstep 10 10 17 "repro_array_arg.crexx" 12 24 65 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
+   .srcstep 9 9 17 "repro_array_arg.crexx" 12 1 18 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
+   minattrs r1,1
+   attrlink r4,r1,1
+   .traceevent "V" 6 "R" "S" "r" 4 9 9 0 "s" ""
+   rne r3,r4,"first"
+   unlink r4
+   .traceevent "O" 4 "R" "B" "r" 3 9 9 0 "" ""
+   brf l46iffalse,r3
+   .srcstep 10 10 17 "repro_array_arg.crexx" 12 19 23 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
+   .srcstep 7 7 17 "repro_array_arg.crexx" 12 24 65 "if s.i \\= \"first\" then say \"BUG: original stem element changed!\""
    say "BUG: original stem element changed!"
    br l46ifend
-   .srcstep 14 14 17 "repro_array_arg.crexx" 13 1 5 "else say \"OK: stem element preserved\""
+   .srcstep 11 11 17 "repro_array_arg.crexx" 13 1 5 "else say \"OK: stem element preserved\""
 l46iffalse:
-   .srcstep 11 11 17 "repro_array_arg.crexx" 13 6 38 "else say \"OK: stem element preserved\""
+   .srcstep 8 8 17 "repro_array_arg.crexx" 13 6 38 "else say \"OK: stem element preserved\""
    say "OK: stem element preserved"
 l46ifend:
-   .srcstep 15 15 17 "repro_array_arg.crexx" 15 1 9 "return 0"
+   .srcstep 12 12 17 "repro_array_arg.crexx" 15 1 9 "return 0"
    ret 0
    .meta "repro_array_arg.main.c"
    .meta "repro_array_arg.main.i"
    .meta "repro_array_arg.main.s"
+
+/* Imported Declaration from file: upper@library.rxbin */
+
+rxfnsb.upper() .expose=rxfnsb.upper
+   .meta "rxfnsb.upper"="b" ".string" rxfnsb.upper() "string=.string"
+   .meta "rxfnsb.upper"=".autoload" "library"

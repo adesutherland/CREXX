@@ -1,0 +1,224 @@
+/** Validate the common v1 grammar and project accepted declarations for Rexx. */
+options levelb
+namespace diagram_syntax expose validate parse_file read_records source_records declarations
+import diagram_grammar
+import lllanguage
+import lllimits
+import lltree
+import llsource
+import rxfnsb
+
+/**
+ * @param records Physical source records, already decoded as UTF-8
+ * @param path Source path for error reporting
+ * @return An empty string on success or a source-located Level L diagnostic
+ */
+validate: procedure = .string
+  arg records = .string[], path = .string
+  error = .string
+  unused = parse_records(records, path, 0, error)
+  return error
+
+parse_records: procedure = .declarations
+  arg records = .string[], path = .string, project = .int, expose error = .string
+  failure = .declarations
+  error = ""
+  source = ""x as .binary
+  newline = "0a"x as .binary
+  do line = 1 to records[0]
+    call binappend source, records[line] as .binary
+    call binappend source, newline
+  end
+
+  grammar = diagram_grammar..language()
+  limits = .lllimits..policy()
+  call limits.set("grammar.clauses", 1024)
+  request = .lllanguage..request(grammar, source, limits)
+  status = request.parse()
+  if status = 0 then do
+    if project = 0 then return failure
+    tree = .lltree..view(request.tree(), request.root())
+    if tree.error() == "" then return .declarations(tree, records)
+    error = path || ":1:1: " || tree.error()
+    return failure
+  end
+
+  message = display_error(request.error())
+  offsets = .llsource..index(source)
+  point = offsets.position(request.offset())
+  if point.error() \== "" then error = path || ":1:1: " || message
+  else error = path || ":" || point.line() || ":" || point.column() || ": " || message
+  return failure
+
+/** Spell generated token names as authors see them in the source. */
+display_error: procedure = .string
+  arg message = .string
+  message = changestr("unexpected '\x0A'", message, "unexpected end of line")
+  message = changestr("; found '\x0A'", message, "; found end of line")
+  separator = pos("; expected ", message)
+  if separator = 0 then return message
+  expected = substr(message, separator)
+  expected = changestr("end_of_line", expected, "end of line")
+  expected = changestr("comment_word", expected, "a // comment")
+  expected = changestr("composite_structure", expected, "composite-structure")
+  expected = changestr("interaction_overview", expected, "interaction-overview")
+  expected = changestr("state_machine", expected, "state-machine")
+  expected = changestr("use_case", expected, "use-case")
+  expected = changestr("c4_context", expected, "c4-context")
+  expected = changestr("c4_container", expected, "c4-container")
+  expected = changestr("c4_component", expected, "c4-component")
+  expected = changestr("c4_code", expected, "c4-code")
+  expected = changestr("c4_landscape", expected, "c4-landscape")
+  expected = changestr("c4_dynamic", expected, "c4-dynamic")
+  expected = changestr("c4_deployment", expected, "c4-deployment")
+  expected = changestr("external_system", expected, "external-system")
+  expected = changestr("data_store", expected, "data-store")
+  expected = changestr("focus_container", expected, "focus-container")
+  expected = changestr("focus_component", expected, "focus-component")
+  expected = changestr("code_element", expected, "code-element")
+  expected = changestr("logical_container", expected, "logical-container")
+  expected = changestr("logical_system", expected, "logical-system")
+  return left(message, separator - 1) || expected
+
+/** Read bounded physical records, preserving original UTF-8 captions and spacing. */
+read_records: procedure = .string[]
+  arg path = .string, expose line_number = .int
+  /* Close the file before decoding individual records, including invalid UTF-8. */
+  bytes = readbinary(path)
+  starts = .int[]
+  return source_records(bytes, line_number, starts)
+
+/** Decode physical records and retain each start in the original byte buffer. */
+source_records: procedure = .string[]
+  arg bytes = .binary, expose line_number = .int, expose starts = .int[]
+  lf = "0a"x as .binary
+  total = binlength(bytes)
+  source = .string[]
+  starts = .int[]
+  starts[line_number] = 0
+  start = 1
+  do while start <= total
+    starts[line_number] = start - 1
+    next = binpos(lf, bytes, start)
+    if next = 0 then next = total + 1
+    count = next - start
+    if count > 0 then do
+      if binbyte(bytes, next - 1) = 13 then count = count - 1
+    end
+    source[line_number] = binsubstr(bytes, start, count) as .string
+    if line_number = 1025 then leave
+    line_number = line_number + 1
+    start = next + 1
+  end
+  return source
+
+/** @param path UTF-8 source path
+ * @param error Receives the first physical location and diagnostic
+ * @return An ordered projection of the accepted Level L derivation */
+parse_file: procedure = .declarations
+  arg path = .string, expose error = .string
+  failure = .declarations
+  records = .string[]
+  line_number = 1
+  do
+    records = read_records(path, line_number)
+  on signal notready, unicode_error as problem
+    error = path || ":" || line_number || ": " || problem.message()
+    return failure
+  end
+  if records[0] > 1024 then do
+    error = path || ":1025:1: diagram source exceeds 1024 lines"
+    return failure
+  end
+  return parse_records(records, path, 1, error)
+
+/** Parser terminal spans within each accepted declaration. Caption slices include
+ * the original whitespace between terminals. Offsets are bytes, columns scalars. */
+declarations: class
+  _bytes = .binary
+  _lines = .int[]
+  _line_starts = .int[]
+  _first = .int[]
+  _sizes = .int[]
+  _starts = .int[]
+  _ends = .int[]
+
+  *: factory
+    arg tree = .lltree..view, records = .string[]
+    _bytes = tree.source()
+    line = 1
+    offset = 0
+    do i = 1 to records[0]
+      _line_starts[i] = offset
+      offset = offset + binlength(records[i] as .binary) + 1
+    end
+    stack = .int[]
+    top = 1
+    stack[top] = tree.root()
+    row = 0
+    slot = 0
+    do while top > 0
+      node = stack[top]
+      top = top - 1
+      name = tree.name(node)
+      if name == "trivia" | name == "end_of_line" then iterate
+      children = tree.count(node)
+      if children > 0 then do
+        do child = children to 1 by -1
+          top = top + 1
+          stack[top] = tree.child(node, child)
+        end
+        iterate
+      end
+      start = tree.start(node)
+      finish = tree.finish(node)
+      if finish <= start then iterate
+      do while line < records[0]
+        if _line_starts[line + 1] > start then leave
+        line = line + 1
+      end
+      if row = 0 then new_row = 1
+      else new_row = _lines[row] \= line
+      if new_row then do
+        row = row + 1
+        _first[row] = slot + 1
+        _lines[row] = line
+        _sizes[row] = 0
+      end
+      slot = slot + 1
+      _starts[slot] = start
+      _ends[slot] = finish
+      _sizes[row] = _sizes[row] + 1
+    end
+    return
+
+  count: method = .int
+    return _lines[0]
+
+  size: method = .int
+    arg row = .int
+    return _sizes[row]
+
+  line: method = .int
+    arg row = .int
+    return _lines[row]
+
+  column: method = .int
+    arg row = .int, n = .int
+    start = _line_starts[_lines[row]]
+    slot = _first[row] + n - 1
+    if n < 1 | n > _sizes[row] then return 1
+    return 1 + length(binsubstr(_bytes, start + 1, _starts[slot] - start) as .string)
+
+  field: method = .string
+    arg row = .int, n = .int
+    if n < 1 | n > _sizes[row] then return ""
+    slot = _first[row] + n - 1
+    return binsubstr(_bytes, _starts[slot] + 1, _ends[slot] - _starts[slot]) as .string
+
+  caption: method = .string
+    arg row = .int, n = .int
+    if n < 1 | n > _sizes[row] then return ""
+    first = _starts[_first[row] + n - 1]
+    last = _ends[_first[row] + _sizes[row] - 1]
+    return binsubstr(_bytes, first + 1, last - first) as .string

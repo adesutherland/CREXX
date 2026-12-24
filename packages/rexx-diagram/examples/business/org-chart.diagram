@@ -1,0 +1,20 @@
+diagram 1 org-chart
+// Purpose: Find the line of management for library services and where the advisory board contributes.
+// Audience: Library staff joining a department.
+// Question: Who is the primary manager of Digitisation?
+// Question: Which services report directly to the Library director?
+// Question: Does the Advisory board manage or advise Public programmes?
+role director Library director
+role collections Collections services
+role access Reader services
+role programmes Public programmes
+role digitisation Digitisation
+role archives Archives
+role trustees Advisory board
+
+reports-to access-line access director
+reports-to collections-line collections director
+reports-to programmes-line programmes director
+reports-to archives-line archives collections
+reports-to digitisation-line digitisation collections
+advises programme-advice trustees programmes

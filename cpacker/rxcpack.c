@@ -30,31 +30,28 @@
  * See https://github.com/gwilymk/bin2c
  */
 
+#include "crexx_build_identity.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#include "crexx_version.h"
 #include "platform.h"
 
 #define NAME_BUFFER_SIZE 256
 #define GLOBAL_SYMBOL "rx__pg"
 
 static void help() {
-    char* helpMessage =
-                        "cREXX rxcpack. Tool to convert rxbin files (or any binary file) into a c file\n"
+    printf("cREXX rxcpack. Tool to convert rxbin files (or any binary file) into a c file\n"
                         "              that can be linked to a C exe\n"
-                        "Version : " rxversion "\n"
+                        "Version : %s\n"
                         "Usage   : rxcpack [options] input_file_1 input_file_2 ... input_file_n\n"
                         "                           (.rxbin is appended to input file names)\n"
                         "Options :\n"
                         "  -h              Help Message\n"
                         "  -c              Copyright & License Details\n"
-                        "  -v              Version\n"
-                        "  -o output_file  Binary Output File (.c is appended - default is input_file_1.c)\n";
-
-    printf("%s",helpMessage);
+                        "  -v, --version   Version\n"
+                        "  -o output_file  Binary Output File (.c is appended - default is input_file_1.c)\n", crexx_build_display);
 }
 
 static void license() {
@@ -86,10 +83,11 @@ int main(int argc, char *argv[])
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
-        if (strlen(argv[i]) > 2) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
+        if (strlen(option) > 2) {
             error_and_exit("Invalid argument");
         }
-        switch (toupper((argv[i][1]))) {
+        switch (toupper((unsigned char)option[1])) {
             case '-':
                 break;
 
@@ -102,7 +100,7 @@ int main(int argc, char *argv[])
                 break;
 
             case 'V': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'H': /* Help */
@@ -187,7 +185,7 @@ int main(int argc, char *argv[])
     }
 
     fprintf(f_output, "\n};\n\n");
-    fprintf(f_output, "size_t %s_l = %lu;\n", GLOBAL_SYMBOL, j);
+    fprintf(f_output, "size_t %s_l = %zu;\n", GLOBAL_SYMBOL, j);
     fclose(f_output);
 
     return 0;

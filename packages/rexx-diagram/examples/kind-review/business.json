@@ -1,0 +1,72 @@
+{
+  "swimlane": {
+    "composition": "Put the lane where work starts first in the reading direction, then trace each handoff across a lane boundary. Try a different lane order when another owner is the entry point for the reader.",
+    "polish": "Check that each guard reads with its outgoing arrow and that the return handoff reaches the merge without visually joining the other branch early. Try another supported route treatment for a crowded handoff and compare at publication width.",
+    "preserve": "Keep action ownership, flow direction, guards and branch destinations fixed when changing lane order or routing."
+  },
+  "org-chart": {
+    "composition": "Find the manager and trace each solid drop from the shared reporting bar. For roles that have both kinds of link, follow the dashed advisory arrow separately to its recipient.",
+    "polish": "Use reporting-central-jog and reporting-bar-split to inspect a middle drop or a stepped bar. Compare any compressed role titles with the names staff recognise at publication width.",
+    "preserve": "Keep each role's primary manager, the direction of advisory links and the distinction between the common reporting stem and an unrelated crossing."
+  },
+  "gantt": {
+    "composition": "Find the work or milestone that drives the decision, then trace its predecessors to their bars or diamonds and read their dates on the common axis. For same-day milestones, follow the dependency to determine which comes first.",
+    "polish": "When a wide label gutter shrinks the date ticks, try shorter secondary captions. Preserve task names readers match to their schedule. Check predecessor arrowheads and milestone dates in both proofs.",
+    "preserve": "Keep the Gregorian start and finish dates, milestone dates, uniform time scale and finish-to-start dependencies intact."
+  },
+  "strategy": {
+    "composition": "Run guide suite to identify the decision. Choose comparison for a proposal, a matrix for options, or outside-in to test explanations. Choose a roadmap to compare the order of work across teams. Use SWOT for capabilities and pressures, Five Forces for industry structure, PESTLE for external factors, Ansoff for growth or BCG for a measured portfolio.",
+    "polish": "Check the category or axis labels that justify the chosen framework. Reorder findings within a category or shorten captions if a paired proof makes the evidence easier to find.",
+    "preserve": "Keep every finding's category, every option's product and market status, and every plotted value and threshold that the chosen framework uses."
+  },
+  "strategy-matrix": {
+    "composition": "Choose columns that could change the decision. Compare like with like. Lead each row with its subject. Run guide suite alternatives or guide suite investment to choose related views.",
+    "polish": "Read across one row and down the decisive column. Split the view if headings or units get lost at the intended width.",
+    "preserve": "Keep column order, row IDs, missing values, ranges, units and uncertainty. A blank is not a zero."
+  },
+  "strategy-outside-in": {
+    "composition": "Begin with an observable symptom. Write the cause as a hypothesis and name a check that could overturn it. Use more than one row for competing explanations. See guide suite diligence.",
+    "polish": "Read each check against the hypothesis. Replace general requests for more data with the record or comparison that would settle the question.",
+    "preserve": "Preserve source references, contradictory evidence and qualifications. An action remains conditional. A proposed check supplies no evidence until it is run."
+  },
+  "strategy-roadmap": {
+    "composition": "Give each workstream a row. Put activities under Now, Next or Later. Leave a horizon blank where no work is listed. Use Gantt for calendar dates and dependencies.",
+    "polish": "Read down Now to identify the first actions and across each row for the proposed order. Compare shorter wording at publication width. Keep the condition that makes each activity useful.",
+    "preserve": "Keep workstream IDs, the assigned horizons and blank cells. A proposal does not establish a delivery date or a dependency."
+  },
+  "strategy-comparison": {
+    "composition": "Lead with the change that matters to the reader. Pair one current practice with its proposal under the same topic ID. Keep the actor and scope clear on each side.",
+    "polish": "At publication width read each row across, then scan down the proposed changes. Compare shorter captions if a tall row hides the next topic. Follow the arrows to check that every proposal answers the practice beside it.",
+    "preserve": "Keep row IDs and the direction from current to proposed. Preserve conditions, exceptions and uncertainty. Check the proposal against the evidence before describing a benefit."
+  },
+  "strategy-swot": {
+    "composition": "Read the internal and external rows against the helpful and harmful columns. Put the weakness and opportunity relevant to the decision first within their respective panels.",
+    "polish": "Shorten the longest findings when one caption widens all the panels. Check the axis labels and the first finding in each panel at the intended width.",
+    "preserve": "Keep the internal or external classification and the helpful or harmful classification of each finding, even when comparing evidence across panels."
+  },
+  "strategy-five-forces": {
+    "composition": "Use rivalry as the centre and trace the four pressures inwards. Give each force a concrete finding that identifies its source of pressure.",
+    "polish": "Try shorter evidence captions across the radial layout and check at publication width that each inward arrow and its originating panel still read together.",
+    "preserve": "Keep each finding with its named force and keep the four radial connectors directed towards rivalry."
+  },
+  "strategy-pestle": {
+    "composition": "Locate the external category that matters to the decision, then place its most relevant finding first within that panel. Keep the other categories available for scanning.",
+    "polish": "Try putting the evidence that answers the brief first within its panel. Recheck a second category at the same width. A longer rewritten caption can expand all six panels and shrink the type.",
+    "preserve": "Keep political, economic, social, technological, legal and environmental evidence in their assigned categories."
+  },
+  "strategy-ansoff": {
+    "composition": "Locate each option using both an existing or new product column and an existing or new market row. Check which one changes just the market and which changes both dimensions.",
+    "polish": "Try shorter action phrases and keep the product or audience qualifiers the reader needs to interpret the options. Verify that the left and top axis labels still read easily at the publication width.",
+    "preserve": "Keep the existing or new status of each product and market independent. Keep each option's actual action and audience."
+  },
+  "strategy-bcg": {
+    "composition": "Choose a key order that serves the decision, such as descending share for market position or descending growth for momentum. For each shortlisted product, trace its key number to the point and read both values.",
+    "polish": "Check small point numbers, ticks and key values at publication width. Confirm higher relative share reads leftwards and higher growth upwards.",
+    "preserve": "Keep each product's share and growth values, their plotted positions, the parity and growth boundaries, and the match between each point and its numbered key entry."
+  },
+  "archimate": {
+    "composition": "Pick the named view for the audience. Trace actor through role and process to service for delivery, or line up an artifact and its application for maintenance. Follow a shared process or service into the other view where useful.",
+    "polish": "Inspect assignment dots at their sources and realization triangles at their targets. Keep the full name of a role the reader must identify. Try reordering the view before abbreviating names, then recheck captions and symbol ink.",
+    "preserve": "Keep element identities, relationship types and directions, and the two endpoints of every shown relationship in its view."
+  }
+}

@@ -1,0 +1,10 @@
+diagram 1 chart
+// Purpose: Read the terminal outcomes in a fictional Shop checkout fixture.
+// Audience: Someone reviewing the example checkout test data.
+// Question: Which outcome accounts for the largest share of attempts?
+// Question: What percentage of attempts ended with a declined payment?
+chart outcomes pie Example checkout outcomes
+unit attempts
+datum confirmed 72 Confirmed
+datum declined 18 Declined
+datum abandoned 10 Abandoned

@@ -1,0 +1,9 @@
+* Both arms stage the integer result in r4 for the shared exit copy.
+igtbr greater,r1,r2
+load r4,0
+br seam
+greater:
+icopy r4,r1
+seam:
+icopy r0,r4
+ret

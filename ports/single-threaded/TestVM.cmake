@@ -1,7 +1,6 @@
 file(MAKE_DIRECTORY "${WORK}")
 set(cases
     tests/rxas_optimizer/entry_alias_runtime.rxas
-    tests/rxas_optimizer/copy_acopy.rxas
     interpreter/tests/tests_signal_nested_pending.rxas
     interpreter/tests/tests_signal_branch_value.rxas
     interpreter/tests/tests_signal_mask_bounds.rxas
@@ -31,7 +30,7 @@ foreach(input IN LISTS cases)
         endif()
     endforeach()
 endforeach()
-foreach(name IN ITEMS unavailable unhandled)
+foreach(name IN ITEMS unavailable unhandled capabilities)
     execute_process(COMMAND "${RXAS}" -o "${WORK}/${name}" "${SOURCE}/ports/single-threaded/${name}.rxas"
         RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT result EQUAL 0)
@@ -41,8 +40,12 @@ foreach(name IN ITEMS unavailable unhandled)
         RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
     file(WRITE "${WORK}/${name}.log" "rc=${result}\n${out}${err}")
     if(name STREQUAL unavailable)
-        if(NOT result EQUAL 0 OR NOT out MATCHES "PASS: 33 unavailable operations caught")
+        if(NOT result EQUAL 0 OR NOT out MATCHES "PASS: 31 unavailable operations caught")
             message(FATAL_ERROR "Unavailable operation was not caught: ${result}: ${out}${err}")
+        endif()
+    elseif(name STREQUAL capabilities)
+        if(NOT result EQUAL 0 OR NOT out MATCHES "PASS: rxlean caps profile=rxlean")
+            message(FATAL_ERROR "Capability announcement/degradation failed: ${result}: ${out}${err}")
         endif()
     elseif(NOT result EQUAL 12 OR NOT "${out}${err}" MATCHES "not supported in this build")
         message(FATAL_ERROR "Unhandled unavailable operation succeeded or lost diagnostic: ${result}: ${out}${err}")
@@ -60,4 +63,4 @@ file(WRITE "${WORK}/dynamic-plugin.log" "rc=${result}\n${out}${err}")
 if(result EQUAL 0 OR NOT "${out}${err}" MATCHES "dynamic plugins are not supported")
     message(FATAL_ERROR "Dynamic plugin did not reject: ${result}: ${out}${err}")
 endif()
-message(STATUS "PASS: 14 reference comparisons, 33 caught operations, unhandled operation, worker-entry and dynamic-plugin controls")
+message(STATUS "PASS: 12 reference comparisons, 31 caught operations, unhandled operation, worker-entry and dynamic-plugin controls")

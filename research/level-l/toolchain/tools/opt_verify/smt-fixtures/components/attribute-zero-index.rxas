@@ -1,0 +1,4 @@
+* Index zero is invalid for every object, including one with existing children.
+load r4,0
+attrgeti r3,r4,r1
+ret

@@ -1,0 +1,92 @@
+/* Behavioral Verification for Step 6: End-to-End Scenarios & Scripted HQ UI.
+ *  - Full scripted `ui_tui` headquarters playthrough on *The Three Claims*:
+ *    drafts opening squadron + courier proposal, approves it, advances day +24h,
+ *    switches HQ views without leaking fog-of-war yields, toggles seat handover,
+ *    and exits cleanly.
+ *  - End-to-end `--headless` + `--replay` CLI flow across contrasting military
+ *    protocols on *The First Prospect* and *The Three Claims*.
+ */
+options levelg
+import rxfnsb
+import ui_contract
+import ui_tui
+import sc_scenario
+import sc_store
+import sc_llm_adapter
+import sc_platform
+import sc_ui_ansi
+
+check: procedure = .int
+  arg ok = .int, label = .string
+  if ok = 1 then return 0
+  say "FAIL:" label
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  db_path = .string
+  failures = .int
+  camp = .sc_loaded_campaign
+  store = .sc_campaign_store
+  plat = .sc_campaign_platform
+  cmds = .string[]
+  session = .uisession
+  driver = .tuidriver
+  rc = .int
+  transcript = .string
+  cli_args = .string[]
+  rep_args = .string[]
+
+  base_dir = "."
+  if argv[0] >= 1 then base_dir = argv[1]
+  db_path = "sc_test_e2e_cli.sqlite"
+  call erasefile(db_path)
+  failures = 0
+
+  /* 1. Interactive Headquarters UI flow via scripted `ui_tui` host */
+  camp = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir)
+  store = .sc_campaign_store(":memory:")
+  plat = .sc_campaign_platform(camp, store, .sc_llm_config("heuristic", "mock"), "human", "ai")
+
+  /* Script: 'c' (consult/draft) -> 'a' (approve orders) -> 'd' (advance 4 ticks/1 day) -> 's' (switch to hq-2) -> 't' (handover hq-2 to human) -> 'n' (step 1 tick) -> 'q' (quit) */
+  cmds[1] = "c"
+  cmds[2] = "a"
+  cmds[3] = "d"
+  cmds[4] = "s"
+  cmds[5] = "t"
+  cmds[6] = "n"
+  cmds[7] = "q"
+
+  session = make_campaign_ui_session("tui-three-claims", ui_tui..capabilities(), plat, "hq-1")
+  driver = .ui_tui..tuidriver.scripted(cmds)
+  rc = driver.run(session)
+  transcript = driver.transcript()
+  call store.close()
+
+  failures = failures + check(rc = 0, "scripted HQ TUI exited cleanly (rc=" || rc || ")")
+  failures = failures + check(pos("Tick 5 (Day 1, +6h)", transcript) > 0, "TUI stepped 1 day + 1 tick = 5 ticks")
+  failures = failures + check(pos("Orders admitted for hq-1", transcript) > 0, "TUI approved and admitted HQ-1 order proposal")
+  failures = failures + check(pos("League Headquarters (hq-2)", transcript) > 0, "TUI switched side view to League HQ-2")
+  failures = failures + check(pos("Unsurveyed lead", transcript) > 0 & pos("Yield=3", transcript) = 0, "TUI preserves fog of war on unsurveyed frontier deposits")
+
+  /* 2. End-to-end CLI `--headless` campaign save + `--replay` verification with custom per-side protocols */
+  cli_args[1] = "--base-dir"; cli_args[2] = base_dir
+  cli_args[3] = "--scenario"; cli_args[4] = base_dir || "/scenarios/first-prospect.rxs"
+  cli_args[5] = "--side1-protocol"; cli_args[6] = base_dir || "/protocols/centralized-control.rxs"
+  cli_args[7] = "--side2-protocol"; cli_args[8] = base_dir || "/protocols/mission-command.rxs"
+  cli_args[9] = "--db"; cli_args[10] = db_path
+  cli_args[11] = "--headless"
+  cli_args[12] = "--ticks"; cli_args[13] = "12"
+
+  rc = run_space_campaign_cli(cli_args)
+  failures = failures + check(rc = 0, "CLI --headless run with swapped side protocols succeeded")
+
+  rep_args[1] = "--replay"
+  rep_args[2] = db_path
+  rc = run_space_campaign_cli(rep_args)
+  failures = failures + check(rc = 0, "CLI --replay verified saved SQLite campaign")
+  call erasefile(db_path)
+
+  if failures = 0 then say "PASS: end-to-end scenarios, scripted HQ TUI, and CLI headless/replay checks"
+  return failures <> 0

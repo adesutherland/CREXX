@@ -28,9 +28,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include "rxasgrmr.h"
 #include "rxas.h"
+#include "rxasassm.h"
+#include "rxfloatformat.h"
 
 
 /* Assembler_Token Factory */
@@ -77,7 +77,7 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
     token->line = context->line;
     token->column = context->top - context->linestart + 1;
     token->token_source = context->top;
-    token->optimised = 0;
+    token->synthetic = 0;
 
     /* Now we work out the useful token value */
     char *buffer;
@@ -100,18 +100,29 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
         case FLOAT:
             memcpy(token->token_value.string, token->token_source, token->length);
             token->token_value.string[token->length] = 0;
-            token->token_value.real = atof((char*)token->token_value.string); // NOLINT
+            {
+                int special = rx_double_from_special_literal(token->token_source, token->length,
+                                                             &token->token_value.real);
+                if (special < 0) {
+                    rxaserat(context, token, "NaN literal bits must encode a binary64 NaN");
+                    token->token_value.real = NAN;
+                }
+                else if (!special)
+                    token->token_value.real = atof((char*)token->token_value.string); // NOLINT
+            }
             break;
         case LABEL:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length-1] = 0; /* Remove the ":" */
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
-            break;
         case ID:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length] = 0;
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
+        case FUNC: {
+            /* Drop ':' or '()' and fold ASCII without passing signed UTF-8
+             * bytes to ctype or changing names in the host's locale. */
+            size_t length = token->length - (type == FUNC ? 2 : type == LABEL ? 1 : 0);
+            memcpy(token->token_value.string, token->token_source, length);
+            token->token_value.string[length] = 0;
+            for (c = (char*)token->token_value.string; *c; ++c)
+                *c = (char)rxas_ascii_lower(*c);
             break;
+        }
         case RREG:
         case GREG:
         case AREG:
@@ -122,16 +133,12 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
             token->token_value.integer = atoi(buffer); // NOLINT
             free(buffer);
             /* Subtype = type of register */
-            token->token_subtype = tolower(token->token_source[0]);
-            break;
-        case FUNC:
-            memcpy(token->token_value.string, token->token_source, token->length);
-            token->token_value.string[token->length-2] = 0; /* Remove the "()" */
-            for (c = (char*)token->token_value.string; *c; ++c) *c = (char) tolower(*c);
+            token->token_subtype = rxas_ascii_lower(token->token_source[0]);
             break;
         case CHAR:
-            /* TODO escape chars */
-            token->token_value.character = token->token_source[1];
+            token->token_value.character = 0;
+            (void)rxas_decode_char_literal(context, token,
+                                           &token->token_value.character);
             break;
         case STRING:
             /* Remove the "s */
@@ -155,33 +162,13 @@ Assembler_Token* rxast_f(Assembler_Context* context, int type) {
     return token;
 }
 
-/* Create an optimised ID token which is not in the source input
- * If from_token if specified the source position (e.g. line number) is taken
- * from the from_token position, otherwise the position is set to zero.
- * Returns a new token with value as the new_id */
-Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_token, char* new_id) {
-    int extra_for_value;
-
-    /* Create New Assembler_Token */
-    extra_for_value =
-            (int) strlen(new_id) - (int) sizeof(((Assembler_Token *) 0)->token_value) + 1;
-    if (extra_for_value < 0) extra_for_value = 0;
-
-    Assembler_Token *token = malloc(sizeof(Assembler_Token) + extra_for_value);
-    token->token_type = ID;
-
-    /* Link it up */
-    if (context->token_tail) {
-        token->token_next = 0;
-        token->token_prev = context->token_tail;
-        context->token_tail->token_next = token;
-        context->token_tail = token;
-    } else {
-        context->token_head = token;
-        context->token_tail = token;
-        token->token_next = 0;
-        token->token_prev = 0;
-    }
+Assembler_Token* rxas_tint(Assembler_Context* context, Assembler_Token *from_token, rxinteger value) {
+    Assembler_Token *token = malloc(sizeof(Assembler_Token));
+    token->token_type = INT;
+    /* Keep synthesized tokens off the physical scanner chain used by rxas_emit_span. */
+    token->token_prev = 0;
+    token->token_next = context->synth_token_head;
+    context->synth_token_head = token;
     token->token_number = ++(context->token_counter);
     token->token_subtype = 0;
     if (from_token) {
@@ -189,18 +176,46 @@ Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_toke
         token->line = from_token->line;
         token->column = from_token->column;
         token->token_source = from_token->token_source;
-    }
-    else {
+    } else {
         token->length = 0;
         token->line = 0;
         token->column = 0;
         token->token_source = 0;
     }
-    token->optimised = 1;
+    token->synthetic = 1;
+    token->token_value.integer = value;
+    return token;
+}
 
-    /* New value */
-    strcpy((char*)token->token_value.string, new_id);
+Assembler_Token* rxas_tstr(Assembler_Context* context, Assembler_Token *from_token, const char *str) {
+    int extra_for_value;
+    Assembler_Token *token;
 
+    if (!str) str = "";
+    extra_for_value =
+            (int) strlen(str) - (int) sizeof(((Assembler_Token *) 0)->token_value) + 1;
+    if (extra_for_value < 0) extra_for_value = 0;
+    token = malloc(sizeof(Assembler_Token) + (size_t)extra_for_value);
+    token->token_type = STRING;
+    /* Keep synthesized tokens off the physical scanner chain used by rxas_emit_span. */
+    token->token_prev = 0;
+    token->token_next = context->synth_token_head;
+    context->synth_token_head = token;
+    token->token_number = ++(context->token_counter);
+    token->token_subtype = 0;
+    if (from_token) {
+        token->length = from_token->length;
+        token->line = from_token->line;
+        token->column = from_token->column;
+        token->token_source = from_token->token_source;
+    } else {
+        token->length = 0;
+        token->line = 0;
+        token->column = 0;
+        token->token_source = 0;
+    }
+    token->synthetic = 1;
+    strcpy((char *)token->token_value.string, str);
     return token;
 }
 
@@ -247,4 +262,31 @@ void rxasf_t(Assembler_Context* context) {
         free(t);
         t = n;
     }
+    context->token_head = 0;
+    context->token_tail = 0;
+    t = context->synth_token_head;
+    while (t) {
+        n = t->token_next;
+        free(t);
+        t = n;
+    }
+    context->synth_token_head = 0;
+}
+
+/* Names for the scanner debug trace. */
+const char *rxas_tpn(int type) {
+#define TOKEN(name) [name] = #name
+    static const char *const names[] = {
+        TOKEN(ERROR), TOKEN(ANYTHING), TOKEN(EOS), TOKEN(NEWLINE),
+        TOKEN(KW_JTABLE), TOKEN(KW_JCASE), TOKEN(KW_LINE), TOKEN(KW_TASK),
+        TOKEN(KW_GLOBALS), TOKEN(EQUAL), TOKEN(INT), TOKEN(GREG),
+        TOKEN(KW_EXPOSE), TOKEN(ID), TOKEN(AREG), TOKEN(RREG),
+        TOKEN(KW_META), TOKEN(STRING), TOKEN(FUNC), TOKEN(HEX),
+        TOKEN(KW_CLASS), TOKEN(KW_ATTR), TOKEN(KW_INTERFACE), TOKEN(KW_IMPLEMENTS),
+        TOKEN(KW_MEMBER), TOKEN(KW_CONST), TOKEN(COMMA), TOKEN(KW_LOCALS),
+        TOKEN(LABEL), TOKEN(KW_SRCSTEP), TOKEN(KW_TRACEEVENT), TOKEN(FLOAT),
+        TOKEN(CHAR), TOKEN(DECIMAL)
+    };
+#undef TOKEN
+    return type > 0 && (size_t)type < sizeof(names) / sizeof(*names) ? names[type] : "?";
 }

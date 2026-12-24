@@ -1,0 +1,8 @@
+options levelg
+namespace inlineprovider expose bump quotient
+bump: procedure = .int
+  arg value = .int
+  return value + 1
+quotient: procedure = .string
+  arg divisor = .decimal
+  return (1d / divisor) as .string

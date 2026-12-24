@@ -1,0 +1,16 @@
+/* Synthetic PoC-1 Fixture (d): Implicit inc0/dec1 normalization + multi-ret single-exit seam */
+.globals=0
+
+step_adjust() .locals=2 .expose=poc.step_adjust
+   .meta "poc.step_adjust"="b" ".int" step_adjust() "mode=.int,base=.int"
+   numsci 18,1,1
+   icopy r0,a2
+   inc0
+   ieq r1,a1,0
+   brf second_path,r1
+   ret r0
+second_path:
+   icopy r1,r0
+   dec1
+   dec1
+   ret r1

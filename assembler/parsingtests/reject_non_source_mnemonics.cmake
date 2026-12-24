@@ -31,6 +31,11 @@ function(expect_rxas_reject CASE_NAME LINE EXPECTED_DIAGNOSTIC)
                 "Output:\n${_full_out}")
     endif()
 
+    if(ASSEMBLER STREQUAL "rxas")
+        # The physical Rexx assembler diagnoses the rejected mnemonic/signature pair.
+        string(REGEX MATCH "^[a-z0-9_]+" mnemonic "${LINE}")
+        set(EXPECTED_DIAGNOSTIC "unknown instruction/operand signature: ${mnemonic}/")
+    endif()
     if(NOT _full_out MATCHES "${EXPECTED_DIAGNOSTIC}")
         message(FATAL_ERROR
                 "Expected ${EXPECTED_DIAGNOSTIC} diagnostic for ${LINE}.\n"

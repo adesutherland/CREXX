@@ -1,0 +1,3 @@
+* Fault: an object with exactly one attribute has no second child.
+attrgeti r0,2,r1
+ret

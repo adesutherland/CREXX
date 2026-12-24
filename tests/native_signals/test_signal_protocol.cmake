@@ -1,0 +1,15 @@
+foreach(mode slow early_exit premature wrong_marker wrong_exit trailing_error)
+    execute_process(COMMAND "${TESTER}" QUIT "QUIT Signal received" 1 "${FIXTURE}" "${mode}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE log ERROR_VARIABLE log)
+    if(mode STREQUAL slow)
+        set(expected 0)
+    else()
+        set(expected 1)
+    endif()
+    string(REGEX MATCHALL "Set signals" starts "${log}")
+    list(LENGTH starts count)
+    if(NOT result STREQUAL expected OR NOT count EQUAL 1 OR
+       (mode STREQUAL wrong_exit AND NOT log MATCHES "exit=47"))
+        message(FATAL_ERROR "${mode}: got ${result}, expected ${expected} once\n${log}")
+    endif()
+endforeach()

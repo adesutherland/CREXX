@@ -1,0 +1,24 @@
+diagram 1
+
+// A snapshot of the Service while it serves account summaries.
+theme daylight #F8FAFC #EEF3F7 #8EA2B2 #38536A #152D40
+paint daylight gateway #EAF3FD #527A9A
+paint daylight cache #EEF0FC #6876A1
+paint daylight compute #FFFFFF #638197
+paint daylight storage #D6F1E9 #20796B
+routing rounded adaptive
+
+// Object labels contain an instance heading and one to three slots, separated by |.
+node api object gateway api : Gateway | route = /accounts | healthy = true
+node cache object cache cache : Cache | ttl = 300 | prefix = account
+node worker object compute worker : Worker | queue = summary | concurrency = 8
+node db object storage db : Database | schema = accounts | replica = ready
+
+edge api-cache api east-upper cache west
+edge api-worker api east-lower worker west
+edge cache-db cache east db west-upper
+edge worker-db worker east db west-lower
+head api-cache none
+head api-worker none
+head cache-db none
+head worker-db none

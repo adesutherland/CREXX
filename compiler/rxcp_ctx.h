@@ -49,6 +49,7 @@
 
 /* Compiler Context Object */
 struct Context {
+    const struct RxcpFrontend *frontend; /* Explicit parser/mapper services. */
     struct pending_import_contracts *pending_import_contracts; /* Active binary metadata forward declarations. */
     struct Context *master_context; /* This points to the context of the file being compiled (rather than imported files* */
     int debug_mode;
@@ -66,6 +67,7 @@ struct Context {
     size_t executable_import_root_index;
     importable_file **importable_file_list;
     int import_discovery_error; /* errno of incomplete enumeration, never a usable list */
+    unsigned char core_parse_metadata_loaded; /* Per-request immutable native declarations. */
     FILE *file_pointer;
     FILE *traceFile;
     char *buff_start;
@@ -108,6 +110,9 @@ struct Context {
     char processedOptions;
     char source_has_options;
     char source_has_srcmap;
+    char levelc_strict_classic; /* Leading OPTIONS STRICTC: runtime Classic transfer errors. */
+    char levelc_routine_mode; /* Emit a typed, exposed Classic routine instead of main. */
+    char levelc_lowered; /* The canonical tree originated as Classic Level C. */
     RexxLevel level;
     RexxLevel cli_level_override;
     RexxLevel cli_default_level;
@@ -150,6 +155,7 @@ struct Context {
     /* Extra buffers to be freed with the context */
     char** extra_buffers;
     size_t extra_buffers_count;
+    size_t *extra_buffer_lengths;
 
     /* CLI-injected imports for the primary source file */
     char** cli_import_names;
@@ -292,6 +298,7 @@ ASTNode *rxcp_levelc_add_error2(ASTNode *node,
                                 const char *insert_value2);
 int rxcp_levelc_run_fallback_diagnostics(Context *context);
 int rxcp_levelc_validate_control_diagnostics(Context *context);
+int rxcp_levelc_validate_recovered_syntax(Context *context);
 int opt_scan(Context* s);
 int opt_pars(Context *context);
 int rxcp_scan_source_header(const char *location, const char *file_name, RexxLevel cli_default_level,
@@ -393,6 +400,7 @@ void freimpfc(imported_func *func);
 /* Get the list of importable files as a null terminated malloced array */
 importable_file **rxfl_lst(Context *context);
 const char *rxcp_importable_source_namespace(Context *context, importable_file *file);
+int rxcp_importable_module_may_exist(Context *context, const char *namespace_name);
 
 /* Internal project-driver dependency snapshot: zero means written/current. */
 int rxcp_project_dependencies(Context *context, const char *path, int check);

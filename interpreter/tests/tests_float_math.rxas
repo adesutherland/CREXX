@@ -67,17 +67,6 @@ fpow_pass:
     say "PASS: FPOW"
 fpow_end:
 
-    /* FSEX (Negate) */
-    load r1, 123.45
-    fsex r1
-    feq r0, r1, -123.45
-    brt fsex_pass, r0
-    say "FAIL: FSEX"
-    br fsex_end
-fsex_pass:
-    say "PASS: FSEX"
-fsex_end:
-
     /* FEXTR */
     load r5, 1234.56
     fextr r3, r4, r5

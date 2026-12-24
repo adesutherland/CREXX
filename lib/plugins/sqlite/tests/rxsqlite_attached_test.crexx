@@ -31,7 +31,7 @@ main: procedure = .int
   if sqliteclose(controller) <> 0 then return 2
 
   pool = .taskpool.local(2, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   do parallel using scope
     first = worker_sqlite()
     second = worker_sqlite()

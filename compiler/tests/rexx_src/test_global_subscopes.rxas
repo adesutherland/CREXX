@@ -43,7 +43,7 @@ l62ifend:
    load r3,0
    call r2,test_array(),r3
    setattrs g0,10
-   linkattr1 r3,g0,1
+   attrlink r3,g0,1
    seq r4,r3,"changed"
    unlink r3
    brf l77iffalse,r4
@@ -51,7 +51,7 @@ l62ifend:
    br l77ifend
 l77iffalse:
    setattrs g0,10
-   linkattr1 r5,g0,1
+   attrlink r5,g0,1
    concat r6,"test_array FAIL: arr[1]=",r5
    unlink r5
    say r6
@@ -79,7 +79,7 @@ l103iffalse:
    say r3
 l103ifend:
    setattrs g0,10
-   linkattr1 r6,g0,5
+   attrlink r6,g0,5
    seq r3,r6,"changed again"
    unlink r6
    brf l115iffalse,r3
@@ -87,7 +87,7 @@ l103ifend:
    br l115ifend
 l115iffalse:
    setattrs g0,10
-   linkattr1 r7,g0,5
+   attrlink r7,g0,5
    concat r8,"test_shadowing (array index) FAIL: arr[5]=",r7
    unlink r7
    say r8
@@ -133,7 +133,7 @@ test_array() .locals=2
    setnumcas 1
    setnumstd 1
    setattrs g0,10
-   linkattr1 r0,g0,1
+   attrlink r0,g0,1
    load r1,"changed"
    scopy r0,r1
    unlink r0
@@ -158,7 +158,7 @@ test_shadowing() .locals=2
    setnumstd 1
    .meta "test_global_subscopes.test_shadowing.x"="b" ".int" "5"
    setattrs g0,10
-   linkattr1 r0,g0,5
+   attrlink r0,g0,5
    load r1,"changed again"
    scopy r0,r1
    unlink r0

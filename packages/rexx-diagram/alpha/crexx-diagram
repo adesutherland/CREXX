@@ -1,0 +1,232 @@
+#!/bin/sh
+# cREXX License (MIT). Launcher for the relocatable macOS shared-graph alpha.
+set -eu
+PATH=/usr/bin:/bin
+export PATH
+
+usage() {
+    cat <<'EOF'
+Usage
+  crexx-diagram check SOURCE
+  crexx-diagram draw SOURCE NEW_DIRECTORY
+  crexx-diagram guide KIND|labels
+  crexx-diagram guide suite [CASE]
+  crexx-diagram model FILE [--projection]
+  crexx-diagram proof FILE impact|reachability|dominance|coverage [OPTIONS]
+  crexx-diagram proof FILE strategy
+  crexx-diagram inspect DRAWING [--edge ID | --mark ID]
+  crexx-diagram export DRAWING NEW_FILE [--format png] [--width PIXELS]
+
+SOURCE is a diagram 2 graph, screen-flow, wireframe, requirement-trace,
+coverage-matrix or strategy (template matrix, comparison, roadmap or
+outside-in). Use guide strategy to find template help,
+guide suite for case selection and proof --help for graph questions.
+Use a drawing directory for export.
+Inspection accepts a drawing directory or its diagram.json and reports the
+rendered endpoints, captions and route measurements in points.
+PNG width is a positive integer in pixels and defaults to 640.
+EOF
+}
+
+fail() {
+    printf 'crexx-diagram: %s\n' "$*" >&2
+    exit 1
+}
+
+usage_error() {
+    usage >&2
+    exit 2
+}
+
+if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && { [ "$1" = --help ] || [ "$1" = help ]; }; } ||
+    { [ "$#" -eq 2 ] && [ "$1" != proof ] && [ "$2" = --help ]; }; then
+    usage
+    exit 0
+fi
+
+launcher_dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd -P)
+bundle=$(CDPATH='' cd -P -- "$launcher_dir/.." && pwd -P)
+forged="$bundle/libexec/crexx-diagram-forged"
+renderer="$bundle/libexec/rsvg-convert"
+export GVBINDIR="$bundle/lib/graphviz"
+export FONTCONFIG_FILE="$bundle/share/crexx-diagram/fonts.conf"
+
+guide_suite() {
+    [ "$#" -le 1 ] || usage_error
+    if [ "$#" -eq 1 ]; then
+        case "$1" in
+            --help) shift ;;
+            ''|*[!abcdefghijklmnopqrstuvwxyz]*) fail "unknown strategy case: $1. Run crexx-diagram guide suite for cases." ;;
+        esac
+    fi
+    suite="$bundle/share/crexx-diagram/strategy-suite.md"
+    [ -r "$suite" ] || fail "missing strategy suite guide: $suite"
+    # The development CLI reads the same overview and level-two case headings.
+    awk -v topic="${1-}" '
+        BEGIN { selected = (topic == "") }
+        /^## [a-z]+$/ { selected = (substr($0, 4) == topic) }
+        selected { section = section $0 "\n" }
+        END {
+            if (section == "") exit 1
+            sub(/\n+$/, "", section)
+            print section
+        }
+    ' "$suite" || fail "unknown strategy case: ${1-}. Run crexx-diagram guide suite for cases."
+}
+
+absolute_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$PWD" "$1" ;;
+    esac
+}
+
+require_new_path() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        fail "output already exists: $1"
+    fi
+}
+
+clean_stage() {
+    if [ -n "$publication_lock" ]; then
+        rmdir -- "$publication_lock"
+    fi
+    for item in diagram.svg diagram.json diagram.projection.json diagram.png; do
+        if [ -f "$stage/$item" ]; then
+            rm -- "$stage/$item"
+        fi
+    done
+    if [ -d "$stage" ]; then
+        rmdir -- "$stage"
+    fi
+}
+
+stage_next_to() {
+    require_new_path "$1"
+    parent=$(dirname -- "$1")
+    stage=$(mktemp -d "$parent/.crexx-diagram.XXXXXXXX")
+    publication_lock=
+    trap clean_stage EXIT
+    trap 'exit 1' HUP INT TERM
+}
+
+publish() {
+    payload=$1
+    destination=$2
+    lock="$parent/.crexx-diagram-publish.${destination##*/}"
+    # BSD mv treats an existing directory as a parent. Serialize the final
+    # existence check and rename for commands targeting the same pathname.
+    if mkdir -m 700 -- "$lock" 2>/dev/null; then
+        publication_lock=$lock
+    elif [ -e "$lock" ] || [ -L "$lock" ]; then
+        fail "output is reserved for publication: $destination"
+    else
+        fail "could not reserve output: $destination"
+    fi
+    require_new_path "$destination"
+    mv -hn -- "$payload" "$destination"
+    [ ! -e "$payload" ] || fail "output already exists: $destination"
+}
+
+command=$1
+shift
+case "$command" in
+    proof)
+        [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
+        if [ "$1" = --help ]; then
+            [ "$#" -eq 1 ] || usage_error
+            exec "$forged" proof --help
+        fi
+        [ "$#" -ge 2 ] || usage_error
+        source=$(absolute_path "$1")
+        shift
+        exec "$forged" proof "$source" "$@"
+        ;;
+    guide)
+        if [ "${1-}" = suite ]; then
+            shift
+            guide_suite "$@"
+            exit 0
+        fi
+        [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
+        if [ "$1" != labels ]; then
+            "$forged" guide "$1"
+            printf '\n'
+        fi
+        cat "$bundle/share/crexx-diagram/labels.md"
+        ;;
+    model)
+        [ "$#" -ge 1 ] && [ -n "$1" ] || usage_error
+        source=$(absolute_path "$1")
+        shift
+        [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --projection ]; } || usage_error
+        exec "$forged" model "$source" "$@"
+        ;;
+    check)
+        [ "$#" -eq 1 ] && [ -n "$1" ] || usage_error
+        exec "$forged" check "$(absolute_path "$1")"
+        ;;
+    draw)
+        [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
+        source=$(absolute_path "$1")
+        output=$(absolute_path "$2")
+        while [ "$output" != / ] && [ "${output%/}" != "$output" ]; do
+            output=${output%/}
+        done
+        stage_next_to "$output"
+        "$forged" draw "$source" "$stage/diagram"
+        for item in diagram.svg diagram.json diagram.projection.json; do
+            [ -s "$stage/$item" ] || fail "drawing did not produce $item"
+        done
+        publish "$stage" "$output"
+        printf 'Drawing written to %s\n' "$output"
+        ;;
+    inspect)
+        [ "$#" -gt 0 ] && [ -n "$1" ] || usage_error
+        drawing=$(absolute_path "$1")
+        if [ -d "$drawing" ]; then
+            drawing="$drawing/diagram.json"
+        fi
+        if [ "$#" -eq 1 ]; then
+            exec "$forged" inspect "$drawing"
+        fi
+        [ "$#" -eq 3 ] && { [ "$2" = --edge ] || [ "$2" = --mark ]; } && [ -n "$3" ] || usage_error
+        exec "$forged" inspect "$drawing" "$2" "$3"
+        ;;
+    export)
+        [ "$#" -ge 2 ] && [ -n "$1" ] && [ -n "$2" ] || usage_error
+        drawing=$(absolute_path "$1")
+        output=$(absolute_path "$2")
+        width=640
+        shift 2
+        while [ "$#" -gt 0 ]; do
+            [ "$#" -ge 2 ] || usage_error
+            case "$1" in
+                --format) [ "$2" = png ] || fail "the alpha exports PNG" ;;
+                --width)
+                    width=${2#+}
+                    case "$width" in
+                        ''|*[!0123456789]*) fail "PNG width must be a positive integer in pixels" ;;
+                    esac
+                    width=${width#"${width%%[!0]*}"}
+                    [ -n "$width" ] || fail "PNG width must be a positive integer in pixels"
+                    ;;
+                *) usage_error ;;
+            esac
+            shift 2
+        done
+        [ -s "$drawing/diagram.svg" ] || fail "missing drawing SVG: $drawing/diagram.svg"
+        case "$output" in
+            *.png) ;;
+            *) fail "PNG output needs a .png suffix" ;;
+        esac
+        stage_next_to "$output"
+        "$renderer" --format=png --width="${width}px" --output="$stage/diagram.png" < "$drawing/diagram.svg"
+        [ -s "$stage/diagram.png" ] || fail "the PNG renderer produced no output"
+        publish "$stage/diagram.png" "$output"
+        printf '%s px PNG written to %s\n' "$width" "$output"
+        ;;
+    *)
+        usage_error
+        ;;
+esac

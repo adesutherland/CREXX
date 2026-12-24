@@ -23,9 +23,12 @@
  */
 
 options levelb comments_dash numeric_classic
-namespace rexxclassicdatatype expose rexxclassic_datatype_classify rexxclassic_datatype_test rexxclassic_datatype_normalize_number rexxclassic_datatype_normalize_whole rexxclassic_datatype_binary rexxclassic_datatype_hex rexxclassic_datatype_symbol_kind
+namespace rexxclassicdatatype expose rexxclassic_datatype_number_is_whole rexxclassic_datatype_expand_whole rexxclassic_datatype_classify rexxclassic_datatype_test rexxclassic_datatype_normalize_number rexxclassic_datatype_normalize_whole rexxclassic_datatype_normalize_radix rexxclassic_datatype_binary rexxclassic_datatype_hex rexxclassic_datatype_symbol_kind
+import rxfnsb
+import rexxclassicunicodeproperties
 import rexxclassicconfig
 import rexxvalue
+import rexxclassicencoding
 
 /** Return NUM or CHAR using the configured Classic numeric alphabet. */
 rexxclassic_datatype_classify: procedure = .string
@@ -40,7 +43,7 @@ rexxclassic_datatype_test: procedure = .boolean
   arg value = .RexxValue, option = .string, config = .RexxClassicConfig
   if option = "B" then return rexxclassic_datatype_binary(value,config)
   if option = "X" then return rexxclassic_datatype_hex(value,config)
-  if option = "S" then return rexxclassic_datatype_symbol_kind(value,config) = 1
+  if option = "S" then return rexxclassic_datatype_symbol_kind(value,config) <> 0
   if option = "N" then do
     state = 0
     normalized = rexxclassic_datatype_normalize_number(value,config,state)
@@ -69,13 +72,13 @@ rexxclassic_datatype_normalize_number: procedure = .string
     return _normalize_byte_number(value.asBinary(),config.byteDatatypeDigits(),config.exponentDigitLimit(),state)
   return _normalize_text_number(value.asString(),config.textDatatypeDigits(),config.exponentDigitLimit(),state)
 
-/** Normalize a strict CheckArgs WHOLE spelling to signed ASCII digits. */
+/** Normalize an exact CheckArgs WHOLE value to signed ASCII digits. */
 rexxclassic_datatype_normalize_whole: procedure = .string
   arg value = .RexxValue, config = .RexxClassicConfig, expose valid = .int
   state = 0
   normalized = rexxclassic_datatype_normalize_number(value,config,state)
-  valid = state = 1 & _normalized_integer_syntax(normalized)
-  if valid then return normalized
+  valid = 0
+  if state = 1 then return rexxclassic_datatype_expand_whole(normalized,valid,1)
   return ""
 
 /** Validate configured binary digits and blank grouping from the right. */
@@ -106,12 +109,59 @@ rexxclassic_datatype_hex: procedure = .boolean
   text_digits = config.textDatatypeDigits()
   return _grouped_text(text,2,0,text_blanks,text_digits)
 
+/** Normalize already validated BIN/HEX digits and configured blanks for consumers. */
+rexxclassic_datatype_normalize_radix: procedure = .string
+  arg value = .RexxValue, config = .RexxClassicConfig
+  text = .string
+  blanks = .string
+  digits = .string
+  if config.isByteProfile() then do
+    text = rexxclassic_latin1_to_text(value.asBinary())
+    blanks = rexxclassic_latin1_to_text(config.byteOtherBlanks())
+    digits = rexxclassic_latin1_to_text(config.byteDatatypeDigits())
+  end
+  else do
+    text = value.asString()
+    blanks = config.textOtherBlanks()
+    digits = config.textDatatypeDigits()
+  end
+  text_length = .int
+  codepoint = .int
+  assembler strlen text_length,text
+  normalized = ""
+  do index = 0 to text_length - 1
+    assembler strchar codepoint,text,index
+    if _text_blank(codepoint,blanks) then iterate
+    digit = _text_digit(codepoint,digits)
+    if digit >= 0 then codepoint = digit + 48
+    assembler appendchar normalized,codepoint
+  end
+  return normalized
+
 /** Return 0 invalid, 1 variable/non-numeric symbol, or 2 constant symbol. */
 rexxclassic_datatype_symbol_kind: procedure = .int
   arg value = .RexxValue, config = .RexxClassicConfig
   state = 0
   normalized = rexxclassic_datatype_normalize_number(value,config,state)
-  if state = 1 then return 2
+  if state = 1 then do
+    normalized_length = .int
+    original_length = .int
+    first = 0
+    first_character = .int
+    assembler strlen normalized_length,normalized
+    if config.isByteProfile() then do
+      bytes = value.asBinary()
+      assembler blen original_length,bytes
+      assembler getbyte first_character,bytes,first
+    end
+    else do
+      text = value.asString()
+      assembler strlen original_length,text
+      assembler strchar first_character,text,first
+    end
+    if original_length = normalized_length &,
+       ((first_character >= 48 & first_character <= 57) | first_character = 46) then return 2
+  end
   if config.isByteProfile() then return _byte_symbol_kind(value.asBinary(),config)
   return _text_symbol_kind(value.asString(),config)
 
@@ -149,11 +199,11 @@ _text_character_class: procedure = .boolean
   do index = 0 to text_length - 1
     assembler strchar codepoint,text,index
     is_digit = _text_digit(codepoint,digits) >= 0
-    is_lower = (codepoint >= 97 & codepoint <= 122) | _text_position(codepoint,lower) >= 0
-    is_upper = (codepoint >= 65 & codepoint <= 90) | _text_position(codepoint,upper) >= 0
-    if option = "A" then valid = is_digit | is_lower | is_upper
+    is_lower = rexxclassic_unicode_lowercase(codepoint) | _text_position(codepoint,lower) >= 0
+    is_upper = rexxclassic_unicode_uppercase(codepoint) | _text_position(codepoint,upper) >= 0
+    if option = "A" then valid = is_digit | rexxclassic_unicode_letter(codepoint) | is_lower | is_upper
     else if option = "L" then valid = is_lower
-    else if option = "M" then valid = is_lower | is_upper
+    else if option = "M" then valid = rexxclassic_unicode_letter(codepoint) | is_lower | is_upper
     else valid = is_upper
     if \valid then return 0
   end
@@ -428,22 +478,10 @@ _normalize_text_number: procedure = .string
   if state = 1 then return normalized
   return ""
 
-_normalized_integer_syntax: procedure = .boolean
+/** Validate a whole normalized number without expanding a potentially huge exponent. */
+rexxclassic_datatype_number_is_whole: procedure = .boolean
   arg normalized = .string
-  normalized_length = .int
-  codepoint = .int
-  assembler strlen normalized_length,normalized
-  if normalized_length = 0 then return 0
-  index = 0
-  assembler strchar codepoint,normalized,index
-  if codepoint = 43 | codepoint = 45 then index = index + 1
-  if index >= normalized_length then return 0
-  do while index < normalized_length
-    assembler strchar codepoint,normalized,index
-    if codepoint < 48 | codepoint > 57 then return 0
-    index = index + 1
-  end
-  return 1
+  return _normalized_whole(normalized)
 
 _normalized_whole: procedure = .boolean
   arg normalized = .string
@@ -523,7 +561,7 @@ _byte_symbol_kind: procedure = .int
   if first_general then return 1
   if first_digit then return 2
   if _byte_reserved_symbol(bytes) then return 1
-  return 0
+  return 2
 
 _text_symbol_kind: procedure = .int
   arg text = .string, config = .RexxClassicConfig
@@ -537,16 +575,14 @@ _text_symbol_kind: procedure = .int
   first = 0
   assembler strchar codepoint,text,first
   first_digit = _text_digit(codepoint,digits) >= 0
-  first_general = (codepoint >= 65 & codepoint <= 90) |,
-                  (codepoint >= 97 & codepoint <= 122) |,
+  first_general = rexxclassic_unicode_letter(codepoint) |,
                   _text_position(codepoint,lower) >= 0 | _text_position(codepoint,upper) >= 0 |,
                   codepoint = 33 | codepoint = 63 | codepoint = 95 |,
                   codepoint = 64 | codepoint = 35 | codepoint = 36
   if \first_digit & \first_general & codepoint <> 46 then return 0
   do index = 1 to text_length - 1
     assembler strchar codepoint,text,index
-    if (codepoint >= 65 & codepoint <= 90) |,
-       (codepoint >= 97 & codepoint <= 122) |,
+    if rexxclassic_unicode_letter(codepoint) |,
        _text_digit(codepoint,digits) >= 0 | _text_position(codepoint,lower) >= 0 |,
        _text_position(codepoint,upper) >= 0 | codepoint = 33 | codepoint = 63 |,
        codepoint = 95 | codepoint = 64 | codepoint = 35 | codepoint = 36 |,
@@ -559,7 +595,7 @@ _text_symbol_kind: procedure = .int
   assembler strupper normalized,text
   if normalized = ".MN" | normalized = ".RESULT" | normalized = ".RC" |,
      normalized = ".RS" | normalized = ".SIGL" then return 1
-  return 0
+  return 2
 
 _byte_reserved_symbol: procedure = .boolean
   arg bytes = .binary
@@ -635,3 +671,123 @@ _text_blank: procedure = .boolean
   configured_position = -1
   assembler poschar configured_position,blanks,codepoint
   return configured_position >= 0
+
+/* Expand normalized scientific/engineering decimal text and reject a fraction. */
+rexxclassic_datatype_expand_whole: procedure = .string
+  arg value = .string, expose valid = .int, signed_integer_limit = 0
+  text = value
+  negative = 0
+  exponent = 0
+  text_length = .int
+  start = 0
+  first_codepoint = .int
+  codepoint = .int
+  exponent_position = .int
+  exponent_start = .int
+  exponent_length = .int
+  mantissa_end = .int
+  before_length = .int
+  digit_length = .int
+  decimal_position = .int
+  integer_source_length = .int
+  fractional_start = .int
+  first_nonzero = .int
+  segment_length = .int
+  padding_count = .int
+  saw_point = 0
+  digits = ""
+  whole_text = ""
+  exponent_text = ""
+  segment = ""
+  zero_character = 48
+  point_character = 46
+  upper_e_character = 69
+  lower_e_character = 101
+  plus_character = 43
+  minus_character = 45
+
+  valid = 0
+  assembler strlen text_length,text
+  if text_length = 0 then return ""
+  assembler strchar first_codepoint,text,start
+  if first_codepoint = plus_character | first_codepoint = minus_character then do
+    negative = first_codepoint = minus_character
+    start = 1
+  end
+
+  exponent_position = -1
+  assembler poschar exponent_position,text,upper_e_character
+  if exponent_position < 0 then
+    assembler poschar exponent_position,text,lower_e_character
+  mantissa_end = text_length
+  if exponent_position >= 0 then do
+    exponent_start = exponent_position + 1
+    exponent_length = text_length - exponent_start
+    assembler substring exponent_text,text,exponent_start,exponent_length
+    exponent = exponent_text
+    mantissa_end = exponent_position
+  end
+
+  do i = start to mantissa_end - 1
+    assembler strchar codepoint,text,i
+    if codepoint = point_character then saw_point = 1
+    else do
+      assembler appendchar digits,codepoint
+      if \saw_point then before_length = before_length + 1
+    end
+  end
+  assembler strlen digit_length,digits
+  decimal_position = before_length + exponent
+
+  fractional_start = decimal_position
+  if fractional_start < 0 then fractional_start = 0
+  if fractional_start < digit_length then do i = .int(fractional_start) to digit_length - 1
+    assembler strchar codepoint,digits,i
+    if codepoint <> zero_character then return ""
+  end
+
+  integer_source_length = decimal_position
+  if integer_source_length < 0 then integer_source_length = 0
+  if integer_source_length > digit_length then integer_source_length = digit_length
+  first_nonzero = -1
+  if integer_source_length > 0 then do i = .int(0) to integer_source_length - 1
+    assembler strchar codepoint,digits,i
+    if codepoint <> zero_character then do
+      first_nonzero = i
+      leave
+    end
+  end
+  /* Bound positional/count operands before exponent padding can allocate. */
+  if signed_integer_limit & first_nonzero >= 0 then
+    if decimal_position - first_nonzero > 19 then return ""
+  if first_nonzero < 0 then whole_text = "0"
+  else do
+    if negative then assembler appendchar whole_text,minus_character
+    segment_length = integer_source_length - first_nonzero
+    assembler substring segment,digits,first_nonzero,segment_length
+    assembler append whole_text,segment
+    if decimal_position > digit_length then do
+      padding_count = decimal_position - digit_length
+      assembler padstr whole_text,zero_character,padding_count
+    end
+  end
+  if signed_integer_limit then do
+    magnitude = whole_text
+    boundary = "9223372036854775807"
+    if negative then do
+      magnitude = rxfnsb..substr(magnitude,2)
+      boundary = "9223372036854775808"
+    end
+    if rxfnsb..length(magnitude) = 19 then do
+      digit = .int
+      bound_digit = .int
+      do index = .int(0) to 18
+        assembler strchar digit,magnitude,index
+        assembler strchar bound_digit,boundary,index
+        if digit > bound_digit then return ""
+        if digit < bound_digit then leave
+      end
+    end
+  end
+  valid = 1
+  return whole_text

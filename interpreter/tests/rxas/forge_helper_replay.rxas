@@ -1,0 +1,37 @@
+/* ISTYPE replaces populated destinations, even when the source aliases it. */
+.meta "witness.box"="b" ".unknown" .class
+.globals=0
+main() .locals=2
+    call r1,sum()
+    itos r1
+    say r1
+    ret 0
+
+sum() .locals=3
+    load r0,0
+    load r1,2
+again:
+    call r2,bridge()
+    iadd r0,r0,r2
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+bridge() .locals=2
+    call r1,typed()
+    iadd r0,r1,10
+    ret r0
+
+typed() .locals=4
+    setattrs r1,1
+    objtype r2,"witness.box"
+    istype r1,r2,"witness.box"
+    istype r2,r2,"witness.box"
+    getattrs r3,r1
+    bne wrong,r1,1
+    bne wrong,r2,0
+    bne wrong,r3,0
+    iadd r0,r1,10
+    ret r0
+wrong:
+    ret -1

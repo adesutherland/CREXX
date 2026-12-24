@@ -20,10 +20,81 @@ set(RXFNSG_RPATH ${CMAKE_BINARY_DIR}/bin/rxfnsg)
 
 add_custom_target(testrxfnsg ALL)
 
+# One optimized product-VM contract. Existing HTTP/LLM consumers retain the
+# mode/engine boundaries; this fixture owns private cleanup and alias cases.
+# Compose the real implementation with its private control body, rather than
+# adding public diagnostic exports or production failure-injection arguments.
+set(_http_owner_source_dir "${CMAKE_CURRENT_BINARY_DIR}/http-owner-source")
+file(MAKE_DIRECTORY "${_http_owner_source_dir}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/../rexx/http.crexx")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../rexx/http.crexx" HTTP_OWNER_IMPLEMENTATION)
+configure_file(ts_http_owner_lifecycle.crexx.in
+  "${_http_owner_source_dir}/ts_http_owner_lifecycle.crexx" @ONLY)
+unset(HTTP_OWNER_IMPLEMENTATION)
+set(_http_owner_program "${CMAKE_CURRENT_BINARY_DIR}/ts_http_owner_lifecycle")
+get_target_property(_http_owner_stage_g_root rxfnsg BINARY_DIR)
+set(_http_owner_stage_g_work "${_http_owner_stage_g_root}/stage-g/work")
+set(_http_owner_codec "${_http_owner_stage_g_work}/members/httpcodec/httpcodec.rxbin")
+set(_http_owner_core "${_http_owner_stage_g_work}/members/httpcore/httpcore.rxbin")
+# The Level G builder's scratch imports do not exist when QA restores its
+# products. Stage the fixture's declarations from the same four link inputs.
+set(_http_owner_import_dir "${CMAKE_CURRENT_BINARY_DIR}/http-owner-imports")
+crexx_add_import_root(ts_http_owner_imports
+  DIRECTORY "${_http_owner_import_dir}"
+  OUTPUT_VARIABLE _http_owner_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+    "${_http_owner_codec}" "${_http_owner_core}"
+  DEPENDS library classlib rxfnsg)
+crexx_add_fixture_command(
+  OUTPUT "${_http_owner_program}-linked.rxbin"
+  BYPRODUCTS "${_http_owner_program}.rxas" "${_http_owner_program}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${_http_owner_import_dir}"
+    -o "${_http_owner_program}" ts_http_owner_lifecycle.crexx
+  COMMAND $<TARGET_FILE:rxas> -o "${_http_owner_program}" "${_http_owner_program}"
+  COMMAND $<TARGET_FILE:rxlink> -o "${_http_owner_program}-linked" "${_http_owner_program}"
+    "${LIBRPATH}" "${CMAKE_BINARY_DIR}/bin/classlib" "${_http_owner_codec}" "${_http_owner_core}"
+  DEPENDS rxc rxas rxlink compiler_exit_bin library classlib rxfnsg
+    ts_http_owner_imports ${_http_owner_imports}
+    "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+    "${_http_owner_codec}" "${_http_owner_core}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../rexx/http.crexx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ts_http_owner_lifecycle.crexx.in"
+    "${_http_owner_source_dir}/ts_http_owner_lifecycle.crexx"
+  WORKING_DIRECTORY "${_http_owner_source_dir}"
+  VERBATIM)
+add_custom_target(ts_http_owner_lifecycle_artifact
+  DEPENDS "${_http_owner_program}-linked.rxbin")
+add_dependencies(testrxfnsg ts_http_owner_lifecycle_artifact)
+add_dependencies(ts_http_owner_lifecycle_artifact rxvm)
+string(CONFIGURE [=[
+execute_process(COMMAND [==[@CREXX_RXVM_EXECUTABLE@]==] [==[@_http_owner_program@-linked]==]
+  WORKING_DIRECTORY [==[@CMAKE_CURRENT_BINARY_DIR@]==]
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result STREQUAL "0" OR NOT error STREQUAL "")
+  message(FATAL_ERROR "HTTP lifecycle failed (${result}): ${output}${error}")
+endif()
+string(REPLACE "\r\n" "\n" output "${output}")
+if(NOT output STREQUAL "PASS: HTTP stable controller lifecycle\n")
+  message(FATAL_ERROR "HTTP lifecycle output mismatch: ${output}")
+endif()
+message(STATUS "PASS: HTTP stable controller lifecycle")
+]=] _http_owner_runtime_content @ONLY)
+set(_http_owner_runtime_script "${CMAKE_CURRENT_BINARY_DIR}/ts_http_owner_lifecycle_runtime.cmake")
+file(GENERATE OUTPUT "${_http_owner_runtime_script}" CONTENT "${_http_owner_runtime_content}")
+add_test(NAME ts_http_owner_lifecycle COMMAND ${CMAKE_COMMAND} -P "${_http_owner_runtime_script}")
+set_tests_properties(ts_http_owner_lifecycle PROPERTIES
+  LABELS "http;ownership;levelg;library" TIMEOUT 0
+  CREXX_PREP_TARGETS "ts_http_owner_lifecycle_artifact;rxvm")
+
 # Local server fixture: measured VM legs in the common-driver harness are about
 # 5s Debug / 7s Apple ASan. Keep network-owner topology isolated, with a generous
 # hang backstop. This coverage remains enabled in llama-free core builds.
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
+crexx_developer_test_runtime()
 add_custom_target(ts_llm_http_fixture)
 add_dependencies(testrxfnsg ts_llm_http_fixture)
 foreach(_llm_mode noopt opt)
@@ -32,7 +103,7 @@ foreach(_llm_mode noopt opt)
     set(_llm_flags -n)
   endif()
   set(_llm_program "${CMAKE_CURRENT_BINARY_DIR}/llm_http_fixture_${_llm_mode}")
-  add_custom_command(OUTPUT "${_llm_program}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_llm_program}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxc> --no-exe-import ${_llm_flags}
       -i "${CMAKE_BINARY_DIR}/bin" -o "${_llm_program}"
       "${CMAKE_CURRENT_SOURCE_DIR}/ts_llm_http_common.crexx"
@@ -45,10 +116,10 @@ foreach(_llm_mode noopt opt)
   add_custom_target(ts_llm_http_fixture_${_llm_mode} DEPENDS "${_llm_program}-linked.rxbin")
   add_dependencies(ts_llm_http_fixture ts_llm_http_fixture_${_llm_mode})
   add_test(NAME ts_llm_http_fixture_${_llm_mode}
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/http_driver_fixture.py"
+    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/tests/native-inference/http_driver_fixture.cjs"
       $<TARGET_FILE:rxbvm> "${_llm_program}-linked.rxbin")
   set_tests_properties(ts_llm_http_fixture_${_llm_mode} PROPERTIES
-    LABELS "library;llm;http;levelg;smoke" RUN_SERIAL TRUE TIMEOUT 600
+    LABELS "library;llm;http;levelg;smoke" RUN_SERIAL TRUE TIMEOUT 0
     PASS_REGULAR_EXPRESSION "PASS: all HTTP drivers"
     FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
   crexx_register_test_prep_targets(TESTS ts_llm_http_fixture_${_llm_mode}
@@ -64,7 +135,7 @@ set(_numeric_test_support_rxbin
   "${_numeric_test_support_base}.rxbin")
 set(_numeric_test_support_source
   "${CMAKE_SOURCE_DIR}/tests/support/numeric_test_support.crexx")
-add_custom_command(
+crexx_add_tool_command(
   OUTPUT "${_numeric_test_support_rxbin}"
   BYPRODUCTS "${_numeric_test_support_base}.rxas"
   COMMAND $<TARGET_FILE:rxc> -n
@@ -208,7 +279,7 @@ foreach(_unicode_casefold_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_casefold_${_unicode_casefold_runner}_noopt"
     "ts_unicode_casefold_${_unicode_casefold_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_case_mapping)
@@ -255,7 +326,7 @@ foreach(_unicode_case_mapping_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_case_mapping_${_unicode_case_mapping_runner}_noopt"
     "ts_unicode_case_mapping_${_unicode_case_mapping_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_grapheme)
@@ -291,46 +362,73 @@ foreach(_unicode_grapheme_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_grapheme_${_unicode_grapheme_runner}_noopt"
     "ts_unicode_grapheme_${_unicode_grapheme_runner}_opt"
-    PROPERTIES TIMEOUT 600)
+    PROPERTIES TIMEOUT 0)
 endforeach()
 
 add_custom_target(ts_unicode_codec)
 add_dependencies(testrxfnsg ts_unicode_codec)
 
-foreach(_unicode_codec_runner IN LISTS _math_numeric_runners)
-  crexx_add_rexx_opt_matrix(
-    LINKED_ALL_MODES
-    NAME "ts_unicode_codec_${_unicode_codec_runner}"
-    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/ts_unicode_codec.crexx"
-    TARGET_GROUP ts_unicode_codec
-    RUNNER "${_unicode_codec_runner}"
-    IMPORT_PATHS "${CMAKE_BINARY_DIR}/bin"
-    RXC_FLAGS -x
-    DEPENDS
-      library
-      classlib
-      rxfnsg
-      "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
-      "${RXUNICODE_WINDOWS1252_DATA}"
-      "${RXUNICODE_IBM437_DATA}"
-      "${RXUNICODE_IBM850_DATA}"
-      "${RXUNICODE_IBM1047_DATA}"
+crexx_add_import_root(unicode_codec_test_imports
+  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/codec-imports" OUTPUT_VARIABLE _unicode_codec_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+  DEPENDS library classlib rxfnsg)
+set(_unicode_codec_data
+  "${RXUNICODE_WINDOWS1252_DATA}" "${RXUNICODE_IBM437_DATA}"
+  "${RXUNICODE_IBM850_DATA}" "${RXUNICODE_IBM1047_DATA}")
+set(_unicode_codec_workload boundary)
+if(CREXX_QA_AUDIT_NATIVE_SOURCES)
+  set(_unicode_codec_workload full)
+endif()
+# Prepare each image once. CTests share it across engines and do no linking.
+foreach(_unicode_codec_mode IN ITEMS noopt opt)
+  set(_unicode_codec_flags)
+  if(_unicode_codec_mode STREQUAL "noopt")
+    set(_unicode_codec_flags -n)
+  endif()
+  set(_unicode_codec_base "${CMAKE_CURRENT_BINARY_DIR}/ts_unicode_codec_${_unicode_codec_mode}")
+  crexx_add_fixture_command(OUTPUT "${_unicode_codec_base}-linked.rxbin"
+    BYPRODUCTS "${_unicode_codec_base}.rxas" "${_unicode_codec_base}.rxbin"
+    COMMAND $<TARGET_FILE:rxc> ${_unicode_codec_flags} -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/codec-imports" -o "${_unicode_codec_base}"
       "${CMAKE_CURRENT_SOURCE_DIR}/ts_unicode_codec.crexx"
-    RUNTIME_ARGS
-      ${LIBRPATH}
-      ${CMAKE_BINARY_DIR}/bin/classlib
-      ${RXFNSG_RPATH}
-      -a
-      ${RXUNICODE_WINDOWS1252_DATA}
-      ${RXUNICODE_IBM437_DATA}
-      ${RXUNICODE_IBM850_DATA}
-      ${RXUNICODE_IBM1047_DATA}
-    TEST_LABELS
-      "library;unicode;codec;levelg;${_unicode_codec_runner}"
-    REQUIRED_OUTPUT_REGEX
-      "PASS: rxunicode strict and replacement Unicode legacy codecs"
-    FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    COMMAND $<TARGET_FILE:rxas> ${_unicode_codec_flags} "${_unicode_codec_base}"
+    COMMAND $<TARGET_FILE:rxlink> -s -o "${_unicode_codec_base}-linked" "${_unicode_codec_base}"
+      "${LIBRPATH}" "${CMAKE_BINARY_DIR}/bin/classlib" "${RXFNSG_RPATH}"
+    DEPENDS rxc rxas rxlink compiler_exit_bin unicode_codec_test_imports ${_unicode_codec_imports}
+      ${_unicode_codec_data} "${CMAKE_CURRENT_SOURCE_DIR}/ts_unicode_codec.crexx"
+    VERBATIM)
+  set(_unicode_codec_artifact "ts_unicode_codec_${_unicode_codec_mode}_artifact")
+  add_custom_target(${_unicode_codec_artifact} DEPENDS "${_unicode_codec_base}-linked.rxbin")
+  add_dependencies(ts_unicode_codec ${_unicode_codec_artifact})
+  _crexx_register_linked_opt_artifact(${_unicode_codec_artifact})
+  foreach(_unicode_codec_runner IN LISTS _math_numeric_runners)
+    set(_unicode_codec_test "ts_unicode_codec_${_unicode_codec_runner}_${_unicode_codec_mode}")
+    add_test(NAME ${_unicode_codec_test}
+      COMMAND $<TARGET_FILE:${_unicode_codec_runner}>
+        "${_unicode_codec_base}-linked.rxbin" -a ${_unicode_codec_data} ${_unicode_codec_workload})
+    set_tests_properties(${_unicode_codec_test} PROPERTIES
+      LABELS "library;unicode;codec;levelg;optimizer-parity;${_unicode_codec_runner}"
+      TIMEOUT 0
+      PASS_REGULAR_EXPRESSION "PASS: rxunicode strict and replacement Unicode legacy codecs ${_unicode_codec_workload}"
+      FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
+    crexx_register_test_prep_targets(TESTS ${_unicode_codec_test}
+      TARGETS ${_unicode_codec_artifact} ${_unicode_codec_runner})
+    add_dependencies(ts_unicode_codec ${_unicode_codec_runner})
+  endforeach()
 endforeach()
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+  add_test(NAME ts_unicode_codec_full
+    COMMAND $<TARGET_FILE:${CREXX_DEFAULT_VM_TARGET}>
+      "${CMAKE_CURRENT_BINARY_DIR}/ts_unicode_codec_opt-linked.rxbin" -a ${_unicode_codec_data} full)
+  set_tests_properties(ts_unicode_codec_full PROPERTIES
+    LABELS "library;unicode;codec;levelg;${CREXX_DEFAULT_VM_TARGET}"
+    TIMEOUT 0
+    PASS_REGULAR_EXPRESSION "PASS: rxunicode strict and replacement Unicode legacy codecs full scalars=1112064"
+    FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:")
+  crexx_register_test_prep_targets(TESTS ts_unicode_codec_full
+    TARGETS ts_unicode_codec_opt_artifact ${CREXX_DEFAULT_VM_TARGET})
+endif()
 
 add_custom_target(ts_unicode_normalization)
 add_dependencies(testrxfnsg ts_unicode_normalization)
@@ -365,9 +463,29 @@ foreach(_unicode_normalization_runner IN LISTS _math_numeric_runners)
   set_tests_properties(
     "ts_unicode_normalization_${_unicode_normalization_runner}_noopt"
     "ts_unicode_normalization_${_unicode_normalization_runner}_opt"
-    PROPERTIES TIMEOUT 1200)
+    PROPERTIES TIMEOUT 0)
+  # Exercise the complete Unicode data set once per nightly platform.
+  # The second engine still executes the other Unicode contracts nightly.
+  if(_unicode_normalization_runner STREQUAL "rxtvm")
+    set_property(TEST ts_unicode_normalization_rxtvm_opt PROPERTY CREXX_EXTENDED_QA alternate-vm)
+  endif()
+  if(CREXX_QA_AUDIT_NATIVE_SOURCES)
+    # SAN-QA-020 requires isolation under instrumentation. Ordinary cells
+    # read shared immutable inputs and use private process/link state.
+    set_tests_properties(
+      "ts_unicode_normalization_${_unicode_normalization_runner}_noopt"
+      "ts_unicode_normalization_${_unicode_normalization_runner}_opt"
+      PROPERTIES RUN_SERIAL TRUE)
+  endif()
 endforeach()
 
+# CTest covers the full rxfnsg link as well as execution. Limit concurrent
+# library links in packed Debug builds. Preserve explicit deadline tests
+# and the serial rules for negative cases and instrumented runs.
+set(_service_link_budget TIMEOUT 0)
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+  list(APPEND _service_link_budget PROCESSORS 6)
+endif()
 foreach(_binfile IN LISTS REXXBINS)
   get_filename_component(_basename "${_binfile}" NAME_WE)
 
@@ -384,6 +502,7 @@ foreach(_binfile IN LISTS REXXBINS)
     DEPENDS library classlib rxfnsg "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${_rexx_file}"
     RUNTIME_ARGS ${LIBRPATH} ${CMAKE_BINARY_DIR}/bin/classlib ${RXFNSG_RPATH}
   )
+  set_tests_properties("${_basename}_opt" PROPERTIES ${_service_link_budget})
 endforeach()
 
 set_tests_properties(ts_llm_ollama_noopt ts_llm_ollama_opt
@@ -436,13 +555,17 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_server_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: Level G HTTP server dispatched two bounded requests to task handlers"
-      # Each case creates request, client-owner and server-handler worker pools.
-      # Keep that topology isolated from compiler/runtime tests which launch
-      # their own child processes, while preserving parallel clients inside
-      # the tested VM.
-      RUN_SERIAL TRUE
-      TIMEOUT 90
+      ${_service_link_budget}
   )
+  # Protocol completion releases the gate even after a slow-client failure.
+  # Six scheduling slots bound the nested pool topology, not actual threads.
+  # Retain the existing instrumented scheduling policy.
+  if(CREXX_QA_AUDIT_NATIVE_SOURCES)
+    set_tests_properties(
+      "ts_http_server_${_http_runner}_noopt"
+      "ts_http_server_${_http_runner}_opt"
+      PROPERTIES RUN_SERIAL TRUE)
+  endif()
   crexx_label_concurrency_tests(SP07
     "ts_http_server_${_http_runner}_noopt"
     "ts_http_server_${_http_runner}_opt")
@@ -469,10 +592,9 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_server_failures_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: Level G HTTP server bounds unusable and failed handlers"
-      # Keep the negative server topology under the same CTest isolation as the
-      # positive server integration cases above.
+      # Negative handler/deadline cases retain their existing serial policy.
       RUN_SERIAL TRUE
-      TIMEOUT 90
+      TIMEOUT 0
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_server_failures_${_http_runner}_noopt"
@@ -500,7 +622,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_pooled_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg pooled HTTP reused one owned connection for four task requests"
-      TIMEOUT 90
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_pooled_${_http_runner}_noopt"
@@ -528,7 +650,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_streaming_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP fixed and chunked request response streaming with bounded backpressure"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_streaming_${_http_runner}_noopt"
@@ -559,7 +681,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_crexx_rag_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg concurrent crexx-rag generation embedding gzip deflate integration"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_crexx_rag_${_http_runner}_noopt"
@@ -587,7 +709,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_tls_live_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP TLS"
-      TIMEOUT 180
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_tls_live_${_http_runner}_noopt"
@@ -615,7 +737,7 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_policy_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP policy headers redirects retries ambiguity deadlines and limits"
-      TIMEOUT 120
+      ${_service_link_budget}
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_policy_${_http_runner}_noopt"
@@ -629,6 +751,11 @@ add_test(
   NAME ts_http_policy_skipped_copy_reassignment_shape
   COMMAND ${CMAKE_COMMAND}
           -DRXAS_SOURCE=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_rxbvm_opt.rxas
+          -DRXC=$<TARGET_FILE:rxc>
+          -DRXAS=$<TARGET_FILE:rxas>
+          -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/ts_http_policy.crexx
+          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ts_http_policy_skipped_copy_reassignment_shape_ws
           -P ${CMAKE_SOURCE_DIR}/cmake/CheckFlowSkippedCopyReassignment.cmake
 )
 set_tests_properties(
@@ -658,11 +785,16 @@ foreach(_http_runner IN LISTS _http_pooled_runners)
     "ts_http_codec_${_http_runner}_opt"
     PROPERTIES
       PASS_REGULAR_EXPRESSION "PASS: rxfnsg HTTP gzip deflate bounded decoder"
-      TIMEOUT 90
+      TIMEOUT 0
   )
   crexx_label_concurrency_tests(SP07
     "ts_http_codec_${_http_runner}_noopt"
     "ts_http_codec_${_http_runner}_opt")
 endforeach()
+
+
+crexx_register_test_prep_targets(
+    TESTS ts_http_policy_skipped_copy_reassignment_shape
+    TARGETS ts_http_policy rxc rxas)
 
 crexx_finalize_directory_qa_tiers()

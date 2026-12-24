@@ -1,0 +1,22 @@
+diagram 1 graph
+// Purpose: Trace one directed broadcast to three distinct receivers.
+// Audience: A reader following the shared stem and its three arrowheads.
+theme daylight #FFFFFF #EEEEEE #888888 #335577 #112233
+paint daylight record #FFFFFF #335577
+routing rounded adaptive
+node hub rectangle record Broadcast
+node upper rectangle record Upper receiver
+node middle rectangle record Middle receiver
+node lower rectangle record Lower receiver
+port hub broadcast east 0.5
+port upper intake west 0.5
+port middle intake west 0.5
+port lower intake west 0.5
+edge hub-upper hub broadcast upper intake
+edge hub-middle hub broadcast middle intake
+edge hub-lower hub broadcast lower intake
+trunk broadcast hub-upper hub-middle hub-lower
+place hub 0 80
+place upper 320 0
+place middle 320 80
+place lower 320 160

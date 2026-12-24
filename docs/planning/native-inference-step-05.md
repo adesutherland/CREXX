@@ -115,12 +115,12 @@ and sanitizer scheduling evidence; no sanitizer execution is authorized now.
 ## Closure and takeover — 15 September 2026
 
 All S5-AC-01–06 and S5-01–06 are complete locally. The
-[ordinary qualification bundle](../qa/native-inference-step05/README.md) retains
+[historical ordinary qualification bundle](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/native-inference-step05/README.md) retains
 commands, identities, the complete coverage ledger and failed controls with their
 dispositions. The [parent disposition](native-inference-backlog.md#step-05-parent-acceptance-disposition--15-september-2026)
 adds these results to the unchanged OUT-01–05, CREXX-NI-01–07 and AC-01–14.
 
-Adrian accepted the [first Release verdict](../../performance/evidence/2026-09-15-ni-s5-first-release/README.md):
+Adrian accepted the [first Release verdict](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-09-15-ni-s5-first-release/README.md):
 104 passing processes, identical completed work, CPU one/four-row mean paired
 changes -0.00%/+2.66% and Metal -16.82%/-2.52%. No material positive Metal
 recurrence triggered a root-cause investigation. The host was not quiescent;

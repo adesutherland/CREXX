@@ -1,0 +1,6 @@
+/* cREXX License (MIT). Lean compiler entry for bytecode/tool consumers. */
+options levelb
+import llccompilecli
+main: procedure = .int
+  arg argv = .string[]
+  return llccompilecli..run(argv)

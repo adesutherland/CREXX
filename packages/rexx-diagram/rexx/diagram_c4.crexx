@@ -1,0 +1,553 @@
+/** Build C4 views from the common Level L declarations. */
+options levelb
+namespace diagram_c4 expose read_c4
+import diagram
+import diagram_syntax
+import rxfnsb
+
+/**
+ * @param path UTF-8 v1 diagram source
+ * @param error Receives a source-located syntax, model or layout diagnostic
+ * @return A laid-out C4 document, or an uninitialized document on failure
+ */
+read_c4: procedure = .diagram..document
+  arg path = .string, expose error = .string
+  failed = .diagram..document
+  data = diagram_syntax..parse_file(path, error)
+  if error \== "" then return failed
+  kind = data.field(1, 3)
+  if wordpos(kind, "c4-context c4-container c4-component c4-code c4-landscape c4-dynamic c4-deployment") = 0 then do
+    error = path || ":" || located(data, 1, 3) || "expected a C4 view"
+    return failed
+  end
+  document = .diagram..document()
+  message = .string
+  do
+    message = build(data, document, kind)
+  on signal as problem
+    call document.close()
+    call signalrelay problem
+    return failed
+  end
+  if message == "" then return document
+  error = path || ":" || message
+  call document.close()
+  return failed
+
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document, kind = .string
+  constant FRAME_PADDING = 26.0
+  card_width = 148.0
+  card_height = 104.0
+  focus_directive = ""
+  focus_noun = ""
+  member_roles = ""
+  member_noun = ""
+  select kind
+    when "c4-context" then do
+      focus_directive = "system"
+      focus_noun = "system"
+    end
+    when "c4-container" then do
+      focus_directive = "system"
+      focus_noun = "system"
+      member_roles = "container data-store"
+      member_noun = "container or data store"
+    end
+    when "c4-component" then do
+      focus_directive = "focus-container"
+      focus_noun = "container"
+      member_roles = "component"
+      member_noun = "component"
+      card_width = 164.0
+    end
+    when "c4-code" then do
+      focus_directive = "focus-component"
+      focus_noun = "component"
+      member_roles = "code-element"
+      member_noun = "code element"
+      card_width = 192.0
+    end
+    when "c4-deployment" then do
+      member_roles = "instance"
+      member_noun = "instance"
+      card_width = 184.0
+      card_height = 132.0
+    end
+    otherwise nop
+  end
+
+  ids = ""
+  declarations = .int[]
+  cards = .int[]
+  displayed = .int[]
+  frames = .int[]
+  frame_members = .int[]
+  relationships = .int[]
+  annotations = .int[]
+  descriptions = .int[]
+  technologies = .int[]
+  owners = .int[]
+  captions = .int[]
+  routes = .int[]
+  logical_rows = .int[]
+  focus_row = 0
+  focus_id = ""
+  internals = 0
+  systems = 0
+  has_system = 0
+  row = .int
+  index = .int
+  slot = .int
+  logical = .int
+  id = .string
+  command = .string
+  role = .string
+  logical_id = .string
+  message = .string
+  do row = 2 to data.count()
+    command = data.field(row, 1)
+    if kind == "c4-context" & wordpos(command, "container data-store inside technology") > 0 then
+      return located(data, row, 1) || "'" || command || "' is only available in a C4 container view"
+    if wordpos(command, "description technology inside caption-offset route") > 0 then do
+      annotations[annotations[0] + 1] = row
+      iterate
+    end
+
+    id = data.field(row, 2)
+    if length(id) > 256 then return located(data, row, 2) || "ID exceeds 256 characters"
+    if wordpos(id, ids) > 0 then return located(data, row, 2) || "duplicate C4 ID '" || id || "'"
+    ids = strip(ids id)
+    declarations[declarations[0] + 1] = row
+    displayed[row] = 0
+    frame_members[row] = 0
+    descriptions[row] = 0
+    technologies[row] = 0
+    owners[row] = 0
+    captions[row] = 0
+    routes[row] = 0
+    logical_rows[row] = 0
+    if wordpos(command, "relationship interaction") > 0 then do
+      relationships[relationships[0] + 1] = row
+      iterate
+    end
+    if command == focus_directive then do
+      if focus_row > 0 then return located(data, row, 1) || "a C4 view has exactly one focus " || focus_noun
+      focus_row = row
+      focus_id = id
+    end
+    if command == "host" | (row = focus_row & kind \== "c4-context") then do
+      frames[frames[0] + 1] = row
+      iterate
+    end
+    if wordpos(command, "logical-container logical-system") > 0 then iterate
+    if wordpos(command, member_roles) > 0 then internals = internals + 1
+    if command == "system" then has_system = 1
+    if wordpos(command, "system external-system") > 0 then systems = systems + 1
+    displayed[row] = 1
+    cards[cards[0] + 1] = row
+  end
+  header = located(data, 1, 1)
+  if focus_directive \== "" & focus_row = 0 then return header || "expected one C4 focus " || focus_noun
+  if focus_row > 0 & member_roles \== "" & internals = 0 then
+    return header || "expected at least one " || member_noun || " inside the focus " || focus_noun
+  if kind == "c4-deployment" & (frames[0] = 0 | internals = 0) then
+    return header || "expected at least one deployment host and instance"
+  if kind == "c4-landscape" & (\has_system | systems < 2) then
+    return header || "expected a C4 landscape with at least two systems, including an internal system"
+  if kind == "c4-dynamic" then do
+    message = order_interactions(data, relationships)
+    if message \== "" then return message
+  end
+
+  do index = 1 to annotations[0]
+    row = annotations[index]
+    command = data.field(row, 1)
+    id = data.field(row, 2)
+    slot = wordpos(id, ids)
+    if slot = 0 then return located(data, row, 2) || "unknown C4 ID '" || id || "'"
+    member = declarations[slot]
+    role = data.field(member, 1)
+    if wordpos(command, "caption-offset route") > 0 then do
+      if wordpos(role, "relationship interaction") = 0 then
+        return located(data, row, 2) || "'" || command || "' must name a relationship or interaction"
+      if command == "caption-offset" then do
+        if captions[member] > 0 then return located(data, row, 2) || "duplicate caption offset for '" || id || "'"
+        captions[member] = row
+      end
+      else do
+        if routes[member] > 0 then return located(data, row, 2) || "duplicate route for '" || id || "'"
+        routes[member] = row
+      end
+      iterate
+    end
+    select command
+      when "inside" then do
+        if wordpos(role, member_roles) = 0 then do
+          if kind == "c4-deployment" then return located(data, row, 2) || "only an instance can have a host"
+          return located(data, row, 2) || "only a " || member_noun || " can have an inside declaration in this view"
+        end
+        owner_id = data.field(row, 3)
+        owner_slot = wordpos(owner_id, ids)
+        if owner_slot = 0 then return located(data, row, 3) || "unknown owner '" || owner_id || "'"
+        owner = declarations[owner_slot]
+        if kind == "c4-deployment" then do
+          if data.field(owner, 1) \== "host" then return located(data, row, 3) || "an instance owner must be a deployment host"
+        end
+        else if owner \= focus_row then
+          return located(data, row, 3) || "an owner must be the focus " || focus_noun || " '" || focus_id || "'"
+        if owners[member] > 0 then return located(data, row, 2) || "duplicate ownership for '" || id || "'"
+        owners[member] = row
+        frame_members[owner] = frame_members[owner] + 1
+      end
+      when "technology" then do
+        if wordpos(role, "container data-store component code-element instance") = 0 then
+          return located(data, row, 2) || "technology must describe a container, data store, component, code element or instance"
+        if technologies[member] > 0 then return located(data, row, 2) || "duplicate technology for '" || id || "'"
+        technologies[member] = row
+      end
+      otherwise do
+        if \displayed[member] then
+          return located(data, row, 2) || "description must name a displayed C4 card"
+        if descriptions[member] > 0 then return located(data, row, 2) || "duplicate description for '" || id || "'"
+        descriptions[member] = row
+      end
+    end
+  end
+
+  do index = 1 to cards[0]
+    row = cards[index]
+    id = data.field(row, 2)
+    role = data.field(row, 1)
+    if wordpos(role, member_roles) > 0 & owners[row] = 0 then do
+      if kind == "c4-deployment" then return located(data, row, 2) || "'" || id || "' needs an inside declaration naming a deployment host"
+      return located(data, row, 2) || "'" || id || "' needs an inside declaration naming '" || focus_id || "'"
+    end
+    if wordpos(role, "container data-store component") > 0 & technologies[row] = 0 then
+      return located(data, row, 2) || "'" || id || "' needs a technology declaration"
+    if descriptions[row] = 0 then return located(data, row, 2) || "'" || id || "' needs a description declaration"
+    if role == "code-element" & wordpos(data.field(row, 5), "module class interface function method type") = 0 then
+      return located(data, row, 5) || "expected a code role of module, class, interface, function, method or type"
+    if role == "instance" then do
+      logical_id = data.field(row, 5)
+      slot = wordpos(logical_id, ids)
+      if slot = 0 then return located(data, row, 5) || "unknown logical element '" || logical_id || "'"
+      logical = declarations[slot]
+      if wordpos(data.field(logical, 1), "logical-container logical-system") = 0 then
+        return located(data, row, 5) || "an instance must refer to a logical container or system"
+      logical_rows[row] = logical
+    end
+  end
+  do index = 1 to frames[0]
+    row = frames[index]
+    if frame_members[row] = 0 then return located(data, row, 2) || "a deployment host needs at least one instance"
+  end
+
+  source_field = 3
+  if kind == "c4-dynamic" then source_field = 4
+  target_field = source_field + 2
+  do index = 1 to relationships[0]
+    row = relationships[index]
+    message = endpoint(data, row, source_field, ids, declarations, displayed)
+    if message == "" then message = endpoint(data, row, target_field, ids, declarations, displayed)
+    if message \== "" then return message
+    if data.field(row, source_field) == data.field(row, target_field) then
+      return located(data, row, target_field) || "a relationship needs two distinct C4 cards"
+  end
+
+  if document.set_theme("#FFFFFF", "#F4F8FD", "#91A9C3", "#385776", "#142D4D") \= 0 then
+    return header || document.diagnostic().message()
+  do index = 1 to frames[0]
+    row = frames[index]
+    if document.add_container(data.field(row, 2), data.caption(row, 3), FRAME_PADDING) \= 0 then
+      return located(data, row, 2) || document.diagnostic().message()
+  end
+  do index = 1 to cards[0]
+    row = cards[index]
+    id = data.field(row, 2)
+    role = data.field(row, 1)
+    technology = ""
+    if technologies[row] > 0 then technology = data.caption(technologies[row], 3)
+    name_field = 5
+    logical_id = ""
+    logical_name = ""
+    if role == "code-element" then do
+      name_field = 6
+      role = "code-" || data.field(row, 5)
+    end
+    else if role == "instance" then do
+      name_field = 6
+      logical = logical_rows[row]
+      logical_id = data.field(logical, 2)
+      logical_name = data.caption(logical, 3)
+      if data.field(logical, 1) == "logical-system" then role = "system-instance"
+      else role = "container-instance"
+    end
+    message = add_card(document, id, role, data.caption(row, name_field), technology, data.caption(descriptions[row], 3), ,
+        card_width, card_height, logical_id, logical_name)
+    if message \== "" then return located(data, row, 2) || message
+    if owners[row] > 0 then do
+      if document.set_parent(id, data.field(owners[row], 3)) \= 0 then
+        return located(data, owners[row], 2) || document.diagnostic().message()
+    end
+  end
+
+  do index = 1 to relationships[0]
+    row = relationships[index]
+    id = data.field(row, 2)
+    sx = .float
+    sy = .float
+    tx = .float
+    ty = .float
+    call attachment data.field(row, source_field + 1), card_width, card_height, sx, sy
+    call attachment data.field(row, target_field + 1), card_width, card_height, tx, ty
+    label = data.caption(row, target_field + 2)
+    if kind == "c4-dynamic" then label = index || ". " || label
+    if document.add_span(id, data.field(row, source_field), sx, sy, data.field(row, target_field), tx, ty, label, "solid", "filled") \= 0 then
+      return located(data, row, 2) || document.diagnostic().message()
+    route = routes[row]
+    if route > 0 then do
+      axis = data.field(route, 4)
+      if axis == "" then axis = "horizontal"
+      if document.set_span_style(id, data.field(route, 3), axis) \= 0 then
+        return located(data, route, 2) || document.diagnostic().message()
+    end
+    caption = captions[row]
+    if caption > 0 then do
+      if document.set_span_caption_offset(id, data.field(caption, 3) as .float, data.field(caption, 4) as .float) \= 0 then
+        return located(data, caption, 2) || document.diagnostic().message()
+    end
+  end
+
+  input = document.capture(.diagram..layout_settings(1, 0))
+  positions = .diagram..positions(input, "rexx-" || data.field(1, 3), 0)
+  do index = 1 to cards[0]
+    row = cards[index]
+    if positions.set(data.field(row, 2), data.field(row, 3) as .float, data.field(row, 4) as .float) \= 0 then
+      return located(data, row, 3) || positions.diagnostic().message()
+  end
+  result = document.reflow(input, positions)
+  if result.status() \= 0 then return header || result.diagnostic().message()
+  return ""
+
+endpoint: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int, ids = .string, declarations = .int[], displayed = .int[]
+  id = data.field(row, field)
+  slot = wordpos(id, ids)
+  if slot = 0 then return located(data, row, field) || "unknown relationship endpoint '" || id || "'"
+  if \displayed[declarations[slot]] then
+    return located(data, row, field) || "a relationship endpoint must be a displayed C4 card"
+  return ""
+
+/** Keep the rendering order independent of declaration order. */
+order_interactions: procedure = .string
+  arg data = .diagram_syntax..declarations, expose relations = .int[]
+  count = relations[0]
+  if count = 0 then return located(data, 1, 1) || "expected at least one numbered C4 interaction"
+  ordered = .int[]
+  index = .int
+  do index = 1 to count
+    ordered[index] = 0
+  end
+  do index = 1 to count
+    row = relations[index]
+    number = data.field(row, 3) as .int
+    if number < 1 | number > count then
+      return located(data, row, 3) || "interaction numbers must run consecutively from 1 through " || count
+    if ordered[number] > 0 then return located(data, row, 3) || "duplicate interaction number " || number
+    ordered[number] = row
+  end
+  do index = 1 to count
+    relations[index] = ordered[index]
+  end
+  return ""
+
+located: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int
+  return data.line(row) || ":" || data.column(row, field) || ": "
+
+attachment: procedure
+  arg specification = .string, width = .float, height = .float, expose x = .float, expose y = .float
+  fraction = 0.5
+  side = specification
+  separator = pos("@", specification)
+  if separator > 0 then do
+    side = left(specification, separator - 1)
+    fraction = (substr(specification, separator + 1) as .float) / 100.0
+  end
+  select side
+    when "north" then do
+      x = width * fraction
+      y = 0.0
+    end
+    when "east" then do
+      x = width
+      y = height * fraction
+    end
+    when "south" then do
+      x = width * fraction
+      y = height
+    end
+    otherwise do
+      x = 0.0
+      y = height * fraction
+    end
+  end
+
+add_card: procedure = .string
+  arg document = .diagram..document, id = .string, kind = .string, name = .string, technology = .string, description = .string, ,
+      width = .float, height = .float, logical_id = .string, logical_name = .string
+  constant OUTLINE = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  constant LOGICAL_COLUMN = 54.0
+  divider = "M 0 0.26 L 1 0.26 "
+  fill = .string
+  stroke = .string
+  role = .string
+  symbol = .string
+  select kind
+    when "person" then do
+      fill = "#E5EFFB"
+      stroke = "#52749F"
+      role = "Person"
+      symbol = "M 0.109 0.128 C 0.109 0.08 0.161 0.08 0.161 0.128 C 0.161 0.174 0.109 0.174 0.109 0.128 Z M 0.092 0.21 C 0.099 0.173 0.171 0.173 0.178 0.21"
+    end
+    when "system" then do
+      fill = "#D5E7FF"
+      stroke = "#42699E"
+      role = "Software system"
+      symbol = "M 0.095 0.09 L 0.169 0.09 L 0.169 0.2 L 0.095 0.2 Z M 0.109 0.115 L 0.155 0.115 L 0.155 0.175 L 0.109 0.175 Z"
+    end
+    when "external-system" then do
+      fill = "#F2F4F6"
+      stroke = "#75889A"
+      role = "External system"
+      symbol = "M 0.098 0.09 L 0.169 0.09 L 0.169 0.2 L 0.098 0.2 Z M 0.118 0.145 L 0.151 0.145 M 0.137 0.124 L 0.151 0.145 L 0.137 0.166"
+    end
+    when "container" then do
+      fill = "#E8F2FF"
+      stroke = "#5C81B1"
+      role = "Container"
+      symbol = "M 0.093 0.09 L 0.172 0.09 L 0.172 0.2 L 0.093 0.2 Z M 0.093 0.124 L 0.172 0.124"
+    end
+    when "data-store" then do
+      fill = "#E5F4ED"
+      stroke = "#508172"
+      role = "Data store"
+      symbol = "M 0.093 0.11 C 0.093 0.075 0.172 0.075 0.172 0.11 L 0.172 0.18 C 0.172 0.217 0.093 0.217 0.093 0.18 Z M 0.093 0.11 C 0.093 0.147 0.172 0.147 0.172 0.11"
+    end
+    when "component" then do
+      fill = "#EDE9F8"
+      stroke = "#725890"
+      role = "Component"
+      symbol = "M 0.108 0.09 L 0.174 0.09 L 0.174 0.2 L 0.108 0.2 L 0.108 0.17 M 0.108 0.15 L 0.108 0.135 M 0.108 0.115 L 0.108 0.09 M 0.093 0.115 L 0.125 0.115 L 0.125 0.135 L 0.093 0.135 Z M 0.093 0.15 L 0.125 0.15 L 0.125 0.17 L 0.093 0.17 Z"
+    end
+    when "container-instance" then do
+      fill = "#E8F2FF"
+      stroke = "#5C81B1"
+      role = "Container instance"
+      symbol = "M 0.093 0.095 L 0.155 0.095 L 0.155 0.177 L 0.093 0.177 Z M 0.104 0.195 L 0.170 0.195 L 0.170 0.109 M 0.093 0.118 L 0.155 0.118"
+    end
+    when "system-instance" then do
+      fill = "#D5E7FF"
+      stroke = "#42699E"
+      role = "System instance"
+      symbol = "M 0.093 0.095 L 0.155 0.095 L 0.155 0.177 L 0.093 0.177 Z M 0.104 0.195 L 0.170 0.195 L 0.170 0.109 M 0.106 0.117 L 0.142 0.117 L 0.142 0.155 L 0.106 0.155 Z"
+    end
+    otherwise do
+      fill = "#F0EDF8"
+      stroke = "#725890"
+      role = translate(substr(kind, 6, 1)) || substr(kind, 7)
+      symbol = "M 0.112 0.105 L 0.094 0.145 L 0.112 0.185 M 0.153 0.105 L 0.171 0.145 L 0.153 0.185 M 0.139 0.10 L 0.125 0.19"
+    end
+  end
+
+  text_limit = width - 22.0
+  names = wrap(name, 14.0, text_limit)
+  technologies = wrap(technology, 12.0, text_limit)
+  descriptions = wrap(description, 12.0, text_limit)
+  if names[0] = 0 | descriptions[0] = 0 | (technology \== "" & technologies[0] = 0) then
+    return "card text contains a word wider than the card"
+  first_line = 38.0
+  if logical_id \== "" then first_line = 42.0
+  logical_y = first_line + 15.0 * names[0]
+  technology_y = logical_y
+  if logical_id \== "" then do
+    divider = "M 0 0.21 L 1 0.21 "
+    logical_limit = width - LOGICAL_COLUMN - 11.0
+    if text_width(logical_id) * 12.0 > logical_limit | text_width(logical_name) * 12.0 > logical_limit then
+      return "logical identity exceeds one line per field in the instance card"
+    technology_y = logical_y + 26.0
+  end
+  desc_y = technology_y + 13.0 * technologies[0] + 3.0
+  if desc_y + 13.0 * (descriptions[0] - 1) > height - 8.0 then
+    return "card text exceeds the available lines; shorten its name, technology or description"
+
+  status = document.add_node(id, name, width, height)
+  if status = 0 then status = document.set_node_drawing(id, "c4-" || kind, OUTLINE, divider || symbol, fill, stroke)
+  if status = 0 then status = document.add_node_text(id, "kind", role, 0.23, 0.14, "start", "normal")
+  if status = 0 then status = add_lines(document, id, "title", names, "heading", height, first_line, 15.0)
+  if status = 0 & logical_id \== "" then do
+    name_y = logical_y / height
+    id_y = (logical_y + 13.0) / height
+    status = document.add_node_text(id, "logical-name-label", "Runs", 11.0 / width, name_y, "start", "normal")
+    if status = 0 then status = document.add_node_text(id, "logical-name", logical_name, LOGICAL_COLUMN / width, name_y, "start", "normal")
+    if status = 0 then status = document.add_node_text(id, "logical-id-label", "Ref ID", 11.0 / width, id_y, "start", "normal")
+    if status = 0 then status = document.add_node_text(id, "logical-id", logical_id, LOGICAL_COLUMN / width, id_y, "start", "normal")
+  end
+  if status = 0 then status = add_lines(document, id, "technology", technologies, "normal", height, technology_y, 13.0)
+  if status = 0 then status = add_lines(document, id, "responsibility", descriptions, "normal", height, desc_y, 13.0)
+  if status \= 0 then return document.diagnostic().message()
+  return ""
+
+add_lines: procedure = .int
+  arg document = .diagram..document, owner = .string, prefix = .string, lines = .string[], style = .string, height = .float, top = .float, spacing = .float
+  do line = 1 to lines[0]
+    y = (top + (line - 1) * spacing) / height
+    status = document.add_node_text(owner, prefix || "-" || line, lines[line], 0.5, y, "middle", style)
+    if status \= 0 then return status
+  end
+  return 0
+
+/** Soft-wrap at word boundaries. The estimates leave room for proportional glyphs. */
+wrap: procedure = .string[]
+  arg source = .string, size = .float, limit = .float
+  lines = .string[]
+  line = ""
+  extent = 0.0
+  do index = 1 to words(source)
+    part = word(source, index)
+    part_width = text_width(part) * size
+    if part_width > limit then do
+      call arraydrop lines
+      return lines
+    end
+    next_width = extent + 0.33 * size + part_width
+    if line \== "" & next_width > limit then do
+      lines[lines[0] + 1] = line
+      line = ""
+    end
+    if line == "" then do
+      line = part
+      extent = part_width
+    end
+    else do
+      line = line part
+      extent = next_width
+    end
+  end
+  if line \== "" then lines[lines[0] + 1] = line
+  return lines
+
+text_width: procedure = .float
+  arg text = .string
+  width = 0.0
+  do index = 1 to length(text)
+    glyph = substr(text, index, 1)
+    select
+      when binlength(glyph as .binary) > 1 then width = width + 1.0
+      when pos(glyph, "mwMW@%&") > 0 then width = width + 0.85
+      when pos(glyph, "ilI1j.,:;!'|") > 0 then width = width + 0.32
+      otherwise width = width + 0.61
+    end
+  end
+  return width

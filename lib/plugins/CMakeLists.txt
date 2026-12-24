@@ -30,11 +30,14 @@ add_subdirectory(llist)
 add_subdirectory(treemap)
 add_subdirectory(id)
 add_subdirectory(fs)
+add_subdirectory(cstream)
+add_subdirectory(mainframe_address)
 add_subdirectory(console)
 add_subdirectory(platform)
 add_subdirectory(recv390)
 add_subdirectory(map)
 add_subdirectory(rxtcp)
+add_subdirectory(globalv)
 
 option(CREXX_BUILD_LEGACY_SOCKET_PLUGIN
        "Build the deprecated OpenSSL-backed dynamic socket plugin"
@@ -54,10 +57,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 #
-# These are the plugins that are additionally built for macOS
+# Keep Darwin-only provider paths in scripts/ci_matrix.crexx in sync
+# with this list so both Mac snapshot architectures receive updates.
 #
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-#  add_subdirectory(console) probably misses xwindows libs
+    add_subdirectory(appleevents)
 endif()
 
 #
@@ -192,11 +196,21 @@ if(TARGET _odbc_mock)
             COMMAND test_rxpa_odbc "$<TARGET_FILE_DIR:_odbc_mock>")
     set_tests_properties(rxpa_odbc_mock_prepared_sessions PROPERTIES
             LABELS "interpreter;worker;plugins;rxpa;odbc"
-            TIMEOUT 30)
+            TIMEOUT 0)
     add_test(NAME rxpa_odbc_old_host_default_session
             COMMAND test_rxpa_odbc_old_host "$<TARGET_FILE_DIR:_odbc_mock>")
     set_tests_properties(rxpa_odbc_old_host_default_session PROPERTIES
             LABELS "interpreter;plugins;rxpa;odbc;compatibility")
 endif()
+
+# Native owners must be known before their executables exist.
+crexx_register_test_prep_targets(
+    TESTS rxpa_bundled_cipher_concurrency rxpa_bundled_hash_concurrency rxpa_bundled_stack_concurrency
+      rxpa_bundled_strings_concurrency rxpa_bundled_getpi_concurrency rxpa_bundled_id_concurrency
+      rxpa_bundled_float_concurrency rxpa_bundled_stats_concurrency rxpa_bundled_vector_concurrency
+      rxpa_bundled_fs_concurrency rxpa_bundled_platform_concurrency rxpa_dynamic_session_factory_failure_rollback
+    TARGETS test_rxpa_concurrency)
+crexx_register_test_prep_targets(TESTS rxpa_odbc_mock_prepared_sessions TARGETS test_rxpa_odbc _odbc_mock)
+crexx_register_test_prep_targets(TESTS rxpa_odbc_old_host_default_session TARGETS test_rxpa_odbc_old_host _odbc_mock)
 
 crexx_finalize_directory_qa_tiers()

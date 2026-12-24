@@ -172,6 +172,23 @@ void rxcp_remap_append_builder_children(ASTNode *instructions,
 ASTNode *rxcp_remap_create_do_block(Context *context,
                                     ASTNode *source_node,
                                     ASTNode *instructions);
+ASTNode *rxcp_remap_create_do_with_count(Context *context,
+                                        ASTNode *source_node,
+                                        ASTNode *instructions,
+                                        ASTNode *count);
+ASTNode *rxcp_remap_create_controlled_do(Context *context,
+                                        ASTNode *source_node,
+                                        ASTNode *instructions,
+                                        const char *control_name,
+                                        ASTNode *count_or_null,
+                                        ASTNode *condition_source_or_null,
+                                        ASTNode *condition_value_or_null,
+                                        ASTNode *end_condition_source_or_null,
+                                        ASTNode *end_condition_value_or_null);
+ASTNode *rxcp_remap_create_prelude_block_expr(Context *context,
+                                              ASTNode *source_node,
+                                              ASTNode *prelude,
+                                              ASTNode *result_value);
 ASTNode *rxcp_remap_create_if_statement(Context *context,
                                         ASTNode *source_node,
                                         ASTNode *condition,

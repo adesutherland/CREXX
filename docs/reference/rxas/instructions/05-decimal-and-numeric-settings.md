@@ -1,10 +1,12 @@
 # Decimal And Numeric Settings
 
-These instructions use the current frame's decimal plugin and numeric context
-for decimal arithmetic, comparison, conversion, formatting, and settings. A
-decimal literal uses RXAS decimal syntax such as `1d` or `1e3`. Unless an entry
-states otherwise, plugin conditions are propagated as their corresponding VM
-signal after the operation.
+These instructions manage the current frame's numeric context (`RXOP_CAP_CORE`:
+`setnum*`, `getnum*`, `numsci`, `numeng`) and perform arbitrary-precision or
+hardware decimal arithmetic, comparison, conversion, and extraction through the
+active decimal provider (`RXOP_CAP_DECIMAL`: `0x01af..0x01df`). A decimal
+literal uses RXAS decimal syntax such as `1d` or `1.25d`. Unless an entry states
+otherwise, decimal-plugin conditions are propagated as their corresponding VM
+signal.
 
 ## `btod`
 
@@ -14,7 +16,7 @@ Convert an in-place Boolean integer to decimal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00e2` | `btod rValue` | Set the decimal payload to zero or one. |
+| `0x01b1` | `btod rValue` | Set the decimal payload to zero or one. |
 
 ### Operands And Semantics
 
@@ -51,8 +53,8 @@ Add two decimal values under the current numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0168` | `dadd rResult,rLeft,rRight` | Add register decimals. |
-| `0x0169` | `dadd rResult,rLeft,decimal` | Add a decimal literal. |
+| `0x01b9` | `dadd rResult,rLeft,rRight` | Add register decimals. |
+| `0x01ba` | `dadd rResult,rLeft,decimal` | Add a decimal literal. |
 
 ### Operands And Semantics
 
@@ -81,47 +83,6 @@ main() .locals=2
 
 `dsub`, `dmult`, `setnumdgts`.
 
-## `dcall`
-
-Call a procedure through an opaque runtime procedure pointer.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x002f` | `dcall rResult,rProcedure,rCount` | Invoke pointer with a contiguous argument block. |
-
-### Operands And Semantics
-
-`rProcedure.int` must hold a `proc_runtime` pointer, commonly produced by
-`srcmethodsel` or `srcfprocsel`. `rCount.int` is the argument count and the
-arguments occupy consecutive registers immediately after `rCount`. Native calls
-copy their result into `rResult`; bytecode calls return into it after a new
-frame whose arguments link to the caller registers. The pointer/count/arguments
-are otherwise unchanged.
-
-### Signals
-
-Raises `FUNCTION_NOT_FOUND` for an unresolved procedure, `FAILURE` if a bytecode
-frame cannot be allocated, and propagates native procedure signals. The opaque
-pointer and argument-block bounds are not validated.
-
-### Example
-
-<!-- rxas-example name="decimal-dcall" test="assemble" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r2,0
-    dcall r0,r1,r2
-    ret
-```
-
-### Related
-
-`call`, `srcmethodsel`, `srcfprocsel`.
-
 ## `dcopy`
 
 Copy only a decimal payload between registers.
@@ -130,7 +91,7 @@ Copy only a decimal payload between registers.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x000c` | `dcopy rDestination,rSource` | Duplicate the source decimal storage. |
+| `0x01b0` | `dcopy rDestination,rSource` | Duplicate the source decimal storage. |
 
 ### Operands And Semantics
 
@@ -169,9 +130,9 @@ Divide decimal values under the current numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x016f` | `ddiv rResult,rDividend,rDivisor` | Register decimals. |
-| `0x0170` | `ddiv rResult,rDividend,divisor` | Literal divisor. |
-| `0x0171` | `ddiv rResult,dividend,rDivisor` | Literal dividend. |
+| `0x01c0` | `ddiv rResult,rDividend,rDivisor` | Register decimals. |
+| `0x01c1` | `ddiv rResult,rDividend,divisor` | Literal divisor. |
+| `0x01c2` | `ddiv rResult,dividend,rDivisor` | Literal dividend. |
 
 ### Operands And Semantics
 
@@ -199,186 +160,6 @@ main() .locals=2
 
 `didiv`, `dmod`, `dmult`.
 
-## `dec`
-
-Decrement a selected integer payload in place.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x001d` | `dec rValue` | Subtract one from `rValue.int`. |
-
-### Operands And Semantics
-
-Despite its chapter placement and name, this is fixed-width integer decrement,
-not decimal arithmetic. Only the integer payload changes.
-
-### Signals
-
-Raises `OVERFLOW_UNDERFLOW` at minimum `rxinteger` without wrapping or changing
-the prior integer payload.
-
-### Example
-
-<!-- rxas-example name="decimal-dec" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,2
-    dec r0
-    ret
-```
-
-### Related
-
-`dec0`, `dec1`, `dec2`, `inc`.
-
-## `dec0`
-
-Decrement `r0`'s integer payload using a compact operand-free opcode.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x001f` | `dec0` | Subtract one from `r0.int`. |
-
-### Operands And Semantics
-
-Only the integer payload of local register zero changes; the frame must provide
-that register. This is not a decimal operation.
-
-### Signals
-
-Raises `OVERFLOW_UNDERFLOW` at minimum `rxinteger`; the prior `r0.int` is
-preserved on that path.
-
-### Example
-
-<!-- rxas-example name="decimal-dec0" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,1
-    dec0
-    ret
-```
-
-### Related
-
-`dec`, `dec1`, `dec2`.
-
-## `dec1`
-
-Decrement `r1`'s integer payload using a compact operand-free opcode.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0021` | `dec1` | Subtract one from `r1.int`. |
-
-### Operands And Semantics
-
-Only the integer payload of local register one changes; the frame must provide
-that register. This is not a decimal operation.
-
-### Signals
-
-Raises `OVERFLOW_UNDERFLOW` at minimum `rxinteger`; the prior `r1.int` is
-preserved on that path.
-
-### Example
-
-<!-- rxas-example name="decimal-dec1" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=2
-    load r1,1
-    dec1
-    ret
-```
-
-### Related
-
-`dec`, `dec0`, `dec2`.
-
-## `dec2`
-
-Decrement `r2`'s integer payload using a compact operand-free opcode.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0023` | `dec2` | Subtract one from `r2.int`. |
-
-### Operands And Semantics
-
-Only the integer payload of local register two changes; the frame must provide
-that register. This is not a decimal operation.
-
-### Signals
-
-Raises `OVERFLOW_UNDERFLOW` at minimum `rxinteger`; the prior `r2.int` is
-preserved on that path.
-
-### Example
-
-<!-- rxas-example name="decimal-dec2" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r2,1
-    dec2
-    ret
-```
-
-### Related
-
-`dec`, `dec0`, `dec1`.
-
-## `decplnm`
-
-Read the active decimal plugin's identity strings.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x0190` | `decplnm rName,rDescription,rVersion` | Store three plugin strings. |
-
-### Operands And Semantics
-
-The three destination string payloads are replaced respectively with the
-plugin name, human description, and version. Other
-value state remains intact. Destinations should be distinct because writes are
-performed in operand order.
-
-### Signals
-
-There is no translated VM signal; allocation failure is fatal.
-
-### Example
-
-<!-- rxas-example name="decimal-decplnm" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    decplnm r0,r1,r2
-    ret
-```
-
-### Related
-
-`getnumdgts`, `getnumform`, `getnumstd`.
-
 ## `deq`
 
 Compare decimal values for numeric equality.
@@ -387,8 +168,8 @@ Compare decimal values for numeric equality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0178` | `deq rResult,rLeft,rRight` | Compare register decimals. |
-| `0x0179` | `deq rResult,rLeft,decimal` | Compare with a decimal literal. |
+| `0x01c9` | `deq rResult,rLeft,rRight` | Compare register decimals. |
+| `0x01ca` | `deq rResult,rLeft,decimal` | Compare with a decimal literal. |
 
 ### Operands And Semantics
 
@@ -424,7 +205,7 @@ Branch when two register decimals are numerically equal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x018a` | `deqbr label,rLeft,rRight` | Branch on decimal equality. |
+| `0x01db` | `deqbr label,rLeft,rRight` | Branch on decimal equality. |
 
 ### Operands And Semantics
 
@@ -462,7 +243,7 @@ Extract a decimal into a coefficient string and integer exponent.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x018f` | `dextr rCoefficient,rExponent,rDecimal` | Split the decimal representation. |
+| `0x01df` | `dextr rCoefficient,rExponent,rDecimal` | Split the decimal representation. |
 
 ### Operands And Semantics
 
@@ -490,7 +271,7 @@ main() .locals=3
 
 ### Related
 
-`dtos`, `dformat`, `getnumdgts`.
+`dtos`, `fextr`, `getnumdgts`.
 
 ## `dgt`
 
@@ -500,9 +281,9 @@ Compare whether one decimal value is greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017c` | `dgt rResult,rLeft,rRight` | Register decimals. |
-| `0x017d` | `dgt rResult,rLeft,decimal` | Register and literal. |
-| `0x017e` | `dgt rResult,decimal,rRight` | Literal and register. |
+| `0x01cd` | `dgt rResult,rLeft,rRight` | Register decimals. |
+| `0x01ce` | `dgt rResult,rLeft,decimal` | Register and literal. |
+| `0x01cf` | `dgt rResult,decimal,rRight` | Literal and register. |
 
 ### Operands And Semantics
 
@@ -537,7 +318,7 @@ Branch when one register decimal is greater than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0188` | `dgtbr label,rLeft,rRight` | Branch on decimal greater-than. |
+| `0x01d9` | `dgtbr label,rLeft,rRight` | Branch on decimal greater-than. |
 
 ### Operands And Semantics
 
@@ -575,9 +356,9 @@ Compare whether one decimal value is greater than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017f` | `dgte rResult,rLeft,rRight` | Register decimals. |
-| `0x0180` | `dgte rResult,rLeft,decimal` | Register and literal. |
-| `0x0181` | `dgte rResult,decimal,rRight` | Literal and register. |
+| `0x01d0` | `dgte rResult,rLeft,rRight` | Register decimals. |
+| `0x01d1` | `dgte rResult,rLeft,decimal` | Register and literal. |
+| `0x01d2` | `dgte rResult,decimal,rRight` | Literal and register. |
 
 ### Operands And Semantics
 
@@ -612,9 +393,9 @@ Divide decimal values and truncate the quotient to an integral decimal.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0172` | `didiv rResult,rDividend,rDivisor` | Register decimals. |
-| `0x0173` | `didiv rResult,rDividend,divisor` | Literal divisor. |
-| `0x0174` | `didiv rResult,dividend,rDivisor` | Literal dividend. |
+| `0x01c3` | `didiv rResult,rDividend,rDivisor` | Register decimals. |
+| `0x01c4` | `didiv rResult,rDividend,divisor` | Literal divisor. |
+| `0x01c5` | `didiv rResult,dividend,rDivisor` | Literal dividend. |
 
 ### Operands And Semantics
 
@@ -649,9 +430,9 @@ Compare whether one decimal value is less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0182` | `dlt rResult,rLeft,rRight` | Register decimals. |
-| `0x0183` | `dlt rResult,rLeft,decimal` | Register and literal. |
-| `0x0184` | `dlt rResult,decimal,rRight` | Literal and register. |
+| `0x01d3` | `dlt rResult,rLeft,rRight` | Register decimals. |
+| `0x01d4` | `dlt rResult,rLeft,decimal` | Register and literal. |
+| `0x01d5` | `dlt rResult,decimal,rRight` | Literal and register. |
 
 ### Operands And Semantics
 
@@ -686,7 +467,7 @@ Branch when one register decimal is less than another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0189` | `dltbr label,rLeft,rRight` | Branch on decimal less-than. |
+| `0x01da` | `dltbr label,rLeft,rRight` | Branch on decimal less-than. |
 
 ### Operands And Semantics
 
@@ -724,9 +505,9 @@ Compare whether one decimal value is less than or equal to another.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0185` | `dlte rResult,rLeft,rRight` | Register decimals. |
-| `0x0186` | `dlte rResult,rLeft,decimal` | Register and literal. |
-| `0x0187` | `dlte rResult,decimal,rRight` | Literal and register. |
+| `0x01d6` | `dlte rResult,rLeft,rRight` | Register decimals. |
+| `0x01d7` | `dlte rResult,rLeft,decimal` | Register and literal. |
+| `0x01d8` | `dlte rResult,decimal,rRight` | Literal and register. |
 
 ### Operands And Semantics
 
@@ -761,9 +542,9 @@ Compute the decimal remainder paired with truncating decimal division.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0175` | `dmod rResult,rDividend,rDivisor` | Register decimals. |
-| `0x0176` | `dmod rResult,rDividend,divisor` | Literal divisor. |
-| `0x0177` | `dmod rResult,dividend,rDivisor` | Literal dividend. |
+| `0x01c6` | `dmod rResult,rDividend,rDivisor` | Register decimals. |
+| `0x01c7` | `dmod rResult,rDividend,divisor` | Literal divisor. |
+| `0x01c8` | `dmod rResult,dividend,rDivisor` | Literal dividend. |
 
 ### Operands And Semantics
 
@@ -800,8 +581,8 @@ Multiply decimal values under the current numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x016d` | `dmult rResult,rLeft,rRight` | Multiply register decimals. |
-| `0x016e` | `dmult rResult,rLeft,decimal` | Multiply by a literal. |
+| `0x01be` | `dmult rResult,rLeft,rRight` | Multiply register decimals. |
+| `0x01bf` | `dmult rResult,rLeft,decimal` | Multiply by a literal. |
 
 ### Operands And Semantics
 
@@ -836,8 +617,8 @@ Compare decimal values for numeric inequality.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x017a` | `dne rResult,rLeft,rRight` | Compare register decimals. |
-| `0x017b` | `dne rResult,rLeft,decimal` | Compare with a literal. |
+| `0x01cb` | `dne rResult,rLeft,rRight` | Compare register decimals. |
+| `0x01cc` | `dne rResult,rLeft,decimal` | Compare with a literal. |
 
 ### Operands And Semantics
 
@@ -872,9 +653,9 @@ Raise a decimal base to a decimal exponent under the current context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x018b` | `dpow rResult,rBase,rExponent` | Register operands. |
-| `0x018c` | `dpow rResult,rBase,exponent` | Literal exponent. |
-| `0x018d` | `dpow rResult,base,rExponent` | Literal base. |
+| `0x01dc` | `dpow rResult,rBase,rExponent` | Register operands. |
+| `0x01dd` | `dpow rResult,rBase,exponent` | Literal exponent. |
+| `0x01de` | `dpow rResult,base,rExponent` | Literal base. |
 
 ### Operands And Semantics
 
@@ -902,83 +683,6 @@ main() .locals=2
 
 `dmult`, `ipow`, `fpow`.
 
-## `dropchar`
-
-Append source characters that do not occur in a removal-list string.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x00a0` | `dropchar rDestination,rSource,rRemovalList` | Filter by Unicode code point. |
-
-### Operands And Semantics
-
-Each source character is compared with every removal-list character and is
-appended to the destination only when absent. The destination is not cleared,
-so pre-existing text is retained.
-During scanning the VM overwrites `rSource.int` and `rRemovalList.int` with the
-last examined code points, while leaving their strings unchanged.
-
-### Signals
-
-Raises `UNICODE_ERROR` if either source string is invalid UTF-8. String-growth
-allocation failure is fatal.
-
-### Example
-
-<!-- rxas-example name="decimal-dropchar" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=3
-    load r0,""
-    load r1,"banana"
-    load r2,"an"
-    dropchar r0,r1,r2
-    ret
-```
-
-### Related
-
-`transchar`, `strlower`, `strupper`.
-
-## `dsex`
-
-Negate a decimal payload in place.
-
-### Forms
-
-| Opcode | Form | Effect |
-| --- | --- | --- |
-| `0x018e` | `dsex rValue` | Replace decimal value with its sign inverse. |
-
-### Operands And Semantics
-
-Only the decimal payload changes; other payloads, attributes, type
-metadata, and flags remain intact.
-
-### Signals
-
-Raises `INVALID_ARGUMENTS` when the register has no decimal payload. The
-instruction does not perform the usual post-plugin signal check after negation.
-
-### Example
-
-<!-- rxas-example name="decimal-dsex" test="run" -->
-```rxas
-.globals=0
-
-main() .locals=1
-    load r0,1.5d
-    dsex r0
-    ret
-```
-
-### Related
-
-`dsub`, `isex`, `fsex`.
-
 ## `dsub`
 
 Subtract decimal values under the current numeric context.
@@ -987,9 +691,9 @@ Subtract decimal values under the current numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x016a` | `dsub rResult,rLeft,rRight` | Register decimals. |
-| `0x016b` | `dsub rResult,rLeft,decimal` | Literal subtrahend. |
-| `0x016c` | `dsub rResult,decimal,rRight` | Literal minuend. |
+| `0x01bb` | `dsub rResult,rLeft,rRight` | Register decimals. |
+| `0x01bc` | `dsub rResult,rLeft,decimal` | Literal subtrahend. |
+| `0x01bd` | `dsub rResult,decimal,rRight` | Literal minuend. |
 
 ### Operands And Semantics
 
@@ -1015,7 +719,7 @@ main() .locals=2
 
 ### Related
 
-`dadd`, `dsex`, `dmult`.
+`dadd`, `dmult`.
 
 ## `dtob`
 
@@ -1025,7 +729,7 @@ Convert a decimal payload to Boolean integer in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f1` | `dtob rValue` | Set integer to `0` for decimal zero, else `1`. |
+| `0x01b5` | `dtob rValue` | Set integer to `0` for decimal zero, else `1`. |
 
 ### Operands And Semantics
 
@@ -1060,7 +764,7 @@ Convert a decimal payload to host floating point in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f4` | `dtof rValue` | Write the nearest supported `double` payload. |
+| `0x01b8` | `dtof rValue` | Write the nearest supported `double` payload. |
 
 ### Operands And Semantics
 
@@ -1095,7 +799,7 @@ Convert a decimal payload to fixed-width integer in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f0` | `dtoi rValue` | Write the converted integer payload. |
+| `0x01b4` | `dtoi rValue` | Write the converted integer payload. |
 
 ### Operands And Semantics
 
@@ -1130,7 +834,7 @@ Format a decimal payload as a string in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ef` | `dtos rValue` | Replace the string payload with plugin formatting. |
+| `0x01b3` | `dtos rValue` | Replace the string payload with plugin formatting. |
 
 ### Operands And Semantics
 
@@ -1169,7 +873,7 @@ Convert a host floating-point payload to decimal in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f3` | `ftod rValue` | Replace the decimal payload from `rValue.float`. |
+| `0x01b7` | `ftod rValue` | Replace the decimal payload from `rValue.float`. |
 
 ### Operands And Semantics
 
@@ -1204,7 +908,7 @@ Read the numeric exponent-letter case setting.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0100` | `getnumcas rCase` | Store `1` for lower or `2` for upper. |
+| `0x00bd` | `getnumcas rCase` | Store `1` for lower or `2` for upper. |
 
 ### Operands And Semantics
 
@@ -1237,7 +941,7 @@ Read the current decimal precision in digits.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f7` | `getnumdgts rDigits` | Store the context digits value. |
+| `0x00b4` | `getnumdgts rDigits` | Store the context digits value. |
 
 ### Operands And Semantics
 
@@ -1270,7 +974,7 @@ Read the numeric notation form.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00fd` | `getnumfrm rForm` | Store `1` scientific or `2` engineering. |
+| `0x00ba` | `getnumfrm rForm` | Store `1` scientific or `2` engineering. |
 
 ### Operands And Semantics
 
@@ -1303,7 +1007,7 @@ Read the current numeric fuzz value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00fa` | `getnumfuz rFuzz` | Store the context fuzz digits. |
+| `0x00b7` | `getnumfuz rFuzz` | Store the context fuzz digits. |
 
 ### Operands And Semantics
 
@@ -1336,7 +1040,7 @@ Read the numeric standard selector.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0103` | `getnumstd rStandard` | Store `1` common or `2` classic. |
+| `0x00c0` | `getnumstd rStandard` | Store `1` common or `2` classic. |
 
 ### Operands And Semantics
 
@@ -1369,7 +1073,7 @@ Convert an integer payload to decimal in place.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f2` | `itod rValue` | Replace the decimal payload from `rValue.int`. |
+| `0x01b6` | `itod rValue` | Replace the decimal payload from `rValue.int`. |
 
 ### Operands And Semantics
 
@@ -1406,7 +1110,7 @@ Install a complete engineering-notation numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0105` | `numeng digits,case,standard` | Set engineering form and reset fuzz. |
+| `0x00c2` | `numeng digits,case,standard` | Set engineering form and reset fuzz. |
 
 ### Operands And Semantics
 
@@ -1442,7 +1146,7 @@ Install a complete scientific-notation numeric context.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0104` | `numsci digits,case,standard` | Set scientific form and reset fuzz. |
+| `0x00c1` | `numsci digits,case,standard` | Set scientific form and reset fuzz. |
 
 ### Operands And Semantics
 
@@ -1477,8 +1181,8 @@ Set the numeric exponent-letter case and synchronize the decimal plugin.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00fe` | `setnumcas rCase` | Read case from an integer payload. |
-| `0x00ff` | `setnumcas case` | Use a literal case selector. |
+| `0x00bb` | `setnumcas rCase` | Read case from an integer payload. |
+| `0x00bc` | `setnumcas case` | Use a literal case selector. |
 
 ### Operands And Semantics
 
@@ -1513,8 +1217,8 @@ Set the decimal precision and synchronize the decimal plugin.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f5` | `setnumdgts rDigits` | Read precision from an integer payload. |
-| `0x00f6` | `setnumdgts digits` | Use a literal precision. |
+| `0x00b2` | `setnumdgts rDigits` | Read precision from an integer payload. |
+| `0x00b3` | `setnumdgts digits` | Use a literal precision. |
 
 ### Operands And Semantics
 
@@ -1550,8 +1254,8 @@ Set scientific or engineering numeric form.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00fb` | `setnumfrm rForm` | Read form from an integer payload. |
-| `0x00fc` | `setnumfrm form` | Use a literal form selector. |
+| `0x00b8` | `setnumfrm rForm` | Read form from an integer payload. |
+| `0x00b9` | `setnumfrm form` | Use a literal form selector. |
 
 ### Operands And Semantics
 
@@ -1586,8 +1290,8 @@ Set numeric fuzz and synchronize the decimal plugin.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00f8` | `setnumfuz rFuzz` | Read fuzz from an integer payload. |
-| `0x00f9` | `setnumfuz fuzz` | Use a literal fuzz value. |
+| `0x00b5` | `setnumfuz rFuzz` | Read fuzz from an integer payload. |
+| `0x00b6` | `setnumfuz fuzz` | Use a literal fuzz value. |
 
 ### Operands And Semantics
 
@@ -1623,8 +1327,8 @@ Set the decimal numeric standard selector.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x0101` | `setnumstd rStandard` | Read selector from an integer payload. |
-| `0x0102` | `setnumstd standard` | Use a literal selector. |
+| `0x00be` | `setnumstd rStandard` | Read selector from an integer payload. |
+| `0x00bf` | `setnumstd standard` | Use a literal selector. |
 
 ### Operands And Semantics
 
@@ -1658,7 +1362,7 @@ Parse an in-place string payload as a decimal value.
 
 | Opcode | Form | Effect |
 | --- | --- | --- |
-| `0x00ee` | `stod rValue` | Replace the decimal payload from the string. |
+| `0x01b2` | `stod rValue` | Replace the decimal payload from the string. |
 
 ### Operands And Semantics
 

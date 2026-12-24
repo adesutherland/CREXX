@@ -1,0 +1,1419 @@
+/* cREXX License (MIT). Physical RXAS binding; the common rxbin owner serializes. */
+options levelb
+namespace llrxasassemble expose service result
+import rxfnsb
+import llir
+import lllimits
+import llrxasinput
+import llrxasrecords
+import llrxascatalog
+import llrxas
+import llrxi1splice
+import llrxbin
+import llrxgraph
+import llrxi1capsule
+
+imax: procedure = .int
+  arg a = .int, b = .int
+  if b > a then return b
+  return a
+
+/** Complete binary result. No failure has a publishable replacement. Assembly
+ * and optional optimization retain separate bounded owners. Total usage sums
+ * their logical construction reservations, not CPU time or process RSS; the
+ * shared RXBIN graph and codec enforce their own structural limits. */
+result: class
+  _status = .string
+  _message = .string
+  _offset = .int
+  _work = .int
+  _bytes = .int
+  _output = .llir..output
+  _optwork = .int
+  _optbytes = .int
+  _workeffort = .string
+  _workchanges = .int
+  *: factory
+    arg status = .string, message = .string, offset = .int, work = .int, bytes = .int, ?image = .binary, optwork = 0, optbytes = 0
+    chunks = .binary[]; origins = .int[]; extent = .int
+    _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
+    _optwork = optwork; _optbytes = optbytes
+    if status = 'ok' then do
+      if work < 0 | bytes < 0 | optwork < 0 | optbytes < 0 then do
+        status = 'invalid'; message = 'LL_REPRESENTATION_LIMIT: negative assembly usage'
+      end
+      else if optwork > 9223372036854775807 - work | optbytes > 9223372036854775807 - bytes then do
+        status = 'invalid'; message = 'LL_REPRESENTATION_LIMIT: assembly result ledger overflow'
+      end
+      _status = status; _message = message
+    end
+    if status <> 'ok' then do
+      /* Zero denotes unknown failed usage, never new allowance or success. */
+      _work = imax(0,_work); _bytes = imax(0,_bytes)
+      _optwork = imax(0,_optwork); _optbytes = imax(0,_optbytes)
+    end
+    if status = 'ok' & ?image then do; chunks[1] = image; origins[1] = 0; end
+    extent = 0; if status = 'ok' & ?image then extent = <blen>(image)
+    _output = .llir..output(chunks,origins,extent,message)
+    return
+  status: method = .string
+    return _status
+  diagnostic: method = .string
+    return _message
+  message: method = .string
+    return _message
+  erroroffset: method = .int
+    return _offset
+  usedwork: method = .int
+    if _optwork > 9223372036854775807 - _work then return 0
+    return _work + _optwork
+  usedbytes: method = .int
+    if _optbytes > 9223372036854775807 - _bytes then return 0
+    return _bytes + _optbytes
+  assemblywork: method = .int
+    return _work
+  assemblybytes: method = .int
+    return _bytes
+  optimizationwork: method = .int
+    return _optwork
+  optimizationbytes: method = .int
+    return _optbytes
+  output: method = .llir..output
+    return _output
+  bounded: factory
+    arg work = .int, bytes = .int, image = .binary, optwork = .int, optbytes = .int, effort = .string, changes = .int
+    chunks = .binary[]; origins = .int[]; extent = 0
+    _status = 'invalid'
+    if work < 0 | bytes < 0 | optwork < 0 | optbytes < 0 then _message = 'LL_REPRESENTATION_LIMIT: negative assembly usage'
+    else do
+      _work = work; _bytes = bytes; _optwork = optwork; _optbytes = optbytes
+      if optwork > 9223372036854775807 - work | optbytes > 9223372036854775807 - bytes then
+        _message = 'LL_REPRESENTATION_LIMIT: assembly result ledger overflow'
+      else do
+        _status = 'ok'; _workeffort = effort; _workchanges = changes
+        chunks[1] = image; origins[1] = 0; extent = <blen>(image)
+      end
+    end
+    _output = .llir..output(chunks,origins,extent,_message)
+    return
+  effort: method = .string
+    return _workeffort
+  optimizationchanges: method = .int
+    return _workchanges
+
+/* One monotonic owner, shared by all buffers and symbol tables. A refused
+ * frontier never allocates, retries, resets fuel or publishes partial bytes. */
+allowance: class
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _status = .string
+  _error = .string
+  _offset = .int
+  _workmetric = .string
+  _bytemetric = .string
+  *: factory
+    arg work = .int, bytes = .int, usedwork = 0, usedbytes = 0, workmetric = 'llrxasassemble.work', bytemetric = 'llrxasassemble.bytes'
+    _worklimit = work; _bytelimit = bytes; _work = usedwork; _bytes = usedbytes
+    _workmetric = workmetric; _bytemetric = bytemetric
+    _status = 'ok'
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 | (usedwork < 0 | usedwork > work) | (usedbytes < 0 | usedbytes > bytes) then do
+      if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 | lllimits..admit('rxas.assembly.work',work,usedwork) = 0 | lllimits..admit('rxas.assembly.bytes',bytes,usedbytes) = 0 then do
+        _status = 'limit'; _error = 'positive assembly allowances required'
+      end
+    end
+    return
+  take: method = .int
+    arg work = .int, bytes = 0
+    if _status <> 'ok' then return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit(_workmetric,_worklimit,_work,work) = 0 | lllimits..admit(_bytemetric,_bytelimit,_bytes,bytes) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: physical assembly allowance','limit'); return 0
+      end
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  fail: method = .void
+    arg message = .string, status = 'invalid'
+    if _status = 'ok' then do; _status = status; _error = message; end
+    return
+  at: method = .void
+    arg offset = .int
+    /* A later record must not move the first failure's diagnostic. */
+    if _status == 'ok' then _offset = offset
+    return
+  status: method = .string
+    return _status
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  remainingbytes: method = .int
+    return lllimits..remaining(_bytelimit,_bytes)
+
+/* Geometric owned buffers avoid repeated prefix concatenation. All zero fill,
+ * copies, final slices and retained capacities are paid before allocation. */
+buffer: class
+  _fuel = reference .allowance
+  _data = .binary
+  _used = .int
+  *: factory
+    arg fuel = reference .allowance
+    _fuel = fuel
+    return
+  grow: method = .int
+    arg count = .int
+    fuel = dereference _fuel; size = <blen>(_data); capacity = .int
+    if count < 0 | count > 2147483647 - _used then do; call fuel.fail('assembly buffer extent'); return 0; end
+    if count <= size - _used then return 1
+    capacity = imax(64,size)
+    do while capacity < _used + count
+      if capacity > 1073741823 then do; capacity = _used + count; leave; end
+      capacity = capacity * 2
+    end
+    if fuel.take(capacity + size,capacity) = 0 then return 0
+    assembler bresize _data,capacity
+    return 1
+  append: method = .void
+    arg bytes = .binary
+    fuel = dereference _fuel; count = <blen>(bytes)
+    if grow(count) = 0 then return
+    if fuel.take(count + 1) = 0 then return
+    assembler bupdate _data,_used,bytes
+    _used = _used + count
+    return
+  number: method = .void
+    arg value = .int, width = 4
+    fuel = dereference _fuel
+    if grow(width) = 0 then return
+    if fuel.take(width + 1) = 0 then return
+    select
+      when width = 1 then <at..u8>(_used) _data = value
+      when width = 2 then <at..u16>(_used) _data = value
+      when width = 4 then <at..u32>(_used) _data = value <and> 4294967295
+      otherwise <at..i64>(_used) _data = value
+    end
+    _used = _used + width
+    return
+  patch: method = .void
+    arg offset = .int, value = .int, width = 4
+    fuel = dereference _fuel
+    if offset < 0 | offset > _used - width then do; call fuel.fail('assembly patch extent'); return; end
+    if fuel.take(width + 1) = 0 then return
+    select
+      when width = 1 then <at..u8>(offset) _data = value
+      when width = 2 then <at..u16>(offset) _data = value
+      when width = 4 then <at..u32>(offset) _data = value <and> 4294967295
+      otherwise <at..i64>(offset) _data = value
+    end
+    return
+  size: method = .int
+    return _used
+  bytes: method = .binary
+    fuel = dereference _fuel
+    if fuel.take(_used,_used) = 0 then return ''x as .binary
+    return binsubstr(_data,1,_used)
+
+/* Bounded open-addressed symbol owner. Values are one-based; zero is absent.
+ * Keys include their namespace. Hash and exact UTF-8 comparisons are charged. */
+symbols: class
+  _fuel = reference .allowance
+  _keys = .string[]
+  _values = .int[]
+  _size = .int
+  _count = .int
+  *: factory
+    arg fuel = reference .allowance
+    _fuel = fuel
+    return
+  hash: method = .int
+    arg key = .string
+    fuel = dereference _fuel; bytes = key as .binary; value = .int; i = .int
+    if fuel.take(<blen>(bytes) + 1,<blen>(bytes)) = 0 then return 0
+    value = 2166136261
+    do i = 0 to <blen>(bytes) - 1
+      value = value <xor> <at..u8>(i) bytes
+      value = (value * 16777619) <mod> 4294967296
+    end
+    return value
+  lookup: method = .int
+    arg key = .string
+    fuel = dereference _fuel; slot = .int
+    if _size = 0 then return 0
+    slot = hash(key) <mod> _size + 1
+    do while _values[slot] <> 0
+      if fuel.take(<blen>(_keys[slot] as .binary) + <blen>(key as .binary) + 1) = 0 then return 0
+      if _keys[slot] == key then return _values[slot]
+      slot = slot <mod> _size + 1
+    end
+    return 0
+  put: method = .void
+    arg key = .string, value = .int
+    fuel = dereference _fuel; capacity = .int; slot = .int; i = .int
+    oldkeys = .string[]; oldvalues = .int[]
+    if value < 1 then do; call fuel.fail('assembly symbol value'); return; end
+    if _count * 2 >= _size then do
+      capacity = imax(16,_size * 2)
+      if fuel.take(capacity * 2,capacity * 24) = 0 then return
+      oldkeys = _keys; oldvalues = _values
+      assembler setattrs _keys,0; assembler setattrs _values,0
+      _keys[capacity] = ''; _values[capacity] = 0
+      do i = 1 to _size
+        if oldvalues[i] = 0 then iterate
+        slot = hash(oldkeys[i]) <mod> capacity + 1
+        do while _values[slot] <> 0
+          if fuel.take(1) = 0 then return
+          slot = slot <mod> capacity + 1
+        end
+        _keys[slot] = oldkeys[i]; _values[slot] = oldvalues[i]
+      end
+      _size = capacity
+    end
+    slot = hash(key) <mod> _size + 1
+    do while _values[slot] <> 0
+      if fuel.take(<blen>(_keys[slot] as .binary) + <blen>(key as .binary) + 1) = 0 then return
+      if _keys[slot] == key then do; call fuel.fail('duplicate assembly symbol: ' || key); return; end
+      slot = slot <mod> _size + 1
+    end
+    if fuel.take(1,<blen>(key as .binary)) = 0 then return
+    _keys[slot] = key; _values[slot] = value; _count = _count + 1
+    return
+
+/** A reusable prepared syntax owner. Every assembly owns fresh symbols, pool,
+ * fixups and output. Level 0 constructs no optimizer owner and retains its
+ * original physical allowance; positive levels share a separate explicit
+ * optimizer allowance over the shared 3-pass O(I) physical RXBIN optimiser.
+ * sealinline defaults to enabled at positive levels. On success the complete
+ * RXBIN includes the selected RXI1 seals. A sealing failure returns no image. */
+service: class
+  _reader = .llrxasinput..reader
+  _optimizer = .llrxi1splice..service
+  _capsule = .llrxi1capsule..service
+  _optready = .int
+  _capready = .int
+  *: factory
+    _reader = .llrxasinput..reader()
+    return
+  ensure_capsule: method = .void
+    if _capready = 0 then do
+      _capsule = .llrxi1capsule..service()
+      _capready = 1
+    end
+    return
+  ensure_optimizer: method = .void
+    if _optready = 0 then do
+      if _capready then do
+        _optimizer = .llrxi1splice..service(1,_capsule)
+      end
+      else do
+        _optimizer = .llrxi1splice..service()
+        _capsule = _optimizer.capsule_service()
+        _capready = 1
+      end
+      _optready = 1
+    end
+    else call ensure_capsule()
+    return
+  assemble: method = .llrxasassemble..result
+    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
+    physical = .llrxasrecords..module; status = .string
+    if level <> 0 & level <> 1 & level <> 2 then return .result('invalid','optimization level must be 0, 1 or 2',0,0,0)
+    if level > 0 & (lllimits..allowance(optwork) = 0 | lllimits..allowance(optbytes) = 0) then return .result('limit','positive optimization allowances required',0,0,0)
+    readerref = reference _reader; reader = dereference readerref
+    if ?limits then call reader.records_into(physical,source,name,artifact,limits,1000000,bytes,work)
+    else call reader.records_into(physical,source,name,artifact,,1000000,bytes,work)
+    if physical.status() <> 0 then do
+      status = 'invalid'; if physical.status() = 2 then status = 'limit'
+      return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
+    end
+    if level > 0 then call ensure_optimizer()
+    else if sealinline > 0 then call ensure_capsule()
+    request = .binding()
+    call request.bind(physical,work,bytes,level,optwork,optbytes,sealinline)
+    if level > 0 then return request.assembleopt(_optimizer,_capsule)
+    return request.assemble()
+  /** Explicit bounded level 2 assembly. `work/bytes` cover ordinary physical
+   * assembly, `queuework/queuebytes` cover the mandatory physical queue, and
+   * `optwork/optbytes` are the optional grant. Sealing is eligible only with a
+   * positive grant in both dimensions and completed effort. */
+  assemblebounded: method = .llrxasassemble..result
+    arg source = .binary, name = .string, artifact = .string, work = .int, bytes = .int, queuework = .int, queuebytes = .int, optwork = .int, optbytes = .int, ?limits = .lllimits..policy, sealinline = -1
+    if work < 1 | bytes < 1 | queuework < 1 | queuebytes < 1 | optwork < 0 | optbytes < 0 then
+      return .result('invalid','LL_RXAS_FAST: invalid bounded assembly allowances',0,0,0)
+    physical = .llrxasrecords..module; assembled = .llrxasassemble..result; status = .string
+    call ensure_optimizer()
+    token = lllimits..beginpolicy(0)
+    do
+      readerref = reference _reader; reader = dereference readerref
+      if ?limits then call reader.records_into(physical,source,name,artifact,limits,1000000,bytes,work)
+      else call reader.records_into(physical,source,name,artifact,,1000000,bytes,work)
+      if physical.status() <> 0 then do
+        status = 'invalid'; if physical.status() = 2 then status = 'limit'
+        assembled = .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
+      end
+      else do
+        request = .binding()
+        call request.bind(physical,work,bytes,2,queuework,queuebytes,sealinline)
+        call request.configureeffort(optwork,optbytes)
+        assembled = request.assembleopt(_optimizer,_capsule)
+      end
+    on signal as problem
+      call lllimits..endpolicy(token)
+      call rxfnsb..signalrelay(problem)
+      return .result('invalid','LL_RXAS_FAST: interrupted bounded assembly',0,0,0)
+    end
+    call lllimits..endpolicy(token)
+    return assembled
+
+/* Physical binding has one source inventory and one emission pass. Shared
+ * declarations may have equal addresses; no implicit RET or CFG is invented. */
+binding: class
+  _source = .llrxasrecords..module
+  _fuel = .allowance
+  _symbols = .symbols
+  _leaves = .symbols
+  _catalog = .llrxascatalog..catalog
+  _kind = .int[]
+  _payload = .binary[]
+  _procids = .int[]
+  _proclocals = .int[]
+  _procrecord = .int[]
+  _address = .int[]
+  _opcodes = .int[]
+  _signatures = .string[]
+  _instructiontables = .int[]
+  _tablepositions = .int[]
+  _aliaskind = .string[]
+  _tables = .llrxasassemble..jumptable[]
+  _procedurehead = .int
+  _exposurehead = .int
+  _metadatahead = .int
+  _proceduretail = .int
+  _exposuretail = .int
+  _metadatatail = .int
+  _cells = .buffer
+  _level = .int
+  _sealinline = .int
+  _optworklimit = .int
+  _optbytelimit = .int
+  _workbounded = .int
+  _workeffortwork = .int
+  _workeffortbytes = .int
+  *: factory
+    return
+  /** The service has finished checking its private module. Move it into
+   * this fresh binding before creating any source views. */
+  bind: method = .void
+    arg expose source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864, sealinline = -1
+    assembler move _source,source
+    /* Use a borrowed view for both ledger reads. A value receiver would
+     * materialise the entire physical record tree for each scalar. */
+    source_ref = reference _source; view = dereference source_ref
+    _fuel = .allowance(work,bytes,view.usedwork(),view.usedbytes())
+    _sealinline = sealinline
+    if sealinline = -1 then _sealinline = level > 0
+    _level = level; _optworklimit = optwork; _optbytelimit = optbytes
+    _catalog = .llrxascatalog..catalog()
+    _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
+    _proceduretail = -1; _exposuretail = -1; _metadatatail = -1
+    return
+  add: method = .int
+    arg kind = .int, bytes = .binary
+    id = .int
+    if _fuel.take(1,<blen>(bytes) + 32) = 0 then return -1
+    id = _kind[0]; _kind[id + 1] = kind; _payload[id + 1] = bytes
+    return id
+  leaf: method = .int
+    arg kind = .int, bytes = .binary, chars = -1
+    name = .string; prior = .int; out = .buffer; id = .int
+    if _fuel.take(<blen>(bytes) * 2 + 1,<blen>(bytes) * 2 + 32) = 0 then return -1
+    name = kind || ':' || bin2x(bytes); prior = _leaves.lookup(name)
+    if prior then return prior - 1
+    out = .buffer(reference _fuel)
+    if kind <> 3 then do
+      if chars < 0 then chars = <blen>(bytes)
+      call out.number(<blen>(bytes),8); call out.number(chars,8)
+    end
+    call out.append(bytes); id = add(kind,out.bytes())
+    if id >= 0 then call _leaves.put(name,id + 1)
+    return id
+  string: method = .int
+    arg text = .string
+    return leaf(0,text as .binary,length(text))
+  patch: method = .void
+    arg id = .int, offset = .int, value = .int, width = 4
+    bytes = .binary; extent = .int
+    if id < 0 | id >= _kind[0] then do; call _fuel.fail('pool patch ID'); return; end
+    bytes = _payload[id + 1]
+    extent = <blen>(bytes)
+    if offset < 0 | offset > extent - width then do; call _fuel.fail('pool patch extent'); return; end
+    if _fuel.take(<blen>(bytes) + width,<blen>(bytes)) = 0 then return
+    if width = 4 then <at..u32>(offset) bytes = value <and> 4294967295
+    else <at..i64>(offset) bytes = value
+    _payload[id + 1] = bytes
+    return
+  chained: method = .int
+    arg kind = .int, body = .binary, codeaddress = .int
+    out = .buffer(reference _fuel); id = .int
+    call out.number(_metadatatail); call out.number(-1); call out.number(codeaddress,8); call out.append(body)
+    id = add(kind,out.bytes())
+    if _metadatatail < 0 then _metadatahead = id
+    else call patch(_metadatatail,4,id)
+    _metadatatail = id
+    return id
+  exposure: method = .int
+    arg kind = .int, target = .int, name = .string, imported = 0
+    sym_r = reference _symbols; sym = dereference sym_r
+    out = .buffer(reference _fuel); id = .int
+    call sym.put('e|' || name,1)
+    if kind = 5 then call sym.put('g|' || target,1)
+    call out.number(-1); call out.number(target)
+    if kind = 6 then call out.number(imported)
+    call out.number(<blen>(name as .binary)); call out.append(name as .binary)
+    id = add(kind,out.bytes())
+    if _exposuretail < 0 then _exposurehead = id
+    else call patch(_exposuretail,0,id)
+    _exposuretail = id
+    return id
+  inventory: method = .void
+    item = .llrxasrecords..record; field = .llrxasrecords..operand; out = .buffer; table = .jumptable
+    codeaddress = 0; id = .int; ordinal = .int; locals = .int; global = .int; imported = .int; exposedid = .int; i = .int
+    name = .string; exposed = .string; typename = .string
+    source_ref = reference _source; source = dereference source_ref
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    sym_r = reference _symbols; sym = dereference sym_r
+    if source.globals() < 0 | source.globals() > 2147483647 then do; call fuel.fail('global count exceeds RXBIN physical range'); return; end
+    do i = 1 to source.records()
+      item = source.record(i); call fuel.at(item.start())
+      if fuel.take(1,80) = 0 then return
+      _address[i] = codeaddress
+      select
+        when item.kind() = 'procedure' | item.kind() = 'import' then do
+          ordinal = item.procedure(); field = item.operand(1); name = field.text(); locals = 0
+          if item.kind() = 'procedure' then do; field = item.operand(2); locals = field.index(); field = item.operand(3); end
+          else do; field = item.operand(2); locals = -1; end
+          if item.kind() = 'procedure' & (locals < 0 | locals > 2147483647) then do; call fuel.fail('procedure local count exceeds RXBIN physical range'); return; end
+          exposed = field.text(); out = .buffer(fuel_ref)
+          call out.number(-1); call out.number(locals)
+          if item.kind() = 'import' then call out.number(-1,8)
+          else call out.number(codeaddress,8)
+          call out.number(-1); call out.number(<blen>(name as .binary)); call out.append(name as .binary)
+          id = add(4,out.bytes()); _procids[ordinal] = id; _proclocals[ordinal] = locals; _procrecord[ordinal] = i
+          call sym.put('p|' || name,id + 1)
+          if item.kind() = 'procedure' then do
+            if _proceduretail < 0 then _procedurehead = id
+            else call patch(_proceduretail,0,id)
+            _proceduretail = id
+          end
+          if exposed <> '' then do
+            imported = item.kind() = 'import'; exposedid = exposure(6,id,exposed,imported)
+            call patch(id,16,exposedid)
+          end
+        end
+        when item.kind() = 'globalexpose' then do
+          field = item.operand(1); global = field.index(); field = item.operand(2)
+          if global < 0 | global >= source.globals() then do; call fuel.fail('exposed global register outside module'); return; end
+          id = exposure(5,global,field.text())
+        end
+        when item.kind() = 'label' then do
+          field = item.operand(1)
+          call sym.put('l|' || field.text(),codeaddress + 1)
+        end
+        when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; end
+        when item.kind() = '.const' then do
+          field = item.operand(2); typename = field.text(); field = item.operand(3)
+          select
+            when typename == 'task' & field.kind() == 'S' then id = taskconstant(field)
+            when typename == 'string' & field.kind() == 'S' then id = literal(field)
+            when typename == 'binary' & field.kind() == 'B' then id = literal(field)
+            otherwise do; call fuel.fail('constant alias type and literal differ'); return; end
+          end
+          field = item.operand(1); name = field.text(); call sym.put('a|' || name,id + 1)
+          if id >= 0 then do; if _kind[id + 1] = 0 then _aliaskind[id + 1] = 'S'; else _aliaskind[id + 1] = 'B'; end
+        end
+        when item.kind() = '.jtable' then do
+          field = item.operand(1); name = tablekey(item.procedure(),field.text()); field = item.operand(2)
+          table = .jumptable(fuel_ref,field.text()); id = _tables[0] + 1; _tables[id] = table
+          call sym.put(name,id)
+        end
+        otherwise nop
+      end
+      if fuel.status() <> 'ok' then return
+    end
+    return
+  tablekey: method = .string
+    arg procedureid = .int, name = .string
+    return 't|' || procedureid || '|' || name
+  reg: method = .int
+    arg field = .llrxasrecords..operand, procedureid = .int
+    index = field.index(); locals = _proclocals[procedureid]
+    if index < 0 then do; call _fuel.fail('register index must be nonnegative'); return 0; end
+    if field.bank() = 'r' then do
+      if index >= locals then call _fuel.fail('local register outside declared frame')
+      return index
+    end
+    if field.bank() = 'g' then do
+      source_ref = reference _source; source = dereference source_ref
+      if index >= source.globals() then call _fuel.fail('global register outside declared module')
+      return locals + index
+    end
+    return argumentcoordinate(index,procedureid)
+  coordinate: method = .int
+    arg bank = .int, index = .int, procedureid = .int
+    locals = _proclocals[procedureid]
+    if bank < 0 | bank > 2 then do; call _fuel.fail('invalid register bank'); return 0; end
+    if index < 0 then do; call _fuel.fail('register index must be nonnegative'); return 0; end
+    if bank = 0 then do
+      if index >= locals then call _fuel.fail('local register outside declared frame')
+      return index
+    end
+    if bank = 1 then do
+      source_ref = reference _source; source = dereference source_ref
+      if index >= source.globals() then call _fuel.fail('global register outside declared module')
+      return locals + index
+    end
+    return argumentcoordinate(index,procedureid)
+  /** One checked A-bank overflow owner for boxed and numeric input shapes. */
+  argumentcoordinate: method = .int
+    arg index = .int, procedureid = .int
+    source_ref = reference _source; source = dereference source_ref
+    base = _proclocals[procedureid] + source.globals()
+    if index > 9223372036854775807 - base then return -9223372036854775808 + (index - (9223372036854775807 - base) - 1)
+    return base + index
+  lookup: method = .int
+    arg name = .string
+    sym_r = reference _symbols; sym = dereference sym_r
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    found = sym.lookup(name)
+    if found = 0 & fuel.status() = 'ok' then call fuel.fail('unresolved assembly symbol: ' || name)
+    return found - 1
+  literal: method = .int
+    arg field = .llrxasrecords..operand, promoted = 0
+    spelling = field.text(); kind = field.kind(); bytes = .binary; numberbits = .int
+    if kind = 'S' then return leaf(0,field.bytes(),length(spelling))
+    if kind = 'B' then do
+      if _fuel.take(length(spelling),length(spelling)) = 0 then return -1
+      return leaf(1,x2bin(substr(spelling,3)))
+    end
+    if kind = 'D' | promoted then do
+      if kind = 'D' then spelling = left(spelling,length(spelling) - 1)
+      else do
+        bytes = floatbits(spelling); numberbits = <at..i64>(0) bytes
+        if (numberbits <and> 9218868437227405312) = 9218868437227405312 then do
+          if (numberbits <and> 4503599627370495) <> 0 then spelling = 'nan'
+          else if numberbits < 0 then spelling = '-inf'
+          else spelling = 'inf'
+        end
+      end
+      return leaf(2,spelling as .binary)
+    end
+    if kind = 'F' then return leaf(3,floatbits(spelling))
+    call _fuel.fail('nonconstant literal in pool'); return -1
+  taskconstant: method = .int
+    arg field = .llrxasrecords..operand
+    if _fuel.take(field.length() + 80,80) = 0 then return -1
+    return leaf(1,llrxgraph..task_placeholder(field.bytes()))
+  floatbits: method = .binary
+    arg spelling = .string
+    out = .binary; raw = .binary; bits = .int; i = .int; hex = .string; error = .string
+    if _fuel.take(length(spelling) * 2 + 32,length(spelling) + 25) = 0 then return out
+    if left(lower(spelling),4) == 'nan(' then do
+      hex = substr(spelling,5,length(spelling) - 5)
+      if left(lower(hex),2) == '0x' then hex = substr(hex,3)
+      raw = x2bin(right(hex,16,'0'))
+      call binresize out,8
+      do i = 0 to 7; <at..u8>(i) out = <at..u8>(7 - i) raw; end
+      bits = <at..i64>(0) out
+      if (bits <and> 9218868437227405312) <> 9218868437227405312 | (bits <and> 4503599627370495) = 0 then call _fuel.fail('NaN literal bits must encode a binary64 NaN')
+    end
+    else if llrxgraph..f64(spelling as .binary,out,error) <> 0 then call _fuel.fail(error)
+    return out
+  assemble: method = .llrxasassemble..result
+    tmp_opt = .llrxi1splice..service; tmp_cap = .llrxi1capsule..service
+    constants = .binary; metadatasection = .binary; cells = .binary; image = .binary
+    /* Bind interior borrowers only after this request is received by its live
+     * owner; copying a factory result must not preserve references to locals. */
+    _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
+    if _level > 0 then do
+      tmp_opt = .llrxi1splice..service(); tmp_cap = tmp_opt.capsule_service()
+      return fastassemble(tmp_opt,tmp_cap)
+    end
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    do
+    call inventory()
+    call instructions()
+    call metadata()
+    if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
+    constants = section(0); metadatasection = section(1); cells = _cells.bytes()
+    if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
+    image = encode(cells,constants,metadatasection,_sealinline)
+    if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
+    return .result('ok','',0,fuel.usedwork(),fuel.usedbytes(),image)
+    on signal as problem
+      call fuel.fail('LL_RXAS_BINDING: ' || problem.name() || ': ' || problem.message())
+    end
+    return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes())
+  /** Encode one admitted image and settle the physical reservation once.
+   * Advisory thresholds observe the completed debit. Sealing runs directly on
+   * bound in-memory components before the single RXBIN008 serialization. */
+  encode: method = .binary
+    arg expose cells = .binary, expose constants = .binary, expose metadata = .binary, sealinline = .int
+    writer = .llrxgraph..writer; modules = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph
+    producer = .llrxi1capsule..service
+    image = .binary; empty = .binary; name = .binary; error = .string
+    reserved = .int; enc_bytes = .int; cap = .int; status = .int; state = .string
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    if fuel.take(1) = 0 then return empty
+    source_ref = reference _source; source = dereference source_ref
+    name = (source.name() as .binary) || '00'x
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    writer = .llrxgraph..writer()
+    status = writer.bind_components(name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadata,cap,modules,pools,graph,error,reserved)
+    if fuel.take(0,reserved) = 0 then return empty
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return empty
+    end
+    if sealinline then do
+      producer = .llrxi1capsule..service()
+      if \producer.seal_components(modules,pools,graph,40) then do
+        call fuel.fail(producer.seal_error()); return empty
+      end
+      if fuel.take(1) = 0 then return empty
+    end
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = writer.compose_bounded(modules,pools,graph,cap,image,error,enc_bytes)
+    if fuel.take(0,enc_bytes) = 0 then return empty
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return empty
+    end
+    return image
+
+  compose_checked: method = .int
+    arg expose writer = .llrxgraph..writer, expose modules = .llrxbin..modules, expose pools = .llrxbin..pools, expose graph = .llrxbin..graph, expose image = .binary
+    error = .string; state = .string; cap = .int; status = .int; enc_bytes = .int
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    cap = fuel.remainingbytes()
+    if lllimits..advisory() then cap = 9223372036854775807
+    status = writer.compose_bounded(modules,pools,graph,cap,image,error,enc_bytes)
+    if fuel.take(0,enc_bytes) = 0 then return 0
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call fuel.fail(error,state); return 0
+    end
+    return 1
+  instructions: method = .void
+    arg emit = 1
+    item = .llrxasrecords..record; field = .llrxasrecords..operand; first = .llrxasrecords..operand; second = .llrxasrecords..operand
+    signature = .string; wanted = .string; actual = .string; label = .string
+    opcode = .int; found = .int; tableid = .int; tablecode = .int; position = .int; mode = .string; value = .int; i = .int; j = .int; candidate = .int; matches = .int; id = .int; ignored = .int; bytes = .binary
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    source_ref = reference _source; source = dereference source_ref
+    cat_ref = reference _catalog; cat = dereference cat_ref
+    sym_r = reference _symbols; sym = dereference sym_r
+    cells_r = reference _cells; cells = dereference cells_r
+    do i = 1 to source.records()
+      if fuel.status() <> 'ok' then return
+      item = source.record(i); call fuel.at(item.start())
+      if fuel.take(1) = 0 then return
+      if item.kind() = 'label' then do; field = item.operand(1); label = field.text(); end
+      if item.kind() = '.jcase' then do
+        field = item.operand(1); tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+        if tableid <= 0 then return
+        field = item.operand(2)
+        call addcase(reference _tables[tableid],field,lookup('l|' || label))
+      end
+      if item.kind() <> 'instruction' then iterate
+      signature = ''; tableid = 0; position = 0; mode = llrxas..tablemode(item.mnemonic())
+      if mode <> '' then do
+        do j = 1 to item.operands(); field = item.operand(j); signature = signature || field.kind(); end
+        tablecode = cat.tablevariant(item.mnemonic(),signature)
+        if tablecode < 0 then do; call fuel.fail('invalid declared table instruction shape'); return; end
+        position = cat.tableoperand(tablecode); signature = ''
+      end
+      do j = 1 to item.operands()
+        field = item.operand(j); actual = field.kind()
+        if mode <> '' & j = position then do
+          if actual <> 'L' then do; call fuel.fail('jump table operand must name a declared procedure-local .jtable'); return; end
+          tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+          if tableid <= 0 then return
+          call usetable(reference _tables[tableid],mode); actual = 'B'
+          _instructiontables[i] = tableid; _tablepositions[i] = position
+        end
+        else if actual = 'L' then do
+          found = sym.lookup('a|' || field.text())
+          if found then actual = _aliaskind[found]
+        end
+        signature = signature || actual
+      end
+      if fuel.take(64 + 32 * (length(item.mnemonic()) + length(signature)),length(signature)) = 0 then return
+      opcode = cat.find(item.mnemonic(),signature)
+      if opcode < 0 & pos('F',signature) > 0 then do
+        do candidate = 0 to cat.count() - 1
+          if fuel.take(length(signature) + 2) = 0 then return
+          if cat.field(candidate,8) <> '1' | cat.field(candidate,1) <> item.mnemonic() then iterate
+          wanted = cat.field(candidate,2)
+          if length(wanted) <> length(signature) then iterate
+          matches = 1
+          do j = 1 to length(signature)
+            actual = substr(signature,j,1)
+            if actual <> substr(wanted,j,1) & (actual <> 'F' | substr(wanted,j,1) <> 'D') then matches = 0
+          end
+          if matches then do; opcode = candidate; signature = wanted; leave; end
+        end
+      end
+      if opcode < 0 then do; call fuel.fail('unknown instruction/operand signature: ' || item.mnemonic() || '/' || signature); return; end
+      _opcodes[i] = opcode; _signatures[i] = signature
+    end
+    if emit = 0 then return
+    do i = 1 to _tables[0]
+      bytes = finishtable(reference _tables[i]); id = leaf(1,bytes); ignored = tableconstant(reference _tables[i],id)
+    end
+    /* Every fixup now resolves against the complete physical inventory. */
+    do i = 1 to source.records()
+      item = source.record(i); call fuel.at(item.start())
+      if item.kind() <> 'instruction' then iterate
+      if fuel.status() <> 'ok' then return
+      opcode = _opcodes[i]; signature = _signatures[i]
+      call cells.number(opcode); call cells.number(item.operands())
+      do j = 1 to item.operands()
+        field = item.operand(j); actual = substr(signature,j,1)
+        if _tablepositions[i] = j then do
+          value = tableconstant(reference _tables[_instructiontables[i]])
+          call cells.number(value,8); iterate
+        end
+        /* Keep the original OFF dispatch direct. Shared constructors below
+         * also serve numeric ingestion; no per-operand wrapper is needed. */
+        select
+          when actual = 'R' then value = reg(field,item.procedure())
+          when actual = 'I' then value = field.index()
+          when actual = 'C' then do
+            bytes = llrxasrecords..stringbytes(field.bytes(),llrxasrecords..stringlength(field.bytes()))
+            if <blen>(bytes) <> 1 then call fuel.fail('character operand must decode to one byte')
+            else value = <at..u8>(0) bytes
+          end
+          when actual = 'P' then value = lookup('p|' || field.text())
+          when actual = 'L' then value = lookup('l|' || field.text())
+          otherwise do
+            if field.kind() = 'L' then do
+              found = sym.lookup('a|' || field.text())
+              if found then value = found - 1
+              else do
+                tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+                if tableid <= 0 then return
+                value = tableconstant(reference _tables[tableid])
+              end
+            end
+            else value = literal(field,actual = 'D' & field.kind() = 'F')
+          end
+        end
+        call cells.number(value,8)
+      end
+      /* These canonical operations publish two independent output receivers. */
+      if item.mnemonic() = 'chanopen' | item.mnemonic() = 'chanstart' | item.mnemonic() = 'chanwait' then do
+        first = item.operand(1); second = item.operand(2)
+        if first.bank() = second.bank() & first.index() = second.index() then call fuel.fail('channel output registers must be distinct')
+      end
+    end
+    return
+  textfield: method = .string
+    arg item = .llrxasrecords..record, ordinal = .int
+    field = item.operand(ordinal)
+    return field.text()
+  intfield: method = .int
+    arg item = .llrxasrecords..record, ordinal = .int
+    field = item.operand(ordinal)
+    return field.index()
+
+  configureeffort: method = .void
+    arg work = .int, bytes = .int
+    _workbounded = 1; _workeffortwork = work; _workeffortbytes = bytes
+    return
+
+  boundedreply: method = .llrxasassemble..result
+    arg status = .string, message = .string, queuework = .int, queuebytes = .int, expose image = .binary, optwork = .int, optbytes = .int, effort = .string, changes = .int
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    work = fuel.usedwork(); bytes = fuel.usedbytes(); offset = fuel.offset()
+    if queuework > 9223372036854775807 - work | queuebytes > 9223372036854775807 - bytes then
+      return .result('invalid','LL_REPRESENTATION_LIMIT: mandatory assembly ledger overflow',offset,work,bytes,,optwork,optbytes)
+    work = work + queuework; bytes = bytes + queuebytes
+    if status \== 'ok' then return .result(status,message,offset,work,bytes,,optwork,optbytes)
+    return .result.bounded(work,bytes,image,optwork,optbytes,effort,changes)
+
+  assembleopt: method = .llrxasassemble..result
+    arg expose opt_svc = .llrxi1splice..service, expose cap_svc = .llrxi1capsule..service
+    _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
+    return fastassemble(opt_svc,cap_svc)
+
+  fastassemble: method = .llrxasassemble..result
+    arg expose opt_svc = .llrxi1splice..service, expose cap_svc = .llrxi1capsule..service
+    constants = .binary; metadatasection = .binary; cells = .binary; mod_name = .binary
+    base_image = .binary; opt_image = .binary; final_image = .binary; empty = .binary
+    writer = .llrxgraph..writer
+    modules = .llrxbin..modules; pools = .llrxbin..pools; graph = .llrxbin..graph
+    base_mods = .llrxbin..modules; base_pools = .llrxbin..pools; base_graph = .llrxbin..graph
+    opt_fuel = .allowance; queue_fuel = .allowance
+    opt_res = .llrxi1splice..opt_result
+    prep_work = .int; prep_bytes = .int; body_work = .int; body_bytes = .int
+    changes = .int; sealinline = .int; cap = .int; status = .int; reserved = .int; dummy_res = .int
+    bind_err = .string; state = .string
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    source_ref = reference _source; source = dereference source_ref
+    do
+      call inventory()
+      call instructions(1)
+      call metadata()
+      if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      constants = section(0); metadatasection = section(1); cells = _cells.bytes()
+      if fuel.status() <> 'ok' then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+
+      if fuel.take(1) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      mod_name = (source.name() as .binary) || '00'x
+      cap = fuel.remainingbytes()
+      if lllimits..advisory() then cap = 9223372036854775807
+      writer = .llrxgraph..writer()
+      status = writer.bind_components(mod_name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,cap,modules,pools,graph,bind_err,reserved)
+      if fuel.take(0,reserved) = 0 then return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      if status <> 0 then do
+        state = 'invalid'; if status = 2 then state = 'limit'
+        call fuel.fail(bind_err,state)
+        return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+      end
+
+      prep_work = source.records() + 2
+      prep_bytes = (source.records() + 2) * 32
+
+      if _workbounded then do
+        queue_fuel = .allowance(_optworklimit,_optbytelimit,0,0,'llrxasoptimize.work','llrxasoptimize.bytes')
+        if queue_fuel.status() <> 'ok' | queue_fuel.take(prep_work,prep_bytes) = 0 then
+          return boundedreply(queue_fuel.status(),queue_fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+        if _workeffortwork <= 0 then do
+          if \compose_checked(writer,modules,pools,graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-work',0)
+        end
+        if _workeffortbytes <= 0 then do
+          if \compose_checked(writer,modules,pools,graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-bytes',0)
+        end
+        opt_res = opt_svc.optimize_components(modules,pools,graph,_level,1,0,40,160)
+        if opt_res.error() \== '' then
+          return boundedreply('invalid',opt_res.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+        body_work = opt_res.work(); body_bytes = opt_res.bytes() + reserved; changes = opt_res.changes()
+        if _workeffortwork < body_work | _workeffortbytes < body_bytes then do
+          status = writer.bind_components(mod_name,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,9223372036854775807,base_mods,base_pools,base_graph,bind_err,dummy_res)
+          if status <> 0 then do
+            state = 'invalid'; if status = 2 then state = 'limit'
+            call fuel.fail(bind_err,state)
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          end
+          if \compose_checked(writer,base_mods,base_pools,base_graph,base_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,0,0,'',0)
+          if _workeffortwork < body_work then
+            return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-work',0)
+          return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),base_image,0,0,'partial-bytes',0)
+        end
+        if _workeffortwork < body_work + 1 then do
+          if \compose_checked(writer,modules,pools,graph,opt_image) then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work,body_bytes,'',0)
+          return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),opt_image,body_work,body_bytes,'partial-work',changes)
+        end
+        sealinline = _sealinline & _workeffortwork > 0 & _workeffortbytes > 0
+        if sealinline then do
+          if \cap_svc.seal_components(modules,pools,graph,40) then do
+            call fuel.fail(cap_svc.seal_error())
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
+          end
+          if fuel.take(1) = 0 then
+            return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
+        end
+        if \compose_checked(writer,modules,pools,graph,final_image) then
+          return boundedreply(fuel.status(),fuel.error(),queue_fuel.usedwork(),queue_fuel.usedbytes(),empty,body_work + 1,body_bytes,'',0)
+        return boundedreply('ok','',queue_fuel.usedwork(),queue_fuel.usedbytes(),final_image,body_work + 1,body_bytes,'complete',changes)
+      end
+
+      opt_fuel = .allowance(_optworklimit,_optbytelimit,0,0,'llrxasoptimize.work','llrxasoptimize.bytes')
+      if opt_fuel.status() <> 'ok' | opt_fuel.take(prep_work,prep_bytes) = 0 then
+        return .result(opt_fuel.status(),opt_fuel.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
+      opt_res = opt_svc.optimize_components(modules,pools,graph,_level,1,_sealinline,40,160)
+      if opt_res.error() \== '' then
+        return .result('invalid',opt_res.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
+      body_work = opt_res.work(); body_bytes = opt_res.bytes() + reserved
+      if opt_fuel.take(body_work + 1,body_bytes) = 0 then
+        return .result(opt_fuel.status(),opt_fuel.error(),0,fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
+      if _sealinline then do
+        if fuel.take(1) = 0 then
+          return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
+      end
+      if \compose_checked(writer,modules,pools,graph,final_image) then
+        return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,opt_fuel.usedwork(),opt_fuel.usedbytes())
+      return .result('ok','',0,fuel.usedwork(),fuel.usedbytes(),final_image,opt_fuel.usedwork(),opt_fuel.usedbytes())
+    on signal as problem
+      if _workbounded then call rxfnsb..signalrelay(problem)
+      call fuel.fail('LL_RXAS_FAST: ' || problem.name() || ': ' || problem.message())
+    end
+    return .result(fuel.status(),fuel.error(),fuel.offset(),fuel.usedwork(),fuel.usedbytes(),,0,0)
+
+  metadata: method = .void
+    item = .llrxasrecords..record
+    body = .buffer; kind = .int; id = .int; at = .int; j = .int; i = .int
+    kindcode = .int; sourcecode = .int; typecode = .int; bankcode = .int; value = .int
+    name = .string
+    fuel_ref = reference _fuel; fuel = dereference fuel_ref
+    source_ref = reference _source; src = dereference source_ref
+    do i = 1 to src.records()
+      if fuel.status() <> 'ok' then return
+      item = src.record(i)
+      call fuel.at(item.start()); at = _address[i]; kind = -1
+      if fuel.take(1) = 0 then return
+      body = .buffer(fuel_ref)
+      select
+        when item.kind() = '.meta' then do; call ordinarymeta(item,at); iterate; end
+        when item.kind() = '.srcstep' then do
+          kind = 17; call body.number(string(textfield(item,4))); call body.number(string(textfield(item,8)))
+          call body.number(intfield(item,1)); call body.number(intfield(item,2))
+          do j = 5 to 7; call body.number(intfield(item,j)); end
+          call body.number(intfield(item,3))
+        end
+        when item.kind() = '.traceevent' then do
+          kind = 18
+          kindcode = code(textfield(item,1),0); sourcecode = code(textfield(item,3),78)
+          typecode = code(textfield(item,4),0); bankcode = code(textfield(item,5),0)
+          call body.number(kindcode + sourcecode * 256 + typecode * 65536 + bankcode * 16777216)
+          call body.number(imax(0,intfield(item,2)) <and> 4294967295)
+          call body.number(imax(0,intfield(item,9)) <and> 4294967295)
+          call body.number(imax(-1,intfield(item,6)),8)
+          name = textfield(item,10); value = -1; if name <> '' then value = string(name)
+          call body.number(value); name = textfield(item,11); value = -1; if name <> '' then value = string(name)
+          call body.number(value); call body.number(imax(0,intfield(item,7)) <and> 4294967295); call body.number(imax(0,intfield(item,8)) <and> 4294967295)
+        end
+        otherwise iterate
+      end
+      id = chained(kind,body.bytes(),at)
+    end
+    return
+  code: method = .int
+    arg text = .string, absent = .int
+    bytes = text as .binary
+    if <blen>(bytes) = 0 then return absent
+    if <blen>(bytes) <> 1 then do; call _fuel.fail('TRACE code must be empty or one byte'); return 0; end
+    return <at..u8>(0) bytes
+  ordinarymeta: method = .void
+    arg item = .llrxasrecords..record, at = .int
+    signature = ''; field = .llrxasrecords..operand; i = .int; id = .int; kind = -1
+    body = .buffer(reference _fuel); option = .string; diagnostic = .string; payload = .binary
+    do i = 1 to item.operands(); field = item.operand(i); signature = signature || field.kind(); end
+    select
+      when signature = 'S' then do; kind = 10; call body.number(string(textfield(item,1))); end
+      when signature = 'SSSR' then do
+        kind = 8; do i = 1 to 3; call body.number(string(textfield(item,i))); end
+        field = item.operand(4)
+        call body.number(reg(field,item.procedure()),8)
+      end
+      when signature = 'SSSS' then do
+        kind = 9; do i = 1 to 4; call body.number(string(textfield(item,i))); end
+      end
+      when signature = 'SSSPS' then do
+        option = textfield(item,2)
+        if option = '.initializer' then do
+          if textfield(item,3) <> '.void' | textfield(item,5) <> '' then do; call _fuel.fail('initializer must be a no-argument .void callable'); return; end
+          kind = 21; call body.number(string(textfield(item,1))); call body.number(lookup('p|' || textfield(item,4)))
+        end
+        else do
+          kind = 7; do i = 1 to 3; call body.number(string(textfield(item,i))); end
+          call body.number(lookup('p|' || textfield(item,4))); call body.number(string(textfield(item,5)))
+        end
+      end
+      when signature = 'SSSK' then do
+        option = textfield(item,4); kind = 11
+        if option = '.interface' then kind = 13
+        else if option <> '.class' then call _fuel.fail('unknown class/interface metadata marker')
+        do i = 1 to 3; call body.number(string(textfield(item,i))); end
+      end
+      when signature = 'SSSKI' then do
+        kind = 12
+        if textfield(item,4) <> '.attr' then call _fuel.fail('unknown attribute metadata marker')
+        do i = 1 to 3; call body.number(string(textfield(item,i))); end
+        call body.number(intfield(item,5),8)
+      end
+      when signature = 'SSK' then do
+        kind = 14; if textfield(item,3) <> '.implements' then call _fuel.fail('unknown implements metadata marker')
+        call body.number(string(textfield(item,1))); call body.number(string(textfield(item,2)))
+      end
+      when signature = 'SSSSSK' then do
+        kind = 15; if textfield(item,6) <> '.member' then call _fuel.fail('unknown member metadata marker')
+        do i = 1 to 5; call body.number(string(textfield(item,i))); end
+      end
+      when signature == 'SS' then do
+        option = textfield(item,2)
+        if option \== '.task1' & option \== '.task2' & option \== '.task3' then do
+          call _fuel.fail('task metadata requires a task kind'); return
+        end
+        kind = 19
+        field = item.operand(1)
+        call body.number(string(field.text())); call body.number(taskconstant(field))
+        call body.number(right(option,1) as .int)
+      end
+      when signature = 'SSS' | signature = 'SSB' then do
+        option = textfield(item,2); call body.number(string(textfield(item,1))); field = item.operand(3)
+        if _fuel.take(field.length() * 2 + length(option) + 1,field.length()) = 0 then return
+        payload = field.bytes(); diagnostic = llrxas..metadatatransport(option,field.kind(),payload)
+        if diagnostic <> '' then do; call _fuel.fail(diagnostic); return; end
+        select
+          when option = '.inline' then do
+            kind = 16
+            call body.number(literal(field))
+          end
+          when option = '.autoload' then do
+            kind = 22
+            call body.number(literal(field))
+          end
+          when (option == '.provider' | option == '.provider.required' | option == '.provider.optional') then do
+            kind = 20
+            call body.number(literal(field)); call body.number(option <> '.provider.optional')
+          end
+          when (option == '.task1' | option == '.task2' | option == '.task3') then do
+            kind = 19
+            call body.number(literal(field)); call body.number(right(option,1) as .int)
+          end
+          otherwise call _fuel.fail('unknown callable metadata option: ' || option)
+        end
+      end
+      otherwise call _fuel.fail('unsupported metadata field shape: ' || signature)
+    end
+    if _fuel.status() = 'ok' then id = chained(kind,body.bytes(),at)
+    return
+  section: method = .binary
+    arg metadata = .int
+    out = .buffer(reference _fuel); count = 0; kind = .int; i = .int; j = .int; padding = .int
+    if metadata then call out.append('RXD8' as .binary)
+    else call out.append('RXC8' as .binary)
+    call out.number(1); call out.number(1); call out.number(0)
+    do i = 1 to _kind[0]
+      kind = _kind[i]
+      if (kind >= 7) <> metadata then iterate
+      if _fuel.take(1) = 0 then leave
+      call out.number(0); call out.number(i - 1); call out.number(kind); call out.number(0)
+      call out.number(<blen>(_payload[i]),8); call out.append(_payload[i])
+      padding = (8 - <blen>(_payload[i]) <mod> 8) <mod> 8
+      do j = 1 to padding; call out.append('00'x as .binary); end
+      count = count + 1
+    end
+    call out.patch(12,count)
+    return out.bytes()
+
+/* A bounded ACPH construction queue. Members are case ordinals. Child nodes
+ * are resolved by integer IDs, so long keys never consume the native stack. */
+addcase: procedure = .void
+  arg target = reference .jumptable, field = .llrxasrecords..operand, codeaddress = .int
+  table = dereference target
+  call table.add(field,codeaddress)
+  return
+usetable: procedure = .void
+  arg target = reference .jumptable, mode = .string
+  table = dereference target
+  call table.use(mode)
+  return
+finishtable: procedure = .binary
+  arg target = reference .jumptable
+  table = dereference target
+  return table.finish()
+tableconstant: procedure = .int
+  arg target = reference .jumptable, ?value = .int
+  table = dereference target
+  if ?value then return table.poolid(value)
+  return table.poolid()
+
+members: class
+  _items = .int[]
+  *: factory
+    return
+  add: method = .void
+    arg id = .int
+    _items[_items[0] + 1] = id
+    return
+  count: method = .int
+    return _items[0]
+  item: method = .int
+    arg ordinal = .int
+    return _items[ordinal]
+
+jumptable: class
+  _fuel = reference .allowance
+  _algorithm = .string
+  _mode = .string
+  _keykind = .string
+  _declaration = .int
+  _keyoffsets = .int[]
+  _keys = .binary[]
+  _targets = .int[]
+  _duplicates = .symbols
+  _poolid = .int
+  _nodegroups = .members[]
+  _nodecolumns = .int[]
+  _nodeslots = .int[]
+  _nodeprimes = .int[]
+  _nodeoffsets = .int[]
+  _child = .int[]
+  _leaf = .int[]
+  _symbol = .int[]
+  _slotbase = .int[]
+  _slotsused = .int
+  _normalized = .int
+  *: factory
+    arg fuel = reference .allowance, algorithm = .string
+    _fuel = fuel; _algorithm = algorithm; _poolid = -1; _duplicates = .symbols(fuel)
+    owner = dereference fuel
+    _declaration = owner.offset()
+    if llrxas..tablealgorithm(algorithm) = 0 then call owner.fail('unknown jump table algorithm')
+    return
+  poolid: method = .int
+    arg ?value = .int
+    if ?value then _poolid = value
+    return _poolid
+  funding: method = reference .allowance
+    arg ?owner = reference .allowance
+    prior = _fuel
+    if ?owner then _fuel = owner
+    return prior
+  use: method = .void
+    arg mode = .string
+    owner = dereference _fuel
+    combined = llrxas..tableuse(_mode,mode)
+    if combined == 'unknown' then call owner.fail('incompatible jump table use modes')
+    else _mode = combined
+    return
+  add: method = .void
+    arg field = .llrxasrecords..operand, codeaddress = .int
+    owner = dereference _fuel; kind = field.kind(); bytes = .binary
+    if _keykind <> '' & _keykind <> kind then do; call owner.fail('mixed jump table key types'); return; end
+    _keykind = kind
+    if owner.take(<blen>(field.bytes()) + 16,<blen>(field.bytes()) + 48) = 0 then return
+    select
+      when kind = 'I' then do; call binresize bytes,8; <at..i64>(0) bytes = field.index(); end
+      when kind = 'B' then bytes = x2bin(substr(field.text(),3))
+      when kind = 'S' then bytes = field.bytes()
+      otherwise do; call owner.fail('invalid jump table key kind'); return; end
+    end
+    /* The final dispatch mode is known after all procedures have been read. */
+    _keyoffsets[_keys[0] + 1] = owner.offset()
+    _keys[_keys[0] + 1] = bytes; _targets[_targets[0] + 1] = codeaddress
+    return
+  cases: method = .int
+    return _targets[0]
+  targets: method = .void
+    arg expose result = .int[]
+    i = .int
+    do i = 1 to _targets[0]; result[i] = _targets[i]; end
+    return
+  relocate: method = .void
+    arg expose targets = .int[]
+    i = .int
+    owner = dereference _fuel
+    if targets[0] <> _targets[0] then do; call owner.fail('jump table relocation dimensions'); return; end
+    do i = 1 to targets[0]
+      if targets[i] < 0 then do; call owner.fail('jump table target has no final address'); return; end
+    end
+    if owner.take(targets[0],targets[0] * 8) = 0 then return
+    do i = 1 to targets[0]; _targets[i] = targets[i]; end
+    return
+  normalize: method = .void
+    owner = .allowance; bytes = .binary; message = .string; name = .string; i = .int
+    if _normalized then return
+    _normalized = 1
+    owner = dereference _fuel
+    if _keys[0] = 0 then do; call owner.at(_declaration); call owner.fail('jump table has no cases'); return; end
+    do i = 1 to _keys[0]
+      call owner.at(_keyoffsets[i])
+      bytes = _keys[i]
+      if owner.take(<blen>(bytes) + 16,<blen>(bytes) + 32) = 0 then return
+      /* Numeric validation allocates a prefixed spelling and parses both
+       * spellings before STOF, once per authored case. */
+      if _mode == 'N' then do
+        if owner.take(3 * <blen>(bytes) + 3,3 * <blen>(bytes) + 3) = 0 then return
+      end
+      message = llrxas..tablekey(_mode,_keykind,bytes)
+      if message <> '' then do; call owner.fail(message); return; end
+      name = bin2x(bytes)
+      if _duplicates.lookup(name) then do; call owner.fail('duplicate jump table case after canonicalization'); return; end
+      call _duplicates.put(name,i); _keys[i] = bytes
+    end
+    if _mode = 'N' then do
+      bytes = '000000000000F87F'x as .binary
+      _keys[_keys[0] + 1] = bytes; _targets[_targets[0] + 1] = _targets[1]
+    end
+    return
+  finish: method = .binary
+    owner = dereference _fuel; bytes = .binary; out = .buffer; occupied = .int[]
+    at = .int; i = .int; j = .int; total = .int; fixed = .int; count = .int; code = .int; header = .int; slots = .int
+    codeaddress = .int; hash = .int; slot = .int; algorithm = .string
+    call normalize()
+    if owner.status() <> 'ok' then return ''x as .binary
+    total = 0; fixed = <blen>(_keys[1]); count = _keys[0]
+    do i = 1 to count
+      if owner.take(1) = 0 then return ''x as .binary
+      total = total + <blen>(_keys[i])
+      if <blen>(_keys[i]) <> fixed then fixed = 0
+      if _mode = 'X' & fixed = 0 then do
+        call owner.at(_keyoffsets[i]); call owner.fail('jumpbs requires nonempty fixed-width keys')
+        return ''x as .binary
+      end
+    end
+    algorithm = _algorithm
+    if algorithm = 'auto' then do
+      if count <= 1 then algorithm = 'linear'
+      else if total <= count * 2 | (count >= 256 & total <= count * 4) then algorithm = 'openhash'
+      else algorithm = 'acph'
+    end
+    if algorithm = 'acph' then return acph(fixed)
+    out = .buffer(_fuel); code = 1; header = 12; slots = count
+    if algorithm = 'openhash' | algorithm = 'open-hash' then do
+      code = 2; header = 16; slots = 1
+      do while slots < count * 2; slots = slots * 2; end
+    end
+    call out.number(code,1); call out.number(0,1); call out.number(header,2); call out.number(fixed); call out.number(count)
+    if code = 2 then call out.number(slots)
+    do i = 1 to slots
+      if code = 2 then do; call out.number(0); call out.number(-1); call out.number(0); call out.number(0); end
+      else do; call out.number(0); call out.number(0); call out.number(0); end
+    end
+    if owner.take(slots,slots * 8) = 0 then return ''x as .binary
+    occupied[slots] = 0
+    do i = 1 to count
+      bytes = _keys[i]; codeaddress = _targets[i]
+      if code = 1 then do
+        at = header + (i - 1) * 12; call out.patch(at,out.size()); call out.patch(at + 4,<blen>(bytes)); call out.patch(at + 8,codeaddress)
+      end
+      else do
+        hash = 2166136261
+        do j = 0 to <blen>(bytes) - 1
+          if owner.take(1) = 0 then return ''x as .binary
+          hash = ((hash <xor> <at..u8>(j) bytes) * 16777619) <mod> 4294967296
+        end
+        slot = hash <mod> slots + 1
+        do while occupied[slot]
+          if owner.take(1) = 0 then return ''x as .binary
+          slot = slot <mod> slots + 1
+        end
+        occupied[slot] = 1; at = header + (slot - 1) * 16
+        call out.patch(at,hash); call out.patch(at + 4,out.size()); call out.patch(at + 8,<blen>(bytes)); call out.patch(at + 12,codeaddress)
+      end
+      call out.append(bytes)
+    end
+    return out.bytes()
+  symbol: method = .int
+    arg id = .int, column = .int
+    bytes = _keys[id]
+    extent = <blen>(bytes)
+    if column >= extent then return 256
+    return <at..u8>(column) bytes
+  acph: method = .binary
+    arg fixed = .int
+    owner = dereference _fuel; group = .members; childgroup = .members; out = .buffer
+    bytes = .binary; at = .int; offset = .int; code = .int; id = .int; i = .int
+    present = .int[]; counts = .int[]; used = .int[]; leaves = .int[]; groups = .members[]
+    node = .int; maximum = .int; best = .int; column = .int; unique = .int; candidate = .int
+    largest = .int; different = .int; c = .int; slots = .int; prime = .int; found = .int
+    p = .int; collision = .int; slot = .int
+    if _nodegroups[0] > 0 then do
+      /* Admission and final layout share this renderer; old derived nodes
+       * cannot participate in a later render of the same normalized keys. */
+      assembler setattrs _nodegroups,0; assembler setattrs _nodecolumns,0
+      assembler setattrs _nodeslots,0; assembler setattrs _nodeprimes,0
+      assembler setattrs _nodeoffsets,0; assembler setattrs _child,0
+      assembler setattrs _leaf,0; assembler setattrs _symbol,0; assembler setattrs _slotbase,0
+      _slotsused = 0
+    end
+    if owner.take(_keys[0] + 1,_keys[0] * 32 + 64) = 0 then return ''x as .binary
+    group = .members()
+    do i = 1 to _keys[0]; call group.add(i); end
+    _nodegroups[1] = group; node = 1
+    do while node <= _nodegroups[0]
+      group = _nodegroups[node]; maximum = 0
+      if owner.take(group.count()) = 0 then return ''x as .binary
+      do i = 1 to group.count(); bytes = _keys[group.item(i)]; maximum = imax(maximum,<blen>(bytes)); end
+      best = group.count() + 1; column = 0; assembler setattrs present,0; unique = 0
+      do candidate = 0 to maximum
+        if owner.take(group.count() + 257,2056) = 0 then return ''x as .binary
+        assembler setattrs counts,0; counts[257] = 0; largest = 0; different = 0
+        do i = 1 to group.count()
+          c = symbol(group.item(i),candidate) + 1; counts[c] = counts[c] + 1
+          if counts[c] = 1 then different = different + 1
+          largest = imax(largest,counts[c])
+        end
+        if largest < best then do; best = largest; column = candidate; present = counts; unique = different; end
+      end
+      if group.count() > 1 & unique < 2 then do; call owner.fail('ACPH keys cannot be distinguished'); return ''x as .binary; end
+      slots = imax(1,unique); prime = 1; found = 0
+      do while slots < 257 & found = 0
+        do p = 1 to 46
+          prime = word('2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 53 59 61 67 71 73 79 83 89 97 101 103 107 113 127 131 137 139 149 151 157 163 167 173 211 223 227 229 233 239 241',p) as .int
+          if owner.take(slots + 257,slots * 8) = 0 then return ''x as .binary
+          assembler setattrs used,0; used[slots] = 0; collision = 0
+          do c = 0 to 256
+            if present[c + 1] = 0 then iterate
+            slot = (((prime - 1) <xor> c) * prime) <mod> slots + 1
+            if used[slot] then do; collision = 1; leave; end
+            used[slot] = 1
+          end
+          if collision = 0 then do; found = 1; leave; end
+        end
+        if found = 0 then slots = slots + 1
+      end
+      if found = 0 then do; slots = 257; prime = 1; end
+      if owner.take(slots * 3 + group.count(),slots * 64 + group.count() * 32) = 0 then return ''x as .binary
+      _nodecolumns[node] = column; _nodeslots[node] = slots; _nodeprimes[node] = prime
+      _slotbase[node] = _slotsused; _slotsused = _slotsused + slots
+      assembler setattrs groups,0
+      do slot = 1 to slots; groups[slot] = .members(); end
+      do i = 1 to group.count()
+        id = group.item(i); c = symbol(id,column)
+        if slots = 257 then slot = c + 1
+        else slot = (((prime - 1) <xor> c) * prime) <mod> slots + 1
+        if groups[slot].count() = 0 then groups[slot] = .members()
+        childgroup = groups[slot]; call childgroup.add(id); groups[slot] = childgroup
+        _symbol[_slotbase[node] + slot] = c
+      end
+      do slot = 1 to slots
+        childgroup = groups[slot]
+        if childgroup.count() = 0 then iterate
+        at = _slotbase[node] + slot
+        if childgroup.count() = 1 then _leaf[at] = childgroup.item(1)
+        else do; _nodegroups[_nodegroups[0] + 1] = childgroup; _child[at] = _nodegroups[0]; end
+      end
+      node = node + 1
+    end
+    out = .buffer(_fuel); call out.number(3,1); call out.number(0,1); call out.number(16,2)
+    call out.number(fixed); call out.number(_keys[0]); call out.number(16)
+    do node = 1 to _nodegroups[0]
+      _nodeoffsets[node] = out.size(); call out.number(_nodecolumns[node]); call out.number(_nodeslots[node],2); call out.number(_nodeprimes[node],1); call out.number(0,1)
+      do slot = 1 to _nodeslots[node]
+        at = _slotbase[node] + slot; code = 0
+        if _leaf[at] then code = 1
+        if _child[at] then code = 2
+        call out.number(_symbol[at],2); call out.number(code,1); call out.number(0,1); call out.number(0)
+      end
+    end
+    do node = 1 to _nodegroups[0]
+      do slot = 1 to _nodeslots[node]
+        at = _slotbase[node] + slot; offset = _nodeoffsets[node] + 8 + (slot - 1) * 8 + 4
+        if _child[at] then call out.patch(offset,_nodeoffsets[_child[at]])
+        if _leaf[at] then do
+          id = _leaf[at]; leaves[id] = out.size(); call out.patch(offset,out.size())
+          call out.number(0); call out.number(<blen>(_keys[id])); call out.number(_targets[id])
+        end
+      end
+    end
+    do i = 1 to _keys[0]
+      call out.patch(leaves[i],out.size()); call out.append(_keys[i])
+    end
+    return out.bytes()

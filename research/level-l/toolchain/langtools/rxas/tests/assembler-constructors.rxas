@@ -1,0 +1,32 @@
+/* Independent metadata constructors, never executed. Task placeholders are
+ * deliberately distinct; the common graph owner seals each typed binding. */
+.globals=0
+.meta "fixture.work"="b" ".unknown" .class
+.meta "fixture.work"="factory" "*" ".fixture..work" "" .member
+.meta "fixture.work"="method" "run" ".channelvalue" "item=.channelvalue,context=.taskcontext" .member
+.meta "fixture.task1"="b" ".int" task1() ""
+.meta "fixture.task2"="b" ".binary" task2() "item=.binary"
+.meta "fixture.work.§factory"="b" ".fixture..work" work_factory() ""
+.meta "fixture.work.run"="b" ".channelvalue" work_run() "item=.channelvalue,context=.taskcontext"
+.meta "fixture.task1"=".task1" 0x1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111
+.meta "fixture.task2"=".task2" 0x2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222
+.meta "fixture.work.§factory"=".task3" 0x3333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333333
+main() .locals=0
+  ret 0
+task1() .locals=0
+  ret 1
+task2() .locals=0
+  ret a1
+work_factory() .locals=1
+  ret r0
+work_run() .locals=0
+  ret a1
+required() .expose=fixture.required
+  .meta "fixture.required"="b" ".void" required() ""
+  .meta "fixture.required"=".provider.required" "fixture_required"
+optional() .expose=fixture.optional
+  .meta "fixture.optional"="b" ".void" optional() ""
+  .meta "fixture.optional"=".provider.optional" "fixture_optional"
+autoload() .expose=fixture.autoload
+  .meta "fixture.autoload"="b" ".void" autoload() ""
+  .meta "fixture.autoload"=".autoload" "fixture-autoload"

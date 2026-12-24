@@ -1,0 +1,708 @@
+/** Parse named records with Level L and validate their vocabulary in Rexx. */
+options levelb
+namespace diagram_v2_syntax expose parse_v2 parse_v2_buffer source_document source_declaration source_diagnostic validate_declaration valid_decimal
+import diagram_v2_grammar
+import diagram_v2_schema
+import diagram_syntax
+import lllanguage
+import lllimits
+import llcore
+import rxfnsb
+import rxjson
+
+/** Read UTF-8 and normalize physical line endings. Every span is 1-based
+ * Unicode scalar columns, with an exclusive end column. */
+parse_v2: procedure = .source_document
+  arg path = .string
+  document = .source_document(path)
+  line = 1
+  records = .string[]
+  do
+    records = diagram_syntax..read_records(path, line)
+  on signal notready, unicode_error as problem
+    call document.report(.source_diagnostic("SOURCE_READ", path, line, 1, 1, "", "UTF-8 source", "", problem.message()))
+    return document
+  end
+  source = ""x as .binary
+  newline = "0a"x as .binary
+  if records[0] <= 1024 then do
+    do line = 1 to records[0]
+      call binappend source, records[line] as .binary
+      call binappend source, newline
+    end
+  end
+  tokens = .llcore..stream
+  grammar = diagram_v2_grammar..language()
+  call parse_source document, records, source, grammar, tokens
+  return document
+
+/** Parse a UTF-8 editor buffer with the diagram v2 definition. Tokens and
+ * line starts use original byte offsets. A buffer without a final LF has
+ * one virtual LF at the end of the recognition stream. */
+parse_v2_buffer: procedure = .source_document
+  arg path = .string, source = .binary, grammar = .lllanguage..definition, ,
+    expose tokens = .llcore..stream, expose starts = .int[]
+  document = .source_document(path)
+  line = 1
+  records = diagram_syntax..source_records(source, line, starts)
+  call parse_source document, records, source, grammar, tokens
+  return document
+
+parse_source: procedure
+  arg expose document = .source_document, records = .string[], source = .binary, grammar = .lllanguage..definition, ,
+    expose tokens = .llcore..stream
+  path = document.path()
+  tokens = .llcore..stream.tokens(source)
+  if records[0] > 1024 then do
+    call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1025, 1, 1, "", "at most 1024 lines", "", ,
+      "diagram source exceeds 1024 lines"))
+    return
+  end
+  call document.set_source(records, source)
+  limits = .lllimits..policy()
+  newline = "0a"x as .binary
+  recognition = source
+  bytes = binlength(source)
+  if bytes > 0 then do
+    if binbyte(source, bytes) \= 10 then call binappend recognition, newline
+  end
+  request = .lllanguage..request(grammar, recognition, limits)
+  status = request.parse()
+  tokens = request.tokens()
+  if status = 0 then
+    call collect document, tokens, 1
+  else do
+    if binlength(recognition) > limits.limit("source.bytes") then do
+      call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1, 1, 1, "", "at most 1 MiB", "", request.error()))
+      return
+    end
+    /* Newline-delimited declarations are independent. Request the identical
+     * grammar for damaged records, so recovery never accepts a partial row. */
+    do line = 1 to records[0]
+      line_bytes = records[line] as .binary
+      call binappend line_bytes, newline
+      single = .lllanguage..request(grammar, line_bytes, limits)
+      if single.parse() = 0 then call collect document, single.tokens(), line
+      else call document.report(parse_error(path, line, single, line_bytes))
+    end
+    if document.diagnostic_count() = 0 then
+      call document.report(.source_diagnostic("SOURCE_LIMIT", path, 1, 1, 1, "", "bounded diagram source", "", request.error()))
+  end
+  call document.finish()
+  return
+
+collect: procedure
+  arg expose document = .source_document, tokens = .llcore..stream, line = .int
+  bytes = tokens.source()
+  start = 0
+  column = 1
+  count = 0
+  parts = .string[]
+  columns = .int[]
+  ends = .int[]
+  do i = 0 to tokens.size() - 1
+    offset = tokens.start(i)
+    finish = tokens.finish(i + 1)
+    token = binsubstr(bytes, offset + 1, finish - offset) as .string
+    if token == "0a"x then do
+      if count > 0 then call accept_record document, line, parts, columns, ends, count
+      line = line + 1
+      start = finish
+      column = 1
+      count = 0
+      iterate
+    end
+    column = column + length(binsubstr(bytes, start + 1, offset - start) as .string)
+    next_column = column + length(token)
+    start = finish
+    if left(token, 2) == "//" then do
+      if count > 0 then call document.set_trailing_comment(line, token)
+    end
+    else do
+      count = count + 1
+      parts[count] = token
+      columns[count] = column
+      ends[count] = next_column
+    end
+    column = next_column
+  end
+
+accept_record: procedure
+  arg expose document = .source_document, line = .int, parts = .string[], columns = .int[], ends = .int[], count = .int
+  keyword = parts[1]
+  if keyword == "diagram" | keyword == "model" then do
+    if document.header_line() > 0 | document.count() > 0 then do
+      call document.report(.source_diagnostic("UNEXPECTED_HEADER", document.path(), line, columns[1], ends[1], keyword, ,
+        "one header before the declarations", "", "header must be the first declaration"))
+      return
+    end
+    if parts[2] \== "2" then do
+      call document.report(.source_diagnostic("EXPECTED_VERSION", document.path(), line, columns[2], ends[2], parts[2], ,
+        "version 2", "2", "expected version 2"))
+      return
+    end
+    if (keyword == "diagram" & wordpos(parts[3], diagram_v2_schema..kinds()) = 0) | ,
+       (keyword == "model" & valid_id(parts[3]) = 0) then do
+      expected = "a supported diagram kind"
+      if keyword == "model" then expected = "a model ID"
+      call document.report(.source_diagnostic("INVALID_HEADER", document.path(), line, columns[3], ends[3], parts[3], ,
+        expected, "", "expected" expected))
+      return
+    end
+    call document.set_header(keyword, parts[3], line)
+    return
+  end
+
+  row = .source_declaration(document.path(), line, keyword, columns[1], ends[1])
+  if count > 1 & columns[2] <= ends[1] then do
+    call document.report(spacing_error(row, columns[2], ends[2], parts[2]))
+    return
+  end
+  field_start = 2
+  if count >= 2 then do
+    has_id = 1
+    if count >= 3 then has_id = parts[3] \== "="
+    if has_id then do
+      call row.set_id(unquote(parts[2]), columns[2], ends[2])
+      field_start = 3
+    end
+  end
+  do i = field_start to count by 3
+    if columns[i] <= ends[i - 1] then do
+      call document.report(spacing_error(row, columns[i], ends[i], parts[i]))
+      return
+    end
+    if row.has(parts[i]) then do
+      conflict = "duplicate field" parts[i] "(first assigned at column" row.field_key_column(parts[i]) || ")"
+      call document.report(.source_diagnostic("DUPLICATE_FIELD", row.path(), line, columns[i], ends[i], parts[i], ,
+        "one assignment per field", "", conflict, ,
+        '{"path":' || jsonquote(row.path()) || ',"line":' || line || ',"column":' || row.field_key_column(parts[i]) || ,
+        ',"end_column":' || row.field_key_end(parts[i]) || '}'))
+      return
+    end
+    call row.add_field(parts[i], unquote(parts[i + 2]), columns[i], ends[i], columns[i + 2], ends[i + 2])
+  end
+  call document.append(row)
+
+spacing_error: procedure = .source_diagnostic
+  arg row = .source_declaration, column = .int, finish = .int, token = .string
+  return .source_diagnostic("FIELD_SEPARATOR", row.path(), row.line(), column, finish, token, ,
+    "whitespace between declaration parts", " " || token, "separate declaration parts with a space")
+
+parse_error: procedure = .source_diagnostic
+  arg path = .string, line = .int, request = .lllanguage..request, bytes = .binary
+  start = request.offset()
+  if start < 0 | start >= binlength(bytes) then start = binlength(bytes) - 1
+  point = 1 + length(binsubstr(bytes, 1, start) as .string)
+  token = ""
+  tokens = request.tokens()
+  do i = 0 to tokens.size() - 1
+    if tokens.start(i) \= start then iterate
+    token = binsubstr(bytes, start + 1, tokens.finish(i + 1) - start) as .string
+    leave
+  end
+  if token == "0a"x then token = ""
+  expected = "a keyword, optional ID and FIELD=VALUE assignments"
+  repair = ""
+  message = request.error()
+  if token == '"' then do
+    expected = 'double-quoted text, with only \" and \\ escapes'
+    message = "close the quoted value and escape literal quotes and backslashes"
+  end
+  else if token == "" then message = changestr("'\x0A'", message, "end of line")
+  return .source_diagnostic("INVALID_DECLARATION", path, line, point, point + length(token), token, expected, repair, message)
+
+unquote: procedure = .string
+  arg token = .string
+  if left(token, 1) \== '"' then return token
+  value = ""
+  i = 2
+  do while i < length(token)
+    scalar = substr(token, i, 1)
+    if scalar == "\" then do
+      i = i + 1
+      scalar = substr(token, i, 1)
+    end
+    value = value || scalar
+    i = i + 1
+  end
+  return value
+
+/** Check built-in or extension field descriptors against one source row. */
+validate_declaration: procedure = .source_diagnostic
+  arg row = .source_declaration, spec = .string
+  allowed = ""
+  i = .int
+  name = .string
+  descriptor = .string
+  do i = 1 to words(spec)
+    descriptor = word(spec, i)
+    name = diagram_v2_schema..spec_name(descriptor)
+    kind = diagram_v2_schema..spec_type(descriptor)
+    if diagram_v2_schema..spec_role(descriptor) == "id" then do
+      if row.id_column() = 0 then
+        return .source_diagnostic("MISSING_ID", row.path(), row.line(), row.keyword_end(), row.keyword_end(), "", kind, "", ,
+          "supply a" kind "after" row.keyword())
+      if valid_value(row.id(), kind) = 0 then
+        return .source_diagnostic("INVALID_ID", row.path(), row.line(), row.id_column(), row.id_end(), row.id(), kind, "", ,
+          "expected a" kind "after" row.keyword())
+      iterate
+    end
+    allowed = strip(allowed name)
+    if row.has(name) & valid_value(row.field(name), kind) = 0 then
+      return .source_diagnostic("INVALID_FIELD_VALUE", row.path(), row.line(), row.field_column(name), row.field_end(name), ,
+        row.field(name), kind, "", "expected" kind "for" name)
+  end
+  if row.id_column() > 0 & pos("@", spec) = 0 then
+    return .source_diagnostic("UNEXPECTED_POSITIONAL_FIELD", row.path(), row.line(), row.id_column(), row.id_end(), row.id(), ,
+      "FIELD=VALUE", "", "use named fields for" row.keyword())
+  do i = 1 to row.field_count()
+    name = row.field_name(i)
+    if wordpos(name, allowed) > 0 then iterate
+    repair = field_suggestion(name, allowed)
+    message = "unknown field" name "on" row.keyword()
+    if repair \== "" then message = message || ". Use" repair || "=" || row.field(name)
+    return .source_diagnostic("UNKNOWN_FIELD", row.path(), row.line(), row.field_key_column(name), row.field_key_end(name), ,
+      name, allowed, repair, message)
+  end
+  do i = 1 to words(spec)
+    descriptor = word(spec, i)
+    if diagram_v2_schema..spec_role(descriptor) \== "field" | diagram_v2_schema..spec_required(descriptor) = 0 then iterate
+    name = diagram_v2_schema..spec_name(descriptor)
+    if row.has(name) = 0 then
+      return .source_diagnostic("MISSING_FIELD", row.path(), row.line(), row.keyword_end(), row.keyword_end(), "", ,
+        name || "=" || diagram_v2_schema..spec_type(descriptor), "", "supply field" name "on" row.keyword())
+  end
+  return .source_diagnostic()
+
+field_suggestion: procedure = .string
+  arg unknown = .string, allowed = .string
+  suggestion = ""
+  do i = 1 to words(allowed)
+    candidate = word(allowed, i)
+    if abs(length(candidate) - length(unknown)) > 1 then iterate
+    equal_size = length(candidate) = length(unknown)
+    start = 1
+    do while start <= min(length(candidate), length(unknown))
+      if substr(candidate, start, 1) \== substr(unknown, start, 1) then leave
+      start = start + 1
+    end
+    candidate_tail = start
+    unknown_tail = start
+    if equal_size | length(candidate) > length(unknown) then candidate_tail = candidate_tail + 1
+    if equal_size | length(unknown) > length(candidate) then unknown_tail = unknown_tail + 1
+    if substr(candidate, candidate_tail) \== substr(unknown, unknown_tail) then iterate
+    if suggestion \== "" then return ""
+    suggestion = candidate
+  end
+  return suggestion
+
+valid_id: procedure = .int
+  arg value = .string
+  return value \== "" & verify(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") = 0
+
+valid_decimal: procedure = .int
+  arg value = .string
+  if pos(left(value, 1), "+-") > 0 then value = substr(value, 2)
+  if verify(value, "0123456789.") > 0 then return 0
+  return value \== "" & value \== "." & countstr(".", value) <= 1
+
+valid_value: procedure = .int
+  arg value = .string, kind = .string
+  i = .int
+  select
+    when kind == "text" then return 1
+    when kind == "path" then return value \== ""
+    when kind == "word" then return value \== "" & words(value) = 1
+    when kind == "id" then return valid_id(value)
+    when kind == "reference" then do
+      rest = value
+      separator = pos(".", rest)
+      do while separator > 0
+        if valid_id(left(rest, separator - 1)) = 0 then return 0
+        rest = substr(rest, separator + 1)
+        separator = pos(".", rest)
+      end
+      return valid_id(rest)
+    end
+    when kind == "id-list" then do
+      if words(value) = 0 then return 0
+      do i = 1 to words(value)
+        if valid_id(word(value, i)) = 0 then return 0
+      end
+      return 1
+    end
+    when kind == "date" then do
+      if length(value) \= 10 | substr(value, 5, 1) \== "-" | substr(value, 8, 1) \== "-" then return 0
+      return verify(left(value, 4) || substr(value, 6, 2) || right(value, 2), "0123456789") = 0
+    end
+    when kind == "point" | kind == "number" then return valid_decimal(value)
+    when kind == "integer-point" then do
+      if left(value, 1) == "-" then value = substr(value, 2)
+      return length(value) >= 1 & length(value) <= 4 & verify(value, "0123456789") = 0
+    end
+    when kind == "unsigned" then return value \== "" & verify(value, "0123456789") = 0
+    when kind == "positive" | kind == "nonnegative" then do
+      if valid_decimal(value) = 0 then return 0
+      if kind == "positive" then return value as .float > 0.0
+      return value as .float >= 0.0
+    end
+    when kind == "depth" then return value == "children" | value == "descendants" | ,
+      (value \== "" & verify(value, "0123456789") = 0)
+    when kind == "message-order" then do
+      parts = changestr(".", value, " ")
+      if strip(parts) \== parts | space(parts) \== parts | words(parts) = 0 then return 0
+      do i = 1 to words(parts)
+        part = word(parts, i)
+        if left(part, 1) == "0" | verify(part, "0123456789") > 0 then return 0
+      end
+      return 1
+    end
+    when kind == "side" then return wordpos(value, "north east south west") > 0
+    when kind == "attachment" then do
+      side = value
+      at_sign = pos("@", value)
+      if at_sign > 0 then do
+        side = left(value, at_sign - 1)
+        percent = substr(value, at_sign + 1)
+        if percent == "" | length(percent) > 2 | left(percent, 1) == "0" | verify(percent, "0123456789") > 0 then return 0
+      end
+      return wordpos(side, "north east south west") > 0
+    end
+    when kind == "color" then return length(value) = 7 & left(value, 1) == "#" & ,
+      verify(substr(value, 2), "0123456789abcdefABCDEF") = 0
+    when kind == "boolean" then return value == "true" | value == "false"
+    otherwise return value \== "" & wordpos(value, changestr("|", kind, " ")) > 0
+  end
+  return 0
+
+source_diagnostic: class
+  _code = .string
+  _path = .string
+  _line = .int
+  _column = .int
+  _end = .int
+  _token = .string
+  _expected = .string
+  _repair = .string
+  _message = .string
+  _related = .string
+
+  *: factory
+    arg code = "", path = "", line = 0, column = 0, end_column = 0, token = "", expected = "", repair = "", message = "", related = ""
+    _code = code
+    _path = path
+    _line = line
+    _column = column
+    _end = end_column
+    _token = token
+    _expected = expected
+    _repair = repair
+    _message = message
+    _related = related
+    return
+
+  code: method = .string
+    return _code
+  path: method = .string
+    return _path
+  line: method = .int
+    return _line
+  column: method = .int
+    return _column
+  end_column: method = .int
+    return _end
+  token: method = .string
+    return _token
+  expected: method = .string
+    return _expected
+  repair: method = .string
+    return _repair
+  message: method = .string
+    return _message
+  display: method = .string
+    return _path || ":" || _line || ":" || _column || ": [" || _code || "] " || _message
+  json: method = .string
+    result = '{"code":' || jsonquote(_code) || ',"path":' || jsonquote(_path) || ',"line":' || _line || ,
+      ',"column":' || _column || ',"end_column":' || _end || ',"token":' || jsonquote(_token) || ,
+      ',"expected":' || jsonquote(_expected) || ',"repair":' || jsonquote(_repair) || ',"message":' || jsonquote(_message)
+    if _related \== "" then result = result || ',"related":[' || _related || ']'
+    return result || '}'
+
+source_declaration: class
+  _path = .string
+  _line = .int
+  _keyword = .string
+  _column = .int
+  _keyword_end = .int
+  _id = .string
+  _id_column = .int
+  _id_end = .int
+  _names = .string[]
+  _values = .string[]
+  _key_columns = .int[]
+  _key_ends = .int[]
+  _value_columns = .int[]
+  _value_ends = .int[]
+
+  *: factory
+    arg path = .string, line = .int, keyword = "", column = 1, keyword_end = 1
+    _path = path
+    _line = line
+    _keyword = keyword
+    _column = column
+    _keyword_end = keyword_end
+    _id = ""
+    _id_column = 0
+    _id_end = 0
+    return
+
+  set_id: method
+    arg id = .string, column = .int, id_end = .int
+    _id = id
+    _id_column = column
+    _id_end = id_end
+
+  add_field: method
+    arg name = .string, value = .string, key_column = .int, key_end = .int, value_column = .int, value_end = .int
+    i = _names[0] + 1
+    _names[i] = name
+    _values[i] = value
+    _key_columns[i] = key_column
+    _key_ends[i] = key_end
+    _value_columns[i] = value_column
+    _value_ends[i] = value_end
+
+  path: method = .string
+    return _path
+  line: method = .int
+    return _line
+  keyword: method = .string
+    return _keyword
+  column: method = .int
+    return _column
+  keyword_end: method = .int
+    return _keyword_end
+  id: method = .string
+    return _id
+  id_column: method = .int
+    return _id_column
+  id_end: method = .int
+    return _id_end
+
+  field_count: method = .int
+    return _names[0]
+
+  field_name: method = .string
+    arg i = .int
+    return _names[i]
+
+  field_index: method = .int
+    arg name = .string
+    do i = 1 to _names[0]
+      if _names[i] == name then return i
+    end
+    return 0
+
+  has: method = .int
+    arg name = .string
+    return field_index(name) > 0
+
+  field: method = .string
+    arg name = .string
+    i = field_index(name)
+    if i = 0 then return ""
+    return _values[i]
+
+  field_column: method = .int
+    arg name = .string
+    i = field_index(name)
+    if i = 0 then return 0
+    return _value_columns[i]
+
+  field_end: method = .int
+    arg name = .string
+    i = field_index(name)
+    if i = 0 then return 0
+    return _value_ends[i]
+
+  field_key_column: method = .int
+    arg name = .string
+    i = field_index(name)
+    if i = 0 then return 0
+    return _key_columns[i]
+
+  field_key_end: method = .int
+    arg name = .string
+    i = field_index(name)
+    if i = 0 then return 0
+    return _key_ends[i]
+
+source_document: class
+  _path = .string
+  _type = .string
+  _name = .string
+  _header = .int
+  _records = .string[]
+  _bytes = .binary
+  _comments = .string[]
+  _rows = .source_declaration[]
+  _diagnostics = .source_diagnostic[]
+  _automatic = .int
+  _route = .string
+
+  *: factory
+    arg path = .string
+    _path = path
+    _type = ""
+    _name = ""
+    _header = 0
+    _automatic = 0
+    _route = ""
+    return
+
+  set_source: method
+    arg records = .string[], source = .binary
+    _records = records
+    _bytes = source
+
+  set_header: method
+    arg type = .string, name = .string, line = .int
+    _type = type
+    _name = name
+    _header = line
+
+  set_trailing_comment: method
+    arg line = .int, comment = .string
+    _comments[line] = comment
+
+  trailing_comment: method = .string
+    arg line = .int
+    if line > _comments[0] then return ""
+    if initialized(_comments[line]) = 0 then return ""
+    return _comments[line]
+
+  append: method
+    arg row = .source_declaration
+    _rows[_rows[0] + 1] = row
+
+  report: method
+    arg problem = .source_diagnostic
+    slot = _diagnostics[0] + 1
+    do while slot > 1
+      previous = _diagnostics[slot - 1]
+      if previous.line() < problem.line() then leave
+      if previous.line() = problem.line() & previous.column() <= problem.column() then leave
+      _diagnostics[slot] = previous
+      slot = slot - 1
+    end
+    _diagnostics[slot] = problem
+
+  path: method = .string
+    return _path
+  document_type: method = .string
+    return _type
+  name: method = .string
+    return _name
+  kind: method = .string
+    if _type == "model" then return "model"
+    return _name
+  header_line: method = .int
+    return _header
+  records: method = .string[]
+    return _records
+  bytes: method = .binary
+    return _bytes
+  count: method = .int
+    return _rows[0]
+  row: method = .source_declaration
+    arg i = .int
+    return _rows[i]
+  diagnostic_count: method = .int
+    return _diagnostics[0]
+  diagnostic: method = .source_diagnostic
+    arg i = .int
+    return _diagnostics[i]
+  automatic: method = .int
+    return _automatic
+  route: method = .string
+    return _route
+
+  finish: method
+    if _header = 0 then do
+      if _diagnostics[0] = 0 then call report(.source_diagnostic("MISSING_HEADER", _path, 1, 1, 1, "", ,
+        "diagram 2 KIND or model 2 ID", "", "supply a version 2 header before the declarations"))
+      return
+    end
+    _route = "notation"
+    if _type == "model" | _name == "graph" | diagram_v2_schema..booking_view(_name) then _route = "model"
+    i = .int
+    declaration = .source_declaration
+    keyword = .string
+    legacy_graph = 0
+    palette_fields = 0
+    shared_view = 0
+    do i = 1 to _rows[0]
+      declaration = _rows[i]
+      keyword = declaration.keyword()
+      if keyword == "layout" & declaration.field("mode") == "auto" then _automatic = 1
+      if _name == "graph" then do
+        if wordpos(keyword, "theme paint routing chart inside head trunk place above") > 0 then legacy_graph = 1
+        if palette_field_hint(declaration) then palette_fields = 1
+      end
+      if _type == "diagram" & shared_feature(kind(), declaration) then shared_view = 1
+    end
+    /* Both graph schemas accept these fields. Use the palette default only
+     * when declarations do not identify the document as a shared view. */
+    if palette_fields & \shared_view then legacy_graph = 1
+    if shared_view then _route = "model"
+    if legacy_graph then _route = "notation"
+    axes = diagram_v2_schema..protected_axis(kind())
+    do i = 1 to _rows[0]
+      declaration = _rows[i]
+      keyword = declaration.keyword()
+      if legacy_graph & diagram_v2_schema..notation_accepts("graph", keyword) = 0 then do
+        call report(.source_diagnostic("MIXED_GRAPH_SOURCE", _path, declaration.line(), declaration.column(), ,
+          declaration.keyword_end(), keyword, "palette notation or shared-model declarations", ,
+          "Move shared-model declarations to a view without palette notation", ,
+          "A palette graph cannot include the shared-model declaration" keyword))
+        iterate
+      end
+      if _route == "model" & _type == "diagram" then
+        spec = diagram_v2_schema..source_fields("graph", keyword)
+      else spec = diagram_v2_schema..source_fields(kind(), keyword, _automatic)
+      if axes \== "" & _route == "notation" & spec == "" & wordpos(keyword, "pin prefer gap align") > 0 then do
+        call report(.source_diagnostic("D10_PROTECTED_AXIS", _path, declaration.line(), declaration.column(), ,
+          declaration.keyword_end(), keyword, axes, "Edit the typed " || axes || " fields", ,
+          "The " || _name || " notation controls layout through " || axes))
+        iterate
+      end
+      if spec == "" then do
+        /* Imported domain types are resolved and validated by the model. */
+        if _route == "model" & valid_id(keyword) then iterate
+        call report(.source_diagnostic("UNKNOWN_DECLARATION", _path, declaration.line(), declaration.column(), ,
+          declaration.keyword_end(), keyword, "a " || _name || " declaration", "", "unknown declaration" keyword))
+        iterate
+      end
+      problem = validate_declaration(declaration, spec)
+      if axes \== "" & problem.code() == "UNKNOWN_FIELD" & wordpos(problem.token(), "x y") > 0 then
+        problem = .source_diagnostic("D10_PROTECTED_AXIS", _path, problem.line(), problem.column(), problem.end_column(), ,
+          problem.token(), axes, "Edit the typed " || axes || " fields", "The " || _name || " notation controls layout through " || axes)
+      if problem.code() \== "" then call report(problem)
+    end
+    return
+
+palette_field_hint: procedure = .int
+  arg row = .source_declaration
+  keyword = row.keyword()
+  if keyword == "node" then return row.has("shape") | row.has("role")
+  if keyword == "container" then return row.has("padding")
+  if keyword == "port" then return row.has("fraction") | row.has("name")
+  return 0
+
+shared_feature: procedure = .int
+  arg kind = .string, row = .source_declaration
+  keyword = row.keyword()
+  if wordpos(keyword, "use type map omit expand summary links") > 0 then return 1
+  if keyword == "show" then return kind \== "archimate" | row.has("node") = 0
+  return 0

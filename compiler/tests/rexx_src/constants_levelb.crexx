@@ -10,5 +10,5 @@ consttest_constants: procedure expose FLAG_STRING FLAG_INT FLAGS
 ConstThing: class
   value: method = .int
     r = 0
-    assembler settp r,FLAGS
+    assembler setflags r,FLAGS
     return FLAGS

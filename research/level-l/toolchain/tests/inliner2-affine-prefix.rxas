@@ -1,0 +1,22 @@
+* Ordinary main receives one argv-array actual; retain its unknown entry count.
+* Analysis retains an unknown count; its first actual is authored local r3.
+* Fresh inline locals must not turn that actual into an a-bank negative index.
+.globals=0
+main() .locals=4 .entry=program-default
+icopy r2,a0
+bgt affine_prefix.done,r2,1
+null r3
+load r3,7
+call r0,affine_prefix_last(),r2
+itos r0
+say r0
+affine_prefix.done:
+ret 0
+
+affine_prefix_last() .locals=2
+null r1
+ble affine_prefix_last.done,a0,0
+linkarg r0,a0,0
+icopy r1,r0
+affine_prefix_last.done:
+ret r1

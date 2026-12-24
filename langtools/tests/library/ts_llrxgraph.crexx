@@ -1,0 +1,650 @@
+/* cREXX License (MIT). Semantic graph binding and resolved RXBIN 008 ingress. */
+options levelb
+import rxfnsb
+import llrxbin
+import llrxgraph
+
+main: procedure = .int
+  arg argv = .string[]
+  failures = .int
+  if argv[0] <> 4 then return check(0,'expected native fixture, output, B library and RXAS SDK paths')
+  failures = core_checks()
+  failures = failures + ledger_checks()
+  failures = failures + value_checks()
+  failures = failures + semantic_checks(argv[1])
+  failures = failures + physical_checks(argv[1],argv[2])
+  failures = failures + corpus_checks(argv[3])
+  failures = failures + corpus_checks(argv[4])
+  say 'failures=' || failures
+  return failures
+
+check: procedure = .int
+  arg condition = .int, label = .string
+  if condition then return 0
+  say 'FAIL' label
+  return 1
+
+/* The wire IDs below are handwritten from the builtin sequence and the
+ * stated insertion order. Several facts deliberately have different orders
+ * in the encounter table and in the corresponding lookup index. */
+core_checks: procedure = .int
+  b=.llrxgraph..builder(); g=.llrxbin..graph(); failures=.int
+  first=.int; second=.int; third=.int; iface=.int; method_id=.int; factory_id=.int; callable=.int
+  i=.int; n=.int; id=.int; work=.int; previous=.int; name=.string
+  failures=check(b.start() & b.count(1)=9,'graph builder seeds nine native builtins')
+  failures=failures+check(b.find_type('.void')=0 & b.find_type('.unknown')=8 & b.find_type('.missing')= -1,'builtin IDs and exact absent-type sentinel')
+  iface=b.add_type('.demo::Contract',3,0); first=b.add_type('demo.Z',2,0)
+  second=b.add_type('demo.Another',2,0); third=b.add_type('demo.An',2,0)
+  failures=failures+check(iface=9 & first=10 & second=11 & third=12 & b.find_type('.demo..Contract')=9,'qualified type identity')
+  method_id=b.add_member('run','.int','expose ?p=.int, ...=.string[*,*]',1)
+  failures=failures+check(method_id=0 & b.find_member('rxsig1|run|.int|expose ?q=.int, ...=.string[*,*]')=0,'member contract ignores parameter names and preserves bracketed commas')
+  failures=failures+check(b.find_member('rxsig1|run|.int|?q=.int, ...=.string[*,*]')= -1,'by-reference parameter is a distinct contract')
+  factory_id=b.add_member('*','.demo..Contract','',4)
+  failures=failures+check(b.add_declaration(iface,method_id,3,1,8) & b.add_declaration(iface,method_id,1,2,4),'distinct flags produce distinct declarations')
+  failures=failures+check(b.add_declaration(iface,factory_id,4,2,5) & b.add_declaration(iface,method_id,3,2,6),'duplicate declaration retains first origin')
+  callable=b.add_callable('demo.Z.run','.unknown','p=.unknown',1,100,1)
+  id=b.add_callable('demo.Z.run','.int','q=.int',2,200,0)
+  failures=failures+check(id=0 & callable=id & b.find_callable('Demo.Z.run')= -1,'import definition replaces in place with case-sensitive symbol identity')
+  failures=failures+check(b.add_dispatch(first,method_id,callable) & b.find_dispatch(first,method_id)=0,'dispatch tuple')
+  failures=failures+check(b.add_provider(iface,factory_id,first,callable,-1,2,10)=0 & b.add_provider(iface,factory_id,second,callable,-1,2,11)=1,'provider encounter IDs')
+  failures=failures+check(b.add_provider(iface,factory_id,third,callable,-1,2,12)=2 & b.add_provider(iface,factory_id,third,callable,callable,8,90)=2,'provider duplicate retains first match field')
+  failures=failures+check(b.add_edge(first,iface,1,0,2) & b.add_edge(first,iface,1,9,7) & b.add_edge(third,second,2,2,3),'implements and class inheritance')
+  failures=failures+check(b.finish(g),'finish direct builder')
+  failures=failures+check(g.field(1,0,5)=3342185384904864601 & g.field(1,6,5)= -2701067911325256798,'native FNV hash on both sides of bit 63')
+  failures=failures+check(g.field(3,0,1)=3 & g.field(3,0,2)=3 & g.field(3,1,2)=4,'parameter type and mode bits')
+  failures=failures+check(g.count(4)=2 & g.field(4,0,4)=0 & g.field(4,0,5)=2,'edge retains its first origin')
+  failures=failures+check(g.count(5)=3 & g.field(15,0,3)=0 & g.field(15,1,3)=1 & g.field(15,2,3)=2,'declaration index ties follow declaration ID')
+  failures=failures+check(g.field(5,0,3)=3 & g.field(5,0,4)=1 & g.field(5,1,3)=1,'declarations retain distinct flags and first module')
+  failures=failures+check(g.field(6,0,3)=first & g.field(6,0,5)=2 & g.field(6,0,6)=0 & g.field(6,0,7)=200,'resolved import and dispatch association')
+  failures=failures+check(g.count(9)=3 & g.field(9,2,5)=4294967295 & g.field(9,2,7)=12,'provider duplicate preserves NONE and origin')
+  failures=failures+check(g.field(18,0,3)=2 & g.field(18,1,3)=1 & g.field(18,2,3)=0,'provider index orders shorter name before its extension')
+
+  do i=2 to 3
+    call b.start()
+    first=b.add_type('A',i,0); second=b.add_type('B',i,0)
+    call b.add_edge(first,second,i,0,0); call b.add_edge(second,first,i,0,1)
+    failures=failures+check(b.finish(g)=0 & b.error()\=='' & g.count(9)=3,'cyclic inheritance refuses replacement, relation' i)
+  end
+  call b.start(); first=b.add_type('A',0,0); second=b.add_type('B',0,0)
+  call b.add_edge(first,second,4,0,0); call b.add_edge(second,first,4,0,1)
+  failures=failures+check(b.finish(g)=1 & g.count(4)=2,'cycles in alias relations have no inheritance restriction')
+  call b.start(); callable=b.add_callable('f','.int','v=.int',1,8,0)
+  failures=failures+check(callable=0 & b.add_callable('f','.int','v=.int',2,8,0)= -1 & b.finish(g)=0,'conflicting concrete callable definition')
+  call b.start(); callable=b.add_callable('f','.int','v=.int',1,8,0)
+  failures=failures+check(b.add_callable('f','.int','v=.string',1,8,1)= -1,'incompatible concrete import parameter')
+  call b.start()
+  failures=failures+check(b.add_member('bad','.int','p=.int[*',1)= -1 & b.finish(g)=0,'unclosed signature bracket')
+  call b.start()
+  failures=failures+check(b.add_member('bad','.int','p=.int,',1)= -1,'trailing empty signature argument')
+  call b.start()
+  failures=failures+check(b.add_member('bad','.int','p= ',1)= -1,'missing parameter type')
+
+  /* Geometrically grow the same fixed-width symbol/descriptor family. The
+   * completed result and actual builder visits both belong to each cell.
+   * 2219/1000 is slightly less than 2**1.15. */
+  n=32; previous=0
+  do while n<=256
+    call b.start(); first=b.add_type('bench.Owner',2,0)
+    do i=1 to n
+      name='f' || (100000+i)
+      callable=b.add_callable(name,'.int','x=.int',0,i,0)
+      method_id=b.add_member(name,'.int','x=.int',1)
+      if \b.add_dispatch(first,method_id,callable) then return failures+check(0,'scaling dispatch')
+    end
+    if \b.finish(g) then return failures+check(0,'scaling graph finish')
+    failures=failures+check(g.count(2)=n & g.count(6)=n & g.count(7)=n,'scaling input and result counts' n)
+    work=b.work()
+    failures=failures+check(work>previous,'positive growing completed work' n)
+    if previous>0 then failures=failures+check(work*1000<=previous*2219,'graph construction work exponent <= 1.15' n)
+    previous=work; n=n*2
+  end
+  return failures
+
+value_float_check: procedure = .int
+  arg text = .binary, want = .binary, label = .string
+  bits = .binary; error = .string; rc = .int
+  bits = 'deadbeef'x as .binary; error = 'stale'
+  rc = llrxgraph..f64(text,bits,error)
+  if <blen>(want) = 0 then return check(rc = 1 & <blen>(bits) = 0 & error <> '',label)
+  return check(rc = 0 & bits = want & error == '',label)
+
+/* Standard SHA-256 short and two-block vectors, plus a span containing NUL.
+ * Binary64 expectations are the IEEE encoding in little-endian wire order. */
+value_checks: procedure = .int
+  failures = .int; raw = .binary; empty = .binary; above = .string; i = .int
+  failures = check(llrxgraph..sha256(empty) = ('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'x as .binary),'SHA-256 empty')
+  raw = 'abc' as .binary
+  failures = failures + check(llrxgraph..sha256(raw) = ('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'x as .binary),'SHA-256 abc')
+  raw = 'abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq' as .binary
+  failures = failures + check(llrxgraph..sha256(raw) = ('248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1'x as .binary),'SHA-256 final padding needs another block')
+  raw = 'abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu' as .binary
+  failures = failures + check(llrxgraph..sha256(raw) = ('cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1'x as .binary),'SHA-256 multi-block data')
+  raw = '610062'x as .binary
+  failures = failures + check(llrxgraph..sha256(raw) = ('59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138'x as .binary),'SHA-256 includes embedded zero')
+  failures = failures + value_float_check('0.0' as .binary,'0000000000000000'x as .binary,'positive zero')
+  failures = failures + value_float_check('-0.0' as .binary,'0000000000000080'x as .binary,'negative literal zero')
+  failures = failures + value_float_check('3.1415926535897931' as .binary,'182d4454fb210940'x as .binary,'pi')
+  failures = failures + value_float_check('5e-324' as .binary,'0100000000000000'x as .binary,'least rounded subnormal')
+  failures = failures + value_float_check('1e-320' as .binary,'e807000000000000'x as .binary,'middle of the subnormal range')
+  failures = failures + value_float_check('1e-400' as .binary,'0000000000000000'x as .binary,'positive underflow')
+  failures = failures + value_float_check('1e400' as .binary,'000000000000f07f'x as .binary,'positive overflow')
+  failures = failures + value_float_check('1.5' as .binary,'000000000000f83f'x as .binary,'exact normal')
+  failures = failures + value_float_check('-0e99999999999' as .binary,'0000000000000080'x as .binary,'negative zero')
+  failures = failures + value_float_check('9007199254740993' as .binary,'0000000000004043'x as .binary,'2^53 even lower tie')
+  failures = failures + value_float_check('9007199254740995' as .binary,'0200000000004043'x as .binary,'2^53 even upper tie')
+  failures = failures + value_float_check('4.9406564584124654e-324' as .binary,'0100000000000000'x as .binary,'least positive subnormal')
+  failures = failures + value_float_check('2.2250738585072014e-308' as .binary,'0000000000001000'x as .binary,'least normal')
+  failures = failures + value_float_check('2.2250738585072011e-308' as .binary,'ffffffffffff0f00'x as .binary,'largest subnormal')
+  failures = failures + value_float_check('1.7976931348623157e308' as .binary,'ffffffffffffef7f'x as .binary,'greatest finite')
+  failures = failures + value_float_check('1.7976931348623159e308' as .binary,'000000000000f07f'x as .binary,'positive overflow')
+  failures = failures + value_float_check('-1e9999999999999999999999' as .binary,'000000000000f0ff'x as .binary,'negative overflow')
+  failures = failures + value_float_check('-1e-999999999999' as .binary,'0000000000000080'x as .binary,'negative underflow')
+  failures = failures + value_float_check('.5E+2' as .binary,'0000000000004940'x as .binary,'signed decimal exponent')
+  failures = failures + value_float_check('0x1.fffffffffffffp1023' as .binary,'ffffffffffffef7f'x as .binary,'exact hexadecimal magnitude')
+  failures = failures + value_float_check(' +iNFiniTY' as .binary,'000000000000f07f'x as .binary,'leading whitespace and infinity')
+  failures = failures + value_float_check('nan' as .binary,'000000000000f87f'x as .binary,'canonical nan')
+  failures = failures + value_float_check('1.00000000000000011102230246251565404236316680908203125' as .binary,'000000000000f03f'x as .binary,'exact normal midpoint')
+  above = '1.00000000000000011102230246251565404236316680908203125'
+  do i = 1 to 810; above = above || '0'; end
+  above = above || '1'
+  failures = failures + value_float_check(above as .binary,'010000000000f03f'x as .binary,'sticky digit beyond normal midpoint')
+  /* 1 * 2^-1075, in decimal. */
+  above = '247032822920623272088284396434110686182529901307162382212792841250337753635104'
+  above = above || '375932649918180817996189898282347722858865463328355177969898199387398005390939'
+  above = above || '063150356595155702263922908583924491051844359318028499365361525003193704576782'
+  above = above || '492193656236698636584807570015857692699037063119282795585513329278343384093519'
+  above = above || '780155312465972635795746227664652728272200563740064854999770965994704540208281'
+  above = above || '662262378573934507363390079677619305775067401763246736009689513405355374585166'
+  above = above || '611342237666786041621596804619144672918403005300575308490487653917113865916462'
+  above = above || '395249126236538818796362393732804238910186723484976682350898633885879256283027'
+  above = above || '559956575244555072551893136908362547791869486679949683240497058210285131854513'
+  above = above || '96213837722826145437693412532098591327667236328125e-1075'
+  failures = failures + value_float_check(above as .binary,'0000000000000000'x as .binary,'zero midpoint')
+  /* 3 * 2^-1075, in decimal. */
+  above = '741098468761869816264853189302332058547589703921487146638378523751013260905313'
+  above = above || '127797949754542453988569694847043168576596389985065533909694598162194016172817'
+  above = above || '189451069785467106791768725751773473155533077954085498096084575009581113730347'
+  above = above || '476580968710095909754422710047573078097111189357848386756539987835030152280559'
+  above = above || '340465937397917907387238682993958184816601691220194564999312897984113620624844'
+  above = above || '986787135721803522090170239032857917325202205289740208029068540216066123755499'
+  above = above || '834026713000358124864790413857434018755209015901725925471462961751341597749387'
+  above = above || '185747378709616456389087181198412716730560170454930047052695901657637768849082'
+  above = above || '679869725733665217655679410725087643375608460039849049721491174630855395563541'
+  above = above || '88641513168478436313080237596295773983001708984375e-1075'
+  failures = failures + value_float_check(above as .binary,'0200000000000000'x as .binary,'odd subnormal midpoint')
+  failures = failures + value_float_check('1e' as .binary,empty,'reject [1e]')
+  failures = failures + value_float_check('1e+' as .binary,empty,'reject [1e+]')
+  failures = failures + value_float_check('1junk' as .binary,empty,'reject [1junk]')
+  failures = failures + value_float_check('1 ' as .binary,empty,'reject [1 ]')
+  failures = failures + value_float_check('' as .binary,empty,'reject []')
+  failures = failures + value_float_check(' ' as .binary,empty,'reject [ ]')
+  failures = failures + value_float_check('+.' as .binary,empty,'reject [+.]')
+  failures = failures + value_float_check('0x.p4' as .binary,empty,'reject [0x.p4]')
+  failures = failures + value_float_check('1.2.3' as .binary,empty,'reject [1.2.3]')
+  failures = failures + value_float_check('infjunk' as .binary,empty,'reject [infjunk]')
+  failures = failures + value_float_check('12e1.0' as .binary,empty,'reject [12e1.0]')
+  failures = failures + value_float_check('310032'x as .binary,empty,'reject embedded NUL')
+  return failures + value_task_checks()
+
+/* Mirror the native builder calls for a free procedure, a bound method and
+ * the receiver factory used as a taskwork target. Expected RXTB values below
+ * were derived independently with rx_graph_task_binding on this graph. */
+value_task_graph: procedure = .int
+  arg expose graph = .llrxbin..graph, mode = .int
+  builder = .llrxgraph..builder(); owner = .int; member = .int; method_id = .int
+  result = .string; params = .string
+  if \builder.start() then return 0
+  owner = builder.add_type('task.box',2,0)
+  member = builder.add_member('foo','.int','',1)
+  method_id = builder.add_callable('task.box.foo','.int','',0,0,0)
+  if \builder.add_dispatch(owner,member,method_id) then return 0
+  params = 'seed=.channelvalue'; result = '.task..box'
+  if mode = 1 then params = 'expose seed=.channelvalue'
+  if mode = 2 then result = '.unknown'
+  call builder.add_callable('task.box.§factory.from_channel',result,params,0,0,0)
+  params = 'value=.channelvalue,ctx=concurrency.taskcontext'
+  if mode = 3 then params = 'value=.channelvalue,expose ctx=concurrency.taskcontext'
+  if mode <> 4 then call builder.add_callable('task.box.run','.channelvalue',params,0,0,0)
+  call builder.add_callable('task.procedure','.int','',0,0,0)
+  return builder.finish(graph)
+
+value_task_bytes: procedure = .binary
+  arg bytes = .binary
+  body = .binary; size = .int; at = .int
+  size = 16 + <blen>(bytes); at = 16
+  assembler bresize body,size
+  <at..i64>(0) body = <blen>(bytes); <at..i64>(8) body = <blen>(bytes)
+  assembler bupdate body,at,bytes
+  return body
+
+value_task_meta: procedure = .binary
+  arg symbol = .int, binding = .int, kind = .int
+  body = .binary; size = .int
+  size = 28; assembler bresize body,size
+  <at..i64>(0) body = -1
+  <at..u32>(16) body = symbol; <at..u32>(20) body = binding; <at..u32>(24) body = kind
+  return body
+
+value_task_checks: procedure = .int
+  failures = .int; graph = .llrxbin..graph(); p = .llrxbin..pools(); error = .string; sizes = .int[]
+  symbols = .string[]; expected = .binary[]; masks = .binary[]; original = .binary; stale = .binary
+  unchanged = .binary; raw = .binary; body = .binary; count = .int; i = .int
+  base = .int; rc = .int; visits = .int; mode = .int
+  symbols[1] = 'task.procedure'; symbols[2] = 'task.box.foo'; symbols[3] = 'task.box.§factory.from_channel'
+  /* Exact native fields include the graph digest, the target's signature,
+   * and auxiliary ID+1 (0, 2, 3 for the three targets below). */
+  expected[1] = '52585442 01010000 03000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 8a2e91ab 7873f644 9db4e05c 0bd5d54d ed716560 0da6d3aa 00689752 9c3d9797 00000000'x as .binary
+  masks[1] = 'ec546c23 2b1146a0 4abea7c5 3aaae18d 274e479b edf248ce 1af1884d 4177bac2 4c34ccc3 4bb1a600 2a1e07a5 9a4a41ed 87ee273b 0d52282e ba9128ad e1175a62 2c942c63 eb510660 8afe6705 7aea214d'x as .binary
+  expected[2] = '52585442 01020000 00000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 10b32384 bcbe03c7 fa5638fc e6a8d3c4 36da72f1 00067169 39c37bce 2d250ce4 02000000'x as .binary
+  masks[2] = '312099d9 3dd63bf0 8d37a944 1a7ab923 61e8aba1 3094565c 31a9e8c4 47b946d9 91403939 5d76db50 ed970924 ba9a1943 c148cb01 d03436bc 91c94824 e7d9a679 f1e0d999 fd967b30 4d776984 5a3a79e3'x as .binary
+  expected[3] = '52585442 01030000 01000000 bee822a6 590bc69d 828a8699 45a0e908 fe627970 027fadff 5d9ebe56 f076b348 4a8f2a60 b0371e2b 2ded6bfa 110771bb b1ed5d7d c884987d 181d6443 c48985e8 03000000'x as .binary
+  masks[3] = 'b74a0ad7 d99220aa 06b5b27b 6bdeaf93 8164afc7 661efb2e 7f2e0b1e aa26a94a 172aaa37 b932c00a 6615121b cb3e0ff3 21c4cf67 86be9bce df4eabfe 0a4649ea 778a4a97 19d2606a c6f572bb 2b9e6f53'x as .binary
+  count = 80; assembler bresize stale,count
+  sizes[1] = 9; sizes[2] = 4
+  if \value_task_graph(graph,0) then return check(0,'task graph preparation')
+  failures = check(llrxgraph..graph_digest(graph) = ('bee822a6590bc69d828a869945a0e908fe627970027fadff5d9ebe56f076b348'x as .binary),'native task graph digest')
+  call p.reset(sizes)
+  do i = 1 to 3
+    failures = failures + check(llrxgraph..task_placeholder(symbols[i] as .binary) = masks[i],'native task placeholder' i)
+    base = 3*(i - 1)
+    call p.setrecord(0,base,0,value_task_bytes(symbols[i] as .binary))
+    call p.setrecord(0,base + 1,1,value_task_bytes(stale))
+    call p.setrecord(0,base + 2,19,value_task_meta(base,base + 1,i))
+    call p.setrecord(1,i - 1,1,value_task_bytes(masks[i]))
+  end
+  /* The mask has a NUL at offset 39. Offset 79 still decides equality. */
+  raw = masks[1]; <at..u8>(79) raw = <at..u8>(79) raw <xor> 1; unchanged = value_task_bytes(raw)
+  call p.setrecord(1,3,1,unchanged)
+  if \p.validate() then return failures + check(0,'task fixture validates')
+  rc = llrxgraph..materialize_task_bindings(p,graph,error,visits)
+  failures = failures + check(rc = 1 & error == '' & visits >= 13,'task materialization')
+  do i = 1 to 3
+    body = value_task_bytes(expected[i]); base = 3*(i - 1)
+    failures = failures + check(p.payload(0,base + 1) = body,'native defining RXTB' i)
+    failures = failures + check(p.payload(1,i - 1) = body,'native use-site RXTB in second pool' i)
+  end
+  failures = failures + check(p.payload(1,3) = unchanged,'near-matching use-site untouched')
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  failures = failures + check(rc = 1 & p.validate(),'repeat binding succeeds')
+  /* The linker may rebuild the graph after inlining. Simulate a different
+   * old graph digest in the definition and a separately stored caller. */
+  raw = expected[2]; <at..u8>(12) raw = (<at..u8>(12) raw) <xor> 1
+  call p.setrecord(0,4,1,value_task_bytes(raw))
+  call p.setrecord(1,1,1,value_task_bytes(raw))
+  <at..u8>(79) raw = (<at..u8>(79) raw) <xor> 1
+  unchanged = value_task_bytes(raw); call p.setrecord(1,3,1,unchanged)
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  body = value_task_bytes(expected[2])
+  failures = failures + check(rc = 1 & p.payload(0,4) = body & p.payload(1,1) = body,'rebind sealed method and imported use')
+  failures = failures + check(p.payload(1,3) = unchanged,'near-matching prior seal untouched')
+  original = value_task_bytes(stale); call p.setrecord(0,1,1,original)
+  /* Two distinct metadata slots can name the same symbol with different
+   * kinds. Without an imported mask there is no alias; with one the use
+   * would need two different RXTB values. */
+  call p.setrecord(0,3,0,value_task_bytes(symbols[1] as .binary))
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  failures = failures + check(rc = 1,'separate slots may bind the same procedure as a method')
+  call p.setrecord(1,0,1,value_task_bytes(masks[1]))
+  call p.setrecord(0,1,1,original)
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  failures = failures + check(rc = 0 & error <> '' & p.payload(0,1) = original,'one imported mask cannot name two task kinds')
+  call p.setrecord(0,3,0,value_task_bytes(symbols[2] as .binary))
+  /* Later bad task must not publish the first pending patch. */
+  call p.setrecord(0,6,0,value_task_bytes('absent' as .binary))
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  failures = failures + check(rc = 0 & error <> '' & p.payload(0,1) = original,'missing callable leaves earlier binding intact')
+  call p.setrecord(0,6,0,value_task_bytes(symbols[3] as .binary))
+  call p.setrecord(0,8,19,value_task_meta(6,1,3))
+  rc = llrxgraph..materialize_task_bindings(p,graph,error)
+  failures = failures + check(rc = 0 & error <> '' & p.payload(0,1) = original,'reject incompatible shared binding')
+  call p.setrecord(0,8,19,value_task_meta(6,7,3))
+  do mode = 1 to 4
+    if \value_task_graph(graph,mode) then return failures + check(0,'invalid adapter graph fixture')
+    rc = llrxgraph..materialize_task_bindings(p,graph,error)
+    failures = failures + check(rc = 0 & error <> '' & p.payload(0,1) = original,'reject incompatible auxiliary callable' mode)
+  end
+  return failures
+
+/* The auxiliary input graph numbers binding.box as type zero. The fixture
+ * numbers the same class after the nine builtins and its interface. */
+semantic_foreign: procedure = .llrxbin..graph
+  graph = .llrxbin..graph(); sizes = .int[]; bytes = .binary; i = .int
+  do i = 1 to 9; sizes[i] = 0; end
+  sizes[1] = 1; bytes = 'binding.box' as .binary
+  call binresize bytes,12
+  call graph.prepare(bytes,sizes)
+  call graph.put_field(1,0,2,11); call graph.put_field(1,0,3,2)
+  call graph.put_field(1,0,5,-4783245394762639629)
+  call graph.put_field(10,0,1,-4783245394762639629)
+  return graph
+
+semantic_pool_id: procedure = .int
+  arg expose pools = .llrxbin..pools, text = .string
+  i = .int; bytes = .binary; wanted = .binary; n = .int
+  wanted = text as .binary; n = <blen>(wanted)
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) <> 0 then iterate
+    bytes = pools.payload(0,i)
+    if <blen>(bytes) = n + 16 then do
+      if (<at..binary>(16,n) bytes) = wanted then return i
+    end
+  end
+  return -1
+
+semantic_checks: procedure = .int
+  arg path = .string
+  image = .llrxbin..image(); binding = .llrxgraph..binding(); output = .llrxbin..graph
+  native = .llrxbin..graph; graphs = .llrxbin..graph[]; sparse = .llrxbin..graph[]; absent = .llrxbin..graph; origins = .int[]
+  old = .llrxbin..modules; modules = .llrxbin..modules(); pools = .llrxbin..pools
+  bytes = .binary; raw = .binary; foreign = .binary; payload = .binary; original = .binary
+  none = .int; misses = .int; i = .int; head = .int; last = .int; record = .int; function_record = .int
+  box = .int; describe = .int; make = .int; class_record = .int; match_id = .int; match_symbol = .int
+  bytes = readbinary(path)
+  if \image.decode(bytes) then return check(0,'native semantic fixture: ' || image.error())
+  native = image.graphdata(); old = image.moduledata(); pools = image.pooldata()
+  graphs[1] = native; graphs[2] = semantic_foreign()
+  origins[1] = 1; origins[2] = 0; origins[3] = 2; none = 4294967295
+  box = semantic_pool_id(pools,'binding.box')
+  describe = semantic_pool_id(pools,'rxsig1|describe|.string|')
+  make = semantic_pool_id(pools,'rxsig1|binding.shape..make|.shape|arg=.string')
+  if box < 0 | describe < 0 | make < 0 then return check(0,'fixture includes all assembler string operands')
+  if \modules.reset(3) then return check(0,modules.error())
+  head = old.headerfield(0,4)
+  call modules.define(0,old.namebytes(0),old.descriptionbytes(0),0,old.headerfield(0,0), ,
+    old.headerfield(0,1),old.headerfield(0,2),old.headerfield(0,3),head,old.cellbytes(0))
+  /* Raw OBJTYPE, RESOLVEMETHOD, RESOLVEFACTORY; zero registers suffice. */
+  call binresize raw,88
+  <packed..int>(0) raw = 51; <packed..int>(2) raw = box
+  <packed..int>(3) raw = 52; <packed..int>(6) raw = describe
+  <packed..int>(7) raw = 53; <packed..int>(9) raw = make
+  call modules.define(1,'raw' as .binary,''x as .binary,0,0,0,none,none,none,raw)
+  call binresize foreign,24; <packed..int>(0) foreign = 51
+  call modules.define(2,'foreign' as .binary,''x as .binary,0,0,0,none,none,none,foreign)
+  if \binding.bind_modules(modules,pools,graphs,origins) then return check(0,'mixed semantic inputs: ' || binding.error())
+  output = binding.graphdata()
+  misses = check(output.count(1) = 11 & output.count(2) = 2 & output.count(6) = 4,'class, interface, two members and four callables')
+  misses = misses + check(output.count(7) = 2 & output.field(7,0,1) = 9 & output.field(7,1,1) = 10 & ,
+    output.field(7,1,2) = 0 & output.field(7,1,3) = 1,'implementer inherits final interface method')
+  misses = misses + check(output.count(8) = 1 & output.count(9) = 1 & output.field(9,0,1) = 9 & ,
+    output.field(9,0,2) = 1 & output.field(9,0,3) = 10 & output.field(9,0,4) = 2 & output.field(9,0,5) = 3,'named factory and optional matcher bind by typed signature')
+  misses = misses + check(output.field(6,0,7) = 0 & output.field(6,1,7) = 4 & output.field(6,2,7) = 6 & ,
+    output.field(6,3,7) = 11,'callable procedures use native code word offsets')
+  misses = misses + check(modules.cell(1,2) = 10 & modules.cell(1,6) = 0 & modules.cell(1,9) = 0 & ,
+    modules.cell(2,2) = 10,'resolved, raw and foreign-graph IDs map to common cells')
+  misses = misses + check(native.facts() = output.facts() & native.indexes() = output.indexes(),'mixed modules reproduce both native graph sections')
+
+  /* Restore fresh raw cells. A wrong ID in the final module must leave the
+   * earlier staged rewrites and task binding pool untouched. */
+  call modules.define(1,'raw' as .binary,''x as .binary,0,0,0,none,none,none,raw)
+  call modules.setcell(2,0,9223372036854775807)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'largest signed opcode refused')
+  misses = misses + check(binding.error() == 'invalid opcode at module 2 word 0' & modules.cellbytes(1) = raw,'extreme opcode returns location and preserves earlier cells')
+  call modules.setcell(2,0,51)
+  sparse[2] = graphs[2]
+  misses = misses + check(\binding.bind_modules(modules,pools,sparse,origins),'missing source graph refused')
+  misses = misses + check(binding.error() == 'uninitialized source graph 1' & modules.cellbytes(1) = raw,'sparse source table returns diagnostic and preserves cells')
+  sparse[1] = absent
+  misses = misses + check(\binding.bind_modules(modules,pools,sparse,origins),'typed uninitialized source graph refused')
+  misses = misses + check(binding.error() == 'uninitialized source graph 1','typed uninitialized source diagnostic')
+  call modules.setcell(2,2,999)
+  original = pools.constants()
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'foreign graph ID outside source graph refused')
+  misses = misses + check(modules.cellbytes(1) = raw & modules.cell(2,2) = 999 & pools.constants() = original,'failed bind preserves both inputs')
+  call modules.setcell(2,2,0)
+  call modules.setcell(1,9,head)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'raw operand metadata ID refused')
+  misses = misses + check(modules.cell(1,2) = box & modules.cell(1,9) = head,'wrong raw kind does not partially relocate')
+  call modules.setcell(1,9,make)
+
+  record = head; last = none; class_record = -1; function_record = -1; match_id = -1
+  match_symbol = semantic_pool_id(pools,'binding.box.§match.make')
+  do while record <> none
+    payload = pools.payload(0,record)
+    if pools.kind(0,record) = 11 then class_record = record
+    if pools.kind(0,record) = 7 then do
+      function_record = record
+      if (<at..u32>(16) payload) = match_symbol then match_id = record
+    end
+    last = record; record = <at..u32>(4) payload
+  end
+  payload = pools.payload(0,last); original = payload; <at..u32>(4) payload = head
+  call pools.setrecord(0,last,pools.kind(0,last),payload)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'cyclic metadata chain refused')
+  call pools.setrecord(0,last,pools.kind(0,last),original)
+  payload = pools.payload(0,last); <at..u32>(0) payload = none
+  call pools.setrecord(0,last,pools.kind(0,last),payload)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'broken metadata previous link refused')
+  call pools.setrecord(0,last,pools.kind(0,last),original)
+
+  /* Redeclare the interface as a class, then reuse the spelling of the main
+   * callable for a different procedure. Both are representable pool edits. */
+  if class_record < 0 | function_record < 0 then return misses + check(0,'fixture declarations')
+  payload = pools.payload(0,class_record); original = payload
+  <at..u32>(16) payload = semantic_pool_id(pools,'binding.shape')
+  call pools.setrecord(0,class_record,11,payload)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'contradictory class and interface refused')
+  call pools.setrecord(0,class_record,11,original)
+  payload = pools.payload(0,function_record); original = payload
+  <at..u32>(16) payload = semantic_pool_id(pools,'binding.main')
+  call pools.setrecord(0,function_record,7,payload)
+  misses = misses + check(\binding.bind_modules(modules,pools,graphs,origins),'conflicting concrete callable refused')
+  misses = misses + check(modules.cellbytes(1) = raw,'metadata failure preserves unresolved cells')
+  call pools.setrecord(0,function_record,7,original)
+  if match_id < 0 then return misses + check(0,'fixture match callable')
+  /* A missing matcher is optional. A present matcher with a noninteger
+   * return disqualifies its provider but leaves the factory bucket intact. */
+  payload = pools.payload(0,match_id); original = payload
+  <at..u32>(16) payload = semantic_pool_id(pools,'shape')
+  call pools.setrecord(0,match_id,7,payload)
+  if \binding.bind_modules(modules,pools,graphs,origins) then return misses + check(0,binding.error())
+  output = binding.graphdata()
+  misses = misses + check(output.count(9) = 1 & output.field(9,0,5) = none,'factory provider has an optional matcher')
+  call modules.define(1,'raw' as .binary,''x as .binary,0,0,0,none,none,none,raw)
+  call modules.setcell(2,2,0)
+  payload = original; <at..u32>(24) payload = semantic_pool_id(pools,'.string')
+  call pools.setrecord(0,match_id,7,payload)
+  if \binding.bind_modules(modules,pools,graphs,origins) then return misses + check(0,binding.error())
+  output = binding.graphdata()
+  misses = misses + check(output.count(8) = 1 & output.count(9) = 0,'mismatched matcher excludes only its provider')
+  call pools.setrecord(0,match_id,7,original)
+  call modules.define(1,'raw' as .binary,''x as .binary,0,0,0,none,none,none,raw)
+  call modules.setcell(2,2,0)
+  misses = misses + check(binding.bind_modules(modules,pools,graphs,origins),'binding can be retried after repair')
+  return misses
+
+/* Both build-produced libraries carry a single shared graph for several
+ * modules. Rebuild it from their metadata and resolved instruction cells.
+ * The original module bytes are independent snapshots taken before binding. */
+corpus_checks: procedure = .int
+  arg path = .string
+  image = .llrxbin..image(); service = .llrxgraph..binding(); modules = .llrxbin..modules
+  pools = .llrxbin..pools; expected = .llrxbin..graph; actual = .llrxbin..graph
+  sourcegraphs = .llrxbin..graph[]; origins = .int[]; original_cells = .binary[]
+  bytes = .binary; original_constants = .binary; digest = .binary; i = .int; failures = .int
+  bytes = readbinary(path)
+  if \image.decode(bytes) then return check(0,'cannot decode corpus ' || path || ' ' || image.error())
+  modules = image.moduledata(); pools = image.pooldata(); expected = image.graphdata()
+  if modules.count() < 2 then return check(0,'expected linked corpus ' || path)
+  sourcegraphs[1] = expected; original_constants = pools.constants()
+  do i = 1 to modules.count()
+    origins[i] = 1; original_cells[i] = modules.cellbytes(i-1)
+  end
+  if \service.bind_modules(modules,pools,sourcegraphs,origins) then return check(0,'cannot bind corpus ' || path || ' ' || service.error())
+  actual = service.graphdata()
+  failures = check(expected.facts() = actual.facts(),path || ' native graph facts')
+  failures = failures + check(expected.indexes() = actual.indexes(),path || ' native graph indexes')
+  digest = llrxgraph..graph_digest(expected)
+  failures = failures + check(<blen>(digest) = 32 & digest = llrxgraph..graph_digest(actual),path || ' native graph digest')
+  failures = failures + check(original_constants = pools.constants(),path || ' native task bindings')
+  do i = 1 to modules.count()
+    if original_cells[i] <> modules.cellbytes(i-1) then return failures + check(0,path || ' different instruction cells in module ' || (i-1))
+  end
+  return failures
+
+/* Convert the handwritten fixture's native instruction stream into the
+ * assembler's unresolved physical records. Opcode headers carry arity in
+ * their high u32; all four graph operands here still name STRING_CONSTs. */
+physical_cells: procedure = .binary
+  arg expose modules = .llrxbin..modules, expose pools = .llrxbin..pools
+  data = .binary; empty = .binary; box = .int; member = .int; factory_id = .int
+  if modules.wordcount(0) <> 31 then return empty
+  box = semantic_pool_id(pools,'binding.box')
+  member = semantic_pool_id(pools,'rxsig1|describe|.string|')
+  factory_id = semantic_pool_id(pools,'rxsig1|binding.shape..make|.shape|arg=.string')
+  if box < 0 | member < 0 | factory_id < 0 then return empty
+  data = modules.cellbytes(0)
+  <at..u32>(8*0+4) data = 1; <at..u32>(8*2+4) data = 1; <at..u32>(8*4+4) data = 1
+  <at..u32>(8*6+4) data = 2; <at..u32>(8*9+4) data = 1; <at..u32>(8*11+4) data = 1
+  <at..u32>(8*13+4) data = 3; <at..u32>(8*17+4) data = 3; <at..u32>(8*21+4) data = 3
+  <at..u32>(8*25+4) data = 3; <at..u32>(8*29+4) data = 1
+  <packed..int>(8) data = box; <packed..int>(16) data = box
+  <packed..int>(20) data = member; <packed..int>(27) data = factory_id
+  return data
+
+/* Both APIs admit the same physical structure before graph construction.
+ * Preseed the image on every probe to verify failure clears caller output. */
+physical_reject: procedure = .int
+  arg name = .binary, proc_head = .int, exp_head = .int, meta_head = .int, cells = .binary, constants = .binary, metadata = .binary, label = .string
+  cap = .int; reserved = .int; rc = .int; failures = .int; error = .string; out = .binary
+  cap = 1048576
+  rc = llrxgraph..validate_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,cap,error,reserved)
+  failures = check(rc = 1 & error <> '','validation rejects ' || label)
+  out = 'stale output' as .binary
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,cap,out,error,reserved)
+  return failures + check(rc = 1 & error <> '' & <blen>(out) = 0,'encode rejects ' || label)
+
+physical_checks: procedure = .int
+  arg fixturepath = .string, outfile = .string
+  constant cap = 1048576
+  image = .llrxbin..image(); result = .llrxbin..image(); old = .llrxbin..modules; bound = .llrxbin..modules
+  pools = .llrxbin..pools; final_pools = .llrxbin..pools; wanted_graph = .llrxbin..graph; actual_graph = .llrxbin..graph
+  source = .binary; name = .binary; cells = .binary; constants = .binary; metadata = .binary; changed = .binary
+  canonical = .binary; body = .binary; unbound = .binary; mask = .binary; out = .binary; first = .binary; originals = .binary
+  proc_head = .int; exp_head = .int; meta_head = .int; id = .int; task = .int; binding = .int; payload_start = .int
+  exact = .int; reserved = .int; rc = .int; failures = .int; ledger = .int; error = .string
+  source = readbinary(fixturepath)
+  if \image.decode(source) then return check(0,'physical input fixture ' || image.error())
+  old = image.moduledata(); pools = image.pooldata(); wanted_graph = image.graphdata()
+  proc_head = old.headerfield(0,2); exp_head = old.headerfield(0,3); meta_head = old.headerfield(0,4)
+  name = old.namebytes(0); call binresize name,<blen>(name) + 1
+  cells = physical_cells(old,pools)
+  if <blen>(cells) <> 248 then return check(0,'physical fixture code shape')
+  originals = pools.constants(); task = -1
+  do id = 0 to pools.records(0) - 1
+    if pools.kind(0,id) = 19 then do; task = id; leave; end
+  end
+  if task < 0 then return check(0,'physical fixture task relocation')
+  body = pools.payload(0,task); binding = <at..u32>(20) body; canonical = pools.payload(0,binding)
+  if <blen>(canonical) <> 96 then return check(0,'native RXTB length')
+  unbound = canonical; payload_start = 16
+  mask = llrxgraph..task_placeholder('binding.main' as .binary)
+  assembler bupdate unbound,payload_start,mask
+  call pools.setrecord(0,binding,1,unbound)
+  constants = pools.constants(); metadata = pools.metadata()
+
+  /* Independent reservation from native rxdas -p: 0x878 bytes of
+   * materialized records plus 31 eight-byte instruction cells. */
+  ledger = 2168 + 31*8
+  rc = llrxgraph..validate_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,cap,error,reserved)
+  failures = check(rc = 0 & error == '' & reserved = ledger,'physical admission and native reservation')
+  rc = llrxgraph..validate_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,ledger,error,reserved)
+  failures = failures + check(rc = 0 & reserved = ledger,'exact physical validation budget')
+  rc = llrxgraph..validate_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,ledger-1,error,reserved)
+  failures = failures + check(rc = 2 & reserved = ledger-1 & error <> '','one-short physical validation budget')
+  out = 'stale output' as .binary
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,1,out,error,reserved)
+  failures = failures + check(rc = 2 & reserved = 1 & error <> '' & <blen>(out) = 0,'physical admission cap clears output')
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,cap,out,error,reserved)
+  if rc <> 0 then return failures + check(0,'physical encode ' || error)
+  first = out; exact = ledger + <blen>(out)
+  failures = failures + check(reserved = exact & error == '','physical charge includes the complete image')
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,exact-1,out,error,reserved)
+  failures = failures + check(rc = 2 & error <> '' & reserved = exact-1 & <blen>(out) = 0,'one-short output budget clears successful result')
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,metadata,exact,out,error,reserved)
+  failures = failures + check(rc = 0 & error == '' & out = first & reserved = exact,'repeat at exact complete budget')
+
+  failures = failures + physical_reject('61006200'x as .binary,proc_head,exp_head,meta_head,cells,constants,metadata,'embedded NUL name')
+  failures = failures + physical_reject('unterminated' as .binary,proc_head,exp_head,meta_head,cells,constants,metadata,'unterminated name')
+  failures = failures + physical_reject(name,task,exp_head,meta_head,cells,constants,metadata,'wrong procedure-head kind')
+  failures = failures + physical_reject(name,proc_head,exp_head,99999,cells,constants,metadata,'out-of-range metadata head')
+  changed = cells; <at..u32>(4) changed = 2
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,changed,constants,metadata,'wrong opcode arity')
+  changed = cells; <at..u32>(0) changed = 4294967295
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,changed,constants,metadata,'unknown opcode')
+  changed = cells; <packed..int>(8) changed = binding
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,changed,constants,metadata,'binary used as a type spelling')
+  changed = <at..binary>(0,247) cells
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,changed,constants,metadata,'partial final cell')
+  changed = <at..binary>(0,240) cells
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,changed,constants,metadata,'missing final operand')
+  changed = metadata; <at..u32>(12) changed = 4294967295
+  failures = failures + physical_reject(name,proc_head,exp_head,meta_head,cells,constants,changed,'truncated RXD8 record table')
+
+  /* This edit has a well-typed string reference but no callable named
+   * shape. It passes physical admission and fails only during binding. */
+  body = pools.payload(0,task); <at..u32>(16) body = semantic_pool_id(pools,'shape')
+  call pools.setrecord(0,task,19,body)
+  changed = pools.metadata()
+  rc = llrxgraph..validate_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,changed,cap,error,reserved)
+  failures = failures + check(rc = 0 & error == '' & reserved = ledger,'physical-only admission of unresolved task')
+  out = first
+  rc = llrxgraph..encode_resolved(name,0,proc_head,exp_head,meta_head,cells,constants,changed,cap,out,error,reserved)
+  failures = failures + check(rc = 1 & error <> '' & <blen>(out) = 0,'late task failure clears previous output')
+
+  if \result.decode(first) then return failures + check(0,'Rexx-written physical output parses')
+  bound = result.moduledata(); final_pools = result.pooldata(); actual_graph = result.graphdata()
+  failures = failures + check(bound.cellbytes(0) = old.cellbytes(0),'all native opcode and operand cells restored')
+  failures = failures + check(bound.cell(0,8) = 10 & bound.cell(0,16) = 10 & bound.cell(0,20) = 0 & bound.cell(0,27) = 0,'type, member and factory pool IDs relocated')
+  failures = failures + check(actual_graph.facts() = wanted_graph.facts() & actual_graph.indexes() = wanted_graph.indexes(),'physical graph equals native RXG8 and RXI8')
+  failures = failures + check(final_pools.payload(0,binding) = canonical & final_pools.constants() = originals,'physical task binding exactly matches native RXTB')
+  if failures = 0 then failures = check(writebinary(outfile,first) = <blen>(first),'write image for native VM execution')
+  return failures
+
+/* A native LP64 PROC named main has 40 header bytes, four name bytes
+ * and a NUL, aligned to 48. Five two-word RETs charge another 80 bytes.
+ * The two input sections occupy only 88 bytes, so cap=100 reaches the
+ * native reservation boundary without tripping the input-envelope check. */
+ledger_checks: procedure = .int
+  proc=.binary; meta=.binary; cells=.binary; name=.binary; saved=.binary; encoded=.binary
+  invalid=.binary; large=.binary; small=.binary; pools=.llrxbin..pools()
+  n=.int; i=.int; status=.int; reserved=.int; failures=.int; error=.string; fill=.int; none=.int
+  none=4294967295; name='6d00'x as .binary
+  proc='RXC8' as .binary; n=72; assembler bresize proc,n
+  <at..u32>(4) proc=1; <at..u32>(8) proc=1; <at..u32>(12) proc=1
+  <at..u32>(24) proc=4; <at..i64>(32) proc=28; <at..u32>(40) proc=none
+  <at..u32>(56) proc=none; <at..u32>(60) proc=4
+  saved='main' as .binary; n=64; assembler bupdate proc,n,saved
+  meta='RXD8' as .binary; n=16; assembler bresize meta,n
+  <at..u32>(4) meta=1; <at..u32>(8) meta=1
+  n=80; assembler bresize cells,n
+  do i=0 to 4
+    <at..u32>(16*i) cells=45; <at..u32>(16*i+4) cells=1; <at..i64>(16*i+8) cells=42
+  end
+  status=llrxgraph..validate_resolved(name,0,0,-1,-1,cells,proc,meta,128,error,reserved)
+  failures=check(status=0 & reserved=128,'exact native materialization reservation')
+  invalid=proc; <at..u32>(40) invalid=1
+  status=llrxgraph..validate_resolved(name,0,0,-1,-1,cells,invalid,meta,100,error,reserved)
+  failures=failures+check(status=2 & reserved=100,'budget precedes validation of missing next PROC')
+  status=llrxgraph..encode_resolved(name,0,0,-1,-1,cells,invalid,meta,128,encoded,error,reserved)
+  failures=failures+check(status=1 & reserved=128 & <blen>(encoded)=0,'invalid reference retains the fully admitted reservation')
+  failures=failures+check(\pools.decode(invalid,meta,1) & pools.count()=0,'ordinary pool decode still rejects invalid references')
+  invalid=proc; <at..u32>(60) invalid=5
+  status=llrxgraph..validate_resolved(name,0,0,-1,-1,cells,invalid,meta,100,error,reserved)
+  failures=failures+check(status=1 & reserved=0,'invalid variable-width record fails before reservation')
+  invalid=proc; <at..u32>(20) invalid=1
+  status=llrxgraph..validate_resolved(name,0,0,-1,-1,cells,invalid,meta,100,error,reserved)
+  failures=failures+check(status=1 & reserved=0,'sparse record space fails at first missing ID before cell reservation')
+  status=llrxgraph..validate_resolved(name,0,4294967296,-1,-1,cells,proc,meta,1,error,reserved)
+  failures=failures+check(status=1 & reserved=0,'unrepresentable head argument precedes record budget')
+  status=llrxgraph..validate_resolved(name,0,2,-1,-1,cells,proc,meta,128,error,reserved)
+  failures=failures+check(status=1 & reserved=128,'representable but missing head retains full reservation')
+
+  /* Physical admission allows a 16 MiB logical name. The RXM8 writer's
+   * separate limit includes the terminating NUL. */
+  n=16777217; assembler bresize large,n
+  fill=65; assembler bfill large,fill
+  <at..u8>(n-1) large=0
+  status=llrxgraph..validate_resolved(large,0,0,-1,-1,cells,proc,meta,128,error,reserved)
+  failures=failures+check(status=0 & reserved=128,'physical module admits the longest native logical name')
+  status=llrxgraph..encode_resolved(large,0,0,-1,-1,cells,proc,meta,128,encoded,error,reserved)
+  return failures+check(status=1 & reserved=128 & <blen>(encoded)=0,'RXM8 separately bounds module name including NUL')

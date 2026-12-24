@@ -242,16 +242,28 @@ if (ENABLE_PARSER_MODE)
 endif()
 
 include(CTest)
+include(cmake/CrexxTestRuntime.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaTiers.cmake)
+set(CREXX_QA_IMPORT "" CACHE PATH "Local laptop preset bytecode directory")
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxImportRoots.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaFixtures.cmake)
 
 # CREXX only uses re2c itself for scanner generation; do not build the
 # language alias binaries by default.
 foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
     set(RE2C_BUILD_RE2${re2c_alias} OFF CACHE BOOL "Build re2c language alias" FORCE)
 endforeach()
-add_subdirectory(re2c)
-add_subdirectory(lemon)
+add_subdirectory(third_party/re2c)
+add_subdirectory(third_party/lemon)
+# Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
+# the template into the target binary directory, including on multi-config.
+if(CMAKE_CONFIGURATION_TYPES)
+    set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
+endif()
+set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
 
 # Suppress warnings for external dependencies (re2c, lemon) across compilers
 # We do this here (top-level) so it applies regardless of how their subdirs are configured
@@ -280,10 +292,6 @@ set(CREXX_RXPA_PLUGIN_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # measured direct-threaded default.  This is defined before subdirectories so
 # every compiler, linker and runtime test can execute the stable rxvm product
 # path without knowing which concrete engine supplied it.
-set(CREXX_THREADED_VM_SUPPORTED OFF)
-if(CMAKE_C_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
-    set(CREXX_THREADED_VM_SUPPORTED ON)
-endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     set(CREXX_DEFAULT_VM_TARGET rxtvm)
 else()
@@ -302,6 +310,7 @@ foreach(_crexx_message_catalog IN LISTS CREXX_MESSAGE_CATALOGS)
             "${CMAKE_BINARY_DIR}/bin/messages/${_crexx_message_catalog_name}"
             COPYONLY)
 endforeach()
+install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/messages/"
         DESTINATION share/crexx/messages
         FILES_MATCHING PATTERN "*.msg")
@@ -354,6 +363,7 @@ file(WRITE "${CREXX_BUILDINFO_PATH}"
         "commit=${CREXX_BUILD_COMMIT}\n"
         "dirty=${CREXX_BUILD_DIRTY}\n")
 include_directories(${CMAKE_BINARY_DIR}/generated)
+include(cmake/CrexxVersion.cmake)
 install(FILES ${CMAKE_BINARY_DIR}/generated/crexx_version.h DESTINATION include)
 install(FILES "${CREXX_VERSION_FILE_PATH}" "${CREXX_BUILDINFO_PATH}" DESTINATION .)
 
@@ -364,6 +374,18 @@ set(CREXX_CLASSLIB_NATIVE_MEMBER_ROOT
         "${CMAKE_BINARY_DIR}/lib/classlib/members/native")
 
 if(BUILD_TESTING)
+    # Subdirectory test registration consumes this same named-QA job budget.
+    if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+        set(_crexx_qa_default_jobs 30)
+    else()
+        set(_crexx_qa_default_jobs 5)
+    endif()
+    set(CREXX_QA_CTEST_JOBS "${_crexx_qa_default_jobs}" CACHE STRING
+            "Parallel CTest jobs used by the named correctness QA targets")
+    if(NOT CREXX_QA_CTEST_JOBS MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "CREXX_QA_CTEST_JOBS must be a positive integer")
+    endif()
+
     # Tier preparation targets must exist before test directories are added so
     # their deferred tier finalizers can attach exact artifact prerequisites.
     add_custom_target(qa-prep)
@@ -380,12 +402,26 @@ if(BUILD_TESTING)
             qa-prep-comprehensive
             qa-prep-qualification
             qa-prep-stress)
+    # IDE "All CTest" needs every tier's fixtures, without making product
+    # builds pay for qualification, stress and measurement preparation.
+    add_custom_target(qa-prep-all)
+    add_dependencies(qa-prep-all qa-prep qa-prep-measurement)
 endif()
 
+if(CMAKE_CONFIGURATION_TYPES)
+    set(CREXX_TEST_CONFIG_DIR "$<CONFIG>/")
+endif()
+include(cmake/CrexxInstall.cmake)
+include(cmake/CrexxBootstrap.cmake)
+
 add_subdirectory(platform)
-add_subdirectory(avl_tree)
+add_subdirectory(third_party/avl_tree)
+crexx_install_targets(avl_tree)
 add_subdirectory(cpacker)
 add_subdirectory(binutils)
+if(TARGET crexx-import-image)
+    crexx_resolve_producer(CREXX_IMPORT_PROJECTOR crexx-import-image)
+endif()
 add_subdirectory(contract)
 add_subdirectory(assembler)
 add_subdirectory(compiler)
@@ -395,21 +431,70 @@ add_subdirectory(debugger)
 add_subdirectory(interpreter)
 add_subdirectory(rxpa)
 add_subdirectory(preprocessor)
+option(CREXX_BUILD_TARGET_IO "Build the experimental Level L RXAS target services and adapters" OFF)
 add_subdirectory(lib)
+option(BUILD_REXX_DIAGRAM "Build the optional native RXPA diagram slice" OFF)
+if(BUILD_REXX_DIAGRAM)
+    add_subdirectory(packages/rexx-diagram)
+endif()
+option(CREXX_BUILD_RESEARCH_COMPILERS "Build experimental Level L source compilers" OFF)
+set(CREXX_RESEARCH_LANGUAGES "C;G" CACHE STRING "Experimental compiler languages to build")
+add_subdirectory(langtools)
+if(CREXX_BUILD_TARGET_IO)
+  add_subdirectory(research/level-l/toolchain)
+endif()
+if(CREXX_BUILD_RESEARCH_COMPILERS)
+  add_subdirectory(research/level-l/compilers)
+endif()
+option(CREXX_BUILD_RXIR_POC "Build the experimental native RXIR pipeline" OFF)
+if(CREXX_BUILD_RXIR_POC)
+  add_subdirectory(research/level-l/rxir)
+endif()
+option(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL
+  "Register opt-in Level L SSA calibration controls" OFF)
+option(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL
+  "Register opt-in native/L finite ownership crossover controls" OFF)
+option(CREXX_ENABLE_LIVENESS_CURRENT_CONTROL
+  "Register opt-in matched current liveness controls" OFF)
+if(BUILD_TESTING AND (CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL OR CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL OR CREXX_ENABLE_LIVENESS_CURRENT_CONTROL))
+  add_subdirectory(research/level-l/toolchain/experiments)
+endif()
 add_subdirectory(rexxscript)
-add_subdirectory(demos)
 add_subdirectory(examples)
 add_subdirectory(tests)
-add_subdirectory(bin crexx_driver)
+add_subdirectory(driver crexx_driver)
+add_subdirectory(tools/rxbuild)
+crexx_install_bootstrap()
+
+if(BUILD_TESTING)
+    add_subdirectory(cmake/tests/bootstrap)
+    include(${CMAKE_SOURCE_DIR}/cmake/CrexxMemoryTests.cmake)
+    include(${CMAKE_SOURCE_DIR}/cmake/CrexxProductionIsolation.cmake)
+    crexx_register_production_isolation()
+endif()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxWindowsUtf8.cmake)
 
 # These non-owning aggregate targets expose the product stages without
 # replacing or duplicating the direct dependencies declared by their members.
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxBuildStages.cmake)
+if(CMAKE_CONFIGURATION_TYPES)
+    crexx_shared_product_directory("${CMAKE_SOURCE_DIR}")
+endif()
+foreach(_tool IN LISTS _crexx_build_tools)
+    crexx_define_tool_stamp("${_tool}")
+endforeach()
+get_property(_crexx_installed_targets GLOBAL PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS)
+add_dependencies(stage-product ${_crexx_installed_targets} ${CREXX_BOOTSTRAP_TOOLS})
 
 # Test directories register their exact generated-artifact requirements while
 # assigning tiers. Attach those dependencies only after all producers and the
 # non-owning stage aggregates exist.
 if(BUILD_TESTING)
+    include(${CMAKE_SOURCE_DIR}/cmake/CrexxFocusedQa.cmake)
+    if(TARGET qa-prep-level-l)
+        add_dependencies(qa-prep-smoke qa-prep-level-l)
+    endif()
     crexx_finalize_qa_prep_targets()
 
     # Legacy hand-written tests share these explicit family closures. Generated
@@ -455,7 +540,6 @@ if(BUILD_TESTING)
                 test_import_discovery_snapshot
                 test_import_resolution_report
                 test_jtable_policy
-                test_rxas_flow_graph
                 test_rxcp_super_combiner
                 test_rxcrexxcmd_flush
                 test_rxgraph
@@ -537,7 +621,6 @@ if(BUILD_TESTING)
                 run_tests_jump_table_openhash_sources
                 run_tests_jump_table_rexx_strings
                 run_tests_logic_flow
-                run_tests_nr09_superinstructions
                 run_tests_object_initialization
                 run_tests_objects
                 run_tests_panic_source
@@ -706,6 +789,8 @@ install(FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxOperationContract.cmake"
         "${CMAKE_CURRENT_SOURCE_DIR}/rxpa/RXPluginFunction.cmake"
         "${CMAKE_CURRENT_SOURCE_DIR}/rxpa/WriteProviderPackage.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/rxpa/InstallProviderPackage.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/rxpa/RuntimePackagePaths.cmake"
         DESTINATION "${CREXX_CMAKE_PACKAGE_INSTALL_DIR}")
 
 if(TARGET linked_opt_runtime_artifacts)
@@ -743,17 +828,6 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
-        set(_crexx_qa_default_jobs 30)
-    else()
-        set(_crexx_qa_default_jobs 5)
-    endif()
-    set(CREXX_QA_CTEST_JOBS "${_crexx_qa_default_jobs}" CACHE STRING
-            "Parallel CTest jobs used by the named correctness QA targets")
-    if(NOT CREXX_QA_CTEST_JOBS MATCHES "^[1-9][0-9]*$")
-        message(FATAL_ERROR "CREXX_QA_CTEST_JOBS must be a positive integer")
-    endif()
-
     set(_crexx_qa_ctest_configuration)
     if(CMAKE_CONFIGURATION_TYPES)
         set(_crexx_qa_ctest_configuration -C "$<CONFIG>")
@@ -775,6 +849,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^essential$"
             DEPENDS qa-prep-essential
             USES_TERMINAL
@@ -786,7 +861,8 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
-                    --label-regex "^(essential|smoke)$"
+                    --no-tests=error
+                    --label-regex "^(essential|smoke|qa-level-l)$"
             DEPENDS qa-prep-smoke
             USES_TERMINAL
             VERBATIM
@@ -797,6 +873,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^(essential|smoke|comprehensive)$"
             DEPENDS qa-prep-comprehensive
             USES_TERMINAL
@@ -808,6 +885,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^qualification$"
             DEPENDS qa-prep-qualification
             USES_TERMINAL
@@ -819,6 +897,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^stress$"
             DEPENDS qa-prep-stress
             USES_TERMINAL
@@ -830,6 +909,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel 1
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^performance-measurement$"
             DEPENDS qa-prep-measurement
             USES_TERMINAL
@@ -841,6 +921,7 @@ if(BUILD_TESTING)
                     ${_crexx_qa_ctest_configuration}
                     --parallel "${CREXX_QA_CTEST_JOBS}"
                     --output-on-failure
+                    --no-tests=error
                     --label-regex "^optimizer-parity$"
                     --label-exclude "^performance-measurement$"
             DEPENDS qa-prep-optimizer-parity
@@ -849,21 +930,4 @@ if(BUILD_TESTING)
             COMMENT "Running focused optimized/non-optimized correctness parity")
 endif()
 
-set(SOURCE_SCRIPTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/bin)
-
-
-# set the destination directory for your scripts in the build directory
-set(DEST_SCRIPTS_DIR ${CMAKE_CURRENT_BINARY_DIR})
-
-# Install target to copy binaries to /usr/local/bin
-install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/
-        DESTINATION bin
-        FILES_MATCHING
-        PATTERN "*"
-        PERMISSIONS OWNER_EXECUTE OWNER_WRITE OWNER_READ GROUP_EXECUTE GROUP_READ WORLD_EXECUTE WORLD_READ
-        # These exact names were historical test-only performance controls in
-        # the shared build bin directory. Keep incremental stale artifacts out
-        # of installs after their targets moved to tests/performance/.
-        PATTERN "rx_rcc5f_stats_boxed.rxplugin" EXCLUDE
-        PATTERN "rx_rcc5f_stats_direct.rxplugin" EXCLUDE
-        PATTERN "rx_rxvector01_direct.rxplugin" EXCLUDE)
+crexx_finalize_qa_fixtures()

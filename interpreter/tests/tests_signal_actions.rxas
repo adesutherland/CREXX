@@ -5,7 +5,7 @@
 .globals=0
 
 main() .locals=2
-    sigcalla action_skip(),"OTHER"
+    sigtrap action_skip(),"OTHER"
     signal "OTHER","skip payload"
     say "action-skip-after"
 
@@ -16,7 +16,7 @@ main() .locals=2
     ret 0
 
 action_skip() .locals=1
-    linkattr1 r0,a1,5
+    attrlink r0,a1,5
     sayx "action-handler: "
     say r0
     ret "__rxsignal_skip"

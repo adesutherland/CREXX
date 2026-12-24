@@ -52,11 +52,11 @@ void rxvm_signal_clear_process_main(unsigned char signal) {
         *process_main->active.pending_interrupts &= ~rxsignal_mask(signal);
 }
 
-/* Language handlers are configured in the VM's own interrupt tables. These
- * hooks cannot install an OS handler in this build. */
-int enable_interrupt(int signal) { (void)signal; return -1; }
-int ignore_interrupt(int signal) { (void)signal; return -1; }
-int restore_interrupt(int signal) { (void)signal; return -1; }
+/* Language handlers are configured in the VM's own interrupt tables. No OS
+ * signal handler installation is needed or performed in this build. */
+int enable_interrupt(int signal) { (void)signal; return 0; }
+int ignore_interrupt(int signal) { (void)signal; return 0; }
+int restore_interrupt(int signal) { (void)signal; return 0; }
 int initialize_vm_signals(void) { ++signal_users; return 0; }
 void cleanup_vm_signals(void) {
     if (signal_users && --signal_users == 0) process_main = 0;

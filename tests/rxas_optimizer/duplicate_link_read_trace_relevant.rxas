@@ -1,4 +1,4 @@
-* Optimiser must treat register-backed trace metadata as a use.
+* -n preserves the diagnostic for the first detached value. O1 may omit it.
 
 main() .locals=5
     load r0,"payload"

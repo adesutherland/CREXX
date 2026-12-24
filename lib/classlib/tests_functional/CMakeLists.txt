@@ -31,6 +31,9 @@ set(REXXBINS
 #  testBag
   testConcurrency
   testDateTime
+  testMapIntersect
+  testArrayListIntersect
+  testArrayListRexxIntersect
 )
 
 add_test(

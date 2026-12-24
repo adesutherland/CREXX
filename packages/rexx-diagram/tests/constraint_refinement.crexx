@@ -1,0 +1,226 @@
+/* cREXX License (MIT). Independent numerical and transactional refinement checks. */
+options levelb
+namespace diagram_constraint_test
+import diagram
+import _rxsysb
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+pair_document: procedure = .diagram..document
+  arg settings = .diagram..layout_settings
+  document = .diagram..document()
+  call require document.add_node("left", "Left", 20.0, 20.0) = 0, "left node"
+  call require document.add_node("right", "Right", 20.0, 20.0) = 0, "right node"
+  call require document.add_edge("link", "left", "east", "right", "west") = 0, "pair edge"
+  input = document.capture(settings)
+  baseline = .diagram..positions(input, "fixture-baseline", 0)
+  call require baseline.set("left", 0.0, 40.0) = 0, "left baseline"
+  call require baseline.set("right", 120.0, 40.0) = 0, "right baseline"
+  result = document.reflow(input, baseline)
+  call require result.status() = 0, result.diagnostic().message()
+  return document
+
+check_position: procedure = .void
+  arg input = .diagram..layout_input, index = .int, x = .float, y = .float, message = .string
+  xs = input.previous_x()
+  ys = input.previous_y()
+  dx = xs[index] - x
+  dy = ys[index] - y
+  call require dx > -0.000001 & dx < 0.000001 & dy > -0.000001 & dy < 0.000001, message
+  return
+
+check_failure: procedure = .void
+  arg document = .diagram..document, result = .diagram..result, prior = .diagram..result, code = .int
+  call require result.status() = code, result.diagnostic().message()
+  call require result.svg() = "" & result.geometry() = "", "failure emits no artifact"
+  call require document.last_result().geometry() = prior.geometry(), "failure preserves previous snapshot"
+  return
+
+check_forces: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = pair_document(fresh)
+  call require document.pin_axis("left", "x", 0.0) = 0, "anchor the left x only"
+  call require document.add_alignment("same-row", "y", "left", "right") = 0, "keep both centres on one row"
+  call require document.add_separation("minimum", "x", "left", "right", 40.0) = 0, "allow at least 40 points between rectangles"
+  call require document.add_edge_length("first-spring", "link", 80.0, 1.0) = 0, "shorter length preference"
+  call require document.add_edge_length("second-spring", "link", 160.0, 2.0) = 0, "competing longer length preference"
+  call require document.set_movement_weight("right", 3.0) = 0, "right node movement resistance"
+  input = document.capture(previous)
+  axes = input.pin_axes()
+  call require axes[1] = 1 & axes[2] = 0, "capture pin masks"
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  call require neato.position(input).status() = -6, "native neato explicitly refuses partial pins"
+  call require document.add_above("first-spring", "left", "right", 10.0) = -1, "one ID namespace for constraints"
+  call require document.add_alignment("bad-axis", "z", "left", "right") = -1, "unknown alignment axis"
+  call require document.add_separation("bad-gap", "x", "left", "right", -1.0) = -1, "negative separation gap"
+  call require document.add_edge_length("missing-edge", "missing", 80.0, 1.0) = -1, "unknown spring edge"
+  call require document.set_movement_weight("right", 0.0) = -1, "movement resistance must be positive"
+  call require document.capture(previous).revision() = input.revision(), "invalid edits preserve revision"
+
+  routed = document.reroute()
+  call require routed.status() = 0, routed.diagnostic().message()
+  call check_position document.capture(previous), 2, 120.0, 40.0, "reroute never applies spring forces"
+  call require pos('"kind":"edge-length","edge":"link","length":80,"weight":1,"actual":120,"residual":40', routed.geometry()) > 0, "length and residual describe rerouted geometry"
+  call require pos('"pin_axes":1', routed.geometry()) > 0 & pos('"movement_weight":3', routed.geometry()) > 0, "partial pins and resistance in JSON"
+
+  preference = .diagram..preferred_positioner("right", 180.0, 40.0, 2.0) as .diagram..positioner
+  candidate = preference.position(input)
+  call require candidate.status() = 0, candidate.diagnostic().message()
+  call check_position document.capture(previous), 2, 120.0, 40.0, "evaluating preference does not publish"
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  /* In one dimension x minimizes 3(x-120)^2 + (x-80)^2 + 2(x-160)^2. */
+  call check_position document.capture(previous), 1, 0.0, 40.0, "spring does not move pinned x"
+  call check_position document.capture(previous), 2, 760.0 / 6.0, 40.0, "simultaneous weighted spring solution"
+
+  result = document.reflow(input, candidate)
+  call require result.status() = 0, result.diagnostic().message()
+  /* The same capture adds the desired-position term 2(x-180)^2. */
+  call check_position document.capture(previous), 2, 140.0, 40.0, "desired position and both springs share one solve"
+  call require document.reflow(input, preference.position(input)).geometry() = result.geometry(), "same-capture refinement is deterministic"
+
+  call require document.remove_constraint("first-spring") = 0, "remove first spring"
+  call require document.remove_constraint("second-spring") = 0, "remove second spring"
+  call require document.add_edge_length("compressed", "link", 20.0, 100.0) = 0, "spring requests less than hard gap"
+  call check_failure document, document.reflow(input, candidate), result, -7
+  limited = document.refine()
+  call require limited.status() = 0, limited.diagnostic().message()
+  call check_position document.capture(previous), 2, 60.0, 40.0, "hard separation wins over a strong spring"
+  call require pos('"id":"minimum","kind":"separation","axis":"x","first":"left","second":"right","gap":40', limited.geometry()) > 0, "separation is named in geometry"
+  call require pos('"id":"first-spring"', limited.geometry()) = 0 & pos('"id":"first-spring"', result.geometry()) > 0, "constraint removal preserves older snapshot"
+
+  call require document.pin_axis("right", "x", 30.0) = 0, "conflicting pin is pending"
+  rejected = document.refine()
+  call check_failure document, rejected, limited, -1
+  call require rejected.diagnostic().object_id() = "minimum", "pin conflict identifies separation"
+  call check_position document.capture(previous), 2, 60.0, 40.0, "failed solve preserves working geometry"
+  call require document.unpin_axis("right", "x") = 0, "remove incompatible pin"
+  call require document.add_alignment("same-column", "x", "left", "right") = 0, "request conflicting alignment"
+  rejected = document.refine()
+  call check_failure document, rejected, limited, -1
+  call require pos("same-column", rejected.diagnostic().message()) > 0 & pos("minimum", rejected.diagnostic().message()) > 0, "report both alignment and separation"
+  return
+
+check_pins_and_alignment: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = .diagram..document()
+  call require document.add_node("small", "Small", 20.0, 20.0) = 0, "small rectangle"
+  call require document.add_node("tall", "Tall", 20.0, 40.0) = 0, "tall rectangle"
+  input = document.capture(fresh)
+  initial = .diagram..positions(input, "fixture-alignment", 0)
+  call require initial.set("small", 0.0, 40.0) = 0, "small baseline"
+  call require initial.set("tall", 160.0, 40.0) = 0, "tall baseline"
+  baseline = document.reflow(input, initial)
+  call require baseline.status() = 0, baseline.diagnostic().message()
+  call require document.pin("small", 0.0, 40.25) = 0, "full pin with fractional y"
+  call require document.unpin_axis("small", "x") = 0, "release just x from full pin"
+  call require document.add_alignment("centred-y", "y", "small", "tall") = 0, "align unequal-height centres"
+  call check_failure document, document.reroute(), baseline, -1
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  call check_position document.capture(previous), 1, 0.0, 40.25, "partial pin retains exact fractional y"
+  call check_position document.capture(previous), 2, 160.0, 30.25, "align centres instead of top edges"
+  call require document.move("small", 10.0, 0.0) = 0, "move along released axis"
+  call require document.reroute().status() = 0, "released axis leaves alignment intact"
+  call check_position document.capture(previous), 1, 10.0, 40.25, "exact manual move on released axis"
+  return
+
+check_inactive_spring: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = pair_document(fresh)
+  call require document.add_above("legacy-anchor", "left", "right", 36.0) = 0, "legacy above relation"
+  call require document.add_edge_length("inactive", "link", 500.0, 0.0) = 0, "inactive length preference"
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  call check_position document.capture(previous), 1, 120.0, -16.0, "zero weight preserves legacy upper projection"
+  call check_position document.capture(previous), 2, 120.0, 40.0, "zero weight preserves legacy lower reference"
+  return
+
+check_weighted_separation: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = pair_document(fresh)
+  baseline = document.last_result()
+  call require document.add_separation("wider", "x", "left", "right", 140.0) = 0, "request 40 more points of separation"
+  call require document.set_movement_weight("right", 3.0) = 0, "right node resists movement threefold"
+  call check_failure document, document.reroute(), baseline, -1
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  call check_position document.capture(previous), 1, -30.0, 40.0, "left takes three quarters of added gap"
+  call check_position document.capture(previous), 2, 130.0, 40.0, "right takes one quarter of added gap"
+  return
+
+check_transverse_spring: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = pair_document(fresh)
+  call require document.pin("left", 0.0, 40.0) = 0, "fix first endpoint"
+  call require document.pin_axis("right", "x", 120.0) = 0, "free only the second endpoint y"
+  call require document.add_edge_length("lengthen", "link", 300.0, 1.0) = 0, "spring can expand only transversely"
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  /* With r >= 120 the displacement costs r^2-120^2, so r^2+(r-300)^2
+     is minimized at r=150. This gives a 90-point displacement in y. */
+  ys = document.capture(previous).previous_y()
+  if ys[2] > 40.0 then expected_y = 130.0
+  else expected_y = -50.0
+  call check_position document.capture(previous), 1, 0.0, 40.0, "full pin stays fixed"
+  call check_position document.capture(previous), 2, 120.0, expected_y, "transverse spring escapes the stationary baseline"
+  return
+
+check_resistance_chain: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = .diagram..document()
+  call require document.add_node("a", "A", 20.0, 20.0) = 0, "separation chain node a"
+  call require document.add_node("b", "B", 20.0, 20.0) = 0, "separation chain node b"
+  call require document.add_node("c", "C", 20.0, 20.0) = 0, "separation chain node c"
+  input = document.capture(fresh)
+  initial = .diagram..positions(input, "fixture-resistance", 0)
+  call require initial.set("a", 0.0, 0.0) = 0, "chain baseline a"
+  call require initial.set("b", 30.0, 40.0) = 0, "chain baseline b"
+  call require initial.set("c", 0.0, 80.0) = 0, "chain baseline c"
+  result = document.reflow(input, initial)
+  call require result.status() = 0, result.diagnostic().message()
+  call require document.pin_axis("a", "x", 0.0) = 0, "chain starts from exact pin"
+  call require document.add_separation("first-gap", "x", "a", "b", 10.0) = 0, "chain first gap"
+  call require document.add_separation("second-gap", "x", "b", "c", 10.0) = 0, "chain second gap"
+  call require document.set_movement_weight("c", 10000.0) = 0, "high movement resistance on the last node"
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  call check_position document.capture(previous), 1, 0.0, 0.0, "chain pin"
+  call check_position document.capture(previous), 2, 30.0, 40.0, "first gap propagates anchor"
+  call check_position document.capture(previous), 3, 60.0, 80.0, "second gap propagates anchor despite resistance"
+  return
+
+check_strong_spring: procedure = .void
+  arg fresh = .diagram..layout_settings, previous = .diagram..layout_settings
+  document = pair_document(fresh)
+  call require document.set_movement_weight("right", 3.0) = 0, "strong spring has unequal movement resistance"
+  call require document.add_edge_length("strong", "link", 80.0, 1000.0) = 0, "strong spring on an unpinned pair"
+  result = document.refine()
+  call require result.status() = 0, result.diagnostic().message()
+  /* For a fixed separation r, the weighted centre stays fixed. The
+     displacement cost is 0.75(r-120)^2 after eliminating translation. */
+  distance = (0.75 * 120.0 + 1000.0 * 80.0) / (0.75 + 1000.0)
+  left_x = 0.75 * (120.0 - distance)
+  call check_position document.capture(previous), 1, left_x, 40.0, "strong spring preserves weighted centre"
+  call check_position document.capture(previous), 2, left_x + distance, 40.0, "strong spring analytic separation"
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  fresh = .diagram..layout_settings(17, 0)
+  previous = .diagram..layout_settings(17, 1)
+  call check_forces fresh, previous
+  call check_pins_and_alignment fresh, previous
+  call check_inactive_spring fresh, previous
+  call check_weighted_separation fresh, previous
+  call check_transverse_spring fresh, previous
+  call check_resistance_chain fresh, previous
+  call check_strong_spring fresh, previous
+  say "RXDIAGRAM_CONSTRAINT_REFINEMENT_OK"
+  return 0

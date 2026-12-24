@@ -1,0 +1,41 @@
+/* First command-language frontend POC.
+ * Level L owns only the common input syntax.  Command meaning and operand
+ * positions belong to the Level G caller and its PCL tables. */
+options levell
+namespace command_syntax
+
+identifier: token = 1 then tree Identifier(spelling = text)
+string: token = 2 then tree String(spelling = text)
+number: token = 3 then tree Number(spelling = text)
+equals: token = 4
+lparen: token = 5
+rparen: token = 6
+comma: token = 7
+colon: token = 8
+
+scan: lexer input utf8bytes
+  letter: charset = U+0041 to U+005A | U+0061 to U+007A | U+005F
+  digit: charset = U+0030 to U+0039
+  body: charset = U+0020 to U+0021 | U+0023 to U+007E
+  identifier.rule: rule = letter (letter | digit | '.' | U+003A | U+005C)* then emit identifier
+  number.rule: rule = digit+ (letter | digit | '.')* then emit number
+  string.rule: rule = '"' (body | '""')* '"' then emit string
+  equals.rule: rule = '=' then emit equals
+lparen.rule: rule = '(' then emit lparen
+rparen.rule: rule = ')' then emit rparen
+comma.rule: rule = ',' then emit comma
+colon.rule: rule = ':' then emit colon
+  whitespace: rule = (' ' | U+0009)+ then skip
+
+parse: parser semantics contextfree input tokens start command
+  command: rule = identifier as name (argument as item)*
+    then tree Command(name = text(name), arguments = item*)
+  argument: rule = keyword | group | value
+  keyword: rule = identifier as name equals value as contents
+    then tree Keyword(name = text(name), value = contents)
+  group: rule = identifier as name lparen (group_item as item (comma group_item as item)*) rparen
+    then tree Group(name = text(name), items = item*)
+  group_item: rule = range_value | group | value
+  range_value: rule = value as low colon value as high
+    then tree Range(low = low, high = high)
+  value: rule = identifier | number | string

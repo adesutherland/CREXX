@@ -1,0 +1,13 @@
+{
+  "guides": [
+    {"id": "client-worker-column", "anchor": "centre", "reference": "kubernetes-api", "members": ["kubectl", "kubelet"]},
+    {"id": "control-plane-input-row", "anchor": "middle", "reference": "scheduler", "members": ["controller-manager"]},
+    {"id": "api-serving-row", "anchor": "middle", "reference": "kubernetes-api", "members": ["api-server"]},
+    {"id": "worker-request-row", "anchor": "middle", "reference": "kubelet", "members": ["cri"]},
+    {"id": "worker-provider-column", "anchor": "centre", "reference": "cri", "members": ["runtime"]},
+    {"id": "control-plane-column", "anchor": "centre", "reference": "api-server", "members": ["scheduler", "etcd-api", "etcd"]},
+    {"id": "provider-row", "anchor": "bottom", "reference": "runtime", "members": ["etcd"]},
+    {"id": "controller-worker-edge", "anchor": "left", "reference": "controller-manager", "members": ["cri"]},
+    {"id": "worker-storage-row", "anchor": "middle", "reference": "kubelet", "members": ["etcd-api"]}
+  ]
+}

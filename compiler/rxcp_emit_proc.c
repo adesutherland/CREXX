@@ -28,7 +28,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_emit.h"
 #include "rxcp_val.h"
 #include "rxcp_util.h"
@@ -411,7 +411,7 @@ void emit_proc(ASTNode *node, void *pl) {
                     }
                 }
                 char* type = callable_effective_return_type(node);
-                char* args = meta_narg(ast_chld(node, ARGS, 0));
+                imported_func *imported = 0;
                 char *proc_label, *proc_expose, *proc_fqn;
                 if (node->node_type == PROCEDURE) {
                     proc_expose = sym_frnm(node->symbolNode->symbol);
@@ -423,6 +423,8 @@ void emit_proc(ASTNode *node, void *pl) {
                     proc_expose = sym_frnm(node->symbolNode->symbol);
                     proc_fqn = sym_frnm(node->symbolNode->symbol);
                 }
+                src_fqfu(payload->context, 0, proc_fqn, &imported);
+                char *args = meta_import_args(ast_chld(node, ARGS, 0), imported);
                 char* buf;
                 buf = mprintf("\n%s() .expose=%s\n"
                               "   .meta \"%s\"=\"b\" \"%s\" %s() \"%s\"\n",
@@ -434,10 +436,7 @@ void emit_proc(ASTNode *node, void *pl) {
                               args
                 );
                 {
-                    imported_func *imported = 0;
-                    if (src_fqfu(payload->context, 0, proc_fqn, &imported) &&
-                        imported && imported->provider_id &&
-                        *imported->provider_id) {
+                    if (imported && imported->provider_id && *imported->provider_id) {
                         char *with_provider = mprintf(
                                 "%s   .meta \"%s\"=\".provider\" \"%s\"\n",
                                 buf, proc_fqn, imported->provider_id);
@@ -458,15 +457,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     }
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;
@@ -547,15 +542,11 @@ void emit_proc(ASTNode *node, void *pl) {
                     buf = with_payload;
                 }
                 if (node->is_task_callable || node_is_taskwork_factory(node)) {
-                    char *placeholder = rxcp_task_placeholder_hex(proc_fqn);
-                    const char *task_option = node_is_taskwork_factory(node)
-                            ? ".task3"
-                            : (node->node_type == METHOD ? ".task2" : ".task1");
-                    char *with_task = placeholder
-                        ? mprintf("%s   .meta \"%s\"=\"%s\" %s\n",
-                                  buf, proc_fqn, task_option, placeholder)
-                        : 0;
-                    free(placeholder);
+                    const char *task_kind = node_is_taskwork_factory(node)
+                            ? "factory"
+                            : (node->node_type == METHOD ? "method" : "procedure");
+                    char *with_task = mprintf("%s   .task \"%s\" %s\n",
+                                              buf, proc_fqn, task_kind);
                     if (with_task) {
                         free(buf);
                         buf = with_task;
@@ -607,20 +598,24 @@ void emit_proc(ASTNode *node, void *pl) {
                     Symbol *star_sym = sym_lrsv(node->scope, &star_node);
                     int r_this = star_sym->register_num;
 
-                    temp1 = mprintf("   setattrs r%d,%d\n", r_this, n_attrs);
+                    /* A returned instance leaves this local populated. SETATTRS
+                       preserves existing fields, so each invocation must first
+                       detach the new receiver from that previous value. */
+                    temp1 = mprintf("   null r%d\n   setattrs r%d,%d\n",
+                                    r_this, r_this, n_attrs);
                     output_append_text(node->output, temp1);
                     free(temp1);
 
                     if (cls && cls->symbolNode && cls->symbolNode->symbol) {
                         class_fq = sym_frnm(cls->symbolNode->symbol);
-                        temp1 = mprintf("   setobjtype r%d,\"%s\"\n", r_this, class_fq);
+                        temp1 = mprintf("   objtype r%d,\"%s\"\n", r_this, class_fq);
                         output_append_text(node->output, temp1);
                         free(temp1);
                         free(class_fq);
                     }
                 } else if (node->node_type == METHOD) {
                     /* Methods require an initialized receiver in a1. */
-                    temp1 = mprintf("   assertinitialized a1\n");
+                    temp1 = mprintf("   checkinit a1\n");
                     output_append_text(node->output, temp1);
                     free(temp1);
                 }

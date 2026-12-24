@@ -4,6 +4,7 @@ project(CompilerTests C)
 
 find_package(Threads REQUIRED)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/CrexxQaRuntimeCase.cmake)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -18,26 +19,52 @@ target_include_directories(test_symbol_allocation PRIVATE ${symbol_test_includes
 target_link_libraries(test_symbol_allocation PRIVATE rxclib)
 add_test(NAME symbol_allocation_failure COMMAND test_symbol_allocation)
 set_tests_properties(symbol_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" TIMEOUT 30 CREXX_PREP_TARGETS test_symbol_allocation)
+        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_symbol_allocation)
 
 add_executable(test_ast_allocation test_ast_allocation.c)
 target_include_directories(test_ast_allocation PRIVATE ${symbol_test_includes})
 target_link_libraries(test_ast_allocation PRIVATE rxclib)
 add_test(NAME ast_allocation_failure COMMAND test_ast_allocation)
 set_tests_properties(ast_allocation_failure PROPERTIES
-        LABELS "unit;compiler;allocation" TIMEOUT 30 CREXX_PREP_TARGETS test_ast_allocation)
+        LABELS "unit;compiler;allocation" CREXX_PREP_TARGETS test_ast_allocation)
+
+add_executable(test_call_result_allocation test_call_result_allocation.c)
+target_include_directories(test_call_result_allocation PRIVATE ${symbol_test_includes})
+target_link_libraries(test_call_result_allocation PRIVATE rxclib)
+add_test(NAME call_result_allocation_failure COMMAND test_call_result_allocation)
+set_tests_properties(call_result_allocation_failure PROPERTIES
+        LABELS "unit;compiler;allocation;calls"
+        CREXX_PREP_TARGETS test_call_result_allocation)
+
+add_executable(test_rxpa_allocation test_rxpa_allocation.c)
+target_include_directories(test_rxpa_allocation PRIVATE ${symbol_test_includes})
+target_link_libraries(test_rxpa_allocation PRIVATE rxclib)
+add_test(NAME rxpa_allocation_failure COMMAND test_rxpa_allocation)
+set_tests_properties(rxpa_allocation_failure PROPERTIES
+        LABELS "unit;compiler;allocation;mainframe"
+        CREXX_PREP_TARGETS test_rxpa_allocation)
+
+add_executable(test_frame_control_ast test_frame_control_ast.c)
+target_include_directories(test_frame_control_ast PRIVATE ${symbol_test_includes})
+target_link_libraries(test_frame_control_ast PRIVATE rxclib)
+add_test(NAME frame_control_ast COMMAND test_frame_control_ast)
+set_tests_properties(frame_control_ast PROPERTIES
+        LABELS "unit;compiler;levelc;control_flow"
+        CREXX_PREP_TARGETS test_frame_control_ast)
 
 add_executable(test_import_directory_errors test_import_directory_errors.c)
 target_include_directories(test_import_directory_errors PRIVATE ${symbol_test_includes})
 target_link_libraries(test_import_directory_errors PRIVATE rxclib)
 add_test(NAME import_directory_errors COMMAND test_import_directory_errors)
 set_tests_properties(import_directory_errors PROPERTIES
-    LABELS "unit;compiler;imports" TIMEOUT 30 CREXX_PREP_TARGETS test_import_directory_errors)
+    LABELS "unit;compiler;imports" CREXX_PREP_TARGETS test_import_directory_errors)
 
 # The test driver itself must be compiled as strict C90
 add_executable(crexx_test_driver src/test_driver.c)
 
 add_executable(mutate_rxbin_feature mutate_rxbin_feature.c)
+add_executable(mutate_rxbin_float mutate_rxbin_float.c)
+target_link_libraries(mutate_rxbin_float PRIVATE rxbin)
 
 if(UNIX)
     add_executable(test_import_discovery_snapshot test_import_discovery_snapshot.c)
@@ -52,6 +79,8 @@ endif()
 add_dependencies(crexx_test_driver rxc)
 
 if (ENABLE_PARSER_MODE)
+    include(highlighting/ParserTester.cmake)
+    crexx_configure_parser_tester()
     add_executable(crexx_fake_editor src/fake_editor.c)
     target_link_libraries(crexx_fake_editor DSLSH::editor)
 
@@ -98,16 +127,35 @@ endif()
     function(add_crexx_syntax_highlight_test NAME SOURCE_FILE)
         set(options)
         set(oneValueArgs)
-        set(multiValueArgs MUST_MATCH MUST_NOT_MATCH)
+        set(multiValueArgs MUST_MATCH MUST_NOT_MATCH IMPORTS)
         cmake_parse_arguments(HL "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
-        set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+        set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${CREXX_TEST_CONFIG_DIR}${NAME}.cmake")
         set(SCRIPT_CONTENT "")
+        # Syntax probes have no dependency on bytecode from other test cases.
+        # Keep generated runtime images out of the compiler's cwd import root.
+        set(HIGHLIGHT_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/highlighting/${NAME}")
+        string(APPEND SCRIPT_CONTENT "file(MAKE_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\")\n")
+
+        set(parser "$<TARGET_FILE:rxc>")
+        if(HL_IMPORTS)
+            # The editor searches beside rxc. Limit its scan to the declared
+            # imports so unrelated linked tools cannot influence the result.
+            set(parser_dir "${HIGHLIGHT_WORK_DIR}/${CREXX_TEST_CONFIG_DIR}bin")
+            set(parser "${parser_dir}/$<TARGET_FILE_NAME:rxc>")
+            string(APPEND SCRIPT_CONTENT
+                   "file(MAKE_DIRECTORY \"${parser_dir}\")\n"
+                   "file(COPY_FILE \"$<TARGET_FILE:rxc>\" \"${parser}\" ONLY_IF_DIFFERENT)\n")
+            foreach(module IN LISTS HL_IMPORTS)
+                string(APPEND SCRIPT_CONTENT
+                       "file(COPY_FILE \"${CMAKE_BINARY_DIR}/bin/${module}.rxbin\" \"${parser_dir}/${module}.rxbin\" ONLY_IF_DIFFERENT)\n")
+            endforeach()
+        endif()
 
         string(APPEND SCRIPT_CONTENT
                "execute_process(\n"
-               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"$<TARGET_FILE:rxc>\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
-               "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
+               "    COMMAND \"$<TARGET_FILE:parser_tester>\" -q -p \"${parser}\" -s \"${SOURCE_FILE}\" \"${CMAKE_CURRENT_SOURCE_DIR}/highlighting/dump_ast.txt\"\n"
+               "    WORKING_DIRECTORY \"${HIGHLIGHT_WORK_DIR}\"\n"
                "    OUTPUT_VARIABLE out\n"
                "    ERROR_VARIABLE err\n"
                "    RESULT_VARIABLE res\n"
@@ -169,12 +217,12 @@ add_test(NAME source_root_namespace_order
         -P ${CMAKE_CURRENT_SOURCE_DIR}/source_root_namespace_order.cmake)
 set_tests_properties(source_root_namespace_order PROPERTIES
     LABELS "compiler;imports;regression"
-    RUN_SERIAL TRUE TIMEOUT 300
+    RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm")
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(compiler_load_failure_command ${Python3_EXECUTABLE}
-    ${CMAKE_CURRENT_SOURCE_DIR}/compiler_load_failures.py
+crexx_developer_test_runtime()
+set(compiler_load_failure_command "${CREXX_NODE}"
+    ${CMAKE_CURRENT_SOURCE_DIR}/compiler_load_failures.cjs
     --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm>
     --library ${CMAKE_BINARY_DIR}/bin/library.rxbin
     --exits ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
@@ -183,7 +231,7 @@ add_custom_target(check_compiler_load_failures COMMAND ${compiler_load_failure_c
     DEPENDS rxc rxas rxbvm compiler_exit_bin library VERBATIM)
 add_test(NAME compiler_load_failures COMMAND ${compiler_load_failure_command})
 set_tests_properties(compiler_load_failures PROPERTIES
-    LABELS "compiler;imports;regression" RUN_SERIAL TRUE TIMEOUT 300
+    LABELS "compiler;imports;regression" RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin;library")
 
 add_executable(test_project_dependencies test_project_dependencies.c)
@@ -218,7 +266,7 @@ foreach(kind IN ITEMS convergence provider)
         LABELS "compiler;imports;inline;incremental;regression;smoke"
         CREXX_PREP_TARGETS "rxc;rxas;library;classlib"
         # Each test runs an isolated opt/noopt import-control matrix.
-        RUN_SERIAL TRUE TIMEOUT 300)
+        RUN_SERIAL TRUE)
 endforeach()
 
 add_test(NAME inline_return_conversions
@@ -232,8 +280,7 @@ add_test(NAME inline_return_conversions
         -P ${CMAKE_CURRENT_SOURCE_DIR}/inline_return_conversions.cmake)
 set_tests_properties(inline_return_conversions PROPERTIES
     LABELS "compiler;imports;inline;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
-    TIMEOUT 600)
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxbvm;rxvm;library;classlib")
 
 add_test(NAME global_import_types
     COMMAND ${CMAKE_COMMAND}
@@ -245,8 +292,7 @@ add_test(NAME global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/global_import_types.cmake)
 set_tests_properties(global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvme;library;classlib"
-    TIMEOUT 240)
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxvme;library;classlib")
 
 add_test(NAME binary_global_import_types
     COMMAND ${CMAKE_COMMAND}
@@ -259,12 +305,34 @@ add_test(NAME binary_global_import_types
         -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_global_import_types.cmake)
 set_tests_properties(binary_global_import_types PROPERTIES
     LABELS "compiler;imports;regression"
-    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;rxvm;library;classlib"
-    # This matrix launches many complete compiler/assembler/linker/VM paths.
-    # Running it beside other aggregate tests can exhaust its outer timeout
-    # even though the unchanged matrix passes comfortably in isolation.
+    CREXX_PREP_TARGETS "rxc;compiler_exit_bin;rxas;rxlink;rxbvm;rxvm;library;classlib"
+    # Instrumented nested producers retain their established isolation.
+    RUN_SERIAL TRUE)
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    # Private outputs; six slots are conservative admission, not native threads.
+    set_tests_properties(binary_global_import_types PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
+endif()
+
+set(_binary_concat_vms)
+set(_binary_concat_prep rxc rxas rxlink rxbvm library)
+if(TARGET rxtvm)
+    list(APPEND _binary_concat_vms -DRXTVM=$<TARGET_FILE:rxtvm>)
+    list(APPEND _binary_concat_prep rxtvm)
+endif()
+add_test(NAME binary_concat_target
+    COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
+        ${_binary_concat_vms}
+        -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/binary_concat_target.crexx
+        -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/binary_concat_target.out
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/binary_concat_target_ws
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/binary_concat_target.cmake)
+set_tests_properties(binary_concat_target PROPERTIES
+    LABELS "compiler;binary;regression;optimizer-parity"
     RUN_SERIAL TRUE
-    TIMEOUT 900)
+    CREXX_PREP_TARGETS "${_binary_concat_prep}")
 
 add_test(NAME binary_storage_selector_dependencies
     COMMAND ${CMAKE_COMMAND}
@@ -335,7 +403,8 @@ add_executable(test_rxcp_super_combiner test_rxcp_super_combiner.c)
 target_link_libraries(test_rxcp_super_combiner PRIVATE rxclib)
 target_include_directories(test_rxcp_super_combiner PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
 add_test(NAME rxcp_super_combiner COMMAND test_rxcp_super_combiner)
-set_tests_properties(rxcp_super_combiner PROPERTIES LABELS "compiler;performance;nr09")
+set_tests_properties(rxcp_super_combiner PROPERTIES LABELS "compiler;performance;nr09;qualification")
+crexx_register_test_prep_targets(TESTS rxcp_super_combiner TARGETS test_rxcp_super_combiner)
 
 # Compiler flags for optimization levels
 # Based on rxcpmain.c: -n is for No Optimising, and it's on by default.
@@ -359,6 +428,7 @@ macro(add_crexx_compiler_test NAME SOURCE_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
              $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 # Macro to add a compiler warning test
@@ -397,6 +467,7 @@ macro(add_crexx_compiler_dep_test NAME SOURCE_FILE DEP_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
              $<TARGET_FILE:rxc> ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 # Macro to add a parsing test
@@ -406,6 +477,7 @@ macro(add_crexx_parsing_test NAME SOURCE_FILE)
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/parsing/${NAME}.txt
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_ast.txt
              $<TARGET_FILE:rxc> -dp ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    set_property(TEST ${NAME}_parse PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
 set(RXAS_DIAG_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_diagnostic.cmake")
@@ -424,10 +496,10 @@ string(APPEND RXAS_DIAG_CONTENT
 string(APPEND RXAS_DIAG_CONTENT
        "set(full_out \"${RXAS_DIAG_DOLLAR}{out}${RXAS_DIAG_DOLLAR}{err}\")\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"${RXAS_DIAG_DOLLAR}{full_out}\")\n"
-       "if(res EQUAL 0)\n"
-       "  message(FATAL_ERROR \"Expected rxas to fail on invalid mnemonic, but it succeeded.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
+       "if(NOT res STREQUAL \"1\")\n"
+       "  message(FATAL_ERROR \"Expected a normal assembler error for invalid mnemonic, got ${RXAS_DIAG_DOLLAR}{res}.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n"
-       "if(NOT full_out MATCHES \"invalid instruction mnemonic\")\n"
+       "if(NOT full_out MATCHES \"unknown instruction/operand signature: bogus/R\")\n"
        "  message(FATAL_ERROR \"Expected rxas diagnostic was not emitted.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n")
 file(GENERATE OUTPUT "${RXAS_DIAG_SCRIPT}" CONTENT "${RXAS_DIAG_CONTENT}")
@@ -445,6 +517,17 @@ set_tests_properties(rxas_exposed_global_bounds PROPERTIES
         LABELS "rxas;assembler;negative;regression"
         CREXX_PREP_TARGETS "rxas")
 
+add_test(NAME implicit_constant_entry_contract
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/implicit_constant_entry_contract_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/implicit_constant_entry_contract.cmake)
+set_tests_properties(implicit_constant_entry_contract PROPERTIES
+        LABELS "compiler;optimizer;correctness;regression"
+        CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin")
+
 set(RXAS_INVALID_UTF8_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/rxas_invalid_utf8_string.cmake")
 set(RXAS_INVALID_UTF8_CONTENT "")
 string(APPEND RXAS_INVALID_UTF8_CONTENT
@@ -460,8 +543,8 @@ string(APPEND RXAS_INVALID_UTF8_CONTENT
 string(APPEND RXAS_INVALID_UTF8_CONTENT
        "set(full_out \"${RXAS_DIAG_DOLLAR}{out}${RXAS_DIAG_DOLLAR}{err}\")\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"${RXAS_DIAG_DOLLAR}{full_out}\")\n"
-       "if(res EQUAL 0)\n"
-       "  message(FATAL_ERROR \"Expected rxas to fail on invalid UTF-8 string, but it succeeded.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
+       "if(NOT res STREQUAL \"1\")\n"
+       "  message(FATAL_ERROR \"Expected a normal assembler error for invalid UTF-8 string, got ${RXAS_DIAG_DOLLAR}{res}.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
        "endif()\n"
        "if(NOT full_out MATCHES \"string constant is not valid UTF-8\")\n"
        "  message(FATAL_ERROR \"Expected invalid UTF-8 diagnostic was not emitted.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
@@ -742,7 +825,7 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "endif()\n"
        "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/binary_memory_source_rxas_check.rxas\" rxas_out)\n"
        "string(REPLACE \"\\r\\n\" \"\\n\" rxas_out \"${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bresize bcopy bintos bgets bsets bcmpb bcmps stod dtos)\n"
+       "foreach(_opcode blen bgetu32 bgetu8 bsetu16 bgetu16 bgetf64 bgeti64 bseti64 bgetf32 bsetf32 bcheckrange bslice bintos bgets bsets bcmpb bcmps stod dtos)\n"
        "  if(NOT rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
        "    message(FATAL_ERROR \"Binary memory source did not emit ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "  endif()\n"
@@ -760,11 +843,9 @@ string(APPEND RXC_BINARY_MEMORY_SOURCE_CONTENT
        "if(NOT rxas_out MATCHES \"bgetu32 [^\\n]*,${RXAS_DIAG_DOLLAR}{header_alias},\")\n"
        "  message(FATAL_ERROR \"Binary memory source did not read a fixed-width field through its named constant.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
-       "foreach(_opcode bcheckrange bslice)\n"
-       "  if(rxas_out MATCHES \"${RXAS_DIAG_DOLLAR}{_opcode}\")\n"
-       "    message(FATAL_ERROR \"Binary memory source emitted unnecessary checked-range/slice opcode ${RXAS_DIAG_DOLLAR}{_opcode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
-       "  endif()\n"
-       "endforeach()\n"
+       "if(rxas_out MATCHES \"bresize\" OR rxas_out MATCHES [=[bcopy +[a-z][0-9]+,[a-z][0-9]+,[a-z][0-9]+]=])\n"
+       "  message(FATAL_ERROR \"Binary memory source materialized a span through mutable destination storage.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
+       "endif()\n"
        "if(NOT rxas_out MATCHES [=[load r[0-9]+,4]=])\n"
        "  message(FATAL_ERROR \"Binary memory <sizeof..type> did not lower to a literal width load.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_out}\")\n"
        "endif()\n"
@@ -917,7 +998,7 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/constants_levelb_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settp r[0-9]+,196608]=])\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags r[0-9]+,196608]=])\n"
            "  message(FATAL_ERROR \"Named constants did not fold to an assembler immediate in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[(load r[0-9]+,196608|ret 196608)]=])\n"
@@ -953,11 +1034,11 @@ foreach(_mode IN ITEMS noopt opt)
            "endif()\n"
            "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/register_flag_views_${_mode}.rxas\" rxas_${_mode}_out)\n"
            "string(REPLACE \"\\r\\n\" \"\\n\" rxas_${_mode}_out \"${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,768]=])\n"
-           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,768]=])\n"
+           "  message(FATAL_ERROR \"Compiler flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[getandtp r[0-9]+,a1,64512]=])\n"
-           "  message(FATAL_ERROR \"Language flag view did not lower to masked getandtp in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[getflags r[0-9]+,a1,64512]=])\n"
+           "  message(FATAL_ERROR \"Language flag view did not lower to masked getflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
            "if(NOT rxas_${_mode}_out MATCHES [=[bcopy r[0-9]+,(a1|r[0-9]+)]=])\n"
            "  message(FATAL_ERROR \"Binary register view did not lower through bcopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
@@ -965,11 +1046,11 @@ foreach(_mode IN ITEMS noopt opt)
            "if(rxas_${_mode}_out MATCHES [=[(^|\\n)[ \\t]*acopy[ \\t]]=])\n"
            "  message(FATAL_ERROR \"Register view codegen emitted acopy in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,16711680]=])\n"
-           "  message(FATAL_ERROR \"Library flag view write did not lower to settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,16711680]=])\n"
+           "  message(FATAL_ERROR \"Library flag view write did not lower to setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n"
-           "if(NOT rxas_${_mode}_out MATCHES [=[settpmask a1,r[0-9]+,2147418112]=])\n"
-           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable settpmask in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
+           "if(NOT rxas_${_mode}_out MATCHES [=[setflags a1,r[0-9]+,2147418112]=])\n"
+           "  message(FATAL_ERROR \"Public flag view write did not lower to source-writable setflags in ${_mode}.\\nRXAS:\\n${RXAS_DIAG_DOLLAR}{rxas_${_mode}_out}\")\n"
            "endif()\n")
 endforeach()
 file(GENERATE OUTPUT "${RXC_REGISTER_FLAG_VIEWS_SCRIPT}" CONTENT "${RXC_REGISTER_FLAG_VIEWS_CONTENT}")
@@ -1083,7 +1164,7 @@ string(APPEND RXC_SCOPED_REGISTER_REUSE_CONTENT
        "  endif()\n"
        "  math(EXPR scope_length \"${RXAS_DIAG_DOLLAR}{scope_end} - ${RXAS_DIAG_DOLLAR}{scope_start}\")\n"
        "  string(SUBSTRING \"${RXAS_DIAG_DOLLAR}{rxas_noopt_out}\" ${RXAS_DIAG_DOLLAR}{scope_start} ${RXAS_DIAG_DOLLAR}{scope_length} scope_block)\n"
-       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"endlife r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
+       "  string(FIND \"${RXAS_DIAG_DOLLAR}{scope_block}\" \"refexpire r${RXAS_DIAG_DOLLAR}{reg}\" endlife_pos)\n"
        "  if(expected STREQUAL \"absent\" AND NOT endlife_pos EQUAL -1)\n"
        "    message(FATAL_ERROR \"Reference-lifetime-free scalar ${RXAS_DIAG_DOLLAR}{symbol} retained endlife.\\nBlock:\\n${RXAS_DIAG_DOLLAR}{scope_block}\")\n"
        "  elseif(expected STREQUAL \"present\" AND endlife_pos EQUAL -1)\n"
@@ -1378,6 +1459,30 @@ add_crexx_compiler_fail_test(reference_source_refvalid_nonref rexx_src/reference
 add_crexx_compiler_fail_test(reference_source_comparison rexx_src/reference_source_comparison_fail.crexx reference_source_comparison_fail.txt)
 add_crexx_compiler_fail_test(reference_source_refsame_nonref rexx_src/reference_source_refsame_nonref_fail.crexx reference_source_refsame_nonref_fail.txt)
 add_crexx_compiler_fail_test(reference_source_refsame_type rexx_src/reference_source_refsame_type_fail.crexx reference_source_refsame_type_fail.txt)
+foreach(_reference_identity_mode IN ITEMS noopt opt)
+    set(_reference_identity_flags)
+    if(_reference_identity_mode STREQUAL "noopt")
+        set(_reference_identity_flags -n)
+    endif()
+    foreach(_reference_identity_failure IN ITEMS distinct variance shape)
+        set(_reference_identity_name "reference_identity_${_reference_identity_failure}")
+        set(_reference_identity_copies)
+        if(_reference_identity_failure STREQUAL "distinct")
+            set(_reference_identity_copies
+                    --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_a.crexx"
+                    --copy "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/qualified_namespace_dep_b.crexx")
+        endif()
+        add_test(NAME ${_reference_identity_name}_${_reference_identity_mode}_fail
+                COMMAND crexx_test_driver --expect-fail ${_reference_identity_copies}
+                "${CMAKE_CURRENT_SOURCE_DIR}/golden/errors/${_reference_identity_name}_fail.txt"
+                "${CMAKE_CURRENT_BINARY_DIR}/${_reference_identity_name}_${_reference_identity_mode}_fail.txt"
+                $<TARGET_FILE:rxc> ${_reference_identity_flags}
+                "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_reference_identity_name}_fail.crexx")
+        set_tests_properties(${_reference_identity_name}_${_reference_identity_mode}_fail PROPERTIES
+                LABELS "reference;compiler;source"
+                CREXX_PREP_TARGETS "rxc;crexx_test_driver")
+    endforeach()
+endforeach()
 add_crexx_compiler_fail_test(eq_levelb rexx_src/eq_levelb_fail.crexx eq_levelb_fail.txt)
 add_crexx_compiler_fail_test(eq_missing_interface rexx_src/eq_missing_interface_fail.crexx eq_missing_interface_fail.txt)
 add_crexx_compiler_fail_test(eq_nonobject rexx_src/eq_nonobject_fail.crexx eq_nonobject_fail.txt)
@@ -1398,8 +1503,7 @@ execute_process(
   WORKING_DIRECTORY \"${_reference_driver_workdir}\"
   RESULT_VARIABLE result
   OUTPUT_VARIABLE output
-  ERROR_VARIABLE error
-  TIMEOUT 20)
+  ERROR_VARIABLE error)
 set(combined \"\${output}\${error}\")
 if(NOT \"\${result}\" STREQUAL \"2\")
   message(FATAL_ERROR
@@ -1414,8 +1518,7 @@ endif()
 add_test(NAME crexx_driver_reference_failure_propagation
          COMMAND ${CMAKE_COMMAND} -P "${_reference_driver_script}")
 set_tests_properties(crexx_driver_reference_failure_propagation PROPERTIES
-        LABELS "compiler;driver;negative;references"
-        TIMEOUT 30)
+        LABELS "compiler;driver;negative;references")
 
 add_crexx_compiler_fail_test(binary_memory_invalid_storage rexx_src/binary_memory_invalid_storage.crexx binary_memory_invalid_storage.txt)
 add_crexx_compiler_fail_test(binary_memory_fixed_for rexx_src/binary_memory_fixed_for.crexx binary_memory_fixed_for.txt)
@@ -1582,7 +1685,18 @@ add_test(NAME nr06_codegen_contract
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nr06_codegen_contract_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr06_codegen_contract.cmake)
 set_tests_properties(nr06_codegen_contract PROPERTIES
-        LABELS "compiler;performance")
+        LABELS "compiler;performance;qualification")
+crexx_register_test_prep_targets(TESTS nr06_codegen_contract TARGETS rxc compiler_exit_bin library)
+
+add_test(NAME call_window_lifetimes_codegen
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/call_window_lifetimes_codegen_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/call_window_lifetimes_codegen.cmake)
+set_tests_properties(call_window_lifetimes_codegen PROPERTIES
+        LABELS "compiler;calls;interfaces" CREXX_PREP_TARGETS rxc)
 
 add_test(NAME nr21_fixed_call_contract
          COMMAND ${CMAKE_COMMAND}
@@ -1659,7 +1773,8 @@ add_test(NAME nr09_numeric_context_contract
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nr09_numeric_context_contract_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr09_numeric_context_contract.cmake)
 set_tests_properties(nr09_numeric_context_contract PROPERTIES
-        LABELS "compiler;performance;numeric")
+        LABELS "compiler;performance;numeric;qualification")
+crexx_register_test_prep_targets(TESTS nr09_numeric_context_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME nr09_codegen_contract
          COMMAND ${CMAKE_COMMAND}
@@ -1673,7 +1788,8 @@ add_test(NAME nr09_codegen_contract
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nr09_codegen_contract_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr09_codegen_contract.cmake)
 set_tests_properties(nr09_codegen_contract PROPERTIES
-        LABELS "compiler;performance")
+        LABELS "compiler;performance;qualification")
+crexx_register_test_prep_targets(TESTS nr09_codegen_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME nr26_flow_contract
          COMMAND ${CMAKE_COMMAND}
@@ -1686,7 +1802,8 @@ add_test(NAME nr26_flow_contract
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/nr26_flow_contract_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/nr26_flow_contract.cmake)
 set_tests_properties(nr26_flow_contract PROPERTIES
-        LABELS "compiler;performance;flow")
+        LABELS "compiler;performance;flow;qualification")
+crexx_register_test_prep_targets(TESTS nr26_flow_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_inline_assembler_effects
          COMMAND ${CMAKE_COMMAND}
@@ -1699,7 +1816,8 @@ add_test(NAME perf2_04_inline_assembler_effects
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/perf2_04_inline_assembler_effects_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_inline_assembler_effects.cmake)
 set_tests_properties(perf2_04_inline_assembler_effects PROPERTIES
-        LABELS "compiler;performance;inlining;perf2_04")
+        LABELS "compiler;performance;inlining;perf2_04;qualification")
+crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_effects TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_inline_assembler_imports
          COMMAND ${CMAKE_COMMAND}
@@ -1713,7 +1831,8 @@ add_test(NAME perf2_04_inline_assembler_imports
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/perf2_04_inline_assembler_imports_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_inline_assembler_imports.cmake)
 set_tests_properties(perf2_04_inline_assembler_imports PROPERTIES
-        LABELS "compiler;performance;imports;inlining;perf2_04")
+        LABELS "compiler;performance;imports;inlining;perf2_04;qualification")
+crexx_register_test_prep_targets(TESTS perf2_04_inline_assembler_imports TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_04_certified_call
          COMMAND ${CMAKE_COMMAND}
@@ -1731,7 +1850,8 @@ add_test(NAME perf2_04_certified_call
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/perf2_04_certified_call_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_04_certified_call.cmake)
 set_tests_properties(perf2_04_certified_call PROPERTIES
-        LABELS "compiler;performance;constants;imports;perf2_04")
+        LABELS "compiler;performance;constants;imports;perf2_04;qualification")
+crexx_register_test_prep_targets(TESTS perf2_04_certified_call TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_05_partial_call
          COMMAND ${CMAKE_COMMAND}
@@ -1745,7 +1865,8 @@ add_test(NAME perf2_05_partial_call
                  -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/perf2_05_partial_call_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_05_partial_call.cmake)
 set_tests_properties(perf2_05_partial_call PROPERTIES
-        LABELS "compiler;performance;constants;inlining;perf2_05")
+        LABELS "compiler;performance;constants;inlining;perf2_05;qualification")
+crexx_register_test_prep_targets(TESTS perf2_05_partial_call TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_07_v3_representation
          COMMAND ${CMAKE_COMMAND}
@@ -1759,7 +1880,8 @@ add_test(NAME perf2_07_v3_representation
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/perf2_07_v3_representation_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_07_v3_representation.cmake)
 set_tests_properties(perf2_07_v3_representation PROPERTIES
-        LABELS "compiler;interpreter;representation;reference;performance;perf2_07")
+        LABELS "compiler;interpreter;representation;reference;performance;perf2_07;qualification")
+crexx_register_test_prep_targets(TESTS perf2_07_v3_representation TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 
 add_test(NAME perf2_07_binary_byvalue_contract
          COMMAND ${CMAKE_COMMAND}
@@ -1777,7 +1899,8 @@ add_test(NAME perf2_07_binary_byvalue_contract
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/perf2_07_binary_byvalue_ws
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/perf2_07_binary_byvalue_contract.cmake)
 set_tests_properties(perf2_07_binary_byvalue_contract PROPERTIES
-        LABELS "compiler;interpreter;binary;inlining;performance;perf2_07")
+        LABELS "compiler;interpreter;binary;inlining;performance;perf2_07;qualification")
+crexx_register_test_prep_targets(TESTS perf2_07_binary_byvalue_contract TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library rxdas)
 
 # Macro to add a run test
 macro(add_crexx_run_test NAME SOURCE_FILE)
@@ -1787,6 +1910,15 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
     # argument handling or inlining are caught even when compiler-output
     # goldens still match within one mode.
     
+    set(_qa_simple_runtime FALSE)
+    if(NOT RUNTIME_MODULES)
+        set(_qa_simple_runtime TRUE)
+        foreach(_qa_mode IN ITEMS noopt opt)
+            crexx_add_qa_runtime_case("${NAME}" "${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}"
+                "${_qa_mode}" _qa_${_qa_mode}_script _qa_${_qa_mode}_target)
+        endforeach()
+    endif()
+
     # No-opt script
     set(NOOPT_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_${NAME}_noopt.cmake")
     set(NOOPT_CONTENT "set(full_out \"\")\n")
@@ -1808,6 +1940,9 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
     string(APPEND NOOPT_CONTENT "if(NOT full_out STREQUAL golden_out)\n  message(FATAL_ERROR \"Output mismatch: \\nExpected:\\n\${golden_out}\\nGot:\\n\${full_out}\")\nendif()\n")
     file(GENERATE OUTPUT "${NOOPT_SCRIPT}" CONTENT "${NOOPT_CONTENT}")
 
+    if(CREXX_QA_FIXTURE_TREE AND _qa_simple_runtime)
+        set(NOOPT_SCRIPT "${_qa_noopt_script}")
+    endif()
     add_test(NAME ${NAME}_run_noopt
              COMMAND ${CMAKE_COMMAND} -P "${NOOPT_SCRIPT}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
@@ -1843,10 +1978,21 @@ macro(add_crexx_run_test NAME SOURCE_FILE)
     string(APPEND OPT_CONTENT "if(NOT full_out STREQUAL golden_out)\n  message(FATAL_ERROR \"Output mismatch: \\nExpected:\\n\${golden_out}\\nGot:\\n\${full_out}\")\nendif()\n")
     file(GENERATE OUTPUT "${OPT_SCRIPT}" CONTENT "${OPT_CONTENT}")
 
+    if(CREXX_QA_FIXTURE_TREE AND _qa_simple_runtime)
+        set(OPT_SCRIPT "${_qa_opt_script}")
+    endif()
     add_test(NAME ${NAME}_run_opt
              COMMAND ${CMAKE_COMMAND} -P "${OPT_SCRIPT}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(${NAME}_run_opt PROPERTIES LABELS "linked_opt")
+    set_tests_properties(${NAME}_run_noopt ${NAME}_run_opt PROPERTIES
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
+    if(_qa_simple_runtime)
+        foreach(_qa_mode IN ITEMS noopt opt)
+            set_tests_properties(${NAME}_run_${_qa_mode} PROPERTIES
+                CREXX_DAILY_PREP_TARGETS "${_qa_${_qa_mode}_target};rxvm;library")
+        endforeach()
+    endif()
 endmacro()
 
 function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
@@ -1892,11 +2038,13 @@ function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
     if(FIXTURE STREQUAL "reference_source_dereference_live" OR
        FIXTURE STREQUAL "reference_source_iterator" OR
        FIXTURE STREQUAL "reference_source_inline_lifetime")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref linkref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy reflink refvalid)\n")
+    elseif(FIXTURE STREQUAL "reference_source_qualified")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake reflink refvalid refsame)\n")
     elseif(FIXTURE STREQUAL "reference_source_contract")
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid refsame)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid refsame)\n")
     else()
-        string(APPEND CONTENT "foreach(op IN ITEMS mkref deref refvalid)\n")
+        string(APPEND CONTENT "foreach(op IN ITEMS refmake refcopy refvalid)\n")
     endif()
     string(APPEND CONTENT "  string(FIND \"\${rxas}\" \"\${op} \" op_pos)\n")
     string(APPEND CONTENT "  if(op_pos EQUAL -1)\n")
@@ -1928,13 +2076,16 @@ function(add_crexx_reference_source_test FIXTURE RUNNER MODE)
             LABELS "${LABELS}")
 endfunction()
 
-foreach(_crexx_reference_fixture IN ITEMS reference_source_explicit reference_source_contract reference_source_iterator reference_source_dereference_live reference_source_inline_lifetime reference_source_block_lifetime)
+foreach(_crexx_reference_fixture IN ITEMS reference_source_explicit reference_source_contract reference_source_iterator reference_source_dereference_live reference_source_inline_lifetime reference_source_block_lifetime reference_source_qualified)
     foreach(_crexx_runner IN ITEMS rxvm)
         foreach(_crexx_mode IN ITEMS noopt opt)
             add_crexx_reference_source_test(${_crexx_reference_fixture} ${_crexx_runner} ${_crexx_mode})
         endforeach()
     endforeach()
 endforeach()
+set_tests_properties(reference_source_qualified_rxvm_noopt reference_source_qualified_rxvm_opt PROPERTIES
+        RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 
 function(add_crexx_interface_import_run_test NAME MAIN_FILE DEP_FILE MODE)
     get_filename_component(MAIN_BASENAME "${MAIN_FILE}" NAME)
@@ -2225,9 +2376,11 @@ function(add_crexx_isolated_run_fail_test NAME SOURCE_FILE)
 
     foreach(TEST_MODE IN ITEMS noopt opt)
         if(TEST_MODE STREQUAL "noopt")
+            set(GOLDEN_SUFFIX "_noopt")
             set(COMPILER_FLAG "${COMPILER_NOOPT_FLAG}")
             set(TEST_SUFFIX "_run_noopt")
         else()
+            set(GOLDEN_SUFFIX "")
             set(COMPILER_FLAG "${COMPILER_OPT_FLAG}")
             set(TEST_SUFFIX "_run_opt")
         endif()
@@ -2266,9 +2419,12 @@ function(add_crexx_isolated_run_fail_test NAME SOURCE_FILE)
             string(APPEND SCRIPT_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/${NAME}${TEST_SUFFIX}.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
         endif()
         string(APPEND SCRIPT_CONTENT "string(APPEND full_out \"\${out}\")\n")
-        string(APPEND SCRIPT_CONTENT "file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/golden/run/${NAME}.out\" golden_out)\n")
+        string(APPEND SCRIPT_CONTENT "file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/golden/run/${NAME}${GOLDEN_SUFFIX}.out\" golden_out)\n")
         string(APPEND SCRIPT_CONTENT "string(REPLACE \"\\r\\n\" \"\\n\" full_out \"\${full_out}\")\n")
         string(APPEND SCRIPT_CONTENT "string(REPLACE \"\\r\\n\" \"\\n\" golden_out \"\${golden_out}\")\n")
+        # Module numbers and bytecode addresses differ between direct/linked and
+        # opt/no-opt images; retain the authored source line in the exact golden.
+        string(APPEND SCRIPT_CONTENT "string(REGEX REPLACE \"  at module [^\\n]*\\n\" \"\" full_out \"\${full_out}\")\n")
         string(APPEND SCRIPT_CONTENT "if(NOT full_out STREQUAL golden_out)\n  message(FATAL_ERROR \"Output mismatch: \\nExpected:\\n\${golden_out}\\nGot:\\n\${full_out}\")\nendif()\n")
 
         file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
@@ -2379,6 +2535,8 @@ add_crexx_run_test(select_dispatch_mixed rexx_src/select_dispatch_mixed.crexx)
 add_crexx_run_test(select_dispatch_general rexx_src/select_dispatch_general.crexx)
 add_crexx_run_test(select_dispatch_strings rexx_src/select_dispatch_strings.crexx)
 add_crexx_run_test(repro_duplicate_call_argument rexx_src/repro_duplicate_call_argument.crexx)
+add_crexx_run_test(counted_call_expose_alias rexx_src/counted_call_expose_alias.crexx)
+add_crexx_run_test(interface_selector_lifetime rexx_src/interface_selector_lifetime.crexx)
 add_crexx_run_test(nr06_call_window_scalar rexx_src/nr06_call_window_scalar.crexx)
 add_crexx_run_test(13_stems rexx_src/13_stems.crexx)
 add_crexx_run_test(repro_multi_tail_stems rexx_src/repro_multi_tail_stems.crexx)
@@ -2401,6 +2559,60 @@ add_crexx_isolated_run_test(qualified_namespace_same_module rexx_src/qualified_n
 add_crexx_isolated_run_test(class_attr_string_promotion rexx_src/class_attr_string_promotion.crexx)
 add_crexx_run_test(class_attr_register_views rexx_src/class_attr_register_views.crexx)
 add_crexx_run_test(constants_levelb_payloads rexx_src/constants_levelb_payloads.crexx)
+
+# Measure this aggregate in Debug and maintained ASan before CTest registration.
+# It has no library, exits or native-provider dependency.
+set(_float_fold_args
+        -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink> -DRXBVM=$<TARGET_FILE:rxbvm>
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
+set(_float_fold_tools rxc rxas rxlink rxbvm)
+if(CREXX_THREADED_VM_SUPPORTED)
+    list(APPEND _float_fold_args -DRXTVM=$<TARGET_FILE:rxtvm>)
+    list(APPEND _float_fold_tools rxtvm)
+endif()
+add_custom_target(qa-measure-float-constant-folding
+        COMMAND ${CMAKE_COMMAND} ${_float_fold_args}
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/float_fold_measure
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/float_constant_folding_contract.cmake
+        DEPENDS ${_float_fold_tools}
+        VERBATIM USES_TERMINAL)
+# Isolated B/G x compiler/assembler modes x concrete VMs/import routes measured
+# 0.75 s in Debug and 9.49 s in maintained macOS ASan.
+# Keep generous hang protection and avoid nested tool contention in broad QA.
+add_test(NAME float_constant_folding_contract
+        COMMAND ${CMAKE_COMMAND} ${_float_fold_args}
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/float_fold_contract
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/float_constant_folding_contract.cmake)
+set_tests_properties(float_constant_folding_contract PROPERTIES
+        LABELS "compiler;numeric;optimizer-parity;correctness"
+        RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "${_float_fold_tools}")
+
+set(_numeric_constant_args ${_float_fold_args}
+        -DRXDAS=$<TARGET_FILE:rxdas> -DMUTATE_FLOAT=$<TARGET_FILE:mutate_rxbin_float>)
+add_custom_target(qa-measure-numeric-constant-values
+        COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args} -DVALUES_ONLY=ON
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_values_measure
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
+        DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
+        VERBATIM USES_TERMINAL)
+add_custom_target(qa-measure-numeric-constant-contract
+        COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_measure
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake
+        DEPENDS ${_float_fold_tools} rxdas mutate_rxbin_float
+        VERBATIM USES_TERMINAL)
+# Final isolated workload: Debug 1.34 s, maintained Apple ASan 25 s.
+# Serialize nested tools to avoid contention on slower hosts.
+add_test(NAME numeric_constant_contract
+        COMMAND ${CMAKE_COMMAND} ${_numeric_constant_args}
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/numeric_constant_contract
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/numeric_constant_contract.cmake)
+set_tests_properties(numeric_constant_contract PROPERTIES
+        LABELS "compiler;numeric;optimizer-parity;correctness"
+        RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "${_float_fold_tools};rxdas;mutate_rxbin_float")
 add_crexx_run_test(binary_memory_source rexx_src/binary_memory_source.crexx)
 add_crexx_run_test(binary_memory_span_oob rexx_src/binary_memory_span_oob.crexx)
 add_crexx_run_test(binary_memory_packed_lookup rexx_src/binary_memory_packed_lookup.crexx)
@@ -2412,6 +2624,14 @@ add_crexx_dual_import_run_test(qualified_namespace_import_source rexx_src/qualif
 add_crexx_dual_import_run_test(qualified_namespace_import_binary rexx_src/qualified_namespace_main.crexx rexx_src/qualified_namespace_dep_a.crexx rexx_src/qualified_namespace_dep_b.crexx binary)
 add_crexx_interface_import_run_test(optional_binary_import_source rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx source)
 add_crexx_interface_import_run_test(optional_binary_import_binary rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx binary)
+add_crexx_interface_import_run_test(reference_identity_source_import rexx_src/reference_identity_main.crexx rexx_src/reference_identity_dep.crexx source)
+add_crexx_interface_import_run_test(reference_identity_binary_import rexx_src/reference_identity_main.crexx rexx_src/reference_identity_dep.crexx binary)
+set_tests_properties(
+        reference_identity_source_import_run_noopt reference_identity_source_import_run_opt
+        reference_identity_binary_import_run_noopt reference_identity_binary_import_run_opt
+        PROPERTIES LABELS "reference;compiler;source"
+        RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
 add_crexx_isolated_run_test(interface_tracer rexx_src/interface_tracer.crexx)
 add_crexx_isolated_run_test(interface_runtime_dispatch_multi rexx_src/interface_runtime_dispatch_multi.crexx)
 add_crexx_isolated_run_test(interface_method_arg_same_module rexx_src/interface_method_arg_same_module.crexx)
@@ -2592,8 +2812,7 @@ endforeach()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
     crexx_label_concurrency_tests(SP08 ${TEST_NAME})
 endfunction()
@@ -2703,8 +2922,7 @@ endif()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;import;method;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP03 ${TEST_NAME})
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
 endfunction()
@@ -2739,9 +2957,10 @@ if(NOT res EQUAL 0)
   message(FATAL_ERROR \"Imported taskwork library rxc failure:\\n\${out}\\n\${err}\")
 endif()
 file(READ \"${WORK_DIR}/taskwork_lib.rxas\" taskwork_rxas)
-string(FIND \"\${taskwork_rxas}\" \".task3\" taskwork_meta)
-if(taskwork_meta EQUAL -1)
-  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task3 metadata\")
+string(FIND \"\${taskwork_rxas}\" \".task \\\"\" taskwork_meta)
+string(FIND \"\${taskwork_rxas}\" \"\\\" factory\" taskwork_factory)
+if(taskwork_meta EQUAL -1 OR taskwork_factory EQUAL -1)
+  message(FATAL_ERROR \"Imported taskwork library omitted sealed .task factory metadata\")
 endif()
 execute_process(
   COMMAND \"$<TARGET_FILE:rxas>\" ${RXAS_FLAGS}
@@ -2791,8 +3010,7 @@ endif()
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
             LABELS "compiler;levelg;concurrency;gate_f;f1f;linked;import;taskwork;${MODE};${RUNNER}"
-            RESOURCE_LOCK gate_f_concurrency_runtime
-            TIMEOUT 180)
+            RESOURCE_LOCK gate_f_concurrency_runtime)
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
 endfunction()
 
@@ -2990,8 +3208,7 @@ endif()
     add_test(NAME ${TEST_NAME} COMMAND ${CMAKE_COMMAND} -P "${SCRIPT}")
     set_tests_properties(${TEST_NAME} PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-            LABELS "compiler;signals;control_flow;gate_f;${MODE};${RUNNER}"
-            TIMEOUT 60)
+            LABELS "compiler;signals;control_flow;gate_f;${MODE};${RUNNER}")
     crexx_label_concurrency_tests(SP06 ${TEST_NAME})
     crexx_label_concurrency_tests(SP08 ${TEST_NAME})
 endfunction()
@@ -3038,6 +3255,20 @@ set_tests_properties(imported_record_return_contract PROPERTIES
         LABELS "compiler;imports;runtime;optimizer")
 
 add_test(
+        NAME inferred_member_import_chain_contract
+        COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DRXBVM=$<TARGET_FILE:rxbvm>
+                -DLIBRARY=${CMAKE_BINARY_DIR}/bin
+                -DWORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/inferred_member_import_chain_contract_ws
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/inferred_member_import_chain_contract.cmake
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(inferred_member_import_chain_contract PROPERTIES
+        LABELS "compiler;imports;runtime;optimizer")
+
+add_test(
         NAME do_forever_return_contract
         COMMAND ${CMAKE_COMMAND}
                 -DRXC=$<TARGET_FILE:rxc>
@@ -3050,8 +3281,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/do_forever_return_contract.cmake
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(do_forever_return_contract PROPERTIES
-        LABELS "compiler;control-flow;runtime;optimizer"
-        TIMEOUT 300)
+        LABELS "compiler;control-flow;runtime;optimizer")
 
 add_test(
         NAME parse_levelg_contract
@@ -3066,8 +3296,7 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/parse_levelg_contract.cmake
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(parse_levelg_contract PROPERTIES
-        LABELS "compiler;exits;parse;runtime;optimizer"
-        TIMEOUT 120)
+        LABELS "compiler;exits;parse;runtime;optimizer")
 
 set(INLINE_CROSS_FILE_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_inline_cross_file_binary_opt.cmake")
 set(INLINE_CROSS_FILE_CONTENT "set(full_out \"\")\n")
@@ -3149,22 +3378,22 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "file(READ \"\${work}/inline_cross_file_
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 70 3 16 \\\"  result = .int\\\"\" main_dep_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 71 13 32 \\\"  assembler strlen result,value\\\"\" main_dep_asm_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_dep_source_pos EQUAL -1 OR main_dep_asm_source_pos EQUAL -1)\n  message(FATAL_ERROR \"Optimized binary import did not preserve inlined dependency source metadata:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls inc():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls classify():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls nested():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized binary import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls inc():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls classify():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls nested():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call[0-5]? [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized binary import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
@@ -3172,8 +3401,8 @@ string(APPEND INLINE_CROSS_FILE_CONTENT "if(shared_binding STREQUAL \"\" OR NOT 
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Binary-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on inline main: \${out}\")\nendif()\n")
@@ -3211,7 +3440,7 @@ string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(REMOVE \"\${work}/in
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on old-version summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Old-version summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Old-version summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on old-version summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_VERSION_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3245,7 +3474,7 @@ string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(REMOVE \"\${work}/inli
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on mismatched summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Mismatched summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.inc\\(\\)]=])\n  message(FATAL_ERROR \"Mismatched summary payload did not retain inc() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on mismatched summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_SHAPE_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3281,7 +3510,7 @@ string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(REMOVE \"\${work}/inl
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_cross_file_main\" \"\${work}/inline_cross_file_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory formal-effect consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "file(READ \"\${work}/inline_cross_file_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.refbump\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory formal-effect summary did not retain refbump() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.refbump\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory formal-effect summary did not retain refbump() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on contradictory formal-effect consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_SUMMARY_FORMAL_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_cross_file_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3316,7 +3545,7 @@ string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(REMOVE \"\${work}/i
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o inline_receiver_summary_main \"\${work}/inline_receiver_summary_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on contradictory receiver-summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "file(READ \"\${work}/inline_receiver_summary_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory receiver summary did not retain setName() call:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT main_rxas MATCHES [=[call[1-4]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Contradictory receiver summary did not retain setName() call:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o inline_receiver_summary_main.rxbin inline_receiver_summary_main WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on receiver-summary consumer: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_RECEIVER_SUMMARY_FALLBACK_CONTENT "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${CMAKE_BINARY_DIR}/bin/library.rxbin\" \"\${work}/inline_cross_file_dep.rxbin\" \"\${work}/inline_receiver_summary_main.rxbin\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE run_out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3345,7 +3574,7 @@ string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(REMOVE \"\${work}/inline_ref_
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"\${work}\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"inline_ref_array_count_main\" \"\${work}/inline_ref_array_count_main.crexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed on inline ref-array-count main: \${out}\${err}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "file(READ \"\${work}/inline_ref_array_count_main.rxas\" main_rxas)\n")
-string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[call[1-4]? [^\\n]*firstor\\(\\)]=])\n  message(FATAL_ERROR \"Optimized binary import still calls firstOr():\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(main_rxas MATCHES [=[slt [^\\n]*\\\"1\\\"]=])\n  message(FATAL_ERROR \"Optimized binary import lowered array[0] count compare as string compare:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "if(NOT main_rxas MATCHES [=[ilt [^\\n]*,1]=])\n  message(FATAL_ERROR \"Optimized binary import did not lower array[0] count compare as integer compare:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_REF_ARRAY_COUNT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_ref_array_count_main.rxbin\" \"inline_ref_array_count_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE res)\n")
@@ -3418,22 +3647,22 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "file(READ \"\${work}/inline_cros
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 70 3 16 \\\"  result = .int\\\"\" main_dep_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(FIND \"\${main_rxas}\" \"\\\"inline_cross_file_dep.crexx\\\" 71 13 32 \\\"  assembler strlen result,value\\\"\" main_dep_asm_source_pos)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_dep_source_pos EQUAL -1 OR main_dep_asm_source_pos EQUAL -1)\n  message(FATAL_ERROR \"Optimized source import did not preserve inlined dependency source metadata:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls inc():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls classify():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls nested():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized source import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inc\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls inc():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*classify\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls classify():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*scoped\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls scoped():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*nested\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls nested():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*sumto\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls sumTo():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*countuntil\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls countUntil():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*buildarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls buildArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*renderarray\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls renderArray():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*identitybox\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls identityBox():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*refbump\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls refBump():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*optadd\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls optAdd():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualfunctiondependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualFunctionDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*residualcalldependency\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls residualCallDependency():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.getname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.getName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.box\\.setname\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import still calls box.setName():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "foreach(inlined_name inc classify scoped nested sumto countuntil buildarray renderarray identitybox refbump optadd safelength typebump vargtotal residualfunctiondependency residualcalldependency)\n  if(main_rxas MATCHES \"call[0-5]? [^\\n]*inline_cross_file_dep\\\\.\${inlined_name}\\\\(\\\\)\")\n    message(FATAL_ERROR \"Optimized source import still calls \${inlined_name}():\\n\${main_rxas}\")\n  endif()\nendforeach()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REPLACE \"\\n\" \"|\" flat_main_rxas \"\${main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"shared\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"value\"]=] shared_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(shared_source_reg \"\${CMAKE_MATCH_1}\")\nset(shared_formal_reg \"\${CMAKE_MATCH_2}\")\n")
@@ -3441,8 +3670,8 @@ string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(shared_binding STREQUAL \"\" 
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(REGEX MATCH [=[\\.traceevent \"V\"[^|]*\"r\" ([0-9]+)[^|]*\"same\"[^|]*\\|[ \\t]*\\.traceevent \"A\"[^|]*\"r\" ([0-9]+)[^|]*\"§this\"]=] receiver_binding \"\${flat_main_rxas}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "set(receiver_source_reg \"\${CMAKE_MATCH_1}\")\nset(receiver_this_reg \"\${CMAKE_MATCH_2}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(receiver_binding STREQUAL \"\" OR NOT receiver_source_reg STREQUAL receiver_this_reg)\n  message(FATAL_ERROR \"Source-import method summary did not preserve direct receiver equivalence:\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
-string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.vargpick\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import unexpectedly inlined dynamic vargPick():\\n\${main_rxas}\")\nendif()\n")
+string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT main_rxas MATCHES [=[call[0-5]? [^\\n]*inline_cross_file_dep\\.residualcalltarget\\(\\)]=])\n  message(FATAL_ERROR \"Optimized source import did not preserve residual call dependency:\\n\${main_rxas}\")\nendif()\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"inline_cross_file_main.rxbin\" \"inline_cross_file_main\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND INLINE_CROSS_FILE_SOURCE_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed on source-import main: \${out}\")\nendif()\n")
@@ -3573,7 +3802,7 @@ string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(MAKE_DIRECTORY \"\${work}\")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.crexx\" \"namespace direct_crexx\\nmain: procedure\\n  say 'direct-crexx'\\n  return\\n\")\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.crx\" \"namespace direct_crx\\nmain: procedure\\n  say 'direct-crx'\\n  return\\n\")\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.the\" \"namespace direct_the\\nmain: procedure\\n  say 'direct-the'\\n  return\\n\")\n")
-string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.rexx\" \"namespace direct_rexx\\nmain: procedure\\n  say 'direct-rexx'\\n  return\\n\")\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(WRITE \"\${work}/direct.rexx\" \"say 'direct-rexx' length('abc')\\n\")\n")
 foreach(_source_ext IN ITEMS crexx crx the)
     string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_${_source_ext}\" \"\${work}/direct.${_source_ext}\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
     string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed for direct .${_source_ext} default source: \${out}\")\nendif()\n")
@@ -3583,8 +3812,9 @@ string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGE
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed to fall back to .crexx for extensionless source: \${out}\")\nendif()\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT EXISTS \"\${work}/direct_extensionless.rxas\")\n  message(FATAL_ERROR \"Expected direct_extensionless.rxas was not produced\")\nendif()\n")
 string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"direct_rexx\" \"\${work}/direct.rexx\" WORKING_DIRECTORY \"\${work}\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
-string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(res EQUAL 0)\n  message(FATAL_ERROR \"Headerless .rexx source unexpectedly compiled as CREXX source\")\nendif()\n")
-string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT out MATCHES \"Level C\")\n  message(FATAL_ERROR \"Headerless .rexx should default to Level C; got: \${out}\")\nendif()\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"Headerless .rexx Classic source failed: \${out}\")\nendif()\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "file(READ \"\${work}/direct_rexx.rxas\" assembly)\n")
+string(APPEND SOURCE_EXTENSION_DIRECT_CONTENT "if(NOT assembly MATCHES \"__rxcp_levelc_pool\")\n  message(FATAL_ERROR \"Headerless .rexx should use Classic lowering\")\nendif()\n")
 file(GENERATE OUTPUT "${SOURCE_EXTENSION_DIRECT_SCRIPT}" CONTENT "${SOURCE_EXTENSION_DIRECT_CONTENT}")
 
 add_test(NAME source_extension_direct_defaults
@@ -3703,6 +3933,21 @@ add_test(NAME inline_receiver_detached_guard_opt
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_guard_opt.cmake)
 set_tests_properties(inline_receiver_detached_guard_opt PROPERTIES
         LABELS "linked_opt;receiver")
+
+add_test(NAME lb_copy_01_elision_opt
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/lb_copy_01_elision.crexx
+                 -DWITNESS=${CMAKE_CURRENT_SOURCE_DIR}/golden/witness/lb_copy_01_elision_hand_target.rxas
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/lb_copy_01_elision_opt_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_lb_copy_01_elision.cmake)
+set_tests_properties(lb_copy_01_elision_opt PROPERTIES
+        LABELS "compiler;inlining;flow;receiver;regression")
 
 add_test(NAME inline_receiver_production_ladder_opt
          COMMAND ${CMAKE_COMMAND}
@@ -3847,6 +4092,28 @@ add_test(NAME structured_exit_crossed_loop_cleanup_opt_rewrites
 set_tests_properties(structured_exit_crossed_loop_cleanup_opt_rewrites PROPERTIES
         LABELS "compiler;flow;correctness;linked_opt")
 
+foreach(_condition_rxc_mode IN ITEMS opt noopt)
+    foreach(_condition_rxas_mode IN ITEMS opt noopt)
+        set(_condition_name "iterate_condition_cleanup_${_condition_rxc_mode}_${_condition_rxas_mode}")
+        add_test(NAME ${_condition_name}
+                 COMMAND ${CMAKE_COMMAND}
+                         -DRXC=$<TARGET_FILE:rxc>
+                         -DRXAS=$<TARGET_FILE:rxas>
+                         -DRXLINK=$<TARGET_FILE:rxlink>
+                         -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                         -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/iterate_condition_cleanup.crexx
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${_condition_name}_ws
+                         -DCOMPILER_NOOPT=$<STREQUAL:${_condition_rxc_mode},noopt>
+                         -DASSEMBLER_NOOPT=$<STREQUAL:${_condition_rxas_mode},noopt>
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_iterate_condition_cleanup.cmake)
+        set_tests_properties(${_condition_name} PROPERTIES
+                LABELS "compiler;flow;inlining;optimizer-parity;correctness;regression;smoke"
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library")
+    endforeach()
+endforeach()
+
 add_test(NAME signal_crossed_loop_cleanup_opt_rewrites
          COMMAND ${CMAKE_COMMAND}
                  -DRXC=$<TARGET_FILE:rxc>
@@ -3886,7 +4153,7 @@ add_crexx_run_args_test(arg_compat_no_vargs rexx_src/arg_compat_no_vargs.crexx a
 
 set(CRXC_NOARGS_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_crxc_noargs.cmake")
 set(CRXC_NOARGS_CONTENT "set(full_out \"\")\n")
-string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" --level levelb --import rxfnsb -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"crxc_noargs_run\" \"${CMAKE_SOURCE_DIR}/bin/crxc.rexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
+string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" --level levelb --import rxfnsb -i \"${CMAKE_BINARY_DIR}/bin\" ${COMPILER_NOOPT_FLAG} -o \"crxc_noargs_run\" \"${CMAKE_SOURCE_DIR}/driver/crxc.rexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND CRXC_NOARGS_CONTENT "string(APPEND full_out \"\${out}\")\n")
 string(APPEND CRXC_NOARGS_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: \${out}\")\nendif()\n")
 string(APPEND CRXC_NOARGS_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"crxc_noargs_run.rxbin\" \"crxc_noargs_run\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
@@ -3906,8 +4173,12 @@ add_test(NAME crxc_noargs_run
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
 set(STRUCTURED_EXIT_DEBUG_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/run_structured_exit_debug.cmake")
+# Only this fixture's exit bundle belongs on its explicit import path. The
+# shared test directory accumulates unrelated RXBINs and enormous -d2 traces.
+set(STRUCTURED_EXIT_DEBUG_WORK "${CMAKE_CURRENT_BINARY_DIR}/structured_exit_debug_ws")
+file(MAKE_DIRECTORY "${STRUCTURED_EXIT_DEBUG_WORK}")
 set(STRUCTURED_EXIT_DEBUG_CONTENT "set(run_out \"\")\n")
-string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "set(debug_log \"${CMAKE_CURRENT_BINARY_DIR}/structured_exit_debug_d2.log\")\n")
+string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "set(debug_log \"${STRUCTURED_EXIT_DEBUG_WORK}/structured_exit_debug_d2.log\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "file(REMOVE \"\${debug_log}\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -n -o \"structured_exit_debug_bundle\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_bundle.crexx\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
@@ -3915,7 +4186,7 @@ string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATA
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"structured_exit_debug_bundle\" \"structured_exit_debug_bundle\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxas failed building structured exit bundle: \${out}\")\nendif()\n")
-string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E env \"RXCP_EXIT_MODULE=structured_exit_debug_bundle\" \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_CURRENT_BINARY_DIR}\" -i \"${CMAKE_BINARY_DIR}/bin\" -d2 -n -o \"structured_exit_debug_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_main.crexx\" OUTPUT_FILE \"\${debug_log}\" ERROR_FILE \"\${debug_log}\" RESULT_VARIABLE res)\n")
+string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"${CMAKE_COMMAND}\" -E env \"RXCP_EXIT_MODULE=structured_exit_debug_bundle\" \"$<TARGET_FILE:rxc>\" -i \"${STRUCTURED_EXIT_DEBUG_WORK}\" -i \"${CMAKE_BINARY_DIR}/bin\" -d2 -n -o \"structured_exit_debug_main\" \"${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/structured_exit_debug_main.crexx\" OUTPUT_FILE \"\${debug_log}\" ERROR_FILE \"\${debug_log}\" RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "if(NOT res EQUAL 0)\n  message(FATAL_ERROR \"rxc -d2 failed for structured exit debug case. See \${debug_log}\")\nendif()\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"structured_exit_debug_main.rxbin\" \"structured_exit_debug_main\" OUTPUT_VARIABLE out ERROR_VARIABLE out RESULT_VARIABLE res)\n")
 string(APPEND STRUCTURED_EXIT_DEBUG_CONTENT "string(APPEND run_out \"\${out}\")\n")
@@ -3931,7 +4202,7 @@ file(GENERATE OUTPUT "${STRUCTURED_EXIT_DEBUG_SCRIPT}" CONTENT "${STRUCTURED_EXI
 
 add_test(NAME structured_exit_debug_run
          COMMAND ${CMAKE_COMMAND} -P "${STRUCTURED_EXIT_DEBUG_SCRIPT}"
-         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+         WORKING_DIRECTORY ${STRUCTURED_EXIT_DEBUG_WORK})
 add_crexx_run_test(test_obj_prop rexx_src/test_obj_prop.crexx)
 add_crexx_run_test(test_meth_vs_proc rexx_src/test_meth_vs_proc.crexx)
 add_crexx_run_test(function_arg_method_call rexx_src/function_arg_method_call.crexx)
@@ -3961,6 +4232,7 @@ add_crexx_run_test(inline_test_call rexx_src/inline_test_call.crexx)
 add_crexx_run_test(inline_test_expr rexx_src/inline_test_expr.crexx)
 add_crexx_run_test(inline_test_expr_negative rexx_src/inline_test_expr_negative.crexx)
 add_crexx_run_test(inline_test_nested_call_expr rexx_src/inline_test_nested_call_expr.crexx)
+add_crexx_run_test(inline_receiver_return_target rexx_src/inline_receiver_return_target.crexx)
 add_crexx_run_test(inline_nested_binary_block_owner rexx_src/inline_nested_binary_block_owner.crexx)
 add_crexx_run_test(inline_test_concat_expr rexx_src/inline_test_concat_expr.crexx)
 add_crexx_run_test(inline_test_say_expr rexx_src/inline_test_say_expr.crexx)
@@ -3980,6 +4252,19 @@ add_crexx_run_test(inline_test_loop_bound_expr rexx_src/inline_test_loop_bound_e
 add_crexx_run_test(inline_test_member_receiver_expr rexx_src/inline_test_member_receiver_expr.crexx)
 add_crexx_run_test(inline_test_named_factory_selector rexx_src/inline_test_named_factory_selector.crexx)
 add_crexx_run_test(inline_test_factory_arg_scope rexx_src/inline_test_factory_arg_scope.crexx)
+add_crexx_run_test(factory_fresh_instances rexx_src/factory_fresh_instances.crexx)
+set_tests_properties(factory_fresh_instances_run_noopt
+        factory_fresh_instances_run_opt PROPERTIES
+        LABELS "compiler;factory;inlining;regression")
+add_test(NAME factory_fresh_instances_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/factory_fresh_instances.crexx
+                 -DWRAPPER_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_test_member_receiver_expr.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/factory_fresh_instances_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_factory_fresh_instances_shape.cmake)
+set_tests_properties(factory_fresh_instances_shape PROPERTIES
+        LABELS "compiler;factory;inlining;regression" CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(san003_inline_scoped_array_actual
         rexx_src/san003_inline_scoped_array_actual.crexx)
 add_test(NAME san003_inline_scoped_array_actual_compile
@@ -4011,8 +4296,7 @@ add_test(NAME san006_import_context_lifetime
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/san006_import_context_lifetime_ws
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san006_import_context_lifetime.cmake)
 set_tests_properties(san006_import_context_lifetime PROPERTIES
-        LABELS "sanitizer;san-006;compiler;imports;regression"
-        TIMEOUT 60)
+        LABELS "sanitizer;san-006;compiler;imports;regression")
 add_test(NAME san007_imported_inline_payload_lifetime
         COMMAND ${CMAKE_COMMAND}
                 -DRXC=$<TARGET_FILE:rxc>
@@ -4021,8 +4305,16 @@ add_test(NAME san007_imported_inline_payload_lifetime
                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/san007_imported_inline_payload_lifetime_ws
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/san007_imported_inline_payload_lifetime.cmake)
 set_tests_properties(san007_imported_inline_payload_lifetime PROPERTIES
-        LABELS "sanitizer;san-007;compiler;imports;inlining;regression"
-        TIMEOUT 60)
+        LABELS "sanitizer;san-007;compiler;imports;inlining;regression")
+crexx_register_test_prep_targets(TESTS import_discovery_snapshot TARGETS test_import_discovery_snapshot)
+crexx_register_test_prep_targets(TESTS import_resolution_report TARGETS test_import_resolution_report)
+crexx_register_test_prep_targets(
+        TESTS san003_inline_scoped_array_actual_compile san004_task_pending_object_result_compile
+        TARGETS rxc library classlib rxfnsg compiler_exit_bin)
+crexx_register_test_prep_targets(TESTS san006_import_context_lifetime
+        TARGETS rxc classlib_native classlib_native_keydb library compiler_exit_bin)
+crexx_register_test_prep_targets(TESTS san007_imported_inline_payload_lifetime
+        TARGETS rxc rxfnsg classlib library compiler_exit_bin)
 add_crexx_run_test(inline_test_computed_receiver_copyback rexx_src/inline_test_computed_receiver_copyback.crexx)
 add_crexx_run_test(call_postfix_surface rexx_src/call_postfix_surface.crexx)
 set_tests_properties(inline_test_computed_receiver_copyback_run_noopt PROPERTIES
@@ -4050,7 +4342,8 @@ add_test(NAME inline_late_profitability_guard
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_late_profitability_guard_ws
                  -P ${CMAKE_SOURCE_DIR}/cmake/CheckInlineLateProfitability.cmake)
 set_tests_properties(inline_late_profitability_guard PROPERTIES
-        LABELS "compiler;inlining;performance;regression")
+        LABELS "compiler;inlining;performance;regression;qualification")
+crexx_register_test_prep_targets(TESTS inline_late_profitability_guard TARGETS rxc rxas rxvm rxbvm compiler_exit_bin library)
 add_crexx_run_test(flow_copy_fixed_point_inline_result rexx_src/flow_copy_fixed_point_inline_result.crexx)
 add_test(
         NAME flow_copy_fixed_point_inline_result_contract
@@ -4062,7 +4355,26 @@ add_test(
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/flow_copy_fixed_point_inline_result_contract.cmake
 )
 set_tests_properties(flow_copy_fixed_point_inline_result_contract
-                     PROPERTIES LABELS "compiler;flow;performance")
+                     PROPERTIES LABELS "compiler;flow;performance;qualification")
+crexx_register_test_prep_targets(TESTS flow_copy_fixed_point_inline_result_contract TARGETS rxc compiler_exit_bin library)
+
+# Ordinary child-tool admission; native-audit scheduling keeps its existing policy.
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    set_tests_properties(
+        nr06_codegen_contract
+        nr09_numeric_context_contract
+        nr09_codegen_contract
+        nr26_flow_contract
+        perf2_04_inline_assembler_effects
+        perf2_04_inline_assembler_imports
+        perf2_04_certified_call
+        perf2_05_partial_call
+        perf2_07_v3_representation
+        perf2_07_binary_byvalue_contract
+        inline_late_profitability_guard
+        flow_copy_fixed_point_inline_result_contract
+        PROPERTIES PROCESSORS 6)
+endif()
 add_crexx_run_test(inline_test_ref_opt rexx_src/inline_test_ref_opt.crexx)
 add_crexx_run_test(inline_test_ref_indexed rexx_src/inline_test_ref_indexed.crexx)
 add_crexx_run_test(inline_test_ref_stem rexx_src/inline_test_ref_stem.crexx)
@@ -4102,6 +4414,30 @@ add_crexx_run_test(inline_test_array_return_temp rexx_src/inline_test_array_retu
 add_crexx_run_test(inline_test_block_expr_live_sibling rexx_src/inline_test_block_expr_live_sibling.crexx)
 add_crexx_run_test(inline_test_imported_bif_block_expr_lifetime rexx_src/inline_test_imported_bif_block_expr_lifetime.crexx)
 add_crexx_run_test(attr_array_call_result_lifetime rexx_src/attr_array_call_result_lifetime.crexx)
+add_crexx_run_test(inline_receiver_argument_owner rexx_src/inline_receiver_argument_owner.crexx)
+set_tests_properties(inline_receiver_argument_owner_run_noopt
+        inline_receiver_argument_owner_run_opt PROPERTIES
+        LABELS "compiler;inlining;receiver;regression")
+add_test(NAME inline_receiver_argument_owner_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_argument_owner.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_argument_owner_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_argument_owner_shape.cmake)
+set_tests_properties(inline_receiver_argument_owner_shape PROPERTIES
+        LABELS "compiler;inlining;receiver;regression" CREXX_PREP_TARGETS "rxc")
+add_crexx_run_test(array_index_live_receiver rexx_src/array_index_live_receiver.crexx)
+set_tests_properties(array_index_live_receiver_run_noopt
+        array_index_live_receiver_run_opt PROPERTIES
+        LABELS "compiler;register-lifetime;regression")
+add_test(NAME array_index_live_receiver_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/array_index_live_receiver.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/array_index_live_receiver_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_array_index_live_receiver_shape.cmake)
+set_tests_properties(array_index_live_receiver_shape PROPERTIES
+        LABELS "compiler;register-lifetime;regression" CREXX_PREP_TARGETS "rxc")
 add_crexx_run_test(deferred_register_outer_if_lifetime
         rexx_src/deferred_register_outer_if_lifetime.crexx)
 add_crexx_run_test(short_circuit_linked_left
@@ -4130,6 +4466,7 @@ add_crexx_run_args_test(inline_binary_formal_string_conversion
 add_test(NAME inline_binary_formal_string_conversion_shape
          COMMAND ${CMAKE_COMMAND}
                  -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
                  -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_binary_formal_string_conversion.crexx
                  -DINCLUDE_DIR=${CMAKE_BINARY_DIR}/bin
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_binary_formal_string_conversion_shape_ws
@@ -4147,6 +4484,59 @@ add_test(NAME inline_test_binary_class_attr_assign_shape
 set_tests_properties(inline_test_binary_class_attr_assign_shape PROPERTIES
         LABELS "compiler;inlining;binary;regression")
 add_crexx_run_test(gate_f_signal_names rexx_src/gate_f_signal_names.crexx)
+# Handler registration/unwinding is shared B/G emission, independent of the
+# optimiser. One G image complements the existing B signal controls.
+crexx_add_qa_runtime_case(signal_specific_catchall
+    "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_specific_catchall.crexx"
+    opt _signal_priority_script _signal_priority_target)
+add_test(NAME signal_specific_catchall
+    COMMAND ${CMAKE_COMMAND} -P "${_signal_priority_script}")
+set_tests_properties(signal_specific_catchall PROPERTIES
+    LABELS "compiler;signals;regression;levelg"
+    CREXX_PREP_TARGETS "${_signal_priority_target};rxvm")
+set(_seed_inline_receiver_vm rxbvm)
+if(CREXX_THREADED_VM_SUPPORTED)
+    set(_seed_inline_receiver_vm rxtvm)
+endif()
+# Authored signal origins require retained source metadata. The generic
+# optimized runtime helper deliberately strips it from its linked image.
+foreach(_classic_signal_mode IN ITEMS noopt opt)
+    add_test(NAME signal_classic_catchall_run_${_classic_signal_mode}
+             COMMAND ${CMAKE_COMMAND}
+                     -DMODE=${_classic_signal_mode}
+                     -DRXC=$<TARGET_FILE:rxc>
+                     -DRXAS=$<TARGET_FILE:rxas>
+                     -DRXLINK=$<TARGET_FILE:rxlink>
+                     -DRXBVM=$<TARGET_FILE:rxbvm>
+                     ${_inline_receiver_threaded_vm}
+                     -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_classic_catchall.crexx
+                     -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/signal_classic_catchall.out
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_classic_catchall_${_classic_signal_mode}_ws
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_classic_catchall.cmake)
+    set_tests_properties(signal_classic_catchall_run_${_classic_signal_mode} PROPERTIES
+            LABELS "compiler;signals;control_flow;correctness" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;${_seed_inline_receiver_vm};library")
+endforeach()
+add_test(NAME signal_catchall_shape
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/signal_catchall_shape.crexx
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/signal_catchall_shape_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_signal_catchall_shape.cmake)
+set_tests_properties(signal_catchall_shape PROPERTIES
+        LABELS "compiler;signals;control_flow;correctness" CREXX_PREP_TARGETS "rxc;compiler_exit_bin;library")
+add_test(NAME inline_receiver_caller_field
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc>
+                 -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXVM=$<TARGET_FILE:${_seed_inline_receiver_vm}>
+                 -DRXBVM=$<TARGET_FILE:rxbvm>
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/inline_receiver_caller_field.crexx
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/inline_receiver_caller_field_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_caller_field.cmake)
+set_tests_properties(inline_receiver_caller_field PROPERTIES
+        LABELS "compiler;linked_opt;receiver;regression" CREXX_PREP_TARGETS "rxc;rxas;${_seed_inline_receiver_vm};rxbvm")
 add_crexx_run_test(inline_test_class_methods rexx_src/inline_test_class_methods.crexx)
 
 # New Phase 2 Scoping Tests
@@ -4306,6 +4696,7 @@ if (ENABLE_PARSER_MODE)
     add_crexx_syntax_highlight_test(
             syntaxhighlight_trace_keywords
             ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/syntaxhighlight_trace_keywords.crexx
+            IMPORTS library rxcexits rxfnsc
             MUST_MATCH
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=5, sev=48, text=\"trace\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"off\""
@@ -4452,7 +4843,7 @@ if (ENABLE_PARSER_MODE)
             "RXC-LC-20\\.1 token=\"10\""
             "RXC-LC-25\\.12 keywords=\"ARG PULL SOURCE LINEIN VERSION VALUE VAR\" token=\"10\""
             "RXC-LC-25\\.13 keywords=\"ARG PULL SOURCE LINEIN VERSION VALUE VAR\" token=\"10\""
-            "RXC-LC-19\\.2 token=\"10\""
+            "RXC-LC-19\\.2 token=\"\\+\""
             "RXC-LC-19\\.4 token=\"10\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"arg\""
             "Node: type=54 \\(LEXER_IDENTIFIER\\), pos=[0-9]+, len=1, sev=48, text=\"a\""
@@ -4483,8 +4874,8 @@ if (ENABLE_PARSER_MODE)
             "RXC-LC-20\\.1 token=\"end-of-clause\""
             "RXC-LC-20\\.1 token=\"\\)\""
             "RXC-LC-20\\.1 token=\"10\""
-            "RXC-LC-19\\.7 token=\"\\)\""
-            "RXC-LC-46\\.1"
+            "RXC-LC-38\\.1 token=\"\\)\""
+            "RXC-LC-38\\.1"
             "RXC-LC-19\\.4 token=\"end-of-clause\""
             "Node: type=54 \\(LEXER_IDENTIFIER\\), pos=[0-9]+, len=24, sev=48, text=\"afterAddressValueBadExpr\""
             MUST_NOT_MATCH
@@ -4496,7 +4887,6 @@ if (ENABLE_PARSER_MODE)
             syntaxhighlight_levelc_labels_validation
             ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_labels_validation.rexx
             MUST_MATCH
-            "RXC-LC-16\\.1 name=\"MISSING\""
             "RXC-LC-16\\.2 name=\"INNER\""
             "RXC-LC-16\\.3 name=\"INNER\""
             "RXC-LC-17\\.1"
@@ -4504,6 +4894,7 @@ if (ENABLE_PARSER_MODE)
             "Node: type=56 \\(LEXER_FUNCTION_IDENTIFIER\\), pos=[0-9]+, len=6, sev=48, text=\"inner:\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=9, sev=48, text=\"procedure\""
             MUST_NOT_MATCH
+            "RXC-LC-16\\.1 name=\"MISSING\""
             "RXC-LC-16\\.1 name=\"GOOD\""
             "RXC-LC-16\\.3 name=\"DATE\""
             "RXC-LC-16\\.3 name=\"EXTERNAL_PROC\""
@@ -4516,10 +4907,8 @@ if (ENABLE_PARSER_MODE)
             ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_numeric_validation.rexx
             MUST_MATCH
             "RXC-LC-26\\.5 value=\"0\""
-            "RXC-LC-26\\.5 value=\"buzz\""
             "RXC-LC-6\\.3"
             "RXC-LC-26\\.6 value=\"-1\""
-            "RXC-LC-26\\.6 value=\"buzz\""
             "RXC-LC-6\\.2"
             "RXC-LC-33\\.6 value=\"bad\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=7, sev=48, text=\"numeric\""
@@ -4527,7 +4916,9 @@ if (ENABLE_PARSER_MODE)
             "Node: type=39 \\(LEXER_STRING_LITERAL\\), pos=[0-9]+, len=12, sev=48, text=\"'scientific'\""
             MUST_NOT_MATCH
             "RXC-LC-26\\.5 value=\"9\""
+            "RXC-LC-26\\.5 value=\"buzz\""
             "RXC-LC-26\\.6 value=\"0\""
+            "RXC-LC-26\\.6 value=\"buzz\""
             "RXC-LC-33\\.6 value=\"engineering\""
             "RXC-LC-33\\.6 value=\"scientific\""
             "PARSE_FAILURE"
@@ -4540,7 +4931,7 @@ if (ENABLE_PARSER_MODE)
             MUST_MATCH
             "RXC-LC-24\\.1 value=\"B\""
             "RXC-LC-19\\.6 token=\"\\+\""
-            "RXC-LC-20\\.2 token=\"10\""
+            "RXC-LC-20\\.1 token=\"10\""
             "RXC-LC-31\\.1 token=\"10\""
             "RXC-LC-25\\.6 keywords=\"STREAM STEM NORMAL\" token=\"end-of-clause\""
             "RXC-LC-53\\.1 token=\"end-of-clause\""
@@ -4615,11 +5006,24 @@ if (ENABLE_PARSER_MODE)
             "RXC-LC-25\\.13"
             "RXC-LC-38\\.3"
             "RXC-LC-38\\.2"
-            "RXC-LC-19\\.7"
+            "RXC-LC-38\\.1"
             MUST_NOT_MATCH
             "PARSE_FAILURE"
     )
     set_tests_properties(syntaxhighlight_levelc_parse_bad_forms PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
+
+    add_crexx_syntax_highlight_test(
+            syntaxhighlight_levelc_parse_excluded_sources
+            ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_parse_excluded_sources.rexx
+            MUST_MATCH
+            "RXC-LC-25\\.12 keywords=.*external"
+            "RXC-LC-25\\.12 keywords=.*numeric"
+            "RXC-LC-25\\.13 keywords=.*external"
+            "RXC-LC-25\\.13 keywords=.*numeric"
+            MUST_NOT_MATCH
+            "PARSE_FAILURE"
+    )
+    set_tests_properties(syntaxhighlight_levelc_parse_excluded_sources PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
 
     add_crexx_syntax_highlight_test(
             syntaxhighlight_levelc_if_else
@@ -4645,6 +5049,17 @@ if (ENABLE_PARSER_MODE)
             "SYNTAX_ERROR"
     )
     set_tests_properties(syntaxhighlight_levelc_labels_literals PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
+
+    add_crexx_syntax_highlight_test(
+            syntaxhighlight_levelc_constant_symbols
+            ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_slice45_constant_symbols.rexx
+            MUST_MATCH
+            "Node: type=39 \\(LEXER_STRING_LITERAL\\), pos=[0-9]+, len=5, sev=48, text=\"1.2.3\""
+            "Node: type=39 \\(LEXER_STRING_LITERAL\\), pos=[0-9]+, len=4, sev=48, text=\"1e2x\""
+            MUST_NOT_MATCH
+            "PARSE_FAILURE"
+    )
+    set_tests_properties(syntaxhighlight_levelc_constant_symbols PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
 
     add_crexx_syntax_highlight_test(
             syntaxhighlight_levelc_then_boundary
@@ -4716,10 +5131,10 @@ if (ENABLE_PARSER_MODE)
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=9, sev=48, text=\"otherwise\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"end\""
             "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"say\""
+            "Node: type=72 \\(PARSE_TREE_CODEBLOCK\\), pos=[0-9]+, len=[0-9]+, sev=48\n[ ]+Node: type=73 \\(PARSE_TREE_STATEMENT\\), pos=[0-9]+, len=[0-9]+, sev=48\n[ ]+Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"say\""
             MUST_NOT_MATCH
             "RXC-LC-"
             "PARSE_FAILURE"
-            "Node: type=72 \\(PARSE_TREE_CODEBLOCK\\), pos=[0-9]+, len=[0-9]+, sev=48\n[ ]+Node: type=73 \\(PARSE_TREE_STATEMENT\\), pos=[0-9]+, len=[0-9]+, sev=48\n[ ]+Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"say\""
     )
     set_tests_properties(syntaxhighlight_levelc_select_when_otherwise PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
 
@@ -4879,6 +5294,27 @@ if (ENABLE_PARSER_MODE)
             "PARSE_FAILURE"
     )
     set_tests_properties(syntaxhighlight_levelc_do_invalid_initial_to PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
+
+    add_crexx_syntax_highlight_test(
+            syntaxhighlight_levelc_do_missing_to
+            ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_do_missing_to.rexx
+            MUST_MATCH
+            "RXC-LC-35\\.1"
+            "Node: type=41 \\(LEXER_KEYWORD\\), pos=[0-9]+, len=3, sev=48, text=\"say\""
+            MUST_NOT_MATCH
+            "PARSE_FAILURE"
+    )
+    set_tests_properties(syntaxhighlight_levelc_do_missing_to PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
+
+    add_crexx_syntax_highlight_test(
+            syntaxhighlight_levelc_do_duplicate_to
+            ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_do_duplicate_to.rexx
+            MUST_MATCH
+            "RXC-LC-27\\.1 token=\"to\""
+            MUST_NOT_MATCH
+            "PARSE_FAILURE"
+    )
+    set_tests_properties(syntaxhighlight_levelc_do_duplicate_to PROPERTIES LABELS "compiler;syntax_highlighting;stage1;levelc")
 
     add_crexx_syntax_highlight_test(
             syntaxhighlight_levelc_select_keyword_variables
@@ -5173,32 +5609,8 @@ function(add_levelc_unsupported_compile_test NAME SOURCE_FILE)
     set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
 endfunction()
 
-add_levelc_unsupported_compile_test(levelc_compile_unsupported
-        rexx_src/levelc_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice2_procedure_expose_unsupported
-        rexx_src/levelc_slice2_procedure_expose_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice3_unsupported_bif
-        rexx_src/levelc_slice3_unsupported_bif.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice4_procedure_arg_count_unsupported
-        rexx_src/levelc_slice4_procedure_arg_count_unsupported.rexx)
-
 add_levelc_unsupported_compile_test(levelc_slice4_omitted_call_unsupported
         rexx_src/levelc_slice4_omitted_call_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice5_compound_expose_unsupported
-        rexx_src/levelc_slice5_compound_expose_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice6_bare_stem_value_unsupported
-        rexx_src/levelc_slice6_bare_stem_value_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice6_local_function_omitted_arg_unsupported
-        rexx_src/levelc_slice6_local_function_omitted_arg_unsupported.rexx)
-
-add_levelc_unsupported_compile_test(levelc_slice6_procedure_parse_unsupported
-        rexx_src/levelc_slice6_procedure_parse_unsupported.rexx)
 
 function(add_levelc_invalid_compile_test NAME SOURCE_FILE)
     set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
@@ -5234,9 +5646,155 @@ function(add_levelc_invalid_compile_test NAME SOURCE_FILE)
     set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
 endfunction()
 
+add_levelc_invalid_compile_test(levelc_return_invalid_expr
+        rexx_src/levelc_return_invalid_expr.rexx "RXC-LC-35.1" "@ 2:18")
+add_levelc_invalid_compile_test(levelc_return_invalid_comma
+        rexx_src/levelc_return_invalid_comma.rexx "RXC-LC-35.1" "@ 2:9")
+add_levelc_invalid_compile_test(levelc_return_invalid_close
+        rexx_src/levelc_return_invalid_close.rexx "RXC-LC-35.1" "@ 2:10")
+add_levelc_invalid_compile_test(levelc_return_invalid_trailing_comma
+        rexx_src/levelc_return_invalid_trailing_comma.rexx "RXC-LC-35.1" "@ 2:9")
+add_levelc_invalid_compile_test(levelc_exit_invalid_comma
+        rexx_src/levelc_exit_invalid_comma.rexx "RXC-LC-35.1" "@ 2:7")
+add_levelc_invalid_compile_test(levelc_exit_invalid_close
+        rexx_src/levelc_exit_invalid_close.rexx "RXC-LC-35.1" "@ 2:8")
+add_levelc_invalid_compile_test(levelc_exit_invalid_trailing_comma
+        rexx_src/levelc_exit_invalid_trailing_comma.rexx "RXC-LC-35.1" "@ 2:7")
+add_levelc_invalid_compile_test(levelc_exit_invalid_expr
+        rexx_src/levelc_exit_invalid_expr.rexx "RXC-LC-35.1" "@ 2:6")
+
 add_levelc_invalid_compile_test(levelc_compile_invalid_if_missing_then
         rexx_src/levelc_if_missing_then.rexx
         "RXC-LC-18\\.1")
+add_levelc_invalid_compile_test(levelc_arg_malformed
+        rexx_src/levelc_arg_malformed.rexx
+        "RXC-LC-38\\.1" "levelc_arg_malformed\\.rexx @ 2:7")
+add_levelc_invalid_compile_test(levelc_pull_invalid_template
+        rexx_src/levelc_pull_invalid_template.rexx
+        "RXC-LC-38\\.1" "levelc_pull_invalid_template\\.rexx @ 2:6")
+add_levelc_invalid_compile_test(levelc_push_invalid_expr
+        rexx_src/levelc_push_invalid_expr.rexx
+        "RXC-LC-35\\.1" "levelc_push_invalid_expr\\.rexx @ 2:6")
+add_levelc_invalid_compile_test(levelc_push_invalid_comma
+        rexx_src/levelc_push_invalid_comma.rexx
+        "RXC-LC-35\\.1" "levelc_push_invalid_comma\\.rexx @ 2:9")
+add_levelc_invalid_compile_test(levelc_push_invalid_close
+        rexx_src/levelc_push_invalid_close.rexx
+        "RXC-LC-35\\.1" "levelc_push_invalid_close\\.rexx @ 2:9")
+add_levelc_invalid_compile_test(levelc_queue_invalid_expr
+        rexx_src/levelc_queue_invalid_expr.rexx
+        "RXC-LC-35\\.1" "levelc_queue_invalid_expr\\.rexx @ 2:7")
+add_levelc_invalid_compile_test(levelc_queue_invalid_comma
+        rexx_src/levelc_queue_invalid_comma.rexx
+        "RXC-LC-35\\.1" "levelc_queue_invalid_comma\\.rexx @ 2:10")
+add_levelc_invalid_compile_test(levelc_queue_invalid_close
+        rexx_src/levelc_queue_invalid_close.rexx
+        "RXC-LC-35\\.1" "levelc_queue_invalid_close\\.rexx @ 2:10")
+add_levelc_invalid_compile_test(levelc_arg_missing_positions
+        rexx_src/levelc_arg_missing_positions.rexx
+        "levelc_arg_missing_positions\\.rexx @ 2:7 - #RXC-LC-38\\.1"
+        "levelc_arg_missing_positions\\.rexx @ 3:7 - #RXC-LC-38\\.1"
+        "levelc_arg_missing_positions\\.rexx @ 4:7 - #RXC-LC-38\\.1"
+        "levelc_arg_missing_positions\\.rexx @ 5:8 - #RXC-LC-38\\.1")
+add_levelc_invalid_compile_test(levelc_procedure_nested_invalid
+        rexx_src/levelc_procedure_nested_invalid.rexx
+        "RXC-LC-17\\.1" "levelc_procedure_nested_invalid\\.rexx @ 5:11")
+add_levelc_invalid_compile_test(levelc_procedure_bad_forms
+        rexx_src/levelc_procedure_bad_forms.rexx
+        "levelc_procedure_bad_forms\\.rexx @ 4:14 - #RXC-LC-20\\.1"
+        "levelc_procedure_bad_forms\\.rexx @ 6:22 - #RXC-LC-20\\.1"
+        "levelc_procedure_bad_forms\\.rexx @ 8:21 - #RXC-LC-20\\.1"
+        "levelc_procedure_bad_forms\\.rexx @ 10:14 - #RXC-LC-25\\.17")
+add_levelc_invalid_compile_test(levelc_call_expression_malformed
+        rexx_src/levelc_call_expression_malformed.rexx
+        "RXC-LC-35\\.1" "levelc_call_expression_malformed\\.rexx @ 2:15")
+add_levelc_invalid_compile_test(levelc_call_surplus_policy_tails
+        rexx_src/levelc_call_surplus_policy_tails.rexx
+        "levelc_call_surplus_policy_tails\\.rexx @ 2:16 - #RXC-LC-21\\.1"
+        "levelc_call_surplus_policy_tails\\.rexx @ 3:24 - #RXC-LC-19\\.3"
+        "levelc_call_surplus_policy_tails\\.rexx @ 4:15 - #RXC-LC-21\\.1"
+        "levelc_call_surplus_policy_tails\\.rexx @ 5:28 - #RXC-LC-19\\.3")
+add_levelc_invalid_compile_test(levelc_call_diagnostic_matrix
+        rexx_src/levelc_call_diagnostic_matrix.rexx
+        "levelc_call_diagnostic_matrix\\.rexx @ 2:1 - #RXC-LC-19\\.2.*end-of-clause"
+        "levelc_call_diagnostic_matrix\\.rexx @ 3:6 - #RXC-LC-19\\.2"
+        "levelc_call_diagnostic_matrix\\.rexx @ 4:8 - #RXC-LC-25\\.1"
+        "levelc_call_diagnostic_matrix\\.rexx @ 5:9 - #RXC-LC-25\\.1"
+        "levelc_call_diagnostic_matrix\\.rexx @ 6:9 - #RXC-LC-25\\.2"
+        "levelc_call_diagnostic_matrix\\.rexx @ 7:10 - #RXC-LC-25\\.2"
+        "levelc_call_diagnostic_matrix\\.rexx @ 8:15 - #RXC-LC-19\\.3"
+        "levelc_call_diagnostic_matrix\\.rexx @ 9:20 - #RXC-LC-19\\.3"
+        "levelc_call_diagnostic_matrix\\.rexx @ 10:20 - #RXC-LC-19\\.3"
+        "levelc_call_diagnostic_matrix\\.rexx @ 11:20 - #RXC-LC-19\\.3")
+add_levelc_invalid_compile_test(levelc_address_invalid_value
+        rexx_src/levelc_address_invalid_value.rexx
+        "@ 2:9 - #RXC-LC-19\\.1")
+add_levelc_invalid_compile_test(levelc_address_invalid_bare_with
+        rexx_src/levelc_address_invalid_bare_with.rexx
+        "@ 2:14 - #RXC-LC-25\\.5")
+add_levelc_invalid_compile_test(levelc_address_invalid_stream_missing
+        rexx_src/levelc_address_invalid_stream_missing.rexx
+        "@ 2:37 - #RXC-LC-53\\.1")
+add_levelc_invalid_compile_test(levelc_address_invalid_stream_literal
+        rexx_src/levelc_address_invalid_stream_literal.rexx
+        "@ 2:37 - #RXC-LC-53\\.1")
+add_levelc_invalid_compile_test(levelc_address_invalid_stem
+        rexx_src/levelc_address_invalid_stem.rexx
+        "@ 2:42 - #RXC-LC-53\\.3")
+add_levelc_invalid_compile_test(levelc_address_invalid_duplicate
+        rexx_src/levelc_address_invalid_duplicate.rexx
+        "@ 2:47 - #RXC-LC-25\\.5")
+add_levelc_invalid_compile_test(levelc_address_invalid_normal_extra
+        rexx_src/levelc_address_invalid_normal_extra.rexx
+        "@ 2:38 - #RXC-LC-25\\.5")
+add_levelc_invalid_compile_test(levelc_address_invalid_input_append
+        rexx_src/levelc_address_invalid_input_append.rexx
+        "@ 2:24 - #RXC-LC-25\\.6")
+add_levelc_invalid_compile_test(levelc_address_invalid_keyword
+        rexx_src/levelc_address_invalid_keyword.rexx
+        "@ 2:24 - #RXC-LC-25\\.5")
+add_levelc_invalid_compile_test(levelc_binary_grouping_invalid
+        rexx_src/levelc_binary_grouping_invalid.rexx
+        "levelc_binary_grouping_invalid\\.rexx @ 2:6 - #RXC-LC-15\\.2"
+        "levelc_binary_grouping_invalid\\.rexx @ 3:5 - #RXC-LC-15\\.2")
+add_levelc_invalid_compile_test(levelc_if_missing_condition
+        rexx_src/levelc_if_missing_condition.rexx
+        "RXC-LC-35\\.1" "1 error")
+add_levelc_invalid_compile_test(levelc_if_stray_else
+        rexx_src/levelc_if_stray_else.rexx
+        "RXC-LC-8\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_if_nested_missing_then
+        rexx_src/levelc_if_nested_missing_then.rexx
+        "RXC-LC-18\\.1" "1 error")
+add_levelc_invalid_compile_test(levelc_if_then_missing_arm
+        rexx_src/levelc_if_then_missing_arm.rexx
+        "RXC-LC-14\\.3" "1 error")
+add_levelc_invalid_compile_test(levelc_if_then_label_missing_arm
+        rexx_src/levelc_if_then_label_missing_arm.rexx
+        "RXC-LC-14\\.3" "1 error")
+add_levelc_invalid_compile_test(levelc_if_then_separator_missing_arm
+        rexx_src/levelc_if_then_separator_missing_arm.rexx
+        "RXC-LC-14\\.3" "1 error")
+add_levelc_invalid_compile_test(levelc_if_else_missing_arm
+        rexx_src/levelc_if_else_missing_arm.rexx
+        "RXC-LC-14\\.4" "1 error")
+
+foreach(kind IN ITEMS to by for)
+    add_levelc_invalid_compile_test(levelc_do_duplicate_${kind}
+            rexx_src/levelc_do_duplicate_${kind}.rexx
+            "RXC-LC-27\\.1")
+endforeach()
+foreach(kind IN ITEMS to by for while until)
+    add_levelc_invalid_compile_test(levelc_do_missing_${kind}
+            rexx_src/levelc_do_missing_${kind}.rexx
+            "RXC-LC-35\\.1")
+endforeach()
+add_levelc_invalid_compile_test(levelc_do_missing_end
+        rexx_src/levelc_do_missing_end.rexx
+        "RXC-LC-14\\.1")
+add_levelc_invalid_compile_test(levelc_do_group_named_end
+        rexx_src/levelc_do_group_named_end.rexx
+        "RXC-LC-10\\.3")
 
 add_levelc_invalid_compile_test(levelc_compile_invalid_expression_trailing_operator
         rexx_src/levelc_expression_bad_trailing_operator.rexx
@@ -5249,14 +5807,161 @@ add_levelc_invalid_compile_test(levelc_compile_invalid_do_end_symbol
 add_levelc_invalid_compile_test(levelc_compile_invalid_select_missing_when
         rexx_src/levelc_select_missing_when.rexx
         "RXC-LC-7\\.1")
+add_levelc_invalid_compile_test(levelc_select_only_otherwise
+        rexx_src/levelc_select_only_otherwise.rexx
+        "RXC-LC-7\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_select_missing_condition
+        rexx_src/levelc_select_missing_condition.rexx
+        "RXC-LC-35\\.1" "1 error")
+add_levelc_invalid_compile_test(levelc_select_missing_arm
+        rexx_src/levelc_select_missing_arm.rexx
+        "RXC-LC-14\\.3" "1 error")
+add_levelc_invalid_compile_test(levelc_select_separator_missing_arm
+        rexx_src/levelc_select_separator_missing_arm.rexx
+        "RXC-LC-14\\.3" "1 error")
+add_levelc_invalid_compile_test(levelc_select_stray_when
+        rexx_src/levelc_select_stray_when.rexx
+        "RXC-LC-9\\.1" "1 error")
+add_levelc_invalid_compile_test(levelc_select_stray_otherwise
+        rexx_src/levelc_select_stray_otherwise.rexx
+        "RXC-LC-9\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_select_when_after_otherwise
+        rexx_src/levelc_select_when_after_otherwise.rexx
+        "RXC-LC-9\\.1" "1 error")
+add_levelc_invalid_compile_test(levelc_select_duplicate_otherwise
+        rexx_src/levelc_select_duplicate_otherwise.rexx
+        "RXC-LC-9\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_select_named_end
+        rexx_src/levelc_select_end_symbol.rexx
+        "RXC-LC-10\\.4" "1 error")
+add_levelc_invalid_compile_test(levelc_select_missing_end
+        rexx_src/levelc_select_missing_end.rexx
+        "RXC-LC-14\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_select_missing_then
+        rexx_src/levelc_when_missing_then.rexx
+        "RXC-LC-18\\.2" "1 error")
+add_levelc_invalid_compile_test(levelc_select_bad_header
+        rexx_src/levelc_select_bad_header.rexx
+        "RXC-LC-21\\.1" "@ 2:8" "1 error")
+add_levelc_invalid_compile_test(levelc_select_same_clause_when
+        rexx_src/levelc_select_same_clause_when.rexx
+        "RXC-LC-21\\.1" "@ 2:8" "1 error")
+foreach(position IN ITEMS before between after)
+    add_levelc_invalid_compile_test(levelc_select_unexpected_${position}_when
+            rexx_src/levelc_select_unexpected_${position}_when.rexx
+            "RXC-LC-7\\.2" "1 error")
+endforeach()
+
+add_levelc_invalid_compile_test(levelc_drop_invalid
+        rexx_src/levelc_drop_invalid.rexx
+        "RXC-LC-20\\.1"
+        "@ 2:1"
+        "@ 3:7"
+        "@ 4:6")
+
+add_levelc_invalid_compile_test(levelc_assignment_invalid
+        rexx_src/levelc_assignment_invalid.rexx
+        "RXC-LC-31\\.1"
+        "@ 2:1"
+        "@ 3:1")
+
+add_levelc_invalid_compile_test(levelc_nop_invalid
+        rexx_src/levelc_nop_invalid.rexx
+        "RXC-LC-21\\.1"
+        "@ 2:5"
+        "@ 3:5")
+
+add_levelc_invalid_compile_test(levelc_options_numeric_common
+        rexx_src/levelc_options_numeric_common.rexx
+        "INCOMPATIBLE_OPTIONS"
+        "numeric_common")
+add_levelc_invalid_compile_test(levelc_options_comments_slash
+        rexx_src/levelc_options_comments_slash.rexx
+        "INCOMPATIBLE_OPTIONS"
+        "comments_slash")
+add_levelc_invalid_compile_test(levelc_options_conflicting_comments
+        rexx_src/levelc_options_conflicting_comments.rexx
+        "INCOMPATIBLE_OPTIONS"
+        "comments_nohash")
+add_levelc_invalid_compile_test(levelc_options_invalid_expression
+        rexx_src/levelc_options_invalid_expression.rexx
+        "RXC-LC-35\\.1"
+        "@ 2:12")
+
+add_levelc_invalid_compile_test(levelc_slice13_named_leave_invalid
+        rexx_src/levelc_slice13_named_leave_invalid.rexx
+        "RXC-LC-28\\.3")
+add_levelc_invalid_compile_test(levelc_leave_named_outside
+        rexx_src/levelc_leave_named_outside.rexx
+        "RXC-LC-28\\.1" "@ 2:1" "1 error")
+add_levelc_invalid_compile_test(levelc_leave_dead_default
+        rexx_src/levelc_leave_dead_default.rexx
+        "RXC-LC-28\\.1")
+add_levelc_invalid_compile_test(levelc_leave_inactive_caller
+        rexx_src/levelc_leave_inactive_caller.rexx
+        "RXC-LC-28\\.1" "@ 7:1" "1 error")
+add_levelc_invalid_compile_test(levelc_leave_malformed_target
+        rexx_src/levelc_leave_malformed_target.rexx
+        "RXC-LC-20\\.1" "@ 3:9" "1 error")
+add_levelc_invalid_compile_test(levelc_leave_extra_target
+        rexx_src/levelc_leave_extra_target.rexx
+        "RXC-LC-21\\.1" "@ 3:11" "1 error")
+add_levelc_invalid_compile_test(levelc_strictc_late_option
+        rexx_src/levelc_strictc_late_option.rexx
+        "RXC-LC-28\\.1")
+add_levelc_invalid_compile_test(levelc_strictc_leave_extra_target
+        rexx_src/levelc_strictc_leave_extra_target.rexx
+        "RXC-LC-21\\.1")
+add_levelc_invalid_compile_test(levelc_strictc_leave_malformed_target
+        rexx_src/levelc_strictc_leave_malformed_target.rexx
+        "RXC-LC-20\\.1")
+add_levelc_invalid_compile_test(levelc_slice29_named_leave_invalid
+        rexx_src/levelc_slice29_named_leave_invalid.rexx
+        "RXC-LC-28\\.3")
+add_levelc_invalid_compile_test(levelc_slice29_named_iterate_invalid
+        rexx_src/levelc_slice29_named_iterate_invalid.rexx
+        "RXC-LC-28\\.4")
+add_levelc_invalid_compile_test(levelc_iterate_dead_default
+        rexx_src/levelc_iterate_dead_default.rexx
+        "RXC-LC-28\\.2")
+add_levelc_invalid_compile_test(levelc_iterate_named_outside
+        rexx_src/levelc_iterate_named_outside.rexx
+        "RXC-LC-28\\.2")
+add_levelc_invalid_compile_test(levelc_iterate_inactive_caller
+        rexx_src/levelc_iterate_inactive_caller.rexx
+        "RXC-LC-28\\.2")
+add_levelc_invalid_compile_test(levelc_iterate_extra_target
+        rexx_src/levelc_iterate_extra_target.rexx
+        "RXC-LC-21\\.1")
+add_levelc_invalid_compile_test(levelc_iterate_malformed_target
+        rexx_src/levelc_iterate_malformed_target.rexx
+        "RXC-LC-20\\.1")
+add_levelc_invalid_compile_test(levelc_strictc_iterate_extra_target
+        rexx_src/levelc_strictc_iterate_extra_target.rexx
+        "RXC-LC-21\\.1")
+add_levelc_invalid_compile_test(levelc_strictc_iterate_malformed_target
+        rexx_src/levelc_strictc_iterate_malformed_target.rexx
+        "RXC-LC-20\\.1")
 
 function(add_levelc_runtime_slice_test NAME SOURCE_FILE EXPECTED_OUTPUT)
     set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
     set(SCRIPT_CONTENT "")
-
+    cmake_parse_arguments(_slice "" "PREPARED_IMAGE;PREP_TARGET" "" ${ARGN})
+    if(_slice_PREPARED_IMAGE)
+        if(NOT _slice_PREP_TARGET OR _slice_UNPARSED_ARGUMENTS)
+            message(FATAL_ERROR "${NAME}: prepared image requires its owner and producer flags belong to that owner")
+        endif()
+        set(_slice_program "${_slice_PREPARED_IMAGE}")
+        string(APPEND SCRIPT_CONTENT
+            "set(full_out \"\")\n"
+            "if(NOT EXISTS [=[${_slice_program}]=])\n"
+            "  message(FATAL_ERROR [=[Missing prepared Level C image; build ${_slice_PREP_TARGET}]=])\n"
+            "endif()\n")
+    else()
+        set(_slice_program "${NAME}.rxbin")
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "    COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE rxc_out\n"
            "    ERROR_VARIABLE rxc_err\n"
@@ -5278,9 +5983,10 @@ function(add_levelc_runtime_slice_test NAME SOURCE_FILE EXPECTED_OUTPUT)
            "if(NOT rxas_res EQUAL 0)\n"
            "  message(FATAL_ERROR \"rxas failed for ${NAME}.\\nOutput:\\n${RXAS_DIAG_DOLLAR}{full_out}\")\n"
            "endif()\n")
+    endif()
     string(APPEND SCRIPT_CONTENT
            "execute_process(\n"
-           "    COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${NAME}.rxbin\" \"${CMAKE_BINARY_DIR}/bin/library\" \"${CMAKE_BINARY_DIR}/bin/classlib\" \"${CMAKE_BINARY_DIR}/bin/rxfnsc\"\n"
+           "    COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${_slice_program}\" \"${CMAKE_BINARY_DIR}/bin/library\" \"${CMAKE_BINARY_DIR}/bin/classlib\" \"${CMAKE_BINARY_DIR}/bin/rxfnsc\"\n"
            "    WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\"\n"
            "    OUTPUT_VARIABLE rxvm_out\n"
            "    ERROR_VARIABLE rxvm_err\n"
@@ -5300,7 +6006,186 @@ function(add_levelc_runtime_slice_test NAME SOURCE_FILE EXPECTED_OUTPUT)
              COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
+    if(_slice_PREPARED_IMAGE)
+        crexx_register_test_prep_targets(TESTS ${NAME}
+            TARGETS ${_slice_PREP_TARGET} rxvm library classlib rxfnsc)
+    endif()
 endfunction()
+
+function(add_runtime_bytes_test NAME SOURCE_FILE EXPECTED_HEX LEVEL)
+    if(WIN32)
+        # The captured process stdout is a CRT text stream. Keep payload hex
+        # exact and construct its native newline bytes in the expectation.
+        string(REGEX REPLACE "(..)" "\\1;" _expected_bytes "${EXPECTED_HEX}")
+        set(EXPECTED_HEX "")
+        foreach(_byte IN LISTS _expected_bytes)
+            if(_byte STREQUAL "0a")
+                string(APPEND EXPECTED_HEX "0d0a")
+            else()
+                string(APPEND EXPECTED_HEX "${_byte}")
+            endif()
+        endforeach()
+    endif()
+    set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+    set(SCRIPT_CONTENT "")
+    string(APPEND SCRIPT_CONTENT
+           "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE result ERROR_VARIABLE error)\n"
+           "if(NOT result EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: ${RXAS_DIAG_DOLLAR}{error}\")\nendif()\n"
+           "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}.rxbin\" \"${NAME}\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE result ERROR_VARIABLE error)\n"
+           "if(NOT result EQUAL 0)\n  message(FATAL_ERROR \"rxas failed: ${RXAS_DIAG_DOLLAR}{error}\")\nendif()\n"
+           "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${NAME}.rxbin\" \"${CMAKE_BINARY_DIR}/bin/library\" \"${CMAKE_BINARY_DIR}/bin/classlib\" \"${CMAKE_BINARY_DIR}/bin/rxfnsc\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" OUTPUT_FILE \"${NAME}.out\" RESULT_VARIABLE result ERROR_VARIABLE error)\n"
+           "if(NOT result EQUAL 0)\n  message(FATAL_ERROR \"rxvm failed: ${RXAS_DIAG_DOLLAR}{error}\")\nendif()\n"
+           "file(READ \"${CMAKE_CURRENT_BINARY_DIR}/${NAME}.out\" actual HEX)\n"
+           "if(NOT actual STREQUAL \"${EXPECTED_HEX}\")\n  message(FATAL_ERROR \"Expected ${EXPECTED_HEX}; got ${RXAS_DIAG_DOLLAR}{actual}\")\nendif()\n")
+    file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
+    add_test(NAME ${NAME} COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}")
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;${LEVEL}")
+endfunction()
+
+function(add_levelc_runtime_syntax_signal_test NAME SOURCE_FILE EXPECTED_CODE EXPECTED_OUTPUT EXPECTED_SOURCE_LOCATION)
+    set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
+    # IDE runners can keep parent stdin open. Negative cases must get EOF.
+    set(STDIN_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.stdin")
+    file(WRITE "${STDIN_FILE}" "")
+    set(SCRIPT_CONTENT "")
+    string(APPEND SCRIPT_CONTENT
+           "execute_process(COMMAND \"$<TARGET_FILE:rxc>\" -i \"${CMAKE_BINARY_DIR}/bin\" ${ARGN} -o \"${NAME}\" \"${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)\n"
+           "if(NOT status EQUAL 0)\n  message(FATAL_ERROR \"rxc failed: ${RXAS_DIAG_DOLLAR}{diagnostic}\")\nendif()\n"
+           "execute_process(COMMAND \"$<TARGET_FILE:rxas>\" -o \"${NAME}.rxbin\" \"${NAME}\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" RESULT_VARIABLE status ERROR_VARIABLE diagnostic)\n"
+           "if(NOT status EQUAL 0)\n  message(FATAL_ERROR \"rxas failed: ${RXAS_DIAG_DOLLAR}{diagnostic}\")\nendif()\n"
+           "execute_process(COMMAND \"${CREXX_RXVM_EXECUTABLE}\" \"${NAME}.rxbin\" \"${CMAKE_BINARY_DIR}/bin/library\" \"${CMAKE_BINARY_DIR}/bin/classlib\" \"${CMAKE_BINARY_DIR}/bin/rxfnsc\"\n"
+           "  WORKING_DIRECTORY \"${CMAKE_CURRENT_BINARY_DIR}\" INPUT_FILE \"${STDIN_FILE}\" OUTPUT_VARIABLE output ERROR_VARIABLE diagnostic RESULT_VARIABLE status)\n"
+           "string(FIND \"${RXAS_DIAG_DOLLAR}{diagnostic}\" \"source: ${EXPECTED_SOURCE_LOCATION}\" source_location)\n"
+           "if(status EQUAL 0 OR NOT diagnostic MATCHES \"CLASSIC_SYNTAX\" OR NOT diagnostic MATCHES \"RXC-LC-${EXPECTED_CODE}\" OR NOT output STREQUAL \"${EXPECTED_OUTPUT}\" OR source_location EQUAL -1)\n"
+           "  message(FATAL_ERROR \"Expected Classic SYNTAX ${EXPECTED_CODE}, authored source ${EXPECTED_SOURCE_LOCATION}, and exact prior output; status=${RXAS_DIAG_DOLLAR}{status}, output=${RXAS_DIAG_DOLLAR}{output}, diagnostic=${RXAS_DIAG_DOLLAR}{diagnostic}\")\nendif()\n")
+    file(GENERATE OUTPUT "${SCRIPT_FILE}" CONTENT "${SCRIPT_CONTENT}")
+    add_test(NAME ${NAME} COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}")
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
+endfunction()
+
+add_levelc_runtime_slice_test(levelc_bare_stem_read
+        rexx_src/levelc_bare_stem_read.rexx
+        "ITEMS.\n")
+add_levelc_runtime_slice_test(levelc_options_instruction
+        rexx_src/levelc_options_instruction.rexx "6\n1\n")
+add_levelc_runtime_slice_test(levelc_options_instruction_noopt
+        rexx_src/levelc_options_instruction.rexx "6\n1\n" -n)
+add_levelc_runtime_slice_test(levelc_options_dynamic_first
+        rexx_src/levelc_options_dynamic_first.rexx "1\n" --level levelc)
+add_levelc_runtime_slice_test(levelc_options_dynamic_first_noopt
+        rexx_src/levelc_options_dynamic_first.rexx "1\n" --level levelc -n)
+add_levelc_runtime_slice_test(levelc_options_source
+        rexx_src/levelc_options_source.rexx "1\n" --level levelb)
+add_levelc_runtime_slice_test(levelc_options_source_noopt
+        rexx_src/levelc_options_source.rexx "1\n" --level levelb -n)
+add_runtime_bytes_test(levelc_say_bytes
+        rexx_src/levelc_say_bytes.rexx
+        "410042c280c3bf0ae6bca2f09f99820ac280c3bf0ac383c2a90ac3a90a0a" levelc)
+add_runtime_bytes_test(levelc_say_bytes_noopt
+        rexx_src/levelc_say_bytes.rexx
+        "410042c280c3bf0ae6bca2f09f99820ac280c3bf0ac383c2a90ac3a90a0a" levelc -n)
+add_runtime_bytes_test(levelc_arg_exact_bytes
+        rexx_src/levelc_arg_exact_bytes.rexx
+        "6100620a4100420a" levelc)
+add_runtime_bytes_test(levelc_arg_exact_bytes_noopt
+        rexx_src/levelc_arg_exact_bytes.rexx
+        "6100620a4100420a" levelc -n)
+set_tests_properties(levelc_arg_exact_bytes levelc_arg_exact_bytes_noopt PROPERTIES
+        CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
+add_runtime_bytes_test(levelg_say_bytes
+        rexx_src/levelg_say_bytes.crexx
+        "4100420ac3a90a" levelg)
+add_runtime_bytes_test(levelg_say_bytes_noopt
+        rexx_src/levelg_say_bytes.crexx
+        "4100420ac3a90a" levelg -n)
+add_levelc_runtime_syntax_signal_test(levelc_bif_missing_required
+        rexx_src/levelc_bif_missing_required.rexx "40.3" ""
+        "levelc_bif_missing_required.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_latin1_out_of_range
+        rexx_src/levelc_latin1_out_of_range.rexx "23.1" "before\n"
+        "levelc_latin1_out_of_range.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_latin1_out_of_range_noopt
+        rexx_src/levelc_latin1_out_of_range.rexx "23.1" "before\n"
+        "levelc_latin1_out_of_range.rexx:3:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_bif_syntax_signal
+        rexx_src/levelc_bif_syntax_signal.rexx "40.14" "before\n"
+        "levelc_bif_syntax_signal.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_bif_syntax_signal_noopt
+        rexx_src/levelc_bif_syntax_signal.rexx "40.14" "before\n"
+        "levelc_bif_syntax_signal.rexx:3:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_bif_syntax_local
+        rexx_src/levelc_bif_syntax_local.rexx "40.14" "before\n"
+        "levelc_bif_syntax_local.rexx:8:")
+add_levelc_runtime_syntax_signal_test(levelc_bif_syntax_local_noopt
+        rexx_src/levelc_bif_syntax_local.rexx "40.14" "before\n"
+        "levelc_bif_syntax_local.rexx:8:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_arg_bif_bad_index
+        rexx_src/levelc_arg_bif_bad_index.rexx "40.14" "before\n"
+        "levelc_arg_bif_bad_index.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_arg_bif_bad_option
+        rexx_src/levelc_arg_bif_bad_option.rexx "40.28" "before\n"
+        "levelc_arg_bif_bad_option.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_arg_bad_dynamic_position
+        rexx_src/levelc_arg_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_arg_bad_dynamic_position.rexx:9:")
+add_levelc_runtime_syntax_signal_test(levelc_arg_bad_dynamic_position_noopt
+        rexx_src/levelc_arg_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_arg_bad_dynamic_position.rexx:9:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_pull_bad_dynamic_position
+        rexx_src/levelc_pull_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_pull_bad_dynamic_position.rexx:4:")
+add_levelc_runtime_syntax_signal_test(levelc_pull_bad_dynamic_position_noopt
+        rexx_src/levelc_pull_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_pull_bad_dynamic_position.rexx:4:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_parse_bad_dynamic_position
+        rexx_src/levelc_parse_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_parse_bad_dynamic_position.rexx:4:")
+add_levelc_runtime_syntax_signal_test(levelc_parse_bad_dynamic_position_noopt
+        rexx_src/levelc_parse_bad_dynamic_position.rexx "26.4" "before\n"
+        "levelc_parse_bad_dynamic_position.rexx:4:" -n)
+add_levelc_runtime_slice_test(levelc_bif_inventory
+        rexx_src/levelc_bif_inventory.rexx "inventory\n")
+add_levelc_runtime_slice_test(levelc_latin1_ordinals
+        rexx_src/levelc_latin1_ordinals.rexx "0\nFF\n255\nFF\n16\nFEFF00\n1\n")
+add_levelc_runtime_slice_test(levelc_latin1_ordinals_noopt
+        rexx_src/levelc_latin1_ordinals.rexx "0\nFF\n255\nFF\n16\nFEFF00\n1\n" -n)
+add_levelc_runtime_slice_test(levelc_unicode_character_bifs
+        rexx_src/levelc_unicode_character_bifs.rexx
+        "length=4\nsubstr=é🙂\npos=3\nlastpos=3\nreverse=B🙂éA\nleft=Aé\nright=🙂B\ndelstr=AB\ninsert=A漢B\noverlay=A漢B\nchangestr=漢🙂漢\ncountstr=2\ncompare=2\nverify=2\nabbrev=1\nwords=2\nword=🙂\nwordindex=3\nwordlength=1\nwordpos=2\nsubword=🙂\ndelword=🙂\nspace=é|🙂\nstrip=é\ntranslate=É🙂\nupper=É🙂\nlower=é🙂\ncopies=é🙂é🙂\ncenter=.é.\nleftpad=é.\nrightpad=.é\n")
+add_levelc_runtime_slice_test(levelc_unicode_character_bifs_noopt
+        rexx_src/levelc_unicode_character_bifs.rexx
+        "length=4\nsubstr=é🙂\npos=3\nlastpos=3\nreverse=B🙂éA\nleft=Aé\nright=🙂B\ndelstr=AB\ninsert=A漢B\noverlay=A漢B\nchangestr=漢🙂漢\ncountstr=2\ncompare=2\nverify=2\nabbrev=1\nwords=2\nword=🙂\nwordindex=3\nwordlength=1\nwordpos=2\nsubword=🙂\ndelword=🙂\nspace=é|🙂\nstrip=é\ntranslate=É🙂\nupper=É🙂\nlower=é🙂\ncopies=é🙂é🙂\ncenter=.é.\nleftpad=é.\nrightpad=.é\n" -n)
+add_levelc_runtime_slice_test(levelc_translate_implicit
+        rexx_src/levelc_translate_implicit.rexx
+        "mapped=AB.Ā🙂\nempty=   Ā🙂\noutside=Ā🙂\n")
+add_levelc_runtime_slice_test(levelc_translate_implicit_noopt
+        rexx_src/levelc_translate_implicit.rexx
+        "mapped=AB.Ā🙂\nempty=   Ā🙂\noutside=Ā🙂\n" -n)
+add_levelc_runtime_slice_test(levelc_literal_ordinals
+        rexx_src/levelc_literal_ordinals.rexx
+        "FF\nFF\nC3A9\n2\n00FF\n0F\n07\nC3A9\n80\n80\nAB\nAB\n")
+add_levelc_runtime_slice_test(levelc_literal_ordinals_noopt
+        rexx_src/levelc_literal_ordinals.rexx
+        "FF\nFF\nC3A9\n2\n00FF\n0F\n07\nC3A9\n80\n80\nAB\nAB\n" -n)
+add_levelc_runtime_slice_test(levelc_say_bif_family
+        rexx_src/levelc_say_bif_family.rexx
+        "length=2\nnested=3\nsubstr=bcd\nomitted=bc\npos=2\nword=blue\nvalue=MiXeD\nlocal=iXeD\nchange=MiXeD\nafter=next\nsymbol=VAR\nx2d=255\ncenter=-A-\nleft=ab..\nmin=2\nmax=4\n")
+add_levelc_runtime_slice_test(levelc_say_bif_family_noopt
+        rexx_src/levelc_say_bif_family.rexx
+        "length=2\nnested=3\nsubstr=bcd\nomitted=bc\npos=2\nword=blue\nvalue=MiXeD\nlocal=iXeD\nchange=MiXeD\nafter=next\nsymbol=VAR\nx2d=255\ncenter=-A-\nleft=ab..\nmin=2\nmax=4\n" -n)
+add_levelc_runtime_slice_test(levelc_bif_shadow
+        rexx_src/levelc_bif_shadow.rexx "local\n")
+add_levelc_runtime_slice_test(levelc_bif_shadow_noopt
+        rexx_src/levelc_bif_shadow.rexx "local\n" -n)
+add_levelc_runtime_slice_test(levelc_bif_config_lifecycle
+        rexx_src/levelc_bif_config_lifecycle.rexx "1\n1\n1\n1\n1\n1\n")
+add_levelc_runtime_slice_test(levelc_bif_config_lifecycle_noopt
+        rexx_src/levelc_bif_config_lifecycle.rexx "1\n1\n1\n1\n1\n1\n" -n)
 
 function(add_levelc_lowered_tree_shape_test NAME SOURCE_FILE)
     set(SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.cmake")
@@ -5343,7 +6228,7 @@ function(add_levelc_lowered_tree_shape_test NAME SOURCE_FILE)
     add_test(NAME ${NAME}
              COMMAND ${CMAKE_COMMAND} -P "${SCRIPT_FILE}"
              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc" CREXX_EXTENDED_QA legacy-rxc)
 endfunction()
 
 function(add_levelc_no_unused_generated_import_warning_test NAME SOURCE_FILE)
@@ -5383,6 +6268,8 @@ add_levelc_runtime_slice_test(levelc_slice1_pool_say
 
 add_levelc_no_unused_generated_import_warning_test(levelc_generated_imports_no_unused_warning
         rexx_src/levelc_slice1_pool_say.rexx)
+add_levelc_no_unused_generated_import_warning_test(levelc_slice40_parse_upper_imports
+        rexx_src/levelc_slice40_parse_upper_import.rexx)
 
 add_levelc_runtime_slice_test(levelc_slice2_procedure_expose_target_shape
         rexx_src/levelc_slice2_procedure_expose_target_shape.crexx
@@ -5391,6 +6278,301 @@ add_levelc_runtime_slice_test(levelc_slice2_procedure_expose_target_shape
 add_levelc_runtime_slice_test(levelc_slice2_procedure_expose
         rexx_src/levelc_slice2_procedure_expose.rexx
         "3\n")
+
+add_levelc_runtime_slice_test(levelc_frame_fallthrough
+        rexx_src/levelc_frame_fallthrough.rexx
+        "first\nalpha\nbeta\n")
+add_levelc_runtime_slice_test(levelc_frame_fallthrough_noopt
+        rexx_src/levelc_frame_fallthrough.rexx
+        "first\nalpha\nbeta\n" -n)
+add_levelc_runtime_slice_test(levelc_frame_shared_pool
+        rexx_src/levelc_frame_shared_pool.rexx
+        "changed-inner\n")
+add_levelc_runtime_slice_test(levelc_frame_shared_pool_noopt
+        rexx_src/levelc_frame_shared_pool.rexx
+        "changed-inner\n" -n)
+add_levelc_runtime_slice_test(levelc_frame_called_fallthrough
+        rexx_src/levelc_frame_called_fallthrough.rexx
+        "first-second\n")
+add_levelc_runtime_slice_test(levelc_frame_called_fallthrough_noopt
+        rexx_src/levelc_frame_called_fallthrough.rexx
+        "first-second\n" -n)
+add_levelc_runtime_slice_test(levelc_frame_private_pool
+        rexx_src/levelc_frame_private_pool.rexx
+        "private\nouter\n")
+add_levelc_runtime_slice_test(levelc_frame_private_pool_noopt
+        rexx_src/levelc_frame_private_pool.rexx
+        "private\nouter\n" -n)
+add_levelc_runtime_slice_test(levelc_frame_recursive_call
+        rexx_src/levelc_frame_recursive_call.rexx
+        "3\n")
+add_levelc_runtime_slice_test(levelc_frame_recursive_call_noopt
+        rexx_src/levelc_frame_recursive_call.rexx
+        "3\n" -n)
+
+add_levelc_runtime_slice_test(levelc_frame_empty_label_procedure
+        rexx_src/levelc_frame_empty_label_procedure.rexx
+        "private\n")
+add_levelc_runtime_slice_test(levelc_frame_empty_label_procedure_noopt
+        rexx_src/levelc_frame_empty_label_procedure.rexx
+        "private\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_direct
+        rexx_src/levelc_signal_direct.rexx
+        "before\ndone=3\n")
+add_levelc_runtime_slice_test(levelc_signal_direct_noopt
+        rexx_src/levelc_signal_direct.rexx
+        "before\ndone=3\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_if_reached
+        rexx_src/levelc_signal_if_reached.rexx
+        "jump=3\n")
+add_levelc_runtime_slice_test(levelc_signal_if_reached_noopt
+        rexx_src/levelc_signal_if_reached.rexx
+        "jump=3\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_quoted_local
+        rexx_src/levelc_signal_quoted_local.rexx
+        "start\nlater=8\nmain\n")
+add_levelc_runtime_slice_test(levelc_signal_quoted_local_noopt
+        rexx_src/levelc_signal_quoted_local.rexx
+        "start\nlater=8\nmain\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_crossed_control
+        rexx_src/levelc_signal_crossed_control.rexx
+        "branch=1|1|1|7\ncaught=40|15|SYNTAX|OFF\nlater=1\nlater=2\n")
+add_levelc_runtime_slice_test(levelc_signal_crossed_control_noopt
+        rexx_src/levelc_signal_crossed_control.rexx
+        "branch=1|1|1|7\ncaught=40|15|SYNTAX|OFF\nlater=1\nlater=2\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_unicode_labels
+        rexx_src/levelc_signal_unicode_labels.rexx
+        "direct=2\ncall\nback\nvalue=8\n")
+add_levelc_runtime_slice_test(levelc_signal_unicode_labels_noopt
+        rexx_src/levelc_signal_unicode_labels.rexx
+        "direct=2\ncall\nback\nvalue=8\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_duplicate_labels
+        rexx_src/levelc_signal_duplicate_labels.rexx
+        "first\nsecond\nfirst\nsecond\nmain\nfirst\nsecond\n")
+add_levelc_runtime_slice_test(levelc_signal_duplicate_labels_noopt
+        rexx_src/levelc_signal_duplicate_labels.rexx
+        "first\nsecond\nfirst\nsecond\nmain\nfirst\nsecond\n" -n)
+add_levelc_runtime_syntax_signal_test(levelc_signal_missing
+        rexx_src/levelc_signal_missing.rexx "16.1" "before\n"
+        "levelc_signal_missing.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_missing_noopt
+        rexx_src/levelc_signal_missing.rexx "16.1" "before\n"
+        "levelc_signal_missing.rexx:3:" -n)
+add_levelc_runtime_slice_test(levelc_signal_value_once
+        rexx_src/levelc_signal_value_once.rexx
+        "count=1 sigl=3\n")
+add_levelc_runtime_slice_test(levelc_signal_value_once_noopt
+        rexx_src/levelc_signal_value_once.rexx
+        "count=1 sigl=3\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_value_second_label
+        rexx_src/levelc_signal_value_second_label.rexx
+        "before\nbeta=3\n")
+add_levelc_runtime_slice_test(levelc_signal_value_second_label_noopt
+        rexx_src/levelc_signal_value_second_label.rexx
+        "before\nbeta=3\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_implicit_value
+        rexx_src/levelc_signal_implicit_value.rexx
+        "paren=4\n")
+add_levelc_runtime_slice_test(levelc_signal_implicit_value_noopt
+        rexx_src/levelc_signal_implicit_value.rexx
+        "paren=4\n" -n)
+foreach(form plus minus not)
+    add_levelc_runtime_syntax_signal_test(levelc_signal_implicit_value_${form}_missing
+            rexx_src/levelc_signal_implicit_value_${form}_missing.rexx "16.1" "before\n"
+            "levelc_signal_implicit_value_${form}_missing.rexx:3:")
+    add_levelc_runtime_syntax_signal_test(levelc_signal_implicit_value_${form}_missing_noopt
+            rexx_src/levelc_signal_implicit_value_${form}_missing.rexx "16.1" "before\n"
+            "levelc_signal_implicit_value_${form}_missing.rexx:3:" -n)
+endforeach()
+add_levelc_invalid_compile_test(levelc_signal_implicit_value_missing_expr
+        rexx_src/levelc_signal_implicit_value_missing_expr.rexx
+        "RXC-LC-35\\.1" "@ 2:8" "1 error")
+add_levelc_runtime_slice_test(levelc_signal_on_syntax
+        rexx_src/levelc_signal_on_syntax.rexx
+        "before\ncaught=40|4\n")
+add_levelc_runtime_slice_test(levelc_signal_on_syntax_noopt
+        rexx_src/levelc_signal_on_syntax.rexx
+        "before\ncaught=40|4\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_quoted_handler
+        rexx_src/levelc_signal_quoted_handler.rexx
+        "caught=40|3\n")
+add_levelc_runtime_slice_test(levelc_signal_quoted_handler_noopt
+        rexx_src/levelc_signal_quoted_handler.rexx
+        "caught=40|3\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_on_default
+        rexx_src/levelc_signal_on_default.rexx
+        "before\ncaught=40|4\n")
+add_levelc_runtime_slice_test(levelc_signal_on_default_noopt
+        rexx_src/levelc_signal_on_default.rexx
+        "before\ncaught=40|4\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_on_nested
+        rexx_src/levelc_signal_on_nested.rexx
+        "inner|40|10\nafter\n")
+add_levelc_runtime_slice_test(levelc_signal_on_nested_noopt
+        rexx_src/levelc_signal_on_nested.rexx
+        "inner|40|10\nafter\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_on_child_override
+        rexx_src/levelc_signal_on_child_override.rexx
+        "inner=40|10\nparent\nouter=40|5\n")
+add_levelc_runtime_slice_test(levelc_signal_on_child_override_noopt
+        rexx_src/levelc_signal_on_child_override.rexx
+        "inner=40|10\nparent\nouter=40|5\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_child_off
+        rexx_src/levelc_signal_child_off.rexx "40|4\n")
+add_levelc_runtime_slice_test(levelc_signal_child_off_noopt
+        rexx_src/levelc_signal_child_off.rexx "40|4\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_on_recursive
+        rexx_src/levelc_signal_on_recursive.rexx
+        "caught=40|14\nup=0\nup=0\nafter\n")
+add_levelc_runtime_slice_test(levelc_signal_on_recursive_noopt
+        rexx_src/levelc_signal_on_recursive.rexx
+        "caught=40|14\nup=0\nup=0\nafter\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_policy_names
+        rexx_src/levelc_signal_policy_names.rexx "all names\n")
+add_levelc_runtime_slice_test(levelc_signal_policy_names_noopt
+        rexx_src/levelc_signal_policy_names.rexx "all names\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_state
+        rexx_src/levelc_condition_state.rexx
+        "pre=|||||\ncaught=SIGNAL|NOVALUE|MISSING||SIGNAL|OFF\nnested=NOVALUE|MISSING|OFF\nrestored=NOVALUE|MISSING|OFF\nenabled=ON\n")
+add_levelc_runtime_slice_test(levelc_condition_state_noopt
+        rexx_src/levelc_condition_state.rexx
+        "pre=|||||\ncaught=SIGNAL|NOVALUE|MISSING||SIGNAL|OFF\nnested=NOVALUE|MISSING|OFF\nrestored=NOVALUE|MISSING|OFF\nenabled=ON\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_state
+        rexx_src/levelc_condition_syntax_state.rexx
+        "name=SYNTAX\ncode=40.14\ndescription=Error 40.14\ninstruction=SIGNAL\nstate=OFF\nrc=40\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_state_noopt
+        rexx_src/levelc_condition_syntax_state.rexx
+        "name=SYNTAX\ncode=40.14\ndescription=Error 40.14\ninstruction=SIGNAL\nstate=OFF\nrc=40\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description
+        rexx_src/levelc_condition_syntax_description.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_noopt
+        rexx_src/levelc_condition_syntax_description.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_braces
+        rexx_src/levelc_condition_syntax_description_braces.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_braces_noopt
+        rexx_src/levelc_condition_syntax_description_braces.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_escapes
+        rexx_src/levelc_condition_syntax_description_escapes.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_escapes_noopt
+        rexx_src/levelc_condition_syntax_description_escapes.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_empty
+        rexx_src/levelc_condition_syntax_description_empty.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_empty_noopt
+        rexx_src/levelc_condition_syntax_description_empty.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_random
+        rexx_src/levelc_condition_syntax_description_random.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_random_noopt
+        rexx_src/levelc_condition_syntax_description_random.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_date
+        rexx_src/levelc_condition_syntax_description_date.rexx
+        "1\n")
+add_levelc_runtime_slice_test(levelc_condition_syntax_description_date_noopt
+        rexx_src/levelc_condition_syntax_description_date.rexx
+        "1\n" -n)
+add_levelc_runtime_slice_test(levelc_condition_nested_restore
+        rexx_src/levelc_condition_nested_restore.rexx
+        "outer=NOVALUE|MISSING\ninner=SYNTAX|40.14\nafter=NOVALUE|MISSING|OFF\n")
+add_levelc_runtime_slice_test(levelc_condition_nested_restore_noopt
+        rexx_src/levelc_condition_nested_restore.rexx
+        "outer=NOVALUE|MISSING\ninner=SYNTAX|40.14\nafter=NOVALUE|MISSING|OFF\n" -n)
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_option
+        rexx_src/levelc_condition_bad_option.rexx "40.28" "before\n"
+        "levelc_condition_bad_option.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_option_noopt
+        rexx_src/levelc_condition_bad_option.rexx "40.28" "before\n"
+        "levelc_condition_bad_option.rexx:3:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_empty
+        rexx_src/levelc_condition_bad_empty.rexx "40.21" "before\n"
+        "levelc_condition_bad_empty.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_empty_noopt
+        rexx_src/levelc_condition_bad_empty.rexx "40.21" "before\n"
+        "levelc_condition_bad_empty.rexx:3:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_arity
+        rexx_src/levelc_condition_bad_arity.rexx "40.4" "before\n"
+        "levelc_condition_bad_arity.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_condition_bad_arity_noopt
+        rexx_src/levelc_condition_bad_arity.rexx "40.4" "before\n"
+        "levelc_condition_bad_arity.rexx:3:" -n)
+add_levelc_runtime_slice_test(levelc_signal_novalue_lifecycle
+        rexx_src/levelc_signal_novalue_lifecycle.rexx
+        "before\ncaught=4|RC\nAFTER_FIRST\nagain=11|RC\n")
+add_levelc_runtime_slice_test(levelc_signal_novalue_lifecycle_noopt
+        rexx_src/levelc_signal_novalue_lifecycle.rexx
+        "before\ncaught=4|RC\nAFTER_FIRST\nagain=11|RC\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_novalue_default_off
+        rexx_src/levelc_signal_novalue_default_off.rexx
+        "UNBOUND\ndefault=6\n")
+add_levelc_runtime_slice_test(levelc_signal_novalue_default_off_noopt
+        rexx_src/levelc_signal_novalue_default_off.rexx
+        "UNBOUND\ndefault=6\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_novalue_nested
+        rexx_src/levelc_signal_novalue_nested.rexx
+        "inner=8|RC\nafter\n")
+add_levelc_runtime_slice_test(levelc_signal_novalue_nested_noopt
+        rexx_src/levelc_signal_novalue_nested.rexx
+        "inner=8|RC\nafter\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_novalue_nested_override
+        rexx_src/levelc_signal_novalue_nested_override.rexx
+        "UNBOUND\ninner=11|RC\nouter=4|RC\n")
+add_levelc_runtime_slice_test(levelc_signal_novalue_nested_override_noopt
+        rexx_src/levelc_signal_novalue_nested_override.rexx
+        "UNBOUND\ninner=11|RC\nouter=4|RC\n" -n)
+add_levelc_runtime_slice_test(levelc_signal_novalue_compound
+        rexx_src/levelc_signal_novalue_compound.rexx
+        "0\ncaught=5\n")
+add_levelc_runtime_slice_test(levelc_signal_novalue_compound_noopt
+        rexx_src/levelc_signal_novalue_compound.rexx
+        "0\ncaught=5\n" -n)
+add_levelc_runtime_syntax_signal_test(levelc_signal_novalue_missing
+        rexx_src/levelc_signal_novalue_missing.rexx "16.1" "before\n"
+        "levelc_signal_novalue_missing.rexx:4:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_novalue_missing_noopt
+        rexx_src/levelc_signal_novalue_missing.rexx "16.1" "before\n"
+        "levelc_signal_novalue_missing.rexx:4:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_signal_on_missing
+        rexx_src/levelc_signal_on_missing.rexx "16.1" "before\n"
+        "levelc_signal_on_missing.rexx:4:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_on_missing_noopt
+        rexx_src/levelc_signal_on_missing.rexx "16.1" "before\n"
+        "levelc_signal_on_missing.rexx:4:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_signal_quoted_handler_missing
+        rexx_src/levelc_signal_quoted_handler_missing.rexx "16.1" "before\n"
+        "levelc_signal_quoted_handler_missing.rexx:4:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_quoted_handler_missing_noopt
+        rexx_src/levelc_signal_quoted_handler_missing.rexx "16.1" "before\n"
+        "levelc_signal_quoted_handler_missing.rexx:4:" -n)
+add_levelc_runtime_syntax_signal_test(levelc_signal_off_syntax
+        rexx_src/levelc_signal_off_syntax.rexx "40.14" "before\n"
+        "levelc_signal_off_syntax.rexx:5:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_on_once
+        rexx_src/levelc_signal_on_once.rexx "40.14" "caught=40|3\n"
+        "levelc_signal_on_once.rexx:6:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_value_missing
+        rexx_src/levelc_signal_value_missing.rexx "16.1" "before\n"
+        "levelc_signal_value_missing.rexx:3:")
+add_levelc_runtime_syntax_signal_test(levelc_signal_value_missing_noopt
+        rexx_src/levelc_signal_value_missing.rexx "16.1" "before\n"
+        "levelc_signal_value_missing.rexx:3:" -n)
+add_levelc_lowered_tree_shape_test(levelc_signal_direct_frame_tree
+        rexx_src/levelc_signal_direct.rexx
+        "FRAME_BRANCH"
+        "FRAME_LABEL"
+        "setSignalLine")
+add_levelc_lowered_tree_shape_test(levelc_signal_value_frame_tree
+        rexx_src/levelc_signal_value_once.rexx
+        "FRAME_BRANCH"
+        "rexxclassicbif_translate"
+        "CLASSIC_SYNTAX")
 
 add_levelc_runtime_slice_test(levelc_slice3_bif_length_target_shape
         rexx_src/levelc_slice3_bif_length_target_shape.crexx
@@ -5420,6 +6602,869 @@ add_levelc_runtime_slice_test(levelc_slice4_call_args_expose
         rexx_src/levelc_slice4_call_args_expose.rexx
         "3\n")
 
+add_levelc_runtime_slice_test(levelc_if_parse_dynamic_branch
+        rexx_src/levelc_if_parse_dynamic_branch.rexx "left|right\n")
+add_levelc_runtime_slice_test(levelc_if_parse_dynamic_branch_noopt
+        rexx_src/levelc_if_parse_dynamic_branch.rexx "left|right\n" -n)
+add_levelc_runtime_slice_test(levelc_do_parse_dynamic_body
+        rexx_src/levelc_do_parse_dynamic_body.rexx "left|right\n")
+add_levelc_runtime_slice_test(levelc_do_parse_dynamic_body_noopt
+        rexx_src/levelc_do_parse_dynamic_body.rexx "left|right\n" -n)
+
+add_levelc_runtime_slice_test(levelc_arg_frame_calls
+        rexx_src/levelc_arg_frame_calls.rexx
+        "A /  / C\nA\n / B / \n\n / B / \n\n:B\nA:\n")
+add_levelc_runtime_slice_test(levelc_arg_frame_calls_noopt
+        rexx_src/levelc_arg_frame_calls.rexx
+        "A /  / C\nA\n / B / \n\n / B / \n\n:B\nA:\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_frame_lifecycle
+        rexx_src/levelc_arg_frame_lifecycle.rexx
+        "outer=A B||C D|0\ninner=X||Z\nrepeat=A B|0\nmain=X\n")
+add_levelc_runtime_slice_test(levelc_arg_frame_lifecycle_noopt
+        rexx_src/levelc_arg_frame_lifecycle.rexx
+        "outer=A B||C D|0\ninner=X||Z\nrepeat=A B|0\nmain=X\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_recursive_shared
+        rexx_src/levelc_arg_recursive_shared.rexx
+        "enter=3:A B||Z|0\nenter=2:A BX||Z|0\nenter=1:A BXX||Z|0\nleave=1:A BXX|0\nleave=1:A BX|0\nleave=1:A B|0\n")
+add_levelc_runtime_slice_test(levelc_arg_recursive_shared_noopt
+        rexx_src/levelc_arg_recursive_shared.rexx
+        "enter=3:A B||Z|0\nenter=2:A BX||Z|0\nenter=1:A BXX||Z|0\nleave=1:A BXX|0\nleave=1:A BX|0\nleave=1:A B|0\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_recursive_private
+        rexx_src/levelc_arg_recursive_private.rexx
+        "enter=3:A B||Z|0\nenter=2:A BX||Z|0\nenter=1:A BXX||Z|0\nleave=1:A BXX|0\nleave=2:A BX|0\nleave=3:A B|0\n")
+add_levelc_runtime_slice_test(levelc_arg_recursive_private_noopt
+        rexx_src/levelc_arg_recursive_private.rexx
+        "enter=3:A B||Z|0\nenter=2:A BX||Z|0\nenter=1:A BXX||Z|0\nleave=1:A BXX|0\nleave=2:A BX|0\nleave=3:A B|0\n" -n)
+add_levelc_runtime_slice_test(levelc_function_result_lifecycle
+        rexx_src/levelc_function_result_lifecycle.rexx
+        "empty=[]\nfall=Xy\nrecursive=321\ndone\n")
+add_levelc_runtime_slice_test(levelc_function_result_lifecycle_noopt
+        rexx_src/levelc_function_result_lifecycle.rexx
+        "empty=[]\nfall=Xy\nrecursive=321\ndone\n" -n)
+add_levelc_runtime_slice_test(levelc_return_whole
+        rexx_src/levelc_return_whole.rexx
+        "keyword=8\nshared=雪2;root=雪2\nprivate=inside;secret=SECRET\nbare=RESULT\nempty=VAR;len=0\ncounted=1;count=1\nfunction=E900;chars=2\nloop=1\n")
+add_levelc_runtime_slice_test(levelc_return_whole_noopt
+        rexx_src/levelc_return_whole.rexx
+        "keyword=8\nshared=雪2;root=雪2\nprivate=inside;secret=SECRET\nbare=RESULT\nempty=VAR;len=0\ncounted=1;count=1\nfunction=E900;chars=2\nloop=1\n" -n)
+foreach(_exit_mode IN ITEMS opt noopt)
+    foreach(_exit_case IN ITEMS whole external handler)
+        if(_exit_case STREQUAL "whole")
+            set(_exit_source_arg
+                    --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_whole.rexx
+                    --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
+        elseif(_exit_case STREQUAL "handler")
+            set(_exit_source_arg --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_handler.rexx)
+        else()
+            set(_exit_source_arg --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
+        endif()
+        add_test(NAME levelc_exit_${_exit_case}_${_exit_mode}
+                COMMAND "${CREXX_NODE}"
+                    ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case exit-${_exit_case}
+                    --rxc $<TARGET_FILE:rxc>
+                    --rxas $<TARGET_FILE:rxas>
+                    --rxlink $<TARGET_FILE:rxlink>
+                    --rxvm ${CREXX_RXVM_EXECUTABLE}
+                    --bindir ${CMAKE_BINARY_DIR}/bin
+                    ${_exit_source_arg}
+                    --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_exit_${_exit_case}
+                    --mode ${_exit_mode})
+        set_tests_properties(levelc_exit_${_exit_case}_${_exit_mode} PROPERTIES
+                LABELS "compiler;levelc"
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+                RUN_SERIAL TRUE)
+    endforeach()
+endforeach()
+add_levelc_runtime_slice_test(levelc_call_expression_actuals
+        rexx_src/levelc_call_expression_actuals.rexx
+        "enter=AÉ🙂|2\nenter=AÉ🙂|1\nenter=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|1\nrelay=A||B\nleave=AÉ🙂|2\norder=ABABAB\nrelay=É|ÿ|3\nedges=2||C|\norder=ABABABC\nempty=0\n")
+add_levelc_runtime_slice_test(levelc_call_expression_actuals_noopt
+        rexx_src/levelc_call_expression_actuals.rexx
+        "enter=AÉ🙂|2\nenter=AÉ🙂|1\nenter=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|1\nrelay=A||B\nleave=AÉ🙂|2\norder=ABABAB\nrelay=É|ÿ|3\nedges=2||C|\norder=ABABABC\nempty=0\n" -n)
+set(_levelc_call_resolution_expected
+        "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.expected")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_levelc_call_resolution_expected}")
+file(READ "${_levelc_call_resolution_expected}" _levelc_call_resolution_output)
+# One producer per compiler mode serves direct and linked CALL consumers.
+# As before, both use the assembler's normal optimisation policy.
+foreach(_call_mode IN ITEMS opt noopt)
+    set(_call_flags)
+    if(_call_mode STREQUAL "noopt")
+        set(_call_flags -n)
+    endif()
+    set(_call_base "${CMAKE_CURRENT_BINARY_DIR}/levelc-call-resolution/${_call_mode}")
+    set(_levelc_call_${_call_mode}_image "${_call_base}.rxbin")
+    crexx_add_fixture_command(OUTPUT "${_call_base}.rxbin"
+        BYPRODUCTS "${_call_base}.rxas"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/levelc-call-resolution"
+        COMMAND $<TARGET_FILE:rxc> -i "${CMAKE_BINARY_DIR}/bin" ${_call_flags}
+            -o "${_call_base}" "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${_call_base}.rxbin" "${_call_base}"
+        DEPENDS rxc rxas compiler_exit_bin library classlib rxfnsc
+            "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx"
+        VERBATIM)
+    add_custom_target(levelc_call_resolution_${_call_mode}_artifact DEPENDS "${_call_base}.rxbin")
+endforeach()
+add_levelc_runtime_slice_test(levelc_call_resolution_result
+        rexx_src/levelc_call_resolution_result.rexx
+        "${_levelc_call_resolution_output}"
+        PREPARED_IMAGE "${_levelc_call_opt_image}" PREP_TARGET levelc_call_resolution_opt_artifact)
+add_levelc_runtime_slice_test(levelc_call_resolution_result_noopt
+        rexx_src/levelc_call_resolution_result.rexx
+        "${_levelc_call_resolution_output}"
+        PREPARED_IMAGE "${_levelc_call_noopt_image}" PREP_TARGET levelc_call_resolution_noopt_artifact)
+foreach(_mode IN ITEMS opt noopt)
+    add_test(NAME levelc_call_external_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case external
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxlink $<TARGET_FILE:rxlink>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_call_external
+                --mode ${_mode})
+    set_tests_properties(levelc_call_external_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            RUN_SERIAL TRUE)
+endforeach()
+foreach(_mode IN ITEMS opt noopt)
+    add_test(NAME levelc_call_missing_external_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case missing-external
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxlink $<TARGET_FILE:rxlink>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_call_missing_external
+                --mode ${_mode})
+    set_tests_properties(levelc_call_missing_external_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            RUN_SERIAL TRUE)
+endforeach()
+foreach(_mode IN ITEMS opt noopt)
+    add_test(NAME levelc_call_delayed_handler_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_delayed_handler.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode})
+    set_tests_properties(levelc_call_delayed_handler_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_condition_matrix_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_condition_matrix.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario conditions)
+    set_tests_properties(levelc_call_condition_matrix_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_clause_boundaries_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_clause_boundaries.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario boundaries)
+    set_tests_properties(levelc_call_clause_boundaries_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_transfer_boundaries_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_transfer_boundaries.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario transfers)
+    set_tests_properties(levelc_call_transfer_boundaries_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_policy_lifecycle_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_policy_lifecycle.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario lifecycle)
+    set_tests_properties(levelc_call_policy_lifecycle_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_buffered_halt_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_buffered_halt.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario buffered_halt)
+    set_tests_properties(levelc_call_buffered_halt_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    add_test(NAME levelc_call_missing_delayed_handler_${_mode}
+            COMMAND "${CREXX_NODE}"
+                ${CMAKE_CURRENT_SOURCE_DIR}/levelc_calls.cjs --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_missing_delayed_handler.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario missing)
+    set_tests_properties(levelc_call_missing_delayed_handler_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+endforeach()
+add_levelc_runtime_slice_test(levelc_arg_static_templates
+        rexx_src/levelc_arg_static_templates.rexx
+        "first=AB|CD|ONE|TWO|\nrepeat=AB|CD|ONE TWO|\nmissing=|\nexposed=TAIL|\n")
+add_levelc_runtime_slice_test(levelc_arg_static_templates_noopt
+        rexx_src/levelc_arg_static_templates.rexx
+        "first=AB|CD|ONE|TWO|\nrepeat=AB|CD|ONE TWO|\nmissing=|\nexposed=TAIL|\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_dynamic_templates
+        rexx_src/levelc_arg_dynamic_templates.rexx
+        "parse=mn|op|\nliteral=AB|CD|\nposition=AB|CDEF|\ncapture=X|B:TAIL||\n")
+add_levelc_runtime_slice_test(levelc_arg_dynamic_templates_noopt
+        rexx_src/levelc_arg_dynamic_templates.rexx
+        "parse=mn|op|\nliteral=AB|CD|\nposition=AB|CDEF|\ncapture=X|B:TAIL||\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_unicode
+        rexx_src/levelc_arg_unicode.rexx
+        "fields=AÉ|🙂B|ÿ\nraw=aé🙂b|FF\nrepeat=AÉ🙂B\ndot=🙂\nfunction=É🙂\n")
+add_levelc_runtime_slice_test(levelc_arg_unicode_noopt
+        rexx_src/levelc_arg_unicode.rexx
+        "fields=AÉ|🙂B|ÿ\nraw=aé🙂b|FF\nrepeat=AÉ🙂B\ndot=🙂\nfunction=É🙂\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_patterns
+        rexx_src/levelc_arg_patterns.rexx
+        "pattern AB CD \nleading LEFT RIGHT\ntrailing AB:CD\nbare\n")
+add_levelc_runtime_slice_test(levelc_arg_patterns_noopt
+        rexx_src/levelc_arg_patterns.rexx
+        "pattern AB CD \nleading LEFT RIGHT\ntrailing AB:CD\nbare\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_nested_long
+        rexx_src/levelc_arg_nested_long.rexx
+        "ONE|SIX|TWELVE\nONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE\n")
+add_levelc_runtime_slice_test(levelc_arg_nested_long_noopt
+        rexx_src/levelc_arg_nested_long.rexx
+        "ONE|SIX|TWELVE\nONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_bif
+        rexx_src/levelc_arg_bif.rexx
+        "main=0\ncount=3\nvalues=a|||\nexists=1010\nomitted=0101\nagain=a|A\nfunction=1:xy\n")
+add_levelc_runtime_slice_test(levelc_arg_bif_noopt
+        rexx_src/levelc_arg_bif.rexx
+        "main=0\ncount=3\nvalues=a|||\nexists=1010\nomitted=0101\nagain=a|A\nfunction=1:xy\n" -n)
+add_levelc_runtime_slice_test(levelc_arg_instruction_invocation
+        rexx_src/levelc_arg_instruction_invocation.rexx
+        "initial=A|B||0|1\nrepeat=A B|A B|A B\nnoargs=0|\nfunction=mixed\nadjacency=Y\nmain=0\n")
+add_levelc_runtime_slice_test(levelc_arg_instruction_invocation_noopt
+        rexx_src/levelc_arg_instruction_invocation.rexx
+        "initial=A|B||0|1\nrepeat=A B|A B|A B\nnoargs=0|\nfunction=mixed\nadjacency=Y\nmain=0\n" -n)
+add_test(NAME levelc_arg_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_dynamic_templates.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_arg_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_arg_frame_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_frame_lifecycle.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_arg_frame_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_frame_lifecycle.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_arg_frame_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+foreach(_pull_mode IN ITEMS opt noopt)
+    if(_pull_mode STREQUAL "noopt")
+        set(_pull_noopt -DNOOPT=1)
+    else()
+        set(_pull_noopt)
+    endif()
+    add_test(NAME levelc_pull_linked_${_pull_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DNAME=levelc_pull_instruction
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_pull_instruction.rexx
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_pull_instruction.input
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_pull_instruction.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_pull_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_pull_linked_${_pull_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+foreach(_push_mode IN ITEMS opt noopt)
+    if(_push_mode STREQUAL "noopt")
+        set(_push_noopt -DNOOPT=1)
+    else()
+        set(_push_noopt)
+    endif()
+    add_test(NAME levelc_push_linked_${_push_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DNAME=levelc_push_instruction
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_push_instruction.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_push_instruction.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_push_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_push_linked_${_push_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+foreach(_queue_mode IN ITEMS opt noopt)
+    if(_queue_mode STREQUAL "noopt")
+        set(_queue_noopt -DNOOPT=1)
+    else()
+        set(_queue_noopt)
+    endif()
+    add_test(NAME levelc_queue_linked_${_queue_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DNAME=levelc_queue_instruction
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_queue_instruction.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_queue_instruction.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_queue_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_queue_linked_${_queue_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+foreach(_parse_mode IN ITEMS opt noopt)
+    if(_parse_mode STREQUAL "noopt")
+        set(_parse_noopt -DNOOPT=1)
+    else()
+        set(_parse_noopt)
+    endif()
+    add_test(NAME levelc_parse_whole_${_parse_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DNAME=levelc_parse_whole
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_parse_whole.rexx
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_parse_whole.input
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_parse_whole.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_parse_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_parse_whole_${_parse_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelc_parse_source_external_${_parse_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_parse_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_parse_source_external.cmake)
+    set_tests_properties(levelc_parse_source_external_${_parse_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+foreach(_address_mode IN ITEMS opt noopt)
+    if(_address_mode STREQUAL "noopt")
+        set(_address_noopt -DNOOPT=1)
+    else()
+        set(_address_noopt)
+    endif()
+    foreach(_address_case IN ITEMS whole notready)
+        set(_address_name levelc_address_${_address_case})
+        add_test(NAME ${_address_name}_${_address_mode}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXLINK=$<TARGET_FILE:rxlink>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DNAME=${_address_name}
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_address_name}.rexx
+                -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_address_name}.expected
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                ${_address_noopt}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+        set_tests_properties(${_address_name}_${_address_mode} PROPERTIES
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+    add_test(NAME levelc_address_external_${_address_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_external.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            ${_address_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
+    set_tests_properties(levelc_address_external_${_address_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    if(UNIX)
+        add_test(NAME levelc_address_input_exact_${_address_mode}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXLINK=$<TARGET_FILE:rxlink>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                ${_address_noopt}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_input_exact.cmake)
+        set_tests_properties(levelc_address_input_exact_${_address_mode} PROPERTIES
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endif()
+endforeach()
+add_levelc_invalid_compile_test(levelc_implicit_invalid_rhs
+        rexx_src/levelc_implicit_invalid_rhs.rexx "RXC-LC-35.1")
+add_levelc_invalid_compile_test(levelc_implicit_invalid_group
+        rexx_src/levelc_implicit_invalid_group.rexx "RXC-LC-36")
+foreach(_implicit_mode IN ITEMS opt noopt)
+    if(_implicit_mode STREQUAL "noopt")
+        set(_implicit_noopt -DNOOPT=1)
+    else()
+        set(_implicit_noopt)
+    endif()
+    foreach(_implicit_case IN ITEMS whole signal_error)
+        add_test(NAME levelc_implicit_${_implicit_case}_${_implicit_mode}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXLINK=$<TARGET_FILE:rxlink>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DNAME=levelc_implicit_${_implicit_case}
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_implicit_${_implicit_case}.rexx
+                -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_implicit_${_implicit_case}.expected
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                ${_implicit_noopt}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+        set_tests_properties(levelc_implicit_${_implicit_case}_${_implicit_mode} PROPERTIES
+                LABELS "compiler;levelc" RUN_SERIAL TRUE
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+endforeach()
+add_test(NAME levelc_implicit_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_implicit_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_implicit_source_tree.cmake)
+set_tests_properties(levelc_implicit_source_tree PROPERTIES
+        LABELS "compiler;levelc" RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
+add_test(NAME levelc_address_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_address_source_tree.cmake)
+set_tests_properties(levelc_address_source_tree PROPERTIES
+        LABELS "compiler;levelc" RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxc;library;classlib;rxfnsc")
+add_test(NAME levelc_call_resolution_result_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_call_resolution_result_linked
+        -DPREPARED_IMAGE=${_levelc_call_opt_image}
+        -DPREP_TARGET=levelc_call_resolution_opt_artifact
+        -DEXPECTED_FILE=${_levelc_call_resolution_expected}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_call_resolution_result_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "levelc_call_resolution_opt_artifact;rxlink;rxvm;library;classlib;rxfnsc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.expected"
+        "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_lifecycle.expected"
+        "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_unicode.expected")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.expected"
+        LEVELC_PROCEDURE_WHOLE_EXPECTED)
+add_levelc_runtime_slice_test(levelc_procedure_whole
+        rexx_src/levelc_procedure_whole.rexx
+        "${LEVELC_PROCEDURE_WHOLE_EXPECTED}")
+add_levelc_runtime_slice_test(levelc_procedure_whole_noopt
+        rexx_src/levelc_procedure_whole.rexx
+        "${LEVELC_PROCEDURE_WHOLE_EXPECTED}" -n)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_lifecycle.expected"
+        LEVELC_PROCEDURE_LIFECYCLE_EXPECTED)
+add_levelc_runtime_slice_test(levelc_procedure_lifecycle
+        rexx_src/levelc_procedure_lifecycle.rexx
+        "${LEVELC_PROCEDURE_LIFECYCLE_EXPECTED}")
+add_levelc_runtime_slice_test(levelc_procedure_lifecycle_noopt
+        rexx_src/levelc_procedure_lifecycle.rexx
+        "${LEVELC_PROCEDURE_LIFECYCLE_EXPECTED}" -n)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_unicode.expected"
+        LEVELC_PROCEDURE_UNICODE_EXPECTED)
+add_levelc_runtime_slice_test(levelc_procedure_unicode
+        rexx_src/levelc_procedure_unicode.rexx
+        "${LEVELC_PROCEDURE_UNICODE_EXPECTED}")
+add_levelc_runtime_slice_test(levelc_procedure_unicode_noopt
+        rexx_src/levelc_procedure_unicode.rexx
+        "${LEVELC_PROCEDURE_UNICODE_EXPECTED}" -n)
+add_test(NAME levelc_procedure_whole_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_procedure_whole_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_procedure_whole_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_procedure_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_procedure_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_procedure_source_tree.cmake)
+set_tests_properties(levelc_procedure_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_return_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_return_source_tree.cmake)
+set_tests_properties(levelc_return_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_function_result_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_function_result_lifecycle.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_function_result_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_function_result_lifecycle.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_function_result_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+foreach(_return_mode IN ITEMS opt noopt)
+    set(_return_noopt_arg)
+    if(_return_mode STREQUAL "noopt")
+        set(_return_noopt_arg -DNOOPT=1)
+    endif()
+    add_test(NAME levelc_return_whole_linked_${_return_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_whole.rexx
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DNAME=levelc_return_whole_linked_${_return_mode}
+            -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_whole.expected
+            ${_return_noopt_arg}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+    set_tests_properties(levelc_return_whole_linked_${_return_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+foreach(_exit_mode IN ITEMS opt noopt)
+    set(_exit_noopt_arg)
+    if(_exit_mode STREQUAL "noopt")
+        set(_exit_noopt_arg -DNOOPT=1)
+    endif()
+    add_test(NAME levelc_exit_continuation_${_exit_mode}
+            COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_continuation.rexx
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                -DNAME=levelc_exit_continuation_${_exit_mode}
+                -DEXPECTED_STATUS=3
+                ${_exit_noopt_arg}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_return_status.cmake)
+    set_tests_properties(levelc_exit_continuation_${_exit_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
+endforeach()
+add_test(NAME levelc_exit_source_tree
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_whole.rexx
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_exit_source_tree.cmake)
+set_tests_properties(levelc_exit_source_tree PROPERTIES LABELS "compiler;levelc")
+set(_return_status_cases seven text bare continuation fallthrough decimal huge overflow exponent_huge args)
+if(UNIX)
+    list(APPEND _return_status_cases nearmax negative)
+endif()
+foreach(_return_case IN LISTS _return_status_cases)
+    set(_return_extra_args)
+    if(_return_case STREQUAL "seven")
+        set(_return_source levelc_return_status7.rexx)
+        set(_return_status 7)
+    elseif(_return_case STREQUAL "text")
+        set(_return_source levelc_return_status_text.rexx)
+        set(_return_status 0)
+    elseif(_return_case STREQUAL "continuation")
+        set(_return_source levelc_return_continuation.rexx)
+        set(_return_status 3)
+    elseif(_return_case STREQUAL "fallthrough")
+        set(_return_source levelc_return_main_fallthrough.rexx)
+        set(_return_status 7)
+    elseif(_return_case STREQUAL "decimal")
+        set(_return_source levelc_return_status_decimal.rexx)
+        set(_return_status 3)
+    elseif(_return_case STREQUAL "huge")
+        set(_return_source levelc_return_status_huge.rexx)
+        set(_return_status 0)
+    elseif(_return_case STREQUAL "nearmax")
+        set(_return_source levelc_return_status_nearmax.rexx)
+        set(_return_status 255)
+    elseif(_return_case STREQUAL "overflow")
+        set(_return_source levelc_return_status_overflow.rexx)
+        set(_return_status 0)
+    elseif(_return_case STREQUAL "negative")
+        set(_return_source levelc_return_status_negative.rexx)
+        set(_return_status 249)
+    elseif(_return_case STREQUAL "exponent_huge")
+        set(_return_source levelc_return_status_exponent_huge.rexx)
+        set(_return_status 0)
+    elseif(_return_case STREQUAL "args")
+        set(_return_source levelc_return_status_args.rexx)
+        set(_return_status 7)
+        set(_return_extra_args
+                "-DARG_ONE=blue green"
+                "-DARG_TWO=red"
+                "-DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status_args.expected")
+    else()
+        set(_return_source levelc_return_status_bare.rexx)
+        set(_return_status 0)
+    endif()
+    foreach(_return_mode IN ITEMS opt noopt)
+        set(_return_noopt_arg)
+        if(_return_mode STREQUAL "noopt")
+            set(_return_noopt_arg -DNOOPT=1)
+        endif()
+        add_test(NAME levelc_return_status_${_return_case}_${_return_mode}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_return_source}
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                -DNAME=levelc_return_status_${_return_case}_${_return_mode}
+                -DEXPECTED_STATUS=${_return_status}
+                ${_return_extra_args}
+                ${_return_noopt_arg}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_return_status.cmake)
+        set_tests_properties(levelc_return_status_${_return_case}_${_return_mode} PROPERTIES
+                LABELS "compiler;levelc"
+                CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
+    endforeach()
+endforeach()
+add_test(NAME levelc_signal_crossed_control_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_crossed_control.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_signal_crossed_control_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_crossed_control.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_signal_crossed_control_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_signal_unicode_labels_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_unicode_labels.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_signal_unicode_labels_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_unicode_labels.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_signal_unicode_labels_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_signal_duplicate_labels_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_duplicate_labels.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_signal_duplicate_labels_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_duplicate_labels.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_signal_duplicate_labels_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_signal_quoted_handler_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_quoted_handler.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_signal_quoted_handler_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_quoted_handler.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_signal_quoted_handler_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+add_test(NAME levelc_signal_implicit_value_linked
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXLINK=$<TARGET_FILE:rxlink>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_implicit_value.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -DNAME=levelc_signal_implicit_value_linked
+        -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_implicit_value.expected
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+set_tests_properties(levelc_signal_implicit_value_linked PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+foreach(_signal_mode IN ITEMS opt noopt)
+    add_test(NAME levelc_signal_event_matrix_${_signal_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_event_matrix.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DNAME=levelc_signal_event_matrix
+            -DPROVIDER=levelc_signal_event_provider
+            -DCONSUMER=levelc_signal_event_matrix
+            -DBG_PROVIDER=1
+            -DNOOPT=$<STREQUAL:${_signal_mode},noopt>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
+    set_tests_properties(levelc_signal_event_matrix_${_signal_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+add_levelc_runtime_slice_test(levelc_slice4_procedure_missing_arg
+        rexx_src/levelc_slice4_procedure_missing_arg.rexx "2|\n")
+add_levelc_runtime_slice_test(levelc_slice6_local_function_omitted_arg
+        rexx_src/levelc_slice6_local_function_omitted_arg.rexx "|2\n")
+add_levelc_runtime_slice_test(levelc_slice40_parse_dynamic
+        rexx_src/levelc_slice40_parse_dynamic.rexx "a|b\n")
+foreach(variant IN ITEMS opt noopt)
+    set(arg_main_name "levelc_arg_frame_main_${variant}")
+    add_test(NAME ${arg_main_name}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_frame_main.rexx
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DNAME=${arg_main_name}
+            -DNOOPT=$<STREQUAL:${variant},noopt>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_frame_main.cmake)
+    set_tests_properties(${arg_main_name} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxvm;library;classlib;rxfnsc")
+endforeach()
+
 add_levelc_runtime_slice_test(levelc_slice5_stem_expose_target_shape
         rexx_src/levelc_slice5_stem_expose_target_shape.crexx
         "after\n")
@@ -5430,11 +7475,607 @@ add_levelc_runtime_slice_test(levelc_slice5_stem_expose
 
 add_levelc_runtime_slice_test(levelc_slice6_expressions_target_shape
         rexx_src/levelc_slice6_expressions_target_shape.crexx
-        "11\n5\n24\n4\n2\n2\n8\n-5\n6\nab c\n1\n1\n0\n1\n0\n1\n1\n0\n0\n1\n0\n1\n1\n1\n1\n3\n")
+        "11\n5\n24\n4\n2\n2\n8\n-5\n6\nab c\n1\n1\n0\n1\n0\n1\n1\n0\n1\n1\n2\n1\n3\n1\n1\n3\n")
 
 add_levelc_runtime_slice_test(levelc_slice6_expressions
         rexx_src/levelc_slice6_expressions.rexx
-        "11\n5\n24\n4\n2\n2\n8\n-5\n6\nab c\n1\n1\n0\n1\n0\n1\n1\n0\n0\n1\n0\n1\n1\n1\n1\n3\n")
+        "11\n5\n24\n4\n2\n2\n8\n-5\n6\nab c\n1\n1\n0\n1\n0\n1\n1\n0\n1\n1\n2\n1\n3\n1\n1\n3\n")
+
+add_levelc_runtime_slice_test(levelc_slice7_if_else_target_shape
+        rexx_src/levelc_slice7_if_else_target_shape.crexx
+        "yes\nno\n")
+add_levelc_runtime_slice_test(levelc_slice7_if_else
+        rexx_src/levelc_slice7_if_else.rexx
+        "yes\nno\n")
+add_levelc_runtime_slice_test(levelc_slice7_if_else_noopt
+        rexx_src/levelc_slice7_if_else.rexx
+        "yes\nno\n" -n)
+add_levelc_runtime_slice_test(levelc_slice7_if_nested
+        rexx_src/levelc_slice7_if_nested.rexx
+        "true\nfalse\nnested\nafter\nonce\n1\n1\n")
+add_levelc_runtime_slice_test(levelc_slice7_if_nested_noopt
+        rexx_src/levelc_slice7_if_nested.rexx
+        "true\nfalse\nnested\nafter\nonce\n1\n1\n" -n)
+add_levelc_runtime_slice_test(levelc_if_instruction
+        rexx_src/levelc_if_instruction.rexx
+        "red blue new\n1\n2\nselect-if\nlocal\nlabel\nouter\n")
+add_levelc_runtime_slice_test(levelc_if_instruction_noopt
+        rexx_src/levelc_if_instruction.rexx
+        "red blue new\n1\n2\nselect-if\nlocal\nlabel\nouter\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice8_do_block_target_shape
+        rexx_src/levelc_slice8_do_block_target_shape.crexx
+        "before\none\ntwo\nafter\n")
+add_levelc_runtime_slice_test(levelc_slice8_do_block
+        rexx_src/levelc_slice8_do_block.rexx
+        "before\none\ntwo\nafter\n")
+add_levelc_runtime_slice_test(levelc_slice8_do_block_noopt
+        rexx_src/levelc_slice8_do_block.rexx
+        "before\none\ntwo\nafter\n" -n)
+add_levelc_runtime_slice_test(levelc_slice8_do_nested
+        rexx_src/levelc_slice8_do_nested.rexx
+        "before\nnested\n2\n2\narm\n3\n")
+add_levelc_runtime_slice_test(levelc_slice8_do_nested_noopt
+        rexx_src/levelc_slice8_do_nested.rexx
+        "before\nnested\n2\n2\narm\n3\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice9_nop
+        rexx_src/levelc_slice9_nop.rexx
+        "before\nmiddle\nafter\n")
+add_levelc_runtime_slice_test(levelc_slice9_nop_noopt
+        rexx_src/levelc_slice9_nop.rexx
+        "before\nmiddle\nafter\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice10_scalar_drop
+        rexx_src/levelc_slice10_scalar_drop.rexx
+        "MISSING\nA\ntwo\nB C\nA\nA\nLOCAL\nSHARED\nSHARED\n")
+add_levelc_runtime_slice_test(levelc_slice10_scalar_drop_noopt
+        rexx_src/levelc_slice10_scalar_drop.rexx
+        "MISSING\nA\ntwo\nB C\nA\nA\nLOCAL\nSHARED\nSHARED\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice11_select
+        rexx_src/levelc_slice11_select.rexx
+        "first\n0\nsecond\nnested\n1\narm\nprocedure\n")
+add_levelc_runtime_slice_test(levelc_slice11_select_noopt
+        rexx_src/levelc_slice11_select.rexx
+        "first\n0\nsecond\nnested\n1\narm\nprocedure\n" -n)
+add_levelc_runtime_slice_test(levelc_select_instruction
+        rexx_src/levelc_select_instruction.rexx
+        "new 1\nempty\ninline\nred blue\n2\nnested\n2\nlabel\nlocal\nVALUE\n")
+add_levelc_runtime_slice_test(levelc_select_instruction_noopt
+        rexx_src/levelc_select_instruction.rexx
+        "new 1\nempty\ninline\nred blue\n2\nnested\n2\nlabel\nlocal\nVALUE\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice12_counted_do
+        rexx_src/levelc_slice12_counted_do.rexx
+        "before\nouter\ninner\ninner\nouter\ninner\ninner\nafter\nif\nif\n3\n")
+add_levelc_runtime_slice_test(levelc_slice12_counted_do_noopt
+        rexx_src/levelc_slice12_counted_do.rexx
+        "before\nouter\ninner\ninner\nouter\ninner\ninner\nafter\nif\nif\n3\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice13_loop_transfer
+        rexx_src/levelc_slice13_loop_transfer.rexx
+        "leave 1\nafter-leave 2\niterate 3\nafter-select-leave\nafter-select-iterate\nouter\nouter\n2\n")
+add_levelc_runtime_slice_test(levelc_slice13_loop_transfer_noopt
+        rexx_src/levelc_slice13_loop_transfer.rexx
+        "leave 1\nafter-leave 2\niterate 3\nafter-select-leave\nafter-select-iterate\nouter\nouter\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_leave_instruction
+        rexx_src/levelc_leave_instruction.rexx
+        "count 2\nforever\nwhile 1\nuntil 1\ninner 1 1\nouter-state 1 2\nsame-inner 1\nsame-final 1\ncompound STEM.A STEM.B\nlimit-body 1\nlimit-state 1\nlocal 1\n")
+add_levelc_runtime_slice_test(levelc_leave_instruction_noopt
+        rexx_src/levelc_leave_instruction.rexx
+        "count 2\nforever\nwhile 1\nuntil 1\ninner 1 1\nouter-state 1 2\nsame-inner 1\nsame-final 1\ncompound STEM.A STEM.B\nlimit-body 1\nlimit-state 1\nlocal 1\n" -n)
+set(LEVELC_ITERATE_EXPECTED
+        "counted 1\ncounted 3\ncounted 4\ncounted-state 4\nforever 1\nforever 3\nforever-state 4\nwhile 1\nwhile 3\nwhile-state 3\nuntil 1\nuntil 3\nuntil-state 3\ncontrolled 1\ncontrolled 5\ncontrolled-state 7\nfor 1\nfor 3\nfor-state 4\nuntil-step 3\nuntil-step-state 3\nwhile-step 1\nwhile-step 3\nwhile-step-state 4\nfor-until 2\nfor-until-state 2\nouter-visit 1\nouter-visit 2\nouter-visit 3\nouter-state 4 1\nsame-inner 2\nsame-outer 3\nsame-state 4\ncompound 2\ncompound 3\ncompound-state 4\nselect-done\nlocal 4\n")
+add_levelc_runtime_slice_test(levelc_iterate_instruction
+        rexx_src/levelc_iterate_instruction.rexx
+        "${LEVELC_ITERATE_EXPECTED}")
+add_levelc_runtime_slice_test(levelc_iterate_instruction_noopt
+        rexx_src/levelc_iterate_instruction.rexx
+        "${LEVELC_ITERATE_EXPECTED}" -n)
+add_levelc_runtime_slice_test(levelc_strictc_transfer_dead
+        rexx_src/levelc_strictc_transfer_dead.rexx
+        "body 1\nafter 2\n")
+add_levelc_runtime_slice_test(levelc_strictc_transfer_dead_noopt
+        rexx_src/levelc_strictc_transfer_dead.rexx
+        "body 1\nafter 2\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice14_forever
+        rexx_src/levelc_slice14_forever.rexx
+        "1\n3\ncount 4\nafter-simple\nafter-select\nouter\nouter\n3\n")
+add_levelc_runtime_slice_test(levelc_slice14_forever_noopt
+        rexx_src/levelc_slice14_forever.rexx
+        "1\n3\ncount 4\nafter-simple\nafter-select\nouter\nouter\n3\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice15_while
+        rexx_src/levelc_slice15_while.rexx
+        "zero\ncount 1\ncount 2\ncount 3\nbody 1\nbody 3\nafter 4\ninner 1\ninner 2\nouter\ninner 1\ninner 2\nouter\n2\n")
+add_levelc_runtime_slice_test(levelc_slice15_while_noopt
+        rexx_src/levelc_slice15_while.rexx
+        "zero\ncount 1\ncount 2\ncount 3\nbody 1\nbody 3\nafter 4\ninner 1\ninner 2\nouter\ninner 1\ninner 2\nouter\n2\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice16_until
+        rexx_src/levelc_slice16_until.rexx
+        "once 1\nafter-once\nafter-iterate 1\nbody 2\nafter 3\ninner 1\ninner 2\nouter\ninner 1\ninner 2\nouter\n2\n")
+add_levelc_runtime_slice_test(levelc_slice16_until_noopt
+        rexx_src/levelc_slice16_until.rexx
+        "once 1\nafter-once\nafter-iterate 1\nbody 2\nafter 3\ninner 1\ninner 2\nouter\ninner 1\ninner 2\nouter\n2\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice17_combined_do
+        rexx_src/levelc_slice17_combined_do.rexx
+        "while 1\nwhile 2\nwhile 3\nafter-while 3\nzero-while\nuntil 2\nuntil 3\nafter-until 3\nzero-until\nafter-iterate 1\nafter-leave\n2\n")
+add_levelc_runtime_slice_test(levelc_slice17_combined_do_noopt
+        rexx_src/levelc_slice17_combined_do.rexx
+        "while 1\nwhile 2\nwhile 3\nafter-while 3\nzero-while\nuntil 2\nuntil 3\nafter-until 3\nzero-until\nafter-iterate 1\nafter-leave\n2\n" -n)
+
+add_levelc_runtime_slice_test(levelc_slice19_logical_eager
+        rexx_src/levelc_slice19_logical_eager.rexx
+        "0\ncalls 1\n1\ncalls 2\n1\ncalls 3\n1\ncalls 4\n1\nflag 0\n1\nflag 0\n1\ncalls 6\n")
+add_levelc_runtime_slice_test(levelc_slice19_logical_eager_noopt
+        rexx_src/levelc_slice19_logical_eager.rexx
+        "0\ncalls 1\n1\ncalls 2\n1\ncalls 3\n1\ncalls 4\n1\nflag 0\n1\nflag 0\n1\ncalls 6\n" -n)
+add_levelc_runtime_slice_test(levelc_slice18_while_setup
+        rexx_src/levelc_slice18_while_setup.rexx
+        "and 1\nand 2\nand 3\nafter-and 3\ntick-loop 1\ntick-loop 2\ncalls 3\nsubstr 2\nafter-substr 2\ntail 2\nafter-tail 2\nbody 1\nbody 3\nafter-body 4\n2\n")
+add_levelc_runtime_slice_test(levelc_slice18_while_setup_noopt
+        rexx_src/levelc_slice18_while_setup.rexx
+        "and 1\nand 2\nand 3\nafter-and 3\ntick-loop 1\ntick-loop 2\ncalls 3\nsubstr 2\nafter-substr 2\ntail 2\nafter-tail 2\nbody 1\nbody 3\nafter-body 4\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice20_until_setup
+        rexx_src/levelc_slice20_until_setup.rexx
+        "once\nfirst-calls 1\ntick-body 2\ncalls 3\nsubstr 1\nsubstr 2\nafter-substr 2\ntail 1\ntail 2\nafter-tail 2\nbody 2\nafter-body 3\n2\n")
+add_levelc_runtime_slice_test(levelc_slice20_until_setup_noopt
+        rexx_src/levelc_slice20_until_setup.rexx
+        "once\nfirst-calls 1\ntick-body 2\ncalls 3\nsubstr 1\nsubstr 2\nafter-substr 2\ntail 1\ntail 2\nafter-tail 2\nbody 2\nafter-body 3\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice21_combined_setup
+        rexx_src/levelc_slice21_combined_setup.rexx
+        "zero-while-calls 0\nzero-until-calls 0\nwhile 1\nwhile 2\nafter-while 2 3\ncount-while 1\ncount-while 2\nafter-count-while 2 5\nuntil 2\nafter-until 2 7\ncount-until 1\ncount-until 2\nafter-count-until 2 9\nsubstr 1\nsubstr 2\nafter-substr 2\nbody 2\nafter-body 3 11\n2\n")
+add_levelc_runtime_slice_test(levelc_slice21_combined_setup_noopt
+        rexx_src/levelc_slice21_combined_setup.rexx
+        "zero-while-calls 0\nzero-until-calls 0\nwhile 1\nwhile 2\nafter-while 2 3\ncount-while 1\ncount-while 2\nafter-count-while 2 5\nuntil 2\nafter-until 2 7\ncount-until 1\ncount-until 2\nafter-count-until 2 9\nsubstr 1\nsubstr 2\nafter-substr 2\nbody 2\nafter-body 3 11\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice22_forever_condition
+        rexx_src/levelc_slice22_forever_condition.rexx
+        "while 1\nwhile 2\nafter-while 2 3\nafter-zero 4\nuntil 2\nafter-until 2 6\nonce\nafter-once 7\nsubstr 1\nsubstr 2\nafter-substr 2\nbody 2\nafter-body 3\n2\n")
+add_levelc_runtime_slice_test(levelc_slice22_forever_condition_noopt
+        rexx_src/levelc_slice22_forever_condition.rexx
+        "while 1\nwhile 2\nafter-while 2 3\nafter-zero 4\nuntil 2\nafter-until 2 6\nonce\nafter-once 7\nsubstr 1\nsubstr 2\nafter-substr 2\nbody 2\nafter-body 3\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice23_dynamic_count
+        rexx_src/levelc_slice23_dynamic_count.rexx
+        "scalar 1\nscalar 2\nscalar 3\nafter-scalar 3 0\nafter-zero\ndecimal 1\ndecimal 2\nexponent 1\nexponent 2\ncall 1\ncall 2\nafter-call 2 1\nlength 1\nlength 2\nlength 3\nsubstr-count 1\nsubstr-count 2\nbody 2\nafter-body 3\n2\n")
+add_levelc_runtime_slice_test(levelc_slice23_dynamic_count_noopt
+        rexx_src/levelc_slice23_dynamic_count.rexx
+        "scalar 1\nscalar 2\nscalar 3\nafter-scalar 3 0\nafter-zero\ndecimal 1\ndecimal 2\nexponent 1\nexponent 2\ncall 1\ncall 2\nafter-call 2 1\nlength 1\nlength 2\nlength 3\nsubstr-count 1\nsubstr-count 2\nbody 2\nafter-body 3\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice24_dynamic_combined
+        rexx_src/levelc_slice24_dynamic_combined.rexx
+        "after-zero 0\nwhile 1\nwhile 2\nafter-while 2 0 3\nlimited-while 1\nlimited-while 2\nafter-limited-while 2 5\nuntil 2\nafter-until 2 7\nlimited-until 1\nlimited-until 2\nafter-limited-until 2 9\nsubstr 1\nsubstr 2\nafter-substr 2\ncall 1\ncall 2\nafter-call 2 1 11\nbody 2\nafter-body 3 13\n2\n")
+add_levelc_runtime_slice_test(levelc_slice24_dynamic_combined_noopt
+        rexx_src/levelc_slice24_dynamic_combined.rexx
+        "after-zero 0\nwhile 1\nwhile 2\nafter-while 2 0 3\nlimited-while 1\nlimited-while 2\nafter-limited-while 2 5\nuntil 2\nafter-until 2 7\nlimited-until 1\nlimited-until 2\nafter-limited-until 2 9\nsubstr 1\nsubstr 2\nafter-substr 2\ncall 1\ncall 2\nafter-call 2 1 11\nbody 2\nafter-body 3 13\n2\n" -n)
+add_levelc_runtime_slice_test(levelc_slice25_controlled_to
+        rexx_src/levelc_slice25_controlled_to.rexx
+        "basic 1\nbasic 2\nbasic 3\nafter-basic 4\nafter-zero 3\nchanged 2\nchanged 3\nchanged 4\nafter-changed 5\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\nnested 1 2\nnested 2 2\nafter-nested 3 3\n3\n")
+add_levelc_runtime_slice_test(levelc_slice25_controlled_to_noopt
+        rexx_src/levelc_slice25_controlled_to.rexx
+        "basic 1\nbasic 2\nbasic 3\nafter-basic 4\nafter-zero 3\nchanged 2\nchanged 3\nchanged 4\nafter-changed 5\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\nnested 1 2\nnested 2 2\nafter-nested 3 3\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice26_controlled_by
+        rexx_src/levelc_slice26_controlled_by.rexx
+        "down 3\ndown 2\ndown 1\nafter-down 0\nup 1\nup 3\nafter-up 5\nchanged 3\nchanged 2\nchanged 1\nafter-changed 0\nzero 1\nafter-zero 1\nafter-bad-up 2\nafter-bad-down 1\nnested 2\nafter-nested 1\n")
+add_levelc_runtime_slice_test(levelc_slice26_controlled_by_noopt
+        rexx_src/levelc_slice26_controlled_by.rexx
+        "down 3\ndown 2\ndown 1\nafter-down 0\nup 1\nup 3\nafter-up 5\nchanged 3\nchanged 2\nchanged 1\nafter-changed 0\nzero 1\nafter-zero 1\nafter-bad-up 2\nafter-bad-down 1\nnested 2\nafter-nested 1\n" -n)
+add_levelc_runtime_slice_test(levelc_slice27_controlled_for
+        rexx_src/levelc_slice27_controlled_for.rexx
+        "simple 1\nsimple 2\nafter-simple 3\nstep 1\nstep 3\nafter-step 5\ndown 3\ndown 2\nafter-down 1\nafter-zero 1\nchanged 2\nchanged 3\nafter-changed 4\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\n3\n")
+add_levelc_runtime_slice_test(levelc_slice27_controlled_for_noopt
+        rexx_src/levelc_slice27_controlled_for.rexx
+        "simple 1\nsimple 2\nafter-simple 3\nstep 1\nstep 3\nafter-step 5\ndown 3\ndown 2\nafter-down 1\nafter-zero 1\nchanged 2\nchanged 3\nafter-changed 4\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice28_controlled_for_only
+        rexx_src/levelc_slice28_controlled_for_only.rexx
+        "plain 1\nplain 2\nafter-plain 3\ndown 3\ndown 2\nafter-down 1\nup 1\nup 3\nafter-up 5\nafter-zero 1\nchanged 2\nchanged 3\nafter-changed 4\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\n3\n")
+add_levelc_runtime_slice_test(levelc_slice28_controlled_for_only_noopt
+        rexx_src/levelc_slice28_controlled_for_only.rexx
+        "plain 1\nplain 2\nafter-plain 3\ndown 3\ndown 2\nafter-down 1\nup 1\nup 3\nafter-up 5\nafter-zero 1\nchanged 2\nchanged 3\nafter-changed 4\niter 1\niter 3\nafter-iter 4\nleft 1\nafter-left 2\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice29_named_transfer
+        rexx_src/levelc_slice29_named_transfer.rexx
+        "outer-iter 1 1\nouter-iter 2 1\nouter-iter 3 1\nafter-outer-iter 4 2\nouter-leave 1 1\nafter-outer-leave 1 2\ninner-iter 1 2\ninner-iter 1 3\ninner-iter 2 2\ninner-iter 2 3\nafter-inner-iter 3 4\nafter-select 2\n3\n")
+add_levelc_runtime_slice_test(levelc_slice29_named_transfer_noopt
+        rexx_src/levelc_slice29_named_transfer.rexx
+        "outer-iter 1 1\nouter-iter 2 1\nouter-iter 3 1\nafter-outer-iter 4 2\nouter-leave 1 1\nafter-outer-leave 1 2\ninner-iter 1 2\ninner-iter 1 3\ninner-iter 2 2\ninner-iter 2 3\nafter-inner-iter 3 4\nafter-select 2\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice30_controlled_while
+        rexx_src/levelc_slice30_controlled_while.rexx
+        "to 1 1\nto 2 2\nafter-to 3 2\nafter-zero-to 3 0\nafter-zero-for 1 0\nfor 1 1\nfor 3 2\nfor 5 3\nafter-for 7 3\ndown 3 1\ndown 1 3\nafter-down 0 3\nleft 1 1\nafter-left 2 2\nboth 1 1\nboth 2 2\nafter-both 3 2\nlocal 1 0\nlocal 2 1\n3\n")
+add_levelc_runtime_slice_test(levelc_slice30_controlled_while_noopt
+        rexx_src/levelc_slice30_controlled_while.rexx
+        "to 1 1\nto 2 2\nafter-to 3 2\nafter-zero-to 3 0\nafter-zero-for 1 0\nfor 1 1\nfor 3 2\nfor 5 3\nafter-for 7 3\ndown 3 1\ndown 1 3\nafter-down 0 3\nleft 1 1\nafter-left 2 2\nboth 1 1\nboth 2 2\nafter-both 3 2\nlocal 1 0\nlocal 2 1\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice31_controlled_until
+        rexx_src/levelc_slice31_controlled_until.rexx
+        "to 1 0\nto 2 1\nafter-to 2 2\nafter-zero-to 3 0\nafter-zero-for 1 0\nfor 1 0\nfor 3 1\nafter-for 3 2\ncounted 1 0\ncounted 2 1\nafter-counted 3 2\ndown 2 1\nafter-down 2 2\nafter-left 1 0\nboth 1 0\nboth 2 1\nafter-both 2 2\nlocal 1 0\n1\n")
+add_levelc_runtime_slice_test(levelc_slice31_controlled_until_noopt
+        rexx_src/levelc_slice31_controlled_until.rexx
+        "to 1 0\nto 2 1\nafter-to 2 2\nafter-zero-to 3 0\nafter-zero-for 1 0\nfor 1 0\nfor 3 1\nafter-for 3 2\ncounted 1 0\ncounted 2 1\nafter-counted 3 2\ndown 2 1\nafter-down 2 2\nafter-left 1 0\nboth 1 0\nboth 2 1\nafter-both 2 2\nlocal 1 0\n1\n" -n)
+add_levelc_runtime_slice_test(levelc_slice32_unbounded_control
+        rexx_src/levelc_slice32_unbounded_control.rexx
+        "plain 1\nplain 2\nafter-plain 3\nnext 3\nnext 5\nafter-next 7\ndown 3\ndown 2\ndown 1\nafter-down 0\nchanged 3\nchanged 4\nafter-changed 5\nwhile 1 1\nwhile 2 2\nafter-while 3 3\nuntil 1 0\nuntil 2 1\nafter-until 2 2\n2\n")
+add_levelc_runtime_slice_test(levelc_slice32_unbounded_control_noopt
+        rexx_src/levelc_slice32_unbounded_control.rexx
+        "plain 1\nplain 2\nafter-plain 3\nnext 3\nnext 5\nafter-next 7\ndown 3\ndown 2\ndown 1\nafter-down 0\nchanged 3\nchanged 4\nafter-changed 5\nwhile 1 1\nwhile 2 2\nafter-while 3 3\nuntil 1 0\nuntil 2 1\nafter-until 2 2\n2\n" -n)
+# LC-UNICODE normal sweep: the old 60 s limit expired under parallel host load;
+# unchanged isolated replay took 3.33 s. Protect against hangs, not host speed.
+set_tests_properties(levelc_slice32_unbounded_control
+        levelc_slice32_unbounded_control_noopt PROPERTIES RUN_SERIAL TRUE)
+add_levelc_runtime_slice_test(levelc_slice33_dynamic_to
+        rexx_src/levelc_slice33_dynamic_to.rexx
+        "fixed 1 3\nfixed 2 1\nfixed 3 1\nafter-fixed 4 1\nendpoint 10\nafter-zero 2 1\ndown 3 1\ndown 2 9\ndown 1 9\nafter-down 0 9\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\n")
+add_levelc_runtime_slice_test(levelc_slice33_dynamic_to_noopt
+        rexx_src/levelc_slice33_dynamic_to.rexx
+        "fixed 1 3\nfixed 2 1\nfixed 3 1\nafter-fixed 4 1\nendpoint 10\nafter-zero 2 1\ndown 3 1\ndown 2 9\ndown 1 9\nafter-down 0 9\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\n" -n)
+add_levelc_runtime_slice_test(levelc_slice34_dynamic_by
+        rexx_src/levelc_slice34_dynamic_by.rexx
+        "to 10 1\nby 10 2\nfirst-after 1 2\nby 10 1\nto 10 2\nsecond-after 1 2\nup 1 2\nup 3 1\nup 5 1\nafter-up 7 1\ndown 3 -1\ndown 2 1\ndown 1 1\nafter-down 0 1\nzero 1\nafter-zero 1\nno-to 1\nno-to 3\nno-to 5\nafter-no-to 7\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 3\n5\n")
+add_levelc_runtime_slice_test(levelc_slice34_dynamic_by_noopt
+        rexx_src/levelc_slice34_dynamic_by.rexx
+        "to 10 1\nby 10 2\nfirst-after 1 2\nby 10 1\nto 10 2\nsecond-after 1 2\nup 1 2\nup 3 1\nup 5 1\nafter-up 7 1\ndown 3 -1\ndown 2 1\ndown 1 1\nafter-down 0 1\nzero 1\nafter-zero 1\nno-to 1\nno-to 3\nno-to 5\nafter-no-to 7\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 3\n5\n" -n)
+add_levelc_runtime_slice_test(levelc_call_window_loop_carried
+        rexx_src/levelc_call_window_loop_carried.rexx
+        "first-after 1\nall 1\nall 2\nafter-all 3\n")
+add_levelc_runtime_slice_test(levelc_call_window_loop_carried_noopt
+        rexx_src/levelc_call_window_loop_carried.rexx
+        "first-after 1\nall 1\nall 2\nafter-all 3\n" -n)
+add_levelc_runtime_slice_test(levelc_slice35_dynamic_for
+        rexx_src/levelc_slice35_dynamic_for.rexx
+        "for 10 1\nto 10 2\nby 10 3\nfirst-after 1 3\nby 10 1\nto 10 2\nfor 10 3\nsecond-after 1 3\nby 10 1\nto 10 2\nfor-two 10 3\nall 1 3\nall 2 3\nafter-all 3 3\ncounted 1 3\ncounted 2 1\ncounted 3 1\nafter-counted 4 1\ndecimal 1\ndecimal 2\nafter-decimal 3\nuntil 1\nuntil 2\nafter-until 2 9\nafter-zero 1 1 0\nafter-zero-end 1 1 0\nafter-outer 3\nlocal 1\nlocal 2\n3\n")
+add_levelc_runtime_slice_test(levelc_slice35_dynamic_for_noopt
+        rexx_src/levelc_slice35_dynamic_for.rexx
+        "for 10 1\nto 10 2\nby 10 3\nfirst-after 1 3\nby 10 1\nto 10 2\nfor 10 3\nsecond-after 1 3\nby 10 1\nto 10 2\nfor-two 10 3\nall 1 3\nall 2 3\nafter-all 3 3\ncounted 1 3\ncounted 2 1\ncounted 3 1\nafter-counted 4 1\ndecimal 1\ndecimal 2\nafter-decimal 3\nuntil 1\nuntil 2\nafter-until 2 9\nafter-zero 1 1 0\nafter-zero-end 1 1 0\nafter-outer 3\nlocal 1\nlocal 2\n3\n" -n)
+# The same sweep's unchanged isolated replay took 3.62 s (old limit: 60 s).
+set_tests_properties(levelc_slice35_dynamic_for
+        levelc_slice35_dynamic_for_noopt PROPERTIES RUN_SERIAL TRUE)
+add_levelc_runtime_slice_test(levelc_slice36_dynamic_start
+        rexx_src/levelc_slice36_dynamic_start.rexx
+        "start 10 1\nto 10 2\nby 10 3\nfor 10 4\nafter-zero 1 4\nchanged 2 2\nchanged 3 9\nafter-changed 4 9\nfractional -1.0\nfractional 0\nfractional 1\nafter-fractional 2 bad\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 2\n3\n")
+add_levelc_runtime_slice_test(levelc_slice36_dynamic_start_noopt
+        rexx_src/levelc_slice36_dynamic_start.rexx
+        "start 10 1\nto 10 2\nby 10 3\nfor 10 4\nafter-zero 1 4\nchanged 2 2\nchanged 3 9\nafter-changed 4 9\nfractional -1.0\nfractional 0\nfractional 1\nafter-fractional 2 bad\nwhile 1\nwhile 2\nafter-while 3\nuntil 1\nuntil 2\nafter-until 2\nafter-outer 4\nlocal 1\nlocal 2\n3\n" -n)
+add_levelc_runtime_slice_test(levelc_do_compound_whole
+        rexx_src/levelc_do_compound_whole.rexx
+        "body=1\nafter=1|11\nmulti=1\nmulti-after=1|8\nheader-before 90 80 a\nheader-body 90 1 b\nheader-body 90 2 b\nheader-after 90 3 b\n")
+add_levelc_runtime_slice_test(levelc_do_compound_whole_noopt
+        rexx_src/levelc_do_compound_whole.rexx
+        "body=1\nafter=1|11\nmulti=1\nmulti-after=1|8\nheader-before 90 80 a\nheader-body 90 1 b\nheader-body 90 2 b\nheader-after 90 3 b\n" -n)
+add_levelc_runtime_slice_test(levelc_do_large_count
+        rexx_src/levelc_do_large_count.rexx
+        "dynamic\nliteral\nfor 1\nexponent 1\nafter 1 1\n")
+add_levelc_runtime_slice_test(levelc_do_large_count_noopt
+        rexx_src/levelc_do_large_count.rexx
+        "dynamic\nliteral\nfor 1\nexponent 1\nafter 1 1\n" -n)
+add_levelc_runtime_slice_test(levelc_do_numeric_scale
+        rexx_src/levelc_do_numeric_scale.rexx
+        "scale 1.00\nscale 2.00\nafter-scale 3.00\nleading 1\nleading 2\nplus 1\nplus 2\nexponent 10\nexponent 11\nadjusted 12.0\nadjusted 13.0\nfraction 0.500\nfraction 1.000\nfraction 1.500\nnegative -1.0\nnegative 0\nnegative 1\n")
+add_levelc_runtime_slice_test(levelc_do_numeric_scale_noopt
+        rexx_src/levelc_do_numeric_scale.rexx
+        "scale 1.00\nscale 2.00\nafter-scale 3.00\nleading 1\nleading 2\nplus 1\nplus 2\nexponent 10\nexponent 11\nadjusted 12.0\nadjusted 13.0\nfraction 0.500\nfraction 1.000\nfraction 1.500\nnegative -1.0\nnegative 0\nnegative 1\n" -n)
+add_levelc_runtime_slice_test(levelc_do_modifier_order
+        rexx_src/levelc_do_modifier_order.rexx
+        "TBF 1 STBF\nafter-TBF 2 STBF\nTFB 1 STFB\nafter-TFB 2 STFB\nBTF 1 SBTF\nafter-BTF 2 SBTF\nBFT 1 SBFT\nafter-BFT 2 SBFT\nFTB 1 SFTB\nafter-FTB 2 SFTB\nFBT 1 SFBT\nafter-FBT 2 SFBT\n")
+add_levelc_runtime_slice_test(levelc_do_modifier_order_noopt
+        rexx_src/levelc_do_modifier_order.rexx
+        "TBF 1 STBF\nafter-TBF 2 STBF\nTFB 1 STFB\nafter-TFB 2 STFB\nBTF 1 SBTF\nafter-BTF 2 SBTF\nBFT 1 SBFT\nafter-BFT 2 SBFT\nFTB 1 SFTB\nafter-FTB 2 SFTB\nFBT 1 SFBT\nafter-FBT 2 SFBT\n" -n)
+add_levelc_runtime_slice_test(levelc_slice37_empty_string
+        rexx_src/levelc_slice37_empty_string.rexx
+        "\n\nlength 0 0\njoined leftright\ncall 0\ncompare 1\n")
+add_levelc_runtime_slice_test(levelc_slice37_empty_string_noopt
+        rexx_src/levelc_slice37_empty_string.rexx
+        "\n\nlength 0 0\njoined leftright\ncall 0\ncompare 1\n" -n)
+add_levelc_runtime_slice_test(levelc_slice38_adjacent_call
+        rexx_src/levelc_slice38_adjacent_call.rexx
+        "literal 3\nx 2\nnested 2\nempty 0\nlocal ZZ\nspaced LENGTH abc\n")
+add_levelc_runtime_slice_test(levelc_slice38_adjacent_call_noopt
+        rexx_src/levelc_slice38_adjacent_call.rexx
+        "literal 3\nx 2\nnested 2\nempty 0\nlocal ZZ\nspaced LENGTH abc\n" -n)
+add_levelc_runtime_slice_test(levelc_slice39_arg_upper
+        rexx_src/levelc_slice39_arg_upper.rexx
+        "inside ABC DEF aBc\nresult ABC/DEF\nafter aBc dEf\ninside A B C D aBc\nspaces A B/C D\nempty 0\n")
+add_levelc_runtime_slice_test(levelc_slice39_arg_upper_noopt
+        rexx_src/levelc_slice39_arg_upper.rexx
+        "inside ABC DEF aBc\nresult ABC/DEF\nafter aBc dEf\ninside A B C D aBc\nspaces A B/C D\nempty 0\n" -n)
+add_levelc_runtime_slice_test(levelc_slice40_parse_single
+        rexx_src/levelc_slice40_parse_single.rexx
+        "plain aBc dEf aBc dEf\nupper ABC DEF aBc dEf\nvalue aBc dEf! aBc dEf\nonce new 1\nself MIX ED\nsame MIX ED\nnested ABC DEF\nlocal MIX/mIx\n")
+add_levelc_runtime_slice_test(levelc_slice40_parse_single_noopt
+        rexx_src/levelc_slice40_parse_single.rexx
+        "plain aBc dEf aBc dEf\nupper ABC DEF aBc dEf\nvalue aBc dEf! aBc dEf\nonce new 1\nself MIX ED\nsame MIX ED\nnested ABC DEF\nlocal MIX/mIx\n" -n)
+add_levelc_runtime_slice_test(levelc_slice40_parse_upper_import
+        rexx_src/levelc_slice40_parse_upper_import.rexx
+        "MIX\n")
+add_levelc_runtime_slice_test(levelc_slice41_parse_three
+        rexx_src/levelc_slice41_parse_three.rexx
+        "a|b|  c  |  a  b   c  \na||\n  c  |\nleft|right|tail here\nx|y|z  q|1\nA|B|  C |\nlocal a|b|  c \n")
+add_levelc_runtime_slice_test(levelc_slice41_parse_three_noopt
+        rexx_src/levelc_slice41_parse_three.rexx
+        "a|b|  c  |  a  b   c  \na||\n  c  |\nleft|right|tail here\nx|y|z  q|1\nA|B|  C |\nlocal a|b|  c \n" -n)
+add_levelc_runtime_slice_test(levelc_slice46_parse_two
+        rexx_src/levelc_slice46_parse_two.rexx
+        "a| b   c  |  a  b   c  \na|\n b   c  |\nleft|right tail here\nx|y z  q|1\nA|  B   C |\nlocal a| b   c \n")
+add_levelc_runtime_slice_test(levelc_slice46_parse_two_noopt
+        rexx_src/levelc_slice46_parse_two.rexx
+        "a| b   c  |  a  b   c  \na|\n b   c  |\nleft|right tail here\nx|y z  q|1\nA|  B   C |\nlocal a| b   c \n" -n)
+add_levelc_runtime_slice_test(levelc_slice47_parse_dot
+        rexx_src/levelc_slice47_parse_dot.rexx
+        "a|b|c|  a  b   c d e  \na|b|\nz|\nleft|right|third\nm|n|o|1\nA|B|C|\nlocal a|b|c\n")
+add_levelc_runtime_slice_test(levelc_slice47_parse_dot_noopt
+        rexx_src/levelc_slice47_parse_dot.rexx
+        "a|b|c|  a  b   c d e  \na|b|\nz|\nleft|right|third\nm|n|o|1\nA|B|C|\nlocal a|b|c\n" -n)
+add_levelc_runtime_slice_test(levelc_slice48_parse_placeholders
+        rexx_src/levelc_slice48_parse_placeholders.rexx
+        "final2=a|  a  b   c d  |\ninitial2= b   c d  |\nmiddle3=a|  c d  |\ninitial3=b|  c d  |\ndouble3=  c d  |\nfinal3=a|b|\ndoublefinal3=a|\nshort=||\nalias=left|tail more|\nrepeat=z q|\nvalue=n|o p|1\nupper=B|  C D |\nlocal=a|  c d |\n")
+add_levelc_runtime_slice_test(levelc_slice48_parse_placeholders_noopt
+        rexx_src/levelc_slice48_parse_placeholders.rexx
+        "final2=a|  a  b   c d  |\ninitial2= b   c d  |\nmiddle3=a|  c d  |\ninitial3=b|  c d  |\ndouble3=  c d  |\nfinal3=a|b|\ndoublefinal3=a|\nshort=||\nalias=left|tail more|\nrepeat=z q|\nvalue=n|o p|1\nupper=B|  C D |\nlocal=a|  c d |\n" -n)
+add_levelc_runtime_slice_test(levelc_slice49_parse_all_dots
+        rexx_src/levelc_slice49_parse_all_dots.rexx
+        "one=  a  b c |0\ntwo=  a  b c |0\nthree=  a  b c |0\nvalue1=1\nvalue2=2\nvalue3=3\nlocal=done|4\n")
+add_levelc_runtime_slice_test(levelc_slice49_parse_all_dots_noopt
+        rexx_src/levelc_slice49_parse_all_dots.rexx
+        "one=  a  b c |0\ntwo=  a  b c |0\nthree=  a  b c |0\nvalue1=1\nvalue2=2\nvalue3=3\nlocal=done|4\n" -n)
+add_levelc_runtime_slice_test(levelc_slice50_parse_four
+        rexx_src/levelc_slice50_parse_four.rexx
+        "four=a|b|c| d e  |\ninternal=a|c| d e  |\nmultiple=b| d e  |\nfinal= d e  |\nfinaldrop=a|c|\nalldrop=  a  b   c  d e  |\nshort=a|b|c||\nalias=left|right|third|tail more|\nrepeat=z q|\nvalue=m|n|o|p q|1\nupper=A|C|D E |\nlocal=a|b|c|d e |\n")
+add_levelc_runtime_slice_test(levelc_slice50_parse_four_noopt
+        rexx_src/levelc_slice50_parse_four.rexx
+        "four=a|b|c| d e  |\ninternal=a|c| d e  |\nmultiple=b| d e  |\nfinal= d e  |\nfinaldrop=a|c|\nalldrop=  a  b   c  d e  |\nshort=a|b|c||\nalias=left|right|third|tail more|\nrepeat=z q|\nvalue=m|n|o|p q|1\nupper=A|C|D E |\nlocal=a|b|c|d e |\n" -n)
+add_levelc_runtime_slice_test(levelc_slice51_parse_generic
+        rexx_src/levelc_slice51_parse_generic.rexx
+        "five=a|b|c|d|e  |\ndots=b|d|\nalldots=  a  b   c  d e  |\nshort=a|b|||||||\nalias=left|one|two|three|four|five six|\nrepeat=r|\nvalue=m|n|o|p|q|r s|1\nupper=A|C|E|F G |\nlocal=a|b|c|d|e|f |\n")
+add_levelc_runtime_slice_test(levelc_slice51_parse_generic_noopt
+        rexx_src/levelc_slice51_parse_generic.rexx
+        "five=a|b|c|d|e  |\ndots=b|d|\nalldots=  a  b   c  d e  |\nshort=a|b|||||||\nalias=left|one|two|three|four|five six|\nrepeat=r|\nvalue=m|n|o|p|q|r s|1\nupper=A|C|E|F G |\nlocal=a|b|c|d|e|f |\n" -n)
+add_levelc_runtime_slice_test(levelc_slice52_parse_static
+        rexx_src/levelc_slice52_parse_static.rexx
+        "patterns=ab|cd|ef|\ndots=cd|ab,cd,ef|\nalldots=ab,cd,ef|\nedges=||end||\nmissing=ab,cd,ef||\nalias=ab|cd,ef|\nlong=w|x|y|z|q|r|\nabsolute=ab|cdef|\nrelative=abc|de|f|\nbackward=cd|ef|def|\nzero=abcdef|abcdef|\nfar=abcdef||\nspelling=ab|c|cdef|\nhex=a|b|\nbinary=a|b|\nquote=|,c|\ndoublequote=|,c|\nutf8=a|bc|\nleading=cd,ef|\ntrailing=ab|\nadjacent=ab|ef|\nstartabs=,cd,ef|\nadjpos=ab|d,ef|\nstartrel=ab,cd,ef|\nonce=m|n|1|\nupper=AB|CD|\nlocal=left|right|\n")
+add_levelc_runtime_slice_test(levelc_slice52_parse_static_noopt
+        rexx_src/levelc_slice52_parse_static.rexx
+        "patterns=ab|cd|ef|\ndots=cd|ab,cd,ef|\nalldots=ab,cd,ef|\nedges=||end||\nmissing=ab,cd,ef||\nalias=ab|cd,ef|\nlong=w|x|y|z|q|r|\nabsolute=ab|cdef|\nrelative=abc|de|f|\nbackward=cd|ef|def|\nzero=abcdef|abcdef|\nfar=abcdef||\nspelling=ab|c|cdef|\nhex=a|b|\nbinary=a|b|\nquote=|,c|\ndoublequote=|,c|\nutf8=a|bc|\nleading=cd,ef|\ntrailing=ab|\nadjacent=ab|ef|\nstartabs=,cd,ef|\nadjpos=ab|d,ef|\nstartrel=ab,cd,ef|\nonce=m|n|1|\nupper=AB|CD|\nlocal=left|right|\n" -n)
+add_levelc_runtime_slice_test(levelc_slice53_drop_direct
+        rexx_src/levelc_slice53_drop_direct.rexx
+        "before=one|two|lower|\ntail=ITEMS.A|two|\nderived=ITEMS.b|two|\nrestore=again|\norder=NAME|ITEMS.NAME|again|\nstem=ITEMS.A|ITEMS.B|ITEMS.b|\nnumeric=ITEMS.1|\nlocal=ITEMS.A/inside|ITEMS.A|\nif=ITEMS.B|\ndo=ITEMS.B|\n")
+add_levelc_runtime_slice_test(levelc_slice53_drop_direct_noopt
+        rexx_src/levelc_slice53_drop_direct.rexx
+        "before=one|two|lower|\ntail=ITEMS.A|two|\nderived=ITEMS.b|two|\nrestore=again|\norder=NAME|ITEMS.NAME|again|\nstem=ITEMS.A|ITEMS.B|ITEMS.b|\nnumeric=ITEMS.1|\nlocal=ITEMS.A/inside|ITEMS.A|\nif=ITEMS.B|\ndo=ITEMS.B|\n" -n)
+add_levelc_runtime_slice_test(levelc_slice54_drop_indirect
+        rexx_src/levelc_slice54_drop_indirect.rexx
+        "pair=A|B|a b|\ninvalid=A|B|\ncompound=ITEMS.b|ITEMS.B|\norder=KEY|ITEMS.KEY|\nretained=lower2|upper2|\nstem=ITEMS.b|ITEMS.B|\nouter=NAMES|held|\nreference=A|\nlocal=ITEMS.B|ITEMS.B|\nif=A|\ndo=A|\nunicode=A|B|\n")
+add_levelc_runtime_slice_test(levelc_slice54_drop_indirect_noopt
+        rexx_src/levelc_slice54_drop_indirect.rexx
+        "pair=A|B|a b|\ninvalid=A|B|\ncompound=ITEMS.b|ITEMS.B|\norder=KEY|ITEMS.KEY|\nretained=lower2|upper2|\nstem=ITEMS.b|ITEMS.B|\nouter=NAMES|held|\nreference=A|\nlocal=ITEMS.B|ITEMS.B|\nif=A|\ndo=A|\nunicode=A|B|\n" -n)
+add_levelc_runtime_slice_test(levelc_drop_instruction
+        rexx_src/levelc_drop_instruction.rexx
+        "list=A|B|C|D|E|\nbefore=first\ndirect=ITEMS.part.Tail.last\nindirect=ITEMS.part.Tail.last\norder=third|ITEMS.X.Tail.last\nlocal=ITEMS.part.Tail.last|ITEMS.part.Tail.last\nstem=ITEMS.part.Tail.last\n")
+add_levelc_runtime_slice_test(levelc_drop_instruction_noopt
+        rexx_src/levelc_drop_instruction.rexx
+        "list=A|B|C|D|E|\nbefore=first\ndirect=ITEMS.part.Tail.last\nindirect=ITEMS.part.Tail.last\norder=third|ITEMS.X.Tail.last\nlocal=ITEMS.part.Tail.last|ITEMS.part.Tail.last\nstem=ITEMS.part.Tail.last\n" -n)
+add_levelc_runtime_slice_test(levelc_assignment_instruction
+        rexx_src/levelc_assignment_instruction.rexx
+        "scalar=second\nkeyword=keyword\nbytes=3\ncompound=first\nreset=default\ncaptured=default|captured\nchanged=new\nnested=do\nexposed=local\nstem=again\nempty-scalar=0\nempty-compound=0\nempty-stem=0|0\nempty-nested=0\nempty-local=0\nunicode-scalar=410042\nunicode-tail=漢🙂\nnul-tail=🌍\nunicode-order=漢|old-value\nunicode-local=🙂\nunicode-exposed=🙂\n")
+add_levelc_runtime_slice_test(levelc_assignment_instruction_noopt
+        rexx_src/levelc_assignment_instruction.rexx
+        "scalar=second\nkeyword=keyword\nbytes=3\ncompound=first\nreset=default\ncaptured=default|captured\nchanged=new\nnested=do\nexposed=local\nstem=again\nempty-scalar=0\nempty-compound=0\nempty-stem=0|0\nempty-nested=0\nempty-local=0\nunicode-scalar=410042\nunicode-tail=漢🙂\nnul-tail=🌍\nunicode-order=漢|old-value\nunicode-local=🙂\nunicode-exposed=🙂\n" -n)
+add_levelc_runtime_slice_test(levelc_say_instruction
+        rexx_src/levelc_say_instruction.rexx
+        "a\n\n\nb\n\n\ncall=ok\n\ninside=1\nexpr=1\ncount=1\ninside=2\nexpr=2\ncount=2\nz\n")
+add_levelc_runtime_slice_test(levelc_say_instruction_noopt
+        rexx_src/levelc_say_instruction.rexx
+        "a\n\n\nb\n\n\ncall=ok\n\ninside=1\nexpr=1\ncount=1\ninside=2\nexpr=2\ncount=2\nz\n" -n)
+add_levelc_runtime_slice_test(levelc_say_pool_reads
+        rexx_src/levelc_say_pool_reads.rexx
+        "missing=BAG.MiX.b\nsingle=single\nbound=multi\nstem=BAG.\nproc=multi\nlocal=BAG.\ncall=MULTI\ndropped-stem=BAG.\ndropped-compound=BAG.MiX.b\n")
+add_levelc_runtime_slice_test(levelc_say_pool_reads_noopt
+        rexx_src/levelc_say_pool_reads.rexx
+        "missing=BAG.MiX.b\nsingle=single\nbound=multi\nstem=BAG.\nproc=multi\nlocal=BAG.\ncall=MULTI\ndropped-stem=BAG.\ndropped-compound=BAG.MiX.b\n" -n)
+add_levelc_runtime_slice_test(levelc_slice42_abuttal
+        rexx_src/levelc_slice42_abuttal.rexx
+        "literal [a]\nsymbol a!\ngroup-left ab\ncall-left 3x\ncall-right x1\nspaced [ a ]\ncomment [a]\ncomment-spaced [ a ]\nexplicit [a]\nparse [a]\nparse-spaced [ a ]\n")
+add_levelc_runtime_slice_test(levelc_slice42_abuttal_noopt
+        rexx_src/levelc_slice42_abuttal.rexx
+        "literal [a]\nsymbol a!\ngroup-left ab\ncall-left 3x\ncall-right x1\nspaced [ a ]\ncomment [a]\ncomment-spaced [ a ]\nexplicit [a]\nparse [a]\nparse-spaced [ a ]\n" -n)
+add_levelc_runtime_slice_test(levelc_slice43_decimal_fraction
+        rexx_src/levelc_slice43_decimal_fraction.rexx
+        "literal 1.5 1. .5\nvalue 1.5\narithmetic 3.5 1.5\nparse 1.5\nabutted [1.5]\n")
+add_levelc_runtime_slice_test(levelc_slice43_decimal_fraction_noopt
+        rexx_src/levelc_slice43_decimal_fraction.rexx
+        "literal 1.5 1. .5\nvalue 1.5\narithmetic 3.5 1.5\nparse 1.5\nabutted [1.5]\n" -n)
+add_levelc_runtime_slice_test(levelc_slice44_exponent
+        rexx_src/levelc_slice44_exponent.rexx
+        "literal 1E2 1E+2 1E-2 1.5E2 1.E2 .5E+1\nmath 101 1.01\nparse 1E2\nabutted [1E2]\nwhole 1\n")
+add_levelc_runtime_slice_test(levelc_slice44_exponent_noopt
+        rexx_src/levelc_slice44_exponent.rexx
+        "literal 1E2 1E+2 1E-2 1.5E2 1.E2 .5E+1\nmath 101 1.01\nparse 1E2\nabutted [1E2]\nwhole 1\n" -n)
+add_levelc_runtime_slice_test(levelc_slice45_constant_symbols
+        rexx_src/levelc_slice45_constant_symbols.rexx
+        "literal 1X 1E 1.2.3 1A.B 123ABC 1E2X\npool 1X 1E\nabutted [1X]\nparse 1A.B\n")
+add_levelc_runtime_slice_test(levelc_slice45_constant_symbols_noopt
+        rexx_src/levelc_slice45_constant_symbols.rexx
+        "literal 1X 1E 1.2.3 1A.B 123ABC 1E2X\npool 1X 1E\nabutted [1X]\nparse 1A.B\n" -n)
+
+function(add_levelc_invalid_runtime_test NAME SOURCE_FILE EXPECTED_DIAGNOSTIC)
+    set(noopt OFF)
+    set(expected_order "${ARGN}")
+    if("${ARGN}" STREQUAL "-n")
+        set(noopt ON)
+        set(expected_order "")
+    endif()
+    add_test(NAME ${NAME}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
+            -DNAME=${NAME}
+            -DEXPECTED_DIAGNOSTIC=${EXPECTED_DIAGNOSTIC}
+            -DEXPECTED_OUTPUT_ORDER=${expected_order}
+            -DNOOPT=${noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_invalid_runtime.cmake)
+    set_tests_properties(${NAME} PROPERTIES LABELS "compiler;levelc")
+endfunction()
+
+add_levelc_invalid_runtime_test(levelc_frame_main_procedure_17_1
+        rexx_src/levelc_slice2_procedure_expose_unsupported.rexx RXC-LC-17.1 "3")
+add_levelc_invalid_runtime_test(levelc_frame_main_procedure_17_1_noopt
+        rexx_src/levelc_slice2_procedure_expose_unsupported.rexx RXC-LC-17.1 -n)
+add_levelc_invalid_runtime_test(levelc_frame_second_procedure_17_1
+        rexx_src/levelc_frame_second_procedure_17_1.rexx RXC-LC-17.1 "one")
+add_levelc_invalid_runtime_test(levelc_frame_second_procedure_17_1_noopt
+        rexx_src/levelc_frame_second_procedure_17_1.rexx RXC-LC-17.1 -n)
+add_levelc_invalid_runtime_test(levelc_frame_called_late_procedure_17_1
+        rexx_src/levelc_frame_called_late_procedure_17_1.rexx RXC-LC-17.1 "before")
+add_levelc_invalid_runtime_test(levelc_frame_called_late_procedure_17_1_noopt
+        rexx_src/levelc_frame_called_late_procedure_17_1.rexx RXC-LC-17.1 -n)
+add_levelc_invalid_runtime_test(levelc_function_bare_return_45_1
+        rexx_src/levelc_function_bare_return_45_1.rexx RXC-LC-45.1 "before")
+add_levelc_invalid_runtime_test(levelc_function_bare_return_45_1_noopt
+        rexx_src/levelc_function_bare_return_45_1.rexx RXC-LC-45.1 -n)
+set_tests_properties(levelc_function_bare_return_45_1
+        levelc_function_bare_return_45_1_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_function_bare_return_45_1.rexx:7:")
+add_levelc_invalid_runtime_test(levelc_function_falloff_44_1
+        rexx_src/levelc_function_falloff_44_1.rexx RXC-LC-44.1 "before\ninside=ARG")
+add_levelc_invalid_runtime_test(levelc_function_falloff_44_1_noopt
+        rexx_src/levelc_function_falloff_44_1.rexx RXC-LC-44.1 -n)
+set_tests_properties(levelc_function_falloff_44_1
+        levelc_function_falloff_44_1_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_function_falloff_44_1.rexx:3:")
+set_tests_properties(levelc_frame_main_procedure_17_1
+        levelc_frame_main_procedure_17_1_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_slice2_procedure_expose_unsupported.rexx:8:")
+set_tests_properties(levelc_frame_second_procedure_17_1
+        levelc_frame_second_procedure_17_1_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_frame_second_procedure_17_1.rexx:9:")
+set_tests_properties(levelc_frame_called_late_procedure_17_1
+        levelc_frame_called_late_procedure_17_1_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_frame_called_late_procedure_17_1.rexx:8:")
+
+add_levelc_invalid_runtime_test(levelc_strictc_leave_outside
+        rexx_src/levelc_strictc_leave_outside.rexx RXC-LC-28.1)
+add_levelc_invalid_runtime_test(levelc_strictc_leave_outside_noopt
+        rexx_src/levelc_strictc_leave_outside.rexx RXC-LC-28.1 -n)
+add_levelc_invalid_runtime_test(levelc_strictc_leave_unknown
+        rexx_src/levelc_strictc_leave_unknown.rexx RXC-LC-28.3)
+add_levelc_invalid_runtime_test(levelc_strictc_leave_unknown_noopt
+        rexx_src/levelc_strictc_leave_unknown.rexx RXC-LC-28.3 -n)
+add_levelc_invalid_runtime_test(levelc_strictc_leave_inactive_caller
+        rexx_src/levelc_strictc_leave_inactive_caller.rexx RXC-LC-28.1)
+add_levelc_invalid_runtime_test(levelc_strictc_leave_inactive_caller_noopt
+        rexx_src/levelc_strictc_leave_inactive_caller.rexx RXC-LC-28.1 -n)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_outside
+        rexx_src/levelc_strictc_iterate_outside.rexx RXC-LC-28.2)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_outside_noopt
+        rexx_src/levelc_strictc_iterate_outside.rexx RXC-LC-28.2 -n)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_unknown
+        rexx_src/levelc_strictc_iterate_unknown.rexx RXC-LC-28.4)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_unknown_noopt
+        rexx_src/levelc_strictc_iterate_unknown.rexx RXC-LC-28.4 -n)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_inactive_caller
+        rexx_src/levelc_strictc_iterate_inactive_caller.rexx RXC-LC-28.2)
+add_levelc_invalid_runtime_test(levelc_strictc_iterate_inactive_caller_noopt
+        rexx_src/levelc_strictc_iterate_inactive_caller.rexx RXC-LC-28.2 -n)
+
+add_levelc_invalid_runtime_test(levelc_slice6_invalid_logical
+        rexx_src/levelc_slice6_invalid_logical.rexx RXC-LC-34)
+add_levelc_invalid_runtime_test(levelc_slice7_if_invalid_logical
+        rexx_src/levelc_slice7_if_invalid_logical.rexx RXC-LC-34.1)
+add_levelc_invalid_runtime_test(levelc_slice11_select_invalid_logical
+        rexx_src/levelc_slice11_select_invalid_logical.rexx RXC-LC-34.2)
+add_levelc_invalid_runtime_test(levelc_select_invalid_logical_noopt
+        rexx_src/levelc_slice11_select_invalid_logical.rexx RXC-LC-34.2 -n)
+add_levelc_invalid_runtime_test(levelc_slice11_select_no_match
+        rexx_src/levelc_slice11_select_no_match.rexx RXC-LC-7.3)
+add_levelc_invalid_runtime_test(levelc_select_no_match_noopt
+        rexx_src/levelc_slice11_select_no_match.rexx RXC-LC-7.3 -n)
+set_tests_properties(levelc_slice11_select_invalid_logical
+        levelc_select_invalid_logical_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=source: levelc_slice11_select_invalid_logical.rexx:3:3")
+set_tests_properties(levelc_slice11_select_no_match
+        levelc_select_no_match_noopt PROPERTIES
+        ENVIRONMENT "LEVELC_EXPECTED_FRAGMENT=SELECT on line 2")
+add_levelc_invalid_runtime_test(levelc_slice15_while_invalid_logical
+        rexx_src/levelc_slice15_while_invalid_logical.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice16_until_invalid_logical
+        rexx_src/levelc_slice16_until_invalid_logical.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice17_combined_while_invalid_logical
+        rexx_src/levelc_slice17_combined_while_invalid_logical.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice17_combined_until_invalid_logical
+        rexx_src/levelc_slice17_combined_until_invalid_logical.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice19_logical_left_invalid
+        rexx_src/levelc_slice19_logical_left_invalid.rexx RXC-LC-34.5)
+add_levelc_invalid_runtime_test(levelc_slice19_logical_right_and_invalid
+        rexx_src/levelc_slice19_logical_right_and_invalid.rexx RXC-LC-34.6)
+add_levelc_invalid_runtime_test(levelc_slice19_logical_right_or_invalid
+        rexx_src/levelc_slice19_logical_right_or_invalid.rexx RXC-LC-34.6)
+add_levelc_invalid_runtime_test(levelc_slice18_while_setup_invalid_logical
+        rexx_src/levelc_slice18_while_setup_invalid_logical.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice20_until_setup_invalid_logical
+        rexx_src/levelc_slice20_until_setup_invalid_logical.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice21_combined_while_invalid_logical
+        rexx_src/levelc_slice21_combined_while_invalid_logical.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice21_combined_until_invalid_logical
+        rexx_src/levelc_slice21_combined_until_invalid_logical.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice22_forever_while_invalid_logical
+        rexx_src/levelc_slice22_forever_while_invalid_logical.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice22_forever_until_invalid_logical
+        rexx_src/levelc_slice22_forever_until_invalid_logical.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice12_negative_do_invalid
+        rexx_src/levelc_slice12_negative_do_invalid.rexx RXC-LC-26.2)
+add_levelc_invalid_runtime_test(levelc_slice23_dynamic_count_invalid_text
+        rexx_src/levelc_slice23_dynamic_count_invalid_text.rexx RXC-LC-26.2)
+add_levelc_invalid_runtime_test(levelc_slice23_dynamic_count_invalid_fraction
+        rexx_src/levelc_slice23_dynamic_count_invalid_fraction.rexx RXC-LC-26.2)
+add_levelc_invalid_runtime_test(levelc_slice24_dynamic_combined_invalid_count
+        rexx_src/levelc_slice24_dynamic_combined_invalid_count.rexx RXC-LC-26.2)
+add_levelc_invalid_runtime_test(levelc_slice24_dynamic_combined_invalid_while
+        rexx_src/levelc_slice24_dynamic_combined_invalid_while.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice24_dynamic_combined_invalid_until
+        rexx_src/levelc_slice24_dynamic_combined_invalid_until.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice25_controlled_to_invalid_value
+        rexx_src/levelc_slice25_controlled_to_invalid_value.rexx RXC-LC-41.6)
+add_levelc_invalid_runtime_test(levelc_slice30_controlled_while_invalid
+        rexx_src/levelc_slice30_controlled_while_invalid.rexx RXC-LC-34.3)
+add_levelc_invalid_runtime_test(levelc_slice31_controlled_until_invalid
+        rexx_src/levelc_slice31_controlled_until_invalid.rexx RXC-LC-34.4)
+add_levelc_invalid_runtime_test(levelc_slice33_dynamic_to_invalid
+        rexx_src/levelc_slice33_dynamic_to_invalid.rexx RXC-LC-41.4)
+add_levelc_invalid_runtime_test(levelc_slice34_dynamic_by_invalid
+        rexx_src/levelc_slice34_dynamic_by_invalid.rexx RXC-LC-41.5)
+add_levelc_invalid_runtime_test(levelc_slice35_dynamic_for_invalid
+        rexx_src/levelc_slice35_dynamic_for_invalid.rexx RXC-LC-26.3)
+add_levelc_invalid_runtime_test(levelc_slice35_dynamic_for_fraction
+        rexx_src/levelc_slice35_dynamic_for_fraction.rexx RXC-LC-26.3)
+add_levelc_invalid_runtime_test(levelc_slice44_exponent_for_fraction
+        rexx_src/levelc_slice44_exponent_for_fraction.rexx RXC-LC-26.3)
+add_levelc_invalid_runtime_test(levelc_slice45_constant_for_invalid
+        rexx_src/levelc_slice45_constant_for_invalid.rexx RXC-LC-26.3)
+add_levelc_invalid_runtime_test(levelc_slice35_dynamic_for_negative
+        rexx_src/levelc_slice35_dynamic_for_negative.rexx RXC-LC-26.3)
+add_levelc_invalid_runtime_test(levelc_slice36_dynamic_start_invalid
+        rexx_src/levelc_slice36_dynamic_start_invalid.rexx RXC-LC-41.6)
+add_levelc_invalid_runtime_test(levelc_slice36_dynamic_start_invalid_after_clauses
+        rexx_src/levelc_slice36_dynamic_start_invalid_after_clauses.rexx
+        RXC-LC-41.6 "to 10|by 10|for 10")
+add_levelc_invalid_runtime_test(levelc_slice36_dynamic_start_clause_error
+        rexx_src/levelc_slice36_dynamic_start_clause_error.rexx
+        RXC-LC-41.4 "to 10")
+add_levelc_invalid_runtime_test(levelc_slice37_empty_string_numeric_invalid
+        rexx_src/levelc_slice37_empty_string_numeric_invalid.rexx RXC-LC-41.4)
+
+add_levelc_lowered_tree_shape_test(levelc_options_tree
+        rexx_src/levelc_options_instruction.rexx
+        "applyOptions"
+        "__rxcp_levelc_options_config_"
+        "RexxClassicConfig")
+
+add_levelc_lowered_tree_shape_test(levelc_literal_ordinals_tree
+        rexx_src/levelc_literal_ordinals.rexx
+        "RexxValue"
+        "parseplan")
 
 add_levelc_lowered_tree_shape_test(levelc_slice2_procedure_expose_tree_shape
         rexx_src/levelc_slice2_procedure_expose.rexx
@@ -5443,9 +8084,9 @@ add_levelc_lowered_tree_shape_test(levelc_slice2_procedure_expose_tree_shape
         "OP_REFERENCE"
         "OP_DEREFERENCE"
         "RexxVariablePool"
-        "exposeValue"
-        "setValue"
-        "value"
+        "exposeSymbol"
+        "setSymbolValue"
+        "symbolValue"
         "add"
         "asString")
 
@@ -5456,8 +8097,8 @@ add_levelc_lowered_tree_shape_test(levelc_slice3_bif_length_tree_shape
         "rexxclassicbifs"
         "RexxVariablePool"
         "RexxValue"
-        "setValue"
-        "value"
+        "setSymbolValue"
+        "symbolValue"
         "asString")
 
 add_levelc_lowered_tree_shape_test(levelc_slice4_bif_substr_tree_shape
@@ -5465,7 +8106,8 @@ add_levelc_lowered_tree_shape_test(levelc_slice4_bif_substr_tree_shape
         "RexxBifCallContext"
         "setArguments"
         "setCallerPool"
-        "rexxclassicbif_call"
+        "rexxclassicbifsubstr.rexxclassicbif_substr"
+        "errorDetail"
         "__rxcp_levelc_bif_args"
         "__rxcp_levelc_bif_exists"
         ".RexxValue"
@@ -5473,22 +8115,31 @@ add_levelc_lowered_tree_shape_test(levelc_slice4_bif_substr_tree_shape
 
 add_levelc_lowered_tree_shape_test(levelc_slice4_procedure_args_return_tree_shape
         rexx_src/levelc_slice4_procedure_args_return.rexx
-        "__rxcp_levelc_proc_DOUBLE"
-        "__rxcp_levelc_arg_1"
-        "__rxcp_levelc_arg_2"
+        "__rxcp_levelc_body"
+        "__rxcp_levelc_activation"
+        "RexxActivationArguments"
+        "append"
+        "argument"
         ".RexxValue"
-        "setValue"
+        "parseplan"
+        "setSymbolValue"
         "RETURN"
         "add")
 
 add_levelc_lowered_tree_shape_test(levelc_slice5_stem_expose_tree_shape
         rexx_src/levelc_slice5_stem_expose.rexx
         "RexxVariablePool"
-        "setStemValue"
-        "stemValue"
-        "exposeStem"
-        "__rxcp_levelc_tail"
-        "asString")
+        "setSymbolValue"
+        "symbolValue"
+        "exposeSymbol"
+        "ITEMS.I")
+
+add_levelc_lowered_tree_shape_test(levelc_nop_instruction_tree_shape
+        rexx_src/levelc_slice9_nop.rexx
+        "NOP : .*\\(2:0\\)"
+        "NOP : .*\\(4:5\\)"
+        "NOP : .*\\(8:2\\)"
+        "NOP : .*\\(16:0\\)")
 
 add_levelc_lowered_tree_shape_test(levelc_slice6_expressions_tree_shape
         rexx_src/levelc_slice6_expressions.rexx
@@ -5503,17 +8154,577 @@ add_levelc_lowered_tree_shape_test(levelc_slice6_expressions_tree_shape
         "strictCompareEqual"
         "logicalNot"
         "logicalXor"
-        "logicalValue"
-        "logicalResult"
-        "IF"
+        "logicalAnd"
+        "logicalOr"
         "RexxBifCallContext")
 
+add_levelc_lowered_tree_shape_test(levelc_slice7_if_else_tree_shape
+        rexx_src/levelc_slice7_if_else.rexx
+        "logicalIfValue"
+        "IF"
+        "DO"
+        "RexxVariablePool")
+add_levelc_lowered_tree_shape_test(levelc_if_instruction_tree
+        rexx_src/levelc_if_instruction.rexx
+        "logicalIfValue"
+        "IF"
+        "DO"
+        "applyOptions"
+        "RexxVariablePool")
+
+add_levelc_lowered_tree_shape_test(levelc_slice8_do_block_tree_shape
+        rexx_src/levelc_slice8_do_block.rexx
+        "DO"
+        "REPEAT"
+        "FOR"
+        "RexxValue")
+
+add_levelc_lowered_tree_shape_test(levelc_slice10_scalar_drop_tree_shape
+        rexx_src/levelc_slice10_scalar_drop.rexx
+        "symbolValue"
+        "drop"
+        "RexxVariablePool")
+
+add_levelc_lowered_tree_shape_test(levelc_slice11_select_tree_shape
+        rexx_src/levelc_slice11_select.rexx
+        "logicalWhenValue"
+        "IF"
+        "DO"
+        "RexxVariablePool")
+add_levelc_lowered_tree_shape_test(levelc_select_instruction_tree
+        rexx_src/levelc_select_instruction.rexx
+        "logicalWhenValue"
+        "IF"
+        "DO"
+        "RexxVariablePool"
+        "applyOptions")
+add_test(NAME levelc_select_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_select_instruction.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_select_source_tree.cmake)
+set_tests_properties(levelc_select_source_tree PROPERTIES LABELS "compiler;levelc")
+
+add_test(NAME levelc_arg_template_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_template_source_tree.cmake)
+set_tests_properties(levelc_arg_template_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_pull_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DNAME=levelc_pull
+        -DSOURCE_NODE=PULL
+        -DMEMBER=pullText
+        -DNEEDS_PARSEPLAN=1
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_pull_instruction.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_source_tree.cmake)
+set_tests_properties(levelc_pull_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_parse_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DNAME=levelc_parse
+        -DSOURCE_NODE=PARSE
+        -DMEMBER=sourceText
+        -DNEEDS_PARSEPLAN=1
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_parse_whole.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_source_tree.cmake)
+set_tests_properties(levelc_parse_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_push_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DNAME=levelc_push
+        -DSOURCE_NODE=LEVELC_PUSH
+        -DMEMBER=pushText
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_push_instruction.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_source_tree.cmake)
+set_tests_properties(levelc_push_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_queue_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DNAME=levelc_queue
+        -DSOURCE_NODE=LEVELC_QUEUE
+        -DMEMBER=queueText
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_queue_instruction.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_source_tree.cmake)
+set_tests_properties(levelc_queue_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_signal_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_signal_source_forms.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signal_source_tree.cmake)
+set_tests_properties(levelc_signal_source_tree PROPERTIES LABELS "compiler;levelc")
+
+add_test(NAME levelc_call_expression_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_expression_actuals.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_expression_source_tree.cmake)
+set_tests_properties(levelc_call_expression_source_tree PROPERTIES LABELS "compiler;levelc")
+add_test(NAME levelc_call_resolution_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_resolution_result.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_call_resolution_source_tree.cmake)
+set_tests_properties(levelc_call_resolution_source_tree PROPERTIES LABELS "compiler;levelc")
+
+add_levelc_lowered_tree_shape_test(levelc_slice12_counted_do_tree_shape
+        rexx_src/levelc_slice12_counted_do.rexx
+        "DO"
+        "REPEAT"
+        "RexxDoState"
+        "setRepeatCount"
+        "entryAllowed"
+        "advance")
+
+add_levelc_lowered_tree_shape_test(levelc_slice13_loop_transfer_tree_shape
+        rexx_src/levelc_slice13_loop_transfer.rexx
+        "__rxcp_levelc_loop_"
+        "LEAVE"
+        "ITERATE"
+        "IF")
+add_levelc_lowered_tree_shape_test(levelc_leave_instruction_tree
+        rexx_src/levelc_leave_instruction.rexx
+        "__rxcp_levelc_loop_"
+        "LEAVE"
+        "IF"
+        "RexxDoState")
+add_levelc_lowered_tree_shape_test(levelc_strictc_transfer_dead_tree
+        rexx_src/levelc_strictc_transfer_dead.rexx
+        "LEAVE"
+        "rexxdostate_invalid_transfer"
+        "IF")
+add_levelc_lowered_tree_shape_test(levelc_iterate_instruction_tree
+        rexx_src/levelc_iterate_instruction.rexx
+        "ITERATE"
+        "__rxcp_levelc_loop_"
+        "RexxDoState"
+        "IF")
+add_test(NAME levelc_strictc_transfer_source_tree
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DBINDIR=${CMAKE_BINARY_DIR}/bin
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_strictc_transfer_dead.rexx
+        -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_strictc_transfer_tree.cmake)
+set_tests_properties(levelc_strictc_transfer_source_tree PROPERTIES LABELS "compiler;levelc")
+
+add_levelc_lowered_tree_shape_test(levelc_slice14_forever_tree_shape
+        rexx_src/levelc_slice14_forever.rexx
+        "__rxcp_levelc_loop_"
+        "LEAVE"
+        "ITERATE"
+        "DO")
+
+add_levelc_lowered_tree_shape_test(levelc_slice15_while_tree_shape
+        rexx_src/levelc_slice15_while.rexx
+        "__rxcp_levelc_loop_"
+        "WHILE"
+        "logicalWhileValue"
+        "LEAVE"
+        "ITERATE")
+
+add_levelc_lowered_tree_shape_test(levelc_slice16_until_tree_shape
+        rexx_src/levelc_slice16_until.rexx
+        "__rxcp_levelc_loop_"
+        "UNTIL"
+        "logicalUntilValue"
+        "LEAVE"
+        "ITERATE")
+
+add_levelc_lowered_tree_shape_test(levelc_slice17_combined_do_tree_shape
+        rexx_src/levelc_slice17_combined_do.rexx
+        "__rxcp_levelc_loop_"
+        "RexxDoState"
+        "setRepeatCount"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "LEAVE"
+        "ITERATE")
+
+add_levelc_lowered_tree_shape_test(levelc_slice19_logical_eager_tree_shape
+        rexx_src/levelc_slice19_logical_eager.rexx
+        "__rxcp_levelc_expr_"
+        "logicalAnd"
+        "logicalOr"
+        "RexxVariablePool")
+add_levelc_lowered_tree_shape_test(levelc_slice18_while_setup_tree_shape
+        rexx_src/levelc_slice18_while_setup.rexx
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "logicalWhileValue"
+        "RexxBifCallContext"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice20_until_setup_tree_shape
+        rexx_src/levelc_slice20_until_setup.rexx
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "logicalUntilValue"
+        "RexxBifCallContext"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice21_combined_setup_tree_shape
+        rexx_src/levelc_slice21_combined_setup.rexx
+        "RexxDoState"
+        "setRepeatCount"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "RexxBifCallContext"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice22_forever_condition_tree_shape
+        rexx_src/levelc_slice22_forever_condition.rexx
+        "REPEAT"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice23_dynamic_count_tree_shape
+        rexx_src/levelc_slice23_dynamic_count.rexx
+        "RexxDoState"
+        "setRepeatCount"
+        "entryAllowed"
+        "advance"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "RexxBifCallContext"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice24_dynamic_combined_tree_shape
+        rexx_src/levelc_slice24_dynamic_combined.rexx
+        "RexxDoState"
+        "setRepeatCount"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "RexxBifCallContext"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice25_controlled_to_tree_shape
+        rexx_src/levelc_slice25_controlled_to.rexx
+        "RexxDoState"
+        "setStart"
+        "setTo"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice26_controlled_by_tree_shape
+        rexx_src/levelc_slice26_controlled_by.rexx
+        "RexxDoState"
+        "setStart"
+        "setTo"
+        "setBy"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice27_controlled_for_tree_shape
+        rexx_src/levelc_slice27_controlled_for.rexx
+        "RexxDoState"
+        "setStart"
+        "setTo"
+        "setBy"
+        "setForCount"
+        "entryAllowed"
+        "advance"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice28_controlled_for_only_tree_shape
+        rexx_src/levelc_slice28_controlled_for_only.rexx
+        "RexxDoState"
+        "setStart"
+        "setForCount"
+        "entryAllowed"
+        "advance"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice29_named_transfer_tree_shape
+        rexx_src/levelc_slice29_named_transfer.rexx
+        "RexxDoState"
+        "__rxcp_levelc_loop_"
+        "entryAllowed"
+        "advance"
+        "LEAVE"
+        "ITERATE"
+        "BLOCK_EXPR")
+add_levelc_lowered_tree_shape_test(levelc_slice30_controlled_while_tree_shape
+        rexx_src/levelc_slice30_controlled_while.rexx
+        "RexxDoState"
+        "setStart"
+        "entryAllowed"
+        "advance"
+        "logicalWhileValue"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH")
+add_levelc_lowered_tree_shape_test(levelc_slice31_controlled_until_tree_shape
+        rexx_src/levelc_slice31_controlled_until.rexx
+        "RexxDoState"
+        "setStart"
+        "entryAllowed"
+        "advance"
+        "logicalUntilValue"
+        "WHILE"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH")
+add_levelc_lowered_tree_shape_test(levelc_slice32_unbounded_control_tree_shape
+        rexx_src/levelc_slice32_unbounded_control.rexx
+        "RexxDoState"
+        "setStart"
+        "entryAllowed"
+        "advance"
+        "logicalUntilValue"
+        "REPEAT"
+        "UNTIL"
+        "BLOCK_EXPR"
+        "LEAVE_WITH"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice33_dynamic_to_tree_shape
+        rexx_src/levelc_slice33_dynamic_to.rexx
+        "RexxDoState"
+        "setTo"
+        "entryAllowed"
+        "advance"
+        "BLOCK_EXPR"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice34_dynamic_by_tree_shape
+        rexx_src/levelc_slice34_dynamic_by.rexx
+        "RexxDoState"
+        "setBy"
+        "setTo"
+        "entryAllowed"
+        "advance"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice35_dynamic_for_tree_shape
+        rexx_src/levelc_slice35_dynamic_for.rexx
+        "RexxDoState"
+        "setForCount"
+        "setTo"
+        "setBy"
+        "entryAllowed"
+        "advance"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice36_dynamic_start_tree_shape
+        rexx_src/levelc_slice36_dynamic_start.rexx
+        "RexxDoState"
+        "setStart"
+        "setTo"
+        "setBy"
+        "setForCount"
+        "entryAllowed"
+        "advance"
+        "ITERATE")
+add_levelc_lowered_tree_shape_test(levelc_slice37_empty_string_tree_shape
+        rexx_src/levelc_slice37_empty_string.rexx
+        "FACTORY_CALL"
+        "RexxValue"
+        "STRING"
+        "strictCompareEqual")
+add_levelc_lowered_tree_shape_test(levelc_slice38_adjacent_call_tree_shape
+        rexx_src/levelc_slice38_adjacent_call.rexx
+        "rexxclassicbif_length"
+        "rexxclassicbifsubstr.rexxclassicbif_substr"
+        "errorDetail"
+        "__rxcp_levelc_body"
+        "spaceConcat")
+add_levelc_lowered_tree_shape_test(levelc_slice39_arg_upper_tree_shape
+        rexx_src/levelc_slice39_arg_upper.rexx
+        "rexxclassicbiftranslate"
+        "rexxclassicbif_translate"
+        "setArguments"
+        "setCallerPool"
+        "setSymbolValue")
+add_levelc_lowered_tree_shape_test(levelc_arg_dynamic_tree_shape
+        rexx_src/levelc_arg_dynamic_templates.rexx
+        "RexxActivationArguments"
+        "parseplan"
+        "rexxclassicbif_translate"
+        "setSymbolValue")
+add_levelc_lowered_tree_shape_test(levelc_slice40_parse_single_tree_shape
+        rexx_src/levelc_slice40_parse_single.rexx
+        "rexxclassicbif_translate"
+        "symbolValue"
+        "setSymbolValue"
+        "__rxcp_levelc_body")
+add_levelc_lowered_tree_shape_test(levelc_slice41_parse_three_tree_shape
+        rexx_src/levelc_slice41_parse_three.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice46_parse_two_tree_shape
+        rexx_src/levelc_slice46_parse_two.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice47_parse_dot_tree_shape
+        rexx_src/levelc_slice47_parse_dot.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice48_parse_placeholders_tree_shape
+        rexx_src/levelc_slice48_parse_placeholders.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice49_parse_all_dots_tree_shape
+        rexx_src/levelc_slice49_parse_all_dots.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice50_parse_four_tree_shape
+        rexx_src/levelc_slice50_parse_four.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice51_parse_generic_tree_shape
+        rexx_src/levelc_slice51_parse_generic.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice52_parse_static_tree_shape
+        rexx_src/levelc_slice52_parse_static.rexx
+        "parseplan"
+        "__rxcp_levelc_parse_source_"
+        "__rxcp_levelc_parse_fields_"
+        "setSymbolValue"
+        "rexxclassicbif_translate")
+add_levelc_lowered_tree_shape_test(levelc_slice53_drop_direct_tree_shape
+        rexx_src/levelc_slice53_drop_direct.rexx
+        "symbolValue"
+        "dropSymbol"
+        "setSymbolValue")
+add_levelc_lowered_tree_shape_test(levelc_assignment_instruction_tree_shape
+        rexx_src/levelc_assignment_instruction.rexx
+        "setSymbolValue.*\\(16:0\\)"
+        "ITEMS.KEY.PART"
+        "FRAME_LABEL.*\\(16:15\\)"
+        "setSymbolValue.*\\(32:0\\)"
+        "STRING : .*\\(32:0\\)"
+        "setSymbolValue.*\\(58:0\\)"
+        "RexxVariablePool")
+add_levelc_lowered_tree_shape_test(levelc_slice54_drop_indirect_tree_shape
+        rexx_src/levelc_slice54_drop_indirect.rexx
+        "dropIndirectList"
+        "dropSymbol"
+        "symbolValue")
+add_levelc_lowered_tree_shape_test(levelc_drop_instruction_tree_shape
+        rexx_src/levelc_drop_instruction.rexx
+        "dropIndirectList"
+        "dropSymbol")
+add_levelc_lowered_tree_shape_test(levelc_say_instruction_tree_shape
+        rexx_src/levelc_say_instruction.rexx
+        "SAY : .*\\(2:0\\)"
+        "STRING : .*\\(2:0\\)"
+        "SAY : .*\\(3:10\\)"
+        "SAY : .*\\(12:0\\)"
+        "SAY : .*\\(20:0\\)"
+        "STRING : .*\\(20:0\\)")
+add_levelc_lowered_tree_shape_test(levelc_say_pool_reads_tree_shape
+        rexx_src/levelc_say_pool_reads.rexx
+        "SAY : .*\\(3:0\\)"
+        "SAY : .*\\(9:0\\)"
+        "SAY : .*\\(19:0\\)"
+        "symbolValue")
+add_levelc_lowered_tree_shape_test(levelc_bif_syntax_signal_tree_shape
+        rexx_src/levelc_bif_syntax_signal.rexx
+        "SAY : .*\\(2:0\\)"
+        "ASSEMBLER : .*signal.*\\(2:4\\)"
+        "rexxclassicbifsubstr.rexxclassicbif_substr.*\\(2:4\\)")
+add_levelc_lowered_tree_shape_test(levelc_slice42_abuttal_tree_shape
+        rexx_src/levelc_slice42_abuttal.rexx
+        "concat"
+        "spaceConcat"
+        "rexxclassicbif_length")
+add_levelc_lowered_tree_shape_test(levelc_slice43_decimal_fraction_tree_shape
+        rexx_src/levelc_slice43_decimal_fraction.rexx
+        "STRING : .*1[.]5"
+        "RexxValue"
+        "add")
+add_levelc_lowered_tree_shape_test(levelc_slice44_exponent_tree_shape
+        rexx_src/levelc_slice44_exponent.rexx
+        "STRING : .*1E2"
+        "RexxValue"
+        "add")
+add_levelc_lowered_tree_shape_test(levelc_slice45_constant_symbols_tree_shape
+        rexx_src/levelc_slice45_constant_symbols.rexx
+        "STRING : .*1X"
+        "RexxValue"
+        "concat")
+
+# Host fixtures share only completed runtime/exit metadata. Special language
+# and provider contracts add their own exact roots below.
+set(_compiler_host_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/base")
+crexx_add_import_root(compiler_host_imports
+        DIRECTORY "${_compiler_host_import_root}"
+        OUTPUT_VARIABLE _compiler_host_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        DEPENDS library compiler_exit_bin)
+set(_compiler_host_g_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/levelg")
+crexx_add_import_root(compiler_host_g_imports
+        DIRECTORY "${_compiler_host_g_import_root}"
+        OUTPUT_VARIABLE _compiler_host_g_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+        DEPENDS rxfnsg classlib)
+set(_compiler_host_c_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/levelc")
+crexx_add_import_root(compiler_host_c_imports
+        DIRECTORY "${_compiler_host_c_import_root}"
+        OUTPUT_VARIABLE _compiler_host_c_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxunicode-core.rxbin"
+        DEPENDS rxfnsc classlib rxunicode_core)
+
 # Bridge Connectivity Test
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT stub_plugin.rxbin
-        COMMAND $<TARGET_FILE:rxc> -n -o stub_plugin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -n -o stub_plugin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
         COMMAND $<TARGET_FILE:rxas> -o stub_plugin stub_plugin
-        DEPENDS rxc rxas compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/stub_plugin.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling stub_plugin.crexx ..."
 )
@@ -5522,7 +8733,7 @@ add_custom_target(stub_plugin_bin DEPENDS stub_plugin.rxbin)
 
 add_executable(test_bridge src/test_bridge.c)
 target_link_libraries(test_bridge PRIVATE rxvml rxpashim)
-target_include_directories(test_bridge PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_bridge PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_bridge PRIVATE
         CREXX_TEST_LIBRARY_MODULE="${CMAKE_BINARY_DIR}/bin/library.rxbin"
         CREXX_TEST_RXCEXITS_MODULE="${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
@@ -5530,38 +8741,47 @@ add_dependencies(test_bridge stub_plugin_bin library)
 
 add_executable(test_address_bridge src/test_address_bridge.c)
 target_link_libraries(test_address_bridge PRIVATE rxvml rxpashim)
-target_include_directories(test_address_bridge PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_address_bridge PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+crexx_add_tool_command(
+        OUTPUT address_legacy_registration.rxbin
+        COMMAND $<TARGET_FILE:rxas> -o address_legacy_registration
+                ${CMAKE_CURRENT_SOURCE_DIR}/address_legacy_registration.rxas
+        DEPENDS rxas ${CMAKE_CURRENT_SOURCE_DIR}/address_legacy_registration.rxas
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_custom_target(address_legacy_registration_bin DEPENDS address_legacy_registration.rxbin)
+add_dependencies(test_address_bridge address_legacy_registration_bin)
 target_compile_definitions(test_address_bridge PRIVATE
+        CREXX_TEST_LEGACY_REGISTRATION="${CMAKE_CURRENT_BINARY_DIR}/address_legacy_registration.rxbin"
         CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_TEST_CMS_ADDRESS_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_cms_provider.rxbin"
         CREXX_TEST_CMS_ADDRESS_HOST_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_cms_host.rxbin")
 
-set(CREXX_CMS_DEMO_DIR "${CMAKE_SOURCE_DIR}/demos/cms")
-set(CREXX_LLM_DEMO_DIR "${CMAKE_SOURCE_DIR}/demos/llm")
-set(CREXX_NATIVE_KV_DEMO_DIR "${CMAKE_SOURCE_DIR}/demos/native/kv")
-add_custom_command(
+set(CREXX_CMS_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/cms")
+set(CREXX_LLM_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/llm")
+set(CREXX_NATIVE_KV_DEMO_DIR "${CMAKE_SOURCE_DIR}/examples/native/kv")
+crexx_add_tool_command(
         OUTPUT address_cms_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_cms_provider ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_provider ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_provider
-        DEPENDS rxc rxas library compiler_exit_bin ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_environment.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling cms_address_environment.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_cms_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_cms_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_host
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_cms_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_cms_host.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_cms_demo.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_cms_demo ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_cms_demo ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> address_cms_demo
-        DEPENDS rxc rxas library compiler_exit_bin ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_CMS_DEMO_DIR}/cms_address_demo.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling cms_address_demo.crexx ..."
 )
@@ -5570,20 +8790,22 @@ add_custom_target(address_cms_fixture_bin DEPENDS address_cms_provider.rxbin add
 add_custom_target(address_cms_demo_bin DEPENDS address_cms_provider.rxbin address_cms_demo.rxbin)
 add_dependencies(test_address_bridge address_cms_fixture_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_llm_provider ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_provider ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_provider
-        DEPENDS rxc rxas library rxfnsg compiler_exit_bin ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_g_imports ${_compiler_host_g_import_files} ${CREXX_LLM_DEMO_DIR}/llm_address_environment.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling llm_address_environment.crexx ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_llm_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_g_import_root}" -o address_llm_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_llm_host
-        DEPENDS rxc rxas library rxfnsg compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_g_imports ${_compiler_host_g_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_llm_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_llm_host.crexx ..."
 )
@@ -5591,7 +8813,7 @@ add_custom_command(
 # The Level G providers now own bounded task/endpoint resources. Link this
 # integration fixture through the normal library/classlib/rxfnsg toolchain so
 # interface providers and teardown match deployed images.
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_llm_linked.rxbin
         COMMAND $<TARGET_FILE:rxlink> -o address_llm_linked
                 address_llm_provider.rxbin
@@ -5606,11 +8828,11 @@ add_custom_command(
 
 add_custom_target(address_llm_fixture_bin ALL DEPENDS address_llm_linked.rxbin)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT native_kv_address_demo.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
         COMMAND $<TARGET_FILE:rxas> native_kv_address_demo
-        DEPENDS rxc rxas library compiler_exit_bin ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling kv_address_demo.crexx ..."
 )
@@ -5619,17 +8841,17 @@ add_custom_target(native_kv_address_demo_bin DEPENDS native_kv_address_demo.rxbi
 
 add_executable(native_kv_address_demo ${CREXX_NATIVE_KV_DEMO_DIR}/kv_address_demo.c)
 target_link_libraries(native_kv_address_demo PRIVATE rxvml rxpashim)
-target_include_directories(native_kv_address_demo PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(native_kv_address_demo PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(native_kv_address_demo PRIVATE
         CREXX_NATIVE_KV_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_NATIVE_KV_DEMO_MODULE="${CMAKE_CURRENT_BINARY_DIR}/native_kv_address_demo.rxbin")
 add_dependencies(native_kv_address_demo native_kv_address_demo_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT address_callback_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o address_callback_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o address_callback_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
         COMMAND $<TARGET_FILE:rxas> address_callback_host
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/address_callback_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling address_callback_host.crexx ..."
 )
@@ -5638,17 +8860,18 @@ add_custom_target(address_callback_host_bin DEPENDS address_callback_host.rxbin)
 
 add_executable(test_address_callback_host src/test_address_callback_host.c)
 target_link_libraries(test_address_callback_host PRIVATE rxvml rxpashim)
-target_include_directories(test_address_callback_host PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_address_callback_host PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_address_callback_host PRIVATE
         CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_TEST_ADDRESS_CALLBACK_MODULE="${CMAKE_CURRENT_BINARY_DIR}/address_callback_host.rxbin")
 add_dependencies(test_address_callback_host address_callback_host_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT e2_active_context.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o e2_active_context ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o e2_active_context ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
         COMMAND $<TARGET_FILE:rxas> e2_active_context
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/e2_active_context.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling e2_active_context.crexx ..."
 )
@@ -5657,7 +8880,7 @@ add_custom_target(e2_active_context_bin DEPENDS e2_active_context.rxbin)
 
 add_executable(test_e2_active_context src/test_e2_active_context.c)
 target_link_libraries(test_e2_active_context PRIVATE rxvml rxpashim Threads::Threads)
-target_include_directories(test_e2_active_context PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_e2_active_context PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_e2_active_context PRIVATE
         CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_TEST_E2_ACTIVE_MODULE="${CMAKE_CURRENT_BINARY_DIR}/e2_active_context.rxbin"
@@ -5665,20 +8888,181 @@ target_compile_definitions(test_e2_active_context PRIVATE
         CREXX_TEST_E2_DIRECTORY_B="${CMAKE_BINARY_DIR}")
 add_dependencies(test_e2_active_context e2_active_context_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
+        OUTPUT say_bytes_host.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o say_bytes_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
+        COMMAND $<TARGET_FILE:rxas> say_bytes_host
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/say_bytes_host.crexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling say_bytes_host.crexx ...")
+add_custom_target(say_bytes_host_bin DEPENDS say_bytes_host.rxbin)
+add_executable(test_say_bytes_host src/test_say_bytes_host.c)
+target_link_libraries(test_say_bytes_host PRIVATE rxvml rxpashim)
+target_include_directories(test_say_bytes_host PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_say_bytes_host PRIVATE
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
+        CREXX_TEST_SAY_BYTES_MODULE="${CMAKE_CURRENT_BINARY_DIR}/say_bytes_host.rxbin")
+add_dependencies(test_say_bytes_host say_bytes_host_bin library)
+
+crexx_add_tool_command(
+        OUTPUT levelc_say_host_output.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_say_host_output ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_say_host_output
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_say_bytes.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C SAY host output fixture ...")
+add_custom_target(levelc_say_host_output_bin DEPENDS levelc_say_host_output.rxbin)
+add_executable(test_levelc_say_host_output src/test_levelc_say_host_output.c)
+target_link_libraries(test_levelc_say_host_output PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_say_host_output PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_say_host_output PRIVATE
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
+        CREXX_TEST_SAY_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_say_host_output.rxbin")
+add_dependencies(test_levelc_say_host_output levelc_say_host_output_bin library rxfnsc)
+
+crexx_add_tool_command(
+        OUTPUT levelc_address_host_callback.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_address_host_callback ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_address_host_callback
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_address_host_callback.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C ADDRESS host callback fixture ...")
+add_custom_target(levelc_address_host_callback_bin DEPENDS levelc_address_host_callback.rxbin)
+add_executable(test_levelc_address_host_callback src/test_levelc_address_host_callback.c)
+target_link_libraries(test_levelc_address_host_callback PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_address_host_callback PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_address_host_callback PRIVATE
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
+        CREXX_TEST_ADDRESS_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_address_host_callback.rxbin")
+add_dependencies(test_levelc_address_host_callback levelc_address_host_callback_bin library rxfnsc)
+
+crexx_add_tool_command(
+        OUTPUT levelc_arg_host_entry.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_arg_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_arg_host_entry
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_arg_host_entry.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling levelc_arg_host_entry.rexx ...")
+add_custom_target(levelc_arg_host_entry_bin DEPENDS levelc_arg_host_entry.rxbin)
+add_executable(test_levelc_arg_host_entry src/test_levelc_arg_host_entry.c)
+target_link_libraries(test_levelc_arg_host_entry PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_arg_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_arg_host_entry PRIVATE
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
+        CREXX_TEST_ARG_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_arg_host_entry.rxbin")
+add_dependencies(test_levelc_arg_host_entry levelc_arg_host_entry_bin library rxfnsc)
+
+crexx_add_tool_command(
+        OUTPUT levelc_call_host_provider.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import --levelc-routine -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_call_host_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_call_host_provider
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_provider.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C CALL host provider ...")
+set(_compiler_host_classic_call_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/classic_call")
+crexx_add_import_root(compiler_host_classic_call_imports
+        DIRECTORY "${_compiler_host_classic_call_import_root}"
+        OUTPUT_VARIABLE _compiler_host_classic_call_import_files
+        FILES "${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin")
+crexx_add_tool_command(
+        OUTPUT levelc_call_host_entry.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -s ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -i "${_compiler_host_classic_call_import_root}" -o levelc_call_host_entry ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_call_host_entry
+        DEPENDS rxc rxas compiler_host_classic_call_imports ${_compiler_host_classic_call_import_files}
+                compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} levelc_call_host_provider.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_host_entry.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C CALL host entry ...")
+add_custom_target(levelc_call_host_entry_bin DEPENDS levelc_call_host_provider.rxbin levelc_call_host_entry.rxbin)
+add_executable(test_levelc_call_host_entry src/test_levelc_call_host_entry.c)
+target_link_libraries(test_levelc_call_host_entry PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_call_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_call_host_entry PRIVATE
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc"
+        CREXX_TEST_CALL_PROVIDER="${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_provider.rxbin"
+        CREXX_TEST_CALL_ENTRY="${CMAKE_CURRENT_BINARY_DIR}/levelc_call_host_entry.rxbin")
+add_dependencies(test_levelc_call_host_entry levelc_call_host_entry_bin library rxfnsc)
+# Classic now owns a private native stream provider. Embedded clients select
+# the installed runtime/provider directory through the existing VM option.
+foreach(_classic_host IN ITEMS test_levelc_say_host_output test_levelc_address_host_callback
+        test_levelc_arg_host_entry test_levelc_call_host_entry)
+    target_compile_definitions(${_classic_host} PRIVATE CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin")
+    add_dependencies(${_classic_host} classlib rxfnsg cstream)
+endforeach()
+
+crexx_add_tool_command(
+        OUTPUT levelc_return_status7.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_return_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_return_status7
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_return_status7.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C RETURN host entry ...")
+add_custom_target(levelc_return_status7_bin DEPENDS levelc_return_status7.rxbin)
+add_executable(test_levelc_return_host_entry src/test_levelc_completion_host_entry.c)
+target_link_libraries(test_levelc_return_host_entry PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_return_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_return_host_entry PRIVATE
+        CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin"
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+        CREXX_TEST_COMPLETION_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_return_status7.rxbin")
+add_dependencies(test_levelc_return_host_entry levelc_return_status7_bin library rxfnsc)
+
+crexx_add_tool_command(
+        OUTPUT levelc_exit_status7.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_c_import_root}" -o levelc_exit_status7 ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
+        COMMAND $<TARGET_FILE:rxas> levelc_exit_status7
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files}
+                compiler_host_c_imports ${_compiler_host_c_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_status7.rexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling Level C EXIT host entry ...")
+add_custom_target(levelc_exit_status7_bin DEPENDS levelc_exit_status7.rxbin)
+add_executable(test_levelc_exit_host_entry src/test_levelc_completion_host_entry.c)
+target_link_libraries(test_levelc_exit_host_entry PRIVATE rxvml rxpashim)
+target_include_directories(test_levelc_exit_host_entry PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_compile_definitions(test_levelc_exit_host_entry PRIVATE
+        CREXX_TEST_BINDIR="${CMAKE_BINARY_DIR}/bin"
+        CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        CREXX_TEST_CLASSLIB_PATH="${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+        CREXX_TEST_RXFNSC_PATH="${CMAKE_BINARY_DIR}/bin/rxfnsc.rxbin"
+        CREXX_TEST_COMPLETION_MODULE="${CMAKE_CURRENT_BINARY_DIR}/levelc_exit_status7.rxbin"
+        CREXX_TEST_INSTRUCTION="EXIT")
+add_dependencies(test_levelc_exit_host_entry levelc_exit_status7_bin library rxfnsc)
+
+crexx_add_tool_command(
         OUTPUT dynamic_load_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o dynamic_load_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_load_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_provider
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_provider.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic_load_provider.crexx ..."
 )
 
-add_custom_command(
+set(_compiler_host_dynamic_load_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/dynamic_load")
+crexx_add_import_root(compiler_host_dynamic_load_imports
+        DIRECTORY "${_compiler_host_dynamic_load_import_root}"
+        OUTPUT_VARIABLE _compiler_host_dynamic_load_import_files
+        FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_provider.rxbin")
+crexx_add_tool_command(
         OUTPUT dynamic_load_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_CURRENT_BINARY_DIR} -i ${CMAKE_BINARY_DIR}/bin -o dynamic_load_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_load_import_root}" -o dynamic_load_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_load_host
-        DEPENDS rxc rxas library compiler_exit_bin dynamic_load_provider.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
+        DEPENDS rxc rxas compiler_host_dynamic_load_imports ${_compiler_host_dynamic_load_import_files}
+                compiler_host_imports ${_compiler_host_import_files} dynamic_load_provider.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_load_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic_load_host.crexx ..."
 )
@@ -5687,36 +9071,43 @@ add_custom_target(dynamic_load_fixture_bin DEPENDS dynamic_load_provider.rxbin d
 
 add_executable(test_dynamic_load src/test_dynamic_load.c)
 target_link_libraries(test_dynamic_load PRIVATE rxvml rxpashim)
-target_include_directories(test_dynamic_load PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_dynamic_load PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 target_compile_definitions(test_dynamic_load PRIVATE
         CREXX_TEST_LIBRARY_PATH="${CMAKE_BINARY_DIR}/bin/library"
         CREXX_TEST_DYNAMIC_LOAD_HOST_MODULE="${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_host.rxbin"
         CREXX_TEST_DYNAMIC_LOAD_PROVIDER_MODULE="${CMAKE_CURRENT_BINARY_DIR}/dynamic_load_provider.rxbin")
 add_dependencies(test_dynamic_load dynamic_load_fixture_bin library)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_interface_contract.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o dynamic_interface_contract ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o dynamic_interface_contract ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_contract
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_contract.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface contract ..."
 )
 
-add_custom_command(
+set(_compiler_host_dynamic_interface_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/dynamic_interface")
+crexx_add_import_root(compiler_host_dynamic_interface_imports
+        DIRECTORY "${_compiler_host_dynamic_interface_import_root}"
+        OUTPUT_VARIABLE _compiler_host_dynamic_interface_import_files
+        FILES "${CMAKE_CURRENT_BINARY_DIR}/dynamic_interface_contract.rxbin")
+crexx_add_tool_command(
         OUTPUT dynamic_interface_provider.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_CURRENT_BINARY_DIR} -i ${CMAKE_BINARY_DIR}/bin -o dynamic_interface_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_provider ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_provider
-        DEPENDS rxc rxas library compiler_exit_bin dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
+        DEPENDS rxc rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
+                compiler_host_imports ${_compiler_host_import_files} dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_provider.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface provider ..."
 )
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT dynamic_interface_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_CURRENT_BINARY_DIR} -i ${CMAKE_BINARY_DIR}/bin -o dynamic_interface_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -i "${_compiler_host_dynamic_interface_import_root}" -o dynamic_interface_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
         COMMAND $<TARGET_FILE:rxas> dynamic_interface_host
-        DEPENDS rxc rxas library compiler_exit_bin dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
+        DEPENDS rxc rxas compiler_host_dynamic_interface_imports ${_compiler_host_dynamic_interface_import_files}
+                compiler_host_imports ${_compiler_host_import_files} dynamic_interface_contract.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/dynamic_interface_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling dynamic interface host ..."
 )
@@ -5752,13 +9143,13 @@ endif()
 
 add_executable(test_rxvml_utf_boundaries src/test_rxvml_utf_boundaries.c)
 target_link_libraries(test_rxvml_utf_boundaries PRIVATE rxvml rxpashim)
-target_include_directories(test_rxvml_utf_boundaries PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
+target_include_directories(test_rxvml_utf_boundaries PRIVATE ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa ${CMAKE_SOURCE_DIR}/binutils/include)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT crexxsaa_variables_host.rxbin
-        COMMAND $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin -o crexxsaa_variables_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_variables_host ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
         COMMAND $<TARGET_FILE:rxas> crexxsaa_variables_host
-        DEPENDS rxc rxas library compiler_exit_bin ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_variables_host.crexx
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Compiling crexxsaa_variables_host.crexx ..."
 )
@@ -5782,10 +9173,32 @@ target_compile_definitions(test_crexxsaa_status PRIVATE
         CREXX_TEST_LIBRARY_RXBIN="${CMAKE_BINARY_DIR}/bin/library.rxbin"
         CREXX_TEST_RXC="$<TARGET_FILE:rxc>"
         CREXX_TEST_RXAS="$<TARGET_FILE:rxas>"
-        CREXX_TEST_IMPORT_DIR="${CMAKE_BINARY_DIR}/bin"
+        CREXX_TEST_IMPORT_DIR="${_compiler_host_import_root}"
         CREXX_TEST_CREXXSAA_EXIT7_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_exit7_hosted.crexx"
         CREXX_TEST_CREXXSAA_RETURN7_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_return7_hosted.crexx")
-add_dependencies(test_crexxsaa_status library crexxsaa rxc rxas compiler_exit_bin)
+add_dependencies(test_crexxsaa_status compiler_host_imports crexxsaa rxc rxas)
+
+crexx_add_tool_command(
+        OUTPUT crexxsaa_arg_length_hosted.rxbin
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${_compiler_host_import_root}" -o crexxsaa_arg_length_hosted ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
+        COMMAND $<TARGET_FILE:rxas> crexxsaa_arg_length_hosted
+        DEPENDS rxc rxas compiler_host_imports ${_compiler_host_import_files} ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Compiling crexxsaa_arg_length_hosted.crexx ...")
+add_custom_target(crexxsaa_arg_length_hosted_bin DEPENDS crexxsaa_arg_length_hosted.rxbin)
+add_executable(test_crexxsaa_arg_lengths src/test_crexxsaa_arg_lengths.c)
+target_link_libraries(test_crexxsaa_arg_lengths PRIVATE crexxsaa)
+target_include_directories(test_crexxsaa_arg_lengths PRIVATE ${CMAKE_SOURCE_DIR}/interpreter)
+target_compile_definitions(test_crexxsaa_arg_lengths PRIVATE
+        CREXX_TEST_LOCATION="${CMAKE_BINARY_DIR}/bin"
+        CREXX_TEST_LIBRARY_RXBIN="${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        CREXX_TEST_RXC="$<TARGET_FILE:rxc>"
+        CREXX_TEST_RXAS="$<TARGET_FILE:rxas>"
+        CREXX_TEST_IMPORT_DIR="${_compiler_host_import_root}"
+        CREXX_TEST_ARG_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/crexxsaa_arg_length_hosted.crexx"
+        CREXX_TEST_ARG_MODULE="${CMAKE_CURRENT_BINARY_DIR}/crexxsaa_arg_length_hosted.rxbin"
+        CREXX_TEST_ARG_CACHE="${CMAKE_CURRENT_BINARY_DIR}/crexxsaa-arg-length-cache")
+add_dependencies(test_crexxsaa_arg_lengths crexxsaa_arg_length_hosted_bin compiler_host_imports crexxsaa rxc rxas)
 
 add_executable(test_source_provenance src/test_source_provenance.c)
 target_link_libraries(test_source_provenance PRIVATE rxclib)
@@ -5793,9 +9206,23 @@ target_include_directories(test_source_provenance PRIVATE
         ${CMAKE_SOURCE_DIR}/compiler
         ${CMAKE_BINARY_DIR}/compiler
         ${CMAKE_SOURCE_DIR}/assembler
-        ${CMAKE_SOURCE_DIR}/avl_tree
+        ${CMAKE_SOURCE_DIR}/third_party/avl_tree
         ${CMAKE_SOURCE_DIR}/platform
-        ${CMAKE_SOURCE_DIR}/utf8
+        ${CMAKE_SOURCE_DIR}/third_party/utf8
+        ${CMAKE_SOURCE_DIR}/rxpa
+        ${CMAKE_SOURCE_DIR}/interpreter
+        ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
+        ${CMAKE_SOURCE_DIR}/binutils/include)
+
+add_executable(test_levelc_tree_boundary src/test_levelc_tree_boundary.c)
+target_link_libraries(test_levelc_tree_boundary PRIVATE rxclib)
+target_include_directories(test_levelc_tree_boundary PRIVATE
+        ${CMAKE_SOURCE_DIR}/compiler
+        ${CMAKE_BINARY_DIR}/compiler
+        ${CMAKE_SOURCE_DIR}/assembler
+        ${CMAKE_SOURCE_DIR}/third_party/avl_tree
+        ${CMAKE_SOURCE_DIR}/platform
+        ${CMAKE_SOURCE_DIR}/third_party/utf8
         ${CMAKE_SOURCE_DIR}/rxpa
         ${CMAKE_SOURCE_DIR}/interpreter
         ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
@@ -5809,9 +9236,9 @@ if (ENABLE_PARSER_MODE)
             ${CMAKE_SOURCE_DIR}/compiler
             ${CMAKE_BINARY_DIR}/compiler
             ${CMAKE_SOURCE_DIR}/assembler
-            ${CMAKE_SOURCE_DIR}/avl_tree
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
             ${CMAKE_SOURCE_DIR}/platform
-            ${CMAKE_SOURCE_DIR}/utf8
+            ${CMAKE_SOURCE_DIR}/third_party/utf8
             ${CMAKE_SOURCE_DIR}/rxpa
             ${CMAKE_SOURCE_DIR}/interpreter
             ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
@@ -5824,9 +9251,9 @@ if (ENABLE_PARSER_MODE)
             ${CMAKE_SOURCE_DIR}/compiler
             ${CMAKE_BINARY_DIR}/compiler
             ${CMAKE_SOURCE_DIR}/assembler
-            ${CMAKE_SOURCE_DIR}/avl_tree
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
             ${CMAKE_SOURCE_DIR}/platform
-            ${CMAKE_SOURCE_DIR}/utf8
+            ${CMAKE_SOURCE_DIR}/third_party/utf8
             ${CMAKE_SOURCE_DIR}/rxpa
             ${CMAKE_SOURCE_DIR}/interpreter
             ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
@@ -5841,9 +9268,9 @@ if (ENABLE_PARSER_MODE)
             ${CMAKE_SOURCE_DIR}/compiler
             ${CMAKE_BINARY_DIR}/compiler
             ${CMAKE_SOURCE_DIR}/assembler
-            ${CMAKE_SOURCE_DIR}/avl_tree
+            ${CMAKE_SOURCE_DIR}/third_party/avl_tree
             ${CMAKE_SOURCE_DIR}/platform
-            ${CMAKE_SOURCE_DIR}/utf8
+            ${CMAKE_SOURCE_DIR}/third_party/utf8
             ${CMAKE_SOURCE_DIR}/rxpa
             ${CMAKE_SOURCE_DIR}/interpreter
             ${CMAKE_SOURCE_DIR}/interpreter/rxvmplugin
@@ -5886,6 +9313,117 @@ set_tests_properties(address_callback_host PROPERTIES LABELS "compiler;stage3")
 add_test(NAME e2_active_context_isolation COMMAND test_e2_active_context)
 set_tests_properties(e2_active_context_isolation PROPERTIES LABELS "compiler;stage3")
 crexx_label_concurrency_tests(SP01 e2_active_context_isolation)
+add_test(NAME say_bytes_host_callbacks COMMAND test_say_bytes_host)
+set_tests_properties(say_bytes_host_callbacks PROPERTIES LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_say_bytes_host")
+add_test(NAME levelc_say_host_output COMMAND test_levelc_say_host_output)
+set_tests_properties(levelc_say_host_output PROPERTIES LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_say_host_output")
+add_test(NAME levelc_address_host_callback COMMAND test_levelc_address_host_callback)
+set_tests_properties(levelc_address_host_callback PROPERTIES LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_address_host_callback")
+foreach(_numeric_mode IN ITEMS opt noopt)
+    if(_numeric_mode STREQUAL "noopt")
+        set(_numeric_noopt -DNOOPT=1)
+    else()
+        set(_numeric_noopt)
+    endif()
+    foreach(_numeric_stem IN ITEMS levelc_numeric_whole levelc_numeric_lostdigits
+            levelc_numeric_invalid_context)
+        add_test(NAME ${_numeric_stem}_${_numeric_mode}
+                COMMAND ${CMAKE_COMMAND}
+                -DRXC=$<TARGET_FILE:rxc>
+                -DRXAS=$<TARGET_FILE:rxas>
+                -DRXLINK=$<TARGET_FILE:rxlink>
+                -DRXVM=${CREXX_RXVM_EXECUTABLE}
+                -DBINDIR=${CMAKE_BINARY_DIR}/bin
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_numeric_stem}.rexx
+                -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/${_numeric_stem}.expected
+                -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                -DNAME=${_numeric_stem}_${_numeric_mode}
+                ${_numeric_noopt}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+        set_tests_properties(${_numeric_stem}_${_numeric_mode} PROPERTIES
+                LABELS "compiler;levelc"
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+    add_test(NAME levelc_numeric_external_${_numeric_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_numeric_external.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DNAME=levelc_numeric_external
+            -DPROVIDER=levelc_numeric_ext_provider
+            -DCONSUMER=levelc_numeric_ext_consumer
+            ${_numeric_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_signed_external.cmake)
+    set_tests_properties(levelc_numeric_external_${_numeric_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+add_levelc_runtime_syntax_signal_test(levelc_numeric_digits_huge
+        rexx_src/levelc_numeric_digits_huge.rexx "33.2" "before\n"
+        "levelc_numeric_digits_huge.rexx:4:1")
+add_levelc_runtime_syntax_signal_test(levelc_numeric_fuzz_huge
+        rexx_src/levelc_numeric_fuzz_huge.rexx "33.1" "before\n"
+        "levelc_numeric_fuzz_huge.rexx:4:1")
+add_levelc_runtime_syntax_signal_test(levelc_numeric_form_bad
+        rexx_src/levelc_numeric_form_bad.rexx "33.3" "before\n"
+        "levelc_numeric_form_bad.rexx:4:1")
+foreach(_trace_mode IN ITEMS opt noopt)
+    if(_trace_mode STREQUAL "noopt")
+        set(_trace_noopt -DNOOPT=ON -DRXAS_NOOPT=ON)
+    else()
+        set(_trace_noopt)
+    endif()
+    add_test(NAME levelc_trace_values_${_trace_mode}
+            COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc>
+            -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink>
+            -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_trace_values.rexx
+            -DEXPECTED_FILE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_trace_values_${_trace_mode}.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+            -DNAME=levelc_trace_values_${_trace_mode}
+            ${_trace_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_arg_linked.cmake)
+    set_tests_properties(levelc_trace_values_${_trace_mode} PROPERTIES
+            LABELS "compiler;levelc" RUN_SERIAL TRUE
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+        # Mode-specific outputs; reserve ordinary nested-tool admission slots.
+        set_tests_properties(levelc_trace_values_${_trace_mode} PROPERTIES
+                RUN_SERIAL FALSE PROCESSORS 6)
+    endif()
+endforeach()
+add_levelc_invalid_compile_test(levelc_trace_scan_unsupported
+        rexx_src/levelc_trace_scan_unsupported.rexx "RXC-LC-24.1")
+add_levelc_runtime_syntax_signal_test(levelc_trace_invalid_value
+        rexx_src/levelc_trace_invalid_value.rexx "24.1" "before\n"
+        "levelc_trace_invalid_value.rexx:3:1")
+add_test(NAME levelc_arg_host_entry COMMAND test_levelc_arg_host_entry)
+set_tests_properties(levelc_arg_host_entry PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_arg_host_entry")
+add_test(NAME levelc_call_host_entry COMMAND test_levelc_call_host_entry)
+set_tests_properties(levelc_call_host_entry PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_call_host_entry")
+add_test(NAME levelc_return_host_entry COMMAND test_levelc_return_host_entry)
+set_tests_properties(levelc_return_host_entry PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_return_host_entry")
+add_test(NAME levelc_exit_host_entry COMMAND test_levelc_exit_host_entry)
+set_tests_properties(levelc_exit_host_entry PROPERTIES
+        LABELS "compiler;levelc"
+        CREXX_PREP_TARGETS "test_levelc_exit_host_entry")
 add_test(NAME dynamic_load COMMAND test_dynamic_load)
 set_tests_properties(dynamic_load PROPERTIES LABELS "compiler;stage3")
 foreach(_dynamic_interface_runner IN ITEMS rxvm)
@@ -5915,11 +9453,17 @@ set_tests_properties(crexxsaa_variables PROPERTIES
         LABELS "compiler;stage3"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin")
 add_test(NAME crexxsaa_status COMMAND test_crexxsaa_status)
+add_test(NAME crexxsaa_arg_lengths COMMAND test_crexxsaa_arg_lengths)
 set_tests_properties(crexxsaa_status PROPERTIES
         LABELS "compiler;stage3"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin")
+set_tests_properties(crexxsaa_arg_lengths PROPERTIES
+        LABELS "compiler;stage3;levelc"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/bin")
 add_test(NAME source_provenance COMMAND test_source_provenance)
 set_tests_properties(source_provenance PROPERTIES LABELS "compiler;stage2")
+add_test(NAME levelc_tree_boundary COMMAND test_levelc_tree_boundary)
+set_tests_properties(levelc_tree_boundary PROPERTIES LABELS "compiler;stage2;levelc")
 
 add_test(NAME rxc_srcmap
         COMMAND ${CMAKE_COMMAND}
@@ -5935,22 +9479,6 @@ add_test(NAME trace_event_metadata
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_event_metadata.cmake)
 set_tests_properties(trace_event_metadata PROPERTIES LABELS "compiler;stage4")
 
-set(TRACE_STEM_SUGAR_RXVM_TIMEOUT 60)
-set(_trace_stem_sugar_sanitizer_flags
-        "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS}")
-if(CMAKE_BUILD_TYPE)
-    string(TOUPPER "${CMAKE_BUILD_TYPE}" _trace_stem_sugar_build_type)
-    string(APPEND _trace_stem_sugar_sanitizer_flags
-            " ${CMAKE_C_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_CXX_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_EXE_LINKER_FLAGS_${_trace_stem_sugar_build_type}}"
-            " ${CMAKE_SHARED_LINKER_FLAGS_${_trace_stem_sugar_build_type}}")
-endif()
-string(FIND "${_trace_stem_sugar_sanitizer_flags}" "-fsanitize=address" _trace_stem_sugar_asan_flag)
-if(NOT _trace_stem_sugar_asan_flag EQUAL -1)
-    set(TRACE_STEM_SUGAR_RXVM_TIMEOUT 60)
-endif()
-
 add_test(NAME trace_stem_sugar
         COMMAND ${CMAKE_COMMAND}
         -DRXC=$<TARGET_FILE:rxc>
@@ -5959,9 +9487,20 @@ add_test(NAME trace_stem_sugar
         -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
         -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library
         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_stem_sugar
-        -DRXVM_TIMEOUT=${TRACE_STEM_SUGAR_RXVM_TIMEOUT}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_stem_sugar.cmake)
 set_tests_properties(trace_stem_sugar PROPERTIES LABELS "compiler;stage4")
+
+add_test(NAME trace_array_lengths
+        COMMAND ${CMAKE_COMMAND}
+        -DRXC=$<TARGET_FILE:rxc>
+        -DRXAS=$<TARGET_FILE:rxas>
+        -DRXVM=${CREXX_RXVM_EXECUTABLE}
+        -DBIN_DIR=${CMAKE_BINARY_DIR}/bin
+        -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/trace_array_lengths.crexx
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace_array_lengths
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/run_trace_array_lengths.cmake)
+set_tests_properties(trace_array_lengths PROPERTIES LABELS "compiler;stage4")
 
 if (ENABLE_PARSER_MODE)
     add_test(NAME highlight_cache COMMAND test_highlight_cache)
@@ -5974,8 +9513,16 @@ if (ENABLE_PARSER_MODE)
             LABELS "compiler;syntax_highlighting;stage5"
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-    add_test(NAME highlight_editor_diagnostics COMMAND test_highlight_editor_diagnostics)
+    set(_highlight_editor_args)
+    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+        set(_highlight_editor_args --reuse-parser)
+    endif()
+    add_test(NAME highlight_editor_diagnostics COMMAND test_highlight_editor_diagnostics ${_highlight_editor_args})
     set_tests_properties(highlight_editor_diagnostics PROPERTIES LABELS "compiler;syntax_highlighting;stage5")
+    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+        # Reserve memory slots for the measured parser footprint, not six threads.
+        set_tests_properties(highlight_editor_diagnostics PROPERTIES PROCESSORS 6)
+    endif()
 endif()
 
 file(GLOB_RECURSE RXC_DIAGNOSTIC_CATALOG_SCAN_SOURCES CONFIGURE_DEPENDS
@@ -6094,31 +9641,78 @@ string(APPEND RXC_DIAGNOSTIC_LOCALIZATION_CONTENT
        "  string(REPLACE \"\\n\" \" | \" sample \"\${full_out}\")\n"
        "  message(STATUS \"\${label}/\${suffix}: \${sample}\")\n"
        "endfunction()\n"
-       "run_diag(\"en_GB\" \"en_GB\" \"\${unused_src}\" \"unused\" \"UNUSED_IMPORT: Import is recognised but not used.\" \"recognized\")\n"
-       "run_diag(\"en_US\" \"en_US\" \"\${unused_src}\" \"unused\" \"UNUSED_IMPORT: Import is recognized but not used.\" \"recognised\")\n"
-       "run_diag(\"de_DE\" \"de_DE\" \"\${unused_src}\" \"unused\" \"UNUSED_IMPORT: Import wird erkannt, aber nicht verwendet.\" \"recognised\")\n"
-       "run_diag(\"nl_NL\" \"nl_NL\" \"\${unused_src}\" \"unused\" \"UNUSED_IMPORT: Import wordt herkend, maar niet gebruikt.\" \"recognised\")\n"
-       "run_diag(\"en_GB\" \"en_GB\" \"\${address_src}\" \"address\" \"IMPLICIT_ADDRESS: Implicit ADDRESS command\" \"\")\n"
-       "run_diag(\"en_US\" \"en_US\" \"\${address_src}\" \"address\" \"IMPLICIT_ADDRESS: Implicit ADDRESS command\" \"\")\n"
-       "run_diag(\"de_DE\" \"de_DE\" \"\${address_src}\" \"address\" \"IMPLICIT_ADDRESS: Impliziter ADDRESS-Befehl\" \"\")\n"
-       "run_diag(\"nl_NL\" \"nl_NL\" \"\${address_src}\" \"address\" \"IMPLICIT_ADDRESS: Impliciete ADDRESS-opdracht\" \"\")\n"
-       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${missing_end_src}\" \"missing_end\" \"MISSING_END: Missing END\" \"#MISSING_END, \\\"do\\\"\")\n"
-       "run_diag_fail(\"en_US\" \"en_US\" \"\${missing_end_src}\" \"missing_end\" \"MISSING_END: Missing END\" \"#MISSING_END, \\\"do\\\"\")\n"
-       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${missing_end_src}\" \"missing_end\" \"MISSING_END: Fehlendes END\" \"#MISSING_END, \\\"do\\\"\")\n"
-       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${missing_end_src}\" \"missing_end\" \"MISSING_END: Ontbrekende END\" \"#MISSING_END, \\\"do\\\"\")\n"
-       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${binary_memory_src}\" \"binary_memory\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE: Binary memory access has an unsupported storage type.\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
-       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${binary_memory_src}\" \"binary_memory\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE: Binärer Speicherzugriff verwendet einen nicht unterstützten Speichertyp.\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
-       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${binary_memory_src}\" \"binary_memory\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE: Binaire-geheugentoegang gebruikt een niet-ondersteund opslagtype.\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
-       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${legacy_arg_src}\" \"legacy_arg\" \"LEGACY_ARG_CALL_SYNTAX: ARG call syntax has been removed; use arg[], arg[n], or <argexists>(n).\" \"\")\n"
-       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${legacy_arg_src}\" \"legacy_arg\" \"LEGACY_ARG_CALL_SYNTAX: ARG-Aufrufsyntax wurde entfernt; verwenden Sie arg[], arg[n] oder <argexists>(n).\" \"\")\n"
-       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${legacy_arg_src}\" \"legacy_arg\" \"LEGACY_ARG_CALL_SYNTAX: ARG-aanroepsyntaxis is verwijderd; gebruik arg[], arg[n] of <argexists>(n).\" \"\")\n"
-       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${top_level_constant_src}\" \"top_level_constant\" \"CONSTANT_OUTSIDE_ROUTINE: Constant declarations must be inside an explicit routine body.\" \"\")\n"
-       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${top_level_constant_src}\" \"top_level_constant\" \"CONSTANT_OUTSIDE_ROUTINE: Konstantendeklarationen müssen sich in einem expliziten Routinenrumpf befinden.\" \"\")\n"
-       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${top_level_constant_src}\" \"top_level_constant\" \"CONSTANT_OUTSIDE_ROUTINE: Constantdeclaraties moeten binnen een expliciete routinebody staan.\" \"\")\n"
-       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${literal_continuation_src}\" \"literal_continuation\" \"LITERAL_CONTINUATION_SUFFIX: Only the final chunk of a continued string literal may use an x or b suffix.\" \"\")\n"
-       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${literal_continuation_src}\" \"literal_continuation\" \"LITERAL_CONTINUATION_SUFFIX: Nur das letzte Stück eines fortgesetzten Zeichenfolgenliterals darf ein x- oder b-Suffix verwenden.\" \"\")\n"
-       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${literal_continuation_src}\" \"literal_continuation\" \"LITERAL_CONTINUATION_SUFFIX: Alleen het laatste deel van een voortgezet tekenreeksliteral mag een x- of b-suffix gebruiken.\" \"\")\n"
-       "run_diag(\"fallback\" \"fr_FR\" \"\${unused_src}\" \"unused\" \"UNUSED_IMPORT: Import is recognised but not used.\" \"recognized\")\n")
+       "function(catalog_diag locale code require_translated out_var)\n"
+       "  set(cat_file \"${CMAKE_SOURCE_DIR}/messages/diagnostics.\${locale}.msg\")\n"
+       "  if(NOT EXISTS \"\${cat_file}\")\n"
+       "    message(FATAL_ERROR \"Missing diagnostic catalog: \${cat_file}\")\n"
+       "  endif()\n"
+       "  file(READ \"\${cat_file}\" cat_raw)\n"
+       "  string(REPLACE \"\\r\\n\" \"\\n\" cat_raw \"\${cat_raw}\")\n"
+       "  string(REPLACE \";\" \"__CREXX_SEMI__\" safe_raw \"\\n\${cat_raw}\\n\")\n"
+       "  string(REGEX MATCH \"\\n\${code}[ \\t]*=[ \\t]*([^\\n]+)\" match_line \"\${safe_raw}\")\n"
+       "  if(NOT CMAKE_MATCH_1)\n"
+       "    message(FATAL_ERROR \"Catalog \${cat_file} missing entry for \${code}\")\n"
+       "  endif()\n"
+       "  string(STRIP \"\${CMAKE_MATCH_1}\" msg_template)\n"
+       "  string(REPLACE \"__CREXX_SEMI__\" \";\" msg_template \"\${msg_template}\")\n"
+       "  if(\"\${msg_template}\" STREQUAL \"\")\n"
+       "    message(FATAL_ERROR \"Catalog \${cat_file} has empty template for \${code}\")\n"
+       "  endif()\n"
+       "  if(require_translated)\n"
+       "    catalog_diag(\"en_GB\" \"\${code}\" FALSE gb_full)\n"
+       "    if(\"\${code}: \${msg_template}\" STREQUAL \"\${gb_full}\")\n"
+       "      message(FATAL_ERROR \"Catalog \${cat_file} entry for \${code} was not translated from en_GB\")\n"
+       "    endif()\n"
+       "  endif()\n"
+       "  set(\${out_var} \"\${code}: \${msg_template}\" PARENT_SCOPE)\n"
+       "endfunction()\n"
+       "catalog_diag(\"en_GB\" \"UNUSED_IMPORT\" FALSE gb_unused_import)\n"
+       "catalog_diag(\"en_US\" \"UNUSED_IMPORT\" TRUE us_unused_import)\n"
+       "catalog_diag(\"de_DE\" \"UNUSED_IMPORT\" TRUE de_unused_import)\n"
+       "catalog_diag(\"nl_NL\" \"UNUSED_IMPORT\" TRUE nl_unused_import)\n"
+       "catalog_diag(\"en_GB\" \"IMPLICIT_ADDRESS\" FALSE gb_implicit_address)\n"
+       "catalog_diag(\"de_DE\" \"IMPLICIT_ADDRESS\" TRUE de_implicit_address)\n"
+       "catalog_diag(\"nl_NL\" \"IMPLICIT_ADDRESS\" TRUE nl_implicit_address)\n"
+       "catalog_diag(\"en_GB\" \"MISSING_END\" FALSE gb_missing_end)\n"
+       "catalog_diag(\"de_DE\" \"MISSING_END\" TRUE de_missing_end)\n"
+       "catalog_diag(\"nl_NL\" \"MISSING_END\" TRUE nl_missing_end)\n"
+       "catalog_diag(\"en_GB\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE\" FALSE gb_binary_memory)\n"
+       "catalog_diag(\"de_DE\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE\" TRUE de_binary_memory)\n"
+       "catalog_diag(\"nl_NL\" \"BINARY_MEMORY_INVALID_STORAGE_TYPE\" TRUE nl_binary_memory)\n"
+       "catalog_diag(\"en_GB\" \"LEGACY_ARG_CALL_SYNTAX\" FALSE gb_legacy_arg)\n"
+       "catalog_diag(\"de_DE\" \"LEGACY_ARG_CALL_SYNTAX\" TRUE de_legacy_arg)\n"
+       "catalog_diag(\"nl_NL\" \"LEGACY_ARG_CALL_SYNTAX\" TRUE nl_legacy_arg)\n"
+       "catalog_diag(\"en_GB\" \"CONSTANT_OUTSIDE_ROUTINE\" FALSE gb_constant_outside)\n"
+       "catalog_diag(\"de_DE\" \"CONSTANT_OUTSIDE_ROUTINE\" TRUE de_constant_outside)\n"
+       "catalog_diag(\"nl_NL\" \"CONSTANT_OUTSIDE_ROUTINE\" TRUE nl_constant_outside)\n"
+       "catalog_diag(\"en_GB\" \"LITERAL_CONTINUATION_SUFFIX\" FALSE gb_literal_continuation)\n"
+       "catalog_diag(\"de_DE\" \"LITERAL_CONTINUATION_SUFFIX\" TRUE de_literal_continuation)\n"
+       "catalog_diag(\"nl_NL\" \"LITERAL_CONTINUATION_SUFFIX\" TRUE nl_literal_continuation)\n"
+       "run_diag(\"en_GB\" \"en_GB\" \"\${unused_src}\" \"unused\" \"\${gb_unused_import}\" \"recognized\")\n"
+       "run_diag(\"en_US\" \"en_US\" \"\${unused_src}\" \"unused\" \"\${us_unused_import}\" \"recognised\")\n"
+       "run_diag(\"de_DE\" \"de_DE\" \"\${unused_src}\" \"unused\" \"\${de_unused_import}\" \"recognised\")\n"
+       "run_diag(\"nl_NL\" \"nl_NL\" \"\${unused_src}\" \"unused\" \"\${nl_unused_import}\" \"recognised\")\n"
+       "run_diag(\"en_GB\" \"en_GB\" \"\${address_src}\" \"address\" \"\${gb_implicit_address}\" \"\")\n"
+       "run_diag(\"en_US\" \"en_US\" \"\${address_src}\" \"address\" \"\${gb_implicit_address}\" \"\")\n"
+       "run_diag(\"de_DE\" \"de_DE\" \"\${address_src}\" \"address\" \"\${de_implicit_address}\" \"\${gb_implicit_address}\")\n"
+       "run_diag(\"nl_NL\" \"nl_NL\" \"\${address_src}\" \"address\" \"\${nl_implicit_address}\" \"\${gb_implicit_address}\")\n"
+       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${missing_end_src}\" \"missing_end\" \"\${gb_missing_end}\" \"#MISSING_END, \\\"do\\\"\")\n"
+       "run_diag_fail(\"en_US\" \"en_US\" \"\${missing_end_src}\" \"missing_end\" \"\${gb_missing_end}\" \"#MISSING_END, \\\"do\\\"\")\n"
+       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${missing_end_src}\" \"missing_end\" \"\${de_missing_end}\" \"#MISSING_END, \\\"do\\\"\")\n"
+       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${missing_end_src}\" \"missing_end\" \"\${nl_missing_end}\" \"#MISSING_END, \\\"do\\\"\")\n"
+       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${binary_memory_src}\" \"binary_memory\" \"\${gb_binary_memory}\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
+       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${binary_memory_src}\" \"binary_memory\" \"\${de_binary_memory}\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
+       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${binary_memory_src}\" \"binary_memory\" \"\${nl_binary_memory}\" \"#BINARY_MEMORY_INVALID_STORAGE_TYPE, \\\"<at..u64>(0) data\\\"\")\n"
+       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${legacy_arg_src}\" \"legacy_arg\" \"\${gb_legacy_arg}\" \"\")\n"
+       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${legacy_arg_src}\" \"legacy_arg\" \"\${de_legacy_arg}\" \"\${gb_legacy_arg}\")\n"
+       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${legacy_arg_src}\" \"legacy_arg\" \"\${nl_legacy_arg}\" \"\${gb_legacy_arg}\")\n"
+       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${top_level_constant_src}\" \"top_level_constant\" \"\${gb_constant_outside}\" \"\")\n"
+       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${top_level_constant_src}\" \"top_level_constant\" \"\${de_constant_outside}\" \"\${gb_constant_outside}\")\n"
+       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${top_level_constant_src}\" \"top_level_constant\" \"\${nl_constant_outside}\" \"\${gb_constant_outside}\")\n"
+       "run_diag_fail(\"en_GB\" \"en_GB\" \"\${literal_continuation_src}\" \"literal_continuation\" \"\${gb_literal_continuation}\" \"\")\n"
+       "run_diag_fail(\"de_DE\" \"de_DE\" \"\${literal_continuation_src}\" \"literal_continuation\" \"\${de_literal_continuation}\" \"\${gb_literal_continuation}\")\n"
+       "run_diag_fail(\"nl_NL\" \"nl_NL\" \"\${literal_continuation_src}\" \"literal_continuation\" \"\${nl_literal_continuation}\" \"\${gb_literal_continuation}\")\n"
+       "run_diag(\"fallback\" \"fr_FR\" \"\${unused_src}\" \"unused\" \"\${gb_unused_import}\" \"recognized\")\n")
 file(GENERATE OUTPUT "${RXC_DIAGNOSTIC_LOCALIZATION_SCRIPT}" CONTENT "${RXC_DIAGNOSTIC_LOCALIZATION_CONTENT}")
 add_test(NAME rxc_diagnostic_localization
          COMMAND ${CMAKE_COMMAND} -P "${RXC_DIAGNOSTIC_LOCALIZATION_SCRIPT}"
@@ -6202,18 +9796,23 @@ crexx_register_test_prep_targets(
             dynamic_load
             crexxsaa_variables
             crexxsaa_status
-            source_provenance
+            crexxsaa_arg_lengths
+            source_provenance levelc_tree_boundary
         TARGETS
             test_address_bridge
             test_address_callback_host
             test_dynamic_load
             test_crexxsaa_variables
             test_crexxsaa_status
-            test_source_provenance)
+            test_crexxsaa_arg_lengths
+            test_source_provenance test_levelc_tree_boundary)
 if(ENABLE_PARSER_MODE)
     crexx_register_test_prep_targets(
             TESTS rxc_help_syntaxhighlight syntaxhighlight_trace_keywords
             TARGETS parser_tester)
+    crexx_register_test_prep_targets(
+            TESTS syntaxhighlight_trace_keywords
+            TARGETS compiler_exit_bin)
     crexx_register_test_prep_targets(
             TESTS source_semantics
             TARGETS test_source_semantics library compiler_exit_bin)
@@ -6237,6 +9836,488 @@ function(crexx_force_raw_diagnostics_for_directory_tests)
     endforeach()
 endfunction()
 
+# QUEUED shares the selected repository with the whole queue instructions.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_levelc_runtime_slice_test(levelc_bif_queued_${_bif_mode}
+        rexx_src/levelc_bif_queued.rexx "0\n2 2\n2 00\n1\ntail 0\n1\n1\n40 14 SYNTAX\n" ${_bif_flags})
+    add_test(NAME levelc_bif_queued_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_queued
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_queued.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_queued.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_queued_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+# SOURCELINE reads retained source in direct and linked execution.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_levelc_runtime_slice_test(levelc_bif_sourceline_${_bif_mode}
+        rexx_src/levelc_bif_sourceline.rexx "17\n/* retained comment */\n0\noptions levelc\n40 9 SYNTAX\n1\n" ${_bif_flags})
+    add_levelc_runtime_slice_test(levelc_bif_sourceline_crlf_${_bif_mode}
+        rexx_src/levelc_bif_sourceline_crlf.rexx "17\n/* retained comment */\n0\noptions levelc\n40 9 SYNTAX\n1\n" ${_bif_flags})
+    add_test(NAME levelc_bif_sourceline_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_sourceline
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_sourceline.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_sourceline.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_sourceline_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# WHOLE validation preserves numeric values in direct and linked execution.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_levelc_runtime_slice_test(levelc_bif_whole_${_bif_mode}
+        rexx_src/levelc_bif_whole.rexx "abc\nabc\n616220\nxx\nb\noptions levelc\nactual\n40 12 SYNTAX\n" ${_bif_flags})
+    add_test(NAME levelc_bif_whole_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_whole
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_whole.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_whole.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_whole_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# ERRORTEXT uses the standard catalog in direct and linked execution.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_test(NAME levelc_bif_errortext_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_errortext_direct
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_errortext_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelc_bif_errortext_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_errortext
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_errortext.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_errortext_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# Integer limits are checked before conversion in direct and linked execution.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_test(NAME levelc_bif_integer_limits_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_integer_limits_direct
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_integer_limits_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelc_bif_integer_limits_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_integer_limits
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_integer_limits.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_integer_limits_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# Caller numeric settings are verified in direct and linked execution.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_test(NAME levelc_bif_numeric_context_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_numeric_context_direct
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_numeric_context_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelc_bif_numeric_context_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelc_bif_numeric_context
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.rexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelc_bif_numeric_context_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelc" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# Level B uses the same approved ANSI numeric context.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_test(NAME levelb_bif_numeric_context_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelb_bif_numeric_context_direct
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.crexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelb_bif_numeric_context_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelb" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelb_bif_numeric_context_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelb_bif_numeric_context
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.crexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelb_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelb_bif_numeric_context_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelb" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# Level G uses the same approved ANSI numeric context.
+foreach(_bif_mode IN ITEMS opt noopt)
+    if(_bif_mode STREQUAL "noopt")
+        set(_bif_noopt ON)
+        set(_bif_flags -n)
+    else()
+        set(_bif_noopt OFF)
+        set(_bif_flags)
+    endif()
+    add_test(NAME levelg_bif_numeric_context_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CREXX_RXVM_EXECUTABLE}
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelg_bif_numeric_context_direct
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.crexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt} -DDIRECT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelg_bif_numeric_context_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelg" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    add_test(NAME levelg_bif_numeric_context_linked_${_bif_mode}
+        COMMAND ${CMAKE_COMMAND}
+            -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+            -DRXLINK=$<TARGET_FILE:rxlink> -DRXVM=${CMAKE_BINARY_DIR}/bin/rxvm
+            -DBINDIR=${CMAKE_BINARY_DIR}/bin -DNAME=levelg_bif_numeric_context
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.crexx
+            -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelg_bif_numeric_context.expected
+            -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR} -DNOOPT=${_bif_noopt}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/levelc_queue_linked.cmake)
+    set_tests_properties(levelg_bif_numeric_context_linked_${_bif_mode} PROPERTIES
+        LABELS "compiler;levelg" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+endforeach()
+
+# This consumer/refusal check repeatedly invokes the complete toolchain.
+# Isolate its nested builds from the parallel compiler test pool.
+add_test(NAME contract_fixture_contract
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/contract_fixture_contract.cjs
+        --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
+set_tests_properties(contract_fixture_contract PROPERTIES
+    LABELS "compiler;qa-fixture" RUN_SERIAL TRUE
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+
+# Ordinary consumers share preparations. Manual/instrumented commands retain
+# each original selected-mode producer invocation through the same generator.
+set(_clock_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/clock")
+set(_source_fixture_root "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/source-data")
+# Ordinary nested tools reserve admission slots, not native threads. This is a
+# conservative scheduling estimate, not a measured CLI memory ceiling.
+set(_contract_nested_serial TRUE)
+set(_contract_nested_processors 1)
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    set(_contract_nested_serial FALSE)
+    set(_contract_nested_processors 6)
+endif()
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    add_test(NAME classic_clock_contract_prepare
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_clock_contract.cjs
+            --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_clock_fixture_dir}" --prepare)
+    set_tests_properties(classic_clock_contract_prepare PROPERTIES
+        FIXTURES_SETUP classic-clock RUN_SERIAL ${_contract_nested_serial}
+        PROCESSORS ${_contract_nested_processors}
+        LABELS "compiler;levelc;comprehensive"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    foreach(_source_level IN ITEMS b c g l)
+        add_test(NAME source_data_contract_${_source_level}_prepare
+            COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.cjs
+                --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level}
+                --fixture-dir "${_source_fixture_root}/${_source_level}" --prepare)
+        set_tests_properties(source_data_contract_${_source_level}_prepare PROPERTIES
+            FIXTURES_SETUP source-data-${_source_level} RUN_SERIAL ${_contract_nested_serial}
+            PROCESSORS ${_contract_nested_processors}
+            LABELS "compiler;source;level${_source_level};comprehensive"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+endif()
+
+# Prepare the two compiler modes once; retain all four runtime oracles.
+set(_bif_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/bif-reference")
+add_test(NAME levelc_bif_reference_audit_prepare
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.cjs
+        --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" --prepare)
+set_tests_properties(levelc_bif_reference_audit_prepare PROPERTIES
+    FIXTURES_SETUP classic-bif-reference RUN_SERIAL ${_contract_nested_serial}
+    PROCESSORS ${_contract_nested_processors}
+    LABELS "compiler;levelc;comprehensive"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+foreach(_bif_mode IN ITEMS opt noopt)
+    set(_bif_flags)
+    if(_bif_mode STREQUAL "noopt")
+        list(APPEND _bif_flags --noopt)
+    endif()
+    foreach(_bif_link IN ITEMS direct linked)
+        set(_bif_name "levelc_bif_reference_audit_${_bif_mode}")
+        set(_bif_runtime_flags ${_bif_flags})
+        if(_bif_link STREQUAL "linked")
+            set(_bif_name "levelc_bif_reference_audit_linked_${_bif_mode}")
+            list(APPEND _bif_runtime_flags --linked)
+        endif()
+        add_test(NAME ${_bif_name}
+            COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/levelc_bif_reference_audit.cjs
+                --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" ${_bif_runtime_flags})
+        set_tests_properties(${_bif_name} PROPERTIES
+            FIXTURES_REQUIRED classic-bif-reference
+            LABELS "compiler;levelc" RUN_SERIAL ${_contract_nested_serial} PROCESSORS 1
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_tests_properties(${_bif_name} PROPERTIES RESOURCE_LOCK classic-bif-reference)
+        endif()
+    endforeach()
+endforeach()
+
+set(_expression_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/expression")
+add_test(NAME classic_expression_contract_prepare
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_expression_contract.cjs
+        --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_expression_fixture_dir}" --prepare)
+set_tests_properties(classic_expression_contract_prepare PROPERTIES
+    FIXTURES_SETUP classic-expression RUN_SERIAL ${_contract_nested_serial}
+    PROCESSORS ${_contract_nested_processors}
+    LABELS "compiler;levelc;comprehensive"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+
+# Same-root consumers retain owner locks. CTest family locks avoid scheduling
+# several blocked ordinary consumers that would each reserve admission slots.
+# Instrumented routes retain their established whole-pool isolation.
+foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
+    set(_closeout_flags)
+    if(_closeout_mode MATCHES "noopt")
+        list(APPEND _closeout_flags --noopt)
+    endif()
+    if(_closeout_mode MATCHES "linked")
+        list(APPEND _closeout_flags --linked)
+    endif()
+    foreach(_closeout_family IN ITEMS expression clock)
+        set(_closeout_name classic_${_closeout_family}_contract_${_closeout_mode})
+        set(_closeout_fixture_flags)
+        if(_closeout_family STREQUAL "expression")
+            set(_closeout_fixture_flags --fixture-dir "${_expression_fixture_dir}")
+        elseif(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_closeout_fixture_flags --fixture-dir "${_clock_fixture_dir}")
+        endif()
+        add_test(NAME ${_closeout_name} COMMAND "${CREXX_NODE}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/classic_${_closeout_family}_contract.cjs
+            --bindir ${CMAKE_BINARY_DIR}/bin ${_closeout_fixture_flags} ${_closeout_flags})
+        if(_closeout_family STREQUAL "expression")
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-expression)
+        elseif(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-clock)
+        endif()
+        set(_closeout_runtime_processors 1)
+        if(_closeout_family STREQUAL "expression" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_closeout_runtime_processors ${_contract_nested_processors})
+            set_tests_properties(${_closeout_name} PROPERTIES RESOURCE_LOCK classic-expression)
+        endif()
+        set_tests_properties(${_closeout_name} PROPERTIES
+            LABELS "compiler;levelc;comprehensive"
+            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors}
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+    foreach(_source_level IN ITEMS b c g l)
+        set(_closeout_name source_data_contract_${_source_level}_${_closeout_mode})
+        set(_source_fixture_flags)
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_source_fixture_flags --fixture-dir "${_source_fixture_root}/${_source_level}")
+        endif()
+        add_test(NAME ${_closeout_name} COMMAND "${CREXX_NODE}"
+            ${CMAKE_CURRENT_SOURCE_DIR}/source_data_contract.cjs
+            --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level} ${_source_fixture_flags} ${_closeout_flags})
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED source-data-${_source_level})
+        endif()
+        set(_source_runtime_serial TRUE)
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            # Producers are setup-owned; consumers share only the per-root
+            # owner lock. Distinct prepared roots passed bounded parallel use.
+            set(_source_runtime_serial FALSE)
+        endif()
+        set_tests_properties(${_closeout_name} PROPERTIES
+            LABELS "compiler;source;level${_source_level};comprehensive"
+            RUN_SERIAL ${_source_runtime_serial}
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        if(_source_level STREQUAL "c" AND _closeout_mode MATCHES "^linked_")
+            # Repeated Classic library links share the fixture root lock.
+            # Budget their admission like the other nested contract runs.
+            set_tests_properties(${_closeout_name} PROPERTIES
+                PROCESSORS ${_contract_nested_processors} RESOURCE_LOCK source-data-c)
+        endif()
+    endforeach()
+endforeach()
+
+# LC-UNICODE pilot: measure the exact aggregate in Debug and ASan before
+# registering it. This opt-in target is not part of ALL or broad QA preparation.
+add_custom_target(qa-measure-classic-unicode
+    COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs
+            --bindir ${CMAKE_BINARY_DIR}/bin
+    DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+    VERBATIM USES_TERMINAL)
+foreach(_unicode_mode IN ITEMS noopt linked_opt linked_noopt)
+    set(_unicode_flags)
+    if(_unicode_mode MATCHES "noopt")
+        list(APPEND _unicode_flags --noopt)
+    endif()
+    if(_unicode_mode MATCHES "linked")
+        list(APPEND _unicode_flags --linked)
+    endif()
+    add_custom_target(qa-measure-classic-unicode-${_unicode_mode}
+        COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs
+                --bindir ${CMAKE_BINARY_DIR}/bin ${_unicode_flags}
+        DEPENDS rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+        VERBATIM USES_TERMINAL)
+endforeach()
+
+# The aggregate owns nested compiler/stream lifecycles with private outputs.
+# Ordinary admission uses the estimated slot policy above; instrumented runs
+# keep established isolation. Neither policy removes an oracle or producer.
+add_test(NAME classic_unicode_contract_opt COMMAND "${CREXX_NODE}"
+    ${CMAKE_CURRENT_SOURCE_DIR}/classic_unicode_contract.cjs --bindir ${CMAKE_BINARY_DIR}/bin)
+set_tests_properties(classic_unicode_contract_opt PROPERTIES
+    LABELS "compiler;levelc;unicode;streams;comprehensive"
+    RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors}
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
+
+add_executable(test_classic_stream_lifecycle src/test_classic_stream_lifecycle.c)
+target_link_libraries(test_classic_stream_lifecycle PRIVATE rxvml rxpashim)
+target_include_directories(test_classic_stream_lifecycle PRIVATE
+    ${CMAKE_SOURCE_DIR}/interpreter ${CMAKE_SOURCE_DIR}/third_party/avl_tree
+    ${CMAKE_SOURCE_DIR}/platform ${CMAKE_SOURCE_DIR}/third_party/utf8 ${CMAKE_SOURCE_DIR}/rxpa
+    ${CMAKE_SOURCE_DIR}/binutils/include)
+add_dependencies(test_classic_stream_lifecycle library classlib rxfnsc rxfnsg cstream)
+add_test(NAME classic_stream_lifecycle COMMAND test_classic_stream_lifecycle
+    ${CMAKE_BINARY_DIR}/bin ${CMAKE_CURRENT_BINARY_DIR}/classic-stream-lifecycle.dat)
+set_tests_properties(classic_stream_lifecycle PROPERTIES
+    LABELS "compiler;levelc;unicode;streams;comprehensive"
+    RUN_SERIAL TRUE CREXX_PREP_TARGETS "test_classic_stream_lifecycle")
+
+# Include the late Classic fixtures and their producers in directory QA prep.
 crexx_force_raw_diagnostics_for_directory_tests()
+
+set(_qa_runtime_vms rxbvm)
+if(TARGET rxtvm)
+    list(APPEND _qa_runtime_vms rxtvm)
+endif()
+
+crexx_register_test_prep_targets(
+    TESTS rxc_invalid_binary_to_string_runtime structured_exit_debug_run
+    TARGETS rxc rxas rxvm library compiler_exit_bin)
+
+crexx_register_test_prep_targets(
+    TESTS gate_f_levelg_rxbvm_noopt gate_f_levelg_rxbvm_opt gate_f_levelg_rxtvm_noopt gate_f_levelg_rxtvm_opt gate_f_task_method_import_rxbvm_noopt gate_f_task_method_import_rxbvm_opt gate_f_task_method_import_rxtvm_noopt gate_f_task_method_import_rxtvm_opt gate_f_taskwork_import_rxbvm_noopt gate_f_taskwork_import_rxbvm_opt gate_f_taskwork_import_rxtvm_noopt gate_f_taskwork_import_rxtvm_opt signal_control_unwind_rxbvm_noopt signal_control_unwind_rxbvm_opt signal_control_unwind_rxtvm_noopt signal_control_unwind_rxtvm_opt
+    TARGETS rxc rxas rxlink ${_qa_runtime_vms} library classlib rxfnsc)
+
+# Native owners must be known before their executables exist.
+crexx_register_test_prep_targets(TESTS BridgeConnectivity TARGETS test_bridge)
+crexx_register_test_prep_targets(TESTS rxvml_utf_boundaries TARGETS test_rxvml_utf_boundaries)
+crexx_register_test_prep_targets(TESTS address_llm_provider TARGETS rxvm address_llm_fixture_bin)
+crexx_register_test_prep_targets(TESTS address_native_kv_demo TARGETS native_kv_address_demo)
+crexx_register_test_prep_targets(TESTS e2_active_context_isolation TARGETS test_e2_active_context)
+
+crexx_register_test_prep_targets(
+    TESTS inferred_member_import_chain_contract
+    TARGETS rxc rxas ${_qa_runtime_vms} library)
+
+crexx_register_test_prep_targets(TESTS syntaxhighlight_root_file syntaxhighlight_syntax_error
+        syntaxhighlight_srcmap_generated syntaxhighlight_empty TARGETS rxc parser_tester)
+
+# The legacy C frontend's AST and register choices have their own broad
+# checks. Keep normal runtime, rejection, import and compatibility tests in
+# nightly QA. A lone unoptimized case is never an alternate cell.
+get_property(_compiler_tests DIRECTORY PROPERTY TESTS)
+foreach(_test IN LISTS _compiler_tests)
+    if(_test MATCHES "^rxc_(scoped_register|inline_byvalue_arg)_reuse$")
+        set_property(TEST "${_test}" PROPERTY CREXX_EXTENDED_QA legacy-rxc)
+    elseif(_test MATCHES "^(.+)_noopt$")
+        set(_base "${CMAKE_MATCH_1}")
+        if(TEST "${_base}_opt" OR TEST "${_base}")
+            set_property(TEST "${_test}" PROPERTY CREXX_EXTENDED_QA "alternate-mode;legacy-rxc")
+        endif()
+    endif()
+endforeach()
 
 crexx_finalize_directory_qa_tiers()

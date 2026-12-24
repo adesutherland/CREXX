@@ -44,6 +44,7 @@ lineout: procedure = .int
         end
         assembler fwrite fileid,line
         assembler fwrite fileid,nl
+        rc = .int
         assembler fflush rc,fileid
         if rc <> 0 then return rc
         assembler ferror rc,fileid

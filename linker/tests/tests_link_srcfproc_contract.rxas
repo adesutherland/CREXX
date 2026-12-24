@@ -13,7 +13,7 @@
 §link_iface.box.§factory.from_name() .locals=2
    .meta "link_iface.box.§factory.from_name"="b" ".shape" §link_iface.box.§factory.from_name() "name=.string"
    setattrs r1,1
-   setobjtype r1,"link_iface.box"
+   objtype r1,"link_iface.box"
    ret r1
 
 §link_iface.box.describe() .locals=2

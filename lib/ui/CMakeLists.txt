@@ -7,7 +7,29 @@ set(CREXX_UI_TUI_IMAGE "${CMAKE_BINARY_DIR}/bin/ui_tui.rxbin")
 # Prevent obsolete generated metadata from satisfying imports after reconfigure.
 file(REMOVE "${CMAKE_BINARY_DIR}/bin/ui_compat.rxbin")
 
-add_custom_command(
+# RXPP resolves `##LOADMACRO ui` relative to the executable's `bin/ui`
+# directory.  Keep the source macro package available in an ordinary build as
+# well as in an install tree, so direct `crexx file.rxpp` invocations use the
+# same UI vocabulary as graph builds.
+set(CREXX_UI_RXPP_MACRO_DIR "${CMAKE_BINARY_DIR}/bin/ui")
+set(CREXX_UI_RXPP_MACRO_OUTPUTS)
+foreach(_crexx_ui_rxpp_macro IN ITEMS ui_command ui_gui ui_gui_host ui_launcher ui_node)
+    set(_crexx_ui_rxpp_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/rxpp/ui/${_crexx_ui_rxpp_macro}.rxpm")
+    set(_crexx_ui_rxpp_output
+            "${CREXX_UI_RXPP_MACRO_DIR}/${_crexx_ui_rxpp_macro}.rxpm")
+    add_custom_command(
+            OUTPUT "${_crexx_ui_rxpp_output}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CREXX_UI_RXPP_MACRO_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${_crexx_ui_rxpp_source}" "${_crexx_ui_rxpp_output}"
+            DEPENDS "${_crexx_ui_rxpp_source}"
+            VERBATIM)
+    list(APPEND CREXX_UI_RXPP_MACRO_OUTPUTS "${_crexx_ui_rxpp_output}")
+endforeach()
+add_custom_target(ui_rxpp_macros DEPENDS ${CREXX_UI_RXPP_MACRO_OUTPUTS})
+
+crexx_add_tool_command(
         OUTPUT "${CREXX_UI_CORE_IMAGE}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -20,7 +42,7 @@ add_custom_command(
         COMMENT "Building experimental backend-neutral Level G UI library"
         VERBATIM)
 
-add_custom_command(
+crexx_add_tool_command(
         OUTPUT "${CREXX_UI_TUI_IMAGE}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_BINARY_DIR}/bin"
@@ -38,7 +60,7 @@ add_custom_command(
 
 add_custom_target(ui ALL DEPENDS "${CREXX_UI_CORE_IMAGE}")
 add_custom_target(ui_tui ALL DEPENDS "${CREXX_UI_TUI_IMAGE}")
-add_dependencies(ui library)
+add_dependencies(ui library ui_rxpp_macros)
 add_dependencies(ui_tui ui ui_contract ui_local_resources)
 
 # The vocabulary has one source. Generate language bindings and transport docs
@@ -67,7 +89,7 @@ foreach(module IN ITEMS ui_catalog ui_contract)
         set(module_dependencies ui ui_catalog)
         list(APPEND module_inputs "${CMAKE_BINARY_DIR}/bin/ui_catalog.rxbin")
     endif()
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin" -o ${module} "${module_source}"
@@ -79,8 +101,35 @@ foreach(module IN ITEMS ui_catalog ui_contract)
             VERBATIM)
     add_custom_target(${module} ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
     add_dependencies(${module} ${module_dependencies})
-    install(FILES "${CMAKE_BINARY_DIR}/bin/${module}.rxbin" DESTINATION bin)
+    crexx_install_bytecode(${module} "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
 endforeach()
+
+# Version 1 operation/scene contract is an additive Level G module. Existing
+# form consumers keep their v0 imports and ABI.
+crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin" -o ui_scene
+                "${CMAKE_CURRENT_SOURCE_DIR}/ui_scene.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_scene" ui_scene
+        DEPENDS rxc rxas library compiler_exit_bin ui ui_scene.crexx
+                "${CMAKE_BINARY_DIR}/bin/ui.rxbin"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ui_scene.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(ui_scene ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
+crexx_install_bytecode(ui_scene "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin")
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_scene)
+
+crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin" -o ui_web
+                "${CMAKE_CURRENT_SOURCE_DIR}/ui_web.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_web" ui_web
+        DEPENDS rxc rxas library compiler_exit_bin ui_contract ui_scene ui_web.crexx
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ui_web.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(ui_web ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin")
+crexx_install_bytecode(ui_web "${CMAKE_BINARY_DIR}/bin/ui_web.rxbin")
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_web)
 install(FILES contracts/catalogue.json contracts/README.md contracts/conformance.jsonl
         "${CREXX_UI_CONTRACT_DIR}/ui-contract.ts"
         "${CREXX_UI_CONTRACT_DIR}/ui-contract.schema.json"
@@ -104,7 +153,7 @@ foreach(module IN ITEMS ui_dialogs ui_terminal_view ui_local_resources ui_ansi)
                 "${CMAKE_BINARY_DIR}/bin/ui_terminal_view.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/ui_local_resources.rxbin")
     endif()
-    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
+    crexx_add_tool_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/${module}.rxbin"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin" -o ${module}
                     "${CMAKE_CURRENT_SOURCE_DIR}/${module}.crexx"
@@ -114,20 +163,21 @@ foreach(module IN ITEMS ui_dialogs ui_terminal_view ui_local_resources ui_ansi)
             BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${module}.rxas"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
     add_custom_target(${module} ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
-    install(FILES "${CMAKE_BINARY_DIR}/bin/${module}.rxbin" DESTINATION bin)
+    crexx_install_bytecode(${module} "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
 endforeach()
 
 if(ENABLE_GTK)
     add_subdirectory(drivers/gtk)
     set(CREXX_UI_GTK_IMAGE "${CMAKE_BINARY_DIR}/bin/ui_gtk.rxbin")
-    add_custom_command(
+    crexx_add_tool_command(
             OUTPUT "${CREXX_UI_GTK_IMAGE}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${CMAKE_BINARY_DIR}/bin"
                     -o ui_gtk "${CMAKE_CURRENT_SOURCE_DIR}/ui_gtk.crexx"
             COMMAND $<TARGET_FILE:rxas> -o "${CMAKE_BINARY_DIR}/bin/ui_gtk" ui_gtk
-            DEPENDS rxc rxas library compiler_exit_bin ui _ui_gtk_native ui_contract ui_local_resources
+            DEPENDS rxc rxas library compiler_exit_bin ui ui_scene _ui_gtk_native ui_contract ui_local_resources
                     "${CREXX_UI_CORE_IMAGE}" "$<TARGET_FILE:_ui_gtk_native>"
+                    "${CMAKE_BINARY_DIR}/bin/ui_scene.rxbin"
                     "${CMAKE_BINARY_DIR}/bin/ui_contract.rxbin"
                     "${CMAKE_BINARY_DIR}/bin/ui_local_resources.rxbin"
                     "${CMAKE_CURRENT_SOURCE_DIR}/ui_gtk.crexx"
@@ -136,7 +186,7 @@ if(ENABLE_GTK)
             COMMENT "Building Level G cREXX GTK UI driver"
             VERBATIM)
     add_custom_target(ui_gtk ALL DEPENDS "${CREXX_UI_GTK_IMAGE}")
-    add_dependencies(ui_gtk ui _ui_gtk_native)
+    add_dependencies(ui_gtk ui _ui_gtk_native _ui_gtk_native_static _ui_gtk_native_runtime_package)
 endif()
 
 if(BUILD_TESTING)
@@ -152,8 +202,14 @@ if(ENABLE_GTK)
     install(TARGETS _ui_gtk_native
             LIBRARY DESTINATION bin
             RUNTIME DESTINATION bin)
+    install(TARGETS _ui_gtk_native_static ARCHIVE DESTINATION bin/providers)
 endif()
 install(FILES README.md TERMINAL.md EXTENDING.md DESTINATION share/crexx/ui)
 install(DIRECTORY rxpp/ui DESTINATION share/crexx/ui/rxpp)
 
 crexx_finalize_directory_qa_tiers()
+
+set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui ui_tui)
+if(ENABLE_GTK)
+    set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS ui_gtk _ui_gtk_native_static)
+endif()

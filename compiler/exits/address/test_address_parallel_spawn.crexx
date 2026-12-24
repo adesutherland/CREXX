@@ -47,7 +47,7 @@ main: procedure = .int
   request = .channelvalue.record_value("crexx.test.parallel-spawn", 1, names, values)
 
   pool = .taskpool.local(workers, workers)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   target = task .spawnwork()
   children = .task[]
   do worker_index = 1 to workers

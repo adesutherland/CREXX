@@ -1,0 +1,24 @@
+/* Two loops with the same local label layout in independent activations. */
+.globals=0
+   .meta "panel_loop.main"="b" ".int" main() ""
+   .meta "panel_loop.counted"="b" ".int" counted() ""
+   .meta "panel_loop.child"="b" ".int" child() ""
+main() .locals=1
+    call r0,counted()
+    bne failed,r0,3
+    ret 0
+failed:
+    ret 1
+counted() .locals=2
+    load r0,0
+again:
+    iadd r0,r0,1
+    call r1,child()
+    blt again,r0,3
+    ret r0
+child() .locals=1
+    load r0,2
+more:
+    dec r0
+    bgt more,r0,0
+    ret r0

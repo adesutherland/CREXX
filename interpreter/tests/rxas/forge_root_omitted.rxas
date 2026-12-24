@@ -1,0 +1,38 @@
+/* Both counts are known. Five actuals do not provide the writable sixth
+ * slot, so the native entry guard must find an intact interpreter body.
+ * A zero count in the last owned local has a complete empty window. */
+.globals=0
+main() .locals=8
+    load r1,5
+    load r7,73
+    call r0,optional(),r1
+    itos r0
+    say r0
+    itos r7
+    say r7
+    load r7,0
+    call r0,empty(),r7
+    itos r0
+    say r0
+    ret 0
+
+optional() .locals=2
+    load r0,0
+    load r1,3
+sum:
+    iadd r0,r0,a0
+    dec r1
+    bgt sum,r1,0
+    blt done,a0,6
+    icopy a6,r0
+done:
+    ret r0
+
+empty() .locals=2
+    load r0,0
+    load r1,4
+again:
+    iadd r0,r0,r1
+    dec r1
+    bgt again,r1,0
+    ret r0

@@ -1,0 +1,446 @@
+/*
+ * cREXX License (MIT)
+ *
+ * Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+options levelb comments_dash numeric_classic
+namespace rexxclassicaddress expose RexxClassicAddressCommand
+import _rxsysb
+import rxfnsb
+import rexxclassicstate
+import rexxactivation
+import rexxpool
+import rexxvalue
+import rexxclassicconfig
+import rexxclassichostprotocol
+
+/**
+ * One Classic command. An explicit ADDRESS command starts with NORMAL
+ * connections and applies its transient WITH overrides. An implicit command
+ * copies the active invocation's lasting connections before execution.
+ * The existing Level B environment registry owns the actual command request.
+ */
+RexxClassicAddressCommand: class
+  selected_state = .RexxAddressState
+  caller_pool_ref = reference .RexxVariablePool
+  activation_ref = reference .RexxActivationArguments
+  target_environment = .string
+  command_text = .string
+  last_condition_id = .int
+  last_syntax_error = .string
+  last_condition_description = .string
+  stream_read_error = .string
+  binding_count = .int
+  binding_kinds = .string[]
+  binding_names = .string[]
+  zz_host_config_ref = reference .RexxClassicConfig
+  zz_host_configured = .boolean
+
+  *: factory
+    arg pool_ref = reference .RexxVariablePool, frame_ref = reference .RexxActivationArguments, environment = .string, command = .string
+    selected_state = .RexxAddressState()
+    caller_pool_ref = pool_ref
+    activation_ref = frame_ref
+    target_environment = upper(strip(environment))
+    command_text = command
+    last_condition_id = 0
+    last_syntax_error = ""
+    last_condition_description = command
+    stream_read_error = ""
+    binding_count = 0
+    zz_host_configured = 0
+    return
+
+  /** Bind optional execution-owned host hooks without changing the old factory. */
+  bindHostConfig: method = .void
+    arg config = reference .RexxClassicConfig
+    if <refvalid>(config) = 0 then do
+      assembler signal "REFERENCE_INVALID","Classic ADDRESS host configuration is expired"
+      return
+    end
+    zz_host_config_ref = config
+    zz_host_configured = 1
+    return
+
+  conditionId: method = .int
+    return last_condition_id
+
+  syntaxError: method = .string
+    return last_syntax_error
+
+  commandText: method = .string
+    return command_text
+
+  conditionDescription: method = .string
+    return last_condition_description
+
+  withConnection: method = .void
+    arg option = .string, position = .string, type = .string, resource = .string
+    state = .RexxAddressState
+    assembler link state,selected_state
+    call state.setConnection(option, position, type, resource)
+    return
+
+  /** Record one checked lexical binding; pool values are read only by run().
+   * @param kind VAR or STEM under the existing ADDRESS normalization
+   * @param name scalar name or stem basename under the existing binding convention
+   * @signal INVALID_ARGUMENTS unsupported kind, without changing the plan
+   */
+  withBinding: method = .void
+    arg kind = .string, name = .string
+    kind = _address_normalize_environment_name(kind)
+    if kind <> "VAR" & kind <> "STEM" then do
+      assembler signal "INVALID_ARGUMENTS","ADDRESS binding kind must be VAR or STEM"
+      return
+    end
+    binding_count = binding_count + 1
+    binding_kinds[binding_count] = kind
+    binding_names[binding_count] = name
+    return
+
+  /** Capture the active invocation's connections for an implicit command. */
+  useActiveConnections: method = .void
+    state = .RexxAddressState
+    activation = dereference activation_ref
+    assembler link state,selected_state
+    call state.copyFrom(activation.addressState())
+    return
+
+  /** Run the exact command text through the registered environment object. */
+  run: method = .addressresponse
+    host_config = .RexxClassicConfig
+    host_config_ref = zz_host_config_ref
+    if zz_host_configured then host_config = dereference host_config_ref
+    state = .RexxAddressState
+    assembler link state,selected_state
+    pool = dereference caller_pool_ref
+    activation = dereference activation_ref
+    input_endpoint = .addressredirect.none()
+    output_endpoint = .addressredirect.none()
+    error_endpoint = .addressredirect.none()
+    output_lines = .string[]
+    error_lines = .string[]
+    empty_lines = .string[]
+    stem = .string
+    count_text = .string
+    builtin_process = target_environment = "CREXX" | target_environment = "SYSTEM" |,
+                      target_environment = "COMMAND" | target_environment = "CMD" |,
+                      target_environment = "SHELL" | target_environment = "PATH"
+    output_text = .string
+    error_text = .string
+    output_path = .string
+    error_path = .string
+    io_error = .string
+    request = .addressrequest
+    response = .addressresponse
+    binding_stems = .addressstem[]
+    binding_index = .int
+    binding_name = .string
+    binding_text = .string
+    binding_count_value = .int
+    binding_tail = .int
+    output_start = 0
+    error_start = 0
+    last_condition_id = 0
+    last_syntax_error = ""
+    last_condition_description = command_text
+
+    if activation.traceInhibiting() then do
+      call _trace_command_before(target_environment, command_text)
+      call pool.setSymbolValue("RC", .RexxValue("0"))
+      call pool.setSymbolValue(".RC", .RexxValue("0"))
+      call pool.setSymbolValue(".RS", .RexxValue("0"))
+      return .addressresponse(0)
+    end
+
+    if state.type("I") = "STEM" then do
+      stem = state.resource("I")
+      count_text = pool.symbolValue(stem || "0").asString()
+      count = address_binding_count(count_text)
+      if count < 0 then do
+        last_syntax_error = "RXC-LC-54.1 Invalid ADDRESS input stem count " || stem || "0"
+        return .addressresponse(0)
+      end
+      input_lines = .string[]
+      do index = 1 to count
+        input_lines[index] = pool.symbolValue(stem || index).asString()
+      end
+      input_endpoint = .addressredirect.input_array(input_lines)
+    end
+    else if state.type("I") = "STREAM" then do
+      path = state.resource("I")
+      bytes = readInputStream(path)
+      if stream_read_error <> "" then do
+        if activation.signalPolicy(5) <> 0 | activation.delayedSuppressionConditionId() = 5 then do
+          last_condition_id = 5
+          last_condition_description = path
+          return .addressresponse(0)
+        end
+        input_endpoint = .addressredirect.input_array(empty_lines)
+      end
+      else input_endpoint = .addressredirect.input_binary(bytes)
+    end
+
+    if state.type("O") = "STREAM" then output_path = state.resource("O")
+    if state.type("E") = "STREAM" then error_path = state.resource("E")
+    if state.type("O") = "STEM" & state.position("O") = "APPEND" then do
+      stem = state.resource("O")
+      count_text = pool.symbolValue(stem || "0").asString()
+      output_start = address_binding_count(count_text)
+      if output_start < 0 then do
+        last_syntax_error = "RXC-LC-54.1 Invalid ADDRESS output stem count " || stem || "0"
+        return .addressresponse(0)
+      end
+    end
+    if state.type("E") = "STEM" & state.position("E") = "APPEND" then do
+      stem = state.resource("E")
+      count_text = pool.symbolValue(stem || "0").asString()
+      error_start = address_binding_count(count_text)
+      if error_start < 0 then do
+        last_syntax_error = "RXC-LC-54.1 Invalid ADDRESS error stem count " || stem || "0"
+        return .addressresponse(0)
+      end
+    end
+
+    if state.type("O") = "STEM" then
+      output_endpoint = .addressredirect.output_array(reference output_lines)
+    else if state.type("O") = "STREAM" then
+      output_endpoint = .addressredirect.output_string(reference output_text)
+    if state.type("E") = "STEM" then
+      error_endpoint = .addressredirect.output_array(reference error_lines)
+    else if state.type("E") = "STREAM" then
+      error_endpoint = .addressredirect.output_string(reference error_text)
+
+    request = .addressrequest(target_environment, command_text, input_endpoint, output_endpoint, error_endpoint)
+    do binding_index = 1 to binding_count
+      binding_name = binding_names[binding_index]
+      if binding_kinds[binding_index] = "VAR" then do
+        binding_text = pool.symbolValue(binding_name).asString()
+        call request.add_binding("var", binding_name, binding_name, binding_text, "")
+      end
+      else do
+        count_text = pool.stemSymbolValue(binding_name,"0").asString()
+        binding_count_value = address_binding_count(count_text)
+        if binding_count_value < 0 then do
+          last_syntax_error = "RXC-LC-54.1 Invalid ADDRESS binding stem count " || binding_name || ".0"
+          return .addressresponse(0)
+        end
+        binding_stems[binding_index] = .standardaddressstem()
+        call request.add_stem_binding_plan(binding_name, binding_name, binding_stems[binding_index])
+        do binding_tail = 0 to binding_count_value
+          binding_text = pool.stemSymbolValue(binding_name,binding_tail || "").asString()
+          call request.set_binding_stem_value(binding_index,binding_tail || "",binding_text)
+        end
+      end
+    end
+    if builtin_process & words(command_text) = 0 then
+      response = .addressresponse(0)
+    else do
+      host_window = .RexxClassicHostPool
+      replaced = 0
+      if zz_host_configured then do
+        if \state.explicitConnection("I") & \input_endpoint.active() then call request.set_stdin_endpoint(host_config.processEndpoint(1))
+        if \state.explicitConnection("O") & \output_endpoint.active() then call request.set_stdout_endpoint(host_config.processEndpoint(2))
+        if \state.explicitConnection("E") & \error_endpoint.active() then call request.set_stderr_endpoint(host_config.processEndpoint(3))
+        host_values = .RexxValue[]
+        host_presence = .int[]
+        host_values[1] = .RexxValue(target_environment)
+        host_values[2] = .RexxValue(command_text)
+        host_presence[1] = 1
+        host_presence[2] = 1
+        replacement = host_config.invokeHost("COMMAND",host_values,host_presence)
+        call host_config.checkHostResponse(replacement)
+        if replacement.handled() then do
+          if replacement.hasCommand() then response = replacement.commandResponse()
+          else response = .addressresponse(replacement.value().asInt())
+          replaced = 1
+        end
+      end
+      if \replaced then do
+        if zz_host_configured then do
+          host_window = host_config.openHostCallback()
+          if host_window.valid() then call request.set_sandbox(.RexxClassicHostAddressSandbox(host_window))
+        end
+        do
+          response = _address_dispatch_request(request)
+        on signal channel_error as problem
+          response = .addressresponse(-3,"FAILURE")
+          call response.add_diagnostic(problem.message())
+        on signal failure,error,division_by_zero,conversion_error,invalid_arguments,out_of_range,unicode_error,reference_invalid,object_not_initialized,rxbin_corruption,unknown_instruction,function_not_found,not_implemented,invalid_signal_code,notready,quit,term,posix_int,channel_error,task_failure,cancel,classic_syntax,classic_condition,other as problem
+          if zz_host_configured then call host_config.closeHostCallback(host_window)
+          call rxfnsb..signalrelay(problem)
+          return .addressresponse(-3,"FAILURE")
+        end
+        if zz_host_configured then call host_config.closeHostCallback(host_window)
+      end
+    end
+    if response.get_rc() = -3 & response.get_condition_name() = "FAILURE" &,
+       response.get_diagnostic_count() > 0 &,
+       response.get_diagnostic(1) = "Unknown address environment " || target_environment then do
+      /* Classic treats an unrecognised host environment as ERROR 30. */
+      call response.set_rc(30)
+      call response.set_condition_name("ERROR")
+    end
+    if state.type("O") = "STEM" then
+      call address_apply_stem(caller_pool_ref, state.resource("O"), output_start, output_lines)
+    else if state.type("O") = "STREAM" then do
+      if address_write_stream(output_path, state.position("O"), output_text) <> 0 then
+        io_error = output_path
+    end
+    if state.type("E") = "STEM" then
+      call address_apply_stem(caller_pool_ref, state.resource("E"), error_start, error_lines)
+    else if state.type("E") = "STREAM" then do
+      if address_write_stream(error_path, state.position("E"), error_text) <> 0 then
+        if io_error = "" then io_error = error_path
+    end
+
+    do binding_index = 1 to binding_count
+      binding_name = binding_names[binding_index]
+      if binding_kinds[binding_index] = "VAR" then do
+        binding_text = ""
+        if _address_apply_response_var_ref(reference response,binding_name,reference binding_text) then
+          call pool.setSymbolValue(binding_name,.RexxValue(binding_text))
+      end
+      else do
+        call _address_apply_response_request_stem_ref(reference response,reference request,binding_index,binding_name)
+        count_text = request.get_binding_stem_value(binding_index,"0")
+        binding_count_value = address_binding_count(count_text)
+        if binding_count_value < 0 then do
+          last_syntax_error = "RXC-LC-54.1 Invalid ADDRESS binding stem count " || binding_name || ".0"
+          return response
+        end
+        do binding_tail = 0 to binding_count_value
+          binding_text = request.get_binding_stem_value(binding_index,binding_tail || "")
+          call pool.setStemValue(binding_name,binding_tail || "",.RexxValue(binding_text))
+        end
+      end
+    end
+
+    result_code = response.get_rc()
+    condition = upper(response.get_condition_name())
+    /* The built-in process environments report exit status only. A native
+       provider may return a nonzero RC with normal completion, so preserve
+       its explicit condition indicator. */
+    if condition = "" & result_code <> 0 & builtin_process then do
+      condition = "ERROR"
+      call response.set_condition_name(condition)
+    end
+    status = 0
+    if condition = "ERROR" then status = 1
+    if condition = "FAILURE" then status = -1
+    last_condition_id = 0
+    if condition = "ERROR" then last_condition_id = 2
+    if condition = "FAILURE" then last_condition_id = 3
+    if io_error <> "" & (activation.signalPolicy(5) <> 0 | activation.delayedSuppressionConditionId() = 5) then do
+      last_condition_id = 5
+      last_condition_description = io_error
+    end
+    result_text = result_code || ""
+    call pool.setSymbolValue("RC", .RexxValue(result_text))
+    call pool.setSymbolValue(".RC", .RexxValue(result_text))
+    call pool.setSymbolValue(".RS", .RexxValue(status || ""))
+    return response
+
+  /** Read no more than the shared command endpoint can accept. */
+  readInputStream: method = .binary
+    arg path = .string
+    fileid = 0
+    mode = "rb"
+    result = .binary
+    chunk = .binary
+    chunk_length = 0
+    chunk_size = 32768
+    total = 0
+    read_error = 0
+    eof = 0
+    close_status = 0
+    stream_read_error = ""
+    assembler fopen fileid,path,mode
+    if fileid = 0 then do
+      stream_read_error = path
+      return result
+    end
+    do while eof = 0
+      assembler freadb chunk,fileid,chunk_size
+      assembler blen chunk_length,chunk
+      total = total + chunk_length
+      if total > 16777216 then do
+        assembler fclose close_status,fileid
+        stream_read_error = path
+        return result
+      end
+      if chunk_length > 0 then assembler bappend result,chunk
+      assembler ferror read_error,fileid
+      assembler feof eof,fileid
+      if read_error <> 0 | (chunk_length = 0 & eof = 0) then do
+        assembler fclose close_status,fileid
+        stream_read_error = path
+        return result
+      end
+    end
+    assembler fclose close_status,fileid
+    if close_status <> 0 then stream_read_error = path
+    return result
+
+/** Apply the existing whole/nonnegative count policy before counted projection.
+ * Conversion overflow is a count failure, rather than a partial pool write.
+ */
+address_binding_count: procedure = .int
+  arg text = .string
+  if \datatype(text,"W") then return -1
+  count = .int
+  do
+    count = text as .int
+  on signal conversion_error
+    return -1
+  end
+  if count < 0 then return -1
+  return count
+
+/** Apply captured command lines after the environment returns. */
+address_apply_stem: procedure = .void
+  arg pool_ref = reference .RexxVariablePool, stem = .string, start = .int, lines = .string[]
+  pool = dereference pool_ref
+  do index = 1 to lines[0]
+    call pool.setSymbolValue(stem || (start + index), .RexxValue(lines[index]))
+  end
+  call pool.setSymbolValue(stem || "0", .RexxValue((start + lines[0]) || ""))
+  return
+
+/** Preserve captured UTF-8 bytes when writing to a named stream. */
+address_write_stream: procedure = .int
+  arg path = .string, position = .string, contents = .string
+  mode = "wb"
+  if position = "APPEND" then mode = "ab"
+  fileid = 0
+  write_error = 0
+  flush_status = 0
+  close_status = 0
+  assembler fopen fileid,path,mode
+  if fileid = 0 then return 1
+  data = contents as .binary
+  assembler fwriteb fileid,data
+  assembler ferror write_error,fileid
+  assembler fflush flush_status,fileid
+  assembler fclose close_status,fileid
+  if write_error <> 0 | flush_status <> 0 | close_status <> 0 then return 1
+  return 0

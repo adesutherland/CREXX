@@ -1,0 +1,433 @@
+/* Layer 4: Sandboxed RexxScript Scenario Loader, Cross-Reference Validator,
+ * and Authoritative UniverseState Builder.
+ *
+ * Scenarios are pure declarative data (`scenarios/<id>.rxs`) evaluated once at
+ * campaign start inside `rexxscript1`. No AI role ever sees a scenario script.
+ */
+options levelg
+namespace sc_scenario expose sc_loaded_campaign load_campaign_from_sources load_campaign_from_files
+import rxfnsb
+import sc_universe
+import sc_protocol
+
+/** Validated campaign bundle pairing the initial UniverseState with each side's bound MilitaryProtocol. */
+sc_loaded_campaign: class
+  _world = .sc_universe_state
+  _proto_s1 = .sc_military_protocol
+  _proto_s2 = .sc_military_protocol
+  _scenario_source = .string
+  _error = .string
+
+  *: factory
+    _world = .sc_universe_state("", "", 0)
+    _proto_s1 = .sc_military_protocol()
+    _proto_s2 = .sc_military_protocol()
+    _scenario_source = ""
+    _error = ""
+    return
+
+  ok: method = .int; return _error = "" & _world.scenario_id() <> ""
+  error: method = .string; return _error
+  world: method = .sc_universe_state; return _world
+  protocol_for_side: method = .sc_military_protocol
+    arg side_id = .int
+    if side_id = 2 then return _proto_s2
+    return _proto_s1
+  scenario_source: method = .string; return _scenario_source
+
+  set_error: method = .void; arg msg = .string; _error = msg; return
+  configure: method = .void
+    arg w = .sc_universe_state, p1 = .sc_military_protocol, p2 = .sc_military_protocol, src = .string
+    _world = w
+    _proto_s1 = p1
+    _proto_s2 = p2
+    _scenario_source = src
+    return
+
+/** Evaluate and validate a scenario `.rxs` source plus per-side protocol `.rxs` sources. */
+load_campaign_from_sources: procedure = .sc_loaded_campaign
+  arg scenario_src = .string, scenario_label = .string, proto1_src = .string, proto1_label = .string, proto2_src = .string, proto2_label = .string
+  bundle = .sc_loaded_campaign
+  p1 = .sc_military_protocol
+  p2 = .sc_military_protocol
+  lines = .string[]
+  err = .string
+  world = .sc_universe_state
+  got_header = .int
+  i = .int
+  j = .int
+  kv = .sc_kv
+  v = .string
+  sid = .int
+  a_sys = .int
+  b_sys = .int
+  rticks = .int
+  home_sys = .int
+  hq_id = .string
+  staff_id = .string
+  fid = .int
+  comm_id = .string
+  flag_id = .int
+  oid = .string
+  hid = .int
+  capt_id = .string
+  hrole = .string
+  zone_id = .int
+  sidx = .int
+  fidx = .int
+  oidx = .int
+  hidx = .int
+  st = .sc_standing_order
+  proto = .sc_military_protocol
+  pres_default = .int
+  vic = .sc_victory_spec
+  vkind = .string
+  h = .sc_hull
+  f = .sc_formation
+  sys_obj = .sc_system
+  off_obj = .sc_officer
+
+  bundle = .sc_loaded_campaign()
+  p1 = load_protocol_source(proto1_src, proto1_label)
+  if p1.ok() = 0 then do
+    call bundle.set_error("Side 1 protocol error: " || p1.error())
+    return bundle
+  end
+  p2 = load_protocol_source(proto2_src, proto2_label)
+  if p2.ok() = 0 then do
+    call bundle.set_error("Side 2 protocol error: " || p2.error())
+    return bundle
+  end
+
+  if strip(scenario_src) = "" then do
+    call bundle.set_error("Empty scenario source for '" || scenario_label || "'")
+    return bundle
+  end
+  err = sc_eval_rxs(scenario_src, scenario_label, lines)
+  if err <> "" then do
+    call bundle.set_error(err)
+    return bundle
+  end
+
+  world = .sc_universe_state("", "", 0)
+  got_header = 0
+  do i = 1 to lines[0]
+    kv = .sc_kv(lines[i])
+    if kv.ok() = 0 then do
+      call bundle.set_error("Line " || i || " in '" || scenario_label || "': " || kv.error())
+      return bundle
+    end
+    if kv.empty() = 1 then iterate
+    v = kv.verb()
+
+    if v = "scenario" then do
+      if got_header = 1 then do
+        call bundle.set_error("Duplicate 'scenario' header in '" || scenario_label || "'")
+        return bundle
+      end
+      err = kv.require_keys("id title seed", "id title seed")
+      if err = "" then err = kv.require_int_keys("seed")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      world = .sc_universe_state(kv.get("id", ""), kv.get("title", ""), kv.get_int("seed", 0))
+      got_header = 1
+    end
+    else if got_header = 0 then do
+      call bundle.set_error("Scenario '" || scenario_label || "' must start with 'scenario id=... title=... seed=...'")
+      return bundle
+    end
+    else if v = "system" then do
+      err = kv.require_keys("id name", "id name")
+      if err = "" then err = kv.require_int_keys("id")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      sid = kv.get_int("id", 0)
+      if sid <= 0 | world.find_system_index(sid) > 0 then do
+        call bundle.set_error("Invalid or duplicate system id=" || sid)
+        return bundle
+      end
+      call world.add_system(.sc_system(sid, kv.get("name", "")))
+    end
+    else if v = "route" then do
+      err = kv.require_keys("from to ticks", "from to ticks")
+      if err = "" then err = kv.require_int_keys("from to ticks")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      a_sys = kv.get_int("from", 0)
+      b_sys = kv.get_int("to", 0)
+      rticks = kv.get_int("ticks", 0)
+      if a_sys = b_sys | rticks <= 0 | world.find_system_index(a_sys) = 0 | world.find_system_index(b_sys) = 0 then do
+        call bundle.set_error("Invalid route from=" || a_sys || " to=" || b_sys)
+        return bundle
+      end
+      if world.route_ticks(a_sys, b_sys) > 0 then do
+        call bundle.set_error("Duplicate route between " || a_sys || " and " || b_sys)
+        return bundle
+      end
+      call world.add_route(.sc_route(a_sys, b_sys, rticks))
+    end
+    else if v = "side" then do
+      err = kv.require_keys("id name home hq staff default_protocol fuel ammo repair refit", "id name home hq staff default_protocol fuel ammo repair refit")
+      if err = "" then err = kv.require_int_keys("id home fuel ammo repair refit")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      sid = kv.get_int("id", 0)
+      home_sys = kv.get_int("home", 0)
+      hq_id = kv.get("hq", "")
+      staff_id = kv.get("staff", "")
+      if (sid <> 1 & sid <> 2) | world.find_side_index(sid) > 0 | world.find_system_index(home_sys) = 0 then do
+        call bundle.set_error("Invalid or duplicate side id=" || sid)
+        return bundle
+      end
+      if sid = 1 then proto = p1
+      else proto = p2
+      call world.add_side(.sc_side(sid, kv.get("name", ""), home_sys, hq_id, staff_id, proto.id(), kv.get_int("fuel", 0), kv.get_int("ammo", 0), kv.get_int("repair", 0), kv.get_int("refit", 0)))
+    end
+    else if v = "formation" then do
+      err = kv.require_keys("id name side commodore flagship", "id name side commodore flagship")
+      if err = "" then err = kv.require_int_keys("id side flagship")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      fid = kv.get_int("id", 0)
+      sid = kv.get_int("side", 0)
+      sidx = world.find_side_index(sid)
+      if fid <= 0 | world.find_formation_index(fid) > 0 | sidx = 0 then do
+        call bundle.set_error("Invalid or duplicate formation id=" || fid)
+        return bundle
+      end
+      comm_id = kv.get("commodore", "")
+      flag_id = kv.get_int("flagship", 0)
+      call world.add_formation(.sc_formation(fid, kv.get("name", ""), sid, comm_id, flag_id, world.side_at(sidx).home_system()))
+    end
+    else if v = "officer" then do
+      err = kv.require_keys("id name rank side", "id name rank side")
+      if err = "" then err = kv.require_int_keys("side")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      oid = kv.get("id", "")
+      sid = kv.get_int("side", 0)
+      if oid = "" | world.find_officer_index(oid) > 0 | world.find_side_index(sid) = 0 then do
+        call bundle.set_error("Invalid or duplicate officer id='" || oid || "'")
+        return bundle
+      end
+      call world.add_officer(.sc_officer(oid, kv.get("name", ""), kv.get("rank", ""), sid))
+    end
+    else if v = "hull" then do
+      err = kv.require_keys("id name side formation captain role system zone fuel ammo damage cargo endurance rig monitor_kit", "id name side formation captain role system zone fuel ammo damage cargo endurance rig monitor_kit supply_fuel supply_ammo")
+      if err = "" then err = kv.require_int_keys("id side formation system zone fuel ammo damage cargo endurance rig monitor_kit supply_fuel supply_ammo")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      hid = kv.get_int("id", 0)
+      sid = kv.get_int("side", 0)
+      fid = kv.get_int("formation", 0)
+      capt_id = kv.get("captain", "")
+      hrole = lower(kv.get("role", ""))
+      zone_id = kv.get_int("zone", 0)
+      if hid <= 0 | world.find_hull_index(hid) > 0 | world.find_side_index(sid) = 0 | world.find_formation_index(fid) = 0 then do
+        call bundle.set_error("Invalid or duplicate hull id=" || hid)
+        return bundle
+      end
+      if world.find_system_index(kv.get_int("system", 0)) = 0 | zone_id < 1 | zone_id > 3 then do
+        call bundle.set_error("Invalid location on hull id=" || hid)
+        return bundle
+      end
+      if wordpos(hrole, "flagship escort raider transport scout packet auxiliary") = 0 then do
+        call bundle.set_error("Unknown hull role '" || hrole || "' on hull id=" || hid)
+        return bundle
+      end
+      oidx = world.find_officer_index(capt_id)
+      if oidx = 0 | world.officer_at(oidx).side() <> sid then do
+        call bundle.set_error("Unknown or wrong-side captain '" || capt_id || "' on hull id=" || hid)
+        return bundle
+      end
+      call world.add_hull(.sc_hull(hid, kv.get("name", ""), sid, fid, capt_id, hrole, kv.get_int("system", 0), zone_id, kv.get_int("fuel", 0), kv.get_int("ammo", 0), kv.get_int("damage", 0), kv.get_int("cargo", 0), kv.get_int("endurance", 40), kv.get_int("rig", 0), kv.get_int("monitor_kit", 0), kv.get_int("supply_fuel", 0), kv.get_int("supply_ammo", 0)))
+    end
+    else if v = "site" then do
+      err = kv.require_keys("system surveyed_by yield hazard monitor_build_ticks", "system surveyed_by yield hazard monitor_build_ticks")
+      if err = "" then err = kv.require_int_keys("system surveyed_by yield hazard monitor_build_ticks")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      sidx = world.find_system_index(kv.get_int("system", 0))
+      if sidx = 0 | kv.get_int("monitor_build_ticks", 0) < 1 then do
+        call bundle.set_error("Invalid site declaration")
+        return bundle
+      end
+      sys_obj = world.system_at(sidx)
+      call sys_obj.configure_site(kv.get_int("yield", 0), kv.get_int("hazard", 0), kv.get_int("monitor_build_ticks", 4), kv.get_int("surveyed_by", 0))
+      call world.set_system_at(sidx, sys_obj)
+    end
+    else if v = "site_monitor" then do
+      err = kv.require_keys("id system side active damage ammo", "id system side active damage ammo")
+      if err = "" then err = kv.require_int_keys("id system side active damage ammo")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      hid = kv.get_int("id", 0)
+      if hid <= 0 | world.find_monitor_index(hid) > 0 | world.find_hull_index(hid) > 0 | world.find_system_index(kv.get_int("system", 0)) = 0 | world.find_side_index(kv.get_int("side", 0)) = 0 then do
+        call bundle.set_error("Invalid or colliding site_monitor id=" || hid)
+        return bundle
+      end
+      call world.add_monitor(.sc_site_monitor(hid, kv.get_int("system", 0), kv.get_int("side", 0), kv.get_int("active", 0), kv.get_int("damage", 0), kv.get_int("ammo", 0)))
+    end
+    else if v = "standing_order" then do
+      err = kv.require_keys("hull duty destination rendezvous", "hull duty destination rendezvous zone protect reserve_ammo preserve_at")
+      if err = "" then err = kv.require_int_keys("hull destination rendezvous zone protect reserve_ammo preserve_at")
+      if err <> "" then do; call bundle.set_error(err); return bundle; end
+      hid = kv.get_int("hull", 0)
+      hidx = world.find_hull_index(hid)
+      if hidx = 0 | world.find_system_index(kv.get_int("destination", 0)) = 0 | world.find_system_index(kv.get_int("rendezvous", 0)) = 0 then do
+        call bundle.set_error("Invalid standing_order for hull=" || hid)
+        return bundle
+      end
+      h = world.hull_at(hidx)
+      if h.side() = 1 then proto = p1
+      else proto = p2
+      if h.is_armed() = 1 then pres_default = proto.combat_preserve_at()
+      else pres_default = proto.support_preserve_at()
+      st = .sc_standing_order(hid, kv.get("duty", "hold"), kv.get_int("destination", 0), kv.get_int("rendezvous", 0))
+      call st.configure(kv.get("duty", "hold"), kv.get_int("destination", 0), kv.get_int("zone", 1), kv.get_int("rendezvous", 0), kv.get_int("protect", 0), kv.get_int("reserve_ammo", proto.reserve_ammo()), kv.get_int("preserve_at", pres_default), "init", 0)
+      call world.add_standing(st)
+    end
+    else if v = "victory" then do
+      vkind = lower(kv.get("kind", ""))
+      vic = .sc_victory_spec()
+      if vkind = "monitor_by_cutoff" then do
+        err = kv.require_keys("kind monitor_id winner_if_active winner_on_cutoff cutoff_tick", "kind monitor_id winner_if_active winner_on_cutoff cutoff_tick")
+        if err = "" then err = kv.require_int_keys("monitor_id winner_if_active winner_on_cutoff cutoff_tick")
+        if err <> "" then do; call bundle.set_error(err); return bundle; end
+        call vic.configure_monitor(kv.get_int("monitor_id", 0), kv.get_int("winner_if_active", 1), kv.get_int("winner_on_cutoff", 2), kv.get_int("cutoff_tick", 32))
+      end
+      else if vkind = "open_or_scored" then do
+        err = kv.require_keys("kind cutoff_tick weight_delivered_catalyst weight_site_assets weight_surviving_hulls", "kind cutoff_tick weight_delivered_catalyst weight_site_assets weight_surviving_hulls")
+        if err = "" then err = kv.require_int_keys("cutoff_tick weight_delivered_catalyst weight_site_assets weight_surviving_hulls")
+        if err <> "" then do; call bundle.set_error(err); return bundle; end
+        call vic.configure_scored(kv.get_int("cutoff_tick", 0), kv.get_int("weight_delivered_catalyst", 5), kv.get_int("weight_site_assets", 3), kv.get_int("weight_surviving_hulls", 2))
+      end
+      else do
+        call bundle.set_error("Unknown victory kind: " || vkind)
+        return bundle
+      end
+      call world.set_victory(vic)
+    end
+    else do
+      call bundle.set_error("Unknown scenario directive '" || v || "'")
+      return bundle
+    end
+  end
+
+  /* Final cross-reference checks & officer appointment bindings */
+  if world.side_count() <> 2 | world.system_count() < 2 | world.hull_count() < 1 then do
+    call bundle.set_error("Scenario requires 2 sides, >= 2 systems, and >= 1 hull")
+    return bundle
+  end
+  do i = 1 to world.side_count()
+    oidx = world.find_officer_index(world.side_at(i).hq_office())
+    if oidx = 0 then do; call bundle.set_error("Missing HQ officer " || world.side_at(i).hq_office()); return bundle; end
+    off_obj = world.officer_at(oidx)
+    call off_obj.set_office_id(world.side_at(i).hq_office())
+    call world.set_officer_at(oidx, off_obj)
+    oidx = world.find_officer_index(world.side_at(i).staff_officer())
+    if oidx = 0 then do; call bundle.set_error("Missing staff officer " || world.side_at(i).staff_officer()); return bundle; end
+    off_obj = world.officer_at(oidx)
+    call off_obj.set_office_id(world.side_at(i).staff_officer())
+    call world.set_officer_at(oidx, off_obj)
+  end
+  do i = 1 to world.formation_count()
+    f = world.formation_at(i)
+    hidx = world.find_hull_index(f.flagship_hull_id())
+    if hidx = 0 | world.hull_at(hidx).formation_id() <> f.id() then do
+      call bundle.set_error("Formation " || f.id() || " flagship hull invalid")
+      return bundle
+    end
+    oidx = world.find_officer_index(f.commodore_id())
+    if oidx = 0 | world.officer_at(oidx).side() <> f.side() then do
+      call bundle.set_error("Formation " || f.id() || " commodore invalid")
+      return bundle
+    end
+    if world.officer_at(oidx).office_id() <> "" then do
+      call bundle.set_error("Officer " || f.commodore_id() || " appointed twice")
+      return bundle
+    end
+    off_obj = world.officer_at(oidx)
+    call off_obj.set_office_id(f.office_id())
+    call world.set_officer_at(oidx, off_obj)
+    if f.side() = 1 then proto = p1
+    else proto = p2
+    call f.apply_order("init", 0, "hold", f.dest_system(), f.rendezvous_system(), proto.reserve_ammo(), proto.combat_preserve_at())
+    call world.set_formation_at(i, f)
+  end
+  do i = 1 to world.hull_count()
+    h = world.hull_at(i)
+    oidx = world.find_officer_index(h.captain_id())
+    if world.officer_at(oidx).office_id() <> "" then do
+      call bundle.set_error("Captain " || h.captain_id() || " appointed twice")
+      return bundle
+    end
+    off_obj = world.officer_at(oidx)
+    call off_obj.set_office_id(h.office_id())
+    call world.set_officer_at(oidx, off_obj)
+    /* Ensure every hull has a standing order even if omitted in scenario */
+    st = world.find_standing(h.id())
+    if st.dest_system() = 0 then do
+      if h.side() = 1 then proto = p1
+      else proto = p2
+      if h.is_armed() = 1 then pres_default = proto.combat_preserve_at()
+      else pres_default = proto.support_preserve_at()
+      call st.configure("hold", h.system(), h.zone(), h.system(), 0, proto.reserve_ammo(), pres_default, "init", 0)
+      call world.add_standing(st)
+    end
+  end
+  if world.victory().kind() = "monitor_by_cutoff" then do
+    if world.find_monitor_index(world.victory().monitor_id()) = 0 then do
+      call bundle.set_error("Victory monitor_id=" || world.victory().monitor_id() || " does not exist")
+      return bundle
+    end
+  end
+
+  call bundle.configure(world, p1, p2, scenario_src)
+  return bundle
+
+/** Resolve default protocol path when a side does not supply an explicit override path. */
+extract_default_protocol_id: procedure = .string
+  arg scenario_src = .string, side_id = .int
+  lines = .string[]
+  err = .string
+  i = .int
+  kv = .sc_kv
+  err = sc_eval_rxs(scenario_src, "scenario-probe", lines)
+  if err <> "" then return ""
+  do i = 1 to lines[0]
+    kv = .sc_kv(lines[i])
+    if kv.ok() = 1 & kv.verb() = "side" & kv.get_int("id", 0) = side_id then
+      return kv.get("default_protocol", "mission-command")
+  end
+  return "mission-command"
+
+/** Load a complete campaign from a scenario `.rxs` file and optional per-side protocol `.rxs` paths. */
+load_campaign_from_files: procedure = .sc_loaded_campaign
+  arg scenario_path = .string, base_dir = .string, proto1_path = "", proto2_path = ""
+  bundle = .sc_loaded_campaign
+  scen_src = .string
+  p1_path = .string
+  p2_path = .string
+  p1_src = .string
+  p2_src = .string
+  def_id = .string
+
+  bundle = .sc_loaded_campaign()
+  scen_src = readbinary(scenario_path) as .string
+  if scen_src = "" then do
+    call bundle.set_error("Could not read scenario file: " || scenario_path)
+    return bundle
+  end
+  p1_path = proto1_path
+  if p1_path = "" then do
+    def_id = extract_default_protocol_id(scen_src, 1)
+    p1_path = base_dir || "/protocols/" || def_id || ".rxs"
+  end
+  p2_path = proto2_path
+  if p2_path = "" then do
+    def_id = extract_default_protocol_id(scen_src, 2)
+    p2_path = base_dir || "/protocols/" || def_id || ".rxs"
+  end
+  p1_src = readbinary(p1_path) as .string
+  if p1_src = "" then do
+    call bundle.set_error("Could not read Side 1 protocol file: " || p1_path)
+    return bundle
+  end
+  p2_src = readbinary(p2_path) as .string
+  if p2_src = "" then do
+    call bundle.set_error("Could not read Side 2 protocol file: " || p2_path)
+    return bundle
+  end
+  return load_campaign_from_sources(scen_src, scenario_path, p1_src, p1_path, p2_src, p2_path)

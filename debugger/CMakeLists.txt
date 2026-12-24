@@ -11,14 +11,16 @@ crexx_add_import_root(debugger_imports
         FILES
                 "${CMAKE_BINARY_DIR}/bin/library.rxbin"
                 "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
         DEPENDS
                 library
                 compiler_exit_bin
+                fs
         COMMENT "Staging deterministic debugger imports ...")
 
 set(_rxdb_gui_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/rxdb_gui")
 set(_rxdb_gui_source "${_rxdb_gui_source_root}/rxdb_gui.crexx")
-add_custom_command(
+crexx_add_tool_command(
         BYPRODUCTS
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb_gui.rxas
                 ${_rxdb_gui_source}
@@ -53,10 +55,9 @@ crexx_add_import_root(debugger_gui_imports
 
 set(_rxdb_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/rxdb")
 set(_rxdb_source "${_rxdb_source_root}/rxdb.crexx")
-add_custom_command(
+crexx_add_tool_command(
         BYPRODUCTS
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb.rxbin
-                ${CMAKE_CURRENT_BINARY_DIR}/rxdb_linked.rxbin
                 ${_rxdb_source}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_rxdb_source_root}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -70,7 +71,6 @@ add_custom_command(
                 "${_rxdb_source}"
         COMMAND $<TARGET_FILE:rxas> rxdb
         COMMAND $<TARGET_FILE:rxlink> -s -o rxdb_linked rxdb rxdb_gui ${CMAKE_BINARY_DIR}/bin/library
-        COMMAND $<TARGET_FILE:rxcpack> -o rxdb rxdb_linked
         DEPENDS
                 rxas
                 rxc
@@ -81,6 +81,12 @@ add_custom_command(
                 ${RXDB_IMPORT_FILES}
                 debugger_gui_imports
                 ${RXDB_GUI_IMPORT_FILES}
+        OUTPUT rxdb_linked.rxbin
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+crexx_add_tool_command(
+        COMMAND $<TARGET_FILE:rxcpack> -o rxdb rxdb_linked
+        DEPENDS rxcpack "${CMAKE_CURRENT_BINARY_DIR}/rxdb_linked.rxbin"
         OUTPUT rxdb.c
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "cREXX compile, assemble, link and package rxdb ..."
@@ -89,6 +95,8 @@ add_custom_command(
 
 add_executable(rxdb rxdb.c)
 
+include("${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake")
+configure_linker_for_static_lib(rxdb fs)
 target_link_libraries(rxdb rxvml rxpashim)
 
 add_dependencies(rxdb rxc rxas rxlink rxcpack library)
@@ -98,6 +106,12 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:rxdb> --help)
     set_tests_properties(rxdb_usage_smoke
             PROPERTIES PASS_REGULAR_EXPRESSION "Usage: rxdb \\[text\\|plain\\|llm\\]")
+    if(NOT CREXX_LEVEL_L_STANDALONE)
+        add_subdirectory(tests)
+    endif()
 endif()
 
 crexx_finalize_directory_qa_tiers()
+
+# Published products owned by this component.
+crexx_install_targets(rxdb)

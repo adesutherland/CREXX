@@ -1,7 +1,7 @@
 /*
  * interpreter/tests/tests_compact_format.rxas
  *
- * This fixture exercises RXBIN 007 variable integers and portable records:
+ * This fixture exercises RXBIN 008 variable integers and portable records:
  * - small opcodes/registers/signed integers in the instruction section
  * - multiple similar long strings in the constant section
  */

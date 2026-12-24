@@ -1,0 +1,50 @@
+/* The host posts an ignored event when CALL clears g0 or when the first
+ * comparison replaces g1. With OTHER also pending, main handles it after
+ * one iteration. The handler and the next iteration both observe via g3. */
+.globals=4
+
+/* Like the packed Level L tools, this test links a stripped --emit-obj.
+ * Both initializer and child must run before native bindings exist. */
+boot() .locals=1
+    .meta "events.boot"="b" ".void" boot() ""
+    .meta "events.boot"=".initializer" ".void" boot() ""
+    call g2,reset()
+    ret
+
+reset() .locals=1
+    load r0,2
+reset_loop:
+    dec r0
+    bgt reset_loop,r0,0
+    ret r0
+
+main() .locals=1
+    sigbr handled,"OTHER"
+    call g0,leaf()
+    itos g0
+    say g0
+    itos g2
+    say g2
+    ret 0
+handled:
+    load r0,"handled"
+    seq g3,r0,r0
+    say r0
+    itos g2
+    say g2
+    ret 0
+
+leaf() .locals=3
+    load r0,7
+    load r1,3
+    load r2,"match"
+    br first
+again:
+    seq g3,r2,r2
+first:
+    inc g2
+    iadd r0,r0,5
+    seq g1,r2,r2
+    dec r1
+    bgt again,r1,0
+    ret r0

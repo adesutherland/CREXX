@@ -129,12 +129,12 @@ strip_inline_comment: procedure = .string
 private_identity: procedure = .string
   arg previous2 = .string, previous1 = .string, current = .string
   if lower(word(previous1, 1)) = "unlink" & ,
-      lower(word(current, 1)) = "linkref" & ,
+      lower(word(current, 1)) = "reflink" & ,
       word(previous1, 2) = word(current, 2) & ,
       word(current, 2) <> word(current, 3) then
     return "PRIVATE_R1_RELINK"
 
-  if lower(word(previous2, 1)) = "linkattr1" & ,
+  if lower(word(previous2, 1)) = "attrlink" & ,
       lower(word(previous1, 1)) = "copy" & ,
       lower(word(current, 1)) = "unlink" & ,
       word(previous2, 2) = word(previous1, 3) & ,
@@ -150,7 +150,7 @@ public_fusion_identity: procedure = .string
   mnemonic = lower(word(instruction, 1))
   public = " append bctp beq bne bgt bge blt ble fdivsub fmulticopy" || ,
     " fgtbr fltbr igtbr iltbr igetunlink iloadsetunlink" || ,
-    " iloadsetunlinkn isetattr1 isetunlink isetunlinkn" || ,
+    " iloadsetunlinkn attrseti isetunlink isetunlinkn" || ,
     " linksetattrslinkadd loadsettp2 loadsettpswap minlinkattr1" || ,
     " nulln parseplan parsepos2 parsewords3 parsewords3d sappend" || ,
     " setlinkattr1 setlinkiload settpcall settpswap settpswapcall" || ,
@@ -240,15 +240,15 @@ self_test: procedure = .int
   if executable_instruction("   unlink r2") <> "unlink r2" | ,
       executable_instruction("   .traceevent x") <> "" then
     return execution_error("RXAS instruction parser self-test failed")
-  if private_identity("", "unlink r2", "linkref r2 r3") <> ,
+  if private_identity("", "unlink r2", "reflink r2 r3") <> ,
       "PRIVATE_R1_RELINK" then
     return execution_error("private R1 positive self-test failed")
-  if private_identity("", "unlink r2", "linkref r2 r2") <> "" then
+  if private_identity("", "unlink r2", "reflink r2 r2") <> "" then
     return execution_error("private R1 alias self-test failed")
-  if private_identity("linkattr1 r4 r5 1", "copy r6 r4", "unlink r4") <> ,
+  if private_identity("attrlink r4 r5 1", "copy r6 r4", "unlink r4") <> ,
       "PRIVATE_R2_COPYATTR1" then
     return execution_error("private R2 positive self-test failed")
-  if private_identity("linkattr1 r4 r5 1", "copy r5 r4", "unlink r4") <> "" then
+  if private_identity("attrlink r4 r5 1", "copy r5 r4", "unlink r4") <> "" then
     return execution_error("private R2 distinct-register self-test failed")
   if public_fusion_identity("iloadsetunlinkn r1 r2 r3") = "" | ,
       public_fusion_identity("parseplan r1 r2 r3") = "" | ,

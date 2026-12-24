@@ -1,0 +1,8 @@
+diagram 2 graph
+view publish-event purpose="Show where Checkout sends the completed order" question="Where does Order publisher send its event?"
+use "shop.model"
+show publisher
+show kafka
+show emit label="Publishes order event"
+pin publisher x=0 y=0
+pin kafka x=320 y=0

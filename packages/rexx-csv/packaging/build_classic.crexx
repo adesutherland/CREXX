@@ -1,0 +1,54 @@
+/*
+ * Build the shared Regina/ooRexx source artifact (`packages/rexx-csv/packaging/build_classic.py`);
+ * never upload it.
+ */
+options levelb
+namespace build_classic expose build_artifact
+import rxfnsb
+import rxfs
+import qa_common
+import build_crexx
+
+build_artifact: procedure = .int
+  arg destination = .string, expose err_msg = .string
+  err_msg = ''
+  root = build_crexx..csv_root_dir()
+  m_names = .string[]
+  m_srcs = .string[]
+  m_names[1] = 'rexx_csv.rexx';       m_srcs[1] = qa_common..join_path(root, 'classic/rexx_csv.rexx')
+  m_names[2] = 'classic_demo.rexx';   m_srcs[2] = qa_common..join_path(root, 'examples/classic_demo.rexx')
+  m_names[3] = 'rexx-csv-README.md';  m_srcs[3] = qa_common..join_path(root, 'packaging/README-classic.md')
+  m_names[4] = 'rexx-csv-SPEC.md';    m_srcs[4] = qa_common..join_path(root, 'SPEC.md')
+  m_names[5] = 'rexx-csv-LICENSE.txt'; m_srcs[5] = qa_common..join_path(root, 'LICENSE')
+
+  payloads = .string[]
+  i = .int
+  txt = ''
+  do i = 1 to m_names[0]
+    if rxfs..isfile(m_srcs[i]) <> 1 then do
+      err_msg = 'Missing package source: ' || m_srcs[i]
+      return 1
+    end
+    txt = (readbinary(m_srcs[i])) as .string
+    if right(m_names[i], 5) == '.rexx' then do
+      txt = build_crexx..replace_all_str(txt, '../SPEC.md', 'rexx-csv-SPEC.md')
+      txt = build_crexx..replace_all_str(txt, '../LICENSE', 'rexx-csv-LICENSE.txt')
+    end
+    payloads[i] = txt
+  end
+  return build_crexx..write_rxpkg(destination, m_names, payloads, err_msg)
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 | argv[1] == '-h' | argv[1] == '--help' then do
+    call qa_common..write_stderr 'usage: build_classic.crexx <new-output.rxpkg>'
+    if argv[0] = 1 & (argv[1] == '-h' | argv[1] == '--help') then return 0
+    return 1
+  end
+  err = ''
+  if build_artifact(argv[1], err) <> 0 then do
+    call qa_common..write_stderr 'build_classic: ' || err
+    return 1
+  end
+  say 'Created ' || rxfs..abspath(argv[1])
+  return 0

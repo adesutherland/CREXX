@@ -28,12 +28,10 @@
 #include <stdarg.h>
 #include <string.h>
 #include <errno.h>
+#include <stdint.h>
 #include "rxpa.h"
 #include "rxvmintp.h"
 #include "platform.h"
-
-// Function Prototypes
-void say_exit_default(char* message); // Default say exit function
 
 #if defined(CREXX_VM_SINGLE_THREADED)
 #define RXVM_THREAD_LOCAL
@@ -43,40 +41,108 @@ void say_exit_default(char* message); // Default say exit function
 #define RXVM_THREAD_LOCAL __thread
 #endif
 
-/* Compatibility default for callers which configure output before VM entry. */
-static RXVM_THREAD_LOCAL say_exit_func thread_say_exit = say_exit_default;
+/* Callers may configure output before VM entry. NULL selects the console. */
+static RXVM_THREAD_LOCAL say_exit_bytes_func thread_say_exit_bytes;
 
-static say_exit_func rxvm_current_say_exit(void) {
-    rxvm_context *context = rxvm_active_context_current();
-    if (context && context->active.say_exit) return context->active.say_exit;
-    return thread_say_exit ? thread_say_exit : say_exit_default;
+static void rxvm_say_output_error(void) {
+    raise_signal(errno == EILSEQ ? RXSIGNAL_UNICODE_ERROR : RXSIGNAL_NOTREADY);
 }
 
-/* Default Say Exit Function - prints to stdout */
-void say_exit_default(char* message) {
-    /* Print the message to stdout without a newline or any formatting */
-    errno = 0;
-    if (platform_console_text_write(stdout, message, strlen(message))) {
-        raise_signal(errno == EILSEQ ? RXSIGNAL_UNICODE_ERROR : RXSIGNAL_NOTREADY);
-        return;
+/* Only VM text-console routes enter here. Native diagnostics and binary I/O
+ * retain their existing platform/stdio owners. Stream IDs match RXVML/SAA. */
+int rxvm_console_text_write(rxvm_context *context, FILE *stream,
+                            const char *bytes, size_t length) {
+    if (!bytes && length) {
+        errno = EINVAL;
+        return -1;
     }
-    // Flush
-    if (fflush(stdout)) raise_signal(RXSIGNAL_NOTREADY);
+    if (context && context->active.output_writer &&
+        (stream == stdout || stream == stderr)) {
+        if (context->active.output_writer(stream == stderr ? 2 : 1,
+                                          bytes ? bytes : "", length,
+                                          context->active.output_userdata)) {
+            errno = EIO;
+            return -1;
+        }
+        return 0;
+    }
+    return platform_console_text_write(stream, bytes, length);
+}
+
+int rxvm_console_flush(rxvm_context *context, FILE *stream) {
+    if (context && context->active.output_writer &&
+        (stream == stdout || stream == stderr)) return 0;
+    return fflush(stream);
 }
 
 /* Set the say exit function */
-void rxvm_setsayexit(say_exit_func sayExitFunc) {
+void rxvm_setsayexit_bytes(say_exit_bytes_func sayExitFunc) {
     rxvm_context *context = rxvm_active_context_current();
-    say_exit_func selected = sayExitFunc ? sayExitFunc : say_exit_default;
-    if (context) context->active.say_exit = selected;
-    else thread_say_exit = selected;
+    if (context) context->active.say_exit_bytes = sayExitFunc;
+    else thread_say_exit_bytes = sayExitFunc;
 }
 
 /* Reset the say exit function */
 void rxvm_resetsayexit() {
     rxvm_context *context = rxvm_active_context_current();
-    if (context) context->active.say_exit = 0;
-    else thread_say_exit = say_exit_default;
+    if (context) context->active.say_exit_bytes = 0;
+    else thread_say_exit_bytes = 0;
+}
+
+/* SAY and SAYX are byte spans in the VM. */
+int rxvm_say_write_checked(rxvm_context *context, const char *message,
+                           size_t length, int newline) {
+    say_exit_bytes_func bytes_exit = context && context->active.say_exit_bytes
+                                         ? context->active.say_exit_bytes
+                                         : thread_say_exit_bytes;
+    size_t output_length;
+    char fixed_buffer[100];
+    char *buffer;
+    int output_status = 0;
+
+    if (!message && length) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (length > SIZE_MAX - (newline ? 2u : 1u)) {
+        errno = ENOMEM;
+        return -1;
+    }
+    output_length = length + (newline ? 1u : 0u);
+    if (!bytes_exit && !(context && context->active.output_writer)) {
+        errno = 0;
+        if ((length && rxvm_console_text_write(context, stdout, message, length)) ||
+            (newline && rxvm_console_text_write(context, stdout, "\n", 1u))) {
+            return -1;
+        }
+        if (rxvm_console_flush(context, stdout)) {
+            errno = EIO;
+            return -1;
+        }
+        return 0;
+    }
+    buffer = output_length + 1u <= sizeof(fixed_buffer)
+                 ? fixed_buffer
+                 : rxvm_memory_alloc_bytes(context ? context->worker.memory_worker
+                                                  : rxvm_memory_current_worker(),
+                                           output_length + 1u);
+    if (!buffer) {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (length) memcpy(buffer, message, length);
+    if (newline) buffer[length] = '\n';
+    buffer[output_length] = 0;
+    if (bytes_exit) bytes_exit(buffer, output_length);
+    else output_status = rxvm_console_text_write(context, stdout, buffer, output_length);
+    if (buffer != fixed_buffer) (void)rxvm_memory_release(buffer);
+    if (output_status) errno = EIO;
+    return output_status;
+}
+
+void rxvm_say_write(const char *message, size_t length, int newline) {
+    if (rxvm_say_write_checked(rxvm_active_context_current(), message, length, newline))
+        rxvm_say_output_error();
 }
 
 /* printf replacement - prints to the say exit function (or stdout) */
@@ -98,10 +164,10 @@ void rxvm_mprintf(const char* format, ...) {
         va_start(argptr, format);
         vsnprintf(buffer, needed_len, format, argptr);
         va_end(argptr);
-        rxvm_current_say_exit()(buffer);
+        rxvm_say_write(buffer, needed_len - 1u, 0);
         (void)rxvm_memory_release(buffer);
     }
     else {
-        rxvm_current_say_exit()(fixed_buffer);
+        rxvm_say_write(fixed_buffer, needed_len - 1u, 0);
     }
 }

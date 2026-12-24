@@ -1,0 +1,277 @@
+[
+  {
+    "selector": "use-case",
+    "purpose": "Identify the actor who requests a loan and the required and conditional goals attached to borrowing.",
+    "alternative": "activity",
+    "why_kind": "The product owner needs the system boundary, the actor association and the include and extend directions. An activity would show when steps happen.",
+    "edits": [
+      {
+        "old": "actor librarian 3 1 Librarian",
+        "new": "actor librarian 2 2 Librarian"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Keeping the member beside Borrow a copy and moving the librarian below Accept a return narrows the native canvas from 1024 to 796 pt. The taller figure keeps the main association horizontal and the system title clear, and all five glyph-size findings clear at 640 px.",
+    "witness": "verify-member",
+    "answer": "The Library member requests Borrow a copy. Borrow a copy includes Check membership. Offer a hold extends Borrow a copy when the copy is unavailable.",
+    "expect": {
+      "metric": "glyph-extent",
+      "change": "fewer"
+    },
+    "purpose_choice": {
+      "selector": "use-case",
+      "why": "Actor associations, included goals and conditional extensions answer who asks to borrow and what borrowing entails."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which actor requests a loan?",
+      "answer": "The Library member requests the loan.",
+      "reason": "The larger actor and goal labels make it easier to follow Borrow a copy to the required Check membership and the conditional Offer a hold when the copy is unavailable.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "activity",
+    "purpose": "Tell a desk supervisor what to do after the restricted result and where that path rejoins checkout.",
+    "alternative": "state-machine",
+    "why_kind": "The desk supervisor needs ordered actions, the decision guard and the merge. A state machine would show the copy's allowable states and transitions.",
+    "edits": [
+      {
+        "old": "action explain 1 2 Explain borrowing limits",
+        "new": "action explain 1 3 Explain borrowing limits"
+      }
+    ],
+    "selected": "original",
+    "reason": "Placing the actions on one row makes them read as peers. The diagonal shaft then runs under the restricted guard. The original gives that guard a clear horizontal decision exit and retains the separate elbow into the merge. Both pass all 83 checks at 640 px.",
+    "witness": "cannot-borrow",
+    "answer": "Scan membership card precedes the decision. Restricted leads to Explain borrowing limits, which rejoins the Issue the copy path at the lower merge diamond.",
+    "expect": {
+      "collection": "spans",
+      "id": "cannot-borrow",
+      "field": [
+        "points",
+        1,
+        1
+      ],
+      "change": "increases"
+    },
+    "purpose_choice": {
+      "selector": "activity",
+      "why": "The supervisor needs the actions after the restricted decision and their return to the main workflow."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "What action precedes the eligibility decision?",
+      "answer": "Scan membership card precedes the eligibility decision.",
+      "reason": "The horizontal restricted branch leads straight from the decision to Explain borrowing limits. Its return enters the merge diamond below Issue the copy.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "state-machine",
+    "purpose": "Identify how check-in with a hold changes the copy's state and distinguish the route back to Available from withdrawal.",
+    "alternative": "activity",
+    "why_kind": "Circulation needs the copy's legal destinations and the trigger, guard and effect governing each transition. An activity would emphasize actions and branching work.",
+    "edits": [
+      {
+        "old": "initial start 1 1",
+        "new": "initial start 0 0"
+      },
+      {
+        "old": "state available 0 2 Available",
+        "new": "state available 0 1 Available"
+      },
+      {
+        "old": "state borrowed 1 2 On loan",
+        "new": "state borrowed 0 2 On loan"
+      },
+      {
+        "old": "state awaiting 1 3 Awaiting pickup",
+        "new": "state awaiting 1 2 Awaiting pickup"
+      },
+      {
+        "old": "state retired 0 1 Withdrawn",
+        "new": "state retired 1 1 Withdrawn"
+      },
+      {
+        "old": "final end 0 0",
+        "new": "final end 1 0"
+      }
+    ],
+    "selected": "original",
+    "reason": "The trial makes the entry and withdrawal endpoints more prominent and improves glyph sizes. Its return curve runs through the checkout and check-in captions, and its head crowds the outgoing checkout stroke. The original keeps those routes distinct even with four small-glyph findings at 640 px.",
+    "witness": "cancelled",
+    "answer": "Check-in with a hold takes On loan to Awaiting pickup and notifies the member. Hold expiry releases the copy back to Available. Withdrawal leaves Available for Withdrawn only when damaged.",
+    "expect": {
+      "metric": "stroke-contrast",
+      "change": "more"
+    },
+    "purpose_choice": {
+      "selector": "state-machine",
+      "why": "The copy's states and guarded transitions show the effect of check-in with a hold and the routes to availability or withdrawal."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Which event takes an available copy onto loan?",
+      "answer": "A checkout with the eligible guard takes the copy onto loan and sets the due date.",
+      "reason": "The check-in with a hold leads down to Awaiting pickup and the expiry curve leads back to Available. The damaged-copy withdrawal runs above Available, and the transition labels are easier to read than in A.",
+      "proof_a": "trial"
+    },
+    "caption_contacts": {
+      "original": {},
+      "trial": {
+        "span:checkout": [
+          "cancelled"
+        ],
+        "span:returned": [
+          "cancelled"
+        ]
+      }
+    }
+  },
+  {
+    "selector": "interaction-overview",
+    "purpose": "Decide which named interaction to open after a restricted membership result and where that interaction rejoins the overview.",
+    "alternative": "sequence",
+    "why_kind": "The service designer needs to select a referenced interaction and trace control between references. A sequence would open up the individual calls and replies within an interaction.",
+    "edits": [
+      {
+        "old": "flow explained explain finish",
+        "new": "flow explained explain finish\nroute explained elbow vertical"
+      }
+    ],
+    "selected": "trial",
+    "reason": "The longer elbow leaves the Explain borrowing limits frame at its centre and reaches the merge from the right, giving the two arrivals clearer separation. Both pass all 95 checks at 640 px. The wider ref frame still fits its longer name.",
+    "witness": "explained",
+    "answer": "Check membership is referenced first. Restricted leads to Explain borrowing limits, which rejoins Check out a copy at the final merge before completion.",
+    "expect": {
+      "collection": "spans",
+      "id": "explained",
+      "field": [
+        "source_offset",
+        0
+      ],
+      "change": "increases"
+    },
+    "purpose_choice": {
+      "selector": "interaction-overview",
+      "why": "The restricted branch selects a named interaction to open and shows where control rejoins the overview."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Which interaction is referenced first?",
+      "answer": "Check membership is the first referenced interaction.",
+      "reason": "The restricted branch opens Explain borrowing limits, and its right-angle return leads directly into the shared merge diamond beneath Check out a copy.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "timing",
+    "purpose": "Measure the reminder's wait and check whether it resets on the same day as the copy.",
+    "alternative": "state-machine",
+    "why_kind": "The policy analyst needs a duration and simultaneous events on two lifelines measured on one scale. A state machine would show allowable changes without their elapsed times.",
+    "edits": [
+      {
+        "old": "lifeline copy Copy status\nlevel loan copy On loan\nlevel available copy Available\nlifeline reminder Reminder status\nlevel sent reminder Sent\nlevel queued reminder Queued\nlevel idle reminder Idle",
+        "new": "lifeline reminder Reminder status\nlevel sent reminder Sent\nlevel queued reminder Queued\nlevel idle reminder Idle\nlifeline copy Copy status\nlevel loan copy On loan\nlevel available copy Available"
+      }
+    ],
+    "selected": "original",
+    "reason": "The trial puts Reminder status at the top. The original places its queued segment closest to the day ticks. Both keep the two day 10 steps aligned and pass all 146 checks at 640 px.",
+    "witness": "schedule",
+    "answer": "The reminder stays queued for six days, from day 2 until dispatch on day 8. The reminder and the copy both reset on day 10.",
+    "expect": {
+      "collection": "spans",
+      "id": "schedule",
+      "field": [
+        "points",
+        0,
+        1
+      ],
+      "change": "decreases"
+    },
+    "purpose_choice": {
+      "selector": "timing",
+      "why": "A shared time scale supports measuring the reminder's wait and checking whether its reset coincides with the copy's."
+    },
+    "visual_read": {
+      "selected": "tie",
+      "question": "On which day does the copy go on loan?",
+      "answer": "The copy goes on loan on day 2.",
+      "reason": "Both drawings align the same transitions on the day axis. The reminder waits six days from Queued to Sent, and it returns to Idle on day 10 when the copy returns to Available.",
+      "proof_a": "original"
+    }
+  },
+  {
+    "selector": "sequence",
+    "purpose": "Tell a checkout developer who records the loan and which reply completes the original desk call.",
+    "alternative": "communication",
+    "why_kind": "The developer needs vertical message order and the nested activation that owns the self-call. A communication view emphasizes the links that carry numbered messages.",
+    "edits": [
+      {
+        "old": "participant loans Loan service\nparticipant stock Catalogue",
+        "new": "participant stock Catalogue\nparticipant loans Loan service"
+      }
+    ],
+    "selected": "original",
+    "reason": "The trial gives the self-loops an outside column. The opening call and final reply then cross the Catalogue lifeline and the canvas grows from 496 to 582.5 pt. The original makes both caller pairs adjacent and its nested activation is clear at 640 px. Both pass all 96 checks.",
+    "witness": "record",
+    "answer": "Loan service records the loan on its own nested activation after Catalogue replies Available. Confirm due date goes from Loan service back to Lending desk.",
+    "expect": {
+      "collection": "spans",
+      "id": "borrow",
+      "field": [
+        "points",
+        1,
+        0
+      ],
+      "change": "increases"
+    },
+    "purpose_choice": {
+      "selector": "sequence",
+      "why": "Lifelines and nested calls identify who records the loan and which return completes the original desk call."
+    },
+    "visual_read": {
+      "selected": "original",
+      "question": "Who checks availability?",
+      "answer": "The Catalogue checks availability at the Loan service's request.",
+      "reason": "The middle Loan service lifeline clearly shows the Record loan self-call, followed by the Confirm due date reply back to Lending desk.",
+      "proof_a": "trial"
+    }
+  },
+  {
+    "selector": "communication",
+    "purpose": "Identify the request and confirmation on the desk-to-ledger link and the recipient of the final receipt.",
+    "alternative": "sequence",
+    "why_kind": "The integration developer needs to identify the underlying links and read the numbered arrows belonging to each. A sequence would emphasize message order along lifelines.",
+    "edits": [
+      {
+        "old": "participant desk 1 0 desk : LendingDesk",
+        "new": "participant desk 0 1 desk : LendingDesk"
+      },
+      {
+        "old": "participant ledger 2 0 ledger : LoanLedger",
+        "new": "participant ledger 0 2 ledger : LoanLedger"
+      }
+    ],
+    "selected": "trial",
+    "reason": "Stacking the participants makes the figure taller. It separates requests on the right from replies on the left, with arrowheads and words easy to match to their link. The 6.0 and 6.3 px ledger captions in the horizontal proof both clear the 7 px threshold at the same width.",
+    "witness": "create",
+    "answer": "LendingDesk sends 1.1 record checkout to LoanLedger. LoanLedger sends 1.2 confirm loan back on that link. LendingDesk issues receipt 2 to Reader.",
+    "expect": {
+      "metric": "glyph-extent",
+      "change": "fewer"
+    },
+    "purpose_choice": {
+      "selector": "communication",
+      "why": "Directed messages on participant links identify the desk-to-ledger exchange and the recipient of the receipt."
+    },
+    "visual_read": {
+      "selected": "trial",
+      "question": "Who initiates message 1?",
+      "answer": "The member, labelled Reader, initiates message 1 by requesting a loan.",
+      "reason": "The larger labels make it easy to read Record checkout from desk to ledger, Confirm loan back to the desk, and Issue receipt from the desk to the member.",
+      "proof_a": "trial"
+    }
+  }
+]

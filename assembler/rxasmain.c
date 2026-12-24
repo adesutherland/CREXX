@@ -24,6 +24,7 @@
 
 // REXX Assembler
 // Main Program
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -37,6 +38,8 @@
 #include "../binutils/include/rxdefs.h"
 
 extern const OpInfo op_table[];
+
+#define RXAS_COMMAND "rxas-boot"
 
 static char* operand_name_str(OperandType type) {
     switch(type) {
@@ -95,25 +98,25 @@ static void prt_ops_new() {
 }
 
 static void help() {
-    char* helpMessage =
-        "cREXX Assembler\n"
-        "Version : " rxversion "\n"
-        "Usage   : rxas [options] source_file\n"
+    printf("cREXX Assembler\n"
+        "Version : %s\n"
+        "Usage   : " RXAS_COMMAND " [options] source_file\n"
         "Options :\n"
         "  -h              Help Message\n"
         "  -c              Copyright & License Details\n"
-        "  -v              Version\n"
+        "  -v, --version   Version\n"
         "  -a              Architecture Details\n"
         "  -i              Print Instructions\n"
         "  -d              Debug/Verbose Mode\n"
         "  -l location     Working Location (directory)\n"
         "  -o output_stem  RXBIN output stem or .rxbin file\n"
         "  -E encoding     Source text encoding (UTF8; native profiles add six pages)\n"
-        "  -n              No Optimising\n"
+        "  -n, -O          Accepted for compatibility. Bootstrap output is unoptimised.\n"
+#ifdef ENABLE_PARSER_MODE
+        "  --syntaxhighlight [--stdio | --port N]  Run the editor service\n"
+#endif
         "Notes   :\n"
-        "- source_file : The source file to be assembled; filetype (rxas) is added to the name.\n";
-
-    printf("%s",helpMessage);
+        "- source_file : The source file to be assembled; filetype (rxas) is added to the name.\n", crexx_build_display);
 }
 
 static void license() {
@@ -124,7 +127,7 @@ static void license() {
 
 static void error_and_exit(int rc, char* message) {
 
-    fprintf(stderr, "ERROR: %s - try \"rxas -h\"\n", message);
+    fprintf(stderr, "ERROR: %s - try \"" RXAS_COMMAND " -h\"\n", message);
     exit(rc);
 }
 
@@ -158,7 +161,6 @@ int main(int argc, char *argv[]) {
     /* scanner context parameter */
     scanner.debug_mode = 0;
     scanner.traceFile = 0;
-    scanner.optimise = 1;
     scanner.file_name = 0;
     scanner.output_file_name = 0;
     scanner.location = 0;
@@ -166,6 +168,10 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
+        if (strcmp(option, "--help") == 0) option = "-h";
+        if (strcmp(option, "--license") == 0) option = "-c";
+        if (strcmp(option, "-O") == 0) continue;
         if (strcmp(argv[i], "-E") == 0 || strcmp(argv[i], "-e") == 0) {
             i++;
             if (i >= argc || platform_text_encoding(argv[i]) != 0)
@@ -189,10 +195,11 @@ int main(int argc, char *argv[]) {
             continue;
         }
 #endif
-        if (strlen(argv[i]) > 2 && argv[i][1] != '-') {
+        if (option[1] == '-' && option[2] != 0) error_and_exit(2, "Invalid argument");
+        if (strlen(option) > 2 && option[1] != '-') {
             error_and_exit(2, "Invalid argument");
         }
-        switch (toupper((argv[i][1]))) {
+        switch (toupper((unsigned char)option[1])) {
             case '-':
                 continue;
 
@@ -213,7 +220,7 @@ int main(int argc, char *argv[]) {
                 break;
 
             case 'V': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'H': /* Help */
@@ -237,7 +244,6 @@ int main(int argc, char *argv[]) {
                 exit(0);
 
             case 'N': /* No optimisation */
-                scanner.optimise = 0;
                 break;
 
             case 'D': /* Debug Mode */
@@ -272,7 +278,7 @@ int main(int argc, char *argv[]) {
             RX_PANIC_OOM("malloc rxas location list", combined_location_size,
                          scanner.location);
         }
-        sprintf(combined_location, ".;%s;%s", scanner.location, exe_path);
+        snprintf(combined_location, combined_location_size, ".;%s;%s", scanner.location, exe_path);
         scanner.location = combined_location;
     } else {
         size_t combined_location_size = strlen(exe_path) + 5;
@@ -280,7 +286,7 @@ int main(int argc, char *argv[]) {
         if (!combined_location) {
             RX_PANIC_OOM("malloc rxas location list", combined_location_size, exe_path);
         }
-        sprintf(combined_location, ".;%s", exe_path);
+        snprintf(combined_location, combined_location_size, ".;%s", exe_path);
         scanner.location = combined_location;
     }
     free(exe_path);

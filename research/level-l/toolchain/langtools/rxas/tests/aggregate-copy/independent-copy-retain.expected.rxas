@@ -1,0 +1,40 @@
+/* cREXX License (MIT). Independent retained target: changing a copied child
+ * or the snapshot's flag band must leave the original unchanged. */
+.globals=0
+main() .locals=4
+  null r0
+  setattrs r0,1
+  attrlink r2,r0,1
+  load r2,7
+  unlink r2
+  copy r1,r0
+  attrlink r2,r1,1
+  load r2,3
+  unlink r2
+  attrlink r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  attrlink r2,r1,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  setflags r0,256
+  call1 r3,flag_snapshot(),r0
+  getflags r2,r0,768
+  itos r2
+  say r2
+  itos r3
+  say r3
+  ret 0
+
+/* Band-replace flag folding proves getflags r3,r0,768 == 512 and elides dead
+ * setflags r0,512; with no remaining mutation of r0, a1 is read directly. */
+flag_snapshot() .locals=2
+  attrgeti r0,1,a1
+  load r1,512
+  itos r0
+  say r0
+  ret r1

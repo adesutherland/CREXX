@@ -1,6 +1,8 @@
 # rxlink - the cRexx Linker
 
-`rxlink` combines one or more `.rxbin` modules into a linked image with a shared constant pool. The result is still a normal `006` format record stream and can be loaded by `rxvm`, `rxbvm`, or passed on to `rxcpack`.
+`rxlink` combines one or more `.rxbin` modules into one RXBIN 008 container
+with a shared constant pool. The linked image can be loaded by `rxvm` or
+`rxbvm`, or passed to `rxcpack`.
 
 ## Command Line Options
 
@@ -14,12 +16,12 @@
 
 ## What It Produces
 
-The linker writes:
-
-1. one shared-pool record
-2. one shared-backed module record for each selected module
-
-This reduces duplication across modules while preserving the module boundaries that the virtual machine still uses for load and runtime link work.
+The output has six sections for the module directory, instructions, constants,
+metadata, semantic graph facts, and semantic graph indexes. Each module
+directory entry identifies a selected module and its instruction range.
+The modules share a pool for constants and metadata and one semantic graph.
+The directory preserves the module boundaries the VM uses for loading and
+runtime linking.
 
 ## When To Use It
 
@@ -48,7 +50,7 @@ The linker can be driven from the command line or from a control file.
 - If no root is specified, `rxlink` selects modules containing `main`.
 - If no selected module contains `main`, it falls back to the modules from the first input file.
 
-After roots are chosen, `rxlink` follows exposed imports, `srcfprocsel`
+After roots are chosen, `rxlink` follows exposed imports, `resolvefactory`
 interface-factory references, and interface relationships to pull in the
 modules needed by those roots.
 
@@ -69,10 +71,10 @@ Where a directive expects a module selector, `rxlink` accepts:
 - the full module name
 - the basename
 - the source stem
-- `input_path::member` for a specific member inside a multi-record input
+- `input_path::member` for a specific module inside an input file
 
-This is especially useful when one input file contains multiple linked or
-concatenated modules.
+This is especially useful for a linked container with several modules or a
+library archive of concatenated standalone containers.
 
 ## Control Files
 

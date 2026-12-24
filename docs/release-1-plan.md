@@ -2,7 +2,9 @@
 
 Status: live Release 1 schedule and scope plan, rebaselined 2026-09-04;
 core/functional/performance sequencing revised by Adrian on 2026-09-18;
-beta 3 publication documentation finalized 2026-09-30.
+beta 3 publication documentation finalized 2026-09-30; Release 1 self-hosted
+pure-Rexx toolchain and simplified C bootstrap architecture approved by Adrian
+on 2026-12-10.
 Beta 3 target: 2026-09-30.
 Release 1 cut target: 2027-05-01, for the planned May 2027 London Rexx
 Symposium.
@@ -23,7 +25,7 @@ Symposium. The exact 2027 symposium dates are not yet public on the
 [`RexxLA symposium listing`](https://rexx.oorexx.org/events/symposium.rsp) and
 must be updated when announced.
 
-The original beta 3 issue candidates and working team guidance remain in
+The beta 3 issue dispositions and working team guidance remain in
 [`planning/beta-3/issue-candidates.md`](planning/beta-3/issue-candidates.md).
 Many candidates have since become GitHub issues; product ordering and deferral
 decisions belong in `docs/ROADMAP.md`, while this file owns the release cadence
@@ -42,9 +44,9 @@ existing RC1 and Release 1 dates remain unchanged.
 | --- | --- | --- |
 | Beta 3 | 2026-09-30 | Accumulated foundation/performance work published; current release defects and package/demo/policy status reconciled; named hosted gates green on the exact candidate. KeyAccess verdicts accepted, implementations retained and review closed on 2026-09-18. |
 | Beta 4 — core complete | 2026-11-30 | Complete the Release 1 core, explicitly including compiled Level C and polymorphism, with documented conformance boundaries and toolchain/runtime tests. Level C means complete compatibility coverage except individually approved "won't implement" exceptions, not a selected first subset. Retain the existing RexxScript stabilization outcome. |
-| Beta 5 — platform functionally complete | 2027-01-31 | Complete the Release 1 language/runtime/baseline-library functionality, including baseline Levels G and L, documentation, integration and representative examples. Incorporate core beta feedback. Any selected synchronous Pipes library/executor contract must meet this gate. Platform features and contracts freeze; applications continue separately. |
-| Beta 6 — Performance Beta | 2027-03-31 | Measure and improve the functionally complete product through selected, correctness-preserving performance work; retain performance verdicts, regression dispositions and stabilization evidence. Optimization implementation freezes for RC1. Platform feature delivery remains closed; applications continue in parallel. |
-| Release 1 RC1 | 2027-04-15 | Exact candidate passes focused and broad correctness, maintained sanitizers, performance qualification, package/install proof, examples, documentation, and known-limit review. Selected parallel applications/tools/showcases reach their release asset cut. |
+| Beta 5 — platform functionally complete | 2027-01-31 | Complete the Release 1 language/runtime/baseline-library functionality, including baseline Levels G and L, self-hosted pure-Rexx production compilers (Levels B, G, and C), `crexx` (`crexx_build_worker`), `rxpp`, and RXAS toolchain (optimising `rxas`, `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, and profiling tools) promoted outside `research/`, plus simplified zero-`lemon`/zero-`re2c` C bootstrap (`rxc-boot`, `rxas-boot`) with link-free `rxvm`/`rxbin008` bootstrap loading, documentation, integration and representative examples. Incorporate core beta feedback. Any selected synchronous Pipes library/executor contract must meet this gate. Platform features and contracts freeze; applications continue separately. |
+| Beta 6 — Performance Beta | 2027-03-31 | Measure and improve the functionally complete self-hosted product through selected, correctness-preserving performance work under Pure Rexx governance (no C/RXPA or LLVM/RXIR pass-helper shims; `~10x` native C interim ceiling while fixing Rexx algorithmic defects and Rexx/`rxforge`/`rxvm` weaknesses at their owners); retain performance verdicts, regression dispositions and stabilization evidence. Optimization implementation freezes for RC1. Platform feature delivery remains closed; applications continue in parallel. |
+| Release 1 RC1 | 2027-04-15 | Exact candidate (pure-Rexx compilers/toolchain + native C execution/AOT/packaging engines + zero-`lemon`/zero-`re2c` C bootstrap) passes focused and broad correctness, maintained sanitizers, performance qualification, package/install proof (with `research/` absent), examples, documentation, and known-limit review. Selected parallel applications/tools/showcases reach their release asset cut. |
 | Release 1 | 2027-05-01 | Tag, checksums, signed/notarized assets where configured, release notes, and hosted evidence published for the planned May London symposium. |
 
 Before Beta 5, platform feature scope may move between feature-bearing betas through an
@@ -58,6 +60,19 @@ or moving the 2027-05-01 cut date requires an explicit maintainer decision.
 The longer runway expands Release 1 beyond the old beta 3 foundation boundary:
 
 - a coherent, stable Level B toolchain and library contract;
+- **Rexx implemented in Rexx (approved 2026-12-10):** production compilers for
+  **Level B, Level G, and Level C**, the `crexx` wrapper (`crexx_build_worker`),
+  `rxpp`, and the RXAS toolchain (**optimising `rxas`, `rxlink`, `rxdas`,
+  `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, and profiling tools**)
+  all ship in **pure Rexx** in production directories outside `research/`
+  (default build, ordinary QA, and install work with `research/` absent);
+- a simplified zero-`lemon` / zero-`re2c` C bootstrap (**`rxc-boot`** and
+  **`rxas-boot`** with hand-written C lexers/parsers, minimal ASCII + permissive
+  UTF-8 high-byte pass-through, and link-free `rxvm`/`rxbin008` multi-module
+  bootstrap execution, with **no** C bootstrap `rxlink`, `rxdas`,
+  `crexx-contract`, `rxdb`, or profiler) alongside the native C/C++
+  execution/AOT/packaging engines (`rxvm`, `rxforge`, `rxlean`, `rxcpack`,
+  `platform`, `rxpa`, `binutils`);
 - completed Release 1 core by Beta 4, including Level C and polymorphism.
   Level C's conformance matrix accounts for the complete compatibility contract,
   allowing only individually approved "won't implement" exceptions;
@@ -67,9 +82,12 @@ The longer runway expands Release 1 beyond the old beta 3 foundation boundary:
   sandbox, diagnostics, and examples;
 - the synchronous cREXX Pipes reference executor as a clearly labelled
   contribution surface if selected and its contract and tests pass by beta 5;
-- a dedicated Beta 6 performance phase, including evaluation of adaptive
-  procedure-result memoization and the other recorded candidates, selected by
-  current evidence rather than a requirement that every idea ship; and
+- a dedicated Beta 6 performance phase under Pure Rexx governance (no C/RXPA or
+  LLVM/RXIR pass-acceleration crutches; `~10x` slower than comparable native C
+  is acceptable in the interim while fixing algorithmic defects in Rexx and
+  weaknesses in Rexx / `rxforge` / `rxvm` at their owners), including evaluation
+  of adaptive procedure-result memoization and the other recorded candidates,
+  selected by current evidence rather than a requirement that every idea ship; and
 - release-quality packages, tutorials, examples, known limits, and performance
   evidence for the exact candidate.
 
@@ -100,16 +118,37 @@ coverage inventory. Each exception needs Adrian's explicit disposition, its
 reason, user-visible behavior/diagnostic and documentation; distinguish it from
 "not implemented yet", which remains an open completion blocker. Do not obtain
 completion by excluding unfinished features without that decision.
+The [Level C compatibility worklist](planning/release-1/levelc-compatibility-worklist.md)
+tracks the component inventory, incremental delivery criteria and evidence under
+this plan's `R1-AC-01/02` completion contract. Its
+[architecture design](../compiler/docs/levelc_working_architecture.md) records
+the shared `rxfnsc` value, variable-pool and BIF foundation with the separate
+RexxScript product. On 2026-10-04 Adrian approved a Unicode-first Level C
+character model with a reversible Latin-1 ordinal bridge for all 256 byte
+values. This is an explicit compatibility boundary: character positions and
+SAY text output use Unicode rather than byte-exact Classic behavior; raw
+binary values/I/O are future separate work. The component worklist owns the
+revised acceptance and affected instruction requalification. Complete Level C
+claims must use that documented boundary and must not imply byte-exact Classic
+parity.
+On 2026-10-07 Adrian parked `INTERPRET` as not implemented while the Level C
+worklist closes its remaining cross-cutting gaps before a new-session
+consistency review. Parking is not an approved "won't implement" exception;
+`R1-AC-01/02` and the Level C instruction criterion stay open until an
+individual disposition and the remaining qualification are recorded.
 
 Existing interface dispatch is implemented; interface inheritance and overloads are not part of
 the current documented Level B surface. Listing polymorphism here does not
-silently select either extension. Similarly, TinyExpr is currently a
-generated-output proof, not a delivered lexer/parser generator or a sufficient
-baseline merely by being renamed. These are scope-definition tasks, not reasons
-to mark the milestones complete or reduce them without Adrian's decision.
+silently select either extension. Level L (`langtools/` `rxlang`/`llgenerate`
+and `lib/rxfnsl/`) is already self-bootstrapped from Level B and powers the
+Release 1 pure-Rexx compilers and RXAS toolchain, while `rxfnsl.tinyexpr`
+remains a compact generated-output example rather than the whole Level L product
+surface. Scope-definition tasks remain subject to Adrian's explicit decisions.
 
 - [ ] **R1-AC-01 — scope contracts:** approve a capability/conformance matrix
-  for core/Level C/polymorphism and baseline Levels G/L. Level C accounts for
+  for core/Level C/polymorphism, baseline Levels G/L, and the Release 1
+  self-hosted pure-Rexx B/G/C compilers, RXAS toolchain and zero-`lemon`/zero-`re2c`
+  C bootstrap (`rxc-boot`, `rxas-boot`). Level C accounts for
   the complete compatibility surface as implemented, open, or explicitly
   approved "won't implement"; no unspecified remainder is silently deferred.
   Each row identifies its milestone, observable behavior, exclusions, owner and
@@ -122,17 +161,29 @@ to mark the milestones complete or reduce them without Adrian's decision.
   narrow lowering example does not satisfy Level C completion.
 - [ ] **R1-AC-03 — January platform functionality:** by 2027-01-31, all Release 1
   language/runtime/baseline-library feature rows, including baseline Levels G
-  and L and any selected Pipes library/executor contract,
+  and L, pure-Rexx production compilers (B, G, C), `crexx` (`crexx_build_worker`),
+  `rxpp`, and RXAS toolchain (optimising `rxas`, `rxlink`, `rxdas`,
+  `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, and profiling tools)
+  promoted outside `research/` over the hand-written zero-`lemon`/zero-`re2c`
+  `rxc-boot` + `rxas-boot` and link-free `rxvm`/`rxbin008` bootstrap stage, plus
+  any selected Pipes library/executor contract,
   pass their functional/integration gates and have usable documented examples
-  and package/install coverage. Platform user-visible contracts freeze at this
-  gate; independent applications may continue adding features against them.
+  and package/install coverage (with `research/` absent). Platform user-visible
+  contracts freeze at this gate; independent applications may continue adding
+  features against them.
 - [ ] **R1-AC-04 — March performance:** by 2027-03-31, retain a current
-  functionally complete baseline, explicit accept/reject/defer decisions for
+  functionally complete pure-Rexx toolchain baseline under Pure Rexx performance
+  governance (no C/RXPA or LLVM/RXIR compiler/assembler pass shims; `~10x`
+  native C interim budget while fixing Rexx algorithmic defects or
+  Rexx/`rxforge`/`rxvm` owner weaknesses), explicit accept/reject/defer decisions for
   selected performance candidates, and correctness-gated throughput, lifecycle,
   memory and artifact evidence with material regressions resolved or explicitly
   dispositioned. Memoization/quickening success is not assumed or mandatory.
 - [ ] **R1-AC-05 — release qualification:** qualify the exact 2027-04-15 RC1
-  and 2027-05-01 release candidate through the existing correctness, sanitizer,
+  and 2027-05-01 release candidate (self-hosted pure-Rexx compilers and RXAS
+  toolchain, native C execution/AOT/packaging engines, and zero-`lemon`/zero-`re2c`
+  `rxc-boot`/`rxas-boot` bootstrap, verified with `research/` absent) through
+  the existing correctness, sanitizer,
   performance, package/install, documentation and release gates. Earlier beta
   performance evidence alone does not qualify a changed release candidate.
 - [ ] **R1-AC-06 — parallel application assets:** by RC1, each selected shipped
@@ -149,17 +200,29 @@ to mark the milestones complete or reduce them without Adrian's decision.
    G/L design and independent library work can proceed concurrently with this
    phase; they must not wait until December to begin. Applications can likewise
    exercise emerging capabilities and expose gaps early.
-3. **R1-STEP-03 — planned** (AC-03): complete G/L and remaining product
-   integration, examples and contracts for Beta 5. Define any public annotation,
-   effect assertion or metadata contract needed by a selected performance idea
-   before this freeze; otherwise use existing contracts or seek an explicit exception.
-4. **R1-STEP-04 — planned** (AC-04): use the Beta 5 product and representative
-   C/G/L/application workloads to rank the Beta 6 candidates in
+3. **R1-STEP-03 — planned** (AC-03): complete G/L, promote the pure-Rexx B/G/C
+   compilers, `crexx`, `rxpp`, and RXAS toolchain (`rxas`, `rxlink`, `rxdas`,
+   `crexx-contract`, `rxdb`, Level L tools, profiling tools) into production
+   directories outside `research/`, simplify C bootstrap into zero-`lemon`/zero-`re2c`
+   `rxc-boot` + `rxas-boot` (retiring `third_party/lemon`, `third_party/re2c`,
+   `platform/encoding.re`, and C bootstrap `rxlink`/`rxdas`/`crexx-contract` in
+   favor of link-free `rxvm`/`rxbin008` multi-module bootstrap loading), and
+   finish remaining product integration, examples and contracts for Beta 5.
+   Define any public annotation, effect assertion or metadata contract needed by
+   a selected performance idea before this freeze; otherwise use existing
+   contracts or seek an explicit exception.
+4. **R1-STEP-04 — planned** (AC-04): use the Beta 5 self-hosted product and representative
+   C/G/L/toolchain/application workloads to rank the Beta 6 candidates in
    [the performance roadmap](../performance/ROADMAP.md). Implement only selected
-   mechanisms, preserving the mandatory first ordinary Release verdict and
-   explicit architecture gates. Stop weak candidates early and protect RC1.
+   mechanisms under the Pure Rexx policy (fixing Rexx algorithms or
+   Rexx/`rxforge`/`rxvm` owners within the `~10x` interim budget rather than
+   introducing C/RXPA or LLVM/RXIR pass shims), preserving the mandatory first
+   ordinary Release verdict and explicit architecture gates. Stop weak candidates
+   early and protect RC1.
 5. **R1-STEP-05 — planned** (AC-05): freeze optimization implementation at
-   Beta 6, resolve release defects, and qualify RC1/release without introducing
+   Beta 6, resolve release defects, and qualify RC1/release (including clean
+   `research/`-absent build/QA/install proof across the pure-Rexx toolchain,
+   native runtime/AOT engines, and simplified C bootstrap) without introducing
    an unplanned new feature or optimization programme in April.
 6. **R1-STEP-06 — parallel, planned** (AC-06): maintain an application/tool/LLM
    showcase asset list, demonstrate useful workflows at successive betas, and
@@ -168,116 +231,14 @@ to mark the milestones complete or reduce them without Adrian's decision.
    the relevant core/G/L worklist before January; later additions require an
    explicit platform-scope exception, not an application-track workaround.
 
-## Historical Working Window — 18–25 September 2026
+## Outstanding preparation criteria
 
-Status: retained 18 September planning and execution snapshot. Subsequent
-beta 3 candidate preparation and release qualification are tracked in
-[`planning/beta-3/formal-candidate-2026-09-30.md`](planning/beta-3/formal-candidate-2026-09-30.md).
+Release qualification is owned by the
+[formal beta 3 candidate plan](planning/beta-3/formal-candidate-2026-09-30.md).
+The completed September defect-batch execution is available in Git history.
+The following still-open preparation criteria retain their stable IDs; removing
+an expired weekly schedule does not satisfy them.
 
-**Vision:** make Beta 3 a qualified publication of the accumulated product,
-while starting the November core programme with a complete coverage inventory
-and one useful implementation increment. Do not let another performance or
-framework programme consume the release-closeout week. Applications continue
-independently against existing APIs.
-
-### Selected defect-batch execution — 18 September
-
-Adrian explicitly authorized WEEK-AC-01: publish the qualified alias repair,
-fix #700/#702 and reconcile #699 using its existing repair/evidence. Preserve
-the unrelated local roadmap/audit/native-inference edits. This selects ordinary
-development publication, not a release tag, installation or new optimization.
-
-- [x] **BATCH-AC-01:** qualified alias source/test hashes still match, and the
-  repair, permanent fixture and bounded evidence are committed/published.
-- [x] **BATCH-AC-02:** the #700 complete fixed-fields example imports `rxfnsb`
-  and runs verbatim in optimized and unoptimized modes; other chapter uses of
-  `binresize` state the import prerequisite.
-- [x] **BATCH-AC-03:** #702 preserves const through shell-name lookup, builds
-  without the reported qualifier diagnostic and passes existing focused shell/
-  spawn regressions without changing command behavior.
-- [x] **BATCH-AC-04:** verify #699's repair is in current history and the
-  retained regression/qualification evidence supports its documented scope;
-  reconcile its issue state without reimplementing or repeating unchanged QA.
-- [x] **BATCH-AC-05:** push separate reviewable defect commits together to
-  `develop`, check terminal normal Build/optimizer-parity and CodeQL results for
-  the pushed revision, retain the result and reconcile #700/#702 issue status.
-  No unrelated dirty changes are included and no extra overnight run is dispatched.
-
-1. **BATCH-STEP-01 — complete** (AC-01/04): check inputs and retained evidence,
-   define the narrow publication file/hunk set and refresh remote state.
-2. **BATCH-STEP-02 — complete** (AC-02/03): make the import/const corrections;
-   run the exact example, core build and applicable existing focused tests.
-3. **BATCH-STEP-03 — complete** (AC-01/05): record compact evidence, inspect
-   staged scope, commit the causes separately and publish one combined head.
-4. **BATCH-STEP-04 — complete** (AC-04/05): verify the normal hosted gates,
-   reconcile the three issues with evidence and update this execution record.
-
-Published together to `develop`: alias `f7a8b08c1`, documentation `8453652e9`,
-const correction and combined evidence `e99136a1d5725d0c44128f64f505e1b46c64a51f`.
-The [batch evidence](qa/beta3-defect-batch-2026-09-18/README.md) records a
-successful core build, seven focused regressions, the verbatim documentation
-example in both modes, strict const compilation and absolute/relative shell
-dispatch. The alias's unchanged 102-test qualification is retained. #699's
-repair and closeout commits are ancestors and both permanent regressions pass.
-#699 is [reconciled and closed](https://github.com/adesutherland/CREXX/issues/699#issuecomment-5734783575).
-[Build CREXX](https://github.com/adesutherland/CREXX/actions/runs/35383125122)
-completed successfully on the exact combined head: all core platform jobs,
-Windows MinGW, downstream plugin/package jobs, development snapshot and Linux
-optimizer parity **778/778**, including both alias runtime variants.
-[CodeQL](https://github.com/adesutherland/CREXX/actions/runs/35383124920)
-also completed successfully for that exact head.
-[#700](https://github.com/adesutherland/CREXX/issues/700#issuecomment-5735361709)
-and [#702](https://github.com/adesutherland/CREXX/issues/702#issuecomment-5735362066)
-are closed with evidence. All BATCH criteria are complete; the broader weekly
-readiness and implementation outcomes below remain open. The evidence-only
-closeout reuses the qualified code/test/build inputs without repeating QA.
-The ordinary workflow's unsigned Windows
-plugin-installer result does not close the separate CI-F21 signing obligation.
-
-Evidence closeout `ab2473c6f` was published through merge `47168a1f1`, preserving
-the concurrent RXJSON publication `65275452d`. The delta from that newer remote
-head is QA evidence only, and `[skip ci]` avoids repeating unchanged work. This
-batch's terminal CI claims remain attached to `e99136a1d`; the JSON repair has
-its own worklist and qualification. All unrelated local edits, including the
-newer local RXJSON plan, were preserved. The local performance roadmap retains
-both its planning edits and the published RXJSON status paragraph.
-
-### Planning baseline, checked before defect-batch publication on 18 September
-
-- The live Beta 3 milestone has seven open issues: #610, #612, #616, #617,
-  #622, #624 and #625. They concern definitions, classification, packaging and
-  demos, rather than seven new feature implementations. Existing assignees are
-  Adrian (#610/#612/#616), Peter (#617/#622) and Rene (#624/#625); this plan
-  does not send assignments or change their issues.
-- Current `develop` HEAD `15c8a3ba42009ab8b5a9b447aa8c06ce86b9b392` has successful
-  [Build](https://github.com/adesutherland/CREXX/actions/runs/35350979174) and
-  [CodeQL](https://github.com/adesutherland/CREXX/actions/runs/35350978909).
-  The latest inspected Deep/Sanitizer successes are for `d8f59732d`, not this
-  newer revision; do not transfer that exact-head claim.
-- OPT-BOUNDARY-01 is locally repaired with 102 affected tests passing but is
-  uncommitted/unpublished. Keep its retained evidence and accepted imported-
-  inline/status-bit decisions; do not reopen them as release planning work.
-- #699 remains open although repair commit `f786b15d` and focused fixtures are
-  in the current history. Verify retained qualification and reconcile the issue;
-  do not start the same investigation again. #700's missing example import and
-  #702's const-qualifier warning are still visible in the inspected source.
-- CI-F21 current-snapshot Windows signing/delivery remains open in
-  [the existing pipeline plan](planning/native-inference-ci.md). Unsigned
-  publication success is not completion of that signed-delivery criterion.
-- The historical Stage 5 formal Linux QA-C obligation on `81f159186` remains
-  open in [performance closeout](../performance/PERFORMANCE-CLOSEOUT-PLAN.md).
-  Give it a concrete execution/disposition decision; a newer unrelated run
-  cannot be substituted silently. KeyAccess acceptance is already closed.
-- #663 says its RXPP macro facility is implemented; current RXPP documentation
-  describes script-macro behavior and source mapping. Check the actual
-  docs/tests/package evidence before deciding closure or residual work.
-
-### Checkable outcomes for the week
-
-- [x] **WEEK-AC-01 — bounded defect batch:** prepare/promote the alias repair
-  and the small #700/#702 corrections through their appropriate focused checks
-  and ordinary publication gates; resolve #699's evidence/status mismatch.
-  Keep unrelated dirty work intact and do not repeat unchanged broad tests.
 - [ ] **WEEK-AC-02 — Beta 3 readiness:** each of the seven milestone issues
   has a concrete acceptance/evidence disposition, and the package matrix names
   the intended assets, signatures, install/smoke paths and known limits.
@@ -291,47 +252,29 @@ both its planning edits and the published RXJSON status paragraph.
   record missing rows and proposed exceptions separately. Define the requested
   polymorphism delta beyond the existing interface dispatch before designing
   inheritance, overloads or generics. This serves R1-AC-01/02.
-- [ ] **WEEK-AC-04 — first Beta 4 increment:** select and, after its normal
+- [x] **WEEK-AC-04 — first Beta 4 increment:** select and, after its normal
   implementation-plan gate, complete one bounded Level C control-flow slice.
-  IF/THEN/ELSE followed by a simple DO form is the recommended starting point
-  because the current execution lowerer still rejects those source statements
-  and the AST remap framework already has relevant builders. Retain Classic
-  reference equivalence, nesting/negative controls, optimized/no-opt and
-  toolchain execution evidence. Do not claim this slice completes Level C.
+  Bounded IF/THEN/ELSE and simple DO are implemented and qualified with
+  Classic reference, nesting/negative controls, optimized/no-opt and
+  toolchain execution evidence. This slice does not complete Level C.
 - [ ] **WEEK-AC-05 — useful parallel asset:** select one existing-capability
   LLM/tool workflow and retain a reproducible setup/demo with expected results
   and optional-provider requirements. Reuse the current common LLM API where
   applicable; do not make a new application or model download a Beta 3 release
   blocker. This is an early R1-AC-06 contribution, not its whole completion.
 
-### Recommended order and boundaries
-
-1. **WEEK-STEP-01 — 18–21 September** (AC-01/02): close the small correctness
-   batch and assemble the Beta 3 readiness sheet from existing evidence. Triage
-   new failures promptly. Package/signing work can proceed independently.
-2. **WEEK-STEP-02 — 21–23 September** (AC-02/03): finish the short preprocessor,
-   RexxScript, class-library and plugin-category decisions/inventory. Use the
-   implemented product as the starting point; avoid sweeping renames/removals.
-   In parallel, finish the Level C gap/exception matrix and polymorphism scope.
-3. **WEEK-STEP-03 — 23–25 September** (AC-03/04): begin the selected control-
-   flow slice on an isolated Beta 4 development line while the Beta 3 candidate
-   receives only release fixes. The isolation mechanism can be selected when
-   execution starts; do not mix the new slice into the release candidate by
-   accident. Review the remaining November scope against actual gaps.
-4. **WEEK-STEP-04 — parallel through the week** (AC-05): exercise one useful
-   existing application workflow; feed genuine platform defects into the
-   bounded defect queue, and retain feature requests on the appropriate later
-   track rather than expanding Beta 3.
-5. **WEEK-STEP-05 — 25 September review** (AC-01–05): name the candidate,
-   remaining release blockers and next qualification actions. Use 28–30
-   September for the required final-candidate gates and release packaging.
-   Do not claim the cut ready until those gates are complete.
-
-Memoization/adaptive quickening, additional fusions, broad RXAS restructuring,
-new ownership models, generator programmes and speculative performance tuning
-are not this week's implementation priorities. Record their requirements and
-dependencies; retain their approved future milestones and design gates. Shared
-proof/AST repairs needed by concrete correctness or Level C work remain in scope.
+1. **WEEK-STEP-01 — ongoing where unmet** (AC-02): reconcile beta readiness,
+   packaging/signing and exact-candidate evidence in the formal candidate plan.
+2. **WEEK-STEP-02 — open where unmet** (AC-02/03): finish required product
+   definitions and the complete Level C gap/exception and polymorphism matrices.
+3. **WEEK-STEP-03 — control-flow increment complete; matrix open** (AC-03/04):
+   select the bounded control-flow increment after the normal implementation
+   plan gate; use develop after the beta 3 cut. Its evidence is in the Level C
+   compatibility worklist; the wider AC-03 matrix remains open.
+4. **WEEK-STEP-04 — open** (AC-05): select and qualify the useful existing-capability
+   application workflow, feeding concrete defects back into the appropriate track.
+5. **WEEK-STEP-05 — ongoing where unmet** (AC-02): reconcile the named candidate,
+   remaining blockers and final qualification actions with the formal plan.
 
 ## Release Principle
 
@@ -348,21 +291,6 @@ tools and showcases continue on their parallel track through RC1. Beta 6 closes 
 performance implementation phase on 2027-03-31; April is qualification and
 release-defect repair for the platform, with final application integration and
 asset qualification through RC1, not another platform optimization/feature phase.
-
-## Original Gates (Historical)
-
-These superseded dates preserve the original plan; they are not current
-deadlines or evidence that the gates passed. The rebaselined release train
-above owns the live dates, including the 2027-01-31 functional freeze and
-2027-03-31 optimization freeze.
-
-| Date | Gate | Exit condition |
-| --- | --- | --- |
-| 2026-06-17 | Beta 3 opens | Beta 2 has a tag, beta 1 to beta 2 delta is documented, `develop` is labelled beta 3 WIP, and the beta 3 planning note exists. |
-| 2026-07-03 | Design lock | Level B/G split, plugin policy, UTF ownership, Level C MVP, GPU/threading scope, and issue owners/labels are approved. |
-| 2026-07-31 | Beta 3 foundation target | High-risk VM/compiler foundations either landed with tests or moved out; large constants, perfect-hash select, Level C canonical-AST lowering proof, and beta 3 package shape have explicit go/no-go decisions. |
-| 2026-08-14 | Feature complete | User-facing surface is frozen; demos and tutorials are ready for manual testing; known limitations are drafted. |
-| 2026-08-31 | Release 1 | Release 1 is shipped, or a release candidate is ready with explicit residual risks. |
 
 ## Must Ship
 
@@ -401,9 +329,15 @@ Must-ship items are part of the Release 1 contract or release process.
 5. Core UTF contract
 
    Keep `.string` as valid UTF-8 and `.binary` as arbitrary bytes. Complete the
-   Release 1 docs and tests around boundaries. Deprecate compiler/plugin-owned
-   Unicode semantics in favor of VM codepoint validity plus Level G Unicode
-   libraries.
+   Release 1 docs and tests around boundaries. Deprecate C compiler/plugin-owned
+   Unicode scanner semantics in favor of VM codepoint validity plus Rexx Unicode
+   libraries (`rxunicode` / Level G): bootstrap `rxc-boot` and `rxas-boot` carry
+   no full Unicode classification tables (minimal ASCII + permissive UTF-8
+   high-byte pass-through, retiring `platform/encoding.re` and decoupling
+   `CrexxClassicUnicode.cmake` from `third_party/re2c/include/unicode_categories.re`
+   in favor of vendored `UnicodeData.txt` / Rexx stages), while strict Unicode
+   class validation and blocking are enforced only by the production pure-Rexx
+   compilers.
 
 6. Plugin policy
 
@@ -411,7 +345,17 @@ Must-ship items are part of the Release 1 contract or release process.
    release surface obvious. Core algorithms should move to Rexx libraries where
    practical; tight runtime integration should move to VM/RXAS instructions;
    plugins should mainly represent external integration, OS/application
-   boundaries, or experimental/edge capabilities. Include native-backed Rexx
+   boundaries, or experimental/edge capabilities. Under the **Pure Rexx
+   toolchain rule (2026-12-10)**, production compilers (Levels B, G, C) and
+   optimising RXAS toolchain passes (`rxas`, `rxlink`, `rxdas`,
+   `crexx-contract`, `rxdb`, Level L `rxlang`/`rxfnsl`, profiling tools) must
+   never rely on C/RXPA or LLVM/RXIR acceleration helper shims — if a C helper
+   speeds up a compiler or assembler pass, treat that as exposing an
+   algorithmic defect in the Rexx code or a weakness in Rexx / `rxforge` /
+   `rxvm` to fix at its owner (`~10x` native C is acceptable in the interim).
+   Native C/C++ remains dedicated to execution/AOT/packaging engines (`rxvm`,
+   `rxforge`, `rxlean`, `rxcpack`, `platform`, `rxpa`, `binutils`), external/OS
+   plugins, and `rxc-boot`/`rxas-boot`. Include native-backed Rexx
    adapter modules and tests in this triage, not just C plugin directories.
    For beta 3, `Id`, `KeyDB`, and `Os` are restored as plugin-backed classlib
    adapters in the separate `classlib_native.rxbin` image with focused tests
@@ -475,10 +419,15 @@ Must-ship items are part of the Release 1 contract or release process.
 
     The January platform milestone requires usable supported G/L baselines,
     with approved capability lists, APIs, lifecycle/ownership contracts,
-    conformance, integration, documentation, examples and packaging. Existing
-    provider/concurrency/HTTP/LLM/UI/library work and TinyExpr inform those
-    baselines but do not automatically define or complete them. R1-AC-01/03
-    supersede the original should-ship/demonstration-only classifications.
+    conformance, integration, documentation, examples and packaging. Level L
+    (`langtools/` `rxlang`/`llgenerate` and `lib/rxfnsl/`) is already
+    self-bootstrapped from Level B in production and serves as the shared
+    language-engineering, IR, proof, and emission foundation powering the
+    Release 1 self-hosted pure-Rexx B, G, and C compilers and RXAS toolchain
+    promoted outside `research/`. Existing provider/concurrency/HTTP/LLM/UI/library
+    work and TinyExpr inform the broader user-facing G/L baselines, while
+    R1-AC-01/03 own final capability selection and supersede the original
+    should-ship/demonstration-only classifications.
 
 14. Qualify the parallel application asset track by RC1
 
@@ -502,15 +451,14 @@ Should-ship items are important but have explicit fallback paths.
 
 2. Level L lexer/parser demo
 
-   Use large constants and optimized lookup if available. The first
-   `rxfnsl.tinyexpr` slice is a generated-output proof: it is hand-written in
-   the shape a future lexer/parser generator might emit, using packed binary
-   tables, exposed token/layout constants, and token records. The real
-   generator is not yet delivered; this slice should guide whether to port re2c
-   or change a generator backend to emit cRexx/RXAS directly. It informs the
-   January Level L baseline definition but does not itself discharge that
-   product commitment. Select reusable runtime/generator capabilities explicitly;
-   neither a real generator nor a demo-only baseline is silently assumed.
+   `rxlang` and the callable `llgenerate` generator service are now delivered in
+   production `langtools/` alongside `lib/rxfnsl/` (self-bootstrapped from
+   Level B), powering the pure-Rexx Release 1 compilers and toolchain, while
+   `third_party/re2c` and `third_party/lemon` are being retired completely
+   rather than ported (bootstrap `rxc-boot` and `rxas-boot` use hand-written C
+   lexers/parsers). Keep curated user-facing Level L lexer/parser examples
+   (alongside the `rxfnsl.tinyexpr` packed-table proof and `langtools/examples/`)
+   aligned with the approved January Level L product baseline under R1-AC-01/03.
 
 3. Plugin/demo cleanup
 
@@ -543,6 +491,11 @@ future compatibility; experimental describes unrelated research/prototypes.
   and publication approval are complete.
 - Level G rich Unicode beyond the approved first slice.
 - Broad Level L syntax sugar.
+- **Post-Release-1 planned dialects:** **Level N (`NetRexx`)** and **Level O
+  (`ooRexx`)** do not exist yet and are explicitly post-Release-1 roadmap
+  dialects enabled by the pure-Rexx Level L compiler foundation (Level O dynamic
+  message dispatch and concurrency ISA extensions will be coordinated with RXVM
+  when scoped).
 
 Level C is not generally deferred as experimental. Any feature exclusion must
 be an individually approved "won't implement" entry under R1-AC-01/02;
@@ -579,87 +532,24 @@ Rene:
 - help stabilize library APIs and examples;
 - drive final sprint release-readiness reporting.
 
-## Original Issue Candidate Inventory
-
-This numbered inventory is retained from the original beta 3 planning pass.
-Many candidates have since landed, closed, changed scope, or become GitHub
-issues. The numbers below are local candidate numbers, not current GitHub issue
-numbers. Use `docs/ROADMAP.md` and the live issue list for current selection;
-do not recreate this table mechanically. The new R1-AC criteria supersede old
-Level C subset/parser-only fallbacks and G/L should-ship classifications.
-Suggested labels assumed a common
-`rel1` label plus the tier and area labels shown here.
-
-### Must-Ship Candidates
-
-| # | Candidate issue | Owner | Labels | Acceptance signal |
-| --- | --- | --- | --- | --- |
-| 1 | Open beta 3 branch baseline after beta 2 tag | Rene | `rel1`, `must`, `docs`, `release` | VERSION, README, release index, install docs, examples, security policy, and beta 3 release note identify `develop` as beta 3 WIP while preserving beta 2 as the latest completed tag. |
-| 2 | Keep beta 3 release note aligned with Release 1 gates | Rene | `rel1`, `must`, `docs` | Beta 3 note carries high-level scope, timetable, package expectations, known limitations, and explicit WIP status until the tag exists. |
-| 3 | Define Release 1 scope tiers and final feature-freeze date | Adrian | `rel1`, `must`, `planning` | GitHub discussion records tiers, dates, and fallback policy. |
-| 4 | Lock Level B Release 1 language surface | Adrian | `rel1`, `must`, `level-b`, `language` | Syntax and stable library surface are frozen or explicitly listed as exceptions by 2026-07-03. |
-| 5 | Define Level B versus Level G language and library boundary | Adrian | `rel1`, `must`, `level-b`, `level-g` | Short design note states what each level owns for Release 1. |
-| 6 | Stabilize Level B core library API and iterator/reference contracts | Rene | `rel1`, `must`, `library`, `tests` | Public API names, examples, and focused tests agree. |
-| 7 | Complete Unicode/text semantics issue #583 for Level B | Adrian | `rel1`, `must`, `unicode`, `level-b` | `.string`, `.binary`, conversion, comparison, and BIF behaviour are documented and tested. |
-| 8 | Normalize tool output path behaviour issue #584 | Adrian | `rel1`, `must`, `toolchain` | `rxc`, `rxas`, and driver workflows have consistent `-o` behaviour and tests. |
-| 9 | Complete RXAS float precision coverage issue #585 | Rene | `rel1`, `must`, `rxas`, `tests` | Regression coverage distinguishes stored binary64 precision from display formatting. |
-| 10 | Complete RXAS instruction coverage issue #586 | Rene | `rel1`, `must`, `rxas`, `tests` | Instruction inventory and regression coverage are updated. |
-| 11 | Retire/deprecate compiler-owned Unicode plugin path | Adrian | `rel1`, `must`, `unicode`, `plugins` | Obsolete path is removed, disabled, or documented as deprecated with replacement guidance. |
-| 12 | Inventory and classify all plugins and native-backed adapters as core, integration, optional, deprecated, or experimental | Peter | `rel1`, `must`, `plugins` | Classification table exists and matches build/package defaults, including the current `classlib_native.rxbin` adapters `Id`, `KeyDB`, and `Os` and any explicit decision to keep them separate, promote them to core, or move them elsewhere. |
-| 13 | Change default plugin build/package set to match Release 1 policy | Peter | `rel1`, `must`, `plugins`, `packaging` | Default build makes the release surface clear; optional legacy paths are opt-in. |
-| 14 | Harden `METALOADMODULE` late load and class/interface rebinding | Adrian | `rel1`, `must`, `vm`, `classes` | Implemented for beta 3 WIP with explicit-file late-load tests through `rxvm`, `rxbvm`, and the `crexx` driver; cross-platform QA remains. |
-| 15 | Replace interface method/factory linear scans with indexed lookup | Adrian | `rel1`, `must`, `vm`, `performance` | Implemented for beta 3 WIP with sorted indexes, late-load rebuilding, focused semantics tests, and a measured benchmark. |
-| 16 | Provide fast structured-data lookup without register-attribute metadata indexes | Adrian | `rel1`, `must`, `vm`, `compiler` | Superseded by byte-addressed binary memory, zero-copy comparison, packed jump tables, and compiler lowering; typed memory structs remain post-Release 1. |
-| 17 | Add large immutable constant structures to RXAS/RXBIN/VM | Adrian | `rel1`, `must`, `vm`, `rxas` | Release 1 minimum is implemented through binary constants and packed tables; dedicated typed arrays/records are deferred. |
-| 18 | Expose large constant structures through rxc for lexer/parser use | Adrian | `rel1`, `must`, `compiler`, `level-l` | Compiler can emit the minimum constant tables needed by approved demos, or surface syntax is deferred with VM/RXAS support documented. |
-| 19 | Add performance benchmark baseline for Release 1 | Rene | `rel1`, `must`, `performance`, `tests` | Linux ARM64 and native macOS ARM64 baselines are recorded with repeatable serial sampling. The four-slice dispatch refactor is implemented and locally validated on macOS ARM64, including the coherent frame cache and separate computed-goto runtime instruction image. Native Linux x86-64 counters, Windows x86-64 validation, and the cross-platform pipeline remain external gates before a default-VM or compiler-policy decision. |
-| 20 | Run final demo/tutorial usability pass | Rene | `rel1`, `must`, `docs`, `qa` | Curated examples have commands, expected output, and manual pass/fail notes. |
-| 21 | Run final packaging/signing/notarization validation | Rene | `rel1`, `must`, `packaging`, `qa` | Release assets, signing status, and platform package notes are verified before publishing. |
-| 22 | Publish Release 1 known limitations | Rene | `rel1`, `must`, `docs`, `release` | Known limitations are in release notes and match the shipped feature set. |
-
-### Should-Ship Candidates
-
-| # | Candidate issue | Owner | Labels | Fallback |
-| --- | --- | --- | --- | --- |
-| 23 | Decide and implement Level G Unicode baseline | Adrian | `rel1`, `should`, `level-g`, `unicode` | Ship LLM-focused Level G and document Unicode as planned if `utf8proc` or API design is not settled. |
-| 24 | Add build-time perfect hash optimization for static `select` | Adrian | `rel1`, `should`, `compiler`, `performance` | Implemented for the conservative eligible integer/string/binary cases; arbitrary ladder recognition remains post-Release 1. |
-| 25 | Add RXAS/VM lookup primitives needed by perfect-hash select | Adrian | `rel1`, `should`, `rxas`, `vm` | Implemented through packed jump tables with linear, open-hash, ACPH, and measured `auto` selection. |
-| 26 | Add Level L lexer/parser library demo | Peter | `rel1`, `should`, `level-l`, `demos` | Ship the generated-output proof using packed binary tables and document generator work as later. |
-| 27 | Define Level G first library baseline | Rene | `rel1`, `should`, `level-g`, `library` | The development baseline now documents LLM, structured concurrency and concurrent HTTP; complete portable evidence and explicitly decide which pieces are published. |
-| 28 | Add Level G tutorial and demos | Rene | `rel1`, `should`, `level-g`, `docs` | Checked task, parallel-block, typed-transfer and concurrent-HTTP examples now exist; complete the final usability and platform pass. |
-| 29 | Define initial Level C Release 1 milestone | Adrian | `rel1`, `should`, `level-c`, `planning` | Ship parser/highlighter milestone plus canonical-AST lowering plan. |
-| 30 | Implement first Level C canonical-AST lowering/execution proof if approved | Adrian | `rel1`, `should`, `level-c`, `compiler` | Keep normal Level C compilation unsupported and document the next phase. |
-| 31 | Establish `lib/rxfnsc` as the initial shared Level C/RexxScript runtime foundation | Adrian | `rel1`, `should`, `level-c`, `library` | Keep the current scalar/stem/pool runtime surface small and document later BIF/lowering work. |
-| 32 | Add Level C demo and known-limits documentation | Peter | `rel1`, `should`, `level-c`, `docs` | Ship DSLSH/highlighter demo with explicit no-compile limitation. |
-| 33 | Define RexxScript beta 3 integration slice | Adrian | `rel1`, `should`, `rexxscript`, `planning` | RexxScript is documented as an interpreted strings-only modern Rexx surface, not the Level C compiler path. |
-| 34 | Curate shared Rexx BIF surface for RexxScript and Level C | Rene | `rel1`, `should`, `bifs`, `level-c`, `rexxscript` | First BIF list separates string-first RexxScript use from Classic value/pool needs. |
-| 35 | Add RXAS peephole optimizer improvements from measured cases | Rene | `rel1`, `should`, `rxas`, `performance` | Keep baseline optimizer and publish benchmark results. |
-| 36 | Add rxc optimizer/inlining improvements from current fail-closed gates | Rene | `rel1`, `should`, `compiler`, `performance` | Keep gates fail-closed and document deferred cases. |
-| 37 | Clean up plugin demos and separate core from non-core examples | Peter | `rel1`, `should`, `plugins`, `demos` | Clarify status in docs/CMake even if directories are not moved. |
-
-### Initial, Experimental Or Post-Release Candidates
-
-| # | Candidate issue | Owner | Labels | Fallback |
-| --- | --- | --- | --- | --- |
-| 38 | Add Level L syntax-sugar demo if syntax is approved | Adrian | `rel1`, `experimental`, `level-l` | Keep Level L demo library-only for Release 1. |
-| 39 | Add GPU VM plugin proof of concept behind experimental status | Adrian | `rel1`, `experimental`, `vm`, `plugins` | Publish design notes or keep the work out of the release branch. |
-| 40 | Qualify and decide publication of structured concurrency | Adrian | `rel1`, `initial`, `vm` | Local/process tasks and ownership-safe transfer are implemented; keep the surface initial unless portable conformance, package proof and release approval complete. Shared-memory subtasks remain out of scope. |
-| 41 | Design class and interface constants for Release 2 | Adrian | `r2`, `level-b`, `classes`, `compiler` | Keep Release 1 constants procedure-scoped; investigate whether constants should have a public view as part of the R2 class/interface constant design. |
-| 42 | Replace file RXAS instructions with a measured typed `rx_io` call surface | Adrian | `post-r1`, `rxas`, `vm`, `library`, `performance` | Preserve current opcodes and context-owned behavior unless an approved design proves exact ownership/error equivalence, representative performance, dual lowering or migration, packaging, both VMs and the selected RXBIN tombstone policy. Transferred from former RCC-6. |
-| 43 | Review remaining host-shaped RXAS instruction families using measured dispositions | Adrian | `post-r1`, `rxas`, `vm`, `performance`, `compatibility` | Keep the current instructions unless separate FNV-1a, clock/environment/version/random, socket and reflection reviews justify typed-call conversion with use, ownership, size, performance and cross-platform evidence. Transferred from former RCC-7. |
-
 ## Dependency Map
 
 Decisions needed before implementation:
 
 - Level B/G boundary and what counts as Level B stable.
-- Plugin category policy and default build policy.
-- UTF ownership: VM codepoint baseline, Level G rich Unicode, and retirement of
-  compiler-owned Unicode plugin semantics.
+- Plugin category policy, default build policy, and Pure Rexx compiler/toolchain
+  rule (no C/RXPA or LLVM/RXIR pass shims; `~10x` native C interim budget).
+- UTF ownership: permissive ASCII + UTF-8 high-byte pass-through in `rxc-boot` /
+  `rxas-boot` (retiring `platform/encoding.re` and `re2c` Unicode scanner
+  includes in favor of vendored `UnicodeData.txt` / Rexx stages), strict
+  Unicode class validation in the production pure-Rexx compilers via Rexx
+  Unicode libraries, and VM codepoint baseline + Level G rich Unicode.
 - The complete Release 1 core Level C compatibility and polymorphism matrix;
   execution is required, and parser-only/first-proof fallback is superseded.
-- Baseline Level G and Level L capabilities needed for January functional
-  completion, including supported libraries/tooling, APIs and qualification.
+- Baseline Level G and Level L capabilities and production promotion outside
+  `research/` for the pure-Rexx B/G/C compilers, `crexx`, `rxpp`, and RXAS
+  toolchain (`rxas`, `rxlink`, `rxdas`, `crexx-contract`, `rxdb`, `rxlang`,
+  profiling tools) needed for January functional completion.
 - RexxScript beta 3 scope as an interpreted strings-only modern Rexx surface,
   separate from compiled Level C.
 - Shared BIF strategy for RexxScript string-first use and Level C Classic
@@ -674,9 +564,18 @@ Technical dependencies:
   rxdas round-trip, compiler emission, and tests.
 - Perfect-hash `select` depends on static-case detection, constant table
   emission, VM/RXAS lookup support or branch-sequence generation, and fallback.
-- Level L demos depend on large constant structures, packed binary lookup
-  ergonomics, readable generated binary literal conventions, and a proved
-  generated-output shape before real lexer/parser generator APIs are designed.
+- Simplified C bootstrap and link-free Stage 0/1 execution depend on
+  hand-written zero-`lemon` / zero-`re2c` lexers and parsers in `rxc-boot` and
+  `rxas-boot` (retiring `third_party/lemon` and `third_party/re2c`) plus direct
+  multi-file or concatenated `RXBIN 008` module loading/import via `rxvm` /
+  `rxbin008` before pure-Rexx `rxlink` is built (with no C bootstrap `rxlink`,
+  `rxdas`, `crexx-contract`, `rxdb`, or profiler).
+- Level L (`langtools/` `rxlang`/`llgenerate` and `lib/rxfnsl/`) and its
+  production pure-Rexx compiler/toolchain consumers depend on large constant
+  structures, packed binary lookup ergonomics, readable generated binary literal
+  conventions, and promotion of the pure-Rexx B/G/C compilers and RXAS tools into
+  production directories outside `research/` so default builds, QA, and installs
+  succeed with `research/` absent.
   Source-module-local exposed constants are Release 1; cross-module constants,
   wildcard expose forms such as `TINY_TOK_*`, and binary memory structs are
   Release 2 candidates.
@@ -706,18 +605,3 @@ Documentation dependencies:
   keep pending release operations in the candidate handoff.
 - `docs/ai-context/CREXX_LIBS.md` should describe `rxfnsc` as the Level
   C/RexxScript runtime foundation now that the library directory exists.
-
-## Historical Final-Sprint Focus
-
-The original final sprint was reserved for:
-
-- full automated test pass and CI triage;
-- manual testing of release packages and all curated examples;
-- documentation, tutorials, known limitations, and usability cleanup;
-- performance measurement and safe optimizer/RXAS improvements only;
-- package/signing/notarization checks;
-- release notes and GitHub release materials.
-
-The underlying scope rule remains useful: feature work outside the selected
-release boundary should move to the later roadmap unless it fixes a must-ship
-defect.

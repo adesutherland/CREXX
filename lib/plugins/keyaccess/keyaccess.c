@@ -69,6 +69,16 @@
 #include <errno.h>
 #include "crexxpa.h"
 
+#ifndef DECL_ONLY
+/* Publish provider identity for VM autoload and native archive selection while
+ * retaining the legacy process-serialized handle table capability (0u). */
+static uint32_t rx_keyaccess_capabilities(const char *procedure_name) {
+    (void)procedure_name;
+    return 0u;
+}
+RXPA_PLUGIN_PROCEDURE_CAPABILITIES(rx_keyaccess_capabilities)
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
@@ -949,7 +959,7 @@ PROCEDURE(backup) {
     }
 
     // Write header
-    fprintf(backupFile, "KVDB_BACKUP_V1\n%ld\n", time(NULL));
+    fprintf(backupFile, "KVDB_BACKUP_V1\n%jd\n", (intmax_t)time(NULL));
 
     // Copy data file
     rewind(handle->dataFile);
@@ -1563,7 +1573,7 @@ PROCEDURE(get_statistics) {
 
     snprintf(stats, sizeof(stats),
              "Statistics:\n"
-             "Uptime: %ld seconds\n"
+             "Uptime: %jd seconds\n"
              "Reads: %lu\n"
              "Writes: %lu\n"
              "Deletes: %lu\n"
@@ -1573,7 +1583,7 @@ PROCEDURE(get_statistics) {
              "Cache hits: %lu\n"
              "Cache misses: %lu\n"
              "Cache hit ratio: %.2f%%\n",
-             uptime,
+             (intmax_t)uptime,
              handle->stats.reads,
              handle->stats.writes,
              handle->stats.deletes,

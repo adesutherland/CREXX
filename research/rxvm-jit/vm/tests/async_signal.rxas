@@ -1,0 +1,74 @@
+/* Stock and native execution share this unchanged bytecode. The harness
+ * sends SIGUSR1 before the third BNE. The immediate OTHER then witnesses
+ * both the committed IV and resumption at that exact branch. */
+.globals=2
+
+main() .locals=2
+    load g0,0
+    load g1,0
+    sigcall observe_usr1(),"POSIX_USR1"
+    sigcall observe_resume(),"OTHER"
+    load r1,0
+loop:
+    iadd r1,r1,1
+branch:
+    bne latch,r1,3
+    signal "OTHER",r1
+latch:
+    blt loop,r1,9
+    bne fail,r1,9
+    bne fail,g0,1
+    bne fail,g1,1
+    say "PASS: asynchronous SIGUSR1 delivered once and loop resumed"
+    ret 0
+fail:
+    say "FAIL: asynchronous signal or loop state"
+    ret 1
+
+observe_usr1() .locals=3
+    inc g0
+    linkattr1 r1,a1,4
+    seq r2,r1,"POSIX_USR1"
+    unlink r1
+    brf bad_usr1,r2
+    sayx "async module="
+    linkattr1 r1,a1,2
+    icopy r2,r1
+    unlink r1
+    itos r2
+    sayx r2
+    sayx " origin="
+    linkattr1 r1,a1,3
+    icopy r2,r1
+    unlink r1
+    itos r2
+    say r2
+    ret 0
+bad_usr1:
+    load g0,-1
+    ret 0
+
+observe_resume() .locals=3
+    bne bad_resume,g0,1
+    inc g1
+    linkattr1 r1,a1,5
+    icopy r2,r1
+    unlink r1
+    bne bad_resume,r2,3
+    sayx "resume module="
+    linkattr1 r1,a1,2
+    icopy r2,r1
+    unlink r1
+    itos r2
+    sayx r2
+    sayx " origin="
+    linkattr1 r1,a1,3
+    icopy r2,r1
+    unlink r1
+    itos r2
+    sayx r2
+    say " iv=3"
+    ret 0
+bad_resume:
+    load g1,-1
+    ret 0

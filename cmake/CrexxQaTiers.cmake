@@ -37,7 +37,7 @@ function(crexx_add_qa_prep_dependencies TIER)
         set(_crexx_prep_tier "${TIER}")
     endif()
     if(NOT _crexx_prep_tier MATCHES
-       "^(essential|smoke|comprehensive|qualification|stress|measurement)$")
+       "^(essential|smoke|comprehensive|qualification|stress|measurement|nightly)$")
         message(FATAL_ERROR "Unknown QA preparation tier: ${TIER}")
     endif()
 
@@ -58,6 +58,11 @@ function(crexx_add_qa_prep_dependencies TIER)
             add_dependencies("${_crexx_prep_aggregate}" "${_crexx_prep_target}")
         endif()
     endforeach()
+    # Only the hand-written families share a closure. Matrix images come
+    # from the individual selected tests below, never the full aggregate.
+    if(TIER STREQUAL "comprehensive" AND TARGET qa-prep-nightly)
+        crexx_add_qa_prep_dependencies(nightly ${ARGN})
+    endif()
 endfunction()
 
 # Shared test helpers use this to request one final pass after the caller's
@@ -74,7 +79,19 @@ endfunction()
 # labels remain intact; this adds exactly one scheduling tier so CTest
 # selections do not have to infer intent from a component or test name.
 function(crexx_finalize_directory_qa_tiers)
+    # Test properties belong to their defining scope on our CMake 3.24 minimum.
+    # Apply sanitizer failure guards here, after the owner's declarations.
+    if(COMMAND crexx_apply_sanitizer_failure_guards)
+        crexx_apply_sanitizer_failure_guards()
+    endif()
     get_property(_crexx_tests DIRECTORY PROPERTY TESTS)
+    # CTest's explicit zero disables both per-test and inherited dashboard
+    # deadlines. Apply this after local registration so slow preparation,
+    # linking or CPU contention cannot become a correctness failure. Checks
+    # of timeout semantics own their clocks inside the test itself.
+    if(_crexx_tests)
+        set_tests_properties(${_crexx_tests} PROPERTIES TIMEOUT 0)
+    endif()
     foreach(_crexx_test IN LISTS _crexx_tests)
         get_property(_crexx_labels TEST "${_crexx_test}" PROPERTY LABELS)
         if(NOT _crexx_labels OR _crexx_labels MATCHES "NOTFOUND$")
@@ -84,8 +101,10 @@ function(crexx_finalize_directory_qa_tiers)
         # Timing work is never part of a broad correctness pool.  A few
         # historical benchmarks carry an explicit smoke label as well as the
         # topical performance label; normalize those tests here instead of
-        # allowing the explicit smoke tier to override isolation.
-        if("performance" IN_LIST _crexx_labels)
+        # allowing the explicit smoke tier to override isolation. Deliberate
+        # qualification tests assert correctness without timing thresholds.
+        if("performance" IN_LIST _crexx_labels AND
+           NOT "qualification" IN_LIST _crexx_labels)
             foreach(_crexx_scheduling_label IN ITEMS
                     essential smoke comprehensive qualification stress
                     performance-measurement)
@@ -137,7 +156,7 @@ function(crexx_finalize_directory_qa_tiers)
                 # parallel correctness worker pool. Existing tests with the
                 # topical performance label therefore default to the isolated
                 # serial measurement tier unless they explicitly declare a
-                # qualification or stress tier above.
+                # qualification tier above.
                 set(_crexx_tier performance-measurement)
                 set_property(TEST "${_crexx_test}" PROPERTY RUN_SERIAL TRUE)
             elseif("qualification" IN_LIST _crexx_labels OR
@@ -162,10 +181,41 @@ function(crexx_finalize_directory_qa_tiers)
             endif()
         endif()
 
+        # An isolated -R selection still validates any external ordinary
+        # fixtures before it can consume them. In original-producer trees the
+        # setup verifies that no external donor is configured.
+        if(NOT _crexx_tier STREQUAL "performance-measurement" AND
+           NOT _crexx_test STREQUAL "sanitizer_fixture_integrity")
+            set_property(TEST "${_crexx_test}" APPEND PROPERTY
+                    FIXTURES_REQUIRED qa-fixture-integrity)
+        endif()
+
+        # A topical subset of the comprehensive tier. New tests default
+        # to nightly. The owner can defer a redundant cell or legacy detail
+        # to broad correctness, but never smoke or a named regression.
+        set(_crexx_nightly FALSE)
+        if(_crexx_tier STREQUAL "comprehensive")
+            get_property(_crexx_extended TEST "${_crexx_test}" PROPERTY CREXX_EXTENDED_QA)
+            if(_crexx_extended AND NOT "regression" IN_LIST _crexx_labels AND
+               NOT "sanitizer" IN_LIST _crexx_labels AND NOT "level-l" IN_LIST _crexx_labels AND
+               NOT "levell" IN_LIST _crexx_labels AND NOT "bootstrap" IN_LIST _crexx_labels)
+                set_property(TEST "${_crexx_test}" APPEND PROPERTY LABELS
+                        extended-qa "${_crexx_extended}")
+            else()
+                set(_crexx_nightly TRUE)
+            endif()
+        endif()
         get_property(_crexx_prep_targets TEST "${_crexx_test}" PROPERTY
                 CREXX_PREP_TARGETS)
         if(_crexx_prep_targets AND
            NOT _crexx_prep_targets MATCHES "NOTFOUND$")
+            if(_crexx_nightly)
+                set_property(GLOBAL APPEND PROPERTY CREXX_QA_PREP_NIGHTLY_TARGETS
+                        ${_crexx_prep_targets})
+            elseif(_crexx_tier STREQUAL "comprehensive" AND "legacy-rxc" IN_LIST _crexx_extended)
+                set_property(GLOBAL APPEND PROPERTY CREXX_QA_PREP_LEGACY-RXC_TARGETS
+                        ${_crexx_prep_targets})
+            endif()
             if("optimizer-parity" IN_LIST _crexx_labels)
                 set_property(GLOBAL APPEND PROPERTY
                         CREXX_QA_PREP_OPTIMIZER-PARITY_TARGETS
@@ -189,7 +239,10 @@ endfunction()
 function(crexx_finalize_qa_prep_targets)
     foreach(_crexx_prep_tier IN ITEMS
             essential smoke comprehensive qualification stress measurement
-            optimizer-parity)
+            optimizer-parity nightly legacy-rxc)
+        if(_crexx_prep_tier MATCHES "^(nightly|legacy-rxc)$" AND NOT TARGET "qa-prep-${_crexx_prep_tier}")
+            continue()
+        endif()
         string(TOUPPER "${_crexx_prep_tier}" _crexx_prep_tier_upper)
         get_property(_crexx_prep_targets GLOBAL PROPERTY
                 "CREXX_QA_PREP_${_crexx_prep_tier_upper}_TARGETS")

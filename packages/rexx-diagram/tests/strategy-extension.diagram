@@ -1,0 +1,14 @@
+diagram 1 strategy
+// Purpose: See four pressures facing the next library self-checkout pilot.
+// Audience: Managers choosing the next branch for a kiosk.
+// Question: What stretches the branch budget?
+// Question: What demand puts pressure on evening capacity?
+// Question: Which network constraint needs a local fallback?
+template branch-pressures
+title Pressures on the next kiosk pilot
+
+item evening demand Evening visits keep rising
+item terminals budget Only two replacement terminals are funded
+item pilot capacity A single kiosk can serve the branch
+item histories privacy Readers need private loan histories
+item outages network Mobile coverage drops in the lobby

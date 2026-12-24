@@ -1,0 +1,15 @@
+/* Standalone RBROW-AC01..04 embedded-host consumer linked ONLY with bin/llcbrowser.rxbin. */
+options levelb
+import rxfnsb
+import llcbrowser
+
+main: procedure = .int
+  nl = '0a'x as .string
+  b_args = .string[]
+  b_args[1] = 'alpha'; b_args[2] = ''; b_args[3] = 'λ' || ('00'x as .string) || '雪'
+  b_wire = llcbrowser..run("parse source p m f; return m || '|' || arg() || '|' || length(arg(3)) || '|' || (substr(arg(3),2,1) == '00'x)" || nl,'demo.rexx',b_args)
+  if left(b_wire,5) \== ('LLB1' || nl) then do; say 'FAIL|browser wire header'; return 1; end
+  if pos('indicator=R' || nl,b_wire) = 0 | pos('hasPrimary=0' || nl,b_wire) = 0 then do; say 'FAIL|browser normal return indicator'; return 1; end
+  if pos('valueHex=' || upper(c2x('COMMAND|3|3|1')) || nl,b_wire) = 0 then do; say 'FAIL|browser NUL-bearing argument length'; return 1; end
+  say 'BROWSER_PROMOTED|PASS'
+  return 0

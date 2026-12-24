@@ -32,7 +32,9 @@ static double monotonic_seconds(void) {
 
 static void terminate_child(pid_t child, int master_fd) {
     int status;
-    (void)kill(child, SIGKILL);
+    /* forkpty creates a private terminal job. Stop inherited foreground
+     * readers too, falling back to the child if terminal setup failed. */
+    if (kill(-child, SIGKILL) < 0) (void)kill(child, SIGKILL);
     if (master_fd >= 0) close(master_fd);
     while (waitpid(child, &status, 0) == -1 && errno == EINTR) {
     }
@@ -41,25 +43,25 @@ static void terminate_child(pid_t child, int master_fd) {
 int main(int argc, char **argv) {
     char output[OUTPUT_SIZE];
     size_t used = 0;
-    unsigned long timeout_milliseconds;
+    unsigned long response_milliseconds;
     char *end = NULL;
     pid_t child;
     int master_fd = -1;
     int flags;
     int status = 0;
     int input_sent = 0;
-    double deadline;
+    double response_deadline = 0.0;
     struct timespec pause_time;
 
     if (argc != 4) {
         fprintf(stderr,
-                "usage: %s <crexx-driver> <program> <timeout-milliseconds>\n",
+                "usage: %s <crexx-driver> <program> <response-milliseconds>\n",
                 argv[0]);
         return 2;
     }
-    timeout_milliseconds = strtoul(argv[3], &end, 10);
-    if (end == argv[3] || *end != '\0' || timeout_milliseconds == 0 ||
-            timeout_milliseconds > 60000) {
+    response_milliseconds = strtoul(argv[3], &end, 10);
+    if (end == argv[3] || *end != '\0' || response_milliseconds == 0 ||
+            response_milliseconds > 60000) {
         fprintf(stderr,
                 "linein tty harness: timeout must be 1..60000 ms\n");
         return 2;
@@ -87,8 +89,6 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    deadline = monotonic_seconds() +
-            (double)timeout_milliseconds / 1000.0;
     for (;;) {
         ssize_t count = read(master_fd, output + used,
                              sizeof(output) - used - 1u);
@@ -102,6 +102,17 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        if (!input_sent && (count == 0 || (count < 0 && errno == EIO))) {
+            fprintf(stderr, "linein tty harness: terminal closed before prompt\n");
+            if (used) fputs(output, stderr);
+            terminate_child(child, master_fd);
+            return 1;
+        }
+        if (!input_sent && strstr(output, LINEIN_PASS)) {
+            fprintf(stderr, "linein tty harness: PASS before input\n");
+            terminate_child(child, master_fd);
+            return 1;
+        }
         if (!input_sent && strstr(output, LINEIN_PROMPT)) {
             ssize_t written = write(master_fd, "Ada\n", 4u);
             if (written != 4) {
@@ -111,6 +122,8 @@ int main(int argc, char **argv) {
                 return 1;
             }
             input_sent = 1;
+            response_deadline = monotonic_seconds() +
+                    (double)response_milliseconds / 1000.0;
         }
 
         {
@@ -123,6 +136,9 @@ int main(int argc, char **argv) {
                     terminate_child(child, master_fd);
                     return 1;
                 }
+                /* Stop any remaining terminal job members by group only
+                 * after the direct child's PID has been released. */
+                (void)kill(-child, SIGKILL);
                 break;
             }
             if (wait_result < 0 && errno != EINTR) {
@@ -132,9 +148,10 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (monotonic_seconds() >= deadline) {
+        if (input_sent && !strstr(output, LINEIN_PASS) &&
+                monotonic_seconds() >= response_deadline) {
             fprintf(stderr,
-                    "linein tty harness: timed out; child or descendant likely lost foreground terminal ownership\n");
+                    "linein tty harness: no LINEIN completion after newline, check terminal ownership\n");
             if (used) fputs(output, stderr);
             terminate_child(child, master_fd);
             return 1;

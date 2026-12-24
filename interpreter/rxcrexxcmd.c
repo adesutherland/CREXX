@@ -334,8 +334,9 @@ static int ctx_write(rxcrexxcmd_context *ctx, int is_error, const char *text, si
     if (writer) return writer(ctx->io->userdata, text, length);
 
     fallback = is_error ? stderr : stdout;
-    if (platform_console_text_write(fallback, text, length)) return -1;
-    return fflush(fallback) == 0 ? 0 : -1;
+    if (rxvm_console_text_write(rxvm_active_context_current(),
+                                fallback, text, length)) return -1;
+    return rxvm_console_flush(rxvm_active_context_current(), fallback) == 0 ? 0 : -1;
 }
 
 static int ctx_write_process_text(rxcrexxcmd_context *ctx, int is_error, const char *text, size_t length) {
@@ -2538,6 +2539,16 @@ static char *snapshot_strdup(const char *text) {
     copy = (char *)malloc(length + 1u);
     if (copy) memcpy(copy, text, length + 1u);
     return copy;
+}
+
+int rxcrexxcmd_active_resource_snapshot(char **working_directory) {
+    rxcrexxcmd_state *state;
+    if (!working_directory) return -1;
+    *working_directory = NULL;
+    state = active_state(1);
+    if (!state || !state->current_directory) return -1;
+    *working_directory = snapshot_strdup(state->current_directory);
+    return *working_directory ? 0 : -1;
 }
 
 static int snapshot_append(char ***items, size_t *count, const char *text) {

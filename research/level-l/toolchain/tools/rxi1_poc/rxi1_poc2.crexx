@@ -1,0 +1,513 @@
+/*
+ * cREXX License (MIT)
+ *
+ * PoC-2 (RXI1-STEP02) Verification, Handwritten RXAS Witness, Differential rxbvm,
+ * and O(|F'|) Scaling Runner for Pure-Rexx llrxi1capsule + llrxi1splice.
+ */
+options levelb
+import rxfnsb
+import llrxi1capsule
+import llrxi1splice
+
+main: procedure = .int
+  arg argv = .string[]
+  mode = .string
+  if argv[0] < 2 then return usage()
+  mode = argv[1]
+  if mode == '--witnesses' then do
+    if argv[0] < 4 then return usage()
+    return run_witnesses(argv[2], argv[3], argv[4])
+  end
+  if mode == '--prep-diff' then do
+    if argv[0] < 3 then return usage()
+    return prep_differential(argv[2], argv[3])
+  end
+  if mode == '--gen-scale' then do
+    return gen_scale_callers(argv[2])
+  end
+  if mode == '--run-scale' then do
+    if argv[0] < 3 then return usage()
+    return run_scale_probe(argv[2], argv[3])
+  end
+  return usage()
+
+usage: procedure = .int
+  say 'Usage:'
+  say '  rxi1_poc2 --witnesses <build_dir> <fixtures_poc2_dir> <scratch_dir>'
+  say '  rxi1_poc2 --prep-diff <build_dir> <scratch_dir>'
+  say '  rxi1_poc2 --gen-scale <scratch_dir>'
+  say '  rxi1_poc2 --run-scale <build_dir> <scratch_dir>'
+  return 2
+
+/** Binary-squaring IEEE-754 log2(x) accurate to ~1e-12 without external math plugins. */
+log2_float: procedure = .float
+  arg x = .float
+  res = .float; frac = .float; bit = .int
+  if x <= 0.0 then return 0.0
+  res = 0.0
+  do while x >= 2.0
+    x = x / 2.0
+    res = res + 1.0
+  end
+  do while x < 1.0
+    x = x * 2.0
+    res = res - 1.0
+  end
+  frac = 0.5
+  do bit = 1 to 40
+    x = x * x
+    if x >= 2.0 then do
+      x = x / 2.0
+      res = res + frac
+    end
+    frac = frac * 0.5
+  end
+  return res
+
+/** Format a floating-point value to 4 decimal places. */
+fmt_f4: procedure = .string
+  arg v = .float
+  neg = .string; ftmp = .float; fone = .float; scaled = .int; whole = .int; rem = .int; rstr = .string
+  neg = ''
+  if v < 0.0 then do; neg = '-'; v = -v; end
+  ftmp = (v * 10000.0) + 0.5
+  fone = 1.0
+  assembler fidiv ftmp,ftmp,fone
+  scaled = ftmp as .int
+  whole = scaled <idiv> 10000
+  rem = scaled <mod> 10000
+  rstr = rem as .string
+  do while length(rstr) < 4
+    rstr = '0' || rstr
+  end
+  return neg || (whole as .string) || '.' || rstr
+
+/** Capacity-managed O(N) text builder for scale-ladder RXAS generation. */
+sb_append: procedure = .int
+  arg expose buf = .binary, cur_len = .int, text = .string
+  chunk = .binary; add_len = .int; needed = .int; cap = .int; new_cap = .int
+  chunk = text as .binary
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  needed = cur_len + add_len
+  cap = <blen>(buf)
+  if needed > cap then do
+    new_cap = cap
+    if new_cap < 256 then new_cap = 256
+    do while new_cap < needed
+      new_cap = new_cap * 2
+    end
+    assembler bresize buf,new_cap
+  end
+  assembler bupdate buf,cur_len,chunk
+  return needed
+
+/** Normalize LF/CRLF line endings and collapse consecutive blank lines for RXAS witness diffing. */
+normalize_rxas: procedure = .string
+  arg text = .string
+  raw = .binary; n = .int; out = .binary; out_len = .int; i = .int; c = .int; ch = .binary
+  n1 = .int; prev_nl = .int
+  raw = text as .binary
+  n = <blen>(raw)
+  out_len = 0
+  n1 = 1
+  assembler bresize ch,n1
+  prev_nl = 1
+  do i = 0 to n - 1
+    c = <at..u8>(i) raw
+    if c = 13 then iterate
+    if c = 10 then do
+      if prev_nl >= 2 then iterate
+      prev_nl = prev_nl + 1
+    end
+    else prev_nl = 0
+    <at..u8>(0) ch = c
+    if out_len + 1 > (<blen>(out)) then do
+      n1 = (<blen>(out)) * 2
+      if n1 < 128 then n1 = 128
+      assembler bresize out,n1
+    end
+    assembler bupdate out,out_len,ch
+    out_len = out_len + 1
+  end
+  do while out_len > 0
+    c = <at..u8>(out_len - 1) out
+    if c = 10 | c = 32 | c = 9 then out_len = out_len - 1
+    else leave
+  end
+  assembler bresize out,out_len
+  return out as .string
+
+/** Compare spliced RXAS output against an independent handwritten target witness! */
+check_witness_exact: procedure = .int
+  arg label = .string, actual_rxas = .string, expected_path = .string, out_rxas_path = .string
+  exp_raw = .string; norm_act = .string; norm_exp = .string
+  call writebinary(out_rxas_path, actual_rxas as .binary)
+  exp_raw = (readbinary(expected_path)) as .string
+  norm_act = normalize_rxas(actual_rxas)
+  norm_exp = normalize_rxas(exp_raw)
+  if norm_act \== norm_exp then do
+    say 'FAIL [' || label || ']: emitted RXAS differs from handwritten target witness ' || expected_path
+    say '--- ACTUAL ---'
+    say norm_act
+    say '--- EXPECTED ---'
+    say norm_exp
+    return 0
+  end
+  say 'PASS [' || label || ']: exact match against independent handwritten RXAS target witness!'
+  return 1
+
+/** Load standard corpus RXI1 capsules (length, c2d, pos, StringArrayList) into splicer. */
+load_standard_capsules: procedure = .int
+  arg sp_ref = reference .llrxi1splice..service, build_dir = .string
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; cnt = .int
+  sp = dereference sp_ref
+  svc = sp.capsule_service()
+  cnt = 0
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), 28)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/c2d.rxbin'), 28)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/pos.rxbin'), 28)
+  cnt = cnt + sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/classlib/members/StringArrayList/StringArrayList.rxbin'), 28)
+  cnt = cnt + sp.register_module_result(mres)
+  return cnt
+
+/** 1. Verify all 5 Independent Handwritten RXAS Target Witnesses & Gate Invariants. */
+run_witnesses: procedure = .int
+  arg build_dir = .string, fixtures_dir = .string, scratch_dir = .string
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; ps = .llrxi1capsule..proc_summary
+  sres = .llrxi1splice..splice_result; pstat = .llrxi1splice..proc_splice_stats
+  tampered = .binary; bad_magic = .binary; failures = .int; reg_cnt = .int
+
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  failures = 0
+  reg_cnt = load_standard_capsules(reference sp, build_dir)
+  say '=== PoC-2 (RXI1-STEP02) Handwritten RXAS Target Witness Verification (registered=' || reg_cnt || ') ==='
+
+  /* Witness 1: rxfnsb.length -> single `strlen r1, r0`, 0 copies, 0 numsci, .locals=3 unchanged! */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_length.rxbin'), 96)
+  if sres.error() \== '' then do; say 'FAIL [witness_length]: ' || sres.error(); failures = failures + 1; end
+  else do
+    pstat = sres.find_proc('main')
+    if pstat.accepted_sites() <> 1 | pstat.orig_locals() <> 3 | pstat.final_locals() <> 3 | pstat.final_insns() <> 4 then do
+      say 'FAIL [witness_length stats]: acc=' || pstat.accepted_sites() || ' locals=' || pstat.orig_locals() || '->' || pstat.final_locals() || ' insns=' || pstat.final_insns()
+      failures = failures + 1
+    end
+    if check_witness_exact('Witness 1 (length -> strlen)', sres.rxas_text(), fixtures_dir || '/witness_length.expected.rxas', scratch_dir || '/witness_length_on.rxas') = 0 then failures = failures + 1
+    say sres.rxas_text()
+  end
+
+  /* Witness 2: rxfnsb.pos with omitted ?start -> brflags, default branch, bge/ilt, signal, dead null r3 all fold/delete! */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_pos_omitted.rxbin'), 96)
+  if sres.error() \== '' then do; say 'FAIL [witness_pos_omitted]: ' || sres.error(); failures = failures + 1; end
+  else do
+    pstat = sres.find_proc('main')
+    if pstat.accepted_sites() <> 1 | pstat.folded_branches() < 2 | pstat.elided_dead_writes() < 3 then do
+      say 'FAIL [witness_pos_omitted stats]: acc=' || pstat.accepted_sites() || ' folded=' || pstat.folded_branches() || ' dead=' || pstat.elided_dead_writes()
+      failures = failures + 1
+    end
+    if check_witness_exact('Witness 2 (pos omitted ?start)', sres.rxas_text(), fixtures_dir || '/witness_pos_omitted.expected.rxas', scratch_dir || '/witness_pos_omitted_on.rxas') = 0 then failures = failures + 1
+    say sres.rxas_text()
+  end
+
+  /* Witness 3: 10 non-overlapping calls to c2d & StringArrayList -> flat .locals = 9 (6 + 3, NOT 55)! */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_ten_calls.rxbin'), 160)
+  if sres.error() \== '' then do; say 'FAIL [witness_ten_calls]: ' || sres.error(); failures = failures + 1; end
+  else do
+    pstat = sres.find_proc('main')
+    say '[Witness 3 stats] accepted=' || pstat.accepted_sites() || ' orig_locals=' || pstat.orig_locals() || ' -> final_locals=' || pstat.final_locals() || ' (flat!)'
+    if pstat.accepted_sites() <> 10 | pstat.orig_locals() <> 6 | pstat.final_locals() <> 9 then do
+      say 'FAIL [witness_ten_calls stats]: expected 10 accepted sites and flat final_locals=9, got acc=' || pstat.accepted_sites() || ' final_locals=' || pstat.final_locals()
+      failures = failures + 1
+    end
+    if check_witness_exact('Witness 3 (10-call flat .locals=9)', sres.rxas_text(), fixtures_dir || '/witness_ten_calls.expected.rxas', scratch_dir || '/witness_ten_calls_on.rxas') = 0 then failures = failures + 1
+    /* Also verify per-caller growth budget gate at max_growth = 40! */
+    sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_ten_calls.rxbin'), 40)
+    if sres.total_rejected_budget() <= 0 then do
+      say 'FAIL [witness_ten_calls budget]: expected rejected_budget > 0 at max_growth=40'
+      failures = failures + 1
+    end
+  end
+
+  /* Witness 4: Local borrow-ref elision (refmake + setflags + reflink + unlink + null + refexpire -> link + unlink)! */
+  mres = svc.analyze_rxbin(readbinary(scratch_dir || '/witness_borrow_ref.rxbin'), 28)
+  call sp.register_module_result(mres)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_borrow_ref.rxbin'), 96)
+  if sres.error() \== '' then do; say 'FAIL [witness_borrow_ref]: ' || sres.error(); failures = failures + 1; end
+  else do
+    pstat = sres.find_proc('main')
+    if pstat.accepted_sites() <> 1 | pstat.elided_borrow_refs() <> 1 | sres.unmodified_cleanup_ticks() <> 0 then do
+      say 'FAIL [witness_borrow_ref stats]: acc=' || pstat.accepted_sites() || ' borrow_elided=' || pstat.elided_borrow_refs() || ' unmod_ticks=' || sres.unmodified_cleanup_ticks()
+      failures = failures + 1
+    end
+    if check_witness_exact('Witness 4 (local-borrow-ref elision)', sres.rxas_text(), fixtures_dir || '/witness_borrow_ref.expected.rxas', scratch_dir || '/witness_borrow_ref_on.rxas') = 0 then failures = failures + 1
+    say sres.rxas_text()
+  end
+
+  /* Witness 5: Retained-call controls (tampered isa_digest, missing capsule, reflective value() caller, unmodified caller)! */
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/length.rxbin'), 28)
+  ps = mres.find_proc('rxfnsb.length')
+  tampered = ps.capsule()
+  /* Flip bit 0 of 32-bit ISA digest at byte offset 4 in RXI1 header! */
+  <at..u32>(4) tampered = (<at..u32>(4) tampered) <xor> 1
+  call sp.register_raw_capsule('ext.bad_digest', 'ext', tampered)
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_retained_controls.rxbin'), 96)
+  if sres.error() \== '' then do; say 'FAIL [witness_retained_controls]: ' || sres.error(); failures = failures + 1; end
+  else do
+    if sres.total_accepted_sites() <> 0 | sres.total_rejected_seal() <> 1 | sres.total_splice_ticks() <> 0 | sres.total_cleanup_ticks() <> 0 | sres.unmodified_cleanup_ticks() <> 0 then do
+      say 'FAIL [witness_retained_controls stats]: acc=' || sres.total_accepted_sites() || ' rej_seal=' || sres.total_rejected_seal() || ' sp_ticks=' || sres.total_splice_ticks() || ' cl_ticks=' || sres.total_cleanup_ticks()
+      failures = failures + 1
+    end
+    if check_witness_exact('Witness 5 (retained-call controls & 0 cleanup ticks)', sres.rxas_text(), fixtures_dir || '/witness_retained_controls.expected.rxas', scratch_dir || '/witness_retained_controls_on.rxas') = 0 then failures = failures + 1
+    /* Also verify bad-magic rejection ('BAD!' header)! */
+    bad_magic = ps.capsule()
+    <at..u8>(0) bad_magic = 66
+    call sp.register_raw_capsule('ext.bad_digest', 'ext', bad_magic)
+    sres = sp.splice_rxbin(readbinary(scratch_dir || '/witness_retained_controls.rxbin'), 96)
+    if sres.total_rejected_seal() <> 1 | sres.total_cleanup_ticks() <> 0 then do
+      say 'FAIL [witness_retained_controls bad_magic]: expected rej_seal=1 & cl_ticks=0'
+      failures = failures + 1
+    end
+  end
+
+  if failures > 0 then do
+    say 'WITNESS SUITE FAILED (' || failures || ' failures)'
+    return 1
+  end
+  say 'ALL 5 INDEPENDENT HANDWRITTEN RXAS WITNESSES PASSED'
+  return 0
+
+/** 2. Splice & Clean Differential Harnesses for `rxas -n` + `rxbvm` off-vs-on Comparison (`RXI1-AC03`). */
+prep_differential: procedure = .int
+  arg build_dir = .string, scratch_dir = .string
+  sp = .llrxi1splice..service; svc = .llrxi1capsule..service
+  mres = .llrxi1capsule..module_result; sres = .llrxi1splice..splice_result
+  failures = .int
+
+  sp = .llrxi1splice..service()
+  svc = sp.capsule_service()
+  failures = 0
+  call load_standard_capsules(reference sp, build_dir)
+  /* Register arrayinsert@32, unbracketed_sigbr, balanced_signal_block, and duty_edge_cases (short_digits_fmt)! */
+  mres = svc.analyze_rxbin(readbinary(build_dir || '/lib/rxfnsb/rexx/arrayinsert.rxbin'), 32)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(scratch_dir || '/unbracketed_sigbr.rxbin'), 28)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(scratch_dir || '/balanced_signal_block.rxbin'), 28)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(scratch_dir || '/diff_bifs_signals_off.rxbin'), 28)
+  call sp.register_module_result(mres)
+  mres = svc.analyze_rxbin(readbinary(scratch_dir || '/diff_arrayinsert_alias_off.rxbin'), 28)
+  call sp.register_module_result(mres)
+
+  /* 1. diff_bifs_signals */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/diff_bifs_signals_off.rxbin'), 256)
+  if sres.error() \== '' | sres.total_accepted_sites() <> 10 | sres.unmodified_cleanup_ticks() <> 0 then do
+    say 'FAIL [prep diff_bifs_signals]: err=' || sres.error() || ' acc=' || sres.total_accepted_sites()
+    failures = failures + 1
+  end
+  call writebinary(scratch_dir || '/diff_bifs_signals_on.rxas', (sres.rxas_text()) as .binary)
+  say 'PASS [prep diff_bifs_signals]: accepted_sites=' || sres.total_accepted_sites() || ' (length call1 + counted call + pos x3 + c2d x3 under DIGITS 50 + ctx_mode=2 short_digits_fmt)'
+
+  /* 2. diff_arrayinsert_alias */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/diff_arrayinsert_alias_off.rxbin'), 256)
+  if sres.error() \== '' | sres.total_accepted_sites() <> 3 | sres.unmodified_cleanup_ticks() <> 0 then do
+    say 'FAIL [prep diff_arrayinsert_alias]: err=' || sres.error() || ' acc=' || sres.total_accepted_sites()
+    failures = failures + 1
+  end
+  call writebinary(scratch_dir || '/diff_arrayinsert_alias_on.rxas', (sres.rxas_text()) as .binary)
+  say 'PASS [prep diff_arrayinsert_alias]: accepted_sites=' || sres.total_accepted_sites() || ' (arrayinsert@32 x2 + aliased call1 r0,f(),r0)'
+
+  /* 3. diff_stringarraylist (ALL 9 eligible OOP methods spliced cross-module!) */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/diff_stringarraylist_off.rxbin'), 256)
+  if sres.error() \== '' | sres.total_accepted_sites() <> 17 then do
+    say 'FAIL [prep diff_stringarraylist]: err=' || sres.error() || ' acc=' || sres.total_accepted_sites()
+    failures = failures + 1
+  end
+  if pos('   call', sres.rxas_text()) <> 0 then do
+    say 'FAIL [prep diff_stringarraylist]: expected 0 remaining call instructions after splicing all 17 OOP sites!'
+    failures = failures + 1
+  end
+  call writebinary(scratch_dir || '/diff_stringarraylist_on.rxas', (sres.rxas_text()) as .binary)
+  say 'PASS [prep diff_stringarraylist]: accepted_sites=' || sres.total_accepted_sites() || ' (0 calls left; standalone rxbvm ready!)'
+
+  /* 4. diff_signal_helpers (unbracketed sigbr + balanced SIGNAL_BLOCK inside outer sigcatch caller!) */
+  sres = sp.splice_rxbin(readbinary(scratch_dir || '/diff_signal_helpers_off.rxbin'), 256)
+  if sres.error() \== '' | sres.total_accepted_sites() <> 5 then do
+    say 'FAIL [prep diff_signal_helpers]: err=' || sres.error() || ' acc=' || sres.total_accepted_sites()
+    failures = failures + 1
+  end
+  if pos('   call', sres.rxas_text()) <> 0 then do
+    say 'FAIL [prep diff_signal_helpers]: expected 0 remaining call instructions!'
+    failures = failures + 1
+  end
+  call writebinary(scratch_dir || '/diff_signal_helpers_on.rxas', (sres.rxas_text()) as .binary)
+  say 'PASS [prep diff_signal_helpers]: accepted_sites=' || sres.total_accepted_sites() || ' (0 calls left; standalone rxbvm ready!)'
+
+  if failures > 0 then return 1
+  return 0
+
+/** 3a. Generate Scaling-Probe Callers for N in {64, 128, 256, 512, 1024}.
+ * Each module contains:
+ *   - unmodified_ctrl() (32 instructions, 0 inline calls -> verifies cleanup_ticks == 0!)
+ *   - scaled_caller() (N instructions with N/8 proportional inline call sites exercising
+ *     length, pos omitted ?start, c2d, and loop-spanning StringArrayList.add!).
+ */
+gen_scale_callers: procedure = .int
+  arg scratch_dir = .string
+  sizes = .int[]; idx = .int; n = .int; blocks = .int; b = .int
+  buf = .binary; len = .int; nl = .string; out_b = .binary
+  nl = d2c(10)
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+
+  do idx = 1 to 5
+    n = sizes[idx]
+    /* Each 8-instruction block contributes 1 inline call site (N/8 sites, exact proportional growth). */
+    blocks = n <idiv> 8
+    len = 0
+    len = sb_append(buf, len, '.globals=0' || nl || nl)
+    len = sb_append(buf, len, 'unmodified_ctrl() .locals=4' || nl)
+    len = sb_append(buf, len, '   numsci 18,1,1' || nl)
+    len = sb_append(buf, len, '   load r0,1' || nl)
+    do b = 1 to 29
+      len = sb_append(buf, len, '   iadd r0,r0,1' || nl)
+    end
+    len = sb_append(buf, len, '   ret r0' || nl || nl)
+
+    len = sb_append(buf, len, 'scaled_caller() .locals=8' || nl)
+    len = sb_append(buf, len, '   numsci 18,1,1' || nl)
+    len = sb_append(buf, len, '   call r0,data.stringarraylist.§factory()' || nl)
+    len = sb_append(buf, len, '   load r1,"needle"' || nl)
+    len = sb_append(buf, len, '   load r2,"haystack needle"' || nl)
+    len = sb_append(buf, len, '   load r3,"A"' || nl)
+    len = sb_append(buf, len, '   load r4,0' || nl)
+
+    do b = 1 to blocks - 1
+      if (b <mod> 4) = 1 then do
+        len = sb_append(buf, len, '   call1 r6,rxfnsb.length(),r2' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+      end
+      else if (b <mod> 4) = 2 then do
+        len = sb_append(buf, len, '   null r5' || nl)
+        len = sb_append(buf, len, '   call3 r6,rxfnsb.pos(),r1,r2,r5' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+      end
+      else if (b <mod> 4) = 3 then do
+        len = sb_append(buf, len, '   call1 r6,rxfnsb.c2d(),r3' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+      end
+      else do
+        len = sb_append(buf, len, '   load r7,2' || nl)
+        len = sb_append(buf, len, 'loop_' || b || ':' || nl)
+        len = sb_append(buf, len, '   call2 r6,data.stringarraylist.add(),r0,r1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+        len = sb_append(buf, len, '   bct loop_' || b || ',r7' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+        len = sb_append(buf, len, '   iadd r4,r4,1' || nl)
+      end
+    end
+
+    len = sb_append(buf, len, '   call1 r6,data.stringarraylist.size(),r0' || nl)
+    len = sb_append(buf, len, '   iadd r4,r4,r6' || nl)
+    len = sb_append(buf, len, '   ret r4' || nl || nl)
+    len = sb_append(buf, len, 'rxfnsb.length() .expose=rxfnsb.length' || nl)
+    len = sb_append(buf, len, 'rxfnsb.pos() .expose=rxfnsb.pos' || nl)
+    len = sb_append(buf, len, 'rxfnsb.c2d() .expose=rxfnsb.c2d' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.§factory() .expose=data.stringarraylist.§factory' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.add() .expose=data.stringarraylist.add' || nl)
+    len = sb_append(buf, len, 'data.stringarraylist.size() .expose=data.stringarraylist.size' || nl)
+
+    out_b = <at..binary>(0, len) buf
+    call writebinary(scratch_dir || '/scale_splice_' || n || '.rxas', out_b)
+  end
+  say 'Generated 5 PoC-2 scaling-probe RXAS modules in ' || scratch_dir
+  return 0
+
+/** 3b. Run Scaling Probe (N in {64, 128, 256, 512, 1024}) and Enforce ticks_alpha <= 1.1500! */
+run_scale_probe: procedure = .int
+  arg build_dir = .string, scratch_dir = .string
+  sp = .llrxi1splice..service; imgs = .binary[]; sizes = .int[]
+  sres = .llrxi1splice..splice_result; pstat = .llrxi1splice..proc_splice_stats
+  idx = .int; rep = .int; t0 = .int; elapsed = .int; cur_ticks = .int
+  prev_ticks = .int; prev_us = .int; t_alpha = .float; u_alpha = .float; max_alpha = .float
+  ta_str = .string; ua_str = .string; unmod_ticks = .int; failures = .int
+
+  sp = .llrxi1splice..service()
+  call load_standard_capsules(reference sp, build_dir)
+  sizes[1] = 64; sizes[2] = 128; sizes[3] = 256; sizes[4] = 512; sizes[5] = 1024
+  do idx = 1 to 5
+    imgs[idx] = readbinary(scratch_dir || '/scale_splice_' || sizes[idx] || '.rxbin')
+  end
+
+  /* Warmup run on N=64 so catalog/registry pages are hot before timing. */
+  sres = sp.splice_rxbin(imgs[1], 8192)
+
+  say ''
+  say '=== PoC-2 llrxi1splice Scaling Probe (N in {64, 128, 256, 512, 1024}) ==='
+  say right('N', 6) || ' | ' || right('Sites', 6) || ' | ' || right('In->Out', 10) || ' | ' || right('Locals', 7) || ' | ' || right('UnmodCl', 7) || ' | ' || right('Ticks', 8) || ' | ' || right('ticks_alpha', 11) || ' | ' || right('Elapsed(us)', 11) || ' | ' || right('time_alpha', 10)
+  say copies('-', 100)
+
+  prev_ticks = 0; prev_us = 0; max_alpha = 0.0; unmod_ticks = 0; failures = 0
+  do idx = 1 to 5
+    t0 = time('us')
+    do rep = 1 to 3
+      sres = sp.splice_rxbin(imgs[idx], 8192)
+    end
+    elapsed = (time('us') - t0) <idiv> 3
+    if elapsed < 1 then elapsed = 1
+    if sres.error() \== '' then do
+      say 'FAIL [scale N=' || sizes[idx] || ']: ' || sres.error()
+      return 1
+    end
+    pstat = sres.find_proc('scaled_caller')
+    cur_ticks = sres.total_ticks()
+    unmod_ticks = unmod_ticks + sres.unmodified_cleanup_ticks()
+    ta_str = '-'; ua_str = '-'
+    if idx > 1 then do
+      t_alpha = log2_float((cur_ticks as .float) / (prev_ticks as .float))
+      u_alpha = log2_float((elapsed as .float) / (prev_us as .float))
+      if t_alpha > max_alpha then max_alpha = t_alpha
+      ta_str = fmt_f4(t_alpha)
+      ua_str = fmt_f4(u_alpha)
+    end
+    say right(sizes[idx], 6) || ' | ' || right(pstat.accepted_sites(), 6) || ' | ' || right(pstat.orig_insns(), 4) || '->' || left(pstat.final_insns(), 4) || ' | ' || right(pstat.orig_locals(), 2) || '->' || left(pstat.final_locals(), 3) || ' | ' || right(sres.unmodified_cleanup_ticks(), 7) || ' | ' || right(cur_ticks, 8) || ' | ' || right(ta_str, 11) || ' | ' || right(elapsed, 11) || ' | ' || right(ua_str, 10)
+    if pstat.final_locals() > 11 then do
+      say 'FAIL [scale N=' || sizes[idx] || ']: expected flat final_locals <= 11, got ' || pstat.final_locals()
+      failures = failures + 1
+    end
+    prev_ticks = cur_ticks
+    prev_us = elapsed
+  end
+
+  say copies('-', 100)
+  say 'MAX OBSERVED TICKS ALPHA = ' || fmt_f4(max_alpha) || ' (gate: <= 1.1500), UNMODIFIED_CALLER_CLEANUP_TICKS = ' || unmod_ticks
+  if max_alpha > 1.1500 | unmod_ticks <> 0 | failures > 0 then do
+    say 'PoC-2 SCALING PROBE FAILED!'
+    return 1
+  end
+  say 'PoC-2 SCALING PROBE PASSED (strictly O(|F''|) linear splice + 4-step cleanup + compaction confirmed!)'
+  return 0

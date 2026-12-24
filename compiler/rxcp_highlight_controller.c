@@ -59,11 +59,13 @@
 #define VOID RXCP_VOID
 
 #include "rxcpmain.h"
+#include "rxcp_frontend.h"
 #include "rxcp_highlight_controller.h"
 #include "rxcp_source_tree.h"
 #include "rxcp_srcmap.h"
 #include "rxcp_val.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
+#include "rxcpcsym.h"
 #include "rxcp_exit.h"
 #include "rxvml.h"
 #include "utf.h"
@@ -175,18 +177,8 @@ static size_t highlight_count_registered_exits(Context *root) {
 }
 
 static int retain_context_buffer(Context *context, char *buffer) {
-    char **new_buffers;
-
     if (!context || !buffer) return 0;
-
-    new_buffers = realloc(context->extra_buffers, sizeof(char *) * (context->extra_buffers_count + 1));
-    if (!new_buffers) {
-        return 0;
-    }
-
-    context->extra_buffers = new_buffers;
-    context->extra_buffers[context->extra_buffers_count++] = buffer;
-    return 1;
+    return rxcp_retain_buffer(context, buffer, strlen(buffer));
 }
 
 static char *retain_context_string(Context *context, const char *value) {
@@ -597,6 +589,7 @@ static Context *highlight_prepare_root_cache(CodeBuffer *cb) {
         highlight_clear_retained_state(g_highlight_state.root != 0);
 
         root = cntx_f();
+        rxcp_use_full_frontend(root);
         if (!root || !highlight_configure_root_context(root, &info)) {
             if (root) fre_cntx(root);
             highlight_free_document_info(&info);
@@ -718,6 +711,7 @@ static CB_NodeType map_c_token_to_cb_type(int token_type) {
         case TK_EXIT_PRIMARY:
         case TK_EXIT_TOKEN: return LEXER_KEYWORD;
         case TK_STRING: return LEXER_STRING_LITERAL;
+        case TK_LEVELC_CONST_SYMBOL: return LEXER_STRING_LITERAL;
         case TK_DECIMAL:
         case TK_INTEGER:
         case TK_FLOAT: return LEXER_NUMBER_LITERAL;
@@ -1328,6 +1322,7 @@ static int source_container_type(SourceNode *node, CB_NodeType *type) {
             *type = PARSE_TREE_STATEMENT;
             return 1;
         case BLOCK_EXPR:
+        case LEVELC_SIGNAL_VALUE:
         case OP_ADD:
         case OP_MINUS:
         case OP_MULT:
@@ -2051,6 +2046,7 @@ static void rxc_highlight_controller_parse_owned(CodeBuffer *cb,
     root_context = highlight_prepare_root_cache(cb);
 
     context = cntx_f();
+    rxcp_use_full_frontend(context);
     context->master_context = root_context ? root_context : context;
     context->file_name = strdup(source_name ? source_name :
                                 (have_doc_info && doc_info.document_name ? doc_info.document_name : "dsl_buffer.rexx"));

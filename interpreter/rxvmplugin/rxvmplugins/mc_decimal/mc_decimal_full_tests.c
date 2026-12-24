@@ -288,7 +288,7 @@ int test_decimalToDouble() {
     // Test NaN
     plugin->decimalFromDouble(plugin, &input, NAN);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("nan", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -299,7 +299,7 @@ int test_decimalToDouble() {
     // Test Infinity
     plugin->decimalFromDouble(plugin, &input, INFINITY);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("inf", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -310,7 +310,7 @@ int test_decimalToDouble() {
     // Test -Infinity
     plugin->decimalFromDouble(plugin, &input, -INFINITY);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("-inf", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -321,7 +321,7 @@ int test_decimalToDouble() {
     // Test 0.0
     plugin->decimalFromDouble(plugin, &input, 0.0);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("0.000000", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -332,7 +332,7 @@ int test_decimalToDouble() {
     // Test -0.0
     plugin->decimalFromDouble(plugin, &input, -0.0);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("-0.000000", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -343,7 +343,7 @@ int test_decimalToDouble() {
     // Test 1.23456789
     plugin->decimalFromDouble(plugin, &input, 1.23456789);
     plugin->decimalToDouble(plugin, &input, &result);
-    sprintf(buffer, "%f", result);
+    snprintf(buffer, sizeof(buffer), "%f", result);
     if (strcmp("1.234568", buffer) != 0) {
         printf("Error - ");
         errors++;
@@ -1215,9 +1215,482 @@ int test_decimalRound() {
     return errors;
 }
 
+static int check_dec_str(const char *label, const value *v, const char *expected) {
+    size_t req = plugin->getRequiredStringSize(plugin, v);
+    char *buf = (char *)malloc(req);
+    int err = 0;
+    plugin->decimalToString(plugin, v, buf);
+    if (strcmp(buf, expected) != 0 || plugin->base.signal_number != 0) {
+        printf("Error - %s: expected '%s', got '%s' (sig=%d)\n",
+               label, expected, buf, plugin->base.signal_number);
+        err = 1;
+    } else {
+        printf("OK - %s: %s\n", label, buf);
+    }
+    free(buf);
+    return err;
+}
+
+/* Comprehensive multi-limb 62-bit Base-10^18 tests across 34, 50, and 100 digits */
+static int test_multilimb_64bit_decimals(void) {
+    value a, b, r, one, three, seven, q1, q2;
+    int errors = 0;
+
+    value_init(&a);
+    value_init(&b);
+    value_init(&r);
+    value_init(&one);
+    value_init(&three);
+    value_init(&seven);
+    value_init(&q1);
+    value_init(&q2);
+
+    printf("\nTesting multi-limb 62-bit Base-10^18 arithmetic and conversions\n");
+
+    /* 1. IEEE decimal128 width: NUMERIC DIGITS 34 (COMMON / HALF_EVEN) */
+    plugin->num_context->digits = 34;
+    plugin->num_context->fuzz = 0;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    plugin->decimalFromString(plugin, &a, "123456789012345678901234567890.1234");
+    plugin->decimalFromString(plugin, &b, "98765432109876543210987654321.8766");
+
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("add34", &r, "222222221122222222112222222212");
+
+    plugin->decimalSub(plugin, &r, &a, &b);
+    errors += check_dec_str("sub34", &r, "24691356902469135690246913568.2468");
+
+    plugin->decimalMul(plugin, &r, &a, &b);
+    errors += check_dec_str("mul34", &r, "12193263113702179522618503273482700000000000000000000000000");
+
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("div34", &r, "1.249999988609375000142382812488375");
+
+    if (plugin->decimalCompare(plugin, &a, &b) != 1 ||
+        plugin->decimalCompare(plugin, &b, &a) != -1 ||
+        plugin->decimalCompare(plugin, &a, &a) != 0 ||
+        plugin->decimalCompareString(plugin, &a, "123456789012345678901234567890.123400") != 0) {
+        printf("Error - compare34 mismatch\n");
+        errors++;
+    }
+
+    /* All-9s rollover and HALF_EVEN vs HALF_UP tie-break across 2-limb boundary */
+    plugin->decimalFromString(plugin, &a, "9999999999999999999999999999999999");
+    plugin->decimalFromString(plugin, &b, "0.5");
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("rollover34_all9s", &r, "1e+34");
+
+    plugin->decimalFromString(plugin, &a, "9999999999999999999999999999999998");
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("tie34_half_even", &r, "9999999999999999999999999999999998");
+
+    plugin->num_context->standard = NUMERIC_STANDARD_CLASSIC;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("tie34_half_up", &r, "9999999999999999999999999999999999");
+
+    /* 2. 3-limb width: NUMERIC DIGITS 50 (COMMON) */
+    plugin->num_context->digits = 50;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    plugin->decimalFromString(plugin, &a, "123456789012345678901.6789");
+    plugin->decimalFromString(plugin, &b, "3.125");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("exact_div50", &r, "39506172483950617248.537248");
+
+    plugin->decimalFromInt(plugin, &one, 1);
+    plugin->decimalFromInt(plugin, &three, 3);
+    plugin->decimalFromInt(plugin, &seven, 7);
+    plugin->decimalDiv(plugin, &q1, &one, &three);
+    plugin->decimalDiv(plugin, &q2, &one, &seven);
+    plugin->decimalDiv(plugin, &r, &q1, &q2);
+    errors += check_dec_str("div50_knuth_3limb", &r, "2.3333333333333333333333333333333333333333333333334");
+
+    /* Cross-context narrowing on DTOS and DNEG: 50 digits -> 18 digits (demotes to inline Tier-1) */
+    plugin->num_context->digits = 18;
+    plugin->syncNumericContext(plugin);
+    errors += check_dec_str("narrow_dtos_50_to_18", &r, "2.33333333333333333");
+    plugin->decimalNeg(plugin, &r, &r);
+    errors += check_dec_str("narrow_dneg_50_to_18", &r, "-2.33333333333333333");
+
+    /* Engineering + uppercase formatting on multi-limb exponential value (exp 35 > precision - 1 = 33) */
+    plugin->num_context->digits = 34;
+    plugin->num_context->form = NUMERIC_FORM_ENGINEERING;
+    plugin->num_context->casetype = CASE_UPPER;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "1234567890123456789012345e+35");
+    errors += check_dec_str("eng_upper_34", &a, "123.4567890123456789012345E+57");
+
+    /* Restore default context for cleanup */
+    plugin->num_context->digits = 20;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    clear_value(&q2);
+    clear_value(&q1);
+    clear_value(&seven);
+    clear_value(&three);
+    clear_value(&one);
+    clear_value(&r);
+    clear_value(&b);
+    clear_value(&a);
+    return errors;
+}
+
+/*
+ * Strategic published-practice decimal regression pack (GDA / IEEE 754-2008 /
+ * Kahan Paranoia / Table-Maker's Dilemma / Knuth Vol. 2 Sec. 4.3.1 white-box seams).
+ * All expected values are independently derived from GDA & ANSI X3.274 contracts.
+ */
+static int check_extract_exact(const char *label, value *v,
+                               const char *exp_coeff, rxinteger exp_exponent) {
+    size_t req = plugin->getRequiredStringSize(plugin, v) + 32u;
+    char *cbuf = (char *)malloc(req);
+    rxinteger got_exp = 0;
+    int err = 0;
+    plugin->decimalExtract(plugin, cbuf, &got_exp, v);
+    if (strcmp(cbuf, exp_coeff) != 0 || got_exp != exp_exponent || plugin->base.signal_number != 0) {
+        printf("Error - %s extract: expected (%s, %lld), got (%s, %lld) sig=%d\n",
+               label, exp_coeff, (long long)exp_exponent,
+               cbuf, (long long)got_exp, plugin->base.signal_number);
+        err = 1;
+    } else {
+        printf("OK - %s extract: (%s, %lld)\n", label, cbuf, (long long)got_exp);
+    }
+    free(cbuf);
+    return err;
+}
+
+static int test_strategic_gda_ieee_kahan_vectors(void) {
+    value a, b, r, t1, t2;
+    int errors = 0;
+    char sbuf[600];
+
+    value_init(&a);
+    value_init(&b);
+    value_init(&r);
+    value_init(&t1);
+    value_init(&t2);
+
+    printf("\nTesting strategic GDA / IEEE-754 / Kahan / Knuth-D decimal regression pack\n");
+
+    /* 1. Knuth TAOCP Vol. 2 Sec. 4.3.1 Exercise 21 rare Step-D6 add-back trigger:
+     *    v = 5*10^53 + 10^18 + (10^18 - 1), u = ((10^18 - 1)*v - 1) / 10^18.
+     *    At p >= 17, scaled u has u[j+3] == 499999999999999999, u[j+2] == 500000000000000001,
+     *    giving qhat = 10^18 - 1 and rhat = 1 so D3 passes (qhat*1 <= 1*10^18 + u[1]),
+     *    forcing D6 (u[j+3] < borrow) to execute qhat-- and multi-limb add-back. */
+    static const char *const kKnuthU54 = "499999999999999999500000000000000001999999999999999997";
+    static const char *const kKnuthV54 = "500000000000000000000000000000000001999999999999999999";
+
+    plugin->num_context->fuzz = 0;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+
+    plugin->num_context->digits = 54;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, kKnuthU54);
+    plugin->decimalFromString(plugin, &b, kKnuthV54);
+
+    plugin->num_context->digits = 17;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("knuth_d6_p17", &r, "1");
+    errors += check_extract_exact("knuth_d6_p17_extract", &r, "1", 0);
+
+    plugin->num_context->digits = 18;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("knuth_d6_p18", &r, "0.999999999999999999");
+
+    plugin->num_context->digits = 54;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("knuth_d6_p54", &r, "0.999999999999999999");
+    errors += check_extract_exact("knuth_d6_p54_extract", &r, "9.99999999999999999", -1);
+
+    plugin->num_context->digits = 72;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("knuth_d6_p72", &r,
+        "0.999999999999999998999999999999999999999999999999999999999999999999999998");
+    errors += check_extract_exact("knuth_d6_p72_extract", &r,
+        "9.99999999999999998999999999999999999999999999999999999999999999999999998", -1);
+
+    /* Knuth D3 u[j+nb] == v[nb-1] reduction trigger (2-limb divisor, 36 digits) */
+    plugin->num_context->digits = 36;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "500000000000000000e+36");
+    plugin->decimalFromString(plugin, &b, "500000000000000000999999999999999999");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("knuth_d3_u_eq_v_p36", &r, "999999999999999998.000000000000000006");
+
+    /* 2. Single-limb divisor 2^32 seam (4294967295 vs 4294967296 vs 10^18 - 1) */
+    plugin->num_context->digits = 50;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "12345678901234567890123456789012345678901234567890");
+    plugin->decimalFromString(plugin, &b, "4294967295");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("div_2p32_minus1", &r, "2874452365587703011862738011608618239525.2056437114");
+
+    plugin->decimalFromString(plugin, &b, "4294967296");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("div_2p32_exact", &r, "2874452364918442417430564944868056494486.8056494487");
+
+    plugin->decimalFromString(plugin, &b, "999999999999999999");
+    plugin->decimalDiv(plugin, &r, &a, &b);
+    errors += check_dec_str("div_1e18_minus1", &r, "12345678901234567902469135690246.913581370370258137");
+
+    /* 3. Barrett mc_split_u128_1e18 maximum limb-product stress: (10^36 - 1)^2 and (10^54 - 1)^2 */
+    plugin->num_context->digits = 72;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "999999999999999999999999999999999999");
+    plugin->decimalMul(plugin, &r, &a, &a);
+    errors += check_dec_str("barrett_max_36x36", &r,
+        "999999999999999999999999999999999998000000000000000000000000000000000001");
+
+    plugin->num_context->digits = 108;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "999999999999999999999999999999999999999999999999999999");
+    plugin->decimalMul(plugin, &r, &a, &a);
+    errors += check_dec_str("barrett_max_54x54", &r,
+        "999999999999999999999999999999999999999999999999999998000000000000000000000000000000000000000000000000000001");
+
+    /* 4. Table-Maker's Dilemma near-midpoint division & distant sticky-bit tie breaks */
+    {
+        static const struct {
+            int p;
+            const char *n_mid;
+            const char *d_mid;
+            const char *n_bel;
+            const char *d_bel;
+            const char *n_abv;
+            const char *d_abv;
+            const char *exp_up;
+        } tmd[] = {
+            {9,
+             "200000001", "200000000",
+             "200000001000", "200000000001",
+             "200000001000", "199999999999",
+             "1.00000001"},
+            {18,
+             "200000000000000001", "200000000000000000",
+             "200000000000000001000", "200000000000000000001",
+             "200000000000000001000", "199999999999999999999",
+             "1.00000000000000001"},
+            {19,
+             "2000000000000000001", "2000000000000000000",
+             "2000000000000000001000", "2000000000000000000001",
+             "2000000000000000001000", "1999999999999999999999",
+             "1.000000000000000001"},
+            {34,
+             "2000000000000000000000000000000001", "2000000000000000000000000000000000",
+             "2000000000000000000000000000000001000", "2000000000000000000000000000000000001",
+             "2000000000000000000000000000000001000", "1999999999999999999999999999999999999",
+             "1.000000000000000000000000000000001"}
+        };
+        for (size_t i = 0; i < sizeof(tmd) / sizeof(tmd[0]); ++i) {
+            plugin->num_context->digits = 45;
+            plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+            plugin->syncNumericContext(plugin);
+
+            /* Exact midpoint: HALF_EVEN -> 1, HALF_UP -> 1.00..01 */
+            plugin->decimalFromString(plugin, &a, tmd[i].n_mid);
+            plugin->decimalFromString(plugin, &b, tmd[i].d_mid);
+            plugin->num_context->digits = tmd[i].p;
+            plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalDiv(plugin, &r, &a, &b);
+            errors += check_dec_str("tmd_mid_even", &r, "1");
+
+            plugin->num_context->standard = NUMERIC_STANDARD_CLASSIC;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalDiv(plugin, &r, &a, &b);
+            errors += check_dec_str("tmd_mid_up", &r, tmd[i].exp_up);
+
+            /* Just below midpoint: BOTH HALF_EVEN and HALF_UP -> 1 */
+            plugin->num_context->digits = 45;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalFromString(plugin, &a, tmd[i].n_bel);
+            plugin->decimalFromString(plugin, &b, tmd[i].d_bel);
+            plugin->num_context->digits = tmd[i].p;
+            plugin->num_context->standard = NUMERIC_STANDARD_CLASSIC;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalDiv(plugin, &r, &a, &b);
+            errors += check_dec_str("tmd_below_up", &r, "1");
+
+            /* Just above midpoint: BOTH HALF_EVEN and HALF_UP -> 1.00..01 */
+            plugin->num_context->digits = 45;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalFromString(plugin, &a, tmd[i].n_abv);
+            plugin->decimalFromString(plugin, &b, tmd[i].d_abv);
+            plugin->num_context->digits = tmd[i].p;
+            plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+            plugin->syncNumericContext(plugin);
+            plugin->decimalDiv(plugin, &r, &a, &b);
+            errors += check_dec_str("tmd_above_even", &r, tmd[i].exp_up);
+        }
+    }
+
+    /* Distant-gap sticky-bit preservation across 40+ zero digits (Kahan / GDA) */
+    plugin->num_context->digits = 60;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &t1, "0.50000000000000000000000000000000000000001");
+    plugin->decimalFromString(plugin, &t2, "0.5");
+
+    plugin->num_context->digits = 9;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "100000000");
+    plugin->decimalAdd(plugin, &r, &a, &t2);
+    errors += check_dec_str("sticky9_exact_tie", &r, "100000000");
+    plugin->decimalAdd(plugin, &r, &a, &t1);
+    errors += check_dec_str("sticky9_nonzero_tail", &r, "100000001");
+
+    plugin->num_context->digits = 34;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "1000000000000000000000000000000000");
+    plugin->decimalAdd(plugin, &r, &a, &t2);
+    errors += check_dec_str("sticky34_exact_tie", &r, "1000000000000000000000000000000000");
+    plugin->decimalAdd(plugin, &r, &a, &t1);
+    errors += check_dec_str("sticky34_nonzero_tail", &r, "1000000000000000000000000000000001");
+
+    /* 5. Stack-to-decNumber seam at MC_STACK_MAX_DIGITS (240 vs 241 digits) & exponent seam (±15000/±16001) */
+    for (int p = 240; p <= 241; ++p) {
+        memset(sbuf, '9', (size_t)p);
+        sbuf[p] = '\0';
+        plugin->num_context->digits = p;
+        plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+        plugin->syncNumericContext(plugin);
+        plugin->decimalFromString(plugin, &a, sbuf);
+        plugin->decimalFromString(plugin, &b, "0.5");
+        plugin->decimalAdd(plugin, &r, &a, &b);
+        char exp_str[32];
+        snprintf(exp_str, sizeof(exp_str), "1e+%d", p);
+        errors += check_dec_str(p == 240 ? "seam240_rollover" : "seam241_rollover", &r, exp_str);
+    }
+
+    plugin->num_context->digits = 18;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "1.25e+15000");
+    plugin->decimalFromString(plugin, &b, "1.25e+15000");
+    plugin->decimalAdd(plugin, &r, &a, &b);
+    errors += check_dec_str("exp_seam_15000_add", &r, "2.5e+15000");
+    plugin->decimalMul(plugin, &r, &a, &b);
+    errors += check_dec_str("exp_seam_30000_mul", &r, "1.5625e+30000");
+
+    plugin->decimalFromString(plugin, &a, "-7.5e-16001");
+    plugin->decimalNeg(plugin, &r, &a);
+    errors += check_dec_str("exp_seam_neg16001_neg", &r, "7.5e-16001");
+    if (plugin->decimalCompare(plugin, &r, &a) != 1) {
+        printf("Error - exp_seam_neg16001 compare mismatch\n");
+        errors++;
+    }
+
+    /* 6. Kahan Paranoia guard-digit & catastrophic-cancellation identities across 9..100 digits:
+     *    (a) (1 + 10^{-(p-1)}) - 1 == 10^{-(p-1)}
+     *    (b) 1 - 10^{-p} == 0.(p nines)  [tests guard digit in borrowed subtraction!] */
+    {
+        static const int kPrecList[] = {9, 18, 19, 34, 50, 100};
+        for (size_t i = 0; i < sizeof(kPrecList) / sizeof(kPrecList[0]); ++i) {
+            int p = kPrecList[i];
+            char ulp_str[32], sub_ulp_str[32], exp_nines[128];
+            plugin->num_context->digits = p;
+            plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+            plugin->syncNumericContext(plugin);
+
+            plugin->decimalFromInt(plugin, &a, 1);
+            snprintf(ulp_str, sizeof(ulp_str), "1e-%d", p - 1);
+            plugin->decimalFromString(plugin, &b, ulp_str);
+            plugin->decimalAdd(plugin, &t1, &a, &b);
+            plugin->decimalSub(plugin, &r, &t1, &a);
+            errors += check_dec_str("kahan_ulp_cancel", &r, ulp_str);
+
+            snprintf(sub_ulp_str, sizeof(sub_ulp_str), "1e-%d", p);
+            plugin->decimalFromString(plugin, &b, sub_ulp_str);
+            plugin->decimalSub(plugin, &r, &a, &b);
+            exp_nines[0] = '0';
+            exp_nines[1] = '.';
+            memset(exp_nines + 2, '9', (size_t)p);
+            exp_nines[p + 2] = '\0';
+            errors += check_dec_str("kahan_guard_borrow", &r, exp_nines);
+        }
+    }
+
+    /* 8. GDA / IEEE-754 fractional power (DEC_MAX_MATH context clamp) vs >DEC_MAX_MATH integer power */
+    plugin->num_context->digits = 18;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    plugin->decimalFromString(plugin, &a, "9");
+    plugin->decimalFromString(plugin, &b, "0.5");
+    plugin->decimalPow(plugin, &r, &a, &b);
+    errors += check_dec_str("pow_frac_9_half", &r, "3");
+
+    plugin->decimalFromString(plugin, &a, "16");
+    plugin->decimalFromString(plugin, &b, "0.25");
+    plugin->decimalPow(plugin, &r, &a, &b);
+    errors += check_dec_str("pow_frac_16_quarter", &r, "2");
+
+    plugin->num_context->digits = 34;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "2");
+    plugin->decimalFromString(plugin, &b, "0.5");
+    plugin->decimalPow(plugin, &r, &a, &b);
+    errors += check_dec_str("pow_frac_sqrt2_34", &r, "1.414213562373095048801688724209698");
+
+    plugin->decimalFromString(plugin, &a, "-4");
+    plugin->decimalPow(plugin, &r, &a, &b);
+    if (plugin->base.signal_number != RXSIGNAL_CONVERSION_ERROR) {
+        printf("Error - pow_frac_neg_base expected RXSIGNAL_CONVERSION_ERROR, got %d\n",
+               plugin->base.signal_number);
+        errors++;
+    } else {
+        printf("OK - pow_frac_neg_base raised RXSIGNAL_CONVERSION_ERROR\n");
+    }
+    plugin->base.signal_number = 0;
+    plugin->base.signal_string = NULL;
+
+    plugin->num_context->digits = 18;
+    plugin->syncNumericContext(plugin);
+    plugin->decimalFromString(plugin, &a, "10");
+    plugin->decimalFromString(plugin, &b, "2000000");
+    plugin->decimalPow(plugin, &r, &a, &b);
+    errors += check_dec_str("pow_int_above_dec_max_math", &r, "1e+2000000");
+
+    /* Restore default 20-digit context */
+    plugin->num_context->digits = 20;
+    plugin->num_context->fuzz = 0;
+    plugin->num_context->form = NUMERIC_FORM_SCIENTIFIC;
+    plugin->num_context->casetype = CASE_LOWER;
+    plugin->num_context->standard = NUMERIC_STANDARD_COMMON;
+    plugin->syncNumericContext(plugin);
+
+    clear_value(&t2);
+    clear_value(&t1);
+    clear_value(&r);
+    clear_value(&b);
+    clear_value(&a);
+    return errors;
+}
+
 // Main function
 int main(int argc, char *argv[]) {
     int errors = 0;
+
+#ifdef MANUAL_PLUGIN_LINK
+    (void)argc;
+    (void)argv;
+    printf("decimal contract tests - Manually Initialising Static Plugin\n");
+    CALL_PLUGIN_INITIALIZER(decnumber);
+#else
     const char *provider_name = argc > 1 ? argv[1] : "rxvm_mc_decimal";
 
     // Load the plugin
@@ -1227,6 +1700,7 @@ int main(int argc, char *argv[]) {
         printf("Unable to load the rxvmplugin plugin\n");
         return 1;
     }
+#endif
 
     plugin = (decplugin*)get_rxvmplugin(RXVM_PLUGIN_DECIMAL);
     if (!plugin) {
@@ -1260,6 +1734,8 @@ int main(int argc, char *argv[]) {
     errors += test_isZero();
     errors += test_decimalTruncate();
     errors += test_decimalRound();
+    errors += test_multilimb_64bit_decimals();
+    errors += test_strategic_gda_ieee_kahan_vectors();
 
     plugin->base.free((rxvm_plugin*)plugin);
 

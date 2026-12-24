@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.24)
+include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
+
+# Link only the freshly boot-assembled copies of the modules under test.
+# The full runtime libraries supply the other dependencies of the L tools.
+foreach(name IN ITEMS bifs catalog)
+    assemble("${CMAKE_CURRENT_LIST_DIR}/${name}.rxas" "${name}" accept)
+endforeach()
+# The seed linker requires individual BIF and catalogue modules even when
+# the product libraries are restored as archives without intermediate RXAS.
+foreach(name IN ITEMS reverse length)
+    assemble("${BUILD}/stage0/rxfnsb/rexx/${name}.rxas" "${name}" accept)
+endforeach()
+foreach(name IN ITEMS llrxascatalog llrxbin)
+    assemble("${BUILD}/stage0/rxfnsl/rxas/${name}.rxas" "${name}" accept)
+endforeach()
+foreach(name IN ITEMS llsyntax llfront llgenerate rxlang)
+    assemble("${BUILD}/langtools/bootstrap/L2/${name}.rxas" "${name}" accept)
+endforeach()
+run("${RXLINK}" -o strings bifs reverse length)
+run("${RXLINK}" -o tools catalog llrxascatalog llrxbin "${BUILD}/bin/library")
+run("${RXLINK}" -s -o language rxlang llgenerate llfront llsyntax
+    "${BUILD}/bin/rxfnsl" "${BUILD}/bin/library")
+
+foreach(engine IN LISTS VM VM2)
+    message(STATUS "Running linked consumers on ${engine}")
+    run("${engine}" --no-autoload strings.rxbin)
+    if(NOT stdout STREQUAL "partstooB\n9\n")
+        fail("Unexpected reverse/length result: ${stdout}")
+    endif()
+    run("${engine}" --no-autoload tools.rxbin)
+    if(NOT stdout STREQUAL "530\n0\n")
+        fail("Unexpected catalogue size or initial compression work: ${stdout}")
+    endif()
+    run("${engine}" --no-autoload language.rxbin -a "${SOURCE}/langtools/tests/ast-fixture.rxl" --rxas)
+    string(FIND "${stdout}" [[.meta "ast_fixture.language"="b" ".lllanguage..definition"]] declaration)
+    if(declaration LESS 0 OR NOT stdout MATCHES "[.]expose=ast_fixture[.]language")
+        fail("Missing generated language definition")
+    endif()
+    if(DEFINED generated AND NOT generated STREQUAL stdout)
+        fail("VMs produced different grammar definitions")
+    endif()
+    set(generated "${stdout}")
+endforeach()
+
+file(WRITE "${root}/generated.rxas" "${generated}")
+assemble("${root}/generated.rxas" generated accept)
+file(REMOVE_RECURSE "${root}")

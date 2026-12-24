@@ -36,17 +36,7 @@ static void clear_decimal_value(value *target) {
 }
 
 static int copy_decimal_value(value *target, const value *source) {
-    size_t length = rxvm_value_decimal_length(source);
-    void *storage;
-
-    if (source->decimal_value == NULL || length == 0) {
-        rxvm_value_set_decimal_length(target, 0u);
-        return 0;
-    }
-    storage = rxvm_value_reserve_decimal(target, length);
-    if (storage == NULL) return 1;
-    memcpy(storage, source->decimal_value, length);
-    return 0;
+    return rxvm_value_copy_decimal(target, source) != 0;
 }
 
 static int plugin_failed(const decplugin *plugin) {

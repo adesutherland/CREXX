@@ -1,0 +1,68 @@
+.meta "dispatch.counter"="b" ".unknown" .class
+.meta "dispatch.counter"="dispatch.reader" .implements
+.meta "dispatch.reader"="b" ".unknown" .interface
+.meta "dispatch.reader"="method" "read" ".int" "" .member
+.globals=0
+
+main() .locals=9
+    setattrs r0,1
+    objtype r0,"dispatch.counter"
+    attrseti r0,1,7
+    load r1,1
+    link r2,r0
+    setflags r2,256
+    load r5,9
+    load r6,0
+again:
+    resolvemethod r3,r2,"rxsig1|read|.int|"
+    dcall r4,r3,r1
+    iadd r6,r6,r4
+    dec r5
+    bgt again,r5,0
+    unlink r2
+    call1 r7,ordinary_loop(),r6
+    itos r7
+    say r7
+    ret 0
+
+§dispatch.counter.read() .locals=2
+    .meta "dispatch.counter.read"="b" ".int" §dispatch.counter.read() ""
+    .meta "dispatch.counter.read.§this"="b" ".counter" a1
+    attrgeti r1,1,a1
+    iadd r0,r1,8
+    ret r0
+
+ordinary_loop() .locals=4 .expose=dispatch.ordinary_loop
+    .meta "dispatch.ordinary_loop"="b" ".int" ordinary_loop() "x=.int"
+    load r1,0
+    load r2,2
+sum:
+    call1 r3,ordinary_leaf(),a1
+    iadd r1,r1,r3
+    dec r2
+    bgt sum,r2,0
+    ret r1
+
+/* This callable is an ordinary export, never a method candidate. */
+ordinary_leaf() .locals=6 .expose=dispatch.ordinary_leaf
+    .meta "dispatch.ordinary_leaf"="b" ".int" ordinary_leaf() "x=.int"
+    /* These operations complete without resuming in a caller. Retain
+     * their operands where needed, while compacting the arithmetic. */
+    load r2,"key"
+    stobin r2
+    blen r3,r2
+    null r4
+    setattrs r4,1
+    objtype r4,"dispatch.counter"
+    attrsets r4,1,r2
+    attrgets r5,1,r4
+    seq r2,r5,r2
+    iadd r1,a1,r2
+    load r5,2
+    load r0,0
+accumulate:
+    iadd r0,r0,r1
+    dec r5
+    bgt accumulate,r5,0
+    isub r0,r0,r3
+    ret r0

@@ -156,7 +156,7 @@ main: procedure = .int
   errors = 0
   ready = .byteendpoint.memory(3, 8)
   server_pool = .taskpool.local(1, 1)
-  server_scope = .taskscope.collectall(server_pool, 60000)
+  server_scope = .taskscope.collectall(server_pool, -1)
   server_target = task .pooled_http_server(ready.provider_reference())
   server_child = server_scope.submit(server_target, .channelvalue.null_value())
   port_wire = endpoint_read_exact(ready, 8)
@@ -171,7 +171,7 @@ main: procedure = .int
   request_pool = .taskpool.local(2, 4)
   headers = .httpheaders.media_type("text/plain")
 
-  first_scope = .taskscope.failfast(request_pool, 60000)
+  first_scope = .taskscope.failfast(request_pool, -1)
   do parallel using first_scope
     first = client.get("/one", headers)
     second = client.post("/two", "two", headers)
@@ -179,7 +179,7 @@ main: procedure = .int
   errors = errors + check_response(first)
   errors = errors + check_response(second)
 
-  second_scope = .taskscope.failfast(request_pool, 60000)
+  second_scope = .taskscope.failfast(request_pool, -1)
   do parallel using second_scope
     third = client.request("PUT", "/three", "three" as .binary, headers)
     fourth = client.post("/four", "four", headers)

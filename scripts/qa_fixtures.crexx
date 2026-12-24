@@ -1,0 +1,705 @@
+/* Ordinary Debug donor checks, portable VM fixture admission and ASan
+ * receiver configuration. The manifest digest comes from CMake admission.
+ * Only the fixed runtime panel inventory may enter the receiver. */
+options levelb
+namespace qa_fixtures expose fixture_files g_members_dir fixture_hashes check_vm_donor stage_portable_vm configure_vm_tree get_config_key clean_rxvm_root
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+g_members_dir: procedure = .string
+  return 'lib/rxfnsg/rexx/stage-g/work/members'
+
+fixture_files: procedure
+  arg expose out_files = .string[]
+  call arraydrop out_files
+  call arrayappend out_files, 'bin/library.rxbin'
+  call arrayappend out_files, 'bin/rxcexits.rxbin'
+  call arrayappend out_files, 'interpreter/test_rxvml_spans.rxbin'
+  call arrayappend out_files, 'interpreter/test_context_output.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_lineage.rxbin'
+  call arrayappend out_files, 'interpreter/test_persistent_worker_executor.rxbin'
+  call arrayappend out_files, 'interpreter/test_reentrancy.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_dependency.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_root.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_late.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_failure.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializers_linked.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_cycle_a.rxbin'
+  call arrayappend out_files, 'interpreter/test_initializer_cycle_b.rxbin'
+  call arrayappend out_files, 'interpreter/test_program_generation_control.rxbin'
+  call arrayappend out_files, 'interpreter/test_program_generation_late.rxbin'
+  call arrayappend out_files, 'interpreter/tests_signal_delivery-linked.rxbin'
+  call arrayappend out_files, 'interpreter/tests_return_retirement.rxbin'
+  call arrayappend out_files, 'tests/rxpa/parse_cursor_core.rxas'
+  call arrayappend out_files, 'tests/rxpa/parse_cursor_core.rxbin'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/values.rxas'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/values.rxbin'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/values-linked.rxbin'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/providers.rxas'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/providers.rxbin'
+  call arrayappend out_files, 'langtools/tests/sustained-vm/providers-linked.rxbin'
+  call arrayappend out_files, 'qa-fixture-validator/sanitizer_fixture_integrity.rxbin'
+  call arrayappend out_files, 'qa-fixture-validator/qa_common.rxbin'
+  call arrayappend out_files, 'qa-fixture-validator/qa_plan.rxbin'
+  call arrayappend out_files, 'qa-fixture-validator/qa_fixtures.rxbin'
+  return
+
+check_no_symlink_rel: procedure = .int
+  arg base_phys = .string, rel_name = .string, expose full_out = .string
+  full_out = ''
+  if rel_name == '' | pos('\', rel_name) > 0 | pos(':', rel_name) > 0 then return 1
+  cur = 1
+  nlen = length(rel_name)
+  walk = qa_common..strip_trailing_slash(base_phys)
+  seg = ''
+  sl = 0
+  do while cur <= nlen
+    sl = pos('/', rel_name, cur)
+    if sl = 0 then do
+      seg = substr(rel_name, cur)
+      cur = nlen + 1
+    end
+    else do
+      if sl = cur then return 1
+      seg = substr(rel_name, cur, sl - cur)
+      cur = sl + 1
+      if cur > nlen then return 1
+    end
+    if seg == '' | seg == '.' | seg == '..' then return 1
+    walk = walk || '/' || seg
+    if rxfs..pathkind(walk) = -1 then return 1
+  end
+  full_out = walk
+  return 0
+
+fixture_hashes: procedure = .int
+  arg root_dir = .string, names = .string[], expose out_shas = .string[], expose err_msg = .string
+  call arraydrop out_shas
+  err_msg = ''
+  if rxfs..isdir(root_dir) <> 1 then do
+    err_msg = 'missing fixture root directory ' || root_dir
+    return 1
+  end
+  base_phys = qa_common..physical_dir_path(root_dir)
+  i = .int
+  src = ''
+  raw_b = '' as .binary
+  do i = 1 to names[0]
+    if check_no_symlink_rel(base_phys, names[i], src) <> 0 | rxfs..pathkind(src) <> 1 then do
+      err_msg = 'missing or invalid ordinary fixture ' || names[i]
+      return 1
+    end
+    raw_b = readbinary(src)
+    if binlength(raw_b) <= 0 then do
+      err_msg = 'missing or invalid ordinary fixture ' || names[i]
+      return 1
+    end
+    out_shas[i] = rxhash..sha256hex(raw_b)
+  end
+  return 0
+
+format_kv_json: procedure = .string
+  arg keys = .string[], vals = .string[]
+  out = '{'
+  i = .int
+  do i = 1 to keys[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(keys[i]) || ':' || qa_plan..json_quote_ecma(vals[i])
+  end
+  return out || '}'
+
+is_tracked_src: procedure = .int
+  arg name = .string, include_docs = .int
+  if name == '' then return 0
+  low = lower(name)
+  if right(low, 4) == '.pyc' then return 0
+  if pos('/__pycache__/', '/' || low || '/') > 0 then return 0
+  if include_docs = 0 then do
+    if left(name, 5) == 'docs/' then return 0
+    if right(low, 3) == '.md' | right(low, 4) == '.tex' | right(low, 4) == '.pdf' then return 0
+  end
+  return 1
+
+compute_src_identity: procedure = .int
+  arg root_dir = .string, include_docs = .int, expose out_digest = .string, expose err_msg = .string
+  out_digest = ''
+  err_msg = ''
+  if rxfs..isdir(root_dir) <> 1 then do
+    err_msg = 'missing source root ' || root_dir
+    return 1
+  end
+  g1 = .string[]
+  g1[1] = '-C'; g1[2] = root_dir; g1[3] = 'ls-files'; g1[4] = '--cached'; g1[5] = '--recurse-submodules'; g1[6] = '-z'
+  out1 = ''; err1 = ''
+  if qa_common..run_tool_capture('git', g1, out1, err1) <> 0 then do
+    err_msg = 'git ls-files --cached failed: ' || strip(err1)
+    return 1
+  end
+  g2 = .string[]
+  g2[1] = '-C'; g2[2] = root_dir; g2[3] = 'ls-files'; g2[4] = '--others'; g2[5] = '--exclude-standard'; g2[6] = '-z'
+  out2 = ''; err2 = ''
+  if qa_common..run_tool_capture('git', g2, out2, err2) <> 0 then do
+    err_msg = 'git ls-files --others failed: ' || strip(err2)
+    return 1
+  end
+  lines1 = .string[]; lines2 = .string[]
+  call qa_common..split_nul out1, lines1
+  call qa_common..split_nul out2, lines2
+  all_names = .string[]
+  i = .int
+  upath = ''
+  do i = 1 to lines1[0]
+    if lines1[i] \== '' then call arrayappend all_names, lines1[i]
+  end
+  do i = 1 to lines2[0]
+    if lines2[i] \== '' then do
+      if is_tracked_src(lines2[i], include_docs) = 1 then do
+        upath = qa_common..join_path(root_dir, lines2[i])
+        if rxfs..pathkind(upath) = 0 then do
+          err_msg = 'unreadable untracked source path: ' || lines2[i]
+          return 1
+        end
+      end
+      call arrayappend all_names, lines2[i]
+    end
+  end
+  call qa_common..sort_strings all_names
+  state = rxhash..sha256init()
+  nul_bin = '00'x as .binary
+  nl_bin = '0a'x as .binary
+  prev_name = ''
+  name = ''
+  fpath = ''
+  fsha = ''
+  do i = 1 to all_names[0]
+    name = all_names[i]
+    if i > 1 & name == prev_name then iterate
+    prev_name = name
+    if is_tracked_src(name, include_docs) <> 1 then iterate
+    fpath = qa_common..join_path(root_dir, name)
+    if rxfs..isfile(fpath) = 1 then do
+      fsha = rxhash..sha256filehex(fpath)
+      state = rxhash..sha256update(state, name as .binary)
+      state = rxhash..sha256update(state, nul_bin)
+      state = rxhash..sha256update(state, fsha as .binary)
+      state = rxhash..sha256update(state, nl_bin)
+    end
+  end
+  out_digest = rxhash..sha256finalhex(state)
+  return 0
+
+is_ignored_cfg_key: procedure = .int
+  arg k = .string
+  if k == 'CREXX_QA_FIXTURE_TREE' | k == 'CREXX_QA_OWNERS' | k == 'DSLSH_SOURCE_DIR' then return 1
+  if k == 'CREXX_BOOTSTRAP_DIR' | k == 'CREXX_QA_HOST_SHA256' then return 1
+  return 0
+
+is_flags_cfg_key: procedure = .int
+  arg k = .string
+  prefixes = .string[]
+  prefixes[1] = 'CMAKE_C_FLAGS'
+  prefixes[2] = 'CMAKE_CXX_FLAGS'
+  prefixes[3] = 'CMAKE_EXE_LINKER_FLAGS'
+  prefixes[4] = 'CMAKE_SHARED_LINKER_FLAGS'
+  prefixes[5] = 'CMAKE_MODULE_LINKER_FLAGS'
+  i = .int
+  p = ''
+  do i = 1 to 5
+    p = prefixes[i]
+    if k == p | left(k, length(p) + 1) == (p || '_') then return 1
+  end
+  return 0
+
+strip_asan_words: procedure = .string
+  arg val = .string
+  wcount = words(val)
+  out = ''
+  i = .int
+  w = ''
+  do i = 1 to wcount
+    w = word(val, i)
+    if w == '-fsanitize=address' | w == '-fno-omit-frame-pointer' then iterate
+    if out == '' then out = w
+    else out = out || ' ' || w
+  end
+  return out
+
+normalize_cfg_val: procedure = .string
+  arg key = .string, raw_val = .string, cfg_bin_dir = .string, build_phys = .string
+  v = raw_val
+  if is_flags_cfg_key(key) = 1 then v = strip_asan_words(v)
+  if cfg_bin_dir \== '' then v = changestr(cfg_bin_dir, v, '<BUILD>')
+  cand_native = qa_common..to_native_path(build_phys)
+  v = changestr(cand_native, v, '<BUILD>')
+  v = changestr(build_phys, v, '<BUILD>')
+  return v
+
+check_vm_donor: procedure = .int
+  arg repo_root = .string, build_arg = .string, expose out_cfg_raw = .string, expose err_msg = .string
+  out_cfg_raw = ''
+  err_msg = ''
+  if rxfs..isdir(build_arg) <> 1 then do
+    err_msg = 'missing VM donor directory ' || build_arg
+    return 1
+  end
+  build_phys = qa_common..physical_dir_path(build_arg)
+  cfg_path = qa_common..join_path(build_phys, 'qa-fixture-config.json')
+  if rxfs..pathkind(cfg_path) <> 1 then do
+    err_msg = 'missing qa-fixture-config.json in ' || build_phys
+    return 1
+  end
+  raw = qa_common..read_text_file(cfg_path)
+  cfg_doc = .rxjson..jsondocument(raw)
+  if cfg_doc.valid() <> 1 then do
+    err_msg = 'invalid qa-fixture-config.json in ' || build_phys
+    return 1
+  end
+  if cfg_doc.get('CREXX_QA_FIXTURE_TREE') \== '' | rxfs..pathkind(qa_common..join_path(build_phys, '.crexx-external-fixtures-used')) <> 0 then do
+    err_msg = 'a fixture donor must use its original producers'
+    return 1
+  end
+  btype = cfg_doc.get('CMAKE_BUILD_TYPE')
+  btype_up = upper(btype)
+  all_flags = cfg_doc.get('CMAKE_C_FLAGS') || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS')
+  if btype_up \== '' then do
+    all_flags = all_flags || ' ' || cfg_doc.get('CMAKE_C_FLAGS_' || btype_up) || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS_' || btype_up)
+  end
+  if pos('-fsanitize=', all_flags) > 0 then do
+    err_msg = 'fixture donor must be an ordinary, uninstrumented build'
+    return 1
+  end
+  r_root = repo_root
+  if r_root == '' then r_root = cfg_doc.get('CMAKE_HOME_DIRECTORY')
+  repo_phys = qa_common..physical_dir_path(r_root)
+  home_phys = qa_common..physical_dir_path(cfg_doc.get('CMAKE_HOME_DIRECTORY'))
+  bin_phys = qa_common..physical_dir_path(cfg_doc.get('CMAKE_BINARY_DIR'))
+  if cfg_doc.get('CMAKE_GENERATOR') \== 'Ninja' | btype \== 'Debug' | ,
+     home_phys \== repo_phys | bin_phys \== build_phys then do
+    err_msg = 'RXVM preparation requires an ordinary Ninja Debug build of this checkout'
+    return 1
+  end
+  out_cfg_raw = raw
+  return 0
+
+is_lower_hex64: procedure = .int
+  arg s = .string
+  if length(s) <> 64 then return 0
+  if verify(s, '0123456789abcdef') <> 0 then return 0
+  return 1
+
+stage_portable_vm: procedure = .int
+  arg repo_root = .string, build_arg = .string, fixtures_dir = .string, output_dir = .string, expose err_msg = .string
+  raw_cfg = ''
+  if check_vm_donor(repo_root, build_arg, raw_cfg, err_msg) <> 0 then return 1
+  manifest = qa_common..join_path(fixtures_dir, 'portable-manifest.json')
+  expected_key = rxhash..sha256filehex(manifest)
+  admitted = qa_common..read_text_file(qa_common..join_path(build_arg, 'CMakeFiles/portable-manifest.sha256'))
+  if is_lower_hex64(expected_key) <> 1 | word(admitted, 1) \== expected_key then do
+    err_msg = 'VM inputs differ from admitted portable manifest'
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(manifest))
+  files = .string[]; file_shas = .string[]
+  call fixture_files files
+  if fixture_hashes(fixtures_dir, files, file_shas, err_msg) <> 0 then return 1
+  node = doc.find('files')
+  i = .int; digest = ''
+  do i = 1 to files[0]
+    if doc.node_string(doc.member(node, files[i]), digest) <> 0 | digest \== file_shas[i] then do
+      err_msg = 'portable VM input mismatch: ' || files[i]
+      return 1
+    end
+  end
+  return seal_vm_inputs(raw_cfg, files, file_shas, fixtures_dir, output_dir, expected_key, err_msg)
+
+seal_vm_inputs: procedure = .int
+  arg raw_cfg = .string, files = .string[], file_shas = .string[], fixtures_dir = .string, ,
+      output_dir = .string, expected_key = .string, expose err_msg = .string
+  cfg_doc = .rxjson..jsondocument(raw_cfg)
+  i = .int
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'staged VM output directory already exists: ' || output_dir
+    return 1
+  end
+  if qa_common..mkdir_p(output_dir) <> 0 then do
+    err_msg = 'cannot create staged VM output directory: ' || output_dir
+    return 1
+  end
+  out_phys = qa_common..physical_dir_path(output_dir)
+
+  dst = ''
+  ff_text = ''
+  do i = 1 to files[0]
+    dst = qa_common..join_path(out_phys, files[i])
+    if qa_common..mkdir_p(qa_common..dir_name(dst)) <> 0 then return 1
+    if rxfs..copy(qa_common..join_path(fixtures_dir, files[i]), dst) <> 0 then do
+      err_msg = 'failed staging VM fixture ' || files[i]
+      return 1
+    end
+    ff_text = ff_text || files[i] || '0a'x
+  end
+
+  if qa_common..write_text_file(qa_common..join_path(out_phys, 'qa-fixture-config.json'), raw_cfg) <> 0 then return 1
+  if qa_common..write_text_file(qa_common..join_path(out_phys, 'qa-fixture-files.txt'), ff_text) <> 0 then return 1
+
+  /* Seal the exact images admitted for the runtime panel. */
+  src_sha = ''
+  if compute_src_identity(cfg_doc.get('CMAKE_HOME_DIRECTORY'), 0, src_sha, err_msg) <> 0 then return 1
+  cfg_bin = cfg_doc.get('CMAKE_BINARY_DIR')
+  cfg_keys = .string[]
+  cfg_cnt = cfg_doc.members('', cfg_keys)
+  kept_keys = .string[]
+  do i = 1 to cfg_cnt
+    if is_ignored_cfg_key(cfg_keys[i]) = 0 then call arrayappend kept_keys, cfg_keys[i]
+  end
+  call qa_common..sort_strings kept_keys
+  cfg_json = '{'
+  norm_v = ''
+  do i = 1 to kept_keys[0]
+    if i > 1 then cfg_json = cfg_json || ','
+    norm_v = normalize_cfg_val(kept_keys[i], cfg_doc.get(kept_keys[i]), cfg_bin, out_phys)
+    cfg_json = cfg_json || qa_plan..json_quote_ecma(kept_keys[i]) || ':' || qa_plan..json_quote_ecma(norm_v)
+  end
+  cfg_json = cfg_json || '}'
+
+  dep_json = '{}'
+  dsl_dir = cfg_doc.get('DSLSH_SOURCE_DIR')
+  dsl_contents = ''; dsl_commit = ''; gout = ''; gerr = ''
+  gargv = .string[]
+  if dsl_dir \== '' then do
+    if compute_src_identity(dsl_dir, 1, dsl_contents, err_msg) <> 0 then return 1
+    gargv[1] = '-C'; gargv[2] = dsl_dir; gargv[3] = 'rev-parse'; gargv[4] = 'HEAD'
+    if qa_common..run_tool_capture('git', gargv, gout, gerr) <> 0 then do
+      err_msg = 'git rev-parse HEAD failed in DSLSH_SOURCE_DIR ' || dsl_dir
+      return 1
+    end
+    dsl_commit = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+    dep_json = '{"DSLSH_SOURCE_DIR":{"contents":' || qa_plan..json_quote_ecma(dsl_contents) || ,
+               ',"commit":' || qa_plan..json_quote_ecma(dsl_commit) || '}}'
+  end
+
+  prods = .string[]
+  prods[1] = 'portable-manifest.json'
+  prods[2] = 'bin/library.rxbin'
+  prods[3] = 'bin/rxcexits.rxbin'
+  if qa_common..copy_file_excl(qa_common..join_path(fixtures_dir, prods[1]), qa_common..join_path(out_phys, prods[1])) <> 0 then return 1
+  prod_shas = .string[]
+  prod_shas[1] = expected_key
+  prod_shas[2] = file_shas[1]
+  prod_shas[3] = file_shas[2]
+
+  nl = '0a'x
+  manifest_body = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "fixture_package": ' || qa_plan..json_quote_ecma(expected_key) || ',' || nl || ,
+    '  "identity": {' || nl || ,
+    '    "source": ' || qa_plan..json_quote_ecma(src_sha) || ',' || nl || ,
+    '    "configuration": ' || cfg_json || ',' || nl || ,
+    '    "dependencies": ' || dep_json || nl || ,
+    '  },' || nl || ,
+    '  "artifacts": ' || format_kv_json(files, file_shas) || ',' || nl || ,
+    '  "host": ' || qa_plan..json_quote_ecma(cfg_doc.get('CREXX_QA_HOST_SHA256')) || ',' || nl || ,
+    '  "producers": ' || format_kv_json(prods, prod_shas) || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(out_phys, 'qa-fixtures.json'), manifest_body) <> 0 then do
+    err_msg = 'failed writing staged qa-fixtures.json'
+    return 1
+  end
+  say 'Using verified VM inputs ' || expected_key
+  return 0
+
+lookup_cache_key: procedure = .string
+  arg cache_lines = .string[], key_name = .string
+  prefix = key_name || ':'
+  plen = length(prefix)
+  i = .int
+  ln = ''
+  eq_p = 0
+  do i = 1 to cache_lines[0]
+    ln = cache_lines[i]
+    if left(ln, plen) == prefix then do
+      eq_p = pos('=', ln, plen + 1)
+      if eq_p > 0 then return substr(ln, eq_p + 1)
+    end
+  end
+  return ''
+
+cfg_or_cache_val: procedure = .string
+  arg cfg_doc = .rxjson..jsondocument, cache_lines = .string[], key_name = .string
+  mnode = cfg_doc.member(cfg_doc.root(), key_name)
+  v = ''
+  if mnode > 0 & cfg_doc.node_string(mnode, v) = 0 then return v
+  return lookup_cache_key(cache_lines, key_name)
+
+configure_vm_tree: procedure = .int
+  arg repo_root = .string, build_arg = .string, output_dir = .string, bootstrap_dir = .string, ,
+      is_counts = .int, fixtures_dir = .string, expose err_msg = .string
+  err_msg = ''
+  raw_cfg = ''
+  if check_vm_donor(repo_root, build_arg, raw_cfg, err_msg) <> 0 then return 1
+  cfg_doc = .rxjson..jsondocument(raw_cfg)
+  build_phys = qa_common..physical_dir_path(build_arg)
+  cache_path = qa_common..join_path(build_phys, 'CMakeCache.txt')
+  cache_lines = .string[]
+  if rxfs..pathkind(cache_path) = 1 then do
+    call qa_common..split_lines qa_common..read_text_file(cache_path), cache_lines
+  end
+
+  cargs = .string[]
+  call arrayappend cargs, '-S'
+  call arrayappend cargs, cfg_doc.get('CMAKE_HOME_DIRECTORY')
+  call arrayappend cargs, '-B'
+  call arrayappend cargs, output_dir
+  call arrayappend cargs, '-G'
+  call arrayappend cargs, 'Ninja'
+
+  keys = .string[]
+  call arrayappend keys, 'CMAKE_C_COMPILER'
+  call arrayappend keys, 'CMAKE_CXX_COMPILER'
+  call arrayappend keys, 'CMAKE_BUILD_TYPE'
+  call arrayappend keys, 'CREXX_QA_IMPORT'
+  call arrayappend keys, 'CMAKE_OSX_ARCHITECTURES'
+  call arrayappend keys, 'CMAKE_OSX_DEPLOYMENT_TARGET'
+  call arrayappend keys, 'CMAKE_OSX_SYSROOT'
+  call arrayappend keys, 'CREXX_QA_CTEST_JOBS'
+  call arrayappend keys, 'CREXX_BUILD_COMMIT'
+  call arrayappend keys, 'CREXX_BUILD_TIMESTAMP'
+  call arrayappend keys, 'CREXX_BUILD_CHANNEL'
+  call arrayappend keys, 'CREXX_BUILD_RESEARCH_COMPILERS'
+  call arrayappend keys, 'CREXX_FORGE_DEBUG_TOOLS'
+  call arrayappend keys, 'CREXX_VM_HANDLER_PANEL'
+  call arrayappend keys, 'CREXX_LEVEL_G_BUILD_JOBS'
+  call arrayappend keys, 'CREXX_LEVEL_L_LEXER_WORKERS'
+  call arrayappend keys, 'ENABLE_LLAMA'
+  call arrayappend keys, 'ENABLE_PARSER_MODE'
+  call arrayappend keys, 'ENABLE_GTK'
+  call arrayappend keys, 'ENABLE_ODBC'
+  call arrayappend keys, 'CREXX_QA_PROVIDER_BYTECODE'
+  if is_counts = 0 then do
+    call arrayappend keys, 'LLVM_DIR'
+    call arrayappend keys, 'zstd_LIBRARY'
+    call arrayappend keys, 'zstd_INCLUDE_DIR'
+  end
+
+  i = .int
+  k = ''
+  v = ''
+  do i = 1 to keys[0]
+    k = keys[i]
+    v = cfg_or_cache_val(cfg_doc, cache_lines, k)
+    if v \== '' & (length(v) < 9 | right(v, 9) \== '-NOTFOUND') then do
+      call arrayappend cargs, '-D' || k || '=' || v
+    end
+  end
+
+  dsl_src = cfg_doc.get('DSLSH_SOURCE_DIR')
+  if dsl_src \== '' then call arrayappend cargs, '-DDSLSH_LOCAL_DIR=' || dsl_src
+
+  fkeys = .string[]
+  fkeys[1] = 'CMAKE_C_FLAGS'
+  fkeys[2] = 'CMAKE_CXX_FLAGS'
+  fkeys[3] = 'CMAKE_EXE_LINKER_FLAGS'
+  fkeys[4] = 'CMAKE_MODULE_LINKER_FLAGS'
+  fkeys[5] = 'CMAKE_SHARED_LINKER_FLAGS'
+  fval = ''
+  do i = 1 to 5
+    k = fkeys[i]
+    fval = cfg_doc.get(k) || ' -fsanitize=address'
+    if right(k, 12) \== 'LINKER_FLAGS' then fval = fval || ' -fno-omit-frame-pointer'
+    call arrayappend cargs, '-D' || k || '=' || strip(fval)
+  end
+
+  call arrayappend cargs, '-DCREXX_BOOTSTRAP_DIR=' || bootstrap_dir
+  call arrayappend cargs, '-DCREXX_QA_RXVM_ONLY=ON'
+  if getenv('CREXX_PORTABLE_ROOT') \== '' then call arrayappend cargs, '-DCREXX_QA_PROVIDER_BYTECODE=' || getenv('CREXX_PORTABLE_ROOT')
+  if is_counts = 1 then do
+    call arrayappend cargs, '-DCREXX_ENABLE_JIT=OFF'
+    call arrayappend cargs, '-DCREXX_VM_PROFILING=ON'
+  end
+  else do
+    call arrayappend cargs, '-DCREXX_ENABLE_JIT=ON'
+    if fixtures_dir \== '' then call arrayappend cargs, '-DCREXX_QA_FIXTURE_TREE=' || fixtures_dir
+    else call arrayappend cargs, '-DCREXX_QA_FIXTURE_TREE=' || build_phys
+  end
+
+  ign_path = strip(getenv('CREXX_CMAKE_IGNORE_PATH'))
+  if ign_path \== '' then call arrayappend cargs, '-DCMAKE_IGNORE_PATH=' || ign_path
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  rc = qa_common..run_tool_inherit(cmake_bin, cargs)
+  if rc <> 0 then do
+    err_msg = 'cmake configure-vm failed (' || rc || ')'
+    return 1
+  end
+  return 0
+
+get_config_key: procedure = .int
+  arg build_arg = .string, key_name = .string, expose out_val = .string, expose err_msg = .string
+  out_val = ''
+  err_msg = ''
+  if key_name == '' then do
+    err_msg = 'missing configuration key name'
+    return 1
+  end
+  cfg_path = qa_common..join_path(build_arg, 'qa-fixture-config.json')
+  if rxfs..pathkind(cfg_path) <> 1 then do
+    err_msg = 'missing qa-fixture-config.json in ' || build_arg
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  if doc.valid() <> 1 then do
+    err_msg = 'invalid qa-fixture-config.json in ' || build_arg
+    return 1
+  end
+  mnode = doc.member(doc.root(), key_name)
+  if mnode > 0 then do
+    ignored = doc.node_string(mnode, out_val)
+  end
+  return 0
+
+clean_rxvm_root: procedure = .int
+  arg root_arg = .string, expose err_msg = .string
+  err_msg = ''
+  if rxfs..pathkind(root_arg) <> 2 then do
+    err_msg = 'unexpected RXVM root directory ' || root_arg
+    return 1
+  end
+  root_phys = qa_common..physical_dir_path(root_arg)
+  if qa_common..norm_path(rxfs..abspath(root_arg)) \== root_phys & rxfs..pathkind(root_arg) = -1 then do
+    err_msg = 'unexpected symlinked RXVM root directory ' || root_arg
+    return 1
+  end
+  names = .string[]
+  names[1] = 'counts'
+  names[2] = 'runtime'
+  names[3] = 'host'
+  names[4] = 'vm-inputs'
+  i = .int
+  name = ''
+  tree = ''
+  pk = 0
+  do i = 1 to 4
+    name = names[i]
+    tree = qa_common..join_path(root_phys, name)
+    pk = rxfs..pathkind(tree)
+    if (name == 'host' | name == 'vm-inputs') & pk = 0 then iterate
+    if pk <> 2 | qa_common..physical_dir_path(tree) \== tree then do
+      err_msg = 'unexpected RXVM build directory ' || tree
+      return 1
+    end
+    if qa_common..remove_tree_verified(root_phys, tree) <> 0 then do
+      err_msg = 'failed removing RXVM build directory ' || tree
+      return 1
+    end
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'qa_fixtures: expected <check-vm-donor|stage-portable-vm|configure-vm|get-config|clean-rxvm-root> [options]'
+    return 1
+  end
+  cmd = argv[1]
+  build_dir = ''
+  output_dir = ''
+  fixtures_dir = ''
+  bootstrap_dir = ''
+  mode_str = ''
+  repo_root = ''
+  cfg_key = ''
+  rxvm_root = ''
+  i = 2
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if (a == '--build' | a == '--build-dir') & i < argv[0] then do
+      build_dir = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--output' & i < argv[0] then do
+      output_dir = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--fixtures' & i < argv[0] then do
+      fixtures_dir = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--bootstrap' & i < argv[0] then do
+      bootstrap_dir = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--mode' & i < argv[0] then do
+      mode_str = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--repo' & i < argv[0] then do
+      repo_root = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--key' & i < argv[0] then do
+      cfg_key = argv[i + 1]; i = i + 2; iterate
+    end
+    if a == '--root' & i < argv[0] then do
+      rxvm_root = argv[i + 1]; i = i + 2; iterate
+    end
+    call qa_common..write_stderr 'qa_fixtures: unexpected argument ' || a
+    return 1
+  end
+
+  err_msg = ''
+  raw_cfg = ''
+  cfg_val = ''
+  if cmd == 'stage-portable-vm' then do
+    if stage_portable_vm(repo_root, build_dir, fixtures_dir, output_dir, err_msg) <> 0 then do
+      call qa_common..write_stderr 'qa_fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'check-vm-donor' then do
+    if build_dir == '' then do
+      call qa_common..write_stderr 'qa_fixtures: check-vm-donor requires --build-dir'
+      return 1
+    end
+    if check_vm_donor(repo_root, build_dir, raw_cfg, err_msg) <> 0 then do
+      call qa_common..write_stderr 'qa_fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'configure-vm' then do
+    if build_dir == '' | output_dir == '' | bootstrap_dir == '' | (mode_str \== 'counts' & mode_str \== 'runtime') then do
+      call qa_common..write_stderr 'qa_fixtures: configure-vm requires --build-dir, --output, --bootstrap, --mode <counts|runtime>'
+      return 1
+    end
+    if configure_vm_tree(repo_root, build_dir, output_dir, bootstrap_dir, (mode_str == 'counts'), fixtures_dir, err_msg) <> 0 then do
+      call qa_common..write_stderr 'qa_fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'get-config' then do
+    if build_dir == '' | cfg_key == '' then do
+      call qa_common..write_stderr 'qa_fixtures: get-config requires --build-dir and --key'
+      return 1
+    end
+    if get_config_key(build_dir, cfg_key, cfg_val, err_msg) <> 0 then do
+      call qa_common..write_stderr 'qa_fixtures: ' || err_msg
+      return 1
+    end
+    say cfg_val
+    return 0
+  end
+  if cmd == 'clean-rxvm-root' then do
+    if rxvm_root == '' then do
+      call qa_common..write_stderr 'qa_fixtures: clean-rxvm-root requires --root'
+      return 1
+    end
+    if clean_rxvm_root(rxvm_root, err_msg) <> 0 then do
+      call qa_common..write_stderr 'qa_fixtures: ' || err_msg
+      return 1
+    end
+    return 0
+  end
+  call qa_common..write_stderr 'qa_fixtures: unknown command ' || cmd
+  return 1

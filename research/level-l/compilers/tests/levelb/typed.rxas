@@ -1,0 +1,19 @@
+/* Off-mode component transfers of independent typed scalar locals. */
+.globals=0
+main() .locals=8
+   load r0,1
+   load r1,"two"
+   load r2,3.0
+   load r3,4d
+   icopy r4,r0
+   scopy r5,r1
+   fcopy r6,r2
+   dcopy r7,r3
+   itos r4
+   say r4
+   say r5
+   ftos r6
+   say r6
+   dtos r7
+   say r7
+   ret 0

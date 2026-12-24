@@ -1,0 +1,32 @@
+/* cREXX License (MIT). Atomic Level L output publication. */
+options levelb
+namespace llfileoutput expose publish publish_in
+import rxfnsb
+import llir
+import llpublish
+
+/** Stream the existing Level L chunks to one owned staging file, then publish
+ * the complete output. Identical output retains the destination's timestamp. */
+publish: procedure = .string
+  arg output = .llir..output, destination = .string
+  return publish_in(output,destination,'')
+
+/** Publish using an ordered semicolon-separated directory list for bare names.
+ * @return An empty string on success or the output diagnostic on failure.
+ */
+publish_in: procedure = .string
+  arg output = .llir..output, destination = .string, locations = .string
+  if output.error() <> '' then return output.error()
+  stage = llpublish..open_stage(destination,'wb',locations)
+  message = stage.error()
+  do
+    do i = 1 to output.chunks() while message == ''
+      message = stage.write(output.chunk(i))
+    end
+  on signal as problem
+    message = problem.name() || ': ' || problem.message()
+  end
+  closed = stage.finish(message == '')
+  if message == '' then message = closed
+  if message <> '' then return 'LL_COMPILER_OUTPUT: ' || message
+  return ''

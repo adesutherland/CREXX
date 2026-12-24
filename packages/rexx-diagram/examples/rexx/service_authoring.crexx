@@ -1,0 +1,57 @@
+/**
+ * Render a text diagram using Rexx shape providers and a named palette.
+ * @docType example
+ */
+options levelb
+namespace service_authoring
+import diagram
+import diagram_shapes
+import diagram_text
+import service_shapes
+import rxfnsb
+
+/** @param source diagram file @param shapes registered shape providers
+ *  @param palette appearance declared by the input @param named select the named edge inputs
+ *  @param output stem for SVG and JSON @return zero on success */
+render: procedure = .int
+  arg source = .string, shapes = .diagram_shapes..shape_registry, palette = .string, named = .int, output = .string
+  message = .string
+  document = diagram_text..read_diagram(source, shapes, palette, named, message)
+  if message \= "" then do
+    say message
+    return 1
+  end
+  result = document.last_result()
+  call document.close()
+  if result.status() \= 0 then do
+    say result.diagnostic().message()
+    return 1
+  end
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  if writebinary(output || ".svg", svg) \= binlength(svg) then return 1
+  if writebinary(output || ".json", geometry) \= binlength(geometry) then return 1
+  return 0
+
+/** @param args output directory, optional input file and palette @return process status */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] < 1 | args[0] > 3 then do
+    say "Usage: service_authoring OUTPUT_DIRECTORY [DIAGRAM_FILE [PALETTE]]"
+    return 2
+  end
+  output = args[1]
+  shapes = .diagram_shapes..shape_registry()
+  if shapes.add(.diagram_shapes..rectangle(112.0, 48.0) as .diagram_shapes..shape) \= 0 then return 1
+  if shapes.add(.service_shapes..cylinder(112.0, 48.0) as .diagram_shapes..shape) \= 0 then return 1
+  if args[0] > 1 then do
+    palette = "daylight"
+    if args[0] = 3 then palette = args[3]
+    return render(args[2], shapes, palette, 1, output || "/diagram")
+  end
+  source = output || "/service.diagram"
+  if render(source, shapes, "daylight", 0, output || "/service-shared") \= 0 then return 1
+  if render(source, shapes, "daylight", 1, output || "/service-daylight") \= 0 then return 1
+  if render(source, shapes, "midnight", 1, output || "/service-midnight") \= 0 then return 1
+  say "RXDIAGRAM_AUTHORING_OK"
+  return 0

@@ -1,0 +1,18 @@
+diagram 2 strategy
+// Fictional hypotheses. See the matching ID prefixes in strategy.model.
+template outside-in
+title label="What could explain problems with referrals?"
+item status slot=observation label="Patients phone for updates"
+item status slot=hypothesis label="They may not know the referral arrived"
+item status slot=test label="Ask what callers wanted to confirm"
+item status slot=action label="Show progress online"
+
+item missing slot=observation label="Staff request missing details"
+item missing slot=hypothesis label="Clinics may be unsure which fields to fill in"
+item missing slot=test label="Ask referrers which fields they think are required"
+item missing slot=action label="Flag gaps before referrers send the form"
+
+item contact slot=observation label="Staff offer slots by phone"
+item contact slot=hypothesis label="Missed calls may delay booking"
+item contact slot=test label="Compare booking times after missed and answered calls"
+item contact slot=action label="Test online booking at one specialist clinic"

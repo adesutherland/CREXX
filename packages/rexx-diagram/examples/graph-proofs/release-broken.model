@@ -1,0 +1,3 @@
+model 2 document-release-broken
+use "release.model"
+next-step skip-review from=expedited-entry to=release label="Publish directly"

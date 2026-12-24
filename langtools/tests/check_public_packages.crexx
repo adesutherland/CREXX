@@ -1,0 +1,1440 @@
+/* cREXX License (MIT).
+ * Public package selection and the maintained RXAS guide's static consumer.
+ *
+ * Use prepared products only. Exact import roots, an empty PATH and a copied VM
+ * keep the independent core client and generated target outside compiler/SDK
+ * runtime directories. The guide remains the single owner of its producer source.
+ */
+options levelb
+import rxfnsb
+import rxfs
+
+clear_strings: procedure = .void
+  arg expose arr = .string[]
+  assembler setattrs arr,0
+  return
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string; entries = .string[]; child = .string
+  count = .int; i = .int; kind = .int; ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  if count < 0 then return -1
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+create_scratch_dir: procedure = .string
+  arg fallback_root = .string, expose err = .string
+  base = .string; env_key = .string; pid_text = .string; candidate = .string
+  pid_lines = .string[]; pid_err = .string[]
+  stamp = .int; attempt = .int
+
+  base = ''
+  env_key = 'TMPDIR'; assembler getenv base,env_key
+  if base == '' then do; env_key = 'TEMP'; assembler getenv base,env_key; end
+  if base == '' then do; env_key = 'TMP'; assembler getenv base,env_key; end
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = fallback_root
+  end
+  base = normalize_slashes(rxfs..abspath(base))
+
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+
+  stamp = 0
+  assembler mtime stamp
+  if stamp < 0 then stamp = -stamp
+
+  do attempt = 0 to 127
+    candidate = base || '/crexx-public-packages-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create temporary directory under ' || base
+  return ''
+
+write_text_file: procedure = .void
+  arg path = .string, text = .string, expose err = .string
+  raw = .binary; wrote = .int
+  raw = text as .binary
+  do
+    wrote = writebinary(path, raw)
+  on signal
+    err = 'cannot write ' || path
+    return
+  end
+  if wrote <> <blen>(raw) then err = 'incomplete write to ' || path
+  return
+
+read_text_file: procedure = .string
+  arg path = .string, expose err = .string
+  raw = .binary
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return ''
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read ' || path
+    return ''
+  end
+  return changestr('0d0a'x, raw as .string, '0a'x)
+
+copy_checked: procedure = .void
+  arg src = .string, dst = .string, expose err = .string
+  ignored = .int
+  if rxfs..isfile(src) = 0 then do
+    err = 'missing source file for copy: ' || src
+    return
+  end
+  if rxfs..isfile(dst) <> 0 then ignored = rxfs..delete(dst)
+  if rxfs..copy(src, dst) <> 0 then err = 'copy failed: ' || src || ' -> ' || dst
+  return
+
+array_contains: procedure = .int
+  arg items = .string[], needle = .string
+  i = .int
+  do i = 1 to items[0]
+    if items[i] == needle then return 1
+  end
+  return 0
+
+sort_strings: procedure = .void
+  arg expose items = .string[]
+  i = .int; j = .int; key = .string
+  do i = 2 to items[0]
+    key = items[i]
+    j = i - 1
+    do while j >= 1
+      if items[j] <= key then leave
+      items[j + 1] = items[j]
+      j = j - 1
+    end
+    items[j + 1] = key
+  end
+  return
+
+sorted_rxbins: procedure = .void
+  arg dir = .string, expose out_paths = .string[], expose err = .string
+  entries = .string[]; names = .string[]; count = .int; i = .int; entry = .string
+  call clear_strings out_paths
+  count = rxfs..listdir(dir, entries)
+  if count < 0 then do
+    err = 'cannot list directory ' || dir
+    return
+  end
+  do i = 1 to entries[0]
+    entry = entries[i]
+    if length(entry) > 6 & right(entry, 6) == '.rxbin' then call arrayappend names, entry
+  end
+  call sort_strings names
+  do i = 1 to names[0]
+    call arrayappend out_paths, (dir || '/' || names[i])
+  end
+  return
+
+assert_exact_dir_set: procedure = .void
+  arg dir = .string, expected = .string[], label = .string, expose err = .string
+  actual = .string[]; count = .int; i = .int
+  count = rxfs..listdir(dir, actual)
+  if count < 0 then do
+    err = label || ': cannot list ' || dir
+    return
+  end
+  if actual[0] <> expected[0] then do
+    err = label || ': entry count ' || actual[0] || ' <> expected ' || expected[0]
+    return
+  end
+  do i = 1 to expected[0]
+    if array_contains(actual, expected[i]) = 0 then do
+      err = label || ': missing expected entry ' || expected[i]
+      return
+    end
+  end
+  do i = 1 to actual[0]
+    if array_contains(expected, actual[i]) = 0 then do
+      err = label || ': unexpected entry ' || actual[i]
+      return
+    end
+  end
+  return
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string; i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+run_checked: procedure = .string
+  arg argv = .string[], cwd_dir = .string, expose commands = .int, expose err = .string
+  out_text = .string; err_text = .string; cd_out = .string; cd_err = .string
+  cmd_rc = .int
+  commands = commands + 1
+  cd_out = ''; cd_err = ''
+  address crexx 'cd :cwd_dir' output cd_out error cd_err
+  if rc <> 0 then do
+    err = 'cd failed for ' || cwd_dir || ': ' || cd_err
+    return ''
+  end
+  out_text = ''; err_text = ''
+  address crexx 'run :argv[]' output out_text error err_text
+  cmd_rc = rc
+  out_text = changestr('0d0a'x, out_text, '0a'x)
+  err_text = changestr('0d0a'x, err_text, '0a'x)
+  if cmd_rc <> 0 | err_text \== '' then do
+    err = 'command failed (rc=' || cmd_rc || ') ' || format_argv(argv) || '0a'x || out_text || err_text
+    return ''
+  end
+  return out_text
+
+run_refusal: procedure = .string
+  arg argv = .string[], cwd_dir = .string, expose commands = .int, expose err = .string
+  out_text = .string; err_text = .string; cd_out = .string; cd_err = .string
+  cmd_rc = .int
+  commands = commands + 1
+  cd_out = ''; cd_err = ''
+  address crexx 'cd :cwd_dir' output cd_out error cd_err
+  if rc <> 0 then do
+    err = 'cd failed for ' || cwd_dir || ': ' || cd_err
+    return ''
+  end
+  out_text = ''; err_text = ''
+  address crexx 'run :argv[]' output out_text error err_text
+  cmd_rc = rc
+  if cmd_rc = 0 then do
+    err = 'missing package admitted: ' || format_argv(argv)
+    return ''
+  end
+  return changestr('0d0a'x, out_text || err_text, '0a'x)
+
+stage_imports: procedure = .string
+  arg work = .string, name = .string, tools = .string, images = .string[], expose err = .string
+  root = .string; expected = .string[]; i = .int; fname = .string
+  root = work || '/' || name
+  if rxfs..mkdir(root) <> 0 then do
+    err = 'cannot create import root ' || root
+    return ''
+  end
+  do i = 1 to images[0]
+    fname = images[i] || '.rxbin'
+    call copy_checked tools || '/' || fname, root || '/' || fname, err
+    if err \== '' then return ''
+    call arrayappend expected, fname
+  end
+  call assert_exact_dir_set root, expected, 'exact public image root', err
+  if err \== '' then return ''
+  return root
+
+compile_source: procedure = .string
+  arg work = .string, tools = .string, suffix = .string, name = .string, source_text = .string, root = .string, expose commands = .int, expose err = .string
+  dir = .string; src_path = .string; out_stem = .string; out_text = .string
+  argv = .string[]
+  dir = work || '/' || name
+  if rxfs..mkdir(dir) <> 0 then do
+    err = 'cannot create source directory ' || dir
+    return ''
+  end
+  src_path = dir || '/' || name || '.crexx'
+  call write_text_file src_path, source_text, err
+  if err \== '' then return ''
+  out_stem = dir || '/' || name
+  call arrayappend argv, (tools || '/rxc' || suffix)
+  call arrayappend argv, '-x'
+  call arrayappend argv, '--no-exe-import'
+  call arrayappend argv, '-i'
+  call arrayappend argv, root
+  call arrayappend argv, '-o'
+  call arrayappend argv, out_stem
+  call arrayappend argv, src_path
+  out_text = run_checked(argv, work, commands, err)
+  if err \== '' then return ''
+  if out_text \== '' then do
+    err = 'warning-free public compilation violated for ' || name || ': ' || out_text
+    return ''
+  end
+  return out_stem
+
+assemble_link: procedure = .string
+  arg work = .string, tools = .string, suffix = .string, out_stem = .string, images = .string[], expose commands = .int, expose err = .string
+  argv = .string[]; linked_stem = .string; ignored = .string; i = .int
+  call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, out_stem
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return ''
+
+  linked_stem = out_stem || '-linked'
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxlink' || suffix)
+  call arrayappend argv, '-s'
+  call arrayappend argv, '-o'
+  call arrayappend argv, linked_stem
+  call arrayappend argv, (out_stem || '.rxbin')
+  do i = 1 to images[0]
+    call arrayappend argv, images[i]
+  end
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return ''
+  return linked_stem || '.rxbin'
+
+count_occurrences: procedure = .int
+  arg haystack = .string, needle = .string
+  count = .int; at = .int; found = .int; step = .int
+  count = 0; at = 1; step = length(needle)
+  if step = 0 then return 0
+  do forever
+    found = pos(needle, haystack, at)
+    if found = 0 then leave
+    count = count + 1
+    at = found + step
+  end
+  return count
+
+is_reg_token: procedure = .int
+  arg tok = .string
+  n = .int; i = .int; ch = .string
+  n = length(tok)
+  if n < 2 | left(tok, 1) \== 'r' then return 0
+  do i = 2 to n
+    ch = substr(tok, i, 1)
+    if ch < '0' | ch > '9' then return 0
+  end
+  return 1
+
+first_space_token: procedure = .string
+  arg line = .string
+  sp = .int
+  sp = pos(' ', line)
+  if sp = 0 then return line
+  return left(line, sp - 1)
+
+inspect_target: procedure = .void
+  arg text = .string, expose err = .string
+  lines = .string[]; nl = .string; total = .int; pos_at = .int; next_nl = .int
+  raw_line = .string; trimmed = .string; ops = .string; i = .int
+  reg1 = .string; copied = .string; base_idx = .int; step = .int; ins = .string
+  nl = '0a'x
+  total = length(text); pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, text, pos_at)
+    if next_nl = 0 then do
+      raw_line = substr(text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      raw_line = substr(text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    trimmed = strip(raw_line)
+    if trimmed \== '' then call arrayappend lines, trimmed
+  end
+  if lines[0] <> 11 | lines[1] \== 'main() .locals=4' then do
+    err = 'four-cell public target mismatch: ' || text
+    return
+  end
+  ops = ''
+  do i = 2 to 11
+    if ops == '' then ops = first_space_token(lines[i])
+    else ops = ops || ' ' || first_space_token(lines[i])
+  end
+  if ops \== 'load icopy itos say null load icopy itos say ret' then do
+    err = 'real scalar conversion/output and one reuse reset mismatch: ' || ops
+    return
+  end
+  if length(lines[2]) < 8 | left(lines[2], 5) \== 'load ' | right(lines[2], 2) \== ',1' then do
+    err = 'unexpected first load: ' || lines[2]
+    return
+  end
+  reg1 = substr(lines[2], 6, length(lines[2]) - 7)
+  if is_reg_token(reg1) = 0 | lines[7] \== ('load ' || reg1 || ',3') then do
+    err = 'disjoint scalar temporaries must share one cell: ' || lines[2] || ' / ' || lines[7]
+    return
+  end
+  if lines[6] \== ('null ' || reg1) then do
+    err = 'reused cell is not reset: ' || lines[6]
+    return
+  end
+  do step = 1 to 2
+    if step = 1 then base_idx = 2
+    else base_idx = 7
+    ins = lines[base_idx + 1]
+    if length(ins) <= (7 + length(reg1)) | left(ins, 6) \== 'icopy ' | right(ins, 1 + length(reg1)) \== (',' || reg1) then do
+      err = 'real scalar copy mismatch: ' || ins
+      return
+    end
+    copied = substr(ins, 7, length(ins) - 7 - length(reg1))
+    if is_reg_token(copied) = 0 then do
+      err = 'invalid copied register: ' || ins
+      return
+    end
+    if lines[base_idx + 2] \== ('itos ' || copied) | lines[base_idx + 3] \== ('say ' || copied) then do
+      err = 'conversion and output must use their owned result: ' || lines[base_idx + 2] || ' / ' || lines[base_idx + 3]
+      return
+    end
+  end
+  if lines[11] \== 'ret 0' then do
+    err = 'normal target completion mismatch: ' || lines[11]
+    return
+  end
+  return
+
+extract_guide_source: procedure = .string
+  arg guide_path = .string, expose err = .string
+  text = .string; header = .string; rest = .string; section = .string
+  nl = .string; line = .string; code = .string
+  p_sec = .int; p_next = .int; total = .int; pos_at = .int; next_nl = .int
+  in_block = .int; block_count = .int
+
+  nl = '0a'x
+  text = read_text_file(guide_path, err)
+  if err \== '' then return ''
+  header = '## Construct one function' || nl
+  p_sec = pos(header, text)
+  if p_sec = 0 then do
+    err = 'maintained complete producer section missing in ' || guide_path
+    return ''
+  end
+  rest = substr(text, p_sec + length(header))
+  p_next = pos(nl || '## ', rest)
+  if p_next > 0 then section = left(rest, p_next - 1)
+  else section = rest
+
+  total = length(section); pos_at = 1
+  in_block = 0; block_count = 0; code = ''
+  do while pos_at <= total
+    next_nl = pos(nl, section, pos_at)
+    if next_nl = 0 then do
+      line = substr(section, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(section, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    if in_block = 0 then do
+      if line == '```rexx' then do
+        in_block = 1
+        block_count = block_count + 1
+      end
+    end
+    else do
+      if strip(line, 'T') == '```' then in_block = 0
+      else code = code || line || nl
+    end
+  end
+  if in_block <> 0 | block_count <> 1 | code == '' then do
+    err = 'expected one complete maintained producer in ' || guide_path
+    return ''
+  end
+  return code
+
+extract_indented_ops: procedure = .string
+  arg rxas_text = .string
+  nl = .string; line = .string; op = .string; res = .string
+  total = .int; pos_at = .int; next_nl = .int
+  nl = '0a'x; res = ''
+  total = length(rxas_text); pos_at = 1
+  do while pos_at <= total
+    next_nl = pos(nl, rxas_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(rxas_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(rxas_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    if left(line, 3) == '   ' then do
+      op = word(strip(line), 1)
+      if op \== '' then do
+        if res == '' then res = op
+        else res = res || ' ' || op
+      end
+    end
+  end
+  return res
+
+join_lines_lf: procedure = .string
+  arg lines = .string[]
+  res = .string; nl = .string; i = .int
+  nl = '0a'x; res = ''
+  do i = 1 to lines[0]
+    res = res || lines[i] || nl
+  end
+  return res
+
+build_core_source: procedure = .string
+  arg extra_module = .string, probe_expr = .string
+  s = .string[]
+  call arrayappend s, "options levelb"
+  call arrayappend s, "import llir"
+  if extra_module \== '' then call arrayappend s, ("import " || extra_module)
+  call arrayappend s, ""
+  call arrayappend s, "main: procedure = .int"
+  call arrayappend s, "  schema = .llir..schema()"
+  call arrayappend s, "  contract = schema.finish()"
+  call arrayappend s, "  builder = .llir..builder(contract)"
+  call arrayappend s, "  at = builder.synthetic('independent public core consumer')"
+  call arrayappend s, "  fn = builder.function('main',contract.voidtype())"
+  call arrayappend s, "  entry = fn.block('entry')"
+  call arrayappend s, "  call entry.returnvoid(at)"
+  call arrayappend s, "  graph = builder.finish()"
+  call arrayappend s, "  if graph.error() <> '' then return 1"
+  call arrayappend s, "  say 'CORE|' || graph.functions() || '|' || graph.blocks() || '|' || graph.operations()"
+  if probe_expr \== '' then call arrayappend s, ("  probe = " || probe_expr)
+  call arrayappend s, "  return 0"
+  return join_lines_lf(s)
+
+build_recode_source: procedure = .string
+  s = .string[]
+  call arrayappend s, "options levelb"
+  call arrayappend s, "import rxfnsb"
+  call arrayappend s, "import llrxbin"
+  call arrayappend s, "import llrxlink"
+  call arrayappend s, ""
+  call arrayappend s, "main: procedure = .int"
+  call arrayappend s, "  img = .llrxbin..image()"
+  call arrayappend s, "  linker = .llrxlink..job()"
+  call arrayappend s, "  raw = .binary"
+  call arrayappend s, "  if \linker.input('public-target',readbinary('public-target.rxbin')) then do"
+  call arrayappend s, "    say linker.error()"
+  call arrayappend s, "    return 1"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if \linker.link() then do"
+  call arrayappend s, "    say linker.error()"
+  call arrayappend s, "    return 1"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if \img.decode(linker.image()) then do"
+  call arrayappend s, "    say img.error()"
+  call arrayappend s, "    return 1"
+  call arrayappend s, "  end"
+  call arrayappend s, "  raw = img.encode(0)"
+  call arrayappend s, "  if <blen>(raw) = 0 then do; say img.error(); return 1; end"
+  call arrayappend s, "  if writebinary('public-target-recoded.rxbin',raw) <> <blen>(raw) then return 1"
+  call arrayappend s, "  return 0"
+  return join_lines_lf(s)
+
+build_inline_client_source: procedure = .string
+  s = .string[]
+  call arrayappend s, "options levelb"
+  call arrayappend s, "import llir"
+  call arrayappend s, "import llirservices"
+  call arrayappend s, "import llirinline"
+  call arrayappend s, "import llireffects"
+  call arrayappend s, "import llirexecute"
+  call arrayappend s, ""
+  call arrayappend s, "pubhandler: class implements .llirexecute..handler"
+  call arrayappend s, "  _last_x = .int"
+  call arrayappend s, "  *: factory"
+  call arrayappend s, "    _last_x = -1"
+  call arrayappend s, "    return"
+  call arrayappend s, "  execute: method = .llirexecute..outcome"
+  call arrayappend s, "    arg input = .llirexecute..request"
+  call arrayappend s, "    name = input.operation().name()"
+  call arrayappend s, "    codec = .llir..intcodec()"
+  call arrayappend s, "    out = .llirexecute..outcome('normal')"
+  call arrayappend s, "    if name == 'pub.observe' then do"
+  call arrayappend s, "      bits = input.at(1).bits()"
+  call arrayappend s, "      _last_x = <at..i64>(0) bits"
+  call arrayappend s, "      call out.add(.llirexecute..value('pub.integer', codec.parse(_last_x as .string)))"
+  call arrayappend s, "      return out"
+  call arrayappend s, "    end"
+  call arrayappend s, "    b1 = input.at(1).bits(); b2 = input.at(2).bits()"
+  call arrayappend s, "    x = <at..i64>(0) b1; y = <at..i64>(0) b2"
+  call arrayappend s, "    v = .int"
+  call arrayappend s, "    if name == 'pub.add' then v = x + y"
+  call arrayappend s, "    else v = x * y"
+  call arrayappend s, "    call out.add(.llirexecute..value('pub.integer', codec.parse(v as .string)))"
+  call arrayappend s, "    return out"
+  call arrayappend s, "  cleanup: method = .void"
+  call arrayappend s, "    arg reason = .string"
+  call arrayappend s, "    return"
+  call arrayappend s, "  last_x: method = .int"
+  call arrayappend s, "    return _last_x"
+  call arrayappend s, ""
+  call arrayappend s, "make_schema: procedure = .llir..contract"
+  call arrayappend s, "  schema = .llir..schema(); family = schema.family('pub', 1)"
+  call arrayappend s, "  integer = family.type('integer', .llir..intcodec() as .object)"
+  call arrayappend s, "  op = family.operation('add')"
+  call arrayappend s, "  call op.input('left', integer); call op.input('right', integer); call op.output('value', integer)"
+  call arrayappend s, "  call op.state('none'); call op.failure('none'); call op.termination('returns')"
+  call arrayappend s, "  op = family.operation('mul')"
+  call arrayappend s, "  call op.input('left', integer); call op.input('right', integer); call op.output('value', integer)"
+  call arrayappend s, "  call op.state('none'); call op.failure('none'); call op.termination('returns')"
+  call arrayappend s, "  op = family.operation('step')"
+  call arrayappend s, "  call op.input('left', integer); call op.input('right', integer); call op.output('value', integer)"
+  call arrayappend s, "  call op.state('call'); call op.failure('none'); call op.termination('returns')"
+  call arrayappend s, "  op = family.operation('observe')"
+  call arrayappend s, "  call op.input('value', integer); call op.output('value', integer)"
+  call arrayappend s, "  call op.state('obs'); call op.failure('none'); call op.termination('returns')"
+  call arrayappend s, "  return schema.finish()"
+  call arrayappend s, ""
+  call arrayappend s, "make_module: procedure = .llir..module"
+  call arrayappend s, "  arg contract = .llir..contract, hand = .int"
+  call arrayappend s, "  res = .llir..valuehandle; v1 = .llir..valuehandle; v2 = .llir..valuehandle"
+  call arrayappend s, "  h_ten = .llir..valuehandle; h_two = .llir..valuehandle"
+  call arrayappend s, "  h_ra = .llir..valuehandle; h_rb = .llir..valuehandle; cur = .llir..valuehandle"
+  call arrayappend s, "  op = .llir..opdraft; called = .llir..opview"
+  call arrayappend s, "  draft = .llir..builder(contract); at = draft.synthetic('public inline consumer')"
+  call arrayappend s, "  integer = contract.type('pub.integer')"
+  call arrayappend s, "  add_op = contract.operation('pub.add'); mul_op = contract.operation('pub.mul')"
+  call arrayappend s, "  fn_main = draft.function('main', integer); entry_main = fn_main.block('entry')"
+  call arrayappend s, "  s_x = fn_main.slot('x', integer)"
+  call arrayappend s, "  three = entry_main.constant(integer, '3', at); call entry_main.store(s_x, three, at)"
+  call arrayappend s, "  if hand then do"
+  call arrayappend s, "    v1 = entry_main.load(s_x, at); h_ten = entry_main.constant(integer, '10', at)"
+  call arrayappend s, "    v1 = entry_main.binary(add_op, v1, h_ten, at); call entry_main.store(s_x, v1, at)"
+  call arrayappend s, "    v2 = entry_main.load(s_x, at); h_two = entry_main.constant(integer, '2', at)"
+  call arrayappend s, "    v2 = entry_main.binary(mul_op, v2, h_two, at); call entry_main.store(s_x, v2, at)"
+  call arrayappend s, "    h_ra = entry_main.load(s_x, at); h_rb = entry_main.load(s_x, at)"
+  call arrayappend s, "    res = entry_main.binary(add_op, h_ra, h_rb, at)"
+  call arrayappend s, "  end"
+  call arrayappend s, "  else do"
+  call arrayappend s, "    cur = entry_main.load(s_x, at)"
+  call arrayappend s, "    op = entry_main.operation(contract.operation('pub.step'), at)"
+  call arrayappend s, "    call op.input('left', cur); call op.input('right', cur)"
+  call arrayappend s, "    called = op.finish(); res = called.result()"
+  call arrayappend s, "  end"
+  call arrayappend s, "  fx = entry_main.load(s_x, at)"
+  call arrayappend s, "  obs = entry_main.operation(contract.operation('pub.observe'), at)"
+  call arrayappend s, "  call obs.input('value', fx); ignored = obs.finish()"
+  call arrayappend s, "  call entry_main.returnvalue(res, at)"
+  call arrayappend s, ""
+  call arrayappend s, "  fn_step = draft.function('step', integer)"
+  call arrayappend s, "  f1 = fn_step.argument(integer); f2 = fn_step.argument(integer)"
+  call arrayappend s, "  entry_step = fn_step.block('entry')"
+  call arrayappend s, "  slot_a = fn_step.slot('a', integer); slot_b = fn_step.slot('b', integer)"
+  call arrayappend s, "  in1 = entry_step.readarg(1, at); call entry_step.store(slot_a, in1, at)"
+  call arrayappend s, "  in2 = entry_step.readarg(2, at); call entry_step.store(slot_b, in2, at)"
+  call arrayappend s, "  va = entry_step.load(slot_a, at); c_ten = entry_step.constant(integer, '10', at)"
+  call arrayappend s, "  va = entry_step.binary(add_op, va, c_ten, at); call entry_step.store(slot_a, va, at)"
+  call arrayappend s, "  vb = entry_step.load(slot_b, at); c_two = entry_step.constant(integer, '2', at)"
+  call arrayappend s, "  vb = entry_step.binary(mul_op, vb, c_two, at); call entry_step.store(slot_b, vb, at)"
+  call arrayappend s, "  ra = entry_step.load(slot_a, at); rb = entry_step.load(slot_b, at)"
+  call arrayappend s, "  sum = entry_step.binary(add_op, ra, rb, at); call entry_step.returnvalue(sum, at)"
+  call arrayappend s, "  return draft.finish()"
+  call arrayappend s, ""
+  call arrayappend s, "run_graph: procedure = .string"
+  call arrayappend s, "  arg contract = .llir..contract, graph_ref = reference .llir..module"
+  call arrayappend s, "  reg = .llirexecute..registry(contract)"
+  call arrayappend s, "  call reg.type('core.boolean', .llirexecute..encodedtype(.llir..boolcodec()) as .object)"
+  call arrayappend s, "  call reg.type('pub.integer', .llirexecute..encodedtype(.llir..intcodec()) as .object)"
+  call arrayappend s, "  call reg.handler('host', .pubhandler() as .object)"
+  call arrayappend s, "  s2 = .llireffects..summary(2, 1)"
+  call arrayappend s, "  call s2.operand(1, 'value'); call s2.operand(2, 'value')"
+  call arrayappend s, "  call s2.result(1, 'normal'); call s2.control('none', 'none', 'none')"
+  call arrayappend s, "  ok = s2.seal()"
+  call arrayappend s, "  call reg.operation('pub.add', 'host', s2, 8)"
+  call arrayappend s, "  call reg.operation('pub.mul', 'host', s2, 8)"
+  call arrayappend s, "  sc = .llireffects..summary(2, 1)"
+  call arrayappend s, "  call sc.operand(1, 'value'); call sc.operand(2, 'value')"
+  call arrayappend s, "  call sc.result(1, 'normal'); call sc.control('none', 'none', 'none'); call sc.write('call')"
+  call arrayappend s, "  ok = sc.seal()"
+  call arrayappend s, "  call reg.call('pub.step', 2, sc)"
+  call arrayappend s, "  so = .llireffects..summary(1, 1)"
+  call arrayappend s, "  call so.operand(1, 'value'); call so.result(1, 'normal')"
+  call arrayappend s, "  call so.control('none', 'none', 'none'); call so.write('obs')"
+  call arrayappend s, "  ok = so.seal()"
+  call arrayappend s, "  call reg.operation('pub.observe', 'host', so, 8)"
+  call arrayappend s, "  ok = reg.seal()"
+  call arrayappend s, "  plan = .llirexecute..plan(graph_ref, reg)"
+  call arrayappend s, "  if plan.valid() = 0 then return 'ERR:' || plan.message()"
+  call arrayappend s, "  sess = .llirexecute..session(plan)"
+  call arrayappend s, "  args = .object[]; pres = .int[]"
+  call arrayappend s, "  ignored = sess.start(1, args, pres); ans = sess.run()"
+  call arrayappend s, "  if ans.status() \== 'done' | ans.size() <> 1 then return 'ERR:' || ans.status()"
+  call arrayappend s, "  bits = ans.at(1).bits()"
+  call arrayappend s, "  rv = <at..i64>(0) bits"
+  call arrayappend s, "  h = sess.service('host') as .pubhandler"
+  call arrayappend s, "  return (rv as .string) || '|' || (h.last_x() as .string)"
+  call arrayappend s, ""
+  call arrayappend s, "main: procedure = .int"
+  call arrayappend s, "  i = .int; site_op = .int; change = .llirservices..change"
+  call arrayappend s, "  contract = make_schema()"
+  call arrayappend s, "  if contract.error() \== '' then return 1"
+  call arrayappend s, "  graph = make_module(contract, 0)"
+  call arrayappend s, "  hand = make_module(contract, 1)"
+  call arrayappend s, "  if graph.error() \== '' | hand.error() \== '' then return 2"
+  call arrayappend s, "  store = dereference graph.storage()"
+  call arrayappend s, "  site_op = 0"
+  call arrayappend s, "  do i = 1 to store.count(3)"
+  call arrayappend s, "    if graph.operation(i).name() == 'pub.step' then site_op = i"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if site_op = 0 then return 3"
+  call arrayappend s, "  formalInputs = .int[]; callerSlots = .int[]; calleeSlots = .int[]"
+  call arrayappend s, "  formalInputs[1] = 1; formalInputs[2] = 2"
+  call arrayappend s, "  callerSlots[1] = 1; callerSlots[2] = 1"
+  call arrayappend s, "  calleeSlots[1] = 2; calleeSlots[2] = 3"
+  call arrayappend s, "  edit = .llirinline..request(reference graph)"
+  call arrayappend s, "  reason = edit.select(site_op, 2, formalInputs, callerSlots, calleeSlots)"
+  call arrayappend s, "  change = edit.change()"
+  call arrayappend s, "  if reason \== '' | change.status() \== 'changed' then return 4"
+  call arrayappend s, "  expanded = change.result()"
+  call arrayappend s, "  hand_out = run_graph(contract, reference hand)"
+  call arrayappend s, "  exp_out = run_graph(contract, reference expanded)"
+  call arrayappend s, "  if hand_out \== '52|26' | exp_out \== '52|26' then return 5"
+  call arrayappend s, "  say 'PUBLIC_INLINE|' || exp_out"
+  call arrayappend s, "  return 0"
+  return join_lines_lf(s)
+
+build_rxi1_main_rxas: procedure = .string
+  s = .string[]
+  call arrayappend s, ".globals=0"
+  call arrayappend s, ""
+  call arrayappend s, "main() .locals=4"
+  call arrayappend s, "   numsci 18,1,1"
+  call arrayappend s, "   load r1,12"
+  call arrayappend s, "   load r2,6"
+  call arrayappend s, "   call2 r3,mathlib.triple_plus(),r1,r2"
+  call arrayappend s, "   itos r3"
+  call arrayappend s, "   say r3"
+  call arrayappend s, "   ret 0"
+  call arrayappend s, ""
+  return join_lines_lf(s)
+
+build_rxi1_caller_rxas: procedure = .string
+  return build_rxi1_main_rxas() || 'mathlib.triple_plus() .expose=mathlib.triple_plus' || '0a'x
+
+build_rxi1_callee_rxas: procedure = .string
+  s = .string[]
+  call arrayappend s, "mathlib.triple_plus() .locals=1 .expose=mathlib.triple_plus"
+  call arrayappend s, "   numsci 18,1,1"
+  call arrayappend s, "   imult r0,a1,3"
+  call arrayappend s, "   iadd r0,r0,a2"
+  call arrayappend s, "   ret r0"
+  call arrayappend s, '   .meta "legacy"=".inline" "I6;historical"'
+  call arrayappend s, '   .meta "short"=".inline" 0x52584931'
+  return build_rxi1_main_rxas() || join_lines_lf(s)
+
+build_rxi1_helper_only_rxas: procedure = .string
+  s = .string[]
+  call arrayappend s, ".globals=0"
+  call arrayappend s, ""
+  call arrayappend s, "mathlib.triple_plus() .locals=1 .expose=mathlib.triple_plus"
+  call arrayappend s, "   numsci 18,1,1"
+  call arrayappend s, "   imult r0,a1,3"
+  call arrayappend s, "   iadd r0,r0,a2"
+  call arrayappend s, "   ret r0"
+  return join_lines_lf(s)
+
+build_rxi1_driver_source: procedure = .string
+  s = .string[]
+  call arrayappend s, "options levelb"
+  call arrayappend s, "import rxfnsb"
+  call arrayappend s, "import llrxi1capsule"
+  call arrayappend s, "import llrxi1splice"
+  call arrayappend s, ""
+  call arrayappend s, "main: procedure = .int"
+  call arrayappend s, "  arg argv = .string[]"
+  call arrayappend s, "  if argv[0] < 3 then return 2"
+  call arrayappend s, "  input = readbinary(argv[2])"
+  call arrayappend s, "  if argv[1] == 'seal' then do"
+  call arrayappend s, "    producer = .llrxi1capsule..service()"
+  call arrayappend s, "    analysis = producer.analyze_rxbin(input)"
+  call arrayappend s, "    if analysis.error() \== '' then return 3"
+  call arrayappend s, "    i = .int; protected_main = .int"
+  call arrayappend s, "    do i = 1 to analysis.proc_count()"
+  call arrayappend s, "      item = analysis.proc(i)"
+  call arrayappend s, "      if item.name() == 'main' then protected_main = (item.eligible() = 0 & item.reject_code() = 7)"
+  call arrayappend s, "    end"
+  call arrayappend s, "    if \protected_main then do; say 'expected REJECT_REFLIFE_UNWIND for main'; return 3; end"
+  call arrayappend s, "    sealed = producer.seal_rxbin(input)"
+  call arrayappend s, "    if producer.seal_error() \== '' | <blen>(sealed) = 0 then do"
+  call arrayappend s, "      say producer.seal_error()"
+  call arrayappend s, "      return 3"
+  call arrayappend s, "    end"
+  call arrayappend s, "    call writebinary(argv[3],sealed)"
+  call arrayappend s, "    return 0"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if argv[1] \== 'splice' | argv[0] <> 5 then return 2"
+  call arrayappend s, "  consumer = .llrxi1splice..service()"
+  call arrayappend s, "  registered = consumer.register_sealed_rxbin(input)"
+  call arrayappend s, "  if consumer.last_error() \== '' | registered <> (argv[5] as .int) then do"
+  call arrayappend s, "    say 'registered' registered consumer.last_error()"
+  call arrayappend s, "    return 4"
+  call arrayappend s, "  end"
+  call arrayappend s, "  sres = consumer.splice_rxbin(readbinary(argv[3]))"
+  call arrayappend s, "  if sres.error() \== '' | sres.total_accepted_sites() <> 1 then do"
+  call arrayappend s, "    say 'splice' sres.total_accepted_sites() sres.error()"
+  call arrayappend s, "    return 5"
+  call arrayappend s, "  end"
+  call arrayappend s, "  call writebinary(argv[4],sres.rxas_text() as .binary)"
+  call arrayappend s, "  return 0"
+  return join_lines_lf(s)
+
+build_assemble_client_source: procedure = .string
+  s = .string[]
+  call arrayappend s, "options levelb"
+  call arrayappend s, "import rxfnsb"
+  call arrayappend s, "import llir"
+  call arrayappend s, "import lllimits"
+  call arrayappend s, "import llrxasassemble"
+  call arrayappend s, "import llrxi1splice"
+  call arrayappend s, "import llrxlink"
+  call arrayappend s, ""
+  call arrayappend s, "collect_bytes: procedure = .binary"
+  call arrayappend s, "  arg out = .llir..output"
+  call arrayappend s, "  raw = .binary; part = .binary; i = .int"
+  call arrayappend s, "  do i = 1 to out.chunks()"
+  call arrayappend s, "    part = out.chunk(i)"
+  call arrayappend s, "    if <blen>(part) > 0 then assembler bappend raw,part"
+  call arrayappend s, "  end"
+  call arrayappend s, "  return raw"
+  call arrayappend s, ""
+  call arrayappend s, "main: procedure = .int"
+  call arrayappend s, "  arg argv = .string[]"
+  call arrayappend s, "  svc = .llrxasassemble..service()"
+  call arrayappend s, "  limits = .lllimits..policy()"
+  call arrayappend s, "  sp = .llrxi1splice..service()"
+  call arrayappend s, "  linker = .llrxlink..job()"
+  call arrayappend s, "  h_src = .binary; c_src = .binary"
+  call arrayappend s, "  h_bin = .binary; c_bin = .binary; linked = .binary"
+  call arrayappend s, "  h_res = .llrxasassemble..result; c_res = .llrxasassemble..result"
+  call arrayappend s, "  if argv[0] <> 3 then return 2"
+  call arrayappend s, "  h_src = readbinary(argv[1])"
+  call arrayappend s, "  c_src = readbinary(argv[2])"
+  call arrayappend s, "  h_res = svc.assemble(h_src, 'helper.rxas', 'llrxas:helper.rxas', 1000000, 67108864, limits, 1)"
+  call arrayappend s, "  if h_res.status() \== 'ok' then do"
+  call arrayappend s, "    say 'helper assemble:' h_res.status() h_res.diagnostic()"
+  call arrayappend s, "    return 3"
+  call arrayappend s, "  end"
+  call arrayappend s, "  h_bin = collect_bytes(h_res.output())"
+  call arrayappend s, "  if sp.register_sealed_rxbin(h_bin) <> 1 | sp.last_error() \== '' then do"
+  call arrayappend s, "    say 'expected 1 sealed RXI1 capsule:' sp.last_error()"
+  call arrayappend s, "    return 4"
+  call arrayappend s, "  end"
+  call arrayappend s, "  c_res = svc.assemble(c_src, 'caller.rxas', 'llrxas:caller.rxas', 1000000, 67108864, limits, 1)"
+  call arrayappend s, "  if c_res.status() \== 'ok' then do"
+  call arrayappend s, "    say 'caller assemble:' c_res.status() c_res.diagnostic()"
+  call arrayappend s, "    return 5"
+  call arrayappend s, "  end"
+  call arrayappend s, "  c_bin = collect_bytes(c_res.output())"
+  call arrayappend s, "  if \linker.input('caller', c_bin) then do"
+  call arrayappend s, "    say linker.error()"
+  call arrayappend s, "    return 6"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if \linker.input('helper', h_bin) then do"
+  call arrayappend s, "    say linker.error()"
+  call arrayappend s, "    return 7"
+  call arrayappend s, "  end"
+  call arrayappend s, "  if \linker.link() then do"
+  call arrayappend s, "    say linker.error()"
+  call arrayappend s, "    return 8"
+  call arrayappend s, "  end"
+  call arrayappend s, "  linked = linker.image()"
+  call arrayappend s, "  if <blen>(linked) = 0 then return 9"
+  call arrayappend s, "  if writebinary(argv[3], linked) <> <blen>(linked) then return 10"
+  call arrayappend s, "  return 0"
+  return join_lines_lf(s)
+
+check_post_4f_spliced_rxas: procedure = .void
+  arg spliced_text = .string, label = .string, expose err = .string
+  ops = .string; nl = .string
+  nl = '0a'x
+  ops = extract_indented_ops(spliced_text)
+  if pos('call', ops) > 0 | pos('imult', ops) > 0 then do
+    err = 'expected spliced and constant-folded main() without call/imult for ' || label || ':' || nl || spliced_text
+    return
+  end
+  if ops == 'numsci load load iadd itos say ret' | ,
+     ops == 'numsci load load iadd copy itos say ret' | ,
+     ops == 'numsci load load iadd icopy itos say ret' then do
+    if pos(',36', spliced_text) = 0 | pos(',6', spliced_text) = 0 then do
+      err = 'expected folded constants 36 and 6 in spliced RXAS for ' || label || ':' || nl || spliced_text
+      return
+    end
+  end
+  else if ops == 'numsci load itos say ret' | ,
+          ops == 'numsci load copy itos say ret' | ,
+          ops == 'numsci load icopy itos say ret' then do
+    if pos(',42', spliced_text) = 0 then do
+      err = 'expected folded constant 42 in spliced RXAS for ' || label || ':' || nl || spliced_text
+      return
+    end
+  end
+  else do
+    err = 'unexpected post-splice opcode shape (' || ops || ') for ' || label || ':' || nl || spliced_text
+    return
+  end
+  return
+
+run_rxi1_fixture: procedure = .void
+  arg work = .string, runtime = .string, vm = .string, tools = .string, suffix = .string, driver_image = .string, expose commands = .int, expose err = .string
+  root = .string; driver = .string; callee_stem = .string; caller_stem = .string
+  raw_callee = .string; raw_caller = .string; sealed_callee = .string; sealed_caller = .string
+  linked = .string; emitted = .string; actual = .string; spliced_stem = .string
+  spliced_text = .string; spliced_linked = .string; cur_image = .string; cur_label = .string
+  argv = .string[]; empty_imgs = .string[]; raw_bytes = .binary
+  nl = .string; case_idx = .int; exp_mods = .int; exp_caps = .int; ignored = .string
+
+  nl = '0a'x
+  root = runtime || '/rxi1-fixture'
+  if rxfs..mkdir(root) <> 0 then do
+    err = 'cannot create rxi1 fixture directory ' || root
+    return
+  end
+  driver = root || '/driver.rxbin'
+  call copy_checked driver_image, driver, err
+  if err \== '' then return
+
+  callee_stem = root || '/callee'
+  /* Both mains pass local actuals to a nested call, so DUTY-REFLIFE
+   * retains their frames. Each module contributes a private leaf seal
+   * and the callee also contributes the exported math procedure. */
+  call write_text_file callee_stem || '.rxas', build_rxi1_callee_rxas() || nl || 'callee_leaf() .locals=1' || nl || '   ret 17' || nl, err
+  if err \== '' then return
+  /* The isolated SDK client owns sealing. Keep both authored bodies
+   * and the caller unoptimised until the explicit seal and splice steps. */
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
+  call arrayappend argv, callee_stem
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  raw_callee = callee_stem || '.rxbin'
+  sealed_callee = root || '/callee-sealed.rxbin'
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, driver
+  call arrayappend argv, '-a'
+  call arrayappend argv, 'seal'
+  call arrayappend argv, raw_callee
+  call arrayappend argv, sealed_callee
+  ignored = run_checked(argv, root, commands, err)
+  if err \== '' then return
+
+  caller_stem = root || '/caller'
+  call write_text_file caller_stem || '.rxas', build_rxi1_caller_rxas() || nl || 'caller_leaf() .locals=1' || nl || '   ret 23' || nl, err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
+  call arrayappend argv, caller_stem
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  raw_caller = caller_stem || '.rxbin'
+  sealed_caller = root || '/caller-sealed.rxbin'
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, driver
+  call arrayappend argv, '-a'
+  call arrayappend argv, 'seal'
+  call arrayappend argv, raw_caller
+  call arrayappend argv, sealed_caller
+  ignored = run_checked(argv, root, commands, err)
+  if err \== '' then return
+
+  /* Keep the independent splice target limited to the original call. */
+  caller_stem = root || '/splice-input'
+  call write_text_file caller_stem || '.rxas', build_rxi1_caller_rxas(), err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxas' || suffix)
+  call arrayappend argv, '-n'
+  call arrayappend argv, caller_stem
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  raw_caller = caller_stem || '.rxbin'
+
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxdas' || suffix)
+  call arrayappend argv, sealed_callee
+  emitted = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  if count_occurrences(emitted, '.meta "legacy"=".inline" "I6;historical"') <> 1 | ,
+     count_occurrences(emitted, '.meta "short"=".inline" 0x52584931') <> 1 then do
+    err = 'existing inline metadata not preserved once in sealed callee'
+    return
+  end
+
+  /* Native linking must retain the capsules from both input modules. */
+  linked = root || '/combined.rxbin'
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxlink' || suffix)
+  call arrayappend argv, '-i'
+  call arrayappend argv, '-o'
+  call arrayappend argv, linked
+  call arrayappend argv, sealed_caller
+  call arrayappend argv, sealed_callee
+  ignored = run_checked(argv, work, commands, err)
+  if err \== '' then return
+
+  do case_idx = 1 to 2
+    if case_idx = 1 then do
+      cur_image = sealed_callee
+      cur_label = 'sealed-callee'
+      exp_mods = 1
+      exp_caps = 2
+    end
+    else do
+      cur_image = linked
+      cur_label = 'combined'
+      exp_mods = 2
+      exp_caps = 3
+    end
+
+    do
+      raw_bytes = readbinary(cur_image)
+    on signal
+      err = 'cannot read image ' || cur_image
+      return
+    end
+    if <blen>(raw_bytes) < 32 | (<at..u32>(28) raw_bytes) <> exp_mods then do
+      err = 'unexpected module count in ' || cur_label
+      return
+    end
+
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, cur_image
+    actual = run_checked(argv, root, commands, err)
+    if err \== '' then return
+    if actual \== ('42' || nl) then do
+      err = 'native sealed program output mismatch for ' || cur_label || ': ' || actual
+      return
+    end
+
+    spliced_stem = root || '/spliced'
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, driver
+    call arrayappend argv, '-a'
+    call arrayappend argv, 'splice'
+    call arrayappend argv, cur_image
+    call arrayappend argv, raw_caller
+    call arrayappend argv, (spliced_stem || '.rxas')
+    call arrayappend argv, (exp_caps as .string)
+    ignored = run_checked(argv, root, commands, err)
+    if err \== '' then return
+
+    spliced_text = read_text_file(spliced_stem || '.rxas', err)
+    if err \== '' then return
+    call check_post_4f_spliced_rxas spliced_text, cur_label, err
+    if err \== '' then return
+
+    spliced_linked = assemble_link(work, tools, suffix, spliced_stem, empty_imgs, commands, err)
+    if err \== '' then return
+    call clear_strings argv
+    call arrayappend argv, vm
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, spliced_linked
+    actual = run_checked(argv, root, commands, err)
+    if err \== '' then return
+    if actual \== ('42' || nl) then do
+      err = 'native spliced caller output mismatch for ' || cur_label || ': ' || actual
+      return
+    end
+  end
+  return
+
+run_assemble_service_fixture: procedure = .void
+  arg work = .string, runtime = .string, vm = .string, tools = .string, suffix = .string, client_image = .string, expose commands = .int, expose err = .string
+  root = .string; client = .string; helper_path = .string; caller_path = .string
+  linked_out = .string; actual = .string; disasm = .string; ignored = .string; nl = .string
+  argv = .string[]
+
+  nl = '0a'x
+  root = runtime || '/assemble-fixture'
+  if rxfs..mkdir(root) <> 0 then do
+    err = 'cannot create assemble fixture directory ' || root
+    return
+  end
+  client = root || '/assemble-client.rxbin'
+  call copy_checked client_image, client, err
+  if err \== '' then return
+
+  helper_path = root || '/helper.rxas'
+  caller_path = root || '/caller.rxas'
+  linked_out = root || '/assembled-linked.rxbin'
+  call write_text_file helper_path, build_rxi1_helper_only_rxas(), err
+  if err \== '' then return
+  call write_text_file caller_path, build_rxi1_caller_rxas(), err
+  if err \== '' then return
+
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, client
+  call arrayappend argv, '-a'
+  call arrayappend argv, helper_path
+  call arrayappend argv, caller_path
+  call arrayappend argv, linked_out
+  ignored = run_checked(argv, root, commands, err)
+  if err \== '' then return
+
+  call clear_strings argv
+  call arrayappend argv, (tools || '/rxdas' || suffix)
+  call arrayappend argv, linked_out
+  disasm = run_checked(argv, work, commands, err)
+  if err \== '' then return
+  if pos('call2 ', disasm) > 0 then do
+    err = 'expected llrxlink to splice RXI1 helper sealed by llrxasassemble at level 1:' || nl || disasm
+    return
+  end
+
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, linked_out
+  actual = run_checked(argv, root, commands, err)
+  if err \== '' then return
+  if actual \== ('42' || nl) then do
+    err = 'assembled-linked execution mismatch: ' || actual
+    return
+  end
+  return
+
+run_suite: procedure = .void
+  arg work = .string, build = .string, guide_path = .string, expose commands = .int, expose err = .string
+  tools = .string; suffix = .string; vm_name = .string; vm = .string
+  empty_dir = .string; runtime = .string; nl = .string
+  ign_out = .string; ign_err = .string; entry = .string
+  core_root = .string; rxas_root = .string; inline_root = .string; assemble_root = .string
+  out_stem = .string; image = .string; isolated = .string; actual = .string
+  produced = .string; target_stem = .string; recoded = .string
+  driver_image = .string; asm_client_image = .string
+  miss_mod = .string; miss_ctor = .string; miss_dir = .string; miss_src = .string; miss_path = .string; diag = .string
+  tool_entries = .string[]; expected_runtime = .string[]
+  imgs = .string[]; rxbins = .string[]; argv = .string[]; empty_imgs = .string[]
+  miss_modules = .string[]; miss_ctors = .string[]
+  i = .int; count = .int; ignored_rc = .int
+
+  nl = '0a'x
+  tools = build || '/bin'
+  suffix = ''
+  if rxfs..windows() then suffix = '.exe'
+
+  empty_dir = work || '/empty PATH'
+  runtime = work || '/VM only'
+  if rxfs..mkdir(empty_dir) <> 0 | rxfs..mkdir(runtime) <> 0 then do
+    err = 'cannot create isolated PATH / VM directories'
+    return
+  end
+
+  vm_name = 'rxbvm' || suffix
+  vm = runtime || '/' || vm_name
+  call copy_checked tools || '/' || vm_name, vm, err
+  if err \== '' then return
+  call arrayappend expected_runtime, vm_name
+
+  count = rxfs..listdir(tools, tool_entries)
+  if count < 0 then do
+    err = 'cannot list tools directory ' || tools
+    return
+  end
+  do i = 1 to tool_entries[0]
+    entry = tool_entries[i]
+    if length(entry) > 4 & lower(right(entry, 4)) == '.dll' then do
+      call copy_checked tools || '/' || entry, runtime || '/' || entry, err
+      if err \== '' then return
+      call arrayappend expected_runtime, entry
+    end
+  end
+
+  ign_out = ''; ign_err = ''
+  address crexx 'setenv PATH :empty_dir' output ign_out error ign_err
+  if rc <> 0 then do
+    err = 'setenv PATH failed: ' || ign_err
+    return
+  end
+  ign_out = ''; ign_err = ''
+  address crexx 'unsetenv CREXX_PROVIDER_PATH CREXX_TRACE CREXX_TRACE_TO' output ign_out error ign_err
+  if rc <> 0 then do
+    err = 'unsetenv failed: ' || ign_err
+    return
+  end
+
+  ign_out = ''; ign_err = ''
+  address crexx 'which rxc' output ign_out error ign_err
+  if rc = 0 then do
+    err = 'rxc unexpectedly resolved on empty PATH: ' || ign_out
+    return
+  end
+  ign_out = ''; ign_err = ''
+  address crexx 'which rxc-c' output ign_out error ign_err
+  if rc = 0 then do
+    err = 'rxc-c unexpectedly resolved on empty PATH: ' || ign_out
+    return
+  end
+
+  /* 1. Independent core-only ('library', 'rxfnsl') consumer. */
+  call clear_strings imgs
+  call arrayappend imgs, 'library'
+  call arrayappend imgs, 'rxfnsl'
+  core_root = stage_imports(work, 'core imports', tools, imgs, err)
+  if err \== '' then return
+  out_stem = compile_source(work, tools, suffix, 'core-client', build_core_source('', ''), core_root, commands, err)
+  if err \== '' then return
+  call sorted_rxbins core_root, rxbins, err
+  if err \== '' then return
+  image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  isolated = runtime || '/core-client.rxbin'
+  call copy_checked image, isolated, err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, isolated
+  actual = run_checked(argv, runtime, commands, err)
+  ignored_rc = rxfs..delete(isolated)
+  if err \== '' then return
+  if actual \== ('CORE|1|1|1' || nl) then do
+    err = 'independent core-only graph output mismatch: ' || actual
+    return
+  end
+
+  /* 2. Each source uses a real public class; core root refuses optional packages. */
+  call arrayappend miss_modules, 'llirgraph'
+  call arrayappend miss_ctors, '.llirgraph..index(reference graph)'
+  call arrayappend miss_modules, 'llrxas'
+  call arrayappend miss_ctors, '.llrxas..program(1,1)'
+  call arrayappend miss_modules, 'llrxlink'
+  call arrayappend miss_ctors, '.llrxlink..job()'
+  call arrayappend miss_modules, 'llirexecute'
+  call arrayappend miss_ctors, '.llirexecute..registry(contract)'
+  call arrayappend miss_modules, 'llrxasassemble'
+  call arrayappend miss_ctors, '.llrxasassemble..service()'
+
+  do i = 1 to miss_modules[0]
+    miss_mod = miss_modules[i]
+    miss_ctor = miss_ctors[i]
+    miss_dir = work || '/missing-' || miss_mod
+    if rxfs..mkdir(miss_dir) <> 0 then do
+      err = 'cannot create ' || miss_dir
+      return
+    end
+    miss_src = build_core_source(miss_mod, miss_ctor)
+    miss_path = miss_dir || '/missing.crexx'
+    call write_text_file miss_path, miss_src, err
+    if err \== '' then return
+    call clear_strings argv
+    call arrayappend argv, (tools || '/rxc' || suffix)
+    call arrayappend argv, '-x'
+    call arrayappend argv, '--no-exe-import'
+    call arrayappend argv, '-i'
+    call arrayappend argv, core_root
+    call arrayappend argv, '-o'
+    call arrayappend argv, (miss_dir || '/missing')
+    call arrayappend argv, miss_path
+    diag = run_refusal(argv, work, commands, err)
+    if err \== '' then return
+    if pos('#CLASS_NOT_FOUND', diag) = 0 | pos(miss_mod, diag) = 0 then do
+      err = 'missing public package lacks #CLASS_NOT_FOUND for ' || miss_mod || ': ' || diag
+      return
+    end
+  end
+
+  /* 3. Guide-derived RXAS producer, static target execution, and RECODE round-trip. */
+  call clear_strings imgs
+  call arrayappend imgs, 'library'
+  call arrayappend imgs, 'rxfnsl-rxas'
+  rxas_root = stage_imports(work, 'RXAS imports', tools, imgs, err)
+  if err \== '' then return
+  out_stem = compile_source(work, tools, suffix, 'guide-producer', extract_guide_source(guide_path, err), rxas_root, commands, err)
+  if err \== '' then return
+  call sorted_rxbins rxas_root, rxbins, err
+  if err \== '' then return
+  image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  isolated = runtime || '/guide-producer.rxbin'
+  call copy_checked image, isolated, err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, isolated
+  produced = run_checked(argv, runtime, commands, err)
+  ignored_rc = rxfs..delete(isolated)
+  if err \== '' then return
+  call inspect_target produced, err
+  if err \== '' then return
+
+  target_stem = runtime || '/public-target'
+  call write_text_file target_stem || '.rxas', produced, err
+  if err \== '' then return
+  image = assemble_link(work, tools, suffix, target_stem, empty_imgs, commands, err)
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, image
+  actual = run_checked(argv, runtime, commands, err)
+  if err \== '' then return
+  if actual \== ('1' || nl || '3' || nl) then do
+    err = 'hand-derived static result mismatch: ' || actual
+    return
+  end
+  call arrayappend expected_runtime, 'public-target.rxas'
+  call arrayappend expected_runtime, 'public-target.rxbin'
+  call arrayappend expected_runtime, 'public-target-linked.rxbin'
+  call assert_exact_dir_set runtime, expected_runtime, 'exact compiler/SDK-free target root', err
+  if err \== '' then return
+
+  out_stem = compile_source(work, tools, suffix, 'recode-client', build_recode_source(), rxas_root, commands, err)
+  if err \== '' then return
+  image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  isolated = runtime || '/recode-client.rxbin'
+  call copy_checked image, isolated, err
+  if err \== '' then return
+  recoded = runtime || '/public-target-recoded.rxbin'
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, isolated
+  actual = run_checked(argv, runtime, commands, err)
+  ignored_rc = rxfs..delete(isolated)
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, recoded
+  actual = run_checked(argv, runtime, commands, err)
+  ignored_rc = rxfs..delete(recoded)
+  if err \== '' then return
+  if actual \== ('1' || nl || '3' || nl) then do
+    err = 'RXBIN 008 consumer round trip mismatch: ' || actual
+    return
+  end
+
+  /* 4. Representative rxfnsl-analysis + rxfnsl-execute llirinline consumer. */
+  call clear_strings imgs
+  call arrayappend imgs, 'library'
+  call arrayappend imgs, 'rxfnsl'
+  call arrayappend imgs, 'rxfnsl-analysis'
+  call arrayappend imgs, 'rxfnsl-execute'
+  inline_root = stage_imports(work, 'inline imports', tools, imgs, err)
+  if err \== '' then return
+  out_stem = compile_source(work, tools, suffix, 'inline-client', build_inline_client_source(), inline_root, commands, err)
+  if err \== '' then return
+  call sorted_rxbins inline_root, rxbins, err
+  if err \== '' then return
+  image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  isolated = runtime || '/inline-client.rxbin'
+  call copy_checked image, isolated, err
+  if err \== '' then return
+  call clear_strings argv
+  call arrayappend argv, vm
+  call arrayappend argv, '--no-autoload'
+  call arrayappend argv, isolated
+  actual = run_checked(argv, runtime, commands, err)
+  ignored_rc = rxfs..delete(isolated)
+  if err \== '' then return
+  if actual \== ('PUBLIC_INLINE|52|26' || nl) then do
+    err = 'aliased arg expose inline consumer mismatch: ' || actual
+    return
+  end
+
+  /* 5. RXI1 capsule sealing and post-4F constant-folded splice consumer. */
+  out_stem = compile_source(work, tools, suffix, 'rxi1-driver', build_rxi1_driver_source(), rxas_root, commands, err)
+  if err \== '' then return
+  call sorted_rxbins rxas_root, rxbins, err
+  if err \== '' then return
+  driver_image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  call run_rxi1_fixture work, runtime, vm, tools, suffix, driver_image, commands, err
+  ignored_rc = remove_tree(runtime || '/rxi1-fixture')
+  if err \== '' then return
+
+  /* 6. Isolated rxfnsl-rxas-assemble consumer at --opt-level 1 + llrxlink + VM only. */
+  call clear_strings imgs
+  call arrayappend imgs, 'library'
+  call arrayappend imgs, 'rxfnsl'
+  call arrayappend imgs, 'rxfnsl-rxas'
+  call arrayappend imgs, 'rxfnsl-rxas-assemble'
+  assemble_root = stage_imports(work, 'assemble imports', tools, imgs, err)
+  if err \== '' then return
+  out_stem = compile_source(work, tools, suffix, 'assemble-client', build_assemble_client_source(), assemble_root, commands, err)
+  if err \== '' then return
+  call sorted_rxbins assemble_root, rxbins, err
+  if err \== '' then return
+  asm_client_image = assemble_link(work, tools, suffix, out_stem, rxbins, commands, err)
+  if err \== '' then return
+  call run_assemble_service_fixture work, runtime, vm, tools, suffix, asm_client_image, commands, err
+  ignored_rc = remove_tree(runtime || '/assemble-fixture')
+  if err \== '' then return
+
+  call assert_exact_dir_set runtime, expected_runtime, 'exact compiler/SDK-free target root preserved', err
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  build = .string; guide = .string; orig_cwd = .string; work = .string
+  err = .string; flag = .string; cd_out = .string; cd_err = .string
+  i = .int; commands = .int; ignored = .int
+
+  build = ''; guide = ''
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    if i + 1 <= argv[0] then do
+      if flag == '--build' then do
+        build = normalize_slashes(rxfs..abspath(argv[i + 1]))
+        i = i + 2
+        iterate
+      end
+      if flag == '--guide' then do
+        guide = normalize_slashes(rxfs..abspath(argv[i + 1]))
+        i = i + 2
+        iterate
+      end
+    end
+    say 'LEVEL_L_PUBLIC_PACKAGES|FAIL|unknown or incomplete argument: ' || flag
+    return 2
+  end
+
+  if build == '' | guide == '' then do
+    say 'LEVEL_L_PUBLIC_PACKAGES|FAIL|--build and --guide are required'
+    return 2
+  end
+
+  orig_cwd = rxfs..cwd()
+  err = ''
+  work = create_scratch_dir(build, err)
+  if err \== '' then do
+    say 'LEVEL_L_PUBLIC_PACKAGES|FAIL|' || err
+    return 1
+  end
+
+  commands = 0
+  call run_suite work, build, guide, commands, err
+
+  cd_out = ''; cd_err = ''
+  if orig_cwd \== '' then address crexx 'cd :orig_cwd' output cd_out error cd_err
+  ignored = remove_tree(work)
+
+  if err \== '' then do
+    say 'LEVEL_L_PUBLIC_PACKAGES|FAIL|' || err
+    return 1
+  end
+  say 'LEVEL_L_PUBLIC_PACKAGES|PASS|commands=' || commands
+  return 0

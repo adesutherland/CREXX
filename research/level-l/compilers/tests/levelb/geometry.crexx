@@ -1,0 +1,24 @@
+options levelb
+namespace geometry expose metric point step
+
+setup: initialiser expose step
+  step = 2
+  return
+
+metric: interface
+  norm2: method = .int
+
+point: class implements .metric
+  _x = .int
+  _y = .int
+  *: factory
+    arg x = .int, y = .int
+    _x = x
+    _y = y
+    return
+  shift: method = .void
+    arg delta = .int
+    _x = _x + delta
+    return
+  norm2: method = .int
+    return _x * _x + _y * _y

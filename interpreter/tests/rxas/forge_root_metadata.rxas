@@ -1,0 +1,37 @@
+/* caller() follows a hot sibling. An exact lookup at its return PC must
+ * still find the source step after packing the module. */
+.globals=0
+main() .locals=1
+    call r0,hot()
+    itos r0
+    say r0
+    call caller()
+    ret 0
+
+hot() .locals=2
+    load r0,0
+    load r1,3
+again:
+    iadd r0,r0,r1
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+caller() .locals=1
+    call observe()
+    .srcstep 1 1 17 "metadata.rexx" 5 1 6 "return"
+    ret
+
+observe() .locals=6
+    metaloadcalleraddr r0
+    attrlink r1,r0,1
+    attrlink r2,r0,2
+    metaloaddata r3,r1,r2
+    attrlink r4,r3,1
+    attrlink r5,r4,8
+    say r5
+    unlink r5
+    unlink r4
+    unlink r2
+    unlink r1
+    ret

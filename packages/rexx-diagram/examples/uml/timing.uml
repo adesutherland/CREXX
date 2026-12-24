@@ -1,0 +1,22 @@
+diagram 1 timing
+// Purpose: Relate copy status and reminder status over twelve days of a loan.
+// Audience: Lending policy analyst
+// Question: On which day does the copy go on loan?
+// Question: How long is the reminder queued before dispatch?
+// Question: On which day do the copy and reminder both reset?
+// Levels are ordered top to bottom for each lifeline. Each trace starts at zero.
+axis time 12 days
+lifeline copy Copy status
+level loan copy On loan
+level available copy Available
+lifeline reminder Reminder status
+level sent reminder Sent
+level queued reminder Queued
+level idle reminder Idle
+change copy-start copy 0 available
+change checkout copy 2 loan
+change checkin copy 10 available
+change reminder-start reminder 0 idle
+change schedule reminder 2 queued
+change dispatch reminder 8 sent
+change reset reminder 10 idle

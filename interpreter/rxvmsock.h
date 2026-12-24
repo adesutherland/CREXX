@@ -57,4 +57,7 @@ rxinteger rxvm_socket_local(struct rxvm_context *context, value *out, rxinteger 
 rxinteger rxvm_socket_status(struct rxvm_context *context, rxinteger handle);
 rxinteger rxvm_socket_error(struct rxvm_context *context, value *out, rxinteger handle);
 
+/* Android JNI SSLSocket TLS hook: register JavaVM* from JNI_OnLoad. */
+void rxvm_tls_android_set_jvm(void *java_vm);
+
 #endif /* CREXX_RXVMSOCK_H */

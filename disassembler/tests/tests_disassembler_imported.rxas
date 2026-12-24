@@ -4,6 +4,11 @@
 
 .globals=0
 
+/* These module declarations share address zero with main. Native export must
+ * place them after its defined header, beyond the imported declaration below. */
+.meta "disassembler_imported.box"="b" ".unknown" .class
+.meta "disassembler_imported.box.value"="b" ".int" .attr 7
+
 word() .expose=rxfnsb.word
    .meta "rxfnsb.word"="b" ".string" word() "string=.string,wordnum=.int"
    .meta "rxfnsb.word"=".provider.optional" "rx_test_words"

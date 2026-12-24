@@ -921,7 +921,7 @@ static char *find_executable_in_path_list(const char *path_list,
             rxspawn_memory_free(directory);
             return NULL;
         }
-        sprintf(candidate, "%s/%s", directory, exe);
+        snprintf(candidate, directory_length + strlen(exe) + 2u, "%s/%s", directory, exe);
         rxspawn_memory_free(directory);
 
         if (ExeFound(candidate)) return candidate;
@@ -1654,8 +1654,9 @@ static int join_redirect_thread(REDIRECT *redirect) {
 static int crexxcmd_write_redirect(REDIRECT *redirect, FILE *fallback, const char *text, size_t length) {
     if (!text) length = 0;
     if (!redirect) {
-        if (platform_console_text_write(fallback, text ? text : "", length) != 0) return -1;
-        return fflush(fallback) == 0 ? 0 : -1;
+        if (rxvm_console_text_write(rxvm_active_context_current(), fallback,
+                                    text ? text : "", length) != 0) return -1;
+        return rxvm_console_flush(rxvm_active_context_current(), fallback) == 0 ? 0 : -1;
     }
 
 #ifdef _WIN32
@@ -1663,7 +1664,8 @@ static int crexxcmd_write_redirect(REDIRECT *redirect, FILE *fallback, const cha
         DWORD written;
         DWORD total = 0;
         if (redirect->hWrite == INVALID_HANDLE_VALUE) {
-            return platform_console_text_write(fallback, text ? text : "", length);
+            return rxvm_console_text_write(rxvm_active_context_current(), fallback,
+                                            text ? text : "", length);
         }
         while (total < length) {
             if (!WriteFile(redirect->hWrite, text + total, (DWORD)(length - total), &written, NULL)) {
@@ -1681,7 +1683,8 @@ static int crexxcmd_write_redirect(REDIRECT *redirect, FILE *fallback, const cha
         size_t total = 0;
         ssize_t written;
         if (redirect->hWrite == -1) {
-            return platform_console_text_write(fallback, text ? text : "", length);
+            return rxvm_console_text_write(rxvm_active_context_current(), fallback,
+                                            text ? text : "", length);
         }
         while (total < length) {
             written = write(redirect->hWrite, text + total, length - total);
@@ -3815,9 +3818,16 @@ static const char *rxspawn_child_launch_context(int stage) {
 static void rxspawn_child_launch_fail(int status_fd, int stage,
                                       int error_number) {
     RXSPAWN_CHILD_LAUNCH_ERROR failure;
+    size_t sent = 0;
     failure.stage = stage;
     failure.error_number = error_number;
-    (void)write(status_fd, &failure, sizeof(failure));
+    while (sent < sizeof(failure)) {
+        ssize_t count = write(status_fd, (const char *)&failure + sent,
+                              sizeof(failure) - sent);
+        if (count > 0) sent += (size_t)count;
+        else if (count < 0 && errno == EINTR) continue;
+        else break;
+    }
     _exit(127);
 }
 #endif

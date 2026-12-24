@@ -1,0 +1,13 @@
+options levelb
+namespace running
+init: initialiser expose state
+  state = 10
+  return
+main: procedure = .int expose state
+  say state
+  call advance
+  say state
+  return 0
+advance: procedure = .void expose state
+  state = state + 1
+  return

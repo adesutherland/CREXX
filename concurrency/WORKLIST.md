@@ -129,11 +129,11 @@ repairs; each repaired candidate was committed and the affected matrix was
 replayed from fresh directories at a clean exact commit.
 
 The exact clean-commit runners and expected-result rules are versioned in
-[`qa/`](qa/). They configure fresh out-of-tree builds, enable live HTTP/TLS
+[`qa/`](qa). They configure fresh out-of-tree builds, enable live HTTP/TLS
 verification, execute the maintained labels plus stress and broad CTest, and
 prove installed and extracted-package toolchains without editing the target
 checkout. The next-agent execution and independent review brief is
-[`qa/INDEPENDENT-REVIEW-PROMPT.md`](qa/INDEPENDENT-REVIEW-PROMPT.md).
+[the qualification guide](qa/README.md).
 
 ### Native Windows QA-D evidence
 
@@ -144,7 +144,7 @@ concurrency tests and 2,220/2,220 complete cases. All three SCHANNEL lanes also
 passed live trusted/mismatch TLS, 20 stress repetitions, install smoke and
 extracted-ZIP smoke; Clang and GCC proved both VM executables, while MSVC proved
 its supported portable `rxbvm` product. The retained record is
-[`2026-08-17-windows-qualification`](evidence/2026-08-17-windows-qualification/README.md).
+[historical `2026-08-17-windows-qualification`](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/concurrency/evidence/2026-08-17-windows-qualification/README.md).
 
 - [ ] Build the ordinary product and concurrency libraries on supported Linux,
   Windows and Mac toolchains.
@@ -180,6 +180,60 @@ frozen names and architectural positions are not mistaken for implementations.
   interoperable and unload/lifetime behavior is proven.
 
 ## CONC-16 HTTP architecture decision
+
+Server fixture scheduling repair is done. The integration fixture reaches a
+common gate-release tail after every
+slow-client outcome, attempts both gate bytes and gate/socket cleanup, then
+relays any original signal. A wrong slow response remains a failure. Gate readers
+wait for that protocol completion; the intentional incomplete-request deadline,
+bounded slow socket I/O, client deadlines and CTest hang guard remain unchanged.
+This avoids turning a failed slow-client check into two missing requests and a
+server wait. The four ordinary positive cells use six scheduling slots for their
+nested pool topology, with independent ports and output paths; that weight is
+not a thread count. Instrumented scheduling retains global serialization. This
+harness repair changes no server API or request/response algorithm.
+
+### CONC-16-OWNER — stable HTTP controller storage
+
+Vision: retain the existing public HTTP client and transfer record while making
+its ordinary value copies small proxies for one execution-owned controller.
+Private typed arrays anchor each pool, scope and ingress before submission
+creates child back-references. Only private slot/generation tokens identify a
+controller; they never cross task transfer. Existing channel providers, task
+algorithms and explicit `close()` remain the resource owners. No strong-reference
+feature, native box, new provider, compiler change or VM/ISA service is required.
+
+- **HTTP-OWNER-AC01 — done:** factory returns, containing-object copies and
+  reassignment retain working scope/channel back-links; inspect representative
+  RXAS and run the existing affected HTTP/LLM consumers.
+- **HTTP-OWNER-AC02 — done:** local copies close one controller once; requests
+  and encoding reject closing/closed/stale tokens; stale close cannot affect a
+  recycled generation. Reuse is bounded by peak live controllers and the
+  existing channel-slot ceiling, with generation exhaustion retiring the slot.
+  HTTP validation uses canonical `CHANNEL_ERROR` and retains its diagnostic;
+  an unrecognized private signal name must not become `INVALID_SIGNAL_CODE`.
+- **HTTP-OWNER-AC03 — done:** constructor and close failures preserve the original
+  signal, attempt remaining safe cleanup and retain incomplete ownership for
+  retry/teardown. Persistent acquired/completed stages are separate from the
+  temporary recursive-close guard. `finish()` raising `TASK_FAILURE` means its
+  scope is already closed; pool cleanup still runs before relay. An interrupted
+  native close with uncertain completion retains a nonreusable closing entry
+  and reports its error; this does not promise atomic cancellation at every VM
+  instruction. Creation scans retained peak slots; request validation is O(1).
+- **HTTP-OWNER-AC04 — done:** worker `from_channel()` proxies remain nonowning,
+  close only their local endpoint, and preserve the exact transfer record.
+  Abandoned open controllers retain the documented explicit-close obligation;
+  existing execution/channel teardown is the fallback, not a new finalizer.
+
+Steps:
+
+1. **HTTP-OWNER-STEP01 — done:** source-review the bounded table/proxy and
+   retryable cleanup contract before implementation.
+2. **HTTP-OWNER-STEP02 — done:** implement owner-local helpers and lifecycle
+   regression, preserving all protocol and task algorithms (AC01–04).
+3. **HTTP-OWNER-STEP03 — done:** independent source/RXAS review, focused normal
+   consumer checks and the agreed frozen ordinary baseline (AC01–04). The bounded
+   post-baseline panels do not close release-wide sanitizer or platform criteria.
 
 The implemented architecture is:
 
@@ -223,7 +277,7 @@ breach. Confirmation deltas were between -0.681% and +0.306% across Sieve and
 RexxCPS on both VMs, with only the -0.681% result statistically clear and
 favourable. All 48 recorded server scenarios passed. Exact commands, raw
 samples, artifact checks and limitations are retained in
-[`2026-08-16-conc-16-http-server-first-release-verdict`](../performance/evidence/2026-08-16-conc-16-http-server-first-release-verdict/).
+[`2026-08-16-conc-16-http-server-first-release-verdict`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-08-16-conc-16-http-server-first-release-verdict).
 
 Remaining HTTP work is not an unfinished part of CONC-16. Windows package
 qualification is complete; formal Linux qualification remains in CONC-11.
@@ -267,11 +321,11 @@ The final syntax-highlighting matrix passed 72/72 and the complete sweep passed
 
 The complete local Linux repair-validation commands, logs, install/package
 inventories and digests are retained in
-[`2026-08-17-linux-harness-repair`](evidence/2026-08-17-linux-harness-repair/README.md).
+[historical `2026-08-17-linux-harness-repair`](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/concurrency/evidence/2026-08-17-linux-harness-repair/README.md).
 
-## Historical evidence
+## Evidence retention
 
-The former development plan and exact Mac closeout records are indexed in
-[`history/README.md`](history/README.md). Raw timing and QA artifacts remain
-under `performance/evidence/` because they were produced under performance
-governance and must retain their original paths.
+Current decisions and unresolved acceptance criteria remain in this worklist
+and [DECISIONS.md](DECISIONS.md). Completed development plans, raw timing and
+QA captures are available in Git history; qualification summaries retain their
+recorded source identities and boundaries.

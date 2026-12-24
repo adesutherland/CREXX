@@ -9,7 +9,9 @@ static wchar_t *rxfs_wide(const char *s) {
 }
 #else
 #include <fcntl.h>
+#ifndef __EMSCRIPTEN__
 #include <sys/file.h>
+#endif
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
@@ -147,7 +149,9 @@ typedef struct rxfs_guard {
     int handle;
 #endif
 } rxfs_guard;
-#ifdef _MSC_VER
+#if defined(CREXX_VM_SINGLE_THREADED)
+#define RXFS_LOCAL
+#elif defined(_MSC_VER)
 #define RXFS_LOCAL __declspec(thread)
 #else
 #define RXFS_LOCAL __thread
@@ -168,7 +172,9 @@ static int rxfs_enter(void *session, uint32_t caps, void **previous) {
 }
 static void rxfs_leave(void *previous) { rxfs_current = (rxfs_session *)previous; }
 static uint32_t rxfs_caps(const char *name) {
-    return name && strstr(name, "rxfs.fileguard") ? RXPA_PROCEDURE_CAP_SESSION_AFFINE : RXPA_PROCEDURE_CAP_PROCESS_REENTRANT;
+    return name && (strstr(name, "rxfs.fileguard") || strstr(name, "rxfs.source") ||
+                    strstr(name, "rxfs.contextcwd") || strstr(name, "rxfs.locatorequal"))
+        ? RXPA_PROCEDURE_CAP_SESSION_AFFINE : RXPA_PROCEDURE_CAP_PROCESS_REENTRANT;
 }
 RXPA_PLUGIN_SESSION_WITH_HOST(rxfs_old_create, rxfs_destroy, rxfs_enter, rxfs_leave, rxfs_caps, rxfs_create)
 static void rxfs_guard_copy(void *destination, void *source);
@@ -252,6 +258,10 @@ PROCEDURE(make_guard) {
             free(path);
         }
     }
+#elif defined(__EMSCRIPTEN__)
+    /* Browser filesystems supply no interprocess flock contract. Publish an
+     * ordinary failed acquisition without opening or creating the lock file. */
+    guard->handle = -1;
 #else
     guard->handle = open(GETSTRING(ARG0), O_RDWR | O_NOFOLLOW | (lease ? 0 : O_CREAT), 0600);
     if (guard->handle >= 0) {

@@ -1,40 +1,76 @@
 /*
- * Caught branch signals must restore compiler-style call-window swaps while
- * preserving the values and active links that were passed to the discarded
- * frames.
+ * Caught branch signals must preserve caller values and active links across
+ * linked counted call windows, fixed call1..call4 sites, factory resolution
+ * failures, and recycled stack frames.
  */
 
 .globals=0
+.meta "unwind_missing.shape"="b" ".unknown" .interface
+.meta "unwind_missing.shape"="factory" "*" ".shape" "value=.string" .member
 
 main() .locals=16
+    /* The profiling census retains its original bounded call workload and
+     * exact counters. Default execution also covers linked-window cases. */
+    ieq r0,a0,1
+    brf linked_cases,r0
+    /* The CLI root receives one argv array, including when it is empty. */
+    getattrs r0,a1,0
+    bne linked_cases,r0,1
+    attrlink r15,a1,1
+    seq r0,r15,"census"
+    unlink r15
+    brt canonical_cases,r0
+linked_cases:
+    call r0,linked_receiver()
+    brf fail_linked_window,r0
+    call r0,linked_call_window()
+    brf fail_linked_window,r0
+    call r0,duplicate_linked_window()
+    brf fail_linked_window,r0
+    load r1,"incoming"
+    call2 r0,duplicate_incoming(),r1,r1
+    brf fail_linked_window,r0
+    call r0,factory_linked_window()
+    brf fail_linked_window,r0
+    load r14,1
+    call1 r0,recycled_linked_frame(),r14
+    brf fail_linked_window,r0
+    load r14,0
+    call1 r0,recycled_linked_frame(),r14
+    brf fail_linked_window,r0
+
+canonical_cases:
     load r1,"scalar"
 
     setattrs r2,1
-    linkattr1 r3,r2,1
+    attrlink r3,r2,1
     load r3,"attribute"
 
     load r4,"referent"
-    mkref r5,r4
-    linkref r6,r5
+    refmake r5,r4
+    reflink r6,r5
 
     load r7,3
     sigbr caught,"INVALID_ARGUMENTS"
-    swap r8,r1
-    swap r9,r3
-    swap r10,r6
+    link r8,r1
+    link r9,r3
+    link r10,r6
     call r0,forward(),r7
-    swap r1,r8
-    swap r3,r9
-    swap r6,r10
+    unlink r8
+    unlink r9
+    unlink r10
     signal "FAILURE","nested signal did not branch"
 
 caught:
+    unlink r8
+    unlink r9
+    unlink r10
     seq r0,r1,"scalar"
     brf fail_scalar,r0
 
     load r3,"attribute-updated"
     unlink r3
-    linkattr1 r11,r2,1
+    attrlink r11,r2,1
     seq r0,r11,"attribute-updated"
     unlink r11
     brf fail_attribute,r0
@@ -68,15 +104,19 @@ fail_nested_argument:
     say "FAIL: nested argument-slot call mapping"
     ret 1
 
+fail_linked_window:
+    say "FAIL: permanent linked call-window mapping"
+    ret 1
+
 forward() .locals=5
     load r0,3
-    swap r1,a1
-    swap r2,a2
-    swap r3,a3
+    link r1,a1
+    link r2,a2
+    link r3,a3
     call r4,fail(),r0
-    swap a1,r1
-    swap a2,r2
-    swap a3,r3
+    unlink r1
+    unlink r2
+    unlink r3
     ret
 
 fail() .locals=0
@@ -91,4 +131,141 @@ nested_argument_window() .locals=1
 
 nested_argument_caught:
     seq r0,a1,"nested-argument"
+    ret r0
+
+/* A REFLINK slot inside the counted call window preserves the callee's mutation
+ * of r1 and is unlinked back to its owned base slot when unwinding the call. */
+linked_receiver() .locals=7
+    load r1,"receiver"
+    refmake r2,r1
+    reflink r5,r2
+    load r4,1
+    sigbr linked_receiver_caught,"INVALID_ARGUMENTS"
+    setflags r5,256
+    call r0,mutate_one(),r4
+    ret 0
+linked_receiver_caught:
+    seq r0,r1,"callee"
+    brf linked_receiver_bad,r0
+    load r5,"handler"
+    seq r0,r1,"callee"
+    brf linked_receiver_bad,r0
+    unlink r5
+    load r5,"unlinked"
+    seq r0,r1,"callee"
+    ret r0
+linked_receiver_bad:
+    ret 0
+
+/* Scratch call-window link mutates the linked argument while leaving caller locals intact. */
+linked_call_window() .locals=8
+    load r1,"receiver"
+    load r2,"argument"
+    load r4,1
+    sigbr linked_call_caught,"INVALID_ARGUMENTS"
+    link r5,r2
+    call r0,mutate_one(),r4
+    unlink r5
+    ret 0
+linked_call_caught:
+    unlink r5
+    seq r0,r2,"callee"
+    brf linked_call_bad,r0
+    seq r0,r1,"receiver"
+    ret r0
+linked_call_bad:
+    ret 0
+
+/* Distinct call-window slots linked to distinct locals preserve callee mutations on unwind. */
+duplicate_linked_window() .locals=9
+    load r1,"shared"
+    load r2,"left"
+    load r3,"right"
+    load r4,2
+    sigbr duplicate_linked_caught,"INVALID_ARGUMENTS"
+    link r5,r2
+    link r6,r3
+    call r0,mutate_two(),r4
+    unlink r5
+    unlink r6
+    ret 0
+duplicate_linked_caught:
+    unlink r5
+    unlink r6
+    seq r0,r2,"left-callee"
+    brf duplicate_linked_bad,r0
+    seq r0,r3,"right-callee"
+    brf duplicate_linked_bad,r0
+    seq r0,r1,"shared"
+    ret r0
+duplicate_linked_bad:
+    ret 0
+
+mutate_one() .locals=0
+    load a1,"callee"
+    signal "INVALID_ARGUMENTS","linked call window"
+    ret
+
+mutate_two() .locals=0
+    load a1,"left-callee"
+    load a2,"right-callee"
+    signal "INVALID_ARGUMENTS","duplicate linked call window"
+    ret
+
+/* Entry pointers may alias across call2, and scratch links into a counted window preserve them. */
+duplicate_incoming() .locals=5
+    load r1,"argument"
+    sigbr incoming_caught,"INVALID_ARGUMENTS"
+    load r2,2
+    link r3,r1
+    link r4,a1
+    call r0,mutate_two(),r2
+    unlink r3
+    unlink r4
+    ret 0
+incoming_caught:
+    unlink r3
+    unlink r4
+    seq r0,r1,"left-callee"
+    brf incoming_bad,r0
+    seq r0,a1,"right-callee"
+    brf incoming_bad,r0
+    load a2,"handler"
+    seq r0,a1,"handler"
+    ret r0
+incoming_bad:
+    ret 0
+
+/* Factory selection fails before a child frame exists; linked window remains valid in handler. */
+factory_linked_window() .locals=8
+    load r1,"receiver"
+    load r2,"argument"
+    load r4,1
+    sigbr factory_caught,"FUNCTION_NOT_FOUND"
+    link r5,r2
+    resolvefactory r0,"rxsig1|unwind_missing.shape|.shape|value=.string",r4
+    unlink r5
+    ret 0
+factory_caught:
+    unlink r5
+    seq r0,r2,"argument"
+    brf factory_bad,r0
+    seq r0,r1,"receiver"
+    ret r0
+factory_bad:
+    ret 0
+
+/* A frame returned with an active local link is recycled; reuse resets locals[] to baselocals[]. */
+recycled_linked_frame() .locals=5
+    brf recycled_call,a1
+    link r1,r2
+    ret 1
+recycled_call:
+    load r1,1
+    load r2,"argument"
+    sigbr recycled_caught,"INVALID_ARGUMENTS"
+    call r0,mutate_one(),r1
+    ret 0
+recycled_caught:
+    seq r0,r2,"callee"
     ret r0

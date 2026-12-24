@@ -29,6 +29,14 @@ cannot satisfy an import. The runtime image is written under
 native compiler consumes it. Do not merge those directories or reintroduce a
 shared cleanup step: generated metadata and every intermediate have one owner.
 
+The standalone executable retains the native precomp, filesystem, platform and
+Classic stream providers through the RXPA static-link helper. Its embedded
+`rxfnsc` image requires `rxcstream` even when the input has no Classic stream
+operation. The linked bytecode also includes the standalone `rxunicode-core`
+image required by the Classic stream codecs. Keep the provider archives and
+bytecode dependencies in their respective link closures. The embedded entry
+does not configure a dynamic provider search directory.
+
 ## Pipeline Role
 
 For `.rxpp` input the supported pipeline is:
@@ -52,12 +60,16 @@ Source-tree builds should pass `-m ${CMAKE_SOURCE_DIR}/preprocessor/maclib.rexx`
 when calling `rxpp` directly. Installed/wrapper paths use `bin/maclib.rexx`
 beside the installed `rxpp` executable.
 
+Routine preprocessing notices default to off. `-VERBOSE 1` enables them and
+`-VERBOSE 0` disables them; warnings and errors remain visible in either mode.
+
 `rxpp-sh` is intentionally a native C wrapper rather than a Level B driver. It
 owns the editor `CodeBuffer`, writes the active `.rxpp` buffer to a temp file,
 runs RXPP, parses the generated CREXX through the compiler parser, and maps
 diagnostics back to the authored buffer. The wrapper honors `RXPP_SH_RXPP` and
-`RXPP_SH_MACLIB`; without them it uses build-tree paths when present and then
-falls back to `rxpp`/`maclib.rexx` lookup.
+`RXPP_SH_MACLIB` independently. For each unset override it checks beside the
+running executable, then falls back to `rxpp` on PATH or `maclib.rexx` in the
+working directory. Keep these companions together when moving a build.
 
 The wrapper emits authoritative shallow RXPP tokens on the original editor
 buffer, then overlays generated compiler diagnostics mapped through RXPP source
@@ -125,6 +137,34 @@ The alias applies to the directive name (`##config`), not to the generated
 `settings.` stem. The aliased form retains the normal optional keyword/callback
 syntax and invokes the callback once after the complete block.
 
+An alias can instead dispatch the completed block to a scripted macro:
+
+```rexx
+##DALIAS DEFINE-GUI HANDLER UI_GUI
+DEFINE-GUI TextInspector
+  LABEL path
+END DEFINE-GUI
+```
+
+`HANDLER` is declaration syntax, not an alias. The handler receives the phase,
+namespace and collected block; the preprocessor remains unaware of the
+embedded language's tags. Handler declarations currently require exactly one
+alias.
+
+Scripted handlers own the syntax of their block opener. RXPP forwards the
+handler block's array argument plus any additional opener words after the
+alias, so a DSL can use a declaration such as `MEMBER output, dictionary,
+operation`; ordinary `##DATA` aliases retain their historical array/callback
+parameter validation.
+
+The handler may set `handler_error` to a nonempty diagnostic and
+`handler_error_line` to a one-based row of its collected block. RXPP then
+reports `RXPP_HANDLER_VALIDATION` with the original source file and line and
+stops preprocessing with status 8. This is a generic scripted-handler
+diagnostic channel; the UI macro owns its grammar and validation. The
+`handler_origin_file` and `handler_origin_line` arrays expose the matching
+per-row origins to handlers that need them.
+
 ## Build metadata directives
 
 Recent additions separate macro discovery from output placement:
@@ -139,7 +179,7 @@ Recent additions separate macro discovery from output placement:
   live in separate directories; `##LOADMACRO` does not switch to the input
   source directory. `rxpp_loadmacro` retains a conflicting source-relative
   package to exercise that distinction.
-- `##BUILDDIR path` is consumed by `bin/crexx.crexx`, which scans the first
+- `##BUILDDIR path` is consumed by `driver/crexx.crexx`, which scans the first
   64 source lines and resolves it relative to the command's working directory.
   RXPP suppresses the directive in generated cREXX but does not itself move
   build products. Direct CMake recipes should keep their explicit `-o` paths.
@@ -213,12 +253,8 @@ rxlink generated.rxbin external1.rxbin external2.rxbin ...
   -> member.rxbin
 ```
 
-The linked result is not automatically executed.
-
-`##LINKGO` takes no arguments and is valid only when `##LINK` is also present.
-It marks the recipe for the `crexx.exe` driver, which runs the linked member
-after a successful link. The ordinary `##LINK` recipe remains link-only; it
-never requests execution.
+The linked result is not automatically executed. To run it, invoke the linked
+RXBIN separately with `rxtvm`, or use an `rxbuild` plan with a `RUN` phase.
 
 Compilation or assembly errors stop the recipe before linking. The driver
 continues processing later command-line source members after a successful
@@ -251,7 +287,6 @@ external runtime/link modules:
 import|data_CallCatalog
 external|../lib/CallCatalog.rxbin
 link|CallCatalog_linked
-linkgo|1
 norun|1
 ```
 
@@ -368,9 +403,16 @@ remapping, and the double-processing guard.
 editor `.rxpp` buffer and maps a generated compiler diagnostic back to the
 original macro argument span, including overlay onto the authored RXPP token.
 `rxpp_sh_default_lookup` checks the same wrapper path without environment
-overrides, covering the build-tree RXPP/maclib discovery.
+overrides using a relocated RXPP and a macro unique to its adjacent library.
 `rxpp_sh_tokens` checks RXPP directive, macro identifier, macro variable, and
 macro constant token emission on the authored buffer.
 `rxpp_diagnostics` checks raw/localized RXPP diagnostic rendering.
 `rxpp_diagnostic_catalogs` checks RXPP-emitted `RXPP_*` keys against the shared
 catalogs and complete German/Dutch translations.
+
+`##RXBUILD REQUIRED` marks an RXPP source that must be processed as part of a
+controlled `.build` plan. Direct `rxpp`/`crexx` preprocessing rejects the
+source. The `rxbuild` `COMPILE RXPP` phase passes the internal `--rxbuild`
+option, which permits preprocessing to continue. The option is an invocation
+mode for the build tool and is not intended as a general source-language
+feature.

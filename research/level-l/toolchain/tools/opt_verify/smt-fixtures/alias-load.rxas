@@ -1,0 +1,2 @@
+load r0,r1
+ret

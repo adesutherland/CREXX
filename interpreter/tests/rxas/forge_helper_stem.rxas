@@ -1,0 +1,41 @@
+/* A live reference in a stem destination requires interpreter replay.
+ * Its successful initialization must continue through the loop and bridge. */
+.globals=0
+main() .locals=2
+    call r1,sum()
+    itos r1
+    say r1
+    ret 0
+
+sum() .locals=3
+    load r0,0
+    load r1,2
+again:
+    call r2,bridge()
+    iadd r0,r0,r2
+    dec r1
+    bgt again,r1,0
+    ret r0
+
+bridge() .locals=2
+    call r1,stem_leaf()
+    iadd r0,r1,10
+    ret r0
+
+stem_leaf() .locals=7
+    null r1
+    refmake r1,r2
+    steminit r1
+    load r3,"key"
+    load r4,"11"
+    load r6,2
+write_again:
+    stemset r1,r3,r4
+    stemget r5,r1,r3
+    stoi r0,r5
+    bne wrong,r0,11
+    dec r6
+    bgt write_again,r6,0
+    ret r0
+wrong:
+    ret -1

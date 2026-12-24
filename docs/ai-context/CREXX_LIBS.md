@@ -6,16 +6,23 @@ Libraries are housed in the `lib/` directory, which is divided into domains like
 
 - `lib/rxfnsb/` (Classic REXX Built-In Functions for Level B)
 
+- `lib/rxfnsb/unicode/` (separately built B Unicode executors and canonical
+  pinned data; `rxunicode-core.rxbin` supplies the 23 existing public
+  `rxunicode` procedures and retains the private `_rxunicode` ABI. G owns
+  its collection/iterator classes; Classic adapters own BIF policy. Large
+  Unicode tables do not enter the minimal bootstrap `library.rxbin`.)
+
 - `lib/rxfnsg/` (Level G class-shaped general-purpose interfaces)
 
-- `lib/rxfnsl/` (Level L language-engineering examples and generated-output
-  proving slices)
+- `lib/rxfnsl/` (Level L SDK implementation, with separately linked neutral
+  analysis/execution and RXAS target packages; public guides, examples and
+  independent consumers live in `langtools/`)
 
 - `lib/rxfnsc/` (shared Level C/RexxScript runtime foundation, housing the
   Rexx value, stem, and variable-pool classes plus directly callable Classic
-  BIF implementations; `rexxclassicbif_call` is a deprecated compatibility
-  path for current compiler output, while name-based intrinsic dispatch belongs
-  to RexxScript)
+  BIF implementations; compiled Level C uses the named direct-entry table and
+  shared context/error builder. `rexxclassicbif_call` is retained for legacy
+  compatibility clients/tests; RexxScript owns its own intrinsic allow-list)
 
 - `lib/plugins/float/` (native scalar binary-float mathematics)
 
@@ -39,6 +46,39 @@ message handles. Reuse these main-library facilities in tools instead of adding
 private OS plugins or shell wrappers. See the human `rxfs` reference and
 `lib/plugins/fs/rxfs_test.crexx` for executable ownership/failure controls.
 
+The built-in VM service `.rxparse..cursor(source=.string, plan=.binary)` uses
+native RXPA bindings for object dispatch, metadata and lifetime. Its incremental
+packed-PARSE Field/Input events preserve visible-write/live-read ordering.
+The development implementation is locally qualified in normal Debug and focused
+Apple ASan, without a speed claim; real platform proof remains open.
+Source/plan snapshots and shared alias-close ownership belong to the cursor,
+while source acquisition, section normalization and live pool writes remain
+consumer policy. The shared VM kernel is mandatory core infrastructure, with
+no runtime template-source parser or optional/dynamically loaded plugin. See the
+[cursor API, lifecycle, errors and limits](RXVM_INTERPRETER.md#native-parse-cursor).
+Its `rxparse` native identity remains in callable metadata for exact runtime
+binding. As with mandatory `rxinvoke`, native packaging uses the VM archive;
+it does not require a `providers/rxparse` or `providers/rxinvoke` archive. The
+linker derives this distinction from the shared declaration-only catalogue,
+preserving provider/signature validation.
+Packed v3 adds cursor-only Classic sections; `parseplan` continues to admit only
+v1/v2. The same VM kernel owns matching/positions; no new callable is added.
+The shared `rexxclassicparse.execute(context=reference
+.rexxclassiccontext..RexxClassicContext, source=.rexxvalue..RexxValue,
+program=.binary)->.void` owns LCP1 validation, live pool reads/writes and word
+distribution using the existing Classic CharacterScan blank policy. The C host
+constructs/adopts packets independently and never imports this target executor.
+The research `llctarget.parsesource` adapter returns one raw acquired value and
+retains errors/NOTREADY in caller-owned BIF-context storage; generated C performs
+the typed condition checkpoint before executing the template. Opted-in C bundles
+also permit exact post-effect PARSE field/drop observations in R/I text mode.
+The same executor owns distribution and observation order; shared
+`rxfnsb._trace_write_value(prefix,value)` owns quoting/output for these records
+and generated scalar TRACE. Disabled bundles make no trace-state calls and retain
+the all-dot fast path; observed dots allocate no RexxValue. LLM retains its
+existing partial event scope. Complete instruction/delivery and real platform
+proof retain their [integration gates](../../research/level-l/compilers/doc/levelc-architecture.md#proposed-c-parse-integration).
+
 - `lib/rxfnsg/rexx/integer.crexx` and `decimal.crexx` (Level-G standard
   integer and decimal mathematics authored in Level B)
 
@@ -51,9 +91,49 @@ Same-named Level B and Level C functions are separate APIs. For example,
 `lib/rxfnsb/rexx/value.crexx` is a read-only, immediate-caller metadata helper,
 whereas `lib/rxfnsc/RexxClassicBifValue.crexx` implements the Classic
 old-value/optional-assignment contract over `RexxValue` and
-`RexxVariablePool`. Direct Level C harnesses call selector functions without
-`rexxclassicbif_call`; compiler lowering to those entries is deferred to the
-later bulk lowering change.
+`RexxVariablePool`. Direct Level C harnesses and compiled lowering call the
+named entries through the shared BIF context, without name-based
+`rexxclassicbif_call` dispatch.
+`RexxBifCallContext` owns its default pool and character configuration. It
+resolves their interior references on the persistent receiver, so an ordinary
+factory return or prepared context copy does not retain a retired source
+receiver. Copies own independent defaults; same-layout COPY assignment preserves
+surviving destination attribute storage identities. Issued references identify
+those slots and expire when their owner storage retires. `setCallerPool` and `setConfig` instead
+select borrowed handles whose exact identity and expiry survive context copies.
+An expired explicit handle never silently selects an owned default.
+The [detailed compatibility layer](../../compiler/docs/levelc_compatibility_layer.md)
+maps each current entry, actual test path and outstanding contract. A same-named
+standalone string wrapper or legacy unit is not automatically the compiled path.
+
+`rexxclassiccontext.RexxClassicContext` in `rxfnsc` bundles three existing,
+caller-owned references: `RexxActivationArguments`, `RexxVariablePool` and
+`RexxClassicConfig`. Its required factory arguments are `activation`, `pool`
+and `config`; `activation()`, `pool()` and `config()` return checked references,
+and `bindPool(pool)` replaces only the receiving bundle's binding. It allocates
+no owner, selects no character policy and has no Level L dependency. Copies
+share referents but have independent pool bindings; pass the authoritative
+bundle by reference when rebinding must remain visible. Empty/expired references
+raise `REFERENCE_INVALID` before mutation. Explicit signal-skip recovery returns
+an unbound factory result or empty getter result and leaves a rejected rebind
+unchanged. Keep all owners initialized and in stable storage while borrowed.
+`enableParseObservations(enabled)` and `parseObservations()` control a default-off
+bundle-local observation flag. A compiled C observer saves/restores the incoming
+flag on normal, EXIT and fatal cleanup; direct B/native/RexxScript callers remain
+disabled unless explicitly opted in. The bundle owns no observer or source state.
+
+The research C target has one namespace, `llctarget`, in `llctarget.rxbin`.
+Its borrowed-context/result/loop/PARSE adapters call the existing shared B
+implementations. Its current 36 exports include ordinary CALL transport;
+EXIT uses the existing activation program-root methods directly. Compiler policy
+remains in `research/level-l/compilers`; shared B classes own no compiler or
+VM policy. Generated C source units take `(context, entry)` and share one body.
+Callers own fresh child activations and bundles, borrowing current pool/config;
+only an executed PROCEDURE creates a private pool. Numeric adapters inherit VM
+settings and generated C installs validated activation settings in its frame.
+Earlier research C images/IR must be rebuilt; there is no compatibility bridge.
+See the [current C contract](../../research/level-l/compilers/doc/levelc-architecture.md#current-c-family-contract)
+and [CALL binding contract](../../research/level-l/compilers/doc/levelc-architecture.md#call-contract).
 
 The CMake build treats each `rxfnsc` member as an isolated source compilation.
 Its own source and only its declared transitive `rxfnsc` source dependencies
@@ -69,6 +149,12 @@ consolidated image under `lib/rxfnsc/linked/`, after which one publication
 action replaces `bin/rxfnsc.rxbin` through a temporary-file-and-rename step.
 Member actions never delete or rewrite another member's output or the public
 image.
+
+The certified TRACE exit emits a helper that imports `rexxvalue.RexxValue`
+from this consolidated runtime. TRACE consumer compilation must depend on
+`rxfnsc` and its published RXBIN; depending only on `compiler_exit_bin` can
+fail with `CLASS_NOT_FOUND` in a clean parallel rebuild. Keep that dependency
+on the consumers: the exit bundle is a bootstrap prerequisite of `rxfnsc`.
 
 The coherent source route is deliberate. The previous shared work directory
 could resolve some internal dependencies from source and others from generated
@@ -320,12 +406,12 @@ body available. Hosted providers are also Rexx implementations: they use
 environment-variable API keys by default, build provider-specific JSON request
 bodies and authentication headers, and send through the same pooled client with
 TLS enabled. Each provider closes its owned HTTP pool through `close()`.
-`demos/llm/llm_address_environment.crexx` layers a Rexx ADDRESS
+`examples/llm/llm_address_environment.crexx` layers a Rexx ADDRESS
 provider over these clients so scripts can use model-shaped environments such
 as `ADDRESS LLM_GPT_4_1`, `ADDRESS CLAUDE_SONNET_4_5`, and
 `ADDRESS GEMMA4_LATEST`; the provider caches by environment instance and routes
 through a small driver registry of exact aliases and prefixes. See
-`lib/rxfnsg/rexx/llm.md` and `demos/llm/`.
+`lib/rxfnsg/rexx/llm.md` and `examples/llm/`.
 
 `lib/rxfnsg/rexx/http.crexx` and `httpserver.crexx` are the initial Level
 G HTTP surface. The transferable
@@ -350,16 +436,23 @@ outside the current contract. See the
 [concurrent HTTP client/server guide](../books/crexx_library_reference/concurrent_http.md)
 and the both-VM `lib/rxfnsg/tests_functional/ts_http_*` fixtures.
 
-`lib/rxfnsl/rexx/tinyexpr.crexx` contains the first Level L
-language-engineering proving slice. It is deliberately not a lexer generator or
-parser generator yet. Instead, it is hand-written in the shape that a future
-generator might emit: a packed binary character-class table, fixed-width binary
-token records, an exposed declaration procedure for generated token/layout
-constants, direct binary-memory reads/writes, a zero-copy lexeme compare helper,
-and a tiny precedence parser over the packed token stream. The purpose is to
-learn whether the Rexx/RXAS binary-memory surface is usable for generated
-language tooling before porting a tool such as re2c or changing a generator
-backend to emit this style directly. See `lib/rxfnsl/rexx/tinyexpr.md`.
+`langtools/examples/tinyexpr/tinyexpr.crexx` is the hand-written generated-shape
+teaching example for packed tables, binary token records and a small precedence
+parser. It is compiled separately as `tinyexpr.rxbin`, with namespace `tinyexpr`,
+and is not part of the SDK. The actual generator is `rxlang`; see the
+[TinyExpr explanation](../../langtools/examples/tinyexpr/README.md).
+
+## Level L ownership
+
+The generic Level L SDK is `lib/rxfnsl/`, delivered as `rxfnsl.rxbin`. Tool
+implementation, bootstrap and command code live in `langtools/`; clients of
+`llfront` or `llgenerate` explicitly import/link `rxlanglib.rxbin`. Generic tool
+helpers have their own `llrxastext`, `llbinmeta` and `llfileoutput` packages.
+The separate [experimental Level L assembler](../../research/level-l/toolchain/PLAN.md) is retained as research source.
+Experimental C/G compiler packages belong to `research/level-l/compilers/` and
+are not dependencies of the SDK or generator. See the
+[SDK user guide](../../langtools/doc/user-guide.md) and
+[research build/install instructions](../../research/level-l/compilers/README.md).
 
 ## 1. BIFs Implemented in cREXX (`lib/rxfnsb/rexx/`)
 
@@ -599,7 +692,7 @@ helps both the array/register and binary versions; a packed `.u32`/`.u8` binary
 layout improves the binary variant versus the first 64-bit-field cut. The
 current optimized `.int[]` AVL metadata remains the best overall shape for this
 workload. The measurements are retained in
-`docs/planning/beta-3/notes/string-avl-treemap-trial.md` as evidence for
+[`docs/planning/beta-3/notes/string-avl-treemap-trial.md`](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/planning/beta-3/notes/string-avl-treemap-trial.md) as evidence for
 binary-surface ergonomics and missing intrinsics, not as live classlib APIs.
 
 The focused `binary_fastpath_compare` benchmark isolates scalar binary-memory
@@ -611,7 +704,7 @@ fixed-width load/store loops with `memcpy`-based 1/2/4/8-byte helpers plus
 byte-swap only on known big-endian hosts. A temporary unsafe no-upper-bound
 experiment showed only modest gains, so Release 1 should keep strict checked
 binary access. See
-`docs/planning/beta-3/notes/binary-fastpath-research.md` for timings and user
+[`docs/planning/beta-3/notes/binary-fastpath-research.md`](https://github.com/adesutherland/CREXX/blob/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/docs/planning/beta-3/notes/binary-fastpath-research.md) for timings and user
 guidance.
 
 `lib/plugins/arrays` is deprecated and retained only as a legacy plugin smoke
@@ -779,7 +872,7 @@ Current bundled classification is deliberately conservative:
 | --- | --- | --- |
 | Plugin-wide process-reentrant | `cipher`, `rx_hash`, `rxfloat`, `rxid`, `rxplatform`, `stack`, `strings`, `getpi` | Audited/repaired and marked with `RXPA_PLUGIN_PROCESS_REENTRANT`. `rxfloat` also publishes direct `rxmath` scalar compatibility names; the historical `inlinec`, statistics, hash and UUID mixture and the broad `system` provider are removed. |
 | Mixed V2 procedures | `rxstats`, `rxfs`, `rxvector` | `rxfs` filesystem functions are process-reentrant; native fileguard factories/methods are VM-session-affine. Scalar statistics and immutable `linearfit` accessors remain process-reentrant. The C `linearfit` factory and regression result publication use the owning VM's checked type service through session-affine calls. The four original `rxvector` packed procedures are process-reentrant; its immutable `vectorindex` factory, import procedures and methods use VM-session host services. |
-| Per-VM session | `odbc` | Database procedures are session-affine; `odbc.show_message` is process-reentrant; old hosts use the plugin's default session. |
+| Per-VM session | `odbc`, private `rxcstream` | Classic transport handles and methods are session-affine with native finalization; database procedures are session-affine; `odbc.show_message` is process-reentrant; old hosts use the plugin's default session. |
 | Unqualified | All other bundled plugins | Remain legacy and serialized until their complete state, dependencies, failure paths and teardown have been audited. |
 
 ODBC testing has two layers. The test-only mock driver is always built when
@@ -847,6 +940,14 @@ The VM passes arguments as opaque handles mapped to internal VM registers. The R
   accept one in order to inspect its initialization state.
 
 - `RETURN`: The specific target register designated for the function's return value.
+
+Procedure arguments and `RETURN` are borrowed opaque value handles. `ARG(0)`
+is the first actual argument, or the receiver for a method; it is distinct from
+`RETURN`. Supported setters mutate the pointed-to value. Replacing entries in
+the C argument array is not a supported way to rebind the caller's register
+coordinates. Supported nested calls restore the outer VM context before native
+execution resumes. The fixed `call1` through `call4` bytecode forms do not invoke
+native targets; ordinary counted calls retain the native-provider path.
 
 ### Error Handling
 
@@ -1008,7 +1109,7 @@ delivery route:
 | `rxid` | `rxid.uuid4`, `uuid7`, `ulid`, `nanoid`, `snowflake`, `base58` | Bundled optional Level G identifier strings, callable from B when installed; random forms use platform cryptographic randomness and generation failures signal. |
 | `rxfs` | `rxfs.cwd`, `loadpath`, `chdir`, `isdir`, `mkdir`, `rmdir`, `delete`, `rename`, `isfile`, `listdir`, `append`, `pathkind`, `abspath`, `copy`, `hardlink`, `move`; `.fileguard` | Narrow filesystem operations plus non-overwriting publication primitives and owning locks/leases. Return/status contracts are documented in the library reference. |
 | `rxplatform` | `rxplatform.uptime`, `user`, `host`, `osname`, `sleep` | Bundled optional Level G host/platform information and millisecond sleep, callable from B when installed. Clipboard, beep, process-global and developer functions from the old draft `system` surface were retired. |
-| `rxunicode` | `version`; four normalization transforms and predicates; `toUppercase`, `toLowercase`; full/simple/Turkic folding; typed `encode`, `decode`, and codec predicates; grapheme count, substring, position, reverse, and `.graphemes` | Level G Unicode 17.0.0 services over `.string` plus explicit `.binary` codec boundaries. The pure Level G facade delegates to private Level B codepoint executors and generated immutable tables. See the [Unicode library reference](../books/crexx_library_reference/unicode.md) and [implementation context](CREXX_UNICODE.md). |
+| `rxunicode` | `version`; four normalization transforms and predicates; `toUppercase`, `toLowercase`; full/simple/Turkic folding; typed `encode`, `decode`, and codec predicates; grapheme count, substring, position, reverse, and `.graphemes` | Shared Level B Unicode 17.0.0 procedures over `.string` plus explicit `.binary` codec boundaries; G retains collections/iterators. The core and G aggregate expose the same procedural bodies over private B executors and immutable tables; select one provider per image. See the [Unicode library reference](../books/crexx_library_reference/unicode.md) and [implementation context](CREXX_UNICODE.md). |
 
 The source CMake target for `rxplatform` is named `_platform` to avoid a target
 collision, but `PROVIDER_ID rxplatform` makes its manifest, artifact stem,
@@ -1038,7 +1139,7 @@ human/agent contract. The [qualification page](../../lib/plugins/llama/qualifica
 distinguishes trained-model CPU/Metal evidence, multi-platform fixture/package
 checks and remaining real-device/model acceptance. SAN-009 is closed in the
 sanitizer worklist; its old STEP-06 handoff is historical. The
-[STEP-07 ledger](../qa/native-inference-step07/README.md) retains documentation
+[historical STEP-07 ledger](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/native-inference-step07/README.md) retains documentation
 coverage and [STEP-05](../planning/native-inference-step-05.md) retains the local
 generation evidence. Preserve those evidence boundaries at takeover.
 Do not interpret the historical STEP-01 Rexx-facade proposal as authority to add
@@ -1071,6 +1172,11 @@ Metal on Apple, and leaves CUDA/Vulkan as separate SDK-dependent choices. The
 approved release design first builds four llama-free core archives, then builds
 only the optional provider/dependency/helper targets and tests them against
 those exact core artifacts. Windows has one MSVC/`rxbvm` base for Vulkan or CUDA.
+Core inventory permits the owned `examples/llm/ollama_generate.crexx` HTTP-service
+source example; its name does not imply a native llama dependency. The exception
+applies only to that regular source file at that exact path. Native llama
+payloads, similarly named binaries and GGUF models remain rejected, with the
+offending package-relative path in the diagnostic.
 CI-D03 makes Vulkan the general Windows/Linux download and CUDA an optional
 separate download that remains mandatory to build/package/smoke for every full
 release build, including beta. Otherwise CUDA runs only on explicit manual
@@ -1097,7 +1203,7 @@ and verify a matching installed core before copying plugin-owned files. Track
 INST-AC-01–05 in the pipeline plan; native Mac lifecycle evidence exists for
 ARM and Intel. Later retained candidate checks also cover signed/notarized Mac
 installers, fresh-host offline Gatekeeper and signed Windows lifecycle; use the
-[pipeline evidence ledger](../qa/native-inference-ci/README.md) for exact inputs
+[historical pipeline evidence ledger](https://github.com/adesutherland/CREXX/blob/70e8c300f94c2c8e9698d5789491a8e8f80f3746/docs/qa/native-inference-ci/README.md) for exact inputs
 and results rather than treating an older pending note as current. Staple the Mac package
 ticket; do not disable quarantine/Gatekeeper or promise no Apple network access.
 Windows coexistence is approved: both variants are stored separately with one
@@ -1117,7 +1223,7 @@ fixture weights outside the user payload. Rehash declared provider manifests
 only after a trusted staging/signing step has verified signatures, before
 final-payload smoke; runtime consumers must still reject changed hashes.
 
-`add_rxpa_provider_package` accepts optional `LINK_TARGETS`, `RUNTIME_TARGETS`,
+`add_rxpa_provider_package` accepts optional `LINK_TARGETS`, `LINK_FILES`, `RUNTIME_TARGETS`,
 `BACKEND_TARGETS`, `RUNTIME_FILES`, `RUNTIME_SEARCH_DIRECTORIES` and `ENGINE_ID`.
 Search directories locate redistributable SDK dependencies at build time only;
 they are not runtime search overrides or user manifest paths. Its runtime-package target
@@ -1126,6 +1232,20 @@ driver invokes `crexx-provider-package` only for selected providers carrying
 metadata; the helper validates dependencies before copying or emitting linker
 arguments. Native project caching also revalidates the selected package bytes.
 Providers without this metadata retain the established archive-only delivery.
+The generic `crexx-provider-package` executable is owned by core RXPA and is a
+dependency of the driver/product even with `ENABLE_LLAMA=OFF`. It reuses the
+unchanged shared manifest validator/copier and a local, pinned MIT-licensed
+nlohmann header; core builds do not fetch or build inference to supply it.
+`LINK_FILES` supplies concrete import/archive paths, including generator
+expressions, when an INTERFACE SDK target such as PkgConfig::GTK3 has no
+`TARGET_LINKER_FILE`. Declared runtime `.rxplugin` modules are scanned like
+shared libraries for dependent DLLs/dylibs/so files. Explicit product selections
+must depend on the provider's static target and its `_runtime_package` target;
+the latter's `ALL` membership alone does not put it into `stage-product`.
+When a partially staged runtime closure resolves the same published library
+through package and SDK paths, the writer accepts only identical SHA-256 bytes
+and stages the full discovered closure. Different bytes under the same name or
+an unresolved dependency fail packaging; one published runtime identity remains.
 
 ### `rxsqlite` typed database provider
 
@@ -1258,7 +1378,9 @@ PROCEDURE(invoke)
 }
 ```
 
-The receiver must be a live, initialized cREXX object. The descriptor is the
+The receiver must be a live, initialized cREXX object. When a plugin forwards receiver changes to its caller, declare the native
+procedure parameter as `expose receiver=.callback` in its `ADDPROC` signature.
+A VALUE parameter gives the callback a local copy. The descriptor is the
 canonical `rxsig1|name|return_type|arguments` form, with fully qualified user
 types in the argument signature, and is checked against the
 concrete receiver class at runtime. The argument array and result are borrowed
@@ -1402,12 +1524,61 @@ ADDPROC(make_env, "demo.make", "b", ".demo..environment", "");
 ENDLOADFUNCS
 ```
 
+### Optional native declaration view
+
+`rxpa_host_services_v1.native_declaration` is an optional size-checked tail;
+use `rxpa_host_has_native_declaration(host)` before calling it. It accepts an
+explicit `.rxplugin` artifact, exact canonical callable name, logical byte/work
+allowances and a sized `rxpa_native_declaration_v1` output record. The record
+contains the real manifest provider identity, canonical name, flags, result and
+argument text, owner, kind (0 procedure, 1 method, 2 factory) and task flag.
+Returned strings are borrowed only for the current synchronous native call.
+
+The existing native loader owns initialization, provider sessions and retained
+declarations. The view queries the immutable manifest and uses that loader's
+metadata; it installs no second `LOADFUNCS` scanner and reads no sidecar.
+Same-context reentrant queries are refused; calls require the active owning
+worker. Return codes are 0 success, 1 invalid/missing, 2 allowance exhausted,
+3 allocation failure and 4 unavailable. Failure publishes no partial record;
+diagnostic strings have static lifetime. Optional used-byte/work outputs count
+logical input, metadata scan and selected output work. These allowances do not
+bound trusted provider initialization or claim CPU/RSS limits.
+
+The optional research compiler-host `rxcontract` provider projects these fields
+through the existing binutils decoder. Its versioned owned-vector layouts and
+packaging boundary are documented in [langtools](../../research/level-l/toolchain/langtools/doc/compiler-host-contract.md#compiler-host-contract-projection).
+No native C frontend, Level L bootstrap or ordinary application gains this
+dependency merely by using metadata adapters.
+
 ### Native payload ownership
 
 When a native implementation needs to hide a C-side handle inside a Rexx object,
 the preferred physical storage is the value's binary payload. Attach shared
 static payload operations with `SETNATIVEPAYLOAD()` if the payload owns native
-resources:
+resources.
+
+Native COPY hooks are transparent value-cloning/retention operations. They may
+allocate private storage, retain private resource references and install the
+destination payload. They must preserve the source and the payload type's
+defined value semantics. A handle type may retain its existing shared resource,
+including a shared PARSE cursor; this rule does not invent independent cursor
+or stream positions. Hooks must not mutate other program-visible state, expose
+copy counts as program behavior, reenter Rexx, queue interrupts, or raise
+catchable/resumable Rexx signals. Do not write ordinary scalar, flag or attribute
+components from the hook. Ordinary explicit native procedures and methods keep
+their separate callback, mutation and signal contracts.
+
+This applies uniformly to native payload copies, including compiler-introduced
+copies and copies made by RETURN, SIGNAL and value APIs. A program may depend on
+the copied value, independence required by its type, ownership and lifetime,
+but not on an incidental number of hook calls. Optimizers must still preserve
+the actual value/component and reference effects of a transfer. Full `COPY`
+preserves the complete source status word across destination payload
+installation, including UTF8 certificates and object-initialization status.
+Standalone `SETNATIVEPAYLOAD()` still clears VM-private flags for a nonempty
+payload; full-value COPY preservation does not change standalone setters or
+`BCOPY`. Native handle/cursor value semantics remain unchanged.
+Documented resource-failure outcomes remain unchanged.
 
 ```c
 static const rxpa_native_payload_ops env_payload_ops;
@@ -1445,3 +1616,58 @@ when the payload was deliberately designed to tolerate duplicate finalization,
 such as a registry handle or refcounted pointer. Use
 `RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE` to document that intent on such
 payloads.
+
+The finalizer is a last-resort native cleanup hook, not a Rexx callback. It
+may run at an unspecified point, including retirement of an enclosing frame,
+with no defined Rexx execution context. It must not reenter Rexx, rely on the
+current signal/numeric context, or raise a catchable or resumable Rexx signal.
+If cleanup cannot complete, the finalizer may log to a host diagnostic channel
+and continue, or use an unconditional terminal host path. Neither path selects
+a Rexx handler; timing and diagnostic frame are unspecified. Use explicit
+close/dispose methods for ordered release and recoverable errors. A provider
+must tolerate native resource release being delayed until ownership ends.
+
+## Classic Unicode and streams (2026-10-09)
+
+Compiled Level C rxfnsc now provides all 70 catalogued Classic names and 23
+explicit Unicode BIFs using the shared B `rxunicode-core` algorithms. RexxClassicConfig owns stream
+values, positions and codec selection; local calls share configuration, while
+independent root configurations own separate handles. The private rxcstream
+RXPA provider uses checked C factories/method bindings and session-affine
+native payload ownership. Copies share a handle; explicit close closes aliases
+and finalization closes remaining resources. No forwarding construction class
+or VM opcode is added. Dynamic metadata and static archives are packaged through
+the ordinary provider catalogue; rxfnsc stages exact `rxunicode-core`, rxcstream
+and rxfs imports. It retains external Unicode imports rather than embedding
+another copy. Standalone C uses the B core; combined products use the same
+members already embedded in G, selecting only one aggregate per linked image.
+`stage-c-rexx-tools` explicitly builds `cstream_static` as well as the dynamic
+provider selected by those imports. Fresh product payloads need both
+`bin/providers/rxcstream.rxplugin` and `rxcstream.a` (`.lib` on MSVC); a dynamic
+Classic import alone does not build the native archive. The core ZIP smoke
+compiles and relocates `tests/rxpa/classic_stream_package.rexx`, verifying decoded
+text and exact Windows-1252 bytes before accepting the archive for plugin jobs.
+
+Read [the Classic contract](../../compiler/docs/levelc_unicode_and_streams.md)
+for raw ordinals versus decoded text, ENCODING, strict/replacement failures,
+default streams and whole-file conversion cost. Typed B/G APIs and RexxScript
+keep their existing value and sandbox boundaries.
+
+Classic BIF `WHOLE` validation normalizes operands to canonical signed-64-bit
+integer text. Consume that text with the checked `as .int` conversion. Adding
+zero first selects binary floating arithmetic and can round INT64_MAX to 2^63
+before narrowing, causing a host-dependent conversion error. Ordinary numeric
+arithmetic and Classic numeric-context normalization keep their own contracts.
+
+RXVML descriptor entry calls require a bytecode procedure. A direct native
+provider descriptor returns an entry-validation error; compiled bytecode calls
+perform RXPA native dispatch. The two-session Classic stream lifecycle harness
+checks this failure boundary and uses RexxClassicStream's compiled behavior.
+
+Classic embeddings that load `rxfnsc` must configure the runtime/provider
+directory with the existing `rxvml_create(runtime_bin_directory, ...)` option.
+An empty library path supplies no dynamic-provider search directories. The
+packaged runtime includes `rxcstream`, `rxfs` and Unicode support (standalone
+`rxunicode-core`, or the existing combined G aggregate); explicit bytecode
+module paths do not themselves configure the provider search path. The SAY,
+ADDRESS, ARG and CALL embedding fixtures now exercise this installed layout.

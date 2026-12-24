@@ -1,0 +1,109 @@
+/* Handwritten targets for the duplicate linked-read cases. Each read below
+ * uses the current storage. No detached snapshot is needed after its last
+ * observer. Scalar LINK/UNLINK pairs left empty by dead-copy elimination
+ * are a remaining physical EBB cleanup opportunity. */
+main() .locals=3
+    call r0,stable()
+    call r0,typed()
+    call r0,call_alias()
+    load r1,0
+    call1 r0,branch_value(),r1
+    load r1,1
+    call1 r0,branch_value(),r1
+    call r0,attribute_path()
+    ret
+
+/* A semantic register token still names a value containing "payload".
+ * At physical O1 the diagnostic register TRACE token can be omitted. */
+stable() .locals=1
+    load r0,"payload"
+    .meta "fixture.duplicate_link_read"="first" ".string" r0
+    say r0
+    ret
+
+/* Unobserved typed results have the empty body RET. An observing caller
+ * sees the selected component including decimal and both binary bytes. */
+typed() .locals=3
+    load r1,0x4142
+    blen r0,r1
+    itos r0
+    say r0
+    load r2,0
+    bgetu8 r0,r1,r2
+    itos r0
+    say r0
+    load r2,1
+    bgetu8 r0,r1,r2
+    itos r0
+    say r0
+    say "payload"
+    load r0,17
+    itos r0
+    say r0
+    load r0,2.5
+    ftos r0
+    say r0
+    load r0,19d
+    dtos r0
+    say r0
+    ret
+
+/* Re-read the owner after a callee can write its actual argument. */
+call_alias() .locals=4
+    load r0,"first"
+    link r2,r0
+    load r1,1
+    call r3,mutate(),r1
+    unlink r2
+    say r0
+    ret
+
+mutate() .locals=0
+    load a1,"through-call"
+    ret
+
+branch_value() .locals=1
+    load r0,"first"
+    brf branch_join,a1
+    load r0,"second"
+branch_join:
+    say r0
+    ret
+
+/* Owner identity and slot are both significant. A resize preserves the
+ * existing prefix. Component writes through an alias change the owner. */
+attribute_path() .locals=5
+    setattrs r0,2
+    load r2,"payload-1"
+    attrsets r0,1,r2
+    load r2,"payload-2"
+    attrsets r0,2,r2
+    attrgets r2,2,r0
+    say r2
+    setattrs r0,3
+    attrgets r2,1,r0
+    say r2
+    link r3,r0
+    load r2,"second"
+    attrsets r3,1,r2
+    attrgets r2,1,r0
+    say r2
+    unlink r3
+    setattrs r1,1
+    load r2,"other"
+    attrsets r1,1,r2
+    attrgets r2,1,r1
+    say r2
+    ret
+
+/* The live getter checks slot 1. A zero-attribute owner terminates in the
+ * VM before SAY. No second range fault or resumable handler path exists. */
+invalid_attribute() .locals=2
+    sigtrap skip_out_of_range(),"OUT_OF_RANGE"
+    setattrs r0,0
+    attrgets r1,1,r0
+    say r1
+    ret
+
+skip_out_of_range() .locals=0
+    ret "__rxsignal_skip"

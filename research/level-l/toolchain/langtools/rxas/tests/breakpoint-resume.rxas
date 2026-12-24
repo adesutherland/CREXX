@@ -1,0 +1,45 @@
+/* A returning BREAKPOINT handler can change an initialized parent register.
+ * On resumption the check must deliver OBJECT_NOT_INITIALIZED. */
+.globals=0
+main() .locals=0
+  call observed_update()
+  call observed_compare()
+  ret 0
+
+observed_update() .locals=1
+  sigbr caught,"OBJECT_NOT_INITIALIZED"
+  sigcall mutate(),"BREAKPOINT"
+  objtype r0,"box"
+  signal "BREAKPOINT","mutate"
+  checkinit r0
+  say "missed parent update"
+  ret 1
+caught:
+  say "caught parent update"
+  ret 0
+
+mutate() .locals=2
+  load r0,0
+  linkparent r1,r0
+  objuninit r1,"box"
+  ret
+
+
+/* The branch consumes the Boolean once, then a named breakpoint handler
+ * reads the same owned register through LINKPARENT. */
+observed_compare() .locals=5
+  sigcall inspect(),"BREAKPOINT"
+  load r1,7
+  ieq r4,r1,7
+  brt compare_true,r4
+  ret 1
+compare_true:
+  signal "BREAKPOINT","inspect local"
+  ret 0
+inspect() .locals=2
+  load r0,4
+  linkparent r1,r0
+  icopy r0,r1
+  itos r0
+  say r0
+  ret

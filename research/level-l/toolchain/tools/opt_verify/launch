@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+name=$1
+shift
+case "$name" in
+  scale_probe|diff_oracle|rxas_smt) ;;
+  *) echo 'opt_verify: only scale_probe, diff_oracle and rxas_smt are public tools' >&2; exit 2 ;;
+esac
+if [ "$name" = diff_oracle ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      --bootstrap|--bootstrap-tools|--profile-build)
+        echo 'DIFF UNKNOWN: bootstrap is future work and is not executed by this lightweight tool' >&2
+        exit 2 ;;
+    esac
+  done
+fi
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repo=$(CDPATH= cd -- "$root/../../.." && pwd)
+cache=${OPT_VERIFY_CACHE:-"$repo/cmake-build-release/tools/opt_verify"}
+if [ ! -f "$cache/prepared" ] || [ ! -f "$cache/native.path" ]; then
+  echo 'opt_verify: run tools/opt_verify/prepare.sh with a checked import/control cohort first' >&2
+  exit 2
+fi
+IFS= read -r native < "$cache/native.path"
+vm="$native/bin/rxbvm"
+work=$(mktemp -d "${TMPDIR:-/tmp}/crexx-opt-verify-run.XXXXXX")
+: > "$work/.opt-verify-owned"
+trap 'cmake "-DWORK=$work" -P "$root/tools/opt_verify/cleanup.cmake"' EXIT HUP INT TERM
+if [ "$name" = scale_probe ] && [ "$#" = 0 ]; then
+  set +e
+  cmake "-DVM=$vm" "-DIMAGE=$cache/scale_probe-linked.rxbin" "-DWORK=$work" -P "$root/tools/opt_verify/run-scale.cmake"
+  status=$?
+  set -e
+  exit "$status"
+fi
+# Reserve one second for launch/report/cleanup within each public CLI budget.
+limit=14
+if [ "$name" = diff_oracle ]; then limit=9; fi
+if [ "$name" = scale_probe ] && [ "$#" -gt 0 ] && [ "$1" = --cell ]; then limit=2; fi
+set +e
+cmake "-DTOOL=$name" "-DVM=$vm" "-DIMAGE=$cache/$name-linked.rxbin" \
+  "-DPROVIDERS=$native/bin/providers" "-DROOT=$root" "-DNATIVE=$native" \
+  "-DCACHE=$cache" "-DWORK=$work" "-DLIMIT_SECONDS=$limit" \
+  -P "$root/tools/opt_verify/run-cli.cmake" -- "$@"
+runner_status=$?
+set -e
+if [ "$runner_status" != 0 ] || [ ! -f "$work/status" ]; then
+  echo 'opt_verify: bounded CLI runner failed before recording status' >&2
+  exit 2
+fi
+IFS= read -r status < "$work/status"
+case "$status" in
+  ''|*[!0-9]*) echo 'opt_verify: invalid bounded CLI status' >&2; exit 2 ;;
+esac
+exit "$status"

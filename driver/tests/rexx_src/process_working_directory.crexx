@@ -1,0 +1,130 @@
+options levelg comments_dash
+namespace process_working_directory
+import rxfnsb
+import _rxsysb
+
+direct_child: task = .string
+  arg tool = .string, directory = .string
+  args = .string[]
+  args[1] = "-P"
+  args[2] = "../probe.cmake"
+  captured = .string
+  sink = .addressredirect.output_string(reference captured)
+  if processrun(tool, args, , sink, , directory) <> 0 then return "direct failed"
+  return captured
+
+sandbox_child: task = .string
+  arg tool = .string, directory = .string
+  argv = .string[]
+  argv[1] = tool
+  argv[2] = "-P"
+  argv[3] = "../probe.cmake"
+  box = .standardaddresssandbox()
+  call box.set(" working_directory ", directory)
+  captured = .string
+  address crexx "run :argv[]" sandbox box output captured
+  if rc <> 0 then return "sandbox failed"
+  return captured
+
+-- Exercise all three byte endpoints on the failure path, then launch again
+-- in the same context. A real child exit is distinct from launch failure.
+reject_directory: procedure = .int
+  arg tool = .string, directory = .string
+  args = .string[]
+  args[1] = "-E"
+  args[2] = "cat"
+  args[3] = "marker"
+  captured = .string
+  errors = .string
+  source = .addressredirect.input_string("input")
+  sink = .addressredirect.output_string(reference captured)
+  err = .addressredirect.output_string(reference errors)
+  caught = 0
+  do
+    ignored = processrun(tool, args, source, sink, err, directory)
+  on signal channel_error
+    caught = 1
+  end
+  if caught <> 1 then return 1
+
+  box = .addresssandbox
+  box = .standardaddresssandbox()
+  call box.set("WORKING_DIRECTORY", directory)
+  do i = 1 to 6
+    env = word("CREXX PATH SYSTEM COMMAND CMD SHELL", i)
+    command = "cmake -E cat marker"
+    if env == "CREXX" then command = "run " || command
+    req = .addressrequest(env, command, source, sink, err)
+    call req.set_sandbox_ref(reference box)
+    reply = _address_dispatch_request(req)
+    if reply.get_rc() = 0 | reply.get_condition_name() \== "FAILURE" then return 2
+    if reply.get_diagnostic_count() = 0 then return 3
+    if reply.get_diagnostic(1) == "" then return 4
+  end
+  if captured \== "" then return 5
+  if processrun(tool, args, source, sink, err) <> 0 then return 6
+  if captured \== "parent" then return 7
+  return 0
+
+main: procedure = .int
+  tool = readbinary("tool") as .string
+  lines = .string[]
+  address crexx "pwd" output lines
+  if rc <> 0 | lines[0] <> 1 then return 1
+  base = lines[1]
+  pool = .taskpool.local(2, 8)
+  scope = .taskscope.collectall(pool, -1)
+  pair = do parallel using scope
+    first = direct_child(tool, base || "/left dir")
+    second = sandbox_child(tool, base || "/right dir")
+    leave with first || second
+  end
+  call pool.close()
+  if pair \== "leftright" then return 2
+
+  invalid = .string[]
+  invalid[1] = ""
+  invalid[2] = base || "/missing"
+  invalid[3] = base || "/marker"
+  invalid[4] = base || ("00"x as .string) || "tail"
+  do i = 1 to invalid[0]
+    failure = reject_directory(tool, invalid[i])
+    if failure <> 0 then return 10 * i + failure
+  end
+  argv = .string[]
+  argv[1] = tool
+  argv[2] = "-E"
+  argv[3] = "cat"
+  argv[4] = "marker"
+  captured = .string
+  box = .standardaddresssandbox()
+  call box.set("WORKING_DIRECTORY", invalid[2])
+  address crexx "run :argv[]" sandbox box output captured
+  if rc = 0 | captured \== "" then return 7
+  call box.drop("WORKING_DIRECTORY")
+  address crexx "run :argv[]" sandbox box output captured
+  if rc <> 0 | captured \== "parent" then return 8
+  args = .string[]
+  args[1] = "-E"
+  args[2] = "false"
+  if processrun(tool, args, , , , base) <> 1 then return 4
+
+  -- Distinguish inheritance from always using the host's initial directory.
+  logical = base || "/left dir"
+  address crexx "pushd :logical" output captured
+  if rc <> 0 then return 9
+  captured = ""
+  address crexx "run :argv[]" output captured
+  if rc <> 0 | captured \== "left" then return 3
+  args[2] = "cat"
+  args[3] = "marker"
+  captured = ""
+  sink = .addressredirect.output_string(reference captured)
+  if processrun(tool, args, , sink) <> 0 | captured \== "left" then return 50
+  address crexx "popd" output captured
+  if rc <> 0 then return 51
+  address crexx "pwd" output lines
+  if rc <> 0 | lines[1] \== base then return 5
+  if (readbinary("marker") as .string) \== "parent" then return 6
+  say "PASS: per-child working directories"
+  return 0

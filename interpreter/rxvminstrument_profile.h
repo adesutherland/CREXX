@@ -33,7 +33,7 @@
                     &vm_profile, (size_t)(module_), (size_t)(index_),           \
                     (int)(opcode_), (int)(handler_inline_),                     \
                     rxvm_profile_timestamp(&vm_profile));                       \
-        if (vm_profile.enabled)                                                 \
+        if (vm_profile.enabled && !vm_profile.panel)                            \
             rxvm_profile_trace_instruction_at(                                 \
                     &vm_profile, current_frame, pc, meta_map,                   \
                     (size_t)(module_), (size_t)(index_), (int)(opcode_));        \
@@ -171,6 +171,12 @@
     do {                                                                        \
         if (vm_profile.enabled)                                                 \
             rxvm_profile_record_return_at(&vm_profile, (placement_));           \
+    } while (0)
+
+#define RXVM_INSTRUMENTATION_PANEL_RETURN(placement_, payload_, shape_)           \
+    do {                                                                        \
+        if (vm_profile.panel)                                                   \
+            rxvm_profile_panel_return(&vm_profile, (placement_), (payload_), (shape_)); \
     } while (0)
 
 #define RXVM_INSTRUMENTATION_DYNAMIC(kind_, outcome_)                          \

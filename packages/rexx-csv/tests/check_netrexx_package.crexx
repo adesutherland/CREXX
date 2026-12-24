@@ -1,0 +1,403 @@
+/*
+ * Check a fresh NetRexx source install and its runtime-only file consumer
+ * (`packages/rexx-csv/tests/check_netrexx_package.py`).
+ */
+options levelb
+namespace check_netrexx_package expose run_check
+import rxfnsb
+import rxfs
+import qa_common
+import build_crexx
+import build_netrexx
+import check_classic_package
+import netrexx_support
+
+write_oversized_csv: procedure = .int
+  arg target_file = .string, scratch_dir = .string
+  /* Exact 16,777,217 bytes (`b'x"' + b'a' * 16777215`) streamed in 1 MiB chunks */
+  chunk_p = qa_common..join_path(scratch_dir, 'chunk1m.bin')
+  chunk_str = copies('a', 1048576)
+  if writebinary(chunk_p, chunk_str as .binary) < 0 then return 1
+  if writebinary(target_file, ('x"' || copies('a', 1048575)) as .binary) < 0 then return 1
+  i = .int
+  do i = 1 to 15
+    if rxfs..append(chunk_p, target_file) < 0 then return 1
+  end
+  ignored_u = 0
+  ignored_u = qa_common..unlink_any(chunk_p)
+  return 0
+
+delete_nrx_sources_recursive: procedure
+  arg dir_path = .string
+  entries = .string[]
+  cnt = rxfs..listdir(dir_path, entries)
+  if cnt < 0 then return
+  i = .int
+  fp = ''
+  knd = 0
+  ignored_u = 0
+  do i = 1 to cnt
+    fp = qa_common..join_path(dir_path, entries[i])
+    knd = rxfs..pathkind(fp)
+    if knd = 2 then call delete_nrx_sources_recursive fp
+    else if knd = 1 & right(entries[i], 4) == '.nrx' then ignored_u = qa_common..unlink_any(fp)
+  end
+  return
+
+run_demo: procedure = .int
+  arg java_bin = .string, runtime_jar = .string, installed_dir = .string, ,
+      expose full_paths = .string[], expose rel_names = .string[], ,
+      expose out_text = .string, expose err_msg = .string
+  dargs = .string[]
+  i = .int
+  /* On Windows the working directory retains Omega, while relative filenames
+   * avoid the native Java launcher narrow-argv codepage limitation. */
+  do i = 1 to full_paths[0]
+    if rxfs..windows() = 1 then call arrayappend dargs, rel_names[i]
+    else call arrayappend dargs, full_paths[i]
+  end
+  return netrexx_support..run_nrx_main(java_bin, runtime_jar, installed_dir, 'NetRexxDemo', dargs, out_text, err_msg)
+
+run_check: procedure = .int
+  arg sdk_in = .string, java_home_in = .string, expose err_msg = .string
+  err_msg = ''
+  sdk_dir = ''; compiler_jar = ''; runtime_jar = ''; java_bin = ''
+  if netrexx_support..resolve_toolchain(sdk_in, java_home_in, sdk_dir, compiler_jar, runtime_jar, java_bin, err_msg) <> 0 then return 1
+
+  csv_root = build_crexx..csv_root_dir()
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = strip(getenv('TMP'))
+  if tp == '' then do
+    if rxfs..windows() = 1 then tp = 'C:\Temp'
+    else tp = '/tmp'
+  end
+  ignored_mk = 0
+  ignored_mk = qa_common..mkdir_p(tp)
+  tmp_parent = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tmp_parent, 'rexx csv NetRexx install ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  ignored_rm = 0
+  artifact = qa_common..join_path(work_dir, 'netrexx.rxpkg')
+  repeat_pkg = qa_common..join_path(work_dir, 'repeat.rxpkg')
+  if build_netrexx..build_artifact(artifact, err_msg) <> 0 | build_netrexx..build_artifact(repeat_pkg, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  if bincompare(readbinary(artifact), readbinary(repeat_pkg)) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'NetRexx .rxpkg artifact is nondeterministic'
+    return 1
+  end
+
+  omega = ('cea9'x as .binary) as .string
+  installed = qa_common..join_path(work_dir, 'Installed NetRexx package ' || omega || ' with spaces')
+  pkg_names = .string[]
+  if build_crexx..extract_rxpkg(artifact, installed, pkg_names, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  exp_set = .string[]
+  exp_set[1] = 'Csv.nrx'
+  exp_set[2] = 'CsvRow.nrx'
+  exp_set[3] = 'CsvDocument.nrx'
+  exp_set[4] = 'CsvOutput.nrx'
+  exp_set[5] = 'NetRexxDemo.nrx'
+  exp_set[6] = 'rexx-csv-README.md'
+  exp_set[7] = 'rexx-csv-SPEC.md'
+  exp_set[8] = 'rexx-csv-LICENSE.txt'
+  i = .int
+  if pkg_names[0] <> 8 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Expected 8 NetRexx archive members, got ' || pkg_names[0]
+    return 1
+  end
+  do i = 1 to 8
+    if qa_common..array_contains(pkg_names, exp_set[i]) <> 1 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Missing expected NetRexx archive member ' || exp_set[i]
+      return 1
+    end
+  end
+
+  pkg_sub = qa_common..join_path(installed, 'rexxcsv')
+  if qa_common..mkdir_p(pkg_sub) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Cannot create installed/rexxcsv directory'
+    return 1
+  end
+
+  lib_names = .string[]
+  lib_names[1] = 'Csv.nrx'
+  lib_names[2] = 'CsvRow.nrx'
+  lib_names[3] = 'CsvDocument.nrx'
+  lib_names[4] = 'CsvOutput.nrx'
+  do i = 1 to 4
+    if rxfs..copy(qa_common..join_path(installed, lib_names[i]), qa_common..join_path(pkg_sub, lib_names[i])) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed copying ' || lib_names[i] || ' into rexxcsv/'
+      return 1
+    end
+  end
+
+  sources = .string[]
+  do i = 1 to pkg_names[0]
+    if left(pkg_names[i], 3) == 'Csv' then call arrayappend sources, 'rexxcsv/' || pkg_names[i]
+  end
+  call arrayappend sources, 'NetRexxDemo.nrx'
+
+  readme_txt = (readbinary(qa_common..join_path(installed, 'rexx-csv-README.md'))) as .string
+  snippet = check_classic_package..extract_fenced_block(readme_txt, 'netrexx')
+  if snippet == '' | writebinary(qa_common..join_path(installed, 'Usage.nrx'), snippet as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed extracting Usage.nrx from rexx-csv-README.md'
+    return 1
+  end
+  call arrayappend sources, 'Usage.nrx'
+
+  if netrexx_support..compile_nrx(java_bin, compiler_jar, installed, sources, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  no_args = .string[]
+  out_txt = ''
+  if netrexx_support..run_nrx_main(java_bin, runtime_jar, installed, 'Usage', no_args, out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  if strip(translate(out_txt, '', '0d0a'x)) \== 'name,town' then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Unexpected Usage.nrx output: ' || out_txt
+    return 1
+  end
+
+  spec_txt = (readbinary(qa_common..join_path(installed, 'rexx-csv-SPEC.md'))) as .string
+  root_readme = (readbinary(qa_common..join_path(csv_root, 'README.md'))) as .string
+  if check_classic_package..extract_fenced_block(spec_txt, 'netrexx') \== snippet | ,
+     check_classic_package..extract_fenced_block(root_readme, 'netrexx') \== snippet then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'NetRexx usage snippet differs across README/SPEC'
+    return 1
+  end
+
+  if netrexx_support..run_nrx_main(java_bin, runtime_jar, installed, 'NetRexxDemo', no_args, out_txt, err_msg) <> 0 | ,
+     pos('2 rows', out_txt) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'NetRexxDemo default run failed: ' || out_txt
+    return 1
+  end
+
+  fpaths = .string[]
+  rnames = .string[]
+  probe_src_nm = ''
+  probe_dst_nm = ''
+  probe_src = ''
+  probe_dst = ''
+  d_err = ''
+  if rxfs..windows() = 1 then do
+    probe_src_nm = 'probe ' || omega || ' input.csv'
+    probe_dst_nm = 'probe ' || omega || ' output.csv'
+    probe_src = qa_common..join_path(installed, probe_src_nm)
+    probe_dst = qa_common..join_path(installed, probe_dst_nm)
+    if writebinary(probe_src, ('name,city' || '0a'x || 'Ada,London' || '0a'x) as .binary) < 0 | ,
+       writebinary(probe_dst, 'keep existing output' as .binary) < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed writing Windows NetRexx Unicode filename probe'
+      return 1
+    end
+    call arraydrop fpaths; call arraydrop rnames
+    fpaths[1] = probe_src; fpaths[2] = probe_dst
+    rnames[1] = probe_src_nm; rnames[2] = probe_dst_nm
+    if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, d_err) <> 0 then do
+      if (pos('Invalid file path', d_err) = 0 & pos('CSV file I/O failed', d_err) = 0) | ,
+         ((readbinary(probe_dst)) as .string) \== 'keep existing output' then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        err_msg = 'Unexpected Windows NetRexx Unicode filename probe failure: ' || d_err
+        return 1
+      end
+      say 'LIMIT: Windows Java launcher cannot transport ' || omega || ' filenames; existing output preserved'
+    end
+    else do
+      if ((readbinary(probe_dst)) as .string) \== ('name,city' || '0d0a'x || 'Ada,London' || '0d0a'x) then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+        err_msg = 'Unexpected Windows NetRexx Unicode filename probe output'
+        return 1
+      end
+      say 'PASS: Windows Unicode filename probe'
+    end
+  end
+
+  tag = omega || ' '
+  if rxfs..windows() = 1 then tag = ''
+  src_nm = 'input ' || tag || 'file.csv'
+  dst_nm = 'output ' || tag || 'file.csv'
+  src_file = qa_common..join_path(installed, src_nm)
+  dst_file = qa_common..join_path(installed, dst_nm)
+  montreal = ('4d6f6e7472c3a9616c'x as .binary) as .string
+  smile = ('f09f9982'x as .binary) as .string
+  orig_bytes = ('name,city' || '0d0a'x || '"Ada, Jr.","' || montreal || '"' || '0a'x) as .binary
+  exp_bytes = ('name,city' || '0d0a'x || '"Ada, Jr.",' || montreal || '0d0a'x) as .binary
+
+  if writebinary(src_file, orig_bytes) < 0 | writebinary(dst_file, copies('old contents', 100) as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing NetRexx CSV file consumer inputs'
+    return 1
+  end
+  call arraydrop fpaths; call arraydrop rnames
+  fpaths[1] = src_file; fpaths[2] = dst_file
+  rnames[1] = src_nm;   rnames[2] = dst_nm
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  if bincompare(readbinary(dst_file), exp_bytes) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'NetRexx consumer exact bytes/truncation mismatch'
+    return 1
+  end
+
+  emoji_in = ('a,"x' || '0d0a'x || 'y",' || smile || '0a'x || 'z,,"q""uote"') as .binary
+  emoji_exp = ('a,"x' || '0d0a'x || 'y",' || smile || '0d0a'x || 'z,"","q""uote"' || '0d0a'x) as .binary
+  if writebinary(src_file, emoji_in) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing NetRexx emoji CSV input'
+    return 1
+  end
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, err_msg) <> 0 | ,
+     bincompare(readbinary(dst_file), emoji_exp) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    if err_msg == '' then err_msg = 'NetRexx emoji/multiline CSV output mismatch'
+    return 1
+  end
+
+  inv_hex = .string[]
+  inv_codes = .string[]
+  inv_hex[1] = 'ff';                       inv_codes[1] = 'Invalid UTF-8'
+  inv_hex[2] = '22756e66696e6973686564';   inv_codes[2] = 'E_UNCLOSED_QUOTE'
+  inv_hex[3] = '6100';                     inv_codes[3] = 'E_NUL'
+  k = .int
+  do k = 1 to 3
+    if writebinary(src_file, x2bin(inv_hex[k])) < 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Failed writing invalid NetRexx input ' || k
+      return 1
+    end
+    if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, d_err) = 0 | ,
+       pos(inv_codes[k], d_err) = 0 | bincompare(readbinary(dst_file), emoji_exp) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+      err_msg = 'Invalid NetRexx input ' || inv_codes[k] || ' did not fail cleanly and preserve output'
+      return 1
+    end
+  end
+
+  if write_oversized_csv(src_file, work_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing 16 MiB+1 NetRexx limit input'
+    return 1
+  end
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, d_err) = 0 | ,
+     pos('E_LIMIT input_bytes', d_err) = 0 | bincompare(readbinary(dst_file), emoji_exp) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Oversized NetRexx CSV input did not fail cleanly with E_LIMIT input_bytes'
+    return 1
+  end
+
+  if writebinary(src_file, '' as .binary) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed writing empty NetRexx CSV input'
+    return 1
+  end
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, err_msg) <> 0 | ,
+     binlength(readbinary(dst_file)) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    if err_msg == '' then err_msg = 'Empty NetRexx CSV document did not truncate output'
+    return 1
+  end
+
+  if writebinary(src_file, orig_bytes) < 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Failed restoring original NetRexx CSV input'
+    return 1
+  end
+  call arraydrop fpaths; call arraydrop rnames
+  fpaths[1] = src_file; rnames[1] = src_nm
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+  fpaths[2] = src_file; rnames[2] = src_nm
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, err_msg) <> 0 | ,
+     bincompare(readbinary(src_file), exp_bytes) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    if err_msg == '' then err_msg = 'NetRexx same-file CSV rewrite mismatch'
+    return 1
+  end
+
+  call arraydrop fpaths; call arraydrop rnames
+  fpaths[1] = qa_common..join_path(installed, 'missing.csv'); fpaths[2] = dst_file
+  rnames[1] = 'missing.csv';                                  rnames[2] = dst_nm
+  if run_demo(java_bin, runtime_jar, installed, fpaths, rnames, out_txt, d_err) = 0 | ,
+     pos('CSV file I/O failed', d_err) = 0 | binlength(readbinary(dst_file)) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    err_msg = 'Missing NetRexx CSV input did not fail cleanly and preserve empty output'
+    return 1
+  end
+
+  if netrexx_support..check_class_targets_52(installed, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    return 1
+  end
+
+  /* Precompiled install contains neither .nrx sources nor docs/logs. */
+  call delete_nrx_sources_recursive installed
+  ignored_u = 0
+  ignored_u = qa_common..unlink_any(qa_common..join_path(installed, 'rexx-csv-README.md'))
+  ignored_u = qa_common..unlink_any(qa_common..join_path(installed, 'rexx-csv-SPEC.md'))
+  ignored_u = qa_common..unlink_any(qa_common..join_path(installed, 'rexx-csv-LICENSE.txt'))
+  ignored_u = qa_common..unlink_any(qa_common..join_path(installed, 'command.log'))
+
+  if netrexx_support..run_nrx_main(java_bin, runtime_jar, installed, 'NetRexxDemo', no_args, out_txt, err_msg) <> 0 | ,
+     pos('2 rows', out_txt) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+    if err_msg == '' then err_msg = 'Precompiled runtime-only NetRexxDemo execution failed'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  say 'PASS: deterministic NetRexx archive; fresh compile/installed consumer; runtime-only closure; UTF-8/CRLF and spaced paths; failure preserves output'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  sdk_arg = ''
+  jh_arg = ''
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--sdk' & i < argv[0] then do
+      sdk_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--java-home' & i < argv[0] then do
+      jh_arg = argv[i + 1]
+      i = i + 2
+    end
+    else do
+      call qa_common..write_stderr 'usage: check_netrexx_package.crexx --sdk <dir> [--java-home <dir>]'
+      return 1
+    end
+  end
+  err = ''
+  if run_check(sdk_arg, jh_arg, err) <> 0 then do
+    call qa_common..write_stderr 'check_netrexx_package: ' || err
+    return 1
+  end
+  return 0

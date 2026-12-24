@@ -1,0 +1,195 @@
+/*
+ * Pure Level B Rexx repository cleanup and source-hygiene contract regression
+ * (`scripts/tests/test_cleanup_contracts.cjs`).
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+import check_source_hygiene
+
+fail_with_cleanup: procedure = .int
+  arg parent_dir = .string, msg = .string
+  err = ''
+  ignored = 0
+  if parent_dir \== '' then ignored = qa_workspace..cleanup_workspace(parent_dir, err)
+  call qa_common..write_stderr 'FAIL: ' || msg
+  return 1
+
+test_owned_path_removable: procedure = .int
+  parent = ''
+  dir = ''
+  err = ''
+  if qa_workspace..create_workspace('', parent, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL: create parent workspace: ' || err
+    return 1
+  end
+  if qa_workspace..create_workspace(parent, dir, err) <> 0 then do
+    return fail_with_cleanup(parent, 'create child workspace: ' || err)
+  end
+
+  sibling = qa_common..join_path(parent, 'active-work')
+  if qa_common..mkdir_p(sibling) <> 0 | qa_common..write_text_file(qa_common..join_path(sibling, 'keep'), 'active') <> 0 then do
+    return fail_with_cleanup(parent, 'prepare sibling directory')
+  end
+  if qa_workspace..cleanup_workspace(sibling, err) = 0 then do
+    return fail_with_cleanup(parent, 'unowned sibling directory was allowed to clean up')
+  end
+
+  alias_p = qa_common..join_path(parent, 'crexx-qa-link')
+  if qa_common..create_symlink(dir, alias_p) = 0 then do
+    if qa_workspace..cleanup_workspace(alias_p, err) = 0 then do
+      return fail_with_cleanup(parent, 'symlink alias was allowed to clean up')
+    end
+    if qa_common..unlink_any(alias_p) <> 0 then do
+      return fail_with_cleanup(parent, 'unlink symlink alias failed')
+    end
+  end
+
+  moved = qa_common..join_path(parent, 'crexx-qa-moved')
+  if rxfs..rename(dir, moved) <> 0 then do
+    return fail_with_cleanup(parent, 'rename owned workspace failed')
+  end
+  if qa_workspace..cleanup_workspace(moved, err) = 0 then do
+    return fail_with_cleanup(parent, 'renamed workspace was allowed to clean up')
+  end
+  if rxfs..rename(moved, dir) <> 0 then do
+    return fail_with_cleanup(parent, 'restore owned workspace name failed')
+  end
+
+  if qa_workspace..cleanup_workspace(dir, err) <> 0 then do
+    return fail_with_cleanup(parent, 'cleanup owned workspace failed: ' || err)
+  end
+  if rxfs..pathkind(dir) <> 0 then do
+    return fail_with_cleanup(parent, 'owned workspace still exists after cleanup')
+  end
+  if qa_common..read_text_file(qa_common..join_path(sibling, 'keep')) \== 'active' then do
+    return fail_with_cleanup(parent, 'sibling keep file was modified')
+  end
+  if qa_workspace..cleanup_workspace(parent, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL: cleanup parent workspace: ' || err
+    return 1
+  end
+  return 0
+
+test_failed_producers_retain_diagnostics: procedure = .int
+  arg repo_root = .string
+  parent = ''
+  err = ''
+  if qa_workspace..create_workspace('', parent, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL: create parent workspace: ' || err
+    return 1
+  end
+
+  codes = .int[]
+  codes[1] = 1; codes[2] = 130; codes[3] = 143
+  i = .int
+  cargs = .string[]
+  cout = ''; cerr = ''; run_rc = 0; cdir = ''
+  self_script = qa_common..join_path(repo_root, 'scripts/tests/test_cleanup_contracts.crexx')
+  qa_sh = qa_common..join_path(repo_root, 'scripts/crexx-qa.sh')
+  do i = 1 to 3
+    call arraydrop cargs
+    cargs[1] = qa_sh
+    cargs[2] = self_script
+    cargs[3] = '--producer-exit'
+    cargs[4] = codes[i] || ''
+    cargs[5] = parent
+    run_rc = qa_common..run_tool_capture('bash', cargs, cout, cerr)
+    if run_rc <> codes[i] then do
+      return fail_with_cleanup(parent, 'expected producer exit ' || codes[i] || ', got ' || run_rc || ': ' || cerr)
+    end
+    cdir = strip(changestr('0a'x, changestr('0d'x, cout, ''), ''))
+    if qa_common..read_text_file(qa_common..join_path(cdir, 'failure.log')) \== 'diagnostic' then do
+      return fail_with_cleanup(parent, 'missing retained diagnostic in ' || cdir)
+    end
+    if qa_workspace..cleanup_workspace(cdir, err) <> 0 | rxfs..pathkind(cdir) <> 0 then do
+      return fail_with_cleanup(parent, 'failed cleaning retained diagnostic workspace ' || cdir)
+    end
+  end
+
+  if rxfs..windows() = 0 then do
+    call arraydrop cargs
+    cargs[1] = '-c'
+    cargs[2] = 'dir=$(bash "$1" "$2" create --parent "$3") && printf diagnostic > "$dir/failure.log" && printf "%s\n" "$dir" && kill -TERM $$'
+    cargs[3] = 'producer-sig'
+    cargs[4] = qa_sh
+    cargs[5] = qa_common..join_path(repo_root, 'tools/qa_workspace.crexx')
+    cargs[6] = parent
+    run_rc = qa_common..run_tool_capture('sh', cargs, cout, cerr)
+    if run_rc = 0 then do
+      return fail_with_cleanup(parent, 'expected non-zero exit from signal-interrupted producer')
+    end
+    cdir = strip(changestr('0a'x, changestr('0d'x, cout, ''), ''))
+    if qa_common..read_text_file(qa_common..join_path(cdir, 'failure.log')) \== 'diagnostic' then do
+      return fail_with_cleanup(parent, 'missing diagnostic after signal interruption')
+    end
+    if qa_workspace..cleanup_workspace(cdir, err) <> 0 | rxfs..pathkind(cdir) <> 0 then do
+      return fail_with_cleanup(parent, 'failed cleaning signal-interrupted workspace')
+    end
+  end
+
+  if qa_workspace..cleanup_workspace(parent, err) <> 0 then do
+    call qa_common..write_stderr 'FAIL: cleanup parent workspace: ' || err
+    return 1
+  end
+  return 0
+
+test_hygiene_classifier: procedure = .int
+  good = .string[]
+  good[1] = 'compiler/tests/golden/diagnostic.log'
+  good[2] = 'tests/invalid.rxas'
+  good[3] = 'third_party/re2c/test/parser.log'
+  good[4] = 'tests/fixtures/invalid.log'
+  good[5] = 'tests/native-inference/fixtures/model.gguf'
+  good[6] = 'lib/rxfnsb/unicode/data/UnicodeData.txt'
+  good[7] = 'docs/books/figure.pdf'
+  out_bad = .string[]
+  call check_source_hygiene..find_hygiene_violations good, out_bad
+  if out_bad[0] <> 0 then do
+    call qa_common..write_stderr 'FAIL: legitimate permanent input flagged by hygiene: ' || out_bad[1]
+    return 1
+  end
+
+  bad = .string[]
+  bad[1] = 'docs/qa/new-run/input.crexx'
+  bad[2] = 'performance/evidence/new/results.csv'
+  bad[3] = 'concurrency/evidence/session.md'
+  bad[4] = 'compiler/build.log'
+  call check_source_hygiene..find_hygiene_violations bad, out_bad
+  call qa_common..sort_strings bad
+  if out_bad[0] <> 4 then do
+    call qa_common..write_stderr 'FAIL: expected 4 hygiene violations, got ' || out_bad[0]
+    return 1
+  end
+  i = .int
+  do i = 1 to 4
+    if out_bad[i] \== bad[i] then do
+      call qa_common..write_stderr 'FAIL: hygiene violation mismatch at ' || i
+      return 1
+    end
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  cdir = ''
+  cerr = ''
+  if argv[0] = 3 & argv[1] == '--producer-exit' then do
+    if qa_workspace..create_workspace(argv[3], cdir, cerr) <> 0 then do
+      call qa_common..write_stderr cerr
+      return 2
+    end
+    if qa_common..write_text_file(qa_common..join_path(cdir, 'failure.log'), 'diagnostic') <> 0 then return 2
+    say cdir
+    return argv[2] as .int
+  end
+
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  if test_owned_path_removable() <> 0 then return 1
+  if test_failed_producers_retain_diagnostics(repo_root) <> 0 then return 1
+  if test_hygiene_classifier() <> 0 then return 1
+  say 'PASS: repository cleanup and source-hygiene contracts'
+  return 0

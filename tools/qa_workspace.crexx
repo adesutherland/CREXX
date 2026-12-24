@@ -1,0 +1,139 @@
+/*
+ * Pure Level B Rexx implementation of owned QA temporary workspace creation
+ * and identity-verified cleanup (`tools/qa_workspace.cjs`).
+ */
+options levelb
+namespace qa_workspace expose create_workspace cleanup_workspace
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+
+resolve_default_temp: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return e
+  if rxfs..windows() = 1 & rxfs..isdir('C:/Temp') = 1 then return 'C:/Temp'
+  return '/tmp'
+
+create_workspace: procedure = .int
+  arg parent_in = .string, expose out_dir = .string, expose err_msg = .string
+  out_dir = ''
+  err_msg = ''
+  parent = strip(parent_in)
+  if parent == '' then parent = resolve_default_temp()
+  if rxfs..isdir(parent) <> 1 then do
+    err_msg = 'Missing workspace parent directory: ' || parent
+    return 1
+  end
+  parent_phys = qa_common..physical_dir_path(parent)
+  cand = ''
+  attempt = 0
+  created = 0
+  do attempt = 1 to 64
+    cand = qa_common..join_path(parent_phys, 'crexx-qa-' || time('s') || '-' || random(10000, 99999))
+    if rxfs..pathkind(cand) = 0 then do
+      if rxfs..mkdir(cand) = 0 then do
+        created = 1
+        leave
+      end
+    end
+  end
+  if created = 0 then do
+    err_msg = 'Failed creating unique QA workspace in ' || parent_phys
+    return 1
+  end
+  dir_phys = qa_common..physical_dir_path(cand)
+  marker_p = qa_common..join_path(dir_phys, '.crexx-qa-workspace.json')
+  if rxfs..pathkind(marker_p) <> 0 then do
+    err_msg = 'Workspace marker already exists: ' || marker_p
+    return 1
+  end
+  payload = '{"version":1,"path":' || qa_plan..json_quote_ecma(dir_phys) || '}'
+  if qa_common..write_text_file(marker_p, payload) <> 0 then do
+    err_msg = 'Failed writing QA workspace marker: ' || marker_p
+    return 1
+  end
+  out_dir = dir_phys
+  return 0
+
+cleanup_workspace: procedure = .int
+  arg directory_in = .string, expose err_msg = .string
+  err_msg = ''
+  if strip(directory_in) == '' then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  dir_abs = qa_common..strip_trailing_slash(qa_common..norm_path(rxfs..abspath(directory_in)))
+  if left(qa_common..base_name(dir_abs), 9) \== 'crexx-qa-' then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  if rxfs..pathkind(dir_abs) <> 2 then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  if qa_common..physical_dir_path(dir_abs) \== dir_abs then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  marker_p = qa_common..join_path(dir_abs, '.crexx-qa-workspace.json')
+  if rxfs..pathkind(marker_p) <> 1 then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(marker_p))
+  kids = .int[]
+  got_path = ''
+  ignored = 0
+  if doc.valid() <> 1 | doc.node_type(doc.root()) \== 'object' | doc.children(doc.root(), kids) <> 2 then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  if doc.node_type(doc.find('version')) \== 'number' | doc.node_get(doc.find('version')) \== '1' then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  if doc.node_string(doc.find('path'), got_path) <> 0 | got_path \== dir_abs then do
+    err_msg = 'Expected original owned QA workspace'
+    return 1
+  end
+  if qa_common..remove_tree_verified(qa_common..dir_name(dir_abs), dir_abs) <> 0 then do
+    err_msg = 'Failed removing QA workspace: ' || dir_abs
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  op = ''
+  arg1 = ''
+  arg2 = ''
+  if argv[0] >= 1 then op = argv[1]
+  if argv[0] >= 2 then arg1 = argv[2]
+  if argv[0] >= 3 then arg2 = argv[3]
+  out_dir = ''
+  err = ''
+  if op == 'create' & (argv[0] = 1 | (argv[0] = 3 & arg1 == '--parent')) then do
+    if create_workspace(arg2, out_dir, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    say out_dir
+    return 0
+  end
+  if op == 'cleanup' & argv[0] = 2 & arg1 \== '' then do
+    if cleanup_workspace(arg1, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  call qa_common..write_stderr 'Expected create [--parent path] or cleanup directory'
+  return 1

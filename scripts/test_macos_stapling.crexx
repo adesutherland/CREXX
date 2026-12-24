@@ -1,0 +1,215 @@
+/*
+ * Pure Level B Rexx service-free test of the macOS `xcrun stapler` exit-68
+ * bounded retry policy (`scripts/test-macos-stapling.cjs`).
+ *
+ * Uses POSIX `/bin/sh` fixture shims for `xcrun` and `sleep` so zero Node.js
+ * and zero Python runtimes are required.
+ */
+options levelb
+namespace test_macos_stapling expose run_macos_stapling_tests
+import rxfnsb
+import rxfs
+import qa_common
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_stapler_script: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..join_path(qa_common..norm_path(rxfs..abspath(r)), 'scripts/staple-macos-installer.sh')
+
+write_queue_file: procedure = .int
+  arg fpath = .string, csv_codes = .string
+  nl = '0a'x
+  if csv_codes == '' then return qa_common..write_text_file(fpath, '')
+  return qa_common..write_text_file(fpath, changestr(',', csv_codes, nl) || nl)
+
+run_one_staple_scenario: procedure = .int
+  arg work_dir = .string, stapler_sh = .string, pkg_path = .string, ,
+      staple_csv = .string, validate_csv = .string, exp_rc = .int, exp_delays_csv = .string, ,
+      expose err_msg = .string
+  err_msg = ''
+  cmd_log = qa_common..join_path(work_dir, 'commands.log')
+  dly_log = qa_common..join_path(work_dir, 'delays.log')
+  st_q = qa_common..join_path(work_dir, 'staple.queue')
+  va_q = qa_common..join_path(work_dir, 'validate.queue')
+
+  if qa_common..write_text_file(cmd_log, '') <> 0 | ,
+     qa_common..write_text_file(dly_log, '') <> 0 | ,
+     write_queue_file(st_q, staple_csv) <> 0 | ,
+     write_queue_file(va_q, validate_csv) <> 0 then do
+    err_msg = 'Failed initializing stapling scenario files'
+    return 1
+  end
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  old_path = getenv('PATH')
+  eargs = .string[]
+  eargs[1] = '-E'; eargs[2] = 'env'
+  eargs[3] = 'PATH=' || work_dir || ':' || old_path
+  eargs[4] = 'STAPLING_FIXTURE_DIR=' || work_dir
+  eargs[5] = '--'; eargs[6] = 'bash'; eargs[7] = stapler_sh; eargs[8] = pkg_path
+
+  so = ''; se = ''
+  got_rc = qa_common..run_tool_capture(cmake_bin, eargs, so, se)
+  if got_rc <> exp_rc then do
+    err_msg = 'Expected exit ' || exp_rc || ' for (' || staple_csv || ' / ' || validate_csv || '), got ' || got_rc || ': ' || se
+    return 1
+  end
+
+  nl = '0a'x
+  exp_cmds = ''
+  exp_stdout = ''
+  parts = .string[]
+  i = .int
+  if staple_csv \== '' then do
+    call qa_common..split_lines changestr(',', staple_csv, nl), parts
+    do i = 1 to parts[0]
+      exp_cmds = exp_cmds || 'stapler|staple|' || pkg_path || nl
+      exp_stdout = exp_stdout || 'fixture diagnostic: ' || parts[i] || nl
+    end
+  end
+  if validate_csv \== '' then do
+    call qa_common..split_lines changestr(',', validate_csv, nl), parts
+    do i = 1 to parts[0]
+      exp_cmds = exp_cmds || 'stapler|validate|' || pkg_path || nl
+      exp_stdout = exp_stdout || 'fixture diagnostic: ' || parts[i] || nl
+    end
+  end
+
+  exp_dlys = ''
+  if exp_delays_csv \== '' then exp_dlys = changestr(',', exp_delays_csv, nl) || nl
+
+  if qa_common..read_text_file(cmd_log) \== exp_cmds then do
+    err_msg = 'Unexpected command trace for (' || staple_csv || ' / ' || validate_csv || '): ' || qa_common..read_text_file(cmd_log)
+    return 1
+  end
+  if qa_common..read_text_file(dly_log) \== exp_dlys then do
+    err_msg = 'Unexpected delay trace for (' || staple_csv || ' / ' || validate_csv || '): ' || qa_common..read_text_file(dly_log)
+    return 1
+  end
+  if changestr('0d0a'x, so, nl) \== exp_stdout then do
+    err_msg = 'Unexpected stdout diagnostics for (' || staple_csv || ' / ' || validate_csv || '): ' || so
+    return 1
+  end
+  return 0
+
+run_macos_stapling_tests: procedure = .int
+  arg expose err_msg = .string
+  err_msg = ''
+  if rxfs..windows() = 1 then do
+    say 'SKIP: macOS stapling shell fixture requires POSIX sh/bash'
+    return 0
+  end
+  stapler_sh = resolve_stapler_script()
+  if rxfs..pathkind(stapler_sh) <> 1 then do
+    err_msg = 'Missing staple-macos-installer.sh at ' || stapler_sh
+    return 1
+  end
+
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'crexx-stapling-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create stapling fixture directory ' || work
+    return 1
+  end
+
+  nl = '0a'x
+  xcrun_sh = '#!/bin/sh' || nl || ,
+    'set -eu' || nl || ,
+    'dir="$STAPLING_FIXTURE_DIR"' || nl || ,
+    'printf "%s|%s|%s\n" "$1" "$2" "$3" >> "$dir/commands.log"' || nl || ,
+    'qfile="$dir/$2.queue"' || nl || ,
+    'code=$(sed -n "1p" "$qfile")' || nl || ,
+    'sed "1d" "$qfile" > "$qfile.tmp" && mv "$qfile.tmp" "$qfile"' || nl || ,
+    'printf "fixture diagnostic: %s\n" "$code"' || nl || ,
+    'exit "$code"' || nl
+
+  sleep_sh = '#!/bin/sh' || nl || ,
+    'set -eu' || nl || ,
+    'printf "%s\n" "$1" >> "$STAPLING_FIXTURE_DIR/delays.log"' || nl
+
+  xcrun_p = qa_common..join_path(work, 'xcrun')
+  sleep_p = qa_common..join_path(work, 'sleep')
+  ignored_rm = 0
+  if qa_common..write_text_file(xcrun_p, xcrun_sh) <> 0 | ,
+     qa_common..write_text_file(sleep_p, sleep_sh) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed writing mock xcrun/sleep shims'
+    return 1
+  end
+
+  ch_args = .string[]; so = ''; se = ''
+  ch_args[1] = '0755'; ch_args[2] = xcrun_p; ch_args[3] = sleep_p
+  if qa_common..run_tool_capture('chmod', ch_args, so, se) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'chmod failed on mock xcrun/sleep shims'
+    return 1
+  end
+
+  pkg_p = qa_common..join_path(work, 'installer with spaces.pkg')
+  s_list = .string[]; v_list = .string[]; rc_list = .int[]; d_list = .string[]
+  s_list[1]  = '0';          v_list[1]  = '0';          rc_list[1]  = 0;  d_list[1]  = ''
+  s_list[2]  = '68,68,0';    v_list[2]  = '0';          rc_list[2]  = 0;  d_list[2]  = '15,30'
+  s_list[3]  = '65';         v_list[3]  = '';           rc_list[3]  = 65; d_list[3]  = ''
+  s_list[4]  = '68,65';      v_list[4]  = '';           rc_list[4]  = 65; d_list[4]  = '15'
+  s_list[5]  = '68,68,68,68';v_list[5]  = '';           rc_list[5]  = 68; d_list[5]  = '15,30,45'
+  s_list[6]  = '0';          v_list[6]  = '65';         rc_list[6]  = 65; d_list[6]  = ''
+  s_list[7]  = '0';          v_list[7]  = '68,0';       rc_list[7]  = 0;  d_list[7]  = '15'
+  s_list[8]  = '0';          v_list[8]  = '68,68,68,0'; rc_list[8]  = 0;  d_list[8]  = '15,30,45'
+  s_list[9]  = '0';          v_list[9]  = '68,68,68,68';rc_list[9]  = 68; d_list[9]  = '15,30,45'
+  s_list[10] = '0';          v_list[10] = '68,65';      rc_list[10] = 65; d_list[10] = '15'
+  s_list[11] = '68,0';       v_list[11] = '68,0';       rc_list[11] = 0;  d_list[11] = '15,15'
+  s_list[12] = '68,68,68,0'; v_list[12] = '68,68,68,0'; rc_list[12] = 0;  d_list[12] = '15,30,45,15,30,45'
+
+  i = .int
+  do i = 1 to 12
+    if run_one_staple_scenario(work, stapler_sh, pkg_p, s_list[i], v_list[i], rc_list[i], d_list[i], err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+  end
+
+  /* Two invalid-argument controls: 0 args and 2 args -> exit 64, Usage:, no commands/delays */
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  old_path = getenv('PATH')
+  eargs = .string[]
+  cmd_log = qa_common..join_path(work, 'commands.log')
+  dly_log = qa_common..join_path(work, 'delays.log')
+  ctrl = .int; got_rc = 0
+  do ctrl = 1 to 2
+    ignored = qa_common..write_text_file(cmd_log, '')
+    ignored = qa_common..write_text_file(dly_log, '')
+    call arraydrop eargs
+    eargs[1] = '-E'; eargs[2] = 'env'
+    eargs[3] = 'PATH=' || work || ':' || old_path
+    eargs[4] = 'STAPLING_FIXTURE_DIR=' || work
+    eargs[5] = '--'; eargs[6] = 'bash'; eargs[7] = stapler_sh
+    if ctrl = 2 then do; eargs[8] = pkg_p; eargs[9] = pkg_p; end
+    got_rc = qa_common..run_tool_capture(cmake_bin, eargs, so, se)
+    if got_rc <> 64 | pos('Usage:', se) = 0 | ,
+       qa_common..read_text_file(cmd_log) \== '' | qa_common..read_text_file(dly_log) \== '' then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Invalid-argument control ' || ctrl || ' failed (rc=' || got_rc || '): ' || se
+      return 1
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  say 'PASS: 12 staple and validation scenarios, two invalid argument controls'
+  return 0
+
+main: procedure = .int
+  err = ''
+  if run_macos_stapling_tests(err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

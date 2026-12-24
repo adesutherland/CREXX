@@ -1,0 +1,165 @@
+/* Independent pure-Rexx verification of promoted Level C products (zero Python, works with research/ absent). */
+options levelb
+import rxfnsb
+import _rxsysb
+import rxfs
+import llcparse
+import llsrcmap
+import llcore
+
+check: procedure = .void expose checks failures
+  arg ok = .int, label = .string
+  checks = checks + 1
+  if ok then return
+  failures = failures + 1
+  say 'FAIL|' || label
+  return
+
+resolve_exe: procedure = .string
+  arg stem = .string
+  if rxfs..isfile(stem) then return stem
+  if rxfs..isfile(stem || '.exe') then return stem || '.exe'
+  return ''
+
+write_text_file: procedure = .int
+  arg path = .string, text = .string
+  wrote = 0
+  do
+    wrote = writebinary(path,text as .binary)
+  on signal
+    return -1
+  end
+  return wrote
+
+run_cmd: procedure = .int
+  arg argv = .string[], expose out_str = .string, expose err_str = .string
+  out_str = ''; err_str = ''
+  exe = argv[1]
+  tail = .string[]
+  i = 0
+  do i = 2 to argv[0]
+    tail[i - 1] = argv[i]
+  end
+  in_redir = ._rxsysb..addressredirect.none()
+  out_redir = _rxsysb.._redir2string(reference out_str)
+  err_redir = _rxsysb.._redir2string(reference err_str)
+  return _rxsysb..processrun(exe,tail,in_redir,out_redir,err_redir)
+
+main: procedure = .int expose checks failures
+  arg argv = .string[]
+  checks = 0; failures = 0
+  bin_dir = ''; vm_exe = ''; work_dir = ''; browser_img = ''
+  i = 1
+  do while i <= argv[0]
+    if argv[i] == '--bin' & i < argv[0] then do; bin_dir = argv[i + 1]; i = i + 2; iterate; end
+    if argv[i] == '--vm' & i < argv[0] then do; vm_exe = argv[i + 1]; i = i + 2; iterate; end
+    if argv[i] == '--work' & i < argv[0] then do; work_dir = argv[i + 1]; i = i + 2; iterate; end
+    if argv[i] == '--browser-check' & i < argv[0] then do; browser_img = argv[i + 1]; i = i + 2; iterate; end
+    i = i + 1
+  end
+  if bin_dir == '' | vm_exe == '' | work_dir == '' | browser_img == '' then do
+    say 'FAIL|missing --bin, --vm, --work, or --browser-check'
+    return 2
+  end
+  ignored_mk = rxfs..mkdir(work_dir)
+  nl = '0a'x as .string
+
+  /* 1. Embedded browser entry (RBROW-AC01..04) in isolated --no-autoload VM with zero rxfs */
+  cmd = .string[]; out = ''; err = ''
+  cmd[1] = vm_exe; cmd[2] = '--no-autoload'; cmd[3] = browser_img
+  st = run_cmd(cmd,out,err)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == ('BROWSER_PROMOTED|PASS' || nl),'isolated RBROW-AC01..04 llcbrowser.rxbin consumer')
+
+  /* 2. Classic parser observation for DSLSH (CHL-AC01..03) */
+  obs_src = ("/* head */ say 'ok' + 1" || nl) as .binary
+  obs_map = .llsrcmap..prepared(obs_src,0,'obs.rexx',65536)
+  call check(obs_map.status() = 0,'llsrcmap plain source preparation')
+  obs_parsed = .llcparse..parsed(obs_src,1000000,'obs.rexx','program',128)
+  obs_tokens = obs_parsed.observedtokens()
+  call check(obs_parsed.status() = 0 & obs_tokens.size() > 0,'CHL-AC01 valid source observation')
+  bad_src = ("say (1 +" || nl) as .binary
+  bad_parsed = .llcparse..parsed(bad_src,1000000,'bad.rexx','program',128)
+  bad_tokens = bad_parsed.observedtokens()
+  call check(bad_parsed.status() <> 0 & bad_tokens.size() > 0,'CHL-AC01 incomplete source retains tokens and error')
+
+  /* 3. Standalone llrexx, llrexx.rxbin, and rxc-c --run (RCMD-AC01..07) */
+  rxcc_exe = resolve_exe(bin_dir || '/rxc-c')
+  llrexx_exe = resolve_exe(bin_dir || '/llrexx')
+  rxas_exe = resolve_exe(bin_dir || '/rxas')
+  rxlink_exe = resolve_exe(bin_dir || '/rxlink')
+  call check(rxcc_exe \== '' & llrexx_exe \== '' & rxas_exe \== '' & rxlink_exe \== '','promoted binaries exist in bin/')
+
+  prog_path = work_dir || '/interp.rexx'
+  prog_src = "parse arg a, b" || nl ||,
+             "x = 10" || nl ||,
+             "interpret 'x = x + 5'" || nl ||,
+             "signal on syntax name trap" || nl ||,
+             "z = 1 / 0" || nl ||,
+             "exit 9" || nl ||,
+             "trap:" || nl ||,
+             "say a || '|' || b || '|' || x || '|' || sigl" || nl ||,
+             "return 0" || nl
+  call check(write_text_file(prog_path,prog_src) >= 0,'write interpreter fixture')
+
+  call arraydrop cmd
+  out = ''; err = ''
+  cmd[1] = llrexx_exe; cmd[2] = prog_path; cmd[3] = 'hi'; cmd[4] = 'λ'
+  st = run_cmd(cmd,out,err)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == ('hi|λ|15|5' || nl),'llrexx launcher execution')
+
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '--run'; cmd[3] = prog_path; cmd[4] = 'runmode'; cmd[5] = 'ok'
+  st = run_cmd(cmd,out,err)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == ('runmode|ok|15|5' || nl),'rxc-c --run execution')
+
+  /* 4. Promoted rxc-c AOT compile + native RXBIN contract (--native rx_hash) + link + VM run */
+  aot_src_path = work_dir || '/aot.rexx'
+  aot_stem = work_dir || '/aot_out'
+  aot_linked = work_dir || '/aot_linked'
+  aot_src = "options levelc" || nl ||,
+            "numeric digits 12" || nl ||,
+            "call 'SUBSTR' 'xyz', 2, 1" || nl ||,
+            "say (123456789012 + 8) || '|' || substr('abcdef', 2, 3) || '|' || result || '|' || rxhash.sha256hex('abc')" || nl ||,
+            "return 0" || nl
+  call check(write_text_file(aot_src_path,aot_src) >= 0,'write AOT fixture')
+
+  call arraydrop cmd
+  cmd[1] = rxcc_exe; cmd[2] = '-x'; cmd[3] = '--no-exe-import'
+  cmd[4] = '-i'; cmd[5] = bin_dir
+  cmd[6] = '--native'; cmd[7] = 'rx_hash'; cmd[8] = 'rxhash.sha256hex'
+  cmd[9] = '-o'; cmd[10] = aot_stem; cmd[11] = aot_src_path
+  st = run_cmd(cmd,out,err)
+  call check(st = 0 & rxfs..isfile(aot_stem || '.rxas'),'rxc-c AOT compile with --native rx_hash contract RXBIN')
+
+  call arraydrop cmd
+  cmd[1] = rxas_exe; cmd[2] = aot_stem
+  st = run_cmd(cmd,out,err)
+  call check(st = 0 & rxfs..isfile(aot_stem || '.rxbin'),'rxas assemble AOT output')
+
+  call arraydrop cmd
+  cmd[1] = rxlink_exe; cmd[2] = '-o'; cmd[3] = aot_linked
+  cmd[4] = aot_stem || '.rxbin'
+  cmd[5] = bin_dir || '/llctarget.rxbin'
+  cmd[6] = bin_dir || '/rxfnsc.rxbin'
+  cmd[7] = bin_dir || '/classlib.rxbin'
+  cmd[8] = bin_dir || '/rxunicode-core.rxbin'
+  cmd[9] = bin_dir || '/library.rxbin'
+  st = run_cmd(cmd,out,err)
+  call check(st = 0 & rxfs..isfile(aot_linked || '.rxbin'),'rxlink link AOT program with bin/llctarget.rxbin')
+
+  hash_plugin = bin_dir || '/providers/rx_hash.rxplugin'
+  if rxfs..isfile(hash_plugin) = 0 then hash_plugin = bin_dir || '/rx_hash.rxplugin'
+  fs_plugin = bin_dir || '/rxfs.rxplugin'
+  cs_plugin = bin_dir || '/rxcstream.rxplugin'
+  call arraydrop cmd
+  cmd[1] = vm_exe; cmd[2] = '--no-autoload'; cmd[3] = aot_linked || '.rxbin'
+  cmd[4] = fs_plugin; cmd[5] = cs_plugin; cmd[6] = hash_plugin
+  st = run_cmd(cmd,out,err)
+  out_norm = changestr('0d0a'x as .string,out,nl)
+  call check(st = 0 & out_norm == ('123456789020|bcd|y|ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' || nl),'VM execution of AOT Classic BIF + delayed CALL + native RXPA SHA-256')
+
+  say 'LEVELC_PROMOTED|checks=' || checks || '|failures=' || failures
+  return failures

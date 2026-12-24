@@ -1,0 +1,58 @@
+/* Layer 4 Scenario: The First Prospect */
+/* Introductory 3-system, 6-hull scenario (32-tick / 8-day cutoff), zero JSON. */
+
+say 'scenario id=first-prospect title="The First Prospect" seed=1';
+
+/* Star systems */
+say 'system id=1 name="Aster"';
+say 'system id=2 name="Kestrel"';
+say 'system id=3 name="Vey"';
+
+/* Jump routes (8 ticks each) */
+say 'route from=1 to=2 ticks=8';
+say 'route from=2 to=3 ticks=8';
+
+/* Sides and default military protocols (overridable per player at match start) */
+say 'side id=1 name="Union" home=1 hq=hq-1 staff=staff-1 default_protocol=mission-command fuel=12 ammo=8 repair=4 refit=4';
+say 'side id=2 name="League" home=3 hq=hq-2 staff=staff-2 default_protocol=centralized-control fuel=12 ammo=8 repair=4 refit=4';
+
+/* Formations */
+say 'formation id=1 name="Kestrel Convoy" side=1 commodore=commodore-1 flagship=1';
+say 'formation id=2 name="Frontier Patrol" side=2 commodore=commodore-2 flagship=4';
+
+/* Officers */
+say 'officer id=hq-1 name="Admiral Venn" rank="Admiral" side=1';
+say 'officer id=staff-1 name="Major Selene Ward" rank="Major" side=1';
+say 'officer id=commodore-1 name="Mara Vale" rank="Commodore" side=1';
+say 'officer id=captain-1 name="Edrin Pike" rank="Captain" side=1';
+say 'officer id=captain-2 name="Nera Holt" rank="Captain" side=1';
+say 'officer id=captain-3 name="Anika Sol" rank="Captain" side=1';
+
+say 'officer id=hq-2 name="Director Kael" rank="Director" side=2';
+say 'officer id=staff-2 name="Commander Sera Hald" rank="Commander" side=2';
+say 'officer id=commodore-2 name="Cassian Voss" rank="Commodore" side=2';
+say 'officer id=captain-4 name="Rusk Thane" rank="Captain" side=2';
+say 'officer id=captain-5 name="Lira Venn" rank="Captain" side=2';
+
+/* Mobile hulls */
+say 'hull id=1 name="UCS Vigilant" side=1 formation=1 captain=captain-1 role=escort system=1 zone=1 fuel=2 ammo=2 damage=0 cargo=0 endurance=40 rig=0 monitor_kit=0';
+say 'hull id=2 name="UCS Resolute" side=1 formation=1 captain=captain-2 role=transport system=1 zone=1 fuel=2 ammo=0 damage=0 cargo=0 endurance=40 rig=0 monitor_kit=1';
+say 'hull id=3 name="UCS Farwatch" side=1 formation=1 captain=captain-3 role=scout system=1 zone=1 fuel=2 ammo=0 damage=0 cargo=0 endurance=40 rig=0 monitor_kit=0';
+
+say 'hull id=4 name="LCS Talon" side=2 formation=2 captain=captain-4 role=raider system=3 zone=1 fuel=2 ammo=3 damage=0 cargo=0 endurance=40 rig=0 monitor_kit=0';
+say 'hull id=5 name="LCS Shade" side=2 formation=2 captain=captain-5 role=scout system=3 zone=1 fuel=2 ammo=0 damage=0 cargo=0 endurance=40 rig=0 monitor_kit=0';
+
+/* Contested frontier site at Kestrel (8 uninterrupted inner-zone ticks to assemble monitor) */
+say 'site system=2 surveyed_by=1 yield=2 hazard=0 monitor_build_ticks=8';
+say 'site_monitor id=10 system=2 side=1 active=0 damage=0 ammo=6';
+
+/* Initial standing orders */
+do h = 1 to 3;
+  say 'standing_order hull=' || h || ' duty=hold destination=1 rendezvous=1';
+end;
+do h = 4 to 5;
+  say 'standing_order hull=' || h || ' duty=hold destination=3 rendezvous=3';
+end;
+
+/* Victory condition: Union wins immediately if monitor 10 activates by tick 32; otherwise League wins at tick 32 */
+say 'victory kind=monitor_by_cutoff monitor_id=10 winner_if_active=1 winner_on_cutoff=2 cutoff_tick=32';

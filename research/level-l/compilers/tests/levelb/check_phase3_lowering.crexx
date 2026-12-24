@@ -1,0 +1,1377 @@
+/* cREXX License (MIT). Phase 3 Level B lowering witness and dual-VM regression check. */
+options levelb
+import rxfnsb
+import rxfs
+
+normalize_slashes: procedure = .string
+  arg path = .string
+  res = .string
+  res = changestr('\', path, '/')
+  do while length(res) > 1 & right(res, 1) == '/'
+    if length(res) = 3 & substr(res, 2, 1) == ':' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+parent_dir: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return ''
+  if slash = 1 then return '/'
+  if slash = 3 & substr(norm, 2, 1) == ':' then return left(norm, 3)
+  return left(norm, slash - 1)
+
+basename_of: procedure = .string
+  arg path = .string
+  norm = .string
+  slash = .int
+  norm = normalize_slashes(path)
+  slash = lastpos('/', norm)
+  if slash <= 0 then return norm
+  return substr(norm, slash + 1)
+
+ensure_dir: procedure = .int
+  arg path = .string
+  norm = .string
+  par = .string
+  rc_mk = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return 0
+  if length(norm) = 3 & substr(norm, 2, 2) == ':/' then return 0
+  if rxfs..isdir(norm) then return 0
+  par = parent_dir(norm)
+  if par \== '' & par \== norm then do
+    if ensure_dir(par) <> 0 then return -1
+  end
+  rc_mk = rxfs..mkdir(norm)
+  if rc_mk = 0 | rxfs..isdir(norm) then return 0
+  return -1
+
+remove_tree: procedure = .int
+  arg path = .string
+  norm = .string
+  entries = .string[]
+  count = .int
+  i = .int
+  child = .string
+  kind = .int
+  ignored = .int
+  norm = normalize_slashes(path)
+  if norm == '' | norm == '/' then return -1
+  kind = rxfs..pathkind(norm)
+  if kind = 0 then return 0
+  if kind <> 2 then return rxfs..delete(norm)
+  count = rxfs..listdir(norm, entries)
+  if count < 0 then return -1
+  do i = 1 to entries[0]
+    child = norm || '/' || entries[i]
+    if rxfs..pathkind(child) = 2 then ignored = remove_tree(child)
+    else ignored = rxfs..delete(child)
+  end
+  return rxfs..rmdir(norm)
+
+create_scratch_dir: procedure = .string
+  arg expose err = .string
+  base = .string
+  env_key = .string
+  pid_lines = .string[]
+  pid_err = .string[]
+  pid_text = .string
+  stamp = .int
+  attempt = .int
+  candidate = .string
+
+  base = ''
+  env_key = 'TMPDIR'; assembler getenv base,env_key
+  if base == '' then do; env_key = 'TEMP'; assembler getenv base,env_key; end
+  if base == '' then do; env_key = 'TMP'; assembler getenv base,env_key; end
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = rxfs..cwd()
+  end
+  base = normalize_slashes(rxfs..abspath(base))
+
+  pid_text = '0'
+  address crexx 'pid' output pid_lines error pid_err
+  if rc = 0 & pid_lines[0] >= 1 then pid_text = strip(pid_lines[1])
+
+  stamp = 0
+  assembler mtime stamp
+  if stamp < 0 then stamp = -stamp
+
+  do attempt = 0 to 63
+    candidate = base || '/llb-phase3-' || pid_text || '-' || (stamp + attempt)
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  err = 'cannot create temporary scratch directory under ' || base
+  return ''
+
+write_text_file: procedure = .void
+  arg path = .string, text = .string, expose err = .string
+  raw = .binary
+  wrote = .int
+  raw = text as .binary
+  do
+    wrote = writebinary(path, raw)
+  on signal
+    err = 'cannot write ' || path
+    return
+  end
+  if wrote < 0 then err = 'cannot write ' || path
+  return
+
+read_text_file: procedure = .string
+  arg path = .string, expose err = .string
+  raw = .binary
+  n = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing file ' || path
+    return ''
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read ' || path
+    return ''
+  end
+  n = 0
+  assembler blen n,raw
+  if n <= 0 then do
+    err = 'empty file ' || path
+    return ''
+  end
+  return raw as .string
+
+copy_binary_file: procedure = .void
+  arg src_path = .string, dst_path = .string, expose err = .string
+  raw = .binary
+  wrote = .int
+  if rxfs..isfile(src_path) = 0 then do
+    err = 'missing source file ' || src_path
+    return
+  end
+  do
+    raw = readbinary(src_path)
+    wrote = writebinary(dst_path, raw)
+  on signal
+    err = 'cannot copy ' || src_path || ' to ' || dst_path
+    return
+  end
+  if wrote < 0 then err = 'cannot copy ' || src_path || ' to ' || dst_path
+  return
+
+verify_rxbin_file: procedure = .void
+  arg path = .string, expose err = .string
+  raw = .binary
+  hdr = .binary
+  n = .int
+  zero = .int
+  eight = .int
+  if rxfs..isfile(path) = 0 then do
+    err = 'missing RXBIN file ' || path
+    return
+  end
+  do
+    raw = readbinary(path)
+  on signal
+    err = 'cannot read RXBIN file ' || path
+    return
+  end
+  n = 0
+  assembler blen n,raw
+  if n < 8 then do
+    err = 'truncated RXBIN file ' || path
+    return
+  end
+  zero = 0
+  eight = 8
+  assembler bslice hdr,raw,zero,eight
+  if (hdr as .string) \== 'cReXx008' then err = 'expected RXBIN 008 header in ' || path
+  return
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  res = .string
+  i = .int
+  res = '['
+  do i = 1 to argv[0]
+    if i > 1 then res = res || ', '
+    res = res || "'" || argv[i] || "'"
+  end
+  return res || ']'
+
+exec_argv: procedure = .string
+  arg cwd_dir = .string, argv = .string[], expose err = .string
+  a1 = .string; a2 = .string; a3 = .string; a4 = .string
+  a5 = .string; a6 = .string; a7 = .string; a8 = .string
+  a9 = .string; a10 = .string; a11 = .string; a12 = .string
+  a13 = .string; a14 = .string
+  out_str = .string
+  err_str = .string
+  push_out = .string
+  push_err = .string
+  cmd_rc = .int
+  pop_rc = .int
+  n = .int
+
+  n = argv[0]
+  if n < 1 | n > 14 then do
+    err = 'unsupported argv count ' || n || ' for ' || format_argv(argv)
+    return ''
+  end
+  if n >= 1 then a1 = argv[1]
+  if n >= 2 then a2 = argv[2]
+  if n >= 3 then a3 = argv[3]
+  if n >= 4 then a4 = argv[4]
+  if n >= 5 then a5 = argv[5]
+  if n >= 6 then a6 = argv[6]
+  if n >= 7 then a7 = argv[7]
+  if n >= 8 then a8 = argv[8]
+  if n >= 9 then a9 = argv[9]
+  if n >= 10 then a10 = argv[10]
+  if n >= 11 then a11 = argv[11]
+  if n >= 12 then a12 = argv[12]
+  if n >= 13 then a13 = argv[13]
+  if n >= 14 then a14 = argv[14]
+
+  out_str = ''
+  err_str = ''
+  push_out = ''
+  push_err = ''
+  rc = 0
+  address crexx 'pushd :cwd_dir' output push_out error push_err
+  if rc <> 0 then do
+    err = 'cannot enter scratch directory ' || cwd_dir
+    return ''
+  end
+  select
+    when n = 1 then address crexx 'run :a1' output out_str error err_str
+    when n = 2 then address crexx 'run :a1 :a2' output out_str error err_str
+    when n = 3 then address crexx 'run :a1 :a2 :a3' output out_str error err_str
+    when n = 4 then address crexx 'run :a1 :a2 :a3 :a4' output out_str error err_str
+    when n = 5 then address crexx 'run :a1 :a2 :a3 :a4 :a5' output out_str error err_str
+    when n = 6 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6' output out_str error err_str
+    when n = 7 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7' output out_str error err_str
+    when n = 8 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8' output out_str error err_str
+    when n = 9 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9' output out_str error err_str
+    when n = 10 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10' output out_str error err_str
+    when n = 11 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11' output out_str error err_str
+    when n = 12 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11 :a12' output out_str error err_str
+    when n = 13 then address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11 :a12 :a13' output out_str error err_str
+    otherwise address crexx 'run :a1 :a2 :a3 :a4 :a5 :a6 :a7 :a8 :a9 :a10 :a11 :a12 :a13 :a14' output out_str error err_str
+  end
+  cmd_rc = rc
+  push_out = ''
+  push_err = ''
+  address crexx 'popd' output push_out error push_err
+  pop_rc = rc
+  if pop_rc <> 0 then do
+    err = 'cannot restore working directory from ' || cwd_dir
+    return ''
+  end
+  if cmd_rc <> 0 | length(err_str) > 0 then do
+    err = 'command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || out_str || err_str
+    return ''
+  end
+  return changestr('0d0a'x, out_str, '0a'x)
+
+run_tool: procedure = .string
+  arg cwd_dir = .string, tool_path = .string, tool_args = .string[], default_vm = .string, expose err = .string
+  argv = .string[]
+  i = .int
+  vm_dir = .string
+
+  if lower(right(tool_path, 6)) == '.rxbin' then do
+    call arrayappend argv, default_vm
+    vm_dir = parent_dir(default_vm)
+    if vm_dir \== '' then do
+      call arrayappend argv, '--provider-path'
+      call arrayappend argv, vm_dir
+    end
+    call arrayappend argv, tool_path
+    call arrayappend argv, '-a'
+  end
+  else do
+    call arrayappend argv, tool_path
+  end
+  do i = 1 to tool_args[0]
+    call arrayappend argv, tool_args[i]
+  end
+  return exec_argv(cwd_dir, argv, err)
+
+run_vm_images: procedure = .string
+  arg cwd_dir = .string, vm_path = .string, images = .string[], expose err = .string
+  argv = .string[]
+  i = .int
+  call arrayappend argv, vm_path
+  call arrayappend argv, '--no-autoload'
+  do i = 1 to images[0]
+    call arrayappend argv, images[i]
+  end
+  return exec_argv(cwd_dir, argv, err)
+
+/** Extract instruction body of one named RXAS procedure, omitting .meta/.srcstep. */
+extract_proc_body: procedure = .string
+  arg rxas_text = .string, proc_name = .string, expose err = .string
+  norm = .string; line = .string; w1 = .string; w2 = .string; out = .string
+  nl = .string; pos_at = .int; next_nl = .int; total = .int; inside = .int; found = .int
+  nl = '0a'x
+  norm = changestr('0d0a'x, rxas_text, nl)
+  total = length(norm); pos_at = 1; inside = 0; found = 0; out = ''
+  do while pos_at <= total
+    next_nl = pos(nl, norm, pos_at)
+    if next_nl = 0 then do
+      line = substr(norm, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(norm, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if line == '' | left(line, 2) == '/*' | left(line, 1) == '*' then iterate
+    w1 = word(line, 1); w2 = word(line, 2)
+    if right(w1, 2) == '()' & left(w2, 8) == '.locals=' then do
+      if inside then leave
+      if lower(w1) == lower(proc_name || '()') then do
+        inside = 1; found = 1
+      end
+      iterate
+    end
+    if inside then do
+      if left(w1, 5) == '.meta' | left(w1, 8) == '.srcstep' | left(w1, 5) == '.line' then iterate
+      out = out || line || nl
+    end
+  end
+  if \found then err = 'missing procedure ' || proc_name || '() in emitted RXAS'
+  return out
+
+count_mnemonic_lines: procedure = .int
+  arg body_text = .string, target_mnem = .string
+  nl = .string; line = .string; w1 = .string
+  pos_at = .int; next_nl = .int; total = .int; hits = .int
+  nl = '0a'x
+  total = length(body_text); pos_at = 1; hits = 0
+  do while pos_at <= total
+    next_nl = pos(nl, body_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(body_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(body_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if line == '' then iterate
+    w1 = lower(word(line, 1))
+    if w1 == lower(target_mnem) then hits = hits + 1
+  end
+  return hits
+
+count_jcase_lines: procedure = .int
+  arg body_text = .string
+  nl = .string; line = .string; w1 = .string; w2 = .string
+  pos_at = .int; next_nl = .int; total = .int; hits = .int
+  nl = '0a'x
+  total = length(body_text); pos_at = 1; hits = 0
+  do while pos_at <= total
+    next_nl = pos(nl, body_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(body_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(body_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if line == '' then iterate
+    w1 = word(line, 1); w2 = lower(word(line, 2))
+    if right(w1, 1) == ':' & w2 == '.jcase' then hits = hits + 1
+  end
+  return hits
+
+has_op_suffix: procedure = .int
+  arg body_text = .string, target_mnem = .string, wanted_suffix = .string
+  nl = .string; line = .string; w1 = .string
+  pos_at = .int; next_nl = .int; total = .int; slen = .int
+  nl = '0a'x
+  total = length(body_text); pos_at = 1; slen = length(wanted_suffix)
+  do while pos_at <= total
+    next_nl = pos(nl, body_text, pos_at)
+    if next_nl = 0 then do
+      line = substr(body_text, pos_at)
+      pos_at = total + 1
+    end
+    else do
+      line = substr(body_text, pos_at, next_nl - pos_at)
+      pos_at = next_nl + 1
+    end
+    line = strip(line)
+    if line == '' then iterate
+    w1 = lower(word(line, 1))
+    if w1 == lower(target_mnem) & right(line, slen) == wanted_suffix then return 1
+  end
+  return 0
+
+require_cond: procedure = .void
+  arg cond = .int, msg = .string, context = .string, expose err = .string
+  if err \== '' | cond then return
+  err = msg || '0a'x || context
+  return
+
+/** Independent handwritten RXAS witness covering .jtable auto (jumpi + jumps),
+ * zero-copy borrowed formals a1..a3 (including read-only inline assembly strlen +
+ * strpos vs scopy-retaining append), single-brflags constant-default optional args,
+ * direct-branch counted DO loops, zero-setflags direct calls, and link+unlink
+ * >4-argument call windows. */
+build_handwritten_rxas: procedure = .string
+  nl = .string; s = .string
+  nl = '0a'x
+  s = '.globals=0' || nl
+  s = s || 'hand_sum3() .locals=2' || nl
+  s = s || '  iadd r0,a1,a2' || nl
+  s = s || '  iadd r1,r0,a3' || nl
+  s = s || '  ret r1' || nl
+  s = s || 'hand_sum6() .locals=2' || nl
+  s = s || '  iadd r0,a1,a2' || nl
+  s = s || '  iadd r1,r0,a3' || nl
+  s = s || '  iadd r0,r1,a4' || nl
+  s = s || '  iadd r1,r0,a5' || nl
+  s = s || '  iadd r0,r1,a6' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_int_route() .locals=1' || nl
+  s = s || '  .jtable jt_i auto' || nl
+  s = s || '  jumpi a1,jt_i' || nl
+  s = s || '  ret 0' || nl
+  s = s || 'ci_neg: .jcase jt_i -7' || nl
+  s = s || '  ret 70' || nl
+  s = s || 'ci_10: .jcase jt_i 10' || nl
+  s = s || 'ci_11: .jcase jt_i 11' || nl
+  s = s || '  ret 110' || nl
+  s = s || 'ci_20: .jcase jt_i 20' || nl
+  s = s || '  ret 200' || nl
+  s = s || 'hand_str_route() .locals=1' || nl
+  s = s || '  .jtable jt_s auto' || nl
+  s = s || '  jumps a1,jt_s' || nl
+  s = s || '  ret 0' || nl
+  s = s || 'cs_empty: .jcase jt_s ""' || nl
+  s = s || '  ret 1' || nl
+  s = s || 'cs_pad: .jcase jt_s "pad"' || nl
+  s = s || '  ret 2' || nl
+  s = s || 'cs_padsp: .jcase jt_s "pad "' || nl
+  s = s || '  ret 3' || nl
+  s = s || 'cs_beta: .jcase jt_s "beta"' || nl
+  s = s || '  ret 4' || nl
+  s = s || 'hand_asm_ro() .locals=2' || nl
+  s = s || '  load r0,0' || nl
+  s = s || '  strlen r0,a1' || nl
+  s = s || '  load r1,1' || nl
+  s = s || '  strpos r1,a2,a1' || nl
+  s = s || '  imult r0,r0,100' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_asm_mut() .locals=1' || nl
+  s = s || '  scopy r0,a1' || nl
+  s = s || '  append r0,a2' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_opt_def() .locals=2' || nl
+  s = s || '  brflags ho_p1,a1,256' || nl
+  s = s || '  load r0,1' || nl
+  s = s || '  br ho_d1' || nl
+  s = s || 'ho_p1:' || nl
+  s = s || '  icopy r0,a1' || nl
+  s = s || 'ho_d1:' || nl
+  s = s || '  brflags ho_p2,a2,256' || nl
+  s = s || '  load r1,"*"' || nl
+  s = s || '  br ho_d2' || nl
+  s = s || 'ho_p2:' || nl
+  s = s || '  scopy r1,a2' || nl
+  s = s || 'ho_d2:' || nl
+  s = s || '  itos r0' || nl
+  s = s || '  concat r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'hand_loop_down() .locals=2' || nl
+  s = s || '  load r0,0' || nl
+  s = s || '  icopy r1,a1' || nl
+  s = s || 'hl_head:' || nl
+  s = s || '  blt hl_done,r1,a2' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  iadd r1,r1,-1' || nl
+  s = s || '  br hl_head' || nl
+  s = s || 'hl_done:' || nl
+  s = s || '  imult r0,r0,10' || nl
+  s = s || '  iadd r0,r0,r1' || nl
+  s = s || '  ret r0' || nl
+  s = s || 'main() .locals=15' || nl
+  s = s || '  load r1,-7' || nl
+  s = s || '  call1 r2,hand_int_route(),r1' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r1,11' || nl
+  s = s || '  call1 r2,hand_int_route(),r1' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r3,"pad "' || nl
+  s = s || '  call1 r2,hand_str_route(),r3' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r1,10' || nl
+  s = s || '  load r4,20' || nl
+  s = s || '  load r5,30' || nl
+  s = s || '  call3 r2,hand_sum3(),r1,r4,r5' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r6,1' || nl
+  s = s || '  load r7,2' || nl
+  s = s || '  load r8,6' || nl
+  s = s || '  link r9,r1' || nl
+  s = s || '  link r10,r4' || nl
+  s = s || '  link r11,r5' || nl
+  s = s || '  link r12,r6' || nl
+  s = s || '  link r13,r7' || nl
+  s = s || '  link r14,r7' || nl
+  s = s || '  call r2,hand_sum6(),r8' || nl
+  s = s || '  unlink r9' || nl
+  s = s || '  unlink r10' || nl
+  s = s || '  unlink r11' || nl
+  s = s || '  unlink r12' || nl
+  s = s || '  unlink r13' || nl
+  s = s || '  unlink r14' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r3,"abcdef"' || nl
+  s = s || '  load r4,"cd"' || nl
+  s = s || '  call2 r2,hand_asm_ro(),r3,r4' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r3,"base"' || nl
+  s = s || '  load r4,"+ext"' || nl
+  s = s || '  call2 r2,hand_asm_mut(),r3,r4' || nl
+  s = s || '  say r2' || nl
+  s = s || '  say r3' || nl
+  s = s || '  load r8,2' || nl
+  s = s || '  null r9' || nl
+  s = s || '  setflags r9,512' || nl
+  s = s || '  null r10' || nl
+  s = s || '  setflags r10,512' || nl
+  s = s || '  call r2,hand_opt_def(),r8' || nl
+  s = s || '  say r2' || nl
+  s = s || '  load r1,4' || nl
+  s = s || '  load r4,2' || nl
+  s = s || '  call2 r2,hand_loop_down(),r1,r4' || nl
+  s = s || '  itos r2' || nl
+  s = s || '  say r2' || nl
+  s = s || '  ret 0' || nl
+  return s
+
+build_provider_source: procedure = .string
+  nl = .string; s = .string
+  nl = '0a'x
+  s = 'options levelb' || nl
+  s = s || 'namespace p3prov expose scorer box ext_req3 ext_req6 ext_mix6 ext_sig6 ext_opt2 ext_opt_exp' || nl
+  s = s || nl
+  s = s || 'scorer: interface' || nl
+  s = s || '  eval: method = .int' || nl
+  s = s || '    arg scale = .int, ?bonus = .int' || nl
+  s = s || nl
+  s = s || 'box: class implements .scorer' || nl
+  s = s || '  _v = .int' || nl
+  s = s || '  *: factory' || nl
+  s = s || '    arg v = .int' || nl
+  s = s || '    _v = v' || nl
+  s = s || '    return' || nl
+  s = s || '  eval: method = .int' || nl
+  s = s || '    arg scale = .int, bonus = 5' || nl
+  s = s || '    return _v * scale + bonus' || nl
+  s = s || nl
+  s = s || 'ext_req3: procedure = .string' || nl
+  s = s || '  arg a = .string, b = .string, c = .int' || nl
+  s = s || '  if c > 0 then return a || ":" || b' || nl
+  s = s || '  return b || ":" || a' || nl
+  s = s || nl
+  s = s || 'ext_req6: procedure = .string' || nl
+  s = s || '  arg a = .string, b = .string, c = .string, d = .int, e = .int, f = .int' || nl
+  s = s || '  return a || "|" || b || "|" || c || "|" || (d + e + f)' || nl
+  s = s || nl
+  s = s || 'ext_mix6: procedure = .string' || nl
+  s = s || '  arg expose dst = .string, snap = .string, p3 = .int, p4 = .int, p5 = .int, p6 = .int' || nl
+  s = s || '  dst = "mutated-" || (p3 + p4 + p5 + p6)' || nl
+  s = s || '  return snap' || nl
+  s = s || nl
+  s = s || 'ext_sig6: procedure = .int' || nl
+  s = s || '  arg a = .string, b = .string, c = .int, d = .int, e = .int, f = .int' || nl
+  s = s || '  if f < 0 then assembler signal "ERROR","boom"' || nl
+  s = s || '  return c + d + e + f' || nl
+  s = s || nl
+  s = s || 'ext_opt2: procedure = .int' || nl
+  s = s || '  arg req = .int, opt = 100' || nl
+  s = s || '  if ?opt then return req + opt' || nl
+  s = s || '  return req + opt + 1000' || nl
+  s = s || nl
+  s = s || 'ext_opt_exp: procedure = .int' || nl
+  s = s || '  arg tag = .int, expose ?cell = .int' || nl
+  s = s || '  if ?cell then do; cell = cell + tag; return 1; end' || nl
+  s = s || '  return 0' || nl
+  return s
+
+build_consumer_source: procedure = .string
+  nl = .string; s = .string
+  nl = '0a'x
+  s = 'options levelb' || nl
+  s = s || 'import rxfnsb' || nl
+  s = s || 'import p3prov' || nl
+  s = s || nl
+  s = s || '/* 1. SELECT -> .jtable auto (int valued, int unvalued with | and ,, strict string ==, loose =, <4 arms) */' || nl
+  s = s || 'int_valued: procedure = .int' || nl
+  s = s || '  arg x = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  select x' || nl
+  s = s || '    when -7 then return 70' || nl
+  s = s || '    when 10, 11 then return 110' || nl
+  s = s || '    when 10 then return 999' || nl
+  s = s || '    when 20 then return 200' || nl
+  s = s || '    when 30 then return 300' || nl
+  s = s || '    otherwise return -1' || nl
+  s = s || '  end' || nl
+  s = s || nl
+  s = s || 'int_unvalued: procedure = .int' || nl
+  s = s || '  arg x = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  select' || nl
+  s = s || '    when x = 1 | x = 2 then return 12' || nl
+  s = s || '    when x = 3, x = 4 then return 34' || nl
+  s = s || '    when x = -99 then return 99' || nl
+  s = s || '    otherwise return 0' || nl
+  s = s || '  end' || nl
+  s = s || nl
+  s = s || 'str_strict: procedure = .int' || nl
+  s = s || '  arg k = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  select' || nl
+  s = s || '    when k == "alpha" | k == "beta" then return 10' || nl
+  s = s || '    when k == "pad" then return 20' || nl
+  s = s || '    when k == "pad " then return 30' || nl
+  s = s || '    when k == "" then return 40' || nl
+  s = s || '    otherwise return 99' || nl
+  s = s || '  end' || nl
+  s = s || nl
+  s = s || 'str_loose: procedure = .int' || nl
+  s = s || '  arg k = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  select k' || nl
+  s = s || '    when "pad" then return 1' || nl
+  s = s || '    when "two" then return 2' || nl
+  s = s || '    when "three" then return 3' || nl
+  s = s || '    when "four" then return 4' || nl
+  s = s || '    otherwise return 0' || nl
+  s = s || '  end' || nl
+  s = s || nl
+  s = s || 'int_short: procedure = .int' || nl
+  s = s || '  arg x = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  select x' || nl
+  s = s || '    when 1 then return 10' || nl
+  s = s || '    when 2 then return 20' || nl
+  s = s || '    when 3 then return 30' || nl
+  s = s || '    otherwise return 0' || nl
+  s = s || '  end' || nl
+  s = s || nl
+  s = s || '/* 2. Read-only formal borrows & caller-alias safety */' || nl
+  s = s || 'ro_borrow_all: procedure = .string' || nl
+  s = s || '  arg s = .string, b = .binary, n = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  if n > 0 then return s || ":" || (<blen>(b) + n)' || nl
+  s = s || '  return "neg:" || s || ":" || <blen>(b)' || nl
+  s = s || nl
+  s = s || 'ro_say_int: procedure = .int' || nl
+  s = s || '  arg x = .int, flag = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  if flag > 0 then say x' || nl
+  s = s || '  return x + 1' || nl
+  s = s || nl
+  s = s || 'mut_formal: procedure = .string' || nl
+  s = s || '  arg s = .string, flag = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  if flag > 0 then s = s || "!"' || nl
+  s = s || '  return s' || nl
+  s = s || nl
+  s = s || 'glob_init: procedure = .void expose g_shared' || nl
+  s = s || '  g_shared = "orig"' || nl
+  s = s || '  return' || nl
+  s = s || nl
+  s = s || 'glob_read: procedure = .string expose g_shared' || nl
+  s = s || '  return g_shared' || nl
+  s = s || nl
+  s = s || 'glob_alias_formal: procedure = .string expose g_shared' || nl
+  s = s || '  arg snap = .string, flag = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  if flag > 0 then g_shared = "overwritten"' || nl
+  s = s || '  return snap' || nl
+  s = s || nl
+  s = s || '/* 3. Lean setflags & link+unlink call windows */' || nl
+  s = s || 'loc_req3: procedure = .int' || nl
+  s = s || '  arg a = .int, b = .int, c = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return a * 100 + b * 10 + c' || nl
+  s = s || nl
+  s = s || 'loc_req6: procedure = .int' || nl
+  s = s || '  arg a = .int, b = .int, c = .int, d = .int, e = .int, f = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return a + b + c + d + e + f' || nl
+  s = s || nl
+  s = s || 'caller_local_clean: procedure = .int' || nl
+  s = s || '  arg base = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  v4 = base + 4; v5 = base + 5; v6 = base + 6' || nl
+  s = s || '  return loc_req3(base + 1, base + 2, base + 3) + loc_req6(1, 2, 3, v4, v5, v6)' || nl
+  s = s || nl
+  s = s || 'caller_forward_import: procedure = .string' || nl
+  s = s || '  arg incoming = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  rev = reverse(incoming)' || nl
+  s = s || '  joined = ext_req3(incoming, rev, 1)' || nl
+  s = s || '  return joined || "/" || incoming' || nl
+  s = s || nl
+  s = s || 'caller_dup_and_mix: procedure = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  s = "dup"' || nl
+  s = s || '  r1 = ext_req6(s, s, "end", 1, 2, 3)' || nl
+  s = s || '  boxs = "before"' || nl
+  s = s || '  snap = ext_mix6(boxs, boxs, 1, 2, 3, 4)' || nl
+  s = s || '  return r1 || "/" || snap || "/" || boxs' || nl
+  s = s || nl
+  s = s || 'caller_protected: procedure = .string' || nl
+  s = s || '  arg mode = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  a = "keepA"; b = "keepB"' || nl
+  s = s || '  res = 0' || nl
+  s = s || '  do' || nl
+  s = s || '    res = ext_sig6(a, b, 10, 20, 30, mode)' || nl
+  s = s || '  on signal' || nl
+  s = s || '    return "trapped:" || a || ":" || b' || nl
+  s = s || '  end' || nl
+  s = s || '  return "ok:" || res || ":" || a' || nl
+  s = s || nl
+  s = s || 'caller_optional_and_dcall: procedure = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  o1 = ext_opt2(7, 8)' || nl
+  s = s || '  o2 = ext_opt2(7)' || nl
+  s = s || '  cell = 50' || nl
+  s = s || '  e1 = ext_opt_exp(5, cell)' || nl
+  s = s || '  e2 = ext_opt_exp(5)' || nl
+  s = s || '  sc = .box(6) as .scorer' || nl
+  s = s || '  d1 = sc.eval(7)' || nl
+  s = s || '  d2 = sc.eval(7, 2)' || nl
+  s = s || '  return o1 || "," || o2 || "," || e1 || "," || cell || "," || e2 || "," || d1 || "," || d2' || nl
+  s = s || nl
+  s = s || '/* 4. Read-only inline assembler borrows vs mutating inline assembler */' || nl
+  s = s || 'asm_ro_scan: procedure = .int' || nl
+  s = s || '  arg hay = .string, needle = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  len = 0' || nl
+  s = s || '  assembler strlen len, hay' || nl
+  s = s || '  found = 1' || nl
+  s = s || '  assembler strpos found, needle, hay' || nl
+  s = s || '  return len * 100 + found' || nl
+  s = s || nl
+  s = s || 'asm_mut_bappend: procedure = .binary' || nl
+  s = s || '  arg buf = .binary, tail = .binary' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  assembler bappend buf, tail' || nl
+  s = s || '  return buf' || nl
+  s = s || nl
+  s = s || 'asm_mut_append: procedure = .string' || nl
+  s = s || '  arg buf = .string, tail = .string' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  assembler append buf, tail' || nl
+  s = s || '  return buf' || nl
+  s = s || nl
+  s = s || '/* 5. Single-pass constant-default optional arguments vs expression fallback */' || nl
+  s = s || 'opt_const_defaults: procedure = .string' || nl
+  s = s || '  arg start = 1, pad = " ", count = 0' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return start || "|[" || pad || "]|" || count' || nl
+  s = s || nl
+  s = s || 'opt_signed_float: procedure = .string' || nl
+  s = s || '  arg step = -2, bias = +10, scale = 1.5' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  scaled = (scale * 10) as .int' || nl
+  s = s || '  if ?step then return "S:" || (step + bias) || ":" || scaled' || nl
+  s = s || '  return "O:" || (step + bias) || ":" || scaled' || nl
+  s = s || nl
+  s = s || 'opt_expr_fallback: procedure = .int' || nl
+  s = s || '  arg base = .int, lim = base + 5' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  return lim' || nl
+  s = s || nl
+  s = s || '/* 6. Counted DO-loop constant BY folding & advance-local immediate step */' || nl
+  s = s || 'loop_up_implicit: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_up_by1: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit by 1' || nl
+  s = s || '    if i = 2 then iterate' || nl
+  s = s || '    if i = 5 then leave' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_down_neg1: procedure = .string' || nl
+  s = s || '  arg start = .int, limit = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do i = start to limit by -1' || nl
+  s = s || '    if i = 4 then iterate' || nl
+  s = s || '    if i = 1 then leave' || nl
+  s = s || '    acc = acc + i' || nl
+  s = s || '  end' || nl
+  s = s || '  return acc || ":" || i' || nl
+  s = s || nl
+  s = s || 'loop_by_zero_and_dyn: procedure = .string' || nl
+  s = s || '  arg step = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  z = 0' || nl
+  s = s || '  do i = 5 to 1 by 0' || nl
+  s = s || '    z = z + 1' || nl
+  s = s || '  end' || nl
+  s = s || '  z2 = 0' || nl
+  s = s || '  do j = 2 to 5 by 0' || nl
+  s = s || '    z2 = z2 + 1' || nl
+  s = s || '    if z2 = 3 then leave' || nl
+  s = s || '  end' || nl
+  s = s || '  acc = 0' || nl
+  s = s || '  do k = 3 to 1 by step' || nl
+  s = s || '    acc = acc + k' || nl
+  s = s || '  end' || nl
+  s = s || '  return z || ":" || i || ":" || z2 || ":" || j || ":" || acc || ":" || k' || nl
+  s = s || nl
+  s = s || 'main: procedure = .int' || nl
+  s = s || '  say int_valued(-7) int_valued(10) int_valued(11) int_valued(20) int_valued(99)' || nl
+  s = s || '  say int_unvalued(1) int_unvalued(2) int_unvalued(4) int_unvalued(-99) int_unvalued(8)' || nl
+  s = s || '  say str_strict("alpha") str_strict("beta") str_strict("pad") str_strict("pad ") str_strict("") str_strict("z")' || nl
+  s = s || '  say str_loose("pad   ") str_loose("four") str_loose("none")' || nl
+  s = s || '  say int_short(2) int_short(9)' || nl
+  s = s || '  payload = "414243"x as .binary' || nl
+  s = s || '  say ro_borrow_all("hi", payload, 5) ro_borrow_all("lo", payload, -1)' || nl
+  s = s || '  keep_int = 42' || nl
+  s = s || '  bumped = ro_say_int(keep_int, 1)' || nl
+  s = s || '  say keep_int bumped (keep_int + 8)' || nl
+  s = s || '  orig_s = "safe"' || nl
+  s = s || '  say mut_formal(orig_s, 1) orig_s' || nl
+  s = s || '  call glob_init' || nl
+  s = s || '  g_now = glob_read()' || nl
+  s = s || '  /* Pass module global directly through glob_read/shared check */' || nl
+  s = s || '  say g_now' || nl
+  s = s || '  say caller_local_clean(0)' || nl
+  s = s || '  say caller_forward_import("ab" || "cd")' || nl
+  s = s || '  say caller_dup_and_mix()' || nl
+  s = s || '  say caller_protected(4) caller_protected(-1)' || nl
+  s = s || '  say caller_optional_and_dcall()' || nl
+  s = s || '  orig_buf = "base"; orig_tail = "+ext"' || nl
+  s = s || '  bbuf = "B" as .binary; btail = "+" as .binary' || nl
+  s = s || '  say asm_ro_scan("abcdef", "cd") (asm_mut_bappend(bbuf, btail) as .string) (bbuf as .string) (btail as .string) asm_mut_append(orig_buf, orig_tail) orig_buf orig_tail' || nl
+  s = s || '  say opt_const_defaults() opt_const_defaults(0, , 0) opt_const_defaults(, "") opt_const_defaults(4, "*", 9)' || nl
+  s = s || '  say opt_signed_float() opt_signed_float(0, 0, 2.5) opt_expr_fallback(10) opt_expr_fallback(10, 3)' || nl
+  s = s || '  say loop_up_implicit(1, 4) loop_up_implicit(7, 4) loop_up_by1(1, 4) loop_up_by1(1, 6) loop_up_by1(9, 4)' || nl
+  s = s || '  say loop_down_neg1(5, 0) loop_down_neg1(3, 2) loop_down_neg1(2, 5) loop_by_zero_and_dyn(-1)' || nl
+  s = s || '  return 0' || nl
+  return s
+
+build_global_alias_source: procedure = .string
+  nl = .string; s = .string
+  nl = '0a'x
+  s = 'options levelb' || nl
+  s = s || 'alias_callee: procedure = .string expose g_val' || nl
+  s = s || '  arg snap = .string, flag = .int' || nl
+  s = s || '  numeric digits 18' || nl
+  s = s || '  if flag > 0 then g_val = "mutated"' || nl
+  s = s || '  return snap' || nl
+  s = s || 'main: procedure = .int expose g_val' || nl
+  s = s || '  g_val = "initial"' || nl
+  s = s || '  got = alias_callee(g_val, 1)' || nl
+  s = s || '  say got g_val' || nl
+  s = s || '  return 0' || nl
+  return s
+
+verify_optimised_shapes: procedure = .void
+  arg cons_rxas = .string, glob_rxas = .string, noopt_rxas = .string, expose err = .string
+  b = .string
+
+  /* 0. -n (noopt) retains conservative lowering with zero .jtable. */
+  call require_cond pos('.jtable', noopt_rxas) = 0, 'expected 0 .jtable in -n output', noopt_rxas, err
+  if err \== '' then return
+
+  /* 1. SELECT -> .jtable auto (jumpi / jumps) vs retained loose / <4-arm ladders. */
+  b = extract_proc_body(cons_rxas, 'int_valued', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, '.jtable') = 1 & pos(' auto', b) > 0, 'int_valued missing .jtable auto', b, err
+  call require_cond count_mnemonic_lines(b, 'jumpi') = 1, 'int_valued missing jumpi', b, err
+  call require_cond count_jcase_lines(b) = 5, 'int_valued expected 5 deduplicated .jcase keys (-7,10,11,20,30)', b, err
+  call require_cond pos(' -7', b) > 0, 'int_valued missing negative -7 .jcase', b, err
+  call require_cond count_mnemonic_lines(b, 'ieq') = 0 & count_mnemonic_lines(b, 'beq') = 0 & count_mnemonic_lines(b, 'bne') = 0, 'int_valued retained equality branch ops', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'int_unvalued', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, '.jtable') = 1 & count_mnemonic_lines(b, 'jumpi') = 1, 'int_unvalued missing .jtable/jumpi for | and ,', b, err
+  call require_cond count_jcase_lines(b) = 5, 'int_unvalued expected 5 .jcase keys (1,2,3,4,-99)', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'str_strict', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, '.jtable') = 1 & count_mnemonic_lines(b, 'jumps') = 1, 'str_strict missing .jtable/jumps', b, err
+  call require_cond count_jcase_lines(b) = 5, 'str_strict expected 5 .jcase keys', b, err
+  call require_cond pos('"pad"', b) > 0 & pos('"pad "', b) > 0 & pos('""', b) > 0, 'str_strict missing exact quoted keys', b, err
+  call require_cond count_mnemonic_lines(b, 'seq') = 0, 'str_strict retained seq comparison', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'str_loose', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, '.jtable') = 0 & count_mnemonic_lines(b, 'jumps') = 0, 'str_loose must NOT lower loose = to jumps', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'int_short', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, '.jtable') = 0 & count_mnemonic_lines(b, 'jumpi') = 0, 'int_short (<4 arms) must NOT lower to .jtable', b, err
+  if err \== '' then return
+
+  /* 2. Read-only formal borrows & caller-alias safety. */
+  b = extract_proc_body(cons_rxas, 'ro_borrow_all', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') = 0 & count_mnemonic_lines(b, 'bcopy') = 0 & count_mnemonic_lines(b, 'copy') = 0 & count_mnemonic_lines(b, 'icopy') = 0, 'ro_borrow_all should elide all entry formal copies', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'ro_say_int', err)
+  if err \== '' then return
+  call require_cond pos('itos a1', b) = 0 & count_mnemonic_lines(b, 'icopy') = 1, 'ro_say_int must elide entry copies while protecting borrowed a1 from in-place itos', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'mut_formal', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') >= 1, 'mut_formal must retain entry scopy', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(glob_rxas, 'alias_callee', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') >= 1, 'alias_callee with global write hazard must retain entry scopy', b, err
+  if err \== '' then return
+
+  /* 3. Lean setflags & link+unlink call windows. */
+  b = extract_proc_body(cons_rxas, 'caller_local_clean', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'setflags') = 0, 'caller_local_clean expected 0 setflags on required direct calls', b, err
+  call require_cond count_mnemonic_lines(b, 'call3') = 1 & count_mnemonic_lines(b, 'call') = 1, 'caller_local_clean expected call3 and call', b, err
+  call require_cond count_mnemonic_lines(b, 'link') = 6 & count_mnemonic_lines(b, 'unlink') = 6, 'caller_local_clean expected 6 link + 6 unlink for 6-arg call window', b, err
+  call require_cond count_mnemonic_lines(b, 'icopy') = 0, 'caller_local_clean expected 0 icopy into call window', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'caller_forward_import', err)
+  if err \== '' then return
+  call require_cond pos('setflags a1,256', b) > 0, 'caller_forward_import must clear 512 bit with setflags a1,256 on imported direct call', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'caller_protected', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'link') = 0 & count_mnemonic_lines(b, 'unlink') = 0, 'caller_protected (ON SIGNAL) must fall back to value copies instead of link+unlink', b, err
+  call require_cond count_mnemonic_lines(b, 'setflags') = 0, 'caller_protected required direct call expected 0 setflags', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'caller_optional_and_dcall', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'setflags') >= 5, 'caller_optional_and_dcall must retain setflags for ?opt, omitted -, ?expose, and dcall', b, err
+  call require_cond count_mnemonic_lines(b, 'dcall') = 2, 'caller_optional_and_dcall expected 2 dcall instructions', b, err
+  if err \== '' then return
+
+  /* 4. Read-only inline assembler borrows vs mutating inline assembler. */
+  b = extract_proc_body(cons_rxas, 'asm_ro_scan', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') = 0, 'asm_ro_scan expected 0 scopy on read-only strlen/strpos formals', b, err
+  call require_cond pos(',a1', b) > 0 & pos(',a2,a1', b) > 0, 'asm_ro_scan expected strlen/strpos directly reading borrowed a1 and a2', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'asm_mut_bappend', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'bcopy') = 1 & count_mnemonic_lines(b, 'copy') = 0, 'asm_mut_bappend (known RXSC_STATIC op1 write) must retain 1 entry bcopy for mutated buf while borrowing tail', b, err
+  call require_cond pos(',a2', b) > 0, 'asm_mut_bappend expected bappend to read borrowed tail a2 directly', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'asm_mut_append', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'scopy') = 2, 'asm_mut_append (RXSC_UNKNOWN signal contract) must fail closed and retain entry scopy on both formals', b, err
+  if err \== '' then return
+
+  /* 5. Single-pass constant-default optional argument lowering. */
+  b = extract_proc_body(cons_rxas, 'opt_const_defaults', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'brflags') = 3, 'opt_const_defaults expected 3 brflags checks', b, err
+  call require_cond count_mnemonic_lines(b, 'getflags') = 0 & count_mnemonic_lines(b, 'ine') = 0, 'opt_const_defaults expected 0 getflags/ine instructions', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'opt_signed_float', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'brflags') = 3, 'opt_signed_float expected 3 brflags checks', b, err
+  call require_cond count_mnemonic_lines(b, 'getflags') = 1, 'opt_signed_float expected exactly 1 getflags (solely for explicit ?step)', b, err
+  if err \== '' then return
+
+  /* 6. Counted DO-loop constant BY folding & advance-local immediate step. */
+  b = extract_proc_body(cons_rxas, 'loop_up_implicit', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_up_implicit must not emit varying sign-test diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'bgt') + count_mnemonic_lines(b, 'ble') + count_mnemonic_lines(b, 'ilte') >= 1, 'loop_up_implicit missing direct upward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'igte') = 0 & count_mnemonic_lines(b, 'blt') = 0 & count_mnemonic_lines(b, 'bge') = 0, 'loop_up_implicit emitted downward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',1') & \has_op_suffix(b, 'load', ',1'), 'loop_up_implicit must use immediate iadd +1 without preheader step spill', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'loop_up_by1', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_up_by1 must fold constant BY 1 without varying diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'bgt') + count_mnemonic_lines(b, 'ble') + count_mnemonic_lines(b, 'ilte') >= 1, 'loop_up_by1 missing direct upward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'igte') = 0 & count_mnemonic_lines(b, 'blt') = 0 & count_mnemonic_lines(b, 'bge') = 0, 'loop_up_by1 emitted downward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',1') & \has_op_suffix(b, 'load', ',1'), 'loop_up_by1 must use immediate iadd +1 without preheader step spill', b, err
+  if err \== '' then return
+
+  b = extract_proc_body(cons_rxas, 'loop_down_neg1', err)
+  if err \== '' then return
+  call require_cond count_mnemonic_lines(b, 'ilt') = 0 & count_mnemonic_lines(b, 'and') = 0 & count_mnemonic_lines(b, 'or') = 0 & count_mnemonic_lines(b, 'not') = 0, 'loop_down_neg1 must fold constant BY -1 without varying diamond', b, err
+  call require_cond count_mnemonic_lines(b, 'blt') + count_mnemonic_lines(b, 'bge') + count_mnemonic_lines(b, 'igte') >= 1, 'loop_down_neg1 missing direct downward bound check', b, err
+  call require_cond count_mnemonic_lines(b, 'ilte') = 0 & count_mnemonic_lines(b, 'bgt') = 0 & count_mnemonic_lines(b, 'ble') = 0, 'loop_down_neg1 emitted upward bound check', b, err
+  call require_cond has_op_suffix(b, 'iadd', ',-1') & \has_op_suffix(b, 'load', ',-1') & count_mnemonic_lines(b, 'isub') = 0, 'loop_down_neg1 must use immediate iadd -1 without preheader step spill', b, err
+  return
+
+assemble_both_and_run: procedure = .void
+  arg work = .string, stem = .string, rxas_file = .string, extra_bins = .string[], expected = .string, rxas_bin = .string, rrxas_bin = .string, llrxlink_bin = .string, vms = .string[], use_linker = .int, expose err = .string
+  args = .string[]
+  run_imgs = .string[]
+  asm_idx = .int
+  vm_idx = .int
+  i = .int
+  asm_tag = .string
+  obj_bin = .string
+  linked_bin = .string
+  ignored = .string
+  actual = .string
+
+  do asm_idx = 1 to 2
+    if asm_idx = 1 then asm_tag = 'c-rxas'
+    else asm_tag = 'rrxas'
+    obj_bin = work || '/' || stem || '-' || asm_tag || '.rxbin'
+    call arraydrop args
+    if asm_idx = 1 then do
+      call arrayappend args, '-o'
+      call arrayappend args, work || '/' || stem || '-' || asm_tag
+      call arrayappend args, rxas_file
+      ignored = run_tool(work, rxas_bin, args, vms[1], err)
+    end
+    else do
+      call arrayappend args, '--work'
+      call arrayappend args, '8000000'
+      call arrayappend args, '-o'
+      call arrayappend args, obj_bin
+      call arrayappend args, rxas_file
+      ignored = run_tool(work, rrxas_bin, args, vms[1], err)
+    end
+    if err \== '' then return
+    call verify_rxbin_file obj_bin, err
+    if err \== '' then return
+
+    if use_linker then do
+      linked_bin = work || '/' || stem || '-' || asm_tag || '-linked.rxbin'
+      call arraydrop args
+      call arrayappend args, '-o'
+      call arrayappend args, linked_bin
+      call arrayappend args, obj_bin
+      do i = 1 to extra_bins[0]
+        call arrayappend args, extra_bins[i]
+      end
+      ignored = run_tool(work, llrxlink_bin, args, vms[1], err)
+      if err \== '' then return
+      call verify_rxbin_file linked_bin, err
+      if err \== '' then return
+      call arraydrop run_imgs
+      call arrayappend run_imgs, linked_bin
+    end
+    else do
+      call arraydrop run_imgs
+      call arrayappend run_imgs, obj_bin
+      do i = 1 to extra_bins[0]
+        call arrayappend run_imgs, extra_bins[i]
+      end
+    end
+
+    do vm_idx = 1 to vms[0]
+      actual = run_vm_images(work, vms[vm_idx], run_imgs, err)
+      if err \== '' then return
+      if actual \== expected then do
+        err = stem || ' (' || asm_tag || ' on ' || basename_of(vms[vm_idx]) || ') output mismatch: got [' || actual || '], expected [' || expected || ']'
+        return
+      end
+    end
+  end
+  return
+
+run_check: procedure = .void
+  arg work = .string, compiler = .string, rxas_bin = .string, rrxas_bin = .string, llrxlink_bin = .string, lib_bin = .string, vms = .string[], expose err = .string
+  args = .string[]
+  extra = .string[]
+  empty_bins = .string[]
+  imp_dir = .string
+  hand_rxas = .string
+  prov_src = .string; prov_rxas = .string; prov_bin = .string
+  cons_src = .string; cons_rxas = .string; cons_noopt_rxas = .string
+  glob_src = .string; glob_rxas = .string
+  cons_text = .string; glob_text = .string; noopt_text = .string
+  ignored = .string; nl = .string
+  hand_expected = .string; cons_expected = .string; glob_expected = .string
+
+  nl = '0a'x
+  imp_dir = work || '/imports'
+  if ensure_dir(imp_dir) <> 0 then do; err = 'cannot create ' || imp_dir; return; end
+  call copy_binary_file lib_bin, imp_dir || '/library.rxbin', err
+  if err \== '' then return
+
+  /* A. Independent handwritten RXAS target witness across C rxas + rrxas on rxbvm + rxtvm. */
+  hand_rxas = work || '/p3hand.rxas'
+  call write_text_file hand_rxas, build_handwritten_rxas(), err
+  if err \== '' then return
+  hand_expected = '70' || nl || '110' || nl || '3' || nl || '60' || nl || '65' || nl
+  hand_expected = hand_expected || '603' || nl || 'base+ext' || nl || 'base' || nl || '1*' || nl || '91' || nl
+  call assemble_both_and_run work, 'p3hand', hand_rxas, empty_bins, hand_expected, rxas_bin, rrxas_bin, llrxlink_bin, vms, 0, err
+  if err \== '' then return
+
+  /* B. Compile provider module with llrxc-b and assemble into imports/. */
+  prov_src = work || '/p3prov.crexx'
+  prov_rxas = work || '/p3prov.rxas'
+  prov_bin = imp_dir || '/p3prov.rxbin'
+  call write_text_file prov_src, build_provider_source(), err
+  if err \== '' then return
+  call arraydrop args
+  call arrayappend args, '-i'; call arrayappend args, imp_dir
+  call arrayappend args, '-o'; call arrayappend args, prov_rxas
+  call arrayappend args, prov_src
+  ignored = run_tool(work, compiler, args, vms[1], err)
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '--work'; call arrayappend args, '8000000'
+  call arrayappend args, '-o'; call arrayappend args, prov_bin
+  call arrayappend args, prov_rxas
+  ignored = run_tool(work, rrxas_bin, args, vms[1], err)
+  if err \== '' then return
+  call verify_rxbin_file prov_bin, err
+  if err \== '' then return
+
+  /* C. Compile consumer module (both optimised and -n) and global-alias module. */
+  cons_src = work || '/p3cons.crexx'
+  cons_rxas = work || '/p3cons.rxas'
+  cons_noopt_rxas = work || '/p3cons-noopt.rxas'
+  call write_text_file cons_src, build_consumer_source(), err
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '-i'; call arrayappend args, imp_dir
+  call arrayappend args, '-o'; call arrayappend args, cons_rxas
+  call arrayappend args, cons_src
+  ignored = run_tool(work, compiler, args, vms[1], err)
+  if err \== '' then return
+
+  call arraydrop args
+  call arrayappend args, '-n'
+  call arrayappend args, '-i'; call arrayappend args, imp_dir
+  call arrayappend args, '-o'; call arrayappend args, cons_noopt_rxas
+  call arrayappend args, cons_src
+  ignored = run_tool(work, compiler, args, vms[1], err)
+  if err \== '' then return
+
+  glob_src = work || '/p3glob.crexx'
+  glob_rxas = work || '/p3glob.rxas'
+  call write_text_file glob_src, build_global_alias_source(), err
+  if err \== '' then return
+  call arraydrop args
+  call arrayappend args, '-i'; call arrayappend args, imp_dir
+  call arrayappend args, '-o'; call arrayappend args, glob_rxas
+  call arrayappend args, glob_src
+  ignored = run_tool(work, compiler, args, vms[1], err)
+  if err \== '' then return
+
+  /* D. Verify structural RXAS lowering invariants against handwritten shapes. */
+  cons_text = read_text_file(cons_rxas, err)
+  if err \== '' then return
+  glob_text = read_text_file(glob_rxas, err)
+  if err \== '' then return
+  noopt_text = read_text_file(cons_noopt_rxas, err)
+  if err \== '' then return
+  call verify_optimised_shapes cons_text, glob_text, noopt_text, err
+  if err \== '' then return
+
+  /* E. Assemble with BOTH C rxas and rrxas, link with llrxlink, run on every VM. */
+  cons_expected = '70 110 110 200 -1' || nl
+  cons_expected = cons_expected || '12 12 34 99 0' || nl
+  cons_expected = cons_expected || '10 10 20 30 40 99' || nl
+  cons_expected = cons_expected || '1 4 0' || nl
+  cons_expected = cons_expected || '20 0' || nl
+  cons_expected = cons_expected || 'hi:8 neg:lo:3' || nl
+  cons_expected = cons_expected || '42' || nl
+  cons_expected = cons_expected || '42 43 50' || nl
+  cons_expected = cons_expected || 'safe! safe' || nl
+  cons_expected = cons_expected || 'orig' || nl
+  cons_expected = cons_expected || '144' || nl
+  cons_expected = cons_expected || 'abcd:dcba/abcd' || nl
+  cons_expected = cons_expected || 'dup|dup|end|6/before/mutated-10' || nl
+  cons_expected = cons_expected || 'ok:64:keepA trapped:keepA:keepB' || nl
+  cons_expected = cons_expected || '15,1107,1,55,0,47,44' || nl
+  cons_expected = cons_expected || '603 B+ B + base+ext base +ext' || nl
+  cons_expected = cons_expected || '1|[ ]|0 0|[ ]|0 1|[]|0 4|[*]|9' || nl
+  cons_expected = cons_expected || 'O:8:15 S:0:25 15 3' || nl
+  cons_expected = cons_expected || '10:5 0:7 8:5 8:5 0:9' || nl
+  cons_expected = cons_expected || '10:1 5:1 0:2 0:5:3:2:6:0' || nl
+
+  call arraydrop extra
+  call arrayappend extra, prov_bin
+  call arrayappend extra, lib_bin
+  call assemble_both_and_run work, 'p3cons-opt', cons_rxas, extra, cons_expected, rxas_bin, rrxas_bin, llrxlink_bin, vms, 1, err
+  if err \== '' then return
+  call assemble_both_and_run work, 'p3cons-noopt', cons_noopt_rxas, extra, cons_expected, rxas_bin, rrxas_bin, llrxlink_bin, vms, 1, err
+  if err \== '' then return
+
+  glob_expected = 'initial mutated' || nl
+  call assemble_both_and_run work, 'p3glob-opt', glob_rxas, empty_bins, glob_expected, rxas_bin, rrxas_bin, llrxlink_bin, vms, 1, err
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  compiler_arg = .string
+  rxas_arg = .string
+  rrxas_arg = .string
+  llrxlink_arg = .string
+  lib_arg = .string
+  work_arg = .string
+  vm_args = .string[]
+  vms = .string[]
+  compiler = .string
+  rxas_bin = .string
+  rrxas_bin = .string
+  llrxlink_bin = .string
+  lib_bin = .string
+  work = .string
+  i = .int
+  eq_pos = .int
+  flag = .string
+  val = .string
+  err = .string
+  rm_rc = .int
+
+  compiler_arg = ''
+  rxas_arg = ''
+  rrxas_arg = ''
+  llrxlink_arg = ''
+  lib_arg = ''
+  work_arg = ''
+
+  i = 1
+  do while i <= argv[0]
+    flag = argv[i]
+    val = ''
+    eq_pos = pos('=', flag)
+    if left(flag, 2) == '--' & eq_pos > 3 then do
+      val = substr(flag, eq_pos + 1)
+      flag = left(flag, eq_pos - 1)
+    end
+    else do
+      i = i + 1
+      if i > argv[0] then do
+        say 'LLB|phase3-lowering|FAIL|missing value after ' || flag
+        return 1
+      end
+      val = argv[i]
+    end
+    select
+      when flag == '--compiler' then compiler_arg = val
+      when flag == '--rxas' then rxas_arg = val
+      when flag == '--rrxas' then rrxas_arg = val
+      when flag == '--llrxlink' then llrxlink_arg = val
+      when flag == '--link' then if llrxlink_arg == '' then llrxlink_arg = val
+      when flag == '--library' then lib_arg = val
+      when flag == '--vm' then call arrayappend vm_args, val
+      when flag == '--work' then work_arg = val
+      otherwise do
+        say 'LLB|phase3-lowering|FAIL|unknown option ' || flag
+        return 1
+      end
+    end
+    i = i + 1
+  end
+
+  if compiler_arg == '' | rxas_arg == '' | rrxas_arg == '' | llrxlink_arg == '' | vm_args[0] = 0 then do
+    say 'LLB|phase3-lowering|FAIL|required: --compiler --rxas --rrxas --llrxlink --vm'
+    return 1
+  end
+
+  compiler = normalize_slashes(rxfs..abspath(compiler_arg))
+  rxas_bin = normalize_slashes(rxfs..abspath(rxas_arg))
+  rrxas_bin = normalize_slashes(rxfs..abspath(rrxas_arg))
+  llrxlink_bin = normalize_slashes(rxfs..abspath(llrxlink_arg))
+  if \rxfs..isfile(compiler) then do; say 'LLB|phase3-lowering|FAIL|missing --compiler ' || compiler; return 1; end
+  if \rxfs..isfile(rxas_bin) then do; say 'LLB|phase3-lowering|FAIL|missing --rxas ' || rxas_bin; return 1; end
+  if \rxfs..isfile(rrxas_bin) then do; say 'LLB|phase3-lowering|FAIL|missing --rrxas ' || rrxas_bin; return 1; end
+  if \rxfs..isfile(llrxlink_bin) then do; say 'LLB|phase3-lowering|FAIL|missing --llrxlink ' || llrxlink_bin; return 1; end
+
+  do i = 1 to vm_args[0]
+    val = normalize_slashes(rxfs..abspath(vm_args[i]))
+    if \rxfs..isfile(val) then do
+      say 'LLB|phase3-lowering|FAIL|missing --vm ' || val
+      return 1
+    end
+    call arrayappend vms, val
+  end
+
+  if lib_arg \== '' then lib_bin = normalize_slashes(rxfs..abspath(lib_arg))
+  else lib_bin = parent_dir(vms[1]) || '/library.rxbin'
+  if \rxfs..isfile(lib_bin) then do
+    say 'LLB|phase3-lowering|FAIL|missing library.rxbin at ' || lib_bin
+    return 1
+  end
+
+  err = ''
+  if work_arg \== '' then do
+    work = normalize_slashes(rxfs..abspath(work_arg))
+    if rxfs..isdir(work) then rm_rc = remove_tree(work)
+    if ensure_dir(work) <> 0 then do
+      say 'LLB|phase3-lowering|FAIL|cannot create --work directory ' || work
+      return 1
+    end
+  end
+  else do
+    work = create_scratch_dir(err)
+    if err \== '' then do
+      say 'LLB|phase3-lowering|FAIL|' || err
+      return 1
+    end
+  end
+
+  call run_check work, compiler, rxas_bin, rrxas_bin, llrxlink_bin, lib_bin, vms, err
+  rm_rc = remove_tree(work)
+  if err \== '' then do
+    say 'LLB|phase3-lowering|FAIL|' || err
+    return 1
+  end
+  if rm_rc <> 0 | rxfs..pathkind(work) <> 0 then do
+    say 'LLB|phase3-lowering|FAIL|failed to clean scratch directory ' || work
+    return 1
+  end
+
+  say 'LLB|phase3-lowering|PASS'
+  return 0

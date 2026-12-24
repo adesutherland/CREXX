@@ -1,0 +1,7 @@
+model 2 invalid-booking
+use "booking.model"
+verifies reversed from=ac-retry to=test-slot-taken
+control misspelling labl="Back"
+type unknown-target meta=relationship to-types=ac-check-slot
+type empty-source meta=relationship from-types=""
+type misplaced meta=node from-types=action

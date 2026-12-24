@@ -1160,13 +1160,13 @@ void decFloatShow(const decFloat *df, const char *tag) {
 
   for (i=0; i<DECBYTES; i++) {
     #if DECLITEND
-      sprintf(&hexbuf[j], "%02x", df->bytes[DECBYTES-1-i]);
+      snprintf(&hexbuf[j], sizeof(hexbuf)-(size_t)j, "%02x", df->bytes[DECBYTES-1-i]);
     #else
-      sprintf(&hexbuf[j], "%02x", df->bytes[i]);
+      snprintf(&hexbuf[j], sizeof(hexbuf)-(size_t)j, "%02x", df->bytes[i]);
     #endif
     j+=2;
     // the next line adds blank (and terminator) after final pair, too
-    if ((i+1)%4==0) {strcpy(&hexbuf[j], " "); j++;}
+    if ((i+1)%4==0) {hexbuf[j++]=' '; hexbuf[j]='\0';}
     }
   decFloatToString(df, buff);
   printf(">%s> %s [big-endian]  %s\n", tag, hexbuf, buff);

@@ -35,55 +35,19 @@ typedef struct Assembler_Token Assembler_Token;
 typedef struct Assembler_Error Assembler_Error;
 struct avl_tree_node;
 
-/* Keyhole Optimiser
- *
- * Keep a deliberately bounded local fixed-point stage ahead of procedure
- * CFG/SSA construction.  One hundred records gives locally provable rules
- * generous lookahead without turning the rule matcher into a procedure-wide
- * flow solver. */
-#define OPTIMISER_TARGET_MAX_QUEUE_SIZE 100
-/* We add 40 slots for any instruction growth caused by rules */
-#define OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE 40
-
-enum queue_item_type {
-    EMPTY, ASM_LABEL, OP_CODE, SRC_STEP,
-    FUNC_META, REG_META, CONST_META, CLEAR_META,
-    CLASS_META, ATTR_META, INTERFACE_META, IMPLEMENTS_META, MEMBER_META, INLINE_META, TRACE_EVENT
-};
-
-/* Keyhole Queue Item  */
-typedef struct instruction_queue {
-    enum queue_item_type instrType;
-    Assembler_Token *instrToken;
-    /* OP_CODE operands are owned by the queue and have no fixed limit. */
-    Assembler_Token **operandTokens;
-    size_t operandCount;
-    /* Legacy named slots remain for optimiser rules and metadata records. */
-    Assembler_Token *operand1Token;
-    Assembler_Token *operand2Token;
-    Assembler_Token *operand3Token;
-    Assembler_Token *operand4Token;
-    Assembler_Token *operand5Token;
-    Assembler_Token *operand6Token;
-    Assembler_Token *operand7Token;
-    Assembler_Token *operand8Token;
-    Assembler_Token *operand9Token;
-    Assembler_Token *operand10Token;
-} instruction_queue;
-
 typedef struct Assembler_Context {
     char *file_name;
     char *output_file_name;
     char *location;
     char *buff;
     char *buff_end;
-    void *parser;
-    char *top, *cursor, *marker, *ctxmarker, *linestart;
-    int optimise;
+    char *top, *cursor, *linestart;
+    int optimise; /* Source compatibility. Native assembly emits directly. */
     int line;
     int token_counter;
     Assembler_Token* token_head;
     Assembler_Token* token_tail;
+    Assembler_Token* synth_token_head;
     Assembler_Error* error_tail;
     int severity;
     bin_space binary;
@@ -107,16 +71,12 @@ typedef struct Assembler_Context {
     struct rxas_jump_table *jump_tables;
     char *extern_regs;
     char *current_proc_name;
-    instruction_queue *optimiser_queue;
-    size_t optimiser_queue_items;
-    instruction_queue *procedure_queue;
-    size_t procedure_queue_items;
-    size_t procedure_queue_capacity;
-    int optimiser_counter;
     FILE *traceFile;
     int debug_mode;
     int quiet;
     Assembler_Token *last_label_token;
+    uint32_t next_line_step_id;
+    Assembler_Token *last_line_file;
 } Assembler_Context;
 
 /* Assembler_Token Functions */
@@ -128,7 +88,7 @@ struct Assembler_Token {
     Assembler_Token *token_prev;
     size_t line, column, length;
     char* token_source;
-    char optimised;
+    char synthetic;
     union {
         rxinteger integer;
         unsigned char string[1]; // Stores the string, binary (as hex) or decimal (as a string)
@@ -150,19 +110,11 @@ void rxasp_t(Assembler_Token* token);
 /* Get Assembler_Token Type Name */
 const char* rxas_tpn(int type);
 
-/* Change an ID token's ID
- * MUST be a ID Assembler_Token
- * Returns a new token which is a copy of the input token but with the new_id */
-Assembler_Token* rxas_tid(Assembler_Context* context, Assembler_Token *from_token, char* new_id);
+Assembler_Token* rxas_tint(Assembler_Context* context, Assembler_Token *from_token, rxinteger value);
+Assembler_Token* rxas_tstr(Assembler_Context* context, Assembler_Token *from_token, const char *str);
 
 /* Scanner */
 int rx_scan(Assembler_Context* s, char *buff_end);
-
-/* Interface the Lemon parser */
-void *RxasmAlloc(void *(*mallocProc)(size_t));
-void Rxasm(void *parser, int token, Assembler_Token *minor, Assembler_Context *context);
-void RxasmFree(void *parser, void (*freeProc)(void*));
-void RxasmTrace(FILE *stream, char *zPrefix);
 
 /* Error Functions */
 #define MAX_ERROR_LENGTH 250
@@ -195,7 +147,6 @@ void rxaserat(Assembler_Context* context, Assembler_Token* after_token, char* me
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name
  *   scanner->output_file_name
  *   scanner->location
@@ -207,7 +158,6 @@ int rxasmble(Assembler_Context *scanner);
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -221,7 +171,6 @@ int rxasinbf(Assembler_Context *scanner);
  * scanner should be clear with the following set:
  *   scanner->debug_mode
  *   scanner->traceFile
- *   scanner->optimise
  *   scanner->file_name (nominal)
  *   scanner->output_file_name
  *   scanner->location
@@ -245,11 +194,5 @@ int rxasoutf(Assembler_Context *scanner);
 
 /* Clear and Free Assembler Context */
 void rxasclrc(Assembler_Context *scanner);
-
-/* Return an opcode operand from its variable-length queue representation. */
-Assembler_Token *rxas_queue_operand(const instruction_queue *item, size_t operand_index);
-
-/* Release any variable-length operands owned by a queued opcode. */
-void rxas_free_queue_item(instruction_queue *item);
 
 #endif //CREXX_RXSA_H

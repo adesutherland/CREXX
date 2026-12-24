@@ -290,9 +290,10 @@ static int validation_signal_known(const char *name) {
             "KILL", "FAILURE", "ERROR", "OVERFLOW_UNDERFLOW", "DIVISION_BY_ZERO",
             "CONVERSION_ERROR", "INVALID_ARGUMENTS", "OUT_OF_RANGE", "UNICODE_ERROR",
             "REFERENCE_INVALID", "OBJECT_NOT_INITIALIZED", "RXBIN_CORRUPTION", "UNKNOWN_INSTRUCTION", "FUNCTION_NOT_FOUND", "NOT_IMPLEMENTED",
-            "INVALID_SIGNAL_CODE", "NOTREADY", "QUIT", "TERM", "POSIX_INT",
+            "INVALID_SIGNAL_CODE", "NOTREADY", "CANCEL", "QUIT", "TERM", "POSIX_INT",
             "POSIX_HUP", "POSIX_USR1", "POSIX_USR2", "POSIX_CHLD",
-            "CHANNEL_ERROR", "TASK_FAILURE", "OTHER",
+            "CHANNEL_ERROR", "TASK_FAILURE", "CLASSIC_SYNTAX",
+            "CLASSIC_CONDITION", "OTHER",
             "BREAKPOINT", 0
     };
     const char **candidate;
@@ -1412,6 +1413,8 @@ walker_result source_location_walker(walker_direction direction,
                                      ASTNode* node, RXCP_UNUSED void *payload) {
     ASTNode *child, *n;
     Token *left, *right;
+
+    if (node->is_metadata_declaration) return result_normal;
     
     if (direction == out) {
         /* Bottom up - source code positions, concat, etc */

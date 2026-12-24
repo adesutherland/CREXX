@@ -1,0 +1,115 @@
+/* The only native route from main is bridge. Its increment must execute
+ * after a local catch, even when its bytecode has shrunk to one anchor.
+ * The relay instead unwinds bridge and keeps the original caller chain. */
+.globals=1
+main() .locals=6
+    attrgets r1,1,a1
+    sigcatch outer,r2,"FAILURE"
+    call1 r0,bridge(),r1
+    itos r0
+    say r0
+    ret 0
+outer:
+    attrlink r3,r2,5
+    attrgets r4,4,r3
+    attrgets r5,5,r3
+    unlink r3
+    say r4
+    say r5
+    /* Surface the saved callers after both handlers have unwound. */
+    sigraiseat "OTHER",r5,r2
+    ret 91
+
+bridge() .locals=4
+    load r1,2
+warm:
+    dec r1
+    bgt warm,r1,0
+    call1 r0,cold(),a1
+    inc r0
+    ret r0
+
+cold() .locals=60
+    seq r0,a1,"relay"
+    brt relay,r0
+    seq r0,a1,"guard"
+    brt guard,r0
+    seq r0,a1,"deep"
+    brt deep,r0
+    call r1,convert()
+    ret r1
+relay:
+    sigcatch caught,r2,"OTHER"
+    call r1,raise_inner()
+    ret 92
+caught:
+    attrlink r3,r2,5
+    attrgets r4,5,r3
+    unlink r3
+    say r4
+    sigraiseat "FAILURE",r4,r2
+    ret 93
+guard:
+    sigbr recovered,"OUT_OF_RANGE"
+    load r1,12
+    call1 r2,bounded(),r1
+    ret 94
+recovered:
+    ret 72
+deep:
+    load g0,130
+    call hot_a()
+    ret g0
+
+convert() .locals=2
+    sigbr invalid,"CONVERSION_ERROR"
+    load r1,"x"
+    stof r1
+    ret 95
+invalid:
+    ret 41
+
+raise_inner() .locals=1
+    signal "OTHER","payload"
+    ret 96
+
+bounded() .locals=1
+    ichkrng a1,0,9
+    ret a1
+
+/* Alternate two native callers to cross the 128-slot cold scratch pool
+ * without hitting either procedure's warm-frame limit. Discard the
+ * return values so each level also needs a result cell. */
+hot_a() .locals=1
+    load r0,2
+loop_a:
+    dec r0
+    bgt loop_a,r0,0
+    call cold_a()
+    ret 1
+cold_a() .locals=1
+    sigbr fail_a,"OTHER"
+    dec g0
+    beq done_a,g0,0
+    call hot_b()
+done_a:
+    ret 0
+fail_a:
+    ret 7
+
+hot_b() .locals=1
+    load r0,2
+loop_b:
+    dec r0
+    bgt loop_b,r0,0
+    call cold_b()
+    ret 1
+cold_b() .locals=1
+    sigbr fail_b,"OTHER"
+    dec g0
+    beq done_b,g0,0
+    call hot_a()
+done_b:
+    ret 0
+fail_b:
+    ret 7

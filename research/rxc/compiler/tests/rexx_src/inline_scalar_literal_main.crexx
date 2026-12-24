@@ -1,0 +1,113 @@
+options levelb
+import inline_scalar_literal
+namespace literalconsumer
+
+main: procedure = .int
+  arg arguments = .string[]
+  marker = 0
+  /* An unrelated assembler statement must not veto an inline literal fact. */
+  assembler icopy marker,marker
+  total = 0
+  do i = 1 to 2
+    total = total + bump(1,i)
+    if i = 2 then total = total + bump(2,i)
+  end
+  say total
+  say keepvalue(9223372036854775807,marker)
+  say keepvalue((-9223372036854775807 - 1),marker)
+  say truth(1 = 1,marker)
+  say truth(1 = 2,marker)
+  say writable(1)
+  say registeronly(1)
+  say jointregisters(11,7,arguments[0])
+  say escaping(1)
+  say optional(7)
+  say optional()
+  say defaultcount()
+  caught = 0
+  do
+    ignored = pair(arguments[1],later())
+  on signal conversion_error
+    caught = 1
+  end
+  say caught
+  say latercalls()
+  say andright(1 = 2) as .int
+  say orright(1 = 1) as .int
+  say effectcount()
+  /* Direct integer branches preserve values and selected-array cleanup on
+   * true and false paths. A nonliteral inline result still owns its value. */
+  marker = 1; score = 0
+  if 1 = marker then score = score + 1
+  if 0 <> marker then score = score + 1
+  if 0 < marker then score = score + 1
+  if 2 > marker then score = score + 1
+  if 1 <= marker + 1 then score = score + 1
+  if 1 >= marker then score = score + 1
+  values = .int[]; values[1] = 7
+  if values[1] = 7 then score = score + 1
+  else return 2
+  if values[1] <> 7 then return 3
+  else score = score + 1
+  values[1] = 8
+  if values[1] = 8 then score = score + 1
+  if writable(marker) = 11 then score = score + 1
+  say score
+  sequence = 0
+  if stamp(sequence,1) >= stamp(sequence,2) then return 4
+  say sequence
+  fused = 0
+  if verdict(marker) = 0 then fused = fused + 1
+  marker = -1
+  if verdict(marker) = 0 then return 5
+  else fused = fused + 1
+  choices = .Choice[]; choices[1] = .Choice(7)
+  if choices[1].classify(marker) = 0 then return 6
+  else fused = fused + 1
+  marker = 0
+  if choices[1].classify(marker) = 0 then fused = fused + 1
+  if choices[1].calls() <> 2 then return 7
+  choices[1] = .Choice(9)
+  say fused
+  say choices[1].value()
+  /* A literal actual may reach a guarded overflow or invalid subscript.
+   * Its runtime signal belongs to the path that executes that operation. */
+  path = arguments[0] - 1; traps = 0; result = .int
+  if guardedproduct(9223372036854775807,path) <> 42 then return 8
+  if guardedindex(-2,path) <> 43 then return 9
+  do
+    result = guardedproduct(9223372036854775807,path + 1)
+  on signal overflow_underflow
+    traps = traps + 1
+  end
+  do
+    result = guardedindex(-2,path + 1)
+  on signal out_of_range
+    traps = traps + 1
+  end
+  do
+    result = guardeddirectindex(-1,path + 1)
+  on signal out_of_range
+    traps = traps + 1
+  end
+  if traps <> 3 then return 10
+  return 0
+
+guardedproduct: procedure = .int
+  arg value = .int, path = .int
+  if path = 0 then return 42
+  return value * 24
+
+guardedindex: procedure = .int
+  arg index = .int, path = .int
+  if path = 0 then return 43
+  cells = .int[]
+  cells[index + 1] = 4
+  return 17
+
+guardeddirectindex: procedure = .int
+  arg index = .int, path = .int
+  if path = 0 then return 44
+  cells = .int[]
+  cells[index] = 4
+  return 17

@@ -1,0 +1,6 @@
+options levelg
+namespace rxiroverflow expose run
+run: procedure = .int
+  say 6 * 7
+  say 9223372036854775807 + 1
+  return 0

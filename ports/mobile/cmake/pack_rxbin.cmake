@@ -1,0 +1,22 @@
+# cREXX License (MIT)
+# Convert a binary file into a C byte-array header.
+#   cmake -DINPUT=file.rxbin -DOUTPUT=blob.h -DSYMBOL=name -P pack_rxbin.cmake
+if(NOT INPUT OR NOT OUTPUT OR NOT SYMBOL)
+    message(FATAL_ERROR "pack_rxbin.cmake requires INPUT, OUTPUT and SYMBOL")
+endif()
+file(READ "${INPUT}" _hex HEX)
+string(LENGTH "${_hex}" _hex_length)
+if(_hex_length EQUAL 0)
+    message(FATAL_ERROR "pack_rxbin.cmake: ${INPUT} is empty")
+endif()
+math(EXPR _bytes "${_hex_length} / 2")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _body "${_hex}")
+string(REGEX REPLACE "((0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],)(0x[0-9a-f][0-9a-f],))"
+       "\\1\n" _body "${_body}")
+get_filename_component(_name "${INPUT}" NAME)
+set(_content "/* Generated from ${_name} (${_bytes} bytes) by pack_rxbin.cmake. Do not edit. */\n")
+string(APPEND _content "static const unsigned char ${SYMBOL}[${_bytes}] = {\n${_body}\n};\n")
+set(_tmp "${OUTPUT}.tmp")
+file(WRITE "${_tmp}" "${_content}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_tmp}" "${OUTPUT}")
+file(REMOVE "${_tmp}")

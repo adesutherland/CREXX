@@ -6,7 +6,7 @@ namespace gate_f_taskwork_import
 
 run_one: procedure = .int
   arg pool = .taskpool, delta = .int, input = .int
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   target = task .gate_f_taskwork_lib..imagework(delta)
   child = scope.submit(target, .channelvalue.integer_value(input))
   completion = child.wait(-1)

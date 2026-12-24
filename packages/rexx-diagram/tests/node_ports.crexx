@@ -1,0 +1,95 @@
+/* cREXX License (MIT). Named leaf ports, routing and snapshot contracts. */
+options levelb
+namespace node_ports_test
+import diagram
+import rxfnsb
+
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  call require result.status() = 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write node port SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write node port geometry"
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+  prefix = output_dir || "/node-ports-"
+  settings = .diagram..layout_settings(31, 0)
+  document = .diagram..document()
+  call require document.add_node("hub", "Hub", 80.0, 48.0) = 0, "add hub"
+  call require document.add_node("north", "North", 40.0, 20.0) = 0, "add north node"
+  call require document.add_node("south", "South", 44.0, 24.0) = 0, "add south node"
+  call require document.add_node("west", "West", 40.0, 32.0) = 0, "add west node"
+  call require document.add_node("east", "East", 50.0, 30.0) = 0, "add east node"
+  call require document.add_port("hub", "intake", "north", 0.375) = 0, "north input"
+  call require document.add_port("hub", "drop", "south", 0.75) = 0, "south output"
+  call require document.add_port("hub", "left<&", "west", 0.75) = 0, "west output"
+  call require document.add_port("hub", "arrival", "east", 0.0) = 0, "east input at top-right corner"
+  call require document.add_port("north", "outlet", "south", 0.25) = 0, "south output on north node"
+  call require document.add_port("south", "intake", "north", 0.75) = 0, "same name on another node"
+
+  call require document.add_edge("north-to-hub", "north", "outlet", "hub", "intake") = 0, "vertical input"
+  call require document.add_edge("hub-to-south", "hub", "drop", "south", "intake") = 0, "vertical output"
+  call require document.add_edge("hub-to-west", "hub", "left<&", "west", "east") = 0, "default east input"
+  call require document.add_edge("east-to-hub", "east", "west", "hub", "arrival") = 0, "corner input"
+  input = document.capture(settings)
+  sources = input.edge_source_ports()
+  targets = input.edge_target_ports()
+  call require sources[0] = 4 & sources[1] = "outlet" & sources[3] = "left<&", "captured source port names"
+  call require targets[0] = 4 & targets[1] = "intake" & targets[4] = "arrival", "captured target port names"
+
+  positions = .diagram..positions(input, "node-ports-fixture", 7)
+  call require positions.set("hub", 140.0, 140.0) = 0, "place hub"
+  call require positions.set("north", 140.0, 0.0) = 0, "place north node"
+  call require positions.set("south", 180.0, 310.0) = 0, "place south node"
+  call require positions.set("west", 0.0, 150.0) = 0, "place west node"
+  call require positions.set("east", 320.0, 196.0) = 0, "place east node"
+  baseline = document.reflow(input, positions)
+  call write_result baseline, prefix || "square"
+  saved = baseline.geometry()
+
+  call require document.add_port("hub", "west", "north", 0.0) = -1, "built-in west name is reserved on the node"
+  diagnostic = document.diagnostic()
+  call require diagnostic.operation() = "add_port" & diagnostic.object_id() = "hub", "duplicate identifies owner"
+  call require pos("duplicate port name", diagnostic.message()) > 0, "duplicate diagnostic"
+  call require document.add_port("hub", "east", "north", 0.5) = -1, "built-in east name is reserved on the node"
+  call require document.add_port("hub", "intake", "east", 0.2) = -1, "duplicate declared name"
+  call require document.add_port("hub", "", "west", 0.5) = -1, "empty name"
+  call require document.add_port("hub", '00'x as .string, "west", 0.5) = -1, "forbidden character"
+  call require document.add_port("hub", "bad", "up", 0.5) = -1, "unknown side"
+  call require document.add_port("hub", "bad", "south", -0.25) = -1, "fraction below zero"
+  call require document.add_port("hub", "bad", "south", 1.25) = -1, "fraction above one"
+  call require document.add_edge("bad", "hub", "drop", "south", "missing") = -1, "undeclared target port"
+  call require document.add_edge("bad", "hub", "missing", "south", "intake") = -1, "undeclared source port"
+  call require document.capture(settings).revision() = input.revision(), "failed edits preserve revision"
+  call require document.last_result().geometry() = saved, "failed edits preserve last result"
+
+  call require document.add_port("hub", "later", "south", 1.0) = 0, "declare another port at the bottom-right corner"
+  latest = document.capture(settings)
+  call require latest.revision() = input.revision() + 1, "successful declaration advances revision"
+  call require latest.has_previous(), "port edit retains working positions"
+  stale = document.reflow(input, positions)
+  call require stale.status() = -7 & stale.geometry() = "" & stale.svg() = "", "old input is stale"
+  call require document.last_result().geometry() = saved, "port edit and stale finish preserve last result"
+
+  call require document.set_connector_style("rounded") = 0, "rounded named-port paths"
+  call write_result document.reroute(), prefix || "rounded"
+  call require document.set_connector_style("flowing") = 0, "flowing named-port paths"
+  call require document.move("hub", 20.0, 18.0) = 0, "move port owner"
+  call write_result document.reroute(), prefix || "flowing"
+  call require document.close() = 0, "close document"
+  call require document.add_port("hub", "closed", "west", 0.5) = -2, "closed document rejects node port edits"
+  call require baseline.geometry() = saved, "original snapshot survives edit, reroute and close"
+  say "RXDIAGRAM_NODE_PORTS_OK"
+  return 0

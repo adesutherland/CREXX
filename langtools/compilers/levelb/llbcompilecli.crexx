@@ -1,0 +1,281 @@
+/* cREXX License (MIT). Shared Level B CLI compilation runner. */
+options levelb
+namespace llbcompilecli expose run resolve_input default_output peek_level
+import rxfnsb
+import rxfs
+import llbcompiler
+import llfileoutput
+
+usage: procedure = .int
+  arg cmd = 'rxc-b', reason = ''
+  if reason \== '' then say 'ERROR: ' || reason
+  say 'Usage: ' || cmd || ' [options] source_file'
+  say 'Options:'
+  say '  -h, --help                Help message'
+  say '  -c, --license             Copyright & license details'
+  say '  -v, --version             Version'
+  say '  -i dir1[;dir2...]         Import RXBIN/contract search directories (repeatable)'
+  say '  -s, --source dir1[;dir2]  Source import search directories (repeatable)'
+  say '  -o output_stem            Output stem or .rxas path'
+  say '  -l location               Working location directory'
+  say '  -n                        Disable semantic optimisation and inlining'
+  say '  -x                        Disable compiler exits (always disabled in Level B)'
+  say '  --import namespace        Inject imported namespace (repeatable)'
+  say '  --import-rxas             Allow .rxas declaration scanning in -i directories'
+  say '  --no-exe-import           Do not append executable directory to import roots'
+  say '  --level levelb            Language level (levelb)'
+  say '  -E UTF8                   Source text encoding (UTF8)'
+  say '  -dp                       Parse and validate without writing output'
+  if cmd == 'rxc' then do
+    say '  --syntaxhighlight         Editor syntax highlighting mode'
+    say '  --import-resolution-report <file>  Write import resolution report'
+    say '  --project-dependencies <file>      Write project dependency manifest'
+  end
+  return 2
+
+append_list: procedure = .string
+  arg current = .string, item = .string
+  if item == '' then return current
+  if current == '' then return item
+  return current || ';' || item
+
+is_abs_path: procedure = .int
+  arg path = .string
+  if left(path,1) == '/' | left(path,1) == '\' then return 1
+  if length(path) >= 2 & substr(path,2,1) == ':' then return 1
+  return 0
+
+/** Locate an input source path across exact spelling, .crexx/.rexx and -l location. */
+resolve_input: procedure = .string
+  arg spec = .string, location = ''
+  if spec == '' then return ''
+  if rxfs..isfile(spec) then return spec
+  slash = max(lastpos('/',spec),lastpos('\',spec))
+  dot = lastpos('.',spec)
+  hasext = dot > slash + 1
+  if \hasext then do
+    if rxfs..isfile(spec || '.crexx') then return spec || '.crexx'
+    if rxfs..isfile(spec || '.rexx') then return spec || '.rexx'
+  end
+  if location \== '' & \is_abs_path(spec) then do
+    base = location || '/' || spec
+    if rxfs..isfile(base) then return base
+    if \hasext then do
+      if rxfs..isfile(base || '.crexx') then return base || '.crexx'
+      if rxfs..isfile(base || '.rexx') then return base || '.rexx'
+    end
+  end
+  return ''
+
+/** Compute destination .rxas path from explicit -o or source path and -l location. */
+default_output: procedure = .string
+  arg sourcefile = .string, outspec = '', location = ''
+  dest = outspec
+  if dest == '' then do
+    slash = max(lastpos('/',sourcefile),lastpos('\',sourcefile))
+    dot = lastpos('.',sourcefile)
+    if dot > slash + 1 then dest = left(sourcefile,dot-1)
+    else dest = sourcefile
+    if location \== '' & slash = 0 then dest = location || '/' || dest
+  end
+  else if location \== '' & \is_abs_path(dest) & pos('/',dest) = 0 & pos('\',dest) = 0 then do
+    dest = location || '/' || dest
+  end
+  if lower(right(dest,5)) \== '.rxas' then dest = dest || '.rxas'
+  return dest
+
+/** Inspect leading OPTIONS clause (or file extension fallback) for dispatcher routing.
+ * Returns 'b', 'g', 'c', or '' if unspecified. */
+peek_level: procedure = .string
+  arg expose raw = .binary, filename = ''
+  n = <blen>(raw)
+  if n > 0 then do
+    cap = n
+    if cap > 8192 then cap = 8192
+    text = (<at..binary>(0,cap) raw) as .string
+    /* Strip RXPP @ source-map framing directives if present at file start. */
+    if pos('@',text) > 0 then do
+      clean = ''; idx = 1; tlen = length(text)
+      do while idx <= tlen
+        ch = substr(text,idx,1)
+        if ch == '@' then do
+          if idx < tlen & substr(text,idx+1,1) == '@' then do
+            clean = clean || '@'; idx = idx+2; iterate
+          end
+          /* Skip @[...] or @file/... directive token up to closing ] or newline */
+          if idx < tlen & substr(text,idx+1,1) == '[' then do
+            closeb = pos(']',text,idx+2)
+            if closeb > 0 then do; idx = closeb+1; iterate; end
+          end
+        end
+        clean = clean || ch
+        idx = idx+1
+      end
+      text = clean
+    end
+    /* Strip leading block comments. */
+    do forever
+      cstart = pos('/*',text)
+      if cstart = 0 then leave
+      cend = pos('*/',text,cstart+2)
+      if cend = 0 then do; text = left(text,cstart-1); leave; end
+      text = left(text,cstart-1) || ' ' || substr(text,cend+2)
+    end
+    posline = 1; tlen = length(text)
+    do while posline <= tlen
+      nl = pos('0a'x,text,posline)
+      if nl = 0 then nl = tlen+1
+      line = substr(text,posline,nl-posline)
+      posline = nl+1
+      if right(line,1) == '0d'x then line = left(line,length(line)-1)
+      line = strip(translate(line,' ','09'x))
+      if line == '' | left(line,1) == '#' | left(line,2) == '--' | left(line,2) == '//' then iterate
+      semi = pos(';',line)
+      if semi > 0 then line = strip(left(line,semi-1))
+      low = lower(line)
+      if word(low,1) == 'options' then do
+        do w = 2 to words(low)
+          opt = word(low,w)
+          if left(opt,1) == '#' | left(opt,2) == '--' | left(opt,2) == '//' then leave
+          if opt == 'levelb' then return 'b'
+          if opt == 'levelg' then return 'g'
+          if opt == 'levelc' | opt == 'classic' then return 'c'
+          if left(opt,5) == 'level' then return 'b'
+        end
+      end
+      leave
+    end
+  end
+  if filename \== '' then return 'c'
+  return ''
+
+/** Execute one Level B CLI request. Returns 0 on success, 1 on compile/IO error, 2 on usage error. */
+run: procedure = .int
+  arg argv = .string[], cmdname = 'rxc-b'
+  sourcefile = ''; destination = ''; location = ''
+  artifacts = ''; sourceroots = ''; extraimports = ''
+  optimise = 1; noexe = 0; noexits = 0; importrxas = 0; parseonly = 0; autoload = 1; explicitlevel = ''
+  i = 1
+  do while i <= argv[0]
+    option = argv[i]
+    select
+      when option == '--help' | option == '-h' | option == '-?' then do
+        ignored = usage(cmdname)
+        return 0
+      end
+      when option == '--version' | option == '-v' then do
+        say 'cREXX Pure-Rexx Level B Compiler (' || cmdname || ') Release 1'
+        return 0
+      end
+      when option == '--license' | option == '-c' then do
+        say 'cREXX License (MIT)'
+        say 'Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, René Jansen'
+        say 'See https://github.com/adesutherland/CREXX for project details'
+        return 0
+      end
+      when option == '-n' then optimise = 0
+      when option == '-x' then noexits = 1
+      when option == '--autoload' then autoload = 1
+      when option == '--no-autoload' then autoload = 0
+      when option == '--no-localisation' | option == '--no-localization' then nop
+      when option == '--no-exe-import' then noexe = 1
+      when option == '--import-rxas' then importrxas = 1
+      when option == '-dp' then parseonly = 1
+      when left(option,2) == '-d' & option \== '--diagnostics' & option \== '--diagnostic-locale' then nop
+      when option == '-i' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing directory list after -i')
+        artifacts = append_list(artifacts,argv[i])
+      end
+      when option == '-s' | option == '--source' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing directory list after ' || option)
+        sourceroots = append_list(sourceroots,argv[i])
+      end
+      when option == '-o' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing output path after -o')
+        if argv[i] == '' then return usage(cmdname,'Empty output path after -o')
+        if destination \== '' then return usage(cmdname,'Duplicate -o option')
+        destination = argv[i]
+      end
+      when option == '-l' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing location after -l')
+        if argv[i] == '' then return usage(cmdname,'Empty location after -l')
+        location = argv[i]
+      end
+      when option == '--import' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing namespace after --import')
+        if argv[i] == '' then return usage(cmdname,'Empty namespace after --import')
+        extraimports = append_list(extraimports,argv[i])
+      end
+      when option == '--level' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing level after --level')
+        lvl = lower(argv[i])
+        if lvl \== 'b' & lvl \== 'levelb' then return usage(cmdname,cmdname || ' supports only Level B (got ' || argv[i] || ')')
+        explicitlevel = 'b'
+      end
+      when option == '-E' | option == '-e' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing encoding after ' || option)
+        enc = lower(changestr('-',argv[i],''))
+        if enc \== 'utf8' & enc \== 'ascii' then return usage(cmdname,'Unsupported encoding ' || argv[i])
+      end
+      when option == '--diagnostics' | option == '--diagnostic-locale' then do
+        i = i+1
+        if i > argv[0] then return usage(cmdname,'Missing value after ' || option)
+      end
+      when left(option,1) == '-' then return usage(cmdname,'Invalid option ' || option)
+      when sourcefile \== '' then return usage(cmdname,'Unexpected extra source argument ' || option)
+      otherwise sourcefile = option
+    end
+    i = i+1
+  end
+
+  if sourcefile == '' then return usage(cmdname,'Missing input source file')
+  if destination \== '' & sourcefile == destination then return usage(cmdname,'Output path matches source file')
+
+  if \noexits then extraimports = append_list(extraimports,'?rxfnsb')
+
+  if \noexe then do
+    do
+      exedir = rxfs..loadpath()
+      if exedir \== '' then artifacts = append_list(artifacts,exedir)
+    on signal
+      nop
+    end
+  end
+
+  resolved = resolve_input(sourcefile,location)
+  if resolved == '' then do
+    say 'LL_B_INPUT: ' || sourcefile || ': cannot open source file'
+    return 1
+  end
+
+  outpath = ''
+  if \parseonly then do
+    outpath = default_output(resolved,destination,location)
+    if outpath == resolved then return usage(cmdname,'Resolved output path matches source file')
+  end
+
+  do
+    source = readbinary(resolved)
+    if explicitlevel == 'b' & peek_level(source,'') == '' then do
+      source = ('options levelb;' as .binary) || source
+    end
+    slash = max(lastpos('/',resolved),lastpos('\',resolved))
+    filename = substr(resolved,slash+1)
+    result = .llbcompiler..request(source,artifacts,filename,536870912,512,268435456,65536,optimise,sourceroots,resolved,importrxas,extraimports,autoload)
+    if result.status() <> 0 then do; say result.diagnostic(); return 1; end
+    if \parseonly then do
+      message = llfileoutput..publish(result.output(),outpath)
+      if message \== '' then do; say message; return 1; end
+    end
+  on signal as problem
+    say 'LL_B_INPUT: ' || sourcefile || ': ' || problem.name() || ' ' || problem.message()
+    return 1
+  end
+  return 0

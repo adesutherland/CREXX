@@ -31,11 +31,13 @@
 #include <string.h>
 #include <ctype.h>
 #include <limits.h>
+#include <math.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_source_tree.h"
 #include "rxcp_util.h"
 #include "rxbin.h"
+#include "rxfloatformat.h"
 
 /* Type promotion matrix for numeric operators */
 const char* emit_promotion[10][10] = {
@@ -64,14 +66,21 @@ void reset_metaline_source_file(const char *file_name) {
     next_source_step_id = 1;
 }
 
-static int source_span_is_emit_safe(const char *start, const char *end) {
+static int source_anchor_range(Context *, SourceNode *, const char *, const char **, const char **);
+
+static int source_span_is_emit_safe(Context *context, SourceNode *source_node,
+                                    const char *start, const char *end) {
     size_t length;
+    const char *range_start, *range_end;
 
     if (!start || !end) return 0;
     if (end < start) return end + 1 == start;
     length = (size_t)(end - start) + 1;
     if (length > 2048) return 0;
-    return memchr(start, 0, length) == NULL;
+    /* Synthetic/inlined spans may lack a backing range. Never read past a
+     * source buffer merely because there was no embedded C-string terminator. */
+    return source_anchor_range(context, source_node, start, &range_start, &range_end) &&
+           end < range_end;
 }
 
 static char *empty_metaline(void) {
@@ -252,26 +261,37 @@ static unsigned int source_step_flags(char provenance, int compiler_added, Sourc
 }
 
 static int pointer_in_range(const char *ptr, const char *range_start, const char *range_end) {
-    return ptr && range_start && range_end && ptr >= range_start && ptr <= range_end;
+    return ptr && range_start && range_end && (uintptr_t)ptr >= (uintptr_t)range_start &&
+           (uintptr_t)ptr <= (uintptr_t)range_end;
 }
 
-static int context_source_range(Context *context, const char *ptr, const char **range_start, const char **range_end) {
-    if (!context || !context->buff_start || !context->buff_end || !ptr) return 0;
-    if (ptr < context->buff_start || ptr > context->buff_end) return 0;
-    if (range_start) *range_start = context->buff_start;
-    if (range_end) *range_end = context->buff_end;
-    return 1;
+static int context_source_range(Context *context, const char *ptr,
+                                 const char **range_start, const char **range_end) {
+    return rxcp_context_source_range(context, ptr, range_start, range_end);
 }
 
 static int owned_source_range(SourceNode *source_node, const char *ptr, const char **range_start, const char **range_end) {
     size_t length;
 
     if (!source_node || !source_node->owned_source_text || !ptr) return 0;
-    length = strlen(source_node->owned_source_text);
+    length = source_node->owned_source_text_length;
     if (!pointer_in_range(ptr, source_node->owned_source_text, source_node->owned_source_text + length)) return 0;
     if (range_start) *range_start = source_node->owned_source_text;
     if (range_end) *range_end = source_node->owned_source_text + length;
     return 1;
+}
+
+/* Token neighbours in a grafted contract need not belong to the node's
+ * authored file. Only derive lexical ranges from its own retained source. */
+static int source_token_span_is_emit_safe(Context *context, SourceNode *source_node,
+                                          const char *start, const char *end) {
+    const char *range_start, *range_end;
+    if (!start || !end) return 0;
+    if (!(owned_source_range(source_node, start, &range_start, &range_end) ||
+          rxcp_local_source_range(context, start, &range_start, &range_end) ||
+          (source_node && rxcp_local_source_range(source_node->context, start, &range_start, &range_end)))) return 0;
+    return (uintptr_t)end < (uintptr_t)range_end &&
+           source_span_is_emit_safe(context, source_node, start, end);
 }
 
 static int source_line_bounds(const char *ptr,
@@ -295,8 +315,7 @@ static int source_line_bounds(const char *ptr,
     line_end = ptr;
     while (line_end < range_end &&
            *line_end != '\n' &&
-           *line_end != '\r' &&
-           *line_end != 0) {
+           *line_end != '\r') {
         line_end++;
     }
 
@@ -339,7 +358,16 @@ static char *source_step_metaline(Context *context,
     char *result;
 
     if (!source_start || !source_end || line < 0) return empty_metaline();
-    if (!source_span_is_emit_safe(source_start, source_end)) return empty_metaline();
+    if (!source_span_is_emit_safe(context, source_node, source_start, source_end)) return empty_metaline();
+    if (source_node && source_node->owned_source_text && source_node->file_name &&
+        file_name && strcmp(source_node->file_name, file_name) != 0) return empty_metaline();
+    if (!(owned_source_range(source_node, source_start, &range_start, &range_end) ||
+          rxcp_local_source_range(context, source_start, &range_start, &range_end) ||
+          (source_node && rxcp_local_source_range(source_node->context, source_start, &range_start, &range_end)))) {
+        const char *owner_file = NULL;
+        if (!rxcp_import_source_range(context, source_start, &range_start, &range_end, &owner_file) ||
+            !owner_file || !file_name || strcmp(owner_file, file_name) != 0) return empty_metaline();
+    }
 
     range_start = 0;
     range_end = 0;
@@ -364,7 +392,7 @@ static char *source_step_metaline(Context *context,
 
     line_length = (size_t)(line_end - line_start);
     if (line_length == 0) return empty_metaline();
-    if (line_length > 4096 || memchr(line_start, 0, line_length)) return empty_metaline();
+    if (line_length > 4096) return empty_metaline();
 
     if (active_end_column < active_start_column) active_end_column = active_start_column;
     if (active_end_column > (int)line_length + 1) active_end_column = (int)line_length + 1;
@@ -470,6 +498,11 @@ void output_append_trace_event_register(OutputFragment *output,
     char *event;
 
     if (!output) return;
+    /* Classic lowering uses generated object operations. Their generic Level B
+     * events name implementation registers, not Classic scalar values. Classic
+     * semantic events are emitted explicitly at their value boundaries. */
+    if (value_node && value_node->context && value_node->context->levelc_lowered)
+        return;
     event = trace_event_register_metaline(kind,
                                           mode_mask,
                                           value_node,
@@ -939,7 +972,7 @@ char* get_metaline_between(ASTNode *from, ASTNode *to) {
     }
 
     if (!start || !end ||
-        !source_span_is_emit_safe(start->token_string, end->token_string + end->length - 1)) {
+        !source_token_span_is_emit_safe(from->context, from->source_node, start->token_string, end->token_string + end->length - 1)) {
         return empty_metaline();
     }
     return source_step_metaline(from->context,
@@ -964,7 +997,7 @@ char* get_metaline_token_after(ASTNode *node) {
         start = start->token_next;
     }
 
-    if (!start || !source_span_is_emit_safe(start->token_string, start->token_string + start->length - 1)) {
+    if (!start || !source_token_span_is_emit_safe(node->context, node->source_node, start->token_string, start->token_string + start->length - 1)) {
         return empty_metaline();
     }
     return source_step_metaline(node->context,
@@ -984,15 +1017,15 @@ char* get_metaline_clause(ASTNode *node) {
 
     if (node->token_start) start = node->token_start;
 
-    if (!start || !source_span_is_emit_safe(start->token_string, start->token_string + start->length - 1)) {
+    if (!start || !source_token_span_is_emit_safe(node->context, node->source_node, start->token_string, start->token_string + start->length - 1)) {
         return empty_metaline();
     }
     else {
         end = start;
-        while (end->token_next->token_type != TK_EOC && end->token_next->token_type != TK_EOS)
+        while (end->token_next && end->token_next->token_type != TK_EOC && end->token_next->token_type != TK_EOS)
             end = end->token_next;
 
-        if (!source_span_is_emit_safe(start->token_string, end->token_string + end->length - 1)) {
+        if (!source_token_span_is_emit_safe(node->context, node->source_node, start->token_string, end->token_string + end->length - 1)) {
             return empty_metaline();
         } else {
             return source_step_metaline(node->context,
@@ -1167,23 +1200,34 @@ char* format_constant(ValueType type, ASTNode* node) {
                          node->node_string);
     }
     else if (type == TP_FLOAT) {
-        /* Need to make sure the float literal has an ".0" (for the assembler) */
+        char special[22];
+        /* Transport the typed binary64 value, not its contextual display
+         * string. Match the round-trip precision used by inline metadata and
+         * rxdas. Unoptimized raw literals have not initialized float_value;
+         * their source spelling is already the transport representation. */
+        if (node->node_type == CONSTANT && node->value_type == TP_FLOAT &&
+            rx_double_special_literal(node->float_value, special))
+            return mprintf("%s", special);
+        if (node->node_type == CONSTANT && node->value_type == TP_FLOAT)
+            buffer = mprintf("%.17g", node->float_value);
+        else
+            buffer = mprintf("%.*s",
+                             printf_string_precision(node->node_string_length),
+                             node->node_string);
+        /* Keep integer-looking values lexically float for RXAS. */
         flag = 1; /* Assume we should add .0 */
-        for (i=0; i<node->node_string_length; i++) {
-            if (node->node_string[i] == '.' || node->node_string[i] == 'e' || node->node_string[i] == 'E') {
+        for (i=0; buffer[i]; i++) {
+            if (buffer[i] == '.' || buffer[i] == 'e' || buffer[i] == 'E') {
                 /* Already in a float format */
                 flag = 0; /* don't add .0 */
                 break;
             }
         }
-        if (flag)
-            buffer = mprintf("%.*s.0",
-                             printf_string_precision(node->node_string_length),
-                             node->node_string);
-        else
-            buffer = mprintf("%.*s",
-                             printf_string_precision(node->node_string_length),
-                             node->node_string);
+        if (flag) {
+            char *literal = buffer;
+            buffer = mprintf("%s.0", literal);
+            free(literal);
+        }
     }
     else if (type == TP_DECIMAL) {
         buffer = mprintf("%.*sd",
@@ -1202,7 +1246,10 @@ char* format_constant(ValueType type, ASTNode* node) {
     }
     else {
         /* Integer */
-        buffer = mprintf("%.*s",
+        if (node->node_type == CONSTANT &&
+            (node->value_type == TP_INTEGER || node->value_type == TP_BOOLEAN))
+            buffer = mprintf("%" RXINTEGER_PRI, node->int_value);
+        else buffer = mprintf("%.*s",
                          printf_string_precision(node->node_string_length),
                          node->node_string);
     }
@@ -1229,6 +1276,10 @@ char* type_to_prefix(ValueType value_type) {
 
 /* Tests if a node is a constant */
 int is_constant(ASTNode* node) {
+    /* Decimal special values still use their existing string conversion. */
+    if (node->node_type == CONSTANT &&
+        node->value_type == TP_DECIMAL && rx_decimal_special_literal(node->decimal_value))
+        return 0;
     switch (node->node_type) {
         case CONSTANT: /* This is what the optimiser changes all constants to */
         case CONST_SYMBOL: /* Should not be being used in the AST at this stage - but for safety */

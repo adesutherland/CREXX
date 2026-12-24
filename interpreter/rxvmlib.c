@@ -24,6 +24,7 @@
 
 /* CREXX VM Library Main */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,9 +43,8 @@ extern size_t rx__pg_l;
 
 
 static void help() {
-    char* helpMessage =
-            "cREXX Embedded VM/Interpreter\n"
-            "Version : " rxversion "\n"
+    printf("cREXX Embedded VM/Interpreter\n"
+            "Version : %s\n"
 #ifdef NTHREADED
             "        : Bytecode Mode\n"
 #else
@@ -68,10 +68,9 @@ static void help() {
             "                   Write the instruction-sequence execution profile\n"
 #endif
             "  --l location     Working Location (directory)\n"
-            "  --v              Prints cREXX Wrapper Version\n\n"
-            "Wrapper options (if any) must be the first arguments and program arguments follow\n";
-
-    printf("%s",helpMessage);
+            "  --v              Prints cREXX Wrapper Version\n"
+            "  --a, --          End wrapper options and pass remaining flags to program\n\n"
+            "Wrapper options (if any) must be the first arguments and program arguments follow\n", crexx_build_display);
 }
 
 static void error_and_exit(char* message) {
@@ -119,6 +118,10 @@ int main(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc && argv[i][0] == '-'; i++) {
+        if (strcmp(argv[i], "--a") == 0 || strcmp(argv[i], "--") == 0) {
+            i++;
+            goto end_wrapper_args;
+        }
         if (strcmp(argv[i], "--autoload") == 0) {
             context.autoload_enabled = 1u;
             continue;
@@ -202,9 +205,9 @@ int main(int argc, char *argv[]) {
 
             case 'V': /* Version */
 #ifdef NTHREADED
-                printf("%s (Bytecode Mode)\n", rxversion);
+                printf("%s (Bytecode Mode)\n", crexx_build_display);
 #else
-                printf("%s (Threaded Mode)\n", rxversion);
+                printf("%s (Threaded Mode)\n", crexx_build_display);
 #endif
                 exit(0);
 
@@ -261,7 +264,7 @@ end_wrapper_args:
      */
     // First - the linker "magic" will take care of initializing static linked plugins with auto-initializers
     // Secondly - we manually initialize the plugins that are statically linked with manual initializers (hardcoded)
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     /* Run the program */
 #ifndef NDEBUG

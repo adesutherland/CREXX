@@ -109,6 +109,16 @@ value = <at..type>(offset) memory
 `memory` may be a `.binary` variable or `.binary` constant. `offset` is a
 zero-based byte offset.
 
+The raw `.u8` read is a trusted byte view. Its caller must ensure
+`0 <= offset < <blen>(memory)`, either by admitting a complete span or by
+maintaining valid loop bounds. It does not check the offset or raise
+`OUT_OF_RANGE`; the compiler adds no per-read check. `<compare..u8>` has the
+same precondition. Other fixed-width reads keep their checked range behavior.
+For a sentinel-returning byte read, `binbyte(memory, position)` from `rxfnsb`
+uses a one-based position and returns `-1` outside the buffer. RXAS callers can
+use `GETBYTE`, or explicitly admit a span with `BCHECKRANGE` and skip its trusted
+reads on failure.
+
 The fixed-width write form is:
 
 ```rexx
@@ -190,6 +200,11 @@ name = <at..string>(name_offset) arena
 amount = <at..decimal>(amount_offset) arena
 ```
 
+The `.binary` result owns its selected bytes independently of the source.
+Assigning a slice back to its source reads the original bytes before replacing
+that value. The offset and length must describe a complete range, including
+zero-length reads at the end of the buffer.
+
 The `.binary` length argument is a byte count. The `.string` and `.decimal`
 forms do not accept a length argument for ordinary packed fields; both are
 zero-terminated text.
@@ -255,6 +270,10 @@ result = <compare..binary>(memory, offset, needle)
 result = <compare..string>(memory, offset, string)
 result = <compare..u32>(memory, offset, value)
 ```
+
+The `.u8` comparison uses the trusted byte-read precondition from
+[fixed-width reads](#fixed-width-reads-and-writes); its caller supplies an
+existing byte. Comparisons using the other storage types remain checked.
 
 The result is an integer:
 
@@ -420,7 +439,7 @@ Runtime operations signal:
 
 | Signal | Required use |
 | --- | --- |
-| `OUT_OF_RANGE` | Negative offset, negative length, field does not fit, missing NUL terminator, or value outside selected field range. |
+| `OUT_OF_RANGE` | Checked access has a negative offset/length, the field does not fit, a NUL terminator is missing, or a value is outside the selected field range. Raw `.u8` reads and comparisons instead require a valid byte from the caller. |
 | `UNICODE_ERROR` | Bytes selected for a `.string` value or string compare are not valid UTF-8. |
 | `CONVERSION_ERROR` | Decimal or numeric conversion from selected bytes fails. |
 | `OVERFLOW_UNDERFLOW` | A Rexx numeric value cannot be represented in the selected binary field or reverse conversion overflows. |

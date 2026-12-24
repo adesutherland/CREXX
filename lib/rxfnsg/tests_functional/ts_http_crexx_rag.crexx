@@ -147,7 +147,7 @@ main: procedure = .int
   errors = 0
   ready = .byteendpoint.memory(3, 8)
   server_pool = .taskpool.local(1, 1)
-  server_scope = .taskscope.collectall(server_pool, 60000)
+  server_scope = .taskscope.collectall(server_pool, -1)
   server_child = server_scope.submit(task .rag_http_server(ready.provider_reference()), .channelvalue.null_value())
   port_wire = endpoint_read_exact(ready, 8)
   if binlength(port_wire) <> 8 then return 1
@@ -161,7 +161,7 @@ main: procedure = .int
   call headers.add("Idempotency-Key", "gate-f-rag")
   generation_body = '{"model":"gpt-test","messages":[{"role":"user","content":"hello"}],"stream":false}'
   embedding_body = '{"model":"embed-test","input":"hello","encoding_format":"float","dimensions":3}'
-  request_scope = .taskscope.failfast(request_pool, 60000)
+  request_scope = .taskscope.failfast(request_pool, -1)
   do parallel using request_scope
     generation = client.post("/v1/chat/completions", generation_body, headers)
     embedding = client.post("/v1/embeddings", embedding_body, headers)

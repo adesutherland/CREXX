@@ -1,0 +1,620 @@
+/*
+ * Pure Level B Rexx pinned Windows release asset capture, verification,
+ * download, payload check, and unique-staging upload (`scripts/windows-release-assets.cjs`).
+ */
+options levelb
+namespace windows_release_assets expose sha256_prefixed verify_release_payload capture_release_asset verify_release_state download_release_asset publish_release_assets read_state_asset_id
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_gh_bin: procedure = .string
+  arg gh_in = .string
+  g = strip(gh_in)
+  if g == '' then g = strip(getenv('CREXX_GH_BIN'))
+  if g == '' then g = 'gh'
+  return g
+
+sha256_prefixed: procedure = .string
+  arg file_path = .string
+  return 'sha256:' || release_archive..digest(file_path)
+
+is_sha256_digest: procedure = .int
+  arg s = .string
+  if length(s) <> 71 | left(s, 7) \== 'sha256:' then return 0
+  if verify(substr(s, 8), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+gh_api_doc: procedure = .int
+  arg gh_bin = .string, expose api_argv = .string[], expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  args = .string[]
+  args[1] = 'api'
+  i = .int
+  do i = 1 to api_argv[0]
+    args[i + 1] = api_argv[i]
+  end
+  so = ''; se = ''
+  if qa_common..run_tool_capture(gh_bin, args, so, se) <> 0 then do
+    err_msg = 'gh api failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  if strip(so) == '' then do
+    out_doc = .rxjson..jsondocument('{}')
+    return 0
+  end
+  out_doc = .rxjson..jsondocument(so)
+  if out_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON from gh api ' || api_argv[1]
+    return 1
+  end
+  return 0
+
+gh_download_binary: procedure = .int
+  arg gh_bin = .string, resource = .string, dest_file = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_common..mkdir_p(qa_common..dir_name(dest_file)) <> 0 then do
+    err_msg = 'Cannot create download directory for ' || dest_file
+    return 1
+  end
+  sargs = .string[]; so = ''; se = ''; run_rc = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '/c'
+    sargs[2] = '"' || gh_bin || '" api "' || resource || '" -H "Accept: application/octet-stream" > "' || dest_file || '"'
+    run_rc = qa_common..run_tool_capture('cmd', sargs, so, se)
+  end
+  else do
+    sargs[1] = '-c'
+    sargs[2] = '"$1" api "$2" -H "Accept: application/octet-stream" > "$3"'
+    sargs[3] = 'gh-dl'; sargs[4] = gh_bin; sargs[5] = resource; sargs[6] = dest_file
+    run_rc = qa_common..run_tool_capture('sh', sargs, so, se)
+  end
+  if run_rc <> 0 | rxfs..pathkind(dest_file) <> 1 then do
+    err_msg = 'gh download failed for ' || resource || ': ' || strip(se)
+    return 1
+  end
+  return 0
+
+find_single_asset_node: procedure = .int
+  arg rel_doc = .rxjson..jsondocument, want_name = .string, expose out_node = .int, expose err_msg = .string
+  out_node = 0
+  err_msg = ''
+  anode = rel_doc.find('assets')
+  akids = .int[]
+  acnt = 0
+  if anode > 0 & rel_doc.node_type(anode) == 'array' then acnt = rel_doc.children(anode, akids)
+  matches = .int[]
+  i = .int; nm = ''; ignored = 0
+  do i = 1 to acnt
+    nm = ''
+    ignored = rel_doc.node_string(rel_doc.member(akids[i], 'name'), nm)
+    if nm == want_name then matches[matches[0] + 1] = akids[i]
+  end
+  if matches[0] <> 1 then do
+    err_msg = 'Expected exactly one release asset: ' || want_name
+    return 1
+  end
+  out_node = matches[1]
+  return 0
+
+resolve_tag_commit: procedure = .int
+  arg gh_bin = .string, repo = .string, tag = .string, expose out_sha = .string, expose err_msg = .string
+  out_sha = ''
+  err_msg = ''
+  aargs = .string[]
+  aargs[1] = 'repos/' || repo || '/git/ref/tags/' || tag
+  doc = .rxjson..jsondocument('{}')
+  if gh_api_doc(gh_bin, aargs, doc, err_msg) <> 0 then return 1
+  onode = doc.find('object')
+  otype = ''; osha = ''; ignored = 0
+  hop = 0
+  do hop = 1 to 10
+    if onode <= 0 then leave
+    otype = ''; osha = ''
+    ignored = doc.node_string(doc.member(onode, 'type'), otype)
+    ignored = doc.node_string(doc.member(onode, 'sha'), osha)
+    if otype == 'commit' & length(osha) = 40 then do
+      out_sha = osha
+      return 0
+    end
+    if otype \== 'tag' | osha == '' then leave
+    aargs[1] = 'repos/' || repo || '/git/tags/' || osha
+    if gh_api_doc(gh_bin, aargs, doc, err_msg) <> 0 then return 1
+    onode = doc.find('object')
+  end
+  err_msg = 'Release tag does not resolve to a commit'
+  return 1
+
+verify_release_payload: procedure = .int
+  arg expected_commit = .string, directory_in = .string, expose err_msg = .string
+  err_msg = ''
+  has_core = (rxfs..pathkind(qa_common..join_path(directory_in, 'core-package.json')) = 1)
+  has_llama = (rxfs..pathkind(qa_common..join_path(directory_in, 'llama-package.json')) = 1)
+  if has_core = 1 & has_llama = 1 then do
+    err_msg = 'Expected a separate core or plugin payload'
+    return 1
+  end
+  mpath = ''; mdoc = .rxjson..jsondocument('{}')
+  if has_core = 1 | has_llama = 1 then do
+    if has_core = 1 then mpath = qa_common..join_path(directory_in, 'core-package.json')
+    else mpath = qa_common..join_path(directory_in, 'llama-package.json')
+    mdoc = .rxjson..jsondocument(qa_common..read_text_file(mpath))
+    if mdoc.valid() <> 1 | mdoc.get('commit') \== expected_commit | mdoc.get('platform') \== 'windows-x64' then do
+      err_msg = 'Package identity does not match release tag'
+      return 1
+    end
+    if has_llama = 1 then return 0
+  end
+
+  binfo = qa_common..join_path(directory_in, 'BUILDINFO')
+  if rxfs..pathkind(binfo) <> 1 then do
+    err_msg = 'ZIP BUILDINFO does not match release tag'
+    return 1
+  end
+  lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(binfo), lines
+  crows = .string[]
+  i = .int
+  do i = 1 to lines[0]
+    if left(lines[i], 7) == 'commit=' then call arrayappend crows, lines[i]
+  end
+  if crows[0] <> 1 | crows[1] \== ('commit=' || expected_commit) then do
+    err_msg = 'ZIP BUILDINFO does not match release tag'
+    return 1
+  end
+  return 0
+
+verify_state_node: procedure = .int
+  arg gh_bin = .string, sdoc = .rxjson..jsondocument, snode = .int, expose out_rel_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  repo = ''; tag = ''; com = ''; rel_id = ''
+  ignored = 0
+  ignored = sdoc.node_string(sdoc.member(snode, 'repo'), repo)
+  ignored = sdoc.node_string(sdoc.member(snode, 'tag'), tag)
+  ignored = sdoc.node_string(sdoc.member(snode, 'commit'), com)
+  rel_id = sdoc.node_get(sdoc.member(snode, 'release_id'))
+  anode = sdoc.member(snode, 'asset')
+  if repo == '' | tag == '' | com == '' | rel_id == '' | anode <= 0 then do
+    err_msg = 'Invalid pinned release state JSON'
+    return 1
+  end
+  a_id = sdoc.node_get(sdoc.member(anode, 'id'))
+  a_sz = sdoc.node_get(sdoc.member(anode, 'size'))
+  a_nm = ''; a_dg = ''; a_up = ''
+  ignored = sdoc.node_string(sdoc.member(anode, 'name'), a_nm)
+  ignored = sdoc.node_string(sdoc.member(anode, 'digest'), a_dg)
+  ignored = sdoc.node_string(sdoc.member(anode, 'updated_at'), a_up)
+
+  aargs = .string[]
+  aargs[1] = 'repos/' || repo || '/releases/tags/' || tag
+  if gh_api_doc(gh_bin, aargs, out_rel_doc, err_msg) <> 0 then return 1
+  cur_anode = 0
+  if find_single_asset_node(out_rel_doc, a_nm, cur_anode, err_msg) <> 0 then return 1
+
+  cur_tag_com = ''
+  if resolve_tag_commit(gh_bin, repo, tag, cur_tag_com, err_msg) <> 0 then return 1
+  cur_nm = ''; cur_dg = ''; cur_up = ''
+  ignored = out_rel_doc.node_string(out_rel_doc.member(cur_anode, 'name'), cur_nm)
+  ignored = out_rel_doc.node_string(out_rel_doc.member(cur_anode, 'digest'), cur_dg)
+  ignored = out_rel_doc.node_string(out_rel_doc.member(cur_anode, 'updated_at'), cur_up)
+
+  if out_rel_doc.node_get(out_rel_doc.find('id')) \== rel_id | ,
+     out_rel_doc.node_get(out_rel_doc.member(cur_anode, 'id')) \== a_id | ,
+     out_rel_doc.node_get(out_rel_doc.member(cur_anode, 'size')) \== a_sz | ,
+     cur_nm \== a_nm | cur_dg \== a_dg | cur_up \== a_up | cur_tag_com \== com then do
+    err_msg = 'Release changed during packaging/signing'
+    return 1
+  end
+
+  dnode = sdoc.member(snode, 'dependencies')
+  dkids = .int[]; dcnt = 0; i = .int
+  d_repo = ''; d_tag = ''; d_com = ''; d_rel_id = ''
+  sub_rel = .rxjson..jsondocument('{}')
+  if dnode > 0 & sdoc.node_type(dnode) == 'array' then do
+    dcnt = sdoc.children(dnode, dkids)
+    do i = 1 to dcnt
+      d_repo = ''; d_tag = ''; d_com = ''
+      ignored = sdoc.node_string(sdoc.member(dkids[i], 'repo'), d_repo)
+      ignored = sdoc.node_string(sdoc.member(dkids[i], 'tag'), d_tag)
+      ignored = sdoc.node_string(sdoc.member(dkids[i], 'commit'), d_com)
+      d_rel_id = sdoc.node_get(sdoc.member(dkids[i], 'release_id'))
+      if d_repo \== repo | d_tag \== tag | d_com \== com | d_rel_id \== rel_id then do
+        err_msg = 'Release inputs do not identify the same snapshot'
+        return 1
+      end
+      if verify_state_node(gh_bin, sdoc, dkids[i], sub_rel, err_msg) <> 0 then return 1
+    end
+  end
+  return 0
+
+capture_release_asset: procedure = .int
+  arg gh_in = .string, repo = .string, tag = .string, asset_name = .string, expose out_state_json = .string, expose err_msg = .string
+  out_state_json = ''
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  aargs = .string[]
+  aargs[1] = 'repos/' || repo || '/releases/tags/' || tag
+  rdoc = .rxjson..jsondocument('{}')
+  if gh_api_doc(gh_bin, aargs, rdoc, err_msg) <> 0 then return 1
+  anode = 0
+  if find_single_asset_node(rdoc, asset_name, anode, err_msg) <> 0 then return 1
+  a_dg = ''; a_up = ''; ignored = 0
+  ignored = rdoc.node_string(rdoc.member(anode, 'digest'), a_dg)
+  ignored = rdoc.node_string(rdoc.member(anode, 'updated_at'), a_up)
+  if is_sha256_digest(a_dg) <> 1 then do
+    err_msg = 'The source ZIP has no GitHub SHA-256 digest'
+    return 1
+  end
+  com = ''
+  if resolve_tag_commit(gh_bin, repo, tag, com, err_msg) <> 0 then return 1
+
+  rel_id = rdoc.node_get(rdoc.find('id'))
+  a_id = rdoc.node_get(rdoc.member(anode, 'id'))
+  a_sz = rdoc.node_get(rdoc.member(anode, 'size'))
+  nl = '0a'x
+  j = '{' || nl || ,
+    '  "repo": ' || qa_plan..json_quote_ecma(repo) || ',' || nl || ,
+    '  "tag": ' || qa_plan..json_quote_ecma(tag) || ',' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(com) || ',' || nl || ,
+    '  "release_id": ' || rel_id || ',' || nl || ,
+    '  "asset": {' || nl || ,
+    '    "id": ' || a_id || ',' || nl || ,
+    '    "name": ' || qa_plan..json_quote_ecma(asset_name) || ',' || nl || ,
+    '    "size": ' || a_sz || ',' || nl || ,
+    '    "digest": ' || qa_plan..json_quote_ecma(a_dg) || ',' || nl || ,
+    '    "updated_at": ' || qa_plan..json_quote_ecma(a_up) || nl || ,
+    '  }' || nl || ,
+    '}' || nl
+  sdoc = .rxjson..jsondocument(j)
+  vrel = .rxjson..jsondocument('{}')
+  if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then return 1
+  out_state_json = j
+  return 0
+
+verify_release_state: procedure = .int
+  arg gh_in = .string, state_json = .string, expose err_msg = .string
+  err_msg = ''
+  sdoc = .rxjson..jsondocument(state_json)
+  if sdoc.valid() <> 1 then do
+    err_msg = 'Invalid state JSON'
+    return 1
+  end
+  vrel = .rxjson..jsondocument('{}')
+  return verify_state_node(resolve_gh_bin(gh_in), sdoc, sdoc.root(), vrel, err_msg)
+
+download_release_asset: procedure = .int
+  arg gh_in = .string, state_json = .string, dest_file = .string, expose err_msg = .string
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  sdoc = .rxjson..jsondocument(state_json)
+  if sdoc.valid() <> 1 then do
+    err_msg = 'Invalid state JSON'
+    return 1
+  end
+  vrel = .rxjson..jsondocument('{}')
+  if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then return 1
+  repo = sdoc.get('repo')
+  a_id = sdoc.node_get(sdoc.member(sdoc.find('asset'), 'id'))
+  exp_dg = sdoc.get('asset.digest')
+  if gh_download_binary(gh_bin, 'repos/' || repo || '/releases/assets/' || a_id, dest_file, err_msg) <> 0 then return 1
+  if sha256_prefixed(dest_file) \== exp_dg then do
+    err_msg = 'Downloaded source ZIP does not match GitHub SHA-256'
+    return 1
+  end
+  return 0
+
+split_name_and_ext: procedure = .void
+  arg file_path = .string, expose out_stem = .string, expose out_ext = .string
+  b = qa_common..base_name(file_path)
+  dot = lastpos('.', b)
+  if dot <= 1 then do
+    out_stem = b
+    out_ext = ''
+  end
+  else do
+    out_stem = left(b, dot - 1)
+    out_ext = substr(b, dot)
+  end
+  return
+
+cleanup_failed_uploads: procedure = .void
+  arg gh_bin = .string, repo = .string, tag = .string, expose owned_ids = .string[], expose staged_names = .string[]
+  aargs = .string[]
+  aargs[1] = 'repos/' || repo || '/releases/tags/' || tag
+  rdoc = .rxjson..jsondocument('{}')
+  err = ''
+  if gh_api_doc(gh_bin, aargs, rdoc, err) <> 0 then return
+  anode = rdoc.find('assets')
+  akids = .int[]; acnt = 0
+  if anode > 0 & rdoc.node_type(anode) == 'array' then acnt = rdoc.children(anode, akids)
+  i = .int; aid = ''; anm = ''; ignored = 0; dargs = .string[]; ddoc = .rxjson..jsondocument('{}')
+  do i = 1 to acnt
+    aid = rdoc.node_get(rdoc.member(akids[i], 'id'))
+    anm = ''
+    ignored = rdoc.node_string(rdoc.member(akids[i], 'name'), anm)
+    if qa_common..array_contains(owned_ids, aid) = 1 | qa_common..array_contains(staged_names, anm) = 1 then do
+      call arraydrop dargs
+      dargs[1] = 'repos/' || repo || '/releases/assets/' || aid
+      dargs[2] = '--method'; dargs[3] = 'DELETE'
+      ignored = gh_api_doc(gh_bin, dargs, ddoc, err)
+    end
+  end
+  return
+
+publish_release_assets: procedure = .int
+  arg gh_in = .string, state_json = .string, expose asset_paths = .string[], expose err_msg = .string
+  err_msg = ''
+  gh_bin = resolve_gh_bin(gh_in)
+  sdoc = .rxjson..jsondocument(state_json)
+  if sdoc.valid() <> 1 then do
+    err_msg = 'Invalid state JSON'
+    return 1
+  end
+  repo = sdoc.get('repo')
+  tag = sdoc.get('tag')
+
+  sources = .string[]
+  call arrayappend sources, sdoc.get('asset.name')
+  dnode = sdoc.find('dependencies')
+  dkids = .int[]; dcnt = 0; i = .int; dep_nm = ''; ignored = 0
+  if dnode > 0 & sdoc.node_type(dnode) == 'array' then do
+    dcnt = sdoc.children(dnode, dkids)
+    do i = 1 to dcnt
+      dep_nm = ''
+      ignored = sdoc.node_string(sdoc.member(sdoc.member(dkids[i], 'asset'), 'name'), dep_nm)
+      if dep_nm \== '' then call arrayappend sources, dep_nm
+    end
+  end
+
+  if asset_paths[0] = 0 then do
+    err_msg = 'Empty or duplicate output asset names'
+    return 1
+  end
+  names = .string[]; expected_dgs = .string[]
+  bn = ''
+  do i = 1 to asset_paths[0]
+    if rxfs..pathkind(asset_paths[i]) <> 1 then do
+      err_msg = 'Missing asset file to publish: ' || asset_paths[i]
+      return 1
+    end
+    bn = qa_common..base_name(asset_paths[i])
+    if qa_common..array_contains(names, bn) = 1 then do
+      err_msg = 'Empty or duplicate output asset names'
+      return 1
+    end
+    if qa_common..array_contains(sources, bn) = 1 then do
+      err_msg = 'Derived assets must not overwrite the source ZIP'
+      return 1
+    end
+    names[i] = bn
+    expected_dgs[i] = sha256_prefixed(asset_paths[i])
+  end
+
+  vrel = .rxjson..jsondocument('{}')
+  if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then return 1
+
+  tmp_base = resolve_temp_root()
+  nonce = time('s') || '-' || random(10000, 99999)
+  work = qa_common..join_path(tmp_base, 'crexx-sign-upload-' || nonce)
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create upload staging directory ' || work
+    return 1
+  end
+
+  owned_ids = .string[]
+  staged_names = .string[]
+  prefix = 'repos/' || repo || '/releases/assets/'
+  stem = ''; ext = ''; uniq_nm = ''; target_p = ''
+  uargs = .string[]; uout = ''; uerr = ''
+  aargs = .string[]; rdoc = .rxjson..jsondocument('{}'); anode = 0; up_id = ''; up_dg = ''
+  ignored_rm = 0
+  do i = 1 to asset_paths[0]
+    call split_name_and_ext asset_paths[i], stem, ext
+    uniq_nm = stem || '-sign-' || nonce || '.tmp' || ext
+    target_p = qa_common..join_path(work, uniq_nm)
+    if qa_common..copy_file_overwrite(asset_paths[i], target_p) <> 0 then do
+      err_msg = 'Failed staging upload ' || uniq_nm
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+    call arrayappend staged_names, uniq_nm
+    call arraydrop uargs
+    uargs[1] = 'release'; uargs[2] = 'upload'; uargs[3] = tag; uargs[4] = target_p; uargs[5] = '-R'; uargs[6] = repo
+    if qa_common..run_tool_capture(gh_bin, uargs, uout, uerr) <> 0 then do
+      err_msg = 'gh release upload failed: ' || strip(uerr || ' ' || uout)
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+    call arraydrop aargs
+    aargs[1] = 'repos/' || repo || '/releases/tags/' || tag
+    if gh_api_doc(gh_bin, aargs, rdoc, err_msg) <> 0 | find_single_asset_node(rdoc, uniq_nm, anode, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+    up_id = rdoc.node_get(rdoc.member(anode, 'id'))
+    up_dg = ''
+    ignored = rdoc.node_string(rdoc.member(anode, 'digest'), up_dg)
+    call arrayappend owned_ids, up_id
+    if up_dg \== expected_dgs[i] then do
+      err_msg = 'Uploaded digest mismatch: ' || names[i]
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+  end
+
+  if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+    return 1
+  end
+
+  akids = .int[]; acnt = 0; j = .int; p_nm = ''; p_id = ''; ddoc = .rxjson..jsondocument('{}')
+  do i = 1 to owned_ids[0]
+    if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+    acnt = 0
+    if vrel.find('assets') > 0 then acnt = vrel.children(vrel.find('assets'), akids)
+    do j = 1 to acnt
+      p_nm = ''
+      ignored = vrel.node_string(vrel.member(akids[j], 'name'), p_nm)
+      if p_nm == names[i] then do
+        p_id = vrel.node_get(vrel.member(akids[j], 'id'))
+        call arraydrop aargs
+        aargs[1] = prefix || p_id; aargs[2] = '--method'; aargs[3] = 'DELETE'
+        if gh_api_doc(gh_bin, aargs, ddoc, err_msg) <> 0 then do
+          ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+          call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+          return 1
+        end
+      end
+    end
+    call arraydrop aargs
+    aargs[1] = prefix || owned_ids[i]; aargs[2] = '--method'; aargs[3] = 'PATCH'; aargs[4] = '-f'; aargs[5] = 'name=' || names[i]
+    if gh_api_doc(gh_bin, aargs, ddoc, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+  end
+
+  if verify_state_node(gh_bin, sdoc, sdoc.root(), vrel, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+    return 1
+  end
+  do i = 1 to owned_ids[0]
+    if find_single_asset_node(vrel, names[i], anode, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+    up_dg = ''
+    ignored = vrel.node_string(vrel.member(anode, 'digest'), up_dg)
+    if vrel.node_get(vrel.member(anode, 'id')) \== owned_ids[i] | up_dg \== expected_dgs[i] then do
+      err_msg = 'Published asset verification failed: ' || names[i]
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      call cleanup_failed_uploads gh_bin, repo, tag, owned_ids, staged_names
+      return 1
+    end
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  return 0
+
+read_state_asset_id: procedure = .int
+  arg state_json = .string, expose out_id = .string, expose err_msg = .string
+  out_id = ''
+  err_msg = ''
+  sdoc = .rxjson..jsondocument(state_json)
+  if sdoc.valid() <> 1 | sdoc.find('asset') <= 0 then do
+    err_msg = 'Invalid state JSON'
+    return 1
+  end
+  out_id = sdoc.node_get(sdoc.member(sdoc.find('asset'), 'id'))
+  if out_id == '' then do
+    err_msg = 'Missing asset.id in state JSON'
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  state_p = ''; repo = ''; tag = ''; asset_nm = ''
+  pos_args = .string[]
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--state' & i < argv[0] then do; state_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--tag' & i < argv[0] then do; tag = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--asset' & i < argv[0] then do; asset_nm = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'Unknown option: ' || a
+      return 1
+    end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  if state_p == '' | pos_args[0] < 1 then do
+    call qa_common..write_stderr 'Expected --state and subcommand'
+    return 1
+  end
+
+  cmd = pos_args[1]
+  paths = .string[]
+  do i = 2 to pos_args[0]
+    paths[i - 1] = pos_args[i]
+  end
+
+  err = ''; state_json = ''; aid = ''; sdoc = .rxjson..jsondocument('{}')
+  if cmd == 'capture' then do
+    if repo == '' | tag == '' | asset_nm == '' | paths[0] <> 0 then do
+      call qa_common..write_stderr 'capture requires --repo, --tag, --asset, and no extra paths'
+      return 1
+    end
+    if capture_release_asset('', repo, tag, asset_nm, state_json, err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    if qa_common..write_text_file(state_p, state_json) <> 0 then do
+      call qa_common..write_stderr 'Failed writing state file ' || state_p
+      return 1
+    end
+    return 0
+  end
+
+  if rxfs..pathkind(state_p) <> 1 then do
+    call qa_common..write_stderr 'Missing state file: ' || state_p
+    return 1
+  end
+  state_json = qa_common..read_text_file(state_p)
+  if cmd == 'verify' & paths[0] = 0 then do
+    if verify_release_state('', state_json, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'asset-id' & paths[0] = 0 then do
+    if read_state_asset_id(state_json, aid, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    say aid
+    return 0
+  end
+  if cmd == 'payload' & paths[0] = 1 then do
+    sdoc = .rxjson..jsondocument(state_json)
+    if sdoc.valid() <> 1 | verify_release_payload(sdoc.get('commit'), paths[1], err) <> 0 then do
+      call qa_common..write_stderr err
+      return 1
+    end
+    return 0
+  end
+  if cmd == 'download' & paths[0] = 1 then do
+    if download_release_asset('', state_json, paths[1], err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+  if cmd == 'publish' & paths[0] >= 1 then do
+    if publish_release_assets('', state_json, paths, err) <> 0 then do; call qa_common..write_stderr err; return 1; end
+    return 0
+  end
+
+  call qa_common..write_stderr 'Expected capture, verify, asset-id, download, payload or publish with the required arguments'
+  return 1

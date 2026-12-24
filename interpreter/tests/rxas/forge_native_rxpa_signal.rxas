@@ -1,0 +1,50 @@
+/* The handler belongs to the interpreter frame. A signal from the native
+ * call must unwind the AOT loop, keep its earlier effect, and skip its tail. */
+.globals=1
+g0 .expose=witness.attempts
+listdir() .expose=rxfs.listdir
+    .meta "rxfs.listdir"="b" ".int" listdir() "path=.string,expose entries=.string[*]"
+    .meta "rxfs.listdir"=".provider" "rxfs"
+
+/* First body, with two three-word instructions before the counted CALL.
+ * The same native site sees two arguments on entry 1 and one on entry 2.
+ * Its synchronous signal must name word 6, not entry 0 or resume 10. */
+read_counted() .locals=4
+    icopy r1,a1
+    load r2,"entries"
+    call r0,listdir(),r1
+    ret r0
+
+main() .locals=5
+    sigcatch caught,r1,"INVALID_ARGUMENTS"
+    call r0,driver()
+    ret 1
+caught:
+    attrlink r2,r1,5
+    attrlink r3,r2,4
+    say r3
+    unlink r3
+    attrlink r3,r2,5
+    say r3
+    unlink r3
+    attrlink r3,r2,3
+    itos r3
+    say r3
+    itos g0
+    say g0
+    sigignore "INVALID_ARGUMENTS"
+    load g0,0
+    call r4,driver()
+    itos r4
+    say r4
+    ret 0
+
+driver() .locals=4
+    load r2,0
+again:
+    inc g0
+    isub r1,3,g0
+    call1 r0,read_counted(),r1
+    inc r2
+    blt again,r2,2
+    ret r2

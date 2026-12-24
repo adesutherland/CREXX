@@ -916,7 +916,7 @@ walker_result build_symbols_walker(walker_direction direction,
                                     ASTNode *nr = ast_ft(context, NODE_REGISTER);
                                     char reg_str[16];
                                     ASTNode *idx = ast_ft(context, INTEGER);
-                                    sprintf(reg_str, "%d", next_free);
+                                    snprintf(reg_str, sizeof(reg_str), "%d", next_free);
                                     ast_copy_str(idx, reg_str);
                                     idx->int_value = next_free;
                                     nr->int_value = next_free; /* Set on both for robustness */
@@ -1439,7 +1439,11 @@ static void validate_symbol_in_scope(Symbol *symbol, void *payload) {
                     }
                     if (!suppress) symbol->is_shadowing = 1;
                 }
-            } else if (symbol->status == SYM_STATUS_LOCAL_DEF) {
+            } else if (symbol->status == SYM_STATUS_LOCAL_DEF &&
+                       !node_is_inside_imported_file(rep_node)) {
+                /* Imported methods belong to their provider. A shadow lookup
+                 * here could import an unrelated function and its inline
+                 * dependencies after the consumer's last type pass. */
                 if (symbol->symbol_type == FUNCTION_SYMBOL) {
                     if (sym_is_imfn(context, rep_node)) {
                         symbol->is_shadowing = 1;
@@ -1736,6 +1740,22 @@ void validate_symbols(Context *context, Scope* scope) {
     for (i=0; i < (int)scp_noch(scope); i++) {
         validate_symbols(context, scp_chd(scope, i));
     }
+}
+
+void validate_imported_callable_symbol(Context *context, Symbol *symbol) {
+    struct val_sym_payload payload;
+    Scope *old_scope;
+
+    if (!context || !symbol || !symbol->scope) return;
+
+    old_scope = context->current_scope;
+    payload.context = context;
+    payload.scope = symbol->scope;
+    validate_symbol_in_scope(symbol, &payload);
+    if (symbol->defines_scope) {
+        validate_symbols(context, symbol->defines_scope);
+    }
+    context->current_scope = old_scope;
 }
 
 /* Hoist a variable definition to a specific scope level.

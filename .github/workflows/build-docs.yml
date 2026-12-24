@@ -3,6 +3,9 @@ name: Linux book generation
 on:
   workflow_call:
     inputs:
+      core:
+        type: boolean
+        default: false
       commit:
         type: string
         required: true
@@ -31,7 +34,6 @@ jobs:
   books:
     name: Linux four-book PDFs
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
     outputs:
       docs_ready: ${{ steps.assets.outcome == 'success' && steps.build.outcome == 'success' }}
     steps:
@@ -41,6 +43,18 @@ jobs:
           ref: ${{ inputs.commit }}
           submodules: recursive
 
+      - uses: actions/download-artifact@v8
+        if: inputs.core
+        with:
+          name: user-test-${{ inputs.commit }}-CREXX-linux-x64
+          path: ${{ runner.temp }}/books-core
+      - name: Use the tested Linux product
+        if: inputs.core
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q "$RUNNER_TEMP/books-core/"*.zip -d "$RUNNER_TEMP/books-core"
+          test -x "$RUNNER_TEMP/books-core/CREXX-linux-x64/bin/rxc"
       - name: Cache pinned converter and font downloads
         uses: actions/cache@v5
         with:
@@ -52,6 +66,8 @@ jobs:
         continue-on-error: ${{ !inputs.required }}
         shell: bash
         env:
+          CREXX_QA_PRODUCT: ${{ inputs.core && format('{0}/books-core/CREXX-linux-x64', runner.temp) || '' }}
+          CREXX_NATIVE_QA: 'ON'
           DOCUMENT_VERSION: ${{ inputs.version }}
           DOCUMENT_COMMIT: ${{ inputs.commit }}
           DOCUMENT_ASSET_TAG: ${{ inputs.asset_tag }}
@@ -85,6 +101,9 @@ jobs:
             done
             exit 1
           fi
+          command -v gs
+          bash scripts/crexx-qa.sh scripts/steward.crexx verify-books "$DOCUMENT_ASSET_TAG" \
+            --dir "$RUNNER_TEMP/docs/release-assets" --version "$DOCUMENT_VERSION"
 
       - name: Upload complete document release assets
         id: assets

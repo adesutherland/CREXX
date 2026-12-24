@@ -1,0 +1,60 @@
+diagram 1 activity
+// Purpose: Trace one Pod scheduling attempt from queue to node assignment or retry.
+// Audience: Engineers tracing a workload through the Kubernetes control plane.
+// Question: Which Nodes can reach scoring, and how does kube-scheduler pick one?
+// Question: Why can the Pod remain unbound without reaching the binding cycle?
+// Question: When can Permit delay binding, and what happens if approval times out?
+// Question: At which step does the chosen Node become the Pod's recorded assignment?
+// Question: What is cleaned up if a plugin or binding fails after node selection?
+// Component ID: scheduler
+// Sources:
+// https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+// https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/
+// Score ranks feasible Nodes when needed. A sole feasible Node can skip scoring.
+// Enabled PostFilter plugins can try preemption. The no-fit attempt ends here.
+// Reserve runs before Permit. A failed Reserve or denied Permit aborts the attempt.
+// If Permit requests a wait, the binding cycle waits for approval before PreBind.
+// A Permit timeout follows the same cleanup path as a denial.
+// All enabled PreBind plugins must succeed before the default binder submits
+// the placement to the API server. The kubelet observes the assigned Pod via the API.
+// Retry timing depends on queue eligibility, including cluster events and backoff.
+
+initial start 0 0
+action dequeue 0 1 Dequeue an unbound Pod
+action filter 0 2 Filter Nodes by Pod requirements
+decision feasible 0 3
+action postfilter 1 3 Try PostFilter if enabled
+action no-fit 1 4 Keep Pod unbound for retry
+final no-fit-end 1 5
+action select 0 4 Pick the sole or top-scoring Node
+action reserve-permit 0 5 Run Reserve, then Permit, if enabled
+action permit-wait 0 6 Wait if Permit requests approval
+decision cleared 0 7
+action bind 0 8 PreBind if enabled, then bind via API
+decision recorded 0 9
+action assigned 0 10 Pod has a node assignment
+final bound-end 0 11
+merge failure 1 9
+action cleanup 1 10 Unreserve and queue for retry
+final retry-end 1 11
+
+flow start-attempt start dequeue
+flow look-for-nodes dequeue filter
+flow check-feasible filter feasible
+flow none-fit feasible postfilter [none fit]
+flow defer-unbound postfilter no-fit
+flow end-no-fit no-fit no-fit-end
+flow candidates feasible select [Nodes fit]
+flow prepare-placement select reserve-permit
+flow resolve-permit reserve-permit permit-wait
+flow check-clearance permit-wait cleared
+flow permission-failed cleared failure [denied, timeout or error]
+flow permission-cleared cleared bind [can bind]
+flow check-binding bind recorded
+flow binding-failed recorded failure [PreBind or bind failed]
+flow binding-succeeded recorded assigned [bind succeeded]
+flow end-bound assigned bound-end
+flow release-reservations failure cleanup
+flow end-retry cleanup retry-end
+
+route permission-failed elbow horizontal

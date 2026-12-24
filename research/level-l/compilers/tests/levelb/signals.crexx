@@ -1,0 +1,14 @@
+options levelb
+main: procedure = .int
+  do
+    signal error "raised"
+    say "unreachable"
+  on signal error as problem
+    say "caught"
+  end
+  do
+    say "normal"
+  on signal
+    say "unexpected"
+  end
+  return 0

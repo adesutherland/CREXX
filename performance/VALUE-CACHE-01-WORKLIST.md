@@ -1,7 +1,8 @@
 # VALUE-CACHE-01: value-derived cache and invalidation architecture spike
 
-Status: **numeric design and census only; no numeric production implementation
-selected — normalization certificates handed off to `UNICODE-CERT-01`**
+Status: **closed 2026-12-06 — numeric runtime cache unselected (static RXAS M01
+SSA retained); normalization certificates shipped and merged via `UNICODE-CERT-01`
+([`DECISIONS.md`](DECISIONS.md#vm-runtime-closeout-2026-12-06--close-remaining-vm-runtime-review-items-and-pc-ac-0407))**
 
 Started: 2026-08-28
 
@@ -211,7 +212,7 @@ A plausible isolated PoC is:
 - split the current compiler byte into the two active compiler-ABI bits and six
   protected language bits;
 - use four language bits for NFC/NFD/NFKC/NFKD;
-- use the remaining two bits as `none`, `int`, `float` or `decimal` string
+- use the remaining two bits as `none`, `int`, `float` or [`decimal`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/decimal) string
   provenance;
 - place a 32-bit conversion-context ID in the current 64-bit alignment gap
   after the 32-bit status word, subject to compile-time layout proof on every

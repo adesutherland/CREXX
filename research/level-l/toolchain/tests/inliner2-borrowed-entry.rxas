@@ -1,0 +1,12 @@
+* A borrowed suffix declaration stays structural during normalization/cloning.
+.globals=1
+main() .locals=3 .entry=program-default
+.inlinedprivate r2,"self",g0
+icopy r0,a0
+call r1,guarded_count(),r0
+itos r1
+say r1
+ret 0
+
+guarded_count() .locals=0
+ret 13

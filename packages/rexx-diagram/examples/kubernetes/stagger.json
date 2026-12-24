@@ -1,0 +1,73 @@
+{
+  "control": "balanced",
+  "selected": "shared-base",
+  "comparison_trial": "shared-base",
+  "reference": "runtime",
+  "member": "etcd",
+  "decision": "Set the two provider boxes on a common baseline and align the interfaces above them. At 640 px the repeated upward realization triangles are easier to compare, and each branch still traces back to the right caller. Raising the worker row and lowering the storage row in smaller steps keeps the footer compact and gives the watch and persistence shafts the same length. The row is shared by kubelet and etcd API, so the absence of a horizontal connector between them matters. The watch caption is nearer to the bind caption and still sits immediately to the left of its own vertical shaft. Keep the controller manager flush with the scheduler on the API-facing edge and keep the width needed for its full name.",
+  "blind_read": "The reader saw the prior final as A and the shared-baseline trial as B, without labels or scores. They traced the Deployment from kubectl to the Kubernetes API, persistence from kube-apiserver to etcd through the etcd API, and startup from kubelet through CRI to the container runtime in both. They preferred the prior final for documentation. The stagger separated persistence on the right from startup on the lower left, and left more air between “watch assigned Pods” and “bind Pods”. They found the aligned drawing more compact.",
+  "trials": [
+    {
+      "id": "right-down",
+      "parent": "balanced",
+      "title": "Lower the storage pair",
+      "reason": "Try the two inspector moves together. Their edges align CRI with etcd API and runtime with etcd while preserving the entire worker group. The longer persistence shaft leaves a large gap above the storage interface and stretches the right column.",
+      "edits": [
+        {
+          "line": 21,
+          "old": [
+            "interface etcd-api 563 275 etcd API",
+            "component etcd 552 384 etcd"
+          ],
+          "new": [
+            "interface etcd-api 563 332 etcd API",
+            "component etcd 552 443 etcd"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shared-base",
+      "parent": "balanced",
+      "title": "Meet at a shared baseline",
+      "reason": "The provider pairs align at an intermediate level, the space above the storage interface is less stretched, and the worker handoff remains clear. I kept the three uneven gaps the inspector flagged. The longer gap above the Kubernetes API gives the Deployment submission a clear entry, and the storage column gives the persistence caption room while keeping etcd close to its interface. Across the worker row, the CRI request has room for its caption, and the empty gap between kubelet and the etcd API keeps the two branches distinct.",
+      "edits": [
+        {
+          "line": 21,
+          "old": [
+            "interface etcd-api 563 275 etcd API",
+            "component etcd 552 384 etcd"
+          ],
+          "new": [
+            "interface etcd-api 563 304 etcd API",
+            "component etcd 552 415 etcd"
+          ]
+        },
+        {
+          "line": 25,
+          "old": [
+            "component kubelet 345 332 kubelet",
+            "interface cri 42 332 CRI",
+            "component runtime 23 443 Container runtime"
+          ],
+          "new": [
+            "component kubelet 345 304 kubelet",
+            "interface cri 42 304 CRI",
+            "component runtime 23 415 Container runtime"
+          ]
+        }
+      ]
+    }
+  ],
+  "later_findings": {
+    "lanes": [
+      "design/inferred-alignment/parallel-terminal-branches/bottom/etcd/ref=runtime"
+    ],
+    "captions": [
+      "design/inferred-alignment/parallel-terminal-branches/bottom/etcd/ref=runtime"
+    ],
+    "balanced": [
+      "design/inferred-alignment/parallel-terminal-branches/bottom/etcd/ref=runtime"
+    ]
+  }
+}

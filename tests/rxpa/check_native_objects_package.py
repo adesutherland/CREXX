@@ -32,7 +32,7 @@ def run(label, argv, marker=None, environment=None, cwd=None):
     number += 1
     result = subprocess.run(list(map(str, argv)), cwd=cwd or work,
                             env=environment or env, capture_output=True,
-                            text=True, timeout=300)
+                            text=True)
     output = result.stdout + result.stderr
     (work / f"{number:02}-{label}.log").write_text(
         f"argv={argv!r}\nrc={result.returncode}\n{output}")

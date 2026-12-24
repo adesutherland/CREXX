@@ -1,0 +1,649 @@
+/** Deterministic graph questions over the canonical diagram 2 model facts. */
+options levelb
+namespace diagram_proofs expose run
+import data
+import diagram_model
+import diagram_v2_schema
+import rxfnsb
+import rxjson
+
+/** Run a graph question. Computed outcomes return 0, an invalid model
+ * returns 1, and invalid question arguments return 2. */
+run: procedure = .int
+  arg args = .string[]
+  if args[0] = 2 & args[2] == "--help" then return help()
+  if args[0] < 3 then return argument_error("Choose a model and question. See proof --help.")
+  operation = args[3]
+  if operation == "strategy" then do
+    if args[0] \= 3 then return argument_error("Strategy uses the authored direction and takes no options")
+    return strategy_question(args[2])
+  end
+  common = "--type --direction"
+  repeated = "--type"
+  select
+    when operation == "impact" then do
+      allowed = common "--from"
+      repeated = repeated "--from"
+    end
+    when operation == "reachability" then do
+      allowed = common "--from --to --node-type"
+      repeated = repeated "--from --to --node-type"
+    end
+    when operation == "dominance" then do
+      allowed = common "--from --to --via"
+      repeated = repeated "--from"
+    end
+    when operation == "coverage" then allowed = common "--source-type --target-type"
+    otherwise return argument_error("Unknown proof question " || operation || ". See proof --help.")
+  end
+  choices = .data..StringTreeMap()
+  do i = 4 to args[0] by 2
+    name = args[i]
+    if wordpos(name, allowed) = 0 | words(name) \= 1 | word(name, 1) \== name then
+      return argument_error("Unexpected option " || name || " for " || operation)
+    if i = args[0] then return argument_error("Missing value for " || name)
+    value = args[i + 1]
+    if words(value) \= 1 | word(value, 1) \== value | left(value, 2) == "--" then
+      return argument_error("Expected one value for " || name)
+    previous = choices.get(name)
+    if previous \== "" then do
+      if wordpos(name, repeated) = 0 then return argument_error("Specify " || name || " once")
+      if wordpos(value, previous) > 0 then return argument_error("Duplicate value " || value || " for " || name)
+      value = previous value
+    end
+    call choices.put(name, value)
+  end
+  edge_types = choices.get("--type")
+  direction = choices.get("--direction")
+  if edge_types == "" then return argument_error("Specify at least one --type")
+  if direction \== "forward" & direction \== "reverse" then
+    return argument_error("Specify --direction forward or --direction reverse")
+  if operation == "coverage" then do
+    if choices.get("--source-type") == "" | choices.get("--target-type") == "" then
+      return argument_error("Coverage requires --source-type and --target-type")
+  end
+  else do
+    if choices.get("--from") == "" then return argument_error("Specify at least one --from ID")
+    if (operation == "reachability" | operation == "dominance") & choices.get("--to") == "" then
+      return argument_error("Specify --to ID")
+    if operation == "dominance" & choices.get("--via") == "" then return argument_error("Specify --via ID")
+  end
+  views = .string[]
+  model = diagram_model..load(args[2], views)
+  facts = .rxjson..jsondocument(model.facts())
+  if facts.valid() = 0 then return model_error('[{"message":"The canonical model could not be read"}]')
+  diagnostics = facts.member(facts.root(), "diagnostics")
+  if facts.node_count(diagnostics) \= 0 then return model_error(facts.node_get(diagnostics))
+  graph = .proof_graph()
+  call graph.prepare(facts, edge_types, direction == "reverse")
+  issue = graph.validate(choices)
+  if issue \== "" then return argument_error(issue)
+  scope = '{"graph":"complete-model","sources":' || field(facts, facts.root(), "sources") || ,
+    ',"direction":' || jsonquote(direction) || ',"relationship_types":' || words_json(edge_types) || ,
+    ',"relationship_count":' || graph.edge_count()
+  starts = choices.get("--from")
+  goals = choices.get("--to")
+  node_types = choices.get("--node-type")
+  gate = choices.get("--via")
+  source_type = choices.get("--source-type")
+  target_type = choices.get("--target-type")
+  select
+    when operation == "impact" then do
+      scope = scope || ',"from":' || words_json(starts)
+      answer = graph.impact(starts)
+    end
+    when operation == "reachability" then do
+      scope = scope || ',"from":' || words_json(starts) || ',"to":' || words_json(goals) || ,
+        ',"reported_node_types":' || words_json(node_types)
+      answer = graph.reachability(starts, goals, node_types)
+    end
+    when operation == "dominance" then do
+      scope = scope || ',"from":' || words_json(starts) || ',"to":' || jsonquote(goals) || ',"via":' || jsonquote(gate)
+      answer = graph.dominance(starts, goals, gate)
+    end
+    otherwise do
+      scope = scope || ',"source_type":' || jsonquote(source_type) || ',"target_type":' || jsonquote(target_type)
+      answer = graph.coverage(source_type, target_type)
+    end
+  end
+  limit_text = "Results apply to the selected relationships in this model. They do not establish real-world behaviour."
+  if operation == "reachability" | operation == "dominance" then
+    limit_text = "Paths are structural possibilities in this model. Guards, path feasibility and execution are not evaluated."
+  if operation == "coverage" then
+    limit_text = "Coverage records declared direct links in this model. It does not establish test execution or success."
+  say '{"operation":' || jsonquote(operation) || ',"scope":' || scope || '},"limitations":' || jsonquote(limit_text) || ,
+    ',"warnings":' || graph.warnings(edge_types, strip(node_types source_type target_type)) || ',' || answer || '}'
+  return 0
+
+help: procedure = .int
+  say "crexx-diagram proof FILE QUESTION --type TYPE [--type TYPE ...] --direction forward|reverse"
+  say "  impact        --from ID [--from ID ...]"
+  say "  reachability  --from ID [--from ID ...] --to ID [--to ID ...] [--node-type TYPE ...]"
+  say "  dominance     --from ID [--from ID ...] --to TARGET --via GATE"
+  say "  coverage      --source-type TYPE --target-type TYPE"
+  say "crexx-diagram proof FILE strategy"
+  say ""
+  say "Use a diagram 2 model or view. Questions use the complete validated model, including imports."
+  say "Forward follows the authored from -> to. Reverse follows to -> from. Symmetric links work both ways."
+  say "Impact finds nodes from any starting ID, including the starts themselves."
+  say "Reachability reports whether each node can be reached from any entry and can reach any goal."
+  say "Repeat --node-type to filter the report only. By default the report includes all model nodes."
+  say "Dominance requires a reachable target and checks for a path from any entry that avoids the gate."
+  say "Coverage checks each source-type node for a direct typed link to a target-type node."
+  say "Strategy traces declared suggestions, evidence, interventions, outcomes and measures."
+  say "Witness paths list model node and relationship IDs in traversal order. A node can reach itself with zero links."
+  say "Results describe the authored graph. They cannot prove guard feasibility, execution or test success."
+  say "Exit 0 for a computed outcome, 1 for an invalid model, 2 for invalid question arguments."
+  return 0
+
+strategy_question: procedure = .int
+  arg source = .string
+  views = .string[]
+  model = diagram_model..load(source, views)
+  facts = .rxjson..jsondocument(model.facts())
+  if facts.valid() = 0 then return model_error('[{"message":"The canonical model could not be read"}]')
+  diagnostics = facts.member(facts.root(), "diagnostics")
+  if facts.node_count(diagnostics) \= 0 then return model_error(facts.node_get(diagnostics))
+  relationships = "suggests supports contradicts addresses delivers tracks"
+  roles = "observation hypothesis evidence intervention outcome measure"
+  graph = .proof_graph()
+  call graph.prepare(facts, relationships, 0)
+  issue = graph.validate_strategy(facts, relationships, roles)
+  if issue \== "" then return model_error("[" || issue || "]")
+  scope = '{"graph":"complete-model","sources":' || field(facts, facts.root(), "sources") || ,
+    ',"direction":"forward","relationship_types":' || words_json(relationships) || ,
+    ',"relationship_count":' || graph.edge_count() || '}'
+  limits = "Links record authored hypotheses, claimed evidence and intended outcomes. Gaps indicate missing or conflicting declarations. This does not establish truth, causality, delivery or results."
+  answer = graph.strategy()
+  say '{"operation":"strategy","scope":' || scope || ',"limitations":' || jsonquote(limits) || ',' || answer || '}'
+  return 0
+
+strategy_endpoints: procedure = .string
+  arg kind = .string
+  select
+    when kind == "suggests" then return "observation hypothesis"
+    when kind == "supports" | kind == "contradicts" then return "evidence hypothesis"
+    when kind == "addresses" then return "intervention hypothesis"
+    when kind == "delivers" then return "intervention outcome"
+    when kind == "tracks" then return "measure outcome"
+    otherwise nop
+  end
+  return ""
+
+strategy_error: procedure = .string
+  arg code = .string, id = .string, message = .string, source = .string
+  return '{"code":' || jsonquote(code) || ',"id":' || jsonquote(id) || ',"message":' || jsonquote(message) || ,
+    ',"source":' || source || '}'
+
+argument_error: procedure = .int
+  arg message = .string
+  say '{"outcome":"unknown","diagnostics":[{"code":"PROOF_ARGUMENT","message":' || jsonquote(message) || '}]}'
+  return 2
+
+model_error: procedure = .int
+  arg diagnostics = .string
+  say '{"outcome":"unknown","diagnostics":' || diagnostics || '}'
+  return 1
+
+field: procedure = .string
+  arg document = .rxjson..jsondocument, node = .int, key = .string
+  return document.node_get(document.member(node, key))
+
+words_json: procedure = .string
+  arg items = .string
+  result = ""
+  do i = 1 to words(items)
+    result = append_item(result, jsonquote(word(items, i)))
+  end
+  return "[" || result || "]"
+
+append_item: procedure = .string
+  arg items = .string, item = .string
+  if items == "" then return item
+  return items || "," || item
+
+boolean_json: procedure = .string
+  arg value = .int
+  if value then return "true"
+  return "false"
+
+/* The graph indexes only canonical facts. Each selected relationship has one
+ * oriented arc, with a second arc for a non-self symmetric relationship.
+ * Both adjacency lists share the same arcs and relationship IDs. */
+proof_graph: class
+  _ids = .data..StringTreeMap
+  _types = .data..StringTreeMap
+  _type_seen = .data..StringTreeMap
+  _node_type_seen = .data..StringTreeMap
+  _node_ids = .string[]
+  _node_types = .string[]
+  _node_sources = .string[]
+  _edge_ids = .string[]
+  _edge_types = .string[]
+  _edge_directions = .string[]
+  _edge_sources = .string[]
+  _model_from = .int[]
+  _model_to = .int[]
+  _outgoing = .int[]
+  _incoming = .int[]
+  _arc_from = .int[]
+  _arc_to = .int[]
+  _arc_edge = .int[]
+  _next_out = .int[]
+  _next_in = .int[]
+
+  *: factory
+    _ids = .data..StringTreeMap()
+    _types = .data..StringTreeMap()
+    _type_seen = .data..StringTreeMap()
+    _node_type_seen = .data..StringTreeMap()
+
+  prepare: method
+    arg facts = .rxjson..jsondocument, selected_types = .string, reverse_edges = .int
+    root = facts.root()
+    declared = .int[]
+    nodes = .int[]
+    relationships = .int[]
+    call facts.children(facts.member(root, "types"), declared)
+    call facts.children(facts.member(root, "nodes"), nodes)
+    call facts.children(facts.member(root, "relationships"), relationships)
+    i = .int
+    record = .int
+    do i = 1 to declared[0]
+      call _types.put(field(facts, declared[i], "id"), field(facts, declared[i], "meta"))
+    end
+    do i = 1 to nodes[0]
+      record = nodes[i]
+      _node_ids[i] = field(facts, record, "id")
+      _node_types[i] = field(facts, record, "type")
+      _node_sources[i] = field(facts, record, "source")
+      call _ids.put(_node_ids[i], i as .string)
+      call _node_type_seen.put(_node_types[i], "1")
+      _outgoing[i] = 0
+      _incoming[i] = 0
+    end
+    /* Prepending reverse canonical order makes each adjacency list visit
+     * relationship IDs in canonical order, even for parallel edges. */
+    do i = relationships[0] to 1 by -1
+      record = relationships[i]
+      edge_type = field(facts, record, "type")
+      if wordpos(edge_type, selected_types) = 0 then iterate
+      call _type_seen.put(edge_type, "1")
+      edge = _edge_ids[0] + 1
+      _edge_ids[edge] = field(facts, record, "id")
+      _edge_types[edge] = edge_type
+      _edge_directions[edge] = field(facts, record, "direction")
+      _edge_sources[edge] = field(facts, record, "source")
+      start_node = index_of(field(facts, record, "from"))
+      finish_node = index_of(field(facts, record, "to"))
+      _model_from[edge] = start_node
+      _model_to[edge] = finish_node
+      if reverse_edges then do
+        start_node = _model_to[edge]
+        finish_node = _model_from[edge]
+      end
+      call add_arc(start_node, finish_node, edge)
+      if _edge_directions[edge] == "symmetric" & start_node \= finish_node then
+        call add_arc(finish_node, start_node, edge)
+    end
+
+  add_arc: method
+    arg start_node = .int, finish_node = .int, edge = .int
+    arc = _arc_edge[0] + 1
+    _arc_edge[arc] = edge
+    _arc_from[arc] = start_node
+    _arc_to[arc] = finish_node
+    _next_out[arc] = _outgoing[start_node]
+    _next_in[arc] = _incoming[finish_node]
+    _outgoing[start_node] = arc
+    _incoming[finish_node] = arc
+
+  edge_count: method = .int
+    return _edge_ids[0]
+
+  index_of: method = .int
+    arg id = .string
+    index = _ids.get(id)
+    if index == "" then return 0
+    return index as .int
+
+  structure: method = .string
+    arg name = .string
+    declared = _types.get(name)
+    if declared \== "" then return declared
+    return diagram_v2_schema..builtin_structure(name)
+
+  validate: method = .string
+    arg choices = .data..StringTreeMap
+    ids = strip(choices.get("--from") choices.get("--to") choices.get("--via"))
+    i = .int
+    name = .string
+    do i = 1 to words(ids)
+      id = word(ids, i)
+      if index_of(id) = 0 then return id || " is not a node ID in this model"
+    end
+    edge_types = choices.get("--type")
+    do i = 1 to words(edge_types)
+      name = word(edge_types, i)
+      shape = structure(name)
+      if shape \== "relationship" & shape \== "containment" then
+        return name || " is not a relationship type in this model"
+    end
+    node_types = strip(choices.get("--node-type") choices.get("--source-type") choices.get("--target-type"))
+    do i = 1 to words(node_types)
+      name = word(node_types, i)
+      if structure(name) \== "node" then return name || " is not a node type in this model"
+    end
+    return ""
+
+  warnings: method = .string
+    arg edge_types = .string, node_types = .string
+    result = ""
+    i = .int
+    name = .string
+    do i = 1 to words(edge_types)
+      name = word(edge_types, i)
+      if _type_seen.get(name) == "" then
+        result = append_item(result, jsonquote("No relationship of type " || name || " occurs in this model."))
+    end
+    warned = ""
+    do i = 1 to words(node_types)
+      name = word(node_types, i)
+      if _node_type_seen.get(name) == "" & wordpos(name, warned) = 0 then do
+        result = append_item(result, jsonquote("No node of type " || name || " occurs in this model."))
+        warned = strip(warned name)
+      end
+    end
+    return "[" || result || "]"
+
+  /* FIFO search gives a shortest witness with ties resolved by seed order
+   * and canonical relationship order. A visited node is added once. */
+  walk: method = .proof_walk
+    arg starts = .string, backwards = .int, blocked = .int
+    result = .proof_walk(_node_ids[0])
+    pending = .int[]
+    node = .int
+    do i = 1 to words(starts)
+      node = index_of(word(starts, i))
+      if node = blocked then iterate
+      call result.record(node, -1, 0)
+      pending[pending[0] + 1] = node
+    end
+    head = 1
+    do while head <= pending[0]
+      node = pending[head]
+      head = head + 1
+      if backwards then arc = _incoming[node]
+      else arc = _outgoing[node]
+      do while arc > 0
+        if backwards then next_node = _arc_from[arc]
+        else next_node = _arc_to[arc]
+        if next_node \= blocked & result.parent(next_node) = 0 then do
+          call result.record(next_node, node, _arc_edge[arc])
+          pending[pending[0] + 1] = next_node
+        end
+        if backwards then arc = _next_in[arc]
+        else arc = _next_out[arc]
+      end
+    end
+    return result
+
+  node_json: method = .string
+    arg node = .int
+    return '{"id":' || jsonquote(_node_ids[node]) || ',"type":' || jsonquote(_node_types[node]) || ,
+      ',"source":' || _node_sources[node]
+
+  step_json: method = .string
+    arg edge = .int, start_node = .int, finish_node = .int
+    return '{"id":' || jsonquote(_edge_ids[edge]) || ',"type":' || jsonquote(_edge_types[edge]) || ,
+      ',"from":' || jsonquote(_node_ids[start_node]) || ',"to":' || jsonquote(_node_ids[finish_node]) || ,
+      ',"model_from":' || jsonquote(_node_ids[_model_from[edge]]) || ',"model_to":' || jsonquote(_node_ids[_model_to[edge]]) || ,
+      ',"model_direction":' || jsonquote(_edge_directions[edge]) || ',"source":' || _edge_sources[edge] || '}'
+
+  /* The reach-from-goal search walks the opposite direction. Its parent
+   * chain is already in answer order, so a can-finish witness follows it. */
+  path: method = .string
+    arg tree = .proof_walk, node = .int, toward_goal = .int
+    if tree.parent(node) = 0 then return "null"
+    chain = .int[]
+    current = node
+    do while current > 0
+      chain[chain[0] + 1] = current
+      current = tree.parent(current)
+    end
+    first_index = chain[0]
+    final_index = 1
+    stride = -1
+    if toward_goal then do
+      first_index = 1
+      final_index = chain[0]
+      stride = 1
+    end
+    ids = ""
+    relationships = ""
+    steps = ""
+    do i = first_index to final_index by stride
+      current = chain[i]
+      ids = append_item(ids, jsonquote(_node_ids[current]))
+      if i = final_index then iterate
+      following = chain[i + stride]
+      if toward_goal then edge = tree.edge(current)
+      else edge = tree.edge(following)
+      relationships = append_item(relationships, jsonquote(_edge_ids[edge]))
+      steps = append_item(steps, step_json(edge, current, following))
+    end
+    return '{"node_ids":[' || ids || '],"relationship_ids":[' || relationships || '],"steps":[' || steps || ']}'
+
+  impact: method = .string
+    arg starts = .string
+    tree = walk(starts, 0, 0)
+    nodes = ""
+    do node = 1 to _node_ids[0]
+      parent = tree.parent(node)
+      if parent = 0 then iterate
+      nodes = append_item(nodes, node_json(node) || ',"start":' || boolean_json(parent = -1) || ,
+        ',"path":' || path(tree, node, 0) || '}')
+    end
+    return '"outcome":"analyzed","nodes":[' || nodes || ']'
+
+  reachability: method = .string
+    arg starts = .string, goals = .string, node_types = .string
+    forward_tree = walk(starts, 0, 0)
+    finish_tree = walk(goals, 1, 0)
+    nodes = ""
+    stuck = ""
+    do node = 1 to _node_ids[0]
+      if node_types \== "" & wordpos(_node_types[node], node_types) = 0 then iterate
+      reachable = forward_tree.parent(node) \= 0
+      can_finish = finish_tree.parent(node) \= 0
+      nodes = append_item(nodes, node_json(node) || ',"reachable":' || boolean_json(reachable) || ,
+        ',"can_finish":' || boolean_json(can_finish) || ',"entry_path":' || path(forward_tree, node, 0) || ,
+        ',"finish_path":' || path(finish_tree, node, 1) || '}')
+      if reachable & \can_finish then stuck = append_item(stuck, jsonquote(_node_ids[node]))
+    end
+    outcome = "all-goals-reachable"
+    unreachable_goals = ""
+    do i = 1 to words(goals)
+      goal = word(goals, i)
+      if forward_tree.parent(index_of(goal)) = 0 then
+        unreachable_goals = append_item(unreachable_goals, jsonquote(goal))
+    end
+    if unreachable_goals \== "" then outcome = "goals-unreachable"
+    return '"outcome":' || jsonquote(outcome) || ',"unreachable_goals":[' || unreachable_goals || ,
+      '],"stuck_from_entries":[' || stuck || '],"nodes":[' || nodes || ']'
+
+  dominance: method = .string
+    arg starts = .string, goal = .string, gate = .string
+    target = index_of(goal)
+    tree = walk(starts, 0, 0)
+    if tree.parent(target) = 0 then return '"outcome":"unreachable","path":null,"counterexample":null'
+    avoiding_gate = walk(starts, 0, index_of(gate))
+    outcome = "dominated"
+    if avoiding_gate.parent(target) \= 0 then outcome = "bypass"
+    return '"outcome":' || jsonquote(outcome) || ',"path":' || path(tree, target, 0) || ,
+      ',"counterexample":' || path(avoiding_gate, target, 0)
+
+  coverage: method = .string
+    arg source_type = .string, target_type = .string
+    nodes = ""
+    missing = ""
+    do node = 1 to _node_ids[0]
+      if _node_types[node] \== source_type then iterate
+      links = ""
+      arc = _outgoing[node]
+      do while arc > 0
+        destination = _arc_to[arc]
+        if _node_types[destination] == target_type then
+          links = append_item(links, step_json(_arc_edge[arc], node, destination))
+        arc = _next_out[arc]
+      end
+      if links == "" then missing = append_item(missing, jsonquote(_node_ids[node]))
+      nodes = append_item(nodes, node_json(node) || ',"covered":' || boolean_json(links \== "") || ,
+        ',"links":[' || links || ']}')
+    end
+    outcome = "covered"
+    if missing \== "" then outcome = "gaps"
+    result = '"missing_in_model":[' || missing || '],"nodes":[' || nodes || ']'
+    if nodes == "" then do
+      outcome = "unknown"
+      result = result || ',"reason":"No nodes of the selected source type occur in this model."'
+    end
+    return '"outcome":' || jsonquote(outcome) || ',' || result
+
+  validate_strategy: method = .string
+    arg facts = .rxjson..jsondocument, relationships = .string, roles = .string
+    declared = .int[]
+    call facts.children(facts.member(facts.root(), "types"), declared)
+    do i = 1 to declared[0]
+      record = declared[i]
+      name = field(facts, record, "id")
+      shape = field(facts, record, "meta")
+      source = field(facts, record, "source")
+      if wordpos(name, roles) > 0 & shape \== "node" then
+        return strategy_error("PROOF_STRATEGY_TYPE", name, name || " must be a node type", source)
+      if wordpos(name, relationships) > 0 then do
+        if shape \== "relationship" | field(facts, record, "direction") \== "directed" then
+          return strategy_error("PROOF_STRATEGY_TYPE", name, name || " must be a directed relationship type", source)
+      end
+    end
+    do edge = _edge_ids[0] to 1 by -1
+      kind = _edge_types[edge]
+      expected = strategy_endpoints(kind)
+      actual = _node_types[_model_from[edge]] _node_types[_model_to[edge]]
+      if actual \== expected then
+        return strategy_error("PROOF_STRATEGY_ENDPOINT", _edge_ids[edge], ,
+          kind || " must run from " || word(expected, 1) || " to " || word(expected, 2) || ", found " || actual, ,
+          _edge_sources[edge])
+    end
+    if _node_type_seen.get("hypothesis") == "" & _node_type_seen.get("intervention") == "" & ,
+      _node_type_seen.get("outcome") == "" then
+      return strategy_error("PROOF_STRATEGY_EMPTY", "", "Add a hypothesis, intervention or outcome to trace", "null")
+    return ""
+
+  /* The role checks make each witness a direct, oriented fact. An outcome
+   * joins to its assumptions through delivers, then addresses, by node ID. */
+  strategy_links: method = .string
+    arg node = .int, incoming = .int, kind = .string
+    links = ""
+    if incoming then arc = _incoming[node]
+    else arc = _outgoing[node]
+    do while arc > 0
+      edge = _arc_edge[arc]
+      if _edge_types[edge] == kind then links = append_item(links, step_json(edge, _arc_from[arc], _arc_to[arc]))
+      if incoming then arc = _next_in[arc]
+      else arc = _next_out[arc]
+    end
+    return links
+
+  strategy_gap: method = .string
+    arg node = .int, code = .string
+    return node_json(node) || ',"code":' || jsonquote(code) || '}'
+
+  strategy: method = .string
+    hypotheses = ""
+    interventions = ""
+    outcomes = ""
+    gaps = ""
+    usable_support = .int[]
+    node = .int
+    arc = .int
+    do node = 1 to _node_ids[0]
+      usable_support[node] = 0
+      if _node_types[node] \== "hypothesis" then iterate
+      observations = .data..StringTreeMap()
+      arc = _incoming[node]
+      do while arc > 0
+        if _edge_types[_arc_edge[arc]] == "suggests" then call observations.put(_node_ids[_arc_from[arc]], "1")
+        arc = _next_in[arc]
+      end
+      suggests = strategy_links(node, 1, "suggests")
+      supports = strategy_links(node, 1, "supports")
+      contradicts = strategy_links(node, 1, "contradicts")
+      if suggests == "" then gaps = append_item(gaps, strategy_gap(node, "hypothesis-without-observation"))
+      if supports == "" then gaps = append_item(gaps, strategy_gap(node, "hypothesis-without-support"))
+      if supports \== "" & contradicts \== "" then
+        gaps = append_item(gaps, strategy_gap(node, "hypothesis-conflicting-evidence"))
+      usable_support[node] = supports \== "" & contradicts == ""
+      hypotheses = append_item(hypotheses, node_json(node) || ',"observation_count":' || observations.size() || ,
+        ',"suggests":[' || suggests || '],"supports":[' || supports || '],"contradicts":[' || contradicts || ']}')
+    end
+    do node = 1 to _node_ids[0]
+      select
+        when _node_types[node] == "intervention" then do
+          addresses = strategy_links(node, 0, "addresses")
+          delivers = strategy_links(node, 0, "delivers")
+          if addresses == "" then gaps = append_item(gaps, strategy_gap(node, "intervention-without-hypothesis"))
+          if delivers == "" then gaps = append_item(gaps, strategy_gap(node, "intervention-without-outcome"))
+          arc = _outgoing[node]
+          do while arc > 0
+            edge = _arc_edge[arc]
+            if _edge_types[edge] == "addresses" & \usable_support[_arc_to[arc]] then do
+              gap = node_json(node) || ',"code":"intervention-unsupported-hypothesis","assumption":' || ,
+                step_json(edge, node, _arc_to[arc]) || '}'
+              gaps = append_item(gaps, gap)
+            end
+            arc = _next_out[arc]
+          end
+          interventions = append_item(interventions, node_json(node) || ',"addresses":[' || addresses || ,
+            '],"delivers":[' || delivers || ']}')
+        end
+        when _node_types[node] == "outcome" then do
+          delivers = strategy_links(node, 1, "delivers")
+          tracks = strategy_links(node, 1, "tracks")
+          if delivers == "" then gaps = append_item(gaps, strategy_gap(node, "outcome-without-intervention"))
+          if tracks == "" then gaps = append_item(gaps, strategy_gap(node, "outcome-without-measure"))
+          outcomes = append_item(outcomes, node_json(node) || ',"delivers":[' || delivers || '],"tracks":[' || tracks || ']}')
+        end
+        otherwise nop
+      end
+    end
+    outcome = "traced"
+    if gaps \== "" then outcome = "gaps"
+    return '"outcome":' || jsonquote(outcome) || ',"gaps":[' || gaps || '],"hypotheses":[' || hypotheses || ,
+      '],"interventions":[' || interventions || '],"outcomes":[' || outcomes || ']'
+
+proof_walk: class
+  /* Zero is unvisited and -1 is an entry. Every other parent is a model
+   * node index, with the relationship that first reached this node. */
+  _parents = .int[]
+  _edges = .int[]
+
+  *: factory
+    arg size = .int
+    do i = 1 to size
+      _parents[i] = 0
+      _edges[i] = 0
+    end
+
+  record: method
+    arg node = .int, previous = .int, relationship = .int
+    _parents[node] = previous
+    _edges[node] = relationship
+
+  parent: method = .int
+    arg node = .int
+    return _parents[node]
+
+  edge: method = .int
+    arg node = .int
+    return _edges[node]

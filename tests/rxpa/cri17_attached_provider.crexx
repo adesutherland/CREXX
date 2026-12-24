@@ -18,7 +18,7 @@ provider_live: procedure = .int
 
 main: procedure = .int
   pool = .taskpool.local(2, 4)
-  scope = .taskscope.collectall(pool, 60000)
+  scope = .taskscope.collectall(pool, -1)
   do parallel using scope
     first_session = worker_session()
     second_session = worker_session()

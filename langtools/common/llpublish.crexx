@@ -1,0 +1,152 @@
+/* cREXX License (MIT). Host-file publication shared by Stage 0 and Stage 1. */
+options levelb
+namespace llpublish expose stage open_stage
+import rxfnsb
+import rxfs
+
+/** Compare two open binary streams with bounded memory.
+ * @return 1 for matching bytes, 0 for a difference, -1 on a read error.
+ */
+compare_files: procedure = .int
+  arg oldfile = .int, newfile = .int
+  a = .binary; b = .binary; size = 32768
+  do forever
+    assembler freadb a,oldfile,size
+    assembler freadb b,newfile,size
+    err1 = 0; err2 = 0
+    assembler ferror err1,oldfile
+    assembler ferror err2,newfile
+    if err1 <> 0 | err2 <> 0 then return -1
+    if <blen>(a) <> <blen>(b) then return 0
+    if bincompare(a,b) <> 0 then return 0
+    if <blen>(a) < size then return 1
+  end
+  return -1
+
+/** Claim the first usable sibling in the caller's search order.
+ * Explicit paths always stand alone. Search ends before the first write,
+ * so a failed publication cannot silently redirect a completed image.
+ * @return A stage owned by the caller. Check error() and always finish it.
+ */
+open_stage: procedure = .stage
+  arg name = .string, mode = .string, locations = .string
+  if locations == '' | pos('/',name) > 0 | pos('\',name) > 0 then return .stage(name,mode)
+  dirs = locations || ';'; start = 1
+  do while start <= length(dirs)
+    stop = pos(';',dirs,start)
+    dir = substr(dirs,start,stop-start); start = stop+1
+    if dir == '' then iterate
+    candidate = name
+    if dir \== '.' then candidate = dir || '/' || name
+    if candidate == 'stdin' | candidate == 'stdout' | candidate == 'stderr' then candidate = './' || candidate
+    if rxfs..isdir(candidate) then iterate
+    pending = .stage(candidate,mode)
+    if pending.error() == '' then return pending
+    discarded = pending.finish(0)
+  end
+  return .stage('')
+
+/** Owns one exclusive sibling until finish. Seal before publishing companion
+ * files so flush and close errors leave the previous destination intact. */
+stage: class
+  _destination = .string
+  _directory = .string
+  _temporary = .string
+  _file = .int
+  _owned = .int
+  _created = .int
+  _error = .string
+
+  *: factory
+    arg destination = .string, mode = 'wb'
+    if destination == '' then do; _error = 'missing destination'; return; end
+    _destination = destination
+    _directory = destination || '.llrxc-stage'
+    _temporary = _directory || '/output'
+    claimed = -1
+    do
+      claimed = rxfs..mkdir(_directory)
+    on signal
+      claimed = -1
+    end
+    if claimed <> 0 then do
+      _error = 'cannot claim staging directory ' || _directory
+      return
+    end
+    _owned = 1
+    assembler fopen _file,_temporary,mode
+    if _file = 0 then _error = 'cannot create staging file'
+    else _created = 1
+    return
+
+  error: method = .string
+    return _error
+
+  write: method = .string
+    arg bytes = .binary
+    if _file = 0 then return 'staging file is closed'
+    assembler fwriteb _file,bytes
+    status = 0
+    assembler ferror status,_file
+    if status <> 0 then _error = 'cannot write staging file'
+    return _error
+
+  write_text: method = .string
+    arg report = .string
+    if _file = 0 then return 'staging file is closed'
+    assembler fwrite _file,report
+    status = 0
+    assembler ferror status,_file
+    if status <> 0 then _error = 'cannot write staging file'
+    return _error
+
+  seal: method = .string
+    if _file = 0 then return _error
+    flushed = 0; closed = 0
+    assembler fflush flushed,_file
+    assembler fclose closed,_file
+    _file = 0
+    if flushed <> 0 | closed <> 0 then _error = 'cannot finish staging file'
+    return _error
+
+  matching: method = .int
+    mode = 'rb'; existing = 0; staged = 0; closed = 0
+    if rxfs..pathkind(_destination) = 0 then return 0
+    if \rxfs..isfile(_destination) then return -1
+    assembler fopen existing,_destination,mode
+    if existing = 0 then return -1
+    assembler fopen staged,_temporary,mode
+    result = -1
+    if staged <> 0 then do
+      result = compare_files(existing,staged)
+      assembler fclose closed,staged
+      if closed <> 0 then result = -1
+    end
+    assembler fclose closed,existing
+    if closed <> 0 then result = -1
+    return result
+
+  /** Rename a complete changed file on commit. Release only paths we claimed. */
+  finish: method = .string
+    arg commit = .int
+    message = seal()
+    if _owned = 0 then return message
+    if commit & message == '' then do
+      do
+        same = matching()
+        if same < 0 then message = 'cannot compare destination'
+        else if same = 0 then do
+          if rxfs..rename(_temporary,_destination) <> 0 then message = 'cannot replace destination'
+          else _created = 0
+        end
+      on signal as problem
+        message = problem.name() || ': ' || problem.message()
+      end
+    end
+    if _created then do
+      if rxfs..delete(_temporary) <> 0 then message = 'cannot remove staging file'
+      _created = 0
+    end
+    if rxfs..rmdir(_directory) <> 0 then message = 'cannot remove staging directory'
+    _owned = 0
+    return message

@@ -1,0 +1,31 @@
+options levelb
+namespace scored expose choice zebra alpha
+
+main: procedure = .int
+  item = .choice(1)
+  say item.kind()
+  item = .choice(2)
+  say item.kind()
+  return 0
+
+choice: interface
+  *: factory
+  arg score = .int
+  kind: method = .string
+
+zebra: class implements .choice
+  *: match
+    arg score = .int
+    return score
+  *: factory
+    arg score = .int
+    return
+  kind: method = .string
+    return 'zebra'
+
+alpha: class implements .choice
+  *: factory
+    arg score = .int
+    return
+  kind: method = .string
+    return 'alpha'

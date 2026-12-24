@@ -1,0 +1,798 @@
+/* cREXX License (MIT). Linker tests use authored inputs and decoded cells. */
+options levelb
+import rxfnsb
+import llrxascatalog
+import llrxbin
+import llrxgraph
+import llrxlink
+import llrxi1capsule
+
+check: procedure = .int
+  arg ok = .int, reason = .string
+  if ok then return 0
+  say 'FAIL:' reason
+  return 1
+
+/* Give the provider's .int procedure an initializer record with a valid
+ * PROC_CONST reference. The wire shape is legal. The contract must fail
+ * even when the module would have been omitted. */
+bad_initializer: procedure = .int
+  arg raw = .binary
+  reader = .llrxbin..image()
+  if \reader.decode(raw) then return check(0,reader.error())
+  modules = reader.moduledata(); pools = reader.pooldata(); graph = reader.graphdata()
+  entry = -1; proc = -1
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) = 16 then entry = i
+    if pools.kind(0,i) = 7 then do
+      func = pools.payload(0,i)
+      proc = <at..u32>(28) func
+    end
+  end
+  if entry < 0 | proc < 0 then return check(0,'initializer fixture needs a function and an inline record')
+  body = pools.payload(0,entry)
+  <at..u32>(20) body = proc
+  call pools.setrecord(0,entry,21,body)
+  bad = reader.compose(modules,pools,graph,0)
+  if <blen>(bad) = 0 then return check(0,reader.error())
+  link = .llrxlink..job()
+  call link.omit('tests_link_provider_a')
+  if link.input('omitted',bad) then return check(0,'accepted non-void initializer')
+  return check(pos('invalid initializer metadata for linktest.helper',link.error()) > 0,'validate initializer before selection')
+
+selection_checks: procedure = .int
+  path = '../../../linker/tests_link_'
+  root = readbinary(path || 'root.rxbin')
+  a = readbinary(path || 'provider_a.rxbin')
+  b = readbinary(path || 'provider_b.rxbin')
+  stream = a
+  assembler bappend stream,b
+  link = .llrxlink..job()
+  reader = .llrxbin..image()
+  failures = .int; i = .int; body = .binary
+  call link.input('root',root)
+  call link.input('bundle',stream)
+  call link.omit('bundle::tests_link_provider_b')
+  if \link.link() then return check(0,link.error())
+  if \reader.decode(link.image()) then return check(0,reader.error())
+  modules = reader.moduledata(); pools = reader.pooldata()
+  graph = reader.graphdata()
+  digest = llrxgraph..graph_digest(graph)
+  failures = check(modules.count() = 2 & pools.count() = 1,'root and only non-omitted dependency in one pool')
+  failures = failures+check(pos('tests_link_provider_a',link.map_text()) > 0,'provider A selected')
+  task = 0
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) = 19 then do
+      body = pools.payload(0,i)
+      body = pools.payload(0,<at..u32>(20) body)
+      if <blen>(body) = 96 then do
+        task = (<at..binary>(16,8) body) = ('5258544201010000'x as .binary)
+        task = task & (<at..binary>(28,32) body) = digest
+      end
+    end
+    failures = failures+check(pools.kind(0,i) <> 16,'default strip removes legacy inline record')
+  end
+  failures = failures+check(task,'task kind 1 binding names the linked graph')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  if \link.link() then return failures+check(0,link.error())
+  failures = failures+check(pos('unresolved:',link.map_text()) > 0 & pos('linktest.helper',link.map_text()) > 0,'allow and report an unresolved import')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  call link.input('bundle',stream)
+  failures = failures+check(\link.link(),'ambiguous providers must fail')
+  failures = failures+check(pos('Duplicate providers',link.error()) > 0 & <blen>(link.image()) = 0,'refusal is atomic')
+  link = .llrxlink..job()
+  call link.input('root',root)
+  call link.include('tests_link_root')
+  call link.omit('tests_link_root')
+  failures = failures+check(\link.link(),'include and omit conflict')
+  link = .llrxlink..job()
+  call link.input('bad',readbinary(path || 'signature_bad_impl.rxbin'))
+  failures = failures+check(\link.link(),'incompatible implementation')
+  failures = failures+check(pos('link_sig.shape.describe',link.error()) > 0,'named missing method')
+  link = .llrxlink..job()
+  call link.input('native',readbinary('link-native.rxbin'))
+  if \link.link() then return failures+check(0,link.error())
+  failures = failures+check(pos('rxparse.cursor.next',link.map_text()) > 0,'core in map')
+  projection = link.providers_text()
+  failures = failures+check(pos('rxparse',projection) = 0 & pos('required' || '09'x || 'other',projection) > 0 & pos('optional',projection) = 0,'external archive and required dominance')
+  link = .llrxlink..job()
+  n = <blen>(stream)-1
+  broken = <at..binary>(0,n) stream
+  failures = failures+check(\link.input('truncated',broken),'reject partial second container')
+  failures = failures+check(\link.link() & <blen>(link.image()) = 0 & link.map_text() == '','no successful prefix leaks')
+  link = .llrxlink..job()
+  <at..u8>(7) root = 55
+  failures = failures+check(\link.input('v7',root),'reject an earlier RXBIN header')
+  return failures+bad_initializer(a)
+
+/* Hand target: load 12 and 6, multiply by 3, add, print, return zero.
+ * The ordinary path uses CALL2. A result copy is allowed for a private temp. */
+splice_checks: procedure = .int
+  producer = .llrxi1capsule..service()
+  caller = readbinary('link-consumer.rxbin')
+  raw = readbinary('link-math.rxbin')
+  sealed = producer.seal_rxbin(raw)
+  if <blen>(sealed) = 0 then return check(0,producer.seal_error())
+  package = .llrxlink..job()
+  call package.input('math',sealed)
+  if \package.link(0,1,1) then return check(0,package.error())
+  failures = .int; pc = .int; code = .int; mode = .int; i = .int
+  cat = .llrxascatalog..catalog()
+  /* A well-formed package for another ISA has no usable seal. Change
+   * just the digest word and regenerate the physical container. */
+  codec = .llrxbin..image()
+  if \codec.decode(package.image()) then return check(0,codec.error())
+  pools = codec.pooldata(); members = codec.moduledata(); facts = codec.graphdata()
+  altered = 0
+  do i = 0 to pools.records(0)-1
+    if pools.kind(0,i) <> 16 then iterate
+    meta = pools.payload(0,i); id = <at..u32>(20) meta
+    if pools.kind(0,id) <> 1 then iterate
+    payload = pools.payload(0,id)
+    <at..u32>(20) payload = (<at..u32>(20) payload) <xor> 1
+    call pools.setrecord(0,id,1,payload)
+    altered = altered+1
+  end
+  stale = codec.compose(members,pools,facts,0)
+  failures = failures+check(altered = 1 & <blen>(stale) > 0,'one portable seal in the preserved package')
+  do mode = 0 to 3
+    link = .llrxlink..job()
+    call link.input('consumer',caller)
+    if mode = 3 then call link.input('stale',stale)
+    else if mode = 2 then call link.input('math',raw)
+    else call link.input('package',package.image())
+    if \link.link(0,0,mode <> 0) then return failures+check(0,link.error())
+    reader = .llrxbin..image()
+    if \reader.decode(link.image()) then return failures+check(0,reader.error())
+    modules = reader.moduledata(); graph = reader.graphdata()
+    found = 0
+    do i = 0 to graph.count(6)-1
+      if graph.string_bytes(graph.field(6,i,2)) as .string == 'rxsig1|math.triple|.int|x=.int,y=.int' then found = 1
+    end
+    failures = failures+check(found,'definition refines unknown result and parameter')
+    expected = mode = 1
+    failures = failures+check(link.accepted_sites() = expected & link.modified_callers() = expected,'one admitted call only for enabled seal' mode)
+    failures = failures+check(link.unmodified_cleanup_ticks() = 0 & modules.count() = 2,'retain provider without cleanup')
+    ops = ''; pc = 0
+    do while pc < modules.wordcount(0)
+      code = modules.cell(0,pc); ops = ops || cat.mnemonic(code) || ' '
+      pc = pc+modules.arity(code)+1
+    end
+    if expected then ok = ops == 'numsci load load iadd itos say ret ' | ops == 'numsci load load imult iadd itos say ret ' | ops == 'numsci load load imult iadd copy itos say ret '
+    else ok = ops == 'numsci load load call2 itos say ret '
+    failures = failures+check(ok,'cell sequence mode' mode ops)
+  end
+  return failures
+
+/* N local procedures each print "A" and a distinct four-digit string,
+ * then return their index. Force hash growth while repeatedly finding
+ * the same leaf. The image must have N procedures and N+1 literals. */
+scaling: procedure = .int
+  cat = .llrxascatalog..catalog()
+  modules = .llrxbin..modules(); pools = .llrxbin..pools(); graph = .llrxbin..graph()
+  codec = .llrxbin..image(); reader = .llrxbin..image()
+  sizes = .int[]; fields = .int[]; proc = .binary; cells = .binary; literal = .binary
+  name = .binary; image = .binary; n = .int; i = .int; previous = .int; failures = .int
+  none = 4294967295
+  do i = 1 to 9; fields[i] = 0; end
+  if \graph.prepare(x2bin('00'),fields) then return check(0,graph.error())
+  call binresize cells,48
+  <packed..int>(0) cells = cat.find('say','S'); <packed..int>(1) cells = 0
+  <packed..int>(2) cells = cat.find('say','S'); <packed..int>(3) cells = 2
+  <packed..int>(4) cells = cat.find('ret','I')
+  call binresize literal,17
+  <at..i64>(0) literal = 1; <at..i64>(8) literal = 1; <at..u8>(16) literal = 65
+  unique = .binary; call binresize unique,20
+  <at..i64>(0) unique = 4; <at..i64>(8) unique = 4
+  call binresize proc,25
+  <at..u32>(0) proc = none; <at..u32>(16) proc = none
+  <at..u32>(20) proc = 1; <at..u8>(24) proc = 102
+  n = 32
+  do while n <= 256
+    do i = 1 to n; sizes[i] = 3; end
+    call modules.reset(n); call pools.reset(sizes)
+    do i = 0 to n-1
+      call pools.setrecord(i,0,0,literal)
+      call pools.setrecord(i,1,4,proc)
+      digits = ('' || (1000+i)) as .binary
+      offset = 16; assembler bupdate unique,offset,digits
+      call pools.setrecord(i,2,0,unique)
+      name = ('bench' || (1000+i) || '.rxas') as .binary
+      <packed..int>(5) cells = i
+      call modules.define(i,name,''x as .binary,i,0,0,1,none,none,cells)
+    end
+    image = codec.compose(modules,pools,graph,0)
+    if <blen>(image) = 0 then return failures+check(0,codec.error())
+    link = .llrxlink..job()
+    call link.input('library',image)
+    if \link.link() then return failures+check(0,link.error())
+    if \reader.decode(link.image()) then return failures+check(0,reader.error())
+    result = reader.moduledata(); shared = reader.pooldata()
+    failures = failures+check(result.count() = n & shared.records(0) = 2*n+1,'deduplicated leaf count' n)
+    do i = 0 to n-1
+      value = shared.payload(0,result.cell(i,3))
+      failures = failures+check((<at..binary>(16,4) value) as .string == ('' || (1000+i)),'distinct relocated literal' i)
+      failures = failures+check(result.cell(i,1) = result.cell(0,1) & result.cell(i,5) = i,'shared literal and original immediate' i)
+    end
+    visits = link.work()
+    say 'LLRXLINK modules=' || n 'work=' || visits
+    failures = failures+check(visits > previous,'completed increasing work' n)
+    if previous > 0 then failures = failures+check(visits*1000 <= previous*2219,'adjacent work exponent <= 1.15' n)
+    previous = visits; n = n*2
+  end
+  return failures
+
+/* In-memory RXBIN 008 single-module fixture builder for RTA GC unit tests. */
+gc_mod: class
+  _name = .string
+  _globals = .int
+  _kinds = .int[]
+  _payloads = .binary[]
+  _count = .int
+  _phead = .int; _ptail = .int
+  _ehead = .int; _etail = .int
+  _mhead = .int; _mtail = .int
+  _words = .int[]
+  _wcount = .int
+
+  *: factory
+    arg name = .string, globals = 0
+    _name = name; _globals = globals
+    _phead = 4294967295; _ptail = 4294967295
+    _ehead = 4294967295; _etail = 4294967295
+    _mhead = 4294967295; _mtail = 4294967295
+    return
+
+  cur_pc: method = .int
+    return _wcount
+
+  add_rec: method = .int
+    arg kind = .int, body = .binary
+    id = .int
+    id = _count; _count = _count + 1
+    _kinds[_count] = kind; _payloads[_count] = body
+    return id
+
+  str: method = .int
+    arg text = .string
+    raw = .binary; n = .int; body = .binary; sz = .int; at = .int
+    raw = text as .binary; n = <blen>(raw); sz = 16 + n
+    assembler bresize body,sz
+    <at..i64>(0) body = n; <at..i64>(8) body = n
+    if n > 0 then do; at = 16; assembler bupdate body,at,raw; end
+    return add_rec(0,body)
+
+  bin: method = .int
+    arg raw = .binary
+    n = .int; body = .binary; sz = .int; at = .int
+    n = <blen>(raw); sz = 16 + n
+    assembler bresize body,sz
+    <at..i64>(0) body = n; <at..i64>(8) body = n
+    if n > 0 then do; at = 16; assembler bupdate body,at,raw; end
+    return add_rec(1,body)
+
+  /* Build a 2-case linear integer jump table (alg=1, header=12). */
+  jtable_int2: method = .int
+    arg k1 = .int, t1 = .int, k2 = .int, t2 = .int
+    raw = .binary; sz = .int
+    sz = 52
+    assembler bresize raw,sz
+    <at..u8>(0) raw = 1; <at..u16>(2) raw = 12; <at..u32>(8) raw = 2
+    <at..u32>(12) raw = 36; <at..u32>(16) raw = 8; <at..u32>(20) raw = t1
+    <at..u32>(24) raw = 44; <at..u32>(28) raw = 8; <at..u32>(32) raw = t2
+    <at..i64>(36) raw = k1; <at..i64>(44) raw = k2
+    return bin(raw)
+
+  /* Build a 2-case linear string jump table (alg=1, header=12). */
+  jtable_str2: method = .int
+    arg s1 = .string, t1 = .int, s2 = .string, t2 = .int
+    b1 = .binary; b2 = .binary; n1 = .int; n2 = .int; raw = .binary; sz = .int; at = .int
+    b1 = s1 as .binary; b2 = s2 as .binary; n1 = <blen>(b1); n2 = <blen>(b2)
+    sz = 36 + n1 + n2
+    assembler bresize raw,sz
+    <at..u8>(0) raw = 1; <at..u16>(2) raw = 12; <at..u32>(8) raw = 2
+    <at..u32>(12) raw = 36; <at..u32>(16) raw = n1; <at..u32>(20) raw = t1
+    <at..u32>(24) raw = 36 + n1; <at..u32>(28) raw = n2; <at..u32>(32) raw = t2
+    if n1 > 0 then do; at = 36; assembler bupdate raw,at,b1; end
+    if n2 > 0 then do; at = 36 + n1; assembler bupdate raw,at,b2; end
+    return bin(raw)
+
+  patch_jtable_targets: method = .void
+    arg bid = .int, t1 = .int, t2 = .int
+    body = .binary
+    body = _payloads[bid+1]
+    <at..u32>(16 + 20) body = t1
+    <at..u32>(16 + 32) body = t2
+    _payloads[bid+1] = body
+    return
+
+  append_expose: method = .int
+    arg kind = .int, body = .binary
+    id = .int; prev = .binary
+    id = add_rec(kind,body)
+    if _ehead = 4294967295 then _ehead = id
+    else do
+      prev = _payloads[_etail+1]
+      <at..u32>(0) prev = id
+      _payloads[_etail+1] = prev
+    end
+    _etail = id
+    return id
+
+  expose_global: method = .int
+    arg reg_no = .int, sym = .string
+    raw = .binary; n = .int; body = .binary; sz = .int; at = .int
+    raw = sym as .binary; n = <blen>(raw); sz = 12 + n
+    assembler bresize body,sz
+    <at..u32>(0) body = 4294967295; <at..i32>(4) body = reg_no; <at..u32>(8) body = n
+    if n > 0 then do; at = 12; assembler bupdate body,at,raw; end
+    return append_expose(5,body)
+
+  add_proc_rec: method = .int
+    arg name = .string, locals = .int, start_pc = .int, exp_sym = .string, imported = .int
+    nraw = .binary; nn = .int; pbody = .binary; psz = .int; at = .int
+    eraw = .binary; en = .int; ebody = .binary; esz = .int
+    pid = .int; eid = .int; prev = .binary
+    nraw = name as .binary; nn = <blen>(nraw); psz = 24 + nn
+    assembler bresize pbody,psz
+    <at..u32>(0) pbody = 4294967295; <at..i32>(4) pbody = locals
+    <at..i64>(8) pbody = start_pc; <at..u32>(16) pbody = 4294967295; <at..u32>(20) pbody = nn
+    if nn > 0 then do; at = 24; assembler bupdate pbody,at,nraw; end
+    pid = add_rec(4,pbody)
+    if _phead = 4294967295 then _phead = pid
+    else do
+      prev = _payloads[_ptail+1]
+      <at..u32>(0) prev = pid
+      _payloads[_ptail+1] = prev
+    end
+    _ptail = pid
+    if exp_sym \== '' then do
+      eraw = exp_sym as .binary; en = <blen>(eraw); esz = 16 + en
+      assembler bresize ebody,esz
+      <at..u32>(0) ebody = 4294967295; <at..u32>(4) ebody = pid
+      <at..u32>(8) ebody = imported; <at..u32>(12) ebody = en
+      if en > 0 then do; at = 16; assembler bupdate ebody,at,eraw; end
+      eid = append_expose(6,ebody)
+      pbody = _payloads[pid+1]; <at..u32>(16) pbody = eid; _payloads[pid+1] = pbody
+    end
+    return pid
+
+  local_proc: method = .int
+    arg name = .string, locals = .int, exp_sym = .string, ret_type = .string, args_sig = .string, meta_sym = .string
+    pc = .int; pid = .int; sym = .string
+    pc = _wcount
+    pid = add_proc_rec(name,locals,pc,exp_sym,0)
+    sym = meta_sym
+    if sym == '' then sym = exp_sym
+    if sym \== '' then call meta_func(pc,sym,'b',ret_type,pid,args_sig)
+    return pid
+
+  import_proc: method = .int
+    arg name = .string, exp_sym = .string, ret_type = .string, args_sig = .string
+    pid = .int
+    pid = add_proc_rec(name,-1,-1,exp_sym,1)
+    if ret_type \== '' then call meta_func(_wcount,exp_sym,'b',ret_type,pid,args_sig)
+    return pid
+
+  append_meta: method = .int
+    arg kind = .int, addr = .int, fields = .int[]
+    body = .binary; sz = .int; i = .int; id = .int; prev = .binary
+    sz = 16 + fields[0] * 4
+    assembler bresize body,sz
+    <at..u32>(0) body = _mtail; <at..u32>(4) body = 4294967295; <at..i64>(8) body = addr
+    do i = 1 to fields[0]
+      <at..u32>(12 + i * 4) body = fields[i]
+    end
+    id = add_rec(kind,body)
+    if _mhead = 4294967295 then _mhead = id
+    else do
+      prev = _payloads[_mtail+1]
+      <at..u32>(4) prev = id
+      _payloads[_mtail+1] = prev
+    end
+    _mtail = id
+    return id
+
+  meta_func: method = .int
+    arg addr = .int, sym = .string, opt = .string, ret_t = .string, pid = .int, args_s = .string
+    f = .int[]
+    f[1] = str(sym); f[2] = str(opt); f[3] = str(ret_t); f[4] = pid; f[5] = str(args_s)
+    return append_meta(7,addr,f)
+
+  meta_class: method = .int
+    arg sym = .string
+    f = .int[]
+    f[1] = str(sym); f[2] = str('b'); f[3] = str('.unknown')
+    return append_meta(11,_wcount,f)
+
+  meta_interface: method = .int
+    arg sym = .string
+    f = .int[]
+    f[1] = str(sym); f[2] = str('b'); f[3] = str('.unknown')
+    return append_meta(13,_wcount,f)
+
+  meta_implements: method = .int
+    arg cls_sym = .string, ifc_sym = .string
+    f = .int[]
+    f[1] = str(cls_sym); f[2] = str(ifc_sym)
+    return append_meta(14,_wcount,f)
+
+  meta_member: method = .int
+    arg owner = .string, kind = .string, mname = .string, ret_t = .string, args_s = .string
+    f = .int[]
+    f[1] = str(owner); f[2] = str(kind); f[3] = str(mname); f[4] = str(ret_t); f[5] = str(args_s)
+    return append_meta(15,_wcount,f)
+
+  meta_provider: method = .int
+    arg sym = .string, prov = .string, flags = .int
+    f = .int[]
+    f[1] = str(sym); f[2] = str(prov); f[3] = flags
+    return append_meta(20,_wcount,f)
+
+  meta_initializer: method = .int
+    arg sym = .string, pid = .int
+    f = .int[]
+    f[1] = str(sym); f[2] = pid
+    return append_meta(21,_wcount,f)
+
+  emit0: method = .void
+    arg op = .int
+    _wcount = _wcount + 1; _words[_wcount] = op
+    return
+
+  emit1: method = .void
+    arg op = .int, a1 = .int
+    _wcount = _wcount + 1; _words[_wcount] = op
+    _wcount = _wcount + 1; _words[_wcount] = a1
+    return
+
+  emit2: method = .void
+    arg op = .int, a1 = .int, a2 = .int
+    _wcount = _wcount + 1; _words[_wcount] = op
+    _wcount = _wcount + 1; _words[_wcount] = a1
+    _wcount = _wcount + 1; _words[_wcount] = a2
+    return
+
+  emit3: method = .void
+    arg op = .int, a1 = .int, a2 = .int, a3 = .int
+    _wcount = _wcount + 1; _words[_wcount] = op
+    _wcount = _wcount + 1; _words[_wcount] = a1
+    _wcount = _wcount + 1; _words[_wcount] = a2
+    _wcount = _wcount + 1; _words[_wcount] = a3
+    return
+
+  emit4: method = .void
+    arg op = .int, a1 = .int, a2 = .int, a3 = .int, a4 = .int
+    _wcount = _wcount + 1; _words[_wcount] = op
+    _wcount = _wcount + 1; _words[_wcount] = a1
+    _wcount = _wcount + 1; _words[_wcount] = a2
+    _wcount = _wcount + 1; _words[_wcount] = a3
+    _wcount = _wcount + 1; _words[_wcount] = a4
+    return
+
+  patch_word: method = .void
+    arg word_idx = .int, val = .int
+    _words[word_idx+1] = val
+    return
+
+  build: method = .binary
+    mods = .llrxbin..modules(); pools = .llrxbin..pools()
+    binding = .llrxgraph..binding(); codec = .llrxbin..image()
+    sources = .llrxbin..graph[]; origins = .int[]; sizes = .int[]
+    cells = .binary; empty = .binary; bytes = .int; i = .int
+    sizes[1] = _count
+    if \pools.reset(sizes) then return empty
+    do i = 1 to _count
+      if \pools.setrecord(0,i-1,_kinds[i],_payloads[i]) then return empty
+    end
+    bytes = _wcount * 8
+    assembler bresize cells,bytes
+    do i = 1 to _wcount
+      <packed..int>(i-1) cells = _words[i]
+    end
+    if \mods.reset(1) then return empty
+    if \mods.define(0,_name as .binary,_name as .binary,0,0,_globals,_phead,_ehead,_mhead,cells) then return empty
+    origins[1] = 0
+    if \binding.bind_modules(mods,pools,sources,origins) then return empty
+    return codec.compose(mods,pools,binding.graphdata(),0)
+
+/* Inspect whether a linked image pool contains a PROC_CONST, EXPOSE_PROC_CONST,
+ * META_FUNC or META_PROVIDER matching symbol text. */
+pool_has_proc: procedure = .int
+  arg expose pools = .llrxbin..pools, pname = .string
+  i = .int; row = .binary; n = .int
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) <> 4 then iterate
+    row = pools.payload(0,i); n = <at..u32>(20) row
+    if n > 0 then do
+      if ((<at..binary>(24,n) row) as .string) == pname then return 1
+    end
+  end
+  return 0
+
+pool_has_expose: procedure = .int
+  arg expose pools = .llrxbin..pools, sym = .string
+  i = .int; row = .binary; n = .int
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) <> 6 then iterate
+    row = pools.payload(0,i); n = <at..u32>(12) row
+    if n > 0 then do
+      if ((<at..binary>(16,n) row) as .string) == sym then return 1
+    end
+  end
+  return 0
+
+pool_has_meta_sym: procedure = .int
+  arg expose pools = .llrxbin..pools, want_kind = .int, sym = .string
+  i = .int; row = .binary
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0,i) <> want_kind then iterate
+    row = pools.payload(0,i)
+    if llrxgraph..semantic_string(pools,0,<at..u32>(16) row) == sym then return 1
+  end
+  return 0
+
+meta_chain_monotonic: procedure = .int
+  arg expose mods = .llrxbin..modules, expose pools = .llrxbin..pools, m = .int
+  id = .int; prev_id = .int; last_pc = .int; pc = .int; words = .int; row = .binary
+  id = mods.headerfield(m,4); prev_id = 4294967295; last_pc = 0; words = mods.wordcount(m)
+  do while id <> 4294967295
+    row = pools.payload(0,id)
+    if (<at..u32>(0) row) <> prev_id then return 0
+    pc = <at..i64>(8) row
+    if pc < last_pc then return 0
+    if words > 0 & pc >= words then return 0
+    if words = 0 & pc <> 0 then return 0
+    last_pc = pc; prev_id = id; id = <at..u32>(4) row
+  end
+  return 1
+
+jtable_targets_in_bounds: procedure = .int
+  arg expose mods = .llrxbin..modules, expose pools = .llrxbin..pools, m = .int, op_jumpi = .int, op_jumps = .int
+  cells = .binary; words = .int; pc = .int; op = .int; ar = .int; bid = .int
+  jraw = .binary; entries = .int; e = .int; tgt = .int; checked = .int
+  cells = mods.cellbytes(m); words = mods.wordcount(m); pc = 0; checked = 0
+  do while pc < words
+    op = <at..u32>(pc * 8) cells
+    ar = <at..u32>(pc * 8 + 4) cells
+    if op = op_jumpi | op = op_jumps then do
+      bid = <at..i64>((pc + 2) * 8) cells
+      jraw = pools.payload(0,bid)
+      entries = <at..u32>(16 + 8) jraw
+      do e = 0 to entries - 1
+        tgt = <at..u32>(16 + 12 + e * 12 + 8) jraw
+        if tgt <= pc | tgt >= words then return 0
+        checked = checked + 1
+      end
+    end
+    pc = pc + ar + 1
+  end
+  return checked = 4
+
+gc_procs_checks: procedure = .int
+  cat = .llrxascatalog..catalog()
+  producer = .llrxi1capsule..service()
+  math_raw = .binary; math_sealed = .binary
+  pkg = .llrxlink..job(); app_b = .gc_mod; ext_b = .gc_mod; unref_b = .gc_mod; refl_b = .gc_mod
+  app_img = .binary; ext_img = .binary; unref_img = .binary; refl_img = .binary
+  link0 = .llrxlink..job(); link1 = .llrxlink..job(); link_keep = .llrxlink..job()
+  link_bad = .llrxlink..job(); link_refl = .llrxlink..job()
+  r0 = .llrxbin..image(); r1 = .llrxbin..image(); rk = .llrxbin..image(); rr = .llrxbin..image()
+  m0 = .llrxbin..modules; m1 = .llrxbin..modules; mk = .llrxbin..modules; mr = .llrxbin..modules
+  p1 = .llrxbin..pools; pk = .llrxbin..pools; pr = .llrxbin..pools
+  op_loadi = .int; op_loads = .int; op_iadd_rri = .int; op_iadd_rrr = .int
+  op_call1 = .int; op_call2 = .int; op_call0 = .int; op_call_rp = .int; op_reti = .int; op_retr = .int; op_retv = .int
+  op_beq = .int; op_jumpi = .int; op_jumps = .int; op_itos = .int; op_sayr = .int
+  op_objtype = .int; op_resm = .int; op_dcall = .int; op_numsci = .int; op_mlprocs = .int
+  imp_triple = .int; imp_live_ext = .int; imp_dead_ext = .int; imp_dead_nat = .int; imp_live_nat = .int
+  pid_init = .int; pid_rta = .int; jt_i = .int; jt_s = .int; beq_patch = .int
+  ji_miss = .int; ji_hit = .int; js_miss = .int; js_hit = .int
+  sid_ok = .int; sid_lbox = .int; sid_desc = .int
+  len0 = .int; len1 = .int
+  failures = .int; nl = .string
+
+  failures = 0; nl = '0a'x
+  op_numsci = cat.find('numsci','III')
+  op_loadi = cat.find('load','RI'); op_loads = cat.find('load','RS')
+  op_iadd_rri = cat.find('iadd','RRI'); op_iadd_rrr = cat.find('iadd','RRR')
+  op_call0 = cat.find('call','RP'); op_call1 = cat.find('call1','RPR'); op_call2 = cat.find('call2','RPRR')
+  op_reti = cat.find('ret','I'); op_retr = cat.find('ret','R'); op_retv = cat.find('ret','')
+  op_beq = cat.find('beq','LRI'); op_jumpi = cat.find('jumpi','RB'); op_jumps = cat.find('jumps','RB')
+  op_itos = cat.find('itos','R'); op_sayr = cat.find('say','R')
+  op_objtype = cat.find('objtype','RS'); op_resm = cat.find('resolvemethod','RRS'); op_dcall = cat.find('dcall','RRR')
+  op_mlprocs = cat.find('metaloadedprocs','RR')
+  op_call_rp = cat.find('call','RP')
+
+  /* Prepare RXI1-sealed math.triple(x,y) package so its sole call site in main() is inlined away. */
+  math_raw = readbinary('link-math.rxbin')
+  math_sealed = producer.seal_rxbin(math_raw)
+  if <blen>(math_sealed) = 0 then return check(0,producer.seal_error())
+  call pkg.input('math',math_sealed)
+  if \pkg.link(0,1,1,0) then return check(0,pkg.error())
+
+  /* Module A (gc_app.rxas): globals=1 (g0), interface + instantiated & uninstantiated classes,
+   * leading & middle dead procs forcing negative PC compaction deltas, META_INITIALIZER,
+   * 'L' branch, .jtable jumpi & jumps, RXI1 inlined call, and RTA dcall. */
+  app_b = .gc_mod('gc_app.rxas',1)
+  call app_b.expose_global(0,'gc.shared_init')
+  call app_b.meta_interface('gc.shape')
+  call app_b.meta_member('gc.shape','method','score','.int','')
+  call app_b.meta_class('gc.livebox')
+  call app_b.meta_implements('gc.livebox','gc.shape')
+  call app_b.meta_class('gc.deadbox')
+  call app_b.meta_implements('gc.deadbox','gc.shape')
+
+  imp_triple = app_b.import_proc('triple','math.triple','.int','x=.int,y=.int')
+  imp_live_ext = app_b.import_proc('ext_live','gc.ext.live','.int','x=.int')
+  imp_dead_ext = app_b.import_proc('ext_dead','gc.ext.dead','.int','')
+  imp_dead_nat = app_b.import_proc('nat_unused','gc.nat.unused','.int','')
+  call app_b.meta_provider('gc.nat.unused','unusedplug',1)
+  imp_live_nat = app_b.import_proc('nat_kept','gc.nat.kept','.int','')
+  call app_b.meta_provider('gc.nat.kept','keptplug',0)
+
+  /* 1. Leading dead procedure at PC 0 calling dead cross-module & dead native imports. */
+  call app_b.local_proc('dead_head',2,'','.int','','gc.app.dead_head')
+  call app_b.emit2(op_call0,0,imp_dead_ext)
+  call app_b.emit2(op_call0,1,imp_dead_nat)
+  call app_b.emit1(op_reti,999)
+
+  /* 2. Module initializer setting g0 (slot = locals + 0 = 1 when locals = 1) to 5. */
+  pid_init = app_b.local_proc('init_state',1,'','.void','','gc.app.init_state')
+  call app_b.meta_initializer('gc.app.init_state',pid_init)
+  call app_b.emit2(op_loadi,1,5)
+  call app_b.emit0(op_retv)
+
+  /* 3. Middle dead exported procedure (also target for KEEP EXPORT test). */
+  call app_b.local_proc('dead_mid',1,'gc.app.dead_export','.int','','gc.app.dead_export')
+  call app_b.emit1(op_reti,888)
+
+  /* 4. Instantiated implementor method gc.livebox.score -> returns 100. */
+  call app_b.local_proc('livebox_score',1,'gc.livebox.score','.int','','gc.livebox.score')
+  call app_b.emit1(op_reti,100)
+
+  /* 5. Uninstantiated implementor method gc.deadbox.score -> pruned by RTA! */
+  call app_b.local_proc('deadbox_score',1,'gc.deadbox.score','.int','','gc.deadbox.score')
+  call app_b.emit1(op_reti,777)
+
+  /* 6. Unsealed helper exercising RTA objtype + resolvemethod + dcall outside main (so main splices math.triple). */
+  sid_lbox = app_b.str('gc.livebox')
+  sid_desc = app_b.str('rxsig1|score|.int|')
+  pid_rta = app_b.local_proc('run_rta_box',3,'','.int','','gc.app.run_rta_box')
+  call app_b.emit2(op_objtype,0,sid_lbox)       /* instantiates gc.livebox ONLY (not gc.deadbox) */
+  call app_b.emit3(op_resm,1,0,sid_desc)
+  call app_b.emit2(op_loadi,2,0)                /* 0-arg dcall window at r2 */
+  call app_b.emit3(op_dcall,0,1,2)              /* r0 = gc.livebox.score() = 100 */
+  call app_b.emit1(op_retr,0)
+
+  /* 7. main() (.locals=7, so g0 is slot 7). */
+  call app_b.local_proc('main',7,'','.int','','main')
+  jt_i = app_b.jtable_int2(17,0,50,0)
+  jt_s = app_b.jtable_str2('bad',0,'ok',0)
+  sid_ok = app_b.str('ok')
+
+  call app_b.emit3(op_numsci,18,1,1)
+  call app_b.emit2(op_loadi,1,12)
+  call app_b.emit2(op_loadi,2,6)
+  call app_b.emit4(op_call2,3,imp_triple,1,2)   /* RXI1 splices math.triple(12,6) -> 42 */
+  call app_b.emit3(op_call1,4,imp_live_ext,7)   /* gc.ext.live(g0=5) -> 8 */
+  call app_b.emit3(op_iadd_rrr,3,3,4)           /* r3 = 42 + 8 = 50 */
+  beq_patch = app_b.cur_pc() + 1
+  call app_b.emit3(op_beq,0,3,50)               /* taken 'L' branch skipping untaken native call */
+  call app_b.emit2(op_call0,0,imp_live_nat)     /* untaken at runtime, keeps keptplug in RTA */
+  call app_b.emit1(op_reti,11)
+  call app_b.patch_word(beq_patch,app_b.cur_pc())
+  call app_b.emit2(op_jumpi,3,jt_i)             /* integer .jtable -> ji_hit */
+  call app_b.emit1(op_reti,12)
+  ji_miss = app_b.cur_pc()
+  call app_b.emit1(op_reti,13)
+  ji_hit = app_b.cur_pc()
+  call app_b.emit2(op_loads,5,sid_ok)
+  call app_b.emit2(op_jumps,5,jt_s)             /* string .jtable -> js_hit */
+  call app_b.emit1(op_reti,14)
+  js_miss = app_b.cur_pc()
+  call app_b.emit1(op_reti,15)
+  js_hit = app_b.cur_pc()
+  call app_b.emit2(op_call_rp,0,pid_rta)        /* r0 = run_rta_box() = 100 */
+  call app_b.emit3(op_iadd_rrr,0,0,3)           /* r0 = 100 + 50 = 150 */
+  call app_b.emit1(op_itos,0)
+  call app_b.emit1(op_sayr,0)
+  call app_b.emit1(op_reti,0)
+  call app_b.patch_jtable_targets(jt_i,ji_miss,ji_hit)
+  call app_b.patch_jtable_targets(jt_s,js_miss,js_hit)
+  app_img = app_b.build()
+  if <blen>(app_img) = 0 then return check(0,'build gc_app fixture')
+
+  /* Module B (gc_ext.rxas): one dead export and one live export (a1 + 3). */
+  ext_b = .gc_mod('gc_ext.rxas',0)
+  call ext_b.local_proc('ext_dead_body',1,'gc.ext.dead','.int','','gc.ext.dead')
+  call ext_b.emit1(op_reti,404)
+  call ext_b.local_proc('ext_live_body',1,'gc.ext.live','.int','x=.int','gc.ext.live')
+  call ext_b.emit3(op_iadd_rri,0,2,3)           /* locals=1, globals=0 -> a0=1, a1=2 */
+  call ext_b.emit1(op_retr,0)
+  ext_img = ext_b.build()
+  if <blen>(ext_img) = 0 then return check(0,'build gc_ext fixture')
+
+  /* Module D (gc_unused.rxas): completely unreferenced archive module. */
+  unref_b = .gc_mod('gc_unused.rxas',0)
+  call unref_b.local_proc('never_used',1,'gc.unused.fn','.int','','gc.unused.fn')
+  call unref_b.emit1(op_reti,55)
+  unref_img = unref_b.build()
+  if <blen>(unref_img) = 0 then return check(0,'build gc_unused fixture')
+
+  /* Baseline link without gc_procs (gc_procs = 0). */
+  call link0.input('app',app_img)
+  call link0.input('ext',ext_img)
+  call link0.input('mathpkg',pkg.image())
+  call link0.input('unused',unref_img)
+  if \link0.link(0,0,1,0) then return check(0,link0.error())
+  if \r0.decode(link0.image()) then return check(0,r0.error())
+  m0 = r0.moduledata()
+  failures = failures + check(m0.count() = 3,'baseline selects app, ext, and mathpkg')
+
+  /* RTA GC link (gc_procs = 1). */
+  call link1.input('app',app_img)
+  call link1.input('ext',ext_img)
+  call link1.input('mathpkg',pkg.image())
+  call link1.input('unused',unref_img)
+  if \link1.link(0,0,1,1) then return failures + check(0,link1.error())
+  if \r1.decode(link1.image()) then return failures + check(0,r1.error())
+  m1 = r1.moduledata(); p1 = r1.pooldata()
+
+  failures = failures + check(link1.gc_bailout() = 0,'no reflection bailout on standard image')
+  failures = failures + check(m1.count() = 2 & link1.gc_pruned_modules() = 1,'fully-inlined mathpkg module omitted after splice + GC')
+  failures = failures + check(link1.gc_kept_procs() = 5 & link1.gc_pruned_procs() = 5,'exact kept (init, livebox.score, run_rta_box, main, ext_live) and pruned (dead_head, dead_mid, deadbox.score, ext_dead, math.triple) local proc counts')
+  failures = failures + check(link1.gc_pruned_imports() >= 3,'pruned dead imports (math.triple, gc.ext.dead, gc.nat.unused)')
+
+  /* Verify pruned vs surviving procedures, exposures, META_FUNC, and META_PROVIDER records. */
+  failures = failures + check(\pool_has_proc(p1,'dead_head') & \pool_has_proc(p1,'dead_mid') & \pool_has_proc(p1,'deadbox_score') & \pool_has_proc(p1,'ext_dead_body'),'dead local PROC_CONST records removed from shared pool')
+  failures = failures + check(\pool_has_expose(p1,'gc.app.dead_export') & \pool_has_expose(p1,'gc.deadbox.score') & \pool_has_expose(p1,'gc.ext.dead') & \pool_has_expose(p1,'math.triple') & \pool_has_expose(p1,'gc.nat.unused'),'dead local and imported EXPOSE_PROC_CONST records removed')
+  failures = failures + check(\pool_has_meta_sym(p1,7,'gc.app.dead_head') & \pool_has_meta_sym(p1,7,'gc.app.dead_export') & \pool_has_meta_sym(p1,7,'gc.deadbox.score') & \pool_has_meta_sym(p1,7,'gc.ext.dead') & \pool_has_meta_sym(p1,7,'math.triple') & \pool_has_meta_sym(p1,7,'gc.nat.unused'),'dead META_FUNC records removed')
+  failures = failures + check(\pool_has_meta_sym(p1,20,'gc.nat.unused') & pos('unusedplug',link1.providers_text()) = 0 & pos('unusedplug',link1.map_text()) = 0,'dead native META_PROVIDER pruned from pool, map and requirements')
+  failures = failures + check(pool_has_meta_sym(p1,20,'gc.nat.kept') & pos('keptplug',link1.providers_text()) > 0,'surviving native META_PROVIDER retained')
+  failures = failures + check(pool_has_meta_sym(p1,21,'gc.app.init_state') & pool_has_expose(p1,'gc.livebox.score') & pool_has_expose(p1,'gc.ext.live'),'initializer, instantiated RTA method, and live cross-module export retained')
+  failures = failures + check(meta_chain_monotonic(m1,p1,0) & meta_chain_monotonic(m1,p1,1),'surviving module metadata chains remain valid and monotonic')
+  len0 = <blen>(link0.image()); len1 = <blen>(link1.image())
+  failures = failures + check(len1 < len0,'GC linked RXBIN image shrinks')
+  failures = failures + check(jtable_targets_in_bounds(m1,p1,0,op_jumpi,op_jumps),'relocated jumpi and jumps .jtable targets remain valid in compacted module')
+
+  /* Test 2: KEEP EXPORT roots an otherwise-dead exported procedure, and missing KEEP EXPORT fails cleanly. */
+  call link_keep.input('app',app_img)
+  call link_keep.input('ext',ext_img)
+  call link_keep.input('mathpkg',pkg.image())
+  call link_keep.keep_export('gc.app.dead_export')
+  if \link_keep.link(0,0,1,1) then return failures + check(0,link_keep.error())
+  if \rk.decode(link_keep.image()) then return failures + check(0,rk.error())
+  mk = rk.moduledata(); pk = rk.pooldata()
+  failures = failures + check(pool_has_expose(pk,'gc.app.dead_export') & \pool_has_expose(pk,'gc.deadbox.score') & mk.count() = 2,'keep_export preserves named export while still pruning uninstantiated methods and inlined module')
+
+  call link_bad.input('app',app_img)
+  call link_bad.keep_export('gc.no.such.export')
+  failures = failures + check(\link_bad.link(0,0,1,1) & pos('KEEP EXPORT symbol not found',link_bad.error()) > 0,'unknown KEEP EXPORT symbol rejected cleanly')
+
+  /* Test 3: Reflection opcode (metaloadedprocs) triggers clean bailout preserving all procedures. */
+  refl_b = .gc_mod('gc_refl.rxas',0)
+  call refl_b.local_proc('hidden_target',1,'gc.refl.hidden','.int','','gc.refl.hidden')
+  call refl_b.emit1(op_reti,7)
+  call refl_b.local_proc('main',3,'','.int','','main')
+  call refl_b.emit2(op_loadi,1,1)
+  call refl_b.emit2(op_mlprocs,0,1)
+  call refl_b.emit1(op_reti,0)
+  refl_img = refl_b.build()
+  if <blen>(refl_img) = 0 then return failures + check(0,'build gc_refl fixture')
+  call link_refl.input('refl',refl_img)
+  if \link_refl.link(0,0,1,1) then return failures + check(0,link_refl.error())
+  if \rr.decode(link_refl.image()) then return failures + check(0,rr.error())
+  mr = rr.moduledata(); pr = rr.pooldata()
+  failures = failures + check(link_refl.gc_bailout() = 1 & mr.count() = 1 & pool_has_proc(pr,'hidden_target') & pool_has_expose(pr,'gc.refl.hidden'),'reflection bailout leaves uncalled procedures intact')
+
+  return failures
+
+main: procedure = .int
+  failures = selection_checks()
+  failures = failures+splice_checks()
+  failures = failures+scaling()
+  failures = failures+gc_procs_checks()
+  say 'failures=' || failures
+  return failures

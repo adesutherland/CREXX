@@ -1,0 +1,17 @@
+#!rxbuild steps
+# A small RXBUILD Steps example; no Fortran or separate project build.
+BUILD_DIR = ".crexx-build/rxbuild-steps-example"
+BIN = ".\cmake-build-release\bin"
+
+compile: STEP
+    COMPILE PROGRAM "tools/rxbuild/build_demo.crexx"
+    OUTPUT "build_demo.rxbin"
+
+run: STEP
+    INPUT compile.OUTPUT
+    COMMAND "${BIN}\rxvm.exe"
+    ARGS -l . *.INPUT
+    EXPECT_RC 0
+    STAMP
+
+DEFAULT run

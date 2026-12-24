@@ -1,108 +1,135 @@
 * POSTPERF-04 M08 successful-guard component-SSA proof.
 
 direct_object_guards() .locals=3
-    setobjtype r0,"successful_guard_flow.box"
-    copy r1,r0
-    assertinitialized r1
-    asserttype r1,"successful_guard_flow.box"
-    asserttype r1,"successful_guard_flow.other"
+    objtype r0,"successful_guard_flow.box"
+    link r1,r0
+    checkinit r1
+    checktype r1,"successful_guard_flow.box"
+    checktype r1,"successful_guard_flow.other"
     ret
 
 direct_object_guard_after_attr_store() .locals=3
+    sighalt "OUT_OF_RANGE"
+    null r0
     setattrs r0,1
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
     load r2,7
-    isetattr1 r0,1,r2
-    copy r1,r0
-    assertinitialized r1
+    attrseti r0,1,r2
+    * Full COPY preserves the initialized status of the source tree.
+    copy r2,r0
+    checkinit r2
+    ret
+
+/* A genuine no-resume premise preserves the initialized receiver even when
+ * unrelated checked arithmetic signals. Retain this positive with the raw
+ * inherited-handler runtime negative. */
+halted_arithmetic_initialized_guard() .locals=2
+    sighalt "OVERFLOW_UNDERFLOW"
+    objtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+copied_uninitialized_tree_guard() .locals=5
+    setattrs r0,1
+    objuninit r0,"successful_guard_flow.box"
+    load r2,7
+    attrseti r0,1,r2
+    copy r4,r0
+    checkinit r4
     ret
 
 direct_object_guard_after_igetunlink() .locals=4
+    sighalt "OUT_OF_RANGE"
     setattrs r0,1
-    setobjtype r0,"successful_guard_flow.box"
-    linkattr1 r2,r0,1
-    igetunlink r3,r2
-    assertinitialized r0
+    objtype r0,"successful_guard_flow.box"
+    attrlink r2,r0,1
+    icopy r3,r2
+    unlink r2
+    checkinit r0
     ret
 
-direct_object_guard_after_same_register_igetunlink() .locals=3
+direct_object_guard_after_same_register_igetunlink() .locals=4
+    sighalt "OUT_OF_RANGE"
     setattrs r0,1
-    setobjtype r0,"successful_guard_flow.box"
-    linkattr1 r2,r0,1
-    igetunlink r2,r2
-    assertinitialized r0
+    objtype r0,"successful_guard_flow.box"
+    attrlink r2,r0,1
+    icopy r3,r2
+    unlink r2
+    icopy r2,r3
+    checkinit r0
     ret
 
 phi_initialized_all_type() .locals=1
     brt phi_initialized_all_type_else,a0
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
     br phi_initialized_all_type_join
 phi_initialized_all_type_else:
-    setobjtype r0,"successful_guard_flow.other"
+    objtype r0,"successful_guard_flow.other"
 phi_initialized_all_type_join:
-    assertinitialized r0
+    checkinit r0
     ret
 
 phi_initialized_mixed_uninit() .locals=1
     brt phi_initialized_mixed_uninit_else,a0
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
     br phi_initialized_mixed_uninit_join
 phi_initialized_mixed_uninit_else:
-    setobjuninit r0,"successful_guard_flow.box"
+    objuninit r0,"successful_guard_flow.box"
 phi_initialized_mixed_uninit_join:
-    assertinitialized r0
+    checkinit r0
     ret
 
 phi_type_same() .locals=1
     brt phi_type_same_else,a0
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
     br phi_type_same_join
 phi_type_same_else:
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
 phi_type_same_join:
-    asserttype r0,"successful_guard_flow.box"
+    checktype r0,"successful_guard_flow.box"
     ret
 
 phi_type_mixed() .locals=1
     brt phi_type_mixed_else,a0
-    setobjtype r0,"successful_guard_flow.box"
+    objtype r0,"successful_guard_flow.box"
     br phi_type_mixed_join
 phi_type_mixed_else:
-    setobjtype r0,"successful_guard_flow.other"
+    objtype r0,"successful_guard_flow.other"
 phi_type_mixed_join:
-    asserttype r0,"successful_guard_flow.box"
+    checktype r0,"successful_guard_flow.box"
     ret
 
 repeated_initialized_guard() .locals=0
     sighalt "OBJECT_NOT_INITIALIZED"
-    assertinitialized a0
-    assertinitialized a0
+    checkinit a0
+    checkinit a0
     ret
 
 mutated_initialized_guard() .locals=0
     sighalt "OBJECT_NOT_INITIALIZED"
-    assertinitialized a0
-    setobjuninit a0,"successful_guard_flow.box"
-    assertinitialized a0
+    checkinit a0
+    objuninit a0,"successful_guard_flow.box"
+    checkinit a0
     ret
 
 signal_path_initialized_guard() .locals=0
-    sigcalla skip_uninitialized(),"OBJECT_NOT_INITIALIZED"
-    assertinitialized a0
-    assertinitialized a0
+    sigtrap skip_uninitialized(),"OBJECT_NOT_INITIALIZED"
+    checkinit a0
+    checkinit a0
     ret
 
 repeated_type_guard() .locals=0
     sighalt "CONVERSION_ERROR"
-    asserttype a0,"successful_guard_flow.box"
-    asserttype a0,"successful_guard_flow.box"
+    checktype a0,"successful_guard_flow.box"
+    checktype a0,"successful_guard_flow.box"
     ret
 
 mutated_type_guard() .locals=0
     sighalt "CONVERSION_ERROR"
-    asserttype a0,"successful_guard_flow.box"
-    setobjtype a0,"successful_guard_flow.other"
-    asserttype a0,"successful_guard_flow.box"
+    checktype a0,"successful_guard_flow.box"
+    objtype a0,"successful_guard_flow.other"
+    checktype a0,"successful_guard_flow.box"
     ret
 
 range_reg_int_int() .locals=0
@@ -187,6 +214,77 @@ constant_binary_range_failure() .locals=3
     load r1,1
     load r2,0
     bcheckrange a0,r1,r2
+    ret
+
+/* IGNORE preserves the integer premise. The independent binary LOAD may
+ * fail with partial writes; its nonempty payload length remains unproved. */
+ignored_arithmetic_range_guards() .locals=6
+    sigignore "OVERFLOW_UNDERFLOW"
+    load r0,1
+    load r1,9223372036854775807
+    iadd r2,r1,1
+    ichkrng r0,0,2
+    load r3,0x4142
+    load r4,0
+    load r5,2
+    bcheckrange r3,r4,r5
+    ret
+
+/* A literal empty interval has no mutable binary payload obligation. */
+literal_empty_range_after_signal() .locals=3
+    iadd r0,a0,a1
+    load r1,0
+    load r2,0
+    bcheckrange a2,r1,r2
+    ret
+
+/* ISA-1.0-STEP07 Decision A3: unescaped owned local needs no sighalt across
+ * resumed arithmetic, whereas REFMAKE-escaped or BPON frames retain guards. */
+isolated_arithmetic_initialized_guard() .locals=2
+    objtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+escaped_arithmetic_initialized_guard() .locals=2
+    objtype r0,"successful_guard_flow.box"
+    refmake a2,r0
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+breakpoint_arithmetic_initialized_guard() .locals=2
+    bpon
+    objtype r0,"successful_guard_flow.box"
+    iadd r1,a0,a1
+    checkinit r0
+    ret
+
+/* ISA-1.0-STEP07 symbolic GETATTRS and OP_PACKED_AT (BLEN>>3 - 1) bounds. */
+symbolic_getattrs_range() .locals=2
+    setattrs r0,4
+    getattrs r1,r0
+    ichkrng 3,1,r1
+    ret
+
+symbolic_getattrs_range_failure() .locals=2
+    setattrs r0,2
+    getattrs r1,r0
+    ichkrng 3,1,r1
+    ret
+
+symbolic_packed_range_repeat() .locals=4
+    sighalt "OUT_OF_RANGE"
+    bcopy r0,a0
+    icopy r3,a1
+    blen r1,r0
+    ishr r1,r1,3
+    dec r1
+    ichkrng r3,0,r1
+    blen r2,r0
+    ishr r2,r2,3
+    dec r2
+    ichkrng r3,0,r2
     ret
 
 skip_uninitialized() .locals=0

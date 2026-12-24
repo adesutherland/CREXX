@@ -1,0 +1,9 @@
+* Attribute 1 is required even when the supplied argument replaces its value.
+attrgeti r0,1,r1
+brflags supplied,r2,256
+ret
+supplied:
+link r3,r2
+icopy r0,r3
+unlink r3
+ret

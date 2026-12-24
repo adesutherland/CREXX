@@ -1,0 +1,4 @@
+model 2 shortcut
+use "referral.model"
+// A proposed change. Can the booking team now skip the check?
+next-step shortcut from=receive to=offer label="Direct booking"

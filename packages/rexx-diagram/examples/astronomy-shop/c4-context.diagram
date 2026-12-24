@@ -1,0 +1,14 @@
+diagram 1 c4-context
+// Purpose: Find the system that owns checkout, then open its container view.
+// Audience: Someone joining the Astronomy Shop team.
+// Question: Where does a shopper check out, and which system should you open next?
+// Question: Which other client exercises the storefront, and why?
+person shopper 0 0 Shopper
+description shopper Buys telescopes
+system shop 242 0 Astronomy Shop
+description shop Runs web checkout
+external-system load 484 0 Load Generator
+description load Simulates shoppers
+
+relationship purchase shopper east shop west Places orders
+relationship exercise load west shop east Tests orders

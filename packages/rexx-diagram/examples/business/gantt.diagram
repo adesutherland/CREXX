@@ -1,0 +1,20 @@
+diagram 1 gantt
+// Purpose: Trace the work needed to open the public catalogue after migration.
+// Audience: Library staff coordinating the catalogue launch.
+// Question: Which two tasks must finish before Verify records and search can start?
+// Question: On what date does the public catalogue open?
+// Question: Does monitoring start on opening day or the following day?
+task inventory 2028-02-24 2028-02-28 Inventory collections
+task mapping 2028-02-26 2028-03-02 Map catalogue fields
+task copy 2028-02-28 2028-03-05 Copy catalogue records
+task verification 2028-03-05 2028-03-10 Verify records and search
+milestone handover 2028-03-10 Accept migration
+milestone go-live 2028-03-10 Open public catalogue
+task monitor 2028-03-11 2028-03-13 Monitor search and reports
+
+depends copy-after-inventory inventory copy
+depends verify-after-copy copy verification
+depends verify-after-mapping mapping verification
+depends accept-after-verify verification handover
+depends launch-after-accept handover go-live
+depends monitor-after-launch go-live monitor

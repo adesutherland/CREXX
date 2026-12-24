@@ -1,0 +1,86 @@
+/* cREXX License (MIT). Level B source clauses. The compiler classifies
+ * contextual clause heads after layout. The body parser consumes the
+ * original lexical spans inside each projected clause, including blanks. */
+options levell
+namespace llbgrammar
+
+identifier: token = 1
+number: token = 2
+string: token = 3
+separator: token = 4
+typename: token = 5
+presence: token = 6
+operator: token = 7
+opening: token = 8
+closing: token = 9
+subscript: token = 10
+endsubscript: token = 11
+optionsword: token = 12
+namespaceword: token = 13
+importword: token = 14
+labelname: token = 15
+colon: token = 16
+classword: token = 17
+interfaceword: token = 18
+procword: token = 19
+methodword: token = 20
+factoryword: token = 21
+initialword: token = 22
+argword: token = 23
+exposeword: token = 24
+implementsword: token = 25
+assign: token = 26
+comma: token = 27
+matchword: token = 28
+
+notes: comments nested "/*" "*/"
+scan: lexer input utf8
+  digit: charset = U+0030 to U+0039
+  hexdigit: charset = U+0030 to U+0039 | U+0041 to U+0046 | U+0061 to U+0066
+  ascii_start: charset = U+0041 to U+005A | U+0061 to U+007A | '_'
+  ascii_cont: charset = ascii_start | digit
+  idstart: charset = unicode.gc.L | '_' | '!' | '#' | '$' | '@'
+  idcont: charset = idstart | digit | '?'
+  hspace: charset = unicode.gc.Zs | U+0009 | U+000B | U+000C
+  sq: charset = scalar except (U+000A | U+000D | "'")
+  dq: charset = scalar except (U+000A | U+000D | '"')
+  ascii_name: pattern = ascii_start ascii_cont*
+  name: pattern = idstart idcont*
+  qualified: pattern = idstart (idcont | (".." | "::") idstart)*
+  numeric: pattern = (digit+ ("." digit*)? | "." digit+) (("e" | "E") ("+" | "-")? digit+)?
+  whitespace: rule = hspace+ then skip
+  numeric.literal: rule = numeric ("d" | "D")? then emit number
+  hex.literal: rule = "0" ("x" | "X") hexdigit+ then emit number
+  name.literal: rule = qualified then emit identifier
+  presence.literal: rule = "?" name then emit presence
+  type.literal: rule = "." qualified then emit typename
+  single.literal: rule = "'" (sq | "''")* "'" then emit string
+  double.literal: rule = '"' (dq | '""')* '"' then emit string
+  terminator: rule = U+000D U+000A | U+000D | U+000A | ";" then emit separator
+  paren: rule = "(" then emit opening
+  endparen: rule = ")" then emit closing
+  index.start: rule = "[" then emit subscript
+  endindex: rule = "]" then emit endsubscript
+  label: rule = ":" then emit colon
+  assignment: rule = "=" then emit assign
+  delimiter: rule = "," then emit comma
+  intrinsic: rule = "<" ascii_name (".." ascii_name)? ">" then emit operator
+  arithmetic: rule = ("+" | "-" | "*" | "/" | "%" | "//" | "**") then emit operator
+  comparison: rule = ("==" | "\==" | "\=" | "<>" | "><" | "<" | ">" | "<=" | ">=" | "<<" | ">>" | "<<=" | ">>=" | "\<" | "\>") then emit operator
+  logical: rule = ("&" | "|" | "&&" | "\" | "||") then emit operator
+  other: rule = ("." | "..." | "?") then emit operator
+
+parse: parser semantics contextfree input tokens start program backend lr1
+  program: rule = (clause as item)* then tree Program(clauses = item*)
+  clause: rule = options | module | import | class | interface | routine | formal | executable
+  options: rule = optionsword identifier+ separator then tree Options()
+  module: rule = namespaceword identifier (exposeword identifier+)? separator then tree Namespace()
+  import: rule = importword identifier separator then tree Import()
+  class: rule = labelname colon classword (implementsword typename+)? separator then tree Class()
+  interface: rule = labelname colon interfaceword separator then tree Interface()
+  routine: rule = labelname colon (procword | methodword | factoryword | initialword | matchword) (assign atom+)? (exposeword identifier+)? separator then tree Routine()
+  formal: rule = argword atom* separator then tree Arguments()
+  executable: rule = atom+ separator then tree Statement()
+  atom: rule = identifier | number | string | typename | presence | operator | assign | comma | colon | group | index
+  group: rule = opening atom* closing
+  index: rule = subscript atom* endsubscript

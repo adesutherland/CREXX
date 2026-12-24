@@ -75,6 +75,21 @@ CREXXSAA_API int crexxsaa_create(
 
 CREXXSAA_API void crexxsaa_destroy(crexxsaa_context* ctx);
 
+/* Same synchronous exact-byte console contract as RXVML. Existing SAY exits
+ * and explicit ADDRESS redirects take precedence. Callback spans are borrowed;
+ * userdata remains host-owned. The callback must not re-enter/destroy its
+ * context or change the registration. NULL restores native output. This does
+ * not replace stdin, ADDRESS command handling, raw binary output or native
+ * panic diagnostics. Call on the context's owning thread. */
+#define CREXXSAA_OUTPUT_STDOUT 1
+#define CREXXSAA_OUTPUT_STDERR 2
+typedef int (*crexxsaa_output_writer)(int stream, const char* bytes,
+                                     size_t length, void* userdata);
+CREXXSAA_API int crexxsaa_set_output_writer(
+    crexxsaa_context* ctx,
+    crexxsaa_output_writer writer,
+    void* userdata);
+
 CREXXSAA_API int crexxsaa_register_address_environment(
     crexxsaa_context* ctx,
     const char* env_name,
@@ -116,6 +131,15 @@ CREXXSAA_API int crexxsaa_run_rxbin(
     const char** argv,
     int* program_rc);
 
+/* UTF-8 argument spans may contain embedded NUL; lengths are bytes. */
+CREXXSAA_API int crexxsaa_run_rxbin_with_lengths(
+    crexxsaa_context* ctx,
+    const char* rxbin_path,
+    int argc,
+    const char** argv,
+    const size_t* argv_lengths,
+    int* program_rc);
+
 CREXXSAA_API int crexxsaa_run_source(
     crexxsaa_context* ctx,
     const char* source_path,
@@ -123,6 +147,17 @@ CREXXSAA_API int crexxsaa_run_source(
     unsigned flags,
     int argc,
     const char** argv,
+    int* program_rc);
+
+/* Uses the same source cache as crexxsaa_run_source(). */
+CREXXSAA_API int crexxsaa_run_source_with_lengths(
+    crexxsaa_context* ctx,
+    const char* source_path,
+    const char* cache_namespace,
+    unsigned flags,
+    int argc,
+    const char** argv,
+    const size_t* argv_lengths,
     int* program_rc);
 
 CREXXSAA_API int crexxsaa_invalidate_source(

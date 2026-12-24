@@ -90,13 +90,14 @@ int main(int argc, char** argv) {
     rxvml_array_set(ctx, tok_array, 1, tok_obj);
     rxvml_value_free(tok_obj);
 
-    /* 4. Call the plugin (procedure) */
+    /* Use the exported array element type for both calls. The negative
+     * control differs only in its return type. */
     printf("Calling stub.stub_plugin...\n");
     call_args[0] = tok_array;
 
     if (rxvml_call_procedure_descriptor(
             ctx,
-            "rxsig1|stub.stub_plugin|.int|tokens=.token[*]",
+            "rxsig1|stub.stub_plugin|.int|tokens=.stub..token[*]",
             1,
             call_args,
             &bad_response) == 0) {
@@ -111,7 +112,7 @@ int main(int argc, char** argv) {
 
     if (rxvml_call_procedure_descriptor(
             ctx,
-            "rxsig1|stub.stub_plugin|.string|tokens=.token[*]",
+            "rxsig1|stub.stub_plugin|.string|tokens=.stub..token[*]",
             1,
             call_args,
             &response) != 0) {

@@ -1,0 +1,27 @@
+FORCE = "true";
+BUILD_DIR = "examples/eREXX/.build";
+SOURCE = "examples/eREXX/erexx_compound.rxpp";
+
+RULE compile_rxpp_program
+  ACTION = "COMPILE RXPP PROGRAM"
+END RULE;
+RULE run_rxbin
+  ACTION = "RUN"
+END RULE;
+
+BUILD "${BUILD_DIR}/erexx_compound.rxbin"
+  BUILD_NAME = erexx_compound
+  RULE = compile_rxpp_program
+  INPUT = "${SOURCE}"
+END BUILD;
+
+BUILD "${BUILD_DIR}/run-erexx-compound.stamp"
+  BUILD_NAME = run_erexx_compound
+  RULE = run_rxbin
+  INPUT = "${BUILD_DIR}/erexx_compound.rxbin"
+  DEPENDS_ON_BUILD = erexx_compound
+  WORK_DIR = "${BUILD_DIR}"
+  ARGUMENT = "-a"
+END BUILD;
+
+DEFAULT_BUILD = run_erexx_compound;

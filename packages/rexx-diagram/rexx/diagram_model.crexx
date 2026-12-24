@@ -1,0 +1,1581 @@
+/** Resolve model facts, explicit projections and scoped relationship queries. */
+options levelb
+namespace diagram_model expose load shared_model
+import diagram_v2_syntax
+import diagram_v2_schema
+import data
+import rxjson
+import rxfnsb
+
+/** Load a model or view and index its transitive model dependencies.
+ * @param path Root model or view
+ * @param views Additional view paths available to the views and evidence queries
+ * @return The resolved model, with source diagnostics when resolution fails */
+load: procedure = .shared_model
+  arg path = .string, views = .string[]
+  model = .shared_model()
+  call model.read(path, views)
+  return model
+
+shared_model: class
+  _root = .string
+  _kind = .string
+  _view = .string
+  _views = .string[]
+  _metadata = .string
+  _docs = .diagram_v2_syntax..source_document[]
+  _sources = .string[]
+  _model_names = .string[]
+  _diagnostics = .string[]
+  _file_slots = .data..StringTreeMap
+  _seen = .data..StringTreeMap
+  _active = .data..StringTreeMap
+  _stack = .string[]
+  _type_ids = .data..StringTreeMap
+  _type_origins = .data..StringTreeMap
+  _type_order = .data..StringTreeMap
+  _type_name = .string[]
+  _type_structure = .string[]
+  _type_direction = .string[]
+  _type_prefix = .string[]
+  _type_from = .string[]
+  _type_to = .string[]
+  _type_row = .diagram_v2_syntax..source_declaration[]
+  _ids = .data..StringTreeMap
+  _origins = .data..StringTreeMap
+  _order = .data..StringTreeMap
+  _id = .string[]
+  _prefix = .string[]
+  _type = .int[]
+  _row = .diagram_v2_syntax..source_declaration[]
+  _from = .int[]
+  _to = .int[]
+  _owner = .int[]
+  _owner_edge = .int[]
+  _first_child = .int[]
+  _next_child = .int[]
+  _first_in = .int[]
+  _next_in = .int[]
+  _first_out = .int[]
+  _next_out = .int[]
+  _view_rows = .diagram_v2_syntax..source_declaration[]
+  _inline = .int[]
+  _shown = .int[]
+  _omitted = .int[]
+  _selection = .diagram_v2_syntax..source_declaration[]
+  _mapping = .data..StringTreeMap
+  _intent = .string[]
+  _summaries = .string[]
+  _summary_marks = .data..StringTreeMap
+
+  *: factory
+    _file_slots = .data..StringTreeMap()
+    _seen = .data..StringTreeMap()
+    _active = .data..StringTreeMap()
+    _type_ids = .data..StringTreeMap()
+    _type_origins = .data..StringTreeMap()
+    _type_order = .data..StringTreeMap()
+    _ids = .data..StringTreeMap()
+    _origins = .data..StringTreeMap()
+    _order = .data..StringTreeMap()
+    _mapping = .data..StringTreeMap()
+    _summary_marks = .data..StringTreeMap()
+    _metadata = "{}"
+    return
+
+  read: method
+    arg path = .string, views = .string[]
+    _root = absolute_path(path)
+    _views = views
+    _view = default_view(_root)
+    no_include = .diagram_v2_syntax..source_declaration
+    call read_file(_root, "", 1, no_include)
+    if _docs[0] = 0 then return
+    source = _docs[1]
+    _kind = source.kind()
+    if _kind == "model" then _view = source.name()
+    call resolve_type_endpoints()
+    call resolve_facts()
+    call resolve_containment()
+    if _kind \== "model" then call resolve_view()
+    return
+
+  /** Return the already parsed root for a caller that also renders standalone
+   * notation. Treat it as read-only. Parse errors belong to this document. */
+  root_document: method = .diagram_v2_syntax..source_document
+    return _docs[1]
+
+  /** Load each physical source once and expose each of its qualified names. */
+  read_file: method
+    arg path = .string, prefix = .string, depth = .int, include_row = .diagram_v2_syntax..source_declaration
+    i = .int
+    chain = .string
+    origin = path || " " || prefix
+    if _active.containsKey(path) & _active.get(path) == "yes" then do
+      chain = ""
+      do i = 1 to depth - 1
+        chain = chain || _stack[i] || " -> "
+      end
+      call issue("D10_INCLUDE_CYCLE", include_row, "", "acyclic use chain", ,
+        "Remove the use that closes the cycle", "Include cycle " || chain || path)
+      return
+    end
+    if _seen.containsKey(origin) then return
+    call _seen.put(origin, "yes")
+    slot = index_of(_file_slots.get(path))
+    document = .diagram_v2_syntax..source_document
+    if slot = 0 then do
+      document = diagram_v2_syntax..parse_v2(path)
+      slot = _docs[0] + 1
+      _docs[slot] = document
+      _sources[slot] = jq(path)
+      call _file_slots.put(path, slot as .string)
+      do i = 1 to document.diagnostic_count()
+        diagnostic = document.diagnostic(i)
+        _diagnostics[_diagnostics[0] + 1] = diagnostic.json()
+      end
+      if document.document_type() == "model" then
+        _model_names[_model_names[0] + 1] = '{"id":' || jq(document.name()) || ',"path":' || jq(path) || '}'
+    end
+    else document = _docs[slot]
+    if document.document_type() == "" then do
+      if depth > 1 then do
+        chain = ""
+        do i = 1 to depth - 1
+          chain = chain || _stack[i] || " -> "
+        end
+        call issue("D10_INCLUDE_UNAVAILABLE", include_row, "", "readable model 2 file", ,
+          "Check the path relative to " || _stack[depth - 1], "Cannot load model in include chain " || chain || path)
+      end
+      return
+    end
+    if depth > 1 & document.document_type() \== "model" then do
+      call issue("D10_INCLUDE_KIND", include_row, "", "model 2 file", ,
+        "Use a shared model file", "A use declaration requires a model, found " || document.document_type())
+      return
+    end
+    call _active.put(path, "yes")
+    _stack[depth] = path
+    row = .diagram_v2_syntax..source_declaration
+    do i = 1 to document.count()
+      row = document.row(i)
+      if row.keyword() == "type" then call add_type(row, prefix)
+    end
+    do i = 1 to document.count()
+      row = document.row(i)
+      if row.keyword() \== "use" then iterate
+      alias = row.field("as")
+      child_prefix = prefix
+      if alias \== "" then do
+        if \valid_id(alias) | pos(".", alias) > 0 then do
+          call issue("D10_INVALID_ALIAS", row, "as", "one local qualifier", ,
+            "Choose an alias without dots", "Invalid import qualifier " || alias)
+          iterate
+        end
+        child_prefix = prefix || alias || "."
+      end
+      child_path = relative_path(path, row.id())
+      call read_file(child_path, child_prefix, depth + 1, row)
+    end
+    do i = 1 to document.count()
+      row = document.row(i)
+      keyword = row.keyword()
+      select
+        when listed(keyword, "type use") then nop
+        when listed(keyword, "view show omit expand links summary map pin prefer align gap frame port layout") then do
+          if document.document_type() == "model" then
+            call issue("D10_VIEW_IN_MODEL", row, "keyword", "model fact or use", ,
+              "Move " || keyword || " into a diagram view", "A model cannot own view declarations")
+          else _view_rows[_view_rows[0] + 1] = row
+        end
+        otherwise call add_fact(row, prefix, document.document_type() == "diagram")
+      end
+    end
+    call _active.put(path, "no")
+    return
+
+  add_type: method
+    arg row = .diagram_v2_syntax..source_declaration, prefix = .string
+    local_id = row.id()
+    id = prefix || local_id
+    if \valid_id(local_id) then do
+      call invalid_id(row)
+      return
+    end
+    if diagram_v2_schema..builtin_structure(local_id) \== "" then do
+      call issue("D10_BUILTIN_TYPE", row, "", "new domain type ID", "Choose a new type ID", ,
+        "The built-in type " || local_id || " already defines a structural meaning")
+      return
+    end
+    structure = row.field("meta")
+    if \listed(structure, "node relationship containment") then return
+    directed = row.field("directed")
+    symmetric = row.field("symmetric")
+    if directed \== "" & directed == symmetric then do
+      call issue("D10_TYPE_DIRECTION", row, "symmetric", "one consistent type direction", ,
+        "Keep one of directed or symmetric", "The two direction fields disagree", row_span(row, "directed"))
+    end
+    if structure \== "relationship" & (directed == "false" | symmetric == "true") then do
+      field = "symmetric"
+      if directed == "false" then field = "directed"
+      call issue("D10_TYPE_DIRECTION", row, field, "ordinary relationship for symmetric direction", ,
+        "Remove the direction field or change this type to an ordinary relationship", ,
+        "The " || structure || " structure cannot have symmetric direction")
+    end
+    key = origin_key(row)
+    original = index_of(_type_origins.get(key))
+    existing = index_of(_type_ids.get(id))
+    if existing > 0 & existing \= original then do
+      prior = _type_row[existing]
+      call issue("D10_AMBIGUOUS_TYPE", row, "", "unique type ID", "Qualify one of the imports", ,
+        "Type " || id || " is defined twice", row_span(prior, ""))
+      return
+    end
+    slot = original
+    if slot = 0 then do
+      slot = _type_name[0] + 1
+      _type_name[slot] = id
+      _type_structure[slot] = structure
+      _type_direction[slot] = direction_for(row)
+      _type_prefix[slot] = prefix
+      _type_row[slot] = row
+      call _type_origins.put(key, slot as .string)
+      call _type_order.put(id, slot as .string)
+    end
+    call _type_ids.put(id, slot as .string)
+    return
+
+  /** Resolve accepted endpoint types in the declaration's import scope.
+   * Type identity follows the same canonical IDs as facts and aliases. */
+  resolve_type_endpoints: method
+    type = .int
+    do type = 1 to _type_name[0]
+      _type_from[type] = resolve_type_list(type, "from-types")
+      _type_to[type] = resolve_type_list(type, "to-types")
+    end
+    return
+
+  resolve_type_list: method = .string
+    arg type = .int, field = .string
+    row = _type_row[type]
+    if \row.has(field) then return ""
+    if _type_structure[type] == "node" then do
+      call issue("D10_ENDPOINT_TYPE_CONTEXT", row, field, "relationship or containment type", ,
+        "Declare the endpoint types on the link type", "A node type has no endpoints")
+      return ""
+    end
+    names = row.field(field)
+    if words(names) = 0 then do
+      call issue("D10_EMPTY_ENDPOINT_TYPES", row, field, "at least one node type", ,
+        "Supply a node type or omit the field", "The endpoint type list is empty")
+      return ""
+    end
+    accepted = ""
+    do i = 1 to words(names)
+      name = word(names, i)
+      slot = index_of(_type_ids.get(_type_prefix[type] || name))
+      if slot > 0 then do
+        if _type_structure[slot] == "node" then do
+          accepted = strip(accepted _type_name[slot])
+          iterate
+        end
+      end
+      else if diagram_v2_schema..builtin_structure(name) == "node" then do
+        accepted = strip(accepted name)
+        iterate
+      end
+      call issue("D10_UNKNOWN_ENDPOINT_TYPE", row, field, "built-in or declared node types", ,
+        "Choose a node type in scope of this type declaration", "Unknown or ineligible endpoint type " || name)
+      return ""
+    end
+    return accepted
+
+  add_fact: method
+    arg row = .diagram_v2_syntax..source_declaration, prefix = .string, inline = .int
+    if \valid_id(row.id()) then do
+      call invalid_id(row)
+      return
+    end
+    id = prefix || row.id()
+    key = origin_key(row)
+    original = index_of(_origins.get(key))
+    existing = index_of(_ids.get(id))
+    if existing > 0 & existing \= original then do
+      prior = _row[existing]
+      call issue("D10_AMBIGUOUS_ID", row, "", "unique model ID", "Choose a new ID or qualify one import", ,
+        "Model ID " || id || " is defined twice", row_span(prior, ""))
+      return
+    end
+    slot = original
+    if slot = 0 then do
+      slot = _id[0] + 1
+      _id[slot] = id
+      _row[slot] = row
+      _prefix[slot] = prefix
+      _inline[slot] = inline
+      _type[slot] = 0
+      _from[slot] = 0
+      _to[slot] = 0
+      _owner[slot] = 0
+      _owner_edge[slot] = 0
+      _first_child[slot] = 0
+      _next_child[slot] = 0
+      _first_in[slot] = 0
+      _next_in[slot] = 0
+      _first_out[slot] = 0
+      _next_out[slot] = 0
+      _shown[slot] = 0
+      _omitted[slot] = 0
+      no_selection = .diagram_v2_syntax..source_declaration
+      _selection[slot] = no_selection
+      call _origins.put(key, slot as .string)
+      call _order.put(id, slot as .string)
+    end
+    call _ids.put(id, slot as .string)
+    return
+
+  /** Type and endpoint resolution are independent of source order. */
+  resolve_facts: method
+    row = .diagram_v2_syntax..source_declaration
+    slot = .int
+    do slot = 1 to _id[0]
+      row = _row[slot]
+      _type[slot] = index_of(_type_ids.get(_prefix[slot] || row.keyword()))
+    end
+    do slot = 1 to _id[0]
+      row = _row[slot]
+      keyword = row.keyword()
+      structure = structure_for(slot)
+      if structure == "" then do
+        call issue("D10_UNKNOWN_TYPE", row, "keyword", "built-in or declared domain type", ,
+          "Declare type " || keyword || " with meta= or correct the keyword", "Unknown type " || keyword)
+        iterate
+      end
+      spec = diagram_v2_schema..model_fields(structure)
+      if _inline[slot] then do
+        shape = keyword
+        if _type[slot] > 0 then shape = structure
+        if shape == "containment" then shape = "contains"
+        inline_spec = diagram_v2_schema..source_fields("graph", shape)
+        if inline_spec \== "" then spec = inline_spec
+      end
+      diagnostic = diagram_v2_syntax..validate_declaration(row, spec)
+      if diagnostic.code() \== "" then call report_unique(diagnostic.json())
+      if _inline[slot] = 0 then do i = 1 to row.field_count()
+        field = row.field_name(i)
+        if listed(field, "x y width height weight frame style port from-port to-port pin-x pin-y") then
+          call issue("D10_VIEW_IN_MODEL", row, field, "model fields", ,
+            "Set " || field || " on show " || _id[slot], "A shared model cannot own " || field)
+      end
+      if structure == "node" then iterate
+      if row.has("from") then _from[slot] = endpoint(row, "from", _prefix[slot])
+      if row.has("to") then _to[slot] = endpoint(row, "to", _prefix[slot])
+      sender = _from[slot]
+      receiver = _to[slot]
+      if sender = 0 | receiver = 0 then iterate
+      type = _type[slot]
+      if type > 0 then do
+        from_ok = check_endpoint_type(row, "from", sender, type, _type_from[type])
+        to_ok = check_endpoint_type(row, "to", receiver, type, _type_to[type])
+        if \from_ok | \to_ok then iterate
+      end
+      _next_out[slot] = _first_out[sender]
+      _first_out[sender] = slot
+      _next_in[slot] = _first_in[receiver]
+      _first_in[receiver] = slot
+      if structure \== "containment" then iterate
+      if _owner_edge[receiver] > 0 then do
+        prior = _row[_owner_edge[receiver]]
+        call issue("D10_MULTIPLE_PARENTS", row, "to", "one containment parent", ,
+          "Keep one parent and use an ordinary relationship for additional memberships", ,
+          "Node " || _id[receiver] || " already has parent " || _id[_owner[receiver]], row_span(prior, "to"))
+        iterate
+      end
+      _owner[receiver] = sender
+      _owner_edge[receiver] = slot
+    end
+    return
+
+  resolve_containment: method
+    colors = .int[]
+    node = .int
+    do node = 1 to _id[0]
+      colors[node] = 0
+    end
+    do node = 1 to _id[0]
+      current = node
+      do while current > 0
+        if colors[current] \= 0 then leave
+        colors[current] = node
+        current = _owner[current]
+      end
+      if current > 0 then do
+        if colors[current] = node then do
+          edge = _row[_owner_edge[current]]
+          chain = _id[current]
+          member = _owner[current]
+          do while member \= current
+            chain = chain || " <- " || _id[member]
+            member = _owner[member]
+          end
+          chain = chain || " <- " || _id[current]
+          call issue("D10_CONTAINMENT_CYCLE", edge, "to", "acyclic containment", ,
+            "Replace a containment edge with an ordinary relationship", "Containment cycle " || chain)
+          _owner[current] = 0
+          _owner_edge[current] = 0
+        end
+      end
+    end
+    do child = _id[0] to 1 by -1
+      parent = _owner[child]
+      if parent = 0 then iterate
+      _next_child[child] = _first_child[parent]
+      _first_child[parent] = child
+    end
+    return
+
+  endpoint: method = .int
+    arg row = .diagram_v2_syntax..source_declaration, field = .string, prefix = .string
+    target = row.field(field)
+    node = index_of(_ids.get(prefix || target))
+    if node > 0 then do
+      structure = structure_for(node)
+      if structure == "node" then return node
+      if structure == "" then return 0
+    end
+    call issue("D10_UNKNOWN_ENDPOINT", row, field, "declared node ID", "Declare or correct node " || target, ,
+      "Endpoint " || target || " does not identify a node")
+    return 0
+
+  check_endpoint_type: method = .int
+    arg row = .diagram_v2_syntax..source_declaration, field = .string, node = .int, ,
+      type = .int, accepted = .string
+    if accepted == "" then return 1
+    actual = type_for(node)
+    if listed(actual, accepted) then return 1
+    related = row_span(_type_row[type], field || "-types")
+    call issue("D10_ENDPOINT_TYPE", row, field, accepted, ,
+      "Use a node of an accepted type for " || field, ,
+      row.keyword() || " " || field || " endpoint " || _id[node] || " has type " || actual, related)
+    return 0
+
+  structure_for: method = .string
+    arg slot = .int
+    type = _type[slot]
+    if type > 0 then return _type_structure[type]
+    row = _row[slot]
+    return diagram_v2_schema..builtin_structure(row.keyword())
+
+  type_for: method = .string
+    arg slot = .int
+    type = _type[slot]
+    if type > 0 then return _type_name[type]
+    row = _row[slot]
+    return row.keyword()
+
+  edge_direction: method = .string
+    arg slot = .int
+    type = _type[slot]
+    if type > 0 then return _type_direction[type]
+    row = _row[slot]
+    return direction_for(row)
+
+  invalid_id: method
+    arg row = .diagram_v2_syntax..source_declaration
+    call issue("D10_INVALID_ID", row, "", "letters, digits, underscore or hyphen", ,
+      "Choose a stable ID without whitespace", "Invalid model ID " || row.id())
+    return
+
+  issue: method
+    arg code = .string, row = .diagram_v2_syntax..source_declaration, field = .string, ,
+      expected = .string, repair = .string, message = .string, related = ""
+    column = row.id_column()
+    end_column = row.id_end()
+    token = row.id()
+    if field == "keyword" then do
+      column = row.column()
+      token = row.keyword()
+      end_column = column + length(token)
+    end
+    else if field \== "" then do
+      column = row.field_column(field)
+      end_column = row.field_end(field)
+      token = row.field(field)
+    end
+    if column < 1 then column = row.column()
+    if end_column <= column then end_column = column + 1
+    diagnostic = .diagram_v2_syntax..source_diagnostic(code, row.path(), row.line(), column, end_column, token, expected, repair, message)
+    payload = diagnostic.json()
+    if related \== "" then payload = left(payload, length(payload) - 1) || ',"related":[' || related || ']}'
+    call report_unique(payload)
+    return
+
+  report_unique: method
+    arg payload = .string
+    do i = 1 to _diagnostics[0]
+      if _diagnostics[i] == payload then return
+    end
+    _diagnostics[_diagnostics[0] + 1] = payload
+    return
+
+  resolve_view: method
+    row = .diagram_v2_syntax..source_declaration
+    view_row = .diagram_v2_syntax..source_declaration
+    prior = .diagram_v2_syntax..source_declaration
+    slot = .int
+    i = .int
+    n = .int
+    structure = .string
+    links_rows = .int[]
+    summary_rows = .int[]
+    intent_ids = .data..StringTreeMap()
+    do slot = 1 to _id[0]
+      _shown[slot] = _inline[slot]
+      if _inline[slot] then _selection[slot] = _row[slot]
+    end
+    do i = 1 to _view_rows[0]
+      row = _view_rows[i]
+      keyword = row.keyword()
+      select
+        when keyword == "view" then do
+          if initialized(view_row) then
+            call issue("D10_DUPLICATE_VIEW", row, "", "one view declaration", ,
+              "Merge the view metadata", "View is already declared", row_span(view_row, ""))
+          else do
+            view_row = row
+            if row.id() \== "" then _view = row.id()
+            _metadata = row_fields(row, "", 0)
+          end
+        end
+        when keyword == "map" then do
+          slot = index_of(_type_ids.get(row.id()))
+          structure = diagram_v2_schema..builtin_structure(row.id())
+          if slot > 0 then structure = _type_structure[slot]
+          if structure == "" then do
+            call issue("D10_UNKNOWN_TYPE", row, "", "declared type", "Declare type " || row.id(), ,
+              "Cannot map unknown type " || row.id())
+            iterate
+          end
+          mapping = row.field("as")
+          id = row.id()
+          if slot > 0 then id = _type_name[slot]
+          if _mapping.containsKey(id) then do
+            call issue("D10_DUPLICATE_MAPPING", row, "", "one mapping per type", ,
+              "Keep one map for " || id, "Type " || id || " already has a view mapping")
+            iterate
+          end
+          target_structure = diagram_v2_schema..builtin_structure(mapping)
+          if target_structure \== structure then do
+            call issue("D10_INVALID_MAPPING", row, "as", structure || " mapping", ,
+              "Choose a built-in " || structure || " type", "Mapping " || mapping || " has the wrong structural meaning")
+            call _mapping.put(id, "")
+            iterate
+          end
+          if _kind \== "graph" & \diagram_v2_schema..notation_accepts(_kind, mapping) then do
+            call issue("D10_INVALID_MAPPING", row, "as", structure || " type permitted by " || _kind, ,
+              "Choose a mapping used by " || _kind, "Mapping " || mapping || " is unavailable in " || _kind)
+            call _mapping.put(id, "")
+            iterate
+          end
+          call _mapping.put(id, mapping)
+        end
+        when keyword == "show" | keyword == "omit" | keyword == "expand" then do
+          slot = index_of(_ids.get(row.id()))
+          if slot = 0 then do
+            call issue("D10_UNKNOWN_SELECTION", row, "", "declared model ID", ,
+              "Declare or import " || row.id(), "Unknown selection " || row.id())
+            iterate
+          end
+          if keyword == "show" then do
+            if _shown[slot] = 2 then do
+              prior = _selection[slot]
+              call issue("D10_DUPLICATE_SHOW", row, "", "one show per model ID", ,
+                "Merge the overrides into one show", "Item " || _id[slot] || " is shown twice", row_span(prior, ""))
+            end
+            else do
+              _shown[slot] = 2
+              _selection[slot] = row
+            end
+          end
+          else if keyword == "omit" then _omitted[slot] = i
+          else do
+            if structure_for(slot) \== "node" then do
+              call issue("D10_EXPAND_RELATIONSHIP", row, "", "node ID", ,
+                "Expand the enclosing node", "Only a node can have descendants")
+              iterate
+            end
+            depth = row.field("depth")
+            if depth == "" then depth = "descendants"
+            if \valid_depth(depth) then do
+              call issue("D10_INVALID_DEPTH", row, "depth", "children or descendants", ,
+                "Set depth=children or depth=descendants", "Unknown expansion depth " || depth)
+              iterate
+            end
+            expanded = branch(slot, depth)
+            do n = 1 to expanded[0]
+              member = expanded[n]
+              if _shown[member] = 0 then _shown[member] = 1
+            end
+          end
+        end
+        when keyword == "links" then links_rows[links_rows[0] + 1] = i
+        when keyword == "summary" then summary_rows[summary_rows[0] + 1] = i
+        when listed(keyword, "pin prefer port") then _intent[_intent[0] + 1] = layout_row_json(row)
+        otherwise do
+          /* Named constraints, frames and layout settings have distinct IDs. */
+          intent_id = keyword || " " || row.id()
+          if intent_ids.containsKey(intent_id) then do
+            previous = index_of(intent_ids.get(intent_id))
+            prior = _view_rows[previous]
+            call issue("D10_DUPLICATE_INTENT", row, "", "unique " || keyword || " ID", ,
+              "Keep one declaration or use a different ID", "Duplicate view declaration " || row.id(), row_span(prior, ""))
+          end
+          else do
+            call intent_ids.put(intent_id, i as .string)
+            _intent[_intent[0] + 1] = layout_row_json(row)
+          end
+        end
+      end
+    end
+    do slot = 1 to _id[0]
+      if _shown[slot] = 2 & _omitted[slot] > 0 then do
+        row = _selection[slot]
+        prior = _view_rows[_omitted[slot]]
+        call issue("D10_CONFLICTING_SELECTION", row, "", "one explicit selection", ,
+          "Choose either show or omit " || row.id(), "Item " || _id[slot] || " is both shown and omitted", row_span(prior, ""))
+      end
+    end
+
+    visible_nodes = selected_nodes()
+    if links_rows[0] > 0 then do
+      incident = incident_edges(visible_nodes)
+      do i = 1 to links_rows[0]
+        row = _view_rows[links_rows[i]]
+        wanted = resolve_type_name(row, "type")
+        if row.has("type") & wanted == "" then iterate
+        do n = 1 to incident[0]
+          edge = incident[n]
+          if \visible(_from[edge]) | \visible(_to[edge]) then iterate
+          if wanted \== "" & wanted \== type_for(edge) then iterate
+          if _shown[edge] = 0 then _shown[edge] = 1
+        end
+      end
+    end
+
+    do slot = 1 to _id[0]
+      if \visible(slot) then iterate
+      structure = structure_for(slot)
+      if structure == "" then iterate
+      row = _selection[slot]
+      if \initialized(row) then row = _row[slot]
+      call check_mapping(type_for(slot), row)
+      if structure == "node" then iterate
+      if _from[slot] > 0 then call require_visible_endpoint(row, _from[slot])
+      if _to[slot] > 0 & _to[slot] \= _from[slot] then call require_visible_endpoint(row, _to[slot])
+    end
+    if summary_rows[0] > 0 then call resolve_summaries(summary_rows, visible_nodes)
+    return
+
+  layout_row_json: method = .string
+    arg row = .diagram_v2_syntax..source_declaration
+    keyword = row.keyword()
+    id = row.id()
+    if listed(keyword, "pin prefer") | (keyword == "port" & \row.has("node")) then id = canonical_id(id)
+    fields = "{"
+    do i = 1 to row.field_count()
+      name = row.field_name(i)
+      value = row.field(name)
+      if (listed(keyword, "gap align") & listed(name, "from to")) | ,
+         (keyword == "port" & name == "node") then value = canonical_id(value)
+      if i > 1 then fields = fields || ","
+      fields = fields || jq(name) || ":" || jq(value)
+    end
+    return '{"keyword":' || jq(keyword) || ',"id":' || jq(id) || ',"fields":' || fields || '}' || ,
+      ',"field_sources":' || row_fields(row, "", 1) || ',"source":' || row_span(row, "") || '}'
+
+  canonical_id: method = .string
+    arg id = .string
+    slot = index_of(_ids.get(id))
+    if slot > 0 then return _id[slot]
+    return id
+
+  resolve_type_name: method = .string
+    arg row = .diagram_v2_syntax..source_declaration, field = .string
+    id = row.field(field)
+    if id == "" then return ""
+    slot = index_of(_type_ids.get(id))
+    structure = diagram_v2_schema..builtin_structure(id)
+    if slot > 0 then structure = _type_structure[slot]
+    if structure == "relationship" then do
+      if slot > 0 then return _type_name[slot]
+      return id
+    end
+    call issue("D10_SUMMARY_TYPE", row, field, "ordinary relationship type", ,
+      "Choose a built-in or declared relationship type", "Unknown or ineligible relationship type " || id)
+    return ""
+
+  check_mapping: method
+    arg type = .string, row = .diagram_v2_syntax..source_declaration
+    if _kind == "graph" | diagram_v2_schema..booking_view(_kind) then return
+    if _mapping.containsKey(type) then return
+    if diagram_v2_schema..notation_accepts(_kind, type) then return
+    call issue("D10_NOTATION_MAPPING", row, "", "type mapped for " || _kind, ,
+      "Add a map " || type || " as= entry using a type permitted by " || _kind, ,
+      "The " || _kind || " view cannot render " || type)
+    call _mapping.put(type, "")
+    return
+
+  require_visible_endpoint: method
+    arg row = .diagram_v2_syntax..source_declaration, node = .int
+    if visible(node) then return
+    id = _id[node]
+    call issue("D10_HIDDEN_ENDPOINT", row, "", "both endpoints shown", ,
+      "Add show " || id || " or use an explicit summary", "Visible relationship requires endpoint " || id)
+    return
+
+  visible: method = .int
+    arg slot = .int
+    if slot < 1 then return 0
+    return _shown[slot] > 0 & _omitted[slot] = 0
+
+  selected_nodes: method = .int[]
+    result = .int[]
+    do slot = 1 to _id[0]
+      if visible(slot) & structure_for(slot) == "node" then result[result[0] + 1] = slot
+    end
+    return result
+
+  resolve_summaries: method
+    arg summary_rows = .int[], visible_nodes = .int[]
+    scope = covered_nodes(visible_nodes)
+    edges = incident_edges(scope)
+    assigned = assign_visible(scope)
+    inventory = group_relationships(edges, assigned, 0, scope[0])
+    index = .data..StringTreeMap()
+    row = .diagram_v2_syntax..source_declaration
+    prior = .diagram_v2_syntax..source_declaration
+    do i = 1 to summary_rows[0]
+      row = _view_rows[summary_rows[i]]
+      id = row.id()
+      prior_slot = index_of(_ids.get(id))
+      prior_summary = index_of(index.get(id))
+      if prior_slot > 0 | prior_summary > 0 then do
+        if prior_slot > 0 then prior = _row[prior_slot]
+        else prior = _view_rows[prior_summary]
+        call issue("D10_DUPLICATE_SUMMARY", row, "", "unique summary ID", ,
+          "Choose a fresh summary ID", "Summary ID " || id || " is already defined", row_span(prior, ""))
+        iterate
+      end
+      if \valid_id(id) then do
+        call invalid_id(row)
+        iterate
+      end
+      call index.put(id, summary_rows[i] as .string)
+      sender = summary_endpoint(row, "from")
+      receiver = summary_endpoint(row, "to")
+      wanted = resolve_type_name(row, "type")
+      if sender = 0 | receiver = 0 | wanted == "" then iterate
+      call check_mapping(wanted, row)
+      if sender = receiver then do
+        call issue("D10_INTERNAL_SUMMARY", row, "to", "a different visible node", ,
+          "Use the internal-link query for one node", "A drawn summary must cross between two nodes")
+        iterate
+      end
+      slot = index_of(_type_ids.get(wanted))
+      direction = "directed"
+      if slot > 0 then direction = _type_direction[slot]
+      group = inventory.matching_group(_id[sender], _id[receiver], wanted, direction)
+      if group = 0 then do
+        call issue("D10_SUMMARY_NO_EVIDENCE", row, "", "one or more matching model relationships", ,
+          "Check the direction, relationship type and shown endpoints", "Summary " || id || " has no matching relationship")
+        iterate
+      end
+      _summaries[_summaries[0] + 1] = '{"id":' || jq(id) || ',"type":' || jq(wanted) || ,
+        ',"meta":"relationship","derived":true,"direction":' || jq(direction) || ,
+        ',"from":' || jq(_id[sender]) || ',"to":' || jq(_id[receiver]) || ,
+        ',"label":' || jq(row.field("label")) || ',"desc":' || jq(row.field("desc")) || ,
+        ',"detail":' || jq(row.field("detail")) || ',"fields":' || row_fields(row, "", 0) || ,
+        ',"field_sources":' || row_fields(row, "", 1) || ',"source":' || row_span(row, "") || inventory.evidence(group) || '}'
+      mark = view_mark(id, "summary", row.field("label"), row_span(row, ""), sender, receiver)
+      members = inventory.member_slots(group)
+      do j = 1 to members[0]
+        key = members[j] as .string
+        marks = _summary_marks.get(key)
+        if marks \== "" then marks = marks || ","
+        call _summary_marks.put(key, marks || mark)
+      end
+    end
+    return
+
+  summary_endpoint: method = .int
+    arg row = .diagram_v2_syntax..source_declaration, field = .string
+    slot = endpoint(row, field, "")
+    if slot = 0 then return 0
+    if visible(slot) then return slot
+    call issue("D10_HIDDEN_ENDPOINT", row, field, "visible summary endpoint", ,
+      "Add show " || _id[slot], "Summary requires visible node " || _id[slot])
+    return 0
+
+  /** Branches and incidents are enumerated through adjacency, not model scans. */
+  branch: method = .int[]
+    arg root = .int, depth = .string
+    result = .int[]
+    result[1] = root
+    do i = 1 while i <= result[0]
+      parent = result[i]
+      child = _first_child[parent]
+      do while child > 0
+        result[result[0] + 1] = child
+        child = _next_child[child]
+      end
+      if depth == "children" then leave
+    end
+    return result
+
+  covered_nodes: method = .int[]
+    arg selected = .int[]
+    seen = .data..StringTreeMap()
+    covered = .int[]
+    i = .int
+    do i = 1 to selected[0]
+      slot = selected[i]
+      if seen.containsKey(_id[slot]) then iterate
+      call seen.put(_id[slot], "yes")
+      covered[covered[0] + 1] = slot
+    end
+    do i = 1 while i <= covered[0]
+      child = _first_child[covered[i]]
+      do while child > 0
+        if \seen.containsKey(_id[child]) then do
+          call seen.put(_id[child], "yes")
+          covered[covered[0] + 1] = child
+        end
+        child = _next_child[child]
+      end
+    end
+    return covered
+
+  incident_edges: method = .int[]
+    arg nodes = .int[]
+    found = .data..StringTreeMap()
+    do i = 1 to nodes[0]
+      node = nodes[i]
+      edge = _first_out[node]
+      do while edge > 0
+        if structure_for(edge) == "relationship" then call found.put(_id[edge], edge as .string)
+        edge = _next_out[edge]
+      end
+      edge = _first_in[node]
+      do while edge > 0
+        if structure_for(edge) == "relationship" then call found.put(_id[edge], edge as .string)
+        edge = _next_in[edge]
+      end
+    end
+    return indexes(found)
+
+  nearest_visible: method = .int
+    arg slot = .int
+    do while slot > 0
+      if visible(slot) then return slot
+      slot = _owner[slot]
+    end
+    return 0
+
+  assign_visible: method = .data..StringTreeMap
+    arg scope = .int[]
+    assigned = .data..StringTreeMap()
+    do i = 1 to scope[0]
+      slot = scope[i]
+      node = nearest_visible(slot)
+      call assigned.put(_id[slot], node as .string)
+    end
+    return assigned
+
+  member_json: method = .string
+    arg edge = .int, a = .int, b = .int
+    row = _row[edge]
+    origin = "detail"
+    if _from[edge] = a & _to[edge] = b then origin = "direct"
+    return '{"id":' || jq(_id[edge]) || ',"type":' || jq(type_for(edge)) || ,
+      ',"direction":' || jq(edge_direction(edge)) || ',"origin":' || jq(origin) || ,
+      ',"from":' || jq(_id[_from[edge]]) || ',"to":' || jq(_id[_to[edge]]) || ,
+      ',"from_role":' || jq(row.field("from-role")) || ',"to_role":' || jq(row.field("to-role")) || ,
+      ',"label":' || jq(row.field("label")) || ',"desc":' || jq(row.field("desc")) || ,
+      ',"criticality":' || jq(row.field("criticality")) || ',"source":' || row_span(row, "") || '}'
+
+  /** Complete domain facts without the local view's presentation values. */
+  facts: method = .string
+    return diagram_json(0)
+
+  /** Explicitly selected facts and authored layout intent for this view. */
+  projection: method = .string
+    return diagram_json(1)
+
+  diagram_json: method = .string
+    arg selected = .int
+    nodes = .string[]
+    relationships = .string[]
+    types = .string[]
+    i = .int
+    if _diagnostics[0] = 0 then do
+      ordered = indexes(_order)
+      do i = 1 to ordered[0]
+        slot = ordered[i]
+        if selected & \visible(slot) then iterate
+        fact = fact_json(slot, selected)
+        if structure_for(slot) == "node" then nodes[nodes[0] + 1] = fact
+        else relationships[relationships[0] + 1] = fact
+      end
+      if selected then do i = 1 to _summaries[0]
+        relationships[relationships[0] + 1] = _summaries[i]
+      end
+      ordered_types = indexes(_type_order)
+      do i = 1 to ordered_types[0]
+        type = ordered_types[i]
+        row = _type_row[type]
+        item = '{"id":' || jq(_type_name[type]) || ',"meta":' || jq(_type_structure[type]) || ,
+          ',"direction":' || jq(_type_direction[type]) || ',"desc":' || jq(row.field("desc")) || ,
+          ',"detail":' || jq(row.field("detail")) || ',"source":' || row_span(row, "")
+        if _type_from[type] \== "" then item = item || ',"from_types":' || type_list_json(_type_from[type])
+        if _type_to[type] \== "" then item = item || ',"to_types":' || type_list_json(_type_to[type])
+        types[types[0] + 1] = item || "}"
+      end
+    end
+    intent = "[]"
+    if selected then intent = jarray(_intent)
+    return envelope() || ',"types":' || jarray(types) || ',"nodes":' || jarray(nodes) || ,
+      ',"relationships":' || jarray(relationships) || ',"intent":' || intent || '}'
+
+  fact_json: method = .string
+    arg slot = .int, selected = .int
+    row = _row[slot]
+    id = _id[slot]
+    type = type_for(slot)
+    structure = structure_for(slot)
+    shape = type
+    description = row.field("desc")
+    detail = row.field("detail")
+    fields = "{}"
+    spans = "{}"
+    selection_source = "null"
+    selection = .diagram_v2_syntax..source_declaration
+    if selected then do
+      mapped = _mapping.get(type)
+      if mapped \== "" then shape = mapped
+      presentation = .diagram_v2_syntax..source_declaration
+      if _inline[slot] then presentation = row
+      selection = _selection[slot]
+      if initialized(selection) then do
+        selection_source = row_span(selection, "")
+        if selection.has("desc") then description = selection.field("desc")
+        if selection.has("detail") then detail = selection.field("detail")
+      end
+      fields = presentation_fields(presentation, selection, 0)
+      spans = presentation_fields(presentation, selection, 1)
+    end
+    label = projected_label(row, selection, structure)
+    payload = '{"id":' || jq(id) || ',"type":' || jq(type) || ',"meta":' || jq(structure) || ,
+      ',"shape":' || jq(shape) || ',"label":' || jq(label) || ',"desc":' || jq(description) || ,
+      ',"detail":' || jq(detail) || ',"fields":' || fields || ',"field_sources":' || spans || ,
+      ',"source":' || row_span(row, "") || ',"selection_source":' || selection_source
+    if structure == "node" then return payload || '}'
+    return payload || ',"from":' || jq(_id[_from[slot]]) || ',"to":' || jq(_id[_to[slot]]) || ,
+      ',"from_role":' || jq(row.field("from-role")) || ',"to_role":' || jq(row.field("to-role")) || ,
+      ',"criticality":' || jq(row.field("criticality")) || ',"direction":' || jq(edge_direction(slot)) || ,
+      ',"derived":false,"members":[' || jq(id) || ']}'
+
+  envelope: method = .string
+    paths = jarray(_sources)
+    return '{"kind":' || jq(_kind) || ',"view":' || jq(_view) || ',"source":' || jq(_root) || ,
+      ',"metadata":' || _metadata || ',"models":' || jarray(_model_names) || ',"sources":' || paths || ,
+      ',"dependencies":' || paths || ',"diagnostics":' || jarray(_diagnostics)
+
+  /** Query one resolved model. Direction uses the authored endpoint order for
+   * directed facts and reports both neighbours for a symmetric fact. */
+  query: method = .string
+    arg operation = .string, id = .string, other = .string, depth = .string
+    i = .int
+    if _diagnostics[0] > 0 then return envelope() || '}'
+    if operation == "analysis" then return analysis_json()
+    if \listed(operation, "parent children ancestors descendants incoming outgoing views between") then
+      return query_error("D10_QUERY_OPERATION", operation, "parent children ancestors descendants incoming outgoing views between analysis")
+    slot = index_of(_ids.get(id))
+    if slot = 0 then return query_error("D10_QUERY_ID", id, "declared model ID")
+    if operation == "views" then return query_views(slot)
+    if structure_for(slot) \== "node" then return query_error("D10_QUERY_NODE", id, "node ID")
+    if operation == "incoming" | operation == "outgoing" then return query_neighbors(operation, slot)
+    if operation == "between" then do
+      target = index_of(_ids.get(other))
+      if target = 0 then return query_error("D10_QUERY_ID", other, "declared model ID")
+      if structure_for(target) \== "node" then return query_error("D10_QUERY_NODE", other, "node ID")
+      if target = slot then return query_error("D10_QUERY_BRANCH", other, "two different branch IDs")
+      if \valid_depth(depth) then return query_error("D10_QUERY_DEPTH", depth, "children or descendants")
+      return query_between(slot, target, depth)
+    end
+    result = .int[]
+    select
+      when operation == "parent" then do
+        if _owner[slot] > 0 then result[1] = _owner[slot]
+      end
+      when operation == "ancestors" then do
+        next_parent = _owner[slot]
+        do while next_parent > 0
+          result[result[0] + 1] = next_parent
+          next_parent = _owner[next_parent]
+        end
+      end
+      otherwise do
+        found = branch(slot, operation)
+        do i = 2 to found[0]
+          result[i - 1] = found[i]
+        end
+      end
+    end
+    ids = .string[]
+    items = .string[]
+    do i = 1 to result[0]
+      child = result[i]
+      ids[i] = jq(_id[child])
+      items[i] = fact_json(child, 0)
+    end
+    extra = ""
+    if operation == "parent" then do
+      parent = "null"
+      if ids[0] > 0 then parent = ids[1]
+      extra = ',"parent":' || parent
+    end
+    return query_head(operation, slot) || extra || ',"ids":' || jarray(ids) || ',"nodes":' || jarray(items) || '}'
+
+  query_head: method = .string
+    arg operation = .string, slot = .int
+    return envelope() || ',"query":' || jq(operation) || ',"id":' || jq(_id[slot])
+
+  query_error: method = .string
+    arg code = .string, token = .string, expected = .string
+    diagnostic = .diagram_v2_syntax..source_diagnostic(code, _root, 1, 1, 1, token, expected, ,
+      "Choose " || expected, "Cannot query " || token)
+    return '{"diagnostics":[' || diagnostic.json() || ']}'
+
+  query_neighbors: method = .string
+    arg operation = .string, slot = .int
+    edges = .data..StringTreeMap()
+    i = .int
+    edge = _first_in[slot]
+    do while edge > 0
+      if operation == "incoming" | edge_direction(edge) == "symmetric" then
+        call edges.put(_id[edge], edge as .string)
+      edge = _next_in[edge]
+    end
+    edge = _first_out[slot]
+    do while edge > 0
+      if operation == "outgoing" | edge_direction(edge) == "symmetric" then
+        call edges.put(_id[edge], edge as .string)
+      edge = _next_out[edge]
+    end
+    ordered = indexes(edges)
+    relationships = .string[]
+    neighbor_ids = .data..StringTreeMap()
+    do i = 1 to ordered[0]
+      edge = ordered[i]
+      node = _from[edge]
+      if node = slot then node = _to[edge]
+      call neighbor_ids.put(_id[node], node as .string)
+      relationships[i] = member_json(edge, _from[edge], _to[edge])
+    end
+    neighbors = .string[]
+    keys = neighbor_ids.keyArray()
+    do i = 1 to keys[0]
+      neighbors[i] = jq(keys[i])
+    end
+    return query_head(operation, slot) || ',"neighbors":' || jarray(neighbors) || ,
+      ',"relationships":' || jarray(relationships) || '}'
+
+  query_views: method = .string
+    arg slot = .int
+    result = .string[]
+    if visible(slot) then result[1] = view_reference(slot)
+    row = _row[slot]
+    key = origin_key(row)
+    checked = .data..StringTreeMap()
+    no_views = .string[]
+    call checked.put(_root, "yes")
+    do i = 1 to _views[0]
+      path = absolute_path(_views[i])
+      if checked.containsKey(path) then iterate
+      call checked.put(path, "yes")
+      candidate = load(path, no_views)
+      failed = candidate.diagnostics()
+      if failed \== "[]" then return '{"diagnostics":' || failed || '}'
+      found = candidate.find_in_view(key)
+      if found \== "" then result[result[0] + 1] = found
+    end
+    return query_head("views", slot) || ',"views":' || jarray(result) || '}'
+
+  diagnostics: method = .string
+    return jarray(_diagnostics)
+
+  find_in_view: method = .string
+    arg key = .string
+    slot = index_of(_origins.get(key))
+    if \visible(slot) then return ""
+    return view_reference(slot)
+
+  view_reference: method = .string
+    arg slot = .int
+    return '{"id":' || jq(_view) || ',"path":' || jq(_root) || ',"item":' || jq(_id[slot]) || '}'
+
+  /** Compare the requested declarations across the root graph and supplied views.
+   * @param ids Fact IDs or aliases in the root model or view
+   * @return JSON with the origin of each fact and its marks and status per view */
+  view_evidence: method = .string
+    arg ids = .string[]
+    failed = evidence_diagnostics(1)
+    if failed \== "[]" then return '{"diagnostics":' || failed || '}'
+    if ids[0] = 0 then return query_error("D10_VIEW_EVIDENCE_IDS", "view-evidence", "one or more declared model IDs")
+    if _kind == "model" & _views[0] = 0 then
+      return query_error("D10_VIEW_EVIDENCE_VIEWS", "view-evidence", "at least one candidate graph view file")
+
+    targets = .string[]
+    keys = .string[]
+    i = .int
+    do i = 1 to ids[0]
+      requested = ids[i]
+      slot = index_of(_ids.get(requested))
+      if slot = 0 then return query_error("D10_QUERY_ID", requested, "declared model ID")
+      row = _row[slot]
+      keys[i] = origin_key(row)
+      targets[i] = '{"id":' || jq(requested) || ',"type":' || jq(type_for(slot)) || ',"source":' || row_span(row, "") || '}'
+    end
+
+    result = .string[]
+    checked = .data..StringTreeMap()
+    no_views = .string[]
+    if _kind == "graph" then do
+      result[1] = evidence_view(ids, keys)
+      call checked.put(_root, "yes")
+    end
+    do i = 1 to _views[0]
+      path = absolute_path(_views[i])
+      if checked.containsKey(path) then iterate
+      call checked.put(path, "yes")
+      candidate = load(path, no_views)
+      failed = candidate.evidence_diagnostics(0)
+      if failed \== "[]" then return '{"diagnostics":' || failed || '}'
+      result[result[0] + 1] = candidate.evidence_view(ids, keys)
+    end
+    return envelope() || ',"targets":' || jarray(targets) || ',"views":' || jarray(result) || '}'
+
+  evidence_diagnostics: method = .string
+    arg allow_model = .int
+    if _docs[0] = 0 then return diagnostics()
+    source = _docs[1]
+    if source.diagnostic_count() > 0 then return diagnostics()
+    if source.route() == "model" & (_kind == "graph" | (_kind == "model" & allow_model)) then return diagnostics()
+    expected = "a shared diagram 2 graph view"
+    if allow_model then expected = "a model 2 file or a shared diagram 2 graph view"
+    diagnostic = .diagram_v2_syntax..source_diagnostic("D10_VIEW_EVIDENCE_KIND", _root, source.header_line(), 1, 1, ,
+      _kind, expected, "Supply " || expected, "View evidence requires " || expected)
+    return '[' || diagnostic.json() || ']'
+
+  evidence_view: method = .string
+    arg ids = .string[], keys = .string[]
+    items = .string[]
+    do i = 1 to ids[0]
+      slot = index_of(_origins.get(keys[i]))
+      status = "absent"
+      marks = _summary_marks.get(slot as .string)
+      if marks \== "" then status = "summarized"
+      if visible(slot) then do
+        status = "visible"
+        row = _row[slot]
+        selection = _selection[slot]
+        structure = structure_for(slot)
+        label = projected_label(row, selection, structure)
+        if \initialized(selection) then selection = row
+        kind = "relationship"
+        if structure == "node" then kind = "node"
+        mark = view_mark(_id[slot], kind, label, row_span(selection, ""), _from[slot], _to[slot])
+        if marks \== "" then mark = mark || "," || marks
+        marks = mark
+      end
+      items[i] = '{"id":' || jq(ids[i]) || ',"status":' || jq(status) || ',"marks":[' || marks || ']}'
+    end
+    return '{"id":' || jq(_view) || ',"path":' || jq(_root) || ',"metadata":' || _metadata || ',"items":' || jarray(items) || '}'
+
+  view_mark: method = .string
+    arg id = .string, kind = .string, label = .string, source = .string, sender = .int, receiver = .int
+    mark = '{"id":' || jq(id) || ',"kind":' || jq(kind) || ',"label":' || jq(label) || ',"source":' || source
+    if kind \== "node" then mark = mark || ',"from":' || jq(_id[sender]) || ',"to":' || jq(_id[receiver])
+    return mark || '}'
+
+  query_between: method = .string
+    arg first = .int, second = .int, depth = .string
+    i = .int
+    node = .int
+    first_nodes = branch(first, depth)
+    second_nodes = branch(second, depth)
+    assigned = .data..StringTreeMap()
+    scope = .int[]
+    do i = 1 to first_nodes[0]
+      node = first_nodes[i]
+      call assigned.put(_id[node], first as .string)
+      scope[scope[0] + 1] = node
+    end
+    /* For overlapping branches the nearest branch root owns the overlap. */
+    second_inside_first = 1
+    current = _owner[first]
+    do while current > 0
+      if current = second then do
+        second_inside_first = 0
+        leave
+      end
+      current = _owner[current]
+    end
+    do i = 1 to second_nodes[0]
+      node = second_nodes[i]
+      if assigned.containsKey(_id[node]) then do
+        if second_inside_first then call assigned.put(_id[node], second as .string)
+      end
+      else do
+        call assigned.put(_id[node], second as .string)
+        scope[scope[0] + 1] = node
+      end
+    end
+    edges = incident_edges(scope)
+    report = group_relationships(edges, assigned, first, scope[0])
+    return query_head("between", first) || ',"other":' || jq(_id[second]) || ',"depth":' || jq(depth) || ,
+      report.json() || '}'
+
+  analysis_json: method = .string
+    i = .int
+    shown = selected_nodes()
+    scope = covered_nodes(shown)
+    assigned = assign_visible(scope)
+    hidden = .data..StringTreeMap()
+    mixed = .data..StringTreeMap()
+    do i = 1 to scope[0]
+      slot = scope[i]
+      visible_node = index_of(assigned.get(_id[slot]))
+      if visible_node \= slot then call hidden.put(_id[visible_node], visible_node as .string)
+      else do
+        parent = _owner[slot]
+        if parent > 0 then do
+          parent = nearest_visible(parent)
+          if parent > 0 then call mixed.put(_id[parent], parent as .string)
+        end
+      end
+    end
+    collapsed_branches = .string[]
+    mixed_branches = .string[]
+    ids = hidden.keyArray()
+    do i = 1 to ids[0]
+      if mixed.containsKey(ids[i]) then mixed_branches[mixed_branches[0] + 1] = jq(ids[i])
+      else collapsed_branches[collapsed_branches[0] + 1] = jq(ids[i])
+    end
+    edges = incident_edges(scope)
+    report = group_relationships(edges, assigned, 0, scope[0])
+    return envelope() || ',"query":"analysis","collapsed":' || jarray(collapsed_branches) || ,
+      ',"mixed":' || jarray(mixed_branches) || report.json() || '}'
+
+  group_relationships: method = .relationship_groups
+    arg edges = .int[], assigned = .data..StringTreeMap, first = .int, node_count = .int
+    groups = .relationship_groups(node_count, edges[0])
+    do i = 1 to edges[0]
+      edge = edges[i]
+      a = index_of(assigned.get(_id[_from[edge]]))
+      b = index_of(assigned.get(_id[_to[edge]]))
+      member = member_json(edge, a, b)
+      if a = 0 | b = 0 then call groups.add_outside(member)
+      else if a = b then call groups.add_internal(member)
+      else do
+        if _from[edge] = a & _to[edge] = b then call groups.add_direct(member)
+        direction = edge_direction(edge)
+        from_id = _id[a]
+        to_id = _id[b]
+        if direction == "symmetric" then do
+          if from_id > to_id then do
+            from_id = _id[b]
+            to_id = _id[a]
+          end
+        end
+        else if first > 0 then do
+          direction = "forward"
+          if a \= first then direction = "reverse"
+        end
+        call groups.add(from_id, to_id, type_for(edge), direction, jq(_id[edge]), member, edge)
+      end
+    end
+    return groups
+
+relationship_groups: class
+  _index = .data..StringTreeMap
+  _from = .string[]
+  _to = .string[]
+  _type = .string[]
+  _direction = .string[]
+  _count = .int[]
+  _ids = .string[]
+  _members = .string[]
+  _first_member = .int[]
+  _last_member = .int[]
+  _next_member = .int[]
+  _member_edge = .int[]
+  _direct = .string[]
+  _internal = .string[]
+  _outside = .string[]
+  _visited_nodes = .int
+  _visited_edges = .int
+
+  *: factory
+    arg nodes = .int, edges = .int
+    _index = .data..StringTreeMap()
+    _visited_nodes = nodes
+    _visited_edges = edges
+    return
+
+  add_direct: method
+    arg member = .string
+    _direct[_direct[0] + 1] = member
+
+  add_internal: method
+    arg member = .string
+    _internal[_internal[0] + 1] = member
+
+  add_outside: method
+    arg member = .string
+    _outside[_outside[0] + 1] = member
+
+  add: method
+    arg sender = .string, receiver = .string, type = .string, direction = .string, id = .string, member = .string, edge = .int
+    key = sender || " " || receiver || " " || type
+    slot = index_of(_index.get(key))
+    member_index = _member_edge[0] + 1
+    _member_edge[member_index] = edge
+    _next_member[member_index] = 0
+    if slot = 0 then do
+      slot = _from[0] + 1
+      _from[slot] = sender
+      _to[slot] = receiver
+      _type[slot] = type
+      _direction[slot] = direction
+      _count[slot] = 1
+      _ids[slot] = id
+      _members[slot] = member
+      _first_member[slot] = member_index
+      call _index.put(key, slot as .string)
+    end
+    else do
+      _count[slot] = _count[slot] + 1
+      _ids[slot] = _ids[slot] || "," || id
+      _members[slot] = _members[slot] || "," || member
+      _next_member[_last_member[slot]] = member_index
+    end
+    _last_member[slot] = member_index
+    return
+
+  matching_group: method = .int
+    arg sender = .string, receiver = .string, type = .string, direction = .string
+    key = sender || " " || receiver || " " || type
+    if direction == "symmetric" & sender > receiver then key = receiver || " " || sender || " " || type
+    return index_of(_index.get(key))
+
+  evidence: method = .string
+    arg slot = .int
+    return ',"members":[' || _ids[slot] || '],"evidence":[' || _members[slot] || ']'
+
+  member_slots: method = .int[]
+    arg slot = .int
+    result = .int[]
+    member_index = _first_member[slot]
+    do while member_index > 0
+      result[result[0] + 1] = _member_edge[member_index]
+      member_index = _next_member[member_index]
+    end
+    return result
+
+  json: method = .string
+    entries = .string[]
+    ordered = indexes(_index)
+    do i = 1 to ordered[0]
+      slot = ordered[i]
+      entries[i] = '{"from":' || jq(_from[slot]) || ',"to":' || jq(_to[slot]) || ',"type":' || jq(_type[slot]) || ,
+        ',"direction":' || jq(_direction[slot]) || ',"count":' || _count[slot] || ,
+        ',"member_ids":[' || _ids[slot] || '],"members":[' || _members[slot] || ']}'
+    end
+    return ',"groups":' || jarray(entries) || ',"direct":' || jarray(_direct) || ,
+      ',"internal":' || jarray(_internal) || ',"outside":' || jarray(_outside) || ,
+      ',"visited":{"nodes":' || _visited_nodes || ',"relationships":' || _visited_edges || '}'
+
+indexes: procedure = .int[]
+  arg order = .data..StringTreeMap
+  result = .int[]
+  keys = order.keyArray()
+  do i = 1 to keys[0]
+    result[i] = index_of(order.get(keys[i]))
+  end
+  return result
+
+index_of: procedure = .int
+  arg value = .string
+  if value == "" then return 0
+  return value as .int
+
+listed: procedure = .int
+  arg value = .string, values = .string
+  if value == "" then return 0
+  return wordpos(value, values) > 0
+
+valid_id: procedure = .int
+  arg id = .string
+  return id \== "" & verify(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") = 0
+
+valid_depth: procedure = .int
+  arg depth = .string
+  return depth == "children" | depth == "descendants"
+
+direction_for: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration
+  if row.field("symmetric") == "true" | row.field("directed") == "false" then return "symmetric"
+  return "directed"
+
+origin_key: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration
+  return row.path() || " " || row.line()
+
+row_span: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration, field = .string
+  column = row.id_column()
+  end_column = row.id_end()
+  if field \== "" then do
+    column = row.field_column(field)
+    end_column = row.field_end(field)
+  end
+  if column < 1 then column = row.column()
+  if end_column <= column then end_column = row.keyword_end()
+  return '{"path":' || jq(row.path()) || ',"line":' || row.line() || ',"column":' || column || ,
+    ',"end_column":' || end_column || '}'
+
+row_fields: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration, allowed = .string, spans = .int
+  out = "{"
+  do i = 1 to row.field_count()
+    name = row.field_name(i)
+    if allowed \== "" & \listed(name, allowed) then iterate
+    if out \== "{" then out = out || ","
+    value = jq(row.field(name))
+    if spans then value = row_span(row, name)
+    out = out || jq(name) || ":" || value
+  end
+  return out || "}"
+
+projected_label: procedure = .string
+  arg row = .diagram_v2_syntax..source_declaration, selection = .diagram_v2_syntax..source_declaration, structure = .string
+  if initialized(selection) then do
+    if selection.has("label") then return selection.field("label")
+  end
+  if structure == "node" & \row.has("label") then return row.id()
+  return row.field("label")
+
+presentation_fields: procedure = .string
+  arg inline = .diagram_v2_syntax..source_declaration, selected = .diagram_v2_syntax..source_declaration, spans = .int
+  allowed = "label desc detail x y width height weight style shape role frame padding from-port to-port alternate-port from-side to-side"
+  if \initialized(inline) then do
+    if \initialized(selected) then return "{}"
+    return row_fields(selected, allowed, spans)
+  end
+  base = row_fields(inline, allowed, spans)
+  if \initialized(selected) then return base
+  if selected.keyword() \== "show" then return base
+  out = "{"
+  do i = 1 to inline.field_count()
+    name = inline.field_name(i)
+    if \listed(name, allowed) | selected.has(name) then iterate
+    if out \== "{" then out = out || ","
+    value = jq(inline.field(name))
+    if spans then value = row_span(inline, name)
+    out = out || jq(name) || ":" || value
+  end
+  overrides = row_fields(selected, allowed, spans)
+  if out == "{" then return overrides
+  if overrides == "{}" then return out || "}"
+  return out || "," || substr(overrides, 2)
+
+jq: procedure = .string
+  arg value = .string
+  return rxjson..jsonquote(value)
+
+jarray: procedure = .string
+  arg values = .string[]
+  result = "["
+  do i = 1 to values[0]
+    if i > 1 then result = result || ","
+    result = result || values[i]
+  end
+  return result || "]"
+
+type_list_json: procedure = .string
+  arg names = .string
+  quoted = .string[]
+  do i = 1 to words(names)
+    quoted[i] = jq(word(names, i))
+  end
+  return jarray(quoted)
+
+absolute_path: procedure = .string
+  arg path = .string
+  if substr(path, 2, 1) == ":" then path = changestr("\", path, "/")
+  if left(path, 1) == "/" | substr(path, 2, 2) == ":/" then return normalize_path(path)
+  records = .string[]
+  address crexx "pwd" output records
+  if records[0] = 0 then return normalize_path(path)
+  cwd = changestr("\", records[1], "/")
+  return normalize_path(cwd || "/" || path)
+
+relative_path: procedure = .string
+  arg source = .string, path = .string
+  if left(path, 1) == "/" | substr(path, 2, 1) == ":" then return absolute_path(path)
+  separator = lastpos("/", source)
+  if separator = 0 then return absolute_path(path)
+  return normalize_path(left(source, separator) || path)
+
+normalize_path: procedure = .string
+  arg path = .string
+  root = "/"
+  segment = .string
+  if substr(path, 2, 2) == ":/" then do
+    root = left(path, 3)
+    path = substr(path, 4)
+  end
+  segments = .string[]
+  count = 0
+  do while path \== ""
+    separator = pos("/", path)
+    if separator = 0 then do
+      segment = path
+      path = ""
+    end
+    else do
+      segment = left(path, separator - 1)
+      path = substr(path, separator + 1)
+    end
+    if segment == "" | segment == "." then iterate
+    if segment == ".." then do
+      if count > 0 then count = count - 1
+      iterate
+    end
+    count = count + 1
+    segments[count] = segment
+  end
+  result = root
+  do i = 1 to count
+    if i > 1 then result = result || "/"
+    result = result || segments[i]
+  end
+  return result
+
+default_view: procedure = .string
+  arg path = .string
+  name = substr(path, lastpos("/", path) + 1)
+  extension = lastpos(".", name)
+  if extension > 1 then return left(name, extension - 1)
+  return name

@@ -1,0 +1,264 @@
+/** Build a date-scaled schedule from tasks, milestones and finish-to-start dependencies. */
+options levelb
+namespace diagram_gantt expose build
+import diagram
+import diagram_syntax
+import rxfnsb
+
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document
+  constant LABELS = "gantt:labels"
+  constant AXIS = "gantt:axis"
+  constant AXIS_HEIGHT = 44.0
+  constant ROW_HEIGHT = 46.0
+  constant BAR_HEIGHT = 20.0
+  constant MILESTONE_SIZE = 18.0
+  constant LABEL_PADDING = 12.0
+  constant DATE_MARGIN = 48.0
+  constant TASK = "M 0 0 L 1 0 L 1 1 L 0 1 Z"
+  constant MILESTONE = "M 0.5 0 L 1 0.5 L 0.5 1 L 0 0.5 Z"
+
+  ids = .string[]
+  source_rows = .int[]
+  links = .string[]
+  link_rows = .int[]
+  row = .int
+  lane = .int
+  item = .int
+  link = .int
+  a = .int
+  b = .int
+  id = .string
+  do row = 2 to data.count()
+    id = data.field(row, 2)
+    if length(id) > 256 then return site(data, row, 2) || "ID exceeds 256 characters"
+    if data.field(row, 1) == "depends" then do
+      if insert_id(links, link_rows, id, row) = 0 then return site(data, row, 2) || "duplicate dependency '" || id || "'"
+    end
+    else if insert_id(ids, source_rows, id, row) = 0 then return site(data, row, 2) || "duplicate task or milestone '" || id || "'"
+  end
+  count = ids[0]
+  header = site(data, 1, 1)
+  if count = 0 then return header || "expected at least one task or milestone"
+
+  starts = .int[]
+  finishes = .int[]
+  captions = .string[]
+  incoming = .int[]
+  arrival_counts = .int[]
+  first_day = -1
+  last_day = 0
+  gutter = 122.0
+  do item = 1 to count
+    row = source_rows[item]
+    start = calendar_day(data.field(row, 3))
+    if start < 0 then return site(data, row, 3) || "expected a valid Gregorian date in YYYY-MM-DD form"
+    finish = start
+    caption_field = 4
+    if data.field(row, 1) == "task" then do
+      finish = calendar_day(data.field(row, 4))
+      if finish < 0 then return site(data, row, 4) || "expected a valid Gregorian date in YYYY-MM-DD form"
+      if finish <= start then return site(data, row, 4) || "task finish must be after its start"
+      caption_field = 5
+    end
+    starts[item] = start
+    finishes[item] = finish
+    caption = data.caption(row, caption_field)
+    captions[item] = caption
+    incoming[item] = 0
+    arrival_counts[item] = 0
+    width = binlength(caption as .binary) * 9.0 + 2.0 * LABEL_PADDING
+    width = width + 3.0 * countstr("W", translate(caption, "W", "MWmw@&%", "W"))
+    if width > gutter then gutter = width
+    if first_day < 0 | start < first_day then first_day = start
+    if finish > last_day then last_day = finish
+  end
+
+  predecessors = .int[]
+  successors = .int[]
+  do link = 1 to links[0]
+    row = link_rows[link]
+    from_id = data.field(row, 3)
+    to_id = data.field(row, 4)
+    a = find_id(ids, from_id)
+    b = find_id(ids, to_id)
+    if a = 0 then return site(data, row, 3) || "unknown task or milestone '" || from_id || "'"
+    if b = 0 then return site(data, row, 4) || "unknown task or milestone '" || to_id || "'"
+    if a = b then return site(data, row, 4) || "a task or milestone cannot depend on itself"
+    if finishes[a] > starts[b] then return site(data, row, 4) || "finish-to-start dependency requires '" || from_id || "' to finish by the start of '" || to_id || "'"
+    predecessors[link] = a
+    successors[link] = b
+    incoming[b] = incoming[b] + 1
+    arrival_counts[b] = incoming[b]
+  end
+
+  /* Dates order the rows. Topological order resolves dependencies between
+     milestones on the same day, with case-sensitive ID breaking other ties. */
+  order = .int[]
+  arrival_slots = .int[]
+  do lane = 1 to count
+    selected = 0
+    do item = 1 to count
+      if incoming[item] \= 0 then iterate
+      if selected = 0 then selected = item
+      else if starts[item] < starts[selected] then selected = item
+    end
+    if selected = 0 then do
+      /* Every blocked row has a blocked predecessor. Follow those links
+         past any downstream tasks so the diagnostic points into the cycle. */
+      blocked = 1
+      do while incoming[blocked] <= 0
+        blocked = blocked + 1
+      end
+      cycle_link = 0
+      do remaining = 1 to count
+        do link = 1 to links[0]
+          if successors[link] \= blocked | incoming[predecessors[link]] <= 0 then iterate
+          blocked = predecessors[link]
+          cycle_link = link
+          leave
+        end
+      end
+      return site(data, link_rows[cycle_link], 4) || "dependency cycle among same-day milestones"
+    end
+    order[lane] = selected
+    incoming[selected] = -1
+    do link = 1 to links[0]
+      if predecessors[link] \= selected then iterate
+      b = successors[link]
+      incoming[b] = incoming[b] - 1
+      arrival_slots[link] = arrival_counts[b] - incoming[b]
+    end
+  end
+
+  days = last_day - first_day
+  timeline_width = days * 44.0
+  if timeline_width < 122.0 then timeline_width = 122.0
+  if timeline_width > 660.0 then timeline_width = 660.0
+  scale = 0.0
+  if days > 0 then scale = timeline_width / days
+  axis_width = timeline_width + 2.0 * DATE_MARGIN
+  chart_height = AXIS_HEIGHT + count * ROW_HEIGHT
+  divisions = days
+  maximum_divisions = (timeline_width as .int) <idiv> 98
+  if divisions > maximum_divisions then divisions = maximum_divisions
+
+  status = document.set_theme("#F8FAFC", "#FFFFFF", "#C3D4E2", "#405F75", "#142B3C")
+  if status = 0 then status = add_caption(document, LABELS, "gantt-labels", gutter, chart_height)
+  if status = 0 then status = document.add_node_text(LABELS, "gantt:heading", "Work item", LABEL_PADDING / gutter, 20.0 / chart_height, "start", "heading")
+  if status = 0 then status = add_caption(document, AXIS, "gantt-axis", axis_width, AXIS_HEIGHT)
+  if status = 0 then status = document.add_span("gantt:calendar", AXIS, DATE_MARGIN - 8.0, 34.0, AXIS, axis_width - DATE_MARGIN + 8.0, 34.0, "", "solid", "none")
+  if status \= 0 then return header || document.diagnostic().message()
+  do tick = 0 to divisions
+    offset = 0
+    if divisions > 0 then offset = (days * tick) <idiv> divisions
+    tick_x = DATE_MARGIN + offset * scale
+    label = date("IN", (first_day + offset) as .string, "B")
+    tick_id = "gantt:date:" || label
+    status = document.add_node_text(AXIS, tick_id, label, tick_x / axis_width, 17.0 / AXIS_HEIGHT, "middle", "normal")
+    if status = 0 then status = document.add_span(tick_id, AXIS, tick_x, 28.0, AXIS, tick_x, chart_height, "", "guide", "none")
+    if status \= 0 then return header || document.diagnostic().message()
+  end
+
+  x = .float[]
+  y = .float[]
+  do lane = 1 to count
+    item = order[lane]
+    id = ids[item]
+    row = source_rows[item]
+    center_y = AXIS_HEIGHT + (lane - 0.5) * ROW_HEIGHT
+    x[item] = gutter + DATE_MARGIN + (starts[item] - first_day) * scale
+    y[item] = center_y - BAR_HEIGHT / 2.0
+    status = document.add_node_text(LABELS, id, captions[item], LABEL_PADDING / gutter, center_y / chart_height, "start", "normal")
+    if status \= 0 then return site(data, row, 2) || document.diagnostic().message()
+    if starts[item] = finishes[item] then do
+      x[item] = x[item] - MILESTONE_SIZE / 2.0
+      y[item] = center_y - MILESTONE_SIZE / 2.0
+      status = document.add_node(id, "", MILESTONE_SIZE, MILESTONE_SIZE)
+      if status = 0 then status = document.set_node_drawing(id, "gantt-milestone", MILESTONE, "", "#E4B068", "#775423")
+      if status = 0 then status = document.add_port(id, "start", "north", 0.5)
+      if status = 0 then status = document.add_port(id, "finish", "south", 0.5)
+    end
+    else do
+      status = document.add_node(id, "", (finishes[item] - starts[item]) * scale, BAR_HEIGHT)
+      if status = 0 then status = document.set_node_drawing(id, "gantt-task", TASK, "", "#8FB9D5", "#426A84")
+    end
+    if status \= 0 then return site(data, row, 2) || document.diagnostic().message()
+  end
+  do link = 1 to links[0]
+    a = predecessors[link]
+    b = successors[link]
+    source_port = "east"
+    target_port = "west"
+    if starts[a] = finishes[a] then source_port = "finish"
+    if starts[b] = finishes[b] then target_port = "start"
+    else do
+      /* Separate task arrivals on the same start edge in predecessor row
+         order. Reuse the standard west port for the middle slot. */
+      fraction = (arrival_slots[link] - 0.5) / arrival_counts[b]
+      if fraction \= 0.5 then do
+        target_port = "start-" || arrival_slots[link]
+        if document.add_port(ids[b], target_port, "west", fraction) \= 0 then return site(data, link_rows[link], 2) || document.diagnostic().message()
+      end
+    end
+    if document.add_edge(links[link], ids[a], source_port, ids[b], target_port) \= 0 then return site(data, link_rows[link], 2) || document.diagnostic().message()
+  end
+
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, "rexx-gantt", 0)
+  if candidate.set(LABELS, 0.0, 0.0) \= 0 then return header || candidate.diagnostic().message()
+  if candidate.set(AXIS, gutter, 0.0) \= 0 then return header || candidate.diagnostic().message()
+  do item = 1 to count
+    if candidate.set(ids[item], x[item], y[item]) \= 0 then return site(data, source_rows[item], 2) || candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return header || result.diagnostic().message()
+  return ""
+
+calendar_day: procedure = .int
+  arg value = .string
+  if length(value) \= 10 | substr(value, 5, 1) \== "-" | substr(value, 8, 1) \== "-" then return -1
+  digits = left(value, 4) || substr(value, 6, 2) || right(value, 2)
+  if verify(digits, "0123456789") \= 0 then return -1
+  day = .int
+  do
+    day = date("B", value, "IN") as .int
+  on signal invalid_arguments
+    return -1
+  end
+  return day
+
+add_caption: procedure = .int
+  arg document = .diagram..document, id = .string, shape = .string, width = .float, height = .float
+  status = document.add_node(id, "", width, height)
+  if status \= 0 then return status
+  /* A collapsed outline leaves a clipped text panel and stable span anchors. */
+  return document.set_node_drawing(id, shape, "M 0 0 L 0 0", "", "#F8FAFC", "#F8FAFC")
+
+insert_id: procedure = .int
+  arg expose ids = .string[], expose rows = .int[], id = .string, row = .int
+  slot = ids[0] + 1
+  index = .int
+  do index = ids[0] to 1 by -1
+    if ids[index] == id then return 0
+    if ids[index] << id then leave
+    slot = index
+  end
+  do index = ids[0] to slot by -1
+    ids[index + 1] = ids[index]
+    rows[index + 1] = rows[index]
+  end
+  ids[slot] = id
+  rows[slot] = row
+  return 1
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do index = 1 to ids[0]
+    if ids[index] == id then return index
+  end
+  return 0
+
+site: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int
+  return data.line(row) || ":" || data.column(row, field) || ": "

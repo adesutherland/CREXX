@@ -31,8 +31,9 @@
 #include <string.h>
 #include <ctype.h>
 #include "rxcpmain.h"
-#include "rxcpbgmr.h"
+#include "rxcp_tokens.h"
 #include "rxcp_source_tree.h"
+#include "rxcp_contract.h"
 #ifndef NUTF8
 #include "utf.h"
 #endif
@@ -127,6 +128,7 @@ void ast_copy_source_anchor(ASTNode *node, ASTNode *source_node, ASTSourceProven
     else ast_set_primary_source_node(node, 0, AST_SOURCE_NONE);
 
     ast_copy_reporting_anchors(node, source_node);
+    rxcp_contract_copy_anchor(node, source_node);
 }
 
 /* Token Factory */
@@ -307,6 +309,7 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->is_opt_arg = 0;
     node->is_varg = 0;
     node->is_compiler_added = 0;
+    node->is_levelc_external_call = 0;
     node->is_select_dispatch = 0;
     node->dispatch_kind = DISPATCH_NONE;
     node->is_implicit_main = 0;
@@ -330,10 +333,13 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->flow_skip_arg_copy = 0;
     node->flow_share_arg_input = 0;
     node->flow_skip_assignment_store = 0;
+    node->flow_borrow_object_slot = 0;
     node->flow_substitute_symbol = 0;
+    node->flow_borrowed_unlink_head = 0;
     node->free_list = context->free_list;
     node->source_node = 0;
     node->source_provenance = AST_SOURCE_NONE;
+    node->is_metadata_declaration = 0;
     node->reporting_source_nodes = 0;
     node->reporting_source_count = 0;
     node->reporting_source_capacity = 0;
@@ -446,6 +452,7 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->is_const_arg = node->is_const_arg;
     new_node->is_varg = node->is_varg;
     new_node->is_compiler_added = node->is_compiler_added;
+    new_node->is_levelc_external_call = node->is_levelc_external_call;
     new_node->is_select_dispatch = node->is_select_dispatch;
     new_node->dispatch_kind = node->dispatch_kind;
     new_node->is_implicit_main = node->is_implicit_main;
@@ -467,9 +474,12 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->flow_skip_arg_copy = 0;
     new_node->flow_share_arg_input = 0;
     new_node->flow_skip_assignment_store = 0;
+    new_node->flow_borrow_object_slot = 0;
     new_node->flow_substitute_symbol = 0;
+    new_node->flow_borrowed_unlink_head = 0;
     new_node->source_node = node->source_node;
     new_node->source_provenance = node->source_provenance;
+    new_node->is_metadata_declaration = node->is_metadata_declaration;
     ast_copy_reporting_anchors(new_node, node);
 
     new_node->token = node->token;
@@ -505,6 +515,8 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     if (node->semantic_context) {
         new_node->semantic_context = ast_dup_subtree(new_context, node->semantic_context);
     }
+
+    rxcp_contract_copy_anchor(new_node, node);
 
     return new_node;
 }
@@ -1491,6 +1503,16 @@ const char *ast_ndtp(NodeType type) {
             return "ITERATE";
         case LABEL:
             return "LABEL";
+        case FRAME_LABEL:
+            return "FRAME_LABEL";
+        case TRACE_CLAUSE:
+            return "TRACE_CLAUSE";
+        case FRAME_BRANCH:
+            return "FRAME_BRANCH";
+        case FRAME_HANDLER_ON:
+            return "FRAME_HANDLER_ON";
+        case FRAME_HANDLER_OFF:
+            return "FRAME_HANDLER_OFF";
         case LEAVE:
             return "LEAVE";
         case LITERAL:
@@ -1759,8 +1781,12 @@ const char *ast_ndtp(NodeType type) {
             return "LEVELC_QUEUE";
         case LEVELC_SIGNAL:
             return "LEVELC_SIGNAL";
+        case LEVELC_SIGNAL_VALUE:
+            return "LEVELC_SIGNAL_VALUE";
         case LEVELC_TRACE:
             return "LEVELC_TRACE";
+        case LEVELC_TRACE_VALUE:
+            return "LEVELC_TRACE_VALUE";
         default: return "*UNKNOWN*";
     }
 }
@@ -1768,6 +1794,8 @@ const char *ast_ndtp(NodeType type) {
 static void fix_ast_line_number(ASTNode *node) {
     ASTNode *older = 0;
     ASTNode *n;
+
+    if (node->is_metadata_declaration) return;
 
     /* If the node has already got a line number there is nothing needed */
     if (node->line != -1) return;
@@ -1991,6 +2019,7 @@ void free_ast(Context *context) {
  * (it returns a null terminated string if there is no array part - still needs a free() */
 char *ast_astr(size_t dims, int* base, int* num_elements) {
     char* result;
+    size_t result_size;
     int i, c;
     if (!dims) {
         result = malloc(1);
@@ -1998,7 +2027,8 @@ char *ast_astr(size_t dims, int* base, int* num_elements) {
         return result;
     }
     /* Each dim could be "xxxx..xx to xxxx..xx," (each number upto 11 chars) = 11+11+5 = 27 chars plus 3 for the [, ], and terminator */
-    result = malloc((dims * 27) + 3);
+    result_size = (dims * 27) + 3;
+    result = malloc(result_size);
 
     result[0] = '[';
     c = 1;
@@ -2008,13 +2038,13 @@ char *ast_astr(size_t dims, int* base, int* num_elements) {
             result[c++] = '*';
         }
         else if (base[i] == 1) {
-            c += sprintf(result + c, "%d", num_elements[i]);
+            c += snprintf(result + c, result_size - (size_t)c, "%d", num_elements[i]);
         }
         else if (num_elements[i] == 0) {
-            c += sprintf(result + c, "%d to *", base[i]);
+            c += snprintf(result + c, result_size - (size_t)c, "%d to *", base[i]);
         }
         else {
-            c += sprintf(result + c, "%d to %d", base[i], base[i] + num_elements[i] - 1);
+            c += snprintf(result + c, result_size - (size_t)c, "%d to %d", base[i], base[i] + num_elements[i] - 1);
         }
 
         if (i + 1 != dims) {
@@ -2246,12 +2276,18 @@ int nodeis(ASTNode *node, const char* value) {
     char text_buffer[15];
     int val;
     int i;
+    const char *text;
 
-    if (!node || !node->token || !node->token->token_string || !value) return 0;
+    if (!node || !value) return 0;
+    /* Neutral metadata declarations have owned spelling rather than a parser
+     * token. Preserve source-token matching for authored nodes. */
+    text = node->token && node->token->token_string ?
+            node->token->token_string : node->node_string;
+    if (!text) return 0;
 
     val = (int)strlen(value);
     if (val > 14) val = 14;
-    strncpy(text_buffer, node->token->token_string, val);
+    strncpy(text_buffer, text, val);
     // lowercase the buffer
     for (i = 0; i < val; i++) {
         text_buffer[i] = (char)tolower(text_buffer[i]);

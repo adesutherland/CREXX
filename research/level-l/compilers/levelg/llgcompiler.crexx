@@ -1,0 +1,127 @@
+/* cREXX License (MIT). Owned source-to-RXAS service, implemented in Level B. */
+options levelb
+namespace llgcompiler expose request
+import rxfnsb
+import lltfrontend
+import lltrxas
+import llir
+import llirservices
+import llirinline
+import llsource
+import lltypedimports
+
+/** A request never spawns a compiler, writes a file, prints or exits. The
+ * output owns its chunks independently of this request and its source graph. */
+request: class
+  _frontend = .lltfrontend..request
+  _backend = .lltrxas..compilation
+  _source = .binary
+  _filename = .string
+  _path = .string
+  _bytes = .int
+  _registers = .int
+  _budget = .int
+  _optimise = .int
+  _emission = .llir..module
+  _inlineinput = .llir..module
+  _inlineregions = .object[]
+  _inlineorigins = .object[]
+  _ready = .int
+  _error = .string
+  _offset = .int
+  *: factory
+    arg source = .binary, artifacts = '', filename = '<source>', budget = 1000000, nesting = 512, bytes = 67108864, registers = 65536, optimise = 1
+    _source = source; _filename = lltypedimports..sourcename(filename); _path = artifacts
+    _bytes = bytes; _registers = registers; _ready = 0; _error = ''; _offset = 0
+    _budget = budget; _optimise = optimise
+    _frontend = .lltfrontend..request(source,artifacts,filename,budget,nesting)
+    return
+  run: method = .void
+    if _ready then return
+    _ready = 1
+    if _frontend.status() <> 0 then do
+      _error = _frontend.error(); _offset = _frontend.offset(); return
+    end
+    _emission = _frontend.graph()
+    if _optimise then do
+      change = llirservices..optimise(reference _emission,_budget,1000000,_bytes)
+      if change.status() = 'invalid' | change.status() = 'limit' then do
+        _error = change.message(); return
+      end
+      _emission = change.result()
+      call inlinecalls()
+      if _error <> '' then return
+    end
+    _backend = .lltrxas..compilation(_emission,_path,_bytes,_registers,_inlineregions,_inlineorigins)
+    if _backend.status() <> 0 then do
+      _error = _backend.error(); _offset = _backend.offset()
+    end
+    return
+  /** Only this compiler resolves its language calls. The shared owner receives
+   * original exact sites and complete formal-to-input maps, never family policy.
+   * One original generation is selected; cloned calls are not revisited. */
+  inlinecalls: method = .void
+    edit = .llirinline..request; store = .llir..arena; op = .llir..opview
+    id = .int; callee = .int; fn = .int; supplied = .int; formal = .int; ordinal = .int
+    target = .string; reason = .string; mask = .binary; mapping = .int[]; empty = .int[]
+    change = .llirservices..change; region = .llirinline..region
+    _inlineinput = _emission
+    edit = .llirinline..request(reference _inlineinput,_budget,1000000,_bytes)
+    store = dereference _inlineinput.storage()
+    do id = 1 to store.count(3)
+      op = _inlineinput.operation(id)
+      if left(op.name(),12) <> 'crexx.calls.' then iterate
+      if op.attribute('package') as .string <> '' then iterate
+      target = op.attribute('target') as .string; callee = 0
+      do fn = 1 to store.count(1)
+        if store.text(store.get(1,fn,1)) = target then do; callee = fn; leave; end
+      end
+      if callee = 0 then do; _error = 'LL_COMPILER_LOWERING: missing local inline target'; return; end
+      /* Direct recursion retains the real call; other selected original sites
+       * receive just one finite clone generation. */
+      if store.get(2,op.blockid(),1) = callee then iterate
+      mask = op.attribute('presence'); supplied = 0; mapping = empty
+      do formal = 1 to <blen>(mask)
+        ordinal = 0
+        if <at..u8>(formal - 1) mask then do; supplied = supplied + 1; ordinal = supplied; end
+        mapping[formal] = ordinal
+      end
+      reason = edit.select(id,callee,mapping)
+      /* Missing optional representability retains that site. Map/owner/limit
+       * failures invalidate the batch and are reported by change(). */
+      if reason <> '' & pos('LL_IR_INLINE_UNKNOWN:',reason) <> 1 then leave
+    end
+    change = edit.change()
+    if change.status() = 'invalid' | change.status() = 'limit' then do
+      _error = change.message(); return
+    end
+    do ordinal = 1 to edit.regions()
+      region = edit.region(ordinal)
+      _inlineregions[ordinal] = region as .object
+      _inlineorigins[ordinal] = _inlineinput.operation(region.site()).origin() as .object
+    end
+    _emission = change.result()
+    return
+  status: method = .int
+    call run(); return _error <> ''
+  error: method = .string
+    call run(); return _error
+  offset: method = .int
+    call run(); return _offset
+  diagnostic: method = .string
+    call run()
+    if _error = '' then return ''
+    split = pos(':',_error)
+    if split = 0 then return _filename || ': ' || _error
+    return _filename || ': ' || llsource..diagnostic(_source,_offset,left(_error,split - 1),strip(substr(_error,split + 1)))
+  output: method = .llir..output
+    call run()
+    if _error <> '' then do
+      chunks = .binary[]; origins = .int[]
+      return .llir..output(chunks,origins,0,_error)
+    end
+    return _backend.output()
+  graph: method = .llir..module
+    return _frontend.graph()
+  emissiongraph: method = .llir..module
+    call run(); return _emission

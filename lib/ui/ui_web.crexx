@@ -1,0 +1,364 @@
+/* One process-style browser owner. The native hosted process and local Wasm
+ * Worker run this same Level G session loop over bounded JSON lines. */
+options levelg
+namespace ui_web expose webdriver capabilities operations
+import rxfnsb
+import rxjson
+import ui
+import ui_contract
+import ui_scene
+
+/** Browser form services; physical file grants stay in the browser executor. */
+capabilities: procedure = .uicapabilities
+  caps = .uicapabilities()
+  call caps.enable("ui.resource.choose")
+  call caps.enable("io.text.read")
+  call caps.enable("form.scene")
+  call caps.enable("scene.rect")
+  call caps.enable("scene.edge")
+  call caps.enable("scene.tile")
+  call caps.enable("scene.unit")
+  call caps.enable("ui.pointer")
+  call caps.enable("ui.keyboard")
+  call caps.enable("ui.collections")
+  call caps.enable("ui.scroll")
+  call caps.enable("ui.text")
+  return caps
+
+/** Bounded browser form and scene operation profile. */
+operations: procedure = .uioperations
+  return .uioperations("form.label form.statusbar form.line form.input form.textarea form.button form.group form.document form.collection form.layout form.link form.properties form.scene scene.rect scene.edge scene.tile scene.unit input.pointer input.keyboard input.selection input.scroll input.content.presented")
+
+webdriver: class implements .uidriver
+  _session = .uisession
+  _operations = .uioperations
+  _revision = .int
+  _running = .int
+  _error = .string
+  _outgoing = .string[]
+  _scene = .uiscenereplica
+  _scene_node_id = .string
+  _input_token = .string
+  _input_accepted = .int
+
+  *: factory
+    _operations = operations()
+    _revision = 0
+    _running = 0
+    _error = ""
+    call arraydrop _outgoing
+    _scene = .uiscenereplica()
+    _scene_node_id = ""
+    _input_token = ""
+    _input_accepted = 0
+    return
+
+  /** Each line is one owner turn; the VM suspends only in stdin read. */
+  run: method = .int
+    arg session = .uisession
+    body = .uipayload
+    node = .string; current = .uiview; index = .int; row = .int; valid = .int
+    _session = session
+    _operations = operations()
+    _revision = 0
+    _running = 1
+    _error = ""
+    call arraydrop _outgoing
+    _scene = .uiscenereplica()
+    _scene_node_id = ""
+    _input_token = ""
+    _input_accepted = 0
+    if _session.post(.uimessage("ui.ready", .uipayload())) < 0 then _error = "cannot admit ui.ready"
+    if _error = "" then call service()
+    if _error = "" then call emit_view()
+    if _error = "" then call emit_effects()
+    do while _running & _error = ""
+      wire = linein("")
+      if wire = "" then do
+        _error = "browser input ended before close"
+        leave
+      end
+      if length(wire) > 262144 | jsonvalid(wire) \= 1 then do
+        call emit_refusal("invalid_input", "browser", "malformed or oversized input")
+        iterate
+      end
+      if jsonget(wire, "version") \= "1" | jsonget(wire, "session") \= _session.id() then do
+        call emit_refusal("invalid_input", "browser", "session or version mismatch")
+        iterate
+      end
+      /* Completion ownership is request/session/target based. An unrelated
+       * progress view must not discard a valid asynchronous completion. */
+      _input_token = jsonget(wire, "input_id")
+      if length(_input_token) > 64 then _input_token = ""
+      _input_accepted = 0
+      if jsontype(wire, "base") \= "number" | (jsonget(wire, "type") \= "complete" & jsonget(wire, "base") \= (_revision as .string)) then do
+        call emit_view()
+        iterate
+      end
+      kind = jsonget(wire, "type")
+      rc = -1
+      if kind = "command" then rc = _session.invoke(jsonget(wire, "command"))
+      else if kind = "value" then do
+        node = jsonget(wire, "node")
+        value = jsonget(wire, "value")
+        current = _session.view()
+        if jsontype(wire, "node") = "string" & jsontype(wire, "value") = "string" & length(value) <= 1024 then do
+          do index = 1 to current.count()
+            if current.node_id(index) = node & wordpos(current.node_kind(index), "input textarea") > 0 then do
+              body = .uipayload()
+              call body.put_text("node", node)
+              call body.put_text("value", value)
+              rc = _session.post(.uimessage("widget.value.committed", body))
+              leave
+            end
+          end
+        end
+      end
+      else if kind = "selection" | kind = "activation" then do
+        node = jsonget(wire, "node")
+        current = _session.view()
+        if jsontype(wire, "node") = "string" then do
+          do index = 1 to current.count()
+            if current.node_id(index) \= node | wordpos(current.node_kind(index), "collection group") = 0 then iterate
+            if kind = "activation" & current.node_kind(index) = "group" then leave
+            if kind = "selection" & (jsontype(wire, "items") \= "array" | jsoncount(wire, "items") \= 1) then leave
+            item = jsonget(wire, "item")
+            if kind = "selection" then item = jsonget(wire, "items[1]")
+            if item = "" | length(item) > 128 then leave
+            found = 0
+            if current.node_kind(index) = "collection" then do
+              collection = current.node_value(index)
+              do row = 1 to jsoncount(collection, "items")
+                if jsonget(collection, "items[" || row || "].id") = item then found = 1
+              end
+            end
+            else do
+              do row = 1 to current.count()
+                if current.node_id(row) = item & jsonget(current.node_properties(row), "parent") = node then found = 1
+              end
+            end
+            if \found then leave
+            body = .uipayload()
+            call body.put_text("node", node)
+            if kind = "selection" then do
+              items = .string[]
+              items[1] = item
+              call body.put_texts("items", items)
+              rc = _session.post(.uimessage("widget.selection.changed", body))
+            end
+            else do
+              call body.put_text("item", item)
+              rc = _session.post(.uimessage("widget.item.activated", body))
+            end
+            leave
+          end
+        end
+      end
+      else if kind = "scroll" then do
+        node = jsonget(wire, "node")
+        delta = jsonget(wire, "y")
+        current = _session.view()
+        valid = jsontype(wire, "node") = "string" & jsontype(wire, "y") = "number"
+        valid = valid & datatype(delta, "W") & length(delta) <= 6
+        if valid then do
+          do index = 1 to current.count()
+            if current.node_id(index) = node & wordpos(current.node_kind(index), "document collection") > 0 then do
+              body = .uipayload()
+              call body.put_text("node", node)
+              call body.put_integer("x", 0)
+              call body.put_integer("y", delta as .int)
+              call body.put_text("unit", "lines")
+              rc = _session.post(.uimessage("ui.scrolled", body))
+              leave
+            end
+          end
+        end
+      end
+      else if kind = "presented" then do
+        node = jsonget(wire, "node")
+        content_id = jsonget(wire, "content_id")
+        revision = jsonget(wire, "revision")
+        start = jsonget(wire, "start")
+        finish = jsonget(wire, "end")
+        current = _session.view()
+        valid = jsontype(wire, "node") = "string" & jsontype(wire, "content_id") = "string"
+        valid = valid & jsontype(wire, "revision") = "number" & jsontype(wire, "start") = "number"
+        valid = valid & jsontype(wire, "end") = "number" & datatype(revision, "W")
+        valid = valid & datatype(start, "W") & datatype(finish, "W")
+        valid = valid & length(revision) <= 9 & length(start) <= 5 & length(finish) <= 5
+        if valid then do
+          do index = 1 to current.count()
+            if current.node_id(index) \= node | current.node_kind(index) \= "document" then iterate
+            properties = current.node_properties(index)
+            if jsonget(properties, "contentId") \= content_id | jsonget(properties, "revision") \= revision then leave
+            source = document_text(current.node_value(index))
+            if (start as .int) < 1 | (finish as .int) <= (start as .int) | (finish as .int) > length(source) + 1 then leave
+            body = .uipayload()
+            call body.put_text("node", node)
+            call body.put_text("content_id", content_id)
+            call body.put_integer("revision", revision as .int)
+            call body.put_integer("start", start as .int)
+            call body.put_integer("end", finish as .int)
+            rc = _session.post(.uimessage("ui.content.presented", body))
+            leave
+          end
+        end
+      end
+      else if kind = "complete" then do
+        message = .uimessage.from_json(jsonget(wire, "message"))
+        if message.wire_error() = "" then rc = _session.complete(message)
+      end
+      else if kind = "cancel" then do
+        if jsonget(wire, "request_id") \= "" then rc = _session.cancel(jsonget(wire, "request_id"))
+        else rc = _session.cancel_effect(jsonget(wire, "effect"))
+      end
+      else if kind = "pointer" then do
+        pointer = .uipointer.from_json(jsonget(wire, "pointer"))
+        if jsonget(wire, "node") = _scene_node_id & _scene_node_id \= "" & _scene.accept_pointer(pointer).ok() & wordpos(jsonget(wire, "phase"), "press release move") > 0 then do
+          body = .uipayload()
+          call body.put_text("node", _scene_node_id)
+          call body.put_text("epoch", pointer.epoch())
+          call body.put_integer("revision", pointer.revision())
+          call body.put_integer("x", pointer.x())
+          call body.put_integer("y", pointer.y())
+          call body.put_text("phase", jsonget(wire, "phase"))
+          rc = _session.post(.uimessage("ui.scene.pointer", body))
+        end
+      end
+      else if kind = "key" then do
+        if jsonget(wire, "node") = _scene_node_id & _scene_node_id \= "" & jsonget(wire, "epoch") = _scene.epoch() & jsonget(wire, "revision") = (_scene.revision() as .string) then do
+          body = .uipayload()
+          call body.put_text("node", _scene_node_id)
+          call body.put_text("epoch", _scene.epoch())
+          call body.put_integer("revision", _scene.revision())
+          call body.put_text("key", jsonget(wire, "key"))
+          rc = _session.post(.uimessage("ui.scene.key", body))
+        end
+      end
+      else if kind = "close" then rc = _session.post(.uimessage("ui.close.requested", .uipayload()))
+      if rc < 0 then do
+        call emit_refusal("invalid_input", kind, "input or completion rejected")
+        iterate
+      end
+      _input_accepted = 1
+      call service()
+      if _error = "" & _running then do
+        call emit_view()
+        call emit_effects()
+      end
+    end
+    if _error \= "" then call emit_refusal("host_error", "browser", _error)
+    call _session.close()
+    if _error \= "" then return -1
+    return 0
+
+  error: method = .string
+    return _error
+
+  service: method = .void
+    do budget = 1 to 64
+      if _session.pump() < 0 then do
+        _error = _session.fault()
+        return
+      end
+      if _session.pending() = 0 then return
+      effect = _session.take_effect()
+      if effect.name() = "ui.close" then do
+        if _session.complete(.uimessage("ui.closed", .uipayload(), effect.target(), "event", effect.request_id(), _session.id())) < 0 then
+          _error = "close completion rejected"
+        else do
+          if _session.pump() < 0 then _error = _session.fault()
+          say '{"version":1,"type":"closed","session":' || jsonquote(_session.id()) || ',"revision":' || _revision || '}'
+          _running = 0
+        end
+        return
+      end
+      _outgoing[_outgoing[0] + 1] = effect.json()
+    end
+    _error = "browser owner budget exhausted"
+    return
+
+  emit_effects: method = .void
+    do index = 1 to _outgoing[0]
+      say '{"version":1,"type":"effect","session":' || jsonquote(_session.id()) || ',"revision":' || _revision || ',"message":' || _outgoing[index] || '}'
+    end
+    call arraydrop _outgoing
+    return
+
+  emit_view: method = .void
+    body = .uipayload
+    index = .int
+    view = _session.view()
+    support = _operations.preflight_view(view)
+    if \support.ok() then do
+      body = .uipayload()
+      call body.put_text("code", support.code())
+      call body.put_text("operation", support.operation())
+      call body.put_text("message", support.message())
+      if _session.post(.uimessage("ui.view.refused", body)) >= 0 & _session.pump(1) >= 0 then do
+        view = _session.view()
+        support = _operations.preflight_view(view)
+      end
+    end
+    if \support.ok() then do
+      call emit_refusal(support.code(), support.operation(), support.message())
+      return
+    end
+    if view.count() > 64 then do
+      call emit_refusal("limit", "form", "browser supports at most 64 controls")
+      return
+    end
+    scene_count = 0
+    do index = 1 to view.count()
+      if view.node_kind(index) \= "scene" then iterate
+      scene_count = scene_count + 1
+      if scene_count > 1 then do
+        call emit_refusal("limit", "form.scene", "browser supports one scene per session")
+        return
+      end
+      packet = view.node_value(index)
+      candidate = _scene
+      support = candidate.apply_for(_operations, packet)
+      if support.code() = "sync_error" then do
+        body = .uipayload()
+        call body.put_text("epoch", _scene.epoch())
+        call body.put_integer("revision", _scene.revision())
+        call body.put_text("reason", support.code())
+        if _session.post(.uimessage("ui.scene.resync", body)) >= 0 & _session.pump(1) >= 0 then do
+          view = _session.view()
+          packet = view.node_value(index)
+          if jsonget(packet, "kind") = "full" then do
+            candidate = _scene
+            support = candidate.apply_for(_operations, packet)
+          end
+        end
+      end
+      if \support.ok() then do
+        call emit_refusal(support.code(), support.operation(), support.message())
+        return
+      end
+      _scene = candidate
+      _scene_node_id = view.node_id(index)
+    end
+    if scene_count = 0 then _scene_node_id = ""
+    nodes = "["
+    do index = 1 to view.count()
+      if index > 1 then nodes = nodes || ","
+      nodes = nodes || '{"kind":' || jsonquote(view.node_kind(index)) || ',"id":' || jsonquote(view.node_id(index)) || ',"text":' || jsonquote(view.node_text(index)) || ',"action":' || jsonquote(view.node_action(index)) || ',"row":' || view.node_row(index) || ',"column":' || view.node_column(index)
+      nodes = nodes || ',"properties":' || jsonquote(view.node_properties(index))
+      if wordpos(view.node_kind(index), "input textarea document collection link") > 0 then nodes = nodes || ',"value":' || jsonquote(view.node_value(index))
+      if view.node_kind(index) = "scene" then
+        nodes = nodes || ',"scenePacket":' || jsonquote(view.node_value(index)) || ',"sceneFull":' || jsonquote(_scene.frame())
+      nodes = nodes || '}'
+    end
+    nodes = nodes || "]"
+    _revision = _revision + 1
+    acknowledgement = ""
+    if _input_token \= "" then acknowledgement = ',"input_id":' || jsonquote(_input_token) || ',"accepted":' || _input_accepted
+    say '{"version":1,"type":"view","session":' || jsonquote(_session.id()) || ',"revision":' || _revision || acknowledgement || ',"view":{"title":' || jsonquote(view.title()) || ',"nodes":' || nodes || '}}'
+    return
+
+  emit_refusal: method = .void
+    arg code = .string, operation = .string, message = .string
+    say '{"version":1,"type":"refusal","session":' || jsonquote(_session.id()) || ',"revision":' || _revision || ',"result":{"code":' || jsonquote(code) || ',"operation":' || jsonquote(operation) || ',"message":' || jsonquote(message) || '}}'
+    return

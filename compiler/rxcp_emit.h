@@ -60,6 +60,7 @@ void output_insert_before(OutputFragment* existing, OutputFragment* before);
 void output_insert_after(OutputFragment* existing, OutputFragment* after);
 void output_concat(OutputFragment* before, OutputFragment* after);
 void output_append_text(OutputFragment* before, char* after);
+void append_classic_value_trace_event(OutputFragment *, ASTNode *, ASTNode *);
 void output_prepend_text(char* before, OutputFragment* after);
 int output_replace_text_once(OutputFragment* output, const char* old_text, const char* new_text);
 char *rxcp_combine_superinstructions(const char *text);
@@ -127,6 +128,7 @@ void add_all_class_metadata(ASTNode* scope_node, ASTNode* output_node);
 void meta_clear_symbol(Symbol *symbol, void *payload);
 void meta_clear_global_symbol(Symbol *symbol, void *payload);
 char *meta_narg(ASTNode *node);
+char *meta_import_args(ASTNode *node, const imported_func *imported);
 char *callable_effective_return_type(ASTNode *node);
 
 /* Procedure Emitter */
@@ -134,6 +136,8 @@ void emit_proc(ASTNode *node, void *payload);
 
 void emit_flow(ASTNode *node, void *payload);
 void emit_expression(ASTNode *node, void *payload);
+int is_interface_member_call(ASTNode *node);
+int is_interface_factory_call(ASTNode *node);
 int is_constant(ASTNode* node);
 char* format_constant(ValueType type, ASTNode* node);
 char* type_to_prefix(ValueType value_type);

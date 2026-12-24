@@ -1,0 +1,10 @@
+diagram 2 screen-flow
+view booking-flow label="Booking screen flow" audience="Library service designers" purpose="Trace booking and recovery in the initial layout" question="Where does a taken slot send the reader?"
+use "../booking.model"
+show choose-slot
+show review-booking
+show validate-slot
+show save-booking
+show slot-unavailable
+show confirmation
+links type=navigates

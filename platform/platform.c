@@ -173,7 +173,7 @@ static int codec_mode_supported(const char *mode) {
 
 int platform_console_text_write(FILE *stream, const char *text, size_t length) {
     if (!length) return 0;
-#if defined(CREXX_MAINFRAME_ELF)
+#if defined(CREXX_MAINFRAME_ELF) && !defined(CREXX_MAINFRAME_BATCH)
     const uint32_t *native_map;
     crexx_utf8_state state = {0, 0, 0};
     unsigned char chunk[128];
@@ -207,7 +207,7 @@ int platform_console_text_write(FILE *stream, const char *text, size_t length) {
 }
 
 int platform_text_getc(FILE *stream) {
-#if defined(CREXX_MAINFRAME_ELF)
+#if defined(CREXX_MAINFRAME_ELF) && !defined(CREXX_MAINFRAME_BATCH)
     /* Text handlers share stdin's partially emitted scalar. Byte/binary
      * handlers deliberately continue to use raw libc reads. */
     static unsigned char pending[4];
@@ -348,6 +348,9 @@ static FILE *platform_open_stream(const char *path, const char *mode) {
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <share.h>
 #endif
 
 #ifndef _MSC_VER // Windows Visual Studio
@@ -358,6 +361,10 @@ static FILE *platform_open_stream(const char *path, const char *mode) {
 #include <mach-o/dyld.h>
 #include <dirent.h>
 #include <unistd.h>
+#endif
+
+#if defined(__EMSCRIPTEN__) && !defined(CREXX_MAINFRAME_ELF)
+#include <dirent.h>
 #endif
 
 #if defined(CREXX_CMS_ELF) && defined(CREXX_CMS_DIRENT)
@@ -485,9 +492,10 @@ char *strip_rightmost_extension_if(const char *name, const char *ext) {
     }
 }
 
-#if !defined(_WIN32) && !defined(__CMS__) && !defined(CREXX_MAINFRAME_ELF)
+#if !defined(_WIN32) && !defined(CREXX_MAINFRAME_ELF)
 #include <fcntl.h>
 #include <termios.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <signal.h>
 
@@ -499,7 +507,8 @@ static int termios_handlers_installed = 0;
 
 static int platform_term_disconnected_error(int error_number) {
     return error_number == EBADF || error_number == ENOTTY ||
-           error_number == EIO || error_number == ENXIO;
+           error_number == EIO || error_number == ENXIO ||
+           error_number == ENOSYS;
 }
 
 static void platform_term_report(const char *operation, int error_number) {
@@ -543,7 +552,9 @@ void platform_term_save(void) {
 
     duplicate_fd = platform_term_duplicate_stdin();
     if (duplicate_fd < 0) {
-        platform_term_report("duplicate", errno);
+        if (!platform_term_disconnected_error(errno)) {
+            platform_term_report("duplicate", errno);
+        }
         return;
     }
 
@@ -683,7 +694,7 @@ int fileexists(char *name, char *type, char *dir) {
         else snprintf(file_name, len, "%s.%s", name, type);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(CREXX_MAINFRAME_ELF)
         result = access(file_name, F_OK) != -1;
-#elif defined(CREXX_CMS_ELF)
+#elif defined(CREXX_CMS_ELF) || defined(__EMSCRIPTEN__)
         FILE *probe = platform_open_stream(file_name, "rb");
         if (probe) { result = 1; fclose(probe); }
 #elif defined(_WIN32)
@@ -710,7 +721,7 @@ int fileexists(char *name, char *type, char *dir) {
             else snprintf(file_name, len, "%s/%s.%s", token, name, type);
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(CREXX_MAINFRAME_ELF)
             result = access(file_name, F_OK) != -1;
-#elif defined(CREXX_CMS_ELF)
+#elif defined(CREXX_CMS_ELF) || defined(__EMSCRIPTEN__)
             FILE *probe = platform_open_stream(file_name, "rb");
             if (probe) { result = 1; fclose(probe); }
 #elif defined(_WIN32)
@@ -729,14 +740,149 @@ int fileexists(char *name, char *type, char *dir) {
 #endif
 }
 
-/*
- * Function opens and returns a file handle
- * dir can be null, and can contain multiple directories separated by ;
- * mode - is the fopen() file mode
- */
-FILE *openfile(char *name, char *type, char *dir, char *mode) {
+
+#if !defined(CREXX_MAINFRAME_ELF)
+/* Reserve the sibling exclusively. Existing mode bits survive replacement on
+ * POSIX; a new artifact gets fopen's usual permissions under the process umask. */
+static FILE *open_output_sibling(platform_output *output, const char *path) {
+    char *temporary, *destination;
+    unsigned attempt;
+    size_t prefix_size, capacity;
+    int fd = -1, error;
+    FILE *stream;
+#ifdef _WIN32
+    DWORD attributes = GetFileAttributesA(path);
+    unsigned long pid = GetCurrentProcessId();
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY |
+                       FILE_ATTRIBUTE_REPARSE_POINT))) {
+        errno = EACCES;
+        return NULL;
+    }
+    destination = platform_copy_string(path);
+#else
+    struct stat status;
+    unsigned long pid = (unsigned long)getpid();
+    int exists = lstat(path, &status) == 0;
+    if (!exists && errno != ENOENT) return NULL;
+    if (exists && S_ISLNK(status.st_mode)) {
+        destination = realpath(path, NULL);
+        if (!destination) return NULL;
+        if (stat(destination, &status) != 0) {
+            free(destination);
+            return NULL;
+        }
+    } else {
+        destination = platform_copy_string(path);
+    }
+    if (exists && (!S_ISREG(status.st_mode) || access(path, W_OK) != 0)) {
+        free(destination);
+        errno = EACCES;
+        return NULL;
+    }
+#endif
+    if (!destination) return NULL;
+    if (!*destination) {
+        free(destination);
+        errno = ENOENT;
+        return NULL;
+    }
+    /* A short sibling name also works for destinations at the filename limit.
+     * Its first character differs from the destination's even on Windows. */
+    prefix_size = (size_t)(filename(destination) - destination);
+    capacity = prefix_size + 48;
+    temporary = malloc(capacity);
+    if (!temporary) { free(destination); return NULL; }
+    memcpy(temporary, destination, prefix_size);
+    for (attempt = 0; attempt < 100; ++attempt) {
+        snprintf(temporary + prefix_size, capacity - prefix_size, "%ccrexx.tmp.%lu.%u",
+                 destination[prefix_size] == '.' ? '_' : '.', pid, attempt);
+#ifdef _WIN32
+        error = _sopen_s(&fd, temporary, _O_CREAT | _O_EXCL | _O_RDWR |
+                         _O_BINARY | _O_NOINHERIT, _SH_DENYRW, _S_IREAD | _S_IWRITE);
+        if (error) errno = error;
+#else
+        fd = open(temporary, O_CREAT | O_EXCL | O_RDWR,
+                  exists ? status.st_mode & 0777 : 0666);
+#endif
+        if (fd >= 0 || errno != EEXIST) break;
+    }
+    if (fd < 0) {
+        free(temporary);
+        free(destination);
+        return NULL;
+    }
+#ifdef _WIN32
+    stream = _fdopen(fd, "w+b");
+#else
+    stream = exists && fchmod(fd, status.st_mode & 0777) != 0 ?
+             NULL : fdopen(fd, "w+b");
+#endif
+    if (!stream) {
+        error = errno;
+#ifdef _WIN32
+        _close(fd);
+#else
+        close(fd);
+#endif
+        remove(temporary);
+        free(temporary);
+        free(destination);
+        errno = error;
+        return NULL;
+    }
+    output->destination = destination;
+    output->temporary = temporary;
+    return stream;
+}
+
+/* The candidate is flushed. Return 1 for identical bytes, 0 for different
+ * or absent, -1 for a comparison failure (which must preserve the old file). */
+static int output_matches(platform_output *output) {
+    unsigned char old_bytes[16384], new_bytes[16384];
+    FILE *old = fopen(output->destination, "rb");
+    int same = 0;
+    if (!old) return errno == ENOENT ? 0 : -1;
+    if (fseek(output->stream, 0, SEEK_SET) == 0) {
+        for (;;) {
+            size_t a = fread(old_bytes, 1, sizeof(old_bytes), old);
+            size_t b = fread(new_bytes, 1, sizeof(new_bytes), output->stream);
+            if (ferror(old) || ferror(output->stream)) { same = -1; break; }
+            if (a != b || memcmp(old_bytes, new_bytes, a)) break;
+            if (a < sizeof(old_bytes)) { same = 1; break; }
+        }
+    } else same = -1;
+    if (fclose(old) != 0) same = -1;
+    return same;
+}
+#endif
+
+#if !defined(CREXX_PLATFORM_TSO)
+static FILE *openfile_at(const char *name, const char *type, const char *directory,
+                         const char *mode, platform_output *output) {
+    int add_type = !has_extension(name, type);
+    size_t size = strlen(directory) + strlen(name) + strlen(type) + 3;
+    char *path = malloc(size);
+    FILE *stream;
+    if (!path) RX_PANIC_OOM("malloc openfile path", size, name);
+    snprintf(path, size, "%s%s%s%s%s", directory, *directory ? "/" : "",
+             name, add_type ? "." : "", add_type ? type : "");
+#if defined(CREXX_MAINFRAME_ELF)
+    (void)output;
+    stream = platform_open_stream(path, mode);
+#else
+    stream = output ? open_output_sibling(output, path) : platform_open_stream(path, mode);
+#endif
+    free(path);
+    return stream;
+}
+#endif
+
+static FILE *openfile_impl(const char *name, const char *type, const char *dir,
+                           const char *mode, platform_output *output) {
 #if defined(CREXX_PLATFORM_TSO)
-#if defined(CREXX_PLATFORM_TSO) && !defined(CREXX_NATIVE_RAW_IO)
+    (void)output;
+#if !defined(CREXX_NATIVE_RAW_IO)
     if (!strchr(mode, 'b'))
         return codec_mode_supported(mode) ?
             codec_wrap(crexx_tso_openfile(name, type, dir,
@@ -744,55 +890,57 @@ FILE *openfile(char *name, char *type, char *dir, char *mode) {
 #endif
     return crexx_tso_openfile(name, type, dir, mode);
 #else
-    size_t len;
-    char *file_name;
+    char *dirs, *entry, *next;
     FILE *stream = NULL;
-    char *dir_copy;
-    char *token;
-    char *next_token;
-
-    /* If name already contains a directory separator, ignore dir */
-    if (name && (strchr(name, '/') || strchr(name, '\\'))) {
-        dir = 0;
+    if (!dir || !*dir || strchr(name, '/') || strchr(name, '\\'))
+        return openfile_at(name, type, "", mode, output);
+    dirs = platform_copy_string(dir);
+    if (!dirs) RX_PANIC_OOM("strdup openfile directory list", strlen(dir) + 1, dir);
+    for (entry = dirs; entry && !stream; entry = next) {
+        next = strchr(entry, ';');
+        if (next) *next++ = 0;
+        if (*entry) stream = openfile_at(name, type, entry, mode, output);
     }
-
-    if (!dir || !*dir) {
-        /* Single attempt with current directory */
-        len = strlen(name) + strlen(type) + 2;
-        file_name = malloc(len);
-        if (!file_name) RX_PANIC_OOM("malloc openfile path", len, name);
-        if (type[0] == 0 || has_extension(name, type)) snprintf(file_name, len, "%s", name);
-        else snprintf(file_name, len, "%s.%s", name, type);
-        stream = platform_open_stream(file_name, mode);
-        free(file_name);
-        return stream;
-    }
-
-    /* Multiple directories support */
-    dir_copy = platform_copy_string(dir);
-    if (!dir_copy) RX_PANIC_OOM("strdup openfile directory list", strlen(dir) + 1, dir);
-    token = dir_copy;
-    while (token) {
-        next_token = strchr(token, ';');
-        if (next_token) *next_token = 0;
-
-        if (*token) {
-            len = strlen(name) + strlen(type) + strlen(token) + 3;
-            file_name = malloc(len);
-            if (!file_name) RX_PANIC_OOM("malloc openfile path", len, name);
-            if (type[0] == 0 || has_extension(name, type)) snprintf(file_name, len, "%s/%s", token, name);
-            else snprintf(file_name, len, "%s/%s.%s", token, name, type);
-            stream = platform_open_stream(file_name, mode);
-            free(file_name);
-            if (stream) break;
-        }
-
-        token = next_token ? next_token + 1 : 0;
-    }
-    free(dir_copy);
-
+    free(dirs);
     return stream;
 #endif
+}
+
+FILE *openfile(char *name, char *type, char *dir, char *mode) {
+    return openfile_impl(name, type, dir, mode, NULL);
+}
+
+FILE *platform_output_open(platform_output *output, const char *name,
+                           const char *type, const char *dir) {
+    memset(output, 0, sizeof(*output));
+    output->stream = openfile_impl(name, type, dir, "wb", output);
+    return output->stream;
+}
+
+int platform_output_finish(platform_output *output, int success) {
+    int matches = -1;
+    if (success && !ferror(output->stream) && fflush(output->stream) == 0) {
+#if defined(CREXX_MAINFRAME_ELF)
+        matches = 1;
+#else
+        matches = output_matches(output);
+#endif
+    }
+    if (fclose(output->stream) != 0) matches = -1;
+#if !defined(CREXX_MAINFRAME_ELF)
+    if (matches == 0) {
+#ifdef _WIN32
+        if (!MoveFileExA(output->temporary, output->destination,
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) matches = -1;
+#else
+        if (rename(output->temporary, output->destination) != 0) matches = -1;
+#endif
+    }
+    if (matches != 0 && remove(output->temporary) != 0) matches = -1;
+    free(output->destination);
+    free(output->temporary);
+#endif
+    return matches < 0 ? -1 : 0;
 }
 
 FILE *platform_fopen_storage(const char *path, const char *mode, int storage) {
@@ -812,7 +960,8 @@ FILE *platform_fopen(const char *path, const char *mode) {
     return platform_fopen_storage(path, mode, CREXX_TEXT_STORAGE_DEFAULT);
 }
 
-#if ((defined(__APPLE__) || defined(__linux__)) && !defined(CREXX_MAINFRAME_ELF)) || \
+#if ((defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)) && \
+     !defined(CREXX_MAINFRAME_ELF)) || \
     (defined(CREXX_CMS_ELF) && defined(CREXX_CMS_DIRENT))
 struct fl_dir {
     DIR *d;
@@ -841,7 +990,8 @@ char *dirfstfl(const char *dir, char* prefix, char *type, void **dir_ptr) {
     return crexx_cms_dirfirst(dir, prefix, type, dir_ptr);
 #elif defined(CREXX_PLATFORM_TSO)
     return crexx_tso_dirfirst(dir, prefix, type, dir_ptr);
-#elif ((defined(__APPLE__) || defined(__linux__)) && !defined(CREXX_MAINFRAME_ELF)) || \
+#elif ((defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)) && \
+       !defined(CREXX_MAINFRAME_ELF)) || \
     (defined(CREXX_CMS_ELF) && defined(CREXX_CMS_DIRENT))
 
     struct fl_dir *ptr = malloc(sizeof(struct fl_dir));
@@ -916,7 +1066,8 @@ char *dirnxtfl(void **dir_ptr) {
     return crexx_cms_dirnext(dir_ptr);
 #elif defined(CREXX_PLATFORM_TSO)
     return crexx_tso_dirnext(dir_ptr);
-#elif ((defined(__APPLE__) || defined(__linux__)) && !defined(CREXX_MAINFRAME_ELF)) || \
+#elif ((defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)) && \
+       !defined(CREXX_MAINFRAME_ELF)) || \
     (defined(CREXX_CMS_ELF) && defined(CREXX_CMS_DIRENT))
 
     struct dirent *dirent;
@@ -970,7 +1121,8 @@ void dirclose(void **dir_ptr) {
     crexx_cms_dirclose(dir_ptr);
 #elif defined(CREXX_PLATFORM_TSO)
     crexx_tso_dirclose(dir_ptr);
-#elif ((defined(__APPLE__) || defined(__linux__)) && !defined(CREXX_MAINFRAME_ELF)) || \
+#elif ((defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)) && \
+       !defined(CREXX_MAINFRAME_ELF)) || \
     (defined(CREXX_CMS_ELF) && defined(CREXX_CMS_DIRENT))
 
     struct fl_dir *ptr = dir_ptr ? *dir_ptr : NULL;

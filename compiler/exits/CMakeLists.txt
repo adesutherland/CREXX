@@ -34,11 +34,15 @@ function(crexx_add_compiler_exit_runtime_test TARGET_NAME SOURCE_FILE)
         endif()
 
         set(_output ${CMAKE_CURRENT_BINARY_DIR}/${_base}.rxbin)
-        add_custom_command(
+        crexx_add_tool_command(
                 OUTPUT ${_output}
                 COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=rxcexits $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${_rxc_flags} -o ${_base} ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
                 COMMAND $<TARGET_FILE:rxas> ${_rxas_flags} -o ${_base} ${_base}
-                DEPENDS rxc rxas ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE} ${CREXX_EXTRA_DEPENDS}
+                DEPENDS rxc rxas library compiler_exit_bin
+                        ${CMAKE_BINARY_DIR}/bin/library.rxbin
+                        ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
+                        ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE}
+                        ${CREXX_EXTRA_DEPENDS}
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 COMMENT "Compiling ${SOURCE_FILE} with exit (${_mode})"
         )
@@ -56,7 +60,7 @@ function(crexx_add_compiler_exit_runtime_test TARGET_NAME SOURCE_FILE)
     endforeach()
 
     add_custom_target(${TARGET_NAME}_bin ALL DEPENDS ${_outputs})
-    add_dependencies(${TARGET_NAME}_bin compiler_exit_bin rxvm)
+    add_dependencies(${TARGET_NAME}_bin library compiler_exit_bin rxvm)
 
     if(BUILD_TESTING)
         crexx_register_test_prep_targets(
@@ -72,7 +76,7 @@ endfunction()
 # Build token.rxbin without admitting the sibling test-support source.
 set(_token_source_root "${CMAKE_CURRENT_BINARY_DIR}/sources/token")
 set(_token_source "${_token_source_root}/token.crexx")
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin
     BYPRODUCTS
         ${_token_source}
@@ -107,7 +111,7 @@ function(crexx_add_compiler_exit_component TARGET_NAME MODULE_NAME)
     set(_source "${_source_root}/${MODULE_NAME}.crexx")
     set(_output "${CMAKE_CURRENT_BINARY_DIR}/${MODULE_NAME}.rxbin")
 
-    add_custom_command(
+    crexx_add_tool_command(
         OUTPUT "${_output}"
         BYPRODUCTS
             "${_source}"
@@ -140,7 +144,7 @@ set(_exit_test_support_source_root
     "${CMAKE_CURRENT_BINARY_DIR}/sources/ExitTestSupport")
 set(_exit_test_support_source
     "${_exit_test_support_source_root}/ExitTestSupport.crexx")
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/exittestsupport.rxbin
     BYPRODUCTS
         ${_exit_test_support_source}
@@ -187,11 +191,36 @@ add_subdirectory(substr)
 add_subdirectory(dummy)
 add_subdirectory(rxqueue)
 
+# The installed bootstrap already authenticates the complete exit image.
+# VM-only consumers use that exact input without rebuilding the compiler.
+if(CREXX_QA_RXVM_ONLY AND CREXX_QA_FIXTURE_TREE AND CREXX_BOOTSTRAP_DIR)
+    set(_bootstrap_exit_depends "${CREXX_BOOTSTRAP_DIR}/bin/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    if(TARGET library)
+        list(APPEND _bootstrap_exit_depends library)
+    endif()
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CREXX_BOOTSTRAP_DIR}/bin/rxcexits.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        DEPENDS ${_bootstrap_exit_depends} VERBATIM)
+    add_custom_target(compiler_exit_bin
+        DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    if(TARGET library)
+        add_dependencies(compiler_exit_bin library)
+    endif()
+    crexx_finalize_directory_qa_tiers()
+    return()
+endif()
+
 # Build the bundle by concatenating all exit components
-add_custom_command(
+crexx_add_tool_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
-    COMMAND ${CMAKE_COMMAND} -E cat token.rxbin dump/Dump.rxbin query/Query.rxbin sort/Sort.rxbin sortx/Sortx.rxbin address/Address.rxbin parse/Parse.rxbin signal/Signal.rxbin trace/Trace.rxbin rexxscript/RexxScript.rxbin execio/Execio.rxbin add/Add.rxbin fsay/Fsay.rxbin msay/Msay.rxbin substr/Substr.rxbin dummy/Dummy.rxbin rxqueue/Queue.rxbin > ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
-    DEPENDS rxc rxas
+    COMMAND ${CMAKE_COMMAND} -E cat token.rxbin dump/Dump.rxbin query/Query.rxbin sort/Sort.rxbin sortx/Sortx.rxbin address/Address.rxbin parse/Parse.rxbin signal/Signal.rxbin trace/Trace.rxbin rexxscript/RexxScript.rxbin execio/Execio.rxbin add/Add.rxbin fsay/Fsay.rxbin msay/Msay.rxbin substr/Substr.rxbin dummy/Dummy.rxbin rxqueue/Queue.rxbin > "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin.tmp-$<CONFIG>"
+    COMMAND ${CMAKE_COMMAND} "-DINPUT=${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin.tmp-$<CONFIG>" "-DOUTPUT=${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+      -P "${CREXX_PUBLISH_SCRIPT}"
+    DEPENDS "${CREXX_PUBLISH_SCRIPT}"
+            library "${CMAKE_BINARY_DIR}/bin/library.rxbin"
             ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin 
             ${CMAKE_CURRENT_BINARY_DIR}/dump/Dump.rxbin
             ${CMAKE_CURRENT_BINARY_DIR}/query/Query.rxbin
@@ -212,7 +241,9 @@ add_custom_command(
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     COMMENT "Building rxcexits.rxbin (bundled via concatenation)"
 )
-add_custom_target(compiler_exit_bin ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin)
-add_dependencies(compiler_exit_bin token_bin exit_dump_bin exit_query_bin exit_sort_bin exit_sortx_bin exit_address_bin exit_parse_bin exit_signal_bin exit_trace_bin exit_rexxscript_bin exit_execio_bin exit_add_bin exit_fsay_bin exit_msay_bin exit_substr_bin exit_dummy_bin exit_rxqueue_bin)
+add_custom_target(compiler_exit_bin ALL
+    DEPENDS ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
+            ${CMAKE_BINARY_DIR}/bin/library.rxbin)
+add_dependencies(compiler_exit_bin library token_bin exit_dump_bin exit_query_bin exit_sort_bin exit_sortx_bin exit_address_bin exit_parse_bin exit_signal_bin exit_trace_bin exit_rexxscript_bin exit_execio_bin exit_add_bin exit_fsay_bin exit_msay_bin exit_substr_bin exit_dummy_bin exit_rxqueue_bin)
 
 crexx_finalize_directory_qa_tiers()

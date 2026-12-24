@@ -1,0 +1,43 @@
+model 2 referral-strategy-gaps
+// A draft of the same fictional proposal with competing evidence and missing links.
+type observation meta=node
+type hypothesis meta=node
+type evidence meta=node
+type intervention meta=node
+type outcome meta=node
+type measure meta=node
+type suggests meta=relationship from-types=observation to-types=hypothesis
+type supports meta=relationship from-types=evidence to-types=hypothesis
+type contradicts meta=relationship from-types=evidence to-types=hypothesis
+type addresses meta=relationship from-types=intervention to-types=hypothesis
+type delivers meta=relationship from-types=intervention to-types=outcome
+type tracks meta=relationship from-types=measure to-types=outcome
+
+observation status-observation label="Patients phone the clinic for an update."
+hypothesis status-hypothesis label="Patients only call because they cannot see their status."
+evidence status-evidence label="In a fictional call sample, several patients said they called to confirm receipt."
+evidence status-reassurance label="Some patients who knew their status still wanted reassurance."
+intervention status-action label="Show progress online"
+outcome status-outcome label="Patients could check progress online."
+measure status-measure label="Weekly receipt and progress enquiries per 100 referrals"
+suggests status-suggests from=status-observation to=status-hypothesis
+supports status-supports from=status-evidence to=status-hypothesis
+contradicts status-contradicts from=status-reassurance to=status-hypothesis
+addresses status-addresses from=status-action to=status-hypothesis
+delivers status-delivers from=status-action to=status-outcome
+tracks status-tracks from=status-measure to=status-outcome
+
+observation missing-observation label="The booking team asks the clinic for missing details."
+hypothesis missing-hypothesis label="Clinics are unsure which details the booking team needs."
+intervention missing-action label="Flag gaps before referrers send the form"
+outcome missing-outcome label="The clinic would see which details to add before sending a referral."
+measure missing-measure label="Referrals returned for missing details per 100 referrals"
+suggests missing-suggests from=missing-observation to=missing-hypothesis
+addresses missing-addresses from=missing-action to=missing-hypothesis
+delivers missing-delivers from=missing-action to=missing-outcome
+tracks missing-tracks from=missing-measure to=missing-outcome
+
+observation contact-observation label="Staff phone patients to offer an appointment."
+hypothesis contact-hypothesis label="Missed calls can delay an appointment offer."
+intervention contact-action label="Test online booking at one specialist clinic"
+outcome contact-outcome label="Patients could choose a time online or ask staff to book by phone."

@@ -1,0 +1,259 @@
+/** Build a reporting forest from source-located role and relationship declarations. */
+options levelb
+namespace diagram_org expose build
+import diagram
+import diagram_syntax
+import rxfnsb
+
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document
+  constant BOX_HEIGHT = 40.0
+  constant LEVEL_GAP = 52.0
+  constant ROOT_GAP = 44.0
+  constant BOX_OUTLINE = "M 0.04 0 L 0.96 0 C 0.982 0 1 0.05 1 0.12 L 1 0.88 C 1 0.95 0.982 1 0.96 1 L 0.04 1 C 0.018 1 0 0.95 0 0.88 L 0 0.12 C 0 0.05 0.018 0 0.04 0 Z"
+
+  roles = .string[]
+  role_rows = .int[]
+  links = .string[]
+  link_rows = .int[]
+  row = .int
+  role = .int
+  parent = .int
+  level = .int
+  link = .int
+  status = .int
+  id = .string
+  caption = .string
+  do row = 2 to data.count()
+    id = data.field(row, 2)
+    if length(id) > 256 then return site(data, row, 2) || "ID exceeds 256 characters"
+    if data.field(row, 1) == "role" then do
+      if insert_id(roles, role_rows, id, row) = 0 then return site(data, row, 2) || "duplicate role '" || id || "'"
+    end
+    else if insert_id(links, link_rows, id, row) = 0 then return site(data, row, 2) || "duplicate relationship '" || id || "'"
+  end
+  count = roles[0]
+  header = site(data, 1, 1)
+  if count = 0 then return header || "expected at least one role"
+
+  managers = .int[]
+  report_rows = .int[]
+  sources = .int[]
+  targets = .int[]
+  do role = 1 to count
+    managers[role] = 0
+    report_rows[role] = 0
+  end
+  do row = 2 to data.count()
+    if data.field(row, 1) == "role" then iterate
+    link = find_id(links, data.field(row, 2))
+    from_id = data.field(row, 3)
+    to_id = data.field(row, 4)
+    from_role = find_id(roles, from_id)
+    to_role = find_id(roles, to_id)
+    if from_role = 0 then return site(data, row, 3) || "unknown role '" || from_id || "'"
+    if to_role = 0 then return site(data, row, 4) || "unknown role '" || to_id || "'"
+    if data.field(row, 1) == "reports-to" then do
+      if managers[from_role] > 0 then return site(data, row, 3) || "role '" || from_id || "' already has a primary manager"
+      managers[from_role] = to_role
+      report_rows[from_role] = row
+    end
+    else if from_role = to_role then return site(data, row, 4) || "a role cannot advise itself"
+    sources[link] = from_role
+    targets[link] = to_role
+  end
+
+  /* Following primary parents supplies the rank and detects cycles. An
+     advisory connection never contributes to either calculation. */
+  levels = .int[]
+  deepest = 0
+  widths = .float[]
+  left_extents = .float[]
+  right_extents = .float[]
+  offsets = .float[]
+  do role = 1 to count
+    parent = managers[role]
+    level = 0
+    do while parent > 0
+      level = level + 1
+      if level >= count then return site(data, report_rows[parent], 4) || "primary reporting cycle through '" || roles[parent] || "'"
+      parent = managers[parent]
+    end
+    levels[role] = level
+    if level > deepest then deepest = level
+
+    caption = data.caption(role_rows[role], 3)
+    width = binlength(caption as .binary) * 9.0 + 32.0
+    wide = countstr("W", translate(caption, "W", "MWmw@&%", "W"))
+    width = width + wide * 4.0
+    if width < 112.0 then width = 112.0
+    widths[role] = width
+    left_extents[role] = -width / 2.0
+    right_extents[role] = width / 2.0
+  end
+
+  /* Resolve child subtrees before packing their parent's block. Each block
+     is measured from the centre of its root role. */
+  do level = deepest - 1 to 0 by -1
+    do role = 1 to count
+      if levels[role] \= level then iterate
+      children = .int[]
+      do child = 1 to count
+        if managers[child] = role then children[children[0] + 1] = child
+      end
+      if children[0] > 0 then call pack_children role, children, left_extents, right_extents, offsets
+    end
+  end
+  x = .float[]
+  y = .float[]
+  centres = .float[]
+  root_cursor = 0.0
+  do level = 0 to deepest
+    do role = 1 to count
+      if levels[role] \= level then iterate
+      parent = managers[role]
+      if parent = 0 then do
+        centres[role] = root_cursor - left_extents[role]
+        root_cursor = centres[role] + right_extents[role] + ROOT_GAP
+      end
+      else centres[role] = centres[parent] + offsets[role]
+      x[role] = centres[role] - widths[role] / 2.0
+      y[role] = level * (BOX_HEIGHT + LEVEL_GAP)
+    end
+  end
+
+  if document.set_theme("#F7FAFC", "#FFFFFF", "#C3D4E2", "#39566D", "#142B3C") \= 0 then return header || document.diagnostic().message()
+  do role = 1 to count
+    id = roles[role]
+    caption = data.caption(role_rows[role], 3)
+    fill = "#FFFFFF"
+    style = "normal"
+    if managers[role] = 0 then do
+      fill = "#D8E9F5"
+      style = "heading"
+    end
+    status = document.add_node(id, caption, widths[role], BOX_HEIGHT)
+    if status = 0 then status = document.set_node_drawing(id, "org-role", BOX_OUTLINE, "", fill, "#6A8AA3")
+    if status = 0 then status = document.add_node_text(id, "name", caption, 0.5, 0.5, "middle", style)
+    if status = 0 then status = document.add_port(id, "manager", "north", 0.5)
+    if status = 0 then status = document.add_port(id, "reports", "south", 0.5)
+    if status \= 0 then return site(data, role_rows[role], 2) || document.diagnostic().message()
+  end
+
+  do link = 1 to links[0]
+    row = link_rows[link]
+    a = sources[link]
+    b = targets[link]
+    id = links[link]
+    if data.field(row, 1) == "reports-to" then status = document.add_reporting_edge(id, roles[a], roles[b])
+    else do
+      /* Intersect the centre line with both boxes. Advisers and their
+         targets can have overlapping x ranges when they lie on different ranks. */
+      half_a = widths[a] / 2.0
+      half_b = widths[b] / 2.0
+      half_h = BOX_HEIGHT / 2.0
+      dx = x[b] + half_b - (x[a] + half_a)
+      dy = y[b] - y[a]
+      adx = dx
+      ady = dy
+      if adx < 0.0 then adx = -adx
+      if ady < 0.0 then ady = -ady
+      scale_a = adx / half_a
+      scale_b = adx / half_b
+      vertical = ady / half_h
+      if vertical > scale_a then scale_a = vertical
+      if vertical > scale_b then scale_b = vertical
+      source_x = half_a + dx / scale_a
+      source_y = half_h + dy / scale_a
+      target_x = half_b - dx / scale_b
+      target_y = half_h - dy / scale_b
+      status = document.add_span(id, roles[a], source_x, source_y, roles[b], target_x, target_y, "", "dashed", "open")
+    end
+    if status \= 0 then return site(data, row, 2) || document.diagnostic().message()
+  end
+
+  input = document.capture(.diagram..layout_settings(1, 0))
+  candidate = .diagram..positions(input, "rexx-org-chart", 0)
+  do role = 1 to count
+    if candidate.set(roles[role], x[role], y[role]) \= 0 then return site(data, role_rows[role], 2) || candidate.diagnostic().message()
+  end
+  result = document.reflow(input, candidate)
+  if result.status() \= 0 then return header || result.diagnostic().message()
+  return ""
+
+pack_children: procedure = .void
+  arg role = .int, children = .int[], expose left_extents = .float[], expose right_extents = .float[], expose offsets = .float[]
+  constant SIBLING_GAP = 28.0
+  left_distance = .float
+  right_distance = .float
+  left_slot = (children[0] + 1) / 2
+  right_slot = children[0] / 2 + 1
+  group_left = 0.0
+  group_right = 0.0
+  if left_slot = right_slot then do
+    middle = children[left_slot]
+    offsets[middle] = 0.0
+    group_left = left_extents[middle]
+    group_right = right_extents[middle]
+    left_slot = left_slot - 1
+    right_slot = right_slot + 1
+  end
+  /* Place pairs from the centre out. Allow one extra gap to balance their
+     drops without inflating the width of deeply nested asymmetric trees. */
+  do while left_slot > 0
+    a = children[left_slot]
+    b = children[right_slot]
+    if left_slot + 1 = right_slot then do
+      left_distance = (right_extents[a] + SIBLING_GAP - left_extents[b]) / 2.0
+      right_distance = left_distance
+    end
+    else do
+      left_distance = right_extents[a] + SIBLING_GAP - group_left
+      right_distance = group_right + SIBLING_GAP - left_extents[b]
+      if left_distance < right_distance then do
+        left_distance = left_distance + SIBLING_GAP
+        if left_distance > right_distance then left_distance = right_distance
+      end
+      else do
+        right_distance = right_distance + SIBLING_GAP
+        if right_distance > left_distance then right_distance = left_distance
+      end
+    end
+    offsets[a] = -left_distance
+    offsets[b] = right_distance
+    group_left = offsets[a] + left_extents[a]
+    group_right = offsets[b] + right_extents[b]
+    left_slot = left_slot - 1
+    right_slot = right_slot + 1
+  end
+  if group_left < left_extents[role] then left_extents[role] = group_left
+  if group_right > right_extents[role] then right_extents[role] = group_right
+  return
+
+insert_id: procedure = .int
+  arg expose ids = .string[], expose rows = .int[], id = .string, row = .int
+  slot = ids[0] + 1
+  index = .int
+  do index = ids[0] to 1 by -1
+    if ids[index] == id then return 0
+    if ids[index] << id then leave
+    slot = index
+  end
+  do index = ids[0] to slot by -1
+    ids[index + 1] = ids[index]
+    rows[index + 1] = rows[index]
+  end
+  ids[slot] = id
+  rows[slot] = row
+  return 1
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do index = 1 to ids[0]
+    if ids[index] == id then return index
+  end
+  return 0
+
+site: procedure = .string
+  arg data = .diagram_syntax..declarations, row = .int, field = .int
+  return data.line(row) || ":" || data.column(row, field) || ": "

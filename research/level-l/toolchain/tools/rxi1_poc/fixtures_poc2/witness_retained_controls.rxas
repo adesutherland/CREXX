@@ -1,0 +1,35 @@
+.globals=0
+
+tampered_caller() .locals=3
+   numsci 18,1,1
+   load r0,"abc"
+   call1 r1,ext.bad_digest(),r0
+   ret r1
+
+missing_caller() .locals=3
+   numsci 18,1,1
+   load r0,"abc"
+   call1 r1,ext.missing_capsule(),r0
+   ret r1
+
+reflective_caller() .locals=4
+   numsci 18,1,1
+   load r0,"X"
+   call1 r1,rxfnsb.length(),r0
+   call1 r2,rxfnsb.value(),r0
+   ret r1
+
+unmodified_caller() .locals=3
+   numsci 18,1,1
+   load r0,20
+   load r1,22
+   iadd r2,r0,r1
+   ret r2
+
+ext.bad_digest() .expose=ext.bad_digest
+
+ext.missing_capsule() .expose=ext.missing_capsule
+
+rxfnsb.length() .expose=rxfnsb.length
+
+rxfnsb.value() .expose=rxfnsb.value

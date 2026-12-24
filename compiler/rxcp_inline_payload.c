@@ -888,11 +888,7 @@ static int inline_meta_pointer_in_range(const char *ptr, const char *range_start
 }
 
 static int inline_meta_context_range(Context *context, const char *ptr, const char **range_start, const char **range_end) {
-    if (!context || !context->buff_start || !context->buff_end || !ptr) return 0;
-    if (ptr < context->buff_start || ptr > context->buff_end) return 0;
-    if (range_start) *range_start = context->buff_start;
-    if (range_end) *range_end = context->buff_end;
-    return 1;
+    return rxcp_context_source_range(context, ptr, range_start, range_end);
 }
 
 static int inline_meta_owned_source_range(SourceNode *source_node,
@@ -902,7 +898,7 @@ static int inline_meta_owned_source_range(SourceNode *source_node,
     size_t length;
 
     if (!source_node || !source_node->owned_source_text || !ptr) return 0;
-    length = strlen(source_node->owned_source_text);
+    length = source_node->owned_source_text_length;
     if (!inline_meta_pointer_in_range(ptr, source_node->owned_source_text, source_node->owned_source_text + length)) return 0;
     if (range_start) *range_start = source_node->owned_source_text;
     if (range_end) *range_end = source_node->owned_source_text + length;
@@ -941,8 +937,7 @@ static int inline_meta_line_bounds(const char *ptr,
     line_end = ptr;
     while (line_end < range_end &&
            *line_end != '\n' &&
-           *line_end != '\r' &&
-           *line_end != 0) {
+           *line_end != '\r') {
         line_end++;
     }
 
@@ -1018,7 +1013,6 @@ static int inline_meta_node_source_data(ASTNode *node,
 
     if (line_end < line_start) return 0;
     if ((size_t)(line_end - line_start) > INLINE_META_MAX_SOURCE_SPAN) return 0;
-    if (memchr(line_start, 0, (size_t)(line_end - line_start))) return 0;
 
     if (file_name_out) *file_name_out = file_name;
     if (line_out) *line_out = line;
@@ -1579,6 +1573,7 @@ static int inline_meta_emit_node(InlineMetaText *text, InlineMetaExport *meta, A
     char *value_class_hex;
     char *target_class_hex;
     char int_buffer[64];
+    char float_buffer[32];
 
     if (!node) return 1;
 
@@ -1622,9 +1617,11 @@ static int inline_meta_emit_node(InlineMetaText *text, InlineMetaExport *meta, A
     }
 
     snprintf(int_buffer, sizeof(int_buffer), "%" RXINTEGER_PRI, node->int_value);
+    if (!rx_double_special_literal(node->float_value, float_buffer))
+        snprintf(float_buffer, sizeof(float_buffer), "%.17g", node->float_value);
 
     if (!inline_meta_text_appendf(text,
-                                  ";>,%zu,%ld,%d,%d,%d,%zu,%zu,%s,%s,%s,%s,%s,%s,%u,%ld,%ld,%u,%u,%s,%d,%.17g,%s,%s",
+                                  ";>,%zu,%ld,%d,%d,%d,%zu,%zu,%s,%s,%s,%s,%s,%s,%u,%ld,%ld,%u,%u,%s,%d,%s,%s,%s",
                                   scope_id,
                                   source_id == (size_t)-1 ? -1L : (long)source_id,
                                   (int)node->node_type,
@@ -1645,7 +1642,7 @@ static int inline_meta_emit_node(InlineMetaText *text, InlineMetaExport *meta, A
                                   symbol_write_usage,
                                   int_buffer,
                                   node->bool_value,
-                                  node->float_value,
+                                  float_buffer,
                                   node_hex,
                                   decimal_hex)) {
         free(node_hex);
@@ -2150,6 +2147,7 @@ static int inline_meta_import_source(Context *context, InlineMetaImport *meta, c
     source_node->owned_file_name = file_name ? strdup(file_name) : NULL;
     source_node->file_name = source_node->owned_file_name;
     source_node->owned_source_text = source_text;
+    source_node->owned_source_text_length = source_length;
     source_node->line = atoi(line_field);
     if (meta->version >= 5) {
         start_column = atoi(start_column_field);
@@ -2732,7 +2730,11 @@ static int inline_meta_import_node(Context *context, InlineMetaImport *meta, cha
         if (rxinteger_parse(int_field, &int_end, &node->int_value) || *int_end != 0) return 0;
     }
     node->bool_value = atoi(bool_field);
-    node->float_value = atof(float_field);
+    {
+        int special = rx_double_from_special_literal(float_field, strlen(float_field), &node->float_value);
+        if (special < 0) return 0;
+        if (!special) node->float_value = atof(float_field);
+    }
     node->scope = node_scope;
     flags = (unsigned int)strtoul(flags_field, NULL, 10);
     inline_meta_apply_node_flags(node, flags);

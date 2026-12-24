@@ -1,0 +1,63 @@
+/* Arguments choose the root signal policy and the input to the same chain.
+ * The root alone owns the branch targets. */
+.globals=0
+driver() .expose=fault.driver
+    .meta "fault.driver"="b" ".int" driver() "kind=.int"
+state() .expose=fault.state
+    .meta "fault.state"="b" ".int" state() ""
+
+main() .locals=8
+    attrgets r1,1,a1
+    attrgets r2,2,a1
+    load r3,0
+    seq r4,r2,"range"
+    brt choose_range,r4
+    seq r4,r2,"overflow"
+    brt choose_overflow,r4
+    seq r4,r2,"primitive"
+    brf policy,r4
+    load r3,3
+    br policy
+choose_range:
+    load r3,1
+    br policy
+choose_overflow:
+    load r3,2
+policy:
+    seq r4,r1,"catch"
+    brt install_catch,r4
+    seq r4,r1,"branch"
+    brf run,r4
+    /* Cross the normal 128-deopt retirement threshold. A compact
+     * procedure has no complete bytecode body to fall back to. */
+    load r6,130
+repeat_branch:
+    sigbr range_branch,"OUT_OF_RANGE"
+    sigbr overflow_branch,"OVERFLOW_UNDERFLOW"
+    br run
+install_catch:
+    sigcatch caught,r5,"OUT_OF_RANGE"
+    sigcatch caught,r5,"OVERFLOW_UNDERFLOW"
+run:
+    call1 r0,driver(),r3
+    itos r0
+    say r0
+    ret 0
+caught:
+    attrlink r6,r5,5
+    attrlink r7,r6,4
+    say r7
+    call r0,state()
+    itos r0
+    say r0
+    ret 0
+range_branch:
+    dec r6
+    bgt repeat_branch,r6,0
+    say "range branch"
+    ret 0
+overflow_branch:
+    dec r6
+    bgt repeat_branch,r6,0
+    say "overflow branch"
+    ret 0

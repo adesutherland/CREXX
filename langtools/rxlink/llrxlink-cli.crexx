@@ -1,0 +1,266 @@
+/* cREXX License (MIT). Command and file I/O for the pure-Rexx RXBIN linker. */
+options levelb
+import llrxlink
+import llpublish
+import rxfnsb
+
+main: procedure = .int
+  arg argv = .string[]
+  command = .command()
+  return command.run(argv)
+
+help: procedure = .void
+  say 'Usage: rxlink [options] input_file [input_file ...]'
+  say 'Options:'
+  say '  -o stem         Linked output stem or .rxbin file'
+  say '  -s, --strip     Strip source and TRACE debug metadata'
+  say '  --gc-procs      Prune unreachable procedures, unused imports, and dead providers'
+  say '  --no-inline     Keep calls even when an eligible RXI1 inline capsule exists'
+  say '  -i              Preserve RXI1 inline capsules in linked library output'
+  say '  -r selector     Root module selector (repeatable)'
+  say '  -l dirs         Semicolon-separated search locations for input and output'
+  say '  -c file         Read linker control directives from file'
+  say '  -m file         Write a link map'
+  say '  -p file         Write native RXPA provider requirements'
+  say '  -E encoding     Control/map/report encoding (UTF-8 on desktop)'
+  say '  -d              Accepted for command compatibility'
+  say '  -h, --help, -?  Show this help'
+  say '  -v, --version   Show version'
+  return
+
+license: procedure = .void
+  say 'cREXX License (MIT) - Copyright (c) 2020-2026 Adrian Sutherland, Peter Jacob, Rene Jansen'
+  return
+
+fail: procedure = .int
+  arg message = .string
+  target = 'stderr'; mode = 'w'; handle = 0
+  assembler fopen handle,target,mode
+  line = 'ERROR: ' || message || '0a'x
+  assembler fwrite handle,line
+  return 0
+
+/* Match the native suffix rule. Module selectors retain the original spelling. */
+rxbin_path: procedure = .string
+  arg name = .string
+  if right(name,6) == '.rxbin' then return name
+  return name || '.rxbin'
+
+command: class
+  _job = .llrxlink..job
+  _dirs = .string
+  _output = .string
+  _map = .string
+  _providers = .string
+  _strip = .int
+  _preserve = .int
+  _inline = .int
+  _gc_procs = .int
+  _inputs = .int
+
+  *: factory
+    _job = .llrxlink..job()
+    _inline = 1
+    return
+
+  run: method = .int
+    arg argv = .string[]
+    control = ''; i = 1; ver = .string
+    do while i <= argv[0]
+      if argv[i] == '--' then do
+        i = i + 1
+        leave
+      end
+      option = upper(argv[i])
+      if left(option,1) \== '-' then leave
+      select
+        when option == '-H' | option == '--HELP' | option == '-?' then do; call help; return 0; end
+        when option == '-V' | option == '--VERSION' then do
+          ver = ''
+          assembler rxvers ver
+          say 'cREXX rxlink ' || ver
+          return 0
+        end
+        when option == '--LICENSE' then do; call license; return 0; end
+        when option == '-S' | option == '--STRIP' then _strip = 1
+        when option == '-I' then _preserve = 1
+        when option == '--NO-INLINE' then _inline = 0
+        when option == '--GC-PROCS' then _gc_procs = 1
+        when option == '--NO-GC-PROCS' then _gc_procs = 0
+        when option == '-D' then nop
+        when option == '-O' | option == '-R' | option == '-M' | option == '-P' | option == '-L' | option == '-C' | option == '-E' then do
+          i = i + 1
+          if i > argv[0] then do; call fail 'missing value for' option; return 1; end
+          value = argv[i]
+          select
+            when option == '-O' then _output = value
+            when option == '-R' then do
+              if \_job.root(value) then do; call fail _job.error(); return 1; end
+            end
+            when option == '-M' then _map = value
+            when option == '-P' then _providers = value
+            when option == '-L' then _dirs = value
+            when option == '-C' then control = value
+            otherwise do
+              encoding = upper(value)
+              if encoding \== 'UTF-8' & encoding \== 'UTF8' then do
+                call fail 'unsupported text encoding' value
+                return 1
+              end
+            end
+          end
+        end
+        otherwise do; call fail 'invalid option' argv[i]; return 1; end
+      end
+      i = i + 1
+    end
+    if control \== '' then if \read_control(control) then return 1
+    do i = i to argv[0]
+      if \add_input(argv[i]) then return 1
+    end
+    if _inputs = 0 then do; call fail 'no input files'; return 1; end
+    if _output == '' then do; call fail 'no output file specified'; return 1; end
+    if \_job.link(_strip,_preserve,_inline,_gc_procs) then do; call fail _job.error(); return 1; end
+    return publish()
+
+  read_control: method = .int
+    arg path = .string
+    mode = 'r'; fileid = .int; line_no = 0; ok = 1; eof = .int; status = .int
+    candidate = path
+    if candidate == 'stdin' | candidate == 'stdout' | candidate == 'stderr' then candidate = './' || candidate
+    assembler fopen fileid,candidate,mode
+    if fileid = 0 then return fail('opening control file' path)
+    do forever
+      line = ''
+      assembler freadline line,fileid
+      assembler ferror status,fileid
+      if status <> 0 then do; ok = fail('reading control file' path); leave; end
+      assembler feof eof,fileid
+      if eof & line == '' then leave
+      line_no = line_no + 1
+      if \directive(strip(line),path,line_no) then do; ok = 0; leave; end
+    end
+    assembler fclose status,fileid
+    if status <> 0 then return fail('closing control file' path)
+    return ok
+
+  directive: method = .int
+    arg line = .string, path = .string, line_no = .int
+    sym = .string; subkey = .string; sq = .string
+    if line == '' | left(line,1) == '#' | left(line,1) == '*' then return 1
+    key = upper(word(line,1))
+    value = strip(substr(line,length(key)+1))
+    if length(value) >= 2 then do
+      quote = left(value,1)
+      if (quote == '"' | quote == "'") & right(value,1) == quote then value = substr(value,2,length(value)-2)
+    end
+    if key == 'NOINLINE' & value == '' then do; _inline = 0; return 1; end
+    if key == 'NOGCPROCS' & value == '' then do; _gc_procs = 0; return 1; end
+    if value == '' then return fail(path 'line' line_no 'missing value for' key)
+    select
+      when key == 'INPUT' then return add_input(value)
+      when key == 'ROOT' then ok = _job.root(value)
+      when key == 'INCLUDE' then ok = _job.include(value)
+      when key == 'OMIT' then ok = _job.omit(value)
+      when key == 'OUTPUT' then do; _output = value; return 1; end
+      when key == 'MAP' then do; _map = value; return 1; end
+      when key == 'PROVIDERS' then do; _providers = value; return 1; end
+      when key == 'STRIP' & upper(value) == 'SOURCE' then do; _strip = 1; return 1; end
+      when key == 'STRIP' & upper(value) == 'INLINE' then do; _preserve = 0; return 1; end
+      when key == 'PRESERVE' & upper(value) == 'INLINE' then do; _preserve = 1; return 1; end
+      when key == 'GC' & upper(value) == 'PROCS' then do; _gc_procs = 1; return 1; end
+      when key == 'NOGC' & upper(value) == 'PROCS' then do; _gc_procs = 0; return 1; end
+      when key == 'KEEP' & upper(word(value,1)) == 'EXPORT' then do
+        subkey = word(value,1)
+        sym = strip(substr(value,length(subkey)+1))
+        if length(sym) >= 2 then do
+          sq = left(sym,1)
+          if (sq == '"' | sq == "'") & right(sym,1) == sq then sym = substr(sym,2,length(sym)-2)
+        end
+        if sym == '' then return fail(path 'line' line_no 'missing value for KEEP EXPORT')
+        ok = _job.keep_export(sym)
+      end
+      otherwise return fail(path 'line' line_no 'invalid control directive' line)
+    end
+    if \ok then return fail(_job.error())
+    return 1
+
+  /* A name containing a separator bypasses -l. For simple names, open
+   * the first usable candidate as the native openfile routine does. */
+  locations: method = .string
+    arg name = .string
+    if pos('/',name) > 0 | pos('\',name) > 0 | _dirs == '' then return '.;'
+    return _dirs || ';'
+
+  add_input: method = .int
+    arg name = .string
+    base = name
+    if lastpos('.',name) <= max(lastpos('/',name),lastpos('\',name)) then base = rxbin_path(name)
+    dirs = locations(base); start = 1; raw = .binary
+    do while start <= length(dirs)
+      stop = pos(';',dirs,start)
+      dir = substr(dirs,start,stop-start); start = stop+1
+      if dir == '' then iterate
+      candidate = base
+      if dir \== '.' then candidate = dir || '/' || base
+      if candidate == 'stdin' | candidate == 'stdout' | candidate == 'stderr' then candidate = './' || candidate
+      /* Only a search list needs an existence probe. READBINARY owns the
+       * complete transfer, including read and close failure reporting. */
+      if dirs \== '.;' then do
+        mode = 'rb'; probe = .int; closed = .int
+        assembler fopen probe,candidate,mode
+        if probe = 0 then iterate
+        assembler fclose closed,probe
+        if closed <> 0 then return fail('closing input' candidate)
+      end
+      do
+        raw = readbinary(candidate)
+      on signal
+        return fail('reading input' candidate)
+      end
+      if \_job.input(name,raw) then return fail(_job.error())
+      _inputs = _inputs + 1
+      return 1
+    end
+    return fail('opening input' name)
+
+  publish: method = .int
+    image = llpublish..open_stage(rxbin_path(_output),'wb',locations(rxbin_path(_output)))
+    if image.error() \== '' then do; call fail 'opening output' _output; return 1; end
+    message = image.write(_job.image())
+    if message == '' then message = image.seal()
+    if message \== '' then do
+      discarded = image.finish(0)
+      call fail 'writing linked RXBIN' _output
+      return 1
+    end
+
+    have_map = 0; have_providers = 0
+    map_stage = .llpublish..stage; providers_stage = .llpublish..stage
+    if _map \== '' then do
+      map_stage = llpublish..open_stage(_map,'w',locations(_map))
+      if map_stage.error() \== '' then message = 'opening map output' _map
+      else do
+        have_map = 1
+        if map_stage.write_text(_job.map_text()) \== '' then message = 'writing map output' _map
+        if map_stage.seal() \== '' then message = 'finishing map output' _map
+      end
+    end
+    if message == '' & _providers \== '' then do
+      providers_stage = llpublish..open_stage(_providers,'w',locations(_providers))
+      if providers_stage.error() \== '' then message = 'opening provider output' _providers
+      else do
+        have_providers = 1
+        if providers_stage.write_text(_job.providers_text()) \== '' then message = 'writing provider output' _providers
+        if providers_stage.seal() \== '' then message = 'finishing provider output' _providers
+      end
+    end
+    if have_map then do
+      if map_stage.finish(message == '') \== '' then message = 'finishing map output' _map
+    end
+    if have_providers then do
+      if providers_stage.finish(message == '') \== '' then message = 'finishing provider output' _providers
+    end
+    if image.finish(message == '') \== '' then message = 'finishing output' _output
+    if message \== '' then do; call fail message; return 1; end
+    return 0

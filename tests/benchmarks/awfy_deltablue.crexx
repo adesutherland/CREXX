@@ -379,7 +379,7 @@ DBPlanner: class
     return
 
   addConstraintsConsumingTo: method = .void
-    arg variable_id = .int, collection = .DBIdList
+    arg variable_id = .int, expose collection = .DBIdList
     determining = variable_determined_by_[variable_id]
     constraints = variable_constraints_[variable_id]
     do index = 1 to constraints.size()
@@ -496,7 +496,7 @@ DBPlanner: class
     return
 
   sortByStrength: method = .void
-    arg constraints = .DBIdList
+    arg expose constraints = .DBIdList
     do right = 2 to constraints.size()
       value = constraints.get(right)
       left = right - 1

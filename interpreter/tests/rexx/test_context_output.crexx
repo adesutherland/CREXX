@@ -1,0 +1,112 @@
+/* Context-local console output contract. */
+options levelb
+namespace context_output expose saytext textwrite codepoint tracewrite failure capture crexxwrite
+import rxfnsb
+import _rxsysb
+
+main: procedure = .int
+  arg arguments = .string[]
+  say "SAA_PRIVATE"
+  return textwrite("stderr", "SAA_ERROR_PRIVATE")
+
+saytext: procedure = .int
+  arg text = .string
+  say text
+  return 0
+
+textwrite: procedure = .int
+  arg target = .string, text = .string
+  fileid = 0
+  mode = "w"
+  assembler fopen fileid,target,mode
+  assembler fwrite fileid,text
+  status = 0
+  assembler fflush status,fileid
+  return status
+
+codepoint: procedure = .int
+  fileid = 0
+  target = "stderr"
+  mode = "w"
+  number = 90
+  assembler fopen fileid,target,mode
+  assembler fwritecdpt fileid,number
+  return 0
+
+tracewrite: procedure = .int
+  call _trace_set_output("stderr")
+  call _trace_write_line("TRACE_PRIVATE")
+  return 0
+
+failure: procedure = .int
+  arg kind = .int
+  do
+    if kind = 0 then say "FAILED_PRIVATE"
+    else if kind = 1 then call textwrite("stderr", "FAILED_PRIVATE")
+    else call codepoint()
+    return 0
+  on signal notready
+    return 71
+  end
+  return 0
+
+capture: procedure = .int
+  output_text = ""
+  error_text = ""
+  address CONSOLE "emit" output output_text error error_text
+  if output_text <> "ADDRESS_PRIVATE" then return 1
+  if error_text <> "ADDRESS_ERROR_PRIVATE" then return 2
+  lines = .string[]
+  error_text = "prefix:"
+  address CONSOLE "chunks" output lines error error_text
+  if lines[0] <> 2 then return 3
+  if lines[1] <> "first" | lines[2] <> "second" then return 4
+  if error_text <> "prefix:stderr" then return 5
+  output_text = "prefix:"
+  error_text = "prefix:"
+  address CONSOLE "chunks" output output_text error error_text
+  expected = "prefix:first" || ('0d0a'x as .string) || "second"
+  if output_text <> expected then return 7
+  if error_text <> "prefix:stderr" then return 8
+  counts = .int[]; counts[1] = 0; counts[2] = 0; counts[3] = 0
+  stream_text = "prefix:"
+  stream = .addressredirect.output_stream(.flushcounter(reference counts,reference stream_text))
+  status = _address("CONSOLE","chunks",.addressredirect.none(),stream,_redir2string(reference error_text))
+  if status <> 0 | counts[1] <> 13 | counts[2] <> 13 then return 6
+  if stream_text <> expected then return 9
+  /* Two explicit callback flushes and one flush when the adapter returns. */
+  if counts[3] <> 3 then return 10
+  return 0
+
+crexxwrite: procedure = .int
+  address crexx "echo CREXX_PRIVATE"
+  return rc
+
+/** Buffer stream output until each flush; observe delivered bytes and order
+ * without requiring a particular number of redundant empty flush calls. */
+flushcounter: class implements .addressbytestream
+  _counts = reference .int[]
+  _target = reference .string
+  _pending = .string
+  *: factory
+    arg counts = reference .int[], target = reference .string
+    _counts = counts
+    _target = target
+    _pending = ""
+    return
+  input_snapshot: method = .binary
+    return ''x as .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+    counts = dereference _counts
+    counts[1] = counts[1] + <blen>(bytes)
+    _pending = _pending || (bytes as .string)
+    return
+  finish: method = .void
+    target = dereference _target
+    target = target || _pending
+    _pending = ""
+    counts = dereference _counts
+    counts[2] = counts[1]
+    counts[3] = counts[3] + 1
+    return

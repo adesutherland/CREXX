@@ -26,6 +26,7 @@
  * Compiler Entry Point and CLI Orchestration
  */
 
+#include "crexx_build_identity.h"
 #include <stdio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -35,7 +36,7 @@
 #include "rxcp_source_ext.h"
 #include "rxcp_source_tree.h"
 #include "rxcp_srcmap.h"
-#include "rxcp_levelc_lower.h"
+#include "rxcp_frontend.h"
 #include "rxcp_dispatch.h"
 #include "rxcp_flow.h"
 #include "../binutils/include/rxdefs.h"
@@ -105,7 +106,7 @@ static void append_location_arg(char **locations, const char *value) {
     *locations = combined;
 }
 
-static char **split_location_list(const char *locations) {
+char **rxcp_split_location_list(const char *locations) {
     char *copy;
     char *cursor;
     char **result;
@@ -143,20 +144,20 @@ static char **split_location_list(const char *locations) {
 }
 
 static void help() {
-    char* helpMessage =
-            "cREXX Compiler\n"
-            "Version : " rxversion "\n"
+    printf("cREXX Compiler\n"
+            "Version : %s\n"
             "Usage   : rxc [options] source_file\n"
             "Options :\n"
             "  -h              Prints help message\n"
             "  -c              Prints Copyright & License Details\n"
-            "  -v              Prints Version\n"
+            "  -v, --version   Prints Version\n"
             "  -d[level]       Debug Mode (Optional Level)\n"
             "  -dp             Stop after parsing and validation\n"
             "  -l location     Working Location (directory)\n"
             "  -s source       Source import locations - \";\" delimited list\n"
             "  -i import       Binary import locations - \";\" delimited list\n"
             "  --level level   Default source level when OPTIONS omits one\n"
+            "  --levelc-routine  Compile a Classic source as an exposed callable routine\n"
             "  --import ns     Inject a file-level IMPORT namespace (repeatable)\n"
             "  --import-rxas   Enable auto-import scanning of .rxas in binary roots\n"
             "  --autoload      Emit packaged-RXBIN autoload hints (default)\n"
@@ -176,9 +177,7 @@ static void help() {
             "  --syntaxhighlight  Run as a DSLSH syntax-highlighting server (stdio mode)\n"
             "  --port port     Run as a DSLSH syntax-highlighting server (socket mode on port)\n"
 #endif
-            ;
-
-    printf("%s",helpMessage);
+            , crexx_build_display);
 }
 
 static void license() {
@@ -325,6 +324,7 @@ void fre_cntx(Context *context)  {
     if (context->extra_buffers) {
         for (i = 0; i < context->extra_buffers_count; i++) free(context->extra_buffers[i]);
         free(context->extra_buffers);
+        free(context->extra_buffer_lengths);
     }
 
     if (context->traceFile) fclose(context->traceFile);
@@ -334,7 +334,7 @@ void fre_cntx(Context *context)  {
     free(context);
 }
 
-int rxcmain(int argc, char *argv[]) {
+int rxcp_driver_main(int argc, char *argv[], const RxcpFrontend *frontend) {
 
     FILE *outFile = 0;
     size_t bytes;
@@ -367,6 +367,7 @@ int rxcmain(int argc, char *argv[]) {
     size_t srcmap_cleaned_len = 0;
     const char* filename_extension;
     RexxLevel cli_default_level = UNKNOWN;
+    int levelc_routine_mode = 0;
     char **cli_import_names = 0;
     size_t cli_import_count = 0;
 
@@ -378,6 +379,7 @@ int rxcmain(int argc, char *argv[]) {
 
     /* Parse arguments  */
     for (i = 1; i < argc; i++) {
+        const char *option = strcmp(argv[i], "--version") == 0 ? "-v" : argv[i];
         if (argv[i][0] != '-') break; /* End of options */
 
         if (strcmp(argv[i], "--help") == 0) {
@@ -421,6 +423,11 @@ int rxcmain(int argc, char *argv[]) {
                 error_and_exit(2, "Invalid level name after --level");
             }
             cli_default_level = parsed_level;
+            continue;
+        }
+
+        if (strcmp(argv[i], "--levelc-routine") == 0) {
+            levelc_routine_mode = 1;
             continue;
         }
 
@@ -522,7 +529,7 @@ int rxcmain(int argc, char *argv[]) {
             continue;
         }
 
-        switch (tolower((argv[i][1]))) {
+        switch (tolower((unsigned char)option[1])) {
             case '-':
                 break;
 
@@ -567,7 +574,7 @@ int rxcmain(int argc, char *argv[]) {
                 break;
 
             case 'v': /* Version */
-                printf("%s\n", rxversion);
+                printf("%s\n", crexx_build_display);
                 exit(0);
 
             case 'h': /* Help */
@@ -598,8 +605,10 @@ int rxcmain(int argc, char *argv[]) {
 #ifdef ENABLE_PARSER_MODE
     if (parser_mode) {
         /* Call the DSL initialization from rxcp_dsl.c */
-        extern int rxc_parser_mode_main(int stdio_mode, int port, const char *file_name, int debug_mode);
-        return rxc_parser_mode_main(parser_stdio, parser_port, file_name, debug_mode);
+        if (frontend->parser_mode)
+            return frontend->parser_mode(parser_stdio, parser_port, file_name, debug_mode);
+        fprintf(stderr, "Use rxc --syntaxhighlight for the editor service\n");
+        return 2;
     }
 #endif
 
@@ -629,7 +638,7 @@ int rxcmain(int argc, char *argv[]) {
                 RX_PANIC_OOM("malloc rxc binary import locations",
                              combined_import_locations_size, import_locations);
             }
-            sprintf(combined_import_locations, "%s;%s", user_import_locations, exe_path);
+            snprintf(combined_import_locations, combined_import_locations_size, "%s;%s", user_import_locations, exe_path);
             free(user_import_locations);
             import_locations = combined_import_locations;
         } else {
@@ -639,7 +648,7 @@ int rxcmain(int argc, char *argv[]) {
                 RX_PANIC_OOM("malloc rxc binary import locations",
                              combined_import_locations_size, exe_path);
             }
-            sprintf(combined_import_locations, "%s", exe_path);
+            snprintf(combined_import_locations, combined_import_locations_size, "%s", exe_path);
             import_locations = combined_import_locations;
         }
         free(exe_path);
@@ -668,11 +677,13 @@ int rxcmain(int argc, char *argv[]) {
 
     /* Context Structure */
     context = cntx_f();
+    context->frontend = frontend;
     context->initial_source_extension = input_source_extension;
     context->cli_level_override = cli_default_level;
     context->cli_default_level = cli_default_level != UNKNOWN ?
                                  cli_default_level :
                                  rxcp_source_default_level_for_extension(context->initial_source_extension);
+    context->levelc_routine_mode = (char)levelc_routine_mode;
     context->cli_import_names = cli_import_names;
     context->cli_import_count = cli_import_count;
 
@@ -753,7 +764,7 @@ int rxcmain(int argc, char *argv[]) {
     else context->location = location ? strdup(location) : 0;
 
     if (import_locations) {
-        context->import_locations = split_location_list(import_locations);
+        context->import_locations = rxcp_split_location_list(import_locations);
         context->import_locations_owns_buffer = 1;
         if (debug_mode >= 2) {
             int di;
@@ -767,7 +778,7 @@ int rxcmain(int argc, char *argv[]) {
     }
 
     if (source_import_locations) {
-        context->source_import_locations = split_location_list(source_import_locations);
+        context->source_import_locations = rxcp_split_location_list(source_import_locations);
         context->source_import_locations_owns_buffer = 1;
         if (debug_mode >= 2) {
             int di;
@@ -798,6 +809,11 @@ int rxcmain(int argc, char *argv[]) {
 
     /* Create Options parser to work out the required language level */
     opt_pars(context);
+    if (context->levelc_routine_mode && context->level != LEVELC) {
+        fprintf(stderr, "--levelc-routine requires Level C source\n");
+        errors = 1;
+        goto finish;
+    }
 
     /* Deallocate memory and reset context */
     free_ast(context);
@@ -816,69 +832,11 @@ int rxcmain(int argc, char *argv[]) {
 
     cntx_buf(context, buff_start, bytes);
 
-    /* Parse program for real */
-    switch (context->level){
-        case LEVELC: {
-            const char *levelc_reject_reason = 0;
-
-            if (debug_mode >= 2) fprintf(stderr, "REXX Level C (Classic REXX)\n");
-            rxcp_init_exits(context);
-            rexcpars(context);
-            if (context->debug_mode) {
-                rxcp_debug_header("STAGE_RAW", -1);
-                rxcp_print_ast_recursive(context->ast, 0);
-            }
-
-            if (!context->ast) break;
-
-            rxcp_levelc_prepare_source_ast(context);
-            source_tree_sync_diagnostics(context);
-            errors = prnterrs(context);
-            if (errors) {
-                fprintf(stderr,"%d error(s) in source file\n", errors);
-                if (context->stop_after_parse) goto dp_stop;
-                goto finish;
-            }
-
-            if (!rxcp_levelc_lower_to_canonical(context, &levelc_reject_reason)) {
-                fprintf(stderr, "%s", rxcp_levelc_compile_unsupported_message());
-                if (levelc_reject_reason) {
-                    fprintf(stderr, ": %s", levelc_reject_reason);
-                }
-                fprintf(stderr, "\n");
-                errors = 1;
-                goto finish;
-            }
-
-            if (context->debug_mode) {
-                rxcp_debug_header("STAGE_LEVELC_LOWERED", -1);
-                rxcp_print_ast_recursive(context->ast, 0);
-            }
-            break;
-        }
-
-        case LEVELA:
-        case LEVELD:
-            fprintf(stderr,"REXX Level A/D (cREXX Classic) - Not supported yet\n");
-            break;
-
-        case LEVELB:
-            /* We need the assembler db for ASSEMBLE */
-            /* init_ops() removed - now using static opdata */
-
-        case LEVELG:
-        case LEVELL:
-            if (debug_mode >= 2) fprintf(stderr, "REXX Level B/G/L (cREXX)\n");
-            rxcp_init_exits(context);
-            rexbpars(context); // Build AST
-            if (context->debug_mode) {
-                rxcp_debug_header("STAGE_RAW", -1);
-                rxcp_print_ast_recursive(context->ast, 0);
-            }
-            break;
-
-        default:
-            fprintf(stderr, "INTERNAL ERROR: Failed to determine REXX Level\n");
+    /* Parse and map through the selected frontend. */
+    if (rxcp_frontend_parse(context)) {
+        errors = 1;
+        if (context->stop_after_parse) goto dp_stop;
+        goto finish;
     }
 
 
@@ -887,7 +845,10 @@ int rxcmain(int argc, char *argv[]) {
          * Keep grammar recovery for cases that preserve a usable AST.
          * Use fallback diagnostics only when parsing has already failed to
          * produce any AST at all. */
-        errors = rxcp_run_fallback_diagnostics(context);
+        /* The Level C parser has already run its structural fallback.
+         * A second generic pass would duplicate its source diagnostic. */
+        errors = context->level == LEVELC && context->diagnostics_list
+            ? 1 : rxcp_run_fallback_diagnostics(context);
         if (errors) {
             errors = prnterrs(context);
             if (errors) fprintf(stderr,"%d error(s) in source file\n", errors);
@@ -935,21 +896,10 @@ int rxcmain(int argc, char *argv[]) {
      * optimisation passes may re-run it after rewriting the tree. */
     mark_const_args(context);
 
-#ifndef __CMS__
-    if (debug_mode >= 2) {
-        // pdot_tree(context->ast, "astgraph1", context->file_name);
-    }
-#endif
-
     /* Optimise AST Tree */
     if (context->optimise) {
         if (debug_mode >= 2) fprintf(stderr, "Optimising AST Tree\n");
         optimise(context);
-#ifndef __CMS__
-        if (debug_mode >= 2) {
-            // pdot_tree(context->ast, "astgraph2", context->file_name);
-        }
-#endif
     }
 
     /* Explicit C-style SELECT is a dispatch construct in both no-opt and
@@ -1000,12 +950,6 @@ int rxcmain(int argc, char *argv[]) {
     }
     if (debug_mode >= 2) fprintf(stderr, "Generating Assembler file %s\n", output_file_name);
     emit(context, outFile);
-
-#ifndef __CMS__
-    if (debug_mode >= 2) {
-        // pdot_tree(context->ast, "astgraph3", context->file_name);
-    }
-#endif
 
     finish:
 

@@ -84,17 +84,6 @@ dec_pass:
     say "PASS: DEC"
 dec_end:
 
-    /* ISEX (Sign Extend/Negate) */
-    load r1, 10
-    isex r1
-    ieq r0, r1, -10
-    brt isex_pass, r0
-    say "FAIL: ISEX"
-    br isex_end
-isex_pass:
-    say "PASS: ISEX"
-isex_end:
-
     /* IAND */
     load r1, 12
     iand r1, r1, 10

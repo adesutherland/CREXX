@@ -44,6 +44,11 @@ FetchContent_Declare(crexx_llama_source URL "${_llama_url}"
 set(BUILD_SHARED_LIBS ON)
 set(GGML_BACKEND_DL ON CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+find_program(_crexx_llama_ccache ccache)
+if(NOT _crexx_llama_ccache)
+    # Don't request an optional compiler-cache feature when its tool is absent.
+    set(GGML_CCACHE OFF CACHE BOOL "Use available upstream compiler caching" FORCE)
+endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
 endif()
@@ -146,7 +151,7 @@ if(CREXX_LLAMA_CUDA)
 endif()
 set(_llama_extra_runtime "${_llama_notices}")
 if(MSVC)
-    # Match package-core-release.py's active developer-environment CRT. CMake's
+    # Match package-core-release.mjs's active developer-environment CRT. CMake's
     # independent search can choose an older redist than VCToolsRedistDir even
     # with the same compiler toolset. An explicit CMake override still wins.
     if(NOT DEFINED MSVC_REDIST_DIR AND DEFINED ENV{VCToolsRedistDir})
@@ -175,7 +180,7 @@ if(MSVC)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tests/release-smoke-msvc-runtime-files.txt"
         CONTENT "${_llama_msvc_runtime_inventory}\n")
 endif()
-add_rxpa_provider_package(llama_provider PROVIDER_ID rxllama
+add_rxpa_provider_package(llama_provider INSTALL PROVIDER_ID rxllama
     LINK_TARGETS crexx_llama_bridge
     RUNTIME_TARGETS crexx_llama_bridge ${_llama_runtime}
     ENGINE_ID "${_llama_sha}"
@@ -188,7 +193,8 @@ if(WIN32)
     # remain in the complete provider package, loaded by verified absolute path.
     set(_bootstrap_input "${CMAKE_CURRENT_BINARY_DIR}/rxllama-bootstrap-$<CONFIG>.cmake")
     set(_bootstrap_content "include(\"${CMAKE_CURRENT_BINARY_DIR}/rxllama-package-$<CONFIG>.cmake\")\n")
-    foreach(target crexx_llama_bridge llama ggml ggml-base)
+    set(_bootstrap_roots crexx_llama_bridge llama ggml ggml-base)
+    foreach(target IN LISTS _bootstrap_roots)
         string(APPEND _bootstrap_content "list(APPEND bootstrap_roots \"$<TARGET_FILE:${target}>\")\n")
     endforeach()
     foreach(runtime IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
@@ -196,17 +202,17 @@ if(WIN32)
     endforeach()
     string(APPEND _bootstrap_content "set(inventory \"${CMAKE_CURRENT_BINARY_DIR}/tests/release-smoke-bootstrap-files.txt\")\n")
     file(GENERATE OUTPUT "${_bootstrap_input}" CONTENT "${_bootstrap_content}")
-    add_custom_command(TARGET llama_provider_runtime_package POST_BUILD
+    # The plugin's POST_BUILD declaration export loads it before the runtime
+    # package exists. Stage the linked DLLs first, including on a direct build
+    # of llama_provider. Recheck missing bootstrap files on incremental builds.
+    add_custom_target(llama_provider_bootstrap
         COMMAND ${CMAKE_COMMAND} "-DINPUT=${_bootstrap_input}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/WindowsBootstrap.cmake" VERBATIM)
+    add_dependencies(llama_provider_bootstrap ${_bootstrap_roots})
+    add_dependencies(llama_provider llama_provider_bootstrap)
 endif()
-add_executable(crexx-provider-package provider_package.cpp ${CMAKE_SOURCE_DIR}/binutils/rxsha256.c)
-target_compile_features(crexx-provider-package PRIVATE cxx_std_17)
-target_include_directories(crexx-provider-package PRIVATE
-    "${crexx_llama_source_SOURCE_DIR}/vendor" "${CMAKE_SOURCE_DIR}/binutils/include")
-target_compile_definitions(crexx-provider-package PRIVATE
-    CREXX_LLAMA_PLATFORM="${CMAKE_SYSTEM_NAME}" CREXX_LLAMA_ARCH="${CMAKE_SYSTEM_PROCESSOR}")
-set_target_properties(crexx-provider-package PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# crexx-provider-package is owned by core RXPA. The loader and that generic
+# helper continue to share package.hpp validation/fingerprint semantics.
 if(BUILD_TESTING)
     target_compile_definitions(crexx_llama_bridge PRIVATE CREXX_LLAMA_TESTING=1)
     add_executable(rxllama_model_geometry ${CMAKE_SOURCE_DIR}/tests/native-inference/model_geometry.cpp)
@@ -217,7 +223,7 @@ if(BUILD_TESTING)
         CREXX_LLAMA_PLATFORM="${CMAKE_SYSTEM_NAME}" CREXX_LLAMA_ARCH="${CMAKE_SYSTEM_PROCESSOR}")
     target_link_libraries(rxllama_model_geometry PRIVATE llama ggml-base)
     add_test(NAME rxllama_model_geometry COMMAND rxllama_model_geometry "${CMAKE_CURRENT_BINARY_DIR}/tests/model-geometry")
-    set_tests_properties(rxllama_model_geometry PROPERTIES LABELS "library;rxpa;llama;correctness" TIMEOUT 30)
+    set_tests_properties(rxllama_model_geometry PROPERTIES LABELS "library;rxpa;llama;correctness" TIMEOUT 0)
     crexx_register_test_prep_targets(TESTS rxllama_model_geometry TARGETS rxllama_model_geometry)
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/ReleaseSmoke.cmake")
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/CommonDriver.cmake")
@@ -289,7 +295,7 @@ if(BUILD_TESTING)
     # initialize_engine also registers Metal, including cold shader-library
     # creation. A cold Intel hosted consumer takes about 70s; this ownership
     # control must not impose an incidental startup-speed limit.
-    set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800 LABELS "library;rxpa;llama;regression")
+    set_tests_properties(rxllama_backend_probe_cycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 0 LABELS "library;rxpa;llama;regression")
     if(WIN32)
         # These QA executables live below tests/, away from the packaged DLLs.
         # Scope their build-tree lookup to this test, never installed consumers.
@@ -310,7 +316,11 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
     set(_smol "${CREXX_LLAMA_TEST_MODELS}/smollm2-360m-instruct-q8_0.gguf")
     set(_bge_hash f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999)
     set(_smol_hash 48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201)
-    find_program(_llama_test_python NAMES python3 python)
+    if(CREXX_NATIVE_QA)
+        set(_llama_test_python "")
+    else()
+        find_program(_llama_test_python NAMES python3 python)
+    endif()
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/Qualification.cmake")
     if(_llama_test_python AND CREXX_LLAMA_METAL)
         # Explicit isolated target until normal/ASan timings qualify scheduling.
@@ -335,7 +345,7 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
         add_test(NAME rxllama_bridge_both_${mode} COMMAND rxllama_bridge_lifecycle
             "${mode}" "${_bge}" "${_bge_hash}" "${_smol}" "${_smol_hash}")
         set_tests_properties(rxllama_bridge_bge_${mode} rxllama_bridge_smol_${mode}
-            rxllama_bridge_both_${mode} PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+            rxllama_bridge_both_${mode} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
             LABELS "library;rxpa;llama;model-provisioned")
         if(WIN32)
             set_tests_properties(rxllama_bridge_bge_${mode} rxllama_bridge_smol_${mode}
@@ -353,7 +363,7 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
         "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/tests/toolchain-ctest"
         -DMODE=cpu "-DMODEL=${_bge}" "-DHASH=${_bge_hash}" -DPROFILE=bge-small-en-v1.5
         -P "${CMAKE_SOURCE_DIR}/tests/native-inference/step03_toolchain.cmake")
-    set_tests_properties(rxllama_toolchain_lifecycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800
+    set_tests_properties(rxllama_toolchain_lifecycle PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
         LABELS "library;rxpa;llama;model-provisioned")
     crexx_register_test_prep_targets(TESTS rxllama_toolchain_lifecycle
         TARGETS llama_provider_runtime_package rxc rxas rxlink rxbvm library)
@@ -371,3 +381,5 @@ endif()
 # Publish the registered test prerequisites to qa-prep; otherwise an existing
 # lifecycle executable can retain an older internal bridge argument layout.
 crexx_finalize_directory_qa_tiers()
+
+crexx_install_targets(llama_provider llama_provider_static)

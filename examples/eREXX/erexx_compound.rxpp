@@ -1,0 +1,42 @@
+/* eREXX compound-assignment experiment. */
+options levelb
+import rxfnsb
+##cflags noscrmap
+
+  matrix int A[2,3]
+
+  A[1,2] = 123
+  A[2,3] = 456
+
+  a[1,2] += 7
+  a[2,3] += 4
+
+  say 'compound.a[1,2]=' a[1,2]
+  say 'compound.a[2,3]=' a[2,3]
+
+  b=.int[]
+  b[1]=4711
+
+  b[1] += 89
+  say 'compound.b[1]=' b[1]
+
+total = 10
+counter = 0
+remaining = 10
+multiply = 14
+
+total += 5
+counter += 1
+remaining -= 3
+multiply *= 7
+
+say 'compound.total=' total
+say 'compound.counter=' counter
+say 'compound.remaining=' remaining
+say 'compound.multiply=' multiply
+say 'compound.A[1,2]=' A[1,2]
+say 'compound.A[2,3]=' A[2,3]
+
+if total <> 15 | counter <> 1 | remaining <> 7 | A[3] <> 130 | A[6] <> 460 then return 1
+say 'PASS: eREXX compound assignment'
+return 0

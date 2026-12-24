@@ -1,0 +1,369 @@
+/**
+ * Build a ranked activity diagram, optionally divided into responsibility lanes.
+ * @docType library
+ */
+options levelb
+namespace diagram_lanes expose build
+import diagram
+import diagram_behavior_shapes
+import diagram_syntax
+import rxfnsb
+
+/** @return source location followed by a diagnostic */
+located: procedure = .string
+  arg data = .diagram_syntax..declarations, record = .int, field = .int, message = .string
+  return data.line(record) || ":" || data.column(record, field) || ": " || message
+
+find_id: procedure = .int
+  arg ids = .string[], id = .string
+  do index = 1 to ids[0]
+    if ids[index] == id then return index
+  end
+  return 0
+
+/** @return one-based activity ranks, following the longest path of forward flows */
+ranks_for: procedure = .int[]
+  arg count = .int, senders = .int[], receivers = .int[]
+  ranks = .int[]
+  indegree = .int[]
+  placed = .int[]
+  node = .int
+  flow = .int
+  receiver = .int
+  do node = 1 to count
+    ranks[node] = 1
+    indegree[node] = 0
+    placed[node] = 0
+  end
+  do flow = 1 to senders[0]
+    if senders[flow] = receivers[flow] then iterate
+    receiver = receivers[flow]
+    indegree[receiver] = indegree[receiver] + 1
+  end
+  do order = 1 to count
+    selected = 0
+    fallback = 0
+    do node = 1 to count
+      if placed[node] = 1 then iterate
+      if fallback = 0 then fallback = node
+      else if ranks[node] > ranks[fallback] then fallback = node
+      if indegree[node] = 0 then do
+        selected = node
+        leave
+      end
+    end
+    /* Break feedback at the deepest reached activity when a cycle stalls ranking. */
+    if selected = 0 then selected = fallback
+    placed[selected] = 1
+    do flow = 1 to senders[0]
+      if senders[flow] \= selected then iterate
+      receiver = receivers[flow]
+      if placed[receiver] = 1 then iterate
+      indegree[receiver] = indegree[receiver] - 1
+      if ranks[receiver] <= ranks[selected] then ranks[receiver] = ranks[selected] + 1
+    end
+  end
+  return ranks
+
+/** @return the provider status after drawing a flow and applying its path and caption */
+draw_flow: procedure = .int
+  arg document = .diagram..document, id = .string, label = .string, style = .string, axis = .string, ,
+      source = .string, source_shape = .string, sw = .float, sh = .float, ,
+      target = .string, target_shape = .string, tw = .float, th = .float, dx = .float, dy = .float
+  if source == target then
+    return document.add_loop_span(id, source, sw, 12.0, sw, sh - 8.0, ,
+        diagram_behavior_shapes..measured_width(label), label, "solid", "filled")
+  if style == "" then do
+    style = "straight"
+    axis = "horizontal"
+    if dx \= 0.0 & dy \= 0.0 then style = "elbow"
+  end
+  first = .float[]
+  last = .float[]
+  if style == "straight" | dx = 0.0 | dy = 0.0 then do
+    first = diagram_behavior_shapes..endpoint(source_shape, sw, sh, dx, dy)
+    last = diagram_behavior_shapes..endpoint(target_shape, tw, th, -dx, -dy)
+  end
+  else if axis == "horizontal" then do
+    first = diagram_behavior_shapes..endpoint(source_shape, sw, sh, dx, 0.0)
+    last = diagram_behavior_shapes..endpoint(target_shape, tw, th, 0.0, -dy)
+  end
+  else do
+    first = diagram_behavior_shapes..endpoint(source_shape, sw, sh, 0.0, dy)
+    last = diagram_behavior_shapes..endpoint(target_shape, tw, th, -dx, 0.0)
+  end
+  status = document.add_span(id, source, first[1], first[2], target, last[1], last[2], label, "solid", "filled")
+  if status \= 0 then return status
+  status = document.set_span_style(id, style, axis)
+  if status \= 0 then return status
+  /* Put a vertical arrow's guard beside its shaft so the text never interrupts it. */
+  if label \== "" & dx = 0.0 then
+    return document.set_span_caption_offset(id, diagram_behavior_shapes..measured_width(label) / 2, 5.0)
+  return 0
+
+/**
+ * @param data source-located declarations from the shared grammar
+ * @param document open diagram document to populate
+ * @return source-located error, or empty after publishing the layout
+ */
+build: procedure = .string
+  arg data = .diagram_syntax..declarations, document = .diagram..document
+  ids = .string[]
+  nodes = .string[]
+  shapes = .string[]
+  labels = .string[]
+  node_records = .int[]
+  widths = .float[]
+  heights = .float[]
+  members = .int[]
+  lanes = .string[]
+  lane_records = .int[]
+  flows = .string[]
+  flow_records = .int[]
+  senders = .int[]
+  receivers = .int[]
+  flow_labels = .string[]
+  styles = .string[]
+  axes = .string[]
+  record = .int
+  command = .string
+  id = .string
+  label = .string
+  lane = .int
+  node = .int
+  flow = .int
+  sender = .int
+  receiver = .int
+  width = .float
+  height = .float
+  status = .int
+  from_lane = .int
+  to_lane = .int
+  initial = 0
+
+  /* The first two records are the header and the grammar's layout auto declaration. */
+  do record = 3 to data.count()
+    command = data.field(record, 1)
+    if wordpos(command, "inside route") > 0 then iterate
+    id = data.field(record, 2)
+    if id == "" | length(id) > 80 | verify(id, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") \= 0 then
+      return located(data, record, 2, "expected a model ID using letters, digits, underscore or hyphen")
+    if find_id(ids, id) > 0 then return located(data, record, 2, "duplicate ID '" || id || "'")
+    ids[ids[0] + 1] = id
+    select
+      when command == "lane" then do
+        label = data.caption(record, 3)
+        if label == "" | length(label) > 120 then return located(data, record, 3, "expected a lane label of up to 120 characters")
+        lane = lanes[0] + 1
+        lanes[lane] = id
+        lane_records[lane] = record
+      end
+      when command == "flow" then do
+        flow = flows[0] + 1
+        flows[flow] = id
+        flow_records[flow] = record
+        styles[flow] = ""
+        axes[flow] = "horizontal"
+      end
+      otherwise do
+        node = nodes[0] + 1
+        if command == "action" then do
+          label = data.caption(record, 3)
+          if label == "" | length(label) > 120 then return located(data, record, 3, "expected an action label of up to 120 characters")
+          width = diagram_behavior_shapes..measured_width(label)
+          height = 44.0
+        end
+        else do
+          label = ""
+          width = 33.0
+          if command == "initial" then do
+            if initial > 0 then return located(data, record, 2, "only one initial node is supported")
+            initial = node
+            width = 18.0
+          end
+          if command == "final" then width = 25.0
+          height = width
+        end
+        labels[node] = label
+        nodes[node] = id
+        node_records[node] = record
+        shapes[node] = command
+        widths[node] = width
+        heights[node] = height
+        members[node] = 0
+      end
+    end
+  end
+  if initial = 0 then return located(data, 1, 1, "expected an initial node")
+  if flows[0] = 0 then return located(data, 1, 1, "expected activity flows")
+
+  do record = 3 to data.count()
+    command = data.field(record, 1)
+    if command == "inside" then do
+      id = data.field(record, 2)
+      node = find_id(nodes, id)
+      if node = 0 then return located(data, record, 2, "unknown activity node '" || id || "'")
+      owner = data.field(record, 3)
+      lane = find_id(lanes, owner)
+      if lane = 0 then return located(data, record, 3, "unknown lane '" || owner || "'")
+      if members[node] > 0 then return located(data, record, 2, "duplicate lane assignment for '" || id || "'")
+      members[node] = lane
+    end
+    else if command == "route" then do
+      id = data.field(record, 2)
+      flow = find_id(flows, id)
+      if flow = 0 then return located(data, record, 2, "unknown route flow '" || id || "'")
+      if styles[flow] \== "" then return located(data, record, 2, "duplicate route for '" || id || "'")
+      styles[flow] = data.field(record, 3)
+      if data.size(record) = 4 then axes[flow] = data.field(record, 4)
+    end
+  end
+  do node = 1 to nodes[0]
+    if members[node] > 0 then iterate
+    if lanes[0] > 0 then
+      return located(data, node_records[node], 2, "activity node '" || nodes[node] || "' has no lane assignment")
+    members[node] = 1
+  end
+  do flow = 1 to flows[0]
+    record = flow_records[flow]
+    id = data.field(record, 3)
+    sender = find_id(nodes, id)
+    if sender = 0 then return located(data, record, 3, "unknown flow source '" || id || "'")
+    id = data.field(record, 4)
+    receiver = find_id(nodes, id)
+    if receiver = 0 then return located(data, record, 4, "unknown flow target '" || id || "'")
+    if shapes[sender] == "final" then return located(data, record, 3, "a final cannot have outgoing flows")
+    if shapes[receiver] == "initial" then return located(data, record, 4, "an initial cannot have incoming flows")
+    label = ""
+    if data.size(record) >= 5 then label = data.caption(record, 5)
+    if length(label) > 120 then return located(data, record, 5, "flow label exceeds 120 characters")
+    if shapes[sender] == "initial" & label \== "" then return located(data, record, 5, "initial flows cannot carry a label")
+    if shapes[sender] == "decision" then do
+      if length(label) < 3 | left(label, 1) \== "[" | right(label, 1) \== "]" then do
+        if data.size(record) < 5 then return located(data, record, 4, "an outgoing decision flow needs a [guard]")
+        return located(data, record, 5, "an outgoing decision flow needs a [guard]")
+      end
+    end
+    senders[flow] = sender
+    receivers[flow] = receiver
+    flow_labels[flow] = label
+  end
+  do record = 3 to data.count()
+    if data.field(record, 1) \== "route" then iterate
+    flow = find_id(flows, data.field(record, 2))
+    if senders[flow] = receivers[flow] then
+      return located(data, record, 2, "route requires different activity nodes; self-flows use loops")
+  end
+
+  rank = ranks_for(nodes[0], senders, receivers)
+  rank_count = 0
+  do node = 1 to nodes[0]
+    if rank[node] > rank_count then rank_count = rank[node]
+  end
+  lane_count = lanes[0]
+  if lane_count = 0 then lane_count = 1
+
+  /* Pack each lane's peers in declaration order within each rank. */
+  constant FRAME_PADDING = 16.0
+  constant PEER_GAP = 24.0
+  constant RANK_GAP = 82.0
+  cell_width = .float[]
+  cell_used = .float[]
+  lane_width = .float[]
+  lane_x = .float[]
+  x = .float[]
+  y = .float[]
+  cell = .int
+  needed = .float
+  do cell = 1 to lane_count * rank_count
+    cell_width[cell] = 0.0
+    cell_used[cell] = 0.0
+  end
+  do node = 1 to nodes[0]
+    cell = (members[node] - 1) * rank_count + rank[node]
+    if cell_width[cell] > 0.0 then cell_width[cell] = cell_width[cell] + PEER_GAP
+    cell_width[cell] = cell_width[cell] + widths[node]
+  end
+  do lane = 1 to lane_count
+    lane_width[lane] = 160.0
+    if lanes[0] > 0 then do
+      label = data.caption(lane_records[lane], 3)
+      /* Reserve a full em per byte for the 12-point lane heading. */
+      lane_width[lane] = 12.0 * binlength(label as .binary) + 2.0 * FRAME_PADDING
+    end
+    do row = 1 to rank_count
+      cell = (lane - 1) * rank_count + row
+      needed = cell_width[cell] + 2.0 * (FRAME_PADDING + PEER_GAP)
+      if lane_width[lane] < needed then lane_width[lane] = needed
+    end
+  end
+  do flow = 1 to flows[0]
+    sender = senders[flow]
+    receiver = receivers[flow]
+    lane = members[sender]
+    label = flow_labels[flow]
+    if label == "" then iterate
+    if lane = members[receiver] then
+      needed = 2.0 * (diagram_behavior_shapes..measured_width(label) + FRAME_PADDING)
+    else do
+      if \horizontal_elbow(styles[flow], axes[flow]) | rank[sender] = rank[receiver] then iterate
+      /* Reserve room between the decision and divider for the entire guard. */
+      cell = (lane - 1) * rank_count + rank[sender]
+      needed = cell_width[cell] + 2.0 * (diagram_behavior_shapes..measured_width(label) - 20.0)
+    end
+    if lane_width[lane] < needed then lane_width[lane] = needed
+  end
+
+  left_edge = 0.0
+  frame_height = 116.0 + (rank_count - 1) * RANK_GAP
+  do lane = 1 to lane_count
+    lane_x[lane] = left_edge
+    if lanes[0] > 0 then do
+      id = lanes[lane]
+      record = lane_records[lane]
+      label = data.caption(record, 3)
+      status = document.add_container(id, label, FRAME_PADDING)
+      if status = 0 then status = document.set_container_extent(id, left_edge, 0.0, lane_width[lane], frame_height)
+      if status \= 0 then return located(data, record, 2, document.diagnostic().message())
+    end
+    left_edge = left_edge + lane_width[lane]
+  end
+  do node = 1 to nodes[0]
+    lane = members[node]
+    cell = (lane - 1) * rank_count + rank[node]
+    x[node] = lane_x[lane] + (lane_width[lane] - cell_width[cell]) / 2.0 + cell_used[cell]
+    y[node] = 64.0 + (rank[node] - 1) * RANK_GAP - heights[node] / 2.0
+    cell_used[cell] = cell_used[cell] + widths[node] + PEER_GAP
+    id = nodes[node]
+    status = diagram_behavior_shapes..draw_node(document, id, shapes[node], labels[node], widths[node], heights[node])
+    if status = 0 & lanes[0] > 0 then status = document.set_parent(id, lanes[lane])
+    if status \= 0 then return located(data, node_records[node], 2, document.diagnostic().message())
+  end
+  do flow = 1 to flows[0]
+    sender = senders[flow]
+    receiver = receivers[flow]
+    target_center = x[receiver] + widths[receiver] / 2.0
+    dx = target_center - x[sender] - widths[sender] / 2.0
+    dy = y[receiver] + heights[receiver] / 2.0 - y[sender] - heights[sender] / 2.0
+    status = draw_flow(document, flows[flow], flow_labels[flow], styles[flow], axes[flow], ,
+        nodes[sender], shapes[sender], widths[sender], heights[sender], ,
+        nodes[receiver], shapes[receiver], widths[receiver], heights[receiver], dx, dy)
+    if status \= 0 then return located(data, flow_records[flow], 2, document.diagnostic().message())
+    from_lane = members[sender]
+    to_lane = members[receiver]
+    if from_lane = to_lane | flow_labels[flow] == "" | dy = 0.0 then iterate
+    if \horizontal_elbow(styles[flow], axes[flow]) then iterate
+    divider = lane_x[from_lane]
+    if to_lane > from_lane then divider = divider + lane_width[from_lane]
+    /* The provider centers elbow labels between their horizontal endpoints.
+       Center this label between the source endpoint and its nearest divider. */
+    status = document.set_span_caption_offset(flows[flow], (divider - target_center) / 2.0, 0.0)
+    if status \= 0 then return located(data, flow_records[flow], 2, document.diagnostic().message())
+  end
+  message = diagram_behavior_shapes..position_document(document, "rexx-activity-auto", nodes, x, y)
+  if message \== "" then return located(data, 2, 1, message)
+  return ""
+
+horizontal_elbow: procedure = .int
+  arg style = .string, axis = .string
+  return style == "" | (style == "elbow" & axis == "horizontal")

@@ -74,10 +74,39 @@ table copy is introduced.
 - **Functionality**: Generating branch logic and labels for `IF`, `DO`, `LOOP`, `LEAVE`, `LEAVE_WITH`, `ITERATE`, and `SELECT`.
 - **Labeling**: Uses `node->node_number` combined with suffixes (e.g., `l123dostart`, `l123iffalse`).
 - **Block Exit Convention**: `LEAVE_WITH` copies its expression result into the parent `BLOCK_EXPR` register and branches to `l%dbexprend`.
+- **Crossed cleanup**: `flow_emit_crossed_cleanups` copies cleanup for exited
+  lexical scopes, counted loops and already-live `IF` conditions before a
+  structured branch. An `IF` condition stays live through its THEN/ELSE body;
+  `ITERATE`, `LEAVE`, `LEAVE_WITH` and frame branches must detach its temporary
+  links when they bypass the normal IF end. The ancestor walk tracks the crossed
+  child so an exit during condition evaluation does not release an unfinished
+  condition. The target is excluded: ITERATE keeps its loop active, while LEAVE
+  and LEAVE_WITH reach the target's normal cleanup. Exit paths copy fragments
+  rather than consuming the fall-through chain. This permits ordinary register
+  reuse and scalar-accessor inlining without leaving a destination register
+  linked to a previous condition's object attribute.
+  A BLOCK_EXPR with a return crossing an IF body reserves its result before
+  allocating the condition subtree, as for crossed loop cleanup. This keeps
+  return storage distinct from linked condition/helper registers and preserves
+  inlining. Direct final packed-load returns retain their result donation.
+  `iterate_condition_cleanup` covers all four RXC/RXAS opt/noopt combinations;
+  `frame_control_ast` checks nested branch paths, cleanup ownership and target
+  preservation. The imported-guard return case is covered by
+  `inline_receiver_detached_guard_opt`. Repair `a415090dc` closed AC-01–05:
+  15 focused Debug checks, all four baseline/repair optimizer combinations,
+  the engineering modal-loop controls and the 1,837-case compiler sweep
+  (seven reviewed goldens replayed separately) provided the local boundary.
+  That published repair does not imply new Windows or sanitizer qualification.
 
 ### Procedures & Program Structure (`rxcp_emit_proc.c`)
 - **Functionality**: Logic for `PROCEDURE`, `PROGRAM_FILE`, and `REXX_UNIVERSE`.
 - **Key Functions**: `add_scope_initiators`.
+- Factory entry clears its new receiver before allocating attributes; returned
+  storage may still contain a prior invocation's value. Inline expansion keeps
+  the same clear after actual-argument capture. Its synthetic receiver reset
+  remains part of executable and serialized costs, while the tiny-helper body
+  classification excludes that implicit ABI setup. Ordinary authored clears
+  and the strict profitability checks for larger helpers keep their full cost.
 
 ### Metadata & Symbols (`rxcp_emit_meta.c`)
 - **Functionality**: Emitting `.meta` directives and symbol-related metadata.
@@ -123,9 +152,9 @@ Current rules:
 
 - `.ref` / `ARG expose ...` formals alias the incoming argument register and must be able to update the caller-visible value.
 - Plain by-value formals must preserve caller-visible state if the callee writes to the formal.
-- `mark_const_args()` in [`compiler/rxcp_opt.c`](/Users/adrian/CLionProjects/CREXX/compiler/rxcp_opt.c) marks by-value formals as `is_const_arg` when the formal symbol is provably read-only inside the callee. Those formals may safely share the incoming register in both `-n` and optimised builds.
-- Writable by-value formals still require an isolated local register. The emitter materialises that copy in the `ARG` case in [`compiler/rxcpemit.c`](/Users/adrian/CLionProjects/CREXX/compiler/rxcpemit.c).
-- Status partitions are centralized in [`binutils/include/rxflags.h`](/Users/adrian/CLionProjects/CREXX/binutils/include/rxflags.h). `REGTP_VAL` is `0x00000100`, and `REGTP_NOTSYM` is `0x00000200`; the low byte is VM-private, while the remainder of that former compiler byte is a separate protected language band. Compiler call setup must preserve it.
+- `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) marks by-value formals as `is_const_arg` when the formal symbol is provably read-only inside the callee. Those formals may safely share the incoming register in both `-n` and optimised builds.
+- Writable by-value formals still require an isolated local register. The emitter materialises that copy in the `ARG` case in [`compiler/rxcpemit.c`](../rxcpemit.c).
+- Status partitions are centralized in [`binutils/include/rxflags.h`](../../binutils/include/rxflags.h). `REGTP_VAL` is `0x00000100`, and `REGTP_NOTSYM` is `0x00000200`; the low byte is VM-private, while the remainder of that former compiler byte is a separate protected language band. Compiler call setup must preserve it.
 - For large values (strings, arrays, objects, binaries), `REGTP_NOTSYM` means the actual argument is not backed by a caller-visible symbol. In that case the callee may reuse or swap the incoming register instead of copying, because there is no caller binding to preserve.
 - For small values (`.int`, `.float`, booleans), the emitter always copies writable by-value formals. That is an intentional cost tradeoff: copying is cheaper than propagating and checking a "non-symbol temporary" flag for those types.
 
@@ -154,11 +183,19 @@ counted path and its snapshots. Fixed calls do not change NR-06 register
 affinity, frame allocation/recycling, pass-by-value isolation, `.ref`, optional
 argument, signal, or return semantics.
 
-The serialized forms require RXBIN 007 feature bit
-`RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted
-instruction stream, and readers reject a fixed-call opcode without it. See
-`docs/ai-context/RXAS_ASSEMBLER.md`,
-`docs/ai-context/RXBIN_007_SEMANTIC_GRAPH.md`, and
+Counted calls inside a canonical `UNTIL` end-check allocate a contiguous
+argument window disjoint from caller-owned symbols. The ordinary NR-06
+affinity could place a loop-carried symbol in that frame; an optimized
+controlled-DO reproducer then lost its captured BY value after the first
+iteration. Other counted calls retain affinity. Widening this end-check rule
+needs a separate proof because removing affinity for every call made an
+existing optimized WHILE loop fail to terminate.
+
+In `RXAS 1.0` / `RXBIN 008`, fixed-arity `CALL1..CALL4` are universal first-class
+opcodes across all engines (`rxvm`, `rxforge`, `rxlean`, `rxwasm`), and the
+former `RXBIN 007` header `feature_flags` bit (`RXBIN007_FEATURE_FIXED_CALLS`) is
+retired. See `docs/ai-context/RXAS_ASSEMBLER.md`,
+`docs/ai-context/RXBIN_SEMANTIC_GRAPH.md`, and
 `docs/ai-context/RXVM_INTERPRETER.md` for the assembler, format, and runtime
 contracts.
 
@@ -176,6 +213,34 @@ enclosing linked register can make an ordinary local assignment or call result
 write through the link and corrupt attribute storage before `unlink` runs.
 `deferred_register_outer_if_lifetime` covers direct outer-`IF`, typed-loop, and
 loop-plus-`IF` shapes in both no-opt and optimized modes.
+
+## 4.4 Block Signal Handler Priority
+
+**SIGPRI vision:** block handlers select the first matching source clause.
+A trailing catch-all is a fallback; its expanded tags must not overwrite an
+earlier named handler or its bound signal object. RXAS signal instructions,
+signal identities and payload/origin transport stay unchanged.
+
+`SIGNAL_BLOCK` previously emitted a second registration for a named tag also
+present in a later catch-all, replacing the specific branch. Save each canonical
+tag once, register only its first source claimant, and restore that same unique
+sequence on ordinary completion, handler entry and RETURN/LEAVE unwinding.
+The shared name collector must deduplicate for control-flow unwinding as well.
+
+- **SIGPRI-AC01 — done:** one minimal Level G fixture selects a named
+  `TASK_FAILURE` handler and the catch-all for another condition, retaining both
+  bound names/codes and exact message payloads. Existing Level B signal controls
+  retain their behavior; one product VM is sufficient because RXVM is unchanged.
+- **SIGPRI-AC02 — done:** representative RXAS saves/registers each tag once;
+  early return and loop leave restore the enclosing handler correctly.
+- **SIGPRI-AC03 — done:** the unchanged mixed HTTP cleanup handlers complete
+  failed-child scope/pool cleanup and relay the original `TASK_FAILURE`.
+
+Steps: **SIGPRI-STEP01 — done:** establish source priority and restoration
+contract before the emitter change. **SIGPRI-STEP02 — done:** bounded emitter
+repair and permanent regression. **SIGPRI-STEP03 — done:** independent source
+and RXAS review, focused fixture/existing signal controls and HTTP replay;
+the final ordinary baseline remains a separate agreed gate.
 
 ## 5. Risk Registry
 
@@ -195,3 +260,10 @@ The Emitter operates on a "clean" AST. Following the validation finalization pha
 *   All symbols resolved to their final definitions (no `UNRESOLVED` symbols remain).
 *   All diagnostic nodes (`WARNING`, `ERROR`) removed and stashed in the `Context`.
 *   All high-level system instructions (like `ADDRESS` or `EXIT`) rewritten to internal calls.
+
+### Owned binary-span extraction
+
+`<at..binary>(offset,length)` checks the complete source range before writing
+the result and extracts an owned `BSLICE`. Source and destination may be the
+same register; a failed range check preserves the previous result for its
+handler. Constant offsets used by span extraction remain materialized.

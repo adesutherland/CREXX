@@ -1,0 +1,2205 @@
+/* cREXX License (MIT). Exercise the standalone and packed Rexx linker with independently expected outputs. */
+options levelb
+import rxfnsb
+import rxfs
+import llrxbin
+import llrxi1capsule
+
+main: procedure = .int
+  arg argv = .string[]
+  tools = .toolset()
+  orig_cwd = .string; work = .string; stage0 = .string[]; i = .int
+  failed = .int; ignored = .int
+
+  if \tools.parse(argv) then return 1
+  orig_cwd = rxfs..cwd()
+  if orig_cwd == '' then do
+    say 'LLRXLINK_PARITY|FAIL|cannot read initial cwd'
+    return 1
+  end
+  work = create_work_dir(tools.build())
+  if work == '' then do
+    say 'LLRXLINK_PARITY|FAIL|cannot create scratch work directory'
+    return 1
+  end
+
+  failed = 0
+  do
+    call arrayappend stage0, tools.vm_at(1)
+    call arrayappend stage0, '--no-autoload'
+    do i = 1 to tools.seed_count()
+      call arrayappend stage0, tools.seed_at(i)
+    end
+    call arrayappend stage0, '-a'
+
+    call check_fixtures tools, work, stage0
+    call check_providers tools, work
+    call check_splice tools, work
+    call check_counted_splice tools, work
+    call check_counted_link_unwind_splice tools, work
+    call check_table_splices tools, work
+    call check_returns tools, work
+    call check_recipes tools, work
+    call check_gc_procs tools, work
+  on signal failure as problem
+    say 'LLRXLINK_PARITY|FAILURE|' || problem.message()
+    failed = 1
+  on signal notready as problem
+    say 'LLRXLINK_PARITY|NOTREADY|' || problem.message()
+    failed = 1
+  end
+
+  address crexx 'cd :orig_cwd'
+  if failed then do
+    ignored = remove_tree(work)
+    return 1
+  end
+  if \remove_tree(work) then do
+    say 'LLRXLINK_PARITY|FAIL|cannot remove scratch directory ' || work
+    return 1
+  end
+  say 'LLRXLINK_PARITY|PASS'
+  return 0
+
+fail_now: procedure = .void
+  arg msg = .string
+  say 'LLRXLINK_PARITY|FAIL|' || msg
+  assembler signal "FAILURE", msg
+  return
+
+assert_true: procedure = .void
+  arg cond = .int, msg = .string
+  if \cond then call fail_now msg
+  return
+
+/* CLI configuration holder for all native and Rexx toolchain paths. */
+toolset: class
+  _source = .string
+  _build = .string
+  _candidate = .string
+  _rxc = .string
+  _rxas = .string
+  _rxdas = .string
+  _cmake = .string
+  _library_control = .string
+  _seed = .string[]
+  _vms = .string[]
+
+  *: factory
+    _source = ''
+    _build = ''
+    _candidate = ''
+    _rxc = ''
+    _rxas = ''
+    _rxdas = ''
+    _cmake = ''
+    _library_control = ''
+    return
+
+  parse: method = .int
+    arg argv = .string[]
+    i = .int; opt = .string; val = .string
+    i = 1
+    do while i <= argv[0]
+      opt = argv[i]
+      if i + 1 > argv[0] then do
+        say 'LLRXLINK_PARITY|FAIL|missing value for ' || opt
+        return 0
+      end
+      val = argv[i + 1]
+      select
+        when opt == '--source' then _source = val
+        when opt == '--build' then _build = val
+        when opt == '--candidate' then _candidate = val
+        when opt == '--rxc' then _rxc = val
+        when opt == '--rxas' then _rxas = val
+        when opt == '--rxdas' then _rxdas = val
+        when opt == '--cmake' then _cmake = val
+        when opt == '--library-control' then _library_control = val
+        when opt == '--seed-input' then call arrayappend _seed, val
+        when opt == '--vm' then call arrayappend _vms, val
+        otherwise do
+          say 'LLRXLINK_PARITY|FAIL|unknown option ' || opt
+          return 0
+        end
+      end
+      i = i + 2
+    end
+    if _source == '' | _build == '' | _candidate == '' | _rxc == '' | _rxas == '' | _rxdas == '' | _cmake == '' | _library_control == '' | _vms[0] = 0 | _seed[0] = 0 then do
+      say 'LLRXLINK_PARITY|FAIL|missing required CLI arguments'
+      return 0
+    end
+    return 1
+
+  source: method = .string
+    return _source
+  build: method = .string
+    return _build
+  candidate: method = .string
+    return _candidate
+  rxc: method = .string
+    return _rxc
+  rxas: method = .string
+    return _rxas
+  rxdas: method = .string
+    return _rxdas
+  cmake: method = .string
+    return _cmake
+  library_control: method = .string
+    return _library_control
+  seed_count: method = .int
+    return _seed[0]
+  seed_at: method = .string
+    arg idx = .int
+    return _seed[idx]
+  vm_count: method = .int
+    return _vms[0]
+  vm_at: method = .string
+    arg idx = .int
+    return _vms[idx]
+
+/* Open-addressed string->string hash table using native RXVM FNV hashing. */
+str_map: class
+  _slots = .int[]
+  _keys = .string[]
+  _vals = .string[]
+  _hashes = .int[]
+  _cap = .int
+  _size = .int
+
+  *: factory
+    i = .int
+    _cap = 64
+    _size = 0
+    do i = 1 to _cap
+      _slots[i] = 0
+    end
+    return
+
+  size: method = .int
+    return _size
+
+  clear: method = .void
+    i = .int
+    if _size = 0 then return
+    do i = 1 to _cap
+      _slots[i] = 0
+    end
+    _size = 0
+    return
+
+  slot: method = .int
+    arg h = .int, key = .string
+    at = .int; id = .int
+    at = (h <and> (_cap - 1)) + 1
+    do forever
+      id = _slots[at]
+      if id = 0 then return at
+      if _hashes[id] = h then do
+        if _keys[id] == key then return at
+      end
+      at = (at <and> (_cap - 1)) + 1
+    end
+    return 0
+
+  put: method = .void
+    arg key = .string, val = .string
+    h = .int; at = .int; id = .int; i = .int
+    h = fnv(key)
+    at = slot(h, key)
+    id = _slots[at]
+    if id > 0 then do
+      _vals[id] = val
+      return
+    end
+    if (_size + 1) * 2 > _cap then do
+      _cap = _cap * 2
+      do i = 1 to _cap
+        _slots[i] = 0
+      end
+      do i = 1 to _size
+        at = slot(_hashes[i], _keys[i])
+        _slots[at] = i
+      end
+      at = slot(h, key)
+    end
+    _size = _size + 1
+    id = _size
+    _slots[at] = id
+    _keys[id] = key
+    _vals[id] = val
+    _hashes[id] = h
+    return
+
+  has: method = .int
+    arg key = .string
+    h = .int; at = .int
+    if _size = 0 then return 0
+    h = fnv(key)
+    at = slot(h, key)
+    return _slots[at] > 0
+
+  get: method = .string
+    arg key = .string
+    h = .int; at = .int; id = .int
+    if _size = 0 then return ''
+    h = fnv(key)
+    at = slot(h, key)
+    id = _slots[at]
+    if id = 0 then return ''
+    return _vals[id]
+
+  get_or_default: method = .string
+    arg key = .string, fallback = .string
+    h = .int; at = .int; id = .int
+    if _size = 0 then return fallback
+    h = fnv(key)
+    at = slot(h, key)
+    id = _slots[at]
+    if id = 0 then return fallback
+    return _vals[id]
+
+  key_at: method = .string
+    arg idx = .int
+    return _keys[idx]
+
+/* Filesystem, text, binary buffer, and process helpers. */
+trim_trailing_sep: procedure = .string
+  arg path = .string
+  res = .string; last_ch = .string
+  res = path
+  do while length(res) > 1
+    last_ch = right(res, 1)
+    if last_ch \== '/' & last_ch \== '\' then leave
+    res = left(res, length(res) - 1)
+  end
+  return res
+
+create_work_dir: procedure = .string
+  arg fallback_root = .string
+  base = .string; env_key = .string; pid_str = .string; err_str = .string
+  attempt = .int; candidate = .string
+  base = ''
+  env_key = 'TMPDIR'; assembler getenv base,env_key
+  if base == '' then do; env_key = 'TEMP'; assembler getenv base,env_key; end
+  if base == '' then do; env_key = 'TMP'; assembler getenv base,env_key; end
+  if base == '' then do
+    if rxfs..isdir('/tmp') then base = '/tmp'
+    else base = fallback_root
+  end
+  base = trim_trailing_sep(base)
+  pid_str = ''; err_str = ''
+  address crexx 'pid' output pid_str error err_str
+  pid_str = strip(changestr('0a'x, changestr('0d'x, pid_str, ''), ''))
+  if pid_str == '' then pid_str = '0'
+  do attempt = 1 to 1000
+    candidate = base || '/llrxlink-parity-' || pid_str || '-' || attempt
+    if rxfs..mkdir(candidate) = 0 then return candidate
+  end
+  return ''
+
+make_dir_p: procedure = .void
+  arg path = .string
+  slash = .int; alt = .int; parent = .string; rc_mk = .int
+  if rxfs..isdir(path) <> 0 then return
+  slash = lastpos('\', path)
+  alt = lastpos('/', path)
+  if alt > slash then slash = alt
+  if slash > 0 then do
+    parent = left(path, slash - 1)
+    if parent \== '' & parent \== path & right(parent, 1) \== ':' then call make_dir_p parent
+  end
+  rc_mk = rxfs..mkdir(path)
+  if rc_mk <> 0 & rxfs..isdir(path) = 0 then call fail_now 'mkdir failed for ' || path
+  return
+
+remove_tree: procedure = .int
+  arg path = .string
+  out = .string[]; err = .string[]
+  if rxfs..isdir(path) = 0 then return 1
+  address crexx 'rm -r :path' output out error err
+  if rc <> 0 then return 0
+  return rxfs..isdir(path) = 0
+
+path_basename: procedure = .string
+  arg path = .string
+  slash = .int; alt = .int
+  slash = lastpos('\', path)
+  alt = lastpos('/', path)
+  if alt > slash then slash = alt
+  if slash = 0 then return path
+  return substr(path, slash + 1)
+
+path_stem: procedure = .string
+  arg path = .string
+  base = .string; dot = .int
+  base = path_basename(path)
+  dot = lastpos('.', base)
+  if dot <= 1 then return base
+  return left(base, dot - 1)
+
+read_text: procedure = .string
+  arg path = .string
+  raw = .binary; text = .string
+  raw = readbinary(path)
+  text = raw as .string
+  return changestr('0d0a'x, text, '0a'x)
+
+write_text: procedure = .void
+  arg path = .string, text = .string
+  raw = .binary; written = .int
+  raw = text as .binary
+  written = writebinary(path, raw)
+  if written <> <blen>(raw) then call fail_now 'write_text short write on ' || path
+  return
+
+buf_append_bytes: procedure = .int
+  arg expose buf = .binary, cur_len = .int, chunk = .binary
+  add_len = .int; needed = .int; cap = .int; new_cap = .int
+  add_len = <blen>(chunk)
+  if add_len = 0 then return cur_len
+  needed = cur_len + add_len
+  cap = <blen>(buf)
+  if needed > cap then do
+    new_cap = cap
+    if new_cap < 128 then new_cap = 128
+    do while new_cap < needed
+      new_cap = new_cap * 2
+    end
+    assembler bresize buf,new_cap
+  end
+  assembler bupdate buf,cur_len,chunk
+  return needed
+
+join_lines: procedure = .string
+  arg lines = .string[]
+  buf = .binary; cur = .int; nl = .binary; i = .int; n = .int; chunk = .binary
+  n = lines[0]
+  if n = 0 then return ''
+  nl = '0a'x as .binary
+  cur = 0
+  do i = 1 to n
+    if i > 1 then cur = buf_append_bytes(buf, cur, nl)
+    chunk = lines[i] as .binary
+    cur = buf_append_bytes(buf, cur, chunk)
+  end
+  assembler bresize buf,cur
+  return buf as .string
+
+format_argv: procedure = .string
+  arg argv = .string[]
+  buf = .binary; cur = .int; sp = .binary; i = .int
+  sp = ' ' as .binary
+  cur = 0
+  do i = 1 to argv[0]
+    if i > 1 then cur = buf_append_bytes(buf, cur, sp)
+    cur = buf_append_bytes(buf, cur, argv[i] as .binary)
+  end
+  assembler bresize buf,cur
+  return buf as .string
+
+tail_text: procedure = .string
+  arg text = .string, max_chars = .int
+  if length(text) <= max_chars then return text
+  return right(text, max_chars)
+
+run_cmd: procedure = .string
+  arg argv = .string[], cwd = .string
+  out_text = .string; err_text = .string; cmd_rc = .int
+  out_text = ''; err_text = ''
+  address crexx 'cd :cwd'
+  if rc <> 0 then call fail_now 'cd failed: ' || cwd
+  address crexx 'run :argv[]' output out_text error err_text
+  cmd_rc = rc
+  out_text = changestr('0d0a'x, out_text, '0a'x)
+  err_text = changestr('0d0a'x, err_text, '0a'x)
+  if cmd_rc <> 0 | err_text \== '' then do
+    call fail_now format_argv(argv) || ' failed (' || cmd_rc || '): ' || tail_text(out_text, 1200) || tail_text(err_text, 1200)
+  end
+  return out_text
+
+run_lines_cmd: procedure = .void
+  arg argv = .string[], cwd = .string, expose out_lines = .string[]
+  err_text = .string; cmd_rc = .int
+  call arraydrop out_lines
+  err_text = ''
+  address crexx 'cd :cwd'
+  if rc <> 0 then call fail_now 'cd failed: ' || cwd
+  address crexx 'run :argv[]' output out_lines error err_text
+  cmd_rc = rc
+  err_text = changestr('0d0a'x, err_text, '0a'x)
+  if cmd_rc <> 0 | err_text \== '' then do
+    call fail_now format_argv(argv) || ' failed (' || cmd_rc || '): ' || tail_text(err_text, 1200)
+  end
+  return
+
+run_rejects_cmd: procedure = .void
+  arg argv = .string[], cwd = .string, rejects = .string
+  out_text = .string; err_text = .string; cmd_rc = .int; combined = .string
+  out_text = ''; err_text = ''
+  address crexx 'cd :cwd'
+  if rc <> 0 then call fail_now 'cd failed: ' || cwd
+  address crexx 'run :argv[]' output out_text error err_text
+  cmd_rc = rc
+  combined = lower(out_text || err_text)
+  if cmd_rc = 0 | pos(lower(rejects), combined) = 0 then do
+    call fail_now format_argv(argv) || ' expected rejection [' || rejects || '] rc=' || cmd_rc || ': ' || tail_text(out_text || err_text, 1200)
+  end
+  return
+
+execute_vms: procedure = .void
+  arg tools = .toolset, image = .string, expected = .string, cwd = .string
+  i = .int; argv = .string[]; got = .string
+  do i = 1 to tools.vm_count()
+    call arraydrop argv
+    call arrayappend argv, tools.vm_at(i)
+    call arrayappend argv, '--no-autoload'
+    call arrayappend argv, image
+    got = run_cmd(argv, cwd)
+    if got \== expected then do
+      call fail_now path_basename(tools.vm_at(i)) || ' ' || image || ': expected [' || expected || '] got [' || got || ']'
+    end
+  end
+  return
+
+/* RXDAS disassembly normalization keeping module identity, code, metadata and relocations. */
+hash_literal: procedure = .string
+  arg literal = .string
+  raw = .binary; n = .int; h1 = .int; h2 = .int
+  raw = literal as .binary
+  n = <blen>(raw)
+  h1 = fnv(literal)
+  h2 = fnv('rxconst#' || literal)
+  return (n as .string) || '_' || (h1 as .string) || '_' || (h2 as .string)
+
+is_lower_hex_byte: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return 1
+  if b >= 97 & b <= 102 then return 1
+  return 0
+
+is_digit_byte: procedure = .int
+  arg b = .int
+  return b >= 48 & b <= 57
+
+is_word_byte: procedure = .int
+  arg b = .int
+  if b >= 48 & b <= 57 then return 1
+  if b >= 65 & b <= 90 then return 1
+  if b >= 97 & b <= 122 then return 1
+  if b = 95 then return 1
+  return 0
+
+replace_literal_aliases: procedure = .string
+  arg code = .string, aliases = .str_map
+  raw = .binary; n = .int; prefix = .binary; prefix_tail = .binary; plen = .int
+  out = .binary; cur = .int; seg_start = .int; i = .int; k = .int
+  key = .string; rep = .string
+  raw = code as .binary
+  n = <blen>(raw)
+  prefix = 'c2a7'x as .binary
+  prefix_tail = 'rxdas.const.' as .binary
+  assembler bappend prefix,prefix_tail
+  plen = <blen>(prefix)
+  cur = 0; seg_start = 0; i = 0
+  do while i <= n - plen - 1
+    if <at..u8>(i) raw = 194 & <at..u8>(i + 1) raw = 167 then do
+      if (<at..binary>(i, plen) raw) = prefix then do
+        k = i + plen
+        do while k < n
+          if \is_lower_hex_byte(<at..u8>(k) raw) then leave
+          k = k + 1
+        end
+        if k > i + plen then do
+          if i > seg_start then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, i - seg_start) raw)
+          key = (<at..binary>(i, k - i) raw) as .string
+          rep = aliases.get(key)
+          if rep == '' then call fail_now 'missing literal alias for ' || key
+          cur = buf_append_bytes(out, cur, rep as .binary)
+          i = k
+          seg_start = k
+          iterate
+        end
+      end
+    end
+    i = i + 1
+  end
+  if seg_start = 0 then return code
+  if seg_start < n then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, n - seg_start) raw)
+  assembler bresize out,cur
+  return out as .string
+
+match_table_label_at: procedure = .int
+  arg raw = .binary, n = .int, pos_idx = .int, expose prefix_len = .int, expose hex_end = .int
+  p_jtable = .binary; p_jt = .binary; p_case = .binary; k = .int
+  prefix_len = 0; hex_end = 0
+  if pos_idx > 0 then do
+    if is_word_byte(<at..u8>(pos_idx - 1) raw) then return 0
+  end
+  p_jtable = 'jtable_' as .binary
+  p_jt = 'jt_' as .binary
+  if pos_idx + 8 <= n & (<at..binary>(pos_idx, 7) raw) = p_jtable then prefix_len = 7
+  else if pos_idx + 4 <= n & (<at..binary>(pos_idx, 3) raw) = p_jt then prefix_len = 3
+  else return 0
+  k = pos_idx + prefix_len
+  do while k < n
+    if \is_lower_hex_byte(<at..u8>(k) raw) then leave
+    k = k + 1
+  end
+  if k = pos_idx + prefix_len then return 0
+  if k = n then do
+    hex_end = k
+    return 1
+  end
+  if \is_word_byte(<at..u8>(k) raw) then do
+    hex_end = k
+    return 1
+  end
+  p_case = '_case_' as .binary
+  if k + 7 <= n then do
+    if (<at..binary>(k, 6) raw) = p_case & is_digit_byte(<at..u8>(k + 6) raw) then do
+      hex_end = k
+      return 1
+    end
+  end
+  return 0
+
+register_jtable_declaration: procedure = .void
+  arg code = .string, expose tables = .str_map
+  raw = .binary; n = .int; i = .int; plen = .int; hend = .int; hex_id = .string
+  raw = code as .binary
+  n = <blen>(raw)
+  i = 0
+  do while i < n
+    if <at..u8>(i) raw = 106 then do
+      if match_table_label_at(raw, n, i, plen, hend) then do
+        hex_id = (<at..binary>(i + plen, hend - (i + plen)) raw) as .string
+        call tables.put(hex_id, (tables.size() + 1) as .string)
+        return
+      end
+    end
+    i = i + 1
+  end
+  return
+
+replace_table_labels: procedure = .string
+  arg code = .string, tables = .str_map
+  raw = .binary; n = .int; out = .binary; cur = .int; seg_start = .int
+  i = .int; b = .int; plen = .int; hend = .int; hex_id = .string; mapped = .string
+  raw = code as .binary
+  n = <blen>(raw)
+  cur = 0; seg_start = 0; i = 0
+  do while i < n
+    b = <at..u8>(i) raw
+    if b = 34 then do
+      i = i + 1
+      do while i < n
+        b = <at..u8>(i) raw
+        if b = 92 then do
+          i = i + 2
+          iterate
+        end
+        i = i + 1
+        if b = 34 then leave
+      end
+      iterate
+    end
+    if b = 106 then do
+      if match_table_label_at(raw, n, i, plen, hend) then do
+        if i + plen > seg_start then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, (i + plen) - seg_start) raw)
+        hex_id = (<at..binary>(i + plen, hend - (i + plen)) raw) as .string
+        mapped = tables.get_or_default(hex_id, hex_id)
+        cur = buf_append_bytes(out, cur, mapped as .binary)
+        i = hend
+        seg_start = hend
+        iterate
+      end
+    end
+    i = i + 1
+  end
+  if seg_start = 0 then return code
+  if seg_start < n then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, n - seg_start) raw)
+  assembler bresize out,cur
+  return out as .string
+
+assembly_lines: procedure = .string[]
+  arg tools = .toolset, image = .string, cwd = .string
+  argv = .string[]; raw_lines = .string[]; result = .string[]
+  aliases = .str_map(); tables = .str_map()
+  mod_prefix = .binary; const_prefix = .binary; sec_bytes = .binary; const_tail = .binary
+  raw_n = .int; out_n = .int; idx = .int; line = .string; ignored_out = .string; ignored_del = .int
+  tmp_das = .string
+  raw = .binary; n = .int; b0 = .int; s = .int; e = .int; i = .int; k = .int
+  c = .int; prev = .int; has_sec = .int; has_j = .int
+  sp2 = .int; name = .string; literal = .string; code = .string
+
+  /* Write disassembly directly via rxdas -o so multi-megabyte package images
+   * never exceed rxcrexxcmd's 16 MB synchronous CHANSTART pipe buffer. */
+  tmp_das = cwd || '/__rxdas_tmp.rxas'
+  ignored_del = rxfs..delete(tmp_das)
+  call arrayappend argv, tools.rxdas()
+  call arrayappend argv, '-o'
+  call arrayappend argv, tmp_das
+  call arrayappend argv, image
+  ignored_out = run_cmd(argv, cwd)
+  raw_lines = readlines(tmp_das)
+  ignored_del = rxfs..delete(tmp_das)
+
+  raw_n = raw_lines[0]
+  if raw_n = 0 then return result
+  result[raw_n] = ''
+  out_n = 0
+
+  mod_prefix = '* MODULE - ' as .binary
+  const_prefix = '.const ' as .binary
+  sec_bytes = 'c2a7'x as .binary
+  const_tail = 'rxdas.const.' as .binary
+  assembler bappend const_prefix,sec_bytes
+  assembler bappend const_prefix,const_tail
+
+  do idx = 1 to raw_n
+    line = raw_lines[idx]
+    raw = line as .binary
+    n = <blen>(raw)
+    if n = 0 then iterate
+    if <at..u8>(n - 1) raw = 13 then do
+      n = n - 1
+      if n = 0 then iterate
+    end
+    b0 = <at..u8>(0) raw
+    if b0 = 42 then do
+      if n >= 11 then do
+        if (<at..binary>(0, 11) raw) = mod_prefix then do
+          out_n = out_n + 1
+          result[out_n] = (<at..binary>(0, n) raw) as .string
+          call aliases.clear()
+          call tables.clear()
+        end
+      end
+      iterate
+    end
+    if b0 = 46 & n > 21 then do
+      if (<at..binary>(0, 21) raw) = const_prefix then do
+        sp2 = 7
+        do while sp2 < n
+          c = <at..u8>(sp2) raw
+          if c = 32 | c = 9 then leave
+          sp2 = sp2 + 1
+        end
+        name = (<at..binary>(7, sp2 - 7) raw) as .string
+        do while sp2 < n
+          c = <at..u8>(sp2) raw
+          if c <> 32 & c <> 9 then leave
+          sp2 = sp2 + 1
+        end
+        literal = (<at..binary>(sp2, n - sp2) raw) as .string
+        call aliases.put(name, 'literal.' || hash_literal(literal))
+        iterate
+      end
+    end
+
+    s = 0
+    do while s < n
+      c = <at..u8>(s) raw
+      if c > 32 then leave
+      s = s + 1
+    end
+    if s >= n then iterate
+    if <at..u8>(s) raw = 42 then iterate
+
+    e = n
+    has_sec = 0
+    has_j = 0
+    i = s
+    do while i < n
+      c = <at..u8>(i) raw
+      if c = 42 & i > s & i + 5 < n then do
+        prev = <at..u8>(i - 1) raw
+        if (prev = 32 | prev = 9) & <at..u8>(i + 1) raw = 32 & <at..u8>(i + 2) raw = 48 & <at..u8>(i + 3) raw = 120 then do
+          k = i + 4
+          do while k < n
+            if \is_lower_hex_byte(<at..u8>(k) raw) then leave
+            k = k + 1
+          end
+          if k > i + 4 & k < n then do
+            if <at..u8>(k) raw = 58 then do
+              e = i - 1
+              leave
+            end
+          end
+        end
+      end
+      if c = 194 then has_sec = 1
+      else if c = 106 then has_j = 1
+      i = i + 1
+    end
+
+    do while e > s
+      c = <at..u8>(e - 1) raw
+      if c > 32 then leave
+      e = e - 1
+    end
+    if e <= s then iterate
+
+    code = (<at..binary>(s, e - s) raw) as .string
+    if has_sec & aliases.size() > 0 then code = replace_literal_aliases(code, aliases)
+    if has_j then do
+      if left(code, 8) == '.jtable ' then call register_jtable_declaration code, tables
+      if pos('jtable_', code) > 0 | pos('jt_', code) > 0 then code = replace_table_labels(code, tables)
+    end
+    out_n = out_n + 1
+    result[out_n] = code
+  end
+
+  assembler setattrs result,out_n
+  return result
+
+split_two_modules: procedure = .void
+  arg lines = .string[], expose mod1 = .string[], expose mod2 = .string[]
+  i = .int; mod_idx = .int
+  call arraydrop mod1
+  call arraydrop mod2
+  mod_idx = 0
+  do i = 1 to lines[0]
+    if left(lines[i], 11) == '* MODULE - ' then do
+      mod_idx = mod_idx + 1
+      if mod_idx = 1 then call arrayappend mod1, substr(lines[i], 12)
+      else if mod_idx = 2 then call arrayappend mod2, substr(lines[i], 12)
+      else call fail_now 'unexpected third module in split_two_modules'
+    end
+    else do
+      if mod_idx = 1 then call arrayappend mod1, lines[i]
+      else if mod_idx >= 2 then call arrayappend mod2, lines[i]
+    end
+  end
+  if mod_idx <> 2 then call fail_now 'expected two modules, got ' || mod_idx
+  return
+
+first_module_lines: procedure = .string[]
+  arg lines = .string[]
+  mod1 = .string[]; i = .int; seen = .int
+  seen = 0
+  do i = 1 to lines[0]
+    if left(lines[i], 11) == '* MODULE - ' then do
+      seen = seen + 1
+      if seen = 1 then call arrayappend mod1, substr(lines[i], 12)
+      else leave
+    end
+    else if seen = 1 then do
+      call arrayappend mod1, lines[i]
+    end
+  end
+  if seen < 1 then call fail_now 'missing module header in disassembly'
+  return mod1
+
+/* Pattern matching helpers for RXAS structural assertions. */
+is_digits_only: procedure = .int
+  arg s = .string
+  raw = .binary; n = .int; i = .int
+  raw = s as .binary
+  n = <blen>(raw)
+  if n = 0 then return 0
+  do i = 0 to n - 1
+    if \is_digit_byte(<at..u8>(i) raw) then return 0
+  end
+  return 1
+
+is_lower_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  raw = .binary; n = .int; i = .int
+  raw = s as .binary
+  n = <blen>(raw)
+  if n <> expected_len then return 0
+  do i = 0 to n - 1
+    if \is_lower_hex_byte(<at..u8>(i) raw) then return 0
+  end
+  return 1
+
+is_local_reg: procedure = .int
+  arg s = .string
+  if left(s, 1) \== 'r' then return 0
+  return is_digits_only(substr(s, 2))
+
+strip_aka_comments: procedure = .string
+  arg text = .string
+  out = .binary; raw = .binary; n = .int; cur = .int; seg_start = .int
+  i = .int; k = .int; pat = .binary; tail_pat = .binary
+  if pos(' /* aka r', text) = 0 then return text
+  raw = text as .binary
+  n = <blen>(raw)
+  pat = ' /* aka r' as .binary
+  tail_pat = ' */' as .binary
+  cur = 0; seg_start = 0; i = 0
+  do while i <= n - 13
+    if <at..u8>(i) raw = 32 & <at..u8>(i + 1) raw = 47 then do
+      if (<at..binary>(i, 9) raw) = pat then do
+        k = i + 9
+        do while k < n
+          if \is_digit_byte(<at..u8>(k) raw) then leave
+          k = k + 1
+        end
+        if k > i + 9 & k + 3 <= n then do
+          if (<at..binary>(k, 3) raw) = tail_pat then do
+            if i > seg_start then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, i - seg_start) raw)
+            i = k + 3
+            seg_start = i
+            iterate
+          end
+        end
+      end
+    end
+    i = i + 1
+  end
+  if seg_start = 0 then return text
+  if seg_start < n then cur = buf_append_bytes(out, cur, <at..binary>(seg_start, n - seg_start) raw)
+  assembler bresize out,cur
+  return out as .string
+
+collect_task_seals: procedure = .void
+  arg lines = .string[], expose seals = .str_map
+  i = .int; line = .string; hex_blob = .string
+  call seals.clear()
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 19) == 'load r34,0x52585442' then do
+      hex_blob = substr(line, 12)
+      if is_lower_hex_len(hex_blob, 160) then call seals.put(hex_blob, '1')
+    end
+  end
+  return
+
+/* In-process RXI1 capsule sealing using llrxi1capsule (zero external script). */
+seal_rxbin_file: procedure = .void
+  arg producer = .llrxi1capsule..service, in_path = .string, out_path = .string, expected_eligible = .int
+  raw = .binary; summary = .llrxi1capsule..module_result; sealed = .binary
+  raw = readbinary(in_path)
+  summary = producer.analyze_rxbin(raw)
+  if summary.error() \== '' then call fail_now 'analyze_rxbin failed on ' || in_path || ': ' || summary.error()
+  if summary.eligible_count() <> expected_eligible then do
+    call fail_now in_path || ' eligible_count=' || summary.eligible_count() || ' expected=' || expected_eligible
+  end
+  sealed = producer.seal_rxbin(raw)
+  if producer.seal_error() \== '' | <blen>(sealed) = 0 then do
+    call fail_now 'seal_rxbin failed on ' || in_path || ': ' || producer.seal_error()
+  end
+  if writebinary(out_path, sealed) <> <blen>(sealed) then do
+    call fail_now 'writebinary failed on ' || out_path
+  end
+  return
+
+/* Section 1: Fixtures, Stage 0 multi-module, RXTB resealing, negative & control cases. */
+run_link_case: procedure = .void
+  arg tools = .toolset, work = .string, name = .string, flags = .string[], inputs = .string[], expected_out = .string
+  argv = .string[]; label = 'rexx'
+  i = .int; ignored = .string; text = .string
+  task_lines = .string[]; rexx_lines = .string[]
+  before_seals = .str_map(); after_seals = .str_map()
+  img = .llrxbin..image()
+
+  call arrayappend argv, tools.candidate()
+  do i = 1 to flags[0]
+    call arrayappend argv, flags[i]
+  end
+  call arrayappend argv, '-m'
+  call arrayappend argv, 'rexx.map'
+  call arrayappend argv, '-o'
+  call arrayappend argv, label
+  do i = 1 to inputs[0]
+    call arrayappend argv, inputs[i]
+  end
+  ignored = run_cmd(argv, work)
+  call execute_vms tools, label, expected_out, work
+  rexx_lines = assembly_lines(tools,label,work)
+  text = join_lines(rexx_lines)
+  map_text = read_text(work || '/rexx.map')
+  call assert_true(pos('cREXX Link Map',map_text) = 1 & pos('Selected Modules:',map_text) > 0, 'map header in ' || name)
+  if name == 'plain' then do
+    call assert_true(pos('tests_link_root.rxbin',map_text)>0 & pos('tests_link_provider_a.rxbin',map_text)>0, 'root and provider in link map')
+  end
+
+  if name == 'plain' | name == 'stripped' | name == 'preserved' then do
+    call assert_true((pos('.meta "linktest.helper"=".inline" "I4;a;b"', text) > 0) = (name == 'preserved'), 'inline metadata policy in ' || name)
+    call assert_true((pos('.traceevent', text) > 0) = (name \== 'stripped'), 'traceevent strip policy in ' || name)
+  end
+
+  if name == 'task' then do
+    task_lines = assembly_lines(tools, 'task', work)
+    call collect_task_seals task_lines, before_seals
+    call collect_task_seals rexx_lines, after_seals
+    call assert_true(before_seals.size() = 3 & after_seals.size() = 3, 'expected three RXTB bindings before and after link')
+    do i = 1 to before_seals.size()
+      call assert_true(\after_seals.has(before_seals.key_at(i)), 'RXTB binding was not resealed')
+    end
+    call assert_true(img.decode(readbinary(work || '/rexx.rxbin')), 'llrxbin decode task image: ' || img.error())
+    call assert_true(img.moduledata().count() = 2, 'expected two linked modules in task image')
+  end
+  return
+
+run_link_failure_case: procedure = .void
+  arg tools = .toolset, work = .string, flags = .string[], inputs = .string[], diagnostic = .string
+  argv = .string[]; i = .int; ignored_rc = .int
+  ignored_rc = rxfs..delete(work || '/rejected.rxbin')
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  do i = 1 to flags[0]
+    call arrayappend argv, flags[i]
+  end
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'rejected'
+  do i = 1 to inputs[0]
+    call arrayappend argv, inputs[i]
+  end
+  call run_rejects_cmd argv, work, diagnostic
+  call assert_true(rxfs..pathkind(work || '/rejected.rxbin') = 0, 'rejected.rxbin must not exist')
+  return
+
+check_fixtures: procedure = .void
+  arg tools = .toolset, work = .string, stage0 = .string[]
+  fixtures = .string; entries = .string[]; i = .int; entry = .string; stem = .string
+  argv = .string[]; ignored = .string; nl = .string
+  root = .string; a = .string; b = .string; provider_a = .string; provider_b = .string
+  bundle_bytes = .binary; bundle_b = .binary; flags = .string[]; inputs = .string[]
+  task_src = .string; controls = .string; ctl_text = .string
+  space_lines = .string[]; space_text = .string
+
+  nl = '0a'x
+  fixtures = tools.source() || '/linker/tests'
+  call assert_true(rxfs..listdir(fixtures, entries) > 0, 'cannot list linker/tests')
+  call arraysort entries
+  do i = 1 to entries[0]
+    entry = entries[i]
+    if left(entry, 11) == 'tests_link_' & right(entry, 5) == '.rxas' then do
+      stem = left(entry, length(entry) - 5)
+      call arraydrop argv
+      call arrayappend argv, tools.rxas()
+      call arrayappend argv, '-n'
+      call arrayappend argv, '-o'
+      call arrayappend argv, stem
+      call arrayappend argv, fixtures || '/' || entry
+      ignored = run_cmd(argv, work)
+    end
+  end
+
+  root = 'tests_link_root.rxbin'
+  a = 'tests_link_provider_a.rxbin'
+  b = 'tests_link_provider_b.rxbin'
+  provider_a = 'PASS: Provider A' || nl || 'PASS: Root Returned' || nl || '10' || nl
+  provider_b = 'PASS: Provider B' || nl || 'PASS: Root Returned' || nl || '20' || nl
+
+  call arraydrop argv
+  do i = 1 to stage0[0]
+    call arrayappend argv, stage0[i]
+  end
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'stage0'
+  call arrayappend argv, root
+  call arrayappend argv, a
+  ignored = run_cmd(argv, work)
+  call execute_vms tools, 'stage0', provider_a, work
+
+  bundle_bytes = readbinary(work || '/' || a)
+  bundle_b = readbinary(work || '/' || b)
+  assembler bappend bundle_bytes,bundle_b
+  call assert_true(writebinary(work || '/bundle.rxbin', bundle_bytes) = <blen>(bundle_bytes), 'write bundle.rxbin')
+  call write_text(work || '/bundle.ctl', 'ROOT tests_link_root' || nl || 'OMIT bundle.rxbin::tests_link_provider_a' || nl)
+
+  task_src = tools.source() || '/interpreter/tests/test_gate_f_channel_local.rxas'
+  call arraydrop argv
+  call arrayappend argv, tools.rxas()
+  call arrayappend argv, '-n'
+  call arrayappend argv, '-o'
+  call arrayappend argv, 'task'
+  call arrayappend argv, task_src
+  ignored = run_cmd(argv, work)
+
+  /* 1. plain */
+  call arraydrop flags; call arraydrop inputs
+  call arrayappend inputs, root; call arrayappend inputs, a
+  call run_link_case tools, work, 'plain', flags, inputs, provider_a
+
+  /* 2. stripped */
+  call arraydrop flags; call arrayappend flags, '-s'
+  call run_link_case tools, work, 'stripped', flags, inputs, provider_a
+
+  /* 3. preserved */
+  call arraydrop flags; call arrayappend flags, '-i'
+  call run_link_case tools, work, 'preserved', flags, inputs, provider_a
+
+  /* 4. control */
+  call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, (fixtures || '/tests_link_omit.ctl')
+  call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, a; call arrayappend inputs, b
+  call run_link_case tools, work, 'control', flags, inputs, provider_a
+
+  /* 5. bundle */
+  call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, 'bundle.ctl'
+  call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, 'bundle.rxbin'
+  call run_link_case tools, work, 'bundle', flags, inputs, provider_b
+
+  /* 6. interface */
+  call arraydrop flags
+  call arraydrop inputs; call arrayappend inputs, 'tests_link_interface_root'; call arrayappend inputs, 'tests_link_interface_impl'
+  call run_link_case tools, work, 'interface', flags, inputs, ('PASS: Interface Linked' || nl)
+
+  /* 7. factory */
+  call arraydrop flags
+  call arraydrop inputs; call arrayappend inputs, 'tests_link_srcfproc_root'; call arrayappend inputs, 'tests_link_srcfproc_contract'
+  call run_link_case tools, work, 'factory', flags, inputs, ('PASS: SRCFPROC Linked' || nl)
+
+  /* 8. method */
+  call arraydrop flags
+  call arraydrop inputs; call arrayappend inputs, 'tests_link_srcmethod_root'; call arrayappend inputs, 'tests_link_srcmethod_provider'
+  call run_link_case tools, work, 'method', flags, inputs, ('PASS: SRCMETHOD Linked' || nl)
+
+  /* 9. task */
+  call arraydrop flags
+  call arrayappend flags, '-r'; call arrayappend flags, path_stem(task_src)
+  call arrayappend flags, '-r'; call arrayappend flags, 'tests_link_provider_b'
+  call arraydrop inputs; call arrayappend inputs, 'task'; call arrayappend inputs, b
+  call run_link_case tools, work, 'task', flags, inputs, ('PASS: Gate F F1c local channel' || nl)
+
+  /* 4 negative link cases */
+  call arraydrop flags
+  call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, a; call arrayappend inputs, b
+  call run_link_failure_case tools, work, flags, inputs, 'Duplicate providers for import linktest.helper'
+
+  call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, (fixtures || '/tests_link_duplicate_selected.ctl')
+  call arraydrop inputs; call arrayappend inputs, a; call arrayappend inputs, b
+  call run_link_failure_case tools, work, flags, inputs, 'Duplicate exported symbol linktest.helper'
+
+  call arraydrop flags; call arrayappend flags, '-c'; call arrayappend flags, (fixtures || '/tests_link_conflict.ctl')
+  call arraydrop inputs; call arrayappend inputs, root; call arrayappend inputs, a
+  call run_link_failure_case tools, work, flags, inputs, 'both included and omitted'
+
+  call arraydrop flags
+  call arraydrop inputs; call arrayappend inputs, 'tests_link_signature_bad_impl'
+  call run_link_failure_case tools, work, flags, inputs, 'does not satisfy interface member link_sig.shape.describe signature'
+
+  /* CLI help, encoding rejection, and mixed-case control file */
+  call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-h'
+  call assert_true(pos('Usage: rxlink [options] input_file', run_cmd(argv, work)) > 0, 'missing rxlink usage for -h')
+  call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-?'
+  call assert_true(pos('Usage: rxlink [options] input_file', run_cmd(argv, work)) > 0, 'missing rxlink usage for -?')
+
+  call arraydrop argv; call arrayappend argv, tools.candidate(); call arrayappend argv, '-E'; call arrayappend argv, 'bogus'
+  call run_rejects_cmd argv, work, 'encoding'
+
+  controls = work || '/controls'
+  call assert_true(rxfs..mkdir(controls) = 0, 'mkdir controls')
+  ctl_text = '* comments' || nl || '# blanks and quoted paths' || nl || nl || ('09'x) || 'InPuT "' || root || '"' || nl || 'INPUT ' || a || nl || 'NoInLiNe' || nl || 'InClUdE tests_link_root' || nl || 'strip inline' || nl || 'PrEsErVe InLiNe' || nl || 'strip source' || nl || 'OuTpUt "space image"' || nl || 'MaP local.map' || nl || 'PrOvIdErS local.prov' || nl
+  call write_text(controls || '/mixed case.ctl', ctl_text)
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '-D'
+  call arrayappend argv, '-e'; call arrayappend argv, 'utf8'
+  call arrayappend argv, '-L'; call arrayappend argv, ('absent;' || work)
+  call arrayappend argv, '-O'; call arrayappend argv, 'overridden'
+  call arrayappend argv, '-C'; call arrayappend argv, 'mixed case.ctl'
+  ignored = run_cmd(argv, controls)
+
+  call assert_true(rxfs..pathkind(work || '/overridden.rxbin') = 0, 'overridden.rxbin must not exist')
+  call execute_vms tools, 'space image', provider_a, work
+  call assert_true(pos('tests_link_provider_a', read_text(work || '/local.map')) > 0, 'local.map missing provider_a')
+  call assert_true(read_text(work || '/local.prov') == ('CREXX-RXPA-REQUIREMENTS 1' || nl), 'local.prov header mismatch')
+  space_lines = assembly_lines(tools, 'space image', work)
+  space_text = join_lines(space_lines)
+  call assert_true(pos('.inline', space_text) > 0 & pos('.traceevent', space_text) = 0, 'mixed case.ctl strip/preserve policy')
+  return
+
+/* Section 2: Core and external native-provider requirements suite. */
+check_providers: procedure = .void
+  arg tools = .toolset, work = .string
+  argv = .string[]; ignored = .string
+  call arraydrop argv
+  call arrayappend argv, tools.cmake()
+  call arrayappend argv, '-DRXC=' || tools.rxc()
+  call arrayappend argv, '-DRXAS=' || tools.rxas()
+  call arrayappend argv, '-DRXLINK=' || tools.candidate()
+  call arrayappend argv, '-DRXDAS=' || tools.rxdas()
+  call arrayappend argv, '-DSOURCE=' || tools.source() || '/tests/rxpa/external_sdk/core_native_installed.crexx'
+  call arrayappend argv, '-DWORK=' || work || '/providers'
+  call arrayappend argv, '-P'
+  call arrayappend argv, tools.source() || '/linker/tests/core_provider_requirements.cmake'
+  ignored = run_cmd(argv, work)
+  return
+
+/* Section 3: Cross-module RXI1 sealing, unknown-type refinement and inline splice. */
+verify_inline_caller_ops: procedure = .void
+  arg ops = .string[]
+  c1 = .int; c2 = .int; r1 = .string; r2 = .string; r3 = .string; r4 = .string; r5 = .string
+  if ops[0] = 7 then do
+    /* Post-splice constant/immediate folding: 12 * 3 folds to 36 (load r1,12 DCE'd), leaving load 6 + load 36 + iadd + itos + say + ret 0. */
+    call assert_true(ops[1] == 'numsci 18,1,1', 'inline 7-op 1: ' || ops[1])
+    call assert_true(left(ops[2], 5) == 'load ' & right(ops[2], 2) == ',6', 'inline 7-op 2: ' || ops[2])
+    r2 = substr(ops[2], 6, length(ops[2]) - 7)
+    call assert_true(is_local_reg(r2), 'inline 7-op r2: ' || r2)
+    call assert_true(left(ops[3], 5) == 'load ' & right(ops[3], 3) == ',36', 'inline 7-op 3: ' || ops[3])
+    r3 = substr(ops[3], 6, length(ops[3]) - 8)
+    call assert_true(is_local_reg(r3), 'inline 7-op r3: ' || r3)
+    c2 = pos(',', ops[4])
+    call assert_true(left(ops[4], 5) == 'iadd ' & c2 > 5, 'inline 7-op 4: ' || ops[4])
+    r4 = substr(ops[4], 6, c2 - 6)
+    call assert_true(is_local_reg(r4) & (ops[4] == ('iadd ' || r4 || ',' || r3 || ',' || r2) | ops[4] == ('iadd ' || r4 || ',' || r3 || ',6')), 'inline 7-op iadd: ' || ops[4])
+    call assert_true(ops[5] == ('itos ' || r4) & ops[6] == ('say ' || r4) & ops[7] == 'ret 0', 'inline 7-op ending mismatch')
+    return
+  end
+  if ops[0] <> 8 & ops[0] <> 9 then call fail_now 'unexpected inline caller op count ' || ops[0]
+  call assert_true(ops[1] == 'numsci 18,1,1', 'inline op 1: ' || ops[1])
+  call assert_true(left(ops[2], 5) == 'load ' & right(ops[2], 3) == ',12', 'inline op 2: ' || ops[2])
+  r1 = substr(ops[2], 6, length(ops[2]) - 8)
+  call assert_true(is_local_reg(r1), 'inline r1: ' || r1)
+  call assert_true(left(ops[3], 5) == 'load ' & right(ops[3], 2) == ',6', 'inline op 3: ' || ops[3])
+  r2 = substr(ops[3], 6, length(ops[3]) - 7)
+  call assert_true(is_local_reg(r2), 'inline r2: ' || r2)
+  c1 = pos(',', ops[4])
+  call assert_true(left(ops[4], 6) == 'imult ' & c1 > 6, 'inline op 4: ' || ops[4])
+  r3 = substr(ops[4], 7, c1 - 7)
+  call assert_true(is_local_reg(r3) & ops[4] == ('imult ' || r3 || ',' || r1 || ',3'), 'inline imult operands: ' || ops[4])
+  c2 = pos(',', ops[5])
+  call assert_true(left(ops[5], 5) == 'iadd ' & c2 > 5, 'inline op 5: ' || ops[5])
+  r4 = substr(ops[5], 6, c2 - 6)
+  call assert_true(is_local_reg(r4) & ops[5] == ('iadd ' || r4 || ',' || r3 || ',' || r2), 'inline iadd operands: ' || ops[5])
+  if ops[0] = 8 then do
+    call assert_true(ops[6] == ('itos ' || r4) & ops[7] == ('say ' || r4) & ops[8] == 'ret 0', 'inline 8-op ending mismatch')
+  end
+  else do
+    c1 = pos(',', ops[6])
+    call assert_true(left(ops[6], 5) == 'copy ' & c1 > 5, 'inline copy op: ' || ops[6])
+    r5 = substr(ops[6], 6, c1 - 6)
+    call assert_true(is_local_reg(r5) & ops[6] == ('copy ' || r5 || ',' || r4), 'inline copy operands: ' || ops[6])
+    call assert_true(ops[7] == ('itos ' || r5) & ops[8] == ('say ' || r5) & ops[9] == 'ret 0', 'inline 9-op ending mismatch')
+  end
+  return
+
+check_splice: procedure = .void
+  arg tools = .toolset, work = .string
+  fixtures = .string; producer = .llrxi1capsule..service()
+  argv = .string[]; ignored = .string; nl = .string
+  caller_src = .string; mismatches = .string[]; m_idx = .int; ignored_rc = .int
+  pkg_lines = .string[]; pkg_text = .string; has_rxi1_meta = .int; i = .int; line = .string; p_hex = .int
+  mode_idx = .int; mode = .string; img_lines = .string[]; img_text = .string
+  caller_lines = .string[]; provider_lines = .string[]; provider_text = .string; retained = .string
+  has_triple_hdr = .int; ops = .string[]; tok1 = .string
+
+  nl = '0a'x
+  fixtures = tools.source() || '/langtools/rxlink/tests'
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'caller'; call arrayappend argv, (fixtures || '/link-consumer.rxas')
+  ignored = run_cmd(argv, work)
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'math'; call arrayappend argv, (fixtures || '/link-math.rxas')
+  ignored = run_cmd(argv, work)
+
+  caller_src = read_text(fixtures || '/link-consumer.rxas')
+  call assert_true(countstr('x=.unknown,y=.int', caller_src) = 1, 'expected one x=.unknown,y=.int in link-consumer.rxas')
+
+  mismatches[1] = 'x=.unknown'
+  mismatches[2] = 'expose x=.unknown,y=.int'
+  mismatches[3] = 'x=.string,y=.int'
+  do m_idx = 1 to 3
+    call write_text(work || '/mismatch.rxas', changestr('x=.unknown,y=.int', caller_src, mismatches[m_idx]))
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, 'mismatch'
+    ignored = run_cmd(argv, work)
+    ignored_rc = rxfs..delete(work || '/bad-contract.rxbin')
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '-o'; call arrayappend argv, 'bad-contract'; call arrayappend argv, 'mismatch'; call arrayappend argv, 'math'
+    call run_rejects_cmd argv, work, 'conflicting callable'
+    call assert_true(rxfs..pathkind(work || '/bad-contract.rxbin') = 0, 'bad-contract.rxbin must not exist')
+  end
+
+  call seal_rxbin_file(producer, work || '/math.rxbin', work || '/sealed.rxbin', 1)
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-I'; call arrayappend argv, '-o'; call arrayappend argv, 'package'; call arrayappend argv, 'sealed'
+  ignored = run_cmd(argv, work)
+
+  pkg_lines = assembly_lines(tools, 'package', work)
+  pkg_text = join_lines(pkg_lines)
+  has_rxi1_meta = 0
+  do i = 1 to pkg_lines[0]
+    line = pkg_lines[i]
+    p_hex = pos('.meta "math.triple"=".inline" 0x52584931', line)
+    if p_hex > 0 then do
+      if is_lower_hex_len(substr(line, p_hex + 40, 16), 16) then has_rxi1_meta = 1
+    end
+  end
+  call assert_true(has_rxi1_meta, 'package missing RXI1 .inline metadata for math.triple')
+  call assert_true(pos('.expose=math.triple', pkg_text) > 0, 'package missing .expose=math.triple')
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    call arrayappend argv, '-o'; call arrayappend argv, mode; call arrayappend argv, 'caller'; call arrayappend argv, 'package'
+    ignored = run_cmd(argv, work)
+    call execute_vms tools, mode, ('42' || nl), work
+
+    img_lines = assembly_lines(tools, mode, work)
+    img_text = join_lines(img_lines)
+    call split_two_modules img_lines, caller_lines, provider_lines
+    provider_text = join_lines(provider_lines)
+
+    has_triple_hdr = 0
+    do i = 1 to provider_lines[0]
+      line = provider_lines[i]
+      if word(line, 1) == 'triple()' & word(line, 2) == '.locals=1' & word(line, 3) == '.expose=math.triple' then has_triple_hdr = 1
+    end
+    call assert_true(has_triple_hdr, 'provider triple() header missing in mode ' || mode)
+    call assert_true(pos('.meta "math.triple"="b" ".int" triple() "x=.int,y=.int"', provider_text) > 0, 'provider .meta signature missing')
+    retained = strip_aka_comments(provider_text)
+    call assert_true(pos('numsci 18,1,1' || nl || 'imult r0,a1,3' || nl || 'iadd r0,r0,a2' || nl || 'ret r0', retained) > 0, 'retained provider body mismatch')
+    call assert_true(pos('".inline"', img_text) = 0, 'linked executable must strip .inline metadata by default')
+
+    call arraydrop ops
+    do i = 2 to caller_lines[0]
+      line = caller_lines[i]
+      if line \== '' then do
+        tok1 = word(line, 1)
+        if left(line, 1) \== '.' & pos('()', tok1) = 0 then call arrayappend ops, line
+      end
+    end
+    if mode == 'off' then do
+      call assert_true(ops[0] = 7, 'off caller op count=' || ops[0])
+      call assert_true(ops[1] == 'numsci 18,1,1' & ops[2] == 'load r1,12' & ops[3] == 'load r2,6' & ops[4] == 'call2 r3,triple(),r1,r2' & ops[5] == 'itos r3' & ops[6] == 'say r3' & ops[7] == 'ret 0', 'off caller ops mismatch')
+    end
+    else do
+      call verify_inline_caller_ops ops
+    end
+  end
+  return
+
+/* Section 4: Counted local call contiguous argument-window preservation. */
+has_counted_window: procedure = .int
+  arg lines = .string[]
+  i = .int; base_digits = .string; base = .int; r1 = .string; r2 = .string
+  l1 = .string; l2 = .string; l3 = .string; l4 = .string; l5 = .string; l6 = .string
+  p_comma = .int; tail_reg = .string; call_prefix = .string; call_dst = .string
+  do i = 1 to lines[0] - 5
+    l1 = lines[i]
+    if left(l1, 6) == 'load r' & right(l1, 2) == ',2' then do
+      base_digits = substr(l1, 7, length(l1) - 8)
+      if \is_digits_only(base_digits) then iterate
+      base = base_digits as .int
+      r1 = 'r' || (base + 1)
+      r2 = 'r' || (base + 2)
+      l2 = lines[i + 1]
+      l3 = lines[i + 2]
+      l4 = lines[i + 3]
+      l5 = lines[i + 4]
+      l6 = lines[i + 5]
+      if l3 \== ('setflags ' || r1 || ',256') then iterate
+      if l5 \== ('setflags ' || r2 || ',768') then iterate
+      if left(l2, 7 + length(r1)) \== ('dcopy ' || r1 || ',') then iterate
+      tail_reg = substr(l2, 8 + length(r1))
+      if \is_local_reg(tail_reg) then iterate
+      if left(l4, 7 + length(r2)) \== ('dcopy ' || r2 || ',') then iterate
+      tail_reg = substr(l4, 8 + length(r2))
+      if \is_local_reg(tail_reg) then iterate
+      call_prefix = ',total(),r' || base_digits
+      if right(l6, length(call_prefix)) \== call_prefix then iterate
+      if left(l6, 5) \== 'call ' then iterate
+      p_comma = pos(',', l6)
+      call_dst = substr(l6, 6, p_comma - 6)
+      if is_local_reg(call_dst) then return 1
+    end
+  end
+  return 0
+
+check_counted_splice: procedure = .void
+  arg tools = .toolset, work = .string
+  fixture = .string; argv = .string[]; ignored = .string; nl = .string
+  mode_idx = .int; mode = .string; result = .string
+  all_lines = .string[]; mod1 = .string[]; text = .string
+
+  nl = '0a'x
+  fixture = tools.source() || '/langtools/rxlink/tests/link-counted.rxas'
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'counted'; call arrayappend argv, fixture
+  ignored = run_cmd(argv, work)
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    result = 'counted-' || mode
+    call arrayappend argv, '-o'; call arrayappend argv, result; call arrayappend argv, 'counted'; call arrayappend argv, 'package'
+    ignored = run_cmd(argv, work)
+
+    all_lines = assembly_lines(tools, result, work)
+    mod1 = first_module_lines(all_lines)
+    text = join_lines(mod1)
+    call assert_true((pos('call2 ', text) > 0) = (mode == 'off'), 'counted call2 presence in ' || mode)
+    call assert_true((pos('imult ', text) > 0 & pos('iadd ', text) > 0) = (mode == 'on'), 'counted inline arithmetic in ' || mode)
+    call assert_true(has_counted_window(mod1), 'missing contiguous counted call window in ' || mode)
+    call execute_vms tools, result, ('50' || nl), work
+  end
+  return
+
+/* Section 4b: Counted CALL window LINK alias restoration across local sigcatch unwind. */
+check_counted_link_unwind_splice: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  argv = .string[]; ignored = .string; nl = .string
+  prov_rxas = .string; call_rxas = .string
+  pkg_lines = .string[]; pkg_text = .string
+  mode_idx = .int; mode = .string; result = .string
+  all_lines = .string[]; mod1 = .string[]; i = .int; line = .string
+  has_safe_call = .int; has_fail_call = .int
+
+  nl = '0a'x
+  prov_rxas = '.globals=0' || nl || ,
+    'fail_touch() .locals=2 .expose=unwindprov.fail_touch' || nl || ,
+    '    .meta "unwindprov.fail_touch"="b" ".int" fail_touch() "expose box=.string[*],flag=.int"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    ieq r1,a2,0' || nl || ,
+    '    brt ok,r1' || nl || ,
+    '    signal "CLASSIC_SYNTAX","boom"' || nl || ,
+    'ok:' || nl || ,
+    '    load r0,99' || nl || ,
+    '    ret r0' || nl || ,
+    'safe_bonus() .locals=1 .expose=unwindprov.safe_bonus' || nl || ,
+    '    .meta "unwindprov.safe_bonus"="b" ".int" safe_bonus() "expose box=.string[*]"' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    load r0,39' || nl || ,
+    '    ret r0' || nl
+
+  call_rxas = '.globals=0' || nl || ,
+    'main() .locals=9' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    setattrs r1,3' || nl || ,
+    '    sigcatch caught,r2,"CLASSIC_SYNTAX"' || nl || ,
+    '    load r4,1' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    call r3,safe_bonus(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    load r4,2' || nl || ,
+    '    link r5,r1' || nl || ,
+    '    load r6,1' || nl || ,
+    '    call r7,fail_touch(),r4' || nl || ,
+    '    unlink r5' || nl || ,
+    '    ret 1' || nl || ,
+    'caught:' || nl || ,
+    '    null r5' || nl || ,
+    '    getattrs r8,r1' || nl || ,
+    '    iadd r8,r8,r3' || nl || ,
+    '    itos r8' || nl || ,
+    '    say r8' || nl || ,
+    '    ret 0' || nl || ,
+    'fail_touch() .expose=unwindprov.fail_touch' || nl || ,
+    'safe_bonus() .expose=unwindprov.safe_bonus' || nl
+
+  call write_text work || '/unwind_prov.rxas', prov_rxas
+  call write_text work || '/unwind_caller.rxas', call_rxas
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_prov'; call arrayappend argv, 'unwind_prov.rxas'
+  ignored = run_cmd(argv, work)
+  call seal_rxbin_file producer, work || '/unwind_prov.rxbin', work || '/unwind_prov_sealed.rxbin', 2
+
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-I'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_pkg'; call arrayappend argv, 'unwind_prov_sealed'
+  ignored = run_cmd(argv, work)
+
+  pkg_lines = assembly_lines(tools, 'unwind_pkg', work)
+  pkg_text = join_lines(pkg_lines)
+  call assert_true(pos('.meta "unwindprov.fail_touch"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for fail_touch')
+  call assert_true(pos('.meta "unwindprov.safe_bonus"=".inline" 0x52584931', pkg_text) > 0, 'unwind_pkg missing RXI1 seal for safe_bonus')
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_caller.rxas'
+  ignored = run_cmd(argv, work)
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    result = 'unwind-' || mode
+    call arrayappend argv, '-o'; call arrayappend argv, result; call arrayappend argv, 'unwind_caller'; call arrayappend argv, 'unwind_pkg'
+    ignored = run_cmd(argv, work)
+
+    all_lines = assembly_lines(tools, result, work)
+    mod1 = first_module_lines(all_lines)
+    has_safe_call = 0; has_fail_call = 0
+    do i = 1 to mod1[0]
+      line = mod1[i]
+      if left(line, 5) == 'call ' & pos(',safe_bonus(),', line) > 0 then has_safe_call = 1
+      if left(line, 5) == 'call ' & pos(',fail_touch(),', line) > 0 then has_fail_call = 1
+    end
+    call assert_true(has_fail_call, 'signaling counted CALL with LINK window must be retained in ' || mode)
+    call assert_true(has_safe_call = (mode == 'off'), 'non-signaling counted CALL control eligibility in ' || mode)
+    call execute_vms tools, result, ('42' || nl), work
+  end
+  return
+
+/* Section 5: Jump table kinds (linear, openhash, acph), globals, and TRACE events. */
+table_caller_template: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=1' || nl || ,
+    'main() .locals=4' || nl || ,
+    '    .jtable Choices TABLE_KIND' || nl || ,
+    '    numsci 18,1,1' || nl || ,
+    '    load g0,99' || nl || ,
+    '    load r1,12' || nl || ,
+    '    load r2,6' || nl || ,
+    '    call2 r3,triple(),r1,r2' || nl || ,
+    '    load r0,73' || nl || ,
+    '    .traceevent "V" 4 "R" "I" "i" 0 1 1 0 "local" ""' || nl || ,
+    '    .srcstep 1 1 3 "sample.rexx" 8 1 5 "say x"' || nl || ,
+    '    .meta "main:global"="b" ".int" g0' || nl || ,
+    '    .traceevent "V" 4 "R" "I" "i" 4 1 1 0 "global" ""' || nl || ,
+    '    jumpi r3,Choices' || nl || ,
+    '    ret 1' || nl || ,
+    'wrong: .jcase Choices 17' || nl || ,
+    '    ret 2' || nl || ,
+    'hit: .jcase Choices 42' || nl || ,
+    '    itos r3' || nl || ,
+    '    say r3' || nl || ,
+    '    copy r0,g0' || nl || ,
+    '    itos r0' || nl || ,
+    '    say r0' || nl || ,
+    '    ret 0' || nl || ,
+    'triple() .expose=math.triple' || nl
+
+verify_table_module: procedure = .void
+  arg mod1 = .string[], text = .string, kind = .string, mode = .string
+  i = .int; line = .string; tbl_name = .string; frame = .string
+  has_jumpi = .int; has_case17 = .int; has_case42 = .int; has_local_trace = .int
+  reg_tok = .string; p_comma = .int; k_digits = .string
+
+  tbl_name = ''
+  frame = ''
+  do i = 1 to mod1[0]
+    line = mod1[i]
+    if words(line) = 3 & word(line, 1) == '.jtable' & word(line, 3) == kind then tbl_name = word(line, 2)
+    if word(line, 1) == 'main()' & left(word(line, 2), 8) == '.locals=' then frame = substr(word(line, 2), 9)
+  end
+  call assert_true(tbl_name \== '', 'missing .jtable for ' || kind || ' ' || mode)
+  call assert_true(is_digits_only(frame), 'missing main() .locals frame for ' || kind || ' ' || mode)
+
+  has_jumpi = 0; has_case17 = 0; has_case42 = 0; has_local_trace = 0
+  do i = 1 to mod1[0] - 1
+    line = mod1[i]
+    if left(line, 6) == 'jumpi ' & right(line, length(tbl_name) + 1) == (',' || tbl_name) then do
+      reg_tok = substr(line, 7, length(line) - 7 - length(tbl_name))
+      if is_local_reg(reg_tok) & mod1[i + 1] == 'ret 1' then has_jumpi = 1
+    end
+    if right(line, length(tbl_name) + 10) == ('.jcase ' || tbl_name || ' 17') & mod1[i + 1] == 'ret 2' then has_case17 = 1
+    if left(line, 6) == 'load r' & right(line, 3) == ',73' then do
+      k_digits = substr(line, 7, length(line) - 9)
+      if is_digits_only(k_digits) then do
+        if mod1[i + 1] == ('.traceevent "V" 4 "R" "I" "i" ' || k_digits || ' 1 1 0 "local" ""') then has_local_trace = 1
+      end
+    end
+  end
+
+  do i = 1 to mod1[0] - 3
+    line = mod1[i]
+    if right(line, length(tbl_name) + 10) == ('.jcase ' || tbl_name || ' 42') then do
+      if left(mod1[i + 1], 5) == 'itos ' then do
+        reg_tok = substr(mod1[i + 1], 6)
+        if is_local_reg(reg_tok) & mod1[i + 2] == ('say ' || reg_tok) then do
+          if left(mod1[i + 3], 5) == 'copy ' then do
+            p_comma = pos(',g0', mod1[i + 3])
+            if p_comma > 6 & is_local_reg(substr(mod1[i + 3], 6, p_comma - 6)) then has_case42 = 1
+          end
+        end
+      end
+    end
+  end
+
+  call assert_true(has_jumpi, 'missing jumpi/ret 1 in ' || kind || ' ' || mode)
+  call assert_true(has_case17, 'missing .jcase 17/ret 2 in ' || kind || ' ' || mode)
+  call assert_true(has_case42, 'missing .jcase 42 sequence in ' || kind || ' ' || mode)
+  call assert_true((pos('call2 ', text) > 0) = (mode == 'off'), 'table call2 in ' || kind || ' ' || mode)
+  call assert_true((pos('imult ', text) > 0 & pos('iadd ', text) > 0) = (mode == 'on'), 'table inline ops in ' || kind || ' ' || mode)
+  call assert_true(pos('load g0 /* aka r' || frame || ' */,99', text) > 0, 'missing global load aka frame')
+  call assert_true(pos('.meta "main:global"="b" ".int" g0 /* aka r' || frame || ' */', text) > 0, 'missing global .meta aka frame')
+  call assert_true(pos('.traceevent "V" 4 "R" "I" "i" ' || frame || ' 1 1 0 "global" ""', text) > 0, 'missing global .traceevent frame')
+  call assert_true(has_local_trace, 'missing local .traceevent slot match')
+  call assert_true(pos('.srcstep 1 1 3 "sample.rexx" 8 1 5 "say x"', text) > 0, 'missing .srcstep in table splice')
+  return
+
+check_table_splices: procedure = .void
+  arg tools = .toolset, work = .string
+  kinds = .string[]; tmpl = .string; k_idx = .int; kind = .string
+  argv = .string[]; ignored = .string; nl = .string
+  mode_idx = .int; mode = .string; out_name = .string
+  all_lines = .string[]; mod1 = .string[]; text = .string
+
+  nl = '0a'x
+  tmpl = table_caller_template()
+  kinds[1] = 'linear'
+  kinds[2] = 'openhash'
+  kinds[3] = 'acph'
+
+  do k_idx = 1 to 3
+    kind = kinds[k_idx]
+    call write_text work || '/table.rxas', changestr('TABLE_KIND', tmpl, kind)
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, 'table'
+    ignored = run_cmd(argv, work)
+
+    do mode_idx = 1 to 2
+      call arraydrop argv
+      call arrayappend argv, tools.candidate()
+      if mode_idx = 1 then do
+        mode = 'off'
+        call arrayappend argv, '--no-inline'
+      end
+      else mode = 'on'
+      out_name = 'table-' || mode
+      call arrayappend argv, '-o'; call arrayappend argv, out_name; call arrayappend argv, 'table'; call arrayappend argv, 'package'
+      ignored = run_cmd(argv, work)
+      call execute_vms tools, out_name, ('42' || nl || '99' || nl), work
+      all_lines = assembly_lines(tools, out_name, work)
+      mod1 = first_module_lines(all_lines)
+      text = join_lines(mod1)
+      call verify_table_module mod1, text, kind, mode
+    end
+  end
+  return
+
+/* Section 6: Void/value return semantics across direct and counted CALL forms. */
+return_provider_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=0' || nl || ,
+    'nothing() .locals=1 .expose=returns.nothing' || nl || ,
+    '    .meta "returns.nothing"="b" ".void" nothing() ""' || nl || ,
+    '    load r0,99' || nl || ,
+    '    ret' || nl || ,
+    'bare() .locals=0 .expose=returns.bare' || nl || ,
+    '    .meta "returns.bare"="b" ".void" bare() ""' || nl || ,
+    '    ret' || nl || ,
+    'give() .locals=0 .expose=returns.give' || nl || ,
+    '    .meta "returns.give"="b" ".int" give() "x=.int"' || nl || ,
+    '    ret 7' || nl
+
+return_caller_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=0' || nl || ,
+    'nothing() .expose=returns.nothing' || nl || ,
+    'bare() .expose=returns.bare' || nl || ,
+    'give() .expose=returns.give' || nl || ,
+    'main() .locals=3' || nl || ,
+    '    load r1,19' || nl || ,
+    '    call r1,nothing()' || nl || ,
+    '    itos r1' || nl || ,
+    '    say r1' || nl || ,
+    '    load r1,"before"' || nl || ,
+    '    call1 r1,give(),r0' || nl || ,
+    '    say r1' || nl || ,
+    '    itos r1' || nl || ,
+    '    say r1' || nl || ,
+    '    load r0,73' || nl || ,
+    '    load r2,0' || nl || ,
+    '    call r0,bare(),r2' || nl || ,
+    '    itos r0' || nl || ,
+    '    say r0' || nl || ,
+    '    load r2,3' || nl || ,
+    '    call1 r0,give(),r2' || nl || ,
+    '    itos r0' || nl || ,
+    '    say r0' || nl || ,
+    '    ret 0' || nl
+
+verify_inlined_returns_caller: procedure = .void
+  arg caller_lines = .string[], caller_text = .string
+  i = .int; has_null_seq = .int; has_before_seq = .int; has_bare_call = .int
+  reg_tok = .string; next_line = .string; prefix = .string
+
+  call assert_true(pos('call1 ', caller_text) = 0 & countstr('call ', caller_text) = 1, 'expected call1 eliminated and 1 counted call retained')
+  call assert_true(countstr('say ', caller_text) = 5, 'expected 5 say instructions in returns caller')
+
+  has_null_seq = 0; has_before_seq = 0; has_bare_call = 0
+  do i = 1 to caller_lines[0] - 2
+    if left(caller_lines[i], 5) == 'null ' then do
+      reg_tok = substr(caller_lines[i], 6)
+      if is_local_reg(reg_tok) then do
+        if caller_lines[i + 1] == ('itos ' || reg_tok) & caller_lines[i + 2] == ('say ' || reg_tok) then has_null_seq = 1
+      end
+    end
+  end
+
+  do i = 1 to caller_lines[0] - 4
+    if left(caller_lines[i], 5) == 'load ' & right(caller_lines[i], 9) == ',"before"' then do
+      reg_tok = substr(caller_lines[i], 6, length(caller_lines[i]) - 14)
+      if is_local_reg(reg_tok) then do
+        if caller_lines[i + 1] == ('load ' || reg_tok || ',7') & caller_lines[i + 2] == ('say ' || reg_tok) & caller_lines[i + 3] == ('itos ' || reg_tok) & caller_lines[i + 4] == ('say ' || reg_tok) then has_before_seq = 1
+      end
+    end
+  end
+
+  do i = 1 to caller_lines[0] - 1
+    if left(caller_lines[i], 5) == 'load ' & right(caller_lines[i], 3) == ',73' then do
+      reg_tok = substr(caller_lines[i], 6, length(caller_lines[i]) - 8)
+      if is_local_reg(reg_tok) then do
+        next_line = caller_lines[i + 1]
+        if left(next_line, 6) == 'load r' & right(next_line, 2) == ',0' & i + 2 <= caller_lines[0] then do
+          if is_digits_only(substr(next_line, 7, length(next_line) - 8)) then next_line = caller_lines[i + 2]
+        end
+        prefix = 'call ' || reg_tok || ',bare(),'
+        if left(next_line, length(prefix)) == prefix then do
+          if is_local_reg(substr(next_line, length(prefix) + 1)) then has_bare_call = 1
+        end
+      end
+    end
+  end
+
+  call assert_true(has_null_seq, 'missing null/itos/say sequence for inlined void call')
+  call assert_true(has_before_seq, 'missing component-preserving before/7 sequence')
+  call assert_true(has_bare_call, 'missing retained counted bare() call sequence')
+  return
+
+check_returns: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  argv = .string[]; ignored = .string; nl = .string
+  sealed_lines = .string[]; sealed_text = .string; expected_out = .string
+  mode_idx = .int; mode = .string; out_name = .string
+  img_lines = .string[]; caller_lines = .string[]; provider_lines = .string[]
+  caller_text = .string; provider_text = .string
+
+  nl = '0a'x
+  call write_text work || '/returns.rxas', return_provider_source()
+  call write_text work || '/observe.rxas', return_caller_source()
+
+  call arraydrop argv; call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, 'returns'
+  ignored = run_cmd(argv, work)
+  call arraydrop argv; call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, 'observe'
+  ignored = run_cmd(argv, work)
+
+  call seal_rxbin_file(producer, work || '/returns.rxbin', work || '/returns-sealed.rxbin', 2)
+  sealed_lines = assembly_lines(tools, 'returns-sealed', work)
+  sealed_text = join_lines(sealed_lines)
+  call assert_true(pos('.meta "returns.nothing"=".inline" 0x52584931', sealed_text) > 0, 'missing RXI1 seal on returns.nothing')
+  call assert_true(pos('.meta "returns.give"=".inline" 0x52584931', sealed_text) > 0, 'missing RXI1 seal on returns.give')
+  call assert_true(pos('.meta "returns.bare"=".inline"', sealed_text) = 0, 'empty normalized body returns.bare must have no seal')
+
+  expected_out = '0' || nl || 'before' || nl || '7' || nl || '73' || nl || '7' || nl
+
+  do mode_idx = 1 to 2
+    call arraydrop argv
+    call arrayappend argv, tools.candidate()
+    if mode_idx = 1 then do
+      mode = 'off'
+      call arrayappend argv, '--no-inline'
+    end
+    else mode = 'on'
+    out_name = 'returns-' || mode
+    call arrayappend argv, '-o'; call arrayappend argv, out_name; call arrayappend argv, 'observe'; call arrayappend argv, 'returns-sealed'
+    ignored = run_cmd(argv, work)
+    call execute_vms tools, out_name, expected_out, work
+
+    img_lines = assembly_lines(tools, out_name, work)
+    call split_two_modules img_lines, caller_lines, provider_lines
+    caller_text = join_lines(caller_lines) || nl
+    provider_text = join_lines(provider_lines)
+    call assert_true(pos('.expose=returns.nothing', provider_text) > 0, 'provider missing returns.nothing')
+    call assert_true(pos('.expose=returns.give', provider_text) > 0, 'provider missing returns.give')
+    call assert_true(pos('.expose=returns.bare', provider_text) > 0, 'provider missing returns.bare')
+
+    if mode == 'off' then do
+      call assert_true(pos('call r1,nothing()' || nl, caller_text) > 0 & pos('call r0,bare(),r2', caller_text) > 0, 'off returns calls missing')
+      call assert_true(countstr('call1 ', caller_text) = 2, 'off returns expected two call1 instructions')
+    end
+    else do
+      call verify_inlined_returns_caller caller_lines, caller_text
+    end
+  end
+  return
+
+/* Section 7: Full SDK package recipes and downstream library test suites. */
+rewrite_recipe_output: procedure = .string
+  arg lines = .string[], new_output = .string
+  rewritten = .string[]; i = .int; line = .string; count = .int
+  count = 0
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 7) == 'OUTPUT ' then do
+      rewritten[i] = 'OUTPUT "' || new_output || '"'
+      count = count + 1
+    end
+    else rewritten[i] = line
+  end
+  if count <> 1 then call fail_now 'expected exactly one OUTPUT directive in control file, got ' || count
+  return join_lines(rewritten) || ('0a'x)
+
+check_recipes: procedure = .void
+  arg tools = .toolset, work = .string
+  sdk = .string; names = .string[]; controls = .string[]
+  r_idx = .int; name = .string; control = .string; orig_lines = .string[]
+  output_img = .string; recipe = .string; image = .llrxbin..image()
+  argv = .string[]; ignored = .string
+  suite_cwd = .string; suites = .string[]; s_idx = .int; suite_path = .string
+  v_idx = .int; out_lines = .string[]
+
+  sdk = work || '/bin'
+  call assert_true(rxfs..mkdir(sdk) = 0, 'mkdir sdk bin')
+
+  names[1] = 'rxfnsl-rxas'; controls[1] = tools.build() || '/lib/rxfnsl/rxas/rxas.ctl'
+  names[2] = 'rxfnsl-analysis'; controls[2] = tools.build() || '/lib/rxfnsl/analysis/analysis.ctl'
+  names[3] = 'rxlanglib'; controls[3] = tools.build() || '/langtools/bootstrap/library.ctl'
+  names[4] = 'library'; controls[4] = tools.library_control()
+
+  do r_idx = 1 to 4
+    name = names[r_idx]
+    control = controls[r_idx]
+    output_img = sdk || '/' || name || '.rxbin'
+    recipe = work || '/' || name || '.ctl'
+    orig_lines = readlines(control)
+
+    call write_text recipe, rewrite_recipe_output(orig_lines, output_img)
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '-c'; call arrayappend argv, recipe
+    ignored = run_cmd(argv, work)
+    call assert_true(image.decode(readbinary(output_img)), name || ' linked recipe: ' || image.error())
+    call assert_true(image.moduledata().count() > 1, name || ' recipe must produce a multi-module image')
+    say 'LLRXLINK_RECIPE|' || name
+  end
+
+  suite_cwd = work || '/langtools/tests/library'
+  call make_dir_p suite_cwd
+  suites[1] = 'ts_llrxbin_opt'
+  suites[2] = 'ts_llrxi1_opt'
+  do s_idx = 1 to 2
+    suite_path = tools.build() || '/langtools/tests/library/' || suites[s_idx] || '.rxbin'
+    do v_idx = 1 to tools.vm_count()
+      call arraydrop argv
+      call arrayappend argv, tools.vm_at(v_idx)
+      call arrayappend argv, '--no-autoload'
+      call arrayappend argv, suite_path
+      call arrayappend argv, sdk || '/rxfnsl-rxas.rxbin'
+      call arrayappend argv, sdk || '/library.rxbin'
+      call run_lines_cmd argv, suite_cwd, out_lines
+      if out_lines[0] < 1 | out_lines[out_lines[0]] \== 'failures=0' then do
+        call fail_now suites[s_idx] || ' failed on ' || tools.vm_at(v_idx)
+      end
+    end
+  end
+  return
+
+/* Section 8: Opt-in --gc-procs / GC PROCS closed-world RTA procedure and stub GC. */
+count_image_stats: procedure = .void
+  arg raw = .binary, expose mod_cnt = .int, expose local_procs = .int, expose total_words = .int
+  img = .llrxbin..image(); mods = .llrxbin..modules; pools = .llrxbin..pools
+  m = .int; i = .int; row = .binary
+  call assert_true(img.decode(raw), 'decode image for GC stats: ' || img.error())
+  mods = img.moduledata(); pools = img.pooldata()
+  mod_cnt = mods.count(); local_procs = 0; total_words = 0
+  do m = 0 to mod_cnt - 1
+    total_words = total_words + mods.wordcount(m)
+  end
+  do i = 0 to pools.records(0) - 1
+    if pools.kind(0, i) = 4 then do
+      row = pools.payload(0, i)
+      if (<at..i32>(4) row) >= 0 then local_procs = local_procs + 1
+    end
+  end
+  return
+
+gc_inl_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_inl expose fast_add' || nl || ,
+    'fast_add: procedure = .int' || nl || ,
+    '  arg a = .int, b = .int' || nl || ,
+    '  return a * 3 + b' || nl
+
+gc_jtbl_stub_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_jtbl expose lookup' || nl || ,
+    'lookup: procedure = .int' || nl || ,
+    '  arg k = .int, tag = .string' || nl || ,
+    '  return k' || nl
+
+gc_jtbl_rxas_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return '.globals=1' || nl || ,
+    'g0 .expose=gc_jtbl.bias' || nl || ,
+    'jtbl_dead_first() .locals=2 .expose=gc_jtbl.dead_first' || nl || ,
+    '    .meta "gc_jtbl.dead_first"="b" ".int" jtbl_dead_first() ""' || nl || ,
+    '    load r0,999' || nl || ,
+    '    ret r0' || nl || ,
+    'jtbl_init() .locals=1' || nl || ,
+    '    .meta "gc_jtbl.init"="b" ".void" jtbl_init() ""' || nl || ,
+    '    .meta "gc_jtbl.init"=".initializer" ".void" jtbl_init() ""' || nl || ,
+    '    load g0,4' || nl || ,
+    '    ret' || nl || ,
+    'jtbl_lookup() .locals=3 .expose=gc_jtbl.lookup' || nl || ,
+    '    .meta "gc_jtbl.lookup"="b" ".int" jtbl_lookup() "k=.int,tag=.string"' || nl || ,
+    '    .jtable IntTbl openhash' || nl || ,
+    '    .jtable StrTbl acph' || nl || ,
+    '    jumpi a1,IntTbl' || nl || ,
+    '    ret -1' || nl || ,
+    'icase_bad: .jcase IntTbl 17' || nl || ,
+    '    ret -2' || nl || ,
+    'icase_ok: .jcase IntTbl 42' || nl || ,
+    '    jumps a2,StrTbl' || nl || ,
+    '    ret -3' || nl || ,
+    'scase_bad: .jcase StrTbl "no"' || nl || ,
+    '    ret -4' || nl || ,
+    'scase_ok: .jcase StrTbl "go"' || nl || ,
+    '    iadd r0,a1,g0' || nl || ,
+    '    ret r0' || nl
+
+gc_types_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'namespace gc_types expose maker_iface alpha_maker beta_maker worker_iface live_worker dead_worker trim_upper_len dead_api_proc kept_api_proc' || nl || ,
+    'import rxfnsb' || nl || ,
+    'maker_iface: interface' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '  label: method = .string' || nl || ,
+    '  banner: method = .string' || nl || ,
+    '    return "MK:" || label()' || nl || ,
+    'alpha_maker: class implements .maker_iface' || nl || ,
+    '  pick: match' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return kind == "alpha"' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return' || nl || ,
+    '  label: method = .string' || nl || ,
+    '    return "alpha"' || nl || ,
+    'beta_maker: class implements .maker_iface' || nl || ,
+    '  pick: match' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return kind == "beta"' || nl || ,
+    '  pick: factory' || nl || ,
+    '    arg kind = .string' || nl || ,
+    '    return' || nl || ,
+    '  label: method = .string' || nl || ,
+    '    return "beta"' || nl || ,
+    'worker_iface: interface' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    'live_worker: class implements .worker_iface' || nl || ,
+    '  _k = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '    _k = k' || nl || ,
+    '    return' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    '    return _k + x' || nl || ,
+    'dead_worker: class implements .worker_iface' || nl || ,
+    '  _k = .int' || nl || ,
+    '  *: factory' || nl || ,
+    '    arg k = .int' || nl || ,
+    '    _k = k' || nl || ,
+    '    return' || nl || ,
+    '  eval: method = .int' || nl || ,
+    '    arg x = .int' || nl || ,
+    '    return 9000 + _k + x' || nl || ,
+    'trim_upper_len: procedure = .int' || nl || ,
+    '  arg s = .string' || nl || ,
+    '  return length(upper(strip(s)))' || nl || ,
+    'dead_api_proc: procedure = .int' || nl || ,
+    '  return 8080' || nl || ,
+    'kept_api_proc: procedure = .int' || nl || ,
+    '  return 2026' || nl
+
+gc_app_rexx_source: procedure = .string
+  nl = .string
+  nl = '0a'x
+  return 'options levelb' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import gc_inl' || nl || ,
+    'import gc_jtbl' || nl || ,
+    'import gc_types' || nl || ,
+    'dead_local_front: procedure = .int' || nl || ,
+    '  return gc_types..dead_api_proc()' || nl || ,
+    'compute_inlined: procedure = .int' || nl || ,
+    '  return gc_inl..fast_add(10, 12)' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  v = .int; jt = .int; n = .int; res = .int; z = .int; bad = .int; sname = .string' || nl || ,
+    '  mk = .gc_types..maker_iface; lw = .gc_types..live_worker; wi = .gc_types..worker_iface' || nl || ,
+    '  v = compute_inlined()' || nl || ,
+    '  jt = gc_jtbl..lookup(v, "go")' || nl || ,
+    '  mk = .gc_types..maker_iface.pick("alpha")' || nl || ,
+    '  lw = .gc_types..live_worker(8)' || nl || ,
+    '  wi = lw' || nl || ,
+    '  res = wi.eval(v)' || nl || ,
+    '  n = gc_types..trim_upper_len("  hello world  ")' || nl || ,
+    '  sname = "NONE"; z = 0' || nl || ,
+    '  do' || nl || ,
+    '    bad = 1 % z' || nl || ,
+    '  on signal division_by_zero as problem' || nl || ,
+    '    sname = problem.name()' || nl || ,
+    '  end' || nl || ,
+    '  say "GC_OK|" || jt || "|" || mk.banner() || "|" || res || "|" || n || "|" || sname || "|" || bad' || nl || ,
+    '  return 0' || nl
+
+compile_gc_module: procedure = .void
+  arg tools = .toolset, gc_dir = .string, stem = .string, rxas_noopt = .int
+  argv = .string[]; ignored = .string
+  call arraydrop argv
+  call arrayappend argv, tools.rxc()
+  if rxas_noopt then call arrayappend argv, '-n'
+  call arrayappend argv, '-x'
+  call arrayappend argv, '--no-exe-import'
+  call arrayappend argv, '-i'; call arrayappend argv, '.'
+  call arrayappend argv, '-o'; call arrayappend argv, stem
+  call arrayappend argv, (stem || '.crexx')
+  ignored = run_cmd(argv, gc_dir)
+
+  call arraydrop argv
+  call arrayappend argv, tools.rxas()
+  if rxas_noopt then call arrayappend argv, '-n'
+  call arrayappend argv, stem
+  ignored = run_cmd(argv, gc_dir)
+  return
+
+/* The two images differ only in main's edge to the provider user. A dead
+   provider declaration must not protect the otherwise unreferenced export. */
+check_gc_invoke: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  live = .int; stem = .string; edge = .string; nl = .string; source = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  nl = '0a'x
+  do live = 0 to 1
+    stem = 'gc_invoke' || live
+    edge = ''
+    if live then edge = '    call r0,helper()'
+    source = '.globals=0' || nl || ,
+      'newscalar() .expose=rxinvoke.integer' || nl || ,
+      '    .meta "rxinvoke.integer"="b" ".rxinvoke..scalar" newscalar() "value=.int"' || nl || ,
+      '    .meta "rxinvoke.integer"=".provider" "rxinvoke"' || nl || ,
+      'main() .locals=2' || nl || ,
+      edge || nl || ,
+      '    load r1,"READY"' || nl || ,
+      '    say r1' || nl || ,
+      '    ret 0' || nl || ,
+      'helper() .locals=3' || nl || ,
+      '    load r2,42' || nl || ,
+      '    setflags r2,768' || nl || ,
+      '    call1 r0,newscalar(),r2' || nl || ,
+      '    ret 0' || nl || ,
+      'hidden() .locals=1 .expose=witness.hidden' || nl || ,
+      '    .meta "witness.hidden"="b" ".int" hidden() ""' || nl || ,
+      '    ret 73' || nl
+    call write_text gc_dir || '/' || stem || '.rxas', source
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'
+    call arrayappend argv, '-o'; call arrayappend argv, stem || '_linked'; call arrayappend argv, stem
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, stem || '_linked', gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('witness.hidden',disasm) > 0) = live, stem || ' incorrect dynamic export retention')
+    call assert_true((pos('rxinvoke.integer',disasm) > 0) = live, stem || ' incorrect provider retention')
+    call execute_vms tools, stem || '_linked', 'READY' || nl, gc_dir
+  end
+  return
+
+/* A selector shared across modules must retain each caller's native
+   candidates. Project and native links must agree on the exact provider
+   set, including optionality and provenance, and drop unreachable imports. */
+check_gc_native_factory: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  stem = .string; linked = .string; nl = .string; tab = .string
+  argv = .string[]; ignored = .string; pass = .int; expected = .string; projected = .string
+  stems = .string[]; i = .int
+  call arrayappend stems, 'link-gc-factory-main'
+  call arrayappend stems, 'link-gc-factory-helper'
+  call arrayappend stems, 'link-gc-factory-other'
+  do i = 1 to stems[0]
+    stem = stems[i]
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+  end
+
+  nl = '0a'x; tab = '09'x
+  expected = 'CREXX-RXPA-REQUIREMENTS 1' || nl || ,
+    'required' || tab || 'amber' || tab || 'alpha.amber.§factory.from' || tab || '.alpha..amber' || tab || 'id=.int' || tab || stems[1] || nl || ,
+    'optional' || tab || 'blue' || tab || 'beta.blue.§factory.from' || tab || '.beta..blue' || tab || 'id=.int' || tab || stems[2] || nl || ,
+    'required' || tab || 'sample_native' || tab || 'sample.ticket_impl.§factory' || tab || '.sample..ticket_impl' || tab || tab || stems[3] || nl
+  do pass = 1 to 2
+    linked = 'gc_native_factory' || pass
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-p'; call arrayappend argv, linked || '.prov'
+    call arrayappend argv, '-o'; call arrayappend argv, linked
+    do i = 1 to stems[0]
+      call arrayappend argv, stems[i]
+    end
+    ignored = run_cmd(argv, gc_dir)
+    projected = read_text(gc_dir || '/' || linked || '.prov')
+    call assert_true(projected == expected, linked || ' incorrect native factory requirements: ' || projected)
+    call arraydrop stems
+    call arrayappend stems, linked
+  end
+  return
+
+check_gc_factory_callback: procedure = .void
+  arg tools = .toolset, gc_dir = .string
+  argv = .string[]; ignored = .string; lines = .string[]; disasm = .string
+  bound = .int; stem = .string; linked = .string
+  /* First link the caller alone for LOADMODULE, then supply the native
+     factory in a separate module. The callback duty is the same. */
+  do bound = 0 to 1
+    if bound then stem = 'external'
+    else stem = 'callback'
+    call arraydrop argv
+    call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'
+    call arrayappend argv, '-o'; call arrayappend argv, 'gc_' || stem
+    call arrayappend argv, tools.source() || '/langtools/rxlink/tests/link-gc-factory-' || stem || '.rxas'
+    ignored = run_cmd(argv, gc_dir)
+    linked = 'gc_' || stem || '_linked'
+    call arraydrop argv
+    call arrayappend argv, tools.candidate(); call arrayappend argv, '--gc-procs'; call arrayappend argv, '-s'
+    call arrayappend argv, '-o'; call arrayappend argv, linked; call arrayappend argv, 'gc_callback'
+    if bound then call arrayappend argv, 'gc_external'
+    ignored = run_cmd(argv, gc_dir)
+    lines = assembly_lines(tools, linked, gc_dir)
+    disasm = join_lines(lines)
+    call assert_true((pos('.expose=sample.external.§factory', disasm) > 0) = bound, linked || ' wrong native binding')
+    call assert_true(pos('.expose=sample.options.has_text', disasm) > 0, linked || ' lost its object callback')
+    call assert_true(pos('sample.other.has_text', disasm) = 0, linked || ' retained an unrelated callback')
+  end
+  return
+
+check_gc_procs: procedure = .void
+  arg tools = .toolset, work = .string
+  producer = .llrxi1capsule..service()
+  gc_dir = .string; lib_bytes = .binary; nl = .string; expected_out = .string
+  argv = .string[]; ignored = .string; ctl_text = .string
+  base_raw = .binary; opt_raw = .binary; nogc_raw = .binary
+  base_mods = .int; base_procs = .int; base_words = .int
+  opt_mods = .int; opt_procs = .int; opt_words = .int
+  nogc_mods = .int; nogc_procs = .int; nogc_words = .int
+  base_bytes = .int; opt_bytes = .int
+  opt_lines = .string[]; opt_text = .string
+  ctl_lines = .string[]; ctl_disasm = .string; map_text = .string
+
+  nl = '0a'x
+  gc_dir = work || '/gc_procs'
+  call assert_true(rxfs..mkdir(gc_dir) = 0, 'mkdir gc_procs')
+  call check_gc_invoke tools, gc_dir
+  call check_gc_native_factory tools, gc_dir
+  call check_gc_factory_callback tools, gc_dir
+  lib_bytes = readbinary(work || '/bin/library.rxbin')
+  call assert_true(writebinary(gc_dir || '/library.rxbin', lib_bytes) = <blen>(lib_bytes), 'copy library.rxbin for gc_procs')
+
+  /* 1. Compile & RXI1-seal gc_inl so its sole call site is spliced inline and its module can be GC-omitted. */
+  call write_text gc_dir || '/gc_inl.crexx', gc_inl_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_inl', 1
+  call seal_rxbin_file producer, gc_dir || '/gc_inl.rxbin', gc_dir || '/gc_inl_sealed.rxbin', 1
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-i'; call arrayappend argv, '-o'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'gc_inl_sealed'
+  ignored = run_cmd(argv, gc_dir)
+
+  /* 2. Compile stub gc_jtbl for rxc import typing, then overwrite gc_jtbl.rxbin with openhash+acph .jtable + initializer + leading dead proc RXAS. */
+  call write_text gc_dir || '/gc_jtbl.crexx', gc_jtbl_stub_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_jtbl', 1
+  call write_text gc_dir || '/gc_jtbl.rxas', gc_jtbl_rxas_source()
+  call arraydrop argv
+  call arrayappend argv, tools.rxas(); call arrayappend argv, '-n'; call arrayappend argv, '-o'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_jtbl.rxas'
+  ignored = run_cmd(argv, gc_dir)
+
+  /* 3. Compile interface/factory/RTA implementor module and multi-module consumer calling library.rxbin. */
+  call write_text gc_dir || '/gc_types.crexx', gc_types_rexx_source()
+  call compile_gc_module tools, gc_dir, 'gc_types', 0
+  call write_text gc_dir || '/gc_app.crexx', gc_app_rexx_source()
+  /* Pass -n so C rxc leaves cross-module gc_inl..fast_add for link-time RXI1 splicing + empty-module GC. */
+  call compile_gc_module tools, gc_dir, 'gc_app', 1
+
+  expected_out = 'GC_OK|46|MK:alpha|50|11|DIVISION_BY_ZERO|0' || nl
+
+  /* Link baseline without --gc-procs. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_base'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_base', expected_out, gc_dir
+
+  /* Link with CLI --gc-procs and map emission. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '--gc-procs'
+  call arrayappend argv, '-m'; call arrayappend argv, 'gc_opt.map'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_opt'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_opt', expected_out, gc_dir
+
+  /* Verify --no-gc-procs overrides an earlier --gc-procs flag cleanly. */
+  call arraydrop argv
+  call arrayappend argv, tools.candidate()
+  call arrayappend argv, '--gc-procs'; call arrayappend argv, '--no-gc-procs'
+  call arrayappend argv, '-o'; call arrayappend argv, 'gc_nogc'
+  call arrayappend argv, 'gc_app'; call arrayappend argv, 'gc_types'; call arrayappend argv, 'gc_jtbl'; call arrayappend argv, 'gc_inl_pkg'; call arrayappend argv, 'library'
+  ignored = run_cmd(argv, gc_dir)
+
+  base_raw = readbinary(gc_dir || '/gc_base.rxbin')
+  opt_raw = readbinary(gc_dir || '/gc_opt.rxbin')
+  nogc_raw = readbinary(gc_dir || '/gc_nogc.rxbin')
+  call count_image_stats base_raw, base_mods, base_procs, base_words
+  call count_image_stats opt_raw, opt_mods, opt_procs, opt_words
+  call count_image_stats nogc_raw, nogc_mods, nogc_procs, nogc_words
+
+  call assert_true(nogc_mods = base_mods & nogc_procs = base_procs & nogc_words = base_words, '--no-gc-procs must match baseline counts')
+  call assert_true(opt_mods < base_mods & opt_procs <= base_procs - 6 & opt_words < base_words, 'expected module/procedure/instruction reduction under --gc-procs: mods ' || opt_mods || '/' || base_mods || ' procs ' || opt_procs || '/' || base_procs || ' words ' || opt_words || '/' || base_words)
+  base_bytes = <blen>(base_raw); opt_bytes = <blen>(opt_raw)
+  call assert_true(opt_bytes < base_bytes, 'expected RXBIN byte reduction under --gc-procs: ' || opt_bytes || '/' || base_bytes)
+
+  /* Verify rxdas disassembles gc_opt cleanly (rc = 0) with relocated openhash/acph jump tables and pruned dead callables. */
+  opt_lines = assembly_lines(tools, 'gc_opt', gc_dir)
+  opt_text = join_lines(opt_lines)
+  map_text = read_text(gc_dir || '/gc_opt.map')
+  call assert_true(pos('openhash', opt_text) > 0 & pos('acph', opt_text) > 0 & pos('.initializer', opt_text) > 0, 'gc_opt missing relocated openhash/acph .jtable or .initializer in rxdas output')
+  call assert_true(pos('gc_jtbl.dead_first', opt_text) = 0 & pos('gc_types.dead_api_proc', opt_text) = 0 & pos('gc_types.kept_api_proc', opt_text) = 0, 'gc_opt retained unreachable procedures')
+  call assert_true(pos('dead_worker.eval', opt_text) = 0 & pos('live_worker.eval', opt_text) > 0, 'RTA must prune uninstantiated dead_worker.eval while retaining live_worker.eval')
+  call assert_true(pos('alpha_maker.label', opt_text) > 0 & pos('beta_maker.label', opt_text) > 0 & pos('maker_iface.banner', opt_text) > 0, 'RESOLVEFACTORY providers and inherited FINAL interface default method must survive')
+  call assert_true(pos('gc_inl', map_text) = 0, 'fully-inlined gc_inl module must be omitted from link map')
+
+  /* Verify control-file GC PROCS + KEEP EXPORT preserves the requested export and executes on both VMs. */
+  ctl_text = 'GC PROCS' || nl || ,
+    'KEEP EXPORT "gc_types.kept_api_proc"' || nl || ,
+    'INPUT gc_app' || nl || ,
+    'INPUT gc_types' || nl || ,
+    'INPUT gc_jtbl' || nl || ,
+    'INPUT gc_inl_pkg' || nl || ,
+    'INPUT library' || nl || ,
+    'OUTPUT gc_ctl' || nl
+  call write_text gc_dir || '/gc_keep.ctl', ctl_text
+  call arraydrop argv
+  call arrayappend argv, tools.candidate(); call arrayappend argv, '-c'; call arrayappend argv, 'gc_keep.ctl'
+  ignored = run_cmd(argv, gc_dir)
+  call execute_vms tools, 'gc_ctl', expected_out, gc_dir
+  ctl_lines = assembly_lines(tools, 'gc_ctl', gc_dir)
+  ctl_disasm = join_lines(ctl_lines)
+  call assert_true(pos('gc_types.kept_api_proc', ctl_disasm) > 0 & pos('gc_types.dead_api_proc', ctl_disasm) = 0 & pos('dead_worker.eval', ctl_disasm) = 0, 'control-file GC PROCS + KEEP EXPORT must retain only requested export')
+  say 'LLRXLINK_GC_PROCS|mods=' || opt_mods || '/' || base_mods || '|procs=' || opt_procs || '/' || base_procs || '|words=' || opt_words || '/' || base_words
+  return

@@ -1,9 +1,21 @@
 # PERF3 fusion and quickening registry
 
-Status: **complete — retained production mechanisms documented; adaptive
-quickening closed**
+Status: **historical PERF3 closeout record (2026-08-17); superseded in `RXAS 1.0` /
+`RXBIN 008` / `RXVM-CLEANUP-01` (2026-12-08)**
 
 Recorded: 2026-08-17
+
+> **Supersession note (`ISA-1.0` & `RXVM-CLEANUP-01`):** `RXAS 1.0` (`RXBIN 008`)
+> compacted the public ISA to 530 orthogonal opcodes (`0..529`), retiring the
+> `NR-09` packing/call/object superinstructions (`swapn`, `loadsettp*`, `*settp*`,
+> `swapcall`, `igetunlink`, `iloadsetunlink*`, `isetunlink*`, `setlink*`,
+> `minlinkattr1`, `linksetattrslinkadd`, `unlinkbr`, `unlinkn`, `parseplan`,
+> `parsepos2`, `parsewords3*`) as well as both load-time private fusions
+> (`PRIVATE_R1_RELINK` and `PRIVATE_R2_COPYATTR1`) in favor of COW value copies,
+> universal `CALL1..CALL4`, `--jit`, and `rxforge`. Retained public instructions
+> (`append`, `sappend`, `bctp`, `beq..ble`, two-register `itof`/`stoi`) are
+> documented in [`docs/reference/rxas/`](../docs/reference/rxas/README.md). The
+> tables below preserve the historical `PERF3-05-R4` closeout record.
 
 This register closes `PERF3-05-R4`. It describes the public serialized
 superinstructions selected by rxc or RXAS together with the two process-private
@@ -119,8 +131,8 @@ fusion opcodes as PERF3 activities.
 
 ## Evidence
 
-- [`2026-08-17-perf3-closeout-fusion-registry`](evidence/2026-08-17-perf3-closeout-fusion-registry/)
-- [`PERF2-05 R2a verdict`](evidence/2026-07-26-perf2-05-r2a-first-release-verdict/)
-- [`PERF2-05 R1a verdict`](evidence/2026-07-26-perf2-05-r1a-first-release-verdict/)
-- [`PERF3-05 R3 analysis`](evidence/2026-08-09-perf3-05-r3-handler-codegen-analysis/)
-- [`PERF3-05 R5a placement profile`](evidence/2026-08-10-perf3-05-r5a-handler-placement-profiling/)
+- [`2026-08-17-perf3-closeout-fusion-registry`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-08-17-perf3-closeout-fusion-registry)
+- [`PERF2-05 R2a verdict`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-26-perf2-05-r2a-first-release-verdict)
+- [`PERF2-05 R1a verdict`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-07-26-perf2-05-r1a-first-release-verdict)
+- [`PERF3-05 R3 analysis`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-08-09-perf3-05-r3-handler-codegen-analysis)
+- [`PERF3-05 R5a placement profile`](https://github.com/adesutherland/CREXX/tree/108257c3d5ecfed961471fc79fa4c955dfd4eb7c/performance/evidence/2026-08-10-perf3-05-r5a-handler-placement-profiling)

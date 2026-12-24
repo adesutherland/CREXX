@@ -10,6 +10,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Shared by the memory routines and the inline value helpers in rxvmvars.h. */
+#if !defined(__GNUC__) && !defined(__clang__) && !defined(__builtin_expect)
+#define __builtin_expect(expr_, expected_) (expr_)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -94,6 +99,11 @@ rxvm_memory_worker *rxvm_memory_current_worker(void);
 int rxvm_memory_worker_is_current_thread_owner(
         const rxvm_memory_worker *worker);
 
+/* Owner-only, constant-time pressure snapshot; no depot lock or aggregation. */
+int rxvm_memory_worker_pressure(const rxvm_memory_worker *worker,
+                                uint64_t *live_capacity_bytes,
+                                uint64_t *oversized_live_bytes);
+
 /* Power-of-two byte storage, typed value arrays and typed reference cells. */
 void *rxvm_memory_alloc_bytes(rxvm_memory_worker *worker, size_t size);
 /* Explicit detached extent for process-global or ABI-compatible lifetimes. */
@@ -115,6 +125,31 @@ void *rxvm_memory_resize_bytes(rxvm_memory_worker *worker,
 
 /* Release recovers ownership from the slab/extent; wrong-owner frees fail. */
 rxvm_memory_result rxvm_memory_release(void *pointer);
+
+/*
+ * Intra-worker Copy-on-Write (COW) reference counting for byte buffers:
+ * - rxvm_memory_cow_retain() increments the buffer's non-atomic refcount iff
+ *   there is an active thread-owning worker and `pointer` belongs to that
+ *   exact worker; returns 1 on shared retain, 0 if deep copy is required.
+ * - rxvm_memory_cow_is_unique() returns 1 iff `pointer` belongs to the active
+ *   thread-owning worker and has zero extra COW retains (sole owner).
+ * - rxvm_memory_release() decrements extra COW retains first and frees the
+ *   underlying slot/extent only when the last reference is released.
+ */
+int rxvm_memory_cow_retain(void *pointer);
+int rxvm_memory_cow_is_unique(const void *pointer);
+
+/* Monotonic admission latch: 0 until rxvm_memory_cow_retain() first creates a
+ * live COW share, avoiding second-cache-line buffer_length reads in value_zero()
+ * on workloads that never share >64B buffers. */
+extern uint8_t rxvm_memory_cow_admitted_flag;
+static inline int rxvm_memory_cow_is_admitted(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __atomic_load_n(&rxvm_memory_cow_admitted_flag, __ATOMIC_RELAXED) != 0u;
+#else
+    return rxvm_memory_cow_admitted_flag != 0u;
+#endif
+}
 
 /* Safe-point reserve release. Local live/partly-used slabs are not moved. */
 void rxvm_memory_trim(rxvm_memory_context *context);

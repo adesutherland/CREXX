@@ -1,0 +1,7 @@
+* Updating a child in a deep copy must leave the original child's integer intact.
+copy r3,r1
+attrlink r4,r3,1
+icopy r4,r2
+unlink r4
+attrgeti r0,1,r1
+ret

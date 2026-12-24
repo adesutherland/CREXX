@@ -24,6 +24,7 @@
 
 #include <ctype.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "rxvml.h"
@@ -47,6 +48,8 @@ typedef struct rxvml_address_callback_entry {
     char instance_id[256];
     rxvml_address_callback callback;
     rxvml_address_function_callback function_callback;
+    rxvml_address_callback_spans callback_spans;
+    rxvml_address_function_callback_spans function_callback_spans;
     void* userdata;
 } rxvml_address_callback_entry;
 
@@ -64,26 +67,11 @@ enum {
     RXVML_ADDRESS_BINDING_KIND = 3,
     RXVML_ADDRESS_BINDING_VALUE = 4,
     RXVML_ADDRESS_BINDING_VALUE_OBJECT = 5,
-    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6
+    RXVML_ADDRESS_BINDING_ATTR_COUNT = 6,
+    RXVML_ADDRESS_BINDING_STEM_REF = 6
 };
 
-enum {
-    RXVML_ADDRESS_RESPONSE_UPDATED_BINDING_COUNT = 4,
-    RXVML_ADDRESS_RESPONSE_UPDATED_BINDINGS = 5
-};
-
-enum {
-    RXVML_ADDRESS_REQUEST_BINDING_COUNT = 0,
-    RXVML_ADDRESS_REQUEST_BINDINGS = 1,
-    RXVML_ADDRESS_REQUEST_COMMAND = 2,
-    RXVML_ADDRESS_REQUEST_ENVIRONMENT_NAME = 3,
-    RXVML_ADDRESS_REQUEST_FLAGS = 4,
-    RXVML_ADDRESS_REQUEST_SANDBOX = 5,
-    RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT = 6,
-    RXVML_ADDRESS_REQUEST_STDIN_ENDPOINT = 7,
-    RXVML_ADDRESS_REQUEST_STDOUT_ENDPOINT = 8,
-    RXVML_ADDRESS_REQUEST_ATTR_COUNT = 9
-};
+#include "rxaddress_layout.h"
 
 enum {
     RXVML_ADDRESS_FUNCTION_REQUEST_ARGUMENTS = 0,
@@ -100,7 +88,9 @@ enum {
     RXVML_ADDRESS_FUNCTION_RESPONSE_DIAGNOSTICS = 2,
     RXVML_ADDRESS_FUNCTION_RESPONSE_RC = 3,
     RXVML_ADDRESS_FUNCTION_RESPONSE_RESULT = 4,
-    RXVML_ADDRESS_FUNCTION_RESPONSE_ATTR_COUNT = 5
+    RXVML_ADDRESS_FUNCTION_RESPONSE_LEGACY_ATTR_COUNT = 5,
+    RXVML_ADDRESS_FUNCTION_RESPONSE_HAS_RESULT = 5,
+    RXVML_ADDRESS_FUNCTION_RESPONSE_ATTR_COUNT = 6
 };
 
 enum {
@@ -127,7 +117,56 @@ struct rxvml_context {
     size_t registry_size;
     rxvml_address_callback_entry* address_callbacks;
     size_t address_callback_size;
+    char last_error_text[512];
 };
+
+/* This is a context-owned summary of the code captured by this exact call.
+ * Do not consult a prior signal payload or retain a live procedure pointer. */
+static void rxvml_set_captured_signal_error(rxvml_context* ctx,
+                                            int signal_code,
+                                            const proc_runtime* proc,
+                                            const char* diagnostic_name,
+                                            const rxvm_captured_signal* capture) {
+    const char* signal_name = NULL;
+    const char* procedure = diagnostic_name && diagnostic_name[0]
+            ? diagnostic_name : proc && proc->name ? proc->name : "<unknown>";
+    size_t length = 0u;
+    size_t limit = capture && capture->code == signal_code ? 128u : 320u;
+    int truncated;
+
+    if (signal_code > RXSIGNAL_NONE && signal_code < RXSIGNAL_MAX) {
+        signal_name = interrupt_to_string((unsigned char)signal_code);
+    }
+    while (length < limit && procedure[length]) ++length;
+    truncated = procedure[length] != '\0';
+    if (truncated) {
+        /* Loaded names are UTF-8. Do not end the bounded prefix inside a scalar. */
+        while (length > 0u &&
+               ((unsigned char)procedure[length] & 0xc0u) == 0x80u) --length;
+    }
+    if (capture && capture->code == signal_code && capture->has_location) {
+        (void)snprintf(ctx->last_error_text, sizeof(ctx->last_error_text),
+                "VM procedure raised an unhandled signal: code=%d name=%s procedure=%.*s%s message=%s%s module=%lld pc=%lld",
+                signal_code, signal_name ? signal_name : "UNKNOWN",
+                (int)length, procedure, truncated ? "..." : "",
+                capture->message_length ? capture->message : "<empty>",
+                capture->message_truncated ? "..." : "",
+                (long long)capture->module_number, (long long)capture->address);
+    } else if (capture && capture->code == signal_code) {
+        (void)snprintf(ctx->last_error_text, sizeof(ctx->last_error_text),
+                "VM procedure raised an unhandled signal: code=%d name=%s procedure=%.*s%s message=%s%s location=unknown",
+                signal_code, signal_name ? signal_name : "UNKNOWN",
+                (int)length, procedure, truncated ? "..." : "",
+                capture->message_length ? capture->message : "<empty>",
+                capture->message_truncated ? "..." : "");
+    } else {
+        (void)snprintf(ctx->last_error_text, sizeof(ctx->last_error_text),
+                "VM procedure raised an unhandled signal: code=%d name=%s procedure=%.*s%s location=unknown",
+                signal_code, signal_name ? signal_name : "UNKNOWN",
+                (int)length, procedure, truncated ? "..." : "");
+    }
+    ctx->last_error = ctx->last_error_text;
+}
 
 static rxvml_context* rxvml_current_context(void) {
     rxvm_context* vm = rxvm_active_context_current();
@@ -541,9 +580,12 @@ static void rxvml_restore_external_call_state(
     vm->ext_ret = state->ext_ret;
 }
 
+/* A descriptor caller keeps diagnostic_name alive until this returns. Only the
+ * synchronous failure formatter copies it; the context retains no name pointer. */
 static int rxvml_invoke_external_proc(
     rxvml_context* ctx,
     proc_runtime* proc,
+    const char* diagnostic_name,
     size_t argc,
     rxvml_value** args,
     const char* dummy_argv0,
@@ -556,9 +598,18 @@ static int rxvml_invoke_external_proc(
     value* call_ret;
     char* dummy_argv[1];
     int run_status;
+    int caught_signal = SIGNAL_NONE;
+    rxvm_captured_signal captured = {0};
 
     if (run_status_out) *run_status_out = 0;
     if (!ctx || !proc) return -1;
+    /* External entry creates a bytecode frame. Native provider members have
+     * no bytecode space; ordinary VM CALL dispatch owns their invocation. */
+    if (!proc->binarySpace || !proc->binarySpace->module) {
+        ctx->last_error = "External descriptor entry requires a bytecode procedure";
+        if (response_out) *response_out = NULL;
+        return -1;
+    }
     if (argc > (size_t)INT_MAX) {
         ctx->last_error = "Too many rxvml call arguments";
         return -1;
@@ -607,10 +658,8 @@ static int rxvml_invoke_external_proc(
     ctx->vm.active.rxvml_context = ctx;
     {
         int initialization_rc = ctx->vm.initializer_depth != 0u
-                ? rxvm_ensure_callee_initialized(
-                        &ctx->vm, ctx->vm.current_initializer_module, proc)
-                : rxvm_initialize(&ctx->vm);
-        if (initialization_rc != 0 &&
+                ? 0 : rxvm_initialize(&ctx->vm);
+        if ((ctx->vm.initializer_depth != 0u || initialization_rc != 0) &&
             rxvm_ensure_callee_initialized(&ctx->vm, 0, proc) != 0) {
             ctx->vm.active.rxvml_context = previous_active_context;
             rxvml_value_free((rxvml_value*)call_ret);
@@ -621,11 +670,16 @@ static int rxvml_invoke_external_proc(
         }
     }
     dummy_argv[0] = (char*)(dummy_argv0 ? dummy_argv0 : "rxvml_call");
-    run_status = run(&ctx->vm, 0, dummy_argv);
+    run_status = rxvm_run_capturing_signal(&ctx->vm, 0, dummy_argv,
+                                           &caught_signal, &captured);
     ctx->vm.active.rxvml_context = previous_active_context;
     if (run_status_out) *run_status_out = run_status;
 
-    if (response_out) {
+    if (caught_signal != SIGNAL_NONE) {
+        rxvml_set_captured_signal_error(ctx, caught_signal, proc, diagnostic_name, &captured);
+        if (response_out) *response_out = NULL;
+        rxvml_value_free((rxvml_value*)call_ret);
+    } else if (response_out) {
         *response_out = (rxvml_value*)call_ret;
     } else {
         rxvml_value_free((rxvml_value*)call_ret);
@@ -633,7 +687,7 @@ static int rxvml_invoke_external_proc(
 
     rxvml_memory_free(ctx, call_args);
     rxvml_restore_external_call_state(&ctx->vm, &saved_state);
-    return 0;
+    return caught_signal == SIGNAL_NONE ? 0 : -1;
 }
 
 int rxvm_link(rxvm_context* ctx);
@@ -659,6 +713,14 @@ static const char* rxvml_object_type_name(const value* v, size_t* length) {
     return v->object_type->name;
 }
 
+static value* rxvml_resolve_optional_ref(value* owned_fallback, value* optional_ref) {
+    if (optional_ref && optional_ref->reference_payload) {
+        value* target = rxvm_reference_cell_target(optional_ref->reference_payload);
+        if (target) return target;
+    }
+    return owned_fallback;
+}
+
 static int rxvml_populate_address_binding_value(value* binding_value, const rxvml_address_binding* binding) {
     clear_value(binding_value);
     value_init(binding_value);
@@ -673,12 +735,26 @@ static int rxvml_populate_address_binding_value(value* binding_value, const rxvm
     return 0;
 }
 
-static int rxvml_copy_address_response_updates(value* response_value, const rxvml_address_response* response) {
+static int rxvml_copy_address_response(value* response_value, const rxvml_address_response* response) {
+    value* diagnostics;
     value* updated_bindings;
     size_t i;
 
     if (!response_value || !response) return -1;
     if (response_value->num_attributes <= RXVML_ADDRESS_RESPONSE_UPDATED_BINDINGS) return -1;
+
+    if (rxvml_set_value_cstr(
+            response_value->attributes[RXVML_ADDRESS_RESPONSE_CONDITION_NAME],
+            response->condition_name ? response->condition_name : "") != 0) return -1;
+    diagnostics = response_value->attributes[RXVML_ADDRESS_RESPONSE_DIAGNOSTICS];
+    if (response->diagnostic && diagnostics) {
+        set_int(response_value->attributes[RXVML_ADDRESS_RESPONSE_DIAGNOSTIC_COUNT], 1);
+        set_num_attributes(diagnostics, 1);
+        if (rxvml_set_value_cstr(diagnostics->attributes[0], response->diagnostic) != 0) return -1;
+    } else {
+        set_int(response_value->attributes[RXVML_ADDRESS_RESPONSE_DIAGNOSTIC_COUNT], 0);
+        if (diagnostics) set_num_attributes(diagnostics, 0);
+    }
 
     updated_bindings = response_value->attributes[RXVML_ADDRESS_RESPONSE_UPDATED_BINDINGS];
     if (!updated_bindings) return -1;
@@ -957,7 +1033,7 @@ static int rxvml_address_emit_to_endpoint(
     rxvml_value* args[1];
     int64_t handled = 0;
     int call_rc;
-#ifndef CREXX_VM_SINGLE_THREADED
+#if !defined(CREXX_VM_SINGLE_THREADED) && !defined(CREXX_VM_NO_PROCESS_SPAWN)
     int write_rc;
 #endif
 
@@ -976,7 +1052,7 @@ static int rxvml_address_emit_to_endpoint(
         endpoint_value->binary_length != 0) {
         /* Transitional compatibility for an already-running host whose
          * request was created before the Level B adapter migration. */
-#ifdef CREXX_VM_SINGLE_THREADED
+#if defined(CREXX_VM_SINGLE_THREADED) || defined(CREXX_VM_NO_PROCESS_SPAWN)
         if (ctx) ctx->last_error =
             "Legacy native ADDRESS redirects are not supported in this build";
         return -1;
@@ -1024,11 +1100,17 @@ static int rxvml_address_emit_to_endpoint(
     }
 
     {
-        if (is_error) {
-            (void)platform_console_text_write(stderr, text, strlen(text));
-            fflush(stderr);
-        } else {
-            rxvm_mprintf("%s", text);
+        if (!is_error) {
+            if (rxvm_say_write_checked(ctx ? &ctx->vm : rxvm_active_context_current(),
+                                       text, strlen(text), 0)) {
+                if (ctx) ctx->last_error = "Failed to emit native ADDRESS output text";
+                return -1;
+            }
+        } else if (rxvm_console_text_write(ctx ? &ctx->vm : NULL, stderr,
+                                            text, strlen(text)) ||
+                   rxvm_console_flush(ctx ? &ctx->vm : NULL, stderr)) {
+            if (ctx) ctx->last_error = "Failed to emit native ADDRESS error text";
+            return -1;
         }
         return 0;
     }
@@ -1235,7 +1317,9 @@ static rxvml_address_callback_entry* rxvml_get_address_callback(
 
     if (!ctx || handle <= 0 || handle > (int)ctx->address_callback_size) return NULL;
     if (!ctx->address_callbacks[handle - 1].callback &&
-        !ctx->address_callbacks[handle - 1].function_callback) return NULL;
+        !ctx->address_callbacks[handle - 1].function_callback &&
+        !ctx->address_callbacks[handle - 1].callback_spans &&
+        !ctx->address_callbacks[handle - 1].function_callback_spans) return NULL;
     return &ctx->address_callbacks[handle - 1];
 }
 
@@ -1255,7 +1339,9 @@ static rxvml_address_callback_entry* rxvml_get_address_callback_by_name(
 
     for (i = 0; i < ctx->address_callback_size; i++) {
         if ((ctx->address_callbacks[i].callback ||
-             ctx->address_callbacks[i].function_callback) &&
+             ctx->address_callbacks[i].function_callback ||
+             ctx->address_callbacks[i].callback_spans ||
+             ctx->address_callbacks[i].function_callback_spans) &&
             strcmp(ctx->address_callbacks[i].env_name, normalized) == 0) {
             if (out_handle) *out_handle = (int)i + 1;
             return &ctx->address_callbacks[i];
@@ -1272,6 +1358,8 @@ static void rxvml_free_address_callback_handle(rxvml_context* ctx, int handle) {
     entry->instance_id[0] = 0;
     entry->callback = NULL;
     entry->function_callback = NULL;
+    entry->callback_spans = NULL;
+    entry->function_callback_spans = NULL;
     entry->userdata = NULL;
 }
 
@@ -1281,13 +1369,15 @@ static int rxvml_alloc_address_callback_handle(
     const char* instance_id,
     rxvml_address_callback callback,
     rxvml_address_function_callback function_callback,
+    rxvml_address_callback_spans callback_spans,
+    rxvml_address_function_callback_spans function_callback_spans,
     void* userdata) {
 
     char normalized[256];
     int existing_handle = 0;
     size_t i;
 
-    if (!ctx || !env_name || (!callback && !function_callback)) return 0;
+    if (!ctx || !env_name || (!callback && !function_callback && !callback_spans && !function_callback_spans)) return 0;
 
     rxvml_normalize_address_name(env_name, normalized, sizeof(normalized));
     if (normalized[0] == 0) return 0;
@@ -1302,12 +1392,15 @@ static int rxvml_alloc_address_callback_handle(
         }
         ctx->address_callbacks[existing_handle - 1].callback = callback;
         ctx->address_callbacks[existing_handle - 1].function_callback = function_callback;
+        ctx->address_callbacks[existing_handle - 1].callback_spans = callback_spans;
+        ctx->address_callbacks[existing_handle - 1].function_callback_spans = function_callback_spans;
         ctx->address_callbacks[existing_handle - 1].userdata = userdata;
         return existing_handle;
     }
 
     for (i = 0; i < ctx->address_callback_size; i++) {
-        if (!ctx->address_callbacks[i].callback && !ctx->address_callbacks[i].function_callback) {
+        if (!ctx->address_callbacks[i].callback && !ctx->address_callbacks[i].function_callback &&
+            !ctx->address_callbacks[i].callback_spans && !ctx->address_callbacks[i].function_callback_spans) {
             strncpy(ctx->address_callbacks[i].env_name, normalized, sizeof(ctx->address_callbacks[i].env_name) - 1);
             ctx->address_callbacks[i].env_name[sizeof(ctx->address_callbacks[i].env_name) - 1] = 0;
             if (instance_id) {
@@ -1318,6 +1411,8 @@ static int rxvml_alloc_address_callback_handle(
             }
             ctx->address_callbacks[i].callback = callback;
             ctx->address_callbacks[i].function_callback = function_callback;
+            ctx->address_callbacks[i].callback_spans = callback_spans;
+            ctx->address_callbacks[i].function_callback_spans = function_callback_spans;
             ctx->address_callbacks[i].userdata = userdata;
             return (int)i + 1;
         }
@@ -1339,6 +1434,8 @@ static int rxvml_alloc_address_callback_handle(
             ctx->address_callbacks[i].instance_id[0] = 0;
             ctx->address_callbacks[i].callback = NULL;
             ctx->address_callbacks[i].function_callback = NULL;
+            ctx->address_callbacks[i].callback_spans = NULL;
+            ctx->address_callbacks[i].function_callback_spans = NULL;
             ctx->address_callbacks[i].userdata = NULL;
         }
 
@@ -1350,10 +1447,223 @@ static int rxvml_alloc_address_callback_handle(
         }
         ctx->address_callbacks[old_size].callback = callback;
         ctx->address_callbacks[old_size].function_callback = function_callback;
+        ctx->address_callbacks[old_size].callback_spans = callback_spans;
+        ctx->address_callbacks[old_size].function_callback_spans = function_callback_spans;
         ctx->address_callbacks[old_size].userdata = userdata;
         ctx->address_callback_size = new_size;
         return (int)old_size + 1;
     }
+}
+
+static int rxvml_copy_address_function_response(value *, const rxvml_address_function_response *);
+/* Existing counted RXPA value view includes the valid empty/NULL buffer. */
+int rxvm_string_view(rxpa_attribute_value, const char **, size_t *);
+
+static int rxvml_span_charge(size_t amount, size_t *used) {
+    if (amount > RXVML_ADDRESS_SPAN_MAX_BYTES - *used) return -1;
+    *used += amount; return 0;
+}
+static int rxvml_span_valid(rxvml_text_span span, size_t *used) {
+    if ((!span.data && span.length) || rxvml_span_charge(span.length, used)) return -1;
+#ifndef NUTF8
+    if (span.length && validate_utf8_bytes(span.data, span.length, NULL)) return -1;
+#endif
+    return 0;
+}
+static int rxvml_span_label(const char *text, size_t *used) {
+    size_t length = 0u;
+    if (!text) return 0;
+    while (length <= RXVML_ADDRESS_SPAN_MAX_BYTES - *used && text[length]) ++length;
+    if (rxvml_span_charge(length, used)) return -1;
+#ifndef NUTF8
+    if (length && validate_utf8_bytes(text, length, NULL)) return -1;
+#endif
+    return 0;
+}
+static int rxvml_span_snapshot(rxvml_context *ctx, value *source,
+        rxvml_text_span *span, size_t *used, int label) {
+    const char *data;
+    size_t length;
+    char *copy;
+    (void)ctx;
+    if (rxvm_string_view((rxpa_attribute_value)source, &data, &length) ||
+        length >= RXVML_ADDRESS_SPAN_MAX_BYTES ||
+        (label && length && memchr(data, 0, length)) ||
+        rxvml_span_charge(length + 1u, used)) return -1;
+    copy = malloc(length + 1u);
+    if (!copy) return -1;
+    if (length) memcpy(copy, data, length);
+    copy[length] = 0; span->data = copy; span->length = length;
+    return 0;
+}
+static void rxvml_span_binding_free(rxvml_address_binding_spans *binding) {
+    free((void *)binding->kind); free((void *)binding->internal_name);
+    free((void *)binding->external_alias); free((void *)binding->flags);
+    free((void *)binding->value.data);
+}
+static int rxvml_span_binding_snapshot(rxvml_context *ctx, value *source,
+        rxvml_address_binding_spans *binding, size_t *used) {
+    rxvml_text_span text = {0};
+    if (!source || source->num_attributes < RXVML_ADDRESS_BINDING_ATTR_COUNT) return -1;
+#define RXVML_SNAPSHOT_LABEL(member, ordinal) \
+    if (rxvml_span_snapshot(ctx, source->attributes[(ordinal)], &text, used, 1)) return -1; \
+    binding->member = text.data
+    RXVML_SNAPSHOT_LABEL(kind, RXVML_ADDRESS_BINDING_KIND);
+    RXVML_SNAPSHOT_LABEL(internal_name, RXVML_ADDRESS_BINDING_INTERNAL_NAME);
+    RXVML_SNAPSHOT_LABEL(external_alias, RXVML_ADDRESS_BINDING_EXTERNAL_ALIAS);
+    RXVML_SNAPSHOT_LABEL(flags, RXVML_ADDRESS_BINDING_FLAGS);
+#undef RXVML_SNAPSHOT_LABEL
+    if (rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_BINDING_VALUE], &binding->value, used, 0)) return -1;
+    binding->value_object = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+            source->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                    ? source->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                    : NULL);
+    return 0;
+}
+static int rxvml_copy_address_response_spans(value *destination,
+        const rxvml_address_response_spans *response) {
+    rxvml_address_response legacy;
+    rxvml_address_binding *bindings = NULL;
+    size_t index, used = 0u;
+    int result = -1;
+    if (response->struct_size < sizeof(*response) ||
+        rxvml_span_label(response->condition_name, &used) ||
+        rxvml_span_valid(response->diagnostic, &used) ||
+        response->updated_binding_count > RXVML_ADDRESS_SPAN_MAX_BYTES / sizeof(*bindings) ||
+        (response->updated_binding_count && !response->updated_bindings)) return -1;
+    if (rxvml_span_charge(response->updated_binding_count * sizeof(*bindings), &used)) return -1;
+    if (response->updated_binding_count) {
+        bindings = calloc(response->updated_binding_count, sizeof(*bindings));
+        if (!bindings) return -1;
+    }
+    for (index = 0u; index < response->updated_binding_count; ++index) {
+        const rxvml_address_binding_spans *source = &response->updated_bindings[index];
+        if (rxvml_span_label(source->kind, &used) || rxvml_span_label(source->internal_name, &used) ||
+            rxvml_span_label(source->external_alias, &used) || rxvml_span_label(source->flags, &used) ||
+            rxvml_span_valid(source->value, &used)) goto done;
+        bindings[index].kind = source->kind; bindings[index].internal_name = source->internal_name;
+        bindings[index].external_alias = source->external_alias; bindings[index].flags = source->flags;
+        bindings[index].value = ""; bindings[index].value_object = source->value_object;
+    }
+    /* Existing response construction remains the sole physical protocol owner.
+     * Exact spans replace placeholders before any Rexx observation can occur. */
+    memset(&legacy, 0, sizeof(legacy)); legacy.rc = response->rc;
+    legacy.condition_name = response->condition_name;
+    legacy.diagnostic = response->diagnostic.data ? "" : NULL;
+    legacy.updated_binding_count = response->updated_binding_count; legacy.updated_bindings = bindings;
+    if (rxvml_copy_address_response(destination, &legacy)) goto done;
+    if (response->diagnostic.data && rxvml_set_str((rxvml_value *)
+            destination->attributes[RXVML_ADDRESS_RESPONSE_DIAGNOSTICS]->attributes[0],
+            response->diagnostic.data, response->diagnostic.length)) goto done;
+    for (index = 0u; index < response->updated_binding_count; ++index) {
+        value *binding = destination->attributes[RXVML_ADDRESS_RESPONSE_UPDATED_BINDINGS]->attributes[index];
+        const rxvml_text_span text = response->updated_bindings[index].value;
+        if (rxvml_set_str((rxvml_value *)binding->attributes[RXVML_ADDRESS_BINDING_VALUE], text.data, text.length)) goto done;
+    }
+    result = 0;
+done:
+    free(bindings); return result;
+}
+static int rxvml_copy_address_function_response_spans(value *destination,
+        const rxvml_address_function_response_spans *response) {
+    rxvml_address_function_response legacy;
+    size_t used = 0u;
+    if (!destination || destination->num_attributes < RXVML_ADDRESS_FUNCTION_RESPONSE_ATTR_COUNT ||
+        response->struct_size < sizeof(*response) ||
+        (response->has_result != 0 && response->has_result != 1) ||
+        rxvml_span_label(response->condition_name, &used) ||
+        rxvml_span_valid(response->diagnostic, &used) ||
+        rxvml_span_valid(response->result, &used)) return -1;
+    memset(&legacy, 0, sizeof(legacy)); legacy.rc = response->rc;
+    legacy.condition_name = response->condition_name; legacy.result = "";
+    legacy.diagnostic = response->diagnostic.data ? "" : NULL;
+    if (rxvml_copy_address_function_response(destination, &legacy)) return -1;
+    if (response->has_result && rxvml_set_str((rxvml_value *)destination->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_RESULT],
+            response->result.data, response->result.length)) return -1;
+    set_int(destination->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_HAS_RESULT], response->has_result);
+    if (response->diagnostic.data && rxvml_set_str((rxvml_value *)
+            destination->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_DIAGNOSTICS]->attributes[0],
+            response->diagnostic.data, response->diagnostic.length)) return -1;
+    return 0;
+}
+static void rxvml_native_address_execute_spans(rxvml_context *ctx,
+        const rxvml_address_callback_entry *entry, value *source, value *destination,
+        rxpa_attribute_value ret, rxpa_attribute_value signal) {
+    rxvml_address_request_spans request;
+    rxvml_address_response_spans response;
+    rxvml_address_binding_spans *bindings = NULL;
+    rxvml_text_span environment = {0};
+    value *array;
+    size_t index, used = 0u, count = 0u;
+    int callback_result, result = -1;
+    memset(&request, 0, sizeof(request)); memset(&response, 0, sizeof(response));
+    request.struct_size = sizeof(request); response.struct_size = sizeof(response);
+    if (!source || source->num_attributes < RXVML_ADDRESS_REQUEST_ATTR_COUNT ||
+        source->attributes[RXVML_ADDRESS_REQUEST_BINDING_COUNT]->int_value < 0) goto done;
+    count = (size_t)source->attributes[RXVML_ADDRESS_REQUEST_BINDING_COUNT]->int_value;
+    array = source->attributes[RXVML_ADDRESS_REQUEST_BINDINGS];
+    if ((!array && count) || (array && count > array->num_attributes) ||
+        count > RXVML_ADDRESS_SPAN_MAX_BYTES / sizeof(*bindings) ||
+        rxvml_span_charge(count * sizeof(*bindings), &used)) goto done;
+    if (count) { bindings = calloc(count, sizeof(*bindings)); if (!bindings) goto done; }
+    for (index = 0u; index < count; ++index)
+        if (rxvml_span_binding_snapshot(ctx, array->attributes[index], &bindings[index], &used)) goto done;
+    if (rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_REQUEST_COMMAND], &request.command, &used, 0) ||
+        rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_REQUEST_ENVIRONMENT_NAME], &environment, &used, 1)) goto done;
+    request.environment_name = environment.data; request.binding_count = count; request.bindings = bindings;
+    request.stdin_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDIN_ENDPOINT];
+    request.stdout_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDOUT_ENDPOINT];
+    request.stderr_endpoint = (rxvml_value *)source->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
+    request.sandbox = (rxvml_value *)rxvml_resolve_optional_ref(
+            source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            source->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? source->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
+    callback_result = entry->callback_spans(ctx, &request, &response, entry->userdata);
+    if (callback_result && !response.rc) response.rc = callback_result;
+    result = rxvml_copy_address_response_spans(destination, &response);
+    if (!result && ret) set_int((value *)ret, response.rc);
+    if (response.release) response.release(response.release_userdata);
+done:
+    if (bindings) for (index = 0u; index < count; ++index) rxvml_span_binding_free(&bindings[index]);
+    free(bindings); free((void *)request.command.data); free((void *)environment.data);
+    if (result) rxvml_set_native_failure(signal, SIGNAL_FAILURE, "Invalid or unavailable native ADDRESS span response");
+}
+static void rxvml_native_address_invoke_spans(rxvml_context *ctx,
+        const rxvml_address_callback_entry *entry, value *source, value *destination,
+        rxpa_attribute_value ret, rxpa_attribute_value signal) {
+    rxvml_address_function_request_spans request;
+    rxvml_address_function_response_spans response;
+    rxvml_text_span environment = {0}, function = {0}, flags = {0}, *arguments = NULL;
+    value *array;
+    size_t index, count = 0u, used = 0u;
+    int callback_result, result = -1;
+    memset(&request, 0, sizeof(request)); memset(&response, 0, sizeof(response));
+    request.struct_size = sizeof(request); response.struct_size = sizeof(response);
+    if (!source || source->num_attributes < RXVML_ADDRESS_FUNCTION_REQUEST_ATTR_COUNT) goto done;
+    array = source->attributes[RXVML_ADDRESS_FUNCTION_REQUEST_ARGUMENTS];
+    if (array) count = array->num_attributes;
+    if (count > RXVML_ADDRESS_SPAN_MAX_BYTES / sizeof(*arguments) ||
+        rxvml_span_charge(count * sizeof(*arguments), &used)) goto done;
+    if (count) { arguments = calloc(count, sizeof(*arguments)); if (!arguments) goto done; }
+    for (index = 0u; index < count; ++index)
+        if (rxvml_span_snapshot(ctx, array->attributes[index], &arguments[index], &used, 0)) goto done;
+    if (rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_FUNCTION_REQUEST_ENVIRONMENT_NAME], &environment, &used, 1) ||
+        rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_FUNCTION_REQUEST_FUNCTION_NAME], &function, &used, 1) ||
+        rxvml_span_snapshot(ctx, source->attributes[RXVML_ADDRESS_FUNCTION_REQUEST_FLAGS], &flags, &used, 1)) goto done;
+    request.environment_name = environment.data; request.function_name = function.data;
+    request.flags = flags.data; request.argc = count; request.args = arguments;
+    request.sandbox = (rxvml_value *)source->attributes[RXVML_ADDRESS_FUNCTION_REQUEST_SANDBOX];
+    callback_result = entry->function_callback_spans(ctx, &request, &response, entry->userdata);
+    if (callback_result && !response.rc) response.rc = callback_result;
+    result = rxvml_copy_address_function_response_spans(destination, &response);
+    if (!result && ret) set_int((value *)ret, response.rc);
+    if (response.release) response.release(response.release_userdata);
+done:
+    if (arguments) for (index = 0u; index < count; ++index) free((void *)arguments[index].data);
+    free(arguments); free((void *)environment.data); free((void *)function.data); free((void *)flags.data);
+    if (result) rxvml_set_native_failure(signal, SIGNAL_FAILURE, "Invalid or unavailable native ADDRESS function span response");
 }
 
 static void rxvml_native_address_execute(
@@ -1392,6 +1702,11 @@ static void rxvml_native_address_execute(
     entry = rxvml_get_address_callback(ctx, handle);
     if (!entry) {
         rxvml_set_native_failure(signal, SIGNAL_FAILURE, "native ADDRESS callback handle is not registered");
+        return;
+    }
+    if (entry->callback_spans) {
+        rxvml_address_callback_entry selected = *entry;
+        rxvml_native_address_execute_spans(ctx, &selected, (value *)args[1], (value *)args[2], ret, signal);
         return;
     }
     if (!entry->callback) {
@@ -1443,7 +1758,11 @@ static void rxvml_native_address_execute(
                 bindings[i].kind = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_KIND]);
                 bindings[i].value = rxvml_value_cstr(binding->attributes[RXVML_ADDRESS_BINDING_VALUE]);
                 if (binding->num_attributes > RXVML_ADDRESS_BINDING_VALUE_OBJECT) {
-                    bindings[i].value_object = (rxvml_value*)binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT];
+                    bindings[i].value_object = (rxvml_value*)rxvml_resolve_optional_ref(
+                            binding->attributes[RXVML_ADDRESS_BINDING_VALUE_OBJECT],
+                            binding->num_attributes > RXVML_ADDRESS_BINDING_STEM_REF
+                                    ? binding->attributes[RXVML_ADDRESS_BINDING_STEM_REF]
+                                    : NULL);
                 }
             }
         }
@@ -1456,7 +1775,11 @@ static void rxvml_native_address_execute(
     request.stderr_endpoint = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_STDERR_ENDPOINT];
     request.binding_count = binding_count;
     request.bindings = bindings;
-    request.sandbox = (rxvml_value*)request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX];
+    request.sandbox = (rxvml_value*)rxvml_resolve_optional_ref(
+            request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX],
+            request_value->num_attributes > RXVML_ADDRESS_REQUEST_SANDBOX_REF
+                    ? request_value->attributes[RXVML_ADDRESS_REQUEST_SANDBOX_REF]
+                    : NULL);
 
     response.rc = 0;
     response.condition_name = NULL;
@@ -1467,8 +1790,8 @@ static void rxvml_native_address_execute(
     callback_rc = entry->callback(ctx, &request, &response, entry->userdata);
     if (callback_rc != 0 && response.rc == 0) response.rc = callback_rc;
 
-    if (rxvml_copy_address_response_updates(response_value, &response) != 0) {
-        rxvml_set_native_failure(signal, SIGNAL_FAILURE, "failed to copy native ADDRESS response updates");
+    if (rxvml_copy_address_response(response_value, &response) != 0) {
+        rxvml_set_native_failure(signal, SIGNAL_FAILURE, "failed to copy native ADDRESS response");
         rxvml_memory_free(ctx, bindings);
         return;
     }
@@ -1484,7 +1807,7 @@ static int rxvml_copy_address_function_response(
     value* diagnostics;
 
     if (!response_value || !response ||
-        response_value->num_attributes < RXVML_ADDRESS_FUNCTION_RESPONSE_ATTR_COUNT) return -1;
+        response_value->num_attributes < RXVML_ADDRESS_FUNCTION_RESPONSE_LEGACY_ATTR_COUNT) return -1;
 
     if (rxvml_set_value_cstr(
             response_value->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_CONDITION_NAME],
@@ -1494,6 +1817,8 @@ static int rxvml_copy_address_function_response(
     if (rxvml_set_value_cstr(
             response_value->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_RESULT],
             response->result ? response->result : "") != 0) return -1;
+    if (response_value->num_attributes > RXVML_ADDRESS_FUNCTION_RESPONSE_HAS_RESULT)
+        set_int(response_value->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_HAS_RESULT], 1);
 
     diagnostics = response_value->attributes[RXVML_ADDRESS_FUNCTION_RESPONSE_DIAGNOSTICS];
     if (response->diagnostic && diagnostics) {
@@ -1544,6 +1869,11 @@ static void rxvml_native_address_invoke(
     entry = rxvml_get_address_callback(ctx, handle);
     if (!entry) {
         rxvml_set_native_failure(signal, SIGNAL_FAILURE, "native ADDRESS callback handle is not registered");
+        return;
+    }
+    if (entry->function_callback_spans) {
+        rxvml_address_callback_entry selected = *entry;
+        rxvml_native_address_invoke_spans(ctx, &selected, (value *)args[1], (value *)args[2], ret, signal);
         return;
     }
     if (!entry->function_callback) {
@@ -1665,7 +1995,7 @@ rxvml_context* rxvml_create(const char* location, unsigned flags) {
     static const char rxvml_address_plugin_id[] = "rxvml-address-bridge";
 
     /* Initialize mandatory plugins */
-    CALL_PLUGIN_INITIALIZER(decnumber);
+    CALL_PLUGIN_INITIALIZER(CREXX_STATIC_DECIMAL_PLUGIN_ID);
 
     ctx = malloc(sizeof(rxvml_context));
     if (!ctx) return NULL;
@@ -1680,6 +2010,7 @@ rxvml_context* rxvml_create(const char* location, unsigned flags) {
     }
     ctx->vm.debug_mode = flags;
     ctx->last_error = NULL;
+    ctx->last_error_text[0] = '\0';
     ctx->registry = NULL;
     ctx->registry_size = 0;
     ctx->address_callbacks = NULL;
@@ -1941,9 +2272,10 @@ int rxvml_discover_classes(rxvml_context* ctx, const char* ns, rxvml_class_info*
     return 0;
 }
 
-int rxvml_call_procedure_descriptor(
+static int rxvml_call_descriptor_with_alias(
     rxvml_context* ctx,
     const char* proc_descriptor,
+    const char* legacy_descriptor,
     size_t argc,
     rxvml_value** args,
     rxvml_value** response_out) {
@@ -1960,19 +2292,37 @@ int rxvml_call_procedure_descriptor(
         rxvm_link(&ctx->vm);
     }
 
+    /* Only registration has a legacy type spelling. Resolve either signature
+     * before invocation so a failing provider can never be called twice. */
     p = rxvml_resolve_descriptor_proc(ctx, proc_descriptor, &expected);
+    if (!p && legacy_descriptor) {
+        rx_sig_free(&expected);
+        ctx->last_error = NULL;
+        p = rxvml_resolve_descriptor_proc(ctx, legacy_descriptor, &expected);
+    }
     if (!p) {
         rx_sig_free(&expected);
         return -1;
     }
 
-    rc = rxvml_invoke_external_proc(ctx, p, argc, args, "rxc_bridge_proc", response_out, NULL);
+    /* expected owns its external name until after the synchronous invocation. */
+    rc = rxvml_invoke_external_proc(ctx, p, expected.name, argc, args, "rxc_bridge_proc", response_out, NULL);
     rx_sig_free(&expected);
     return rc;
 }
 
+int rxvml_call_procedure_descriptor(
+    rxvml_context* ctx,
+    const char* proc_descriptor,
+    size_t argc,
+    rxvml_value** args,
+    rxvml_value** response_out) {
+    return rxvml_call_descriptor_with_alias(ctx, proc_descriptor, NULL, argc, args, response_out);
+}
+
 static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const char* name) {
     size_t mod_index;
+    proc_runtime *fallback = NULL;
 
     if (!vm || !name) return NULL;
     for (mod_index = vm->num_modules; mod_index > 0; mod_index--) {
@@ -1981,18 +2331,22 @@ static proc_runtime* rxvml_find_last_module_procedure(rxvm_context* vm, const ch
         while (i != -1) {
             proc_constant* definition = (proc_constant*)(mod->segment.const_pool + i);
             if (definition->base.type == PROC_CONST && strcmp(definition->name, name) == 0) {
-                return rxvm_get_module_runtime_procedure(mod, (size_t)i);
+                proc_runtime *candidate = rxvm_get_module_runtime_procedure(
+                        mod, (size_t)i);
+                if (!fallback) fallback = candidate;
+                break;
             }
             i = definition->next;
         }
     }
-    return NULL;
+    return fallback;
 }
 
-int rxvml_run(
+static int rxvml_run_internal(
     rxvml_context* ctx,
     int argc,
     const char** argv,
+    const size_t* argv_lengths,
     int* program_rc) {
 
     proc_runtime* main_proc;
@@ -2010,6 +2364,19 @@ int rxvml_run(
         ctx->last_error = "Missing rxvml run argument vector";
         return -1;
     }
+    if (ctx->vm.worker.execution_depth != 0u) {
+        ctx->last_error = "Reentrant program entry requires an isolated entry API";
+        return -1;
+    }
+    if (ctx->vm.num_modules > 0 && rxvm_link(&ctx->vm) != 0) {
+        ctx->last_error = "Cannot link program entry";
+        return -1;
+    }
+    main_proc = rxvml_find_last_module_procedure(&ctx->vm, "main");
+    if (!main_proc) {
+        ctx->last_error = "Program main procedure not found";
+        return -1;
+    }
 
     arg_array = rxvml_array_new(ctx, (size_t)argc);
     if (!arg_array) {
@@ -2017,12 +2384,19 @@ int rxvml_run(
         goto cleanup;
     }
     for (i = 0; i < argc; i++) {
-        rxvml_value* arg_value = rxvml_value_new(ctx);
+        const char* arg_data = argv[i];
+        size_t arg_length = argv_lengths ? argv_lengths[i] : strlen(arg_data ? arg_data : "");
+        rxvml_value* arg_value;
+        if (!arg_data && arg_length != 0) {
+            ctx->last_error = "Missing rxvml run argument data";
+            goto cleanup;
+        }
+        arg_value = rxvml_value_new(ctx);
         if (!arg_value) {
             ctx->last_error = "Failed to allocate rxvml run argument";
             goto cleanup;
         }
-        if (rxvml_set_str(arg_value, argv[i] ? argv[i] : "", strlen(argv[i] ? argv[i] : "")) != 0) {
+        if (rxvml_set_str(arg_value, arg_data ? arg_data : "", arg_length) != 0) {
             rxvml_value_free(arg_value);
             ctx->last_error = "Invalid UTF-8 in rxvml run argument";
             goto cleanup;
@@ -2035,17 +2409,10 @@ int rxvml_run(
         rxvml_value_free(arg_value);
     }
 
-    if (ctx->vm.num_modules > 0) {
-        rxvm_link(&ctx->vm);
-    }
-    main_proc = rxvml_find_last_module_procedure(&ctx->vm, "main");
-    if (!main_proc) {
-        ctx->last_error = "Program main procedure not found";
-        goto cleanup;
-    }
-
     arg_values[0] = arg_array;
-    if (rxvml_invoke_external_proc(ctx, main_proc, 1, arg_values, "rxvml_run", &result, &run_status) != 0) {
+    rc = rxvml_invoke_external_proc(ctx, main_proc, NULL, 1, arg_values,
+                                   "rxvml_run", &result, &run_status);
+    if (rc != 0) {
         goto cleanup;
     }
 
@@ -2062,6 +2429,28 @@ cleanup:
     if (result) rxvml_value_free(result);
     if (arg_array) rxvml_value_free(arg_array);
     return rc;
+}
+
+int rxvml_run(
+    rxvml_context* ctx,
+    int argc,
+    const char** argv,
+    int* program_rc) {
+    return rxvml_run_internal(ctx, argc, argv, NULL, program_rc);
+}
+
+int rxvml_run_with_lengths(
+    rxvml_context* ctx,
+    int argc,
+    const char** argv,
+    const size_t* argv_lengths,
+    int* program_rc) {
+    if (argc > 0 && !argv_lengths) {
+        if (ctx) ctx->last_error = "Missing rxvml run argument lengths";
+        if (program_rc) *program_rc = 0;
+        return -1;
+    }
+    return rxvml_run_internal(ctx, argc, argv, argv_lengths, program_rc);
 }
 
 int rxvml_call_method_descriptor(
@@ -2120,6 +2509,7 @@ int rxvml_call_method_descriptor(
         rc = rxvml_invoke_external_proc(
             ctx,
             p,
+            expected.name,
             argc + 1,
             method_args,
             "rxc_plugin_method",
@@ -2170,7 +2560,7 @@ int rxvml_call_factory_descriptor(
         return -1;
     }
 
-    rc = rxvml_invoke_external_proc(ctx, p, argc, args, "rxc_bridge_factory", response_out, NULL);
+    rc = rxvml_invoke_external_proc(ctx, p, expected.name, argc, args, "rxc_bridge_factory", response_out, NULL);
     rx_sig_free(&expected);
     return rc;
 }
@@ -2178,6 +2568,7 @@ int rxvml_call_factory_descriptor(
 static int rxvml_call_int_procedure_descriptor(
     rxvml_context* ctx,
     const char* proc_descriptor,
+    const char* legacy_descriptor,
     size_t argc,
     rxvml_value** args,
     int* out_rc) {
@@ -2187,7 +2578,7 @@ static int rxvml_call_int_procedure_descriptor(
 
     if (!ctx || !proc_descriptor) return -1;
 
-    if (rxvml_call_procedure_descriptor(ctx, proc_descriptor, argc, args, &response) != 0) {
+    if (rxvml_call_descriptor_with_alias(ctx, proc_descriptor, legacy_descriptor, argc, args, &response) != 0) {
         return -1;
     }
 
@@ -2237,6 +2628,7 @@ int rxvml_address_register_environment(
 
     if (rxvml_call_int_procedure_descriptor(
             ctx,
+            "rxsig1|_rxsysb._register_address_environment|.int|env_name=.string,env_obj=._rxsysb..addressenvironment",
             "rxsig1|_rxsysb._register_address_environment|.int|env_name=.string,env_obj=.addressenvironment",
             2,
             args,
@@ -2249,12 +2641,14 @@ int rxvml_address_register_environment(
     return rc_value;
 }
 
-int rxvml_address_register_callback_environment(
+static int rxvml_address_register_callbacks(
     rxvml_context* ctx,
     const char* env_name,
     const char* instance_id,
     rxvml_address_callback callback,
     rxvml_address_function_callback function_callback,
+    rxvml_address_callback_spans callback_spans,
+    rxvml_address_function_callback_spans function_callback_spans,
     void* userdata) {
 
     rxvml_value* env_obj = NULL;
@@ -2262,13 +2656,14 @@ int rxvml_address_register_callback_environment(
     int enable_rc = 0;
     int register_rc;
 
-    if (!ctx || !env_name || (!callback && !function_callback)) {
+    if (!ctx || !env_name || (!callback && !function_callback && !callback_spans && !function_callback_spans)) {
         if (ctx) ctx->last_error = "Invalid native address callback registration arguments";
         return -1;
     }
 
     handle = rxvml_alloc_address_callback_handle(
-        ctx, env_name, instance_id, callback, function_callback, userdata);
+        ctx, env_name, instance_id, callback, function_callback,
+        callback_spans, function_callback_spans, userdata);
     if (handle == 0) {
         ctx->last_error = "Failed to allocate native address callback handle";
         return -1;
@@ -2277,6 +2672,7 @@ int rxvml_address_register_callback_environment(
     if (rxvml_call_int_procedure_descriptor(
             ctx,
             "rxsig1|_rxsysb._enable_native_address_environment|.int|",
+            NULL,
             0,
             NULL,
             &enable_rc) != 0 ||
@@ -2300,6 +2696,30 @@ int rxvml_address_register_callback_environment(
     }
 
     return register_rc;
+}
+
+int rxvml_address_register_callback_environment(
+    rxvml_context *ctx, const char *env_name, const char *instance_id,
+    rxvml_address_callback callback, rxvml_address_function_callback function_callback,
+    void *userdata) {
+    return rxvml_address_register_callbacks(ctx, env_name, instance_id,
+            callback, function_callback, NULL, NULL, userdata);
+}
+
+int rxvml_address_register_callback_environment_spans(
+    rxvml_context *ctx, const char *env_name, const char *instance_id,
+    rxvml_address_callback_spans callback,
+    rxvml_address_function_callback_spans function_callback, void *userdata) {
+    return rxvml_address_register_callbacks(ctx, env_name, instance_id,
+            NULL, NULL, callback, function_callback, userdata);
+}
+
+int rxvml_request_interrupt(rxvml_context *ctx) {
+    /* The TLS active owner check precedes any context-state dereference. In an
+     * owner-thread OS callback the direct pending word is signal-safe storage. */
+    if (!ctx || rxvml_current_context() != ctx || !ctx->vm.active.pending_interrupts) return -1;
+    rxvm_signal_pending_or(ctx->vm.active.pending_interrupts, rxsignal_mask(RXSIGNAL_POSIX_INT));
+    return 0;
 }
 
 int rxvml_address_create_environment(
@@ -2374,6 +2794,7 @@ int rxvml_address_set_environment(
     if (rxvml_call_int_procedure_descriptor(
             ctx,
             "rxsig1|_rxsysb._set_address_environment|.int|env_name=.string",
+            NULL,
             1,
             args,
             &rc_value) != 0) {
@@ -2422,11 +2843,22 @@ unsigned int rxvml_get_debug_mode(rxvml_context* ctx) {
     return ctx->vm.debug_mode;
 }
 
-void rxvml_set_say_exit(rxvml_say_exit_func say_exit) {
-    rxvm_setsayexit((say_exit_func)say_exit);
+void rxvml_set_say_exit_bytes(rxvml_say_exit_bytes_func say_exit) {
+    rxvm_setsayexit_bytes((say_exit_bytes_func)say_exit);
 }
 
-void rxvml_set_context_say_exit(rxvml_context* ctx,
-                                rxvml_say_exit_func say_exit) {
-    if (ctx) ctx->vm.active.say_exit = (say_exit_func)say_exit;
+void rxvml_set_context_say_exit_bytes(rxvml_context* ctx,
+                                      rxvml_say_exit_bytes_func say_exit) {
+    if (ctx) {
+        ctx->vm.active.say_exit_bytes = say_exit;
+    }
+}
+
+int rxvml_set_context_output_writer(rxvml_context* ctx,
+                                    rxvml_output_writer writer,
+                                    void* userdata) {
+    if (!ctx) return -1;
+    ctx->vm.active.output_writer = writer;
+    ctx->vm.active.output_userdata = writer ? userdata : NULL;
+    return 0;
 }
