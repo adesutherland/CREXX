@@ -190,8 +190,6 @@ probe_host_contract: procedure = .int
     end
   end
 
-  threaded = 'ON'
-  if rxfs..windows() = 1 & strip(getenv('MSYSTEM')) == '' then threaded = 'OFF'
   jit_word = 'OFF'
   if jit_on = 1 then jit_word = 'ON'
 
@@ -209,7 +207,6 @@ probe_host_contract: procedure = .int
   cmake_src = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
               'project(crexx_host_probe C)' || nl || ,
               'set(CREXX_VERSION_CORE [[' || version_core || ']])' || nl || ,
-              'set(CREXX_THREADED_VM_SUPPORTED ' || threaded || ')' || nl || ,
               'set(CREXX_MESSAGE_CATALOGS [[' || cat_list || ']])' || nl || ,
               'set(CMAKE_SOURCE_DIR [[' || root_slash || ']])' || nl || ,
               'include([[' || root_slash || '/cmake/CrexxRxasCatalog.cmake]])' || nl || ,

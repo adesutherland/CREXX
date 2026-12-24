@@ -292,10 +292,6 @@ set(CREXX_RXPA_PLUGIN_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # measured direct-threaded default.  This is defined before subdirectories so
 # every compiler, linker and runtime test can execute the stable rxvm product
 # path without knowing which concrete engine supplied it.
-set(CREXX_THREADED_VM_SUPPORTED OFF)
-if(CMAKE_C_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
-    set(CREXX_THREADED_VM_SUPPORTED ON)
-endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     set(CREXX_DEFAULT_VM_TARGET rxtvm)
 else()

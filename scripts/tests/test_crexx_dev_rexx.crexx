@@ -1,5 +1,5 @@
 /*
- * Pure Level B Rexx regression suite for M6.3 `crexx_dev.crexx`.
+ * Pure Level B Rexx regression suite for `crexx_dev.crexx`.
  *
  * Verifies:
  *   1. Zero-touch `--plan` previews across `fetch-tools`, `docs`, `app-fast`,
@@ -8,7 +8,7 @@
  *      host cache staging, MinGW `.dll` preservation, and SHA-256 tamper rejection.
  *   3. Offline refusal when host cache is missing (no surprise compiler rebuild)
  *      and offline reuse when verified host cache is present.
- *      and compiler/Stage-0 command violation detection.
+ *   4. MSVC bootstraps include only the switch VM, even under Git Bash.
  *   5. Managed directory `clean` guardrails.
  */
 options levelb
@@ -80,8 +80,6 @@ build_synthetic_bootstrap: procedure = .int
     else cat_list = cat_list || ';' || fm
   end
 
-  threaded = 'ON'
-  if rxfs..windows() = 1 & strip(getenv('MSYSTEM')) == '' then threaded = 'OFF'
   probe_src = qa_common..join_path(work_dir, 'probe-src')
   probe_bin = qa_common..join_path(work_dir, 'probe-bin')
   root_slash = qa_common..to_slash(rxfs..abspath(repo_root))
@@ -89,7 +87,6 @@ build_synthetic_bootstrap: procedure = .int
   csrc = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
          'project(p C)' || nl || ,
          'set(CREXX_VERSION_CORE [[' || ver_core || ']])' || nl || ,
-         'set(CREXX_THREADED_VM_SUPPORTED ' || threaded || ')' || nl || ,
          'set(CREXX_MESSAGE_CATALOGS [[' || cat_list || ']])' || nl || ,
          'set(CMAKE_SOURCE_DIR [[' || root_slash || ']])' || nl || ,
          'include([[' || root_slash || '/cmake/CrexxRxasCatalog.cmake]])' || nl || ,
@@ -107,6 +104,20 @@ build_synthetic_bootstrap: procedure = .int
 
   h_raw = qa_common..read_text_file(qa_common..join_path(probe_bin, 'header.txt'))
   f_raw = qa_common..read_text_file(qa_common..join_path(probe_bin, 'files.txt'))
+  /* Check the product contract independently. The synthetic kit and the
+   * installer probe used to make the same incorrect shell-based guess. */
+  if pos('HOST_ABI=PE-MSVC-', h_raw) > 0 then do
+    if pos('bin/rxbvm.exe', f_raw) = 0 | pos('bin/rxtvm.exe', f_raw) > 0 then do
+      call qa_common..write_stderr 'MSVC requires rxbvm.exe and cannot supply rxtvm.exe'
+      return 1
+    end
+  end
+  if pos('HOST_ABI=PE-GNU-', h_raw) > 0 then do
+    if pos('bin/rxbvm.exe', f_raw) = 0 | pos('bin/rxtvm.exe', f_raw) = 0 then do
+      call qa_common..write_stderr 'MinGW GCC requires both rxbvm.exe and rxtvm.exe'
+      return 1
+    end
+  end
 
   hdrs = .string[]; files = .string[]
   cur = 1; hlen = length(h_raw); semi = 0; part = ''

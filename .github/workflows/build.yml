@@ -1832,9 +1832,14 @@ jobs:
             if ! command -v ninja.exe >/dev/null; then
               cp "$ninja_exe" "$boot_posix/ninja.exe"
             fi
+            # Use the linker shipped with cl, ahead of Git's /usr/bin/link.
+            msvc_cl=$(command -v cl.exe) || { echo "Missing Windows tool: cl.exe" >&2; exit 1; }
+            msvc_bin=$(dirname "$msvc_cl")
+            test -x "$msvc_bin/link.exe"
+            export PATH="$msvc_bin:$PATH"
             # Check the active tools after filtering. Unused MinGW tools
             # and duplicate shims may have been in an excluded directory.
-            for tool in cl.exe link.exe cmake.exe ctest.exe ninja.exe git.exe sccache.exe cygpath.exe cmd.exe; do
+            for tool in link.exe cmake.exe ctest.exe ninja.exe git.exe sccache.exe cygpath.exe cmd.exe; do
               command -v "$tool" || { echo "Missing Windows tool: $tool" >&2; exit 1; }
             done
           fi
@@ -1848,9 +1853,6 @@ jobs:
           app_dir="$RUNNER_TEMP/laptop-app"
           lib_dir="$RUNNER_TEMP/laptop-lib"
           if [ "$RUNNER_OS" = Windows ]; then
-            # Git Bash sets MSYSTEM even though this kit was built by MSVC
-            # and contains only the switch VM.
-            unset MSYSTEM
             dev_bin="$dev_bin.exe"
             cache_dir=$(cygpath -am "$cache_dir")
             docs_dir=$(cygpath -am "$docs_dir")

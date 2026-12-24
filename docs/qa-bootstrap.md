@@ -32,7 +32,13 @@ If you are writing your own standalone Rexx program, [install the prebuilt core]
 
 When you are contributing inside a `develop` checkout and only changing book examples, repository examples, or standard libraries, you do not need to compile the C/C++ virtual machine and bootstrap compilers from scratch either. Instead, import a verified set of compilers and VMs built for your machine (**host tools**) once into `cmake-build-host-cache/`, then rebuild only the target you touched offline.
 
-The developer preset helper ([`scripts/crexx_dev.crexx`](../scripts/crexx_dev.crexx), launched via `bash scripts/crexx-qa.sh scripts/crexx_dev.crexx ...` or `scripts\crexx-qa.cmd scripts/crexx_dev.crexx ...` on Windows), the shared CTest fixture and repository hygiene checks (`sanitizer_fixture_integrity`, `qa_fixtures_rexx`, `repository_source_hygiene`, `repository_cleanup_contracts`), and hosted GitHub Actions workflows run in pure Rexx without Node.js or Python. On a fresh machine with no pre-existing cREXX installation, `scripts/crexx-qa.sh` automatically compiles the ISO C99 Stage-0 bootstrap launcher ([`tools/bootstrap/crexx_dev_boot.c`](../tools/bootstrap/crexx_dev_boot.c)), builds `rxbvm`, `rxc-boot`, `rxas-boot`, `library.rxbin`, `rxfs`, and `rx_hash`, and hands control to Rexx.
+Run the [developer preset helper](../scripts/crexx_dev.crexx) with
+`bash scripts/crexx-qa.sh scripts/crexx_dev.crexx ...` or use the compiled
+`crexx-dev.exe` on Windows. The helper, shared CTest fixture and repository
+hygiene checks run in pure Rexx without Node.js or Python. On a fresh machine
+the shell wrapper compiles the [ISO C99 launcher](../tools/bootstrap/crexx_dev_boot.c),
+builds `rxbvm`, `rxc-boot`, `rxas-boot`, `library.rxbin`, `rxfs` and `rx_hash`,
+and hands control to Rexx.
 
 During the remaining [Rexx migration](../AGENTS.md#scripting-language) of component test harnesses, keep Node.js available when running component CTest suites that still invoke `.cjs` checks (`CREXX_NODE`); if one of those component tests reports `CREXX_NODE-NOTFOUND`, install Node.js and reconfigure that build directory. The shared `sanitizer_fixture_integrity` check runs in Rexx before ordinary tests, including documentation checks; keep that check enabled. A successful configure or a list of test names does not establish that the tests ran.
 
@@ -46,11 +52,13 @@ Run all commands from the repository root with Git, CMake 3.24 or newer, Ninja, 
 | **Intel Mac** | Native `x86_64` terminal and Xcode Command Line Tools | `macos-x86_64` |
 | **Linux x64** | GCC/G++ (or Clang), `pkg-config`, and OpenSSL development headers (`libssl-dev` on Debian/Ubuntu) | `linux-x86_64` |
 | **Windows x64 (MSVC)** | Visual Studio x64 Developer PowerShell or Command Prompt (`cl.exe` and Windows SDK on `PATH`) | `windows-msvc` |
-| **Windows x64 (MinGW)** | MSYS2 MinGW x64 shell with matching MinGW GCC, CMake, and Ninja (`crexx_dev.crexx` detects `MSYSTEM`) | `windows-mingw` |
+| **Windows x64 (MinGW)** | MSYS2 MinGW x64 shell with matching MinGW GCC, CMake, and Ninja | `windows-mingw` |
 
 For MSVC, compile the launcher in a Visual Studio developer command prompt.
-The hosted laptop check then runs the presets in Git Bash with `MSYSTEM`
-unset so the host inventory expects the MSVC switch VM. A portable launcher
+The hosted laptop check runs the presets in Git Bash with the MSVC linker
+first on `PATH`. The build and host inventory both use the C compiler
+identified by CMake. MSVC supplies `rxbvm.exe`. MinGW GCC also supplies
+`rxtvm.exe`. A portable launcher
 needs only the native VM and its filesystem and hash providers on the DLL
 search path.
 
