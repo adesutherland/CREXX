@@ -1,16 +1,7 @@
-name: Check GEN-01 changes
+name: GEN-01 research (manual)
 
 on:
-  pull_request:
-    paths:
-      - .github/workflows/qa-generation*.yml
-      - scripts/qa-generations.sh
-      - scripts/qa_generation*.crexx
-      - scripts/tests/test_qa_wave2b_rexx.crexx
-      - research/level-l/compilers/CMakeLists.txt
-      - research/level-l/compilers/tests/levelb/generation*.crexx
-      - research/level-l/compilers/tests/levelb/nested.crexx
-      - research/level-l/compilers/tests/levelb/sdk.crexx
+  workflow_dispatch:
 
 permissions:
   contents: read

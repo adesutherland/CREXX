@@ -61,8 +61,8 @@ and terminate before generation comparison.
 
 ## Reusable generations for QA
 
-The **Check GEN-01 changes** pull request workflow runs the source build
-on Linux when the generation inputs change. The workflow invokes
+Start **GEN-01 research (manual)** in Actions to run the Linux source
+build on a selected revision. The workflow invokes
 `scripts/qa-generations.sh`, which runs the Level B generation packager.
 Ordinary production, installation and QA do not require the research tree.
 

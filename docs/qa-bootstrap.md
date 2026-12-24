@@ -22,9 +22,9 @@ consumer on both concrete VMs.
 MSVC has only `rxbvm`. Its qualification ends after the G1 smoke consumer.
 It cannot establish the two-VM fixed point. A successful replay establishes
 compatibility only. See the [GEN-01 driver contract](../research/level-l/compilers/tests/levelb/generation.md)
-for the individual checks. Pull requests touching the driver or its QA
-controls receive a [read-only Linux check](../.github/workflows/qa-generation-inputs.yml)
-when the research tree exists.
+for the individual checks. Run the [Linux research check](../.github/workflows/qa-generation-inputs.yml)
+manually on a revision with the research tree. Pushes and pull requests
+leave this check out of production qualification.
 
 ## Developer builds
 
