@@ -130,11 +130,20 @@ test_publication_and_recovery: procedure = .int
   pr_nms[3] = 'CREXX-dev-snapshot-macos-x86_64.pkg'; pr_dgs[3] = 'sha256:' || copies('5', 64)
   pr_nms[4] = 'CREXX-dev-snapshot-language-reference.pdf'; pr_dgs[4] = 'sha256:' || copies('6', 64)
   pr_nms[5] = sdk_hist; pr_dgs[5] = 'sha256:' || copies('7', 64)
-  ret_md = publish_snapshot..format_retained_assets_md(sha_a, pr_nms, pr_dgs, part_files, 0)
-  if pos('CREXX-dev-snapshot-macos-x86_64.zip', ret_md) = 0 | ,
+  pr_nms[6] = 'CREXX-dev-snapshot-windows-x64-signed.zip'; pr_dgs[6] = ''
+  pr_nms[7] = 'CREXX-dev-snapshot-windows-x64-signed-sign-tok123.tmp.zip'; pr_dgs[7] = 'sha256:' || copies('8', 64)
+  pr_states = .string[]
+  asset_no = .int
+  do asset_no = 1 to pr_nms[0]
+    pr_states[asset_no] = 'uploaded'
+  end
+  pr_states[6] = 'starter'
+  ret_md = publish_snapshot..format_retained_assets_md(sha_a, pr_nms, pr_dgs, pr_states, part_files, 0)
+  if pos(copies('4', 64) || '  CREXX-dev-snapshot-macos-x86_64.zip', ret_md) = 0 | ,
      pos('CREXX-dev-snapshot-macos-x86_64.pkg', ret_md) = 0 | ,
      pos('CREXX-dev-snapshot-language-reference.pdf', ret_md) = 0 | ,
      pos('CREXX-dev-snapshot-linux-x64.zip', ret_md) > 0 | ,
+     pos(pr_nms[6], ret_md) > 0 | pos(pr_nms[7], ret_md) > 0 | ,
      pos(sdk_hist, ret_md) > 0 then do
     return fail_msg('format_retained_assets_md mismatch: ' || ret_md)
   end

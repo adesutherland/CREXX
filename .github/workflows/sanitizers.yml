@@ -143,14 +143,19 @@ jobs:
           submodules: recursive
           ref: ${{ needs.assurance-gate.outputs.target_sha }}
 
-      - uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: asan-${{ matrix.platform }}
       - name: Use the native compiler cache
         shell: bash
         run: |
-          echo CMAKE_C_COMPILER_LAUNCHER=ccache >> "$GITHUB_ENV"
-          echo CMAKE_CXX_COMPILER_LAUNCHER=ccache >> "$GITHUB_ENV"
+          # The preparation plan hashes untracked source files before and
+          # after compilation. Keep mutable cache entries outside that tree.
+          {
+            echo "CCACHE_DIR=${{ runner.temp }}/ccache"
+            echo CMAKE_C_COMPILER_LAUNCHER=ccache
+            echo CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          } >> "$GITHUB_ENV"
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: asan-${{ matrix.platform }}
 
       - name: Install the production LLVM for Linux daily qualification
         if: matrix.platform == 'linux' && matrix.profile != 'full'

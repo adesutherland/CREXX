@@ -1,7 +1,7 @@
 /*
  * Pure Level B Rexx implementation of serialized dev-snapshot release
  * publication, CodeQL push verification, and journaled two-phase crash
- * recovery (`scripts/publish-snapshot.cjs`).
+ * recovery.
  *
  * Preserves historical commit-named `CREXX-sdk-<sha>-*.zip` assets, concurrent
  * signing uploads (`-sign-<token>.tmp.*`), and unrecognized attachments, while
@@ -970,7 +970,7 @@ build_journal_json: procedure = .string
 
 format_retained_assets_md: procedure = .string
   arg pr_commit = .string, expose all_pr_names = .string[], expose all_pr_digests = .string[], ,
-      expose updated_files = .string[], docs_unavailable = .int
+      expose all_pr_states = .string[], expose updated_files = .string[], docs_unavailable = .int
   lines = .string[]
   i = .int
   nm = ''
@@ -978,6 +978,10 @@ format_retained_assets_md: procedure = .string
   do i = 1 to all_pr_names[0]
     nm = all_pr_names[i]
     if left(nm, 19) \== 'CREXX-dev-snapshot-' & left(nm, 24) \== 'llama.rexx-dev-snapshot-' then iterate
+    /* GitHub lists incomplete uploads alongside published assets. Signing
+     * also stages completed files under temporary names before promotion.
+     * Keep both visible to recovery, but out of the public checksums. */
+    if all_pr_states[i] \== 'uploaded' | pos('.tmp.', nm) > 0 then iterate
     if qa_common..array_contains(updated_files, nm) = 1 then iterate
     if is_superseded_for_update(nm, updated_files, docs_unavailable) = 1 then iterate
     dg = all_pr_digests[i]
@@ -1001,7 +1005,7 @@ publish_tx_body: procedure = .int
       meta_name = .string, meta_body_in = .string, dir_abs = .string, work_dir = .string, prefix = .string, ,
       expose files = .string[], docs_unavailable = .int, pr_commit = .string, pr_mname = .string, pr_mbody = .string, pr_mpre = .int, pr_mdraft = .int, ,
       expose all_pr_ids = .string[], expose all_pr_names = .string[], expose all_pr_sizes = .string[], expose all_pr_digests = .string[], ,
-      expose err_msg = .string
+      expose all_pr_states = .string[], expose err_msg = .string
   err_msg = ''
   head_sha = ''
   if read_develop_head(gh_bin, repo, head_sha, err_msg) <> 0 then return 1
@@ -1021,7 +1025,7 @@ publish_tx_body: procedure = .int
       call arrayappend pr_digests, all_pr_digests[i]
     end
   end
-  meta_body = meta_body_in || format_retained_assets_md(pr_commit, all_pr_names, all_pr_digests, files, docs_unavailable)
+  meta_body = meta_body_in || format_retained_assets_md(pr_commit, all_pr_names, all_pr_digests, all_pr_states, files, docs_unavailable)
 
   nx_ids = .string[]; nx_names = .string[]; nx_sizes = .string[]; nx_digests = .string[]; nx_stages = .string[]
   staged_paths = .string[]
@@ -1165,7 +1169,7 @@ publish_snapshot_dir: procedure = .int
 
   docs_unavail = (lower(strip(getenv('CREXX_SNAPSHOT_DOCS_UNAVAILABLE'))) == 'true' | strip(getenv('CREXX_SNAPSHOT_DOCS_UNAVAILABLE')) == '1')
   tx_rc = publish_tx_body(gh_bin, repo, rel_id, revision, meta_name, meta_body, dir_abs, work_dir, prefix, ,
-    files, docs_unavail, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, err_msg)
+    files, docs_unavail, pr_commit, pr_mname, pr_mbody, pr_mpre, pr_mdraft, pr_ids, pr_names, pr_sizes, pr_digests, pr_states, err_msg)
   rec_err = ''
   ignored_rm = 0
   if tx_rc <> 0 then do

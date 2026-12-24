@@ -47,7 +47,9 @@ otherwise successful run from updating the rolling snapshot.
    platform installers. Linux also checks 32-bit RXBIN interchange.
 4. A develop push replaces the rebuilt assets on `dev-snapshot`. Verify
    CodeQL, the commit and the SHA-256 records for replacements and retained
-   assets. Version tags require the complete release inventory. VM-only
+   assets. Retained checksums cover completed uploads under their final
+   names. Leave pending and temporary signing uploads with the signer.
+   Version tags require the complete release inventory. VM-only
    sanitizer jobs use the sealed images from the same push.
 
 ## What runs and when
@@ -192,6 +194,11 @@ cmake --build "$host" --parallel 30 --target stage-product stage-optional qa-smo
 ```
 
 ### Consumers and proof
+
+Set `CCACHE_DIR` or `SCCACHE_DIR` under the runner's temporary directory
+before restoring the compiler cache. Keep that location through compilation
+and cache save. The sanitizer preparation check includes untracked sources
+and the laptop checks require a clean checkout.
 
 Use a separate fresh directory to build only `rxc-b rxlink crexx` at the
 same parallelism. Inspect executed commands for unexpected compiler,

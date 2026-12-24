@@ -48,6 +48,12 @@ Run all commands from the repository root with Git, CMake 3.24 or newer, Ninja, 
 | **Windows x64 (MSVC)** | Visual Studio x64 Developer PowerShell or Command Prompt (`cl.exe` and Windows SDK on `PATH`) | `windows-msvc` |
 | **Windows x64 (MinGW)** | MSYS2 MinGW x64 shell with matching MinGW GCC, CMake, and Ninja (`crexx_dev.crexx` detects `MSYSTEM`) | `windows-mingw` |
 
+For MSVC, compile the launcher in a Visual Studio developer command prompt.
+The hosted laptop check then runs the presets in Git Bash with `MSYSTEM`
+unset so the host inventory expects the MSVC switch VM. A portable launcher
+needs only the native VM and its filesystem and hash providers on the DLL
+search path.
+
 Preview the available CMake presets and your detected host profile before importing tools:
 
 ```sh

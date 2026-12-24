@@ -67,8 +67,11 @@ if [[ ! -x "$boot_bin" || "$boot_src" -nt "$boot_bin" ]]; then
             out_win=$(cygpath -aw "$tmp_bin")
             obj_win=$(cygpath -aw "$obj_win")
         fi
-        cl.exe /nologo /O2 "$src_win" "/Fe:$out_win" "/Fo:$obj_win" >&2
-        rm -f "$bin_dir/crexx_dev_boot.$$.obj" 2>/dev/null || true
+        # Paths are already native. Git Bash must leave MSVC's /flags alone.
+        MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 cl.exe /nologo /O2 "$src_win" "/Fe:$out_win" "/Fo:$obj_win" >&2
+        if [[ -f "$bin_dir/crexx_dev_boot.$$.obj" ]]; then
+            rm "$bin_dir/crexx_dev_boot.$$.obj"
+        fi
     else
         echo "crexx-qa: error: no C99 compiler (cc, gcc, clang, or cl.exe) found on PATH" >&2
         exit 2

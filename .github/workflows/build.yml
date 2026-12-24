@@ -177,6 +177,14 @@ jobs:
         with:
           path: ${{ runner.temp }}/portable
           key: crexx-portable-v3-${{ needs.version.outputs.portable_key }}
+      # The action, compiler and post-job save must share one directory
+      # outside the source and laptop inventories.
+      - &compiler_cache
+        name: Place compiler caches in runner temp
+        shell: bash
+        run: |
+          echo "CCACHE_DIR=${{ runner.temp }}/ccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_DIR=${{ runner.temp }}/sccache" >> "$GITHUB_ENV"
       - uses: hendrikmuhs/ccache-action@v1.2
         if: steps.bundle.outputs.cache-hit != 'true'
         with:
@@ -278,6 +286,7 @@ jobs:
         with:
           name: portable-bundle
           path: ${{ runner.temp }}/portable
+      - *compiler_cache
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
@@ -1662,6 +1671,7 @@ jobs:
           submodules: recursive
           ref: ${{ needs.version.outputs.commit }}
 
+      - *compiler_cache
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: linux-debug-parity
@@ -1729,6 +1739,7 @@ jobs:
         with:
           name: portable-bundle
           path: ${{ runner.temp }}/portable
+      - *compiler_cache
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
@@ -1752,27 +1763,23 @@ jobs:
             -DENABLE_PARSER_MODE=OFF -DENABLE_LLAMA=OFF
           cmake --build "$RUNNER_TEMP/build" --parallel 4 --target stage-product crexx_dev_rexx_test_bin
           ctest --test-dir "$RUNNER_TEMP/build" --no-tests=error --output-on-failure -R '^crexx_dev_rexx$'
+      - name: Compile Stage-0 bootstrap launcher with MSVC
+        if: matrix.toolchain == 'msvc'
+        shell: cmd
+        run: |
+          mkdir "%RUNNER_TEMP%\crexx-dev-bin"
+          if errorlevel 1 exit /b 1
+          cl.exe /nologo /O2 /W4 tools\bootstrap\crexx_dev_boot.c /Fe:"%RUNNER_TEMP%\crexx-dev-bin\crexx-dev.exe" /Fo:"%RUNNER_TEMP%\crexx-dev-bin\crexx_dev_boot.obj"
+          if errorlevel 1 exit /b 1
       - name: Compile C99 Stage-0 bootstrap launcher
+        if: matrix.toolchain != 'msvc'
         shell: bash
         run: |
           set -euo pipefail
           boot_dir="$RUNNER_TEMP/crexx-dev-bin"
           mkdir -p "$boot_dir"
-          if [ "${{ matrix.toolchain }}" = "msvc" ]; then
-            cl.exe /nologo /O2 /W4 tools/bootstrap/crexx_dev_boot.c \
-              /Fe:"$(cygpath -aw "$boot_dir/crexx-dev.exe")" \
-              /Fo:"$(cygpath -aw "$boot_dir/crexx_dev_boot.obj")"
-          elif [ "${{ matrix.toolchain }}" = "mingw" ]; then
-            msys_bin="$(cygpath -u "$RUNNER_TEMP")/msys64/mingw64/bin"
-            if [ -x "$msys_bin/gcc.exe" ]; then
-              export PATH="$msys_bin:$PATH"
-            fi
-            gcc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
-              -o "$(cygpath -am "$boot_dir/crexx-dev.exe")"
-          else
-            cc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
-              -o "$boot_dir/crexx-dev"
-          fi
+          cc -std=c99 -O2 -Wall -Wextra -pedantic tools/bootstrap/crexx_dev_boot.c \
+            -o "$boot_dir/crexx-dev"
       - name: Exercise pure-Rexx laptop presets without Node or legacy scripting runtimes
         shell: bash
         env:
@@ -1827,14 +1834,16 @@ jobs:
           if command -v "${py_stem}" >/dev/null 2>&1; then exit 1; fi
           if command -v "${py_stem}3" >/dev/null 2>&1; then exit 1; fi
 
-          dev_bin="$RUNNER_TEMP/crexx-dev-bin/crexx-dev"
-          if [ "$RUNNER_OS" = Windows ]; then dev_bin="$dev_bin.exe"; fi
-
+          dev_bin="$boot_posix/crexx-dev"
           cache_dir="$RUNNER_TEMP/laptop-host-cache"
           docs_dir="$RUNNER_TEMP/laptop-docs"
           app_dir="$RUNNER_TEMP/laptop-app"
           lib_dir="$RUNNER_TEMP/laptop-lib"
           if [ "$RUNNER_OS" = Windows ]; then
+            # Git Bash sets MSYSTEM even though this kit was built by MSVC
+            # and contains only the switch VM.
+            unset MSYSTEM
+            dev_bin="$dev_bin.exe"
             cache_dir=$(cygpath -am "$cache_dir")
             docs_dir=$(cygpath -am "$docs_dir")
             app_dir=$(cygpath -am "$app_dir")
@@ -1866,7 +1875,11 @@ jobs:
           echo "$lib_warm"
           echo "$lib_warm" | grep -F 'ninja: no work to do.'
 
-          test -z "$(git status --porcelain)"
+          changes=$(git status --porcelain)
+          if [ -n "$changes" ]; then
+            printf 'Laptop presets left changes in the checkout\n%s\n' "$changes" >&2
+            exit 1
+          fi
 
   comprehensive:
     name: Comprehensive ${{ matrix.name }}

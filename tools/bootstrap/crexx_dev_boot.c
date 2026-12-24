@@ -683,7 +683,9 @@ static void prepend_win_dll_dirs(const stage0_kit_t *kit) {
     size_t cap;
     char *combined;
     parent_dir_of(kit->rxbvm, d1, sizeof(d1));
-    parent_dir_of(kit->rxc_boot, d2, sizeof(d2));
+    /* Portable mode only supplies the VM and providers. The compiler,
+     * when present, already shares the VM's bin directory. */
+    parent_dir_of(kit->rxhash_plugin, d2, sizeof(d2));
     parent_dir_of(kit->rxfs_plugin, d3, sizeof(d3));
     cap = strlen(d1) + strlen(d2) + strlen(d3) + (old_path ? strlen(old_path) : 0u) + 16u;
     combined = (char *)malloc(cap);
