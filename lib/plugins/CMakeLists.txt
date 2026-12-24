@@ -57,7 +57,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 #
-# These are the plugins that are additionally built for macOS
+# Keep Darwin-only provider paths in scripts/ci_matrix.crexx in sync
+# with this list so both Mac snapshot architectures receive updates.
 #
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     add_subdirectory(appleevents)

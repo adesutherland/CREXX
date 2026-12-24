@@ -105,6 +105,32 @@ main: procedure = .int
     return fail_cleanup(tmp_phys, work, 'ci_matrix macos-packaging risk selection mismatch: ' || p_json)
   end
 
+  /* A Darwin-only provider can change without an installer edit. Registration
+   * and removal in the shared plugin list must refresh both Mac downloads. */
+  plugin_paths = .string[]
+  plugin_paths[1] = 'lib/plugins/appleevents/engine.m'
+  plugin_paths[2] = './lib/plugins/appleevents/rexx/rxappleevents_address.crexx'
+  plugin_paths[3] = 'lib/plugins/CMakeLists.txt'
+  other_plugin = 'lib/plugins/appleevents_extra/provider.c'
+  plugin_doc = 'lib/plugins/appleevents/README.md'
+  plugin_paths[4] = other_plugin
+  plugin_paths[5] = plugin_doc
+  plugin_files = .string[]
+  do pi = 1 to plugin_paths[0]
+    plugin_files[1] = plugin_paths[pi]
+    expect_docs = (plugin_files[1] == plugin_doc)
+    expect_native = (expect_docs = 0)
+    expect_intel = (expect_native = 1 & plugin_files[1] \== other_plugin)
+    call ci_matrix..plan_risk_selection repo_phys, plugin_files, 'base', 'pull_request', 'refs/pull/1/merge', 1, 0, ,
+      sel_mode, pol_rsn, sel_cores, sk_cores, cats, r_docs, r_opt, r_llama, r_vmasan, r_ownasan, qa_tgt, p_json, p_md
+    if sel_mode \== 'risk-selected' | r_llama <> 0 | r_opt <> 0 | r_docs <> expect_docs | ,
+       qa_common..array_contains(sel_cores, 'macos-arm64') <> 1 | ,
+       qa_common..array_contains(sel_cores, 'macos-x86_64') <> expect_intel | ,
+       qa_common..array_contains(sel_cores, 'windows-mingw') <> expect_native | r_ownasan <> expect_native then do
+      return fail_cleanup(tmp_phys, work, 'ci_matrix plugin selection mismatch: ' || plugin_files[1] || ' ' || p_json)
+    end
+  end
+
   /* Hard-invalidator ABI edit on develop push selects all 5 hosts + llama + docs + optimizer-parity */
   hard_files = .string[]; hard_files[1] = 'binutils/include/rxbin.h'
   call ci_matrix..plan_risk_selection repo_phys, hard_files, 'base', 'push', 'refs/heads/develop', 1, 0, ,

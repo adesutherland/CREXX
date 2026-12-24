@@ -123,6 +123,9 @@ classify_risk_file: procedure = .string
      left(norm, 11) == 'rexxscript/' | left(norm, 27) == 'langtools/compilers/levelc/' | ,
      left(norm, 26) == 'tools/build-system/levelg/' then return 'libraries'
   if left(norm, 12) == 'interpreter/' then return 'vm-only'
+  /* A provider may be added or removed in the registry alone. Both Mac
+   * archives must follow changes to it and to Darwin-only providers. */
+  if norm == 'lib/plugins/CMakeLists.txt' | pos('lib/plugins/appleevents/', norm) = 1 then return 'macos-plugins'
   if left(norm, 12) == 'lib/plugins/' | left(norm, 11) == 'lib/veclib/' | ,
      left(norm, 5) == 'rxpa/' | left(norm, 8) == 'cpacker/' then return 'native-plugins'
   if (left(norm, 9) == 'compiler/' & left(norm, 15) \== 'compiler/exits/') | ,
@@ -276,7 +279,7 @@ plan_risk_selection: procedure
   has_vm = qa_common..array_contains(categories, 'vm-only')
   has_hard = qa_common..array_contains(categories, 'hard-invalidator')
   has_docs = qa_common..array_contains(categories, 'docs-only')
-  has_nat = qa_common..array_contains(categories, 'native-plugins')
+  has_nat = qa_common..array_contains(categories, 'native-plugins') | qa_common..array_contains(categories, 'macos-plugins')
   has_comp_c = qa_common..array_contains(categories, 'compiler-c')
   core_set = .string[]
   has_ex_win = 0
@@ -358,9 +361,10 @@ plan_risk_selection: procedure
         run_owner_asan = 1
         qa_target = 'qa-smoke'
       end
-      else if cat == 'native-plugins' then do
+      else if cat == 'native-plugins' | cat == 'macos-plugins' then do
         call add_unique_str 'linux-x64', core_set
         call add_unique_str 'macos-arm64', core_set
+        if cat == 'macos-plugins' then call add_unique_str 'macos-x86_64', core_set
         call add_unique_str 'windows-x64', core_set
         call add_unique_str 'windows-mingw', core_set
         run_owner_asan = 1

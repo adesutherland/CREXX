@@ -38,6 +38,11 @@ otherwise successful run from updating the rolling snapshot.
 1. On develop and pull requests [the selector](../scripts/ci_matrix.crexx)
    keeps Linux x64, Apple ARM64 and Windows MSVC. It adds Intel Mac,
    MinGW, llama, documents and optimizer parity for affected paths.
+   Changes to `lib/plugins/CMakeLists.txt` or the Darwin-only Apple Events
+   provider refresh both Mac builds and keep the native plugin checks.
+   Documentation alone follows the book selection rule. When registering
+   another Darwin-only provider, add its directory to the selector and
+   exercise it in `qa_wave2a_rexx`.
    VERSION, catalogue and ABI changes require the full selection, as do
    master, version tags, `all`, `cuda` and the legacy full override.
 2. The macos-15 job [builds one portable bundle](#reusing-build-inputs).
