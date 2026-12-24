@@ -229,7 +229,9 @@ jobs:
       inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['linux-x64'] != null
-    name: ${{ matrix.name }}
+    # The master branch requires the original three platform check names.
+    # Use the jobs that actually build and test each platform on its PRs.
+    name: ${{ github.base_ref == 'master' && 'Build for Ubuntu' || matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['linux-x64'] }}
@@ -967,7 +969,7 @@ jobs:
       inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['macos-arm64'] != null
-    name: ${{ matrix.name }}
+    name: ${{ github.base_ref == 'master' && 'Build for MacOS' || matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['macos-arm64'] }}
@@ -1000,7 +1002,7 @@ jobs:
       inputs.lane != 'qa-laptop' && needs.portable-build.result == 'success' &&
       (github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.event.ref, 'v'))) &&
       fromJSON(needs.version.outputs.core_jobs || '{}')['windows-x64'] != null
-    name: ${{ matrix.name }}
+    name: ${{ github.base_ref == 'master' && 'Build for Windows' || matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix: ${{ fromJSON(needs.version.outputs.core_jobs)['windows-x64'] }}

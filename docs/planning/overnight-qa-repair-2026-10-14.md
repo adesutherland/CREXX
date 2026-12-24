@@ -6,8 +6,10 @@ Adrian has retired M0–M5 and the associated package exchange, retention,
 action replay and partial donor design. This section supersedes conflicting
 QA-10 through QA-19 and M6 requirements. The Build Steward owns the change
 on develop. Keep the last healthy snapshot until its replacement qualifies.
-Leave master, branch rules, compiler behaviour, formats and platform scope
-unchanged. No registry cleanup or release promotion is authorised.
+On 24 December Adrian accepted the observed performance and authorised
+bringing master up to develop through the normal review process. Preserve
+branch rules, compiler behaviour, formats and platform scope. Registry
+cleanup and numbered releases remain separate decisions.
 
 | Criterion | Pass condition and check |
 | --- | --- |
@@ -18,6 +20,8 @@ unchanged. No registry cleanup or release promotion is authorised.
 | P5 | Stage 3 daily and VM-only jobs consume sealed fixtures directly with fresh instrumented native owners and compiler caching on Linux x64 with leaks and Apple ARM64 ASan. Reject incompatible input and audit zero ordinary producers. Neither route waits for MinGW or registry packages. |
 | P6 | Preserve offline standalone Release builds without research, laptop presets and script tests without Python or Node. Remove obsolete callers, Ninja parsing and synthetic build state. Test cold and repeat builds, failure propagation and cleanup. Update QA, bootstrap, ownership and steward guidance together. |
 | P7 | Before pushing, pass P2–P4 local Mac checks, offline source build, restricted PATH script, tool and laptop suites, actionlint for all workflows and bash syntax for changed launchers. Recheck develop, upstream and staged scope. Keep the peer compiler plan untouched. Adrian authorised corrective pushes on 24 December to repair hosted failures. Recheck affected inputs before each push. Verify Build CREXX, CodeQL, snapshot readback, three-host qa-laptop, two-host vm-only and a second cache hit on the final SHA. Report timings, links and scratch cleanup in conversation. |
+| P8 | A change to the plugin registry or the Apple Events provider selects both Mac architectures while retaining the native plugin checks. Verify unrelated paths, the real release matrix and the Apple Events files in both published ZIPs. |
+| P9 | Reconcile master scheduling changes on develop. Require the protected pull request, platform checks and independent approval. Compare the promoted tree to the qualified develop tree and check the full master run. |
 
 1. **P-01 (P1, P6) — done.** Audit callers, select work and isolate
    the offline source path before removing the old automation.
@@ -25,9 +29,9 @@ unchanged. No registry cleanup or release promotion is authorised.
    wire file producers and exercise clean and targeted consumers.
 3. **P-03 (P1–P6) — done.** Connect native, delivery, laptop and sanitizer
    jobs, retire replaced tools, and update maintained checks and guides.
-4. **P-04 (P7) — local checks passed, hosted qualification open.** Verify
-   the pushed revision, both cache paths, platform checks and snapshot
-   readback before closing delivery.
+4. **P-04 (P7) — done.** Qualify the four-stage build and snapshot.
+5. **P-05 (P8, P9) — in progress.** Repair Intel Mac selection and verify
+   both downloads before completing the protected promotion.
 
 ## 22 December 2026 — Rexx build automation
 

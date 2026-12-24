@@ -97,6 +97,17 @@ a warm Stage 1. Require the three primary laptop jobs and both fresh VM
 sanitizer panels on Linux with leaks and Apple ARM64. Keep wider daily
 and release gates separate.
 
+## Promote develop to master
+
+Reconcile any master-only commits on develop first. Qualify the resulting
+develop commit and open a pull request against master. On that pull request
+the Linux x64, macOS ARM64 and Windows MSVC core jobs run as
+`Build for Ubuntu`, `Build for MacOS` and `Build for Windows` to match branch
+protection. Verify the checks on the current candidate and obtain the
+required independent approval. Respect linear history and compare the
+resulting master tree with the qualified develop tree. Monitor the full
+master build. A numbered release requires separate tag authority.
+
 ## Recover and hand back
 
 Use `bash scripts/crexx-qa.sh tools/steward/steward.crexx diagnose "$push_id"` and
