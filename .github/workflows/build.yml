@@ -291,6 +291,8 @@ jobs:
       - *compiler_cache
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
+          # Homebrew builds LLVM and Rust from source to install ccache on Intel Macs.
+          install: ${{ matrix.core_platform == 'macos-x86_64' && 'binary' || 'detect' }}
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
           key: ${{ env.CREXX_QA_PROFILE }}
       - name: Bind the verified producer to this host
