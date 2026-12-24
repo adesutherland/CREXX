@@ -524,8 +524,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      packages: read
-      attestations: read
     strategy:
       fail-fast: false
       matrix:

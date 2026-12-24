@@ -112,7 +112,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CREXX_CI_LEGACY_FULL_MATRIX" != "true" ] && { [ "$CREXX_CI_RISK_SELECTION" = "true" ] || [ "$CREXX_CI_DEFAULT_RISK_SELECTION" = "true" ]; }; then
-            if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            # A failed or superseded push did not publish its changes.
+            # Select against the assets that can actually be carried forward.
+            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/develop ]; then
+              if git fetch --no-tags --depth=1 origin refs/tags/dev-snapshot; then
+                CREXX_CI_BASE_REF=$(git rev-parse 'FETCH_HEAD^{commit}')
+                export CREXX_CI_BASE_REF
+              else
+                export CREXX_CI_LEGACY_FULL_MATRIX=true
+              fi
+            elif [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && [ "$BASE_SHA" != "0000000000000000000000000000000000000000" ]; then
               git fetch --no-tags --depth=50 origin "$BASE_SHA" || true
               if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
                 export CREXX_CI_BASE_REF="$BASE_SHA"

@@ -31,8 +31,6 @@ concurrency:
 permissions:
   contents: read
   actions: read
-  packages: read
-  attestations: read
 
 jobs:
   assurance-gate:
