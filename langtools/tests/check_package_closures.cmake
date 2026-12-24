@@ -251,7 +251,9 @@ function(closures_check_imports directory originals expected_subdirs)
             get_property(_orig_sha GLOBAL PROPERTY "expected_import_${_key}")
             if(NOT _orig_sha)
                 string(RANDOM LENGTH 20 ALPHABET 0123456789abcdef _nonce)
-                set(_expected "${_build}/closure-${_nonce}.rxbin")
+                # CTest gives B, C and L separate working directories. Keep
+                # both the projection and its temporary sibling there.
+                set(_expected "${CMAKE_CURRENT_BINARY_DIR}/closure-${_nonce}.rxbin")
                 execute_process(COMMAND "${PROJECTOR}" "${_orig}" "${_expected}"
                     COMMAND_ERROR_IS_FATAL ANY)
                 file(SHA256 "${_expected}" _orig_sha)

@@ -1227,6 +1227,14 @@ walk_native_tree: procedure
       iterate
     end
     if pk = 1 then do
+      /* CMake detects Objective-C when the macOS provider is configured.
+       * Identify its compiler probe by location and generated source so
+       * products in the same directory still receive the native audit. */
+      if nm == 'a.out' then do
+        if qa_common..base_name(cur_dir) == 'CompilerIdOBJC' & ,
+           qa_common..base_name(qa_common..dir_name(qa_common..dir_name(cur_dir))) == 'CMakeFiles' & ,
+           rxfs..isfile(qa_common..join_path(cur_dir, 'CMakeOBJCCompilerId.m')) = 1 then iterate
+      end
       if include_dbs = 1 then do
         if nm == 'compile_commands.json' & pos('/_deps/', qa_common..to_slash(full)) = 0 then do
           if qa_common..array_contains(out_dbs, full) = 0 then call arrayappend out_dbs, full

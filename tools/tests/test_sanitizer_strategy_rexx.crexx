@@ -300,10 +300,15 @@ main: procedure = .int
     return 1
   end
 
-  /* Configure-time Stage-0 C99 bootstrap helper under CMakeFiles/crexx-qa-boot must be omitted from owned_native_files */
+  /* CMake compiler identification and the Stage-0 launcher run at configure
+   * time. A neighbouring provider and a product named a.out still count. */
   elf_hdr = ('7f454c4602010100000000000000000002003e00010000000000000000000000'x) as .binary
+  objc_probe = qa_common..join_path(work, 'CMakeFiles/4.5.1/CompilerIdOBJC')
+  objc_peer = qa_common..join_path(objc_probe, 'rxappleevents.rxplugin')
+  product_out = qa_common..join_path(work, 'bin/a.out')
   ignored_d = rxfs..delete(qa_common..join_path(work, 'bin/rxas' || ext))
   if qa_common..mkdir_p(qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot')) <> 0 | ,
+     qa_common..mkdir_p(objc_probe) <> 0 | ,
      qa_common..mkdir_p(qa_common..join_path(work, 'bin')) <> 0 then do
     ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
     call qa_common..write_stderr 'FAIL mkdir crexx-qa-boot test fixture'
@@ -311,11 +316,21 @@ main: procedure = .int
   end
   call writebinary qa_common..join_path(work, 'CMakeFiles/crexx-qa-boot/crexx-qa' || ext), elf_hdr
   call writebinary qa_common..join_path(work, 'bin/rxbvm' || ext), elf_hdr
+  call writebinary qa_common..join_path(objc_probe, 'a.out'), elf_hdr
+  call writebinary objc_peer, elf_hdr
+  call writebinary product_out, elf_hdr
+  if qa_common..write_text_file(qa_common..join_path(objc_probe, 'CMakeOBJCCompilerId.m'), '/* CMake probe */') <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
+    call qa_common..write_stderr 'FAIL creating CMake probe source'
+    return 1
+  end
   owned_out = .string[]
   call sanitizer_fixture_integrity..owned_native_files work, owned_out
-  if owned_out[0] <> 1 | right(qa_common..to_slash(owned_out[1]), length('bin/rxbvm' || ext)) \== ('bin/rxbvm' || ext) then do
+  if owned_out[0] <> 3 | qa_common..array_contains(owned_out, objc_peer) = 0 | ,
+     qa_common..array_contains(owned_out, product_out) = 0 | ,
+     qa_common..array_contains(owned_out, qa_common..join_path(work, 'bin/rxbvm' || ext)) = 0 then do
     ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)
-    call qa_common..write_stderr 'FAIL owned_native_files should skip CMakeFiles/crexx-qa-boot (count=' || owned_out[0] || ')'
+    call qa_common..write_stderr 'FAIL owned_native_files must distinguish configure probes from products (count=' || owned_out[0] || ')'
     return 1
   end
   ignored_rm = qa_common..remove_tree_verified(tmp_phys, work)

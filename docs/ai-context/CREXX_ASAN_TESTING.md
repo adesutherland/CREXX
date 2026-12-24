@@ -93,6 +93,12 @@ manifest identity. Inspect both native audits and panel counts. The runner
 checks the receiver's catalogue and providers and requires native execution
 evidence for JIT and Forge before it removes the instrumented trees.
 
+The native inventory covers cREXX products. On macOS, configuring the Apple
+Events provider also creates CMake's Objective-C compiler identification
+program. The inventory recognizes that probe by its CMake directory,
+generated source and output name. Other executables and providers in
+that directory still need instrumentation.
+
 For a targeted native change, dispatch **Sanitizer QA** with
 `qualification=owner-only`. Supply comma-separated repository paths in
 `changed_files`, or use the diff from develop, falling back to the prior
