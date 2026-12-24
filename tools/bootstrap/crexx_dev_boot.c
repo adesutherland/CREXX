@@ -931,7 +931,9 @@ int main(int argc, char **argv) {
     int have_kit = 0;
     int entry_idx = find_known_mod_by_stem("crexx_dev"); /* default: scripts/crexx_dev.crexx */
     char external_src[MAX_P];
-    char external_stem[128];
+    char stem_buf[128];
+    /* A local script shadowing a known module also needs its path hash. */
+    char external_stem[sizeof(stem_buf) + sizeof("ext__") + 2 * sizeof(unsigned long)];
     int need[NUM_KNOWN_MODS];
     char kit_stamp[4096];
 
@@ -1033,7 +1035,6 @@ int main(int argc, char **argv) {
         join2(entry_src, sizeof(entry_src), repo_root, ALL_REXX_MODULES[entry_idx].rel_src);
         scan_rexx_imports_recursive(repo_root, entry_src, need);
     } else {
-        char stem_buf[128];
         char cand_src[MAX_P];
         int k_idx;
         extract_stem_from_path(script_arg, stem_buf, sizeof(stem_buf));
