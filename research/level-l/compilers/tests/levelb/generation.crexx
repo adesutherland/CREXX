@@ -1,6 +1,7 @@
 /* Build and compare two pure-Rexx Level B toolchain generations. */
 options levelb
 import rxfnsb
+import _rxsysb
 import rxfs
 import generation_sources
 
@@ -891,12 +892,8 @@ vm_runner: class
     out_str = .string
     err_str = .string
     cmd_rc = .int
-    pop_rc = .int
     i = .int
     tail_out = .string
-
-    push_out = .string
-    push_err = .string
 
     if lower(right(image, 6)) == '.rxbin' then do
       chosen_vm = vm_override
@@ -929,26 +926,21 @@ vm_runner: class
 
     out_str = ''
     err_str = ''
-    push_out = ''
-    push_err = ''
-    address crexx 'pushd :cwd_dir' output push_out error push_err
-    if rc <> 0 then do
-      err = basename_of(cwd_dir) || ': cannot enter working directory ' || cwd_dir
-      return ''
-    end
-    address crexx 'run :argv[]' output out_str error err_str
-    cmd_rc = rc
-    push_out = ''
-    push_err = ''
-    address crexx 'popd' output push_out error push_err
-    pop_rc = rc
-    if pop_rc <> 0 then do
-      err = basename_of(cwd_dir) || ': failed to restore working directory'
+    /* A grammar produces megabytes of RXAS on stdout. Drain both streams
+     * while the tool runs, without a synchronous ADDRESS CREXX relay. */
+    exe = argv[1]
+    call arraydelete argv, 1, 1
+    stdout = _rxsysb.._redir2string(reference out_str)
+    stderr = _rxsysb.._redir2string(reference err_str)
+    do
+      cmd_rc = _rxsysb..processrun(exe, argv, _rxsysb.._noredir(), stdout, stderr, cwd_dir)
+    on signal channel_error
+      err = basename_of(cwd_dir) || ': failed to launch or capture ' || exe
       return ''
     end
     if cmd_rc <> 0 | length(err_str) > 0 | has_diagnostic_line(out_str) then do
       tail_out = right_limit(out_str, 3200) || right_limit(err_str, 3200)
-      err = basename_of(cwd_dir) || ': command exited ' || cmd_rc || ': ' || format_argv(argv) || '0a'x || tail_out
+      err = basename_of(cwd_dir) || ': command exited ' || cmd_rc || ': ' || exe || ' ' || format_argv(argv) || '0a'x || tail_out
       return ''
     end
     return out_str
