@@ -1,0 +1,870 @@
+/*
+ * Pure Level B Rexx implementation of GEN-01 Level B self-hosted generation
+ * qualification, replay validation, and canonical `generation.json` packaging
+ * (`scripts/qa-generations.cjs`).
+ *
+ * Exit codes:
+ *   0 — generation ready (`GENERATION_READY|<G0|G1|G2>|<reused|built>`)
+ *   3 — valid `--reuse` cache miss (`generation cache miss: ...` on stderr)
+ *   1 — qualification, compiler, comparison, or consumer failure
+ */
+options levelb
+namespace qa_generations expose starts_with_rxbin_magic canonical_generation_json generation_identity inspect_g0_prefix inspect_gn_prefix run_generation_cli
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_generation_inputs
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+starts_with_rxbin_magic: procedure = .int
+  arg fpath = .string
+  raw = readbinary(fpath)
+  if binlength(raw) < 8 then return 0
+  hdr = binsubstr(raw, 1, 8)
+  if lower(bin2x(hdr)) == '6352655878303038' then return 1
+  return 0
+
+host_os_tag: procedure = .string
+  arg prof = .string
+  if left(prof, 8) == 'windows-' | rxfs..windows() = 1 then return 'Windows'
+  if left(prof, 6) == 'macos-' then return 'Darwin'
+  return 'Linux'
+
+host_arch_tag: procedure = .string
+  arg prof = .string
+  if right(prof, 5) == 'arm64' then return 'arm64'
+  return 'x86_64'
+
+/* Canonical sorted-key JSON for `generation.json` (`schema: 2`):
+ * G0 keys sorted: compatibility, files, generation, host, predecessor, schema
+ * G1/G2 keys sorted: files, generation, host, opt_level, predecessor, schema, sources */
+canonical_files_json: procedure = .string
+  arg expose f_keys = .string[], expose f_shas = .string[]
+  idx_order = .string[]
+  i = .int
+  do i = 1 to f_keys[0]
+    idx_order[i] = f_keys[i] || '00'x || f_shas[i]
+  end
+  call qa_common..sort_strings idx_order
+  out = '{'
+  zp = 0
+  k = ''; v = ''
+  do i = 1 to idx_order[0]
+    zp = pos('00'x, idx_order[i])
+    k = left(idx_order[i], zp - 1)
+    v = substr(idx_order[i], zp + 1)
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(k) || ':' || qa_plan..json_quote_ecma(v)
+  end
+  return out || '}'
+
+canonical_generation_json: procedure = .string
+  arg stage = .string, compat_sha = .string, pred_sha = .string, opt_lvl = .int, src_sha = .string, ,
+      host_os = .string, host_arch = .string, host_prof = .string, ,
+      expose f_keys = .string[], expose f_shas = .string[]
+  files_j = canonical_files_json(f_keys, f_shas)
+  host_j = '[' || qa_plan..json_quote_ecma(host_os) || ',' || qa_plan..json_quote_ecma(host_arch) || ',' || qa_plan..json_quote_ecma(host_prof) || ']'
+  pred_j = 'null'
+  if pred_sha \== '' then pred_j = qa_plan..json_quote_ecma(pred_sha)
+
+  if stage == 'G0' then do
+    return '{"compatibility":' || qa_plan..json_quote_ecma(compat_sha) || ,
+      ',"files":' || files_j || ,
+      ',"generation":"G0"' || ,
+      ',"host":' || host_j || ,
+      ',"predecessor":' || pred_j || ,
+      ',"schema":2}'
+  end
+  return '{"files":' || files_j || ,
+    ',"generation":' || qa_plan..json_quote_ecma(stage) || ,
+    ',"host":' || host_j || ,
+    ',"opt_level":' || opt_lvl || ,
+    ',"predecessor":' || pred_j || ,
+    ',"schema":2' || ,
+    ',"sources":' || qa_plan..json_quote_ecma(src_sha) || '}'
+
+generation_identity: procedure = .string
+  arg canon_json_no_nl = .string
+  return rxhash..sha256hex(canon_json_no_nl as .binary)
+
+g0_required_members: procedure = .void
+  arg is_win = .int, expose out_m = .string[]
+  call arraydrop out_m
+  ext = ''
+  if is_win = 1 then ext = '.exe'
+  out_m[1] = 'bin/rxbvm' || ext
+  out_m[2] = 'bin/library.rxbin'
+  out_m[3] = 'bin/rxfs.rxplugin'
+  out_m[4] = 'bin/contracts/rxfs.rxbin'
+  out_m[5] = 'lib/rxfnsl/rxas/llrxascatalog.crexx'
+  out_m[6] = 'langtools/bootstrap/L2/rxlang-linked.rxbin'
+  out_m[7] = 'langtools/rxas/llrxas-linked.rxbin'
+  out_m[8] = 'langtools/rxlink/llrxlink-linked.rxbin'
+  out_m[9] = 'langtools/stage1-levelb/rxc-b-linked.rxbin'
+  out_m[10] = 'research/level-l/compilers/levelb-generation/generation.rxbin'
+  out_m[11] = 'research/level-l/compilers/levelb-generation/generation_sources.rxbin'
+  return
+
+gn_product_members: procedure = .void
+  arg expose out_m = .string[]
+  call arraydrop out_m
+  out_m[1] = 'products/library.rxbin'
+  out_m[2] = 'products/rxfnsl.rxbin'
+  out_m[3] = 'products/rxfnsl-rxas.rxbin'
+  out_m[4] = 'products/rxfnsl-analysis.rxbin'
+  out_m[5] = 'products/rxfnsl-rxas-assemble.rxbin'
+  out_m[6] = 'products/rxlang.rxbin'
+  out_m[7] = 'products/llrxc-b.rxbin'
+  out_m[8] = 'products/llrxas.rxbin'
+  out_m[9] = 'products/llrxlink.rxbin'
+  out_m[10] = 'generated/lludata.crexx'
+  return
+
+inspect_g0_prefix: procedure = .int
+  arg dir_path = .string, is_win = .int, check_no_extra = .int, ,
+      expose out_keys = .string[], expose out_shas = .string[], expose has_rxtvm = .int, expose err_msg = .string
+  call arraydrop out_keys
+  call arraydrop out_shas
+  has_rxtvm = 0
+  err_msg = ''
+  reqs = .string[]
+  call g0_required_members is_win, reqs
+  i = .int
+  rel = ''; fp = ''; fsha = ''; bvm_sha = ''
+  do i = 1 to reqs[0]
+    rel = reqs[i]
+    fp = qa_common..join_path(dir_path, rel)
+    if rxfs..pathkind(fp) <> 1 | qa_common..file_size(fp) <= 0 then do
+      err_msg = 'missing or empty G0 member ' || rel
+      return 1
+    end
+    if right(rel, 6) == '.rxbin' & starts_with_rxbin_magic(fp) = 0 then do
+      err_msg = 'invalid cReXx008 header in ' || rel
+      return 1
+    end
+    fsha = rxhash..sha256filehex(fp)
+    if i = 1 then bvm_sha = fsha
+    call arrayappend out_keys, rel
+    call arrayappend out_shas, fsha
+  end
+
+  ext = ''
+  if is_win = 1 then ext = '.exe'
+  tvm_rel = 'bin/rxtvm' || ext
+  tvm_p = qa_common..join_path(dir_path, tvm_rel)
+  if rxfs..pathkind(tvm_p) <> 0 then do
+    if rxfs..pathkind(tvm_p) <> 1 | qa_common..file_size(tvm_p) <= 0 then do
+      err_msg = 'invalid optional G0 member ' || tvm_rel
+      return 1
+    end
+    fsha = rxhash..sha256filehex(tvm_p)
+    if fsha == bvm_sha then do
+      err_msg = 'expected distinct VM implementations'
+      return 1
+    end
+    has_rxtvm = 1
+    call arrayappend out_keys, tvm_rel
+    call arrayappend out_shas, fsha
+  end
+
+  tfiles = .string[]; tsym = .string[]
+  if check_no_extra = 1 then do
+    if qa_common..list_tree_files(dir_path, tfiles, tsym) <> 0 | tsym[0] > 0 then do
+      err_msg = 'unexpected symlink or unreadable directory in G0 prefix'
+      return 1
+    end
+    do i = 1 to tfiles[0]
+      if tfiles[i] == 'generation.json' then iterate
+      if qa_common..array_contains(out_keys, tfiles[i]) = 0 then do
+        err_msg = 'unexpected extra file in G0 prefix: ' || tfiles[i]
+        return 1
+      end
+    end
+  end
+  return 0
+
+inspect_gn_prefix: procedure = .int
+  arg dir_path = .string, expose out_keys = .string[], expose out_shas = .string[], expose out_units = .int, expose err_msg = .string
+  call arraydrop out_keys
+  call arraydrop out_shas
+  out_units = 0
+  err_msg = ''
+  tfiles = .string[]; tsym = .string[]
+  if qa_common..list_tree_files(dir_path, tfiles, tsym) <> 0 | tsym[0] > 0 then do
+    err_msg = 'unreadable or symlinked generation output tree'
+    return 1
+  end
+
+  prods = .string[]
+  call gn_product_members prods
+  rxas_stems = .string[]
+  rxbin_stems = .string[]
+  i = .int
+  rel = ''; fp = ''; stem = ''
+  do i = 1 to tfiles[0]
+    rel = tfiles[i]
+    if rel == 'generation.json' then iterate
+    fp = qa_common..join_path(dir_path, rel)
+    if rxfs..pathkind(fp) <> 1 | qa_common..file_size(fp) <= 0 then do
+      err_msg = 'empty or non-regular generation output ' || rel
+      return 1
+    end
+    if right(rel, 6) == '.rxbin' & starts_with_rxbin_magic(fp) = 0 then do
+      err_msg = 'invalid cReXx008 header in ' || rel
+      return 1
+    end
+    if qa_common..array_contains(prods, rel) = 1 then do
+      call arrayappend out_keys, rel
+      call arrayappend out_shas, rxhash..sha256filehex(fp)
+      iterate
+    end
+    if left(rel, 8) == 'modules/' & pos('/', rel, 9) = 0 then do
+      if right(rel, 5) == '.rxas' & length(rel) > 13 then do
+        stem = substr(rel, 9, length(rel) - 13)
+        call arrayappend rxas_stems, stem
+        call arrayappend out_keys, rel
+        call arrayappend out_shas, rxhash..sha256filehex(fp)
+        iterate
+      end
+      if right(rel, 6) == '.rxbin' & length(rel) > 14 then do
+        stem = substr(rel, 9, length(rel) - 14)
+        call arrayappend rxbin_stems, stem
+        call arrayappend out_keys, rel
+        call arrayappend out_shas, rxhash..sha256filehex(fp)
+        iterate
+      end
+    end
+    err_msg = 'unexpected generation file ' || rel
+    return 1
+  end
+
+  do i = 1 to prods[0]
+    if qa_common..array_contains(out_keys, prods[i]) = 0 then do
+      err_msg = 'missing generation product ' || prods[i]
+      return 1
+    end
+  end
+  call qa_common..sort_strings rxas_stems
+  call qa_common..sort_strings rxbin_stems
+  if rxas_stems[0] < 200 | rxas_stems[0] <> rxbin_stems[0] then do
+    err_msg = 'incomplete module inventory in generation output (' || rxas_stems[0] || '/' || rxbin_stems[0] || ')'
+    return 1
+  end
+  do i = 1 to rxas_stems[0]
+    if rxas_stems[i] \== rxbin_stems[i] then do
+      err_msg = 'mismatched module rxas/rxbin pair: ' || rxas_stems[i]
+      return 1
+    end
+  end
+  out_units = rxas_stems[0]
+  return 0
+
+validate_generation_package: procedure = .int
+  arg dir_path = .string, exp_stage = .string, is_win = .int, ,
+      exp_compat = .string, exp_pred = .string, exp_opt = .int, exp_sources = .string, ,
+      expose out_id = .string, expose out_keys = .string[], expose out_shas = .string[], expose err_msg = .string
+  out_id = ''
+  call arraydrop out_keys; call arraydrop out_shas
+  err_msg = ''
+  expect_raw = ''
+  mpath = qa_common..join_path(dir_path, 'generation.json')
+  if rxfs..pathkind(mpath) <> 1 then do
+    err_msg = 'missing generation.json in ' || dir_path
+    return 1
+  end
+  raw = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(mpath), ''), ''))
+  doc = .rxjson..jsondocument(raw)
+  if doc.valid() <> 1 | doc.node_get(doc.find('schema')) \== '2' then do
+    err_msg = 'invalid generation.json schema'
+    return 1
+  end
+  got_stage = ''
+  ignored = doc.node_string(doc.find('generation'), got_stage)
+  if got_stage \== exp_stage then do
+    err_msg = 'generation stage mismatch (expected ' || exp_stage || ', got ' || got_stage || ')'
+    return 1
+  end
+
+  hnode = doc.find('host')
+  hkids = .int[]
+  h_os = ''; h_arch = ''; h_prof = ''
+  if hnode <= 0 | doc.node_type(hnode) \== 'array' | doc.children(hnode, hkids) <> 3 then do
+    err_msg = 'invalid host tuple in generation.json'
+    return 1
+  end
+  ignored = doc.node_string(hkids[1], h_os)
+  ignored = doc.node_string(hkids[2], h_arch)
+  ignored = doc.node_string(hkids[3], h_prof)
+
+  has_tvm = 0; units = 0
+  if exp_stage == 'G0' then do
+    if inspect_g0_prefix(dir_path, is_win, 1, out_keys, out_shas, has_tvm, err_msg) <> 0 then return 1
+    got_cmp = ''
+    ignored = doc.node_string(doc.find('compatibility'), got_cmp)
+    if exp_compat \== '' & got_cmp \== exp_compat then do
+      err_msg = 'G0 compatibility mismatch'
+      return 1
+    end
+    if doc.node_type(doc.find('predecessor')) \== 'null' then do
+      err_msg = 'G0 predecessor must be null'
+      return 1
+    end
+    expect_raw = canonical_generation_json('G0', got_cmp, '', 0, '', h_os, h_arch, h_prof, out_keys, out_shas)
+  end
+  else do
+    if inspect_gn_prefix(dir_path, out_keys, out_shas, units, err_msg) <> 0 then return 1
+    got_pred = ''; got_src = ''; got_opt = -1
+    ignored = doc.node_string(doc.find('predecessor'), got_pred)
+    ignored = doc.node_string(doc.find('sources'), got_src)
+    ignored = doc.node_int(doc.find('opt_level'), got_opt)
+    if (exp_pred \== '' & got_pred \== exp_pred) | got_opt <> exp_opt | (exp_sources \== '' & got_src \== exp_sources) then do
+      err_msg = exp_stage || ' predecessor, opt_level, or sources mismatch'
+      return 1
+    end
+    expect_raw = canonical_generation_json(exp_stage, '', got_pred, got_opt, got_src, h_os, h_arch, h_prof, out_keys, out_shas)
+  end
+
+  if raw \== expect_raw then do
+    err_msg = 'generation.json inventory or canonical serialization mismatch'
+    return 1
+  end
+  out_id = generation_identity(expect_raw)
+  return 0
+
+check_g0_cmake_cache: procedure = .int
+  arg build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  cpath = qa_common..join_path(build_dir, 'CMakeCache.txt')
+  if rxfs..pathkind(cpath) <> 1 then do
+    err_msg = 'missing CMakeCache.txt in ' || build_dir
+    return 1
+  end
+  txt = qa_common..read_text_file(cpath)
+  if pos('CMAKE_BUILD_TYPE:STRING=Release', txt) = 0 & pos('CMAKE_BUILD_TYPE:UNINITIALIZED=Release', txt) = 0 then do
+    err_msg = 'G0 build must use CMAKE_BUILD_TYPE=Release'
+    return 1
+  end
+  if pos('CREXX_ENABLE_JIT:BOOL=OFF', txt) = 0 | pos('ENABLE_PARSER_MODE:BOOL=OFF', txt) = 0 | pos('ENABLE_LLAMA:BOOL=OFF', txt) = 0 then do
+    err_msg = 'G0 build requires CREXX_ENABLE_JIT=OFF, ENABLE_PARSER_MODE=OFF, ENABLE_LLAMA=OFF'
+    return 1
+  end
+  return 0
+
+files_maps_equal: procedure = .int
+  arg expose k1 = .string[], expose v1 = .string[], expose k2 = .string[], expose v2 = .string[]
+  if k1[0] <> k2[0] then return 0
+  return (canonical_files_json(k1, v1) == canonical_files_json(k2, v2))
+
+copy_g0_members: procedure = .int
+  arg src_dir = .string, dst_dir = .string, expose keys = .string[], expose err_msg = .string
+  err_msg = ''
+  i = .int
+  sp = ''; dp = ''
+  c_bin = 'chmod'
+  if rxfs..isfile('/bin/chmod') = 1 then c_bin = '/bin/chmod'
+  cargs = .string[]; co = ''; ce = ''
+  do i = 1 to keys[0]
+    sp = qa_common..join_path(src_dir, keys[i])
+    dp = qa_common..join_path(dst_dir, keys[i])
+    if qa_common..copy_file_excl(sp, dp) <> 0 then do
+      err_msg = 'failed copying G0 member ' || keys[i]
+      return 1
+    end
+    if rxfs..windows() = 0 & (left(keys[i], 9) == 'bin/rxbvm' | left(keys[i], 9) == 'bin/rxtvm') then do
+      call arraydrop cargs
+      cargs[1] = '0755'; cargs[2] = dp
+      ignored = qa_common..run_tool_capture(c_bin, cargs, co, ce)
+    end
+  end
+  return 0
+
+run_generation_driver: procedure = .int
+  arg repo_root = .string, g0_dir = .string, work_dir = .string, opt_lvl = .int, ,
+      is_win = .int, has_rxtvm = .int, expose extra_args = .string[], ,
+      expose ev_lines = .string[], expose err_msg = .string
+  call arraydrop ev_lines
+  err_msg = ''
+  ext = ''
+  if is_win = 1 then ext = '.exe'
+  bvm = qa_common..join_path(g0_dir, 'bin/rxbvm' || ext)
+  tvm = qa_common..join_path(g0_dir, 'bin/rxtvm' || ext)
+
+  dargs = .string[]
+  dargs[1] = qa_common..join_path(g0_dir, 'research/level-l/compilers/levelb-generation/generation.rxbin')
+  dargs[2] = qa_common..join_path(g0_dir, 'research/level-l/compilers/levelb-generation/generation_sources.rxbin')
+  dargs[3] = qa_common..join_path(g0_dir, 'bin/library.rxbin')
+  dargs[4] = qa_common..join_path(g0_dir, 'bin/rxfs.rxplugin')
+  dargs[5] = '-a'
+  dargs[6] = '--root'; dargs[7] = repo_root
+  dargs[8] = '--build'; dargs[9] = g0_dir
+  dargs[10] = '--work'; dargs[11] = work_dir
+  dargs[12] = '--opt-level'; dargs[13] = opt_lvl || ''
+  dargs[14] = '--vm'; dargs[15] = bvm
+  ac = 15
+  if has_rxtvm = 1 then do
+    ac = ac + 1; dargs[ac] = '--vm'
+    ac = ac + 1; dargs[ac] = tvm
+  end
+  i = .int
+  do i = 1 to extra_args[0]
+    ac = ac + 1; dargs[ac] = extra_args[i]
+  end
+
+  out_lines = .string[]; serr = ''
+  rc = qa_common..run_tool_capture_lines(bvm, dargs, out_lines, serr)
+  ln = ''
+  do i = 1 to out_lines[0]
+    ln = strip(changestr('0d'x, out_lines[i], ''), 'T')
+    say ln
+    if left(ln, 18) == 'LEVEL_B_GENERATION' then call arrayappend ev_lines, ln
+  end
+  if rc <> 0 then do
+    err_msg = 'generation driver exited with rc=' || rc || ': ' || strip(serr)
+    return 1
+  end
+  return 0
+
+verify_evidence_sequence: procedure = .int
+  arg mode = .string, is_win = .int, opt_lvl = .int, expected_files = .int, ,
+      expose ev_lines = .string[], expose err_msg = .string
+  err_msg = ''
+  ext = ''
+  if is_win = 1 then ext = '.exe'
+  bvm_n = 'rxbvm' || ext
+  tvm_n = 'rxtvm' || ext
+
+  if mode == 'G0' then do
+    if ev_lines[0] <> 2 | left(ev_lines[1], 40) \== 'LEVEL_B_GENERATION_PROBE|library/time|OK' | ,
+       ev_lines[2] \== 'LEVEL_B_GENERATION_PROBE|PASS' then do
+      err_msg = 'unexpected G0 probe evidence sequence'
+      return 1
+    end
+    return 0
+  end
+
+  rem = expected_files - 10
+  rxas_cnt = 0
+  assembler idiv rxas_cnt,rem,2
+  if rxas_cnt < 200 | (rxas_cnt * 2 + 10) <> expected_files then do
+    err_msg = 'invalid expected generation file count ' || expected_files
+    return 1
+  end
+  eq_ln = 'LEVEL_B_GENERATION_EQUAL|files=' || expected_files || '|rxas=' || rxas_cnt || '|rxbin=' || (rxas_cnt + 9)
+
+  if mode == 'G1_BUILD' then do
+    if ev_lines[0] <> 2 | ev_lines[1] \== ('LEVEL_B_GENERATION_G1_SMOKE|' || bvm_n || '|PASS') | ,
+       ev_lines[2] \== ('LEVEL_B_GENERATION_PACKAGE|G1|PASS|files=' || expected_files) then do
+      err_msg = 'unexpected G1 build evidence sequence'
+      return 1
+    end
+    return 0
+  end
+  if mode == 'G1_REUSE' then do
+    if ev_lines[0] <> 2 | ev_lines[1] \== ('LEVEL_B_GENERATION_G1_SMOKE|' || bvm_n || '|PASS') | ,
+       ev_lines[2] \== ('LEVEL_B_GENERATION_REUSE|G1|PASS|files=' || expected_files) then do
+      err_msg = 'unexpected G1 replay evidence sequence'
+      return 1
+    end
+    return 0
+  end
+  if mode == 'G2_STAGED' then do
+    if ev_lines[0] <> 5 | ev_lines[1] \== ('LEVEL_B_GENERATION_G1_SMOKE|' || bvm_n || '|PASS') | ,
+       ev_lines[2] \== eq_ln | ,
+       ev_lines[3] \== ('LEVEL_B_GENERATION_CONSUMER|' || bvm_n || '|PASS') | ,
+       ev_lines[4] \== ('LEVEL_B_GENERATION_CONSUMER|' || tvm_n || '|PASS') | ,
+       ev_lines[5] \== ('LEVEL_B_GENERATION_PACKAGE|G2|PASS|files=' || expected_files) then do
+      err_msg = 'unexpected staged G2 build evidence sequence'
+      return 1
+    end
+    return 0
+  end
+  if mode == 'G2_REUSE' then do
+    if ev_lines[0] <> 3 | ev_lines[1] \== ('LEVEL_B_GENERATION_CONSUMER|' || bvm_n || '|PASS') | ,
+       ev_lines[2] \== ('LEVEL_B_GENERATION_CONSUMER|' || tvm_n || '|PASS') | ,
+       ev_lines[3] \== ('LEVEL_B_GENERATION_REUSE|G2|PASS|files=' || expected_files) then do
+      err_msg = 'unexpected G2 replay evidence sequence'
+      return 1
+    end
+    return 0
+  end
+  if mode == 'G2_FRESH' then do
+    if ev_lines[0] <> 5 | ev_lines[1] \== ('LEVEL_B_GENERATION_G1_SMOKE|' || bvm_n || '|PASS') | ,
+       ev_lines[2] \== eq_ln | ,
+       ev_lines[3] \== ('LEVEL_B_GENERATION_CONSUMER|' || bvm_n || '|PASS') | ,
+       ev_lines[4] \== ('LEVEL_B_GENERATION_CONSUMER|' || tvm_n || '|PASS') | ,
+       ev_lines[5] \== ('LEVEL_B_GENERATION|PASS|files=' || expected_files || '|rxas=' || rxas_cnt || '|rxbin=' || (rxas_cnt + 9) || '|opt_level=' || opt_lvl || '|forged=0') then do
+      err_msg = 'unexpected fresh G2 evidence sequence'
+      return 1
+    end
+    return 0
+  end
+  err_msg = 'unknown evidence mode ' || mode
+  return 1
+
+run_generation_cli: procedure = .int
+  arg repo_root = .string, stage = .string, build_in = .string, output_in = .string, ,
+      opt_str_in = .string, reuse_in = .string, g1_in = .string, g1_out_in = .string, is_fresh = .int
+  if stage \== 'G0' & stage \== 'G1' & stage \== 'G2' then do
+    call qa_common..write_stderr 'generation failed: --generation must be G0, G1, or G2'
+    return 1
+  end
+  if build_in == '' | output_in == '' then do
+    call qa_common..write_stderr 'generation failed: --build and --output are required'
+    return 1
+  end
+  opt_s = strip(opt_str_in)
+  if opt_s == '' then opt_s = strip(getenv('CREXX_QA_GENERATION_OPT_LEVEL'))
+  if opt_s == '' then opt_s = '1'
+  if opt_s \== '0' & opt_s \== '1' & opt_s \== '2' then do
+    call qa_common..write_stderr 'generation failed: --opt-level must be 0, 1, or 2'
+    return 1
+  end
+  opt_lvl = opt_s as .int
+
+  if g1_in \== '' & stage \== 'G2' then do
+    call qa_common..write_stderr 'generation failed: --g1 is only valid for G2'
+    return 1
+  end
+  if stage == 'G2' & reuse_in \== '' & g1_in == '' then do
+    call qa_common..write_stderr 'generation failed: G2 --reuse requires --g1'
+    return 1
+  end
+  if is_fresh = 1 & (stage \== 'G2' | reuse_in \== '' | g1_in \== '') then do
+    call qa_common..write_stderr 'generation failed: --fresh requires G2 without --reuse or --g1'
+    return 1
+  end
+  build_dir = qa_common..norm_path(rxfs..abspath(build_in))
+  output_dir = qa_common..norm_path(rxfs..abspath(output_in))
+  if rxfs..pathkind(output_dir) <> 0 then do
+    call qa_common..write_stderr 'generation failed: output already exists: ' || output_dir
+    return 1
+  end
+  g1_out_dir = ''
+  if g1_out_in \== '' then do
+    g1_out_dir = qa_common..norm_path(rxfs..abspath(g1_out_in))
+    if stage \== 'G2' | reuse_in \== '' | g1_in \== '' | ,
+       qa_common..dir_name(g1_out_dir) \== qa_common..dir_name(output_dir) | ,
+       g1_out_dir == output_dir | rxfs..pathkind(g1_out_dir) <> 0 then do
+      call qa_common..write_stderr 'generation failed: invalid --g1-output'
+      return 1
+    end
+  end
+
+  prof = strip(getenv('CREXX_QA_PROFILE'))
+  eff_prof = prof
+  if eff_prof == '' then eff_prof = qa_common..detect_local_profile()
+  is_win = (rxfs..windows() = 1 | left(eff_prof, 8) == 'windows-')
+  h_os = host_os_tag(eff_prof)
+  h_arch = host_arch_tag(eff_prof)
+
+  compat_sha = qa_plan..seed_compatibility(repo_root, eff_prof, 'compiler-g0')
+  if is_hex_len(compat_sha, 64) <> 1 then do
+    call qa_common..write_stderr 'generation failed: cannot compute compiler-g0 compatibility'
+    return 1
+  end
+
+  src_sha = ''
+  err = ''
+  if stage \== 'G0' then do
+    if qa_generation_inputs..generation_sources_hash(repo_root, src_sha, err) <> 0 then do
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+  end
+
+  parent_dir = qa_common..dir_name(output_dir)
+  if qa_common..mkdir_p(parent_dir) <> 0 then do
+    call qa_common..write_stderr 'generation failed: cannot create output parent directory'
+    return 1
+  end
+  parent_phys = qa_common..physical_dir_path(parent_dir)
+  work_dir = qa_common..join_path(parent_phys, '.qa-gen-work-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    call qa_common..write_stderr 'generation failed: cannot create scratch directory'
+    return 1
+  end
+
+  reuse_dir = ''
+  if reuse_in \== '' then reuse_dir = qa_common..norm_path(rxfs..abspath(reuse_in))
+  g1_dir = ''
+  if g1_in \== '' then g1_dir = qa_common..norm_path(rxfs..abspath(g1_in))
+
+  out_keys = .string[]; out_shas = .string[]
+  g0_keys = .string[]; g0_shas = .string[]; g0_id = ''; has_tvm = 0
+  g1_keys = .string[]; g1_shas = .string[]; g1_id = ''
+  extra = .string[]; ev = .string[]
+  stg_out = qa_common..join_path(work_dir, 'out')
+  stg_g1 = qa_common..join_path(work_dir, 'G1')
+  stg_g2 = qa_common..join_path(work_dir, 'G2')
+  canon_j = ''; units = 0; ignored_rm = 0; check_id = ''
+
+  if stage == 'G0' then do
+    if reuse_dir \== '' then do
+      if validate_generation_package(reuse_dir, 'G0', is_win, compat_sha, '', 0, '', g0_id, out_keys, out_shas, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation cache miss: ' || err
+        return 3
+      end
+      if inspect_g0_prefix(reuse_dir, is_win, 1, out_keys, out_shas, has_tvm, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation cache miss: ' || err
+        return 3
+      end
+      extra[1] = '--probe'; extra[2] = 'library/time'
+      if run_generation_driver(repo_root, reuse_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+         verify_evidence_sequence('G0', is_win, opt_lvl, 0, ev, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: ' || err
+        return 1
+      end
+      if qa_common..mkdir_p(stg_out) <> 0 | copy_g0_members(reuse_dir, stg_out, out_keys, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: ' || err
+        return 1
+      end
+      if qa_common..copy_file_excl(qa_common..join_path(reuse_dir, 'generation.json'), qa_common..join_path(stg_out, 'generation.json')) <> 0 | ,
+         rxfs..rename(stg_out, output_dir) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: failed committing reused G0'
+        return 1
+      end
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      say 'GENERATION_READY|G0|reused'
+      return 0
+    end
+
+    if prof \== '' then do
+      if check_g0_cmake_cache(build_dir, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: ' || err
+        return 1
+      end
+    end
+    if inspect_g0_prefix(build_dir, is_win, 0, out_keys, out_shas, has_tvm, err) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+    if qa_common..mkdir_p(stg_out) <> 0 | copy_g0_members(build_dir, stg_out, out_keys, err) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+    extra[1] = '--probe'; extra[2] = 'library/time'
+    if run_generation_driver(repo_root, stg_out, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+       verify_evidence_sequence('G0', is_win, opt_lvl, 0, ev, err) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+    if qa_plan..seed_compatibility(repo_root, eff_prof, 'compiler-g0') \== compat_sha then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: seed compatibility mutated during G0 qualification'
+      return 1
+    end
+    canon_j = canonical_generation_json('G0', compat_sha, '', 0, '', h_os, h_arch, eff_prof, out_keys, out_shas)
+    if qa_common..write_text_file(qa_common..join_path(stg_out, 'generation.json'), canon_j || '0a'x) <> 0 | ,
+       validate_generation_package(stg_out, 'G0', is_win, compat_sha, '', 0, '', check_id, g0_keys, g0_shas, err) <> 0 | ,
+       rxfs..rename(stg_out, output_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    say 'GENERATION_READY|G0|built'
+    return 0
+  end
+
+  /* Stage G1 or G2: validate G0 seed in `build_dir` */
+  if validate_generation_package(build_dir, 'G0', is_win, compat_sha, '', 0, '', g0_id, g0_keys, g0_shas, err) <> 0 | ,
+     inspect_g0_prefix(build_dir, is_win, 1, g0_keys, g0_shas, has_tvm, err) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    call qa_common..write_stderr 'generation failed: invalid G0 seed: ' || err
+    return 1
+  end
+
+  if stage == 'G1' then do
+    if reuse_dir \== '' then do
+      if validate_generation_package(reuse_dir, 'G1', is_win, '', g0_id, opt_lvl, src_sha, g1_id, out_keys, out_shas, err) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation cache miss: ' || err
+        return 3
+      end
+      call arraydrop extra
+      extra[1] = '--package=G1'; extra[2] = '--reuse-g1=' || reuse_dir
+      if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+         verify_evidence_sequence('G1_REUSE', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
+         inspect_gn_prefix(stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
+         files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: G1 replay verification failed: ' || err
+        return 1
+      end
+      if qa_common..copy_file_excl(qa_common..join_path(reuse_dir, 'generation.json'), qa_common..join_path(stg_g1, 'generation.json')) <> 0 | ,
+         rxfs..rename(stg_g1, output_dir) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: failed committing reused G1'
+        return 1
+      end
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      say 'GENERATION_READY|G1|reused'
+      return 0
+    end
+
+    call arraydrop extra
+    extra[1] = '--package=G1'
+    if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+       inspect_gn_prefix(stg_g1, out_keys, out_shas, units, err) <> 0 | ,
+       verify_evidence_sequence('G1_BUILD', is_win, opt_lvl, out_keys[0], ev, err) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: ' || err
+      return 1
+    end
+    canon_j = canonical_generation_json('G1', '', g0_id, opt_lvl, src_sha, h_os, h_arch, eff_prof, out_keys, out_shas)
+    if qa_common..write_text_file(qa_common..join_path(stg_g1, 'generation.json'), canon_j || '0a'x) <> 0 | ,
+       rxfs..rename(stg_g1, output_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: failed committing built G1'
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    say 'GENERATION_READY|G1|built'
+    return 0
+  end
+
+  /* Stage G2 requires both rxbvm and rxtvm */
+  if has_tvm = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    call qa_common..write_stderr 'generation failed: G2 qualification requires both rxbvm and rxtvm'
+    return 1
+  end
+
+  if g1_dir \== '' then do
+    if validate_generation_package(g1_dir, 'G1', is_win, '', g0_id, opt_lvl, src_sha, g1_id, g1_keys, g1_shas, err) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: invalid G1 predecessor: ' || err
+      return 1
+    end
+    if reuse_dir \== '' then do
+      if validate_generation_package(reuse_dir, 'G2', is_win, '', g1_id, opt_lvl, src_sha, check_id, out_keys, out_shas, err) <> 0 | ,
+         files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation cache miss: ' || err
+        return 3
+      end
+      call arraydrop extra
+      extra[1] = '--package=G2'; extra[2] = '--reuse-g2=' || reuse_dir
+      if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+         verify_evidence_sequence('G2_REUSE', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
+         inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+         files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: G2 replay failed: ' || err
+        return 1
+      end
+      if qa_common..copy_file_excl(qa_common..join_path(reuse_dir, 'generation.json'), qa_common..join_path(stg_g2, 'generation.json')) <> 0 | ,
+         rxfs..rename(stg_g2, output_dir) <> 0 then do
+        ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+        call qa_common..write_stderr 'generation failed: failed committing reused G2'
+        return 1
+      end
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      say 'GENERATION_READY|G2|reused'
+      return 0
+    end
+
+    call arraydrop extra
+    extra[1] = '--package=G2'; extra[2] = '--reuse-g1=' || g1_dir
+    if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+       inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+       verify_evidence_sequence('G2_STAGED', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
+       files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: G1/G2 convergence or consumer check failed: ' || err
+      return 1
+    end
+    canon_j = canonical_generation_json('G2', '', g1_id, opt_lvl, src_sha, h_os, h_arch, eff_prof, out_keys, out_shas)
+    if qa_common..write_text_file(qa_common..join_path(stg_g2, 'generation.json'), canon_j || '0a'x) <> 0 | ,
+       rxfs..rename(stg_g2, output_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: failed committing staged G2'
+      return 1
+    end
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    say 'GENERATION_READY|G2|built'
+    return 0
+  end
+
+  /* Fresh two-generation G1 + G2 run */
+  call arraydrop extra
+  if run_generation_driver(repo_root, build_dir, work_dir, opt_lvl, is_win, has_tvm, extra, ev, err) <> 0 | ,
+     inspect_gn_prefix(stg_g1, g1_keys, g1_shas, units, err) <> 0 | ,
+     inspect_gn_prefix(stg_g2, out_keys, out_shas, units, err) <> 0 | ,
+     verify_evidence_sequence('G2_FRESH', is_win, opt_lvl, out_keys[0], ev, err) <> 0 | ,
+     files_maps_equal(out_keys, out_shas, g1_keys, g1_shas) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    call qa_common..write_stderr 'generation failed: fresh G1/G2 convergence failed: ' || err
+    return 1
+  end
+  canon_g1 = canonical_generation_json('G1', '', g0_id, opt_lvl, src_sha, h_os, h_arch, eff_prof, g1_keys, g1_shas)
+  g1_id = generation_identity(canon_g1)
+  canon_j = canonical_generation_json('G2', '', g1_id, opt_lvl, src_sha, h_os, h_arch, eff_prof, out_keys, out_shas)
+  if qa_common..write_text_file(qa_common..join_path(stg_g1, 'generation.json'), canon_g1 || '0a'x) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(stg_g2, 'generation.json'), canon_j || '0a'x) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    call qa_common..write_stderr 'generation failed: failed writing G1/G2 manifests'
+    return 1
+  end
+  if g1_out_dir \== '' then do
+    if rxfs..rename(stg_g1, g1_out_dir) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+      call qa_common..write_stderr 'generation failed: failed committing --g1-output'
+      return 1
+    end
+  end
+  if rxfs..rename(stg_g2, output_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+    call qa_common..write_stderr 'generation failed: failed committing G2 output'
+    return 1
+  end
+  ignored_rm = qa_common..remove_tree_verified(parent_phys, work_dir)
+  say 'GENERATION_READY|G2|built'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  stage = ''
+  build_p = ''
+  output_p = ''
+  opt_s = ''
+  reuse_p = ''
+  g1_p = ''
+  g1_out_p = ''
+  is_fresh = 0
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--generation' & i < argv[0] then do; stage = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--build' & i < argv[0] then do; build_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output' & i < argv[0] then do; output_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--opt-level' & i < argv[0] then do; opt_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--reuse' & i < argv[0] then do; reuse_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--g1' & i < argv[0] then do; g1_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--g1-output' & i < argv[0] then do; g1_out_p = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--fresh' then do; is_fresh = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'generation failed: unexpected argument ' || a
+    return 1
+  end
+  return run_generation_cli(qa_common..physical_dir_path(repo_root), stage, build_p, output_p, opt_s, reuse_p, g1_p, g1_out_p, is_fresh)

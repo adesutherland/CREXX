@@ -367,6 +367,28 @@ add_custom_target(linked_opt_sweep
 # SAN-002: retain the two allocator-poisoning manifestations as minimal Level B
 # cases under both concrete dispatch VMs and both optimized image modes.
 set(_san002_runners rxbvm)
+set(_san002_tools)
+set(_san002_root "${_test_exit_root}")
+set(_san002_deps ${_test_exit_deps} rxlink)
+set(_san002_library "${CMAKE_BINARY_DIR}/bin/library")
+if(CREXX_QA_OWNERS AND TARGET crexx-host-rxlink)
+  # Keep the optimized runtime link, using the same verified ordinary host
+  # that prepared the inputs. Both VM executables remain local.
+  set(_san002_tools HOST_LINKER)
+  if(CREXX_QA_PROVIDER_SHA256)
+    # The provider pair passed the host byte-identity check. Stage it in a
+    # private fixture so other tests still own the ordinary product library.
+    list(APPEND _san002_tools COMPILER_TARGET crexx-host-rxc ASSEMBLER_TARGET crexx-host-rxas)
+    set(_san002_root "${CMAKE_CURRENT_BINARY_DIR}/imports/san002")
+    set(_san002_library "${_san002_root}/library")
+    set(_san002_deps "${_san002_library}.rxbin" "${_san002_root}/rxcexits.rxbin")
+    set(_san002_inputs "${CREXX_QA_PROVIDER_BYTECODE}/bin/library.rxbin" "${CREXX_QA_PROVIDER_BYTECODE}/bin/rxcexits.rxbin")
+    crexx_add_fixture_command(OUTPUT ${_san002_deps}
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_san002_root}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_san002_inputs} "${_san002_root}"
+            DEPENDS ${_san002_inputs} VERBATIM)
+  endif()
+endif()
 if(TARGET rxtvm)
   list(APPEND _san002_runners rxtvm)
 endif()
@@ -382,14 +404,15 @@ foreach(_san002_case IN ITEMS concat_after_wide_decimal wide_decimal_extract)
   add_custom_target("${_san002_target}")
   foreach(_san002_runner IN LISTS _san002_runners)
     crexx_add_rexx_opt_matrix(
+            ${_san002_tools}
             NAME "${_san002_target}_${_san002_runner}"
             SOURCE "${_san002_source}"
             TARGET_GROUP "${_san002_target}"
             RUNNER "${_san002_runner}"
-            IMPORT_PATHS "${_test_exit_root}"
+            IMPORT_PATHS "${_san002_root}"
             RXC_FLAGS --no-exe-import
-            DEPENDS ${_test_exit_deps} rxlink "${_san002_runner}"
-            RUNTIME_ARGS "${CMAKE_BINARY_DIR}/bin/library"
+            DEPENDS ${_san002_deps} "${_san002_runner}"
+            RUNTIME_ARGS "${_san002_library}"
             TEST_LABELS
               "sanitizer;san-002;interpreter;${_san002_runner}"
             REQUIRED_OUTPUT_REGEX "${_san002_output}"
@@ -438,9 +461,24 @@ if(BUILD_TESTING)
 endif()
 crexx_finalize_directory_qa_tiers()
 
-# Repository ownership and package composition: no compiler or nested build in
-# these checks. The install test serializes writes to the CMake install manifest.
-crexx_developer_test_runtime()
+# Repository ownership and package composition: pure-Rexx checks run on Stage-0
+# rxbvm without Node.js or Python. The install test serializes writes to the CMake install manifest.
+crexx_ensure_qa_bootstrap_launcher(_crexx_repo_qa_boot_exe)
+set(_crexx_repo_qa_env "CREXX_STAGE0_BUILD_DIR=${CMAKE_BINARY_DIR};CREXX_REPO_ROOT=${CMAKE_SOURCE_DIR}")
+if(CREXX_PORTABLE_BUNDLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    list(APPEND _crexx_repo_qa_env "CREXX_PORTABLE_RUNTIME=${CMAKE_BINARY_DIR}" "CREXX_PORTABLE_ROOT=${CREXX_PORTABLE_BUNDLE}")
+endif()
+if(CREXX_BOOTSTRAP_DIR)
+    list(APPEND _crexx_repo_qa_env "CREXX_BOOTSTRAP_DIR=${CREXX_BOOTSTRAP_DIR}")
+endif()
+set(_crexx_repo_qa_prep "")
+if(NOT CREXX_QA_RXVM_ONLY)
+    foreach(_stage0_dep IN ITEMS rxbvm rxc-boot rxas-boot rxpa-contract library-unlinked fs _hash)
+        if(TARGET ${_stage0_dep})
+            list(APPEND _crexx_repo_qa_prep "${_stage0_dep}")
+        endif()
+    endforeach()
+endif()
 find_program(CREXX_NINJA_EXECUTABLE ninja)
 if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
     add_test(NAME incremental_build_graph
@@ -454,9 +492,9 @@ if(CREXX_NINJA_EXECUTABLE AND TARGET crexx-import-image AND UNIX)
         TIMEOUT 0 CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxbvm;crexx-import-image;library;compiler_exit_bin")
 endif()
 add_test(NAME repository_source_hygiene
-    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/check-source-hygiene.cjs")
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/check_source_hygiene.crexx")
 add_test(NAME repository_cleanup_contracts
-    COMMAND "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.cjs")
+    COMMAND "${_crexx_repo_qa_boot_exe}" "${CMAKE_SOURCE_DIR}/scripts/tests/test_cleanup_contracts.crexx")
 set(_product_install_inventory_bytecode
     rxfnsl-analysis
     rxfnsl-rxas
@@ -472,7 +510,15 @@ add_test(NAME product_install_inventory
         "-DEXPECT_BYTECODE=${_product_install_inventory_bytecode_arg}"
         -P ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.cmake)
 set_tests_properties(repository_source_hygiene repository_cleanup_contracts
-    PROPERTIES LABELS "repository;cmake" TIMEOUT 0)
+    PROPERTIES LABELS "repository;cmake;rexx" TIMEOUT 0
+    ENVIRONMENT "${_crexx_repo_qa_env}")
+if(_crexx_repo_qa_prep)
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_TARGETS "${_crexx_repo_qa_prep}")
+else()
+    set_tests_properties(repository_source_hygiene repository_cleanup_contracts
+        PROPERTIES CREXX_PREP_NONE TRUE)
+endif()
 set_tests_properties(product_install_inventory PROPERTIES
     LABELS "packaging;cmake" RUN_SERIAL TRUE TIMEOUT 0
     CREXX_PREP_TARGETS "stage-product")

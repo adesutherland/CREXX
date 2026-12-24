@@ -11,3 +11,21 @@ compiler/tests/rexx_src/levelc_bif_sourceline_crlf.rexx -text -whitespace
 
 # crexx-contract emits LF bytes. Keep parity fixtures identical on Windows.
 contract/tests/**/*.rxcontract.json text eol=lf
+
+# The RXAS catalogue and RXBIN/provider ABI fingerprints cover exact bytes.
+binutils/include/rxops.h text eol=lf
+binutils/include/rxopeffects.h text eol=lf
+binutils/include/rxopsignals.h text eol=lf
+binutils/include/rxdefs.h text eol=lf
+binutils/include/rxflags.h text eol=lf
+binutils/rxopmeta.c text eol=lf
+binutils/include/opdata.c text eol=lf
+binutils/include/rxas_local_rules.h text eol=lf
+binutils/include/rxas_queue_kind.h text eol=lf
+interpreter/rxvmentry.h text eol=lf
+interpreter/rxsignal.h text eol=lf
+interpreter/rxvalue.h text eol=lf
+binutils/include/rxbin.h text eol=lf
+rxpa/rxpa.h text eol=lf
+rxpa/crexxpa.h text eol=lf
+rxpa/contract.h text eol=lf

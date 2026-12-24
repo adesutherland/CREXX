@@ -2189,7 +2189,9 @@ _address_byte_start_drain: procedure = .int
   names = .string[]
   values = .binary[]
   names[1] = "maximumBytes"
-  values[1] = _address_cv_integer(16777216)
+  /* Keep each drain chunk below the 16 MiB RXCV completion-envelope limit so
+     multi-megabyte child outputs (>16 MiB) stream across chunks until EOF. */
+  values[1] = _address_cv_integer(4194304)
   envelope = _address_cv_record("crexx.channel.byte-drain", names, values)
   return _address_chan_start(handle, envelope, -1)
 

@@ -1,0 +1,38 @@
+options levelb
+namespace vm_qual_signals_unwind
+import rxfnsb
+
+leaf_raise: procedure = .int
+  numeric digits 28
+  arg mode = .string
+  if mode == "RANGE" then assembler signal "OUT_OF_RANGE", "vm-qual- forced range"
+  return 11
+
+mid_frame: procedure = .int
+  numeric digits 22
+  arg mode = .string, expose unwound_marker = .int
+  unwound_marker = unwound_marker + 10
+  res = leaf_raise(mode)
+  unwound_marker = unwound_marker + 1000
+  return res
+
+outer_catch: procedure = .string
+  numeric digits 15
+  arg mode = .string
+  marker = 5
+  caught = 0
+  do
+    rc_val = mid_frame(mode, marker)
+    if rc_val = 11 then caught = 0
+  on signal out_of_range
+    caught = 1
+  end
+  return caught || ":" || marker || ":" || digits()
+
+main: procedure = .int
+  before_digits = digits()
+  caught_info = outer_catch("RANGE")
+  normal_info = outer_catch("OK")
+  after_digits = digits()
+  say "VM_QUAL_SIGNALS|before=" || before_digits || "|caught=" || caught_info || "|normal=" || normal_info || "|after=" || after_digits
+  return 0

@@ -1,0 +1,133 @@
+/* Behavioral Verification for Step 5: Command & Agent Platform & SQLite Replay.
+ *  - Symmetric Side 1 & Side 2 HQ workflows (staff proposal draft + approval)
+ *  - Fenced mid-game controller handover (human <-> AI generation increment,
+ *    rejection of stale generation approvals, preservation of active office state)
+ *  - Wake-first `taskpool` execution (`sleeping_skips >> woken_calls` on quiet turns)
+ *  - Bounded LLM failure fallback (`provider="fail"`): game clock advances via
+ *    standing orders while unanswered pending alerts remain open for the next tick
+ *  - Bit-for-bit SQLite persistence & zero-LLM replay (`replay_campaign_store`)
+ *    plus schema mismatch refusal on foreign database versions
+ */
+options levelg
+import rxfnsb
+import rxsqlite
+import sc_universe
+import sc_language
+import sc_scenario
+import sc_store
+import sc_llm_adapter
+import sc_platform
+
+check: procedure = .int
+  arg ok = .int, label = .string
+  if ok = 1 then return 0
+  say "FAIL:" label
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  db_path = .string
+  bad_db_path = .string
+  failures = .int
+  camp = .sc_loaded_campaign
+  store = .sc_campaign_store
+  plat = .sc_campaign_platform
+  rev = .int
+  old_gen = .int
+  new_gen = .int
+  rep = .sc_cmd_reply
+  hq1_live = .string
+  hq2_live = .string
+  score1_live = .int
+  replayed = .sc_loaded_campaign
+  replay_err = .string
+  fail_camp = .sc_loaded_campaign
+  fail_store = .sc_campaign_store
+  fail_plat = .sc_campaign_platform
+  off_idx = .int
+  raw_db = .binary
+  bad_store = .sc_campaign_store
+
+  base_dir = "."
+  if argv[0] >= 1 then base_dir = argv[1]
+  db_path = "sc_test_replay.sqlite"
+  bad_db_path = "sc_test_bad_schema.sqlite"
+  call erasefile(db_path)
+  call erasefile(bad_db_path)
+  failures = 0
+
+  /* 1. Initialize Three Claims platform with SQLite persistence */
+  camp = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir)
+  store = .sc_campaign_store(db_path)
+  failures = failures + check(camp.ok() = 1 & store.ok() = 1, "init campaign and SQLite store")
+
+  plat = .sc_campaign_platform(camp, store, .sc_llm_config("heuristic", "mock"), "human", "ai")
+
+  /* 2. HQ-1 drafts proposal, then hands over control before old generation tries to approve! */
+  old_gen = plat.seat_grant("hq-1").generation()
+  rev = plat.draft_hq_proposal("hq-1", old_gen, "Send Vale Squadron to survey Kestrel.", 'order to=formation:1 mission=survey dest=2 rendezvous=2 text="Survey Kestrel; run Dispatch packet line."' || '0a'x || 'order to=hull:3 mission=survey dest=2 rendezvous=2 text="Proceed to Kestrel Zone 1 and survey."' || '0a'x || 'submit reason="Commit Vale and Farwatch to Kestrel."')
+  failures = failures + check(rev = 1 & plat.proposal_for_seat("hq-1").active() = 1, "HQ-1 proposal drafted")
+
+  new_gen = plat.handover_seat("hq-1", old_gen, "human", "successor-commander")
+  failures = failures + check(new_gen = 2, "handover increments controller generation to 2")
+
+  /* Stale generation approval MUST be rejected without mutating proposal or world */
+  rep = plat.approve_hq_proposal("hq-1", old_gen, rev)
+  failures = failures + check(rep.ok() = 0 & rep.code() = "SC_FENCED_GENERATION" & plat.proposal_for_seat("hq-1").active() = 1, "stale generation approval fenced; draft preserved for successor")
+
+  /* Successor approves the preserved draft at generation 2 */
+  rep = plat.approve_hq_proposal("hq-1", new_gen, rev)
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1 & plat.proposal_for_seat("hq-1").active() = 0, "successor controller approves preserved proposal")
+
+  /* 3. Symmetric HQ-2 handover to human/scripted order, then back to AI */
+  old_gen = plat.seat_grant("hq-2").generation()
+  new_gen = plat.handover_seat("hq-2", old_gen, "human", "league-guest")
+  rep = plat.submit_seat_commands("hq-2", new_gen, 'order to=hull:9 mission=survey dest=4 rendezvous=4 text="Survey Hallow."' || '0a'x || 'submit reason="League opening scout to Hallow."')
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1, "symmetric HQ-2 command admission")
+  new_gen = plat.handover_seat("hq-2", new_gen, "ai", "league-ai")
+  failures = failures + check(new_gen = 3, "HQ-2 handed back to AI controller")
+
+  /* 4. Step 10 ticks using wake-first parallel task runner */
+  call plat.step_ticks(10)
+  failures = failures + check(plat.world().tick() = 10, "advanced 10 ticks cleanly")
+  failures = failures + check(plat.sleeping_skips() > plat.woken_calls(), "wake-first gate skipped majority of sleeping seats (" || plat.sleeping_skips() || " skips vs " || plat.woken_calls() || " wakes)")
+  /* Scout Farwatch (hull 3) should have jumped to Kestrel (4-tick route) and completed its 2-tick survey! */
+  failures = failures + check(plat.world().hull_at(plat.world().find_hull_index(3)).system() = 2, "Farwatch reached Kestrel under standing order")
+
+  hq1_live = plat.world().project_role_view("hq-1").digest()
+  hq2_live = plat.world().project_role_view("hq-2").digest()
+  score1_live = plat.world().side_score(1)
+  call store.close()
+
+  /* 5. Reopen SQLite file and run deterministic zero-LLM replay; verify exact digests & state */
+  store = .sc_campaign_store(db_path)
+  replayed = replay_campaign_store(store, replay_err)
+  failures = failures + check(replayed.ok() = 1 & replay_err = "", "zero-LLM SQLite replay succeeded: " || replay_err)
+  failures = failures + check(replayed.world().tick() = 10 & replayed.world().side_score(1) = score1_live, "replayed tick and score match live run")
+  failures = failures + check(replayed.world().project_role_view("hq-1").digest() = hq1_live, "replayed HQ-1 RoleView is bit-exact")
+  failures = failures + check(replayed.world().project_role_view("hq-2").digest() = hq2_live, "replayed HQ-2 RoleView is bit-exact")
+  call store.close()
+  call erasefile(db_path)
+
+  /* 6. Fault-injection test (`provider="fail"`): clock progresses via standing fallback AND preserves pending alert! */
+  fail_camp = load_campaign_from_files(base_dir || "/scenarios/first-prospect.rxs", base_dir)
+  fail_store = .sc_campaign_store(":memory:")
+  fail_plat = .sc_campaign_platform(fail_camp, fail_store, .sc_llm_config("fail", "broken-model"), "human", "ai")
+  call fail_plat.raise_office_alert("hull:1", "urgent_unanswered_contact")
+  call fail_plat.step_tick()
+  off_idx = fail_plat.world().find_officer_by_office("hull:1")
+  failures = failures + check(fail_plat.world().tick() = 1 & fail_plat.fallback_count() >= 1, "clock advances cleanly when LLM provider fails")
+  failures = failures + check(fail_plat.world().officer_at(off_idx).pending_alert() = 1, "unanswered alert obligation is preserved across LLM failure")
+  call fail_store.close()
+
+  /* 7. Foreign schema version refusal (zero backward-compatibility shim!) */
+  call sqliteopen(bad_db_path, raw_db)
+  call sqliteexec(raw_db, "CREATE TABLE campaign_meta(schema_version TEXT); INSERT INTO campaign_meta VALUES('LEGACY-POLICY-18');")
+  call sqliteclose(raw_db)
+  bad_store = .sc_campaign_store(bad_db_path)
+  failures = failures + check(bad_store.ok() = 0 & pos("Incompatible save schema", bad_store.error()) > 0, "foreign save schema cleanly refused before mutation")
+  call erasefile(bad_db_path)
+
+  if failures = 0 then say "PASS: sc_platform seats, handover, wake-first tasks, fallback, and SQLite replay"
+  return failures <> 0

@@ -26,7 +26,7 @@ security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keycha
 identity="$(security find-identity -v -p basic "$keychain" | awk -F\" '/Developer ID Installer:/ { print $2; exit }')"
 [[ -n "$identity" ]]
 version="$(cat "$core/VERSION")"
-node "$scripts_dir/package-llama-installer.cjs" --core "$core" --plugin "$plugin" \
+bash "$scripts_dir/crexx-qa.sh" "$scripts_dir/package_llama_installer.crexx" --core "$core" --plugin "$plugin" \
   --output "$output" --version "${version#crexx-}" \
   --sign-identity "$identity" --keychain "$keychain"
 pkgutil --check-signature "$output"

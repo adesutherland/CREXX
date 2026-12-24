@@ -1,0 +1,286 @@
+/* Run the installed application and book consumers against a relocated prefix. */
+options levelb
+namespace qa_installed expose run_qa_installed_cli
+import rxfnsb
+import rxfs
+import qa_common
+
+extract_levelb_tutorial: procedure = .int
+  arg repo_root = .string, expose out_listing = .string, expose err_msg = .string
+  out_listing = ''
+  err_msg = ''
+  guide_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/levelb_tutorial.md')
+  if rxfs..pathkind(guide_path) <> 1 then do
+    err_msg = 'missing levelb_tutorial.md'
+    return 1
+  end
+  guide = qa_common..read_text_file(guide_path)
+  open_tag = '```rexx <!--levelbtut1.crexx-->' || '0a'x
+  close_tag = '0a'x || '```'
+  p1 = pos(open_tag, guide)
+  if p1 = 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  if pos(open_tag, guide, p1 + length(open_tag)) > 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  body_start = p1 + length(open_tag)
+  p2 = pos(close_tag, guide, body_start)
+  if p2 = 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  out_listing = substr(guide, body_start, p2 - body_start + 1)
+  return 0
+
+run_installed_tool: procedure = .int
+  arg tools_dir = .string, prefix_dir = .string, work_dir = .string, tool_name = .string, tool_args = .string[], ,
+      has_expected = .int, expected_out = .string, expected_rc = .int, expose combined_out = .string, expose err_msg = .string
+  combined_out = ''
+  err_msg = ''
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  ext = ''
+  delim = ':'
+  if rxfs..windows() = 1 then do
+    ext = '.exe'
+    delim = ';'
+  end
+  exe_path = qa_common..join_path(tools_dir, tool_name || ext)
+  new_path = qa_common..to_native_path(tools_dir) || delim || getenv('PATH')
+  argv = .string[]
+  argv[1] = '-E'
+  argv[2] = 'env'
+  argv[3] = 'CREXX_HOME=' || qa_common..to_native_path(prefix_dir)
+  argv[4] = 'PATH=' || new_path
+  argv[5] = qa_common..to_native_path(exe_path)
+  i = .int
+  do i = 1 to tool_args[0]
+    argv[5 + i] = tool_args[i]
+  end
+  sout = ''; serr = ''
+  rc = qa_common..run_tool_capture(cmake_bin, argv, sout, serr, work_dir)
+  sout = changestr('0d0a'x, sout, '0a'x)
+  serr = changestr('0d0a'x, serr, '0a'x)
+  combined_out = sout || serr
+  if rc <> expected_rc | (has_expected = 1 & (sout \== expected_out | serr \== '')) then do
+    err_msg = tool_name || ' returned ' || rc || ', expected ' || expected_rc || ': ' || combined_out
+    return 1
+  end
+  return 0
+
+run_installed_program: procedure = .int
+  arg tools_dir = .string, prefix_dir = .string, work_dir = .string, is_bootstrap = .int, ,
+      prog_name = .string, prog_source = .string, expected_out = .string, extra_flag = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_common..write_text_file(qa_common..join_path(work_dir, prog_name || '.crexx'), prog_source) <> 0 then do
+    err_msg = 'failed writing ' || prog_name || '.crexx'
+    return 1
+  end
+  cargs = .string[]
+  idx = 0
+  if extra_flag \== '' then do
+    idx = idx + 1; cargs[idx] = extra_flag
+  end
+  idx = idx + 1; cargs[idx] = '--no-exe-import'
+  idx = idx + 1; cargs[idx] = '-i'
+  idx = idx + 1; cargs[idx] = tools_dir
+  idx = idx + 1; cargs[idx] = '-o'
+  idx = idx + 1; cargs[idx] = prog_name
+  idx = idx + 1; cargs[idx] = prog_name || '.crexx'
+  comb = ''
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxc', cargs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  if rxfs..pathkind(qa_common..join_path(work_dir, prog_name || '.rxas')) <> 1 | ,
+     rxfs..pathkind(qa_common..join_path(work_dir, prog_name || '.rxbin')) <> 0 then do
+    err_msg = 'rxc must produce only the compiler stage for ' || prog_name
+    return 1
+  end
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = prog_name; aargs[3] = prog_name
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxas', aargs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  largs = .string[]
+  largs[1] = '-o'; largs[2] = prog_name || '-linked'; largs[3] = prog_name || '.rxbin'
+  largs[4] = qa_common..join_path(tools_dir, 'library.rxbin')
+  if run_installed_tool(tools_dir, prefix_dir, work_dir, 'rxlink', largs, 0, '', 0, comb, err_msg) <> 0 then return 1
+  vm_tool = 'rxvm'
+  if is_bootstrap = 1 then vm_tool = 'rxbvm'
+  vargs = .string[]
+  vargs[1] = prog_name || '-linked.rxbin'
+  return run_installed_tool(tools_dir, prefix_dir, work_dir, vm_tool, vargs, 1, expected_out, 0, comb, err_msg)
+
+/* Pure-Rexx port of `scripts/qa-installed.cjs` */
+verify_installed_prefix: procedure = .int
+  arg repo_root = .string, prefix_dir = .string, is_bootstrap = .int, books_only = .int, expose err_msg = .string
+  err_msg = ''
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = '/tmp'
+  if qa_common..mkdir_p(tp) <> 0 then return 1
+  tp_phys = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tp_phys, 'crexx-installed-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then return 1
+  prefix_phys = qa_common..physical_dir_path(prefix_dir)
+  tools_dir = qa_common..join_path(prefix_phys, 'bin')
+  ignored_rm = 0
+  nl = '0a'x
+
+  hello_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/examples/hello.crexx')
+  if rxfs..pathkind(hello_path) <> 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    err_msg = 'missing hello.crexx example'
+    return 1
+  end
+  if run_installed_program(tools_dir, prefix_phys, work_dir, is_bootstrap, 'hello', qa_common..read_text_file(hello_path), 'hello cRexx world!' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  hargs = .string[]; hargs[1] = '-h'
+  comb = ''
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', hargs, 0, '', 0, comb, err_msg) <> 0 | left(comb, 14) \== 'cREXX Compiler' then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'installed rxc is not the public C compiler'
+    return 1
+  end
+
+  if run_installed_program(tools_dir, prefix_phys, work_dir, is_bootstrap, 'public_level_g', 'options levelg' || nl || 'say 6 * 7' || nl, '42' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  if is_bootstrap = 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 0
+  end
+
+  lib_src = 'options levelb' || nl || 'import rxfnsb' || nl || "say upper(substr('abcde',2,3))" || nl
+  if run_installed_program(tools_dir, prefix_phys, work_dir, 0, 'library_import', lib_src, 'BCD' || nl, '-n', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  imp_rxas = qa_common..read_text_file(qa_common..join_path(work_dir, 'library_import.rxas'))
+  if pos('"rxfnsb.upper"=".autoload" "library"', imp_rxas) = 0 | ,
+     pos('"rxfnsb.substr"=".autoload" "library"', imp_rxas) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    err_msg = 'wrong packaged provider for rxfnsb'
+    return 1
+  end
+
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'driver_level_g.crexx'), 'options levelg' || nl || 'say 7 * 6' || nl) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  dargs = .string[]; dargs[1] = 'driver_level_g.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'crexx', dargs, 1, '42' || nl, 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  tut_src = ''
+  if extract_levelb_tutorial(repo_root, tut_src, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'levelbtut1.crexx'), tut_src) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  dargs[1] = 'levelbtut1.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'crexx', dargs, 1, 'Hello Level B' || nl || 'length=4' || nl, 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+
+  if qa_common..write_text_file(qa_common..join_path(work_dir, 'broken.crexx'), 'options levelb' || nl || 'say (' || nl) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 1
+  end
+  bargs = .string[]
+  bargs[1] = '-x'; bargs[2] = '--no-exe-import'; bargs[3] = '-o'; bargs[4] = 'broken'; bargs[5] = 'broken.crexx'
+  if run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', bargs, 0, '', 2, comb, err_msg) <> 0 | ,
+     pos('#SYNTAX_ERROR', comb) = 0 | rxfs..pathkind(qa_common..join_path(work_dir, 'broken.rxas')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'expected syntax failure without output'
+    return 1
+  end
+
+  if books_only = 1 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    return 0
+  end
+
+  ex_dir = qa_common..join_path(prefix_phys, 'examples')
+  gcd_path = qa_common..join_path(ex_dir, 'gcd.crexx')
+  if rxfs..pathkind(gcd_path) <> 1 | ,
+     run_installed_program(tools_dir, prefix_phys, work_dir, 0, 'gcd', qa_common..read_text_file(gcd_path), '21' || nl || '8' || nl, '', err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'missing examples/gcd.crexx'
+    return 1
+  end
+  af_dir = qa_common..join_path(ex_dir, 'functions/array-formatting')
+  af_out = qa_common..join_path(repo_root, 'examples/functions/array-formatting/array_formatting_example.out')
+  f_cargs = .string[]
+  f_cargs[1] = '-x'; f_cargs[2] = '--no-exe-import'; f_cargs[3] = '-i'; f_cargs[4] = tools_dir
+  f_cargs[5] = '-i'; f_cargs[6] = af_dir; f_cargs[7] = '-o'; f_cargs[8] = 'format'
+  f_cargs[9] = qa_common..join_path(af_dir, 'array_formatting_example.crexx')
+  f_aargs = .string[]; f_aargs[1] = '-o'; f_aargs[2] = 'format'; f_aargs[3] = 'format'
+  f_vargs = .string[]; f_vargs[1] = 'format.rxbin'
+  f_vargs[2] = qa_common..join_path(af_dir, 'arrayformatdemo.rxbin')
+  f_vargs[3] = qa_common..join_path(tools_dir, 'library.rxbin')
+  if rxfs..pathkind(af_out) <> 1 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxc', f_cargs, 0, '', 0, comb, err_msg) <> 0 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxas', f_aargs, 0, '', 0, comb, err_msg) <> 0 | ,
+     run_installed_tool(tools_dir, prefix_phys, work_dir, 'rxvm', f_vargs, 1, qa_common..read_text_file(af_out), 0, comb, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+    if err_msg == '' then err_msg = 'array formatting installed example check failed'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tp_phys, work_dir)
+  return 0
+
+
+
+run_qa_installed_cli: procedure = .int
+  arg repo_root_in = .string, expose argv = .string[], expose err_msg = .string
+  err_msg = ''
+  repo_root = strip(repo_root_in)
+  if repo_root == '' then repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  is_boot = 0
+  is_books = 0
+  pos_args = .string[]
+  i = .int
+  a = ''
+  do i = 1 to argv[0]
+    a = argv[i]
+    if a == '--bootstrap' then is_boot = 1
+    else if a == '--books-only' then is_books = 1
+    else if left(a, 1) == '-' then do
+      err_msg = 'expected PREFIX [--books-only | --bootstrap]'
+      return 1
+    end
+    else call arrayappend pos_args, a
+  end
+
+  if pos_args[0] <> 1 | (is_boot = 1 & is_books = 1) then do
+    err_msg = 'expected PREFIX [--books-only | --bootstrap]'
+    return 1
+  end
+
+  prefix_abs = qa_common..norm_path(rxfs..abspath(pos_args[1]))
+  if verify_installed_prefix(repo_root, prefix_abs, is_boot, is_books, err_msg) <> 0 then return 1
+  say 'Installed consumer checks passed'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if run_qa_installed_cli('', argv, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

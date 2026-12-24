@@ -8,10 +8,18 @@ on:
   workflow_dispatch:
     inputs:
       qualification:
-        description: Daily memory suite, VM-only prepared package proof or explicit full coverage
+        description: Daily memory suite, VM-only portable proof, owner-only PR memory check, or explicit full coverage
         type: choice
-        options: [daily, vm-only, full, candidate, normalization-linux, services-linux, continuation-linux, identity-linux]
+        options: [daily, vm-only, owner-only, full, candidate, normalization-linux, services-linux, continuation-linux, identity-linux]
         default: daily
+      changed_files:
+        description: Optional comma-separated changed file paths for owner-only qualification (defaults to develop merge base or previous commit on develop)
+        type: string
+        default: ''
+      source_run:
+        description: Optional Build CREXX push run ID for this revision’s portable bundle
+        type: string
+        default: ''
       daily_platform:
         description: Manual daily or VM-only retry platform (full assurance always retains both)
         type: choice
@@ -66,12 +74,13 @@ permissions:
 
 jobs:
   assurance-gate:
-    if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux'
+    if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux' && inputs.qualification != 'owner-only'
     name: Resolve source and scheduled or explicit profile
     runs-on: ubuntu-24.04
     outputs:
       target_sha: ${{ steps.decision.outputs.target_sha }}
       profile: ${{ steps.decision.outputs.profile }}
+      portable_key: ${{ steps.decision.outputs.portable_key }}
       matrix: ${{ steps.decision.outputs.matrix }}
     steps:
       - name: Resolve source
@@ -107,18 +116,21 @@ jobs:
           DAILY_PLATFORM: ${{ inputs.daily_platform || 'both' }}
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs matrix
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx matrix
+          key=$(bash scripts/crexx-qa.sh scripts/qa_portable.crexx key)
+          echo "portable_key=$key" >> "$GITHUB_OUTPUT"
 
   sanitizer:
     name: ${{ matrix.name }}
     needs: assurance-gate
-    if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux'
+    if: inputs.qualification != 'normalization-linux' && inputs.qualification != 'services-linux' && inputs.qualification != 'identity-linux' && inputs.qualification != 'owner-only'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       actions: read
-      packages: read
-      attestations: read
     env:
       CREXX_QA_AFFECTED_TESTS: '[]'
       CREXX_QA_PROFILE: ${{ matrix.platform == 'macos' && 'macos-arm64' || 'linux-x86_64' }}
@@ -130,6 +142,20 @@ jobs:
         with:
           submodules: recursive
           ref: ${{ needs.assurance-gate.outputs.target_sha }}
+
+      - name: Use the native compiler cache
+        shell: bash
+        run: |
+          # The preparation plan hashes untracked source files before and
+          # after compilation. Keep mutable cache entries outside that tree.
+          {
+            echo "CCACHE_DIR=${{ runner.temp }}/ccache"
+            echo CMAKE_C_COMPILER_LAUNCHER=ccache
+            echo CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          } >> "$GITHUB_ENV"
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: asan-${{ matrix.platform }}
 
       - name: Install the production LLVM for Linux daily qualification
         if: matrix.platform == 'linux' && matrix.profile != 'full'
@@ -148,13 +174,33 @@ jobs:
           fi
           echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
 
-      - name: Restore compatible VM producers, libraries and sealed images
-        id: packages
-        if: matrix.profile != 'full' && inputs.qualification != 'candidate'
-        uses: ./.github/actions/qa-prepare
+      - name: Locate the exact Stage 1 artifact independently of downstream jobs
+        id: source
+        if: matrix.profile != 'full'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$SOURCE_RUN"
+          if [ -z "$run" ]; then
+            run=$(gh api "$api/workflows/build.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].id // empty')
+          fi
+          [[ $run =~ ^[0-9]+$ ]]
+          gh api "$api/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_repository.full_name == $repo and .event == "push" and
+            .path == ".github/workflows/build.yml" and (.head_branch == "develop" or .head_branch == "master" or (.head_branch | startswith("v")))'
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: matrix.profile != 'full'
         with:
-          profile: ${{ env.CREXX_QA_PROFILE }}
-          token: ${{ github.token }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.run }}
+          name: portable-bundle
+          path: ${{ runner.temp }}/portable
 
       - name: Configure matching ordinary and instrumented inputs
         id: configure
@@ -163,8 +209,6 @@ jobs:
           QA_PROFILE: ${{ matrix.profile }}
           QA_PLATFORM: ${{ matrix.platform }}
           QA_QUALIFICATION: ${{ inputs.qualification }}
-          QA_IMPORT: ${{ steps.packages.outputs.path }}
-          QA_DIGESTS: ${{ steps.packages.outputs.digests }}
           QA_CONTINUATION_REGEX: ${{ inputs.runtime_regex }}
           QA_EXPECTED_NATIVE_KEY: ${{ inputs.expected_native_key }}
           QA_EXPECTED_TESTS: ${{ inputs.expected_tests }}
@@ -184,45 +228,23 @@ jobs:
           fi
           configure=(cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}")
           if [ "$QA_PROFILE" != full ]; then
-            if [ -n "${QA_IMPORT:-}" ]; then
-              # A bootstrap seed lacks the finished assembler and linker.
-              if [ -d "$QA_IMPORT/host" ]; then QA_BOOTSTRAP=$QA_IMPORT/host; fi
-              if [ -d "$QA_IMPORT/product" ]; then QA_PRODUCT=$QA_IMPORT/product
-              elif [ -d "$QA_IMPORT/libraries" ]; then QA_PRODUCT=$QA_IMPORT/libraries; fi
-            fi
-            if [ "$QA_PROFILE" = vm-only ]; then
-              node tools/sanitizer-ci.cjs packages
-              test -d "$QA_IMPORT/host" && test -d "$QA_IMPORT/product" && test -d "$QA_IMPORT/fixtures" || exit 1
-            fi
-            donor=(cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON)
-            packages=("-DCREXX_BOOTSTRAP_DIR=${QA_BOOTSTRAP:-}" "-DCREXX_QA_PROVIDER_BYTECODE=${QA_PRODUCT:-}")
-            # Both Debug trees can run the ordinary scanner generators. VM-only
-            # consumes sealed bytecode and never needs lemon or re2c.
-            generators=
-            if [ "$QA_PROFILE" = daily ] && [ -n "${QA_IMPORT:-}" ] && [ -f "$QA_IMPORT/dependencies/bin/lempar.c" ]; then
-              generators=$QA_IMPORT
-              packages+=("-DCREXX_QA_IMPORT=$generators")
-            fi
-            if { [ -n "${QA_BOOTSTRAP:-}" ] || [ -n "$generators" ]; } && "${donor[@]}" "${packages[@]}"; then
-              configure+=("${packages[@]}")
-              if [ -n "${QA_DIGESTS:-}" ]; then
-                echo "CREXX_QA_PACKAGE_DIGESTS=$QA_DIGESTS" >> "$GITHUB_ENV"
-              fi
-              if [ -n "${QA_BOOTSTRAP:-}" ] && [ -n "${QA_IMPORT:-}" ] && [ -d "$QA_IMPORT/fixtures" ]; then
-                echo "QA_VM_FIXTURES=$QA_IMPORT/fixtures" >> "$GITHUB_ENV"
-              fi
-            else
-              if [ "$QA_PROFILE" = vm-only ]; then exit 1; fi
-              # A rejected package must leave no partial CMake cache in the fallback.
-              "${donor[@]}" --fresh
-            fi
+            bundle="$RUNNER_TEMP/portable"
+            export CREXX_PORTABLE_KEY="${{ needs.assurance-gate.outputs.portable_key }}"
+            cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" "${common[@]}" \
+              -DFETCHCONTENT_UPDATES_DISCONNECTED=ON "-DCREXX_PORTABLE_BUNDLE=$bundle"
+            cmake --build "$RUNNER_TEMP/ordinary" --target qa-vm-host --parallel 4
+            {
+              echo "CREXX_PORTABLE_ROOT=$bundle"
+              echo "CREXX_PORTABLE_RUNTIME=$RUNNER_TEMP/ordinary"
+              echo "CREXX_PORTABLE_MANIFEST=$(cat "$RUNNER_TEMP/ordinary/CMakeFiles/portable-manifest.sha256")"
+            } >> "$GITHUB_ENV"
             if [ "$QA_PROFILE" = vm-only ]; then
               echo 'profile=vm-only' >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            dependency=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1])).DSLSH_SOURCE_DIR)' "$RUNNER_TEMP/ordinary/qa-fixture-config.json")
+            dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
             configure+=("-DDSLSH_LOCAL_DIR=$dependency")
-            configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary")
+            configure+=("-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary" "-DCREXX_QA_PROVIDER_BYTECODE=$bundle")
           fi
           native=(-DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
             -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
@@ -232,8 +254,8 @@ jobs:
           leaks=on; if [ "$QA_PLATFORM" = macos ]; then leaks=off; fi
           if [ "$QA_QUALIFICATION" = continuation-linux ]; then
             export QA_NATIVE_KEY
-            QA_NATIVE_KEY=$(node tools/sanitizer-policy.cjs native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
-            node tools/sanitizer-ci.cjs continuation
+            QA_NATIVE_KEY=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx native-key --build-dir "$RUNNER_TEMP/debugasan" --leaks "$leaks" --build-leaks "$leaks")
+            bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx continuation
           fi
           echo "profile=$QA_PROFILE" >> "$GITHUB_OUTPUT"
 
@@ -252,7 +274,7 @@ jobs:
           fi
           profile=$QA_PROFILE
           if [ "$profile" = daily ]; then profile=components; fi
-          key=$(node tools/sanitizer-policy.cjs key --build-dir "$RUNNER_TEMP/debugasan" \
+          key=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx key --build-dir "$RUNNER_TEMP/debugasan" \
             --profile "$profile" --leaks "$leaks" --build-leaks "$leaks")
           echo "key=$key" >> "$GITHUB_OUTPUT"
           scope=broad; if [ "$QA_PROFILE" = daily ]; then scope=daily; fi
@@ -273,11 +295,12 @@ jobs:
           QA_PROFILE: ${{ steps.configure.outputs.profile }}
         run: |
           set -euo pipefail
-          command=(tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm
-            --build-jobs 4 --test-jobs 8 --no-live-tail)
-          if [ -n "${QA_VM_FIXTURES:-}" ]; then command+=(--vm-fixtures "$QA_VM_FIXTURES"); fi
-          if [ "${QA_PROFILE:-}" = vm-only ]; then command+=(--require-vm-packages); fi
-          "${command[@]}"
+          digest=$(jq -er '.digest' "$CREXX_PORTABLE_ROOT/vm/receipt.json")
+          leaks=on
+          if [ "$RUNNER_OS" = macOS ]; then leaks=off; fi
+          tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase rxvm \
+            --vm-suite "$CREXX_PORTABLE_ROOT/vm/suite" --vm-suite-digest "$digest" \
+            --leaks "$leaks" --build-leaks "$leaks" --build-jobs 4 --test-jobs 8 --no-live-tail
 
       - name: Prepare and seal ordinary fixtures
         if: steps.configure.outputs.profile == 'daily' && steps.qualified.outputs.cache-hit != 'true'
@@ -292,7 +315,7 @@ jobs:
           # The legacy explicit three-job candidate includes full ordinary
           # correctness; revised manual daily qualification reuses that proof.
           if [ "$QA_QUALIFICATION" = candidate ] && [ "$QA_PLATFORM" = linux ]; then preparation_profile=full; fi
-          node tools/sanitizer-fixtures.cjs prepare --build-dir "$RUNNER_TEMP/ordinary" \
+          bash scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx prepare --build-dir "$RUNNER_TEMP/ordinary" \
             --profile "$preparation_profile" --build-jobs 4 --build-leaks "$leaks"
 
       - name: Candidate ordinary correctness (Linux donor)
@@ -343,7 +366,7 @@ jobs:
           QA_EXPECTED_UNIVERSE_SHA256: ${{ inputs.expected_universe_sha256 }}
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs proof
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx proof
 
       - name: Retain independently qualified platform scope
         if: matrix.profile != 'vm-only' && steps.execution.outcome == 'success' && inputs.qualification != 'continuation-linux'
@@ -471,13 +494,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs prepare-identity
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx prepare-identity
       - name: Stop at the first per-test input drift
         id: probe
         shell: bash
         run: |
           set -euo pipefail
-          node tools/sanitizer-ci.cjs identity
+          bash scripts/crexx-qa.sh tools/sanitizer_ci.crexx identity
       - name: Upload failing owning-test diagnostics
         if: failure() && steps.probe.outputs.failed_owner != ''
         uses: actions/upload-artifact@v7
@@ -495,4 +518,148 @@ jobs:
           name: sanitizer-identity-linux
           path: ${{ runner.temp }}/debug/asan-logs
           if-no-files-found: error
+          retention-days: 14
+
+  owner-asan:
+    name: Owner-only ASan (${{ matrix.platform }})
+    env:
+      CREXX_QA_PROFILE: ${{ matrix.profile }}
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification == 'owner-only'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-24.04, profile: linux-x86_64}
+          - {platform: macos, os: macos-15, profile: macos-arm64}
+    steps:
+      - name: Check platform filter
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ inputs.daily_platform || 'both' }}" != "both" ] && [ "${{ inputs.daily_platform }}" != "${{ matrix.platform }}" ]; then
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.filter.outputs.active == 'true'
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Plan affected native owners and enforce Linux LeakSanitizer
+        id: plan
+        if: steps.filter.outputs.active == 'true'
+        shell: bash
+        env:
+          CHANGED_FILES: ${{ inputs.changed_files }}
+        run: |
+          set -euo pipefail
+          args=(plan --platform "${{ matrix.platform }}")
+          if [ -n "$CHANGED_FILES" ]; then
+            args+=(--files "$CHANGED_FILES")
+          else
+            base=refs/remotes/origin/develop
+            if [ "$(git merge-base "$base" HEAD)" = "$(git rev-parse HEAD)" ]; then base=HEAD^; fi
+            echo "OWNER_BASE=$base" >> "$GITHUB_ENV"
+            args+=(--base-ref "$base" --head-ref HEAD)
+          fi
+          bash scripts/crexx-qa.sh scripts/qa_owner_asan.crexx "${args[@]}" > "$RUNNER_TEMP/owner-asan-plan.json"
+          req=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" requiresNativeAsan)
+          rxvm=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" useRxvmPhase)
+          comp=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" componentTestCount)
+          {
+            echo "requires_native=$req"
+            echo "use_rxvm=$rxvm"
+            echo "component_count=$comp"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install production LLVM on Linux
+        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true' && matrix.platform == 'linux'
+        shell: bash
+        run: |
+          llvm_dir=$(bash scripts/ci-ubuntu-llvm.sh)
+          echo "CREXX_CI_LLVM_DIR=$llvm_dir" >> "$GITHUB_ENV"
+
+      - name: Install production LLVM on macOS
+        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true' && matrix.platform == 'macos'
+        shell: bash
+        run: |
+          if [ ! -f "$(brew --prefix llvm)/lib/cmake/llvm/LLVMConfig.cmake" ]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install llvm
+          fi
+          echo "CREXX_CI_LLVM_DIR=$(brew --prefix llvm)/lib/cmake/llvm" >> "$GITHUB_ENV"
+
+      - name: Prepare ordinary donor once and configure owner-only ASan build
+        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true'
+        shell: bash
+        env:
+          COMPONENT_COUNT: ${{ steps.plan.outputs.component_count }}
+          USE_VM: ${{ steps.plan.outputs.use_rxvm }}
+        run: |
+          set -euo pipefail
+          common=(-DCMAKE_BUILD_TYPE=Debug -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF
+            "-DCREXX_BUILD_TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)" "-DCREXX_BUILD_COMMIT=$(git rev-parse HEAD)"
+            -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=${CREXX_CI_LLVM_DIR:?}")
+          if [ "${{ matrix.platform }}" = macos ]; then common+=(-DCMAKE_OSX_ARCHITECTURES=arm64); fi
+          cmake -S . -G Ninja -B "$RUNNER_TEMP/ordinary" -DFETCHCONTENT_UPDATES_DISCONNECTED=ON "${common[@]}"
+          leaks=on; if [ "${{ matrix.platform }}" = macos ]; then leaks=off; fi
+          if [ "$USE_VM" = true ]; then
+            tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --build-jobs 4 \
+              --build-leaks "$leaks" --no-live-tail --build-target qa-rxvm-inputs \
+              --build-target llrxascataloggen --build-target rxpa-contract
+          fi
+          if [ "${COMPONENT_COUNT:-0}" -gt 0 ]; then
+            pattern=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/owner-asan-plan.json" componentRegex)
+            tools/asan-run.sh --build-dir "$RUNNER_TEMP/ordinary" --phase build --profile owners \
+              --regex "$pattern" --build-jobs 4 --build-leaks "$leaks" --no-live-tail
+            if [ "$USE_VM" != true ]; then
+              bash scripts/crexx-qa.sh tools/sanitizer_fixture_integrity.crexx seal --build-dir "$RUNNER_TEMP/ordinary"
+            fi
+            dependency=$(bash scripts/crexx-qa.sh tools/sanitizer_policy.crexx json-get "$RUNNER_TEMP/ordinary/qa-fixture-config.json" DSLSH_SOURCE_DIR)
+            cmake -S . -G Ninja -B "$RUNNER_TEMP/debugasan" "${common[@]}" \
+              "-DDSLSH_LOCAL_DIR=$dependency" "-DCREXX_QA_FIXTURE_TREE=$RUNNER_TEMP/ordinary" \
+              -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+              -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+              -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address \
+              -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address \
+              -DCMAKE_MODULE_LINKER_FLAGS=-fsanitize=address
+          fi
+
+      - name: Instrument and verify only affected native owners
+        if: steps.filter.outputs.active == 'true' && steps.plan.outputs.requires_native == 'true'
+        shell: bash
+        env:
+          CHANGED_FILES: ${{ inputs.changed_files }}
+          USE_VM: ${{ steps.plan.outputs.use_rxvm }}
+        run: |
+          set -euo pipefail
+          args=(run --platform "${{ matrix.platform }}" --ordinary-dir "$RUNNER_TEMP/ordinary" --asan-dir "$RUNNER_TEMP/debugasan")
+          if [ "$USE_VM" = true ]; then
+            args+=(--export-vm-suite "$RUNNER_TEMP/owner-vm-suite")
+          fi
+          if [ -n "$CHANGED_FILES" ]; then
+            args+=(--files "$CHANGED_FILES")
+          else
+            args+=(--base-ref "$OWNER_BASE" --head-ref HEAD)
+          fi
+          bash scripts/crexx-qa.sh scripts/qa_owner_asan.crexx "${args[@]}"
+
+      - name: Upload owner-only ASan logs and plan receipt
+        if: always() && steps.filter.outputs.active == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-owner-only-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/owner-asan-plan.json
+            ${{ runner.temp }}/debugasan/asan-logs
+            ${{ runner.temp }}/ordinary-asan-logs/**/*.log
+          if-no-files-found: warn
           retention-days: 14

@@ -1,0 +1,258 @@
+/*
+ * Pure Level B Rexx implementation of GEN-01 Level B self-hosted generation
+ * source-input hashing and Windows Actions CRLF -> LF Git blob normalization
+ * (`scripts/qa-generation-inputs.cjs`).
+ */
+options levelb
+namespace qa_generation_inputs expose is_selected_gen_input generation_sources_hash stage_windows_gen_inputs
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+gen_explicit_files: procedure = .void
+  arg expose out_files = .string[]
+  call arraydrop out_files
+  t = 'research/level-l/compilers/tests/levelb'
+  d = 'lib/rxfnsb/unicode/data/unicode-17.0.0'
+  out_files[1] = 'scripts/qa_generations.crexx'
+  out_files[2] = 'scripts/qa_generation_inputs.crexx'
+  out_files[3] = d || '/SHA256SUMS'
+  out_files[4] = t || '/nested.crexx'
+  out_files[5] = t || '/sdk.crexx'
+  out_files[6] = t || '/generation.crexx'
+  out_files[7] = t || '/generation_sources.crexx'
+  return
+
+is_selected_gen_input: procedure = .int
+  arg name = .string
+  exp = .string[]
+  call gen_explicit_files exp
+  if qa_common..array_contains(exp, name) = 1 then return 1
+  if left(name, 27) == 'langtools/compilers/levelc/' then return 0
+
+  cur = 1
+  nlen = length(name)
+  sl = 0
+  seg = ''
+  do while cur <= nlen
+    sl = pos('/', name, cur)
+    if sl = 0 then do
+      seg = substr(name, cur)
+      cur = nlen + 1
+    end
+    else do
+      seg = substr(name, cur, sl - cur)
+      cur = sl + 1
+    end
+    if seg == 'examples' | seg == 'perf' | seg == 'tests' then return 0
+  end
+
+  if right(name, 6) == '.crexx' | right(name, 5) == '.rxas' | ,
+     right(name, 4) == '.rxl' | right(name, 7) == '.levell' | ,
+     right(name, 15) == '/CMakeLists.txt' then return 1
+  return 0
+
+generation_sources_hash: procedure = .int
+  arg repo_root = .string, expose out_sha = .string, expose err_msg = .string
+  out_sha = ''
+  err_msg = ''
+  names = .string[]
+  exp = .string[]
+  call gen_explicit_files exp
+  i = .int
+  j = .int
+  full_p = ''
+  do i = 1 to exp[0]
+    full_p = qa_common..join_path(repo_root, exp[i])
+    if rxfs..pathkind(full_p) <> 1 then do
+      err_msg = 'missing generation input ' || exp[i]
+      return 1
+    end
+    call arrayappend names, exp[i]
+  end
+
+  dirs = .string[]
+  dirs[1] = 'lib/rxfnsb/rexx'
+  dirs[2] = 'lib/rxfnsb/rxas'
+  dirs[3] = 'lib/rxfnsl'
+  dirs[4] = 'langtools'
+  tfiles = .string[]
+  tsym = .string[]
+  rel = ''
+  do i = 1 to 4
+    full_p = qa_common..join_path(repo_root, dirs[i])
+    if rxfs..pathkind(full_p) = 2 then do
+      if qa_common..list_tree_files(full_p, tfiles, tsym) <> 0 then do
+        err_msg = 'failed scanning ' || dirs[i]
+        return 1
+      end
+      do j = 1 to tfiles[0]
+        rel = dirs[i] || '/' || tfiles[j]
+        if is_selected_gen_input(rel) = 1 & qa_common..array_contains(names, rel) = 0 then do
+          call arrayappend names, rel
+        end
+      end
+    end
+  end
+
+  udir = 'lib/rxfnsb/unicode/data/unicode-17.0.0'
+  full_p = qa_common..join_path(repo_root, udir)
+  if rxfs..pathkind(full_p) <> 2 then do
+    err_msg = 'missing unicode data directory ' || udir
+    return 1
+  end
+  if qa_common..list_tree_files(full_p, tfiles, tsym) <> 0 then do
+    err_msg = 'failed scanning ' || udir
+    return 1
+  end
+  do j = 1 to tfiles[0]
+    if right(tfiles[j], 3) \== '.md' then do
+      rel = udir || '/' || tfiles[j]
+      if qa_common..array_contains(names, rel) = 0 then call arrayappend names, rel
+    end
+  end
+
+  call qa_common..sort_strings names
+  j_arr = '['
+  fsha = ''
+  do i = 1 to names[0]
+    fsha = rxhash..sha256filehex(qa_common..join_path(repo_root, names[i]))
+    if i > 1 then j_arr = j_arr || ','
+    j_arr = j_arr || '[' || qa_plan..json_quote_ecma(names[i]) || ',' || qa_plan..json_quote_ecma(fsha) || ']'
+  end
+  j_arr = j_arr || ']'
+  out_sha = rxhash..sha256hex(j_arr as .binary)
+  return 0
+
+git_blob_oid: procedure = .int
+  arg repo_root = .string, content = .string, oid_len = .int, expose out_oid = .string, expose err_msg = .string
+  out_oid = ''
+  err_msg = ''
+  if oid_len = 64 then do
+    hdr64 = 'blob ' || binlength(content as .binary) || '00'x || content
+    out_oid = rxhash..sha256hex(hdr64 as .binary)
+    return 0
+  end
+  gargs = .string[]
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'hash-object'; gargs[4] = '--stdin'
+  gout = ''; gerr = ''
+  if qa_common..run_tool_stdin('git', gargs, content, gout, gerr) <> 0 then do
+    err_msg = 'git hash-object failed: ' || strip(gerr)
+    return 1
+  end
+  out_oid = lower(strip(changestr('0a'x, changestr('0d'x, gout, ''), '')))
+  return 0
+
+stage_windows_gen_inputs: procedure = .int
+  arg repo_root = .string, allow_non_ci_test = .int, expose out_changed = .int, expose err_msg = .string
+  out_changed = 0
+  err_msg = ''
+  if allow_non_ci_test = 0 then do
+    if strip(getenv('GITHUB_ACTIONS')) \== 'true' | strip(getenv('RUNNER_OS')) \== 'Windows' then do
+      err_msg = 'this preparation is only for the Windows Actions checkout'
+      return 1
+    end
+  end
+
+  exp = .string[]
+  call gen_explicit_files exp
+  gargs = .string[]
+  gargs[1] = '-C'; gargs[2] = repo_root
+  gargs[3] = 'ls-files'; gargs[4] = '--stage'; gargs[5] = '-z'; gargs[6] = '--'
+  gargs[7] = 'lib/rxfnsb/rexx'; gargs[8] = 'lib/rxfnsb/rxas'; gargs[9] = 'lib/rxfnsl'; gargs[10] = 'langtools'
+  ac = 10
+  i = .int
+  do i = 1 to exp[0]
+    ac = ac + 1
+    gargs[ac] = exp[i]
+  end
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git ls-files --stage failed: ' || strip(gerr)
+    return 1
+  end
+
+  records = .string[]
+  call qa_common..split_nul gout, records
+  chg_paths = .string[]
+  chg_texts = .string[]
+  tab_p = 0
+  meta = ''; name = ''; mode = ''; oid = ''; stg = ''
+  full_p = ''; raw_s = ''; cur_oid = ''; canon_s = ''; can_oid = ''
+  do i = 1 to records[0]
+    if records[i] == '' then iterate
+    tab_p = pos('09'x, records[i])
+    if tab_p <= 1 then iterate
+    meta = left(records[i], tab_p - 1)
+    name = substr(records[i], tab_p + 1)
+    if is_selected_gen_input(name) = 0 then iterate
+    mode = word(meta, 1)
+    oid = lower(word(meta, 2))
+    stg = word(meta, 3)
+    full_p = qa_common..join_path(repo_root, name)
+    if (mode \== '100644' & mode \== '100755') | stg \== '0' | rxfs..pathkind(full_p) <> 1 then do
+      err_msg = 'unexpected git index state for ' || name
+      return 1
+    end
+    raw_s = readbinary(full_p) as .string
+    if pos('0d0a'x, raw_s) = 0 then do
+      if git_blob_oid(repo_root, raw_s, length(oid), cur_oid, err_msg) <> 0 then return 1
+      if cur_oid \== oid then do
+        err_msg = 'unexpected generation input change: ' || name
+        return 1
+      end
+      iterate
+    end
+    if git_blob_oid(repo_root, raw_s, length(oid), cur_oid, err_msg) <> 0 then return 1
+    if cur_oid == oid then iterate
+    canon_s = changestr('0d0a'x, raw_s, '0a'x)
+    if git_blob_oid(repo_root, canon_s, length(oid), can_oid, err_msg) <> 0 then return 1
+    if can_oid \== oid then do
+      err_msg = 'unexpected generation input change: ' || name
+      return 1
+    end
+    call arrayappend chg_paths, full_p
+    call arrayappend chg_texts, canon_s
+  end
+
+  do i = 1 to chg_paths[0]
+    if writebinary(chg_paths[i], chg_texts[i] as .binary) < 0 then do
+      err_msg = 'failed writing normalized input ' || chg_paths[i]
+      return 1
+    end
+  end
+  out_changed = chg_paths[0]
+  say 'Restored repository line endings in ' || out_changed || ' GEN-01 input files'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  want_hash = 0
+  i = 1
+  do while i <= argv[0]
+    if argv[i] == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if argv[i] == '--hash' then do; want_hash = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'qa_generation_inputs: unexpected argument ' || argv[i]
+    return 1
+  end
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  err = ''
+  sha = ''
+  chg = 0
+  if want_hash = 1 then do
+    if generation_sources_hash(repo_phys, sha, err) <> 0 then do
+      call qa_common..write_stderr 'qa_generation_inputs: ' || err
+      return 1
+    end
+    say sha
+    return 0
+  end
+  if stage_windows_gen_inputs(repo_phys, 0, chg, err) <> 0 then do
+    call qa_common..write_stderr 'qa_generation_inputs: ' || err
+    return 1
+  end
+  return 0

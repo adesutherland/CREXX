@@ -73,7 +73,7 @@ target_compile_definitions(rxvm_mainframe_console_harness PRIVATE
         CREXX_CMS_ELF=1 NTHREADED=1)
 set_property(TARGET rxvm_mainframe_console_harness PROPERTY C_STANDARD 99)
 target_link_libraries(rxvm_mainframe_console_harness PRIVATE rxbvml)
-find_program(CREXX_NODE NAMES node REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 add_test(NAME mainframe_console_signals
         COMMAND ${CREXX_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/console_signals.cjs
         --assembler $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxvm_mainframe_console_harness>

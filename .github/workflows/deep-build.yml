@@ -31,8 +31,6 @@ concurrency:
 permissions:
   contents: read
   actions: read
-  packages: read
-  attestations: read
 
 jobs:
   assurance-gate:
@@ -78,10 +76,8 @@ jobs:
       - name: Read the exact candidate QA matrix
         uses: actions/checkout@v5
         with:
+          fetch-depth: 1
           ref: ${{ steps.target.outputs.target_sha }}
-          sparse-checkout: |
-            .github/qa
-            scripts
 
       - name: Select core configurations
         id: matrix
@@ -89,7 +85,12 @@ jobs:
         env:
           SELECTED_PLATFORM: ${{ inputs.platform || 'all' }}
           SELECTED_JOB_FAMILY: ${{ inputs.job_family || 'all' }}
-        run: node scripts/ci-core-qa-matrix.cjs
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y cmake ninja-build
+          fi
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx core-qa-matrix
 
       - name: Select the overnight or weekly test set
         id: depth
@@ -186,10 +187,9 @@ jobs:
             ninja:p
             openssl:p
             pkgconf:p
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
+      - if: matrix.toolchain == 'mingw'
+        shell: msys2 {0}
+        run: cygpath -aw "$MINGW_PREFIX/bin" >> "$GITHUB_PATH"
 
       - name: Select product LLVM for Linux and Intel macOS
         id: product-llvm
@@ -205,14 +205,6 @@ jobs:
           test -f "$llvm_cmake_dir/LLVMConfig.cmake"
           echo "cmake_dir=$llvm_cmake_dir" >> "$GITHUB_OUTPUT"
 
-      - name: Restore ordinary nightly inputs
-        id: inputs
-        if: needs.assurance-gate.outputs.depth != 'weekly'
-        uses: ./.github/actions/qa-prepare
-        with:
-          profile: ${{ matrix.platform == 'linux' && 'linux-x86_64' || matrix.selection }}
-          token: ${{ github.token }}
-
       - name: Configure Release qualification build
         if: matrix.toolchain != 'mingw'
         shell: bash
@@ -223,7 +215,7 @@ jobs:
           if [ -n "$CREXX_CI_LLVM_DIR" ]; then
             llvm_args=(-DCREXX_ENABLE_JIT=ON "-DLLVM_DIR=$CREXX_CI_LLVM_DIR")
           fi
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -232,14 +224,12 @@ jobs:
             "${llvm_args[@]}" \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Configure Release qualification build
         if: matrix.toolchain == 'mingw'
         shell: msys2 {0}
         run: |
-          cmake -S . -DCREXX_QA_IMPORT="${{ steps.inputs.outputs.path }}" -DCREXX_BOOTSTRAP_DIR="${{ steps.inputs.outputs.bootstrap }}" -DDSLSH_GIT_TAG="${{ steps.inputs.outputs.parser || 'develop' }}" -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
+          cmake -S . -DCREXX_BUILD_RESEARCH_COMPILERS=OFF -G Ninja -B "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCREXX_QA_CTEST_JOBS=${{ matrix.test_jobs }} \
             -DCREXX_BUILD_CHANNEL=nightly \
@@ -247,14 +237,12 @@ jobs:
             -DCREXX_ALLOW_NETWORK_DOWNLOADS=ON -DENABLE_LLAMA=OFF -DENABLE_PARSER_MODE=OFF \
             ${{ matrix.cmake_args }}
 
-          node scripts/qa-runtime-audit.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}" stage-product qa-comprehensive qa-qualification
-          node scripts/qa-compiler-inputs.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Check MSVC atomics before the broad build
         if: matrix.toolchain == 'msvc'
         shell: bash
         run: |
-          node scripts/ci-msvc-atomics-preflight.cjs "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
+          bash scripts/crexx-qa.sh scripts/ci_matrix.crexx msvc-atomics "${{ runner.temp }}/${{ env.QA_BUILD_DIR }}"
 
       - name: Run selected correctness QA
         if: matrix.toolchain != 'mingw'
@@ -357,9 +345,9 @@ jobs:
           set -euo pipefail
           missing_log="${RUNNER_TEMP}/stage-product-missingdeps.log"
           if [ "${{ matrix.jobs }}" = "1" ]; then
-            node tools/build-system/audit/check-missingdeps.cjs --self-test
+            bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx --self-test
           fi
-          node tools/build-system/audit/check-missingdeps.cjs \
+          bash scripts/crexx-qa.sh tools/build-system/audit/check_missingdeps.crexx \
             --source "$GITHUB_WORKSPACE" --build "${RUNNER_TEMP}/deep-build" \
             --target stage-product | tee "$missing_log"
 

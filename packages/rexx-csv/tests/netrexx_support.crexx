@@ -1,0 +1,181 @@
+/*
+ * Disposable NetRexx compiler/runtime orchestration shared by package checks
+ * (`packages/rexx-csv/tests/netrexx_support.py`).
+ */
+options levelb
+namespace netrexx_support expose resolve_toolchain run_nrx_command compile_nrx run_nrx_main copy_nrx_library check_class_targets_52
+import rxfnsb
+import rxfs
+import qa_common
+import build_crexx
+
+resolve_toolchain: procedure = .int
+  arg sdk_in = .string, java_home_in = .string, expose out_sdk = .string, expose out_compiler = .string, ,
+      expose out_runtime = .string, expose out_java = .string, expose err_msg = .string
+  err_msg = ''
+  out_sdk = ''
+  out_compiler = ''
+  out_runtime = ''
+  out_java = ''
+  if sdk_in == '' | rxfs..isdir(sdk_in) <> 1 then do
+    err_msg = 'Missing NetRexx SDK directory: ' || sdk_in
+    return 1
+  end
+  out_sdk = qa_common..physical_dir_path(sdk_in)
+  out_compiler = qa_common..join_path(out_sdk, 'lib/NetRexxF.jar')
+  out_runtime = qa_common..join_path(out_sdk, 'runlib/NetRexxR.jar')
+  if rxfs..isfile(out_compiler) <> 1 | rxfs..isfile(out_runtime) <> 1 then do
+    err_msg = 'Expected a complete NetRexx SDK at ' || out_sdk
+    return 1
+  end
+  jext = ''
+  if rxfs..windows() = 1 then jext = '.exe'
+  jh = strip(java_home_in)
+  if jh == '' then jh = strip(getenv('JAVA_HOME'))
+  if jh \== '' then do
+    if rxfs..isdir(jh) <> 1 then do
+      err_msg = 'Missing JAVA_HOME directory: ' || jh
+      return 1
+    end
+    out_java = qa_common..join_path(qa_common..physical_dir_path(jh), 'bin/java' || jext)
+    if rxfs..isfile(out_java) <> 1 then do
+      err_msg = 'Missing java launcher: ' || out_java
+      return 1
+    end
+  end
+  else do
+    out_java = 'java' || jext
+  end
+  return 0
+
+run_nrx_command: procedure = .int
+  arg prog = .string, expose cmd_args = .string[], work_dir = .string, expose out_text = .string, expose err_msg = .string
+  err_msg = ''
+  out_text = ''
+  sout = ''; serr = ''
+  run_rc = qa_common..run_tool_capture(prog, cmd_args, sout, serr, work_dir)
+  combined = sout
+  if serr \== '' then do
+    if combined \== '' & right(combined, 1) \== '0a'x then combined = combined || '0a'x
+    combined = combined || serr
+  end
+  out_text = combined
+  log_file = qa_common..join_path(work_dir, 'command.log')
+  ignored_w = 0
+  ignored_w = writebinary(log_file, combined as .binary)
+  if run_rc <> 0 | pos('Warning', combined) > 0 | pos('FAIL', combined) > 0 then do
+    err_msg = 'Command failed (' || run_rc || ') in ' || work_dir || ': ' || prog || '0a'x || left(combined, 6500)
+    return 1
+  end
+  return 0
+
+compile_nrx: procedure = .int
+  arg java_bin = .string, compiler_jar = .string, work_dir = .string, expose sources = .string[], expose err_msg = .string
+  cargs = .string[]
+  cargs[1] = '-cp'
+  cargs[2] = compiler_jar
+  cargs[3] = 'org.netrexx.process.NetRexxC'
+  i = .int
+  do i = 1 to sources[0]
+    call arrayappend cargs, sources[i]
+  end
+  call arrayappend cargs, '-ecj'
+  call arrayappend cargs, '-utf8'
+  call arrayappend cargs, '-sourcedir'
+  call arrayappend cargs, '-nologo'
+  call arrayappend cargs, '-verbose0'
+  out_txt = ''
+  return run_nrx_command(java_bin, cargs, work_dir, out_txt, err_msg)
+
+run_nrx_main: procedure = .int
+  arg java_bin = .string, runtime_jar = .string, work_dir = .string, main_class = .string, ,
+      expose main_args = .string[], expose out_text = .string, expose err_msg = .string
+  /* Never put the compiler JAR or checkout on the consumer's classpath. */
+  psep = ':'
+  if rxfs..windows() = 1 then psep = ';'
+  rargs = .string[]
+  rargs[1] = '-cp'
+  rargs[2] = '.' || psep || runtime_jar
+  rargs[3] = main_class
+  i = .int
+  do i = 1 to main_args[0]
+    call arrayappend rargs, main_args[i]
+  end
+  return run_nrx_command(java_bin, rargs, work_dir, out_text, err_msg)
+
+copy_nrx_library: procedure = .int
+  arg dest_dir = .string, expose out_rel_sources = .string[], expose err_msg = .string
+  err_msg = ''
+  call arraydrop out_rel_sources
+  root = build_crexx..csv_root_dir()
+  src_dir = qa_common..join_path(root, 'netrexx/rexxcsv')
+  dst_pkg = qa_common..join_path(dest_dir, 'rexxcsv')
+  if qa_common..mkdir_p(dst_pkg) <> 0 then do
+    err_msg = 'Cannot create rexxcsv directory in ' || dest_dir
+    return 1
+  end
+  entries = .string[]
+  cnt = rxfs..listdir(src_dir, entries)
+  if cnt < 0 then do
+    err_msg = 'Cannot read NetRexx library directory ' || src_dir
+    return 1
+  end
+  call qa_common..sort_strings entries
+  i = .int
+  nm = ''
+  do i = 1 to entries[0]
+    nm = entries[i]
+    if right(nm, 4) == '.nrx' then do
+      if rxfs..copy(qa_common..join_path(src_dir, nm), qa_common..join_path(dst_pkg, nm)) <> 0 then do
+        err_msg = 'Failed copying NetRexx source ' || nm
+        return 1
+      end
+      call arrayappend out_rel_sources, 'rexxcsv/' || nm
+    end
+  end
+  return 0
+
+collect_class_files: procedure = .int
+  arg dir_path = .string, expose out_classes = .string[]
+  entries = .string[]
+  cnt = rxfs..listdir(dir_path, entries)
+  if cnt < 0 then return 1
+  i = .int
+  fp = ''
+  knd = 0
+  do i = 1 to cnt
+    fp = qa_common..join_path(dir_path, entries[i])
+    knd = rxfs..pathkind(fp)
+    if knd = 2 then do
+      if collect_class_files(fp, out_classes) <> 0 then return 1
+    end
+    else if knd = 1 & right(entries[i], 6) == '.class' then do
+      call arrayappend out_classes, fp
+    end
+  end
+  return 0
+
+check_class_targets_52: procedure = .int
+  arg root_dir = .string, expose err_msg = .string
+  err_msg = ''
+  classes = .string[]
+  if collect_class_files(root_dir, classes) <> 0 | classes[0] <= 0 then do
+    err_msg = 'Expected compiled .class files under ' || root_dir
+    return 1
+  end
+  i = .int
+  raw = '' as .binary
+  major_v = 0
+  do i = 1 to classes[0]
+    raw = readbinary(classes[i])
+    if binlength(raw) < 8 then do
+      err_msg = 'Truncated .class file: ' || classes[i]
+      return 1
+    end
+    major_v = binbyte(raw, 7) * 256 + binbyte(raw, 8)
+    if major_v <> 52 then do
+      err_msg = 'Expected Java class major version 52 in ' || classes[i] || ', got ' || major_v
+      return 1
+    end
+  end
+  return 0

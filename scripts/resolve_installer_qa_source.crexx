@@ -1,0 +1,214 @@
+/*
+ * Pure Level B Rexx retained Build run source validator for `llama-installer-qa.yml`,
+ * permitting only an explicit macOS plugin installer packaging retry
+ * (`scripts/resolve-installer-qa-source.py`).
+ */
+options levelb
+namespace resolve_installer_qa_source expose required_installer_source_jobs validate_installer_qa_source
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+
+is_pos_digits: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+mac_installer_step_name: procedure = .string
+  return 'Package, notarize and staple optional macOS plugin installer'
+
+is_mac_plugin_job: procedure = .int
+  arg jname = .string
+  if jname == 'Plugin macOS arm64 Metal' | jname == 'Plugin macOS x86_64 CPU' then return 1
+  return 0
+
+required_installer_source_jobs: procedure = .void
+  arg expose out_jobs = .string[]
+  call arraydrop out_jobs
+  out_jobs[1]  = 'Plugin macOS arm64 Metal'
+  out_jobs[2]  = 'Plugin macOS x86_64 CPU'
+  out_jobs[3]  = 'Core linux-x64'
+  out_jobs[4]  = 'Core windows-x64'
+  out_jobs[5]  = 'Core macos-arm64'
+  out_jobs[6]  = 'Core macos-x86_64'
+  out_jobs[7]  = 'Windows MinGW core quality gate (no binary delivery) / Core windows-mingw (mingw)'
+  out_jobs[8]  = 'Plugin Linux x64 Vulkan'
+  out_jobs[9]  = 'Plugin Linux x64 CUDA'
+  out_jobs[10] = 'Plugin Windows x64 Vulkan (MSVC)'
+  out_jobs[11] = 'Plugin Windows x64 CUDA (MSVC)'
+  return
+
+append_output_line: procedure = .int
+  arg fpath = .string, line = .string
+  existing = ''
+  if rxfs..pathkind(fpath) = 1 then existing = readbinary(fpath) as .string
+  return qa_common..write_text_file(fpath, existing || line || '0a'x)
+
+validate_installer_qa_source: procedure = .int
+  arg run_doc = .rxjson..jsondocument, jobs_doc = .rxjson..jsondocument, allow_retry = .int, expose err_msg = .string
+  err_msg = ''
+  if run_doc.valid() <> 1 | run_doc.get('status') \== 'completed' | run_doc.get('path') \== '.github/workflows/build.yml' then do
+    err_msg = 'Source is not a completed Build run'
+    return 1
+  end
+  r_concl = run_doc.get('conclusion')
+  if r_concl == 'success' then return 0
+  if allow_retry = 0 | r_concl \== 'failure' then do
+    err_msg = 'Source Build did not succeed'
+    return 1
+  end
+  if jobs_doc.valid() <> 1 | jobs_doc.node_type(jobs_doc.root()) \== 'array' then do
+    err_msg = 'Incomplete source job matrix'
+    return 1
+  end
+
+  jkids = .int[]
+  jcnt = jobs_doc.children(jobs_doc.root(), jkids)
+  seen_names = .string[]
+  i = .int; jname = ''; ignored = 0
+  do i = 1 to jcnt
+    jname = ''
+    ignored = jobs_doc.node_string(jobs_doc.member(jkids[i], 'name'), jname)
+    if jname \== '' then call arrayappend seen_names, jname
+  end
+
+  reqs = .string[]
+  call required_installer_source_jobs reqs
+  do i = 1 to reqs[0]
+    if qa_common..array_contains(seen_names, reqs[i]) <> 1 then do
+      err_msg = 'Incomplete source job matrix'
+      return 1
+    end
+  end
+
+  jst = ''; jcl = ''; snode = 0; skids = .int[]; scnt = 0; k = .int
+  snm = ''; scl = ''; failed_steps = .string[]; passed_steps = .string[]
+  want_step = mac_installer_step_name()
+  do i = 1 to jcnt
+    jname = ''; jst = ''; jcl = ''
+    ignored = jobs_doc.node_string(jobs_doc.member(jkids[i], 'name'), jname)
+    ignored = jobs_doc.node_string(jobs_doc.member(jkids[i], 'status'), jst)
+    if jobs_doc.node_type(jobs_doc.member(jkids[i], 'conclusion')) == 'string' then do
+      ignored = jobs_doc.node_string(jobs_doc.member(jkids[i], 'conclusion'), jcl)
+    end
+    if qa_common..array_contains(reqs, jname) = 1 & jcl == 'skipped' then do
+      err_msg = 'Required source job skipped'
+      return 1
+    end
+    if jcl == 'success' | jcl == 'skipped' then iterate
+
+    call arraydrop failed_steps; call arraydrop passed_steps
+    snode = jobs_doc.member(jkids[i], 'steps')
+    scnt = 0
+    if snode > 0 & jobs_doc.node_type(snode) == 'array' then scnt = jobs_doc.children(snode, skids)
+    do k = 1 to scnt
+      snm = ''; scl = ''
+      ignored = jobs_doc.node_string(jobs_doc.member(skids[k], 'name'), snm)
+      if jobs_doc.node_type(jobs_doc.member(skids[k], 'conclusion')) == 'string' then do
+        ignored = jobs_doc.node_string(jobs_doc.member(skids[k], 'conclusion'), scl)
+      end
+      if scl == 'failure' then call arrayappend failed_steps, snm
+      else if scl == 'success' then call arrayappend passed_steps, snm
+    end
+
+    if jst \== 'completed' | jcl \== 'failure' | is_mac_plugin_job(jname) <> 1 | ,
+       failed_steps[0] <> 1 | failed_steps[1] \== want_step | ,
+       qa_common..array_contains(passed_steps, 'Smoke combined core and plugin downloads') <> 1 | ,
+       qa_common..array_contains(passed_steps, 'Upload qualified optional plugin') <> 1 | ,
+       qa_common..array_contains(passed_steps, 'Notarize macOS ZIP asset') <> 1 then do
+      err_msg = 'Source has a failure outside Mac installer packaging: ' || jname
+      return 1
+    end
+  end
+  return 0
+
+flatten_slurped_jobs_json: procedure = .int
+  arg slurp_raw = .string, expose out_jobs_json = .string, expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  out_jobs_json = ''
+  err_msg = ''
+  pdoc = .rxjson..jsondocument(slurp_raw)
+  if pdoc.valid() <> 1 | pdoc.node_type(pdoc.root()) \== 'array' then do
+    err_msg = 'Invalid slurped jobs JSON'
+    return 1
+  end
+  /* Re-query via jq or serialize each job object cleanly */
+  out_jobs_json = ''
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  run_id = ''
+  allow_retry = 0
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--run-id' & i < argv[0] then do; run_id = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--allow-mac-installer-retry' then do; allow_retry = 1; i = i + 1; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if is_pos_digits(run_id) <> 1 then do
+    call qa_common..write_stderr 'Missing or invalid --run-id'
+    return 1
+  end
+  repo = strip(getenv('GITHUB_REPOSITORY'))
+  rtemp = strip(getenv('RUNNER_TEMP'))
+  if repo == '' | rtemp == '' then do
+    call qa_common..write_stderr 'Missing GITHUB_REPOSITORY or RUNNER_TEMP'
+    return 1
+  end
+  gh_bin = strip(getenv('CREXX_GH_BIN'))
+  if gh_bin == '' then gh_bin = 'gh'
+
+  base_ep = 'repos/' || repo || '/actions/runs/' || run_id
+  gargs = .string[]; rout = ''; rerr = ''
+  gargs[1] = 'api'; gargs[2] = base_ep
+  if qa_common..run_tool_capture(gh_bin, gargs, rout, rerr) <> 0 then do
+    call qa_common..write_stderr 'gh api run lookup failed: ' || strip(rerr)
+    return 1
+  end
+  rdoc = .rxjson..jsondocument(rout)
+  if rdoc.valid() <> 1 then do
+    call qa_common..write_stderr 'Invalid run JSON'
+    return 1
+  end
+
+  call arraydrop gargs
+  gargs[1] = 'api'; gargs[2] = base_ep || '/jobs?filter=latest&per_page=100'
+  gargs[3] = '--paginate'; gargs[4] = '--slurp'; gargs[5] = '--jq'; gargs[6] = '[.[].jobs[]]'
+  jout = ''; jerr = ''
+  if qa_common..run_tool_capture(gh_bin, gargs, jout, jerr) <> 0 then do
+    call qa_common..write_stderr 'gh api jobs lookup failed: ' || strip(jerr)
+    return 1
+  end
+  jdoc = .rxjson..jsondocument(jout)
+  if jdoc.valid() <> 1 then do
+    call qa_common..write_stderr 'Invalid jobs JSON'
+    return 1
+  end
+
+  nl = '0a'x
+  if qa_common..write_text_file(qa_common..join_path(rtemp, 'source.json'), strip(rout) || nl) <> 0 | ,
+     qa_common..write_text_file(qa_common..join_path(rtemp, 'source-jobs.json'), strip(jout) || nl) <> 0 then do
+    call qa_common..write_stderr 'Failed writing source.json / source-jobs.json'
+    return 1
+  end
+
+  err = ''
+  if validate_installer_qa_source(rdoc, jdoc, allow_retry, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+
+  head_sha = rdoc.get('head_sha')
+  gh_out = strip(getenv('GITHUB_OUTPUT'))
+  if gh_out \== '' then do
+    if append_output_line(gh_out, 'commit=' || head_sha) <> 0 then do
+      call qa_common..write_stderr 'Failed writing GITHUB_OUTPUT'
+      return 1
+    end
+  end
+  say head_sha
+  return 0

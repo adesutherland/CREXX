@@ -61,8 +61,6 @@ function(_crexx_bootstrap_inventory jit)
     set(_bootstrap_files "${_paths}" PARENT_SCOPE)
 endfunction()
 
-crexx_import_qa_bootstrap_tools()
-
 if(CREXX_BOOTSTRAP_DIR)
     cmake_path(ABSOLUTE_PATH CREXX_BOOTSTRAP_DIR NORMALIZE)
     set(_host_jit OFF)
@@ -74,14 +72,21 @@ if(CREXX_BOOTSTRAP_DIR)
     set(_full_tools "${CREXX_BOOTSTRAP_TOOLS}")
     set(_full_runtime "${_crexx_runtime}")
     file(STRINGS "${CREXX_BOOTSTRAP_DIR}/bootstrap.manifest" _format LIMIT_COUNT 1)
-    if(_format MATCHES "^FORMAT=[23]$")
+    if(_format STREQUAL "FORMAT=5" AND CREXX_QA_RXVM_ONLY)
+        set(CREXX_BOOTSTRAP_TOOLS rxbvm rxas rxdas rxpa-contract)
+        set(_crexx_runtime library.rxbin rxcexits.rxbin parse_cursor_core.rxbin)
+    elseif(_format MATCHES "^FORMAT=[234]$")
         # The promoted Classic compiler is built from Rexx after the B/L
         # toolchain. Only a complete product host supplies it.
         list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-c rxpp rxvme rxbvme)
         list(REMOVE_ITEM _crexx_runtime maclib.rexx macsys.rexx mathlib.rexx syslib.rexx)
+        if(_format MATCHES "^FORMAT=[34]$")
+            # FORMAT=4 supplies the Stage-1 toolchain without stale product
+            # library.rxbin/rxcexits.rxbin when rebuilding product libraries.
+            set(_crexx_runtime "")
+        endif()
         if(_format STREQUAL "FORMAT=3")
             list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS rxc-b rxas rxlink rxdas rxlang crexx-contract)
-            set(_crexx_runtime "")
         endif()
     else()
         set(_format "FORMAT=1")
@@ -123,7 +128,9 @@ function(crexx_install_bootstrap)
         add_custom_target(qa-rxvm-inputs)
         add_dependencies(qa-rxvm-inputs library
             compiler_exit_bin test_rxvml_spans_bin test_context_output_bin test_initializer_lineage_bin
-            test_persistent_worker_executor_bin sustained_vm_values_bin sustained_vm_providers_bin)
+            test_persistent_worker_executor_bin sustained_vm_values_bin sustained_vm_providers_bin
+            rxparse_cursor_core_artifact test_module_initializer_bins test_program_generation_control_bins
+            test_reentrancy_bin run_tests_signal_delivery_linked run_tests_return_retirement)
         # Imported tools already belong to a validated bootstrap. Only a
         # source donor needs to stage a new host for the two ASan trees.
         if(NOT CREXX_BOOTSTRAP_DIR)
@@ -136,7 +143,7 @@ function(crexx_install_bootstrap)
     set(_targets ${CREXX_BOOTSTRAP_TOOLS} fs)
     set(_jit OFF)
     if(TARGET rxvm_jit_orc)
-        if(CREXX_BOOTSTRAP_DIR AND NOT TARGET crexx-host-rxvm_jit_orc)
+        if(CREXX_BOOTSTRAP_DIR AND NOT TARGET crexx-host-rxvm_jit_orc AND NOT CREXX_QA_RXVM_ONLY)
             message(FATAL_ERROR "CREXX_BOOTSTRAP_DIR: missing ${_crexx_jit_file} for rxforge")
         endif()
         set(_jit ON)
@@ -192,6 +199,49 @@ function(crexx_install_bootstrap)
             [[@_bootstrap_header@]] "${_bootstrap_files}")
     ]=] _install_script @ONLY)
     install(CODE "${_install_script}" COMPONENT bootstrap EXCLUDE_FROM_ALL)
+
+    if(CREXX_PORTABLE_BUNDLE AND CMAKE_BUILD_TYPE STREQUAL "Debug" AND UNIX)
+        # Only the handwritten dispatch tests need an assembler and disassembler.
+        # Pack their verified linked images directly. No source compiler or
+        # ordinary toolchain build participates in the VM-only job.
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CrexxPackExecutable.cmake")
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/vm-host")
+        set(CREXX_FORGE_DEBUG_TOOLS OFF)
+        set(CREXX_FORGE_LEVEL_L_TOOLS OFF)
+        # The relocated filesystem provider also owns a declaration export
+        # rule. Supply its native contract writer with the provider.
+        add_custom_target(qa-vm-host DEPENDS rxbvm fs _hash rxpa-contract)
+        foreach(_tool rxas rxdas)
+            set(_launcher vm-host-${_tool})
+            crexx_add_packed_executable(${_launcher} NO_GC_PROCS
+                IMAGE "${CREXX_PORTABLE_BUNDLE}/langtools/${_tool}/ll${_tool}-linked.rxbin"
+                STEM "${CMAKE_BINARY_DIR}/vm-host/${_tool}")
+            set_target_properties(${_launcher} PROPERTIES OUTPUT_NAME "${_tool}"
+                RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/vm-host" EXCLUDE_FROM_ALL TRUE)
+            configure_linker_for_static_lib(${_launcher} fs)
+            target_link_libraries(${_launcher} rxvml rxpashim)
+            add_dependencies(qa-vm-host ${_launcher})
+        endforeach()
+        install(TARGETS rxbvm fs rxpa-contract vm-host-rxas vm-host-rxdas
+            RUNTIME DESTINATION bin COMPONENT vm-host EXCLUDE_FROM_ALL
+            LIBRARY DESTINATION bin COMPONENT vm-host EXCLUDE_FROM_ALL)
+        install(TARGETS _hash LIBRARY DESTINATION bin/providers COMPONENT vm-host EXCLUDE_FROM_ALL)
+        install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT vm-host EXCLUDE_FROM_ALL)
+        install(FILES "${CREXX_PORTABLE_BUNDLE}/bin/library.rxbin" "${CREXX_PORTABLE_BUNDLE}/bin/rxcexits.rxbin"
+            "${CREXX_PORTABLE_BUNDLE}/tests/rxpa/parse_cursor_core.rxbin"
+            DESTINATION bin COMPONENT vm-host EXCLUDE_FROM_ALL)
+        set(CREXX_BOOTSTRAP_TOOLS rxbvm rxas rxdas rxpa-contract)
+        set(_crexx_runtime library.rxbin rxcexits.rxbin parse_cursor_core.rxbin)
+        _crexx_bootstrap_inventory(OFF)
+        list(POP_FRONT _bootstrap_header)
+        list(PREPEND _bootstrap_header "FORMAT=5")
+        string(CONFIGURE [=[
+            include("@CMAKE_CURRENT_FUNCTION_LIST_DIR@/CrexxBootstrapManifest.cmake")
+            crexx_bootstrap_manifest("$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}" install
+                [[@_bootstrap_header@]] [[@_bootstrap_files@]])
+        ]=] _vm_install @ONLY)
+        install(CODE "${_vm_install}" COMPONENT vm-host EXCLUDE_FROM_ALL)
+    endif()
 
     # The dedicated candidate job qualifies only the two stage-0 executors.
     # Keep install-time RPATH handling and the same ABI/inventory owner.

@@ -1,0 +1,652 @@
+/*
+ * Pure Level B Rexx local random-weight fixture qualification harness for the
+ * public `llama.rexx` release provider (`tests/native-inference/release_smoke.cjs`).
+ */
+options levelb
+namespace release_smoke expose run_smoke_cmd stage_core_imports run_smoke_bytecode run_release_smoke_main
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import llama_package
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+read_nonempty_lines: procedure = .int
+  arg fpath = .string, expose out_lines = .string[], expose err_msg = .string
+  call arraydrop out_lines
+  err_msg = ''
+  if rxfs..pathkind(fpath) <> 1 then do
+    err_msg = 'Missing file: ' || fpath
+    return 1
+  end
+  raw = .string[]
+  call qa_common..split_lines qa_common..read_text_file(fpath), raw
+  i = .int
+  do i = 1 to raw[0]
+    if raw[i] \== '' then call arrayappend out_lines, raw[i]
+  end
+  return 0
+
+format_argv_json: procedure = .string
+  arg expose argv_in = .string[]
+  out = '['
+  i = .int
+  do i = 1 to argv_in[0]
+    if i > 1 then out = out || ', '
+    out = out || qa_plan..json_quote_ecma(argv_in[i])
+  end
+  return out || ']'
+
+run_smoke_cmd: procedure = .int
+  arg work_dir = .string, logs_dir = .string, label = .string, expose cmd_argv = .string[], ,
+      marker = .string, expected_rc = .int, cwd_in = .string, is_build_env = .int, ,
+      crexx_home_override = .string, capture_secs = .int, ,
+      expose rec_jsons = .string[], expose err_msg = .string
+  err_msg = ''
+  cwd_eff = work_dir
+  if cwd_in \== '' then cwd_eff = cwd_in
+  cmake_exe = release_consumer..resolve_cmake_bin()
+
+  eargs = .string[]
+  ec = 0
+  ec = ec + 1; eargs[ec] = '-E'; ec = ec + 1; eargs[ec] = 'env'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_HOME'
+  ec = ec + 1; eargs[ec] = '--unset=DYLD_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=LD_LIBRARY_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=GGML_BACKEND_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_PROVIDER_PATH'
+  ec = ec + 1; eargs[ec] = '--unset=CREXX_LLAMA_GLUE_PROBES'
+
+  win_p = ''
+  if crexx_home_override \== '' then do
+    ec = ec + 1; eargs[ec] = 'CREXX_HOME=' || crexx_home_override
+  end
+  if is_build_env = 0 & rxfs..windows() = 1 then do
+    if release_consumer..windows_restricted_path('', win_p, err_msg) <> 0 then return 1
+    ec = ec + 1; eargs[ec] = 'PATH=' || win_p
+  end
+
+  ec = ec + 1; eargs[ec] = '--'
+  i = .int
+  sampler_log = qa_common..join_path(logs_dir, label || '-sampler.log')
+  stack_txt = qa_common..join_path(logs_dir, label || '-stack.txt')
+  if capture_secs > 0 & rxfs..windows() = 0 then do
+    ec = ec + 1; eargs[ec] = '/bin/sh'
+    ec = ec + 1; eargs[ec] = '-c'
+    ec = ec + 1; eargs[ec] = 'secs="$1"; slog="$2"; stxt="$3"; shift 3; "$@" & pid=$!; i=0; while kill -0 "$pid" 2>/dev/null; do if [ "$i" -ge "$secs" ]; then /usr/bin/sample "$pid" 3 1 -file "$stxt" > "$slog" 2>&1 || true; kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 199; fi; sleep 1; i=$((i + 1)); done; wait "$pid"'
+    ec = ec + 1; eargs[ec] = 'smoke-sample'
+    ec = ec + 1; eargs[ec] = capture_secs || ''
+    ec = ec + 1; eargs[ec] = sampler_log
+    ec = ec + 1; eargs[ec] = stack_txt
+  end
+
+  do i = 1 to cmd_argv[0]
+    if i = 1 & cmd_argv[i] == 'cmake' then do; ec = ec + 1; eargs[ec] = cmake_exe; end
+    else do; ec = ec + 1; eargs[ec] = cmd_argv[i]; end
+  end
+
+  so = ''; se = ''
+  run_rc = qa_common..run_tool_capture(cmake_exe, eargs, so, se, cwd_eff)
+  combined = changestr('0d0a'x, so || se, '0a'x)
+  log_p = qa_common..join_path(logs_dir, label || '.log')
+  ignored_w = qa_common..write_text_file(log_p, combined)
+
+  cons_bool = 'true'
+  if is_build_env = 1 then cons_bool = 'false'
+  call arrayappend rec_jsons, '{"label": ' || qa_plan..json_quote_ecma(label) || ,
+    ', "argv": ' || format_argv_json(cmd_argv) || ,
+    ', "returncode": ' || run_rc || ', "signal": null, "consumer_environment": ' || cons_bool || '}'
+
+  if capture_secs > 0 & run_rc = 199 then do
+    err_msg = label || ' stopped for diagnostic stack capture'
+    return 1
+  end
+
+  nl = '0a'x
+  tail_s = combined
+  if length(tail_s) > 3000 then tail_s = right(tail_s, 3000)
+  if run_rc <> expected_rc | pos('ERROR: AddressSanitizer', combined) > 0 | ,
+     pos('ERROR: LeakSanitizer', combined) > 0 | pos('PANIC:', combined) > 0 | ,
+     (expected_rc = 0 & pos('FAIL:', combined) > 0) | ,
+     (marker \== '' & pos(marker, combined) = 0) then do
+    err_msg = label || ' exited ' || run_rc || ', expected ' || expected_rc || ' ' || marker || nl || tail_s
+    return 1
+  end
+  say 'PASS: ' || label
+  return 0
+
+copy_runtime_member: procedure = .int
+  arg src_file = .string, dst_file = .string, expose err_msg = .string
+  return llama_package..copy_provider_entry(src_file, dst_file, 1, err_msg)
+
+stage_core_imports: procedure = .int
+  arg bin_dir = .string, imports_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if qa_common..mkdir_p(imports_dir) <> 0 then do
+    err_msg = 'Cannot create core imports directory ' || imports_dir
+    return 1
+  end
+  items = .string[]
+  items[1] = 'library.rxbin'; items[2] = 'classlib.rxbin'; items[3] = 'rxfnsg.rxbin'
+  items[4] = 'rxcexits.rxbin'; items[5] = 'rxfs.rxplugin'; items[6] = 'rxjson.rxplugin'
+  i = .int; sp = ''
+  do i = 1 to 6
+    sp = qa_common..join_path(bin_dir, items[i])
+    if rxfs..pathkind(sp) <> 0 then do
+      if qa_common..copy_file_overwrite(sp, qa_common..join_path(imports_dir, items[i])) <> 0 then do
+        err_msg = 'Failed copying core import ' || items[i]
+        return 1
+      end
+    end
+  end
+  return 0
+
+run_smoke_bytecode: procedure = .int
+  arg work_dir = .string, logs_dir = .string, bin_dir = .string, imports_dir = .string, ,
+      source_file = .string, mode = .string, label_prefix = .string, ,
+      expose runners = .string[], expose tail_args = .string[], marker = .string, ,
+      assemble_noopt = .int, expose rec_jsons = .string[], expose err_msg = .string
+  err_msg = ''
+  ext = release_consumer..host_exe_ext()
+  stem = label_prefix
+  if stem == '' then stem = 'consumer'
+  prog = qa_common..join_path(work_dir, stem)
+  linked = prog || '-linked'
+  pref = ''
+  if label_prefix \== '' then pref = label_prefix || '-'
+
+  cargs = .string[]; ac = 0
+  cargs[1] = qa_common..join_path(bin_dir, 'rxc' || ext)
+  cargs[2] = '--no-exe-import'
+  ac = 2
+  if mode == 'noopt' then do; ac = ac + 1; cargs[ac] = '-n'; end
+  ac = ac + 1; cargs[ac] = '-i'; ac = ac + 1; cargs[ac] = imports_dir
+  ac = ac + 1; cargs[ac] = '-o'; ac = ac + 1; cargs[ac] = prog
+  ac = ac + 1; cargs[ac] = source_file
+  if run_smoke_cmd(work_dir, logs_dir, pref || 'compile', cargs, '', 0, work_dir, 0, '', 0, rec_jsons, err_msg) <> 0 then return 1
+
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'rxas' || ext)
+  ac = 1
+  if assemble_noopt = 1 & mode == 'noopt' then do; ac = ac + 1; cargs[ac] = '-n'; end
+  ac = ac + 1; cargs[ac] = '-o'; ac = ac + 1; cargs[ac] = prog; ac = ac + 1; cargs[ac] = prog
+  if run_smoke_cmd(work_dir, logs_dir, pref || 'assemble', cargs, '', 0, work_dir, 0, '', 0, rec_jsons, err_msg) <> 0 then return 1
+
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'rxlink' || ext)
+  cargs[2] = '-o'; cargs[3] = linked; cargs[4] = prog
+  cargs[5] = qa_common..join_path(imports_dir, 'library')
+  cargs[6] = qa_common..join_path(imports_dir, 'classlib')
+  cargs[7] = qa_common..join_path(imports_dir, 'rxfnsg')
+  if run_smoke_cmd(work_dir, logs_dir, pref || 'link', cargs, '', 0, work_dir, 0, '', 0, rec_jsons, err_msg) <> 0 then return 1
+
+  i = .int; j = .int; rlabel = ''
+  do i = 1 to runners[0]
+    call arraydrop cargs
+    cargs[1] = qa_common..join_path(bin_dir, runners[i] || ext)
+    cargs[2] = linked
+    cargs[3] = '-a'
+    do j = 1 to tail_args[0]
+      cargs[3 + j] = tail_args[j]
+    end
+    rlabel = 'run'
+    if label_prefix \== '' then rlabel = pref || runners[i]
+    if run_smoke_cmd(work_dir, logs_dir, rlabel, cargs, marker, 0, work_dir, 0, '', 0, rec_jsons, err_msg) <> 0 then return 1
+  end
+  return 0
+
+corrupt_cpu_backends_json: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int
+  ntype = doc.node_type(node)
+  sval = ''; ignored = 0
+  kids = .int[]; cnt = 0; i = .int; kname = ''; out = ''
+  arr_kids = .int[]; arr_cnt = 0; j = .int
+  obj_kids = .int[]; obj_cnt = 0; m = .int
+  b_name = ''; sub_k = ''
+  if ntype == 'string' then do
+    ignored = doc.node_string(node, sval)
+    return qa_plan..json_quote_ecma(sval)
+  end
+  if ntype == 'number' | ntype == 'boolean' then return doc.node_get(node)
+  if ntype == 'null' then return 'null'
+  if ntype == 'array' then do
+    cnt = doc.children(node, kids)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || corrupt_cpu_backends_json(doc, kids[i])
+    end
+    return out || ']'
+  end
+  if ntype == 'object' then do
+    cnt = doc.children(node, kids)
+    out = '{'
+    do i = 1 to cnt
+      kname = doc.node_name(kids[i])
+      if i > 1 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(kname) || ':'
+      if kname == 'backends' & doc.node_type(kids[i]) == 'array' then do
+        arr_cnt = doc.children(kids[i], arr_kids)
+        out = out || '['
+        do j = 1 to arr_cnt
+          if j > 1 then out = out || ','
+          b_name = ''
+          ignored = doc.node_string(doc.member(arr_kids[j], 'backend'), b_name)
+          obj_cnt = doc.children(arr_kids[j], obj_kids)
+          out = out || '{'
+          do m = 1 to obj_cnt
+            sub_k = doc.node_name(obj_kids[m])
+            if m > 1 then out = out || ','
+            out = out || qa_plan..json_quote_ecma(sub_k) || ':'
+            if sub_k == 'sha256' & left(b_name, 3) == 'cpu' then out = out || qa_plan..json_quote_ecma(copies('0', 64))
+            else out = out || corrupt_cpu_backends_json(doc, obj_kids[m])
+          end
+          out = out || '}'
+        end
+        out = out || ']'
+      end
+      else do
+        out = out || corrupt_cpu_backends_json(doc, kids[i])
+      end
+    end
+    return out || '}'
+  end
+  return 'null'
+
+verify_release_smoke: procedure = .int
+  arg build_dir = .string, source_dir = .string, helper_abs = .string, payload_in = .string, ,
+      backends_req = .string, preferred = .string, expose configured_vms = .string[], ,
+      cap_engine = .int, cap_cmd = .int, work_dir = .string, logs_dir = .string, ,
+      expose rec_jsons = .string[], expose err_msg = .string
+  err_msg = ''
+  is_win = rxfs..windows()
+  ext = release_consumer..host_exe_ext()
+  tests_dir = qa_common..join_path(source_dir, 'tests/native-inference')
+  info_p = qa_common..join_path(tests_dir, 'fixtures/manifest.json')
+  if rxfs..pathkind(info_p) <> 1 then do
+    err_msg = 'Missing fixture manifest ' || info_p
+    return 1
+  end
+  info_doc = .rxjson..jsondocument(qa_common..read_text_file(info_p))
+  if info_doc.valid() <> 1 then do
+    err_msg = 'Invalid JSON in ' || info_p
+    return 1
+  end
+  fix_fname = info_doc.get('filename')
+  if llama_package..check_safe_local_path(fix_fname, err_msg) <> 0 then return 1
+  fixture_p = qa_common..join_path(work_dir, 'fixture.gguf')
+  if qa_common..copy_file_overwrite(qa_common..join_path(qa_common..join_path(tests_dir, 'fixtures'), fix_fname), fixture_p) <> 0 then do
+    err_msg = 'Failed staging fixture.gguf'
+    return 1
+  end
+  exp_bytes = info_doc.node_get(info_doc.find('bytes')) as .int
+  exp_sha = info_doc.get('sha256')
+  if qa_common..file_size(fixture_p) <> exp_bytes | exp_bytes >= 5242880 | release_archive..digest(fixture_p) \== exp_sha then do
+    err_msg = 'Fixture size or SHA-256 mismatch'
+    return 1
+  end
+
+  prefix = payload_in
+  if prefix == '' then prefix = qa_common..join_path(work_dir, 'payload')
+  bin_dir = qa_common..join_path(prefix, 'bin')
+  cargs = .string[]
+  if payload_in == '' then do
+    if release_consumer..copy_tree_verbatim(qa_common..join_path(build_dir, 'bin'), bin_dir, err_msg) <> 0 then return 1
+    cargs[1] = 'cmake'; cargs[2] = '--install'; cargs[3] = build_dir; cargs[4] = '--prefix'; cargs[5] = prefix; cargs[6] = '--component'; cargs[7] = 'llama-docs'
+    if run_smoke_cmd(work_dir, logs_dir, 'stage-guides', cargs, '', 0, work_dir, 1, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  end
+
+  providers_dir = qa_common..join_path(bin_dir, 'providers')
+  ndoc = .rxjson..jsondocument('{}')
+  if llama_package..verify_llama_provider(providers_dir, backends_req, ndoc, err_msg) <> 0 then return 1
+  if ndoc.get('engine') \== info_doc.get('upstream') | ndoc.get('provider') \== 'rxllama' then do
+    err_msg = 'Provider manifest upstream engine or name mismatch'
+    return 1
+  end
+
+  bootstrap = .string[]
+  if is_win = 1 then do
+    if read_nonempty_lines(qa_common..join_path(build_dir, 'lib/plugins/llama/tests/release-smoke-bootstrap-files.txt'), bootstrap, err_msg) <> 0 then return 1
+    if bootstrap[0] = 0 then do
+      err_msg = 'Empty Windows bootstrap inventory'
+      return 1
+    end
+  end
+
+  engines = .string[]
+  call arrayappend engines, 'rxvm'
+  i = .int
+  do i = 1 to configured_vms[0]
+    if configured_vms[i] \== preferred then call arrayappend engines, configured_vms[i]
+  end
+
+  req_bins = .string[]
+  do i = 1 to bootstrap[0]
+    call arrayappend req_bins, bootstrap[i]
+  end
+  call arrayappend req_bins, 'rxllama.rxplugin'
+  call arrayappend req_bins, 'crexx-provider-package' || ext
+  call arrayappend req_bins, 'rxvm' || ext
+  do i = 1 to configured_vms[0]
+    call arrayappend req_bins, configured_vms[i] || ext
+  end
+  do i = 1 to req_bins[0]
+    if qa_common..base_name(req_bins[i]) \== req_bins[i] | rxfs..isfile(qa_common..join_path(bin_dir, req_bins[i])) <> 1 then do
+      err_msg = 'Missing required smoke binary: ' || req_bins[i]
+      return 1
+    end
+  end
+
+  contract_p = qa_common..join_path(work_dir, 'rebuilt-contract.rxbin')
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'rxpa-contract' || ext)
+  cargs[2] = '--rxbin'; cargs[3] = qa_common..join_path(bin_dir, 'rxllama.rxplugin'); cargs[4] = '-o'; cargs[5] = contract_p
+  if run_smoke_cmd(work_dir, logs_dir, 'provider-contract', cargs, '', 0, work_dir, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  c_bytes = readbinary(contract_p)
+  if binlength(c_bytes) < 8 | (binsubstr(c_bytes, 1, 8) as .string) \== 'cReXx008' | ,
+     release_archive..digest(contract_p) \== release_archive..digest(qa_common..join_path(build_dir, 'bin/contracts/rxllama.rxbin')) then do
+    err_msg = 'Rebuilt rxllama contract differs from build bin/contracts/rxllama.rxbin'
+    return 1
+  end
+  ignored_u = qa_common..unlink_any(contract_p)
+
+  if is_win = 1 then do
+    if release_archive..digest(qa_common..join_path(bin_dir, 'rxvm.exe')) \== release_archive..digest(qa_common..join_path(bin_dir, preferred || '.exe')) then do
+      err_msg = 'Windows rxvm.exe digest differs from preferred VM ' || preferred
+      return 1
+    end
+  end
+  else do
+    if qa_common..read_symlink(qa_common..join_path(bin_dir, 'rxvm')) \== preferred then do
+      err_msg = 'POSIX rxvm symlink target differs from preferred VM ' || preferred
+      return 1
+    end
+  end
+
+  pfiles = .string[]
+  if release_archive..list_archive_files(prefix, pfiles, err_msg) <> 0 then return 1
+  do i = 1 to pfiles[0]
+    if length(pfiles[i]) >= 5 & right(pfiles[i], 5) == '.gguf' then do
+      err_msg = 'Model leaked into payload'
+      return 1
+    end
+  end
+
+  docs = .string[]
+  docs[1] = 'README.md'; docs[2] = 'common.md'; docs[3] = 'installation.md'
+  docs[4] = 'models.md'; docs[5] = 'reference.md'; docs[6] = 'qualification.md'
+  docs[7] = 'examples/common_generation.crexx'; docs[8] = 'examples/common_embeddings.crexx'
+  docs[9] = 'examples/persistent_generation.crexx'; docs[10] = 'examples/persistent_embeddings.crexx'
+  docs[11] = 'examples/shared_generation.crexx'; docs[12] = 'examples/shared_embeddings.crexx'
+  do i = 1 to 12
+    if rxfs..isfile(qa_common..join_path(qa_common..join_path(prefix, 'share/crexx/llama'), docs[i])) <> 1 then do
+      err_msg = 'Missing staged llama doc/example: ' || docs[i]
+      return 1
+    end
+  end
+
+  if qa_common..copy_file_overwrite(qa_common..join_path(providers_dir, 'rxllama.native.json'), qa_common..join_path(logs_dir, 'payload-manifest.json')) <> 0 then return 1
+
+  engine_dir = qa_common..join_path(work_dir, 'engine')
+  rf_kids = .int[]; rf_cnt = 0; pval = ''; ignored = 0
+  if ndoc.find('runtime_files') > 0 then rf_cnt = ndoc.children(ndoc.find('runtime_files'), rf_kids)
+  do i = 1 to rf_cnt
+    pval = ''
+    ignored = ndoc.node_string(ndoc.member(rf_kids[i], 'path'), pval)
+    if copy_runtime_member(qa_common..join_path(providers_dir, pval), qa_common..join_path(engine_dir, pval), err_msg) <> 0 then return 1
+  end
+  eng_helper = qa_common..join_path(engine_dir, qa_common..base_name(helper_abs))
+  if qa_common..copy_file_overwrite(helper_abs, eng_helper) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = eng_helper; cargs[2] = fixture_p
+  eff_eng_cap = cap_engine
+  if cap_cmd > 0 then eff_eng_cap = cap_cmd
+  if run_smoke_cmd(work_dir, logs_dir, 'engine', cargs, 'PASS: release engine smoke', 0, engine_dir, 0, '', eff_eng_cap, rec_jsons, err_msg) <> 0 then return 1
+
+  rt_p = qa_common..join_path(engine_dir, 'rxllama.runtime.json')
+  rt_doc = .rxjson..jsondocument(qa_common..read_text_file(rt_p))
+  if qa_common..write_text_file(rt_p, corrupt_cpu_backends_json(rt_doc, rt_doc.root()) || '0a'x) <> 0 then return 1
+  if run_smoke_cmd(work_dir, logs_dir, 'altered-backend-rejected', cargs, 'no usable verified CPU backend variant', 1, engine_dir, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  if qa_common..unlink_any(rt_p) <> 0 then return 1
+  if run_smoke_cmd(work_dir, logs_dir, 'missing-manifest-rejected', cargs, 'FAIL:', 1, engine_dir, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  ignored_u = qa_common..remove_tree_verified(work_dir, engine_dir)
+
+  smoke_src = qa_common..join_path(work_dir, 'smoke.crexx')
+  smoke_marker = 'PASS: public llama release provider'
+  if qa_common..copy_file_overwrite(qa_common..join_path(tests_dir, 'release_provider_smoke.crexx'), smoke_src) <> 0 then return 1
+  tail_args = .string[]; tail_args[1] = fixture_p; tail_args[2] = exp_sha
+  if run_smoke_bytecode(work_dir, logs_dir, bin_dir, bin_dir, smoke_src, 'opt', 'opt', engines, tail_args, smoke_marker, 0, rec_jsons, err_msg) <> 0 | ,
+     run_smoke_bytecode(work_dir, logs_dir, bin_dir, bin_dir, smoke_src, 'noopt', 'noopt', engines, tail_args, smoke_marker, 0, rec_jsons, err_msg) <> 0 then return 1
+
+  native_dir = qa_common..join_path(work_dir, 'native')
+  reloc_dir = qa_common..join_path(work_dir, 'relocated')
+  if qa_common..mkdir_p(native_dir) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'crexx' || ext)
+  cargs[2] = '--program'; cargs[3] = qa_common..join_path(native_dir, 'smoke')
+  cargs[4] = smoke_src; cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+  if run_smoke_cmd(work_dir, logs_dir, 'native-build', cargs, 'PUBLISHED: native program', 0, work_dir, 1, prefix, cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+
+  smoke_exe = 'smoke' || ext
+  if qa_common..copy_file_overwrite(qa_common..join_path(native_dir, smoke_exe), qa_common..join_path(reloc_dir, smoke_exe)) <> 0 then return 1
+  if rxfs..pathkind(qa_common..join_path(native_dir, 'rxllama.native.json')) <> 1 then do
+    err_msg = 'Missing published rxllama.native.json in ' || native_dir
+    return 1
+  end
+  nentries = .string[]; ncnt = rxfs..listdir(native_dir, nentries)
+  nmdoc = .rxjson..jsondocument('{}'); nm_kids = .int[]; nm_cnt = 0; j = .int
+  do i = 1 to ncnt
+    if length(nentries[i]) > 12 & right(nentries[i], 12) == '.native.json' then do
+      if qa_common..copy_file_overwrite(qa_common..join_path(native_dir, nentries[i]), qa_common..join_path(reloc_dir, nentries[i])) <> 0 then return 1
+      nmdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(native_dir, nentries[i])))
+      nm_cnt = 0
+      if nmdoc.find('runtime_files') > 0 then nm_cnt = nmdoc.children(nmdoc.find('runtime_files'), nm_kids)
+      do j = 1 to nm_cnt
+        pval = ''
+        ignored = nmdoc.node_string(nmdoc.member(nm_kids[j], 'path'), pval)
+        if llama_package..check_safe_local_path(pval, err_msg) <> 0 then return 1
+        if copy_runtime_member(qa_common..join_path(native_dir, pval), qa_common..join_path(reloc_dir, pval), err_msg) <> 0 then return 1
+      end
+    end
+  end
+  ignored_u = qa_common..remove_tree_verified(work_dir, native_dir)
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(reloc_dir, smoke_exe); cargs[2] = fixture_p; cargs[3] = exp_sha
+  if run_smoke_cmd(work_dir, logs_dir, 'relocated-native', cargs, smoke_marker, 0, reloc_dir, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+
+  text_gguf = qa_common..join_path(tests_dir, 'fixtures/llama-text.gguf')
+  tman_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(tests_dir, 'fixtures/text-manifest.json')))
+  text_sha = tman_doc.get('sha256')
+  if release_archive..digest(text_gguf) \== text_sha then do
+    err_msg = 'llama-text.gguf SHA-256 mismatch'
+    return 1
+  end
+
+  common_src = qa_common..join_path(tests_dir, 'common_package.crexx')
+  imports_dir = qa_common..join_path(work_dir, 'core-imports')
+  if stage_core_imports(bin_dir, imports_dir, err_msg) <> 0 then return 1
+  call arraydrop tail_args
+  tail_args[1] = 'present'; tail_args[2] = text_gguf; tail_args[3] = text_sha
+  if run_smoke_bytecode(work_dir, logs_dir, bin_dir, imports_dir, common_src, 'opt', 'common-opt', engines, tail_args, 'PASS: common package present', 0, rec_jsons, err_msg) <> 0 | ,
+     run_smoke_bytecode(work_dir, logs_dir, bin_dir, imports_dir, common_src, 'noopt', 'common-noopt', engines, tail_args, 'PASS: common package present', 0, rec_jsons, err_msg) <> 0 then return 1
+
+  from_d = qa_common..join_path(work_dir, 'common-native')
+  target_d = qa_common..join_path(work_dir, 'common-relocated')
+  if qa_common..mkdir_p(from_d) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(bin_dir, 'crexx' || ext)
+  cargs[2] = '--program'; cargs[3] = qa_common..join_path(from_d, 'consumer')
+  cargs[4] = common_src; cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+  if run_smoke_cmd(work_dir, logs_dir, 'common-native-build', cargs, 'PUBLISHED: native program', 0, work_dir, 1, prefix, cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  if rxfs..pathkind(qa_common..join_path(from_d, 'rxllama.native.json')) <> 0 then do
+    err_msg = 'Optional common package unexpectedly linked rxllama.native.json'
+    return 1
+  end
+  if release_consumer..copy_tree_verbatim(from_d, target_d, err_msg) <> 0 then return 1
+  ignored_u = qa_common..remove_tree_verified(work_dir, from_d)
+
+  cons_exe = qa_common..join_path(target_d, 'consumer' || ext)
+  call arraydrop cargs
+  cargs[1] = cons_exe; cargs[2] = 'provider_unavailable'; cargs[3] = text_gguf; cargs[4] = text_sha
+  if run_smoke_cmd(work_dir, logs_dir, 'common-relocated-absent', cargs, 'PASS: common package provider_unavailable', 0, target_d, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+
+  plug_p = qa_common..join_path(target_d, 'rxllama.rxplugin')
+  if qa_common..copy_file_overwrite(qa_common..join_path(bin_dir, 'rxfs.rxplugin'), plug_p) <> 0 then return 1
+  cargs[2] = 'provider_incompatible'
+  if run_smoke_cmd(work_dir, logs_dir, 'common-relocated-incompatible', cargs, 'PASS: common package provider_incompatible', 0, target_d, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+
+  if qa_common..copy_file_overwrite(qa_common..join_path(bin_dir, 'rxllama.rxplugin'), plug_p) <> 0 then return 1
+  if release_archive..list_archive_files(providers_dir, pfiles, err_msg) <> 0 then return 1
+  do i = 1 to pfiles[0]
+    if copy_runtime_member(qa_common..join_path(providers_dir, pfiles[i]), qa_common..join_path(qa_common..join_path(target_d, 'providers'), pfiles[i]), err_msg) <> 0 then return 1
+  end
+  do i = 1 to bootstrap[0]
+    if qa_common..copy_file_overwrite(qa_common..join_path(bin_dir, bootstrap[i]), qa_common..join_path(target_d, bootstrap[i])) <> 0 then return 1
+  end
+  cargs[2] = 'present'
+  if run_smoke_cmd(work_dir, logs_dir, 'common-relocated-present', cargs, 'PASS: common package present', 0, target_d, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+
+  if qa_common..unlink_any(plug_p) <> 0 then return 1
+  cargs[2] = 'provider_unavailable'
+  if run_smoke_cmd(work_dir, logs_dir, 'common-relocated-removed', cargs, 'PASS: common package provider_unavailable', 0, target_d, 0, '', cap_cmd, rec_jsons, err_msg) <> 0 then return 1
+  return 0
+
+write_smoke_summary: procedure = .void
+  arg logs_dir = .string, outcome = .string, elapsed_sec = .int, work_dir = .string, build_dir = .string, ,
+      backends_req = .string, preferred = .string, expose rec_jsons = .string[]
+  nl = '0a'x
+  cmds = '[]'
+  i = .int
+  if rec_jsons[0] > 0 then do
+    cmds = '[' || nl
+    do i = 1 to rec_jsons[0]
+      if i > 1 then cmds = cmds || ',' || nl
+      cmds = cmds || '    ' || rec_jsons[i]
+    end
+    cmds = cmds || nl || '  ]'
+  end
+  j = '{' || nl || ,
+    '  "outcome": ' || qa_plan..json_quote_ecma(outcome) || ',' || nl || ,
+    '  "elapsed_seconds": ' || elapsed_sec || ',' || nl || ,
+    '  "commands": ' || cmds || ',' || nl || ,
+    '  "work": ' || qa_plan..json_quote_ecma(work_dir) || ',' || nl || ,
+    '  "build": ' || qa_plan..json_quote_ecma(build_dir) || ',' || nl || ,
+    '  "required_backends": ' || qa_plan..json_quote_ecma(backends_req) || ',' || nl || ,
+    '  "preferred_vm": ' || qa_plan..json_quote_ecma(preferred) || ',' || nl || ,
+    '  "model_downloads": 0,' || nl || ,
+    '  "scope": "Package and fixture smoke only"' || nl || ,
+    '}' || nl
+  ignored = qa_common..write_text_file(qa_common..join_path(logs_dir, 'summary.json'), j)
+  return
+
+is_nonneg_int: procedure = .int
+  arg s = .string
+  if s == '' then return 0
+  if verify(s, '0123456789') <> 0 then return 0
+  return 1
+
+run_release_smoke_main: procedure = .int
+  arg expose argv = .string[], expose err_msg = .string
+  err_msg = ''
+  bld = ''; src = ''; helper = ''; out_root = ''; payload = ''; backends = 'cpu'
+  cap_eng_s = '0'; cap_cmd_s = '0'
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--build' & i < argv[0] then do; bld = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--source' & i < argv[0] then do; src = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--helper' & i < argv[0] then do; helper = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output-root' & i < argv[0] then do; out_root = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--payload' & i < argv[0] then do; payload = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--backends' & i < argv[0] then do; backends = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--capture-engine-after' & i < argv[0] then do; cap_eng_s = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--capture-command-after' & i < argv[0] then do; cap_cmd_s = argv[i + 1]; i = i + 2; iterate; end
+    err_msg = 'Unknown option: ' || a
+    return 1
+  end
+  if bld == '' then do; err_msg = 'Missing --build'; return 1; end
+  if src == '' then do; err_msg = 'Missing --source'; return 1; end
+  if helper == '' then do; err_msg = 'Missing --helper'; return 1; end
+  if out_root == '' then do; err_msg = 'Missing --output-root'; return 1; end
+
+  if is_nonneg_int(cap_eng_s) <> 1 | is_nonneg_int(cap_cmd_s) <> 1 then do
+    err_msg = 'Invalid capture seconds'
+    return 1
+  end
+  cap_eng = cap_eng_s as .int
+  cap_cmd = cap_cmd_s as .int
+  is_darwin = (left(qa_common..detect_local_profile(), 6) == 'macos-')
+  if (cap_eng > 0 & (cap_eng >= 1800 | is_darwin = 0)) | (cap_cmd > 0 & (cap_cmd >= 1800 | is_darwin = 0)) then do
+    err_msg = 'Diagnostic stack capture requires macOS and 0 < seconds < 1800'
+    return 1
+  end
+
+  bld_abs = qa_common..norm_path(rxfs..abspath(bld))
+  src_abs = qa_common..norm_path(rxfs..abspath(src))
+  helper_abs = qa_common..norm_path(rxfs..abspath(helper))
+  out_root_abs = qa_common..norm_path(rxfs..abspath(out_root))
+  payload_abs = ''
+  if payload \== '' then payload_abs = qa_common..norm_path(rxfs..abspath(payload))
+
+  ltests = qa_common..join_path(bld_abs, 'lib/plugins/llama/tests')
+  preferred = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(qa_common..join_path(ltests, 'release-smoke-default-vm.txt')), ''), ''))
+  vms_raw = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(qa_common..join_path(ltests, 'release-smoke-vms.txt')), ''), ''))
+  if vms_raw \== 'rxbvm' & vms_raw \== 'rxbvm;rxtvm' then do
+    err_msg = 'Unexpected release-smoke-vms.txt: ' || vms_raw
+    return 1
+  end
+  cfg_vms = .string[]
+  if vms_raw == 'rxbvm' then cfg_vms[1] = 'rxbvm'
+  else do; cfg_vms[1] = 'rxbvm'; cfg_vms[2] = 'rxtvm'; end
+  if qa_common..array_contains(cfg_vms, preferred) <> 1 then do
+    err_msg = 'Preferred VM ' || preferred || ' not in configured VMs'
+    return 1
+  end
+
+  if qa_common..mkdir_p(out_root_abs) <> 0 then do
+    err_msg = 'Cannot create output-root ' || out_root_abs
+    return 1
+  end
+  nonce = time('s') || '-' || random(10000, 99999)
+  logs_dir = qa_common..join_path(out_root_abs, 'release-smoke-' || nonce)
+  tmp_base = resolve_temp_root()
+  work_dir = qa_common..join_path(tmp_base, 'crexx-release-smoke-' || nonce)
+  if qa_common..mkdir_p(logs_dir) <> 0 | qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create release smoke logs/work directories'
+    return 1
+  end
+
+  say 'SMOKE_RECORD=' || qa_common..to_native_path(logs_dir)
+  start_s = time('s')
+  rec_jsons = .string[]
+  rc = verify_release_smoke(bld_abs, src_abs, helper_abs, payload_abs, backends, preferred, cfg_vms, cap_eng, cap_cmd, work_dir, logs_dir, rec_jsons, err_msg)
+  if rc = 0 then do
+    call write_smoke_summary logs_dir, 'passed', (time('s') - start_s), work_dir, bld_abs, backends, preferred, rec_jsons
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work_dir)
+    return 0
+  end
+  call write_smoke_summary logs_dir, 'failed', (time('s') - start_s), work_dir, bld_abs, backends, preferred, rec_jsons
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if run_release_smoke_main(argv, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

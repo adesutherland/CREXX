@@ -56,8 +56,9 @@ if(MINGW)
             set_property(TARGET crexx-provider-package APPEND PROPERTY
                     LINK_DEPENDS "${_runtime_path}")
             add_custom_command(TARGET crexx-provider-package POST_BUILD
+                    BYPRODUCTS "${CMAKE_BINARY_DIR}/bin/${_runtime}"
                     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_runtime_path}"
-                            "$<TARGET_FILE_DIR:crexx-provider-package>/${_runtime}"
+                            "${CMAKE_BINARY_DIR}/bin/${_runtime}"
                     VERBATIM)
             install(FILES "${_runtime_path}" DESTINATION bin)
         endif()

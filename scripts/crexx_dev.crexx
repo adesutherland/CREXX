@@ -1,0 +1,1635 @@
+/*
+ * Pure Level B Rexx developer fast-path orchestrator for cREXX laptop workflows.
+ * Replaces scripts/crexx-dev.cjs (AGENTS.md "Scripting language", M6.3).
+ *
+ * Standard `cmake -S . -B build` remains the untouched source-build default
+ * with C `rxc` as the default compiler. Opt-in workflows (`docs`, `app-fast`,
+ * `lib-dev`, `compiler-debug`) consume cryptographically verified host tools
+ * staged under `cmake-build-host-cache/`.
+ *
+ * Compiles with Stage-0 `rxc-boot` + `rxas-boot` or public `rxc` and executes
+ * on `rxbvm` with zero Node.js, Python, or shell dependencies.
+ */
+options levelb
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_fixtures
+
+copy_file_preserve_mode_excl: procedure = .int
+  arg src_file = .string, dst_file = .string
+  if rxfs..pathkind(src_file) <> 1 then return -4
+  if rxfs..pathkind(dst_file) <> 0 then return -17
+  if qa_common..mkdir_p(qa_common..dir_name(dst_file)) <> 0 then return -8
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargs = .string[]
+  cargs[1] = '-E'; cargs[2] = 'copy'; cargs[3] = src_file; cargs[4] = dst_file
+  c_out = ''; c_err = ''
+  if qa_common..run_tool_capture(cmake_bin, cargs, c_out, c_err) <> 0 then return -8
+  return 0
+
+copy_tree_if_present: procedure = .int
+  arg src_dir = .string, dst_dir = .string
+  if rxfs..pathkind(src_dir) <> 2 then return 0
+  files = .string[]
+  syms = .string[]
+  if qa_common..list_tree_files(src_dir, files, syms) <> 0 | syms[0] > 0 then return 1
+  i = .int
+  src_f = ''; dst_f = ''
+  do i = 1 to files[0]
+    src_f = qa_common..join_path(src_dir, files[i])
+    dst_f = qa_common..join_path(dst_dir, files[i])
+    if rxfs..pathkind(dst_f) = 0 then do
+      if copy_file_preserve_mode_excl(src_f, dst_f) <> 0 then return 1
+    end
+  end
+  return 0
+
+is_stage1_omitted_tool: procedure = .int
+  arg base_no_exe = .string
+  if base_no_exe == 'rxc-c' | base_no_exe == 'rxpp' | base_no_exe == 'rxvme' | base_no_exe == 'rxbvme' then return 1
+  return 0
+
+is_stage1_omitted_runtime: procedure = .int
+  arg rel = .string
+  if rel == 'bin/library.rxbin' | rel == 'bin/rxcexits.rxbin' then return 1
+  if rel == 'bin/maclib.rexx' | rel == 'bin/macsys.rexx' | rel == 'bin/mathlib.rexx' | rel == 'bin/syslib.rexx' then return 1
+  return 0
+
+is_format2_omitted_runtime: procedure = .int
+  arg rel = .string
+  if rel == 'bin/maclib.rexx' | rel == 'bin/macsys.rexx' | rel == 'bin/mathlib.rexx' | rel == 'bin/syslib.rexx' then return 1
+  return 0
+
+stage4_files_from_full: procedure = .void
+  arg full_files = .string[], expose out_files = .string[]
+  call arraydrop out_files
+  i = .int
+  rel = ''; d = ''; b = ''
+  do i = 1 to full_files[0]
+    rel = full_files[i]
+    if is_stage1_omitted_runtime(rel) = 1 then iterate
+    d = qa_common..dir_name(rel)
+    b = qa_common..base_name(rel)
+    if length(b) > 4 & lower(right(b, 4)) == '.exe' then b = left(b, length(b) - 4)
+    if d == 'bin' & is_stage1_omitted_tool(b) = 1 then iterate
+    call arrayappend out_files, rel
+  end
+  call qa_common..sort_strings out_files
+  return
+
+format2_files_from_full: procedure = .void
+  arg full_files = .string[], expose out_files = .string[]
+  call arraydrop out_files
+  i = .int
+  rel = ''; d = ''; b = ''
+  do i = 1 to full_files[0]
+    rel = full_files[i]
+    if is_format2_omitted_runtime(rel) = 1 then iterate
+    d = qa_common..dir_name(rel)
+    b = qa_common..base_name(rel)
+    if length(b) > 4 & lower(right(b, 4)) == '.exe' then b = left(b, length(b) - 4)
+    if d == 'bin' & is_stage1_omitted_tool(b) = 1 then iterate
+    call arrayappend out_files, rel
+  end
+  call qa_common..sort_strings out_files
+  return
+
+make_os_temp_dir: procedure = .string
+  arg prefix = .string, expose parent_out = .string
+  sys_tmp = strip(getenv('RUNNER_TEMP'))
+  if sys_tmp == '' then sys_tmp = strip(getenv('TMPDIR'))
+  if sys_tmp == '' then sys_tmp = strip(getenv('TEMP'))
+  if sys_tmp == '' then sys_tmp = strip(getenv('TMP'))
+  if sys_tmp == '' then sys_tmp = '/tmp'
+  parent_out = rxfs..abspath(sys_tmp)
+  seq = 1
+  cand = ''
+  do forever
+    cand = qa_common..join_path(parent_out, prefix || time('s') || '-' || random(10000, 99999) || '-' || seq)
+    if rxfs..pathkind(cand) = 0 then do
+      if rxfs..mkdir(cand) = 0 then return cand
+    end
+    seq = seq + 1
+    if seq > 200 then return ''
+  end
+  return ''
+
+split_semicolon_list: procedure = .void
+  arg text = .string, expose items = .string[]
+  call arraydrop items
+  t = strip(text)
+  if t == '' then return
+  cur = 1
+  tlen = length(t)
+  part = ''
+  semi = 0
+  do while cur <= tlen
+    semi = pos(';', t, cur)
+    if semi = 0 then do
+      part = substr(t, cur)
+      cur = tlen + 1
+    end
+    else do
+      part = substr(t, cur, semi - cur)
+      cur = semi + 1
+    end
+    if part \== '' then call arrayappend items, part
+  end
+  return
+
+/* Query the existing CMake owner (`CrexxBootstrap.cmake`) for the exact host
+ * contract without duplicating ABI or catalog fingerprint logic. Runs in an
+ * ephemeral OS temp directory so `--plan` never mutates workspace caches. */
+probe_host_contract: procedure = .int
+  arg repo_root = .string, jit_on = .int, expose header_lines = .string[], expose contract_files = .string[], ,
+      expose jit_rel = .string, expose version_core = .string, expose is_mingw = .int, expose err_msg = .string
+  call arraydrop header_lines
+  call arraydrop contract_files
+  jit_rel = ''
+  version_core = '1.0.0'
+  is_mingw = 0
+  err_msg = ''
+
+  ver_path = qa_common..join_path(repo_root, 'VERSION')
+  vraw = ''; dash_p = 0; plus_p = 0; cut_p = 0
+  if rxfs..isfile(ver_path) = 1 then do
+    vraw = strip(qa_common..read_text_file(ver_path))
+    vraw = changestr('0a'x, vraw, '')
+    dash_p = pos('-', vraw)
+    plus_p = pos('+', vraw)
+    cut_p = 0
+    if dash_p > 0 then cut_p = dash_p
+    if plus_p > 0 & (cut_p = 0 | plus_p < cut_p) then cut_p = plus_p
+    if cut_p > 1 then version_core = left(vraw, cut_p - 1)
+    else if vraw \== '' then version_core = vraw
+  end
+
+  msg_dir = qa_common..join_path(repo_root, 'messages')
+  cat_list = ''
+  mentries = .string[]
+  mfiles = .string[]
+  mcnt = 0
+  i = .int
+  full_m = ''
+  if rxfs..isdir(msg_dir) = 1 then do
+    mcnt = rxfs..listdir(msg_dir, mentries)
+    do i = 1 to mcnt
+      if length(mentries[i]) > 4 & right(mentries[i], 4) == '.msg' then do
+        call arrayappend mfiles, mentries[i]
+      end
+    end
+    call qa_common..sort_strings mfiles
+    do i = 1 to mfiles[0]
+      full_m = qa_common..to_slash(qa_common..join_path(msg_dir, mfiles[i]))
+      if cat_list == '' then cat_list = full_m
+      else cat_list = cat_list || ';' || full_m
+    end
+  end
+
+  threaded = 'ON'
+  if rxfs..windows() = 1 & strip(getenv('MSYSTEM')) == '' then threaded = 'OFF'
+  jit_word = 'OFF'
+  if jit_on = 1 then jit_word = 'ON'
+
+  tmp_parent = ''
+  tmp_dir = make_os_temp_dir('crexx-dev-probe-', tmp_parent)
+  if tmp_dir == '' then do
+    err_msg = 'Cannot create temporary directory for host contract probe'
+    return 1
+  end
+
+  src_dir = qa_common..join_path(tmp_dir, 'src')
+  bin_dir = qa_common..join_path(tmp_dir, 'bin')
+  root_slash = qa_common..to_slash(rxfs..abspath(repo_root))
+  nl = '0a'x
+  cmake_src = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+              'project(crexx_host_probe C)' || nl || ,
+              'set(CREXX_VERSION_CORE [[' || version_core || ']])' || nl || ,
+              'set(CREXX_THREADED_VM_SUPPORTED ' || threaded || ')' || nl || ,
+              'set(CREXX_MESSAGE_CATALOGS [[' || cat_list || ']])' || nl || ,
+              'set(CMAKE_SOURCE_DIR [[' || root_slash || ']])' || nl || ,
+              'include([[' || root_slash || '/cmake/CrexxRxasCatalog.cmake]])' || nl || ,
+              'include([[' || root_slash || '/cmake/CrexxBootstrapManifest.cmake]])' || nl || ,
+              'include([[' || root_slash || '/cmake/CrexxToolDependencies.cmake]])' || nl || ,
+              'include([[' || root_slash || '/cmake/CrexxBootstrap.cmake]])' || nl || ,
+              '_crexx_bootstrap_inventory(' || jit_word || ')' || nl || ,
+              'file(WRITE "${CMAKE_BINARY_DIR}/header.txt" "${_bootstrap_header}")' || nl || ,
+              'file(WRITE "${CMAKE_BINARY_DIR}/files.txt" "${_bootstrap_files}")' || nl || ,
+              'file(WRITE "${CMAKE_BINARY_DIR}/mingw.txt" "${MINGW}")' || nl || ,
+              'file(WRITE "${CMAKE_BINARY_DIR}/jit_rel.txt" "${_crexx_jit_file}")' || nl
+
+  ignored = 0
+  if qa_common..write_text_file(qa_common..join_path(src_dir, 'CMakeLists.txt'), cmake_src) <> 0 then do
+    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+    err_msg = 'Failed writing probe CMakeLists.txt'
+    return 1
+  end
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cargv = .string[]
+  cargv[1] = '-S'; cargv[2] = src_dir
+  cargv[3] = '-B'; cargv[4] = bin_dir
+  cargv[5] = '-G'; cargv[6] = 'Ninja'
+  c_out = ''; c_err = ''
+  crc = qa_common..run_tool_capture(cmake_bin, cargv, c_out, c_err)
+  if crc <> 0 then do
+    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+    err_msg = 'Host contract probe CMake failed: ' || strip(c_err)
+    return 1
+  end
+
+  h_raw = qa_common..read_text_file(qa_common..join_path(bin_dir, 'header.txt'))
+  f_raw = qa_common..read_text_file(qa_common..join_path(bin_dir, 'files.txt'))
+  m_raw = upper(strip(qa_common..read_text_file(qa_common..join_path(bin_dir, 'mingw.txt'))))
+  jit_rel = strip(qa_common..read_text_file(qa_common..join_path(bin_dir, 'jit_rel.txt')))
+  ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+
+  call split_semicolon_list h_raw, header_lines
+  call split_semicolon_list f_raw, contract_files
+  call qa_common..sort_strings contract_files
+  if m_raw == '1' | m_raw == 'TRUE' | m_raw == 'ON' | strip(getenv('CREXX_TEST_FORCE_MINGW')) == '1' then is_mingw = 1
+  return 0
+
+header_lookup: procedure = .string
+  arg header_lines = .string[], key = .string
+  prefix = key || '='
+  plen = length(prefix)
+  i = .int
+  do i = 1 to header_lines[0]
+    if left(header_lines[i], plen) == prefix then return substr(header_lines[i], plen + 1)
+  end
+  return ''
+
+parse_bootstrap_manifest: procedure = .int
+  arg manifest_path = .string, expose raw_norm = .string, expose header_lines = .string[], ,
+      expose file_names = .string[], expose file_shas = .string[], expose err_msg = .string
+  raw_norm = ''
+  call arraydrop header_lines
+  call arraydrop file_names
+  call arraydrop file_shas
+  err_msg = ''
+
+  mkind = rxfs..pathkind(manifest_path)
+  if mkind = 0 then do
+    err_msg = 'Missing bootstrap.manifest at ' || manifest_path
+    return 1
+  end
+  if mkind <> 1 then do
+    err_msg = 'bootstrap.manifest must be a regular non-symlink file: ' || manifest_path
+    return 1
+  end
+
+  raw_norm = qa_common..read_text_file(manifest_path)
+  trimmed = raw_norm
+  do while length(trimmed) > 0 & (right(trimmed, 1) == '0a'x | right(trimmed, 1) == '0d'x)
+    trimmed = left(trimmed, length(trimmed) - 1)
+  end
+
+  lines = .string[]
+  call qa_common..split_lines trimmed, lines
+  seen_sha = 0
+  i = .int
+  line = ''; sha = ''; rel = ''; slot = 0
+  do i = 1 to lines[0]
+    line = lines[i]
+    if left(line, 7) == 'SHA256=' then do
+      seen_sha = 1
+      if length(line) < 74 | substr(line, 72, 2) \== '  ' then do
+        err_msg = 'Malformed SHA256 record in bootstrap.manifest: ' || line
+        return 1
+      end
+      sha = substr(line, 8, 64)
+      if verify(sha, '0123456789abcdef') <> 0 then do
+        err_msg = 'Malformed SHA256 hex in bootstrap.manifest: ' || line
+        return 1
+      end
+      rel = substr(line, 74)
+      if qa_common..array_contains(file_names, rel) = 1 then do
+        err_msg = 'Duplicate file entry in bootstrap.manifest: ' || rel
+        return 1
+      end
+      slot = file_names[0] + 1
+      file_names[slot] = rel
+      file_shas[slot] = sha
+    end
+    else do
+      if seen_sha = 1 then do
+        err_msg = 'Malformed bootstrap.manifest: header line after SHA256 records'
+        return 1
+      end
+      if pos('=', line) <= 1 then do
+        err_msg = 'Malformed header field in bootstrap.manifest: ' || line
+        return 1
+      end
+      call arrayappend header_lines, line
+    end
+  end
+
+  if header_lines[0] < 1 then do
+    err_msg = 'Unsupported or missing FORMAT header in ' || manifest_path
+    return 1
+  end
+  fmt = header_lines[1]
+  if fmt \== 'FORMAT=1' & fmt \== 'FORMAT=2' & fmt \== 'FORMAT=3' & fmt \== 'FORMAT=4' then do
+    err_msg = 'Unsupported or missing FORMAT header in ' || manifest_path
+    return 1
+  end
+  return 0
+
+lookup_manifest_sha: procedure = .string
+  arg file_names = .string[], file_shas = .string[], target_rel = .string
+  i = .int
+  do i = 1 to file_names[0]
+    if file_names[i] == target_rel then return file_shas[i]
+  end
+  return ''
+
+verify_bootstrap_prefix: procedure = .int
+  arg prefix_dir = .string, repo_root = .string, expected_format = .string, smoke_exec = .int, ,
+      expose verified_format = .string, expose verified_files = .string[], expose verified_header = .string[], ,
+      expose manifest_sha256 = .string, expose err_msg = .string
+  verified_format = ''
+  call arraydrop verified_files
+  call arraydrop verified_header
+  manifest_sha256 = ''
+  err_msg = ''
+
+  if rxfs..pathkind(prefix_dir) <> 2 then do
+    err_msg = 'Host bootstrap directory is missing or a symlink: ' || prefix_dir
+    return 1
+  end
+  resolved_prefix = rxfs..abspath(prefix_dir)
+  manifest_path = qa_common..join_path(resolved_prefix, 'bootstrap.manifest')
+
+  raw_norm = ''
+  m_files = .string[]
+  m_shas = .string[]
+  if parse_bootstrap_manifest(manifest_path, raw_norm, verified_header, m_files, m_shas, err_msg) <> 0 then return 1
+
+  verified_format = verified_header[1]
+  if expected_format \== '' & verified_format \== expected_format then do
+    err_msg = 'Expected ' || expected_format || ' in ' || manifest_path || ', got ' || verified_format
+    return 1
+  end
+
+  has_jit = 0
+  if header_lookup(verified_header, 'JIT') == 'ON' then has_jit = 1
+
+  c_header = .string[]
+  c_files = .string[]
+  jit_rel = ''
+  ver_core = ''
+  is_mingw = 0
+  if probe_host_contract(repo_root, has_jit, c_header, c_files, jit_rel, ver_core, is_mingw, err_msg) <> 0 then return 1
+
+  c_header[1] = verified_format
+  i = .int
+  got = ''; eq_p = 0; fld = ''
+  do i = 1 to c_header[0]
+    got = ''
+    if i <= verified_header[0] then got = verified_header[i]
+    if got \== c_header[i] then do
+      eq_p = pos('=', c_header[i])
+      fld = left(c_header[i], eq_p - 1)
+      if got == '' then got = 'missing'
+      err_msg = 'Incompatible host bootstrap ' || fld || ': expected ' || c_header[i] || ', got ' || got
+      return 1
+    end
+  end
+
+  if verified_format == 'FORMAT=4' then do
+    call stage4_files_from_full c_files, verified_files
+  end
+  else if verified_format == 'FORMAT=2' then do
+    call format2_files_from_full c_files, verified_files
+  end
+  else do
+    do i = 1 to c_files[0]
+      call arrayappend verified_files, c_files[i]
+    end
+  end
+
+  bin_dir = ''
+  bentries = .string[]
+  bcnt = 0
+  dll_rel = ''
+  if is_mingw = 1 then do
+    bin_dir = qa_common..join_path(resolved_prefix, 'bin')
+    if rxfs..isdir(bin_dir) = 1 then do
+      bcnt = rxfs..listdir(bin_dir, bentries)
+      do i = 1 to bcnt
+        if length(bentries[i]) > 4 & lower(right(bentries[i], 4)) == '.dll' then do
+          dll_rel = 'bin/' || bentries[i]
+          if qa_common..array_contains(verified_files, dll_rel) = 0 then do
+            call arrayappend verified_files, dll_rel
+          end
+        end
+      end
+      call qa_common..sort_strings verified_files
+    end
+  end
+
+  disk_files = .string[]
+  symlinks = .string[]
+  if qa_common..list_tree_files(resolved_prefix, disk_files, symlinks) <> 0 then do
+    err_msg = 'Failed scanning host bootstrap prefix: ' || resolved_prefix
+    return 1
+  end
+  if symlinks[0] > 0 then do
+    err_msg = 'Rejected symlink(s) inside host bootstrap prefix: ' || symlinks[1]
+    return 1
+  end
+
+  req = ''
+  do i = 1 to verified_files[0]
+    req = verified_files[i]
+    if qa_common..array_contains(m_files, req) = 0 then do
+      err_msg = 'bootstrap.manifest omits required host file ' || req
+      return 1
+    end
+    if qa_common..array_contains(disk_files, req) = 0 then do
+      err_msg = 'Host bootstrap prefix is partial/missing ' || req
+      return 1
+    end
+  end
+
+  drel = ''
+  do i = 1 to disk_files[0]
+    drel = disk_files[i]
+    if drel == 'bootstrap.manifest' then iterate
+    if qa_common..array_contains(verified_files, drel) = 0 then do
+      err_msg = 'Unexpected unlisted file in host bootstrap prefix: ' || drel
+      return 1
+    end
+  end
+
+  canonical_text = ''
+  do i = 1 to c_header[0]
+    canonical_text = canonical_text || c_header[i] || '0a'x
+  end
+  rel = ''; expected_sha = ''; full_file = ''; actual_sha = ''
+  do i = 1 to verified_files[0]
+    rel = verified_files[i]
+    expected_sha = lookup_manifest_sha(m_files, m_shas, rel)
+    full_file = qa_common..join_path(resolved_prefix, rel)
+    if rxfs..pathkind(full_file) <> 1 then do
+      err_msg = 'Missing or non-regular host tool ' || rel
+      return 1
+    end
+    fbytes = readbinary(full_file)
+    if binlength(fbytes) = 0 then do
+      err_msg = 'Missing or empty host tool ' || rel
+      return 1
+    end
+    actual_sha = rxhash..sha256hex(fbytes)
+    if actual_sha \== expected_sha then do
+      err_msg = 'Corrupt host bootstrap file ' || rel || ': SHA-256 mismatch (expected ' || expected_sha || ', got ' || actual_sha || ')'
+      return 1
+    end
+    canonical_text = canonical_text || 'SHA256=' || expected_sha || '  ' || rel || '0a'x
+  end
+
+  if raw_norm \== canonical_text then do
+    err_msg = 'Malformed or non-canonical bootstrap.manifest ordering'
+    return 1
+  end
+
+  manifest_sha256 = rxhash..sha256hex(canonical_text as .binary)
+
+  exe_ext = ''; rxc_bin = ''; sout = ''; serr = ''; src = 0
+  sargv = .string[]
+  if smoke_exec = 1 then do
+    if rxfs..windows() = 1 then exe_ext = '.exe'
+    rxc_bin = qa_common..join_path(resolved_prefix, 'bin/rxc' || exe_ext)
+    sargv[1] = '-h'
+    src = qa_common..run_tool_capture(rxc_bin, sargv, sout, serr)
+    if src <> 0 then do
+      err_msg = 'Verified host rxc failed smoke execution (' || src || '): ' || strip(serr)
+      return 1
+    end
+  end
+  return 0
+
+populate_host_cache_from_bootstrap: procedure = .int
+  arg source_bootstrap_dir = .string, repo_root = .string, cache_root = .string, source_label = .string, ,
+      commit_sha = .string, extra_product_dir = .string, extra_import_root = .string, smoke_exec = .int, ,
+      expose provenance_json = .string, expose err_msg = .string
+  provenance_json = ''
+  err_msg = ''
+
+  v_fmt = ''
+  v_files = .string[]
+  v_header = .string[]
+  v_msha = ''
+  if verify_bootstrap_prefix(source_bootstrap_dir, repo_root, 'FORMAT=1', smoke_exec, v_fmt, v_files, v_header, v_msha, err_msg) <> 0 then do
+    return 1
+  end
+
+  if qa_common..mkdir_p(cache_root) <> 0 then do
+    err_msg = 'Cannot create cache directory ' || cache_root
+    return 1
+  end
+  abs_cache = rxfs..abspath(cache_root)
+  staging = qa_common..join_path(abs_cache, '.stage-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(staging) <> 0 then do
+    err_msg = 'Cannot create cache staging directory ' || staging
+    return 1
+  end
+
+  next_current = qa_common..join_path(staging, 'current')
+  next_stage1 = qa_common..join_path(staging, 'current-stage1')
+  next_import = qa_common..join_path(staging, 'qa-import')
+
+  full_shas = .string[]
+  fmt1_text = ''
+  i = .int
+  ignored = 0
+  rel = ''; src_f = ''; dst_f = ''; fsha = ''
+  do i = 1 to v_header[0]
+    fmt1_text = fmt1_text || v_header[i] || '0a'x
+  end
+  do i = 1 to v_files[0]
+    rel = v_files[i]
+    src_f = qa_common..join_path(source_bootstrap_dir, rel)
+    dst_f = qa_common..join_path(next_current, rel)
+    if copy_file_preserve_mode_excl(src_f, dst_f) <> 0 then do
+      ignored = qa_common..remove_tree_verified(abs_cache, staging)
+      err_msg = 'Failed staging host file ' || rel
+      return 1
+    end
+    fsha = rxhash..sha256filehex(dst_f)
+    full_shas[i] = fsha
+    fmt1_text = fmt1_text || 'SHA256=' || fsha || '  ' || rel || '0a'x
+  end
+
+  fmt1_sha = rxhash..sha256hex(fmt1_text as .binary)
+  if fmt1_sha \== v_msha then do
+    ignored = qa_common..remove_tree_verified(abs_cache, staging)
+    err_msg = 'Host files changed during staging'
+    return 1
+  end
+  if qa_common..write_text_file(qa_common..join_path(next_current, 'bootstrap.manifest'), fmt1_text) <> 0 then do
+    ignored = qa_common..remove_tree_verified(abs_cache, staging)
+    err_msg = 'Failed writing FORMAT=1 bootstrap.manifest'
+    return 1
+  end
+
+  /* Stage FORMAT=4 Stage-1 compilers-only prefix (omitting library.rxbin/rxcexits.rxbin for lib-dev) */
+  stage1_files = .string[]
+  call stage4_files_from_full v_files, stage1_files
+  fmt4_text = 'FORMAT=4' || '0a'x
+  do i = 2 to v_header[0]
+    fmt4_text = fmt4_text || v_header[i] || '0a'x
+  end
+  do i = 1 to stage1_files[0]
+    rel = stage1_files[i]
+    if copy_file_preserve_mode_excl(qa_common..join_path(next_current, rel), qa_common..join_path(next_stage1, rel)) <> 0 then do
+      ignored = qa_common..remove_tree_verified(abs_cache, staging)
+      err_msg = 'Failed staging FORMAT=4 file ' || rel
+      return 1
+    end
+    fsha = lookup_manifest_sha(v_files, full_shas, rel)
+    fmt4_text = fmt4_text || 'SHA256=' || fsha || '  ' || rel || '0a'x
+  end
+  if qa_common..write_text_file(qa_common..join_path(next_stage1, 'bootstrap.manifest'), fmt4_text) <> 0 then do
+    ignored = qa_common..remove_tree_verified(abs_cache, staging)
+    err_msg = 'Failed writing FORMAT=4 bootstrap.manifest'
+    return 1
+  end
+  fmt4_sha = rxhash..sha256hex(fmt4_text as .binary)
+
+  /* Stage qa-import/product/bin/.rxbin (+ Level G members if available) for app-fast */
+  rts = .string[]
+  rts[1] = 'bin/library.rxbin'
+  rts[2] = 'bin/rxcexits.rxbin'
+  src_rt = ''
+  do i = 1 to 2
+    src_rt = qa_common..join_path(next_current, rts[i])
+    if rxfs..isfile(src_rt) = 1 then do
+      if qa_common..copy_file_excl(src_rt, qa_common..join_path(next_import, 'product/' || rts[i])) <> 0 then do
+        ignored = qa_common..remove_tree_verified(abs_cache, staging)
+        err_msg = 'Failed staging qa-import ' || rts[i]
+        return 1
+      end
+    end
+  end
+  extra_bin = ''
+  p_entries = .string[]
+  p_cnt = 0
+  ename = ''; dst_rx = ''
+  if extra_product_dir \== '' then do
+    extra_bin = qa_common..join_path(extra_product_dir, 'bin')
+    if rxfs..isdir(extra_bin) = 1 then do
+      p_cnt = rxfs..listdir(extra_bin, p_entries)
+      call qa_common..sort_strings p_entries
+      do i = 1 to p_cnt
+        ename = p_entries[i]
+        if length(ename) > 6 & right(ename, 6) == '.rxbin' then do
+          dst_rx = qa_common..join_path(next_import, 'product/bin/' || ename)
+          if rxfs..pathkind(dst_rx) = 0 then do
+            if qa_common..copy_file_excl(qa_common..join_path(extra_bin, ename), dst_rx) <> 0 then do
+              ignored = qa_common..remove_tree_verified(abs_cache, staging)
+              err_msg = 'Failed staging extra product image ' || ename
+              return 1
+            end
+          end
+        end
+      end
+    end
+  end
+  gm_rel = qa_fixtures..g_members_dir()
+  if extra_import_root \== '' then do
+    if copy_tree_if_present(qa_common..join_path(extra_import_root, gm_rel), qa_common..join_path(next_import, gm_rel)) <> 0 then do
+      ignored = qa_common..remove_tree_verified(abs_cache, staging)
+      err_msg = 'Failed staging Level G member images'
+      return 1
+    end
+  end
+
+  /* Re-verify both staged prefixes before atomic swap */
+  chk_fmt = ''; chk_files = .string[]; chk_hdr = .string[]; chk_sha = ''
+  if verify_bootstrap_prefix(next_current, repo_root, 'FORMAT=1', 0, chk_fmt, chk_files, chk_hdr, chk_sha, err_msg) <> 0 then do
+    ignored = qa_common..remove_tree_verified(abs_cache, staging)
+    return 1
+  end
+  if verify_bootstrap_prefix(next_stage1, repo_root, 'FORMAT=4', 0, chk_fmt, chk_files, chk_hdr, chk_sha, err_msg) <> 0 then do
+    ignored = qa_common..remove_tree_verified(abs_cache, staging)
+    return 1
+  end
+
+  subs = .string[]
+  subs[1] = 'current'
+  subs[2] = 'current-stage1'
+  subs[3] = 'qa-import'
+  staged_dirs = .string[]
+  staged_dirs[1] = next_current
+  staged_dirs[2] = next_stage1
+  staged_dirs[3] = next_import
+  live_dir = ''; old_dir = ''
+  do i = 1 to 3
+    if rxfs..isdir(staged_dirs[i]) <> 1 then iterate
+    live_dir = qa_common..join_path(abs_cache, subs[i])
+    old_dir = qa_common..join_path(staging, 'old-' || subs[i])
+    if rxfs..pathkind(live_dir) <> 0 then do
+      if rxfs..rename(live_dir, old_dir) <> 0 then do
+        ignored = qa_common..remove_tree_verified(abs_cache, staging)
+        err_msg = 'Failed rotating previous cache directory ' || live_dir
+        return 1
+      end
+    end
+    if rxfs..rename(staged_dirs[i], live_dir) <> 0 then do
+      if rxfs..pathkind(old_dir) <> 0 then ignored = rxfs..rename(old_dir, live_dir)
+      ignored = qa_common..remove_tree_verified(abs_cache, staging)
+      err_msg = 'Failed activating staged cache directory ' || live_dir
+      return 1
+    end
+  end
+
+  commit_json = 'null'
+  if commit_sha \== '' then commit_json = jsonquote(commit_sha)
+  prof = qa_common..detect_local_profile()
+  stamp_iso = date('s') || 'T' || time('n') || 'Z'
+  host_abi = header_lookup(v_header, 'HOST_ABI')
+  host_os = header_lookup(v_header, 'HOST_OS')
+  host_arch = header_lookup(v_header, 'HOST_ARCH')
+  rxbin_ver = header_lookup(v_header, 'RXBIN')
+  cat_fp = header_lookup(v_header, 'CREXX_RXAS_CATALOG_FINGERPRINT')
+
+  provenance_json = '{' || ,
+    '"schema":1,' || ,
+    '"profile":' || jsonquote(prof) || ',' || ,
+    '"source":' || jsonquote(source_label) || ',' || ,
+    '"commit":' || commit_json || ',' || ,
+    '"updatedAt":' || jsonquote(stamp_iso) || ',' || ,
+    '"hostAbi":' || jsonquote(host_abi) || ',' || ,
+    '"hostOs":' || jsonquote(host_os) || ',' || ,
+    '"hostArch":' || jsonquote(host_arch) || ',' || ,
+    '"rxbin":' || jsonquote(rxbin_ver) || ',' || ,
+    '"catalogFingerprint":' || jsonquote(cat_fp) || ',' || ,
+    '"format1ManifestSha256":' || jsonquote(fmt1_sha) || ',' || ,
+    '"format4ManifestSha256":' || jsonquote(fmt4_sha) || '}'
+
+  ignored = qa_common..write_text_file(qa_common..join_path(abs_cache, 'provenance.json'), provenance_json || '0a'x)
+  ignored = qa_common..remove_tree_verified(abs_cache, staging)
+  return 0
+
+fetch_tools_cmd: procedure = .int
+  arg repo_root = .string, cache_root = .string, from_bootstrap = .string, ,
+      from_build = .string, commit_sha = .string, requested_parser = .string, offline = .int, ,
+      plan_only = .int, smoke_exec = .int, expose result_json = .string, expose err_msg = .string
+  result_json = ''
+  err_msg = ''
+  prof = qa_common..detect_local_profile()
+  prov_path = qa_common..join_path(cache_root, 'provenance.json')
+  has_existing = 0
+  if rxfs..isfile(qa_common..join_path(cache_root, 'current/bootstrap.manifest')) = 1 & ,
+     rxfs..isfile(qa_common..join_path(cache_root, 'current-stage1/bootstrap.manifest')) = 1 then do
+    has_existing = 1
+  end
+
+  prov_raw = 'null'
+  prov_json = ''
+  tmp_parent = ''; tmp_dir = ''; ignored = 0
+  prc = 0; crc = 0
+
+  if plan_only = 1 then do
+    cache_state = 'MISS'
+    detail = 'No verified host cache staged yet'
+    v_fmt = ''; v_files = .string[]; v_hdr = .string[]; v_sha = ''; v_err = ''
+    if has_existing = 1 then do
+      if verify_bootstrap_prefix(qa_common..join_path(cache_root, 'current'), repo_root, 'FORMAT=1', 0, v_fmt, v_files, v_hdr, v_sha, v_err) = 0 then do
+        cache_state = 'VERIFIED_HIT'
+        detail = 'ABI=' || header_lookup(v_hdr, 'HOST_ABI') || ', RXBIN=' || header_lookup(v_hdr, 'RXBIN') || ', manifest=' || left(v_sha, 16)
+      end
+      else do
+        cache_state = 'INVALID'
+        detail = v_err
+      end
+    end
+    dl_desc = 'Verified local bootstrap or CMake build for ' || prof
+    if from_bootstrap \== '' then dl_desc = 'Local bootstrap prefix: ' || rxfs..abspath(from_bootstrap)
+    else if from_build \== '' then dl_desc = 'Local CMake build install (--component bootstrap): ' || rxfs..abspath(from_build)
+    else if offline = 1 then dl_desc = 'OFFLINE (' || cache_state || ': ' || detail || ')'
+
+    off_bool = 'false'; if offline = 1 then off_bool = 'true'
+    prov_raw = 'null'
+    if rxfs..isfile(prov_path) = 1 then prov_raw = strip(qa_common..read_text_file(prov_path))
+    result_json = '{"ok":true,"plan":true,"action":"fetch-tools","offline":' || off_bool || ,
+                  ',"profile":' || jsonquote(prof) || ',"cacheRoot":' || jsonquote(cache_root) || ,
+                  ',"downloadsAndHostTools":' || jsonquote(dl_desc) || ',"cacheState":' || jsonquote(cache_state) || ,
+                  ',"detail":' || jsonquote(detail) || ',"provenance":' || prov_raw || '}'
+    return 0
+  end
+
+  if from_bootstrap \== '' then do
+    if populate_host_cache_from_bootstrap(rxfs..abspath(from_bootstrap), repo_root, cache_root, 'local-bootstrap', commit_sha, '', '', smoke_exec, prov_json, err_msg) <> 0 then return 1
+    result_json = '{"ok":true,"cacheRoot":' || jsonquote(cache_root) || ',"provenance":' || prov_json || '}'
+    return 0
+  end
+
+  if from_build \== '' then do
+    tmp_dir = make_os_temp_dir('crexx-dev-install-', tmp_parent)
+    if tmp_dir == '' then do
+      err_msg = 'Cannot create temp directory for --from-build install'
+      return 1
+    end
+    prefix_dir = qa_common..join_path(tmp_dir, 'bootstrap')
+    cmake_bin = strip(getenv('CREXX_CMAKE'))
+    if cmake_bin == '' then cmake_bin = 'cmake'
+    iargv = .string[]
+    iargv[1] = '--install'; iargv[2] = rxfs..abspath(from_build)
+    iargv[3] = '--component'; iargv[4] = 'bootstrap'
+    iargv[5] = '--prefix'; iargv[6] = prefix_dir
+    i_out = ''; i_err = ''
+    if qa_common..run_tool_capture(cmake_bin, iargv, i_out, i_err) <> 0 then do
+      ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+      err_msg = 'cmake --install --component bootstrap failed: ' || strip(i_err)
+      return 1
+    end
+    abs_bld = rxfs..abspath(from_build)
+    prc = populate_host_cache_from_bootstrap(prefix_dir, repo_root, cache_root, 'local-build', commit_sha, abs_bld, abs_bld, smoke_exec, prov_json, err_msg)
+    ignored = qa_common..remove_tree_verified(tmp_parent, tmp_dir)
+    if prc <> 0 then return 1
+    result_json = '{"ok":true,"cacheRoot":' || jsonquote(cache_root) || ',"provenance":' || prov_json || '}'
+    return 0
+  end
+
+  if offline = 1 then do
+    if has_existing = 0 then do
+      err_msg = 'Offline mode requested (`--offline`), and no verified host cache exists in ' || cache_root || '. Pass --from-bootstrap/--from-build or use `compiler-debug` for an offline source build.'
+      return 1
+    end
+    v1_fmt = ''; v1_files = .string[]; v1_hdr = .string[]; v1_sha = ''
+    if verify_bootstrap_prefix(qa_common..join_path(cache_root, 'current'), repo_root, 'FORMAT=1', smoke_exec, v1_fmt, v1_files, v1_hdr, v1_sha, err_msg) <> 0 then return 1
+    v4_fmt = ''; v4_files = .string[]; v4_hdr = .string[]; v4_sha = ''
+    if verify_bootstrap_prefix(qa_common..join_path(cache_root, 'current-stage1'), repo_root, 'FORMAT=4', 0, v4_fmt, v4_files, v4_hdr, v4_sha, err_msg) <> 0 then return 1
+    prov_raw = 'null'
+    if rxfs..isfile(prov_path) = 1 then prov_raw = strip(qa_common..read_text_file(prov_path))
+    result_json = '{"ok":true,"offline":true,"reusedExistingCache":true,"cacheRoot":' || jsonquote(cache_root) || ,
+                  ',"manifestSha256":' || jsonquote(v1_sha) || ',"provenance":' || prov_raw || '}'
+    return 0
+  end
+
+  err_msg = 'Select a local --from-bootstrap prefix, --from-build directory or --offline cache'
+  return 1
+
+extract_first_levelb_tutorial: procedure = .int
+  arg repo_root = .string, expose listing = .string, expose err_msg = .string
+  listing = ''
+  err_msg = ''
+  guide_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/levelb_tutorial.md')
+  if rxfs..isfile(guide_path) <> 1 then do
+    err_msg = 'Missing tutorial guide at ' || guide_path
+    return 1
+  end
+  raw = qa_common..read_text_file(guide_path)
+  open_tag = '```rexx <!--levelbtut1.crexx-->' || '0a'x
+  close_tag = '0a'x || '```'
+  p1 = pos(open_tag, raw)
+  if p1 = 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  body_start = p1 + length(open_tag)
+  p2 = pos(close_tag, raw, body_start)
+  if p2 = 0 then do
+    err_msg = 'unterminated Level B tutorial listing'
+    return 1
+  end
+  if pos(open_tag, raw, p2 + length(close_tag)) > 0 then do
+    err_msg = 'expected exactly one first runnable Level B tutorial listing'
+    return 1
+  end
+  listing = substr(raw, body_start, p2 - body_start) || '0a'x
+  return 0
+
+run_host_tool_checked: procedure = .int
+  arg host_prefix = .string, work_dir = .string, tool_name = .string, tool_args = .string[], ,
+      check_output = .int, expected_out = .string, expected_rc = .int, ,
+      expose combined_out = .string, expose err_msg = .string
+  combined_out = ''
+  err_msg = ''
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  tools_dir = qa_common..join_path(host_prefix, 'bin')
+  tool_exe = qa_common..join_path(tools_dir, tool_name || exe_ext)
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  argv = .string[]
+  argv[1] = '-E'
+  argv[2] = 'env'
+  argv[3] = 'CREXX_HOME=' || host_prefix
+  argv[4] = tool_exe
+  i = .int
+  do i = 1 to tool_args[0]
+    argv[4 + i] = tool_args[i]
+  end
+
+  sout = ''
+  serr = ''
+  rc = qa_common..run_tool_capture(cmake_bin, argv, sout, serr, work_dir)
+  sout = changestr('0d0a'x, sout, '0a'x)
+  serr = changestr('0d0a'x, serr, '0a'x)
+  combined_out = sout || serr
+  if rc <> expected_rc | (check_output = 1 & (sout \== expected_out | serr \== '')) then do
+    err_msg = tool_name || ' returned ' || rc || ', expected ' || expected_rc || ' and ' || jsonquote(expected_out) || ': ' || combined_out
+    return 1
+  end
+  return 0
+
+compile_and_verify_doc_snippet: procedure = .int
+  arg host_prefix = .string, work_dir = .string, vms = .string[], name = .string, src_code = .string, ,
+      expected_out = .string, rxc_flag = .string, also_unlinked = .int, expose err_msg = .string
+  err_msg = ''
+  tools_dir = qa_common..join_path(host_prefix, 'bin')
+  lib_image = qa_common..join_path(tools_dir, 'library.rxbin')
+  src_file = qa_common..join_path(work_dir, name || '.crexx')
+  if qa_common..write_text_file(src_file, src_code) <> 0 then do
+    err_msg = 'Failed writing snippet ' || src_file
+    return 1
+  end
+
+  rargs = .string[]
+  idx = 0
+  if rxc_flag \== '' then do
+    idx = idx + 1; rargs[idx] = rxc_flag
+  end
+  idx = idx + 1; rargs[idx] = '--no-exe-import'
+  idx = idx + 1; rargs[idx] = '-i'
+  idx = idx + 1; rargs[idx] = tools_dir
+  idx = idx + 1; rargs[idx] = '-o'
+  idx = idx + 1; rargs[idx] = name
+  idx = idx + 1; rargs[idx] = name || '.crexx'
+  comb = ''
+  if run_host_tool_checked(host_prefix, work_dir, 'rxc', rargs, 1, '', 0, comb, err_msg) <> 0 then return 1
+
+  rxas_file = qa_common..join_path(work_dir, name || '.rxas')
+  rxbin_file = qa_common..join_path(work_dir, name || '.rxbin')
+  if rxfs..isfile(rxas_file) <> 1 | rxfs..pathkind(rxbin_file) <> 0 then do
+    err_msg = 'rxc must produce only the .rxas compiler stage for ' || name
+    return 1
+  end
+
+  aargs = .string[]
+  aargs[1] = '-o'; aargs[2] = name; aargs[3] = name
+  if run_host_tool_checked(host_prefix, work_dir, 'rxas', aargs, 1, '', 0, comb, err_msg) <> 0 then return 1
+
+  i = .int
+  uargs = .string[]
+  if also_unlinked = 1 then do
+    uargs[1] = rxbin_file
+    uargs[2] = lib_image
+    do i = 1 to vms[0]
+      if run_host_tool_checked(host_prefix, work_dir, vms[i], uargs, 1, expected_out, 0, comb, err_msg) <> 0 then return 1
+    end
+  end
+
+  largs = .string[]
+  largs[1] = '-o'; largs[2] = name || '-linked'; largs[3] = name || '.rxbin'; largs[4] = lib_image
+  if run_host_tool_checked(host_prefix, work_dir, 'rxlink', largs, 1, '', 0, comb, err_msg) <> 0 then return 1
+
+  vargs = .string[]
+  vargs[1] = name || '-linked.rxbin'
+  do i = 1 to vms[0]
+    if run_host_tool_checked(host_prefix, work_dir, vms[i], vargs, 1, expected_out, 0, comb, err_msg) <> 0 then return 1
+  end
+  return 0
+
+verify_host_docs_snippets: procedure = .int
+  arg host_prefix = .string, repo_root = .string, expose vms_json = .string, expose err_msg = .string
+  vms_json = '[]'
+  err_msg = ''
+  exe_ext = ''
+  if rxfs..windows() = 1 then exe_ext = '.exe'
+  tools_dir = qa_common..join_path(host_prefix, 'bin')
+
+  vms = .string[]
+  if rxfs..isfile(qa_common..join_path(tools_dir, 'rxbvm' || exe_ext)) = 1 then call arrayappend vms, 'rxbvm'
+  if rxfs..isfile(qa_common..join_path(tools_dir, 'rxtvm' || exe_ext)) = 1 then call arrayappend vms, 'rxtvm'
+  if vms[0] = 0 then do
+    err_msg = 'Host bootstrap prefix at ' || tools_dir || ' has neither rxbvm nor rxtvm'
+    return 1
+  end
+  if rxfs..isfile(qa_common..join_path(tools_dir, 'library.rxbin')) <> 1 then do
+    err_msg = 'FORMAT=1 host bootstrap prefix at ' || tools_dir || ' is missing library.rxbin'
+    return 1
+  end
+
+  tut_src = ''
+  if extract_first_levelb_tutorial(repo_root, tut_src, err_msg) <> 0 then return 1
+
+  tmp_parent = ''
+  work_dir = make_os_temp_dir('crexx-dev-docs-', tmp_parent)
+  if work_dir == '' then do
+    err_msg = 'Cannot create scratch directory for docs snippet verification'
+    return 1
+  end
+
+  hello_path = qa_common..join_path(repo_root, 'docs/books/crexx_programming_guide/examples/hello.crexx')
+  hello_src = qa_common..read_text_file(hello_path)
+  nl = '0a'x
+
+  hargs = .string[]; bargs = .string[]
+  comb = ''; imp_rxas = ''; broken_file = ''; ignored = 0
+  rc = compile_and_verify_doc_snippet(host_prefix, work_dir, vms, 'hello', hello_src, 'hello cRexx world!' || nl, '', 0, err_msg)
+  if rc = 0 then do
+    hargs[1] = '-h'
+    rc = run_host_tool_checked(host_prefix, work_dir, 'rxc', hargs, 0, '', 0, comb, err_msg)
+    if rc = 0 & left(comb, 14) \== 'cREXX Compiler' then do
+      err_msg = 'Verified host rxc is not the public C compiler'
+      rc = 1
+    end
+  end
+  if rc = 0 then do
+    rc = compile_and_verify_doc_snippet(host_prefix, work_dir, vms, 'public_level_g', 'options levelg' || nl || 'say 6 * 7' || nl, '42' || nl, '', 0, err_msg)
+  end
+  if rc = 0 then do
+    rc = compile_and_verify_doc_snippet(host_prefix, work_dir, vms, 'library_import', 'options levelb' || nl || 'import rxfnsb' || nl || "say upper(substr('abcde',2,3))" || nl, 'BCD' || nl, '-n', 0, err_msg)
+  end
+  if rc = 0 then do
+    imp_rxas = qa_common..read_text_file(qa_common..join_path(work_dir, 'library_import.rxas'))
+    if pos('"rxfnsb.upper"=".autoload" "library"', imp_rxas) = 0 | pos('"rxfnsb.substr"=".autoload" "library"', imp_rxas) = 0 then do
+      err_msg = 'Wrong packaged provider for rxfnsb.upper / rxfnsb.substr'
+      rc = 1
+    end
+  end
+  if rc = 0 then do
+    rc = compile_and_verify_doc_snippet(host_prefix, work_dir, vms, 'driver_level_g', 'options levelg' || nl || 'say 7 * 6' || nl, '42' || nl, '', 1, err_msg)
+  end
+  if rc = 0 then do
+    rc = compile_and_verify_doc_snippet(host_prefix, work_dir, vms, 'levelbtut1', tut_src, 'Hello Level B' || nl || 'length=4' || nl, '', 1, err_msg)
+  end
+  if rc = 0 then do
+    broken_file = qa_common..join_path(work_dir, 'broken.crexx')
+    ignored = qa_common..write_text_file(broken_file, 'options levelb' || nl || 'say (' || nl)
+    bargs[1] = '-x'; bargs[2] = '--no-exe-import'; bargs[3] = '-o'; bargs[4] = 'broken'; bargs[5] = 'broken.crexx'
+    rc = run_host_tool_checked(host_prefix, work_dir, 'rxc', bargs, 0, '', 2, comb, err_msg)
+    if rc = 0 then do
+      if pos('#SYNTAX_ERROR', comb) = 0 | rxfs..pathkind(qa_common..join_path(work_dir, 'broken.rxas')) <> 0 then do
+        err_msg = 'Expected syntax failure without output, got ' || comb
+        rc = 1
+      end
+    end
+  end
+
+  ignored = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  if rc <> 0 then return 1
+
+  vms_json = '['
+  i = .int
+  do i = 1 to vms[0]
+    if i > 1 then vms_json = vms_json || ','
+    vms_json = vms_json || jsonquote(vms[i])
+  end
+  vms_json = vms_json || ']'
+  return 0
+
+workflow_meta: procedure = .int
+  arg wf = .string, expose build_dir_name = .string, expose host_variant = .string, expose needs_host = .int, ,
+      expose default_targets = .string[], expose default_label = .string, expose default_regex = .string, ,
+      expose always_tests = .int, expose untouched_csv = .string, expose untouched_json = .string
+  call arraydrop default_targets
+  build_dir_name = ''
+  host_variant = ''
+  needs_host = 0
+  default_label = ''
+  default_regex = ''
+  always_tests = 0
+  untouched_csv = ''
+  untouched_json = '[]'
+
+  if wf == 'docs' then do
+    build_dir_name = 'cmake-build-docs'
+    host_variant = 'current'
+    needs_host = 1
+    default_label = 'docs'
+    default_regex = '^(rxunicode_contract_surface|gate_f_levelb_bridge_inspection)$'
+    always_tests = 1
+    untouched_csv = 'rxc, rxc-boot, rxc-b, rxc-c, rxas, rxlink, rxlang, rxbvm, rxtvm, Level L bootstrap'
+    untouched_json = '["rxc","rxc-boot","rxc-b","rxc-c","rxas","rxlink","rxlang","rxbvm","rxtvm","Level L bootstrap"]'
+    return 1
+  end
+  if wf == 'app-fast' then do
+    build_dir_name = 'cmake-build-app'
+    host_variant = 'current'
+    needs_host = 1
+    default_targets[1] = 'crexx-examples'
+    default_label = '^qa-applications$'
+    untouched_csv = 'rxc, rxc-boot, rxc-b, rxc-c, rxas, rxlink, rxlang, Level L bootstrap, imported standard libraries'
+    untouched_json = '["rxc","rxc-boot","rxc-b","rxc-c","rxas","rxlink","rxlang","Level L bootstrap","imported standard libraries"]'
+    return 1
+  end
+  if wf == 'lib-dev' then do
+    build_dir_name = 'cmake-build-lib'
+    host_variant = 'current-stage1'
+    needs_host = 1
+    default_targets[1] = 'library'
+    default_targets[2] = 'classlib'
+    default_targets[3] = 'rxfnsg'
+    default_targets[4] = 'rxfnsc'
+    default_label = 'essential'
+    untouched_csv = 'rxc, rxc-boot, rxc-b, rxas, rxas-boot, rxlink, rxlang, Stage-0/1 compiler bootstrap'
+    untouched_json = '["rxc","rxc-boot","rxc-b","rxas","rxas-boot","rxlink","rxlang","Stage-0/1 compiler bootstrap"]'
+    return 1
+  end
+  if wf == 'compiler-debug' then do
+    build_dir_name = 'cmake-build-compiler'
+    needs_host = 0
+    default_targets[1] = 'rxc'
+    default_targets[2] = 'rxas'
+    default_targets[3] = 'rxlink'
+    default_targets[4] = 'rxbvm'
+    default_label = 'essential'
+    untouched_csv = 'existing cmake-build-debug / cmake-build-release trees'
+    untouched_json = '["existing cmake-build-debug / cmake-build-release trees"]'
+    return 1
+  end
+  return 0
+
+targets_to_json_and_csv: procedure = .void
+  arg targets = .string[], expose json_arr = .string, expose csv_text = .string
+  json_arr = '['
+  csv_text = ''
+  i = .int
+  do i = 1 to targets[0]
+    if i > 1 then do
+      json_arr = json_arr || ','
+      csv_text = csv_text || ', '
+    end
+    json_arr = json_arr || jsonquote(targets[i])
+    csv_text = csv_text || targets[i]
+  end
+  json_arr = json_arr || ']'
+  if csv_text == '' then csv_text = 'none'
+  return
+
+execute_workflow_cmd: procedure = .int
+  arg wf = .string, repo_root = .string, source_dir = .string, cache_root = .string, build_dir_arg = .string, ,
+      has_explicit_targets = .int, explicit_targets = .string[], test_regex = .string, run_tests = .int, ,
+      offline = .int, plan_only = .int, smoke_exec = .int, extra_cmake = .string[], json_mode = .int, ,
+      expose out_text = .string, expose err_msg = .string
+  out_text = ''
+  err_msg = ''
+
+  bld_name = ''; host_var = ''; needs_host = 0
+  def_targets = .string[]; def_label = ''; def_regex = ''; always_tests = 0
+  untouched_csv = ''; untouched_json = ''
+  if workflow_meta(wf, bld_name, host_var, needs_host, def_targets, def_label, def_regex, always_tests, untouched_csv, untouched_json) <> 1 then do
+    err_msg = 'Unknown workflow: ' || wf
+    return 1
+  end
+
+  resolved_build = qa_common..join_path(repo_root, bld_name)
+  if build_dir_arg \== '' then resolved_build = qa_common..norm_path(rxfs..abspath(build_dir_arg))
+
+  eff_targets = .string[]
+  i = .int
+  if has_explicit_targets = 1 then do
+    do i = 1 to explicit_targets[0]
+      eff_targets[i] = explicit_targets[i]
+    end
+  end
+  else do
+    do i = 1 to def_targets[0]
+      eff_targets[i] = def_targets[i]
+    end
+  end
+
+  t_json = ''; t_csv = ''
+  call targets_to_json_and_csv eff_targets, t_json, t_csv
+  off_bool = 'false'; if offline = 1 then off_bool = 'true'
+  exp_fmt = ''; v_fmt = ''; v_sha = ''
+
+  if plan_only = 1 then do
+    host_state = 'SOURCE_DEFAULT'
+    host_detail = 'Deliberate local source compiler build (no CREXX_BOOTSTRAP_DIR)'
+    host_json_extra = ''
+    host_sub = ''; abi = ''; off_tag = ''
+    v_files = .string[]; v_hdr = .string[]; v_err = ''
+    if needs_host = 1 then do
+      host_sub = qa_common..join_path(cache_root, host_var)
+      exp_fmt = 'FORMAT=1'
+      if host_var == 'current-stage1' then exp_fmt = 'FORMAT=4'
+      if rxfs..isfile(qa_common..join_path(host_sub, 'bootstrap.manifest')) = 1 then do
+        if verify_bootstrap_prefix(host_sub, repo_root, exp_fmt, 0, v_fmt, v_files, v_hdr, v_sha, v_err) = 0 then do
+          host_state = 'VERIFIED_HIT'
+          abi = header_lookup(v_hdr, 'HOST_ABI')
+          if offline = 1 then off_tag = ', OFFLINE'
+          host_detail = v_fmt || ' verified (' || v_files[0] || ' files, ABI=' || abi || off_tag || ')'
+          host_json_extra = ',"format":' || jsonquote(v_fmt) || ',"abi":' || jsonquote(abi) || ',"manifestSha256":' || jsonquote(v_sha)
+        end
+        else do
+          host_state = 'INVALID_CACHE'
+          host_detail = v_err
+        end
+      end
+      else do
+        host_state = 'MISSING_CACHE'
+        if offline = 1 then host_detail = 'OFFLINE and host cache missing (will refuse build without surprise compiler rebuild)'
+        else host_detail = 'Host cache missing; run `crexx-dev fetch-tools` first'
+      end
+    end
+
+    dry_summary = 'Configure before preview'
+    dry_args = .string[]
+    dry_out = ''; dry_err = ''
+    if rxfs..isfile(qa_common..join_path(resolved_build, 'CMakeCache.txt')) = 1 & eff_targets[0] > 0 then do
+      dry_args[1] = '-C'; dry_args[2] = resolved_build; dry_args[3] = '-n'
+      do i = 1 to eff_targets[0]
+        dry_args[i + 3] = eff_targets[i]
+      end
+      if qa_common..run_tool_capture('ninja', dry_args, dry_out, dry_err) <> 0 then do
+        err_msg = 'Ninja preview failed: ' || dry_err
+        return 1
+      end
+      dry_summary = strip(dry_out)
+    end
+    dry_fields = '"preview":' || jsonquote(dry_summary)
+
+    eff_rx = test_regex
+    if eff_rx == '' & wf == 'docs' then eff_rx = def_regex
+    tests_sel = ''
+    if wf == 'docs' then do
+      tests_sel = 'Host tutorial & book output validation (rxbvm/rxtvm) + ctest --no-tests=error -R ' || jsonquote(eff_rx)
+    end
+    else if test_regex \== '' then do
+      tests_sel = 'ctest --test-dir ' || resolved_build || ' --no-tests=error -R ' || jsonquote(test_regex) || ' -j ' || qa_common..default_ctest_jobs()
+    end
+    else do
+      tests_sel = "Label '" || def_label || "' (--no-tests=error -j " || qa_common..default_ctest_jobs() || ' when --run-tests is requested)'
+    end
+
+    ok_bool = 'false'
+    if host_state == 'VERIFIED_HIT' | host_state == 'SOURCE_DEFAULT' then ok_bool = 'true'
+
+    off_hdr = ''; nl = '0a'x; summary_v1 = ''
+    if json_mode = 1 then do
+      out_text = '{"ok":' || ok_bool || ',"plan":true,"workflow":' || jsonquote(wf) || ',"preset":' || jsonquote(wf) || ,
+                 ',"offline":' || off_bool || ',"buildDir":' || jsonquote(resolved_build) || ,
+                 ',"sections":{"downloadsAndHostTools":{"state":' || jsonquote(host_state) || host_json_extra || ,
+                 ',"detail":' || jsonquote(host_detail) || '},"cmakeAndNinjaTargets":{"preset":' || jsonquote(wf) || ,
+                 ',"targets":' || t_json || ',' || dry_fields || '},"testsSelected":' || jsonquote(tests_sel) || ,
+                 ',"leftUntouched":' || untouched_json || '}}'
+    end
+    else do
+      if offline = 1 then off_hdr = ', OFFLINE'
+      summary_v1 = '{"workflow":' || jsonquote(wf) || ',"hostState":' || jsonquote(host_state) || ,
+                   ',"buildDir":' || jsonquote(resolved_build) || ',"targets":' || t_json || ',"offline":' || off_bool || '}'
+      out_text = '=== cREXX Developer Fast-Path Plan: ' || wf || ' (preset: ' || wf || off_hdr || ') ===' || nl || ,
+                 '1. Downloads / Host Tools : [' || host_state || '] ' || host_detail || nl || ,
+                 '2. CMake & Ninja Targets  : buildDir=' || resolved_build || ' targets=[' || t_csv || '] -> ' || dry_summary || nl || ,
+                 '3. Tests Selected         : ' || tests_sel || nl || ,
+                 '4. Left Untouched         : ' || untouched_csv || nl || ,
+                 'CREXX_QA_SUMMARY_V1 ' || summary_v1
+    end
+    return 0
+  end
+
+  verified_prefix = ''
+  host_dir = ''
+  r_files = .string[]; r_hdr = .string[]
+  if needs_host = 1 then do
+    host_dir = qa_common..join_path(cache_root, host_var)
+    exp_fmt = 'FORMAT=1'
+    if host_var == 'current-stage1' then exp_fmt = 'FORMAT=4'
+    if rxfs..isfile(qa_common..join_path(host_dir, 'bootstrap.manifest')) <> 1 then do
+      err_msg = 'Verified host tools missing at ' || host_dir || '. Run `crexx-dev fetch-tools` first (refusing surprise source compiler rebuild).'
+      return 1
+    end
+    if verify_bootstrap_prefix(host_dir, repo_root, exp_fmt, smoke_exec, v_fmt, r_files, r_hdr, v_sha, err_msg) <> 0 then return 1
+    verified_prefix = rxfs..abspath(host_dir)
+  end
+
+  docs_vms_json = ''
+  if wf == 'docs' then do
+    if verify_host_docs_snippets(qa_common..join_path(cache_root, 'current'), repo_root, docs_vms_json, err_msg) <> 0 then return 1
+  end
+
+  cmake_bin = strip(getenv('CREXX_CMAKE'))
+  if cmake_bin == '' then cmake_bin = 'cmake'
+  cache_file = qa_common..join_path(resolved_build, 'CMakeCache.txt')
+
+  btype = ''; k = 0; qa_imp = ''
+  cargs = .string[]
+  rargs = .string[]
+  if rxfs..isfile(cache_file) <> 1 then do
+    btype = 'Debug'
+    if wf == 'app-fast' | wf == 'docs' then btype = 'Release'
+    k = 0
+    k = k + 1; cargs[k] = '-S'; k = k + 1; cargs[k] = source_dir
+    k = k + 1; cargs[k] = '-B'; k = k + 1; cargs[k] = resolved_build
+    k = k + 1; cargs[k] = '-G'; k = k + 1; cargs[k] = 'Ninja'
+    k = k + 1; cargs[k] = '-DCMAKE_BUILD_TYPE=' || btype
+    k = k + 1; cargs[k] = '-DBUILD_TESTING=ON'
+    k = k + 1; cargs[k] = '-DCREXX_BUILD_RESEARCH_COMPILERS=OFF'
+    k = k + 1; cargs[k] = '-DENABLE_LLAMA=OFF'
+    if wf \== 'compiler-debug' then do
+      k = k + 1; cargs[k] = '-DENABLE_PARSER_MODE=OFF'
+    end
+    if wf == 'app-fast' then do
+      k = k + 1; cargs[k] = '-DCREXX_EXAMPLE_HOST_TOOLS=ON'
+      k = k + 1; cargs[k] = '-DCREXX_ENABLE_SPACE_CAMPAIGN_TESTS=ON'
+    end
+    if wf == 'lib-dev' then do
+      k = k + 1; cargs[k] = '-DCREXX_LIBRARY_HOST_TOOLS=ON'
+    end
+    if offline = 1 | wf \== 'compiler-debug' then do
+      k = k + 1; cargs[k] = '-DCREXX_ALLOW_NETWORK_DOWNLOADS=OFF'
+    end
+    if verified_prefix \== '' then do
+      k = k + 1; cargs[k] = '-DCREXX_BOOTSTRAP_DIR=' || qa_common..to_slash(verified_prefix)
+      /* A local LLVM installation cannot supply a missing host backend. */
+      if header_lookup(r_hdr, 'JIT') == 'OFF' then do
+        k = k + 1; cargs[k] = '-DCREXX_ENABLE_JIT=OFF'
+      end
+      qa_imp = qa_common..join_path(cache_root, 'qa-import')
+      if (wf == 'app-fast' | wf == 'docs') & rxfs..isdir(qa_imp) = 1 then do
+        k = k + 1; cargs[k] = '-DCREXX_QA_IMPORT=' || qa_common..to_slash(rxfs..abspath(qa_imp))
+      end
+    end
+    if wf == 'compiler-debug' then do
+      k = k + 1; cargs[k] = '-DCREXX_QA_CTEST_JOBS=' || qa_common..default_ctest_jobs()
+    end
+    do i = 1 to extra_cmake[0]
+      k = k + 1; cargs[k] = extra_cmake[i]
+    end
+    if qa_common..run_tool_inherit(cmake_bin, cargs) <> 0 then do
+      err_msg = 'CMake configure failed for ' || wf || ' in ' || resolved_build
+      return 1
+    end
+  end
+
+  bargs = .string[]
+  if eff_targets[0] > 0 then do
+    bargs[1] = '-C'
+    bargs[2] = resolved_build
+    bargs[3] = '-j'
+    bargs[4] = qa_common..default_build_jobs() || ''
+    do i = 1 to eff_targets[0]
+      bargs[4 + i] = eff_targets[i]
+    end
+    if qa_common..run_tool_inherit('ninja', bargs) <> 0 then do
+      err_msg = 'Ninja build failed for ' || wf
+      return 1
+    end
+  end
+
+  test_exec_bool = 'false'
+  eff_regex = test_regex
+  if eff_regex == '' & wf == 'docs' then eff_regex = def_regex
+  targs = .string[]
+  if run_tests = 1 | eff_regex \== '' | always_tests = 1 then do
+    targs[1] = '--test-dir'; targs[2] = resolved_build
+    targs[3] = '--output-on-failure'
+    targs[4] = '--no-tests=error'
+    targs[5] = '-j'; targs[6] = qa_common..default_ctest_jobs() || ''
+    if eff_regex \== '' then do
+      targs[7] = '-R'; targs[8] = eff_regex
+    end
+    else do
+      targs[7] = '-L'; targs[8] = def_label
+    end
+    if qa_common..run_tool_inherit('ctest', targs) <> 0 then do
+      err_msg = 'Command failed: ctest in ' || resolved_build
+      return 1
+    end
+    test_exec_bool = 'true'
+  end
+
+  docs_extra = ''
+  if wf == 'docs' then do
+    docs_extra = ',"vmsTested":' || docs_vms_json || ',"verifiedSnippets":["hello.crexx","public_level_g","library_import","driver_level_g","levelbtut1","syntax_error_guard"]'
+  end
+
+  out_text = '{"ok":true,"workflow":' || jsonquote(wf) || ',"buildDir":' || jsonquote(resolved_build) || ,
+             ',"targets":' || t_json || ',"offline":' || off_bool || ,
+             ',"testExecuted":' || test_exec_bool || docs_extra || '}'
+  return 0
+
+refresh_cmd: procedure = .int
+  arg repo_root = .string, source_dir = .string, cache_root = .string, tools_flag = .int, from_source = .string, ,
+      build_dir_arg = .string, from_bootstrap = .string, from_build = .string, ,
+      offline = .int, plan_only = .int, smoke_exec = .int, expose out_text = .string, expose err_msg = .string
+  out_text = ''
+  err_msg = ''
+  if tools_flag = 1 | (from_source == '' & (from_bootstrap \== '' | from_build \== '')) then do
+    return fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_build, '', '', offline, plan_only, smoke_exec, out_text, err_msg)
+  end
+  if from_source \== '' then do
+    if from_source \== 'app-fast' & from_source \== 'lib-dev' then do
+      err_msg = 'Expected --from-source <app-fast|lib-dev>, got ' || from_source
+      return 1
+    end
+    bld_name = 'cmake-build-app'
+    if from_source == 'lib-dev' then bld_name = 'cmake-build-lib'
+    resolved_build = qa_common..join_path(repo_root, bld_name)
+    if build_dir_arg \== '' then resolved_build = qa_common..norm_path(rxfs..abspath(build_dir_arg))
+
+    if plan_only = 1 then do
+      detail = 'Will reconfigure ' || resolved_build || ' without CREXX_BOOTSTRAP_DIR / CREXX_QA_IMPORT'
+      out_text = '{"ok":true,"plan":true,"action":"refresh-from-source","workflow":' || jsonquote(from_source) || ,
+                 ',"buildDir":' || jsonquote(resolved_build) || ',"detail":' || jsonquote(detail) || '}'
+      return 0
+    end
+
+    cmake_bin = strip(getenv('CREXX_CMAKE'))
+    if cmake_bin == '' then cmake_bin = 'cmake'
+    cargs = .string[]
+    cargs[1] = '-S'; cargs[2] = source_dir
+    cargs[3] = '-B'; cargs[4] = resolved_build
+    cargs[5] = '-G'; cargs[6] = 'Ninja'
+    cargs[7] = '-UCREXX_BOOTSTRAP_DIR'
+    cargs[8] = '-UCREXX_QA_IMPORT'
+    cargs[9] = '-UCREXX_EXAMPLE_HOST_TOOLS'
+    cargs[10] = '-UCREXX_LIBRARY_HOST_TOOLS'
+    if qa_common..run_tool_inherit(cmake_bin, cargs) <> 0 then do
+      err_msg = 'CMake source-mode reconfigure failed for ' || from_source
+      return 1
+    end
+    out_text = '{"ok":true,"action":"refresh-from-source","workflow":' || jsonquote(from_source) || ',"buildDir":' || jsonquote(resolved_build) || '}'
+    return 0
+  end
+  err_msg = 'refresh requires --tools or --from-source <app-fast|lib-dev>'
+  return 1
+
+clean_selected_cmd: procedure = .int
+  arg selection = .string, repo_root = .string, plan_only = .int, expose out_text = .string, expose err_msg = .string
+  out_text = ''
+  err_msg = ''
+  managed = .string[]
+  if selection == 'cache' then managed[1] = 'cmake-build-host-cache'
+  else if selection == 'docs' then managed[1] = 'cmake-build-docs'
+  else if selection == 'app-fast' then managed[1] = 'cmake-build-app'
+  else if selection == 'lib-dev' then managed[1] = 'cmake-build-lib'
+  else if selection == 'compiler-debug' then managed[1] = 'cmake-build-compiler'
+  else if selection == 'all' then do
+    managed[1] = 'cmake-build-host-cache'
+    managed[2] = 'cmake-build-docs'
+    managed[3] = 'cmake-build-app'
+    managed[4] = 'cmake-build-lib'
+    managed[5] = 'cmake-build-compiler'
+  end
+  else do
+    err_msg = 'Unknown clean target ' || jsonquote(selection) || ': expected one of cache, docs, app-fast, lib-dev, compiler-debug, all'
+    return 1
+  end
+
+  resolved_root = rxfs..abspath(repo_root)
+  existing = .string[]
+  i = .int
+  d = ''; rel = ''
+  do i = 1 to managed[0]
+    d = qa_common..join_path(resolved_root, managed[i])
+    rel = qa_common..rel_path(resolved_root, d)
+    if rel \== managed[i] then do
+      err_msg = 'Refusing to clean path outside managed crexx-dev directories: ' || d
+      return 1
+    end
+    if rxfs..pathkind(d) <> 0 then call arrayappend existing, qa_common..to_native_path(d)
+  end
+
+  arr_json = '['
+  do i = 1 to existing[0]
+    if i > 1 then arr_json = arr_json || ','
+    arr_json = arr_json || jsonquote(existing[i])
+  end
+  arr_json = arr_json || ']'
+
+  if plan_only = 1 then do
+    out_text = '{"ok":true,"plan":true,"action":"clean","selection":' || jsonquote(selection) || ',"wouldRemove":' || arr_json || '}'
+    return 0
+  end
+
+  do i = 1 to managed[0]
+    d = qa_common..join_path(resolved_root, managed[i])
+    if rxfs..pathkind(d) <> 0 then do
+      if qa_common..remove_tree_verified(resolved_root, d) <> 0 then do
+        err_msg = 'Failed removing managed directory ' || d
+        return 1
+      end
+    end
+  end
+  out_text = '{"ok":true,"action":"clean","selection":' || jsonquote(selection) || ',"removed":' || arr_json || '}'
+  return 0
+
+print_help: procedure = .void
+  say 'Build cREXX examples, libraries, documentation or compilers (Pure Rexx)'
+  say '  crexx-dev fetch-tools [--from-bootstrap <dir> | --from-build <dir>] [--offline] [--plan]'
+  say '  crexx-dev <docs|app-fast|lib-dev|compiler-debug> [--target <t>...] [--run-tests | --test <regex>] [--offline] [--plan]'
+  say '  crexx-dev refresh [--tools | --from-source <app-fast|lib-dev>] [--offline] [--plan]'
+  say '  crexx-dev clean <cache|docs|app-fast|lib-dev|compiler-debug|all> [--plan]'
+  say '  crexx-dev preflight [build-dir]'
+  say 'See docs/qa-bootstrap.md for prerequisites, examples and what each preset builds.'
+  return
+
+resolve_default_repo_root: procedure = .string
+  env_root = strip(getenv('CREXX_REPO_ROOT'))
+  if env_root \== '' & rxfs..isfile(qa_common..join_path(env_root, 'VERSION')) = 1 then do
+    return rxfs..abspath(env_root)
+  end
+  cwd_dir = rxfs..cwd()
+  if rxfs..isfile(qa_common..join_path(cwd_dir, 'VERSION')) = 1 & rxfs..isfile(qa_common..join_path(cwd_dir, 'CMakeLists.txt')) = 1 then do
+    return rxfs..abspath(cwd_dir)
+  end
+  return rxfs..abspath(cwd_dir)
+
+main: procedure = .int
+  arg argv = .string[]
+
+  plan_flag = 0
+  offline_flag = 0
+  json_flag = 0
+  help_flag = 0
+  tools_flag = 0
+  run_tests_flag = 0
+  no_smoke_flag = 0
+  from_bootstrap = ''
+  from_build = ''
+  from_source = ''
+  commit_sha = ''
+  requested_parser = ''
+  test_regex = ''
+  build_dir = ''
+  cache_dir = ''
+  root_opt = ''
+  source_dir_opt = ''
+  has_target_flag = 0
+  targets = .string[]
+  extra_cmake = .string[]
+  positionals = .string[]
+
+  n = argv[0]
+  i = 1
+  collecting_targets = 0
+  a = ''
+  do while i <= n
+    a = argv[i]
+    if a == '--plan' then do; plan_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--offline' then do; offline_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--json' then do; json_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '-h' | a == '--help' then do; help_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--tools' then do; tools_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--run-tests' then do; run_tests_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--no-smoke-exec' then do; no_smoke_flag = 1; collecting_targets = 0; i = i + 1; iterate; end
+
+    if a == '--from-bootstrap' & i < n then do; from_bootstrap = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 17) == '--from-bootstrap=' then do; from_bootstrap = substr(a, 18); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--from-build' & i < n then do; from_build = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 13) == '--from-build=' then do; from_build = substr(a, 14); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--from-source' & i < n then do; from_source = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 14) == '--from-source=' then do; from_source = substr(a, 15); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--commit' & i < n then do; commit_sha = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 9) == '--commit=' then do; commit_sha = substr(a, 10); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--parser' & i < n then do; requested_parser = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if a == '--test' & i < n then do; test_regex = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 7) == '--test=' then do; test_regex = substr(a, 8); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--build-dir' & i < n then do; build_dir = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 12) == '--build-dir=' then do; build_dir = substr(a, 13); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--cache-dir' & i < n then do; cache_dir = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 12) == '--cache-dir=' then do; cache_dir = substr(a, 13); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--root' & i < n then do; root_opt = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 7) == '--root=' then do; root_opt = substr(a, 8); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--source-dir' & i < n then do; source_dir_opt = argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+    if left(a, 13) == '--source-dir=' then do; source_dir_opt = substr(a, 14); collecting_targets = 0; i = i + 1; iterate; end
+    if a == '--cmake-arg' & i < n then do; call arrayappend extra_cmake, argv[i + 1]; collecting_targets = 0; i = i + 2; iterate; end
+
+    if a == '--target' & i < n then do
+      has_target_flag = 1
+      call arrayappend targets, argv[i + 1]
+      collecting_targets = 1
+      i = i + 2
+      iterate
+    end
+    if left(a, 9) == '--target=' then do
+      has_target_flag = 1
+      call arrayappend targets, substr(a, 10)
+      collecting_targets = 1
+      i = i + 1
+      iterate
+    end
+
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'crexx-dev failed: Unknown option: ' || a
+      return 1
+    end
+
+    if collecting_targets = 1 then do
+      call arrayappend targets, a
+    end
+    else do
+      call arrayappend positionals, a
+    end
+    i = i + 1
+  end
+
+  if help_flag = 1 | positionals[0] = 0 then do
+    call print_help
+    return 0
+  end
+
+  repo_root = resolve_default_repo_root()
+  if root_opt \== '' then repo_root = rxfs..abspath(root_opt)
+  source_dir = repo_root
+  if source_dir_opt \== '' then source_dir = rxfs..abspath(source_dir_opt)
+  cache_root = qa_common..join_path(repo_root, 'cmake-build-host-cache')
+  if cache_dir \== '' then cache_root = qa_common..norm_path(rxfs..abspath(cache_dir))
+
+  smoke_exec = 1
+  if no_smoke_flag = 1 then smoke_exec = 0
+
+  cmd = positionals[1]
+  out_text = ''
+  err_msg = ''
+  rc = 0
+  pf_bld = ''
+
+  if cmd == 'fetch-tools' then do
+    rc = fetch_tools_cmd(repo_root, cache_root, from_bootstrap, from_build, commit_sha, requested_parser, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
+  end
+  else if cmd == 'docs' | cmd == 'app-fast' | cmd == 'lib-dev' | cmd == 'compiler-debug' then do
+    if positionals[0] > 1 & has_target_flag = 0 then do
+      call qa_common..write_stderr 'crexx-dev failed: Use --target to select build targets'
+      return 1
+    end
+    do i = 2 to positionals[0]
+      call arrayappend targets, positionals[i]
+    end
+    rc = execute_workflow_cmd(cmd, repo_root, source_dir, cache_root, build_dir, has_target_flag, targets, test_regex, run_tests_flag, offline_flag, plan_flag, smoke_exec, extra_cmake, json_flag, out_text, err_msg)
+  end
+  else if cmd == 'refresh' then do
+    rc = refresh_cmd(repo_root, source_dir, cache_root, tools_flag, from_source, build_dir, from_bootstrap, from_build, offline_flag, plan_flag, smoke_exec, out_text, err_msg)
+  end
+  else if cmd == 'clean' then do
+    if positionals[0] < 2 then do
+      call qa_common..write_stderr 'crexx-dev failed: clean requires a selection: cache, docs, app-fast, lib-dev, compiler-debug, or all'
+      return 1
+    end
+    rc = clean_selected_cmd(positionals[2], repo_root, plan_flag, out_text, err_msg)
+  end
+  else if cmd == 'preflight' then do
+    pf_bld = build_dir
+    if pf_bld == '' & positionals[0] >= 2 then pf_bld = positionals[2]
+    if pf_bld == '' then pf_bld = qa_common..join_path(repo_root, 'cmake-build-debug')
+    pf_args = .string[]
+    pf_args[1] = '-C'; pf_args[2] = pf_bld; pf_args[3] = '-n'; pf_args[4] = 'stage-product'
+    rc = qa_common..run_tool_inherit('ninja', pf_args)
+    if rc <> 0 then err_msg = 'Ninja preflight failed in ' || pf_bld
+    if rc = 0 & json_flag = 1 then out_text = '{"ok":true,"action":"preflight"}'
+  end
+  else do
+    call qa_common..write_stderr 'crexx-dev failed: Unknown subcommand: ' || cmd
+    return 1
+  end
+
+  if rc <> 0 then do
+    call qa_common..write_stderr 'crexx-dev failed: ' || err_msg
+    return 1
+  end
+  if out_text \== '' then say out_text
+  return 0

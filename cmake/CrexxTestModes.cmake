@@ -1,6 +1,15 @@
 include(CMakeParseArguments)
 include(${CMAKE_SOURCE_DIR}/cmake/CrexxLinkedRuntime.cmake)
 
+# The example preset runs the host tools. Keep its test commands and
+# preparation dependencies on the same pair, scoped to that directory.
+if(NOT DEFINED CREXX_TEST_VM_TARGET)
+    set(CREXX_TEST_VM_TARGET rxvm)
+endif()
+if(NOT DEFINED CREXX_TEST_LINKER_TARGET)
+    set(CREXX_TEST_LINKER_TARGET rxlink)
+endif()
+
 function(_crexx_register_linked_opt_artifact TARGET_NAME)
     if(NOT TARGET linked_opt_runtime_artifacts)
         add_custom_target(linked_opt_runtime_artifacts)
@@ -37,7 +46,7 @@ function(_crexx_register_runtime_test)
                 NAME "${CREXX_NAME}"
                 WORKING_DIRECTORY "${CREXX_WORKING_DIRECTORY}"
                 RUNNER "${_crexx_runner_cmd}"
-                RXLINK "$<TARGET_FILE:rxlink>"
+                RXLINK "$<TARGET_FILE:${CREXX_TEST_LINKER_TARGET}>"
                 PROGRAM "${CREXX_PROGRAM}"
                 EXPECTED_EXIT_CODE "${CREXX_EXPECTED_EXIT_CODE}"
                 EXPECTED_FAILURE_DESCRIPTION "${CREXX_EXPECTED_FAILURE_DESCRIPTION}"
@@ -101,7 +110,7 @@ function(_crexx_register_runtime_test)
 endfunction()
 
 function(crexx_add_rexx_opt_matrix)
-    set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES LIMIT_LINK_CONCURRENCY)
+    set(options PASS_TEST_NAME_ARGUMENT LINKED_ALL_MODES LIMIT_LINK_CONCURRENCY HOST_LINKER)
     set(oneValueArgs NAME SOURCE WORKING_DIRECTORY TARGET_GROUP RUNNER COMPILER_TARGET ASSEMBLER_TARGET
             EXPECTED_EXIT_CODE EXPECTED_FAILURE_DESCRIPTION)
     set(multiValueArgs DEPENDS IMPORT_PATHS RXC_ENV RXC_FLAGS RXAS_FLAGS RUNTIME_ARGS TEST_LABELS
@@ -110,6 +119,9 @@ function(crexx_add_rexx_opt_matrix)
 
     if(NOT CREXX_NAME OR NOT CREXX_SOURCE)
         message(FATAL_ERROR "crexx_add_rexx_opt_matrix requires NAME and SOURCE")
+    endif()
+    if(CREXX_HOST_LINKER)
+        set(CREXX_TEST_LINKER_TARGET crexx-host-rxlink)
     endif()
 
     if(NOT CREXX_WORKING_DIRECTORY)
@@ -141,6 +153,10 @@ function(crexx_add_rexx_opt_matrix)
     if(CREXX_COMPILER_TARGET STREQUAL "rxc")
         list(APPEND _crexx_compile_depends compiler_exit_bin
                 "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+        if(NOT "-x" IN_LIST CREXX_RXC_FLAGS AND TARGET library)
+            list(APPEND _crexx_compile_depends library
+                    "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+        endif()
     endif()
 
     foreach(_crexx_mode IN ITEMS noopt opt)
@@ -197,12 +213,12 @@ function(crexx_add_rexx_opt_matrix)
         endif()
         set(_crexx_prep_targets ${_crexx_artifact_target})
         if(CREXX_RUNNER STREQUAL "rxvm")
-            list(APPEND _crexx_prep_targets rxvm)
+            list(APPEND _crexx_prep_targets ${CREXX_TEST_VM_TARGET})
         elseif(NOT "${CREXX_RUNNER}" MATCHES "^\\$<" AND TARGET ${CREXX_RUNNER})
             list(APPEND _crexx_prep_targets ${CREXX_RUNNER})
         endif()
-        if(CREXX_LINKED_ALL_MODES OR _crexx_mode STREQUAL "opt")
-            list(APPEND _crexx_prep_targets rxlink)
+        if(NOT CREXX_HOST_LINKER AND (CREXX_LINKED_ALL_MODES OR _crexx_mode STREQUAL "opt"))
+            list(APPEND _crexx_prep_targets ${CREXX_TEST_LINKER_TARGET})
         endif()
         # A named test-family target is an executable fixture boundary, not
         # merely a bytecode-generation shortcut. Make it sufficient for the
@@ -285,12 +301,12 @@ function(crexx_add_rxas_opt_matrix)
         endif()
         set(_crexx_prep_targets ${_crexx_artifact_target})
         if(CREXX_RUNNER STREQUAL "rxvm")
-            list(APPEND _crexx_prep_targets rxvm)
+            list(APPEND _crexx_prep_targets ${CREXX_TEST_VM_TARGET})
         elseif(NOT "${CREXX_RUNNER}" MATCHES "^\\$<" AND TARGET ${CREXX_RUNNER})
             list(APPEND _crexx_prep_targets ${CREXX_RUNNER})
         endif()
         if(_crexx_mode STREQUAL "opt")
-            list(APPEND _crexx_prep_targets rxlink)
+            list(APPEND _crexx_prep_targets ${CREXX_TEST_LINKER_TARGET})
         endif()
         if(CREXX_TARGET_GROUP)
             add_dependencies(${CREXX_TARGET_GROUP} ${_crexx_prep_targets})

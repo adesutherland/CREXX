@@ -1,0 +1,117 @@
+/*
+ * Pure Level B Rexx implementation of tracked repository source hygiene checks
+ * (`scripts/check-source-hygiene.cjs`).
+ */
+options levelb
+namespace check_source_hygiene expose find_hygiene_violations run_repo_hygiene_check
+import rxfnsb
+import rxfs
+import qa_common
+
+is_fixture_log_path: procedure = .int
+  arg rel_name = .string
+  has_tests = 0
+  has_fg = 0
+  cur = 1
+  nlen = length(rel_name)
+  sl = 0
+  seg = ''
+  do while cur <= nlen
+    sl = pos('/', rel_name, cur)
+    if sl = 0 then do
+      seg = substr(rel_name, cur)
+      cur = nlen + 1
+    end
+    else do
+      seg = substr(rel_name, cur, sl - cur)
+      cur = sl + 1
+    end
+    if seg == 'tests' then has_tests = 1
+    else if seg == 'fixtures' | seg == 'golden' then has_fg = 1
+  end
+  if has_tests = 1 & has_fg = 1 then return 1
+  return 0
+
+is_hygiene_violation: procedure = .int
+  arg rel_name = .string
+  if left(rel_name, 8) == 'docs/qa/' then return 1
+  if left(rel_name, 21) == 'performance/evidence/' then return 1
+  if left(rel_name, 21) == 'concurrency/evidence/' then return 1
+  if left(rel_name, 4) == 'bin/' then return 1
+  if left(rel_name, 6) == 'demos/' then return 1
+  if left(rel_name, 12) == 'experiments/' then return 1
+  if left(rel_name, 10) == 'Utilities/' then return 1
+  if left(rel_name, 21) == 'tools/docker_scripts/' then return 1
+  if length(rel_name) >= 4 & right(rel_name, 4) == '.log' then do
+    if left(rel_name, 12) \== 'third_party/' & is_fixture_log_path(rel_name) = 0 then return 1
+  end
+  return 0
+
+find_hygiene_violations: procedure = .void
+  arg expose names = .string[], expose out_bad = .string[]
+  call arraydrop out_bad
+  i = .int
+  nm = ''
+  do i = 1 to names[0]
+    nm = names[i]
+    if is_hygiene_violation(nm) = 1 then call arrayappend out_bad, nm
+  end
+  call qa_common..sort_strings out_bad
+  return
+
+run_repo_hygiene_check: procedure = .int
+  arg repo_root_in = .string, expose err_msg = .string
+  err_msg = ''
+  repo_root = strip(repo_root_in)
+  if repo_root == '' then repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_abs = qa_common..norm_path(rxfs..abspath(repo_root))
+
+  gargs = .string[]
+  gargs[1] = '-C'
+  gargs[2] = repo_abs
+  gargs[3] = 'ls-files'
+  gargs[4] = '-z'
+  gout = ''
+  gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git ls-files failed in ' || repo_abs || ': ' || strip(gerr)
+    return 1
+  end
+
+  raw_paths = .string[]
+  call qa_common..split_nul gout, raw_paths
+  live_paths = .string[]
+  i = .int
+  p = ''
+  do i = 1 to raw_paths[0]
+    p = raw_paths[i]
+    if p \== '' & rxfs..pathkind(qa_common..join_path(repo_abs, p)) <> 0 then do
+      call arrayappend live_paths, p
+    end
+  end
+
+  bad = .string[]
+  call find_hygiene_violations live_paths, bad
+  if bad[0] > 0 then do
+    nl = '0a'x
+    msg = 'Tracked disposable output or retired source owners'
+    do i = 1 to bad[0]
+      msg = msg || nl || bad[i]
+    end
+    err_msg = msg
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_arg = ''
+  if argv[0] >= 1 then repo_arg = argv[1]
+  err = ''
+  if run_repo_hygiene_check(repo_arg, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  say 'Tracked source hygiene passed'
+  return 0

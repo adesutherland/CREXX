@@ -64,11 +64,15 @@ closure without executing actions or creating outputs:
   tools\rxbuild\graph\composed\main.graph.build
 ```
 
-Dry-run performs graph-level checks for syntax, variables, rules, dependencies,
-inputs, and target selection. Stale actions are reported as `would build`;
-`RUN` actions are reported as `would run`. Up-to-date targets remain `up to
-date`. Some action-specific execution checks are deferred until the action
-would actually run.
+A preview checks syntax, variables, rules, dependencies, inputs and target
+selection. It leaves directories, outputs and saved state untouched. A
+stale target reports `would build`. A `RUN` action reports `would run`.
+The preview includes consumers that may need work because a prerequisite
+will run. An input can be absent when a planned prerequisite will produce
+it. A missing source with no such producer is still an error. During
+execution the reader can compare the new output with the previous one
+and skip a consumer when the bytes are identical. Some checks require
+the action to run.
 
 Use `--clean` to remove generated outputs, incremental state files, and
 interrupted-action markers for the selected target and its dependency closure.
@@ -101,11 +105,12 @@ include outputs, source scopes, inputs, physical and logical dependencies,
 working directories, arguments, standard input, and runtime arguments.
 
 Use `--explain` (or `-why`) to report the freshness decision for every target
-visited by the selected build. Reasons include a missing output, a newer input
-or dependency, a dependency rebuilt during the same invocation, and `up to
-date`.
+visited by the selected build. Look for a missing output, an interrupted
+action, changed content or settings, or `up to date`.
 
-The graph can also be queried without running actions. `--list-targets` prints
+For a query, put the plan before the requested target, for example
+`rxbuild tools/rxbuild/graph/composed/main.graph.build --show-dependencies main_program`.
+The graph can be queried without running actions. `--list-targets` prints
 resolved outputs with their logical names and source graphs;
 `--show-dependencies <target>` prints transitive prerequisites; and
 `--reverse-dependencies <target>` prints the transitive consumers. The
@@ -115,10 +120,18 @@ qualified or unqualified target selection.
 The display contains only the selected target and its reachable dependency
 closure; a valid but unreferenced group is not shown.
 
-The reader also records a SHA-256 sidecar state file next to each successful
-non-`RUN` primary output. The state covers input, dependency, output, action,
-and execution attributes, so content or configuration changes trigger a
-rebuild even when timestamps remain unchanged.
+After a successful build the reader saves a SHA-256 fingerprint beside
+the primary output in `<output>.rxbuild-state`. This applies to all
+actions except `RUN`. The fingerprint covers the declared inputs,
+dependency outputs, primary and additional outputs, action settings and
+tools used by the action. Replacing a tool in place or editing a file
+and restoring its timestamp can trigger a rebuild. Touching a file
+without changing its contents leaves an otherwise current target alone.
+
+For a `COMMAND`, the reader resolves the executable using the action's
+`WORK_DIR` and effective `PATH`. On Unix it skips non-executable files.
+Declare any other files the command reads as inputs or dependencies.
+The reader cannot discover files that a separate program opens internally.
 
 Tool lookup normally uses the runtime load path. For reproducible builds, pass
 `--toolchain-dir <directory>` to select the directory containing `crexx`,
@@ -308,7 +321,7 @@ defines that name; ambiguous names are diagnosed. The command line accepts
 either a logical name or a physical output path:
 
 ```powershell
-.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\example.graph.build reader
+.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\example.graph.build .crexx-build/graph/reader.rxbin
 ```
 
 `DEPENDS_ON` and `DEPENDS_ON_BUILD` may both occur in one declaration. They
@@ -394,8 +407,10 @@ BUILD "run-demo"
 END BUILD;
 ```
 
-`CREATE EXE` stages the source before invoking `crexx --native`, so the
-original source directory is not modified. `RUN` is a logical target: its
+`CREATE EXE` stages the source before invoking `crexx --native`, leaving
+the source directory untouched. The reader preserves execute permission
+when it installs the result. A Unix executable that has lost that
+permission needs a rebuild. `RUN` is a logical target. Its
 input must be an existing RXBIN, and it executes whenever selected. `RUN`
 also accepts optional `WORK_DIR`, two-value `ARGUMENT`, repeatable
 `RUNTIME_ARGUMENT`, and `STDIN`
@@ -423,9 +438,9 @@ changing the program's text.
 ## Current behavior
 
 - Dependencies are visited before their dependent target.
-- A target is rebuilt when its output is missing, an input is newer, or a
-  dependency was rebuilt during the same invocation.
-- Existing targets are reported as `up to date`.
+- A build target needs work when an output or saved state is missing,
+  a previous action was interrupted, the fingerprint changes or the
+  user explicitly requests a rebuild. A current target reports `up to date`.
 - `--dry-run` performs graph-level validation and traverses the selected
   dependency closure without executing actions or writing outputs; some
   action-specific execution checks are deferred.
@@ -465,7 +480,7 @@ changing the program's text.
   into the packaged graph reader.
 - `BUILD_NAME` is an optional logical alias for a physical output target.
   `DEPENDS_ON_BUILD` and `DEFAULT_BUILD` use those aliases; physical output
-  paths remain the artifact and timestamp identities.
+  paths identify the artifacts and their saved state.
 
 ## Preferred entry point: compact `steps` plans
 
@@ -525,20 +540,16 @@ form currently has no shell expansion or implicit command templates.  An
 unknown `#!rxbuild` marker is rejected rather than being interpreted as an old
 graph.
 
-The repository contains a complete example at
-[`experiments/fortranIV/fortranIV_matrix.steps.graph.build`](../../../experiments/fortranIV/fortranIV_matrix.steps.graph.build).  Run it from the project root with:
+On Windows, run [the Steps example](steps.example.graph.build) from
+the repository root after building the Release tools.
 
 ```powershell
-& .\cmake-build-release\bin\rxbuild.exe experiments\fortranIV\fortranIV_matrix.steps.graph.build
+& .\cmake-build-release\bin\rxbuild.exe tools\rxbuild\graph\steps.example.graph.build
 ```
 
-A small RXBUILD-only example, without Fortran, is available at
-[`steps.example.graph.build`](steps.example.graph.build).  It compiles the
-existing `tools/rxbuild/build_demo.crexx`, passes both a resolved current-input
-reference and a literal argument, and uses the default `run.stamp` output.
-
-It builds the Level-L grammar, Fortran frontend, cREXX/S backend, RXAS and
-RXBIN, then runs the matrix example and writes `.steps-build/run.stamp`.
+The plan compiles `tools/rxbuild/build_demo.crexx` and runs the resulting
+image with `rxvm.exe`. A successful run creates
+`.crexx-build/rxbuild-steps-example/run.stamp`.
 
 ## Not supported yet
 
@@ -555,21 +566,19 @@ application RXBINs when the default target is selected. Individual
 Build the separate command with the repository's configured toolchain:
 
 ```powershell
-cmake --build cmake-build-release --target rxbuild --parallel 10
+cmake --build cmake-build-release --target rxbuild rxbuild_legacy crexx rxvm --parallel 10
 ```
 
-Run the focused graph test and the unchanged legacy `rxbuild` tests:
+Run the graph and compatibility checks after preparing the tools.
 
 ```powershell
-ctest --test-dir cmake-build-release --parallel 1 --output-on-failure -R "^(rxbuild_graph|rxbuild_)"
+ctest --test-dir cmake-build-release --parallel 1 --output-on-failure --no-tests=error -R "^rxbuild_"
 ```
 
-The focused test is implemented by
-[`tests/check-graph-build.py`](tests/check-graph-build.py). It is only a CTest
-harness: it creates temporary graph files, invokes canonical `rxbuild`, checks
-diagnostics and incremental behavior, and removes its temporary outputs. The
-graph implementation itself remains `graph.levell` plus
-`graph_reader.crexx`.
+The current [CTest registration](../CMakeLists.txt) uses Node.js for
+the [graph harness](tests/check-graph-build.cjs) during the Rexx migration.
+Running the built `rxbuild` command itself needs no Node.js. A plan can
+still require external tools for the actions it declares.
 
 After a normal build, the root invocation prints a summary such as:
 
@@ -580,9 +589,13 @@ RXBUILD SUMMARY
   up-to-date=4
 ```
 
-The summary is emitted only by the root invocation. Parallel child tasks and
-read-only graph queries do not print duplicate summaries. With `DRY_RUN` or
-`--dry-run`, the final count is reported as `would build`.
+Only the root invocation prints a summary. With `DRY_RUN` or `--dry-run`,
+use `--explain` to inspect each decision. The preview counts each action
+once, even when several groups share it. Group names add no work.
+For example, a plan that builds a program and runs it reports
+`would build=1` and `would run=1` on a fresh checkout. Once the program
+is current, the same preview reports `would build=0` and `would run=1`.
+Both previews report `built=0`.
 
 ## Future planned work
 

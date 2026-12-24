@@ -1,21 +1,23 @@
-# Using rxbuild with this example
+# Running the sequential examples with rxbuild-legacy
+
+For new plans, see the [graph build guide](graph/README.md).
 
 Build the command from the repository root:
 
 ~~~powershell
-cmake --build cmake-build-release --target rxbuild --parallel 1
+cmake --build cmake-build-release --target rxbuild_legacy --parallel 1
 ~~~
 
 Run the basic variable example:
 
 ~~~powershell
-.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\example.build
+.\cmake-build-release\bin\rxbuild-legacy.exe tools\rxbuild\example.build
 ~~~
 
 Run the minimal literal-only example:
 
 ~~~powershell
-.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\simple.build
+.\cmake-build-release\bin\rxbuild-legacy.exe tools\rxbuild\simple.build
 ~~~
 
 This plan has no variables and no DO OVER loop. It compiles one grammar,
@@ -25,7 +27,7 @@ the resulting build_demo.rxbin program.
 Run the recursive file-selection example:
 
 ~~~powershell
-.\cmake-build-release\bin\rxbuild.exe tools\rxbuild\selection.build
+.\cmake-build-release\bin\rxbuild-legacy.exe tools\rxbuild\selection.build
 ~~~
 
 The selection plan uses:

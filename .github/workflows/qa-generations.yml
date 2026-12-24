@@ -1,33 +1,23 @@
-name: Level B generation packages
+name: Level B generation from source
 
 on:
   workflow_call:
     inputs:
       profile:
-        description: Package profile selected by the caller
+        description: Host profile selected by the caller
         type: string
         required: true
       runner:
         description: Hosted runner for this profile
         type: string
         required: true
-      fresh:
-        description: Build both successive generations from a fresh G0 without imports
-        type: boolean
-        default: false
       bootstrap:
         description: Qualify only the production native stage-0 pair from source
-        type: boolean
-        default: false
-      require-hits:
-        description: Require replay of every supported generation package
         type: boolean
         default: false
 
 permissions:
   contents: read
-  attestations: read
-  packages: read
 
 jobs:
   generations:
@@ -35,44 +25,18 @@ jobs:
     runs-on: ${{ inputs.runner }}
     env:
       CREXX_QA_PROFILE: ${{ inputs.profile }}
-      CREXX_QA_SEED_MODE: ${{ inputs.fresh && 'candidate' || 'approved' }}
       CREXX_QA_GENERATION_OPT_LEVEL: '1'
       CREXX_QA_DSL_REVISION: disabled
-      KINDS: ${{ inputs.bootstrap && 'bootstrap-tools' || inputs.profile == 'windows-msvc' && 'compiler-g0 toolchain-g1' || 'compiler-g0 toolchain-g1 toolchain-g2' }}
-      FRESH: ${{ inputs.fresh }}
       BOOTSTRAP: ${{ inputs.bootstrap }}
-      REQUIRE_HITS: ${{ inputs.require-hits }}
     steps:
       - uses: actions/checkout@v5
         with:
           submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - name: Resolve native Node for the MinGW shell
-        if: inputs.profile == 'windows-mingw'
-        shell: bash
-        run: node -p "'NODE_EXE=' + process.execPath" >> "$GITHUB_ENV"
       - name: Check package transitions and evidence markers
         if: inputs.profile == 'linux-x86_64'
-        run: node --test scripts/tests/test_qa_generations.cjs scripts/tests/test_qa_seed.cjs
-      - name: Restore independently authenticated research inputs
-        if: ${{ !inputs.fresh && !inputs.bootstrap }}
-        id: restore
-        uses: ./.github/actions/qa-package
-        with:
-          kind: ${{ env.KINDS }}
-          profile: ${{ inputs.profile }}
-          parser: disabled
-          destination: ${{ runner.temp }}/prior
-          token: ${{ github.token }}
-      - name: Require a complete reuse set when requested
-        if: inputs.require-hits
         shell: bash
-        env:
-          STATUS: ${{ steps.restore.outputs.status }}
-        run: test "$FRESH" = false && test "$STATUS" = hit
+        run: bash scripts/crexx-qa.sh scripts/tests/test_qa_wave2b_rexx.crexx
       - name: Select MSVC C11 toolchain
         if: inputs.profile == 'windows-msvc'
         uses: ilammy/msvc-dev-cmd@v1
@@ -92,23 +56,8 @@ jobs:
       - name: Build or verify each generation and its consumer
         if: inputs.profile != 'windows-mingw'
         shell: bash
-        env:
-          HITS: ${{ steps.restore.outputs.hits }}
-          DIGESTS: ${{ steps.restore.outputs.digests }}
         run: bash scripts/qa-generations.sh
       - name: Build or verify generations under MinGW
         if: inputs.profile == 'windows-mingw'
         shell: msys2 {0}
-        env:
-          HITS: ${{ steps.restore.outputs.hits }}
-          DIGESTS: ${{ steps.restore.outputs.digests }}
         run: bash scripts/qa-generations.sh
-      - name: Hand off verified inputs to the trusted caller
-        if: github.event_name == 'workflow_dispatch' && !inputs.require-hits
-        uses: actions/upload-artifact@v4
-        with:
-          name: qa-generations-${{ inputs.profile }}
-          path: ${{ runner.temp }}/gen-packages/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1

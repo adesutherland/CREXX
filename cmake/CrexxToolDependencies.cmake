@@ -31,35 +31,6 @@ set(_crexx_build_tools rxc rxc-boot rxc-b rxc-c rxas rxas-boot rxlink rxdas rxcp
     rxvme rxbvme rxforge crexx-contract rxlang rxpp)
 set(_crexx_stamp_dir "${CMAKE_BINARY_DIR}/tool-inputs/$<CONFIG>")
 
-# Import the two reviewed executors as a separate host layer. Validate
-# the original installed header against the target ABI and current ISA.
-# The public compiler, native tests and installed tools stay on this build.
-function(crexx_import_qa_bootstrap_tools)
-    if(NOT CREXX_QA_IMPORT OR NOT EXISTS "${CREXX_QA_IMPORT}/bootstrap-tools")
-        return()
-    endif()
-    set(_prefix "${CREXX_QA_IMPORT}/bootstrap-tools")
-    # These two executors do not load the JIT. A dedicated qualification
-    # uses a parser-free, JIT-off build while ordinary donors use JIT.
-    file(STRINGS "${_prefix}/bootstrap.manifest" _jit REGEX "^JIT=(ON|OFF)$")
-    if(NOT _jit MATCHES "^JIT=(ON|OFF)$")
-        message(FATAL_ERROR "Expected the bootstrap tools' original JIT profile")
-    endif()
-    _crexx_bootstrap_inventory("${CMAKE_MATCH_1}")
-    set(_files "bin/rxc-boot${CMAKE_EXECUTABLE_SUFFIX}" "bin/rxas-boot${CMAKE_EXECUTABLE_SUFFIX}")
-    crexx_bootstrap_manifest("${_prefix}" validate "${_bootstrap_header}" "${_files}")
-    foreach(_tool IN ITEMS rxc-boot rxas-boot)
-        set(_path "${_prefix}/bin/${_tool}${CMAKE_EXECUTABLE_SUFFIX}")
-        if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
-            if(NOT IS_EXECUTABLE "${_path}")
-                message(FATAL_ERROR "Cannot execute reviewed bootstrap tool ${_path}")
-            endif()
-        endif()
-        add_executable(crexx-qa-${_tool} IMPORTED GLOBAL)
-        set_target_properties(crexx-qa-${_tool} PROPERTIES IMPORTED_LOCATION "${_path}")
-    endforeach()
-endfunction()
-
 # Choose the executor and its invalidation edge together. The Level B and L
 # bootstrap scopes precede the product assembler and linker. Installed hosts
 # replace only build-time producers, never a target in the delivered product.
@@ -85,19 +56,50 @@ function(crexx_resolve_producer result tool)
     endif()
     # Only the unlinked seed VM consumes a host filesystem plugin.
     # Product provider inputs and static registration belong to the target.
-    if(CREXX_BOOTSTRAP_PRODUCERS AND TARGET "crexx-qa-${tool}")
-        set(tool "crexx-qa-${tool}")
-    elseif(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
+    if(TARGET "crexx-host-${tool}" AND (NOT tool STREQUAL "fs" OR CREXX_BOOTSTRAP_PRODUCERS))
         set(tool "crexx-host-${tool}")
     endif()
     set(${result} "${tool}" PARENT_SCOPE)
 endfunction()
 
-if(CREXX_QA_IMPORT AND CMAKE_BUILD_TYPE STREQUAL "Release")
-    find_program(CREXX_NODE NAMES node REQUIRED)
-    set(_crexx_forge_wrapper "${CREXX_NODE}" "${CMAKE_SOURCE_DIR}/scripts/qa-forge.cjs"
-        "${CMAKE_BINARY_DIR}" "${CREXX_QA_IMPORT}")
-endif()
+# Compile the single-file ISO C99 Stage-0 launcher (`tools/bootstrap/crexx_dev_boot.c`)
+# for CTest helpers on hosts with no installed cREXX toolchain.
+function(crexx_ensure_qa_bootstrap_launcher out_var)
+    cmake_path(SET _boot_repo NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
+    set(_boot_src "${_boot_repo}/tools/bootstrap/crexx_dev_boot.c")
+    set(_boot_dir "${CMAKE_BINARY_DIR}/CMakeFiles/crexx-qa-boot")
+    set(_exe_ext "${CMAKE_EXECUTABLE_SUFFIX}")
+    if(WIN32 AND "${_exe_ext}" STREQUAL "")
+        set(_exe_ext ".exe")
+    endif()
+    set(_boot_exe "${_boot_dir}/crexx-qa${_exe_ext}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_boot_src}")
+    if(NOT EXISTS "${_boot_exe}" OR "${_boot_src}" IS_NEWER_THAN "${_boot_exe}")
+        file(MAKE_DIRECTORY "${_boot_dir}")
+        set(_cc "${CMAKE_C_COMPILER}")
+        if(NOT _cc)
+            find_program(_cc NAMES cc clang gcc cl REQUIRED)
+        endif()
+        if(MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC" OR _cc MATCHES "(^|[/\\\\])(cl|clang-cl)([.]exe)?$")
+            execute_process(
+                COMMAND "${_cc}" /nologo /O2 "${_boot_src}"
+                        "/Fe:${_boot_exe}" "/Fo:${_boot_dir}/crexx_dev_boot.obj"
+                RESULT_VARIABLE _boot_rc
+                OUTPUT_VARIABLE _boot_out
+                ERROR_VARIABLE _boot_err)
+        else()
+            execute_process(
+                COMMAND "${_cc}" -std=c99 -O2 "${_boot_src}" -o "${_boot_exe}"
+                RESULT_VARIABLE _boot_rc
+                OUTPUT_VARIABLE _boot_out
+                ERROR_VARIABLE _boot_err)
+        endif()
+        if(NOT _boot_rc EQUAL 0 OR NOT EXISTS "${_boot_exe}")
+            message(FATAL_ERROR "Failed compiling C99 Stage-0 QA bootstrap launcher (${_cc}): ${_boot_out}\n${_boot_err}")
+        endif()
+    endif()
+    set(${out_var} "${_boot_exe}" PARENT_SCOPE)
+endfunction()
 
 function(crexx_add_tool_command)
     set(_args)
@@ -106,10 +108,6 @@ function(crexx_add_tool_command)
     math(EXPR _last "${ARGC} - 1")
     foreach(_i RANGE 0 ${_last})
         set(_arg "${ARGV${_i}}")
-        if(_command AND _arg STREQUAL "$<TARGET_FILE:rxforge>" AND _crexx_forge_wrapper
-                AND ("--emit-obj" IN_LIST ARGV OR "--emit-lib" IN_LIST ARGV))
-            list(APPEND _args ${_crexx_forge_wrapper})
-        endif()
         if(_command OR _deps)
             if(_arg IN_LIST _crexx_build_tools OR _arg IN_LIST CREXX_BOOTSTRAP_TOOLS OR _arg STREQUAL "rxvm_jit_orc" OR _arg STREQUAL "fs")
                 crexx_resolve_producer(_arg "${_arg}")
@@ -137,6 +135,12 @@ function(crexx_add_tool_command)
         string(REPLACE ";" "\\;" _escaped "${_arg}")
         list(APPEND _args "${_escaped}")
     endforeach()
+    if(COMMAND crexx_portable_rule AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CREXX_QA_FIXTURE_TREE)
+        crexx_portable_rule(_copied ${_args})
+        if(_copied)
+            return()
+        endif()
+    endif()
     add_custom_command(${_args})
 endfunction()
 

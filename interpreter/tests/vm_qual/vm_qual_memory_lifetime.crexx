@@ -1,0 +1,42 @@
+options levelb
+namespace vm_qual_memory_lifetime
+import rxfnsb
+
+slot_holder: class
+  _tag = .string
+  _seq = .int
+
+  *: factory
+    arg tag = .string, seq = .int
+    _tag = tag
+    _seq = seq
+    return
+
+  score: method = .int
+    return _seq + length(_tag)
+
+churn_frame: procedure = .int
+  arg iter = .int, expose tally = .int
+  local_obj = .slot_holder("item-" || iter, iter)
+  items = .string[]
+  items[1] = "head-" || iter
+  items[2] = "tail-" || (iter * 2)
+  combined = items[1] || ":" || items[2]
+  if pos("tail-", combined) < 1 then return -1
+  tally = tally + local_obj.score()
+  return local_obj.score()
+
+main: procedure = .int
+  iters = 1200
+  tally = 0
+  last_score = 0
+  i = .int
+  do i = 1 to iters
+    last_score = churn_frame(i, tally)
+    if last_score < 1 then do
+      say "VM_QUAL_MEMORY|FAIL|iter=" || i
+      return 1
+    end
+  end
+  say "VM_QUAL_MEMORY|iters=" || iters || "|tally=" || tally || "|last=" || last_score || "|clean=1"
+  return 0

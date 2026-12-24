@@ -1,6 +1,6 @@
 # Isolated measurements, 17 September 2026: Debug 51.5s, Apple ASan 85.4s.
 # Compilation/linking and HTTP owner processes run serially inside this harness.
-find_program(CREXX_NODE NAMES node REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 add_executable(rxllama_model_compatibility "${CMAKE_SOURCE_DIR}/tests/native-inference/model_compatibility.cpp")
 target_compile_features(rxllama_model_compatibility PRIVATE cxx_std_17)
 target_include_directories(rxllama_model_compatibility PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

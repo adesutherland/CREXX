@@ -1,0 +1,112 @@
+/* Behavioral Verification for Step 3: Universe Domain Command & Query Language.
+ *  - Read-only `show` and `calc` queries against frozen `RoleView`
+ *  - Express packet vs. standard route calculations
+ *  - Role authority enforcement (HQ cannot helm `act`; Captains cannot `order`;
+ *    foreign-side recipients and sealed packet bodies are protected)
+ *  - Hard physical prerequisites vs. lawful tactical deviations (e.g., firing
+ *    below advisory reserve_ammo or retreating early is admitted!)
+ */
+options levelg
+import rxfnsb
+import sc_universe
+import sc_scenario
+import sc_language
+
+check: procedure = .int
+  arg ok = .int, label = .string
+  if ok = 1 then return 0
+  say "FAIL:" label
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  failures = .int
+  tc = .sc_loaded_campaign
+  w = .sc_universe_state
+  hq_sess = .sc_command_session
+  rep = .sc_cmd_reply
+  capt_sess = .sc_command_session
+  plan = .sc_tick_plan
+  h_tmp = .sc_hull
+  idx = .int
+
+  base_dir = "."
+  if argv[0] >= 1 then base_dir = argv[1]
+  failures = 0
+
+  tc = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir)
+  failures = failures + check(tc.ok() = 1, "load three-claims for language tests")
+  w = tc.world()
+
+  /* 1. HQ read/calc queries and authority checks */
+  hq_sess = .sc_command_session(w.project_role_view("hq-1"))
+  rep = hq_sess.execute_line("show view=status")
+  failures = failures + check(rep.ok() = 1 & pos("PORT fuel=24", rep.output()) > 0, "HQ show status displays port stocks")
+
+  rep = hq_sess.execute_line("show view=sites")
+  failures = failures + check(rep.ok() = 1 & pos("status=unsurveyed", rep.output()) > 0 & pos("yield=3", rep.output()) = 0, "HQ show sites hides unsurveyed yields")
+
+  rep = hq_sess.execute_line("calc kind=route from=1 to=4 role=flagship")
+  failures = failures + check(rep.ok() = 1 & pos("jump_ticks=8", rep.output()) > 0 & pos("fuel_cost=1", rep.output()) > 0, "flagship route 1->4 calculation")
+
+  rep = hq_sess.execute_line("calc kind=route from=1 to=4 role=packet")
+  failures = failures + check(rep.ok() = 1 & pos("jump_ticks=4", rep.output()) > 0 & pos("fuel_cost=2", rep.output()) > 0, "express packet route 1->4 calculation")
+
+  rep = hq_sess.execute_line("act do=move zone=2")
+  failures = failures + check(rep.ok() = 0 & rep.code() = "SC_AUTHORITY", "HQ rejected from direct helm act")
+
+  rep = hq_sess.execute_line('order to=hq-2 mission=hold text="Attempt cross-side order"')
+  failures = failures + check(rep.ok() = 0 & rep.code() = "SC_AUTHORITY", "cross-side order rejected")
+
+  rep = hq_sess.execute_block('order to=formation:1 mission=survey dest=2 rendezvous=2 reserve_ammo=2 preserve_at=1 text="Survey Kestrel and maintain Dispatch circuit."' || '0a'x || 'note text="Vale sent to Kestrel."' || '0a'x || 'submit reason="Opening deployment to Kestrel."')
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1, "HQ multi-line order + note + submit succeeds")
+
+  plan = .sc_tick_plan()
+  call hq_sess.apply_to_plan(w, plan)
+  call w.resolve_tick(plan)
+  /* At tick 1, Vale Squadron (formation:1) in home system Aster receives the 1-tick radio order! */
+  failures = failures + check(w.formation_at(1).mission() = "survey" & w.formation_at(1).dest_system() = 2, "HQ order delivered to formation:1 on tick 1")
+
+  /* 2. Captain authority, hard physical checks, and lawful tactical deviation */
+  /* Put flagship UCS Vigilant (hull 1) in Zone 1 with ammo=1 while standing reserve_ammo=2 */
+  idx = w.find_hull_index(1)
+  h_tmp = w.hull_at(idx)
+  call h_tmp.set_ammo(1)
+  call w.set_hull_at(idx, h_tmp)
+  capt_sess = .sc_command_session(w.project_role_view("hull:1"))
+
+  rep = capt_sess.execute_line('order to=hull:2 mission=hold text="Captain trying to play commodore"')
+  failures = failures + check(rep.ok() = 0 & rep.code() = "SC_AUTHORITY", "Captain rejected from issuing command orders")
+
+  rep = capt_sess.execute_line("act do=jump to=2")
+  failures = failures + check(rep.ok() = 0 & rep.code() = "SC_PHYSICS", "Hard physics rejects jump from inner zone 1")
+
+  /* Firing with ammo=1 even though advisory reserve_ammo=2 is physically legal! */
+  rep = capt_sess.execute_block('act do=engage' || '0a'x || 'send to=formation:1 kind=report priority=urgent text="Engaging with last round to protect rig." detail="Hostile contact closing inner ring; screening transport until rig clears."' || '0a'x || 'submit reason="Tactical judgment: protect transport."')
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1, "Lawful tactical deviation below advisory ammo reserve + English detail is admitted")
+
+  /* 3. Human-readable names for systems, zones, formations, and hulls + equipment/objective visibility */
+  hq_sess = .sc_command_session(w.project_role_view("hq-1"))
+  rep = hq_sess.execute_line("show view=status")
+  failures = failures + check(pos("Aster(#1)", rep.output()) > 0 & pos("rig=1 monitor_kit=1", rep.output()) > 0 & pos("OBJECTIVE:", rep.output()) > 0, "status displays system names, rig/monitor_kit, and campaign objective")
+
+  rep = hq_sess.execute_line("calc kind=route from=Aster to=Hallow role=packet")
+  failures = failures + check(rep.ok() = 1 & pos("jump_ticks=4", rep.output()) > 0, "calc kind=route accepts star system names")
+
+  rep = hq_sess.execute_block('order to="Vale Squadron" mission=mine dest=Kestrel rendezvous=Kestrel text="Install mining rig at Kestrel." detail="Prioritize inner(1) rig assembly once Farwatch confirms hazard."' || '0a'x || 'order to=Farwatch mission=survey dest=Kestrel rendezvous=Kestrel text="Complete Kestrel inner survey."' || '0a'x || 'submit reason="Named recipients and destinations."')
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1, "order accepts formation and ship names as well as system names")
+
+  /* Zone name resolution + clear diagnostic when star system name is mistakenly given to 'move zone=' */
+  idx = w.find_hull_index(3)
+  h_tmp = w.hull_at(idx)
+  call h_tmp.set_location(1, 2)
+  call w.set_hull_at(idx, h_tmp)
+  capt_sess = .sc_command_session(w.project_role_view("hull:3"))
+  rep = capt_sess.execute_line("act do=move zone=Kestrel")
+  failures = failures + check(rep.ok() = 0 & pos("act do=jump", rep.output()) > 0, "mistaking system name for zone gives clear jump guidance")
+  rep = capt_sess.execute_block('act do=move zone=outer' || '0a'x || 'submit reason="Advance to outer jump zone by name."')
+  failures = failures + check(rep.ok() = 1 & rep.committed() = 1, "act do=move accepts named zone=outer")
+
+  if failures = 0 then say "PASS: sc_language domain command and query checks"
+  return failures <> 0

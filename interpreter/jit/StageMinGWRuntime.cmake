@@ -5,6 +5,8 @@ set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM "windows+pe")
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL objdump)
 set(CMAKE_GET_RUNTIME_DEPENDENCIES_COMMAND "${objdump}")
 get_filename_component(bin "${backend}" DIRECTORY)
+# A failed rescan must not leave a previous install inventory available.
+file(REMOVE "${inventory}")
 file(GET_RUNTIME_DEPENDENCIES MODULES "${backend}"
     DIRECTORIES "${bin}" "${compiler_bin}" "${llvm_bin}"
     PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-"

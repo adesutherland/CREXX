@@ -6,6 +6,11 @@ memory qualification.
 
 ## Local work
 
+Start with [developer builds](qa-bootstrap.md#developer-builds) to choose
+tools and a target for an example, library, book snippet or compiler edit.
+Use the [source build](../README.md#build-the-product-from-source) for a
+complete product or when you have no compatible host tools.
+
 Keep the build directory between edits. For an application or library, repeat
 the same `crexx` project command with its original output and member list.
 The driver retains current members, recompiles changed inputs and relinks their
@@ -23,11 +28,35 @@ itself can legitimately invalidate consumers. The driver project-build contract
 checks an edited export, an untouched neighbour, the changed library, an
 immediate no-op and recovery from a damaged dependency snapshot.
 
+## Hosted builds
+
+Use the [Build Steward runbook](../agents/build-steward/NOTES.md) for the
+commands to qualify a commit, follow its jobs and verify the downloads.
+Use the same commit ID throughout. A newer branch tip can prevent an
+otherwise successful run from updating the rolling snapshot.
+
+1. On develop and pull requests [the selector](../scripts/ci_matrix.crexx)
+   keeps Linux x64, Apple ARM64 and Windows MSVC. It adds Intel Mac,
+   MinGW, llama, documents and optimizer parity for affected paths.
+   VERSION, catalogue and ABI changes require the full selection, as do
+   master, version tags, `all`, `cuda` and the legacy full override.
+2. The macos-15 job [builds one portable bundle](#reusing-build-inputs).
+   On a hit it verifies the manifest before exporting the same artifact.
+3. Each selected host builds native tools, providers and launchers using
+   ccache or sccache, runs smoke and checks the extracted Core, SDK and
+   platform installers. Linux also checks 32-bit RXBIN interchange.
+4. A develop push replaces the rebuilt assets on `dev-snapshot`. Verify
+   CodeQL, the commit and the SHA-256 records for replacements and retained
+   assets. Retained checksums cover completed uploads under their final
+   names. Leave pending and temporary signing uploads with the signer.
+   Version tags require the complete release inventory. VM-only
+   sanitizer jobs use the sealed images from the same push.
+
 ## What runs and when
 
 | Gate | Evidence |
 | --- | --- |
-| Pull request or develop | Release builds with verified inputs, smoke, CodeQL and Linux Debug optimizer checks. The optimizer job expands for compiler, assembler, IR, VM or linker changes. Direct compiler source changes also run the legacy C checks. |
+| Pull request or develop | Release builds, smoke, CodeQL and the additional hosts and tiers selected above. |
 | Product smoke | Production Level L generation, fixed point, public packages and consumers. The application selection exercises array formatting, an exit, Text Inspector core and terminal behaviour, and Lotto save state. Run `qa-level-l` or `qa-applications` separately to diagnose. |
 | Linux package | Run the tutorial through the installed driver, take the book and example sources through the installed toolchain, check exact output and the packaged example module, and reject a syntax error without producing an image. |
 | Books | Build all four PDFs from the requested revision. Check cover title, build version and readable pages. Required in Deep QA. |
@@ -38,7 +67,10 @@ immediate no-op and recovery from a damaged dependency snapshot.
 
 O0, O1 and O2 each have an independent obligation. A pass at one level cannot
 stand in for another. Check the selected transformation, observable output and
-required failures. The compiler optimization switch and assembler levels are
+required failures. Edits confined to the standalone VM suite's Rexx inputs
+or expected results retain focused parity and exercise the changed suite.
+An accompanying interpreter or producer change still expands parity.
+The compiler optimization switch and assembler levels are
 separate controls. Keep the legacy C compiler usable while it seeds the build.
 As the minimal C bootstrap and Rexx B, G and C compilers enter production,
 move language conformance and self-build checks with their owners. Retain
@@ -50,7 +82,7 @@ sanitized compiler rebuild.
 
 For changes to procedure collection, provider selection, native packaging or
 the combined plugin test, run the affected linker checks and the
-[combined core and plugin consumer](../tests/native-inference/release_smoke.cjs)
+[combined core and plugin consumer](../tests/native-inference/release_smoke.crexx)
 locally before publishing. Use the candidate core, the compatible local
 provider package and its engine helper. Follow the **Smoke combined core
 and plugin downloads** step in [Build CREXX](../.github/workflows/build.yml).
@@ -67,9 +99,8 @@ after component registration, overriding inherited limits. Tests registered
 outside that finalizer also use zero. Keep ordinary subprocesses and workflow
 steps free of elapsed-time limits. Retain the workload, expected output,
 exit status, sanitizer checks, concurrency controls and fresh-output checks.
-The [deadline checks](../scripts/tests/test_qa_deadlines.cjs) inspect the
-declarations and known supervisors before the build. Also inspect the
-generated commands and CTest properties. For each new worker, trace the
+Inspect declarations, generated commands, CTest properties and supervisors.
+For each new worker, trace the
 wait through its helpers and any external driver. Exercise a slow success
 and a real failure, including exit before the first reply.
 
@@ -124,196 +155,60 @@ boundary if necessary. An interrupted run never counts as a pass.
 
 ### Select the work
 
-Use **Build CREXX** on `develop` with lane `qa-component`. Choose one
-host or all five, a component and a mode. The default `plan` prints the
-targets and eligible inputs before allocating platform runners. Run the
-same plan locally with `node scripts/qa-plan.cjs macos-arm64 foundation plan`.
-Select Linux x64 or Apple Silicon for VM fixtures.
+Use `scripts/ci_matrix.crexx` for selection. The [workflow](../.github/workflows/build.yml)
+owns runner setup and dependencies. Keep the source build available for
+offline work and use an empty directory to establish cold bootstrap behaviour.
+The [bootstrap guide](qa-bootstrap.md) covers local presets.
 
-| Mode | Work |
-| --- | --- |
-| `incremental` | Restore available parts of the selected closure. Build missing prerequisites and run the selected targets. |
-| `clean` | Configure a new build directory without package or native action imports. Build only the selected targets and their prerequisites. No shared package or developer build is deleted. |
-| `require` | Reject any missing selected package. Audit the work Ninja actually runs. |
-| `plan` | Resolve the host, seeds and component closure without performing a build. |
+### Portable producer and consumers
 
-A component run is diagnostic. It never publishes a snapshot. Use the
-ordinary push for integration. Source-only weekly, sanitizer and generation
-jobs keep their own gates. Hosted harnesses use Node 24, native utilities,
-CMake, shell and Rexx. Configure with `CREXX_NATIVE_QA=ON` to exercise this
-route locally. It requires no Python interpreter. The ordinary developer
-build stays incremental when editing Rexx. Registry access is opt-in.
-Use a single owner for a Ninja tree, including configuration and testing.
+The macOS ARM64 producer uses Release with JIT disabled. Its CMake output
+declarations and public library directory supply the linked images, standard
+libraries, SDK, support files and smoke fixtures. [The exporter](../scripts/portable_bundle.crexx)
+also runs the VM suite against its handwritten oracle. Use fresh directories
+for the following commands on the producing Mac.
 
-### Package owners
+```sh
+cmake -S . -G Ninja -B "$producer" -DCMAKE_BUILD_TYPE=Release -DCREXX_ENABLE_JIT=OFF
+cmake --build "$producer" --target stage-product stage-optional qa-prep-smoke \
+  qa-rxvm-inputs llperf llbcompiler rxbuild rxbuild_legacy keyaccess_test keyaccess_compact_failure_test --parallel 10
+CREXX_QA_PROFILE=macos-arm64 CREXX_STAGE0_BUILD_DIR="$producer" \
+  bash scripts/crexx-qa.sh scripts/portable_bundle.crexx "$producer" "$bundle"
+```
 
-The [develop publisher](../.github/workflows/build.yml) maintains
-repository-linked GitHub Packages on Linux x64, Apple ARM64, Intel macOS,
-Windows MSVC and Windows MinGW. Each row below has its own source key for
-each host. Use snapshot and release downloads for distribution.
+The Ubuntu version job caches its minimal script runtime. On a miss
+`CREXX_SELECTOR_BOOTSTRAP=1` skips native optimization of this short-lived
+interpreter. Product and developer builds keep their own compiler flags.
+Stage 0 hashes the staged Git paths, modes and blob identities for the
+production inputs. Documentation, workflow definitions, agent notes and
+research are outside that selection. Use a synchronized index and checkout.
+A same-run consumer receives both the source key and the expected manifest
+digest. The [CMake admission check](../cmake/CrexxQaPortable.cmake) compares
+RXBIN version, instruction catalogue, provider ABI, exact inventory and every
+file digest. Stop on any mismatch. Rebuild the producer from the correct
+inputs before retrying.
 
-Each platform transfers its inputs after its own smoke, archive and
-consumer checks. Its Ubuntu publisher starts when that host job finishes,
-independently of the other four hosts. Windows MSVC and MinGW have
-separate publishers. A failure before transfer leaves that host without
-new inputs. A later SDK or installer failure preserves a completed
-transfer. Opt-in compiler generation builds use the same per-host rule.
-Only the publisher has write access to GitHub Packages. It signs in
-`build.yml` and verifies each package by reading it back.
-
-The development snapshot still requires all five hosts, their five
-publisher results, the plugin builds and optimizer parity. A successful
-package upload alone cannot qualify a snapshot. After changing these
-dependencies, compare producer and publisher timestamps on a push, then
-run `qa-reuse` on the same revision to verify all 62 production inputs.
-
-| Package | Contents and rebuild boundary |
-| --- | --- |
-| `dependencies` | Lemon, its parser template and re2c. Rebuild for vendor or parser inputs and incompatible profiles. |
-| `foundation` | RXBIN and platform static archives for this host and ABI. Reuse requires matching compilation inputs. |
-| `boot-runtime` | Current distribution copies of the two boot tools and their native libraries. |
-| `bootstrap-tools` | Qualified executors for generating subsequent tools. An approved pin survives compatible changes to candidate sources. |
-| `public-rxc` | Public C compiler, parser and compatibility libraries. Check compiler, Unicode, VM and ABI dependencies. |
-| `vm` | Concrete dispatch engines and JIT for the target. MSVC uses the switch engine. |
-| `bootstrap` | Native helpers, catalog generator, packer, Forge executable and required providers. |
-| `toolchain-g0` | Promoted `rxc-b`, its service image, Level B library and exits, Level L generator, public L libraries, assembler, linker, disassembler and contract tools. Bind these to their seed, B/L sources and shared compiler modules. Keep stage-zero members separate and compare the two generated syntax files. |
-| `libraries` | Class libraries, Level G and C images, generated members and downstream bytecode, keyed on their foundation, library and compiler sources. |
-| `native` | Plugin binaries and static archives. Native source, dependency and ABI changes invalidate these inputs. |
-| `forge` | LLVM-produced objects and standard library archives. Match target, individual RXBIN bytes and command options before reusing an object. Link the current target afterwards. |
-| `product` | Remaining installed tools including `rxc-c` and `llrexx`, extended VMs, RXPP, drivers and support files. These depend on the downstream libraries as well as the seed. |
-| `fixtures` | Ordinary VM test images and byproducts on Linux x64 and Apple ARM64. Check the exact paired library and exit bytes before loading. |
-
-The [key rules](../scripts/qa-plan.cjs) cover tracked inputs, submodule
-revisions, the external parser when enabled, package layout and runner
-profile. Change the appropriate layout revision with incompatible staging
-or producer options. A commit ID belongs in provenance. Documentation and
-research-only changes preserve production inputs.
-
-Runner CPUs can differ even within the same x64 pool. For native x64
-objects the QA build requests the baseline x86-64 target with the runner's
-OS and ABI. Forge confirms the LLVM target for each object. The collector
-checks the output hashes and records the affected objects, archives and
-linked executables in each package. A missing or mismatched record rejects
-that package. Apple Silicon retains the host compatibility check.
-Local Forge, WebAssembly and runtime JIT keep their ordinary targets.
-
-The Level L foundation preserves the separate seed and public SDK member
-images, their matching core RXAS and the optional package link inputs.
-Tests reconstruct private import directories from those inputs. They inspect
-the same code shapes and declaration sets on a restored or a source build.
-When using a relocated bootstrap, its `rxpa-contract` exports the host
-`rxfs` declarations once for the seed compiler's private imports. The seed
-linker still runs the host plugin. Building `llpublish` in a clean target
-tree must succeed before the target filesystem plugin exists.
-
-The native seed does not include the target's `library.rxbin` or
-`rxcexits.rxbin`. Even an import-free source needs both when the C compiler
-runs its default exits. Give each such rule an explicit search path and a
-dependency on the producers and their files. Use the complete runtime images
-for executable exits. Small test fixtures can share
-`crexx_fixture_exit_imports`. Reserve `-x` for intentionally exit-free input.
-
-The [runtime check](../scripts/qa-runtime-audit.cjs) inspects expanded
-Ninja commands and CTest registrations for unsupported interpreters and
-deadlines. After the build, run `node scripts/qa-audit-inputs.cjs BUILD_DIR`
-with the selected `CREXX_QA_PROFILE`. It follows the generated Ninja edges
-and compiler header records for the listed output roots. A native project
-input outside that package's declared closure fails the job. Add new roots
-with their owning component. This audit covers the declared roots and does
-not attempt to infer runtime dependencies.
-
-Run `node scripts/qa-compiler-inputs.cjs BUILD_DIR` after configuring a
-Ninja core build. It reads direct compiler invocations and walks the generated
-graph for both runtime files under the declared import paths. This catches
-missing prerequisites even on a warm machine. The hosted core builds and
-Linux parity run this before compilation. Script-driven tools, native header
-dependencies and runtime behaviour still need the relocation test, Ninja
-missing-dependency audit and consumer tests.
-
-A complete installed prefix requires the Forge archives as well as the native
-and product layers. VM fixtures must match all four provider images
-(`library`, `rxcexits`, `classlib` and `rxfnsg`). A missing or mismatched
-provider makes the fixtures a miss. Keep usable layers and regenerate the
-fixtures from ordinary producers. A required reuse run fails on any miss.
-
-The Classic compiler depends on Level L. A change confined to its Level C
-sources invalidates `libraries`, `forge` and `product`. Shared compiler
-sources such as `llscalar` also feed GEN-01. The libraries package carries
-the five installed images (`llctarget`, `llccompiler`, `llcdynamic`, `llrexx`
-and `llcbrowser`) and the private linked image used to build `rxc-c`.
-That launcher input stays outside the installed `bin` directory. A restored
-build still prepares the individual inputs inspected by the package closure
-test. Only the complete host manifest includes `rxc-c`.
-
-Release and nightly qualification use the same runner-relative build directory
-on each platform. The generated RXBIN can contain import locations. Moving the
-build can change those bytes and force Forge to regenerate an object even when
-its source key matched. Keep the byte check when changing runner paths.
-
-The [exchange action](../.github/actions/qa-package/action.yml) resolves a
-content tag to an OCI digest, fetches by digest, verifies the GitHub
-attestation against the develop build workflow and checks the archive and
-host before [composition](../scripts/qa-stage.cjs). Each new archive must
-also pass publication readback. The publisher has separate write permissions.
-On a registry or attestation timeout during publication, retry the transfer
-once. Resolve an uncertain upload before repeating it, keep a known digest
-fixed and verify a fresh download. A failed verification stops publication.
-Ordinary jobs recover missing inputs from source. A conflicting combination
-falls back to a source build. The CMake bootstrap importer independently
-checks host ABI, RXBIN, catalogue, JIT and the expected file inventory. The
-full installed component retains format 1. Format 2 omits the extended
-product tools and format 3 contains only the seed.
-
-### Native commands and bootstrap selection
-
-The [native action importer](../scripts/qa-actions.cjs) keeps the generated
-Ninja graph intact. It admits an object or static archive into a build-local
-overlay after authenticating the manifest and matching the compiler, expanded
-recipe, source, discovered headers, input objects and output hashes. Preserve
-order-only dependencies without copying the rule's line terminator. Exercise
-both LF and CRLF manifests with Ninja on every host running the workflow
-checks. A changed dependency leaves the original Ninja rule in
-place. Treat corrupt bytes as an error. A missed cache falls back to source
-on ordinary builds. Commands, link products and archived packages are
-separate measures of work.
-
-Follow the [bootstrap and GEN-01 procedure](qa-bootstrap.md). Use `qa-bootstrap` to qualify a new pair without changing the selected pair.
-Use the [seed tool](../scripts/qa-seed.cjs) to review a candidate from a
-successful same-repository run and record its key, commit, compatibility
-and immutable digest in the approved selection. Until an owner accepts a
-pin, selection follows current source. Failure to retrieve or validate an
-approved pin stops that build. The current distribution still contains
-its own boot tools. A failed candidate leaves the previous selection intact.
+```sh
+cmake -S . -G Ninja -B "$host" -DCMAKE_BUILD_TYPE=Release -DCREXX_PORTABLE_BUNDLE="$bundle"
+cmake --build "$host" --parallel 30 --target stage-product stage-optional qa-smoke --verbose
+```
 
 ### Consumers and proof
 
-Release smoke and routine nightly jobs can import host producers,
-generators, library images and matching forge objects. The distribution
-still builds its own deliverable targets and stamps. Debug parity imports
-host tools and generators. Books can use the assembled installation and
-still build the examples and PDFs from the selected source. Independent
-1, 5 and 30 job builds, weekly qualification and release builds retain
-their source path. Intel macOS Deep QA selects the same LLVM 18 installation
-as the product build. This keeps native launchers available during fixture
-preparation and test execution, even for an independent source build.
-Local builds opt out of package reuse by default.
+Set `CCACHE_DIR` or `SCCACHE_DIR` under the runner's temporary directory
+before restoring the compiler cache. Keep that location through compilation
+and cache save. The sanitizer preparation check includes untracked sources
+and the laptop checks require a clean checkout.
 
-After a successful develop publication, run the **Build CREXX** manual
-`qa-reuse` lane on the same revision with `source_run` set to the successful
-`develop` push run ID. It compares all package digests with the originating
-publishers’ verified readbacks and pins the parser revision from that run.
-All five hosts must restore every applicable package, exercise the installed
-tools and run the attested Linux bytecode from the portable cache. Each
-runner must retrieve the native action manifest for this exact commit.
-A fallback to an earlier revision fails the proof. Requesting RXBIN and
-platform through Ninja must produce zero compiles and zero archive builds.
-This proves native reuse for those targets and installed consumption for the
-remaining packages. It does not claim every product command is cacheable. Run **Sanitizer QA** with
-`qualification=vm-only` and `daily_platform=both` for fresh native VM
-checks using the four prepared inputs. A missing package, reused test
-result or ordinary producer build fails this proof. The
-[ASan guide](ai-context/CREXX_ASAN_TESTING.md) owns the remaining daily
-and release obligations.
+Use a separate fresh directory to build only `rxc-b rxlink crexx` at the
+same parallelism. Inspect executed commands for unexpected compiler,
+generator or library builds. A copied output retains its original CMake
+dependencies. Native tools and plugins still come from the receiving host.
+Check extracted packages before release. For a warm check run `qa-laptop`
+on the same SHA, inspect the Stage 1 cache and measure verification and
+transfer. Dispatch `Sanitizer QA` with `qualification=vm-only` and the push
+run ID. Verify the [instrumented runtime panels](ai-context/CREXX_ASAN_TESTING.md)
+on both platforms.
 
 ### Interim compiler compatibility
 
@@ -327,22 +222,14 @@ compiler sources. A restored compiler seed must carry the same
 
 ### Opt-in research compiler generations
 
-The [generation workflow](../.github/workflows/qa-generations.yml) uses
-the separate `compiler-g0` seed and `toolchain-g1` and `toolchain-g2`
-packages. Each generation includes its Level B and L inputs. The
-predecessor builds the next generation, avoiding a dependency on the
-output being produced. The initial research profile uses Release without
-JIT or the optional DSL parser. Production never depends on research.
-
-Use `qa-generations` to fill missing generations, `qa-generations-fresh`
-for an independent self-build and `qa-generations-reuse` to require
-verified predecessors and rerun their consumers. Only a fresh run
-establishes fresh convergence. MSVC supports the seed and G1 consumer.
-Full GEN-01 still requires both engines, including the threaded VM.
+The [generation workflow](../.github/workflows/qa-generations.yml) builds
+G0 from source and runs the successor checks with Release, JIT disabled
+and parser mode off. MSVC supports G1. The full GEN-01 comparison needs
+G2 and both engines. Production builds have no research prerequisite.
 
 ## Deployment
 
-Verify the develop commit, normal CI, package readback, snapshot assets and
+Verify the develop commit, normal CI, archive smoke, snapshot assets and
 explicit Deep and daily memory runs before updating the two scheduled workflow
 definitions on master. Scheduled jobs resolve develop once and use its exact
 source. Master remains the release branch. Deploying a scheduler does not

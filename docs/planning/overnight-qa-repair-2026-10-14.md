@@ -1,27 +1,111 @@
 # Overnight QA repair — 14 October 2026
 
-## 21 December 2026 — selective build and delivery
+## 23 December 2026 — Four-stage build and delivery
 
-Adrian approved the revised pipeline for Linux x64, both Mac architectures
-and Windows MSVC and MinGW. Preserve the C `rxc` default until Level G is
-ready, normal local incremental use without a registry, and production
-independence from research. The Build Steward owns this integration. Compiler
-and assembler candidate patches remain separate. This change grants no
-release, language, ABI or branch protection change. Adrian also requires
-the complete revised workflow and its invoked tools to run without Python.
-Check source, generated commands and the configured CTest selection. Keep
-independent developer and research tools outside the pipeline.
+Adrian has retired M0–M5 and the associated package exchange, retention,
+action replay and partial donor design. This section supersedes conflicting
+QA-10 through QA-19 and M6 requirements. The Build Steward owns the change
+on develop. Keep the last healthy snapshot until its replacement qualifies.
+Leave master, branch rules, compiler behaviour, formats and platform scope
+unchanged. No registry cleanup or release promotion is authorised.
 
-| Step | Observable acceptance and dependency | State |
+| Criterion | Pass condition and check |
+| --- | --- |
+| P1 | Stage 0 selects in under 30 seconds on Ubuntu. Test the Level B selector on develop pushes and PRs for the three primary hosts (Apple ARM64, Linux x64, Windows MSVC), path-specific Intel Mac, MinGW, llama, four books and optimizer parity, and hard invalidators including VERSION, catalogue and ABI. Require all five hosts and tiers on master, version tags, all/cuda and legacy full overrides. |
+| P2 | Stage 1 on macos-15 uses ccache and builds the bootstrap, linked tools, libraries, SDK, support files and sealed VM/smoke fixtures once on a miss (estimate 12–15 minutes). Key Actions cache by SHA-256 of portable inputs. Verify portable-manifest.json including every file digest, RXBIN version, catalogue and ABI before use. Reject missing, damaged or mismatched input. Export one portable-bundle artifact. Measure verified warm export under 30 seconds with no rebuild. |
+| P3 | Stage 2 consumes CREXX_PORTABLE_BUNDLE in parallel on each selected host. Use ccache or sccache for native VMs, compatibility tools, providers and Forge. Keep target and file edges through library, exits, classlib, Unicode, G/C libraries, Forge archives and launchers. Check actual commands on two fresh Ninja builds at 30 jobs, first product, optional and smoke, then independently rxc-b, rxlink and crexx. Require zero Rexx product, generator or fixture producers in either consumer. |
+| P4 | Exercise concrete VMs, Linux 32-bit width with noninteractive multilib, Core and SDK extracted ZIPs and platform installers (deb, signed and notarized pkg, NSIS). Run selected llama builds, optimizer parity and Ghostscript verification of all four books. Test incremental snapshot collection and recovery including SHA-256 for retained assets and strict complete versioned releases. |
+| P5 | Stage 3 daily and VM-only jobs consume sealed fixtures directly with fresh instrumented native owners and compiler caching on Linux x64 with leaks and Apple ARM64 ASan. Reject incompatible input and audit zero ordinary producers. Neither route waits for MinGW or registry packages. |
+| P6 | Preserve offline standalone Release builds without research, laptop presets and script tests without Python or Node. Remove obsolete callers, Ninja parsing and synthetic build state. Test cold and repeat builds, failure propagation and cleanup. Update QA, bootstrap, ownership and steward guidance together. |
+| P7 | Before pushing, pass P2–P4 local Mac checks, offline source build, restricted PATH script, tool and laptop suites, actionlint for all workflows and bash syntax for changed launchers. Recheck develop, upstream and staged scope. Keep the peer compiler plan untouched. Adrian authorised corrective pushes on 24 December to repair hosted failures. Recheck affected inputs before each push. Verify Build CREXX, CodeQL, snapshot readback, three-host qa-laptop, two-host vm-only and a second cache hit on the final SHA. Report timings, links and scratch cleanup in conversation. |
+
+1. **P-01 (P1, P6) — done.** Audit callers, select work and isolate
+   the offline source path before removing the old automation.
+2. **P-02 (P2, P3) — done.** Define the export and admission contract,
+   wire file producers and exercise clean and targeted consumers.
+3. **P-03 (P1–P6) — done.** Connect native, delivery, laptop and sanitizer
+   jobs, retire replaced tools, and update maintained checks and guides.
+4. **P-04 (P7) — local checks passed, hosted qualification open.** Verify
+   the pushed revision, both cache paths, platform checks and snapshot
+   readback before closing delivery.
+
+## 22 December 2026 — Rexx build automation
+
+Adrian requires [Rexx for project scripts](../../AGENTS.md#scripting-language).
+Carbon Developer owns implementation and the review of `rxbuild`. The
+Build Steward owns the dependency audit, independent qualification and
+publication. The writing agent owns user guidance. Track outstanding
+component harnesses until each replacement passes with restricted PATH.
+
+| Step | Acceptance and dependencies | State |
 | --- | --- | --- |
-| QA-11 | Slow successful work completes. Parser, signal, generation and installer harnesses propagate actual errors, drain output and clean up. Empty mandatory selections fail. | Implemented, hosted acceptance open |
-| QA-11a | Trace supervision into test programs, editor workers, native and browser harnesses and installer helpers. Remove ordinary elapsed cutoffs at source. Check delayed completion, child failure and cleanup, preserve deliberate timeout API tests and diagnostic sampling, and reject regressions before the host build. | Implemented, hosted acceptance open |
-| QA-12 | Plan selected hosts and components before building. Check actual Ninja prerequisites and producer actions, including generated Unicode, compiler exits, declarations and executable inputs. Distinguish restores, executed work and consumer tests. Exercise invalidation and missing inputs. | Implemented, hosted acceptance open |
-| QA-13 | Reuse qualified native foundations, bootstrap tools, public compiler, VMs, providers, Forge and Rexx outputs independently. Require compatible source, recipe, ABI, target, compiler and payload. Verify local cold, warm, leaf edit, partial miss and corruption paths after QA-12. | Implemented, hosted acceptance open |
-| QA-14 | Select approved seeds independently of current candidate sources. Candidate failure preserves the approved selection. Require fresh GEN-01 G1 and G2 comparison and consumers where supported, MSVC through G1, and separate production Level L convergence. Promotion requires a reviewed compatible digest. | Implemented, hosted acceptance open |
-| QA-15 | Qualify one Linux-produced portable payload with native consumers on all five targets. Use only validated portable outputs, preserving platform-specific fallback and native launchers. Follow QA-13 with independent relocation and provider checks. | Implemented, hosted acceptance open |
-| QA-16 | Separate selected component, clean source, integration, memory, distribution and publication jobs. Transfer qualified outputs independently. Require revision-specific publication checks, recoverable snapshot updates, installed examples, books and plugins. Preserve independent deep, weekly and release gates. | Implemented, hosted acceptance open |
-| QA-17 | After local qualification, verify the develop push and snapshot, then require another run on independent hosts at that SHA. Compare actual product actions and payload digests, with no silent rebuild. Require VM-only sanitizer execution with ordinary inputs and native command audit on Linux and Apple Silicon. | Open |
+| M6.1 | Trace every project script from the developer and hosted entry points through generated build commands, CTest and invoked helpers. Distinguish project code, browser assets and external tool requirements. Identify the first usable Rexx interpreter on a clean machine. | In review |
+| M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | Both repairs verified with the installed tools on Apple Silicon. Shared fixture migration remains at M6.4 and hosted checks at M6.5 |
+| M6.3 | Replace laptop setup and build scripts with Rexx. Use C only where the bootstrap must run before Rexx is available. Verify local source builds, prebuilt and offline inputs, task selection, preview, refresh, failure recovery and warm builds with no unwanted producer commands. | Implemented in pure Rexx (`scripts/crexx_dev.crexx` + ISO C99 Stage-0 `tools/bootstrap/crexx_dev_boot.c`) and verified locally without Node.js or Python. Hosted multi-platform confirmation at M6.5 |
+| M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | The script and tool suites run with a restricted PATH. Component CTest harnesses such as `driver/tests/crexx_driver_output_lock.cjs` still need Node. Track their migration here and platform qualification at M6.5. |
+| M6.5 | Repeat the checks on Linux x64, Apple Silicon, Intel Mac, Windows MSVC and MinGW as applicable. Verify the full push, same-revision replay and VM-only checks. Reconcile the guides with the actual prerequisites and delivery evidence before closure. | Open |
+
+Use P1–P7 for delivery. Prove runtime independence with a restricted PATH.
+
+### M6.1 entry points to verify
+
+Start with the user's command or workflow and follow the processes it
+launches. Check the commands generated by CMake, the CTest fixture setup
+and the tools started by child processes. A successful configuration or
+a cache hit can hide a dependency needed on the first build.
+
+| Route | Boundary to check before removing a prerequisite |
+| --- | --- |
+| [Laptop builds](../qa-bootstrap.md#developer-builds) | On a machine with no cREXX installation, establish the native VM and bootstrap tools before running Rexx. Test an imported host kit separately. Exercise source selection, offline reuse, library edits and documentation work without rebuilding the compiler suite. |
+| [Portable builds](../../cmake/CrexxQaPortable.cmake) | Compare source and verified consumers, including targeted parallel builds, actual Forge commands and package extraction. |
+| [CTest](../../cmake/CrexxQaTiers.cmake) | Follow each tier's preparation targets and shared fixture setup. Test an ordinary build, an external donor and a damaged donor. An unchanged run must do no producer work. A VM-only run must use the verified images without invoking a compiler. |
+| [Hosted builds](../../.github/workflows/build.yml) | Check selection, artifact admission, compiler cache, delivery, publication and recovery. |
+| [CSV qualification](../../.github/workflows/csv-qualification.yml) and [installer QA](../../.github/workflows/llama-installer-qa.yml) | Check these separately. Both workflows and their CSV packaging, runtime-qualification and macOS/Windows installer-QA helpers now run in pure Rexx via `scripts/crexx-qa.sh` with `actions/setup-python` and `shell: python` removed. An ordinary core push does not exercise those paths; verify hosted execution at M6.5. |
+
+Record the last caller before retiring a tool. Distinguish browser code
+delivered with an application from project scripts executed to build or test
+it. A runner's own action runtime is a separate dependency from a project
+script invoked by that action.
+
+### M6.2 approved graph repairs
+
+Keep the existing build owners. Actions schedules hosts and controls
+permissions. CMake and Ninja bring up the native prerequisites, Stage 0
+and Stage 1, wire imported targets and register tests. A compatible
+installed toolchain can skip that preparation. The installed `crexx`
+driver and its worker own compilation of programs and libraries. Use
+[rxbuild](../../tools/rxbuild/README.md) for declarative Rexx graphs once
+the driver, Level L tools, libraries and providers are available. Keep
+`.build` compatibility in `rxbuild-legacy`. Keep package selection,
+publication and recovery in Rexx with their existing verification gates.
+
+On 22 December 2026 Adrian approved both repairs and their regression
+tests. Preserve the existing plan language and command syntax. Carbon
+Developer implements the changes. The Build Steward verifies each
+through the installed commands before relying on previews for CI.
+
+1. Track planned actions separately from completed work. A current target
+   must show zero planned actions. Show consumers that may need work
+   when an upstream result is unknown. Preview must leave files untouched.
+2. Reuse the graph reader's existing fingerprints of declared inputs,
+   dependencies, outputs and action settings. Include the identity of
+   the tools actually invoked, including replacements at the same path.
+   A later timestamp on unchanged bytes must cease to schedule work.
+   Preserve explicit force, interruption recovery and missing or damaged
+   output checks. An input edit at a restored timestamp must still rebuild.
+
+Check both a direct command and a program with a prerequisite through
+`crexx` and `rxbuild`. Cover a tool replaced at the same path, missing
+secondary output, corrupted content and a failed action. Repeat after a
+scoped rebuild and require zero unnecessary work. Verify that preview
+preserves output, state and the directory tree. Compare real producer
+commands with the plan on all supported hosts at M6.5.
+
+The maintained [graph regression](../../tools/rxbuild/graph/README.md#check-the-reader)
+also covers executable selection under the action's working directory.
+A non-executable Unix file must not hide the actual command in a later
+search directory. Native output must remain executable after installation
+and a rebuild must repair lost execute permission.
 
 ## 18 December 2026 — QA for the self-hosted transition
 
@@ -47,42 +131,12 @@ A completed implementation does not establish platform qualification.
 | QA-07 | Document the gates. Check local builds and affected tests before publishing develop. Verify hosted jobs, packages and snapshot before deploying scheduled workflow definitions to master. Keep outstanding platform evidence explicit. | Publication gate |
 | QA-08 | Exercise the production Level L generator, convergence, services, metadata, limits, packages and independent consumer without a research dependency. | Implemented |
 | QA-09 | Test shipped applications, examples, working book listings and errors against expected behaviour. Verify installed consumers and the four versioned PDFs. | Implemented |
-| QA-10 | Reuse trusted, compatible build packages by content, on Linux x64, Apple ARM64 and Intel, Windows MSVC and MinGW. Verify cold generation, reuse, invalidation and fallback. Keep independent producer builds. A local Rexx leaf edit must rebuild its consumers without rebuilding unrelated tools. | Implemented, hosted verification under QA-07 |
+| QA-10 | P1–P7 supersede the previous cross-host package plan. | In progress |
 
 Begin with the failing inputs and package boundaries. Qualify the new
 selections independently before joining the existing push and overnight
 gates. Keep full release and explicit broad assurance available. A reused
 producer is not proof that the current source can bootstrap itself.
-
-### QA-10 — Cross-platform reuse approved 18 December
-
-1. Split native seed, generator dependencies, production B and Level L
-   foundation, downstream libraries, native runtime, forge objects, remaining
-   product tools and ordinary VM fixtures. Key each by its inputs and host.
-   Preserve private seed images and the two independent Level L outputs.
-   A changed leaf must leave its unaffected ancestors reusable.
-2. Keep research opt-in. Freeze the compiler seed separately, use the
-   predecessor to produce each subsequent generation and check G1 against
-   G2 and an independent consumer. Keep clean self-build proof available.
-   Production and ordinary installation must work without research.
-3. Publish only from trusted builds. Verify provenance, identity, contents
-   and compatibility on import. On a miss build the affected inputs from
-   source. Retain independent clean build, release and reproducibility gates.
-4. Prove a second run restores unchanged packages on each supported host,
-   exercises installed consumers and rejects wrong or mixed inputs. For
-   Linux and Apple ARM64 verify VM-only ASan with ordinary inputs restored
-   and an audit of actual build commands. Keep Linux leak checks enabled.
-5. A second runner can have a different CPU within one x64 host profile.
-   Request baseline x86-64 for the release QA wrapper's native Forge
-   objects, verify the actual LLVM target and bind the output digests to
-   the staged launchers and archives. Reject absent or inconsistent evidence.
-   Keep normal local Forge, runtime JIT and WebAssembly target selection
-   unchanged. Require installed execution on a separate runner.
-6. Publish each qualified platform independently. Verify that the first
-   eligible publisher can run while a slower host is still building. A
-   missing transfer must leave that profile unpublished. Require all five
-   verified results before the development snapshot and check same-revision
-   reuse under step 4.
 
 ### QA-01 — Separate host launchers from the generator source identity
 

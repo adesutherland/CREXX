@@ -1,0 +1,447 @@
+/*
+ * Qualify one CSV runtime on a disposable Linux/Windows x64 hosted runner
+ * (`packages/rexx-csv/tests/qualify_hosted.py`).
+ */
+options levelb
+namespace qualify_hosted expose qualify_runtime
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import release_archive
+import build_crexx
+import check_crexx
+import check_package
+import check_classic
+import check_classic_package
+import check_netrexx
+import check_netrexx_package
+
+sleep_seconds: procedure
+  arg secs = .int
+  sargs = .string[]
+  sout = ''; serr = ''
+  ignored = 0
+  if rxfs..windows() = 1 then do
+    sargs[1] = '-NoProfile'
+    sargs[2] = '-NonInteractive'
+    sargs[3] = '-Command'
+    sargs[4] = 'Start-Sleep -Seconds ' || secs
+    ignored = qa_common..run_tool_capture('powershell.exe', sargs, sout, serr)
+  end
+  else do
+    sargs[1] = secs || ''
+    ignored = qa_common..run_tool_capture('sleep', sargs, sout, serr)
+  end
+  return
+
+last_url_basename: procedure = .string
+  arg url = .string
+  last_sl = 0
+  i = .int
+  do i = 1 to length(url)
+    if substr(url, i, 1) == '/' then last_sl = i
+  end
+  if last_sl > 0 & last_sl < length(url) then return substr(url, last_sl + 1)
+  return 'download.bin'
+
+download_verified_asset: procedure = .int
+  arg url = .string, exp_sha256 = .string, dest_dir = .string, expose out_file = .string, expose err_msg = .string
+  err_msg = ''
+  fname = last_url_basename(url)
+  out_file = qa_common..join_path(dest_dir, fname)
+  curl_bin = 'curl'
+  if rxfs..windows() = 1 & rxfs..isfile('C:\Windows\System32\curl.exe') = 1 then curl_bin = 'C:\Windows\System32\curl.exe'
+
+  cargs = .string[]
+  cargs[1] = '--fail'
+  cargs[2] = '--location'
+  cargs[3] = '--silent'
+  cargs[4] = '--show-error'
+  cargs[5] = '--connect-timeout'
+  cargs[6] = '30'
+  cargs[7] = '--max-time'
+  cargs[8] = '90'
+  cargs[9] = '--output'
+  cargs[10] = out_file
+  cargs[11] = url
+
+  attempt = .int
+  sout = ''; serr = ''
+  run_rc = 0
+  actual_sha = ''
+  ignored_u = 0
+  last_err = ''
+  do attempt = 1 to 3
+    ignored_u = qa_common..unlink_any(out_file)
+    run_rc = qa_common..run_tool_capture(curl_bin, cargs, sout, serr)
+    if run_rc = 0 & rxfs..isfile(out_file) = 1 then do
+      actual_sha = lower(rxhash..sha256filehex(out_file))
+      if actual_sha == lower(exp_sha256) then do
+        say 'Verified ' || fname || ': SHA-256 ' || actual_sha
+        return 0
+      end
+      last_err = 'Download checksum mismatch: ' || fname || ': ' || actual_sha
+    end
+    else do
+      last_err = 'curl exit ' || run_rc || ': ' || strip(serr)
+    end
+    ignored_u = qa_common..unlink_any(out_file)
+    if attempt < 3 then do
+      say 'Download retry: ' || last_err
+      call sleep_seconds 3
+    end
+  end
+  err_msg = last_err
+  return 1
+
+run_logged_cmd: procedure = .int
+  arg prog = .string, expose cargs = .string[], expose err_msg = .string
+  err_msg = ''
+  cmd_line = '+ ' || prog
+  i = .int
+  do i = 1 to cargs[0]
+    cmd_line = cmd_line || ' ' || cargs[i]
+  end
+  say cmd_line
+  sout = ''; serr = ''
+  run_rc = qa_common..run_tool_capture(prog, cargs, sout, serr)
+  if strip(sout) \== '' then say strip(changestr('0d'x, sout, ''), 'T', '0a'x)
+  if strip(serr) \== '' then call qa_common..write_stderr strip(changestr('0d'x, serr, ''), 'T', '0a'x)
+  if run_rc <> 0 then do
+    err_msg = 'Command failed (' || run_rc || '): ' || cmd_line
+    return 1
+  end
+  return 0
+
+identify_runtime: procedure = .int
+  arg prog = .string, expose cargs = .string[], expected_sub = .string, expose out_ident = .string, expose err_msg = .string
+  err_msg = ''
+  out_ident = ''
+  sout = ''; serr = ''
+  run_rc = qa_common..run_tool_capture(prog, cargs, sout, serr)
+  combined = sout
+  if serr \== '' then do
+    if combined \== '' & right(combined, 1) \== '0a'x then combined = combined || '0a'x
+    combined = combined || serr
+  end
+  if run_rc <> 0 | pos(expected_sub, combined) = 0 then do
+    err_msg = 'Unexpected runtime identity: ' || combined
+    return 1
+  end
+  lns = .string[]
+  call qa_common..split_lines combined, lns
+  lim = lns[0]
+  if lim > 6 then lim = 6
+  /* Trim trailing empty line if split_lines ended with LF */
+  if lim > 0 & lns[lim] == '' then lim = lim - 1
+  acc = ''
+  i = .int
+  do i = 1 to lim
+    if i > 1 then acc = acc || '0a'x
+    acc = acc || lns[i]
+  end
+  say acc
+  out_ident = acc
+  return 0
+
+stop_windows_oorexx_rxapi: procedure
+  arg work_dir = .string, oorexx_rel_exe = .string
+  if rxfs..windows() <> 1 | oorexx_rel_exe == '' then return
+  sdk_exe = qa_common..join_path(qa_common..join_path(work_dir, 'sdk'), oorexx_rel_exe)
+  bin_dir = qa_common..dir_name(sdk_exe)
+  if rxfs..isdir(bin_dir) <> 1 then return
+  server_path = qa_common..join_path(qa_common..physical_dir_path(bin_dir), 'rxapi.exe')
+  if rxfs..isfile(server_path) <> 1 then return
+
+  /* Stop ONLY the rxapi.exe instance whose resolved path matches this downloaded
+   * portable ooRexx directory; never kill rxapi.exe by process name alone. */
+  ps_script = '$ErrorActionPreference = "SilentlyContinue"; ' || ,
+    '$rawPath = [Console]::In.ReadToEnd().Trim(); ' || ,
+    'if (-not $rawPath) { exit 0 }; ' || ,
+    '$target = (Get-Item -LiteralPath $rawPath).FullName; ' || ,
+    'if (-not $target) { exit 0 }; ' || ,
+    'Get-CimInstance Win32_Process -Filter "Name = ''rxapi.exe''" | ForEach-Object { ' || ,
+    '  if ($_.ExecutablePath) { ' || ,
+    '    $resolved = (Get-Item -LiteralPath $_.ExecutablePath).FullName; ' || ,
+    '    if ($resolved -and ($resolved -ieq $target)) { Write-Output $_.ProcessId } ' || ,
+    '  } ' || ,
+    '}'
+  pargs = .string[]
+  pargs[1] = '-NoProfile'
+  pargs[2] = '-NonInteractive'
+  pargs[3] = '-Command'
+  pargs[4] = ps_script
+  sout = ''; serr = ''
+  ignored_r = 0
+  ignored_r = qa_common..run_tool_stdin('powershell.exe', pargs, server_path, sout, serr)
+
+  pids = .string[]
+  call qa_common..split_lines sout, pids
+  i = .int
+  pid_s = ''
+  kargs = .string[]
+  kerr = ''
+  do i = 1 to pids[0]
+    pid_s = strip(pids[i])
+    if pid_s \== '' & verify(pid_s, '0123456789') = 0 then do
+      call arraydrop kargs
+      kargs[1] = '/PID'
+      kargs[2] = pid_s
+      kargs[3] = '/F'
+      ignored_r = run_logged_cmd('taskkill', kargs, kerr)
+    end
+  end
+  return
+
+append_step_summary: procedure
+  arg summary_path = .string, runtime = .string, sys_name = .string, scope = .string, partial = .int, identity_txt = .string
+  if summary_path == '' then return
+  sha = strip(getenv('GITHUB_SHA'))
+  if sha == '' then sha = 'local'
+  contracts_lbl = 'full boundary/lifecycle contracts'
+  if partial = 1 then contracts_lbl = 'selected contract group'
+  md = '## PASS: ' || runtime || ' / ' || sys_name || ' x64 — ' || scope || '0a0a'x || ,
+    'Revision: `' || sha || '`' || '0a0a'x || ,
+    '```text' || '0a'x || identity_txt || '0a'x || '```' || '0a0a'x || ,
+    '71 shared fixtures and round trips, ' || contracts_lbl || ', and a fresh source-package consumer passed.' || '0a'x
+  existing = '' as .binary
+  if rxfs..isfile(summary_path) = 1 then existing = readbinary(summary_path)
+  combined = binconcat(existing, md as .binary)
+  ignored_w = 0
+  ignored_w = writebinary(summary_path, combined)
+  return
+
+qualify_in_dir: procedure = .int
+  arg runtime = .string, work_dir = .string, classic_group = .string, ,
+      expose out_oorexx_exe = .string, expose err_msg = .string
+  err_msg = ''
+  out_oorexx_exe = ''
+  prof = qa_common..detect_local_profile()
+  sys_name = ''
+  if prof == 'linux-x86_64' | prof == 'linux-x64' then sys_name = 'linux'
+  else if rxfs..windows() = 1 | prof == 'windows-msvc' | prof == 'windows-mingw' | prof == 'windows-x64' then sys_name = 'windows'
+  else do
+    err_msg = 'This bootstrap supports Linux/Windows x64 hosted runners only (got profile ' || prof || ')'
+    return 1
+  end
+
+  csv_root = build_crexx..csv_root_dir()
+  lock_path = qa_common..join_path(csv_root, 'tests/hosted-runtimes.json')
+  if rxfs..isfile(lock_path) <> 1 then do
+    err_msg = 'Missing lockfile: ' || lock_path
+    return 1
+  end
+  ldoc = .rxjson..jsondocument((readbinary(lock_path)) as .string)
+  if ldoc.valid() <> 1 then do
+    err_msg = 'Invalid JSON in ' || lock_path
+    return 1
+  end
+
+  oorexx_win_node = ldoc.member(ldoc.root(), 'oorexx-windows')
+  if oorexx_win_node > 0 then do
+    ignored_o = 0
+    ignored_o = ldoc.node_string(ldoc.member(oorexx_win_node, 'executable'), out_oorexx_exe)
+  end
+
+  key = runtime || '-' || sys_name
+  if runtime == 'netrexx' then key = 'netrexx'
+  enode = ldoc.member(ldoc.root(), key)
+  if enode <= 0 then do
+    err_msg = 'Missing runtime lock entry: ' || key
+    return 1
+  end
+
+  ver_str = ''
+  exe_rel = ''
+  ignored = 0
+  ignored = ldoc.node_string(ldoc.member(enode, 'version'), ver_str)
+  if ldoc.member(enode, 'executable') > 0 then ignored = ldoc.node_string(ldoc.member(enode, 'executable'), exe_rel)
+
+  anodes = .int[]
+  acnt = ldoc.children(ldoc.member(enode, 'assets'), anodes)
+  if acnt <= 0 then do
+    err_msg = 'No assets listed for ' || key
+    return 1
+  end
+
+  downloaded = .string[]
+  i = .int
+  a_url = ''; a_sha = ''; d_path = ''
+  do i = 1 to acnt
+    a_url = ''; a_sha = ''
+    ignored = ldoc.node_string(ldoc.member(anodes[i], 'url'), a_url)
+    ignored = ldoc.node_string(ldoc.member(anodes[i], 'sha256'), a_sha)
+    if download_verified_asset(a_url, a_sha, work_dir, d_path, err_msg) <> 0 then return 1
+    call arrayappend downloaded, d_path
+  end
+
+  sdk_dir = qa_common..join_path(work_dir, 'sdk')
+  if qa_common..mkdir_p(sdk_dir) <> 0 then do
+    err_msg = 'Cannot create sdk directory ' || sdk_dir
+    return 1
+  end
+
+  dargs = .string[]
+  do i = 1 to downloaded[0]
+    if right(lower(downloaded[i]), 4) == '.zip' then do
+      if release_archive..extract_zip(downloaded[i], sdk_dir, err_msg) <> 0 then return 1
+    end
+    else do
+      call arraydrop dargs
+      dargs[1] = 'dpkg'
+      dargs[2] = '-i'
+      dargs[3] = downloaded[i]
+      if run_logged_cmd('sudo', dargs, err_msg) <> 0 then return 1
+    end
+  end
+  if sys_name == 'linux' & (runtime == 'regina' | runtime == 'oorexx') then do
+    call arraydrop dargs
+    dargs[1] = 'ldconfig'
+    if run_logged_cmd('sudo', dargs, err_msg) <> 0 then return 1
+  end
+
+  exe_path = ''
+  if exe_rel \== '' then exe_path = qa_common..join_path(sdk_dir, exe_rel)
+
+  ident_txt = ''
+  ident_2 = ''
+  iargs = .string[]
+  modes = .string[]
+  vms = .string[]
+  groups = .string[]
+  bin_dir = ''
+  java_home = ''
+  java_bin = ''
+
+  if runtime == 'crexx' then do
+    bin_dir = qa_common..dir_name(exe_path)
+    iargs[1] = '-v'
+    if identify_runtime(exe_path, iargs, 'crexx-1.0.0-beta.3', ident_txt, err_msg) <> 0 then return 1
+    modes[1] = 'opt'; modes[2] = 'noopt'
+    if sys_name == 'windows' then vms[1] = 'rxbvm'
+    else do
+      vms[1] = 'rxtvm'
+      vms[2] = 'rxbvm'
+    end
+    if check_crexx..run_check(bin_dir, modes, vms, '', err_msg) <> 0 then return 1
+    if check_package..run_check(bin_dir, err_msg) <> 0 then return 1
+  end
+  else if runtime == 'regina' | runtime == 'oorexx' then do
+    iargs[1] = '-v'
+    if identify_runtime(exe_path, iargs, ver_str, ident_txt, err_msg) <> 0 then return 1
+    if check_classic_package..run_check(exe_path, err_msg) <> 0 then return 1
+    if classic_group \== 'all' then do
+      groups[1] = classic_group
+    end
+    else do
+      groups[1] = 'ownership'
+      groups[2] = 'fields'
+      groups[3] = 'counts'
+      groups[4] = 'large'
+      groups[5] = 'quotes'
+    end
+    if check_classic..run_check(exe_path, 0, groups, err_msg) <> 0 then return 1
+  end
+  else do
+    java_home = strip(getenv('JAVA_HOME'))
+    if java_home == '' then do
+      err_msg = 'JAVA_HOME must be set for NetRexx hosted qualification'
+      return 1
+    end
+    if sys_name == 'windows' then java_bin = qa_common..join_path(java_home, 'bin/java.exe')
+    else java_bin = qa_common..join_path(java_home, 'bin/java')
+    iargs[1] = '-version'
+    if identify_runtime(java_bin, iargs, '26.0.1', ident_txt, err_msg) <> 0 then return 1
+    call arraydrop iargs
+    iargs[1] = '-cp'
+    iargs[2] = qa_common..join_path(sdk_dir, 'lib/NetRexxF.jar')
+    iargs[3] = 'org.netrexx.process.NetRexxC'
+    iargs[4] = '-help'
+    if identify_runtime(java_bin, iargs, '5.10', ident_2, err_msg) <> 0 then return 1
+    ident_txt = ident_txt || '0a'x || ident_2
+    if check_netrexx..run_check(sdk_dir, java_home, 0, err_msg) <> 0 then return 1
+    if check_netrexx_package..run_check(sdk_dir, java_home, err_msg) <> 0 then return 1
+  end
+
+  partial = 0
+  if (runtime == 'regina' | runtime == 'oorexx') & classic_group \== 'all' then partial = 1
+  scope = 'full qualification'
+  if partial = 1 then scope = 'diagnostic group ' || classic_group
+
+  call append_step_summary strip(getenv('GITHUB_STEP_SUMMARY')), runtime, sys_name, scope, partial, ident_txt
+  say 'PASS: hosted ' || scope || ' ' || runtime || '/' || sys_name
+  return 0
+
+qualify_runtime: procedure = .int
+  arg runtime = .string, classic_group = .string, expose err_msg = .string
+  err_msg = ''
+  tp = strip(getenv('RUNNER_TEMP'))
+  if tp == '' then tp = strip(getenv('TMPDIR'))
+  if tp == '' then tp = strip(getenv('TEMP'))
+  if tp == '' then tp = strip(getenv('TMP'))
+  if tp == '' then do
+    if rxfs..windows() = 1 then tp = 'C:\Temp'
+    else tp = '/tmp'
+  end
+  ignored_mk = 0
+  ignored_mk = qa_common..mkdir_p(tp)
+  tmp_parent = qa_common..physical_dir_path(tp)
+  work_dir = qa_common..join_path(tmp_parent, 'csv-qualification-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work_dir) <> 0 then do
+    err_msg = 'Cannot create scratch directory ' || work_dir
+    return 1
+  end
+
+  oorexx_rel = 'oorexx-5.1.0-12973.windows.x86_64-portable-release/bin/rexx.exe'
+  q_rc = qualify_in_dir(runtime, work_dir, classic_group, oorexx_rel, err_msg)
+  if rxfs..windows() = 1 & runtime == 'oorexx' then do
+    call stop_windows_oorexx_rxapi work_dir, oorexx_rel
+  end
+  ignored_rm = 0
+  ignored_rm = qa_common..remove_tree_verified(tmp_parent, work_dir)
+  return q_rc
+
+is_valid_runtime: procedure = .int
+  arg r = .string
+  if r == 'crexx' | r == 'regina' | r == 'oorexx' | r == 'netrexx' then return 1
+  return 0
+
+is_valid_group: procedure = .int
+  arg g = .string
+  if g == 'all' | g == 'ownership' | g == 'fields' | g == 'counts' | g == 'large' | g == 'quotes' then return 1
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  rt_arg = ''
+  grp_arg = 'all'
+  i = 1
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--runtime' & i < argv[0] then do
+      rt_arg = argv[i + 1]
+      i = i + 2
+    end
+    else if a == '--classic-group' & i < argv[0] then do
+      grp_arg = argv[i + 1]
+      i = i + 2
+    end
+    else do
+      call qa_common..write_stderr 'usage: qualify_hosted.crexx --runtime <crexx|regina|oorexx|netrexx> [--classic-group <all|ownership|fields|counts|large|quotes>]'
+      return 1
+    end
+  end
+  if is_valid_runtime(rt_arg) <> 1 | is_valid_group(grp_arg) <> 1 then do
+    call qa_common..write_stderr 'qualify_hosted: invalid --runtime or --classic-group'
+    return 1
+  end
+  err = ''
+  if qualify_runtime(rt_arg, grp_arg, err) <> 0 then do
+    call qa_common..write_stderr 'qualify_hosted: ' || err
+    return 1
+  end
+  return 0

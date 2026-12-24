@@ -1,0 +1,166 @@
+/* Behavioral Verification for Step 4: Layer 3 Per-Player Military Protocols & Standing Orders.
+ *  - Contrasting `mission-command.rxs` vs. `centralized-control.rxs` on identical scenarios
+ *  - Wake Gate (`check_wake`): sleeps mid-jump & during uneventful transits; wakes on
+ *    contacts, damage, completed survey, pending alerts, and protocol-specific routine cadence
+ *    (8 ticks under centralized-control vs. 12 ticks under mission-command)
+ *  - Standing-Order Execution (`evaluate_standing_order`):
+ *    * Warship at damage=1 in combat engages/screens under mission-command (`combat_preserve_at=2`)
+ *      but withdraws/evades under centralized-control (`combat_preserve_at=1`)!
+ *    * Express packet boat runs continuous shuttle under mission-command (`continuous_shuttle`)
+ *      vs. holding station after delivery under centralized-control (`on_demand`)!
+ *  - Side-private prompt charters: Side 1 prompts contain only Side 1's protocol charter.
+ */
+options levelg
+import rxfnsb
+import sc_universe
+import sc_protocol
+import sc_scenario
+
+check: procedure = .int
+  arg ok = .int, label = .string
+  if ok = 1 then return 0
+  say "FAIL:" label
+  return 1
+
+main: procedure = .int
+  arg argv = .string[]
+  base_dir = .string
+  failures = .int
+  camp_mc = .sc_loaded_campaign
+  camp_cc = .sc_loaded_campaign
+  w_mc = .sc_universe_state
+  w_cc = .sc_universe_state
+  p_mc = .sc_military_protocol
+  p_cc = .sc_military_protocol
+  v_mc = .sc_role_view
+  v_cc = .sc_role_view
+  wk_mc = .sc_wake_decision
+  wk_cc = .sc_wake_decision
+  cmd_mc = .string
+  cmd_cc = .string
+  st = .sc_standing_order
+  pr_mc = .string
+  pr_cc = .string
+  t = .int
+  h_tmp = .sc_hull
+  idx = .int
+
+  base_dir = "."
+  if argv[0] >= 1 then base_dir = argv[1]
+  failures = 0
+
+  /* Load two identical Three Claims worlds where Side 1 uses mission-command in A and centralized-control in B */
+  camp_mc = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir, base_dir || "/protocols/mission-command.rxs", base_dir || "/protocols/centralized-control.rxs")
+  camp_cc = load_campaign_from_files(base_dir || "/scenarios/three-claims.rxs", base_dir, base_dir || "/protocols/centralized-control.rxs", base_dir || "/protocols/mission-command.rxs")
+  failures = failures + check(camp_mc.ok() = 1 & camp_cc.ok() = 1, "load contrasting protocol campaigns")
+
+  w_mc = camp_mc.world()
+  w_cc = camp_cc.world()
+  p_mc = camp_mc.protocol_for_side(1)
+  p_cc = camp_cc.protocol_for_side(1)
+
+  /* 1. Sleeping hull check: idle ship at tick 0 with hold standing order and no alerts sleeps! */
+  v_mc = w_mc.project_role_view("hull:1")
+  wk_mc = check_wake(v_mc, p_mc)
+  failures = failures + check(wk_mc.wake() = 0, "idle hull with no alerts sleeps (0 LLM calls)")
+
+  /* Mid-jump hull ALWAYS sleeps even if an alert flag was set earlier */
+  idx = w_mc.find_hull_index(1)
+  h_tmp = w_mc.hull_at(idx)
+  call h_tmp.start_jump(2, 5, 1)
+  call w_mc.set_hull_at(idx, h_tmp)
+  v_mc = w_mc.project_role_view("hull:1")
+  wk_mc = check_wake(v_mc, p_mc)
+  failures = failures + check(wk_mc.wake() = 0, "jumping hull always sleeps")
+
+  /* Reset hull 1 back to Kestrel (system 2, zone 2) at damage=1 facing hostile LCS Talon (hull 7) in same zone! */
+  idx = w_mc.find_hull_index(1)
+  h_tmp = w_mc.hull_at(idx)
+  call h_tmp.complete_jump()
+  call h_tmp.set_location(2, 2)
+  call h_tmp.set_damage(1)
+  call w_mc.set_hull_at(idx, h_tmp)
+  idx = w_mc.find_hull_index(7)
+  h_tmp = w_mc.hull_at(idx)
+  call h_tmp.set_location(2, 2)
+  call w_mc.set_hull_at(idx, h_tmp)
+
+  idx = w_cc.find_hull_index(1)
+  h_tmp = w_cc.hull_at(idx)
+  call h_tmp.set_location(2, 2)
+  call h_tmp.set_damage(1)
+  call w_cc.set_hull_at(idx, h_tmp)
+  idx = w_cc.find_hull_index(7)
+  h_tmp = w_cc.hull_at(idx)
+  call h_tmp.set_location(2, 2)
+  call w_cc.set_hull_at(idx, h_tmp)
+
+  st = w_mc.find_standing(1)
+  call st.configure("patrol", 2, 2, 2, 0, p_mc.reserve_ammo(), p_mc.combat_preserve_at(), "ord-1", 0)
+  call w_mc.add_standing(st)
+
+  st = w_cc.find_standing(1)
+  call st.configure("patrol", 2, 2, 2, 0, p_cc.reserve_ammo(), p_cc.combat_preserve_at(), "ord-1", 0)
+  call w_cc.add_standing(st)
+
+  /* 2. Hostile contact wakes both protocols, AND standing combat posture differs by protocol! */
+  v_mc = w_mc.project_role_view("hull:1")
+  v_cc = w_cc.project_role_view("hull:1")
+  wk_mc = check_wake(v_mc, p_mc)
+  wk_cc = check_wake(v_cc, p_cc)
+  failures = failures + check(wk_mc.wake() = 1 & wk_cc.wake() = 1, "hostile contact wakes captains under both protocols")
+
+  cmd_mc = evaluate_standing_order(v_mc, p_mc)
+  cmd_cc = evaluate_standing_order(v_cc, p_cc)
+  /* Mission command has combat_preserve_at=2 -> at damage=1 it fights (`act do=engage`);
+   * Centralized control has combat_preserve_at=1 -> at damage=1 it withdraws outward (`act do=move zone=3`)! */
+  failures = failures + check(pos("act do=engage", cmd_mc) > 0, "mission-command flagship at damage=1 engages enemy: " || cmd_mc)
+  failures = failures + check(pos("act do=move zone=3", cmd_cc) > 0, "centralized-control flagship at damage=1 withdraws to zone 3: " || cmd_cc)
+
+  /* 3. Courier circuit difference: packet boat 19 at home Aster (sys 1, zone 3, full fuel) with rendezvous=2 (Kestrel) */
+  idx = w_mc.find_hull_index(19)
+  h_tmp = w_mc.hull_at(idx)
+  call h_tmp.set_location(1, 3)
+  call w_mc.set_hull_at(idx, h_tmp)
+  st = w_mc.find_standing(19)
+  call st.configure("courier", 1, 1, 2, 0, 0, 1, "ord-c", 0)
+  call w_mc.add_standing(st)
+
+  idx = w_cc.find_hull_index(19)
+  h_tmp = w_cc.hull_at(idx)
+  call h_tmp.set_location(1, 3)
+  call w_cc.set_hull_at(idx, h_tmp)
+  st = w_cc.find_standing(19)
+  call st.configure("courier", 1, 1, 2, 0, 0, 1, "ord-c", 0)
+  call w_cc.add_standing(st)
+
+  cmd_mc = evaluate_standing_order(w_mc.project_role_view("hull:19"), p_mc)
+  cmd_cc = evaluate_standing_order(w_cc.project_role_view("hull:19"), p_cc)
+  failures = failures + check(pos("act do=jump to=2", cmd_mc) > 0, "continuous_shuttle courier automatically jumps back to Kestrel rendezvous")
+  failures = failures + check(pos("act do=hold", cmd_cc) > 0, "on_demand courier holds at home station until released")
+
+  /* 4. Routine reporting cadence difference on detached Commodore at quiet Nadir (sys 3: 8 ticks vs. 12 ticks) */
+  idx = w_mc.find_hull_index(4)
+  h_tmp = w_mc.hull_at(idx)
+  call h_tmp.set_location(3, 2)
+  call w_mc.set_hull_at(idx, h_tmp)
+  idx = w_cc.find_hull_index(4)
+  h_tmp = w_cc.hull_at(idx)
+  call h_tmp.set_location(3, 2)
+  call w_cc.set_hull_at(idx, h_tmp)
+  do t = 1 to 8
+    call w_mc.resolve_tick(.sc_tick_plan())
+    call w_cc.resolve_tick(.sc_tick_plan())
+  end
+  wk_mc = check_wake(w_mc.project_role_view("formation:2"), p_mc)
+  wk_cc = check_wake(w_cc.project_role_view("formation:2"), p_cc)
+  failures = failures + check(wk_mc.wake() = 0 & wk_cc.wake() = 1, "at tick 8 detached commodore wakes under 8-tick centralized cadence, sleeps under 12-tick mission-command")
+
+  /* 5. Side-private prompt composition never leaks opponent's protocol */
+  pr_mc = compose_role_prompt(w_mc.project_role_view("formation:2"), p_mc, .sc_wake_decision(1, "test"), "")
+  pr_cc = compose_role_prompt(w_mc.project_role_view("formation:3"), camp_mc.protocol_for_side(2), .sc_wake_decision(1, "test"), "")
+  failures = failures + check(pos("Naval Mission Command", pr_mc) > 0 & pos("Centralized Expeditionary Control", pr_mc) = 0, "Side 1 prompt contains only Side 1 protocol")
+  failures = failures + check(pos("Centralized Expeditionary Control", pr_cc) > 0 & pos("Naval Mission Command", pr_cc) = 0, "Side 2 prompt contains only Side 2 protocol")
+
+  if failures = 0 then say "PASS: sc_protocol per-player military protocol and standing-order checks"
+  return failures <> 0

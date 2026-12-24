@@ -1,0 +1,328 @@
+/*
+ * Pure Level B Rexx native `crexx-llama` manager builder against a retained
+ * core and matching git SDK headers (`scripts/build-llama-manager.cjs`).
+ */
+options levelb
+namespace build_llama_manager expose build_native_llama_manager
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import llama_package
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+is_hex_40: procedure = .int
+  arg s = .string
+  if length(s) <> 40 then return 0
+  if verify(s, '0123456789abcdef') <> 0 then return 0
+  return 1
+
+is_msvc_bootstrap_dll: procedure = .int
+  arg rel_name = .string
+  low = lower(rel_name)
+  if left(low, 4) \== 'bin/' | right(low, 4) \== '.dll' then return 0
+  base = substr(low, 5)
+  if pos('/', base) > 0 then return 0
+  if left(base, 9) == 'vcruntime' | left(base, 5) == 'msvcp' | ,
+     left(base, 8) == 'vccorlib' | left(base, 6) == 'concrt' then return 1
+  return 0
+
+build_rexx_native_prog: procedure = .int
+  arg repo_root = .string, work_dir = .string, bin_dir = .string, providers_dir = .string, ,
+      rel_src = .string, out_stem = .string, expose out_exe = .string, expose err_msg = .string
+  out_exe = ''
+  err_msg = ''
+  ext = release_consumer..host_exe_ext()
+  prog_p = qa_common..join_path(work_dir, out_stem || '.crexx')
+  if qa_common..copy_file_overwrite(qa_common..join_path(repo_root, rel_src), prog_p) <> 0 then do
+    err_msg = 'Failed staging ' || rel_src
+    return 1
+  end
+  cmake_bin = release_consumer..resolve_cmake_bin()
+  eargs = .string[]
+  eargs[1] = '-E'; eargs[2] = 'env'
+  eargs[3] = 'CREXX_HOME=' || qa_common..to_native_path(qa_common..join_path(work_dir, 'core'))
+  eargs[4] = '--'
+  eargs[5] = qa_common..to_native_path(qa_common..join_path(bin_dir, 'crexx' || ext))
+  eargs[6] = qa_common..to_native_path(prog_p)
+  eargs[7] = '--native'; eargs[8] = '--noexec'; eargs[9] = '--nocolor'
+  eargs[10] = '-i'; eargs[11] = qa_common..to_native_path(providers_dir)
+  so = ''; se = ''
+  if qa_common..run_tool_capture(cmake_bin, eargs, so, se, work_dir) <> 0 then do
+    err_msg = 'Native build failed for ' || rel_src || ': ' || strip(se || ' ' || so)
+    return 1
+  end
+  out_exe = qa_common..join_path(work_dir, out_stem || ext)
+  if rxfs..isfile(out_exe) <> 1 then do
+    err_msg = 'Native executable not produced: ' || out_exe
+    return 1
+  end
+  return 0
+
+build_native_llama_manager: procedure = .int
+  arg core_in = .string, output_in = .string, expose err_msg = .string
+  err_msg = ''
+  core_dir = qa_common..norm_path(rxfs..abspath(core_in))
+  output_dir = qa_common..norm_path(rxfs..abspath(output_in))
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'Output must be a new directory'
+    return 1
+  end
+
+  mdoc = .rxjson..jsondocument('{}'); c_names = .string[]; c_shas = .string[]
+  if llama_package..verify_package_manifest(core_dir, 'core-package.json', mdoc, c_names, c_shas, err_msg) <> 0 then return 1
+  commit = mdoc.get('commit')
+  if is_hex_40(commit) <> 1 then do
+    err_msg = 'Invalid core commit in core-package.json: ' || commit
+    return 1
+  end
+
+  repo_root = resolve_repo_root()
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'crexx-llama-native-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create native manager workspace ' || work
+    return 1
+  end
+
+  bin_dir = qa_common..join_path(work, 'core/bin')
+  providers_dir = qa_common..join_path(bin_dir, 'providers')
+  ignored_rm = 0
+  if release_consumer..copy_tree_verbatim(qa_common..join_path(core_dir, 'bin'), bin_dir, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+
+  if qa_common..mkdir_p(qa_common..join_path(work, 'sdk/platform')) <> 0 | ,
+     qa_common..mkdir_p(qa_common..join_path(work, 'sdk/rxpa')) <> 0 | ,
+     qa_common..mkdir_p(providers_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed creating staged SDK/provider directories'
+    return 1
+  end
+
+  hdrs = .string[]; hdrs[1] = 'rxpa/crexxpa.h'; hdrs[2] = 'platform/rxinteger.h'
+  i = .int; gargs = .string[]; gout = ''; gerr = ''
+  do i = 1 to 2
+    call arraydrop gargs
+    gargs[1] = 'show'; gargs[2] = commit || ':' || hdrs[i]
+    if qa_common..run_tool_capture('git', gargs, gout, gerr, repo_root) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'git show failed for ' || commit || ':' || hdrs[i] || ': ' || strip(gerr)
+      return 1
+    end
+    if qa_common..write_text_file(qa_common..join_path(qa_common..join_path(work, 'sdk'), hdrs[i]), gout) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Failed writing staged header ' || hdrs[i]
+      return 1
+    end
+  end
+
+  inc_dir = qa_common..join_path(work, 'sdk/rxpa')
+  nl = '0a'x
+  if qa_common..write_text_file(qa_common..join_path(inc_dir, 'crexx_version.h'), '#define rxpa_version "llama-manager-1"' || nl) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed writing staged crexx_version.h'
+    return 1
+  end
+
+  pentries = .string[]
+  pcnt = rxfs..listdir(providers_dir, pentries)
+  do i = 1 to pcnt
+    if left(pentries[i], 4) == 'rxfs' then ignored_rm = qa_common..unlink_any(qa_common..join_path(providers_dir, pentries[i]))
+  end
+  ignored_rm = qa_common..unlink_any(qa_common..join_path(bin_dir, 'rxfs.rxplugin'))
+
+  is_win = rxfs..windows()
+  ext = release_consumer..host_exe_ext()
+  arch_ext = '.a'
+  if is_win = 1 then arch_ext = '.lib'
+  rxfs_src = qa_common..join_path(repo_root, 'lib/plugins/fs/rxfs.c')
+  rxfs_plug = qa_common..join_path(providers_dir, 'rxfs.rxplugin')
+  rxfs_lib = qa_common..join_path(providers_dir, 'rxfs' || arch_ext)
+
+  cargs = .string[]; so = ''; se = ''; cc_bin = ''
+  if is_win = 1 then do
+    cargs[1] = '/nologo'; cargs[2] = '/O2'; cargs[3] = '/MD'
+    cargs[4] = '/I' || qa_common..to_native_path(inc_dir); cargs[5] = '/DPLUGIN_ID=rxfs'
+    cargs[6] = '/LD'; cargs[7] = '/DBUILD_DLL'; cargs[8] = qa_common..to_native_path(rxfs_src)
+    cargs[9] = '/Fe:' || qa_common..to_native_path(rxfs_plug)
+    if qa_common..run_tool_capture('cl', cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'MSVC rxfs DLL compile failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = '/nologo'; cargs[2] = '/O2'; cargs[3] = '/MD'
+    cargs[4] = '/I' || qa_common..to_native_path(inc_dir); cargs[5] = '/DPLUGIN_ID=rxfs'
+    cargs[6] = '/c'; cargs[7] = qa_common..to_native_path(rxfs_src); cargs[8] = '/Fo:io.obj'
+    if qa_common..run_tool_capture('cl', cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'MSVC rxfs static object compile failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = '/nologo'; cargs[2] = '/OUT:' || qa_common..to_native_path(rxfs_lib); cargs[3] = 'io.obj'
+    if qa_common..run_tool_capture('lib', cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'MSVC lib rxfs.lib failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+  else do
+    cc_bin = strip(getenv('CC'))
+    if cc_bin == '' then cc_bin = 'cc'
+    cargs[1] = '-O2'; cargs[2] = '-fPIC'; cargs[3] = '-I' || inc_dir; cargs[4] = '-DPLUGIN_ID=rxfs'
+    cargs[5] = '-shared'; cargs[6] = '-DBUILD_DLL'; cargs[7] = rxfs_src; cargs[8] = '-o'; cargs[9] = rxfs_plug
+    if qa_common..run_tool_capture(cc_bin, cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'POSIX rxfs shared compile failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = '-O2'; cargs[2] = '-fPIC'; cargs[3] = '-I' || inc_dir; cargs[4] = '-DPLUGIN_ID=rxfs'
+    cargs[5] = '-c'; cargs[6] = rxfs_src; cargs[7] = '-o'; cargs[8] = 'io.o'
+    if qa_common..run_tool_capture(cc_bin, cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'POSIX rxfs static object compile failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+    call arraydrop cargs
+    cargs[1] = 'rcs'; cargs[2] = rxfs_lib; cargs[3] = 'io.o'
+    if qa_common..run_tool_capture('ar', cargs, so, se, work) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'ar rxfs.a failed: ' || strip(se || ' ' || so)
+      return 1
+    end
+  end
+
+  if qa_common..copy_file_overwrite(rxfs_lib, qa_common..join_path(providers_dir, 'rxfs_static' || arch_ext)) <> 0 | ,
+     qa_common..copy_file_overwrite(rxfs_plug, qa_common..join_path(bin_dir, 'rxfs.rxplugin')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed staging compiled rxfs artifacts'
+    return 1
+  end
+
+  mgr_exe = ''; fsc_exe = ''
+  if build_rexx_native_prog(repo_root, work, bin_dir, providers_dir, 'packaging/llama/native/crexx-llama.crexx', 'crexx_llama', mgr_exe, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  call arraydrop cargs; cargs[1] = '--help'
+  if qa_common..run_tool_capture(mgr_exe, cargs, so, se, work) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'crexx-llama --help failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  cargs[1] = 'invalid-command'
+  rej_rc = qa_common..run_tool_capture(mgr_exe, cargs, so, se, work)
+  if rej_rc <> 1 | pos('Unknown command: invalid-command', so) = 0 | pos('no backend change is committed', so) = 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Native manager did not handle an invalid command'
+    return 1
+  end
+
+  if build_rexx_native_prog(repo_root, work, bin_dir, providers_dir, 'lib/plugins/fs/rxfs_test.crexx', 'fs_contract', fsc_exe, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  cargs[1] = 'native-manager'
+  if qa_common..run_tool_capture(fsc_exe, cargs, so, se, work) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'rxfs_test native-manager failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+
+  if qa_common..copy_file_overwrite(mgr_exe, qa_common..join_path(output_dir, 'bin/crexx-llama' || ext)) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(repo_root, 'packaging/llama/native/crexx-llama.crexx'), qa_common..join_path(output_dir, 'share/llama-management/crexx-llama.crexx')) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(repo_root, 'lib/plugins/fs/rxfs.c'), qa_common..join_path(output_dir, 'share/llama-management/rxfs.c')) <> 0 | ,
+     qa_common..copy_file_overwrite(qa_common..join_path(repo_root, 'lib/plugins/fs/rxfs_ops.h'), qa_common..join_path(output_dir, 'share/llama-management/rxfs_ops.h')) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed staging native manager output files'
+    return 1
+  end
+
+  files_json = ''
+  if release_archive..inventory_json(output_dir, '', '  ', files_json, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+
+  boot_names = .string[]; boot_shas = .string[]
+  if is_win = 1 then do
+    do i = 1 to c_names[0]
+      if is_msvc_bootstrap_dll(c_names[i]) = 1 then do
+        if qa_common..copy_file_overwrite(qa_common..join_path(core_dir, c_names[i]), qa_common..join_path(output_dir, c_names[i])) <> 0 then do
+          ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+          err_msg = 'Failed copying Windows CRT DLL ' || c_names[i]
+          return 1
+        end
+        call arrayappend boot_names, c_names[i]
+        call arrayappend boot_shas, c_shas[i]
+      end
+    end
+  end
+
+  boot_json = '{}'
+  if boot_names[0] > 0 then do
+    boot_json = '{' || nl
+    do i = 1 to boot_names[0]
+      if i > 1 then boot_json = boot_json || ',' || nl
+      boot_json = boot_json || '    ' || qa_plan..json_quote_ecma(boot_names[i]) || ': ' || qa_plan..json_quote_ecma(boot_shas[i])
+    end
+    boot_json = boot_json || nl || '  }'
+  end
+
+  mgr_json = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "core_commit": ' || qa_plan..json_quote_ecma(commit) || ',' || nl || ,
+    '  "files": ' || files_json || ',' || nl || ,
+    '  "bootstrap_files": ' || boot_json || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(output_dir, 'manager.json'), mgr_json) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed writing manager.json'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  say 'Built cREXX native manager: ' || qa_common..to_native_path(output_dir)
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  core_d = ''; out_d = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--core' & i < argv[0] then do; core_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output' & i < argv[0] then do; out_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if core_d == '' then do; call qa_common..write_stderr 'Missing --core'; return 1; end
+  if out_d == '' then do; call qa_common..write_stderr 'Missing --output'; return 1; end
+  err = ''
+  if build_native_llama_manager(core_d, out_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

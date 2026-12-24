@@ -1,0 +1,99 @@
+/*
+ * Pure Level B Rexx installed `llama.rexx` provider consumer smoke check
+ * (`scripts/test-llama-installed.cjs`).
+ */
+options levelb
+namespace test_llama_installed expose check_llama_installed
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import release_archive
+import release_smoke
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_repo_root: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..norm_path(rxfs..abspath(r))
+
+check_llama_installed: procedure = .int
+  arg prefix_in = .string, logs_in = .string, expose err_msg = .string
+  err_msg = ''
+  prefix_abs = qa_common..norm_path(rxfs..abspath(prefix_in))
+  logs_abs = qa_common..norm_path(rxfs..abspath(logs_in))
+  if qa_common..mkdir_p(logs_abs) <> 0 then do
+    err_msg = 'Cannot create logs directory ' || logs_abs
+    return 1
+  end
+
+  source_dir = qa_common..join_path(resolve_repo_root(), 'tests/native-inference')
+  man_p = qa_common..join_path(source_dir, 'fixtures/manifest.json')
+  if rxfs..pathkind(man_p) <> 1 then do
+    err_msg = 'Missing native-inference fixture manifest ' || man_p
+    return 1
+  end
+  mdoc = .rxjson..jsondocument(qa_common..read_text_file(man_p))
+  if mdoc.valid() <> 1 then do
+    err_msg = 'Invalid fixture manifest JSON'
+    return 1
+  end
+  fix_p = qa_common..join_path(qa_common..join_path(source_dir, 'fixtures'), mdoc.get('filename'))
+  fix_sha = mdoc.get('sha256')
+  if release_archive..digest(fix_p) \== fix_sha then do
+    err_msg = 'Fixture digest mismatch: ' || fix_p
+    return 1
+  end
+
+  bin_dir = qa_common..join_path(prefix_abs, 'bin')
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'llama installed consumer ' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create installed consumer workspace ' || work
+    return 1
+  end
+
+  prog = qa_common..join_path(work, 'consumer.crexx')
+  ignored_rm = 0
+  if qa_common..copy_file_overwrite(qa_common..join_path(source_dir, 'release_provider_smoke.crexx'), prog) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed staging release_provider_smoke.crexx'
+    return 1
+  end
+
+  runners = .string[]; runners[1] = 'rxvm'
+  tail = .string[]; tail[1] = fix_p; tail[2] = fix_sha
+  recs = .string[]
+  rc = release_smoke..run_smoke_bytecode(work, logs_abs, bin_dir, bin_dir, prog, 'opt', '', runners, tail, 'PASS: public llama release provider', 0, recs, err_msg)
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  return rc
+
+main: procedure = .int
+  arg argv = .string[]
+  pref = ''; logs_d = ''
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--prefix' & i < argv[0] then do; pref = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--logs' & i < argv[0] then do; logs_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  if pref == '' then do; call qa_common..write_stderr 'Missing --prefix'; return 1; end
+  if logs_d == '' then do; call qa_common..write_stderr 'Missing --logs'; return 1; end
+  err = ''
+  if check_llama_installed(pref, logs_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

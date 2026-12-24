@@ -34,13 +34,17 @@ add_rxpa_provider_package(float INSTALL)
 # historical artifacts as declaration-time compatibility inputs for existing
 # source/build invocations; their embedded provider identity remains rxfloat.
 add_custom_command(TARGET float POST_BUILD
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:float>"
-                "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin")
+                "${CMAKE_BINARY_DIR}/bin/rx_rxmath.rxplugin"
+        VERBATIM)
 add_custom_command(TARGET float_static POST_BUILD
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "$<TARGET_FILE:float_static>"
-                "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}")
+                "${CMAKE_BINARY_DIR}/bin/rx_rxmath_static${CMAKE_STATIC_LIBRARY_SUFFIX}"
+        VERBATIM)
 add_custom_target(_rxmath DEPENDS float)
 add_custom_target(_rxmath_static DEPENDS float_static)
 

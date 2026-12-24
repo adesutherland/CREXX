@@ -280,7 +280,7 @@ EOF
     trap "rm -rf -- $(printf '%q' "$work")" EXIT
   fi
 
-  local release_helper="$script_dir/windows-release-assets.cjs"
+  local release_helper="$script_dir/windows_release_assets.crexx"
   local source_state=""
   local download_dir unpack_dir
   download_dir="$work/download"
@@ -343,11 +343,10 @@ EOF
     fi
 
     echo "Downloading $repo@$tag asset $asset"
-    require_cmd node
     source_state="$work/source.json"
-    node "$release_helper" capture --repo "$repo" --tag "$tag" --asset "$asset" --state "$source_state"
+    bash "$script_dir/crexx-qa.sh" "$release_helper" capture --repo "$repo" --tag "$tag" --asset "$asset" --state "$source_state"
     zip_path="$download_dir/$asset"
-    node "$release_helper" download --state "$source_state" "$zip_path"
+    bash "$script_dir/crexx-qa.sh" "$release_helper" download --state "$source_state" "$zip_path"
   fi
 
   [[ -f "$zip_path" ]] || die "ZIP not found: $zip_path"
@@ -373,7 +372,7 @@ EOF
   fi
 
   if [[ -n "$source_state" ]]; then
-    node "$release_helper" payload --state "$source_state" "$payload_dir"
+    bash "$script_dir/crexx-qa.sh" "$release_helper" payload --state "$source_state" "$payload_dir"
   fi
   if [[ "$sign_installer" -eq 1 ]]; then
     # shellcheck source=scripts/windows-signing-common.sh
@@ -511,7 +510,7 @@ SIGN_HELPER
     require_cmd gh
     [[ -n "$repo" && -n "$tag" ]] || die "internal error: upload requires repo and tag"
     echo "Uploading $(basename "$output") to $repo@$tag"
-    node "$release_helper" publish --state "$source_state" "$output"
+    bash "$script_dir/crexx-qa.sh" "$release_helper" publish --state "$source_state" "$output"
   fi
 
   echo "Created $output"

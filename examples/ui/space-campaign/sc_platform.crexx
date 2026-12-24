@@ -1,0 +1,798 @@
+/* Layer 1: Command & Agent Platform (`sc_platform`).
+ *
+ * Game-agnostic command-seat host providing:
+ *  - Symmetric human / LLM / scripted controller seats (`hq-1`, `hq-2`, officers)
+ *  - Fenced mid-game controller handover (`generation` counter)
+ *  - HQ staff adviser consultation and explicit `OrderProposal` draft/approval
+ *  - Wake-first parallel `task` execution for woken officers (up to 4 lanes)
+ *  - Bounded query/repair loop and safe standing-order fallback (preserving
+ *    unhandled alerts across model errors/timeouts)
+ *  - Exact zero-LLM replay from `sc_campaign_store` external inputs
+ */
+options levelg
+namespace sc_platform expose sc_seat_grant sc_order_proposal sc_campaign_platform replay_campaign_store officer_llm_worker
+import rxfnsb
+import concurrency
+import sc_universe
+import sc_language
+import sc_protocol
+import sc_scenario
+import sc_store
+import sc_llm_adapter
+
+/** Parallel worker task executing one stateless LLM inference call. */
+officer_llm_worker: task = .string
+  arg provider = .string, model = .string, host = .string, port = .int, timeout_ms = .int, prompt = .string
+  reply = .string
+  err = .string
+  rc = .int
+  rc = sc_llm_call(provider, model, host, port, timeout_ms, prompt, reply, err)
+  if rc <> 0 then return "ERR:" || err
+  return "OK:" || reply
+
+/** Execute one bounded batch of 1..4 woken-officer LLM tasks in parallel on `pool`. */
+run_woken_batch: procedure = .void
+  arg expose pool = .taskpool, count = .int, c1 = .sc_llm_config, p1 = .string, c2 = .sc_llm_config, p2 = .string, c3 = .sc_llm_config, p3 = .string, c4 = .sc_llm_config, p4 = .string, expose out1 = .string, expose out2 = .string, expose out3 = .string, expose out4 = .string
+  sc4 = .taskscope
+  sc3 = .taskscope
+  sc2 = .taskscope
+  sc1 = .taskscope
+  r1 = .string
+  r2 = .string
+  r3 = .string
+  r4 = .string
+  out1 = ""; out2 = ""; out3 = ""; out4 = ""
+  if count >= 4 then do
+    sc4 = .taskscope.collectall(pool, -1)
+    do parallel using sc4
+      r1 = officer_llm_worker(c1.provider(), c1.model(), c1.host(), c1.port(), c1.timeout_ms(), p1)
+      r2 = officer_llm_worker(c2.provider(), c2.model(), c2.host(), c2.port(), c2.timeout_ms(), p2)
+      r3 = officer_llm_worker(c3.provider(), c3.model(), c3.host(), c3.port(), c3.timeout_ms(), p3)
+      r4 = officer_llm_worker(c4.provider(), c4.model(), c4.host(), c4.port(), c4.timeout_ms(), p4)
+    end
+    out1 = r1; out2 = r2; out3 = r3; out4 = r4
+  end
+  else if count = 3 then do
+    sc3 = .taskscope.collectall(pool, -1)
+    do parallel using sc3
+      r1 = officer_llm_worker(c1.provider(), c1.model(), c1.host(), c1.port(), c1.timeout_ms(), p1)
+      r2 = officer_llm_worker(c2.provider(), c2.model(), c2.host(), c2.port(), c2.timeout_ms(), p2)
+      r3 = officer_llm_worker(c3.provider(), c3.model(), c3.host(), c3.port(), c3.timeout_ms(), p3)
+    end
+    out1 = r1; out2 = r2; out3 = r3
+  end
+  else if count = 2 then do
+    sc2 = .taskscope.collectall(pool, -1)
+    do parallel using sc2
+      r1 = officer_llm_worker(c1.provider(), c1.model(), c1.host(), c1.port(), c1.timeout_ms(), p1)
+      r2 = officer_llm_worker(c2.provider(), c2.model(), c2.host(), c2.port(), c2.timeout_ms(), p2)
+    end
+    out1 = r1; out2 = r2
+  end
+  else if count = 1 then do
+    sc1 = .taskscope.collectall(pool, -1)
+    do parallel using sc1
+      r1 = officer_llm_worker(c1.provider(), c1.model(), c1.host(), c1.port(), c1.timeout_ms(), p1)
+    end
+    out1 = r1
+  end
+  return
+
+/** Seat ownership and generation fence. */
+sc_seat_grant: class
+  _seat_id = .string
+  _controller_kind = .string
+  _controller_id = .string
+  _generation = .int
+
+  *: factory
+    arg seat_id = .string, kind = "ai", ctrl_id = "default", gen = 1
+    _seat_id = seat_id
+    _controller_kind = lower(kind)
+    _controller_id = ctrl_id
+    _generation = gen
+    return
+
+  seat_id: method = .string; return _seat_id
+  controller_kind: method = .string; return _controller_kind
+  controller_id: method = .string; return _controller_id
+  generation: method = .int; return _generation
+
+  handover: method = .int
+    arg expected_gen = .int, new_kind = .string, new_id = .string
+    if expected_gen <> _generation then return 0
+    _controller_kind = lower(new_kind)
+    _controller_id = new_id
+    _generation = _generation + 1
+    return _generation
+
+/** Unapproved HQ order draft retained across consultations and controller handovers. */
+sc_order_proposal: class
+  _seat_id = .string
+  _revision = .int
+  _tick_created = .int
+  _player_intent = .string
+  _staff_advice = .string
+  _command_block = .string
+  _active = .int
+
+  *: factory
+    arg seat_id = .string
+    _seat_id = seat_id
+    _revision = 0
+    _tick_created = 0
+    _player_intent = ""
+    _staff_advice = ""
+    _command_block = ""
+    _active = 0
+    return
+
+  seat_id: method = .string; return _seat_id
+  revision: method = .int; return _revision
+  tick_created: method = .int; return _tick_created
+  player_intent: method = .string; return _player_intent
+  staff_advice: method = .string; return _staff_advice
+  command_block: method = .string; return _command_block
+  active: method = .int; return _active
+
+  update_draft: method = .int
+    arg tick = .int, intent = .string, advice = .string, cmd_block = .string
+    _revision = _revision + 1
+    _tick_created = tick
+    _player_intent = intent
+    _staff_advice = advice
+    _command_block = cmd_block
+    _active = 1
+    return _revision
+
+  clear: method = .void
+    _active = 0
+    _command_block = ""
+    return
+
+/** Authoritative multi-agent / human-in-the-loop campaign host. */
+sc_campaign_platform: class
+  _campaign = .sc_loaded_campaign
+  _world = .sc_universe_state
+  _store = .sc_campaign_store
+  _llm = .sc_llm_config
+  _llm_s2 = .sc_llm_config
+  _verbose = .int
+  _clock_mode = .string
+  _grants = .sc_seat_grant[]
+  _grant_count = .int
+  _proposal_s1 = .sc_order_proposal
+  _proposal_s2 = .sc_order_proposal
+  _chat_s1 = .string
+  _chat_s2 = .string
+  _pending_plan = .sc_tick_plan
+  _Pending_commits = .string[]
+  _pending_commit_count = .int
+  _woken_calls = .int
+  _sleeping_skips = .int
+  _fallback_count = .int
+  _last_error = .string
+
+  *: factory
+    arg campaign = .sc_loaded_campaign, store = .sc_campaign_store, llm = .sc_llm_config, s1_kind = "human", s2_kind = "ai"
+    w = .sc_universe_state
+    p1 = .sc_military_protocol
+    p2 = .sc_military_protocol
+    i = .int
+    sid = .string
+    g = .sc_seat_grant
+    _campaign = campaign
+    _world = campaign.world()
+    _store = store
+    _llm = llm
+    _llm_s2 = llm
+    _verbose = 0
+    _clock_mode = "turn"
+    _grant_count = 0
+    _proposal_s1 = .sc_order_proposal("hq-1")
+    _proposal_s2 = .sc_order_proposal("hq-2")
+    _chat_s1 = ""
+    _chat_s2 = ""
+    _pending_plan = .sc_tick_plan()
+    _pending_commit_count = 0
+    _woken_calls = 0
+    _sleeping_skips = 0
+    _fallback_count = 0
+    _last_error = ""
+
+    w = _world
+    p1 = campaign.protocol_for_side(1)
+    p2 = campaign.protocol_for_side(2)
+    if _store.ok() = 1 & _store.has_campaign() = 0 then do
+      call _store.init_campaign(w.scenario_id(), campaign.scenario_source(), p1.id(), p1.source_text(), p2.id(), p2.source_text(), w.seed())
+    end
+
+    _grant_count = _grant_count + 1
+    g = .sc_seat_grant("hq-1", s1_kind, "player-1", 1)
+    _grants[_grant_count] = g
+    if _store.ok() = 1 then call _store.save_grant("hq-1", g.controller_kind(), g.controller_id(), g.generation(), _clock_mode)
+
+    _grant_count = _grant_count + 1
+    g = .sc_seat_grant("hq-2", s2_kind, "opponent-2", 1)
+    _grants[_grant_count] = g
+    if _store.ok() = 1 then call _store.save_grant("hq-2", g.controller_kind(), g.controller_id(), g.generation(), _clock_mode)
+
+    do i = 1 to w.formation_count()
+      sid = w.formation_at(i).office_id()
+      _grant_count = _grant_count + 1
+      g = .sc_seat_grant(sid, "ai", w.formation_at(i).commodore_id(), 1)
+      _grants[_grant_count] = g
+      if _store.ok() = 1 then call _store.save_grant(sid, g.controller_kind(), g.controller_id(), g.generation(), _clock_mode)
+    end
+    do i = 1 to w.hull_count()
+      sid = w.hull_at(i).office_id()
+      _grant_count = _grant_count + 1
+      g = .sc_seat_grant(sid, "ai", w.hull_at(i).captain_id(), 1)
+      _grants[_grant_count] = g
+      if _store.ok() = 1 then call _store.save_grant(sid, g.controller_kind(), g.controller_id(), g.generation(), _clock_mode)
+    end
+    return
+
+  world: method = .sc_universe_state; return _world
+  campaign: method = .sc_loaded_campaign; return _campaign
+  raise_office_alert: method = .void
+    arg office_id = .string, reason = .string
+    oidx = .int
+    off_obj = .sc_officer
+    oidx = _world.find_officer_by_office(office_id)
+    if oidx > 0 then do
+      off_obj = _world.officer_at(oidx)
+      call off_obj.raise_alert(reason)
+      call _world.set_officer_at(oidx, off_obj)
+    end
+    return
+  store: method = .sc_campaign_store; return _store
+  llm_config: method = .sc_llm_config; return _llm
+  set_llm_config: method = .void; arg cfg = .sc_llm_config; _llm = cfg; _llm_s2 = cfg; return
+  set_side_llm_config: method = .void
+    arg side_id = .int, cfg = .sc_llm_config
+    if side_id = 2 then _llm_s2 = cfg
+    else _llm = cfg
+    return
+  llm_for_side: method = .sc_llm_config
+    arg side_id = .int
+    if side_id = 2 then return _llm_s2
+    return _llm
+  set_verbose: method = .void; arg v = .int; _verbose = v; return
+  woken_calls: method = .int; return _woken_calls
+  sleeping_skips: method = .int; return _sleeping_skips
+  fallback_count: method = .int; return _fallback_count
+  last_error: method = .string; return _last_error
+  chat_for_side: method = .string
+    arg side_id = .int
+    if side_id = 2 then return _chat_s2
+    return _chat_s1
+
+  proposal_for_seat: method = .sc_order_proposal
+    arg seat_id = .string
+    if seat_id = "hq-2" then return _proposal_s2
+    return _proposal_s1
+
+  register_seat: method = .void
+    arg seat_id = .string, kind = .string, ctrl_id = .string
+    g = .sc_seat_grant
+    _grant_count = _grant_count + 1
+    g = .sc_seat_grant(seat_id, kind, ctrl_id, 1)
+    _grants[_grant_count] = g
+    if _store.ok() = 1 then call _store.save_grant(seat_id, g.controller_kind(), g.controller_id(), g.generation(), _clock_mode)
+    return
+
+  find_grant_index: method = .int
+    arg seat_id = .string
+    i = .int
+    do i = 1 to _grant_count
+      if _grants[i].seat_id() = seat_id then return i
+    end
+    return 0
+
+  seat_grant: method = .sc_seat_grant
+    arg seat_id = .string
+    idx = .int
+    idx = find_grant_index(seat_id)
+    if idx = 0 then return .sc_seat_grant(seat_id, "viewer", "none", 0)
+    return _grants[idx]
+
+  /** Atomically transfer control of a seat (e.g. human <-> AI), advancing generation and fencing old completions. */
+  handover_seat: method = .int
+    arg seat_id = .string, expected_gen = .int, new_kind = .string, new_ctrl_id = .string
+    idx = .int
+    new_gen = .int
+    g = .sc_seat_grant
+    idx = find_grant_index(seat_id)
+    if idx = 0 then do
+      _last_error = "Unknown seat '" || seat_id || "'"
+      return 0
+    end
+    g = _grants[idx]
+    new_gen = g.handover(expected_gen, new_kind, new_ctrl_id)
+    if new_gen = 0 then do
+      _last_error = "Stale generation " || expected_gen || " for seat '" || seat_id || "'"
+      return 0
+    end
+    _grants[idx] = g
+    if _store.ok() = 1 then do
+      call _store.save_grant(seat_id, new_kind, new_ctrl_id, new_gen, _clock_mode)
+      call _store.append_input(_world.tick(), seat_id, new_gen, "handover", "controller kind=" || new_kind || " id=" || sc_quote(new_ctrl_id), "seat_handover")
+    end
+    return new_gen
+
+  /** Stage an unapproved order draft on an HQ seat (either via staff LLM consultation or direct draft editing). */
+  draft_hq_proposal: method = .int
+    arg seat_id = .string, expected_gen = .int, player_intent = .string, direct_commands = ""
+    g = .sc_seat_grant
+    prop = .sc_order_proposal
+    side_id = .int
+    view = .sc_role_view
+    proto = .sc_military_protocol
+    side_llm = .sc_llm_config
+    wake = .sc_wake_decision
+    prompt = .string
+    reply = .string
+    err = .string
+    rc = .int
+    advice = .string
+    cmd_lines = .string
+    s = .string
+    nl = .int
+    ln = .string
+    rev = .int
+
+    g = seat_grant(seat_id)
+    if g.generation() = 0 | g.generation() <> expected_gen then do
+      _last_error = "Stale controller generation for '" || seat_id || "'"
+      return 0
+    end
+    if seat_id <> "hq-1" & seat_id <> "hq-2" then do
+      _last_error = "Proposals belong to HQ seats"
+      return 0
+    end
+    side_id = 1
+    if seat_id = "hq-2" then side_id = 2
+    prop = proposal_for_seat(seat_id)
+    view = world().project_role_view(seat_id)
+    proto = _campaign.protocol_for_side(side_id)
+
+    if strip(direct_commands) <> "" then do
+      advice = "Draft prepared directly from headquarters instruction."
+      cmd_lines = strip(direct_commands)
+    end
+    else do
+      wake = .sc_wake_decision(1, "staff_consultation")
+      prompt = compose_role_prompt(view, proto, wake, "STAFF_CONSULTATION: " || player_intent)
+      side_llm = llm_for_side(side_id)
+      rc = sc_llm_call(side_llm.provider(), side_llm.model(), side_llm.host(), side_llm.port(), side_llm.timeout_ms(), prompt, reply, err)
+      /* Recheck generation fence after synchronous/external model call */
+      if seat_grant(seat_id).generation() <> expected_gen then do
+        _last_error = "Controller generation changed during staff consultation"
+        return 0
+      end
+      if rc <> 0 then do
+        _last_error = "Staff consultation failed: " || err
+        return 0
+      end
+      advice = ""
+      cmd_lines = ""
+      s = changestr('0d'x, reply, "")
+      do while s <> ""
+        nl = pos('0a'x, s)
+        if nl = 0 then do; ln = s; s = ""; end
+        else do; ln = substr(s, 1, nl - 1); s = substr(s, nl + 1); end
+        if left(strip(ln), 7) = "ADVICE:" then advice = strip(substr(strip(ln), 8))
+        else if strip(ln) <> "" then do
+          if cmd_lines <> "" then cmd_lines = cmd_lines || '0a'x
+          cmd_lines = cmd_lines || strip(ln)
+        end
+      end
+      if advice = "" then advice = "Staff draft ready for commander review."
+    end
+
+    rev = prop.update_draft(_world.tick(), player_intent, advice, cmd_lines)
+    if seat_id = "hq-2" then _proposal_s2 = prop
+    else _proposal_s1 = prop
+    if side_id = 1 then _chat_s1 = _chat_s1 || "[T" || _world.tick() || " Commander] " || player_intent || '0a'x || "[T" || _world.tick() || " Staff] " || advice || '0a'x
+    else _chat_s2 = _chat_s2 || "[T" || _world.tick() || " Commander] " || player_intent || '0a'x || "[T" || _world.tick() || " Staff] " || advice || '0a'x
+    return rev
+
+  discard_hq_proposal: method = .void
+    arg seat_id = .string
+    if seat_id = "hq-2" then call _proposal_s2.clear()
+    else call _proposal_s1.clear()
+    return
+
+  /** Approve and atomically admit an HQ proposal at the expected controller generation & proposal revision. */
+  approve_hq_proposal: method = .sc_cmd_reply
+    arg seat_id = .string, expected_gen = .int, expected_rev = .int
+    prop = .sc_order_proposal
+    rep = .sc_cmd_reply
+    prop = proposal_for_seat(seat_id)
+    if prop.active() = 0 | prop.revision() <> expected_rev then
+      return .sc_cmd_reply(0, 0, "SC_STALE_PROPOSAL", "Proposal revision mismatch or no active draft")
+    rep = submit_seat_commands(seat_id, expected_gen, prop.command_block())
+    if rep.ok() = 1 & rep.committed() = 1 then call discard_hq_proposal(seat_id)
+    return rep
+
+  /** Directly validate, persist, and stage a committed command block for any seat at `expected_gen`. */
+  submit_seat_commands: method = .sc_cmd_reply
+    arg seat_id = .string, expected_gen = .int, command_block = .string
+    g = .sc_seat_grant
+    view = .sc_role_view
+    sess = .sc_command_session
+    rep = .sc_cmd_reply
+
+    g = seat_grant(seat_id)
+    if g.generation() = 0 | g.generation() <> expected_gen then
+      return .sc_cmd_reply(0, 0, "SC_FENCED_GENERATION", "Stale or invalid controller generation")
+    view = _world.project_role_view(seat_id)
+    sess = .sc_command_session(view)
+    rep = sess.execute_block(command_block)
+    if rep.ok() = 0 then return rep
+    if rep.committed() = 0 then
+      return .sc_cmd_reply(0, 0, "SC_UNCOMMITTED", "Command block must end with 'submit' or 'pass'")
+    call sess.apply_to_plan(_world, _pending_plan, 1)
+    _pending_commit_count = _pending_commit_count + 1
+    _Pending_commits[_pending_commit_count] = seat_id
+    if _store.ok() = 1 then
+      call _store.append_input(_world.tick(), seat_id, expected_gen, "seat_commit", command_block, sess.reason())
+    return rep
+
+  seat_already_committed: method = .int
+    arg seat_id = .string
+    i = .int
+    do i = 1 to _pending_commit_count
+      if _Pending_commits[i] = seat_id then return 1
+    end
+    return 0
+
+  /** Apply a committed or fallback woken-officer response after parallel inference completes. */
+  finalize_woken_seat: method = .void
+    arg seat_id = .string, started_gen = .int, view = .sc_role_view, proto = .sc_military_protocol, base_prompt = .string, raw_worker_out = .string
+    w = .sc_universe_state
+    sess = .sc_command_session
+    rep = .sc_cmd_reply
+    attempt = .int
+    candidate = .string
+    committed_ok = .int
+    fb_block = .string
+    retry_prompt = .string
+    retry_out = .string
+    retry_err = .string
+    last_diag = .string
+    rep_tag = .string
+    rc = .int
+    side_llm = .sc_llm_config
+
+    side_llm = llm_for_side(view.side_id())
+    /* Fence check: if controller generation changed mid-flight, fall back cleanly without admitting stale reply */
+    committed_ok = 0
+    last_diag = left(raw_worker_out, 120)
+    if seat_grant(seat_id).generation() = started_gen & left(raw_worker_out, 3) = "OK:" then do
+      candidate = substr(raw_worker_out, 4)
+      do attempt = 1 to 3
+        sess = .sc_command_session(view)
+        rep = sess.execute_block(candidate)
+        if rep.ok() = 1 & rep.committed() = 1 then do
+          call sess.apply_to_plan(_world, _pending_plan, 1)
+          if _store.ok() = 1 then
+            call _store.append_input(_world.tick(), seat_id, started_gen, "seat_commit", candidate, sess.reason())
+          if _verbose = 1 then do
+            rep_tag = ""
+            if attempt > 1 then rep_tag = " repaired#" || (attempt - 1)
+            say "[T" || _world.tick() || " " || view.office_label(seat_id) || " " || view.officer_name() || " " || side_llm.provider() || "/" || side_llm.model() || rep_tag || "] " || changestr('0a'x, strip(candidate), " | ")
+          end
+          committed_ok = 1
+          leave
+        end
+        last_diag = rep.output()
+        if attempt < 3 then do
+          /* Up to 2 repair retries within the same frozen tick, echoing the exact failed lines & error */
+          if rep.ok() = 1 & rep.committed() = 0 then
+            retry_prompt = base_prompt || '0a'x || "--- REPAIR ATTEMPT " || attempt || " OF 2 ---" || '0a'x || "YOUR_INCOMPLETE_SUBMISSION:" || '0a'x || strip(candidate) || '0a'x || "SESSION_OUTPUT:" || '0a'x || rep.output() || '0a'x || "You did not end with 'submit reason=""...""' (or 'pass' for HQ). Output your complete command block ending with submit or pass."
+          else
+            retry_prompt = base_prompt || '0a'x || "--- REPAIR ATTEMPT " || attempt || " OF 2 ---" || '0a'x || "YOUR_FAILED_SUBMISSION:" || '0a'x || strip(candidate) || '0a'x || "VALIDATION_ERROR:" || '0a'x || rep.output() || '0a'x || "Fix the rejected command line above and output ONLY your complete corrected command block ending with submit reason=""..."" (or pass for HQ)."
+          rc = sc_llm_call(side_llm.provider(), side_llm.model(), side_llm.host(), side_llm.port(), side_llm.timeout_ms(), retry_prompt, retry_out, retry_err)
+          if rc <> 0 then do
+            last_diag = "retry_llm_err:" || retry_err
+            leave
+          end
+          candidate = retry_out
+        end
+      end
+    end
+
+    if committed_ok = 0 then do
+      if _verbose = 1 then
+        say "[T" || _world.tick() || " " || view.office_label(seat_id) || " FALLBACK] (" || changestr('0a'x, last_diag, " ; ") || ")"
+      /* Safe Fallback (commit_mode=2): preserves pending alerts for next tick while advancing routine cadence */
+      _fallback_count = _fallback_count + 1
+      fb_block = evaluate_standing_order(view, proto)
+      sess = .sc_command_session(view)
+      rep = sess.execute_block(fb_block)
+      if rep.ok() = 1 & rep.committed() = 1 then do
+        call sess.apply_to_plan(_world, _pending_plan, 2)
+        if _store.ok() = 1 then
+          call _store.append_input(_world.tick(), seat_id, started_gen, "seat_fallback", fb_block, "fallback_standing_order")
+      end
+    end
+    return
+
+  /** Advance the campaign by one deterministic 6-hour tick. */
+  step_tick: method = .int
+    arg force_checkpoint = 1
+    w = .sc_universe_state
+    f_tmp = .sc_formation
+    h_tmp = .sc_hull
+    seats = .string[]
+    seat_n = .int
+    i = .int
+    sid = .string
+    g = .sc_seat_grant
+    side_id = .int
+    proto = .sc_military_protocol
+    view = .sc_role_view
+    wake = .sc_wake_decision
+    st_block = .string
+    sess = .sc_command_session
+    rep = .sc_cmd_reply
+    woken_ids = .string[]
+    woken_gens = .int[]
+    woken_views = .sc_role_view[]
+    woken_protos = .sc_military_protocol[]
+    woken_llms = .sc_llm_config[]
+    woken_prompts = .string[]
+    woken_n = .int
+    b = .int
+    rem = .int
+    batch_n = .int
+    p2_arg = .string
+    p3_arg = .string
+    p4_arg = .string
+    c2_arg = .sc_llm_config
+    c3_arg = .sc_llm_config
+    c4_arg = .sc_llm_config
+    fact_before = .int
+    f_ev = .sc_fact
+    pool = .taskpool
+    r1 = .string
+    r2 = .string
+    r3 = .string
+    r4 = .string
+    d1 = .string
+    d2 = .string
+
+    if _world.winner_side() > 0 then return 0
+
+    /* Build ordered list of active seats: AI-controlled HQs first, then commodores, then captains */
+    seat_n = 0
+    do i = 1 to 2
+      sid = "hq-" || i
+      if seat_grant(sid).controller_kind() = "ai" & seat_already_committed(sid) = 0 then do
+        seat_n = seat_n + 1
+        seats[seat_n] = sid
+      end
+    end
+    do i = 1 to _world.formation_count()
+      f_tmp = _world.formation_at(i)
+      sid = f_tmp.office_id()
+      if seat_already_committed(sid) = 0 then do
+        seat_n = seat_n + 1
+        seats[seat_n] = sid
+      end
+    end
+    do i = 1 to _world.hull_count()
+      h_tmp = _world.hull_at(i)
+      sid = h_tmp.office_id()
+      if seat_already_committed(sid) = 0 then do
+        seat_n = seat_n + 1
+        seats[seat_n] = sid
+      end
+    end
+
+    /* Evaluate fast pure-cREXX Wake Gate BEFORE building prompts or spawning workers */
+    woken_n = 0
+    do i = 1 to seat_n
+      sid = seats[i]
+      side_id = _world.office_side(sid)
+      proto = _campaign.protocol_for_side(side_id)
+      view = _world.project_role_view(sid)
+      wake = check_wake(view, proto)
+      if wake.wake() = 0 then do
+        _sleeping_skips = _sleeping_skips + 1
+        if left(sid, 5) = "hull:" then do
+          st_block = evaluate_standing_order(view, proto)
+          sess = .sc_command_session(view)
+          rep = sess.execute_block(st_block)
+          if rep.ok() = 1 & rep.committed() = 1 then
+            call sess.apply_to_plan(_world, _pending_plan, 0)
+        end
+      end
+      else do
+        _woken_calls = _woken_calls + 1
+        woken_n = woken_n + 1
+        g = seat_grant(sid)
+        woken_ids[woken_n] = sid
+        woken_gens[woken_n] = g.generation()
+        woken_views[woken_n] = view
+        woken_protos[woken_n] = proto
+        woken_llms[woken_n] = llm_for_side(side_id)
+        woken_prompts[woken_n] = compose_role_prompt(view, proto, wake, "")
+      end
+    end
+
+    /* Dispatch woken seats in structured 4-lane parallel batches */
+    if woken_n > 0 then do
+      pool = .taskpool.local(4, 16)
+      b = 1
+      do while b <= woken_n
+        rem = woken_n - b + 1
+        batch_n = intmin(4, rem)
+        p2_arg = ""; p3_arg = ""; p4_arg = ""
+        c2_arg = woken_llms[b]; c3_arg = woken_llms[b]; c4_arg = woken_llms[b]
+        if batch_n >= 2 then do; p2_arg = woken_prompts[b + 1]; c2_arg = woken_llms[b + 1]; end
+        if batch_n >= 3 then do; p3_arg = woken_prompts[b + 2]; c3_arg = woken_llms[b + 2]; end
+        if batch_n >= 4 then do; p4_arg = woken_prompts[b + 3]; c4_arg = woken_llms[b + 3]; end
+        call run_woken_batch(pool, batch_n, woken_llms[b], woken_prompts[b], c2_arg, p2_arg, c3_arg, p3_arg, c4_arg, p4_arg, r1, r2, r3, r4)
+        call finalize_woken_seat(woken_ids[b], woken_gens[b], woken_views[b], woken_protos[b], woken_prompts[b], r1)
+        if batch_n >= 2 then call finalize_woken_seat(woken_ids[b + 1], woken_gens[b + 1], woken_views[b + 1], woken_protos[b + 1], woken_prompts[b + 1], r2)
+        if batch_n >= 3 then call finalize_woken_seat(woken_ids[b + 2], woken_gens[b + 2], woken_views[b + 2], woken_protos[b + 2], woken_prompts[b + 2], r3)
+        if batch_n >= 4 then call finalize_woken_seat(woken_ids[b + 3], woken_gens[b + 3], woken_views[b + 3], woken_protos[b + 3], woken_prompts[b + 3], r4)
+        b = b + batch_n
+      end
+      call pool.close()
+    end
+
+    /* Resolve deterministic 6-stage Universe tick and persist closed-tick barrier */
+    fact_before = _world.fact_count()
+    call _world.resolve_tick(_pending_plan)
+    if _verbose = 1 then do
+      do i = fact_before + 1 to _world.fact_count()
+        f_ev = _world.fact_at(i)
+        say "  [Event T" || f_ev.tick() || " " || f_ev.category() || "] " || f_ev.summary()
+      end
+    end
+    _pending_plan = .sc_tick_plan()
+    _pending_commit_count = 0
+
+    if _store.ok() = 1 then do
+      d1 = ""
+      d2 = ""
+      if force_checkpoint = 1 | _world.tick() = 1 | (_world.tick() <mod> 10) = 0 | _world.winner_side() > 0 then do
+        view = _world.project_role_view("hq-1")
+        d1 = view.digest()
+        view = _world.project_role_view("hq-2")
+        d2 = view.digest()
+      end
+      call _store.record_closed_tick(_world.tick(), d1, d2)
+    end
+    return _world.tick()
+
+  /** Advance `count` ticks (stopping early if a victory condition triggers). */
+  step_ticks: method = .int
+    arg count = .int
+    i = .int
+    do i = 1 to count
+      if world().winner_side() > 0 then leave
+      call step_tick(i = count)
+    end
+    return world().tick()
+
+/** Deterministic Zero-LLM Replay from an `sc_campaign_store`:
+ * Reconstructs the campaign solely from `campaign_meta` + `external_inputs`
+ * and verifies closed-tick digests against `world_checkpoints`.
+ */
+replay_campaign_store: procedure = .sc_loaded_campaign
+  arg expose store = .sc_campaign_store, expose verify_error = .string
+  scen_src = .string
+  p1_src = .string
+  p2_src = .string
+  closed_t = .int
+  loaded = .sc_loaded_campaign
+  w = .sc_universe_state
+  inputs = .sc_input_entry[]
+  plan = .sc_tick_plan
+  committed_seats = .string[]
+  committed_count = .int
+  i = .int
+  j = .int
+  e = .sc_input_entry
+  ik = .string
+  sid = .string
+  view = .sc_role_view
+  sess = .sc_command_session
+  rep = .sc_cmd_reply
+  off_idx = .int
+  off_obj = .sc_officer
+  saved_alert = .int
+  saved_reason = .string
+  already = .int
+  side_id = .int
+  proto = .sc_military_protocol
+  st_block = .string
+  exp_d1 = .string
+  exp_d2 = .string
+  act_d1 = .string
+  act_d2 = .string
+
+  verify_error = ""
+  scen_src = ""; p1_src = ""; p2_src = ""; closed_t = 0
+  if store.read_meta(scen_src, p1_src, p2_src, closed_t) = 0 then do
+    loaded = .sc_loaded_campaign()
+    verify_error = "Could not read campaign_meta from store"
+    call loaded.set_error(verify_error)
+    return loaded
+  end
+  loaded = load_campaign_from_sources(scen_src, "replay-scenario.rxs", p1_src, "replay-p1.rxs", p2_src, "replay-p2.rxs")
+  if loaded.ok() = 0 then do
+    verify_error = loaded.error()
+    return loaded
+  end
+  w = loaded.world()
+  inputs = store.read_inputs()
+  plan = .sc_tick_plan()
+  committed_count = 0
+
+  do i = 1 to inputs[0]
+    e = inputs[i]
+    ik = e.input_kind()
+    if ik = "handover" then iterate
+    else if ik = "seat_commit" | ik = "seat_fallback" then do
+      sid = e.seat_id()
+      view = w.project_role_view(sid)
+      sess = .sc_command_session(view)
+      rep = sess.execute_block(e.command_block())
+      if rep.ok() = 0 | rep.committed() = 0 then do
+        verify_error = "Replay command failed at seq=" || e.seq() || " seat=" || sid || ": " || rep.output()
+        call loaded.set_error(verify_error)
+        return loaded
+      end
+      if ik = "seat_commit" then call sess.apply_to_plan(w, plan, 1)
+      else call sess.apply_to_plan(w, plan, 2)
+      committed_count = committed_count + 1
+      committed_seats[committed_count] = sid
+    end
+    else if ik = "tick_close" then do
+      /* Fill sleeping hull seats deterministically via their Layer 3 standing orders */
+      do j = 1 to w.hull_count()
+        sid = w.hull_at(j).office_id()
+        already = 0
+        do off_idx = 1 to committed_count
+          if committed_seats[off_idx] = sid then already = 1
+        end
+        if already = 0 then do
+          side_id = w.hull_at(j).side()
+          proto = loaded.protocol_for_side(side_id)
+          view = w.project_role_view(sid)
+          st_block = evaluate_standing_order(view, proto)
+          sess = .sc_command_session(view)
+          rep = sess.execute_block(st_block)
+          if rep.ok() = 1 & rep.committed() = 1 then
+            call sess.apply_to_plan(w, plan, 0)
+        end
+      end
+      call w.resolve_tick(plan)
+      plan = .sc_tick_plan()
+      committed_count = 0
+
+      if store.read_checkpoint_digests(w.tick(), exp_d1, exp_d2) = 1 then do
+        act_d1 = w.project_role_view("hq-1").digest()
+        act_d2 = w.project_role_view("hq-2").digest()
+        if act_d1 <> exp_d1 | act_d2 <> exp_d2 then do
+          verify_error = "Replay digest mismatch at tick " || w.tick()
+          call loaded.set_error(verify_error)
+          return loaded
+        end
+      end
+    end
+  end
+
+  if w.tick() <> closed_t then do
+    verify_error = "Replayed tick " || w.tick() || " <> meta closed_tick " || closed_t
+    call loaded.set_error(verify_error)
+    return loaded
+  end
+  call loaded.configure(w, loaded.protocol_for_side(1), loaded.protocol_for_side(2), loaded.scenario_source())
+  return loaded

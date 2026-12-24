@@ -1,0 +1,2275 @@
+/*
+ * Pure Level B Rexx implementation of sanitizer membership policy, selective
+ * prerequisite planning, canonical input/result identity hashing, strict CTest
+ * JUnit XML verification, and paired daily/VM qualification receipts
+ * (`tools/sanitizer-policy.cjs`).
+ *
+ * Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace sanitizer_policy expose load_sanitizer_policy parse_affected decide_scope escape_regex ctest_inventory rxvm_runtime_tests daily_panels owner_tests profile_names included_regex preparation_plan canonical_json_node json_nodes_equal canonical_input_key result_identity_json junit_cases is_supported_execution combined_panels combined_daily combined_vm run_inventory run_complete
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import sanitizer_fixture_integrity
+
+add_unique_str: procedure
+  arg val = .string, expose arr = .string[]
+  if val == '' then return
+  if qa_common..array_contains(arr, val) = 0 then call arrayappend arr, val
+  return
+
+atomic_write_text: procedure = .int
+  arg target_file = .string, body = .string
+  parent = qa_common..dir_name(target_file)
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  tmp_file = target_file || '.writing-' || time('s') || '-' || random(10000, 99999)
+  if qa_common..write_text_file(tmp_file, body) <> 0 then return 1
+  if rxfs..rename(tmp_file, target_file) <> 0 then do
+    ignored_d = rxfs..delete(tmp_file)
+    return 1
+  end
+  return 0
+
+format_str_array_json: procedure = .string
+  arg items = .string[]
+  out = '['
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(items[i])
+  end
+  return out || ']'
+
+/* Serialize any rxjson node into deterministic canonical JSON (sorted object keys) */
+canonical_json_node: procedure = .string
+  arg doc = .rxjson..jsondocument, node = .int
+  if node <= 0 then return 'null'
+  nt = doc.node_type(node)
+  sv = ''
+  ignored_s = 0
+  if nt == 'null' then return 'null'
+  if nt == 'boolean' | nt == 'number' then return doc.node_get(node)
+  if nt == 'string' then do
+    ignored_s = doc.node_string(node, sv)
+    return qa_plan..json_quote_ecma(sv)
+  end
+  children = .int[]
+  cnt = 0
+  i = .int
+  out = ''
+  if nt == 'array' then do
+    cnt = doc.children(node, children)
+    out = '['
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || canonical_json_node(doc, children[i])
+    end
+    return out || ']'
+  end
+  if nt == 'object' then do
+    keys = .string[]
+    cnt = doc.children(node, children)
+    do i = 1 to cnt
+      keys[i] = doc.node_name(children[i])
+    end
+    call qa_common..sort_strings keys
+    out = '{'
+    do i = 1 to cnt
+      if i > 1 then out = out || ','
+      out = out || qa_plan..json_quote_ecma(keys[i]) || ':' || canonical_json_node(doc, doc.member(node, keys[i]))
+    end
+    return out || '}'
+  end
+  return 'null'
+
+json_nodes_equal: procedure = .int
+  arg doc_a = .rxjson..jsondocument, node_a = .int, doc_b = .rxjson..jsondocument, node_b = .int
+  if node_a <= 0 & node_b <= 0 then return 1
+  if node_a <= 0 | node_b <= 0 then return 0
+  if canonical_json_node(doc_a, node_a) == canonical_json_node(doc_b, node_b) then return 1
+  return 0
+
+escape_regex: procedure = .string
+  arg text = .string
+  meta = '.*+?^${}()|[]\'
+  tlen = length(text)
+  out = ''
+  i = .int
+  ch = ''
+  do i = 1 to tlen
+    ch = substr(text, i, 1)
+    if pos(ch, meta) > 0 then out = out || '\' || ch
+    else out = out || ch
+  end
+  return out
+
+is_broad_profile: procedure = .int
+  arg prof = .string
+  if prof == 'full' | prof == 'weekly' | prof == 'native' | prof == 'affected' then return 1
+  return 0
+
+is_component_profile: procedure = .int
+  arg prof = .string
+  if prof == 'daily' | prof == 'components' then return 1
+  return 0
+
+is_valid_sanitizer_profile: procedure = .int
+  arg prof = .string
+  if is_broad_profile(prof) = 1 | is_component_profile(prof) = 1 | prof == 'rxvm' | prof == 'owners' then return 1
+  return 0
+
+load_sanitizer_policy: procedure = .int
+  arg repo_root = .string, expose out_doc = .rxjson..jsondocument, ,
+      expose out_mem_tests = .string[], expose out_required = .string[], ,
+      expose out_reg_tests = .string[], expose err_msg = .string
+  out_doc = .rxjson..jsondocument('{}')
+  call arraydrop out_mem_tests
+  call arraydrop out_required
+  call arraydrop out_reg_tests
+  err_msg = ''
+
+  ppath = qa_common..join_path(repo_root, 'tools/sanitizer-memory-tests.json')
+  if rxfs..isfile(ppath) <> 1 then do
+    err_msg = 'missing tools/sanitizer-memory-tests.json'
+    return 1
+  end
+  out_doc = .rxjson..jsondocument(qa_common..read_text_file(ppath))
+  if out_doc.valid() <> 1 | out_doc.type('schema') \== 'number' | out_doc.get('schema') \== '1' then do
+    err_msg = 'unsupported sanitizer membership policy'
+    return 1
+  end
+
+  pnode = out_doc.find('panels')
+  pkeys = .string[]
+  pcnt = 0
+  if pnode > 0 & out_doc.node_type(pnode) == 'object' then pcnt = out_doc.members('panels', pkeys)
+  if pcnt <= 0 then do
+    err_msg = 'invalid memory sanitizer panels'
+    return 1
+  end
+  i = .int; j = .int
+  pan = 0; bnd = ''; tnode = 0; tchildren = .int[]; tcnt = 0; tv = ''
+  do i = 1 to pcnt
+    pan = out_doc.member(pnode, pkeys[i])
+    bnd = ''
+    ignored_b = out_doc.node_string(out_doc.member(pan, 'boundary'), bnd)
+    tnode = out_doc.member(pan, 'tests')
+    if bnd == '' | tnode <= 0 | out_doc.node_type(tnode) \== 'array' then do
+      err_msg = 'invalid memory sanitizer panels'
+      return 1
+    end
+    tcnt = out_doc.children(tnode, tchildren)
+    do j = 1 to tcnt
+      tv = ''
+      if out_doc.node_type(tchildren[j]) \== 'string' | out_doc.node_string(tchildren[j], tv) <> 0 | tv == '' then do
+        err_msg = 'duplicate/invalid memory sanitizer name'
+        return 1
+      end
+      if qa_common..array_contains(out_mem_tests, tv) = 1 then do
+        err_msg = 'duplicate/invalid memory sanitizer name'
+        return 1
+      end
+      call arrayappend out_mem_tests, tv
+    end
+  end
+  call qa_common..sort_strings out_mem_tests
+
+  rnode = out_doc.find('regressions')
+  rkeys = .string[]
+  rcnt = 0
+  if rnode > 0 & out_doc.node_type(rnode) == 'object' then rcnt = out_doc.members('regressions', rkeys)
+  if rcnt <= 0 then do
+    err_msg = 'unmapped memory regression'
+    return 1
+  end
+  do i = 1 to rcnt
+    tnode = out_doc.member(rnode, rkeys[i])
+    if tnode <= 0 | out_doc.node_type(tnode) \== 'array' then do
+      err_msg = 'unmapped memory regression'
+      return 1
+    end
+    tcnt = out_doc.children(tnode, tchildren)
+    if tcnt <= 0 then do
+      err_msg = 'unmapped memory regression'
+      return 1
+    end
+    do j = 1 to tcnt
+      tv = ''
+      if out_doc.node_string(tchildren[j], tv) <> 0 | qa_common..bsearch_contains(out_mem_tests, tv) = 0 then do
+        err_msg = 'unmapped memory regression'
+        return 1
+      end
+      call add_unique_str tv, out_reg_tests
+    end
+  end
+  call qa_common..sort_strings out_reg_tests
+
+  req_node = out_doc.find('required')
+  if req_node <= 0 | out_doc.node_type(req_node) \== 'array' then do
+    err_msg = 'unmapped required memory component'
+    return 1
+  end
+  tcnt = out_doc.children(req_node, tchildren)
+  if tcnt <= 0 then do
+    err_msg = 'unmapped required memory component'
+    return 1
+  end
+  do i = 1 to tcnt
+    tv = ''
+    if out_doc.node_string(tchildren[i], tv) <> 0 | qa_common..bsearch_contains(out_mem_tests, tv) = 0 then do
+      err_msg = 'unmapped required memory component'
+      return 1
+    end
+    call add_unique_str tv, out_required
+  end
+  call qa_common..sort_strings out_required
+  return 0
+
+parse_affected: procedure = .int
+  arg raw_val = .string, expose err_msg = .string
+  err_msg = ''
+  s = strip(raw_val)
+  if s == '' then s = '[]'
+  doc = .rxjson..jsondocument(s)
+  if doc.valid() <> 1 | doc.node_type(doc.root()) \== 'array' | doc.node_count(doc.root()) <> 0 then do
+    err_msg = 'the fixed memory panel cannot be expanded by affected selection'
+    return 1
+  end
+  return 0
+
+decide_scope: procedure = .int
+  arg event = .string, activated = .int, weekday = .int, requested_arg = .string, ,
+      expose out_prof = .string, expose out_reason = .string, expose err_msg = .string
+  ignored_w = weekday
+  out_prof = ''; out_reason = ''; err_msg = ''
+  req = requested_arg
+  if req == '' then req = 'full'
+  if event == 'tag' then do
+    out_prof = 'full'
+    out_reason = 'version tags retain original broad qualification'
+    return 0
+  end
+  if event == 'manual' then do
+    out_prof = req
+    out_reason = 'explicit manual scope'
+    return 0
+  end
+  if event \== 'schedule' | activated <> 1 then do
+    err_msg = 'scheduled sanitizer cadence is disabled'
+    return 1
+  end
+  out_prof = 'daily'
+  out_reason = 'The fixed component memory suite runs every scheduled day.'
+  return 0
+
+ctest_inventory: procedure = .int
+  arg extra_args = .string[], expose out_doc = .rxjson..jsondocument, expose out_names = .string[], expose err_msg = .string
+  out_doc = .rxjson..jsondocument('{}')
+  call arraydrop out_names
+  err_msg = ''
+
+  cargs = .string[]
+  cargs[1] = '--show-only=json-v1'
+  i = .int
+  do i = 1 to extra_args[0]
+    cargs[1 + i] = extra_args[i]
+  end
+  cout = ''; cerr = ''
+  if qa_common..run_tool_capture('ctest', cargs, cout, cerr) <> 0 then do
+    err_msg = 'ctest --show-only=json-v1 failed: ' || strip(cerr)
+    return 1
+  end
+  out_doc = .rxjson..jsondocument(cout)
+  if out_doc.valid() <> 1 | out_doc.type('tests') \== 'array' then do
+    err_msg = 'invalid ctest --show-only=json-v1 JSON'
+    return 1
+  end
+  tchildren = .int[]
+  tcnt = out_doc.children(out_doc.find('tests'), tchildren)
+  raw_names = .string[]
+  nm = ''
+  do i = 1 to tcnt
+    nm = ''
+    ignored_n = out_doc.node_string(out_doc.member(tchildren[i], 'name'), nm)
+    raw_names[i] = nm
+  end
+  call qa_common..sort_strings raw_names
+  do i = 1 to raw_names[0]
+    if i > 1 & raw_names[i] == raw_names[i - 1] then do
+      err_msg = 'duplicate CTest names cannot qualify a profile'
+      return 1
+    end
+    out_names[i] = raw_names[i]
+  end
+  return 0
+
+discovery_inventory: procedure = .int
+  arg build_dir = .string, expose out_doc = .rxjson..jsondocument, expose out_names = .string[], expose err_msg = .string
+  dargs = .string[]
+  dargs[1] = '--test-dir'; dargs[2] = build_dir; dargs[3] = '-LE'; dargs[4] = '^performance-measurement$'
+  return ctest_inventory(dargs, out_doc, out_names, err_msg)
+
+panel_tests_array: procedure
+  arg policy_doc = .rxjson..jsondocument, panel_id = .string, expose out_tests = .string[]
+  call arraydrop out_tests
+  pnode = policy_doc.find('panels')
+  if pnode <= 0 then return
+  pan = policy_doc.member(pnode, panel_id)
+  if pan <= 0 then return
+  tnode = policy_doc.member(pan, 'tests')
+  if tnode <= 0 then return
+  tchildren = .int[]
+  tcnt = policy_doc.children(tnode, tchildren)
+  i = .int; tv = ''
+  do i = 1 to tcnt
+    tv = ''
+    if policy_doc.node_string(tchildren[i], tv) = 0 & tv \== '' then call arrayappend out_tests, tv
+  end
+  return
+
+rxvm_runtime_tests: procedure
+  arg policy_doc = .rxjson..jsondocument, expose out_names = .string[]
+  call arraydrop out_names
+  vm_t = .string[]
+  call panel_tests_array policy_doc, 'vm', vm_t
+  i = .int
+  do i = 1 to vm_t[0]
+    if vm_t[i] \== 'rxasintoverflowpositive' & vm_t[i] \== 'rxasintoverflownegative' then do
+      call add_unique_str vm_t[i], out_names
+    end
+  end
+  extra = 'program_defaults rxvm_metadata_address_index rxasnumericcontextrestoretests ' || ,
+    'rxassignalpushpopmarkertests signal_delivery_ownership-rxbvml rxassignaloriginrelaytests ' || ,
+    'signal_instruction_errors-rxbvml signal_instruction_errors-rxvml signal_instruction_errors-faults ' || ,
+    'rxasinlineentryresumecall counted_call_snapshot retired_native_payload return_retirement ' || ,
+    'rxasbctpsignalcontinuation rxparse_cursor_native_boundary rxparse_cursor_byte_units ' || ,
+    'rxvml_utf_boundaries rxvm_rxlean_graceful_caps rxvm_parse_core_rxlean ' || ,
+    'rxvml_span_callbacks rxvml_context_output'
+  wcnt = words(extra)
+  do i = 1 to wcnt
+    call add_unique_str word(extra, i), out_names
+  end
+  vms = .string[]; vms[1] = 'rxbvm'; vms[2] = 'rxtvm'
+  prefs = .string[]
+  prefs[1] = 'sustained_vm_values_'
+  prefs[2] = 'sustained_vm_providers_'
+  prefs[3] = 'rxvm_copy_cow_and_bytecopy_'
+  prefs[4] = 'rxvm_parse_core_'
+  j = .int
+  do i = 1 to 2
+    do j = 1 to 4
+      call add_unique_str prefs[j] || vms[i], out_names
+    end
+    call add_unique_str 'rxvm_churn_' || vms[i] || '_w1', out_names
+    call add_unique_str 'rxvm_churn_' || vms[i] || '_w8', out_names
+  end
+  call qa_common..sort_strings out_names
+  return
+
+daily_panels: procedure
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
+      expose out_counts = .string[], expose out_runtime = .string[], expose out_components = .string[]
+  call arraydrop out_counts
+  call arraydrop out_runtime
+  call arraydrop out_components
+
+  out_counts[1] = 'rxvm_dispatch_coverage'
+  out_counts[2] = 'sanitizer_fixture_integrity'
+
+  rt = .string[]
+  call rxvm_runtime_tests policy_doc, rt
+  i = .int
+  do i = 1 to rt[0]
+    out_runtime[i] = rt[i]
+  end
+  call add_unique_str 'sanitizer_fixture_integrity', out_runtime
+  call qa_common..sort_strings out_runtime
+
+  do i = 1 to mem_tests_sorted[0]
+    if qa_common..bsearch_contains(rt, mem_tests_sorted[i]) = 0 then do
+      call arrayappend out_components, mem_tests_sorted[i]
+    end
+  end
+  call qa_common..sort_strings out_components
+  return
+
+build_anchored_regex: procedure = .string
+  arg sorted_names = .string[]
+  if sorted_names[0] = 0 then return ''
+  out = '^('
+  i = .int
+  do i = 1 to sorted_names[0]
+    if i > 1 then out = out || '|'
+    out = out || escape_regex(sorted_names[i])
+  end
+  return out || ')$'
+
+owner_tests: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], pattern = .string, ,
+      expose out_names = .string[], expose err_msg = .string
+  call arraydrop out_names
+  err_msg = ''
+  counts_p = .string[]; rt_p = .string[]; allowed = .string[]
+  call daily_panels policy_doc, mem_tests_sorted, counts_p, rt_p, allowed
+
+  if length(pattern) < 5 | left(pattern, 2) \== '^(' | right(pattern, 2) \== ')$' then do
+    err_msg = 'owners requires exact anchored component names from qa-owner-asan.cjs'
+    return 1
+  end
+  body = substr(pattern, 3, length(pattern) - 4)
+  tokens = .string[]
+  blen = length(body)
+  cur = 1; bp = 0
+  do while cur <= blen
+    bp = pos('|', body, cur)
+    if bp = 0 then do
+      call add_unique_str substr(body, cur), tokens
+      cur = blen + 1
+    end
+    else do
+      call add_unique_str substr(body, cur, bp - cur), tokens
+      cur = bp + 1
+    end
+  end
+  call qa_common..sort_strings tokens
+
+  i = .int
+  do i = 1 to allowed[0]
+    if qa_common..bsearch_contains(tokens, escape_regex(allowed[i])) = 1 then do
+      call arrayappend out_names, allowed[i]
+    end
+  end
+  call qa_common..sort_strings out_names
+  if out_names[0] = 0 | pattern \== build_anchored_regex(out_names) then do
+    err_msg = 'owners requires exact anchored component names from qa-owner-asan.cjs'
+    return 1
+  end
+
+  controls = .string[]
+  call panel_tests_array policy_doc, 'assurance', controls
+  has_all_ctrl = (out_names[0] > controls[0])
+  do i = 1 to controls[0]
+    if qa_common..bsearch_contains(out_names, controls[i]) = 0 then has_all_ctrl = 0
+  end
+  if has_all_ctrl = 0 then do
+    err_msg = 'owners requires assurance controls and a native test panel'
+    return 1
+  end
+
+  pkeys = .string[]
+  pcnt = policy_doc.members('panels', pkeys)
+  pt = .string[]; vt = .string[]; comp_t = .string[]
+  j = .int; pid = ''; any_hit = 0; all_hit = 1
+  do i = 1 to pcnt
+    pid = pkeys[i]
+    if pid == 'vm' then iterate
+    call panel_tests_array policy_doc, pid, pt
+    if pid == 'assembler' then do
+      call panel_tests_array policy_doc, 'vm', vt
+      do j = 1 to vt[0]; call arrayappend pt, vt[j]; end
+    end
+    call arraydrop comp_t
+    do j = 1 to pt[0]
+      if qa_common..bsearch_contains(allowed, pt[j]) = 1 then call arrayappend comp_t, pt[j]
+    end
+    any_hit = 0; all_hit = 1
+    do j = 1 to comp_t[0]
+      if qa_common..bsearch_contains(out_names, comp_t[j]) = 1 then any_hit = 1
+      else all_hit = 0
+    end
+    if any_hit = 1 & all_hit = 0 then do
+      err_msg = 'incomplete owner panel: ' || pid
+      return 1
+    end
+  end
+  return 0
+
+extract_prop_list: procedure
+  arg doc = .rxjson..jsondocument, props_node = .int, target_prop = .string, expose out_items = .string[]
+  call arraydrop out_items
+  if props_node <= 0 | doc.node_type(props_node) \== 'array' then return
+  pchildren = .int[]
+  pcnt = doc.children(props_node, pchildren)
+  i = .int; j = .int
+  pn = ''; vnode = 0; vt = ''; vchildren = .int[]; vcnt = 0; sv = ''
+  slen = 0; cur = 1; sp = 0; seg = ''
+  do i = 1 to pcnt
+    pn = ''
+    ignored_n = doc.node_string(doc.member(pchildren[i], 'name'), pn)
+    if pn \== target_prop then iterate
+    vnode = doc.member(pchildren[i], 'value')
+    if vnode <= 0 then return
+    vt = doc.node_type(vnode)
+    if vt == 'array' then do
+      vcnt = doc.children(vnode, vchildren)
+      do j = 1 to vcnt
+        sv = ''
+        if doc.node_string(vchildren[j], sv) = 0 & sv \== '' then call arrayappend out_items, sv
+      end
+      return
+    end
+    if vt == 'string' then do
+      sv = ''
+      ignored_s = doc.node_string(vnode, sv)
+      slen = length(sv); cur = 1
+      do while cur <= slen
+        sp = pos(';', sv, cur)
+        if sp = 0 then do; seg = substr(sv, cur); cur = slen + 1; end
+        else do; seg = substr(sv, cur, sp - cur); cur = sp + 1; end
+        if seg \== '' then call arrayappend out_items, seg
+      end
+      return
+    end
+    return
+  end
+  return
+
+has_prop_key: procedure = .int
+  arg doc = .rxjson..jsondocument, props_node = .int, target_prop = .string, expose out_val_str = .string
+  out_val_str = ''
+  if props_node <= 0 | doc.node_type(props_node) \== 'array' then return 0
+  pchildren = .int[]
+  pcnt = doc.children(props_node, pchildren)
+  i = .int; pn = ''; vnode = 0
+  do i = 1 to pcnt
+    pn = ''
+    ignored_n = doc.node_string(doc.member(pchildren[i], 'name'), pn)
+    if pn == target_prop then do
+      vnode = doc.member(pchildren[i], 'value')
+      if vnode > 0 then out_val_str = doc.node_get(vnode)
+      return 1
+    end
+  end
+  return 0
+
+profile_names: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], build_dir = .string, ,
+      prof = .string, defs_doc = .rxjson..jsondocument, pattern = .string, ,
+      expose out_names = .string[], expose err_msg = .string
+  call arraydrop out_names
+  err_msg = ''
+
+  tchildren = .int[]
+  tcnt = defs_doc.children(defs_doc.find('tests'), tchildren)
+  all_t = .string[]
+  pnodes = .int[]
+  i = .int; nm = ''
+  do i = 1 to tcnt
+    nm = ''
+    ignored_n = defs_doc.node_string(defs_doc.member(tchildren[i], 'name'), nm)
+    all_t[i] = nm
+    pnodes[i] = defs_doc.member(tchildren[i], 'properties')
+  end
+
+  sorted_all = .string[]
+  do i = 1 to tcnt; sorted_all[i] = all_t[i]; end
+  call qa_common..sort_strings sorted_all
+
+  kept = .string[]
+  counts_p = .string[]; rt_p = .string[]; comp_p = .string[]
+  cfg_doc = .rxjson..jsondocument('{}')
+  if prof == 'daily' then do
+    do i = 1 to all_t[0]
+      if qa_common..bsearch_contains(mem_tests_sorted, all_t[i]) = 1 then call arrayappend kept, all_t[i]
+    end
+  end
+  else if prof == 'components' then do
+    call daily_panels policy_doc, mem_tests_sorted, counts_p, rt_p, kept
+  end
+  else if prof == 'owners' then do
+    if owner_tests(policy_doc, mem_tests_sorted, pattern, kept, err_msg) <> 0 then return 1
+  end
+  else if prof == 'rxvm' then do
+    cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json')))
+    if cfg_doc.get('CREXX_VM_PROFILING') == 'ON' then kept[1] = 'rxvm_dispatch_coverage'
+    else call rxvm_runtime_tests policy_doc, kept
+  end
+  else do
+    do i = 1 to all_t[0]; kept[i] = all_t[i]; end
+  end
+
+  miss = .string[]
+  do i = 1 to kept[0]
+    if qa_common..bsearch_contains(sorted_all, kept[i]) = 0 then call arrayappend miss, kept[i]
+  end
+  if miss[0] > 0 then do
+    call qa_common..sort_strings miss
+    lbl = 'native component'
+    if prof == 'rxvm' then lbl = 'RXVM feature'
+    joined_m = ''
+    do i = 1 to miss[0]
+      if i = 1 then joined_m = miss[i]
+      else joined_m = joined_m || ', ' || miss[i]
+    end
+    err_msg = 'missing ' || lbl || ' checks: ' || joined_m
+    return 1
+  end
+
+  /* Map sorted test name -> index in all_t for O(log N) lookup during fixture closure */
+  tab = '09'x
+  packed = .string[]
+  do i = 1 to tcnt
+    packed[i] = all_t[i] || tab || i
+  end
+  call arraysort packed
+  map_k = .string[]; map_v = .int[]; p = 0
+  do i = 1 to tcnt
+    p = pos(tab, packed[i])
+    map_k[i] = left(packed[i], p - 1)
+    map_v[i] = substr(packed[i], p + 1) as .int
+  end
+
+  req_fix = .string[]
+  items = .string[]
+  prev_sz = 0
+  lo = 0; hi = 0; mid = 0; sum = 0; orig_i = 0; j = .int; hit_f = 0
+  do forever
+    call arraydrop req_fix
+    prev_sz = kept[0]
+    do i = 1 to kept[0]
+      lo = 1; hi = map_k[0]; orig_i = 0
+      do while lo <= hi
+        sum = lo + hi
+        assembler idiv mid,sum,2
+        if map_k[mid] == kept[i] then do; orig_i = map_v[mid]; leave; end
+        if map_k[mid] < kept[i] then lo = mid + 1
+        else hi = mid - 1
+      end
+      if orig_i > 0 then do
+        call extract_prop_list defs_doc, pnodes[orig_i], 'FIXTURES_REQUIRED', items
+        do j = 1 to items[0]; call add_unique_str items[j], req_fix; end
+      end
+    end
+    if req_fix[0] > 0 then do
+      do i = 1 to tcnt
+        hit_f = 0
+        call extract_prop_list defs_doc, pnodes[i], 'FIXTURES_SETUP', items
+        do j = 1 to items[0]
+          if qa_common..array_contains(req_fix, items[j]) = 1 then hit_f = 1
+        end
+        if hit_f = 0 then do
+          call extract_prop_list defs_doc, pnodes[i], 'FIXTURES_CLEANUP', items
+          do j = 1 to items[0]
+            if qa_common..array_contains(req_fix, items[j]) = 1 then hit_f = 1
+          end
+        end
+        if hit_f = 1 then call add_unique_str all_t[i], kept
+      end
+    end
+    if kept[0] = prev_sz then leave
+  end
+
+  call qa_common..sort_strings kept
+  do i = 1 to kept[0]; out_names[i] = kept[i]; end
+  return 0
+
+included_regex: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], prof = .string, ,
+      build_dir = .string, pattern = .string, expose out_regex = .string, expose err_msg = .string
+  out_regex = ''; err_msg = ''
+  if is_broad_profile(prof) = 1 then do
+    out_regex = pattern
+    return 0
+  end
+  defs_doc = .rxjson..jsondocument('{}'); disc_names = .string[]
+  if discovery_inventory(build_dir, defs_doc, disc_names, err_msg) <> 0 then return 1
+  names = .string[]
+  if profile_names(policy_doc, mem_tests_sorted, build_dir, prof, defs_doc, pattern, names, err_msg) <> 0 then return 1
+
+  rargs = .string[]; rdoc = .rxjson..jsondocument('{}'); matched = .string[]; filtered = .string[]
+  i = .int
+  if pattern \== '' & prof \== 'owners' then do
+    rargs[1] = '--test-dir'; rargs[2] = build_dir; rargs[3] = '-R'; rargs[4] = pattern
+    if ctest_inventory(rargs, rdoc, matched, err_msg) <> 0 then return 1
+    do i = 1 to names[0]
+      if qa_common..bsearch_contains(matched, names[i]) = 1 then call arrayappend filtered, names[i]
+    end
+    call arraydrop names
+    do i = 1 to filtered[0]; names[i] = filtered[i]; end
+  end
+  if names[0] = 0 then do
+    err_msg = 'empty memory sanitizer selection'
+    return 1
+  end
+  out_regex = build_anchored_regex(names)
+  return 0
+
+is_supported_execution: procedure = .int
+  arg cfg_doc = .rxjson..jsondocument, asan_opt = .string, lsan_opt = .string, build_leaks = .string, qa_phase = .string
+  btype = upper(cfg_doc.get('CMAKE_BUILD_TYPE'))
+  flags = cfg_doc.get('CMAKE_C_FLAGS') || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS')
+  if btype \== '' then flags = flags || ' ' || cfg_doc.get('CMAKE_C_FLAGS_' || btype) || ' ' || cfg_doc.get('CMAKE_CXX_FLAGS_' || btype)
+  if pos('-fsanitize=address', flags) = 0 | qa_phase \== 'full' then return 0
+
+  comb = asan_opt || ':' || lsan_opt
+  clen = length(comb); cur = 1; cp = 0; opt = ''
+  has_asan_leak1 = 0
+  has_bad_leak = 0
+  do while cur <= clen
+    cp = pos(':', comb, cur)
+    if cp = 0 then do; opt = substr(comb, cur); cur = clen + 1; end
+    else do; opt = substr(comb, cur, cp - cur); cur = cp + 1; end
+    if opt == '' then iterate
+    if opt == 'halt_on_error=0' | opt == 'halt_on_error=false' | ,
+       opt == 'leak_check_at_exit=0' | opt == 'leak_check_at_exit=false' | ,
+       opt == 'exitcode=0' | left(opt, 13) == 'suppressions=' then return 0
+    if left(opt, 13) == 'detect_leaks=' & opt \== 'detect_leaks=1' then has_bad_leak = 1
+  end
+
+  sys_n = cfg_doc.get('CMAKE_SYSTEM_NAME')
+  if sys_n == 'Darwin' then return 1
+  if sys_n == 'Linux' then do
+    clen = length(asan_opt); cur = 1
+    do while cur <= clen
+      cp = pos(':', asan_opt, cur)
+      if cp = 0 then do; opt = substr(asan_opt, cur); cur = clen + 1; end
+      else do; opt = substr(asan_opt, cur, cp - cur); cur = cp + 1; end
+      if opt == 'detect_leaks=1' then has_asan_leak1 = 1
+    end
+    if has_asan_leak1 = 1 & build_leaks == 'on' & has_bad_leak = 0 then return 1
+  end
+  return 0
+
+preparation_plan: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], build_dir = .string, ,
+      prof = .string, pattern = .string, ,
+      expose out_plan_json = .string, expose out_targets = .string[], expose out_selected = .string[], expose err_msg = .string
+  out_plan_json = ''; call arraydrop out_targets; call arraydrop out_selected; err_msg = ''
+
+  if is_component_profile(prof) = 0 & prof \== 'rxvm' & prof \== 'owners' then do
+    err_msg = 'selective preparation is reserved for runtime scopes'
+    return 1
+  end
+  defs_doc = .rxjson..jsondocument('{}'); disc_names = .string[]
+  if discovery_inventory(build_dir, defs_doc, disc_names, err_msg) <> 0 then return 1
+  if profile_names(policy_doc, mem_tests_sorted, build_dir, prof, defs_doc, pattern, out_selected, err_msg) <> 0 then return 1
+
+  tsv_lines = .string[]
+  call qa_common..split_lines qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-build-targets.tsv')), tsv_lines
+  t_names = .string[]; t_kinds = .string[]
+  tab = '09'x
+  i = .int; p1 = 0; p2 = 0; tn = ''; tk = ''
+  do i = 1 to tsv_lines[0]
+    if tsv_lines[i] == '' then iterate
+    p1 = pos(tab, tsv_lines[i])
+    if p1 = 0 then do; err_msg = 'invalid or duplicate configured build target: ' || tsv_lines[i]; return 1; end
+    tn = left(tsv_lines[i], p1 - 1)
+    p2 = pos(tab, tsv_lines[i], p1 + 1)
+    if p2 = 0 then tk = substr(tsv_lines[i], p1 + 1)
+    else tk = substr(tsv_lines[i], p1 + 1, p2 - p1 - 1)
+    if tk == '' | qa_common..array_contains(t_names, tn) = 1 then do
+      err_msg = 'invalid or duplicate configured build target: ' || tn
+      return 1
+    end
+    call arrayappend t_names, tn
+    call arrayappend t_kinds, tk
+  end
+  sorted_tnames = .string[]
+  do i = 1 to t_names[0]; sorted_tnames[i] = t_names[i]; end
+  call qa_common..sort_strings sorted_tnames
+
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json')))
+  if cfg_doc.get('CREXX_QA_OWNERS') == 'ON' & prof \== 'owners' then do
+    err_msg = 'owner-only tree cannot qualify other sanitizer profiles'
+    return 1
+  end
+
+  req = .string[]
+  if prof \== 'owners' then do
+    call add_unique_str 'rxvm', req
+    call add_unique_str 'rxbvm', req
+    call add_unique_str 'rxtvm', req
+  end
+  is_donor = (prof == 'owners' & cfg_doc.get('CREXX_QA_OWNERS') == 'ON' & ,
+              cfg_doc.get('CREXX_BOOTSTRAP_DIR') \== '' & cfg_doc.get('CREXX_QA_FIXTURE_TREE') == '')
+
+  vm_regs = .string[]
+  call panel_tests_array policy_doc, 'vm_regressions', vm_regs
+
+  tchildren = .int[]
+  tcnt = defs_doc.children(defs_doc.find('tests'), tchildren)
+  tname = ''; pnode = 0; prop_key = ''; decl = .string[]; pnone = ''; j = .int; dt = ''
+  do i = 1 to tcnt
+    tname = ''
+    ignored_n = defs_doc.node_string(defs_doc.member(tchildren[i], 'name'), tname)
+    if qa_common..bsearch_contains(out_selected, tname) = 0 then iterate
+    pnode = defs_doc.member(tchildren[i], 'properties')
+    prop_key = 'CREXX_DAILY_PREP_TARGETS'
+    if prof == 'rxvm' then prop_key = 'CREXX_RXVM_PREP_TARGETS'
+    if has_prop_key(defs_doc, pnode, prop_key, pnone) = 1 then call extract_prop_list defs_doc, pnode, prop_key, decl
+    else call extract_prop_list defs_doc, pnode, 'CREXX_PREP_TARGETS', decl
+    pnone = ''
+    ignored_p = has_prop_key(defs_doc, pnode, 'CREXX_PREP_NONE', pnone)
+    if decl[0] = 0 & upper(pnone) \== 'TRUE' & upper(pnone) \== 'ON' & pnone \== '1' then do
+      err_msg = 'selected tests have no declared prerequisite owner: ' || tname
+      return 1
+    end
+    do j = 1 to decl[0]
+      dt = decl[j]
+      if is_donor = 1 & qa_common..array_contains(vm_regs, tname) = 1 & (dt == 'rxbvm' | dt == 'rxtvm') then iterate
+      if is_donor = 1 & (dt == 'rxlink' | dt == 'rxas' | dt == 'rxdas') then call add_unique_str 'll' || dt || '_bytecode', req
+      else call add_unique_str dt, req
+    end
+  end
+
+  p_comp = .string[]; p_prec = .string[]; p_prov = .string[]
+  need_c = 0; need_pr = 0; need_pv = 0
+  if is_component_profile(prof) = 1 then do
+    do i = 1 to t_names[0]
+      if t_kinds[i] == 'MODULE_LIBRARY' | t_kinds[i] == 'SHARED_LIBRARY' then call add_unique_str t_names[i], req
+    end
+    call add_unique_str 'rxc', req; call add_unique_str 'rxas', req
+    call add_unique_str 'rxlink', req; call add_unique_str 'crexx', req
+    call add_unique_str 'library', req; call add_unique_str 'classlib', req
+    call add_unique_str 'rxfnsc', req; call add_unique_str 'rxfnsg', req
+  end
+  else if prof == 'owners' then do
+    if req[0] = 0 then do
+      err_msg = 'empty native owner prerequisite plan'
+      return 1
+    end
+    if is_donor = 1 then do
+      call panel_tests_array policy_doc, 'compiler', p_comp
+      call panel_tests_array policy_doc, 'native_precomp', p_prec
+      call panel_tests_array policy_doc, 'providers', p_prov
+      do i = 1 to p_comp[0]; if qa_common..bsearch_contains(out_selected, p_comp[i]) = 1 then need_c = 1; end
+      do i = 1 to p_prec[0]; if qa_common..bsearch_contains(out_selected, p_prec[i]) = 1 then need_pr = 1; end
+      do i = 1 to p_prov[0]; if qa_common..bsearch_contains(out_selected, p_prov[i]) = 1 then need_pv = 1; end
+      if need_c = 1 | need_pr = 1 | need_pv = 1 then call add_unique_str 'rxc_b_bytecode', req
+      if need_c = 1 | need_pv = 1 then call add_unique_str 'rxlanglib', req
+      if need_c = 1 | need_pr = 1 then do
+        call add_unique_str 'llrxas_bytecode', req
+        call add_unique_str 'llrxlink_bytecode', req
+      end
+      if need_pv = 1 then do
+        call add_unique_str 'classlib_native', req
+        call add_unique_str 'rexxscript', req
+      end
+    end
+    if getenv('CREXX_QA_PHASE') == 'full' then do
+      if cfg_doc.get('CREXX_QA_FIXTURE_TREE') == '' | ,
+         is_supported_execution(cfg_doc, getenv('ASAN_OPTIONS'), getenv('LSAN_OPTIONS'), getenv('CREXX_QA_BUILD_LEAKS'), 'full') = 0 then do
+        err_msg = 'owners requires ASan with an ordinary fixture donor and supported leak settings'
+        return 1
+      end
+    end
+    if cfg_doc.get('CREXX_QA_FIXTURE_TREE') == '' & cfg_doc.get('CREXX_BOOTSTRAP_DIR') == '' then do
+      call add_unique_str 'rxc', req; call add_unique_str 'rxas', req; call add_unique_str 'rxlink', req
+    end
+  end
+  else do
+    if qa_common..array_contains(req, 'rxc') = 1 | qa_common..array_contains(req, 'rxas') = 1 | ,
+       qa_common..array_contains(req, 'rxlink') = 1 | qa_common..array_contains(req, 'crexx') = 1 then do
+      err_msg = 'RXVM tests need the installed bootstrap host tools'
+      return 1
+    end
+  end
+
+  do i = 1 to req[0]
+    if qa_common..bsearch_contains(sorted_tnames, req[i]) = 0 | ,
+       req[i] == 'all' | req[i] == 'ALL' | req[i] == 'qa-prep' | req[i] == 'qa-prep-all' then do
+      err_msg = 'invalid selected prerequisite targets: ' || req[i]
+      return 1
+    end
+  end
+  if out_selected[0] = 0 then do
+    err_msg = 'empty selected prerequisite plan'
+    return 1
+  end
+
+  call qa_common..sort_strings req
+  do i = 1 to req[0]; out_targets[i] = req[i]; end
+
+  id_json = ''
+  if sanitizer_fixture_integrity..compute_build_identity_json(build_dir, id_json, err_msg) <> 0 then return 1
+
+  /* Canonical alphabetical keys: configuration, [pattern,] profile, selected, targets */
+  if prof == 'owners' then do
+    out_plan_json = '{"configuration":' || id_json || ',"pattern":' || qa_plan..json_quote_ecma(pattern) || ,
+      ',"profile":' || qa_plan..json_quote_ecma(prof) || ',"selected":' || format_str_array_json(out_selected) || ,
+      ',"targets":' || format_str_array_json(out_targets) || '}'
+  end
+  else do
+    out_plan_json = '{"configuration":' || id_json || ',"profile":' || qa_plan..json_quote_ecma(prof) || ,
+      ',"selected":' || format_str_array_json(out_selected) || ',"targets":' || format_str_array_json(out_targets) || '}'
+  end
+  return 0
+
+host_info_fields: procedure
+  arg expose sys_s = .string, expose mach_s = .string, expose rel_s = .string, expose mac_ver = .string
+  sys_s = ''; mach_s = ''; rel_s = ''; mac_ver = ''
+  if rxfs..windows() = 1 then do
+    sys_s = 'Windows_NT'
+    mach_s = 'x86_64'
+    rel_s = strip(getenv('OS'))
+    return
+  end
+  uargs = .string[]; uout = ''; uerr = ''
+  uargs[1] = '-s'
+  if qa_common..run_tool_capture('uname', uargs, uout, uerr) = 0 then sys_s = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+  uargs[1] = '-m'
+  if qa_common..run_tool_capture('uname', uargs, uout, uerr) = 0 then mach_s = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+  uargs[1] = '-r'
+  if qa_common..run_tool_capture('uname', uargs, uout, uerr) = 0 then rel_s = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+  if sys_s == 'Darwin' then do
+    uargs[1] = '-productVersion'
+    if qa_common..run_tool_capture('sw_vers', uargs, uout, uerr) = 0 then mac_ver = strip(changestr('0a'x, changestr('0d'x, uout, ''), ''))
+  end
+  return
+
+preparation_mode_cfg: procedure = .string
+  arg cfg_doc = .rxjson..jsondocument
+  if cfg_doc.get('CREXX_QA_FIXTURE_TREE') \== '' then return 'external-ordinary-fixtures'
+  if cfg_doc.get('CREXX_BOOTSTRAP_DIR') \== '' then return 'external-bootstrap'
+  return 'original-producers'
+
+is_derived_cfg_key: procedure = .int
+  arg k = .string
+  if k == 'CREXX_BUILD_TIMESTAMP' | k == 'CREXX_BUILD_COMMIT' | k == 'CREXX_BUILD_DIRTY' | ,
+     k == 'CREXX_VERSION' | k == 'CREXX_VERSION_SEMVER' | k == 'CREXX_VERSION_DISPLAY' | ,
+     k == 'CREXX_VERSION_BUILD_METADATA_EXTRA' | k == 'CREXX_QA_FIXTURE_TREE' | k == 'DSLSH_SOURCE_DIR' then return 1
+  return 0
+
+canonical_input_key: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], build_dir = .string, prof = .string, ,
+      asan_opt = .string, lsan_opt = .string, build_leaks = .string, qa_phase = .string, affected_raw = .string, ,
+      native_only = .int, pattern = .string, expose out_key = .string, expose err_msg = .string
+  out_key = ''; err_msg = ''
+  if parse_affected(affected_raw, err_msg) <> 0 then return 1
+
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json')))
+  if cfg_doc.valid() <> 1 then do
+    err_msg = 'invalid qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  source_dir = cfg_doc.get('CMAKE_HOME_DIRECTORY')
+  bld_abs = qa_common..norm_path(rxfs..abspath(build_dir))
+  bld_real = qa_common..physical_dir_path(build_dir)
+  src_real = qa_common..physical_dir_path(source_dir)
+  cfg_bin = cfg_doc.get('CMAKE_BINARY_DIR')
+  if cfg_bin == '' then cfg_bin = bld_abs
+
+  rep_p = .string[]; rep_l = .string[]
+  rep_p[1] = bld_abs; rep_l[1] = '<BUILD>'
+  rep_p[2] = bld_real; rep_l[2] = '<BUILD>'
+  rep_p[3] = cfg_bin; rep_l[3] = '<BUILD>'
+  rep_p[4] = source_dir; rep_l[4] = '<SOURCE>'
+  rep_p[5] = src_real; rep_l[5] = '<SOURCE>'
+
+  opt_keys = .string[]; opt_lbls = .string[]
+  opt_keys[1] = 'CREXX_QA_FIXTURE_TREE'; opt_lbls[1] = '<DONOR>'
+  opt_keys[2] = 'DSLSH_SOURCE_DIR'; opt_lbls[2] = '<DSLSH>'
+  opt_keys[3] = 'CREXX_BOOTSTRAP_DIR'; opt_lbls[3] = '<BOOTSTRAP>'
+  opt_keys[4] = 'CREXX_QA_PROVIDER_BYTECODE'; opt_lbls[4] = '<PRODUCT>'
+  i = .int; pv = ''; slot = 0
+  do i = 1 to 4
+    pv = cfg_doc.get(opt_keys[i])
+    if pv \== '' then do
+      slot = rep_p[0] + 1
+      if rxfs..isdir(pv) = 1 then rep_p[slot] = qa_common..physical_dir_path(pv)
+      else rep_p[slot] = qa_common..norm_path(rxfs..abspath(pv))
+      rep_l[slot] = opt_lbls[i]
+      slot = rep_p[0] + 1
+      rep_p[slot] = pv
+      rep_l[slot] = opt_lbls[i]
+    end
+  end
+  rtemp = getenv('RUNNER_TEMP')
+  if rtemp \== '' then do
+    slot = rep_p[0] + 1
+    rep_p[slot] = rtemp
+    rep_l[slot] = '<RUNNER_TEMP>'
+  end
+
+  /* Sort replacements longest-path first */
+  j = .int; tp = ''; tl = ''
+  do i = 2 to rep_p[0]
+    tp = rep_p[i]; tl = rep_l[i]; j = i - 1
+    do while j >= 1
+      if length(rep_p[j]) >= length(tp) then leave
+      rep_p[j + 1] = rep_p[j]; rep_l[j + 1] = rep_l[j]; j = j - 1
+    end
+    rep_p[j + 1] = tp; rep_l[j + 1] = tl
+  end
+
+  ckeys = .string[]
+  ccnt = cfg_doc.members('', ckeys)
+  kept_ck = .string[]
+  do i = 1 to ccnt
+    if is_derived_cfg_key(ckeys[i]) = 0 then call arrayappend kept_ck, ckeys[i]
+  end
+  call qa_common..sort_strings kept_ck
+  cfg_json = '{'
+  nv = ''
+  do i = 1 to kept_ck[0]
+    if i > 1 then cfg_json = cfg_json || ','
+    nv = cfg_doc.get(kept_ck[i])
+    do j = 1 to rep_p[0]
+      if rep_p[j] \== '' then nv = changestr(rep_p[j], nv, rep_l[j])
+    end
+    cfg_json = cfg_json || qa_plan..json_quote_ecma(kept_ck[i]) || ':' || qa_plan..json_quote_ecma(nv)
+  end
+  cfg_json = cfg_json || '}'
+
+  dep_json = '{}'
+  if sanitizer_fixture_integrity..compute_dependency_identity_json(cfg_doc, dep_json, err_msg) <> 0 then return 1
+
+  broad = is_broad_profile(prof)
+  exec_json = ''
+  if native_only = 1 | broad = 1 then do
+    exec_json = '{"ASAN_OPTIONS":' || qa_plan..json_quote_ecma(asan_opt) || ,
+      ',"CREXX_QA_BUILD_LEAKS":' || qa_plan..json_quote_ecma(build_leaks) || ,
+      ',"CREXX_QA_PHASE":' || qa_plan..json_quote_ecma(qa_phase) || ,
+      ',"LSAN_OPTIONS":' || qa_plan..json_quote_ecma(lsan_opt) || '}'
+  end
+  else do
+    exec_json = '{"ASAN_OPTIONS":' || qa_plan..json_quote_ecma(asan_opt) || ,
+      ',"CREXX_QA_AFFECTED_TESTS":"[]"' || ,
+      ',"CREXX_QA_BUILD_LEAKS":' || qa_plan..json_quote_ecma(build_leaks) || ,
+      ',"CREXX_QA_PHASE":' || qa_plan..json_quote_ecma(qa_phase) || ,
+      ',"LSAN_OPTIONS":' || qa_plan..json_quote_ecma(lsan_opt) || '}'
+  end
+
+  sys_s = ''; mach_s = ''; rel_s = ''; mac_v = ''
+  call host_info_fields sys_s, mach_s, rel_s, mac_v
+  host_json = '{"image_os":' || qa_plan..json_quote_ecma(getenv('ImageOS')) || ,
+    ',"image_version":' || qa_plan..json_quote_ecma(getenv('ImageVersion')) || ,
+    ',"mac_version":' || qa_plan..json_quote_ecma(mac_v) || ,
+    ',"machine":' || qa_plan..json_quote_ecma(mach_s) || ,
+    ',"release":' || qa_plan..json_quote_ecma(rel_s) || ,
+    ',"system":' || qa_plan..json_quote_ecma(sys_s) || '}'
+
+  rkeys = .string[]
+  rkeys[1] = 'CC'; rkeys[2] = 'CFLAGS'; rkeys[3] = 'CREXX_HOME'; rkeys[4] = 'CREXX_LIBRARY_PATH'
+  rkeys[5] = 'CREXX_PROVIDER_PATH'; rkeys[6] = 'CXX'; rkeys[7] = 'CXXFLAGS'
+  rkeys[8] = 'DYLD_LIBRARY_PATH'; rkeys[9] = 'LDFLAGS'; rkeys[10] = 'LD_LIBRARY_PATH'; rkeys[11] = 'PATH'
+  rout_json = '{'
+  do i = 1 to 11
+    if i > 1 then rout_json = rout_json || ','
+    nv = getenv(rkeys[i])
+    do j = 1 to rep_p[0]
+      if rep_p[j] \== '' then nv = changestr(rep_p[j], nv, rep_l[j])
+    end
+    rout_json = rout_json || qa_plan..json_quote_ecma(rkeys[i]) || ':' || qa_plan..json_quote_ecma(nv)
+  end
+  rout_json = rout_json || '}'
+
+  cm_args = .string[]; cm_args[1] = '--version'; cm_out = ''; cm_err = ''; cm_lines = .string[]; cm_line1 = ''
+  if qa_common..run_tool_capture('cmake', cm_args, cm_out, cm_err) = 0 then do
+    call qa_common..split_lines cm_out, cm_lines
+    if cm_lines[0] >= 1 then cm_line1 = cm_lines[1]
+  end
+  tk = .string[]; tv = .string[]
+  call arrayappend tk, 'cmake'; call arrayappend tv, cm_line1
+  call arrayappend tk, 'rexx'; call arrayappend tv, 'crexx-levelb-1'
+  t_cfgs = .string[]; t_cfgs[1] = 'CMAKE_CXX_COMPILER'; t_cfgs[2] = 'CMAKE_C_COMPILER'; t_cfgs[3] = 'CMAKE_MAKE_PROGRAM'
+  do i = 1 to 3
+    pv = cfg_doc.get(t_cfgs[i])
+    if pv \== '' & rxfs..isfile(pv) = 1 then do
+      call arrayappend tk, t_cfgs[i]
+      call arrayappend tv, rxhash..sha256filehex(pv)
+    end
+  end
+  /* Sort tk/tv alphabetically */
+  tab = '09'x; packed = .string[]; p = 0; idx = 0
+  do i = 1 to tk[0]; packed[i] = tk[i] || tab || i; end
+  call arraysort packed
+  tools_json = '{'
+  do i = 1 to packed[0]
+    p = pos(tab, packed[i]); idx = substr(packed[i], p + 1) as .int
+    if i > 1 then tools_json = tools_json || ','
+    tools_json = tools_json || qa_plan..json_quote_ecma(tk[idx]) || ':' || qa_plan..json_quote_ecma(tv[idx])
+  end
+  tools_json = tools_json || '}'
+
+  own_t = .string[]
+  if native_only = 0 & prof == 'owners' then do
+    if owner_tests(policy_doc, mem_tests_sorted, pattern, own_t, err_msg) <> 0 then return 1
+  end
+
+  pkg_raw = strip(getenv('CREXX_QA_PACKAGE_DIGESTS'))
+  pkg_doc = .rxjson..jsondocument('{}')
+  has_pkg = 0
+  if native_only = 0 & broad = 0 & pkg_raw \== '' then do
+    pkg_doc = .rxjson..jsondocument(pkg_raw)
+    if pkg_doc.valid() <> 1 then do
+      err_msg = 'invalid CREXX_QA_PACKAGE_DIGESTS JSON'
+      return 1
+    end
+    has_pkg = 1
+  end
+
+  src_sha = ''
+  eff_prof = prof
+  if broad = 1 then eff_prof = 'broad'
+  if native_only = 0 then do
+    if sanitizer_fixture_integrity..compute_source_identity(source_dir, 1, src_sha, err_msg) <> 0 then return 1
+  end
+
+  raw_obj = '{"configuration":' || cfg_json || ',"dependencies":' || dep_json || ,
+    ',"execution":' || exec_json || ',"host":' || host_json
+  if native_only = 0 & prof == 'owners' then raw_obj = raw_obj || ',"owner_tests":' || format_str_array_json(own_t)
+  if has_pkg = 1 then raw_obj = raw_obj || ',"packages":' || canonical_json_node(pkg_doc, pkg_doc.root())
+  if native_only = 0 then do
+    raw_obj = raw_obj || ',"preparation":' || qa_plan..json_quote_ecma(preparation_mode_cfg(cfg_doc)) || ,
+      ',"profile":' || qa_plan..json_quote_ecma(eff_prof)
+  end
+  raw_obj = raw_obj || ',"routing":' || rout_json || ',"schema":2'
+  if native_only = 0 then raw_obj = raw_obj || ',"source":' || qa_plan..json_quote_ecma(src_sha)
+  raw_obj = raw_obj || ',"tools":' || tools_json || '}'
+
+  vdoc = .rxjson..jsondocument(raw_obj)
+  canon_s = canonical_json_node(vdoc, vdoc.root())
+  out_key = rxhash..sha256hex(canon_s as .binary)
+  return 0
+
+result_identity_json: procedure = .int
+  arg build_dir = .string, expose out_json = .string, expose err_msg = .string
+  out_json = ''; err_msg = ''
+  cfg_path = qa_common..join_path(build_dir, 'qa-fixture-config.json')
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(cfg_path))
+  if cfg_doc.valid() <> 1 then do
+    err_msg = 'invalid qa-fixture-config.json in ' || build_dir
+    return 1
+  end
+  src_sha = ''
+  if sanitizer_fixture_integrity..compute_source_identity(cfg_doc.get('CMAKE_HOME_DIRECTORY'), 1, src_sha, err_msg) <> 0 then return 1
+  dep_json = '{}'
+  if sanitizer_fixture_integrity..compute_dependency_identity_json(cfg_doc, dep_json, err_msg) <> 0 then return 1
+
+  ekeys = .string[]
+  ekeys[1] = 'ASAN_OPTIONS'; ekeys[2] = 'CREXX_QA_AFFECTED_TESTS'; ekeys[3] = 'CREXX_QA_BUILD_LEAKS'
+  ekeys[4] = 'CREXX_QA_PHASE'; ekeys[5] = 'ImageOS'; ekeys[6] = 'ImageVersion'
+  ekeys[7] = 'LSAN_OPTIONS'; ekeys[8] = 'RUNNER_ARCH'; ekeys[9] = 'RUNNER_OS'
+  exec_j = '{'
+  i = .int
+  do i = 1 to 9
+    if i > 1 then exec_j = exec_j || ','
+    exec_j = exec_j || qa_plan..json_quote_ecma(ekeys[i]) || ':' || qa_plan..json_quote_ecma(getenv(ekeys[i]))
+  end
+  exec_j = exec_j || '}'
+
+  sys_s = ''; mach_s = ''; rel_s = ''; mac_v = ''
+  call host_info_fields sys_s, mach_s, rel_s, mac_v
+  host_j = '{"mac_version":' || qa_plan..json_quote_ecma(mac_v) || ,
+    ',"machine":' || qa_plan..json_quote_ecma(mach_s) || ,
+    ',"release":' || qa_plan..json_quote_ecma(rel_s) || ,
+    ',"system":' || qa_plan..json_quote_ecma(sys_s) || '}'
+
+  rkeys = .string[]
+  rkeys[1] = 'CC'; rkeys[2] = 'CFLAGS'; rkeys[3] = 'CREXX_HOME'; rkeys[4] = 'CREXX_LIBRARY_PATH'
+  rkeys[5] = 'CREXX_PROVIDER_PATH'; rkeys[6] = 'CXX'; rkeys[7] = 'CXXFLAGS'
+  rkeys[8] = 'DYLD_LIBRARY_PATH'; rkeys[9] = 'LDFLAGS'; rkeys[10] = 'LD_LIBRARY_PATH'; rkeys[11] = 'PATH'
+  rout_j = '{'
+  do i = 1 to 11
+    if i > 1 then rout_j = rout_j || ','
+    rout_j = rout_j || qa_plan..json_quote_ecma(rkeys[i]) || ':' || qa_plan..json_quote_ecma(rxhash..sha256hex(getenv(rkeys[i]) as .binary))
+  end
+  rout_j = rout_j || '}'
+
+  nat_p = qa_common..join_path(build_dir, 'qa-native-files.txt')
+  has_nat = 0
+  nat_j = '{'
+  nat_lines = .string[]; nat_k = .string[]; nat_v = .string[]; rel_n = ''; tab = '09'x; packed = .string[]; p = 0; idx = 0
+  if rxfs..pathkind(nat_p) = 1 then do
+    if qa_common..physical_dir_path(cfg_doc.get('CMAKE_BINARY_DIR')) \== qa_common..physical_dir_path(build_dir) then do
+      err_msg = 'native inventory belongs to another build directory'
+      return 1
+    end
+    has_nat = 1
+    call qa_common..split_lines qa_common..read_text_file(nat_p), nat_lines
+    do i = 1 to nat_lines[0]
+      if nat_lines[i] \== '' & rxfs..isfile(nat_lines[i]) = 1 then do
+        rel_n = qa_common..rel_path(cfg_doc.get('CMAKE_BINARY_DIR'), nat_lines[i])
+        if left(rel_n, 2) == '..' then do
+          err_msg = 'native inventory outside the build'
+          return 1
+        end
+        call arrayappend nat_k, rel_n
+        call arrayappend nat_v, rxhash..sha256filehex(nat_lines[i])
+      end
+    end
+    do i = 1 to nat_k[0]; packed[i] = nat_k[i] || tab || i; end
+    call arraysort packed
+    do i = 1 to packed[0]
+      p = pos(tab, packed[i]); idx = substr(packed[i], p + 1) as .int
+      if i > 1 then nat_j = nat_j || ','
+      nat_j = nat_j || qa_plan..json_quote_ecma(nat_k[idx]) || ':' || qa_plan..json_quote_ecma(nat_v[idx])
+    end
+  end
+  nat_j = nat_j || '}'
+
+  donor_f = cfg_doc.get('CREXX_QA_FIXTURE_TREE')
+  has_donor = 0
+  d_seal = ''; f_pkg = ''; sdoc = .rxjson..jsondocument('{}')
+  if donor_f \== '' then do
+    has_donor = 1
+    d_seal = rxhash..sha256filehex(qa_common..join_path(donor_f, 'qa-fixtures.json'))
+    sdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(donor_f, 'qa-fixtures.json')))
+    if sdoc.valid() = 1 then f_pkg = sdoc.get('fixture_package')
+  end
+
+  raw = '{"configuration":' || canonical_json_node(cfg_doc, cfg_doc.root()) || ,
+    ',"dependencies":' || dep_json
+  if has_donor = 1 then raw = raw || ',"donor_seal":' || qa_plan..json_quote_ecma(d_seal)
+  raw = raw || ',"execution":' || exec_j
+  if has_donor = 1 then raw = raw || ',"fixture_package":' || qa_plan..json_quote_ecma(f_pkg)
+  raw = raw || ',"host":' || host_j
+  if has_nat = 1 then raw = raw || ',"native_products":' || nat_j
+  raw = raw || ',"preparation":' || qa_plan..json_quote_ecma(preparation_mode_cfg(cfg_doc)) || ,
+    ',"routing":' || rout_j || ',"source":' || qa_plan..json_quote_ecma(src_sha) || '}'
+
+  rdoc = .rxjson..jsondocument(raw)
+  out_json = canonical_json_node(rdoc, rdoc.root())
+  return 0
+
+xml_decode_entities: procedure = .string
+  arg text = .string
+  tlen = length(text)
+  out = ''
+  cur = 1
+  amp = 0; semi = 0; ent = ''; num = 0
+  do while cur <= tlen
+    amp = pos('&', text, cur)
+    if amp = 0 then do
+      out = out || substr(text, cur)
+      leave
+    end
+    if amp > cur then out = out || substr(text, cur, amp - cur)
+    semi = pos(';', text, amp + 1)
+    if semi = 0 then do
+      out = out || substr(text, amp)
+      leave
+    end
+    ent = substr(text, amp + 1, semi - amp - 1)
+    if ent == 'amp' then out = out || '&'
+    else if ent == 'lt' then out = out || '<'
+    else if ent == 'gt' then out = out || '>'
+    else if ent == 'quot' then out = out || '"'
+    else if ent == 'apos' then out = out || "'"
+    else if left(ent, 2) == '#x' | left(ent, 2) == '#X' then do
+      if length(ent) > 2 & verify(lower(substr(ent, 3)), '0123456789abcdef') = 0 then do
+        num = x2d(substr(ent, 3))
+        if num >= 0 & num < 128 then out = out || d2c(num)
+        else out = out || '&' || ent || ';'
+      end
+      else out = out || '&' || ent || ';'
+    end
+    else if left(ent, 1) == '#' then do
+      if length(ent) > 1 & verify(substr(ent, 2), '0123456789') = 0 then do
+        num = substr(ent, 2) as .int
+        if num >= 0 & num < 128 then out = out || d2c(num)
+        else out = out || '&' || ent || ';'
+      end
+      else out = out || '&' || ent || ';'
+    end
+    else out = out || '&' || ent || ';'
+    cur = semi + 1
+  end
+  return out
+
+has_sanitizer_diagnostic_line: procedure = .int
+  arg text = .string
+  lines = .string[]
+  call qa_common..split_lines text, lines
+  i = .int; s = ''; p = 0; idx = 0
+  do i = 1 to lines[0]
+    s = strip(lines[i], 'L')
+    if left(s, 2) == '==' then do
+      idx = 3
+      do while idx <= length(s)
+        if verify(substr(s, idx, 1), '0123456789') <> 0 then leave
+        idx = idx + 1
+      end
+      if idx > 3 & substr(s, idx, 2) == '==' then s = substr(s, idx + 2)
+    end
+    if pos('ERROR: AddressSanitizer:', s) = 1 | ,
+       pos('ERROR: LeakSanitizer:', s) = 1 | ,
+       pos('SUMMARY: AddressSanitizer:', s) = 1 | ,
+       pos('SUMMARY: LeakSanitizer:', s) = 1 | ,
+       pos('AddressSanitizer:DEADLYSIGNAL', s) = 1 | ,
+       pos('AddressSanitizer: CHECK failed', s) = 1 | ,
+       pos('LeakSanitizer has encountered a fatal error', s) = 1 then return 1
+  end
+  return 0
+
+extract_xml_attr: procedure = .int
+  arg tag_text = .string, attr_name = .string, expose out_val = .string
+  out_val = ''
+  tlen = length(tag_text)
+  alen = length(attr_name)
+  cur = 1
+  p = 0; lch = ''; qch = ''; qend = 0
+  do while cur <= tlen
+    p = pos(attr_name || '=', tag_text, cur)
+    if p = 0 then return 0
+    lch = ''
+    if p > 1 then lch = substr(tag_text, p - 1, 1)
+    if lch == ' ' | lch == '09'x | lch == '0a'x | lch == '0d'x then do
+      if p + alen + 1 <= tlen then do
+        qch = substr(tag_text, p + alen + 1, 1)
+        if qch == '"' | qch == "'" then do
+          qend = pos(qch, tag_text, p + alen + 2)
+          if qend > 0 then do
+            out_val = substr(tag_text, p + alen + 2, qend - (p + alen + 2))
+            return 1
+          end
+        end
+      end
+    end
+    cur = p + 1
+  end
+  return 0
+
+is_valid_tag_char: procedure = .int
+  arg ch = .string
+  if verify(lower(ch), 'abcdefghijklmnopqrstuvwxyz0123456789_-') = 0 then return 1
+  return 0
+
+/* Strict JUnit XML parser & diagnostic detector (`junitCases` in `sanitizer-policy.cjs`) */
+junit_cases: procedure = .int
+  arg xml = .string, expose out_names = .string[], expose out_texts = .string[], expose err_msg = .string
+  call arraydrop out_names
+  call arraydrop out_texts
+  err_msg = ''
+
+  xlen = length(xml)
+  if xlen = 0 then do
+    err_msg = 'empty or malformed CTest execution'
+    return 1
+  end
+
+  stack = .string[]
+  top = 0
+  in_case = 0
+  cur_name = ''
+  cur_text = ''
+  closed = 0
+  idx = 1
+
+  end_p = 0; tok = ''; is_slash = 0; t_start = 0; t_end = 0; tag = ''; rest_t = ''
+  self_close = 0; parent = ''; allowed = 0; attr_n = ''; attr_st = ''; low_st = ''; slot = 0
+
+  do while idx <= xlen
+    if substr(xml, idx, 1) == '<' then do
+      if substr(xml, idx, 5) == '<?xml' then do
+        end_p = pos('?>', xml, idx + 5)
+        if end_p = 0 | pos('<', substr(xml, idx + 5, end_p - idx - 5)) > 0 then do
+          err_msg = 'empty or malformed CTest execution'
+          return 1
+        end
+        if top <> 0 | closed = 1 then do
+          err_msg = 'unexpected XML declaration'
+          return 1
+        end
+        idx = end_p + 2
+        iterate
+      end
+      if substr(xml, idx, 9) == '<![CDATA[' then do
+        end_p = pos(']]>', xml, idx + 9)
+        if end_p = 0 then do
+          err_msg = 'empty or malformed CTest execution'
+          return 1
+        end
+        tok = substr(xml, idx + 9, end_p - idx - 9)
+        if in_case = 1 then cur_text = cur_text || tok
+        else if strip(tok) \== '' then do
+          err_msg = 'unexpected JUnit text'
+          return 1
+        end
+        idx = end_p + 3
+        iterate
+      end
+
+      end_p = pos('>', xml, idx + 1)
+      if end_p = 0 then do
+        err_msg = 'empty or malformed CTest execution'
+        return 1
+      end
+      tok = substr(xml, idx, end_p - idx + 1)
+      if pos('<', substr(tok, 2)) > 0 then do
+        err_msg = 'empty or malformed CTest execution'
+        return 1
+      end
+
+      is_slash = 0
+      t_start = 2
+      if length(tok) >= 3 & substr(tok, 2, 1) == '/' then do
+        is_slash = 1
+        t_start = 3
+      end
+      t_end = t_start
+      do while t_end <= length(tok)
+        if is_valid_tag_char(substr(tok, t_end, 1)) = 0 then leave
+        t_end = t_end + 1
+      end
+      tag = substr(tok, t_start, t_end - t_start)
+      if tag == '' then do
+        err_msg = 'empty or malformed CTest execution'
+        return 1
+      end
+      rest_t = substr(tok, t_end, length(tok) - t_end)
+      self_close = (right(tok, 2) == '/>')
+      if is_slash = 1 & (self_close = 1 | strip(rest_t) \== '') then do
+        err_msg = 'empty or malformed CTest execution'
+        return 1
+      end
+      if is_slash = 0 & rest_t \== '' & rest_t \== '/' then do
+        if pos(left(rest_t, 1), ' ' || '090a0d'x) = 0 then do
+          err_msg = 'empty or malformed CTest execution'
+          return 1
+        end
+      end
+
+      if is_slash = 0 then do
+        parent = ''
+        if top > 0 then parent = stack[top]
+        allowed = 0
+        if closed = 0 then do
+          if parent == '' then allowed = (tag == 'testsuite' | tag == 'testsuites')
+          else if parent == 'testsuites' then allowed = (tag == 'testsuite')
+          else if parent == 'testsuite' then allowed = (tag == 'testcase' | tag == 'properties')
+          else if parent == 'testcase' then allowed = (tag == 'system-out' | tag == 'system-err' | tag == 'properties')
+          else if parent == 'properties' then allowed = (tag == 'property')
+        end
+        if allowed = 0 then do
+          err_msg = 'failed or unexecuted tests cannot qualify sanitizer assurance: ' || tag
+          return 1
+        end
+        if tag == 'testcase' then do
+          if extract_xml_attr(tok, 'name', attr_n) = 0 | attr_n == '' then do
+            err_msg = 'invalid or unexecuted JUnit case'
+            return 1
+          end
+          if extract_xml_attr(tok, 'status', attr_st) = 1 then do
+            low_st = lower(attr_st)
+            if left(low_st, 6) == 'notrun' | left(low_st, 8) == 'disabled' | left(low_st, 7) == 'skipped' then do
+              err_msg = 'invalid or unexecuted JUnit case'
+              return 1
+            end
+          end
+          in_case = 1
+          cur_name = xml_decode_entities(attr_n)
+          cur_text = ''
+        end
+        top = top + 1
+        stack[top] = tag
+      end
+
+      if is_slash = 1 | self_close = 1 then do
+        if top <= 0 | stack[top] \== tag then do
+          err_msg = 'mismatched JUnit end tag'
+          return 1
+        end
+        top = top - 1
+        if tag == 'testcase' then do
+          if has_sanitizer_diagnostic_line(cur_text) = 1 then do
+            err_msg = 'sanitizer diagnostic in CTest output: ' || cur_name
+            return 1
+          end
+          slot = out_names[0] + 1
+          out_names[slot] = cur_name
+          out_texts[slot] = cur_text
+          in_case = 0
+          cur_name = ''
+          cur_text = ''
+        end
+        else if in_case = 1 then do
+          cur_text = cur_text || '0a'x
+        end
+        if top = 0 then closed = 1
+      end
+
+      idx = end_p + 1
+      iterate
+    end
+
+    end_p = pos('<', xml, idx)
+    if end_p = 0 then do
+      tok = substr(xml, idx)
+      idx = xlen + 1
+    end
+    else do
+      tok = substr(xml, idx, end_p - idx)
+      idx = end_p
+    end
+    if in_case = 1 then cur_text = cur_text || xml_decode_entities(tok)
+    else if strip(changestr('0d'x, changestr('0a'x, changestr('09'x, tok, ' '), ' '), ' ')) \== '' then do
+      err_msg = 'unexpected JUnit text'
+      return 1
+    end
+  end
+
+  if closed <> 1 | out_names[0] = 0 then do
+    err_msg = 'empty or malformed CTest execution'
+    return 1
+  end
+  return 0
+
+extract_json_str_array_sorted: procedure = .int
+  arg doc = .rxjson..jsondocument, path_s = .string, expose out_arr = .string[]
+  call arraydrop out_arr
+  node = doc.find(path_s)
+  if node <= 0 | doc.node_type(node) \== 'array' then return -1
+  children = .int[]
+  cnt = doc.children(node, children)
+  i = .int; sv = ''
+  do i = 1 to cnt
+    sv = ''
+    if doc.node_string(children[i], sv) <> 0 then return -1
+    out_arr[i] = sv
+  end
+  return cnt
+
+str_arrays_exact_equal: procedure = .int
+  arg a = .string[], b = .string[]
+  if a[0] <> b[0] then return 0
+  i = .int
+  do i = 1 to a[0]
+    if a[i] \== b[i] then return 0
+  end
+  return 1
+
+verify_single_daily_panel: procedure = .int
+  arg panel_name = .string, rdoc = .rxjson..jsondocument, exp_tests = .string[], ,
+      base_doc = .rxjson..jsondocument, exp_llvm = .string, exp_host = .string, expose err_msg = .string
+  err_msg = ''
+  got_sel = .string[]
+  if rdoc.valid() <> 1 | exp_tests[0] = 0 | rdoc.get('complete') \== 'true' | ,
+     rdoc.get('scope') \== panel_name | rdoc.get('executed') \== (exp_tests[0] || '') | ,
+     extract_json_str_array_sorted(rdoc, 'selected', got_sel) <> exp_tests[0] | ,
+     str_arrays_exact_equal(got_sel, exp_tests) = 0 then do
+    err_msg = 'incomplete daily sanitizer panel: ' || panel_name
+    return 1
+  end
+
+  id_keys = .string[]
+  id_keys[1] = 'source'; id_keys[2] = 'dependencies'; id_keys[3] = 'host'; id_keys[4] = 'execution'; id_keys[5] = 'routing'
+  i = .int
+  do i = 1 to 5
+    if json_nodes_equal(rdoc, rdoc.find('identity.' || id_keys[i]), base_doc, base_doc.find('identity.' || id_keys[i])) = 0 then do
+      err_msg = 'mixed daily sanitizer inputs: ' || panel_name
+      return 1
+    end
+  end
+
+  cfg_keys = .string[]
+  cfg_keys[1] = 'CREXX_QA_PROVIDER_SHA256'; cfg_keys[2] = 'CREXX_BUILD_COMMIT'; cfg_keys[3] = 'CREXX_BUILD_TIMESTAMP'
+  cfg_keys[4] = 'CMAKE_C_COMPILER'; cfg_keys[5] = 'CMAKE_CXX_COMPILER'; cfg_keys[6] = 'CMAKE_SYSTEM_PROCESSOR'; cfg_keys[7] = 'CMAKE_BUILD_TYPE'
+  do i = 1 to 7
+    if rdoc.get('identity.configuration.' || cfg_keys[i]) \== base_doc.get('identity.configuration.' || cfg_keys[i]) then do
+      err_msg = 'mixed daily sanitizer configuration: ' || cfg_keys[i]
+      return 1
+    end
+  end
+
+  is_cnt = (panel_name == 'rxvm-counts')
+  want_prof = 'OFF'; if is_cnt = 1 then want_prof = 'ON'
+  want_llvm = exp_llvm; if is_cnt = 1 then want_llvm = ''
+  want_prep = 'external-ordinary-fixtures'; if is_cnt = 1 then want_prep = 'external-bootstrap'
+  if rdoc.get('identity.configuration.CREXX_VM_PROFILING') \== want_prof | ,
+     rdoc.get('identity.configuration.CREXX_QA_LLVM_VERSION') \== want_llvm | ,
+     (panel_name \== 'components' & rdoc.get('identity.configuration.CREXX_QA_HOST_SHA256') \== exp_host) | ,
+     rdoc.get('identity.preparation') \== want_prep then do
+    err_msg = 'unexpected daily sanitizer configuration: ' || panel_name
+    return 1
+  end
+
+  anode = 0; prods = .string[]
+  objs_s = ''; prods_s = ''
+  if panel_name \== 'components' then do
+    anode = rdoc.find('vm_native_audit')
+    if anode <= 0 | rdoc.node_type(anode) \== 'object' then do
+      err_msg = 'missing or inconsistent VM-only native audit: ' || panel_name
+      return 1
+    end
+    objs_s = rdoc.get('vm_native_audit.objects')
+    prods_s = rdoc.get('vm_native_audit.products')
+    if datatype(objs_s, 'W') <> 1 | datatype(prods_s, 'W') <> 1 then do
+      err_msg = 'missing or inconsistent VM-only native audit: ' || panel_name
+      return 1
+    end
+    if (objs_s as .int) <= 0 | (prods_s as .int) <= 0 | ,
+       extract_json_str_array_sorted(rdoc, 'vm_native_audit.producers', prods) <> 0 | ,
+       rdoc.get('vm_native_audit.llvm') \== rdoc.get('identity.configuration.CREXX_QA_LLVM_VERSION') then do
+      err_msg = 'missing or inconsistent VM-only native audit: ' || panel_name
+      return 1
+    end
+  end
+  return 0
+
+combined_panels: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
+      counts_doc = .rxjson..jsondocument, runtime_doc = .rxjson..jsondocument, ,
+      has_comp = .int, comp_doc = .rxjson..jsondocument, ,
+      expose out_receipt_json = .string, expose err_msg = .string
+  out_receipt_json = ''; err_msg = ''
+  base_doc = runtime_doc
+  if has_comp = 1 then base_doc = comp_doc
+  if base_doc.valid() <> 1 | runtime_doc.valid() <> 1 | counts_doc.valid() <> 1 then do
+    err_msg = 'invalid panel result JSON'
+    return 1
+  end
+
+  llvm = base_doc.get('identity.configuration.CREXX_QA_LLVM_VERSION')
+  host = runtime_doc.get('identity.configuration.CREXX_QA_HOST_SHA256')
+  base_host = base_doc.get('identity.configuration.CREXX_QA_HOST_SHA256')
+  if llvm == '' | host == '' | (base_host \== '' & base_host \== host) then do
+    err_msg = 'daily assurance needs production LLVM and a matching ordinary bootstrap'
+    return 1
+  end
+
+  p_cnt = .string[]; p_rt = .string[]; p_comp = .string[]
+  call daily_panels policy_doc, mem_tests_sorted, p_cnt, p_rt, p_comp
+
+  if verify_single_daily_panel('rxvm-counts', counts_doc, p_cnt, base_doc, llvm, host, err_msg) <> 0 then return 1
+  if verify_single_daily_panel('rxvm-runtime', runtime_doc, p_rt, base_doc, llvm, host, err_msg) <> 0 then return 1
+  if has_comp = 1 then do
+    if verify_single_daily_panel('components', comp_doc, p_comp, base_doc, llvm, host, err_msg) <> 0 then return 1
+  end
+
+  scope_s = 'vm-only'
+  total_exec = p_cnt[0] + p_rt[0]
+  panels_j = '{"rxvm-counts":' || p_cnt[0] || ',"rxvm-runtime":' || p_rt[0]
+  if has_comp = 1 then do
+    scope_s = 'daily'
+    total_exec = total_exec + p_comp[0]
+    panels_j = panels_j || ',"components":' || p_comp[0]
+  end
+  panels_j = panels_j || '}'
+
+  naudit_j = '{"rxvm-counts":' || canonical_json_node(counts_doc, counts_doc.find('vm_native_audit')) || ,
+    ',"rxvm-runtime":' || canonical_json_node(runtime_doc, runtime_doc.find('vm_native_audit')) || '}'
+
+  out_receipt_json = '{"complete":true,"scope":' || qa_plan..json_quote_ecma(scope_s) || ,
+    ',"panels":' || panels_j || ',"executed":' || total_exec || ,
+    ',"fixture_package":' || qa_plan..json_quote_ecma(runtime_doc.get('identity.fixture_package')) || ,
+    ',"host_manifest":' || qa_plan..json_quote_ecma(host) || ,
+    ',"provider_images":' || qa_plan..json_quote_ecma(base_doc.get('identity.configuration.CREXX_QA_PROVIDER_SHA256')) || ,
+    ',"native_audit":' || naudit_j
+  if has_comp = 1 then do
+    out_receipt_json = out_receipt_json || ',"reusable_input_key":' || qa_plan..json_quote_ecma(comp_doc.get('reusable_input_key')) || ,
+      ',"native_configuration_key":' || qa_plan..json_quote_ecma(comp_doc.get('native_configuration_key'))
+  end
+  out_receipt_json = out_receipt_json || '}'
+  return 0
+
+combined_daily: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
+      comp_doc = .rxjson..jsondocument, counts_doc = .rxjson..jsondocument, runtime_doc = .rxjson..jsondocument, ,
+      expose out_receipt_json = .string, expose err_msg = .string
+  return combined_panels(policy_doc, mem_tests_sorted, counts_doc, runtime_doc, 1, comp_doc, out_receipt_json, err_msg)
+
+combined_vm: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
+      counts_doc = .rxjson..jsondocument, runtime_doc = .rxjson..jsondocument, ,
+      expose out_receipt_json = .string, expose err_msg = .string
+  empty_doc = .rxjson..jsondocument('{}')
+  return combined_panels(policy_doc, mem_tests_sorted, counts_doc, runtime_doc, 0, empty_doc, out_receipt_json, err_msg)
+
+has_python_cmd_arg: procedure = .int
+  arg raw_s = .string
+  low = lower(raw_s)
+  slen = length(low)
+  if slen < 3 then return 0
+  cur = 1; p = 0; tch = ''; lch = ''; idx = 0
+  do while cur <= slen
+    p = pos('.py', low, cur)
+    if p = 0 then leave
+    if p + 3 > slen then return 1
+    tch = substr(low, p + 3, 1)
+    if tch == ' ' | tch == '09'x | tch == '0a'x | tch == '0d'x then return 1
+    cur = p + 1
+  end
+  cur = 1
+  do while cur <= slen
+    p = pos('python', low, cur)
+    if p = 0 then leave
+    lch = ''
+    if p > 1 then lch = substr(low, p - 1, 1)
+    if lch == '' | lch == ' ' | lch == '09'x | lch == '=' | lch == '\' | lch == '/' then do
+      idx = p + 6
+      do while idx <= slen
+        if verify(substr(low, idx, 1), '0123456789.') <> 0 then leave
+        idx = idx + 1
+      end
+      if idx + 3 <= slen then do
+        if substr(low, idx, 4) == '.exe' then idx = idx + 4
+      end
+      if idx > slen then return 1
+      tch = substr(low, idx, 1)
+      if tch == ' ' | tch == '09'x | tch == '0a'x | tch == '0d'x then return 1
+    end
+    cur = p + 1
+  end
+  return 0
+
+run_inventory: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], req_sorted = .string[], reg_sorted = .string[], ,
+      build_dir = .string, prof = .string, extra_args = .string[], output_file = .string, ,
+      prep_file = .string, pattern = .string, expose err_msg = .string
+  err_msg = ''
+  cfg_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, 'qa-fixture-config.json')))
+  if cfg_doc.get('CREXX_QA_OWNERS') == 'ON' & prof \== 'owners' then do
+    err_msg = 'owner-only tree cannot qualify other sanitizer profiles'
+    return 1
+  end
+
+  univ_doc = .rxjson..jsondocument('{}'); univ_names = .string[]
+  if discovery_inventory(build_dir, univ_doc, univ_names, err_msg) <> 0 then return 1
+  defs_doc = .rxjson..jsondocument('{}'); sel_names = .string[]
+  if ctest_inventory(extra_args, defs_doc, sel_names, err_msg) <> 0 then return 1
+  if sel_names[0] = 0 then do
+    err_msg = 'empty sanitizer selection'
+    return 1
+  end
+
+  tchildren = .int[]; tcnt = 0; i = .int; j = .int
+  blocked = .string[]; cnode = 0; cchildren = .int[]; ccnt = 0; av = ''; tname = ''; bad_c = 0
+  limited = .string[]; pnode = 0; to_val = ''
+  ignored_n = 0
+  if getenv('CREXX_NATIVE_QA') == 'ON' | prof == 'owners' then do
+    tcnt = defs_doc.children(defs_doc.find('tests'), tchildren)
+    do i = 1 to tcnt
+      tname = ''
+      ignored_n = defs_doc.node_string(defs_doc.member(tchildren[i], 'name'), tname)
+      cnode = defs_doc.member(tchildren[i], 'command')
+      bad_c = 0
+      if cnode <= 0 | defs_doc.node_type(cnode) \== 'array' then bad_c = 1
+      else do
+        ccnt = defs_doc.children(cnode, cchildren)
+        if ccnt <= 0 then bad_c = 1
+        do j = 1 to ccnt
+          av = ''
+          if defs_doc.node_string(cchildren[j], av) = 0 then do
+            if has_python_cmd_arg(av) = 1 then bad_c = 1
+          end
+        end
+      end
+      if bad_c = 1 then call arrayappend blocked, tname
+    end
+    if blocked[0] > 0 then do
+      err_msg = 'unavailable or unsupported sanitizer test commands: ' || blocked[1]
+      return 1
+    end
+
+    tcnt = univ_doc.children(univ_doc.find('tests'), tchildren)
+    do i = 1 to tcnt
+      tname = ''
+      ignored_n = univ_doc.node_string(univ_doc.member(tchildren[i], 'name'), tname)
+      pnode = univ_doc.member(tchildren[i], 'properties')
+      if has_prop_key(univ_doc, pnode, 'TIMEOUT', to_val) = 1 & datatype(to_val, 'N') = 1 then do
+        if (to_val as .float) > 0.0 then call arrayappend limited, tname
+      end
+    end
+    if limited[0] > 0 then do
+      err_msg = 'positive CTest deadlines in sanitizer configuration: ' || limited[1]
+      return 1
+    end
+  end
+
+  miss = .string[]
+  if prof == 'daily' then do
+    do i = 1 to req_sorted[0]
+      if qa_common..bsearch_contains(univ_names, req_sorted[i]) = 0 then call add_unique_str req_sorted[i], miss
+    end
+    do i = 1 to reg_sorted[0]
+      if qa_common..bsearch_contains(univ_names, reg_sorted[i]) = 0 then call add_unique_str reg_sorted[i], miss
+    end
+    if miss[0] > 0 then do
+      call qa_common..sort_strings miss
+      err_msg = 'required memory contracts are missing from discovery: ' || miss[1]
+      return 1
+    end
+  end
+
+  prep_json = 'null'
+  pdoc = .rxjson..jsondocument('{}'); cur_pdoc = .rxjson..jsondocument('{}')
+  cur_pjson = ''; pt_tmp = .string[]; ps_tmp = .string[]
+  if prep_file \== '' then do
+    pdoc = .rxjson..jsondocument(qa_common..read_text_file(prep_file))
+    if preparation_plan(policy_doc, mem_tests_sorted, build_dir, prof, pattern, cur_pjson, pt_tmp, ps_tmp, err_msg) <> 0 then return 1
+    cur_pdoc = .rxjson..jsondocument(cur_pjson)
+    if pdoc.valid() <> 1 | json_nodes_equal(pdoc, pdoc.root(), cur_pdoc, cur_pdoc.root()) = 0 then do
+      err_msg = 'selected prerequisite build does not match current inputs'
+      return 1
+    end
+    prep_json = canonical_json_node(pdoc, pdoc.root())
+  end
+
+  exp_names = .string[]
+  if profile_names(policy_doc, mem_tests_sorted, build_dir, prof, univ_doc, pattern, exp_names, err_msg) <> 0 then return 1
+  p_sel = .string[]
+  if prof == 'owners' then do
+    if prep_file == '' | extract_json_str_array_sorted(pdoc, 'selected', p_sel) < 0 | ,
+       str_arrays_exact_equal(exp_names, sel_names) = 0 | str_arrays_exact_equal(exp_names, p_sel) = 0 then do
+      err_msg = 'owner selection does not match the entire prepared panel'
+      return 1
+    end
+  end
+
+  if is_component_profile(prof) = 1 then do
+    if parse_affected(getenv('CREXX_QA_AFFECTED_TESTS'), err_msg) <> 0 then return 1
+  end
+
+  id_j = ''; r_key = ''; n_key = ''
+  if result_identity_json(build_dir, id_j, err_msg) <> 0 then return 1
+  if canonical_input_key(policy_doc, mem_tests_sorted, build_dir, prof, getenv('ASAN_OPTIONS'), getenv('LSAN_OPTIONS'), ,
+     getenv('CREXX_QA_BUILD_LEAKS'), getenv('CREXX_QA_PHASE'), getenv('CREXX_QA_AFFECTED_TESTS'), 0, pattern, r_key, err_msg) <> 0 then return 1
+  if canonical_input_key(policy_doc, mem_tests_sorted, build_dir, 'full', getenv('ASAN_OPTIONS'), getenv('LSAN_OPTIONS'), ,
+     getenv('CREXX_QA_BUILD_LEAKS'), getenv('CREXX_QA_PHASE'), getenv('CREXX_QA_AFFECTED_TESTS'), 1, '', n_key, err_msg) <> 0 then return 1
+
+  defs_canon = canonical_json_node(defs_doc, defs_doc.find('tests'))
+  out_body = '{"profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"universe":' || format_str_array_json(univ_names) || ,
+    ',"selected":' || format_str_array_json(sel_names) || ,
+    ',"profile_selected":' || format_str_array_json(exp_names) || ,
+    ',"affected_tests":[]' || ,
+    ',"identity":' || id_j || ,
+    ',"selected_definitions":' || defs_canon || ,
+    ',"daily_preparation":' || prep_json || ,
+    ',"reusable_input_key":' || qa_plan..json_quote_ecma(r_key) || ,
+    ',"native_configuration_key":' || qa_plan..json_quote_ecma(n_key) || '}' || '0a'x
+  if atomic_write_text(output_file, out_body) <> 0 then do
+    err_msg = 'failed writing inventory ' || output_file
+    return 1
+  end
+  say prof || ' selected ' || sel_names[0] || ' of ' || univ_names[0] || ' non-measurement CTests'
+  return 0
+
+identity_inputs_match: procedure = .int
+  arg before_doc = .rxjson..jsondocument, after_doc = .rxjson..jsondocument
+  b_id = before_doc.find('identity')
+  a_id = after_doc.root()
+  keys = .string[]
+  keys[1] = 'configuration'; keys[2] = 'dependencies'; keys[3] = 'donor_seal'
+  keys[4] = 'execution'; keys[5] = 'fixture_package'; keys[6] = 'host'
+  keys[7] = 'preparation'; keys[8] = 'routing'; keys[9] = 'source'
+  i = .int
+  do i = 1 to 9
+    if json_nodes_equal(before_doc, before_doc.member(b_id, keys[i]), after_doc, after_doc.member(a_id, keys[i])) = 0 then return 0
+  end
+  b_np = before_doc.member(b_id, 'native_products')
+  a_np = after_doc.member(a_id, 'native_products')
+  np_children = .int[]
+  np_key = ''
+  ncnt = 0
+  bv = ''; av = ''
+  if b_np > 0 & before_doc.node_type(b_np) == 'object' then do
+    ncnt = before_doc.children(b_np, np_children)
+    do i = 1 to ncnt
+      np_key = before_doc.node_name(np_children[i])
+      bv = ''; av = ''
+      ignored_1 = before_doc.node_string(np_children[i], bv)
+      if a_np <= 0 | after_doc.node_string(after_doc.member(a_np, np_key), av) <> 0 | bv \== av then return 0
+    end
+  end
+  return 1
+
+run_complete: procedure = .int
+  arg policy_doc = .rxjson..jsondocument, mem_tests_sorted = .string[], ,
+      build_dir = .string, sel_file = .string, junit_file = .string, output_file = .string, expose err_msg = .string
+  err_msg = ''
+  before_doc = .rxjson..jsondocument(qa_common..read_text_file(sel_file))
+  if before_doc.valid() <> 1 then do
+    err_msg = 'invalid selection JSON ' || sel_file
+    return 1
+  end
+  if sanitizer_fixture_integrity..validate_build(build_dir, 1, err_msg) <> 0 then return 1
+
+  after_j = ''
+  if result_identity_json(build_dir, after_j, err_msg) <> 0 then return 1
+  after_doc = .rxjson..jsondocument(after_j)
+  if identity_inputs_match(before_doc, after_doc) = 0 then do
+    err_msg = 'source/configuration/dependency/preparation/native inputs changed during qualification'
+    return 1
+  end
+
+  c_names = .string[]; c_texts = .string[]
+  if junit_cases(qa_common..read_text_file(junit_file), c_names, c_texts, err_msg) <> 0 then return 1
+  sorted_cases = .string[]
+  i = .int
+  do i = 1 to c_names[0]; sorted_cases[i] = c_names[i]; end
+  call qa_common..sort_strings sorted_cases
+  do i = 2 to sorted_cases[0]
+    if sorted_cases[i] == sorted_cases[i - 1] then do
+      err_msg = 'incomplete CTest execution does not match the selected names'
+      return 1
+    end
+  end
+
+  b_sel = .string[]
+  ignored_bs = extract_json_str_array_sorted(before_doc, 'selected', b_sel)
+  call qa_common..sort_strings b_sel
+  if str_arrays_exact_equal(sorted_cases, b_sel) = 0 then do
+    err_msg = 'incomplete CTest execution does not match the selected names'
+    return 1
+  end
+
+  cfg_doc = .rxjson..jsondocument(canonical_json_node(before_doc, before_doc.find('identity.configuration')))
+  asan_o = before_doc.get('identity.execution.ASAN_OPTIONS')
+  lsan_o = before_doc.get('identity.execution.LSAN_OPTIONS')
+  bleaks = before_doc.get('identity.execution.CREXX_QA_BUILD_LEAKS')
+  qphase = before_doc.get('identity.execution.CREXX_QA_PHASE')
+  aff_raw = before_doc.get('identity.execution.CREXX_QA_AFFECTED_TESTS')
+  valid_exec = is_supported_execution(cfg_doc, asan_o, lsan_o, bleaks, qphase)
+  prof = before_doc.get('profile')
+  if parse_affected(aff_raw, err_msg) <> 0 then return 1
+
+  b_univ = .string[]
+  ignored_bu = extract_json_str_array_sorted(before_doc, 'universe', b_univ)
+  call qa_common..sort_strings b_univ
+  is_full = str_arrays_exact_equal(sorted_cases, b_univ)
+
+  scope_s = 'focused'
+  if is_full = 1 & valid_exec = 1 & is_broad_profile(prof) = 1 & before_doc.get('identity.preparation') == 'original-producers' then do
+    scope_s = 'broad'
+  end
+
+  univ_doc = .rxjson..jsondocument('{}'); disc_tmp = .string[]
+  exp_names = .string[]; b_psel = .string[]; b_aff = .string[]
+  cur_pjson = ''; cur_pdoc = .rxjson..jsondocument('{}'); pt_tmp = .string[]; ps_tmp = .string[]
+  extra_audit_field = ''
+  audit_doc = .rxjson..jsondocument('{}'); prep_disk_doc = .rxjson..jsondocument('{}')
+  prep_path = ''; req_arr = .string[]
+  ignored_ps = 0
+
+  if is_component_profile(prof) = 1 then do
+    if extract_json_str_array_sorted(before_doc, 'affected_tests', b_aff) > 0 then do
+      err_msg = 'affected daily names are not bound to the execution policy'
+      return 1
+    end
+    if discovery_inventory(build_dir, univ_doc, disc_tmp, err_msg) <> 0 then return 1
+    if profile_names(policy_doc, mem_tests_sorted, build_dir, prof, univ_doc, '', exp_names, err_msg) <> 0 then return 1
+    ignored_ps = extract_json_str_array_sorted(before_doc, 'profile_selected', b_psel)
+    call qa_common..sort_strings b_psel
+    if str_arrays_exact_equal(b_psel, exp_names) = 0 then do
+      err_msg = 'canonical daily fixture scope changed during qualification'
+      return 1
+    end
+    if str_arrays_exact_equal(sorted_cases, exp_names) = 1 & valid_exec = 1 then do
+      if preparation_plan(policy_doc, mem_tests_sorted, build_dir, prof, '', cur_pjson, pt_tmp, ps_tmp, err_msg) <> 0 then return 1
+      cur_pdoc = .rxjson..jsondocument(cur_pjson)
+      if json_nodes_equal(before_doc, before_doc.find('daily_preparation'), cur_pdoc, cur_pdoc.root()) = 0 then do
+        err_msg = 'daily assurance requires the exact completed selected prerequisite build'
+        return 1
+      end
+      scope_s = prof
+    end
+  end
+
+  if prof == 'rxvm' & qphase == 'full' then do
+    if discovery_inventory(build_dir, univ_doc, disc_tmp, err_msg) <> 0 then return 1
+    if profile_names(policy_doc, mem_tests_sorted, build_dir, prof, univ_doc, '', exp_names, err_msg) <> 0 then return 1
+    if preparation_plan(policy_doc, mem_tests_sorted, build_dir, prof, '', cur_pjson, pt_tmp, ps_tmp, err_msg) <> 0 then return 1
+    cur_pdoc = .rxjson..jsondocument(cur_pjson)
+    if valid_exec = 0 | str_arrays_exact_equal(sorted_cases, exp_names) = 0 | ,
+       json_nodes_equal(before_doc, before_doc.find('daily_preparation'), cur_pdoc, cur_pdoc.root()) = 0 then do
+      err_msg = 'incomplete or unsupported RXVM feature execution'
+      return 1
+    end
+    if cfg_doc.get('CREXX_VM_PROFILING') == 'ON' then scope_s = 'rxvm-counts'
+    else scope_s = 'rxvm-runtime'
+    audit_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, '.qa-vm-native-audit.json')))
+    if audit_doc.valid() <> 1 then do
+      err_msg = 'missing .qa-vm-native-audit.json'
+      return 1
+    end
+    extra_audit_field = ',"vm_native_audit":' || canonical_json_node(audit_doc, audit_doc.root())
+    if scope_s == 'rxvm-counts' then do
+      do i = 1 to c_names[0]
+        if c_names[i] == 'rxvm_dispatch_coverage' then say strip(c_texts[i])
+      end
+    end
+  end
+
+  if prof == 'owners' then do
+    if preparation_plan(policy_doc, mem_tests_sorted, build_dir, prof, before_doc.get('daily_preparation.pattern'), cur_pjson, pt_tmp, ps_tmp, err_msg) <> 0 then return 1
+    cur_pdoc = .rxjson..jsondocument(cur_pjson)
+    prep_path = qa_common..join_path(build_dir, '.qa-owners-preparation.json')
+    prep_disk_doc = .rxjson..jsondocument(qa_common..read_text_file(prep_path))
+    audit_doc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(build_dir, '.qa-owners-native-audit.json')))
+    if prep_disk_doc.valid() <> 1 | json_nodes_equal(prep_disk_doc, prep_disk_doc.root(), cur_pdoc, cur_pdoc.root()) = 0 then do
+      err_msg = 'owner preparation changed during qualification'
+      return 1
+    end
+    if audit_doc.valid() <> 1 | datatype(audit_doc.get('objects'), 'W') <> 1 | datatype(audit_doc.get('products'), 'W') <> 1 then do
+      err_msg = 'missing or inconsistent native owner audit'
+      return 1
+    end
+    if (audit_doc.get('objects') as .int) <= 0 | (audit_doc.get('products') as .int) <= 0 | ,
+       extract_json_str_array_sorted(audit_doc, 'required', req_arr) <= 0 | ,
+       audit_doc.get('preparation') \== rxhash..sha256filehex(prep_path) then do
+      err_msg = 'missing or inconsistent native owner audit'
+      return 1
+    end
+    ignored_ps = extract_json_str_array_sorted(before_doc, 'profile_selected', b_psel)
+    if valid_exec = 0 | before_doc.get('identity.preparation') \== 'external-ordinary-fixtures' | ,
+       json_nodes_equal(before_doc, before_doc.find('daily_preparation'), cur_pdoc, cur_pdoc.root()) = 0 | ,
+       str_arrays_exact_equal(b_psel, ps_tmp) = 0 | str_arrays_exact_equal(sorted_cases, ps_tmp) = 0 then do
+      err_msg = 'incomplete or unsupported owner qualification'
+      return 1
+    end
+    extra_audit_field = ',"owner_native_audit":' || canonical_json_node(audit_doc, audit_doc.root())
+    scope_s = 'owners'
+  end
+
+  defs_canon = canonical_json_node(before_doc, before_doc.find('selected_definitions'))
+  qual_canon = '{"definitions":' || defs_canon || ',"identity":' || after_j || ',"profile":' || qa_plan..json_quote_ecma(prof) || '}'
+  qual_key = rxhash..sha256hex(qual_canon as .binary)
+
+  out_body = '{"profile":' || qa_plan..json_quote_ecma(prof) || ,
+    ',"universe":' || canonical_json_node(before_doc, before_doc.find('universe')) || ,
+    ',"selected":' || canonical_json_node(before_doc, before_doc.find('selected')) || ,
+    ',"profile_selected":' || canonical_json_node(before_doc, before_doc.find('profile_selected')) || ,
+    ',"affected_tests":' || canonical_json_node(before_doc, before_doc.find('affected_tests')) || ,
+    ',"identity":' || after_j || ,
+    ',"selected_definitions":' || defs_canon || ,
+    ',"daily_preparation":' || canonical_json_node(before_doc, before_doc.find('daily_preparation')) || ,
+    ',"reusable_input_key":' || qa_plan..json_quote_ecma(before_doc.get('reusable_input_key')) || ,
+    ',"native_configuration_key":' || qa_plan..json_quote_ecma(before_doc.get('native_configuration_key')) || ,
+    extra_audit_field || ,
+    ',"scope":' || qa_plan..json_quote_ecma(scope_s) || ,
+    ',"complete":true,"executed":' || sorted_cases[0] || ,
+    ',"qualified_input_identity":' || qa_plan..json_quote_ecma(qual_key) || '}' || '0a'x
+  if atomic_write_text(output_file, out_body) <> 0 then do
+    err_msg = 'failed writing result ' || output_file
+    return 1
+  end
+  say 'Qualified ' || scope_s || ' scope with ' || sorted_cases[0] || ' executed and ' || after_doc.get('preparation')
+  return 0
+
+strip_detect_leaks_asan: procedure = .string
+  arg raw_asan = .string
+  alen = length(raw_asan)
+  cur = 1; cp = 0; part = ''; out = ''
+  do while cur <= alen
+    cp = pos(':', raw_asan, cur)
+    if cp = 0 then do; part = substr(raw_asan, cur); cur = alen + 1; end
+    else do; part = substr(raw_asan, cur, cp - cur); cur = cp + 1; end
+    if part == '' | left(part, 13) == 'detect_leaks=' then iterate
+    if out == '' then out = part
+    else out = out || ':' || part
+  end
+  return out
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+  repo_phys = qa_common..physical_dir_path(repo_root)
+
+  if argv[0] < 1 then do
+    call qa_common..write_stderr 'sanitizer-policy: expected command'
+    return 1
+  end
+  command = argv[1]
+
+  if command == 'json-get' then do
+    if argv[0] < 3 then do
+      call qa_common..write_stderr 'sanitizer-policy: json-get requires <file> <field> [--require]'
+      return 1
+    end
+    jg_doc = .rxjson..jsondocument(qa_common..read_text_file(argv[2]))
+    if jg_doc.valid() <> 1 then do
+      call qa_common..write_stderr 'sanitizer-policy: invalid JSON ' || argv[2]
+      return 1
+    end
+    jg_val = jg_doc.get(argv[3])
+    if argv[0] >= 4 & argv[4] == '--require' & jg_val == '' then do
+      call qa_common..write_stderr 'sanitizer-policy: Rejected ' || argv[3]
+      return 1
+    end
+    say jg_val
+    return 0
+  end
+
+  prof_opt = 'full'
+  bld_opt = ''
+  out_opt = ''
+  in_opt = ''
+  sel_opt = ''
+  vplan_opt = ''
+  pplan_opt = ''
+  junit_opt = ''
+  leaks_opt = ''
+  bleaks_opt = ''
+  ev_opt = ''
+  act_opt = ''
+  wday_opt = '1'
+  rx_opt = ''
+  extra_args = .string[]
+  in_extra = 0
+
+  i = 2
+  a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if in_extra = 1 then do
+      call arrayappend extra_args, a
+      i = i + 1
+      iterate
+    end
+    if a == '--' then do; in_extra = 1; i = i + 1; iterate; end
+    if a == '--profile' & i < argv[0] then do; prof_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--profile=' then do; prof_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--build-dir' & i < argv[0] then do; bld_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--build-dir=' then do; bld_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--output' & i < argv[0] then do; out_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 9) == '--output=' then do; out_opt = substr(a, 10); i = i + 1; iterate; end
+    if a == '--input' & i < argv[0] then do; in_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--input=' then do; in_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--selection' & i < argv[0] then do; sel_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--selection=' then do; sel_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--verify-plan' & i < argv[0] then do; vplan_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 14) == '--verify-plan=' then do; vplan_opt = substr(a, 15); i = i + 1; iterate; end
+    if a == '--preparation-plan' & i < argv[0] then do; pplan_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 19) == '--preparation-plan=' then do; pplan_opt = substr(a, 20); i = i + 1; iterate; end
+    if a == '--junit' & i < argv[0] then do; junit_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--junit=' then do; junit_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--leaks' & i < argv[0] then do; leaks_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--leaks=' then do; leaks_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--build-leaks' & i < argv[0] then do; bleaks_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 14) == '--build-leaks=' then do; bleaks_opt = substr(a, 15); i = i + 1; iterate; end
+    if a == '--event' & i < argv[0] then do; ev_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--event=' then do; ev_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--activated' & i < argv[0] then do; act_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--activated=' then do; act_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--weekday' & i < argv[0] then do; wday_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 10) == '--weekday=' then do; wday_opt = substr(a, 11); i = i + 1; iterate; end
+    if a == '--regex' & i < argv[0] then do; rx_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--regex=' then do; rx_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_phys = qa_common..physical_dir_path(argv[i + 1]); i = i + 2; iterate; end
+    call qa_common..write_stderr 'sanitizer-policy: unknown option ' || a
+    return 1
+  end
+
+  /* Helper queries for `tools/asan-run.sh` (replacing `node -e`) */
+  hdoc = .rxjson..jsondocument('{}'); htargs = .string[]
+  if command == 'config-home' then do
+    hdoc = .rxjson..jsondocument(qa_common..read_text_file(qa_common..join_path(bld_opt, 'qa-fixture-config.json')))
+    if hdoc.valid() <> 1 | hdoc.get('CMAKE_HOME_DIRECTORY') == '' then do
+      call qa_common..write_stderr 'sanitizer-policy: missing CMAKE_HOME_DIRECTORY'
+      return 1
+    end
+    say hdoc.get('CMAKE_HOME_DIRECTORY')
+    return 0
+  end
+  if command == 'prep-targets' then do
+    hdoc = .rxjson..jsondocument(qa_common..read_text_file(in_opt))
+    if hdoc.valid() <> 1 | extract_json_str_array_sorted(hdoc, 'targets', htargs) <= 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: invalid preparation.json'
+      return 1
+    end
+    do i = 1 to htargs[0]; say htargs[i]; end
+    return 0
+  end
+
+  if is_valid_sanitizer_profile(prof_opt) <> 1 then do
+    call qa_common..write_stderr 'sanitizer-policy: unknown sanitizer profile'
+    return 1
+  end
+  if leaks_opt \== '' & leaks_opt \== 'on' & leaks_opt \== 'off' then do
+    call qa_common..write_stderr 'sanitizer-policy: invalid leaks'
+    return 1
+  end
+  if bleaks_opt \== '' & bleaks_opt \== 'on' & bleaks_opt \== 'off' then do
+    call qa_common..write_stderr 'sanitizer-policy: invalid build-leaks'
+    return 1
+  end
+  if act_opt \== '' & act_opt \== 'on' & act_opt \== 'off' then do
+    call qa_common..write_stderr 'sanitizer-policy: invalid activated'
+    return 1
+  end
+
+  pdoc = .rxjson..jsondocument('{}')
+  mem_t = .string[]; req_t = .string[]; reg_t = .string[]
+  err = ''
+  if load_sanitizer_policy(repo_phys, pdoc, mem_t, req_t, reg_t, err) <> 0 then do
+    call qa_common..write_stderr 'sanitizer-policy: ' || err
+    return 1
+  end
+
+  base_asan = ''; dl_flag = '1'; eff_asan = ''; eff_bl = ''; out_k = ''
+  if command == 'key' | command == 'native-key' then do
+    base_asan = strip_detect_leaks_asan(getenv('ASAN_OPTIONS'))
+    if leaks_opt == 'off' then dl_flag = '0'
+    eff_asan = 'detect_leaks=' || dl_flag
+    if base_asan \== '' then eff_asan = eff_asan || ':' || base_asan
+    eff_bl = bleaks_opt
+    if eff_bl == '' then eff_bl = 'on'
+    if canonical_input_key(pdoc, mem_t, bld_opt, prof_opt, eff_asan, getenv('LSAN_OPTIONS'), eff_bl, 'full', ,
+       getenv('CREXX_QA_AFFECTED_TESTS'), (command == 'native-key'), rx_opt, out_k, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    say out_k
+    return 0
+  end
+
+  out_rx = ''
+  if command == 'include' then do
+    if included_regex(pdoc, mem_t, prof_opt, bld_opt, rx_opt, out_rx, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    say out_rx
+    return 0
+  end
+
+  d_prof = ''; d_rsn = ''; ev_eff = ev_opt
+  if command == 'decide' then do
+    if ev_eff == '' then ev_eff = 'manual'
+    if decide_scope(ev_eff, (act_opt == 'on'), (wday_opt as .int), prof_opt, d_prof, d_rsn, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    say '{"profile":' || qa_plan..json_quote_ecma(d_prof) || ',"reason":' || qa_plan..json_quote_ecma(d_rsn) || '}'
+    return 0
+  end
+
+  p_json = ''; p_targs = .string[]; p_sel = .string[]
+  vdoc = .rxjson..jsondocument('{}'); np_doc = .rxjson..jsondocument('{}')
+  if command == 'prep' then do
+    if preparation_plan(pdoc, mem_t, bld_opt, prof_opt, rx_opt, p_json, p_targs, p_sel, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    if vplan_opt \== '' then do
+      vdoc = .rxjson..jsondocument(qa_common..read_text_file(vplan_opt))
+      np_doc = .rxjson..jsondocument(p_json)
+      if vdoc.valid() <> 1 | json_nodes_equal(vdoc, vdoc.root(), np_doc, np_doc.root()) = 0 then do
+        call qa_common..write_stderr 'sanitizer-policy: selected preparation inputs changed during build'
+        return 1
+      end
+    end
+    if atomic_write_text(out_opt, p_json || '0a'x) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: failed writing ' || out_opt
+      return 1
+    end
+    say 'Selected ' || p_targs[0] || ' targets for ' || p_sel[0] || ' tests'
+    return 0
+  end
+
+  if command == 'inventory' then do
+    if run_inventory(pdoc, mem_t, req_t, reg_t, bld_opt, prof_opt, extra_args, out_opt, pplan_opt, rx_opt, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    return 0
+  end
+
+  if command == 'complete' then do
+    if run_complete(pdoc, mem_t, bld_opt, sel_opt, junit_opt, out_opt, err) <> 0 then do
+      call qa_common..write_stderr 'sanitizer-policy: ' || err
+      return 1
+    end
+    return 0
+  end
+
+  call qa_common..write_stderr 'sanitizer-policy: unexpected policy command ' || command
+  return 1

@@ -8,7 +8,7 @@ if(CREXX_BOOTSTRAP_PRODUCERS)
     # The first linker runs before the shared-pool library exists. Preserve the
     # public import basename but give its unlinked modules a private directory.
     set(_unlinked "${CMAKE_CURRENT_BINARY_DIR}/stage0/library.rxbin")
-    add_custom_command(OUTPUT "${_unlinked}"
+    crexx_add_tool_command(OUTPUT "${_unlinked}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/stage0"
             COMMAND "${CMAKE_COMMAND}" -E cat "${RXXFNSB_REXX_ARCHIVE}" "${RXXFNSB_RXAS_ARCHIVE}"
                     > "${_unlinked}.tmp-$<CONFIG>"

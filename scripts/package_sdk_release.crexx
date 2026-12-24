@@ -1,0 +1,312 @@
+/*
+ * Pure Level B Rexx SDK release packager and relocated CMake + static-provider
+ * native consumer qualification harness (`scripts/package-sdk-release.mjs`).
+ */
+options levelb
+namespace package_sdk_release expose verify_core_for_sdk overlay_core_into_sdk check_sdk_inventory package_sdk_main
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+
+verify_core_for_sdk: procedure = .int
+  arg core_dir = .string, commit = .string, platform = .string, toolchain = .string, expose err_msg = .string
+  err_msg = ''
+  mp = qa_common..join_path(core_dir, 'core-package.json')
+  if rxfs..pathkind(mp) <> 1 then do
+    err_msg = 'Core revision/platform/toolchain mismatch'
+    return 1
+  end
+  doc = .rxjson..jsondocument(qa_common..read_text_file(mp))
+  if doc.valid() <> 1 | doc.node_type(doc.find('schema')) \== 'number' | doc.node_get(doc.find('schema')) \== '1' | ,
+     doc.get('component') \== 'core' | doc.node_type(doc.find('llama_enabled')) \== 'boolean' | ,
+     doc.node_get(doc.find('llama_enabled')) \== 'false' | doc.get('commit') \== commit | ,
+     doc.get('platform') \== platform | doc.get('toolchain') \== toolchain then do
+    err_msg = 'Core revision/platform/toolchain mismatch'
+    return 1
+  end
+
+  fnode = doc.find('files')
+  fkids = .int[]
+  fcnt = 0
+  if fnode > 0 & doc.node_type(fnode) == 'object' then fcnt = doc.children(fnode, fkids)
+  act_names = .string[]; act_shas = .string[]
+  if release_archive..inventory_map(core_dir, 'core-package.json', act_names, act_shas, err_msg) <> 0 then return 1
+  if fcnt <> act_names[0] then do
+    err_msg = 'Core hash mismatch'
+    return 1
+  end
+  i = .int; mnode = 0; vsha = ''
+  do i = 1 to act_names[0]
+    mnode = doc.member(fnode, act_names[i])
+    vsha = ''
+    if mnode <= 0 | doc.node_string(mnode, vsha) <> 0 | vsha \== act_shas[i] then do
+      err_msg = 'Core hash mismatch'
+      return 1
+    end
+  end
+  return release_consumer..check_build_revision(core_dir, commit, err_msg)
+
+overlay_core_into_sdk: procedure = .int
+  arg core_dir = .string, sdk_dir = .string, expose err_msg = .string
+  err_msg = ''
+  flist = .string[]
+  if release_archive..list_archive_files(core_dir, flist, err_msg) <> 0 then return 1
+  i = .int
+  nm = ''; sp = ''; dp = ''; ltarget = ''
+  do i = 1 to flist[0]
+    nm = flist[i]
+    sp = qa_common..join_path(core_dir, nm)
+    dp = qa_common..join_path(sdk_dir, nm)
+    if qa_common..mkdir_p(qa_common..dir_name(dp)) <> 0 | qa_common..unlink_any(dp) <> 0 then do
+      err_msg = 'Failed preparing SDK overlay target ' || dp
+      return 1
+    end
+    if rxfs..pathkind(sp) = -1 then do
+      ltarget = qa_common..read_symlink(sp)
+      if qa_common..create_symlink(ltarget, dp) <> 0 then do
+        err_msg = 'Failed overlaying core symlink ' || nm
+        return 1
+      end
+    end
+    else do
+      if qa_common..copy_file_overwrite(sp, dp) <> 0 then do
+        err_msg = 'Failed overlaying core file ' || nm
+        return 1
+      end
+    end
+  end
+  return 0
+
+extract_cmake_home_dir: procedure = .string
+  arg cache_text = .string
+  lines = .string[]
+  call qa_common..split_lines cache_text, lines
+  prefix = 'CMAKE_HOME_DIRECTORY:INTERNAL='
+  i = .int
+  do i = 1 to lines[0]
+    if left(lines[i], length(prefix)) == prefix then return substr(lines[i], length(prefix) + 1)
+  end
+  return ''
+
+check_sdk_inventory: procedure = .int
+  arg prefix_dir = .string, platform = .string, build_dir = .string, expose err_msg = .string
+  err_msg = ''
+  is_win = (left(platform, 8) == 'windows-')
+  lib_ext = '.a'; exe_ext = ''
+  if is_win = 1 then do; lib_ext = '.lib'; exe_ext = '.exe'; end
+
+  reqs = .string[]
+  call arrayappend reqs, 'BUILDINFO'
+  call arrayappend reqs, 'VERSION'
+  call arrayappend reqs, 'LICENSE'
+  call arrayappend reqs, 'README.md'
+  call arrayappend reqs, 'SECURITY.md'
+  call arrayappend reqs, 'INSTALL-RUN.md'
+  call arrayappend reqs, 'core-package.json'
+
+  hdrs = .string[]
+  hdrs[1] = 'crexx_version'; hdrs[2] = 'crexxsaa'; hdrs[3] = 'rxvml'
+  hdrs[4] = 'rxvalue'; hdrs[5] = 'rxvmcaps'; hdrs[6] = 'rxvm'
+  hdrs[7] = 'rxpa/crexxpa'; hdrs[8] = 'rxpa/crexx_version'; hdrs[9] = 'platform/rxinteger'
+  i = .int
+  do i = 1 to 9
+    call arrayappend reqs, 'include/' || hdrs[i] || '.h'
+  end
+
+  cmakes = .string[]
+  cmakes[1] = 'CREXXConfig'; cmakes[2] = 'CREXXConfigVersion'; cmakes[3] = 'CREXXTargets'
+  cmakes[4] = 'RXPluginFunction'; cmakes[5] = 'WriteProviderPackage'; cmakes[6] = 'CrexxOperationContract'
+  do i = 1 to 6
+    call arrayappend reqs, 'lib/cmake/CREXX/' || cmakes[i] || '.cmake'
+  end
+
+  provs = .string[]
+  provs[1] = 'rxsqlite'; provs[2] = 'rxvector'; provs[3] = 'rxconsole'
+  do i = 1 to 3
+    call arrayappend reqs, 'bin/providers/' || provs[i] || '.rxplugin'
+    call arrayappend reqs, 'bin/providers/' || provs[i] || lib_ext
+  end
+
+  bins = .string[]
+  bins[1] = 'crexx-provider-package'; bins[2] = 'crexx'; bins[3] = 'rxforge'; bins[4] = 'rxlean'
+  do i = 1 to 4
+    call arrayappend reqs, 'bin/' || bins[i] || exe_ext
+  end
+  call arrayappend reqs, 'share/crexx/licenses/nlohmann-json/LICENSE'
+
+  do i = 1 to reqs[0]
+    if rxfs..isfile(qa_common..join_path(prefix_dir, reqs[i])) <> 1 then do
+      err_msg = 'SDK is missing ' || reqs[i]
+      return 1
+    end
+  end
+
+  cache_p = qa_common..join_path(build_dir, 'CMakeCache.txt')
+  if rxfs..pathkind(cache_p) <> 1 then do
+    err_msg = 'Missing build CMakeCache.txt: ' || cache_p
+    return 1
+  end
+  src_home = extract_cmake_home_dir(qa_common..read_text_file(cache_p))
+  if src_home == '' then do
+    err_msg = 'Cannot identify producer source tree'
+    return 1
+  end
+
+  bld_sl = changestr('\', build_dir, '/')
+  src_sl = changestr('\', src_home, '/')
+  cm_dir = qa_common..join_path(prefix_dir, 'lib/cmake/CREXX')
+  cm_entries = .string[]
+  cm_cnt = rxfs..listdir(cm_dir, cm_entries)
+  txt = ''
+  do i = 1 to cm_cnt
+    if length(cm_entries[i]) > 6 & right(cm_entries[i], 6) == '.cmake' then do
+      txt = changestr('\', qa_common..read_text_file(qa_common..join_path(cm_dir, cm_entries[i])), '/')
+      if pos(bld_sl, txt) > 0 | pos(src_sl, txt) > 0 then do
+        err_msg = 'Producer path leaked into ' || cm_entries[i]
+        return 1
+      end
+    end
+  end
+  return 0
+
+run_sdk_probe: procedure = .int
+  arg prefix_dir = .string, logs_dir = .string, expose err_msg = .string
+  err_msg = ''
+  work = qa_common..join_path(qa_common..dir_name(prefix_dir), 'consumer with spaces')
+  probe = qa_common..join_path(work, 'probe')
+  if qa_common..mkdir_p(probe) <> 0 then do
+    err_msg = 'Cannot create SDK consumer probe directory'
+    return 1
+  end
+  nl = '0a'x
+  probe_cmake = 'cmake_minimum_required(VERSION 3.21)' || nl || ,
+    'project(CREXXSDKProbe NONE)' || nl || ,
+    'find_package(CREXX CONFIG REQUIRED PATHS "${SDK_PREFIX}" NO_DEFAULT_PATH)' || nl || ,
+    'if(NOT TARGET CREXX::RXPA)' || nl || ,
+    '  message(FATAL_ERROR "Missing installed CREXX::RXPA export")' || nl || ,
+    'endif()' || nl || ,
+    'foreach(name IN ITEMS rxc rxas rxlink rxvm rxforge rxlean crexx)' || nl || ,
+    '  if(NOT EXISTS "${CREXX_${name}_EXECUTABLE}")' || nl || ,
+    '    message(FATAL_ERROR "Missing installed ${name}")' || nl || ,
+    '  endif()' || nl || ,
+    'endforeach()' || nl
+  if qa_common..write_text_file(qa_common..join_path(probe, 'CMakeLists.txt'), probe_cmake) <> 0 then return 1
+
+  rec_l = .string[]; rec_r = .int[]; rec_e = .int[]; cout = ''
+  cargs = .string[]
+  cargs[1] = 'cmake'; cargs[2] = '-S'; cargs[3] = probe; cargs[4] = '-B'; cargs[5] = qa_common..join_path(work, 'probe-build')
+  cargs[6] = '-DSDK_PREFIX=' || prefix_dir
+  if release_consumer..run_consumer_cmd(work, logs_dir, 0, 'find-package', cargs, '', '', 0, rec_l, rec_r, rec_e, cout, err_msg) <> 0 then return 1
+
+  consumer_p = qa_common..join_path(work, 'native-consumer.crexx')
+  consumer_rexx = 'options levelb floats_binary' || nl || ,
+    'import rxfnsb' || nl || ,
+    'import rxfnsg' || nl || ,
+    'import rxsqlite' || nl || ,
+    'import rxvector' || nl || ,
+    'main: procedure = .int' || nl || ,
+    '  db = .binary' || nl || ,
+    '  if sqliteopen(":memory:", db) <> 0 then return 1' || nl || ,
+    '  if sqliteclose(db) <> 0 then return 2' || nl || ,
+    '  values = .packedfloat(1)' || nl || ,
+    '  call values.set(0, 1.0)' || nl || ,
+    '  bytes = rxvector..encodef32le(values)' || nl || ,
+    '  if binlength(bytes) <> 4 then return 3' || nl || ,
+    '  say "PASS: installed SQLite and vector native providers"' || nl || ,
+    '  return 0' || nl
+  if qa_common..write_text_file(consumer_p, consumer_rexx) <> 0 then return 1
+
+  ext = release_consumer..host_exe_ext()
+  out_bin = qa_common..join_path(work, 'native/consumer')
+  if qa_common..mkdir_p(qa_common..dir_name(out_bin)) <> 0 then return 1
+  call arraydrop cargs
+  cargs[1] = qa_common..join_path(prefix_dir, 'bin/crexx' || ext)
+  cargs[2] = '--program'; cargs[3] = out_bin; cargs[4] = consumer_p
+  cargs[5] = '--jobs'; cargs[6] = '1'; cargs[7] = '--native'
+  if release_consumer..run_consumer_cmd(work, logs_dir, 0, 'native-build', cargs, '', prefix_dir, 0, rec_l, rec_r, rec_e, cout, err_msg) <> 0 then return 1
+
+  call arraydrop cargs
+  cargs[1] = out_bin || ext
+  if release_consumer..run_consumer_cmd(work, logs_dir, 0, 'native-run', cargs, 'PASS: installed SQLite and vector native providers', '', 0, rec_l, rec_r, rec_e, cout, err_msg) <> 0 then return 1
+  return 0
+
+package_sdk_main: procedure = .int
+  arg expose argv = .string[], expose err_msg = .string
+  err_msg = ''
+  bld = ''; out_d = ''; plat = ''; tc = ''; com = ''; core_d = ''; src_u = ''; vm_u = ''; pay_u = ''
+  if release_consumer..parse_release_args('sdk', argv, bld, out_d, plat, tc, com, core_d, src_u, vm_u, pay_u, err_msg) <> 0 then return 1
+  if verify_core_for_sdk(core_d, com, plat, tc, err_msg) <> 0 then return 1
+
+  payload = qa_common..join_path(qa_common..join_path(out_d, 'stage'), 'CREXX-sdk-' || plat)
+  logs = qa_common..join_path(out_d, 'qa')
+  if qa_common..mkdir_p(logs) <> 0 then return 1
+  if rxfs..pathkind(payload) <> 0 then do
+    err_msg = 'SDK stage already exists'
+    return 1
+  end
+
+  rec_l = .string[]; rec_r = .int[]; rec_e = .int[]; cout = ''
+  cargs = .string[]
+  cargs[1] = 'cmake'; cargs[2] = '--install'; cargs[3] = bld; cargs[4] = '--prefix'; cargs[5] = payload
+  if release_consumer..run_consumer_cmd(out_d, logs, 0, 'install', cargs, '', '', 0, rec_l, rec_r, rec_e, cout, err_msg) <> 0 then return 1
+  if overlay_core_into_sdk(core_d, payload, err_msg) <> 0 then return 1
+  if check_sdk_inventory(payload, plat, bld, err_msg) <> 0 then return 1
+  if release_archive..digest(qa_common..join_path(payload, 'BUILDINFO')) \== release_archive..digest(qa_common..join_path(core_d, 'BUILDINFO')) then do
+    err_msg = 'SDK BUILDINFO differs from verified core BUILDINFO'
+    return 1
+  end
+
+  files_json = ''
+  if release_archive..inventory_json(payload, '', '  ', files_json, err_msg) <> 0 then return 1
+  core_m_sha = release_archive..digest(qa_common..join_path(core_d, 'core-package.json'))
+  nl = '0a'x
+  sdk_pkg_json = '{' || nl || ,
+    '  "schema": 1,' || nl || ,
+    '  "component": "sdk",' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(com) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(plat) || ',' || nl || ,
+    '  "toolchain": ' || qa_plan..json_quote_ecma(tc) || ',' || nl || ,
+    '  "core_manifest_sha256": ' || qa_plan..json_quote_ecma(core_m_sha) || ',' || nl || ,
+    '  "files": ' || files_json || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(payload, 'sdk-package.json'), sdk_pkg_json) <> 0 then return 1
+
+  asset = qa_common..join_path(qa_common..join_path(out_d, 'assets'), 'CREXX-sdk-' || com || '-' || plat || '.zip')
+  if release_archive..archive_zip(payload, asset, err_msg) <> 0 then return 1
+  relocated = qa_common..join_path(out_d, 'extracted with spaces')
+  if release_archive..extract_zip(asset, relocated, err_msg) <> 0 then return 1
+  installed = qa_common..join_path(relocated, qa_common..base_name(payload))
+
+  inst_files_json = ''
+  if release_archive..inventory_json(installed, 'sdk-package.json', '  ', inst_files_json, err_msg) <> 0 then return 1
+  if inst_files_json \== files_json | ,
+     qa_common..read_text_file(qa_common..join_path(installed, 'sdk-package.json')) \== sdk_pkg_json then do
+    err_msg = 'Extracted SDK ZIP inventory or manifest mismatch'
+    return 1
+  end
+  if check_sdk_inventory(installed, plat, bld, err_msg) <> 0 then return 1
+  if run_sdk_probe(installed, logs, err_msg) <> 0 then return 1
+
+  arch_json = '{' || nl || ,
+    '  "name": ' || qa_plan..json_quote_ecma(qa_common..base_name(asset)) || ',' || nl || ,
+    '  "bytes": ' || qa_common..file_size(asset) || ',' || nl || ,
+    '  "sha256": ' || qa_plan..json_quote_ecma(release_archive..digest(asset)) || ',' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(com) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(plat) || ',' || nl || ,
+    '  "toolchain": ' || qa_plan..json_quote_ecma(tc) || nl || '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(logs, 'archive.json'), arch_json) <> 0 then return 1
+
+  say 'PASS: installed SDK inventory, relocated CMake and static-provider native consumer'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  err = ''
+  if package_sdk_main(argv, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

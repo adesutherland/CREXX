@@ -1,0 +1,623 @@
+/*
+ * Pure Level B Rexx implementation of owner-only AddressSanitizer / LeakSanitizer
+ * planning and execution (`scripts/qa-owner-asan.cjs`, Stage M4).
+ *
+ * Preserves 100% of SAN gates in `tools/sanitizer-memory-tests.json` and
+ * mandatory Linux `leaks=on` / `build-leaks=on` enforcement while skipping
+ * instrumented C/C++ rebuilds on pure-Rexx B/G/C/L, example, docs, and CI
+ * script edits. Executes with zero Node.js and zero Python dependencies.
+ */
+options levelb
+namespace qa_owner_asan expose detect_asan_platform resolve_leak_policy classify_path_owners plan_owner_asan execute_owner_asan
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import qa_vm_suite
+import sanitizer_policy
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+json_bool: procedure = .string
+  arg flag = .int
+  if flag = 1 then return 'true'
+  return 'false'
+
+append_text_file: procedure = .int
+  arg p = .string, extra = .string
+  if p == '' then return 0
+  prev = ''
+  if rxfs..pathkind(p) = 1 then prev = readbinary(p) as .string
+  return qa_common..write_text_file(p, prev || extra)
+
+add_unique_str: procedure
+  arg val = .string, expose arr = .string[]
+  if val == '' then return
+  if qa_common..array_contains(arr, val) = 0 then call arrayappend arr, val
+  return
+
+format_str_array_json: procedure = .string
+  arg items = .string[]
+  out = '['
+  i = .int
+  do i = 1 to items[0]
+    if i > 1 then out = out || ','
+    out = out || qa_plan..json_quote_ecma(items[i])
+  end
+  return out || ']'
+
+all_owner_ids: procedure
+  arg expose out_ids = .string[]
+  call arraydrop out_ids
+  out_ids[1] = 'vm'
+  out_ids[2] = 'providers'
+  out_ids[3] = 'compiler'
+  out_ids[4] = 'assembler'
+  out_ids[5] = 'linker'
+  out_ids[6] = 'disassembler'
+  out_ids[7] = 'native_precomp'
+  out_ids[8] = 'native_support'
+  return
+
+owner_meta: procedure = .int
+  arg owner_id = .string, expose out_panels = .string[], expose use_rxvm = .int, expose run_vm_qual = .int
+  call arraydrop out_panels
+  use_rxvm = 0; run_vm_qual = 0
+  if owner_id == 'vm' then do
+    out_panels[1] = 'vm'; out_panels[2] = 'vm_regressions'; out_panels[3] = 'assurance'
+    use_rxvm = 1; run_vm_qual = 1; return 0
+  end
+  if owner_id == 'providers' then do
+    out_panels[1] = 'providers'; out_panels[2] = 'assurance'
+    use_rxvm = 1; run_vm_qual = 1; return 0
+  end
+  if owner_id == 'compiler' then do; out_panels[1] = 'compiler'; out_panels[2] = 'assurance'; return 0; end
+  if owner_id == 'assembler' then do; out_panels[1] = 'assembler'; out_panels[2] = 'assurance'; return 0; end
+  if owner_id == 'linker' then do; out_panels[1] = 'linker'; out_panels[2] = 'assurance'; return 0; end
+  if owner_id == 'disassembler' then do; out_panels[1] = 'disassembler'; out_panels[2] = 'assurance'; return 0; end
+  if owner_id == 'native_precomp' then do; out_panels[1] = 'native_precomp'; out_panels[2] = 'assurance'; return 0; end
+  if owner_id == 'native_support' then do; out_panels[1] = 'native_support'; out_panels[2] = 'assurance'; return 0; end
+  return 1
+
+detect_asan_platform: procedure = .int
+  arg explicit_p = .string, expose out_plat = .string, expose err_msg = .string
+  out_plat = ''; err_msg = ''
+  if explicit_p \== '' then do
+    if explicit_p \== 'linux' & explicit_p \== 'macos' then do
+      err_msg = "Unsupported sanitizer platform '" || explicit_p || "' (expected 'linux' or 'macos')"
+      return 1
+    end
+    out_plat = explicit_p
+    return 0
+  end
+  det = qa_common..detect_local_profile()
+  if left(det, 6) == 'macos-' then do; out_plat = 'macos'; return 0; end
+  if left(det, 6) == 'linux-' then do; out_plat = 'linux'; return 0; end
+  err_msg = 'Maintained ASan/LSan runner requires Linux or macOS (current: ' || det || ')'
+  return 1
+
+resolve_leak_policy: procedure = .int
+  arg explicit_p = .string, leaks_in = .string, bleaks_in = .string, ,
+      expose out_plat = .string, expose out_leaks = .string, expose out_bleaks = .string, ,
+      expose out_limit = .string, expose err_msg = .string
+  out_plat = ''; out_leaks = ''; out_bleaks = ''; out_limit = ''; err_msg = ''
+  if detect_asan_platform(explicit_p, out_plat, err_msg) <> 0 then return 1
+  if out_plat == 'linux' then do
+    if leaks_in == 'off' | bleaks_in == 'off' then do
+      err_msg = 'Refusing to disable LeakSanitizer on Linux: leaks=on and build-leaks=on are mandatory under AGENTS.md'
+      return 1
+    end
+    out_leaks = 'on'
+    out_bleaks = 'on'
+    return 0
+  end
+  out_leaks = leaks_in
+  if out_leaks == '' then out_leaks = 'off'
+  out_bleaks = bleaks_in
+  if out_bleaks == '' then out_bleaks = 'off'
+  out_limit = 'AppleClang macOS LSan unsupported; Linux retains mandatory leaks=on'
+  return 0
+
+is_native_ext: procedure = .int
+  arg p = .string
+  low = lower(p)
+  if right(low, 2) == '.c' | right(low, 3) == '.cc' | right(low, 4) == '.cpp' | right(low, 4) == '.cxx' | ,
+     right(low, 2) == '.h' | right(low, 3) == '.hh' | right(low, 4) == '.hpp' | ,
+     right(low, 4) == '.inc' | right(low, 3) == '.re' | right(low, 2) == '.y' | right(low, 4) == '.def' then return 1
+  return 0
+
+is_pure_rexx_or_docs: procedure = .int
+  arg p = .string
+  low = lower(p)
+  if left(low, 5) == 'docs/' | left(low, 9) == 'examples/' | left(low, 8) == 'scripts/' | ,
+     left(low, 8) == '.github/' | left(low, 7) == 'agents/' | left(low, 12) == 'performance/' | ,
+     left(low, 16) == 'lib/rxfnsb/rexx/' | left(low, 11) == 'lib/rxfnsg/' | ,
+     left(low, 11) == 'lib/rxfnsc/' | left(low, 11) == 'lib/rxfnsl/' | left(low, 13) == 'lib/classlib/' then return 1
+  if left(low, 10) == 'langtools/' then do
+    if right(low, 6) == '.crexx' | right(low, 5) == '.rexx' | right(low, 4) == '.rxl' then return 1
+  end
+  if right(low, 6) == '.crexx' | right(low, 5) == '.rexx' | right(low, 5) == '.rxas' | ,
+     right(low, 3) == '.md' | right(low, 4) == '.rst' | right(low, 4) == '.tex' | right(low, 4) == '.txt' then return 1
+  return 0
+
+classify_path_owners: procedure
+  arg rel_path = .string, expose out_owners = .string[]
+  call arraydrop out_owners
+  p = qa_common..to_slash(rel_path)
+  if left(p, 2) == './' then p = substr(p, 3)
+  if p == '' then return
+
+  if p == 'CMakeLists.txt' | left(p, 6) == 'cmake/' | p == 'tools/asan-run.sh' | ,
+     left(p, 16) == 'tools/sanitizer-' | left(p, 16) == 'tools/sanitizer_' then do
+    if left(p, 25) == 'cmake/CrexxPackExecutable' | left(p, 20) == 'cmake/CrexxBootstrap' | ,
+       left(p, 13) == 'cmake/CrexxQa' then return
+    call all_owner_ids out_owners
+    return
+  end
+
+  if left(p, 26) == 'interpreter/tests/vm_qual/' then do
+    out_owners[1] = 'vm'
+    return
+  end
+
+  is_nat = is_native_ext(p)
+  is_cm = (right(p, 14) == 'CMakeLists.txt')
+  if is_pure_rexx_or_docs(p) = 1 & is_nat = 0 & is_cm = 0 then return
+
+  if (left(p, 9) == 'platform/' | left(p, 9) == 'binutils/') & (is_nat = 1 | is_cm = 1) then do
+    out_owners[1] = 'native_support'; out_owners[2] = 'compiler'; out_owners[3] = 'assembler'
+    out_owners[4] = 'linker'; out_owners[5] = 'disassembler'; out_owners[6] = 'vm'; out_owners[7] = 'providers'
+    return
+  end
+  if left(p, 7) == 'cpacker' | left(p, 6) == 'driver' | left(p, 28) == 'tools/generate-rxas-catalog.c' then do
+    out_owners[1] = 'native_support'
+    return
+  end
+  if left(p, 12) == 'interpreter/' | left(p, 9) == 'crexxsaa/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'vm'
+    return
+  end
+  if left(p, 20) == 'lib/plugins/precomp/' then do
+    out_owners[1] = 'native_precomp'; out_owners[2] = 'providers'; out_owners[3] = 'vm'
+    return
+  end
+  if left(p, 5) == 'rxpa/' | left(p, 12) == 'lib/plugins/' | left(p, 18) == 'lib/rxfnsb/native/' | ,
+     left(p, 11) == 'tests/rxpa/' | left(p, 8) == 'decimal/' then do
+    if is_nat = 1 | is_cm = 1 then do
+      out_owners[1] = 'providers'; out_owners[2] = 'vm'
+    end
+    return
+  end
+  if left(p, 9) == 'compiler/' | left(p, 13) == 'research/rxc/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'compiler'
+    return
+  end
+  if left(p, 10) == 'assembler/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'assembler'
+    return
+  end
+  if left(p, 7) == 'linker/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'linker'
+    return
+  end
+  if left(p, 13) == 'disassembler/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'disassembler'
+    return
+  end
+  if left(p, 5) == 'rxpp/' | left(p, 8) == 'precomp/' then do
+    if is_nat = 1 | is_cm = 1 then out_owners[1] = 'native_precomp'
+    return
+  end
+  if is_nat = 1 | is_cm = 1 then call all_owner_ids out_owners
+  return
+
+detect_changed_git_files: procedure = .int
+  arg repo_root = .string, base_ref = .string, head_ref = .string, expose out_files = .string[], expose err_msg = .string
+  call arraydrop out_files
+  err_msg = ''
+  href = head_ref
+  if href == '' then href = 'HEAD'
+  gargs = .string[]
+  if base_ref \== '' then do
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'diff'; gargs[4] = '--name-only'; gargs[5] = base_ref || '...' || href
+  end
+  else do
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'diff'; gargs[4] = '--name-only'; gargs[5] = 'HEAD~1'; gargs[6] = 'HEAD'
+  end
+  gout = ''; gerr = ''
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    err_msg = 'git diff --name-only failed: ' || strip(gerr)
+    return 1
+  end
+  lines = .string[]
+  call qa_common..split_lines gout, lines
+  i = .int
+  do i = 1 to lines[0]
+    if strip(lines[i]) \== '' then call arrayappend out_files, strip(lines[i])
+  end
+  return 0
+
+plan_owner_asan: procedure = .int
+  arg repo_root = .string, has_explicit = .int, explicit_owners = .string[], changed_files = .string[], ,
+      plat_in = .string, leaks_in = .string, bleaks_in = .string, ,
+      expose out_plan_json = .string, expose out_summary_json = .string, expose out_step_md = .string, ,
+      expose out_req_asan = .int, expose out_use_rxvm = .int, expose out_run_vmq = .int, ,
+      expose out_comp_cnt = .int, expose out_comp_rx = .string, ,
+      expose out_plat = .string, expose out_leaks = .string, expose out_bleaks = .string, ,
+      expose out_sel_owners = .string[], expose err_msg = .string
+
+  out_plan_json = ''; out_summary_json = ''; out_step_md = ''
+  out_req_asan = 0; out_use_rxvm = 0; out_run_vmq = 0; out_comp_cnt = 0; out_comp_rx = ''
+  out_plat = ''; out_leaks = ''; out_bleaks = ''; err_msg = ''
+  call arraydrop out_sel_owners
+
+  pdoc = .rxjson..jsondocument('{}')
+  mem_t = .string[]; req_t = .string[]; reg_t = .string[]
+  if sanitizer_policy..load_sanitizer_policy(repo_root, pdoc, mem_t, req_t, reg_t, err_msg) <> 0 then return 1
+
+  plimit = ''
+  if resolve_leak_policy(plat_in, leaks_in, bleaks_in, out_plat, out_leaks, out_bleaks, plimit, err_msg) <> 0 then return 1
+
+  all_ids = .string[]
+  call all_owner_ids all_ids
+  sel_set = .string[]
+  fmap_json = '{'
+  fmap_cnt = 0
+  i = .int; j = .int
+  f_owners = .string[]
+
+  if has_explicit = 1 & explicit_owners[0] > 0 then do
+    do i = 1 to explicit_owners[0]
+      if qa_common..array_contains(all_ids, explicit_owners[i]) = 0 then do
+        err_msg = "Unknown native sanitizer owner '" || explicit_owners[i] || "'"
+        return 1
+      end
+      call add_unique_str explicit_owners[i], sel_set
+    end
+  end
+  else do
+    do i = 1 to changed_files[0]
+      call classify_path_owners changed_files[i], f_owners
+      fmap_cnt = fmap_cnt + 1
+      if fmap_cnt > 1 then fmap_json = fmap_json || ','
+      fmap_json = fmap_json || qa_plan..json_quote_ecma(changed_files[i]) || ':' || format_str_array_json(f_owners)
+      do j = 1 to f_owners[0]
+        call add_unique_str f_owners[j], sel_set
+      end
+    end
+  end
+  fmap_json = fmap_json || '}'
+
+  do i = 1 to all_ids[0]
+    if qa_common..array_contains(sel_set, all_ids[i]) = 1 then call arrayappend out_sel_owners, all_ids[i]
+  end
+  out_req_asan = (out_sel_owners[0] > 0)
+
+  comp_panels = .string[]
+  raw_ctests = .string[]
+  o_pans = .string[]; o_rxvm = 0; o_vmq = 0
+  pnode = pdoc.find('panels'); pan_node = 0; tnode = 0; tchildren = .int[]; tcnt = 0; tv = ''; k = .int
+  do i = 1 to out_sel_owners[0]
+    ignored_m = owner_meta(out_sel_owners[i], o_pans, o_rxvm, o_vmq)
+    if o_rxvm = 1 then out_use_rxvm = 1
+    if o_vmq = 1 then out_run_vmq = 1
+    do j = 1 to o_pans[0]
+      if o_pans[j] == 'vm' & o_rxvm = 1 then iterate
+      call add_unique_str o_pans[j], comp_panels
+      pan_node = pdoc.member(pnode, o_pans[j])
+      if pan_node > 0 then do
+        tnode = pdoc.member(pan_node, 'tests')
+        tcnt = pdoc.children(tnode, tchildren)
+        do k = 1 to tcnt
+          tv = ''
+          if pdoc.node_string(tchildren[k], tv) = 0 & tv \== '' then call add_unique_str tv, raw_ctests
+        end
+      end
+    end
+  end
+
+  if qa_common..array_contains(sel_set, 'assembler') = 1 then do
+    call add_unique_str 'rxasintoverflowpositive', raw_ctests
+    call add_unique_str 'rxasintoverflownegative', raw_ctests
+  end
+
+  vm_rt = .string[]
+  call sanitizer_policy..rxvm_runtime_tests pdoc, vm_rt
+  comp_tests = .string[]
+  do i = 1 to raw_ctests[0]
+    if out_use_rxvm = 1 & qa_common..bsearch_contains(vm_rt, raw_ctests[i]) = 1 then iterate
+    call arrayappend comp_tests, raw_ctests[i]
+  end
+  call qa_common..sort_strings comp_tests
+  call qa_common..sort_strings comp_panels
+
+  out_comp_cnt = comp_tests[0]
+  if out_comp_cnt > 0 then do
+    out_comp_rx = '^('
+    do i = 1 to comp_tests[0]
+      if i > 1 then out_comp_rx = out_comp_rx || '|'
+      out_comp_rx = out_comp_rx || sanitizer_policy..escape_regex(comp_tests[i])
+    end
+    out_comp_rx = out_comp_rx || ')$'
+  end
+
+  rnode = pdoc.find('regressions')
+  rkeys = .string[]
+  rcnt = pdoc.members('regressions', rkeys)
+  active_gates = .string[]
+  covered = 0
+  do i = 1 to rcnt
+    tnode = pdoc.member(rnode, rkeys[i])
+    tcnt = pdoc.children(tnode, tchildren)
+    covered = (tcnt > 0)
+    do j = 1 to tcnt
+      tv = ''
+      ignored_s = pdoc.node_string(tchildren[j], tv)
+      if qa_common..bsearch_contains(comp_tests, tv) = 0 & \(out_use_rxvm = 1 & qa_common..bsearch_contains(vm_rt, tv) = 1) then do
+        covered = 0; leave
+      end
+    end
+    if covered = 1 then call arrayappend active_gates, rkeys[i]
+  end
+  call qa_common..sort_strings active_gates
+
+  plimit_j = 'null'
+  if plimit \== '' then plimit_j = qa_plan..json_quote_ecma(plimit)
+
+  out_plan_json = '{"schema":1,"platform":' || qa_plan..json_quote_ecma(out_plat) || ,
+    ',"leaks":' || qa_plan..json_quote_ecma(out_leaks) || ',"buildLeaks":' || qa_plan..json_quote_ecma(out_bleaks) || ,
+    ',"platformLimit":' || plimit_j || ',"requiresNativeAsan":' || json_bool(out_req_asan) || ,
+    ',"selectedOwners":' || format_str_array_json(out_sel_owners) || ,
+    ',"useRxvmPhase":' || json_bool(out_use_rxvm) || ',"runVmQualSuite":' || json_bool(out_run_vmq) || ,
+    ',"componentPanels":' || format_str_array_json(comp_panels) || ,
+    ',"componentTestCount":' || out_comp_cnt || ',"componentTests":' || format_str_array_json(comp_tests) || ,
+    ',"componentRegex":' || qa_plan..json_quote_ecma(out_comp_rx) || ,
+    ',"activeSanGates":' || format_str_array_json(active_gates) || ,
+    ',"preservedPolicyGatesTotal":' || rcnt || ',"fileMapping":' || fmap_json || '}'
+
+  out_summary_json = '{"kind":"owner-asan-plan","platform":' || qa_plan..json_quote_ecma(out_plat) || ,
+    ',"leaks":' || qa_plan..json_quote_ecma(out_leaks) || ',"requiresNativeAsan":' || json_bool(out_req_asan) || ,
+    ',"selectedOwners":' || format_str_array_json(out_sel_owners) || ,
+    ',"componentTestCount":' || out_comp_cnt || ',"activeSanGates":' || format_str_array_json(active_gates) || '}'
+
+  own_md = '_none (pure-Rexx / docs / CI only)_'
+  do i = 1 to out_sel_owners[0]
+    if i = 1 then own_md = '`' || out_sel_owners[i] || '`'
+    else own_md = own_md || ', `' || out_sel_owners[i] || '`'
+  end
+  gate_md = '_none_'
+  do i = 1 to active_gates[0]
+    if i = 1 then gate_md = '`' || active_gates[i] || '`'
+    else gate_md = gate_md || ', `' || active_gates[i] || '`'
+  end
+  nl = '0a'x
+  out_step_md = '### Owner-Only ASan/LSan Plan (' || out_plat || ', leaks=' || out_leaks || ')' || nl || ,
+    '- **Requires native ASan:** `' || json_bool(out_req_asan) || '`' || nl || ,
+    '- **Selected owners:** ' || own_md || nl || ,
+    '- **Paired RXVM phase:** `' || json_bool(out_use_rxvm) || '` | **Component memory tests:** `' || out_comp_cnt || '`' || nl || ,
+    '- **Complete SAN gates planned:** ' || gate_md || nl
+  return 0
+
+execute_owner_asan: procedure = .int
+  arg repo_root = .string, has_explicit = .int, explicit_owners = .string[], changed_files = .string[], ,
+      plat_in = .string, leaks_in = .string, bleaks_in = .string, ,
+      ordinary_dir = .string, host_dir = .string, asan_dir = .string, ,
+      vm_suite_dir = .string, vm_suite_dig = .string, export_suite_to = .string, ,
+      build_jobs = .string, test_jobs = .string, dry_run = .int, ,
+      expose out_result_json = .string, expose out_summary_json = .string, expose err_msg = .string
+
+  out_result_json = ''; out_summary_json = ''; err_msg = ''
+  plan_j = ''; psum_j = ''; step_md = ''
+  req_asan = 0; use_rxvm = 0; run_vmq = 0; comp_cnt = 0; comp_rx = ''
+  plat = ''; leaks = ''; bleaks = ''; sel_owners = .string[]
+  if plan_owner_asan(repo_root, has_explicit, explicit_owners, changed_files, plat_in, leaks_in, bleaks_in, ,
+     plan_j, psum_j, step_md, req_asan, use_rxvm, run_vmq, comp_cnt, comp_rx, plat, leaks, bleaks, sel_owners, err_msg) <> 0 then return 1
+
+  eff_sdir = vm_suite_dir
+  eff_sdig = vm_suite_dig
+  pending_exp = 0
+  eff_prod = ''; eff_donor = ''; suite_src = ''; oracle_p = ''; vres = ''; vsum = ''
+  if req_asan = 1 & run_vmq = 1 & eff_sdir == '' & export_suite_to \== '' then do
+    if dry_run = 0 then do
+      eff_prod = host_dir; if eff_prod == '' then eff_prod = ordinary_dir
+      eff_donor = ordinary_dir
+      suite_src = qa_common..join_path(repo_root, 'interpreter/tests/vm_qual')
+      oracle_p = qa_common..join_path(suite_src, 'expected.json')
+      if qa_vm_suite..export_suite(repo_root, eff_prod, '', eff_donor, export_suite_to, oracle_p, suite_src, ,
+         qa_common..detect_local_profile(), 1, eff_sdig, vres, vsum, err_msg) <> 0 then return 1
+    end
+    else pending_exp = 1
+    eff_sdir = export_suite_to
+  end
+
+  runner = qa_common..join_path(repo_root, 'tools/asan-run.sh')
+  cmds_json = '['
+  steps_arr = .string[]
+  cmd_cnt = 0
+  rx_args = .string[]
+  comp_args = .string[]
+  dig_arg = ''
+
+  if req_asan = 1 then do
+    if use_rxvm = 1 then do
+      if eff_sdir == '' | (pending_exp = 0 & is_hex_len(eff_sdig, 64) <> 1) then do
+        err_msg = 'VM owner requires the sealed suite and expected digest'
+        return 1
+      end
+      dig_arg = eff_sdig
+      if pending_exp = 1 then dig_arg = '<digest-from-export>'
+      rx_args[1] = runner
+      rx_args[2] = '--build-dir'; rx_args[3] = ordinary_dir
+      rx_args[4] = '--phase'; rx_args[5] = 'rxvm'
+      rx_args[6] = '--build-jobs'; rx_args[7] = build_jobs
+      rx_args[8] = '--test-jobs'; rx_args[9] = test_jobs
+      rx_args[10] = '--no-live-tail'
+      call arrayappend rx_args, '--vm-suite'; call arrayappend rx_args, eff_sdir
+      call arrayappend rx_args, '--vm-suite-digest'; call arrayappend rx_args, dig_arg
+
+      cmd_cnt = cmd_cnt + 1
+      call arrayappend steps_arr, 'rxvm-paired-asan'
+      cmds_json = cmds_json || '{"step":"rxvm-paired-asan","cmd":"bash","args":' || format_str_array_json(rx_args) || '}'
+      if dry_run = 0 then do
+        if qa_common..run_tool_inherit('bash', rx_args) <> 0 then do
+          err_msg = 'rxvm-paired-asan failed'
+          return 1
+        end
+      end
+    end
+
+    if comp_cnt > 0 then do
+      comp_args[1] = runner
+      comp_args[2] = '--build-dir'; comp_args[3] = asan_dir
+      comp_args[4] = '--phase'; comp_args[5] = 'full'
+      comp_args[6] = '--profile'; comp_args[7] = 'owners'
+      comp_args[8] = '--regex'; comp_args[9] = comp_rx
+      comp_args[10] = '--build-jobs'; comp_args[11] = build_jobs
+      comp_args[12] = '--test-jobs'; comp_args[13] = test_jobs
+      comp_args[14] = '--build-leaks'; comp_args[15] = bleaks
+      comp_args[16] = '--leaks'; comp_args[17] = leaks
+      comp_args[18] = '--no-live-tail'
+
+      cmd_cnt = cmd_cnt + 1
+      if cmd_cnt > 1 then cmds_json = cmds_json || ','
+      call arrayappend steps_arr, 'owner-components-asan'
+      cmds_json = cmds_json || '{"step":"owner-components-asan","cmd":"bash","args":' || format_str_array_json(comp_args) || '}'
+      if dry_run = 0 then do
+        if qa_common..run_tool_inherit('bash', comp_args) <> 0 then do
+          err_msg = 'owner-components-asan failed'
+          return 1
+        end
+      end
+    end
+  end
+  cmds_json = cmds_json || ']'
+
+  out_result_json = '{"ok":true,"dryRun":' || json_bool(dry_run) || ',"plan":' || plan_j || ',"commands":' || cmds_json || '}'
+  out_summary_json = '{"kind":"owner-asan-run","dryRun":' || json_bool(dry_run) || ,
+    ',"platform":' || qa_plan..json_quote_ecma(plat) || ',"leaks":' || qa_plan..json_quote_ecma(leaks) || ,
+    ',"selectedOwners":' || format_str_array_json(sel_owners) || ',"steps":' || format_str_array_json(steps_arr) || '}'
+  return 0
+
+split_comma_list: procedure
+  arg raw = .string, expose out_items = .string[]
+  call arraydrop out_items
+  rlen = length(raw); cur = 1; cp = 0; seg = ''
+  do while cur <= rlen
+    cp = pos(',', raw, cur)
+    if cp = 0 then do; seg = strip(substr(raw, cur)); cur = rlen + 1; end
+    else do; seg = strip(substr(raw, cur, cp - cur)); cur = cp + 1; end
+    if seg \== '' then call arrayappend out_items, seg
+  end
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  repo_root = strip(getenv('CREXX_REPO_ROOT'))
+  if repo_root == '' then repo_root = '.'
+
+  files_opt = ''; base_opt = ''; head_opt = 'HEAD'
+  owners_opt = .string[]
+  plat_opt = ''; leaks_opt = ''; bleaks_opt = ''
+  ord_opt = ''; host_opt = ''; asan_opt = ''
+  vms_opt = ''; vms_dig_opt = ''; exp_vms_opt = ''
+  bjobs_opt = '4'; tjobs_opt = '8'; dry_opt = 0
+  pos_args = .string[]
+
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--files' & i < argv[0] then do; files_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--files=' then do; files_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--base-ref' & i < argv[0] then do; base_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--base-ref=' then do; base_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--head-ref' & i < argv[0] then do; head_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--head-ref=' then do; head_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--owner' & i < argv[0] then do; call arrayappend owners_opt, argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--owner=' then do; call arrayappend owners_opt, substr(a, 9); i = i + 1; iterate; end
+    if a == '--platform' & i < argv[0] then do; plat_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--platform=' then do; plat_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--leaks' & i < argv[0] then do; leaks_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 8) == '--leaks=' then do; leaks_opt = substr(a, 9); i = i + 1; iterate; end
+    if a == '--build-leaks' & i < argv[0] then do; bleaks_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 14) == '--build-leaks=' then do; bleaks_opt = substr(a, 15); i = i + 1; iterate; end
+    if a == '--ordinary-dir' & i < argv[0] then do; ord_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 15) == '--ordinary-dir=' then do; ord_opt = substr(a, 16); i = i + 1; iterate; end
+    if a == '--host-dir' & i < argv[0] then do; host_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--host-dir=' then do; host_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--asan-dir' & i < argv[0] then do; asan_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--asan-dir=' then do; asan_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--vm-suite' & i < argv[0] then do; vms_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 11) == '--vm-suite=' then do; vms_opt = substr(a, 12); i = i + 1; iterate; end
+    if a == '--vm-suite-digest' & i < argv[0] then do; vms_dig_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 18) == '--vm-suite-digest=' then do; vms_dig_opt = substr(a, 19); i = i + 1; iterate; end
+    if a == '--export-vm-suite' & i < argv[0] then do; exp_vms_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 18) == '--export-vm-suite=' then do; exp_vms_opt = substr(a, 19); i = i + 1; iterate; end
+    if a == '--build-jobs' & i < argv[0] then do; bjobs_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 13) == '--build-jobs=' then do; bjobs_opt = substr(a, 14); i = i + 1; iterate; end
+    if a == '--test-jobs' & i < argv[0] then do; tjobs_opt = argv[i + 1]; i = i + 2; iterate; end
+    if left(a, 12) == '--test-jobs=' then do; tjobs_opt = substr(a, 13); i = i + 1; iterate; end
+    if a == '--repo' & i < argv[0] then do; repo_root = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--dry-run' then do; dry_opt = 1; i = i + 1; iterate; end
+    if left(a, 1) == '-' then do
+      call qa_common..write_stderr 'qa-owner-asan failed: unknown option ' || a
+      return 1
+    end
+    call arrayappend pos_args, a
+    i = i + 1
+  end
+
+  repo_phys = qa_common..physical_dir_path(repo_root)
+  if ord_opt == '' then ord_opt = qa_common..join_path(repo_phys, 'cmake-build-debug')
+  if asan_opt == '' then asan_opt = qa_common..join_path(repo_phys, 'cmake-build-debugasan')
+
+  cmd = 'plan'
+  if pos_args[0] >= 1 then cmd = pos_args[1]
+
+  has_exp = (owners_opt[0] > 0)
+  changed = .string[]
+  err = ''
+  if has_exp = 0 then do
+    if files_opt \== '' then call split_comma_list files_opt, changed
+    else do
+      if detect_changed_git_files(repo_phys, base_opt, head_opt, changed, err) <> 0 then do
+        call qa_common..write_stderr 'qa-owner-asan failed: ' || err
+        return 1
+      end
+    end
+  end
+
+  plan_j = ''; sum_j = ''; step_md = ''
+  req_asan = 0; use_rxvm = 0; run_vmq = 0; comp_cnt = 0; comp_rx = ''
+  plat = ''; leaks = ''; bleaks = ''; sel_o = .string[]
+  if cmd == 'plan' then do
+    if plan_owner_asan(repo_phys, has_exp, owners_opt, changed, plat_opt, leaks_opt, bleaks_opt, ,
+       plan_j, sum_j, step_md, req_asan, use_rxvm, run_vmq, comp_cnt, comp_rx, plat, leaks, bleaks, sel_o, err) <> 0 then do
+      call qa_common..write_stderr 'qa-owner-asan failed: ' || err
+      return 1
+    end
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    ignored_s = append_text_file(strip(getenv('GITHUB_STEP_SUMMARY')), step_md)
+    say plan_j
+    return 0
+  end
+
+  res_j = ''
+  if cmd == 'run' then do
+    if execute_owner_asan(repo_phys, has_exp, owners_opt, changed, plat_opt, leaks_opt, bleaks_opt, ,
+       ord_opt, host_opt, asan_opt, vms_opt, vms_dig_opt, exp_vms_opt, ,
+       bjobs_opt, tjobs_opt, dry_opt, res_j, sum_j, err) <> 0 then do
+      call qa_common..write_stderr 'qa-owner-asan failed: ' || err
+      return 1
+    end
+    call qa_common..write_stderr 'CREXX_QA_SUMMARY_V1 ' || sum_j
+    say res_j
+    return 0
+  end
+
+  call qa_common..write_stderr "qa-owner-asan failed: Unknown subcommand '" || cmd || "' (expected 'plan' or 'run')"
+  return 1

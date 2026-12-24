@@ -1,0 +1,878 @@
+/* Layer 2: Universe Domain Command & Query Language (`sc_language`).
+ *
+ * Provides one concise, line-oriented `verb key=value` language shared across
+ * human CLI/proposals, woken LLM officer consultations, and behavioral tests.
+ * Enforces hard physical and role-authority boundaries against a frozen
+ * `sc_role_view` without forbidding lawful tactical judgment.
+ *
+ * Supports both numeric IDs AND human-readable names for systems, zones,
+ * formations, and hulls (e.g. `dest=Kestrel` or `dest=2`, `zone=outer` or
+ * `zone=3`, `to="Vale Squadron"` or `to=formation:1`, `to=Farwatch` or
+ * `to=hull:3`), plus rich English report detail (`text="..."`, `detail="..."`).
+ */
+options levelg
+namespace sc_language expose sc_cmd_reply sc_command_session
+import rxfnsb
+import sc_universe
+
+/** Result of executing one command or multi-line block in an `sc_command_session`. */
+sc_cmd_reply: class
+  _ok = .int
+  _committed = .int
+  _code = .string
+  _output = .string
+
+  *: factory
+    arg ok = .int, committed = .int, code = .string, output = .string
+    _ok = ok
+    _committed = committed
+    _code = code
+    _output = output
+    return
+
+  ok: method = .int; return _ok
+  committed: method = .int; return _committed
+  code: method = .string; return _code
+  output: method = .string; return _output
+
+/** Bounded, role-scoped command & query session over an immutable `sc_role_view`. */
+sc_command_session: class
+  _view = .sc_role_view
+  _committed = .int
+  _passed = .int
+  _reason = .string
+  _has_action = .int
+  _staged_action = .sc_hull_action
+  _has_standing = .int
+  _staged_standing = .sc_standing_order
+  _staged_packets = .sc_packet[]
+  _pkt_count = .int
+  _xfer_pkts = .string[]
+  _xfer_vias = .string[]
+  _xfer_count = .int
+  _has_note = .int
+  _note_text = .string
+  _has_review = .int
+  _review_tick = .int
+  _local_seq = .int
+
+  *: factory
+    arg view = .sc_role_view
+    _view = view
+    _committed = 0
+    _passed = 0
+    _reason = ""
+    _has_action = 0
+    _staged_action = .sc_hull_action(view.hull_id(), "hold", 0, "")
+    _has_standing = 0
+    _staged_standing = view.standing()
+    _pkt_count = 0
+    _xfer_count = 0
+    _has_note = 0
+    _note_text = ""
+    _has_review = 0
+    _review_tick = 0
+    _local_seq = 0
+    return
+
+  view: method = .sc_role_view; return _view
+  committed: method = .int; return _committed
+  passed: method = .int; return _passed
+  reason: method = .string; return _reason
+  staged_packet_count: method = .int; return _pkt_count
+  has_staged_action: method = .int; return _has_action
+
+  /** Look up caller's own hull record inside the frozen RoleView. */
+  own_hull_intel: method = .sc_hull_intel
+    i = .int
+    h = .sc_hull_intel
+    do i = 1 to _view.hull_count()
+      h = _view.hull_at(i)
+      if h.hull_id() = _view.hull_id() then return h
+    end
+    return .sc_hull_intel(0, "", "", 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, "hold")
+
+  /** Resolve a zone token (`1..3` or `inner`/`patrol`/`outer`) to integer `1..3` (`-1` if invalid). */
+  resolve_zone: method = .int
+    arg raw = .string
+    s = .string
+    z = .int
+    s = lower(strip(raw))
+    if s = "" then return -1
+    if sc_is_int(s) = 1 then do
+      z = sc_to_int(s, -1)
+      if z >= 1 & z <= 3 then return z
+      return -1
+    end
+    if s = "inner" | s = "inner(1)" | s = "site" | s = "port" | s = "z1" | s = "zone1" then return 1
+    if s = "patrol" | s = "patrol(2)" | s = "mid" | s = "z2" | s = "zone2" then return 2
+    if s = "outer" | s = "outer(3)" | s = "jump" | s = "z3" | s = "zone3" then return 3
+    return -1
+
+  /** Resolve a system token (`2`, `#2`, `Kestrel`, or `Kestrel(#2)`) against known public systems in RoleView. */
+  resolve_system: method = .int
+    arg raw = .string, allow_zero = 0
+    s = .string
+    ls = .string
+    p_par = .int
+    val = .int
+    i = .int
+    si = .sc_site_intel
+    s = strip(raw)
+    if s = "" then do
+      if allow_zero = 1 then return 0
+      return -1
+    end
+    if left(s, 1) = "#" then s = substr(s, 2)
+    if left(lower(s), 7) = "system:" then s = substr(s, 8)
+    p_par = pos("(#", s)
+    if p_par > 1 then s = strip(substr(s, 1, p_par - 1))
+    if sc_is_int(s) = 1 then do
+      val = sc_to_int(s, -1)
+      if val = 0 & allow_zero = 1 then return 0
+      do i = 1 to _view.site_count()
+        si = _view.site_at(i)
+        if si.system_id() = val then return val
+      end
+      return -1
+    end
+    ls = lower(s)
+    do i = 1 to _view.site_count()
+      si = _view.site_at(i)
+      if lower(si.system_name()) = ls then return si.system_id()
+    end
+    return -1
+
+  /** Resolve a hull token (`3`, `hull:3`, `"UCS Farwatch"`, or unique short name `"Farwatch"`). */
+  resolve_hull: method = .int
+    arg raw = .string, allow_zero = 0
+    s = .string
+    ls = .string
+    p_par = .int
+    i = .int
+    h = .sc_hull_intel
+    hn = .string
+    match_id = .int
+    match_n = .int
+    s = strip(raw)
+    if s = "" then do
+      if allow_zero = 1 then return 0
+      return -1
+    end
+    if left(s, 1) = "#" then s = substr(s, 2)
+    if left(lower(s), 5) = "hull:" then s = substr(s, 6)
+    p_par = pos("(hull:", lower(s))
+    if p_par > 1 then s = strip(substr(s, 1, p_par - 1))
+    if sc_is_int(s) = 1 then do
+      i = sc_to_int(s, -1)
+      if i = 0 & allow_zero = 1 then return 0
+      if i > 0 then return i
+      return -1
+    end
+    ls = lower(s)
+    if ls = "none" & allow_zero = 1 then return 0
+    do i = 1 to _view.hull_count()
+      h = _view.hull_at(i)
+      if lower(h.name()) = ls then return h.hull_id()
+    end
+    match_id = 0
+    match_n = 0
+    do i = 1 to _view.hull_count()
+      h = _view.hull_at(i)
+      hn = lower(h.name())
+      if words(hn) >= 2 & word(hn, words(hn)) = ls then do
+        match_id = h.hull_id()
+        match_n = match_n + 1
+      end
+    end
+    if match_n = 1 then return match_id
+    return -1
+
+  /** Resolve an office recipient (`hq-1`/`hq`, `formation:1`/`"Vale Squadron"`/`Vale`, `hull:3`/`"UCS Farwatch"`/`Farwatch`). */
+  resolve_recipient: method = .string
+    arg raw = .string
+    s = .string
+    ls = .string
+    p_par = .int
+    i = .int
+    fid = .int
+    fname = .string
+    hid = .int
+    s = strip(raw)
+    if s = "" then return ""
+    ls = lower(s)
+    if ls = "hq" | ls = "hq-" || _view.side_id() | ls = lower(_view.side_name()) || " hq" | ls = lower(_view.side_name()) || " high command" | ls = lower(_view.side_name()) || " directorate" then
+      return "hq-" || _view.side_id()
+    if left(ls, 3) = "hq-" then return ls
+    if left(ls, 10) = "formation:" then return ls
+    p_par = pos("(formation:", ls)
+    if p_par > 1 then ls = strip(substr(ls, 1, p_par - 1))
+    do i = 1 to _view.formation_count()
+      fid = _view.formation_id_at(i)
+      fname = lower(_view.formation_name_at(i))
+      if ls = fname | (words(fname) >= 1 & ls = word(fname, 1)) then
+        return "formation:" || fid
+    end
+    if left(ls, 5) = "hull:" & sc_is_int(substr(ls, 6)) = 1 then return ls
+    hid = resolve_hull(s, 0)
+    if hid > 0 then return "hull:" || hid
+    return s
+
+  /** Find route ticks between two systems using ONLY public chart routes in RoleView. */
+  chart_route_ticks: method = .int
+    arg sys_a = .int, sys_b = .int
+    i = .int
+    r = .sc_route
+    do i = 1 to _view.route_count()
+      r = _view.route_at(i)
+      if r.connects(sys_a, sys_b) = 1 then return r.ticks()
+    end
+    return 0
+
+  /** Shortest travel ticks and hops between two systems on the public route chart. */
+  calc_shortest_route: method = .string
+    arg from_sys = .int, goal_sys = .int, role_name = .string
+    sys_ids = .int[]
+    sys_n = .int
+    dist = .int[]
+    hops = .int[]
+    first_hop = .int[]
+    i = .int
+    pass = .int
+    r = .sc_route
+    ai = .int
+    bi = .int
+    fi = .int
+    gi = .int
+    w = .int
+    total_fuel = .int
+    s_tmp = .sc_site_intel
+    sys_n = _view.site_count()
+    fi = 0
+    gi = 0
+    do i = 1 to sys_n
+      s_tmp = _view.site_at(i)
+      sys_ids[i] = s_tmp.system_id()
+      dist[i] = 999999
+      hops[i] = 0
+      first_hop[i] = 0
+      if sys_ids[i] = from_sys then fi = i
+      if sys_ids[i] = goal_sys then gi = i
+    end
+    if fi = 0 | gi = 0 then return "ERR unknown system in route calculation"
+    if fi = gi then return "CALC route from=" || _view.system_label(from_sys) || " to=" || _view.system_label(goal_sys) || " role=" || role_name || " hops=0 jump_ticks=0 fuel_cost=0 next_hop=" || from_sys || " next_hop_name=" || _view.system_label(from_sys)
+    dist[fi] = 0
+    do pass = 1 to sys_n
+      do i = 1 to _view.route_count()
+        r = _view.route_at(i)
+        ai = 0
+        bi = 0
+        do w = 1 to sys_n
+          if sys_ids[w] = r.from_sys() then ai = w
+          if sys_ids[w] = r.to_sys() then bi = w
+        end
+        if ai > 0 & bi > 0 then do
+          w = jump_ticks_for_role(r.ticks(), role_name)
+          if dist[ai] + w < dist[bi] then do
+            dist[bi] = dist[ai] + w
+            hops[bi] = hops[ai] + 1
+            if ai = fi then first_hop[bi] = sys_ids[bi]
+            else first_hop[bi] = first_hop[ai]
+          end
+          if dist[bi] + w < dist[ai] then do
+            dist[ai] = dist[bi] + w
+            hops[ai] = hops[bi] + 1
+            if bi = fi then first_hop[ai] = sys_ids[ai]
+            else first_hop[ai] = first_hop[bi]
+          end
+        end
+      end
+    end
+    if dist[gi] >= 999999 then return "ERR no charted route between " || _view.system_label(from_sys) || " and " || _view.system_label(goal_sys)
+    total_fuel = hops[gi] * jump_cost_for_role(role_name)
+    return "CALC route from=" || _view.system_label(from_sys) || " to=" || _view.system_label(goal_sys) || " role=" || role_name || " hops=" || hops[gi] || " jump_ticks=" || dist[gi] || " fuel_cost=" || total_fuel || " next_hop=" || first_hop[gi] || " next_hop_name=" || _view.system_label(first_hop[gi])
+
+  /** Verify whether a canonical target office ID belongs to the caller's side. */
+  valid_friendly_recipient: method = .int
+    arg target_office = .string
+    i = .int
+    hid = .int
+    fid = .int
+    h_tmp = .sc_hull_intel
+    if target_office = "hq-" || _view.side_id() then return 1
+    if left(target_office, 5) = "hull:" then do
+      if sc_is_int(substr(target_office, 6)) = 0 then return 0
+      hid = sc_to_int(substr(target_office, 6), 0)
+      do i = 1 to _view.hull_count()
+        h_tmp = _view.hull_at(i)
+        if h_tmp.hull_id() = hid then return 1
+      end
+      if _view.role_kind() = "captain" & hid > 0 then return 1
+      return 0
+    end
+    if left(target_office, 10) = "formation:" then do
+      if sc_is_int(substr(target_office, 11)) = 0 then return 0
+      fid = sc_to_int(substr(target_office, 11), 0)
+      do i = 1 to _view.formation_count()
+        if _view.formation_id_at(i) = fid then return 1
+      end
+      if (_view.role_kind() = "captain" | _view.role_kind() = "commodore") & fid = _view.formation_id() then return 1
+      do i = 1 to _view.hull_count()
+        h_tmp = _view.hull_at(i)
+        if h_tmp.formation_id() = fid then return 1
+      end
+      return 0
+    end
+    return 0
+
+  /** Execute a single domain command line against this session. */
+  execute_line: method = .sc_cmd_reply
+    arg raw_line = .string
+    kv = .sc_kv
+    v = .string
+    err = .string
+    sub = .string
+    out = .string
+    i = .int
+    since_t = .int
+    lim = .int
+    start_i = .int
+    match_idx = .int[]
+    match_n = .int
+    h = .sc_hull_intel
+    s = .sc_site_intel
+    c = .sc_contact_view
+    p = .sc_packet
+    p_found = .sc_packet
+    f = .sc_fact
+    st = .sc_standing_order
+    ckind = .string
+    rname = .string
+    hid = .int
+    found = .int
+    do_v = .string
+    zval = .int
+    toval = .int
+    tval = .int
+    rt = .int
+    jcost = .int
+    recip = .string
+    mname = .string
+    prio = .string
+    txt = .string
+    det = .string
+    pkt_id = .string
+    via_t = .string
+    rev_in = .int
+    dest_sys = .int
+    rdv_sys = .int
+    prot_hid = .int
+    from_sys = .int
+    to_sys = .int
+
+    if _committed = 1 then
+      return .sc_cmd_reply(0, 1, "SC_ALREADY_COMMITTED", "Session is already committed.")
+
+    kv = .sc_kv(raw_line)
+    if kv.ok() = 0 then
+      return .sc_cmd_reply(0, 0, "SC_SYNTAX", kv.error())
+    if kv.empty() = 1 then
+      return .sc_cmd_reply(1, 0, "OK", "")
+
+    v = kv.verb()
+
+    /* 1. Read-only `show` queries */
+    if v = "show" then do
+      err = kv.require_keys("view", "view since limit")
+      if err = "" then err = kv.require_int_keys("since limit")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      sub = lower(kv.get("view", ""))
+      out = ""
+      if sub = "status" then do
+        out = "STATUS office=" || _view.office_id() || " role=" || _view.role_kind() || " officer=" || sc_quote(_view.officer_name()) || " side=" || sc_quote(_view.side_name()) || "(#" || _view.side_id() || ") home=" || _view.system_label(_view.home_system()) || " tick=" || _view.tick() || '0a'x
+        if _view.objective_brief() <> "" then
+          out = out || "OBJECTIVE: " || _view.objective_brief() || '0a'x
+        if _view.role_kind() = "hq" then do
+          out = out || "PORT fuel=" || _view.port_fuel() || " ammo=" || _view.port_ammo() || " repair=" || _view.port_repair() || " refit=" || _view.port_refit() || " delivered_catalyst=" || _view.delivered_catalyst() || '0a'x
+          do i = 1 to _view.formation_count()
+            out = out || "FORMATION id=formation:" || _view.formation_id_at(i) || " name=" || sc_quote(_view.formation_name_at(i)) || " flagship=hull:" || _view.formation_flagship_at(i) || '0a'x
+          end
+        end
+        else do
+          st = _view.standing()
+          out = out || "SELF hull=" || _view.hull_id() || " form=" || _view.formation_label(_view.formation_id()) || " sys=" || _view.system_label(_view.self_system()) || " zone=" || sc_zone_label(_view.self_zone()) || " jumping_to=" || _view.system_label(_view.self_jumping_to()) || " rem=" || _view.self_jump_remaining() || " duty=" || st.duty() || " dest=" || _view.system_label(st.dest_system()) || " rdv=" || _view.system_label(st.rendezvous_system()) || '0a'x
+        end
+        do i = 1 to _view.hull_count()
+          h = _view.hull_at(i)
+          out = out || "HULL id=" || h.hull_id() || " name=" || sc_quote(h.name()) || " role=" || h.role() || " form=" || _view.formation_label(h.formation_id()) || " live=" || h.live() || " obs@" || h.observed_tick() || " sys=" || _view.system_label(h.system()) || " zone=" || sc_zone_label(h.zone())
+          if h.jumping_to() > 0 then out = out || " jumping_to=" || _view.system_label(h.jumping_to())
+          out = out || " fuel=" || h.fuel() || " ammo=" || h.ammo() || " dmg=" || h.damage() || " cargo=" || h.cargo() || " rig=" || h.rig() || " monitor_kit=" || h.monitor_kit() || " endur=" || h.endurance() || " duty=" || h.duty() || '0a'x
+        end
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "sites" then do
+        do i = 1 to _view.site_count()
+          s = _view.site_at(i)
+          if s.has_site() = 0 then
+            out = out || "SYSTEM id=" || s.system_id() || " label=" || s.system_name() || "(#" || s.system_id() || ") name=" || sc_quote(s.system_name()) || " kind=home_or_waypoint" || '0a'x
+          else if s.known() = 1 then
+            out = out || "SITE id=" || s.system_id() || " label=" || s.system_name() || "(#" || s.system_id() || ") name=" || sc_quote(s.system_name()) || " yield=" || s.yield() || " hazard=" || s.hazard() || " mine=" || s.mine_side() || " stock=" || s.stock() || " monitor=" || s.monitor_active() || '0a'x
+          else
+            out = out || "SITE id=" || s.system_id() || " label=" || s.system_name() || "(#" || s.system_id() || ") name=" || sc_quote(s.system_name()) || " status=unsurveyed" || '0a'x
+        end
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "contacts" then do
+        if _view.contact_count() = 0 then return .sc_cmd_reply(1, 0, "OK", "CONTACTS none")
+        do i = 1 to _view.contact_count()
+          c = _view.contact_at(i)
+          out = out || "CONTACT confirmed=" || c.confirmed() || " hull=" || c.hull_id() || " name=" || sc_quote(c.name()) || " role=" || c.role() || " sys=" || _view.system_label(c.system()) || " zone=" || sc_zone_label(c.zone()) || " dmg=" || c.damage() || '0a'x
+        end
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "orders" then do
+        st = _view.standing()
+        out = "STANDING hull=" || st.hull_id() || " duty=" || st.duty() || " dest=" || _view.system_label(st.dest_system()) || " rdv=" || _view.system_label(st.rendezvous_system()) || " reserve_ammo=" || st.reserve_ammo() || " preserve_at=" || st.preserve_at() || " src=" || st.source_order_id() || '0a'x
+        do i = 1 to _view.inbox_count()
+          p = _view.inbox_at(i)
+          if p.kind() = "order" then
+            out = out || "ORDER id=" || p.id() || " from=" || _view.office_label(p.from_office()) || " auth@" || p.authored_tick() || " recv@" || p.received_tick() || " mission=" || p.mission() || " dest=" || _view.system_label(p.dest_system()) || " text=" || sc_quote(p.body()) || '0a'x
+        end
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "inbox" then do
+        since_t = kv.get_int("since", 0)
+        lim = kv.get_int("limit", 0)
+        match_n = 0
+        do i = 1 to _view.inbox_count()
+          p = _view.inbox_at(i)
+          if p.received_tick() >= since_t then do
+            match_n = match_n + 1
+            match_idx[match_n] = i
+          end
+        end
+        start_i = 1
+        if lim > 0 & match_n > lim then start_i = match_n - lim + 1
+        if _view.total_inbox_count() > (match_n - start_i + 1) & match_n >= start_i then
+          out = out || "INBOX_WINDOW showing=" || (match_n - start_i + 1) || " total_delivered=" || _view.total_inbox_count() || '0a'x
+        do i = start_i to match_n
+          p = _view.inbox_at(match_idx[i])
+          out = out || "INBOX id=" || p.id() || " kind=" || p.kind() || " prio=" || p.priority() || " from=" || _view.office_label(p.from_office()) || " obs@" || p.observed_tick() || " auth@" || p.authored_tick() || " recv@" || p.received_tick() || " text=" || sc_quote(p.body()) || '0a'x
+        end
+        do i = 1 to _view.carried_count()
+          p = _view.carried_at(i)
+          out = out || "CARRIED id=" || p.id() || " kind=" || p.kind() || " prio=" || p.priority() || " from=" || _view.office_label(p.from_office()) || " to=" || _view.office_label(p.to_office())
+          if p.prev_carrier_hull_id() > 0 then out = out || " prev_carrier=hull:" || p.prev_carrier_hull_id()
+          out = out || " body=" || sc_quote(p.body()) || '0a'x
+        end
+        if out = "" then out = "INBOX empty"
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "outbox" then do
+        if _view.outbox_count() = 0 then return .sc_cmd_reply(1, 0, "OK", "OUTBOX empty")
+        do i = 1 to _view.outbox_count()
+          p = _view.outbox_at(i)
+          out = out || "OUTBOX id=" || p.id() || " kind=" || p.kind() || " to=" || _view.office_label(p.to_office()) || " auth@" || p.authored_tick() || " text=" || sc_quote(p.body()) || '0a'x
+        end
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      else if sub = "history" then do
+        lim = kv.get_int("limit", 10)
+        if lim < 1 then lim = 10
+        if _view.note() <> "" then out = "NOTE text=" || sc_quote(_view.note()) || '0a'x
+        start_i = intmax(1, _view.fact_count() - lim + 1)
+        do i = start_i to _view.fact_count()
+          f = _view.fact_at(i)
+          out = out || "FACT id=" || f.id() || " tick=" || f.tick() || " cat=" || f.category() || " sum=" || sc_quote(f.summary()) || '0a'x
+        end
+        if out = "" then out = "HISTORY empty"
+        return .sc_cmd_reply(1, 0, "OK", strip(out, "T", '0a'x))
+      end
+      return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown show view '" || sub || "' (expected status, sites, contacts, orders, inbox, outbox, or history)")
+    end
+
+    /* 2. Read-only `calc` queries */
+    if v = "calc" then do
+      err = kv.require_keys("kind", "kind from to role hull")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      ckind = lower(kv.get("kind", ""))
+      if ckind = "route" then do
+        if kv.has("from") = 0 | kv.has("to") = 0 then
+          return .sc_cmd_reply(0, 0, "SC_ARGS", "calc kind=route requires from=<system> and to=<system>")
+        from_sys = resolve_system(kv.get("from", ""), 0)
+        to_sys = resolve_system(kv.get("to", ""), 0)
+        if from_sys <= 0 | to_sys <= 0 then
+          return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown system in calc kind=route (from='" || kv.get("from", "") || "', to='" || kv.get("to", "") || "')")
+        rname = lower(kv.get("role", "flagship"))
+        out = calc_shortest_route(from_sys, to_sys, rname)
+        if left(out, 3) = "ERR" then return .sc_cmd_reply(0, 0, "SC_CALC", substr(out, 5))
+        return .sc_cmd_reply(1, 0, "OK", out)
+      end
+      else if ckind = "endurance" then do
+        if kv.has("hull") = 1 then hid = resolve_hull(kv.get("hull", ""), 0)
+        else hid = _view.hull_id()
+        found = 0
+        do i = 1 to _view.hull_count()
+          h = _view.hull_at(i)
+          if h.hull_id() = hid then do
+            found = 1
+            leave
+          end
+        end
+        if found = 0 then return .sc_cmd_reply(0, 0, "SC_UNKNOWN_HULL", "Hull '" || kv.get("hull", "" || hid) || "' is not in your RoleView")
+        out = calc_shortest_route(h.system(), _view.home_system(), h.role())
+        return .sc_cmd_reply(1, 0, "OK", "CALC endurance hull=" || hid || " name=" || sc_quote(h.name()) || " fuel=" || h.fuel() || " endurance=" || h.endurance() || " obs@" || h.observed_tick() || " return_home={" || out || "}")
+      end
+      return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown calc kind '" || ckind || "'")
+    end
+
+    /* 3. Direct hull tactical action (`act`) */
+    if v = "act" then do
+      if _view.role_kind() = "hq" then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "HQ cannot issue direct helm actions ('act'); send an 'order to=formation:<name|id> ...' or 'order to=hull:<name|id> ...' instead")
+      err = kv.require_keys("do", "do zone to target")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      do_v = lower(kv.get("do", ""))
+      if wordpos(do_v, "hold move jump scan quiet screen engage evade survey mine build_monitor load unload resupply refit") = 0 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown action '" || do_v || "' (allowed: hold move jump scan quiet screen engage evade survey mine build_monitor load unload resupply refit)")
+      h = own_hull_intel()
+      if h.damage() >= 3 then
+        return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Hull is destroyed")
+      if _view.self_zone() = 0 & do_v <> "hold" then
+        return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Hull is mid-jump and isolated; only 'act do=hold' is valid")
+
+      tval = 0
+      if do_v = "move" then do
+        if h.damage() >= 2 then return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Disabled hull (dmg=2) cannot move")
+        zval = resolve_zone(kv.get("zone", ""))
+        if zval < 1 | zval > 3 | intabs(zval - _view.self_zone()) <> 1 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Invalid move zone='" || kv.get("zone", "") || "' from " || sc_zone_label(_view.self_zone()) || ". 'act do=move' moves one adjacent zone inside " || _view.system_label(_view.self_system()) || " (inner|1 <-> patrol|2 <-> outer|3). To travel to another star system, move to outer(3) first, then use 'act do=jump to=<system>'.")
+        tval = zval
+      end
+      else if do_v = "jump" then do
+        if h.damage() >= 2 then return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Disabled hull (dmg=2) cannot jump")
+        if _view.self_zone() <> 3 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Cannot jump from " || sc_zone_label(_view.self_zone()) || "; must reach outer(3) first (use 'act do=move zone=" || (_view.self_zone() + 1) || "')")
+        toval = resolve_system(kv.get("to", ""), 0)
+        if toval <= 0 then
+          return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown jump destination system '" || kv.get("to", "") || "'")
+        rt = chart_route_ticks(_view.self_system(), toval)
+        if rt <= 0 then return .sc_cmd_reply(0, 0, "SC_PHYSICS", "No direct jump route from " || _view.system_label(_view.self_system()) || " to " || _view.system_label(toval) || " (check JUMP ROUTES for next hop)")
+        jcost = jump_cost_for_role(h.role())
+        if h.fuel() < jcost then return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Insufficient jump fuel (" || h.fuel() || " < " || jcost || ")")
+        tval = toval
+      end
+      else if do_v = "engage" then do
+        if h.role() <> "flagship" & h.role() <> "escort" & h.role() <> "raider" then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Unarmed " || h.role() || " hull cannot engage; use 'act do=evade' or 'act do=move'")
+        if h.damage() >= 2 | h.ammo() <= 0 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Hull lacks operational weapons or ammunition (ammo=" || h.ammo() || ", dmg=" || h.damage() || ") to engage")
+      end
+      else if do_v = "screen" then do
+        if (h.role() <> "flagship" & h.role() <> "escort") | h.damage() >= 2 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "Only operational flagships or escorts can screen")
+        if kv.has("target") = 1 then do
+          tval = resolve_hull(kv.get("target", ""), 1)
+          if tval < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown screen target hull '" || kv.get("target", "") || "'")
+        end
+      end
+      else if do_v = "survey" then do
+        if h.role() <> "scout" | _view.self_zone() <> 1 | h.damage() >= 2 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "survey requires an operational scout in inner(1) (currently role=" || h.role() || " in " || sc_zone_label(_view.self_zone()) || ")")
+      end
+      else if do_v = "mine" then do
+        if h.rig() <= 0 | _view.self_zone() <> 1 | h.damage() >= 2 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "mine requires an operational hull carrying rig>=1 in inner(1) (currently rig=" || h.rig() || " in " || sc_zone_label(_view.self_zone()) || ")")
+      end
+      else if do_v = "build_monitor" then do
+        if h.monitor_kit() <= 0 | _view.self_zone() <> 1 | h.damage() >= 2 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "build_monitor requires an operational hull carrying monitor_kit>=1 in inner(1) (currently monitor_kit=" || h.monitor_kit() || " in " || sc_zone_label(_view.self_zone()) || ")")
+      end
+      else if do_v = "load" then do
+        if h.role() <> "transport" | _view.self_zone() <> 1 | h.damage() >= 2 | h.cargo() >= 6 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "load requires an operational transport with free cargo space (<6) in inner(1)")
+      end
+      else if do_v = "unload" | do_v = "refit" then do
+        if _view.self_system() <> _view.home_system() | _view.self_zone() <> 1 | h.damage() >= 2 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", do_v || " requires holding at home port " || _view.system_label(_view.home_system()) || " inner(1) (currently at " || _view.system_label(_view.self_system()) || " " || sc_zone_label(_view.self_zone()) || ")")
+      end
+      else if do_v = "resupply" then do
+        if h.role() <> "auxiliary" then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "'act do=resupply' can only be executed by an auxiliary tender transferring supplies to target=<hull>. To replenish your own ship at home port " || _view.system_label(_view.home_system()) || " inner(1), use 'act do=refit'.")
+        tval = resolve_hull(kv.get("target", ""), 0)
+        if h.damage() >= 2 | tval <= 0 then
+          return .sc_cmd_reply(0, 0, "SC_PHYSICS", "resupply requires an operational auxiliary and a valid co-located target=<hull_id|name>")
+      end
+
+      _has_action = 1
+      _staged_action = .sc_hull_action(_view.hull_id(), do_v, tval, "")
+      return .sc_cmd_reply(1, 0, "OK", "STAGED act do=" || do_v)
+    end
+
+    /* 4. Update own hull's local standing continuation (`standing`) */
+    if v = "standing" then do
+      if _view.role_kind() = "hq" then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "HQ sets standing orders remotely via 'order'")
+      err = kv.require_keys("duty", "hull duty dest zone rendezvous protect reserve_ammo preserve_at")
+      if err = "" then err = kv.require_int_keys("reserve_ammo preserve_at")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      if kv.has("hull") = 1 then hid = resolve_hull(kv.get("hull", ""), 0)
+      else hid = _view.hull_id()
+      if hid <> _view.hull_id() then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "Use 'order' (if Commodore/HQ) to direct another hull; 'standing' updates your own hull")
+      do_v = lower(kv.get("duty", ""))
+      if wordpos(do_v, "hold transit patrol escort survey mine build_monitor haul courier resupply refit withdraw") = 0 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown standing duty '" || do_v || "'")
+      st = _view.standing()
+      dest_sys = st.dest_system()
+      if kv.has("dest") = 1 then do
+        dest_sys = resolve_system(kv.get("dest", ""), 0)
+        if dest_sys < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown standing dest system '" || kv.get("dest", "") || "'")
+      end
+      rdv_sys = st.rendezvous_system()
+      if kv.has("rendezvous") = 1 then do
+        rdv_sys = resolve_system(kv.get("rendezvous", ""), 0)
+        if rdv_sys < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown standing rendezvous system '" || kv.get("rendezvous", "") || "'")
+      end
+      zval = 1
+      if kv.has("zone") = 1 then do
+        zval = resolve_zone(kv.get("zone", ""))
+        if zval < 1 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Invalid standing zone '" || kv.get("zone", "") || "' (use inner|1, patrol|2, or outer|3)")
+      end
+      prot_hid = st.protect_hull_id()
+      if kv.has("protect") = 1 then do
+        prot_hid = resolve_hull(kv.get("protect", ""), 1)
+        if prot_hid < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown protect hull '" || kv.get("protect", "") || "'")
+      end
+      call st.configure(do_v, dest_sys, zval, rdv_sys, prot_hid, kv.get_int("reserve_ammo", st.reserve_ammo()), kv.get_int("preserve_at", st.preserve_at()), st.source_order_id(), _view.tick())
+      _has_standing = 1
+      _staged_standing = st
+      return .sc_cmd_reply(1, 0, "OK", "STAGED standing duty=" || do_v)
+    end
+
+    /* 5. Issue command order (`order`) — restricted to HQ and Commodores */
+    if v = "order" then do
+      if _view.role_kind() = "captain" then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "Captains cannot issue 'order' directives; use 'act' for your ship and 'send' for reports/inquiries")
+      err = kv.require_keys("to mission text", "to mission dest rendezvous reserve_ammo preserve_at text detail")
+      if err = "" then err = kv.require_int_keys("reserve_ammo preserve_at")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      recip = resolve_recipient(kv.get("to", ""))
+      if valid_friendly_recipient(recip) = 0 then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "Invalid or unauthorized order recipient '" || kv.get("to", "") || "'")
+      if _view.role_kind() = "commodore" & left(recip, 5) <> "hull:" then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "Commodores issue 'order' directives to squadron hulls (to=hull:<id> or ship name); use 'send to=hq-" || _view.side_id() || " kind=report ...' to report to HQ")
+      mname = lower(kv.get("mission", ""))
+      if wordpos(mname, "hold transit patrol escort survey mine build_monitor haul courier resupply refit defend raid reinforce withdraw") = 0 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown mission '" || mname || "' (allowed: hold transit patrol escort survey mine build_monitor haul courier resupply refit defend raid reinforce withdraw)")
+      dest_sys = 0
+      if kv.has("dest") = 1 then do
+        dest_sys = resolve_system(kv.get("dest", ""), 1)
+        if dest_sys < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown order dest system '" || kv.get("dest", "") || "'")
+      end
+      rdv_sys = 0
+      if kv.has("rendezvous") = 1 then do
+        rdv_sys = resolve_system(kv.get("rendezvous", ""), 1)
+        if rdv_sys < 0 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Unknown order rendezvous system '" || kv.get("rendezvous", "") || "'")
+      end
+      txt = strip(kv.get("text", ""))
+      det = strip(kv.get("detail", ""))
+      if det <> "" then txt = txt || " — " || det
+      if txt = "" | length(txt) > 2000 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "Order text (+ detail) must be 1..2000 chars")
+      _local_seq = _local_seq + 1
+      p = .sc_packet("draft-" || _local_seq, _view.side_id(), "order", "urgent", _view.office_id(), recip, _view.tick(), _view.tick(), txt)
+      call p.set_order_payload(mname, dest_sys, rdv_sys, kv.get_int("reserve_ammo", -1), kv.get_int("preserve_at", -1))
+      _pkt_count = _pkt_count + 1
+      _staged_packets[_pkt_count] = p
+      return .sc_cmd_reply(1, 0, "OK", "STAGED order to=" || recip || " mission=" || mname)
+    end
+
+    /* 6. Send report, dispatch, or inquiry (`send`) */
+    if v = "send" then do
+      err = kv.require_keys("to kind text", "to kind priority cites text detail")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      recip = resolve_recipient(kv.get("to", ""))
+      if valid_friendly_recipient(recip) = 0 then
+        return .sc_cmd_reply(0, 0, "SC_AUTHORITY", "Invalid or unauthorized recipient '" || kv.get("to", "") || "'")
+      ckind = lower(kv.get("kind", ""))
+      if wordpos(ckind, "report dispatch inquiry") = 0 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "send kind must be report, dispatch, or inquiry")
+      prio = lower(kv.get("priority", "routine"))
+      if wordpos(prio, "urgent routine") = 0 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "priority must be urgent or routine")
+      txt = strip(kv.get("text", ""))
+      det = strip(kv.get("detail", ""))
+      if det <> "" then txt = txt || " — " || det
+      if txt = "" | length(txt) > 2000 then
+        return .sc_cmd_reply(0, 0, "SC_ARGS", "Message text (+ detail) must be 1..2000 chars")
+      _local_seq = _local_seq + 1
+      p = .sc_packet("draft-" || _local_seq, _view.side_id(), ckind, prio, _view.office_id(), recip, _view.tick(), _view.tick(), txt)
+      call p.set_cites(kv.get("cites", ""))
+      _pkt_count = _pkt_count + 1
+      _staged_packets[_pkt_count] = p
+      return .sc_cmd_reply(1, 0, "OK", "STAGED send kind=" || ckind || " to=" || recip)
+    end
+
+    /* 7. Transfer physical packet custody or transmit via local radio (`transfer`) */
+    if v = "transfer" then do
+      err = kv.require_keys("packet via", "packet via")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      pkt_id = strip(kv.get("packet", ""))
+      if lower(strip(kv.get("via", ""))) = "radio" then via_t = "radio"
+      else do
+        hid = resolve_hull(kv.get("via", ""), 0)
+        if hid <= 0 then
+          return .sc_cmd_reply(0, 0, "SC_ARGS", "transfer via must be 'radio' or a valid co-located friendly hull ('hull:<id>' or ship name)")
+        via_t = "hull:" || hid
+      end
+      found = 0
+      do i = 1 to _view.carried_count()
+        p = _view.carried_at(i)
+        if p.id() = pkt_id then do; found = 1; p_found = p; end
+      end
+      if found = 0 then do
+        do i = 1 to _view.outbox_count()
+          p = _view.outbox_at(i)
+          if p.id() = pkt_id then do; found = 1; p_found = p; end
+        end
+      end
+      if found = 0 then
+        return .sc_cmd_reply(0, 0, "SC_CUSTODY", "Packet '" || pkt_id || "' is not in your CARRIED or OUTBOX custody (check CARRIED ids in INBOX & CUSTODY; newly sent messages do not need a same-turn transfer)")
+      if left(via_t, 5) = "hull:" then do
+        hid = sc_to_int(substr(via_t, 6), 0)
+        if hid = _view.hull_id() then
+          return .sc_cmd_reply(0, 0, "SC_CUSTODY", "Packet '" || pkt_id || "' is already aboard your hull (" || via_t || "); carry it toward " || p_found.to_office() || " or transmit 'via=radio' once in the recipient's star system")
+        if p_found.prev_carrier_hull_id() > 0 & hid = p_found.prev_carrier_hull_id() then
+          return .sc_cmd_reply(0, 0, "SC_CUSTODY", "Cannot bounce packet '" || pkt_id || "' back to its immediate previous carrier (hull:" || hid || "); carry it onward or transmit 'via=radio' when in the recipient's system")
+      end
+      _xfer_count = _xfer_count + 1
+      _xfer_pkts[_xfer_count] = pkt_id
+      _xfer_vias[_xfer_count] = via_t
+      return .sc_cmd_reply(1, 0, "OK", "STAGED transfer packet=" || pkt_id || " via=" || via_t)
+    end
+
+    /* 8. Private working note (`note`) */
+    if v = "note" then do
+      err = kv.require_keys("text", "text")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      txt = kv.get("text", "")
+      if length(txt) > 2000 then return .sc_cmd_reply(0, 0, "SC_ARGS", "Note exceeds 2000 chars")
+      _has_note = 1
+      _note_text = txt
+      return .sc_cmd_reply(1, 0, "OK", "STAGED note")
+    end
+
+    /* 9. Commit staged work (`submit` / `pass`) */
+    if v = "submit" then do
+      err = kv.require_keys("reason", "reason")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      _reason = strip(kv.get("reason", ""))
+      if _reason = "" then return .sc_cmd_reply(0, 0, "SC_ARGS", "submit requires a non-empty reason")
+      _committed = 1
+      return .sc_cmd_reply(1, 1, "COMMITTED", "COMMITTED reason=" || sc_quote(_reason))
+    end
+
+    if v = "pass" then do
+      err = kv.require_keys("reason", "review_in reason")
+      if err = "" then err = kv.require_int_keys("review_in")
+      if err <> "" then return .sc_cmd_reply(0, 0, "SC_ARGS", err)
+      _reason = strip(kv.get("reason", ""))
+      if _reason = "" then return .sc_cmd_reply(0, 0, "SC_ARGS", "pass requires a non-empty reason")
+      if kv.has("review_in") = 1 then do
+        rev_in = kv.get_int("review_in", 4)
+        if rev_in < 1 | rev_in > 64 then return .sc_cmd_reply(0, 0, "SC_ARGS", "review_in must be 1..64")
+        _has_review = 1
+        _review_tick = _view.tick() + rev_in
+      end
+      _passed = 1
+      _committed = 1
+      return .sc_cmd_reply(1, 1, "PASSED", "PASSED reason=" || sc_quote(_reason))
+    end
+
+    return .sc_cmd_reply(0, 0, "SC_UNKNOWN_VERB", "Unknown command verb '" || v || "'")
+
+  /** Execute a newline-separated command script, stopping on first error or commit. */
+  execute_block: method = .sc_cmd_reply
+    arg block_text = .string
+    s = .string
+    nl = .int
+    line = .string
+    trimmed = .string
+    line_no = .int
+    acc = .string
+    rep = .sc_cmd_reply
+    s = changestr('0d'x, block_text, "")
+    acc = ""
+    line_no = 0
+    do while s <> ""
+      nl = pos('0a'x, s)
+      if nl = 0 then do
+        line = s
+        s = ""
+      end
+      else do
+        line = substr(s, 1, nl - 1)
+        s = substr(s, nl + 1)
+      end
+      trimmed = strip(line)
+      if trimmed = "" | left(trimmed, 1) = "#" | left(trimmed, 3) = "```" then iterate
+      line_no = line_no + 1
+      rep = execute_line(trimmed)
+      if rep.ok() = 0 then do
+        if acc <> "" then acc = acc || '0a'x
+        acc = acc || "LINE " || line_no || " FAILED (" || trimmed || "): " || rep.output() || " [" || rep.code() || "]"
+        return .sc_cmd_reply(0, 0, rep.code(), acc)
+      end
+      if rep.output() <> "" then do
+        if acc <> "" then acc = acc || '0a'x
+        acc = acc || rep.output()
+      end
+      if rep.committed() = 1 then return .sc_cmd_reply(1, 1, rep.code(), acc)
+    end
+    return .sc_cmd_reply(1, _committed, "OK", acc)
+
+  /** Pour committed session effects into the authoritative `sc_tick_plan`.
+   * `commit_mode`: `1` = explicit woken commit, `2` = woken fallback, `0` = sleeping standing-order skip.
+   */
+  apply_to_plan: method = .void
+    arg expose world = .sc_universe_state, expose plan = .sc_tick_plan, commit_mode = 1
+    i = .int
+    draft = .sc_packet
+    real_pkt = .sc_packet
+    off_idx = .int
+    off_obj = .sc_officer
+    if _committed = 0 then return
+    if _has_action = 1 then
+      call plan.add_action(.sc_hull_action(_staged_action.hull_id(), _staged_action.do_verb(), _staged_action.target_val(), _reason))
+    if _has_standing = 1 then
+      call plan.add_standing(_staged_standing)
+    do i = 1 to _pkt_count
+      draft = _staged_packets[i]
+      real_pkt = .sc_packet(world.next_packet_id(draft.side()), draft.side(), draft.kind(), draft.priority(), draft.from_office(), draft.to_office(), draft.observed_tick(), draft.authored_tick(), draft.body())
+      call real_pkt.set_order_payload(draft.mission(), draft.dest_system(), draft.rendezvous_system(), draft.reserve_ammo(), draft.preserve_at())
+      call real_pkt.set_cites(draft.cites())
+      call plan.add_packet(real_pkt)
+    end
+    do i = 1 to _xfer_count
+      call plan.add_transfer(_view.office_id(), _xfer_pkts[i], _xfer_vias[i])
+    end
+    if _has_note = 1 then
+      call plan.add_note(_view.office_id(), _note_text)
+    if _has_review = 1 then
+      call plan.add_review(_view.office_id(), _review_tick)
+    else if commit_mode >= 1 & _view.role_kind() = "hq" then
+      call plan.add_review(_view.office_id(), _view.tick() + 8)
+
+    if commit_mode >= 1 then
+      call world.mark_routine_reported(_view.office_id(), _view.tick())
+
+    if commit_mode = 1 then do
+      off_idx = world.find_officer_by_office(_view.office_id())
+      if off_idx > 0 then do
+        off_obj = world.officer_at(off_idx)
+        call off_obj.clear_alert()
+        call world.set_officer_at(off_idx, off_obj)
+      end
+    end
+    return

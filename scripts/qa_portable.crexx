@@ -1,0 +1,191 @@
+/* Portable input identity and Windows catalogue normalization. */
+options levelb
+namespace qa_portable expose portable_source_key portable_prepare
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+import qa_fixtures
+
+is_hex_len: procedure = .int
+  arg s = .string, expected_len = .int
+  if length(s) <> expected_len then return 0
+  if verify(lower(s), '0123456789abcdef') <> 0 then return 0
+  return 1
+
+extract_catalogue_inputs: procedure = .int
+  arg repo_root = .string, expose out_paths = .string[], expose err_msg = .string
+  call arraydrop out_paths
+  err_msg = ''
+  cat_file = qa_common..join_path(repo_root, 'cmake/CrexxRxasCatalog.cmake')
+  if rxfs..pathkind(cat_file) <> 1 then do
+    err_msg = 'missing cmake/CrexxRxasCatalog.cmake'
+    return 1
+  end
+  raw = qa_common..read_text_file(cat_file)
+  marker = '"${CMAKE_SOURCE_DIR}/'
+  mlen = length(marker)
+  cur = 1
+  has_rxops = 0
+  p = 0
+  q = 0
+  rel = ''
+  do forever
+    p = pos(marker, raw, cur)
+    if p = 0 then leave
+    q = pos('"', raw, p + mlen)
+    if q = 0 then leave
+    rel = substr(raw, p + mlen, q - (p + mlen))
+    call arrayappend out_paths, rel
+    if rel == 'binutils/include/rxops.h' then has_rxops = 1
+    cur = q + 1
+  end
+  if has_rxops = 0 then do
+    err_msg = 'review catalogue inputs'
+    return 1
+  end
+  return 0
+
+/* Normalize CRLF -> LF on indexed catalogue headers on Windows checkouts if
+ * git blob matches CRLF-normalized disk bytes. */
+portable_prepare: procedure = .int
+  arg repo_root = .string, expose restored_count = .int, expose err_msg = .string
+  restored_count = 0
+  err_msg = ''
+  paths = .string[]
+  if extract_catalogue_inputs(repo_root, paths, err_msg) <> 0 then return 1
+
+  write_rels = .string[]
+  write_paths = .string[]
+  write_blobs = .binary[]
+  w_cnt = 0
+  i = .int
+  rel = ''
+  full = ''
+  raw_b = '' as .binary
+  norm_b = '' as .binary
+  gargs = .string[]
+  gout = ''
+  gerr = ''
+  orig_b = '' as .binary
+  do i = 1 to paths[0]
+    rel = paths[i]
+    full = qa_common..join_path(repo_root, rel)
+    if rxfs..pathkind(full) <> 1 then do
+      err_msg = 'linked catalogue input ' || rel
+      return 1
+    end
+    raw_b = readbinary(full)
+    gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'show'; gargs[4] = 'HEAD:' || rel
+    if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+      err_msg = 'git show HEAD:' || rel || ' failed: ' || strip(gerr)
+      return 1
+    end
+    orig_b = gout as .binary
+    if rxhash..sha256hex(raw_b) == rxhash..sha256hex(orig_b) then iterate
+    norm_b = changestr('0d0a'x, raw_b as .string, '0a'x) as .binary
+    if rxhash..sha256hex(norm_b) \== rxhash..sha256hex(orig_b) then do
+      err_msg = 'unexpected catalogue edit ' || rel
+      return 1
+    end
+    w_cnt = w_cnt + 1
+    write_rels[w_cnt] = rel
+    write_paths[w_cnt] = full
+    write_blobs[w_cnt] = orig_b
+  end
+
+  if w_cnt = 0 then return 0
+
+  /* Mark normalized catalogue inputs `text eol=lf` in untracked `.git/info/attributes`
+   * and re-checkout them so Git clears CRLF index flags (`git status --porcelain`
+   * stays empty on Windows `core.autocrlf=true` runners). */
+  attr_p = ''
+  attr_body = ''
+  attr_line = ''
+  nl = '0a'x
+  ignored_d = 0
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'rev-parse'; gargs[4] = '--git-path'; gargs[5] = 'info/attributes'
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) = 0 then do
+    attr_p = strip(changestr('0a'x, changestr('0d'x, gout, ''), ''))
+    if attr_p \== '' then do
+      if left(qa_common..to_slash(attr_p), 1) \== '/' & qa_common..is_windows_path(attr_p) = 0 then do
+        attr_p = qa_common..join_path(repo_root, attr_p)
+      end
+      if qa_common..mkdir_p(qa_common..dir_name(attr_p)) = 0 then do
+        if rxfs..pathkind(attr_p) = 1 then attr_body = qa_common..read_text_file(attr_p)
+        if attr_body \== '' & right(attr_body, 1) \== nl then attr_body = attr_body || nl
+        do i = 1 to w_cnt
+          attr_line = '/' || write_rels[i] || ' text eol=lf'
+          if pos(attr_line || nl, attr_body) = 0 then attr_body = attr_body || attr_line || nl
+        end
+        ignored_d = qa_common..write_text_file(attr_p, attr_body)
+      end
+    end
+  end
+
+  do i = 1 to w_cnt
+    ignored_d = rxfs..delete(write_paths[i])
+  end
+  call arraydrop gargs
+  gargs[1] = '-C'; gargs[2] = repo_root; gargs[3] = 'checkout'; gargs[4] = '--'
+  do i = 1 to w_cnt
+    gargs[4 + i] = write_rels[i]
+  end
+  if qa_common..run_tool_capture('git', gargs, gout, gerr) <> 0 then do
+    do i = 1 to w_cnt
+      if writebinary(write_paths[i], write_blobs[i]) < 0 then do
+        err_msg = 'failed restoring catalogue input ' || write_paths[i]
+        return 1
+      end
+    end
+  end
+  do i = 1 to w_cnt
+    if rxfs..pathkind(write_paths[i]) <> 1 | ,
+       rxhash..sha256filehex(write_paths[i]) \== rxhash..sha256hex(write_blobs[i]) then do
+      if writebinary(write_paths[i], write_blobs[i]) < 0 then do
+        err_msg = 'failed restoring catalogue input ' || write_paths[i]
+        return 1
+      end
+    end
+  end
+  restored_count = w_cnt
+  return 0
+
+/* Hash paths and versions of tracked inputs. The repository supplies the
+ * same object names on every host regardless of checkout line endings. */
+portable_source_key: procedure = .int
+  arg repo_root = .string, expose out_key = .string, expose err_msg = .string
+  args = .string[]
+  args[1] = '-C'; args[2] = repo_root; args[3] = 'ls-files'; args[4] = '-s'
+  args[5] = '--full-name'; args[6] = '--cached'; args[7] = '--'; args[8] = '.'
+  args[9] = ':(exclude)research'; args[10] = ':(exclude)docs'
+  args[11] = ':(exclude).github'; args[12] = ':(exclude)agents'
+  rows = ''; err_msg = ''; out_key = ''
+  if qa_common..run_tool_capture('git', args, rows, err_msg) <> 0 | rows == '' then do
+    err_msg = 'Cannot identify portable inputs: ' || err_msg
+    return 1
+  end
+  out_key = rxhash..sha256hex(changestr('0d'x, rows, '') as .binary)
+  return 0
+
+main: procedure = .int
+  arg args = .string[]
+  repo = strip(getenv('CREXX_REPO_ROOT'))
+  if repo == '' then repo = '.'
+  err = ''; key = ''; restored = 0
+  if args[0] = 1 then do
+    if args[1] == 'prepare' then do
+      if portable_prepare(repo, restored, err) = 0 then return 0
+    end
+    else if args[1] == 'key' then do
+      if portable_source_key(repo, key, err) = 0 then do
+        say key
+        return 0
+      end
+    end
+  end
+  call qa_common..write_stderr 'qa_portable: expected prepare or key. ' || err
+  return 1

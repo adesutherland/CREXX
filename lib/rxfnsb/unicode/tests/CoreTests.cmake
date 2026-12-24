@@ -58,7 +58,7 @@ endforeach()
 
 # A separate compatibility control reads compiled metadata; public B runtime
 # fixtures above still prepare/link only the minimal library and B core.
-find_program(CREXX_NODE NAMES node REQUIRED)
+find_program(CREXX_NODE NAMES node nodejs)
 add_test(NAME unicode_public_metadata_contract
   COMMAND "${CREXX_NODE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-public-metadata.cjs"

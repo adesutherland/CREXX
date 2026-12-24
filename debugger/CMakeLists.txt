@@ -58,7 +58,6 @@ set(_rxdb_source "${_rxdb_source_root}/rxdb.crexx")
 crexx_add_tool_command(
         BYPRODUCTS
                 ${CMAKE_CURRENT_BINARY_DIR}/rxdb.rxbin
-                ${CMAKE_CURRENT_BINARY_DIR}/rxdb_linked.rxbin
                 ${_rxdb_source}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_rxdb_source_root}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -72,7 +71,6 @@ crexx_add_tool_command(
                 "${_rxdb_source}"
         COMMAND $<TARGET_FILE:rxas> rxdb
         COMMAND $<TARGET_FILE:rxlink> -s -o rxdb_linked rxdb rxdb_gui ${CMAKE_BINARY_DIR}/bin/library
-        COMMAND $<TARGET_FILE:rxcpack> -o rxdb rxdb_linked
         DEPENDS
                 rxas
                 rxc
@@ -83,6 +81,12 @@ crexx_add_tool_command(
                 ${RXDB_IMPORT_FILES}
                 debugger_gui_imports
                 ${RXDB_GUI_IMPORT_FILES}
+        OUTPUT rxdb_linked.rxbin
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        VERBATIM)
+crexx_add_tool_command(
+        COMMAND $<TARGET_FILE:rxcpack> -o rxdb rxdb_linked
+        DEPENDS rxcpack "${CMAKE_CURRENT_BINARY_DIR}/rxdb_linked.rxbin"
         OUTPUT rxdb.c
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "cREXX compile, assemble, link and package rxdb ..."

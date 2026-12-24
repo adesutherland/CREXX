@@ -4,10 +4,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/qa-generation*.yml
-      - scripts/qa-generation*
-      - scripts/qa-seed.cjs
-      - scripts/tests/test_qa_generations.cjs
-      - scripts/tests/test_qa_seed.cjs
+      - scripts/qa-generations.sh
+      - scripts/qa_generation*.crexx
+      - scripts/tests/test_qa_wave2b_rexx.crexx
       - research/level-l/compilers/CMakeLists.txt
       - research/level-l/compilers/tests/levelb/generation*.crexx
       - research/level-l/compilers/tests/levelb/nested.crexx
@@ -15,8 +14,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
-  attestations: read
 
 jobs:
   research:

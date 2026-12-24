@@ -134,7 +134,6 @@ if(BUILD_TESTING)
             LABELS "tools;rxbuild;negative" TIMEOUT 0
             CREXX_PREP_TARGETS "rxbuild_legacy;crexx")
     endforeach()
-    crexx_finalize_directory_qa_tiers()
 endif()
 
 # Canonical graph build reader.  The legacy reader remains available as the
@@ -254,6 +253,58 @@ add_custom_target(rxbuild_graph_example
         VERBATIM)
 
 if(BUILD_TESTING)
+    set(_crexx_rxgraph_test_dir "${_crexx_rxgraph_root}/rexx-tests")
+    set(_crexx_rxgraph_test_imports "${_crexx_rxgraph_test_dir}/imports")
+    set(_crexx_rxgraph_test_common_rxas "${_crexx_rxgraph_test_dir}/qa_common.rxas")
+    set(_crexx_rxgraph_test_common_rxbin "${_crexx_rxgraph_test_dir}/qa_common.rxbin")
+    set(_crexx_rxgraph_test_rxas "${_crexx_rxgraph_test_dir}/test_rxbuild_graph.rxas")
+    set(_crexx_rxgraph_test_rxbin "${_crexx_rxgraph_test_dir}/test_rxbuild_graph.rxbin")
+    crexx_add_import_root(rxgraph_rexx_test_imports
+        DIRECTORY "${_crexx_rxgraph_test_imports}" OUTPUT_VARIABLE _rxgraph_test_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+              "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+              "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
+        DEPENDS library compiler_exit_bin fs _hash)
+    crexx_add_tool_command(
+        OUTPUT "${_crexx_rxgraph_test_rxbin}" "${_crexx_rxgraph_test_common_rxbin}"
+        BYPRODUCTS "${_crexx_rxgraph_test_rxas}" "${_crexx_rxgraph_test_common_rxas}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_crexx_rxgraph_test_dir}"
+        COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+                -i "${_crexx_rxgraph_test_imports}"
+                -o "${_crexx_rxgraph_test_dir}/qa_common"
+                "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
+        COMMAND $<TARGET_FILE:rxas>
+                -o "${_crexx_rxgraph_test_dir}/qa_common"
+                "${_crexx_rxgraph_test_common_rxas}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${_crexx_rxgraph_test_imports};${_crexx_rxgraph_test_dir}"
+                -o "${_crexx_rxgraph_test_dir}/test_rxbuild_graph"
+                "${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/test_rxbuild_graph.crexx"
+        COMMAND $<TARGET_FILE:rxas>
+                -o "${_crexx_rxgraph_test_dir}/test_rxbuild_graph"
+                "${_crexx_rxgraph_test_rxas}"
+        DEPENDS rxc rxas rxgraph_rexx_test_imports ${_rxgraph_test_import_files}
+                "${CMAKE_SOURCE_DIR}/scripts/lib/qa_common.crexx"
+                "${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/test_rxbuild_graph.crexx"
+        VERBATIM)
+    add_custom_target(rxbuild_graph_rexx_test_bin
+        DEPENDS "${_crexx_rxgraph_test_rxbin}" "${_crexx_rxgraph_test_common_rxbin}")
+    add_test(NAME rxbuild_graph_rexx
+        COMMAND ${CREXX_RXVM_EXECUTABLE} --no-autoload
+                "${_crexx_rxgraph_test_rxbin}"
+                "${_crexx_rxgraph_test_common_rxbin}"
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+                "${CMAKE_BINARY_DIR}/bin/rx_hash.rxplugin"
+                -a --rxbuild $<TARGET_FILE:rxbuild>
+                   --crexx $<TARGET_FILE:crexx>
+                   --source "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(rxbuild_graph_rexx PROPERTIES
+        PASS_REGULAR_EXPRESSION "RXBUILD_REXX_TEST[|]PASS"
+        LABELS "tools;rxbuild;essential" TIMEOUT 0 RUN_SERIAL TRUE
+        CREXX_PREP_TARGETS "rxbuild_graph_rexx_test_bin;rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET};rxc;rxas;rxlink;rxcpack;library;compiler_exit_bin;classlib;rxfnsl")
+
     crexx_developer_test_runtime()
     add_test(NAME rxbuild_graph
         COMMAND "${CREXX_NODE}" ${CMAKE_CURRENT_SOURCE_DIR}/graph/tests/check-graph-build.cjs
@@ -292,4 +343,7 @@ if(BUILD_TESTING)
     set_tests_properties(rxbuild_graph_policy PROPERTIES
         LABELS "tools;rxbuild" TIMEOUT 0 RUN_SERIAL TRUE
         CREXX_PREP_TARGETS "rxbuild;crexx;${CREXX_DEFAULT_VM_TARGET}")
+
+    # Collect preparation targets and fixture requirements for both readers.
+    crexx_finalize_directory_qa_tiers()
 endif()

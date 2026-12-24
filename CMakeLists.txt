@@ -244,52 +244,43 @@ endif()
 include(CTest)
 include(cmake/CrexxTestRuntime.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaTiers.cmake)
-set(CREXX_QA_IMPORT "" CACHE PATH "Verified, composed cREXX QA inputs")
+set(CREXX_QA_IMPORT "" CACHE PATH "Local laptop preset bytecode directory")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxImportRoots.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaFixtures.cmake)
 
-# Only a workflow that verified and unpacked the generator package opts in.
-if(CREXX_QA_IMPORT AND EXISTS "${CREXX_QA_IMPORT}/dependencies/bin/lempar.c")
-    foreach(_generator IN ITEMS lemon re2c)
-        add_executable(${_generator} IMPORTED GLOBAL)
-        set_target_properties(${_generator} PROPERTIES IMPORTED_LOCATION
-            "${CREXX_QA_IMPORT}/dependencies/bin/${_generator}${CMAKE_EXECUTABLE_SUFFIX}")
-    endforeach()
-else()
-    # CREXX only uses re2c itself for scanner generation; do not build the
-    # language alias binaries by default.
-    foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
-        set(RE2C_BUILD_RE2${re2c_alias} OFF CACHE BOOL "Build re2c language alias" FORCE)
-    endforeach()
-    add_subdirectory(third_party/re2c)
-    add_subdirectory(third_party/lemon)
-    # Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
-    # the template into the target binary directory, including on multi-config.
-    if(CMAKE_CONFIGURATION_TYPES)
-        set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
-    endif()
-    set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
-        "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
+# CREXX only uses re2c itself for scanner generation; do not build the
+# language alias binaries by default.
+foreach(re2c_alias IN ITEMS D GO HS JAVA JS OCAML PY RUST SWIFT V ZIG)
+    set(RE2C_BUILD_RE2${re2c_alias} OFF CACHE BOOL "Build re2c language alias" FORCE)
+endforeach()
+add_subdirectory(third_party/re2c)
+add_subdirectory(third_party/lemon)
+# Lemon resolves lempar.c next to its executable. Its PRE_BUILD rule copies
+# the template into the target binary directory, including on multi-config.
+if(CMAKE_CONFIGURATION_TYPES)
+    set_property(TARGET lemon PROPERTY RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_BINARY_DIR}/third_party/lemon$<0:>")
+endif()
+set_property(TARGET lemon APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_SOURCE_DIR}/third_party/lemon/lempar.c")
 
-    # Suppress warnings for external dependencies (re2c, lemon) across compilers
-    # We do this here (top-level) so it applies regardless of how their subdirs are configured
-    if (TARGET lemon)
-        target_compile_options(lemon PRIVATE
+# Suppress warnings for external dependencies (re2c, lemon) across compilers
+# We do this here (top-level) so it applies regardless of how their subdirs are configured
+if (TARGET lemon)
+    target_compile_options(lemon PRIVATE
+        $<$<C_COMPILER_ID:MSVC>:/w>
+        $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
+    )
+endif()
+foreach(ext_tgt IN ITEMS re2c re2go re2c_objects_autogen re2c_objects_autogen_ver_to_vernum)
+    if (TARGET ${ext_tgt})
+        target_compile_options(${ext_tgt} PRIVATE
             $<$<C_COMPILER_ID:MSVC>:/w>
             $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
         )
     endif()
-    foreach(ext_tgt IN ITEMS re2c re2go re2c_objects_autogen re2c_objects_autogen_ver_to_vernum)
-        if (TARGET ${ext_tgt})
-            target_compile_options(${ext_tgt} PRIVATE
-                $<$<C_COMPILER_ID:MSVC>:/w>
-                $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>
-            )
-        endif()
-    endforeach()
-endif()
+endforeach()
 
 # Set global output directory for all binaries and libraries
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)

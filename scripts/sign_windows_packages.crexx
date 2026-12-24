@@ -1,0 +1,335 @@
+/*
+ * Pure Level B Rexx local Windows Authenticode package/installer signing
+ * orchestrator (`scripts/sign-windows-packages.cjs`).
+ */
+options levelb
+namespace sign_windows_packages expose unpack_verified_zip validate_windows_pair sign_windows_packages_set
+import rxfnsb
+import rxjson
+import rxfs
+import qa_common
+import qa_plan
+import release_archive
+import release_consumer
+import llama_package
+import refresh_package_manifests
+import package_llama_installer
+
+resolve_temp_root: procedure = .string
+  e = strip(getenv('RUNNER_TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMPDIR'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TEMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  e = strip(getenv('TMP'))
+  if e \== '' & rxfs..isdir(e) = 1 then return qa_common..physical_dir_path(e)
+  return '/tmp'
+
+resolve_scripts_dir: procedure = .string
+  r = strip(getenv('CREXX_REPO_ROOT'))
+  if r == '' then r = '.'
+  return qa_common..join_path(qa_common..norm_path(rxfs..abspath(r)), 'scripts')
+
+unpack_verified_zip: procedure = .int
+  arg source_zip = .string, destination_dir = .string, manifest_name = .string, ,
+      expose out_root = .string, expose out_doc = .rxjson..jsondocument, expose err_msg = .string
+  out_root = ''
+  err_msg = ''
+  if release_archive..extract_zip(source_zip, destination_dir, err_msg) <> 0 then return 1
+  entries = .string[]
+  cnt = rxfs..listdir(destination_dir, entries)
+  roots = .string[]
+  i = .int; cand = ''
+  do i = 1 to cnt
+    cand = qa_common..join_path(destination_dir, entries[i])
+    if rxfs..pathkind(qa_common..join_path(cand, manifest_name)) = 1 then call arrayappend roots, cand
+  end
+  if roots[0] <> 1 then do
+    err_msg = 'Expected one ' || manifest_name || ' in ' || source_zip
+    return 1
+  end
+  out_root = roots[1]
+  fnames = .string[]; fshas = .string[]
+  return llama_package..verify_package_manifest(out_root, manifest_name, out_doc, fnames, fshas, err_msg)
+
+validate_windows_pair: procedure = .int
+  arg core_doc = .rxjson..jsondocument, addon_doc = .rxjson..jsondocument, expose err_msg = .string
+  err_msg = ''
+  if core_doc.get('component') \== 'core' | core_doc.node_type(core_doc.find('llama_enabled')) \== 'boolean' | ,
+     core_doc.node_get(core_doc.find('llama_enabled')) \== 'false' then do
+    err_msg = 'Expected llama-free core'
+    return 1
+  end
+  ab = addon_doc.get('backend')
+  if addon_doc.get('component') \== 'llama.rexx' | (ab \== 'vulkan' & ab \== 'cuda') then do
+    err_msg = 'Expected Windows Vulkan/CUDA plugin'
+    return 1
+  end
+  if core_doc.get('commit') == '' | core_doc.get('commit') \== addon_doc.get('commit') then do
+    err_msg = 'Core/plugin identity mismatch: commit'
+    return 1
+  end
+  if core_doc.get('platform') == '' | core_doc.get('platform') \== addon_doc.get('platform') then do
+    err_msg = 'Core/plugin identity mismatch: platform'
+    return 1
+  end
+  if core_doc.get('toolchain') == '' | core_doc.get('toolchain') \== addon_doc.get('toolchain') then do
+    err_msg = 'Core/plugin identity mismatch: toolchain'
+    return 1
+  end
+  if core_doc.get('platform') \== 'windows-x64' | core_doc.get('toolchain') \== 'msvc' then do
+    err_msg = 'Expected Windows MSVC delivery'
+    return 1
+  end
+
+  ckids = .int[]; ccnt = 0
+  akids = .int[]; acnt = 0
+  if core_doc.find('files') > 0 then ccnt = core_doc.children(core_doc.find('files'), ckids)
+  if addon_doc.find('files') > 0 then acnt = addon_doc.children(addon_doc.find('files'), akids)
+  core_low = .string[]
+  i = .int
+  do i = 1 to ccnt
+    core_low[i] = lower(core_doc.node_name(ckids[i]))
+  end
+  call qa_common..sort_strings core_low
+  do i = 1 to acnt
+    if qa_common..bsearch_contains(core_low, lower(addon_doc.node_name(akids[i]))) = 1 then do
+      err_msg = 'Plugin overlaps a core file'
+      return 1
+    end
+  end
+  return 0
+
+run_sign_payload_helper: procedure = .int
+  arg scripts_dir = .string, payload_root = .string, expose err_msg = .string
+  err_msg = ''
+  prov = strip(getenv('PROVIDER'))
+  if prov == '' then prov = qa_common..join_path(scripts_dir, 'provider.macos.cfg')
+  alias_s = strip(getenv('CERTUM_ALIAS'))
+  if alias_s == '' then alias_s = '7DDC0FE9C4D43C9D1D900B39548410F1'
+  tsa_s = strip(getenv('TSA_URL'))
+  if tsa_s == '' then tsa_s = 'http://time.certum.pl'
+
+  bargs = .string[]
+  bargs[1] = '-c'
+  bargs[2] = 'set -euo pipefail; source "$1"; sign_windows_payload "$2" "$3" "$4" "$5"'
+  bargs[3] = 'sign-windows-package'
+  bargs[4] = qa_common..join_path(scripts_dir, 'windows-signing-common.sh')
+  bargs[5] = payload_root
+  bargs[6] = prov
+  bargs[7] = alias_s
+  bargs[8] = tsa_s
+  so = ''; se = ''
+  if qa_common..run_tool_capture('bash', bargs, so, se) <> 0 then do
+    err_msg = 'sign_windows_payload failed on ' || payload_root || ': ' || strip(se || ' ' || so)
+    return 1
+  end
+  return 0
+
+sign_windows_packages_set: procedure = .int
+  arg core_zip = .string, expose plugin_zips = .string[], manager_dir = .string, output_dir = .string, expose err_msg = .string
+  err_msg = ''
+  if core_zip == '' | plugin_zips[0] = 0 | manager_dir == '' | output_dir == '' then do
+    err_msg = 'Expected --core --plugin --manager --output'
+    return 1
+  end
+  if rxfs..pathkind(output_dir) <> 0 then do
+    err_msg = 'Output must be a new directory'
+    return 1
+  end
+
+  scripts_dir = resolve_scripts_dir()
+  tmp_base = resolve_temp_root()
+  work = qa_common..join_path(tmp_base, 'crexx-signed-delivery-' || time('s') || '-' || random(10000, 99999))
+  if qa_common..mkdir_p(work) <> 0 then do
+    err_msg = 'Cannot create signing workspace ' || work
+    return 1
+  end
+
+  base_root = ''; base_doc = .rxjson..jsondocument('{}'); ignored_rm = 0
+  if unpack_verified_zip(core_zip, qa_common..join_path(work, 'core'), 'core-package.json', base_root, base_doc, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+
+  plug_roots = .string[]; plug_backends = .string[]
+  i = .int; p_root = ''; p_doc = .rxjson..jsondocument('{}'); p_back = ''
+  do i = 1 to plugin_zips[0]
+    if unpack_verified_zip(plugin_zips[i], qa_common..join_path(work, 'plugin-' || (i - 1)), 'llama-package.json', p_root, p_doc, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    if validate_windows_pair(base_doc, p_doc, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    p_back = p_doc.get('backend')
+    if qa_common..array_contains(plug_backends, p_back) = 1 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Duplicate plugin backend'
+      return 1
+    end
+    plug_roots[i] = p_root
+    plug_backends[i] = p_back
+  end
+
+  mgr_doc = .rxjson..jsondocument('{}'); mf_n = .string[]; mf_s = .string[]
+  if llama_package..verify_package_manifest(manager_dir, 'manager.json', mgr_doc, mf_n, mf_s, err_msg) <> 0 | ,
+     refresh_package_manifests..update_package_manifests(manager_dir, 1, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  if mgr_doc.get('core_commit') \== base_doc.get('commit') then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Manager/core identity mismatch'
+    return 1
+  end
+
+  bnode = mgr_doc.find('bootstrap_files')
+  bkids = .int[]; bcnt = 0; bnm = ''; bsha = ''; csha = ''; ignored = 0
+  boot_names = .string[]
+  if bnode > 0 & mgr_doc.node_type(bnode) == 'object' then do
+    bcnt = mgr_doc.children(bnode, bkids)
+    do i = 1 to bcnt
+      bnm = mgr_doc.node_name(bkids[i])
+      bsha = ''; csha = ''
+      ignored = mgr_doc.node_string(bkids[i], bsha)
+      if base_doc.find('files') > 0 & base_doc.member(base_doc.find('files'), bnm) > 0 then do
+        ignored = base_doc.node_string(base_doc.member(base_doc.find('files'), bnm), csha)
+      end
+      if csha \== bsha then do
+        ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+        err_msg = 'Manager bootstrap differs from core: ' || bnm
+        return 1
+      end
+      call arrayappend boot_names, bnm
+    end
+  end
+  mgr_input_raw = strip(qa_common..read_text_file(qa_common..join_path(manager_dir, 'manager.json')))
+
+  if qa_common..mkdir_p(output_dir) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Cannot create output directory ' || output_dir
+    return 1
+  end
+  staged_mgr = qa_common..join_path(work, 'manager')
+  if release_consumer..copy_tree_verbatim(manager_dir, staged_mgr, err_msg) <> 0 | ,
+     run_sign_payload_helper(scripts_dir, base_root, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  do i = 1 to boot_names[0]
+    if qa_common..copy_file_overwrite(qa_common..join_path(base_root, boot_names[i]), qa_common..join_path(staged_mgr, boot_names[i])) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      err_msg = 'Failed syncing signed core bootstrap file ' || boot_names[i]
+      return 1
+    end
+  end
+  if refresh_package_manifests..update_package_manifests(staged_mgr, 0, err_msg) <> 0 | ,
+     run_sign_payload_helper(scripts_dir, staged_mgr, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  do i = 1 to plug_roots[0]
+    if run_sign_payload_helper(scripts_dir, plug_roots[i], err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+  end
+
+  outputs = .string[]
+  core_signed_zip = qa_common..join_path(output_dir, qa_common..stem_name(core_zip) || '-signed.zip')
+  if release_archive..archive_zip(base_root, core_signed_zip, err_msg) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    return 1
+  end
+  call arrayappend outputs, core_signed_zip
+
+  p_target = ''
+  do i = 1 to plug_roots[0]
+    p_target = qa_common..join_path(output_dir, qa_common..stem_name(plugin_zips[i]) || '-signed.zip')
+    if release_archive..archive_zip(plug_roots[i], p_target, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    call arrayappend outputs, p_target
+  end
+
+  core_setup = qa_common..join_path(output_dir, qa_common..stem_name(core_signed_zip) || '-setup.exe')
+  bargs = .string[]; so = ''; se = ''
+  bargs[1] = qa_common..join_path(scripts_dir, 'package-latest-windows-installer.sh')
+  bargs[2] = '--zip'; bargs[3] = core_signed_zip
+  bargs[4] = '--sign'; bargs[5] = '--no-upload'; bargs[6] = '--output'; bargs[7] = core_setup
+  if qa_common..run_tool_capture('bash', bargs, so, se) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Core signed installer packaging failed: ' || strip(se || ' ' || so)
+    return 1
+  end
+  call arrayappend outputs, core_setup
+
+  ver_raw = strip(changestr('0a'x, changestr('0d'x, qa_common..read_text_file(qa_common..join_path(base_root, 'VERSION')), ''), ''))
+  if left(ver_raw, 6) == 'crexx-' then ver_raw = substr(ver_raw, 7)
+  sign_hlp = qa_common..join_path(scripts_dir, 'sign-windows-file.sh')
+  do i = 1 to plug_roots[0]
+    p_target = qa_common..join_path(output_dir, qa_common..stem_name(plugin_zips[i]) || '-signed-setup.exe')
+    if package_llama_installer..build_llama_installer(base_root, plug_roots[i], p_target, ver_raw, staged_mgr, '', '', sign_hlp, '', 0, 0, err_msg) <> 0 then do
+      ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+      return 1
+    end
+    call arrayappend outputs, p_target
+  end
+
+  nl = '0a'x
+  in_j = '{' || nl || '    ' || qa_plan..json_quote_ecma(qa_common..norm_path(rxfs..abspath(core_zip))) || ': ' || qa_plan..json_quote_ecma(release_archive..digest(core_zip))
+  do i = 1 to plugin_zips[0]
+    in_j = in_j || ',' || nl || '    ' || qa_plan..json_quote_ecma(qa_common..norm_path(rxfs..abspath(plugin_zips[i]))) || ': ' || qa_plan..json_quote_ecma(release_archive..digest(plugin_zips[i]))
+  end
+  in_j = in_j || nl || '  }'
+
+  out_j = '{' || nl
+  do i = 1 to outputs[0]
+    if i > 1 then out_j = out_j || ',' || nl
+    out_j = out_j || '    ' || qa_plan..json_quote_ecma(qa_common..base_name(outputs[i])) || ': ' || qa_plan..json_quote_ecma(release_archive..digest(outputs[i]))
+  end
+  out_j = out_j || nl || '  }'
+
+  mgr_signed_raw = strip(qa_common..read_text_file(qa_common..join_path(staged_mgr, 'manager.json')))
+  rec_json = '{' || nl || ,
+    '  "commit": ' || qa_plan..json_quote_ecma(base_doc.get('commit')) || ',' || nl || ,
+    '  "platform": ' || qa_plan..json_quote_ecma(base_doc.get('platform')) || ',' || nl || ,
+    '  "inputs": ' || in_j || ',' || nl || ,
+    '  "manager_input": ' || mgr_input_raw || ',' || nl || ,
+    '  "manager_signed": ' || mgr_signed_raw || ',' || nl || ,
+    '  "files": ' || out_j || nl || ,
+    '}' || nl
+  if qa_common..write_text_file(qa_common..join_path(output_dir, 'signed-delivery.json'), rec_json) <> 0 then do
+    ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+    err_msg = 'Failed writing signed-delivery.json'
+    return 1
+  end
+
+  ignored_rm = qa_common..remove_tree_verified(tmp_base, work)
+  say 'Signed archives/installers prepared and verified locally; nothing published.'
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  core_z = ''; mgr_d = ''; out_d = ''
+  plugs = .string[]
+  i = 1; a = ''
+  do while i <= argv[0]
+    a = argv[i]
+    if a == '--core' & i < argv[0] then do; core_z = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--plugin' & i < argv[0] then do; call arrayappend plugs, argv[i + 1]; i = i + 2; iterate; end
+    if a == '--manager' & i < argv[0] then do; mgr_d = argv[i + 1]; i = i + 2; iterate; end
+    if a == '--output' & i < argv[0] then do; out_d = argv[i + 1]; i = i + 2; iterate; end
+    call qa_common..write_stderr 'Unknown option: ' || a
+    return 1
+  end
+  err = ''
+  if sign_windows_packages_set(core_z, plugs, mgr_d, out_d, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

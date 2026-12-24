@@ -550,7 +550,7 @@ tool: procedure = .string
   executable = name
   if upper(word(version,1)) = 'WINDOWS' then executable = executable || '.exe'
   path = .rxfs..loadpath()
-  if right(path,1) <> '/' & right(path,1) <> '\\' then path = path || '/'
+  if right(path,1) <> '/' & right(path,1) <> '\' then path = path || '/'
   return path || executable
 
 native_executable_path: procedure = .string
@@ -835,7 +835,7 @@ grammar_stem: procedure = .string
 source_stem: procedure = .string
   arg source = .string
   slash = lastpos('/',source)
-  backslash = lastpos('\\',source)
+  backslash = lastpos('\',source)
   if backslash > slash then slash = backslash
   name = source
   if slash > 0 then name = substr(source,slash + 1)

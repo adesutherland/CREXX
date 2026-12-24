@@ -1,0 +1,21 @@
+/*
+ * Pure Level B Rexx CLI entry point refreshing signed provider native and
+ * runtime declarations (`scripts/refresh-provider-manifests.cjs`).
+ */
+options levelb
+import rxfnsb
+import qa_common
+import llama_package
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 1 | strip(argv[1]) == '' then do
+    call qa_common..write_stderr 'Expected providers directory'
+    return 1
+  end
+  err = ''
+  if llama_package..refresh_signed_providers(argv[1], err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  return 0

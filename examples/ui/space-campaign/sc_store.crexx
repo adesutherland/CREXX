@@ -1,0 +1,289 @@
+/* Layer 1: Single-File SQLite Campaign Store (`sc_store`).
+ *
+ * Persists only:
+ *  - `campaign_meta`: schema version (`SC-GREENFIELD-1`), scenario & per-side
+ *    protocol `.rxs` sources, random seed, and latest closed tick.
+ *  - `controller_grants`: seat ownership, controller kind/id, and generation.
+ *  - `external_inputs`: append-only log of admitted HQ commands, controller
+ *    handovers, woken-officer committed decisions, and closed-tick markers.
+ *  - `world_checkpoints`: closed-tick authoritative digests for replay audit.
+ *
+ * No internal micro-steps or prompt transcripts are required to replay.
+ */
+options levelg
+namespace sc_store expose SC_STORE_SCHEMA sc_input_entry sc_campaign_store
+import rxsqlite
+
+SC_STORE_SCHEMA: procedure = .string
+  return "SC-GREENFIELD-1"
+
+/** One row from `external_inputs` used during deterministic zero-LLM replay. */
+sc_input_entry: class
+  _seq = .int
+  _tick = .int
+  _seat_id = .string
+  _generation = .int
+  _input_kind = .string
+  _command_block = .string
+  _reason = .string
+
+  *: factory
+    arg seq = .int, tick = .int, seat_id = .string, gen = .int, kind = .string, cmd = .string, reason = .string
+    _seq = seq
+    _tick = tick
+    _seat_id = seat_id
+    _generation = gen
+    _input_kind = kind
+    _command_block = cmd
+    _reason = reason
+    return
+
+  seq: method = .int; return _seq
+  tick: method = .int; return _tick
+  seat_id: method = .string; return _seat_id
+  generation: method = .int; return _generation
+  input_kind: method = .string; return _input_kind
+  command_block: method = .string; return _command_block
+  reason: method = .string; return _reason
+
+/** Single-owner `rxsqlite` database wrapper for one campaign session. */
+sc_campaign_store: class
+  _path = .string
+  _db = .binary
+  _open = .int
+  _error = .string
+
+  *: factory
+    arg db_path = ":memory:"
+    rc = .int
+    stmt = .binary
+    ver = .string
+    _path = db_path
+    _db = ''x as .binary
+    _open = 0
+    _error = ""
+
+    rc = sqliteopen(db_path, _db)
+    if rc <> 0 then do
+      _error = "sqliteopen failed (" || rc || ") for " || db_path
+      return
+    end
+    _open = 1
+    rc = sqlitebusytimeout(_db, 5000)
+
+    /* Refuse foreign schema versions before mutating existing data */
+    rc = sqliteprepare(_db, "SELECT name FROM sqlite_master WHERE type='table' AND name='campaign_meta'", stmt)
+    if rc = 0 then do
+      if sqlitestep(stmt) = 100 then do
+        call sqlitefinalize(stmt)
+        rc = sqliteprepare(_db, "SELECT schema_version FROM campaign_meta LIMIT 1", stmt)
+        if rc = 0 then do
+          if sqlitestep(stmt) = 100 then do
+            ver = ""
+            call sqlitecolumntext(stmt, 0, ver)
+            if ver <> SC_STORE_SCHEMA() then do
+              _error = "Incompatible save schema '" || ver || "' (expected " || SC_STORE_SCHEMA() || ")"
+              call sqlitefinalize(stmt)
+              call sqliteclose(_db)
+              _open = 0
+              return
+            end
+          end
+          call sqlitefinalize(stmt)
+        end
+      end
+      else call sqlitefinalize(stmt)
+    end
+
+    rc = sqliteexec(_db, "CREATE TABLE IF NOT EXISTS campaign_meta(id INTEGER PRIMARY KEY CHECK(id=1), schema_version TEXT NOT NULL, scenario_id TEXT NOT NULL, scenario_src TEXT NOT NULL, proto1_id TEXT NOT NULL, proto1_src TEXT NOT NULL, proto2_id TEXT NOT NULL, proto2_src TEXT NOT NULL, seed INTEGER NOT NULL, closed_tick INTEGER NOT NULL)")
+    if rc <> 0 then do; _error = "Failed creating campaign_meta"; call sqliteclose(_db); _open = 0; return; end
+
+    rc = sqliteexec(_db, "CREATE TABLE IF NOT EXISTS controller_grants(seat_id TEXT PRIMARY KEY, controller_kind TEXT NOT NULL, controller_id TEXT NOT NULL, generation INTEGER NOT NULL, clock_mode TEXT NOT NULL)")
+    if rc <> 0 then do; _error = "Failed creating controller_grants"; call sqliteclose(_db); _open = 0; return; end
+
+    rc = sqliteexec(_db, "CREATE TABLE IF NOT EXISTS external_inputs(seq INTEGER PRIMARY KEY AUTOINCREMENT, tick INTEGER NOT NULL, seat_id TEXT NOT NULL, generation INTEGER NOT NULL, input_kind TEXT NOT NULL, command_block TEXT NOT NULL, reason TEXT NOT NULL)")
+    if rc <> 0 then do; _error = "Failed creating external_inputs"; call sqliteclose(_db); _open = 0; return; end
+
+    rc = sqliteexec(_db, "CREATE TABLE IF NOT EXISTS world_checkpoints(tick INTEGER PRIMARY KEY, hq1_digest TEXT NOT NULL, hq2_digest TEXT NOT NULL)")
+    if rc <> 0 then do; _error = "Failed creating world_checkpoints"; call sqliteclose(_db); _open = 0; return; end
+    return
+
+  ok: method = .int; return _open = 1 & _error = ""
+  error: method = .string; return _error
+  path: method = .string; return _path
+
+  close: method = .void
+    if _open = 1 then do
+      call sqliteclose(_db)
+      _open = 0
+    end
+    return
+
+  has_campaign: method = .int
+    stmt = .binary
+    rc = .int
+    found = .int
+    if _open = 0 then return 0
+    rc = sqliteprepare(_db, "SELECT closed_tick FROM campaign_meta WHERE id=1", stmt)
+    if rc <> 0 then return 0
+    found = 0
+    if sqlitestep(stmt) = 100 then found = 1
+    call sqlitefinalize(stmt)
+    return found
+
+  init_campaign: method = .int
+    arg scenario_id = .string, scenario_src = .string, p1_id = .string, p1_src = .string, p2_id = .string, p2_src = .string, seed = .int
+    stmt = .binary
+    rc = .int
+    if _open = 0 then return 0
+    rc = sqliteexec(_db, "BEGIN IMMEDIATE")
+    if rc <> 0 then return 0
+    call sqliteexec(_db, "DELETE FROM campaign_meta")
+    call sqliteexec(_db, "DELETE FROM controller_grants")
+    call sqliteexec(_db, "DELETE FROM external_inputs")
+    call sqliteexec(_db, "DELETE FROM world_checkpoints")
+    rc = sqliteprepare(_db, "INSERT INTO campaign_meta(id, schema_version, scenario_id, scenario_src, proto1_id, proto1_src, proto2_id, proto2_src, seed, closed_tick) VALUES(1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)", stmt)
+    if rc <> 0 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+    call sqlitebindtext(stmt, 1, SC_STORE_SCHEMA())
+    call sqlitebindtext(stmt, 2, scenario_id)
+    call sqlitebindtext(stmt, 3, scenario_src)
+    call sqlitebindtext(stmt, 4, p1_id)
+    call sqlitebindtext(stmt, 5, p1_src)
+    call sqlitebindtext(stmt, 6, p2_id)
+    call sqlitebindtext(stmt, 7, p2_src)
+    call sqlitebindint(stmt, 8, seed)
+    rc = sqlitestep(stmt)
+    call sqlitefinalize(stmt)
+    if rc <> 101 then do; call sqliteexec(_db, "ROLLBACK"); _error = "Failed inserting campaign_meta"; return 0; end
+    rc = sqliteexec(_db, "COMMIT")
+    return rc = 0
+
+  read_meta: method = .int
+    arg expose scenario_src = .string, expose p1_src = .string, expose p2_src = .string, expose closed_tick = .int
+    stmt = .binary
+    rc = .int
+    if _open = 0 then return 0
+    rc = sqliteprepare(_db, "SELECT scenario_src, proto1_src, proto2_src, closed_tick FROM campaign_meta WHERE id=1", stmt)
+    if rc <> 0 then return 0
+    if sqlitestep(stmt) <> 100 then do; call sqlitefinalize(stmt); return 0; end
+    call sqlitecolumntext(stmt, 0, scenario_src)
+    call sqlitecolumntext(stmt, 1, p1_src)
+    call sqlitecolumntext(stmt, 2, p2_src)
+    call sqlitecolumnint(stmt, 3, closed_tick)
+    call sqlitefinalize(stmt)
+    return 1
+
+  save_grant: method = .int
+    arg seat_id = .string, kind = .string, ctrl_id = .string, gen = .int, clock_mode = .string
+    stmt = .binary
+    rc = .int
+    if _open = 0 then return 0
+    rc = sqliteprepare(_db, "INSERT OR REPLACE INTO controller_grants(seat_id, controller_kind, controller_id, generation, clock_mode) VALUES(?1, ?2, ?3, ?4, ?5)", stmt)
+    if rc <> 0 then return 0
+    call sqlitebindtext(stmt, 1, seat_id)
+    call sqlitebindtext(stmt, 2, kind)
+    call sqlitebindtext(stmt, 3, ctrl_id)
+    call sqlitebindint(stmt, 4, gen)
+    call sqlitebindtext(stmt, 5, clock_mode)
+    rc = sqlitestep(stmt)
+    call sqlitefinalize(stmt)
+    return rc = 101
+
+  append_input: method = .int
+    arg tick = .int, seat_id = .string, gen = .int, input_kind = .string, command_block = .string, reason = .string
+    stmt = .binary
+    rc = .int
+    if _open = 0 then return 0
+    rc = sqliteprepare(_db, "INSERT INTO external_inputs(tick, seat_id, generation, input_kind, command_block, reason) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", stmt)
+    if rc <> 0 then return 0
+    call sqlitebindint(stmt, 1, tick)
+    call sqlitebindtext(stmt, 2, seat_id)
+    call sqlitebindint(stmt, 3, gen)
+    call sqlitebindtext(stmt, 4, input_kind)
+    call sqlitebindtext(stmt, 5, command_block)
+    call sqlitebindtext(stmt, 6, reason)
+    rc = sqlitestep(stmt)
+    call sqlitefinalize(stmt)
+    return rc = 101
+
+  record_closed_tick: method = .int
+    arg closed_tick = .int, hq1_digest = .string, hq2_digest = .string
+    stmt = .binary
+    rc = .int
+    if _open = 0 then return 0
+    rc = sqliteexec(_db, "BEGIN IMMEDIATE")
+    if rc <> 0 then return 0
+    rc = sqliteprepare(_db, "INSERT INTO external_inputs(tick, seat_id, generation, input_kind, command_block, reason) VALUES(?1, 'referee', 0, 'tick_close', '', 'tick_resolved')", stmt)
+    if rc <> 0 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+    call sqlitebindint(stmt, 1, closed_tick)
+    rc = sqlitestep(stmt)
+    call sqlitefinalize(stmt)
+    if rc <> 101 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+
+    rc = sqliteprepare(_db, "UPDATE campaign_meta SET closed_tick=?1 WHERE id=1", stmt)
+    if rc <> 0 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+    call sqlitebindint(stmt, 1, closed_tick)
+    rc = sqlitestep(stmt)
+    call sqlitefinalize(stmt)
+    if rc <> 101 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+
+    if hq1_digest <> "" then do
+      rc = sqliteprepare(_db, "INSERT OR REPLACE INTO world_checkpoints(tick, hq1_digest, hq2_digest) VALUES(?1, ?2, ?3)", stmt)
+      if rc <> 0 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+      call sqlitebindint(stmt, 1, closed_tick)
+      call sqlitebindtext(stmt, 2, hq1_digest)
+      call sqlitebindtext(stmt, 3, hq2_digest)
+      rc = sqlitestep(stmt)
+      call sqlitefinalize(stmt)
+      if rc <> 101 then do; call sqliteexec(_db, "ROLLBACK"); return 0; end
+    end
+
+    rc = sqliteexec(_db, "COMMIT")
+    return rc = 0
+
+  read_inputs: method = .sc_input_entry[]
+    entries = .sc_input_entry[]
+    n = .int
+    stmt = .binary
+    rc = .int
+    seq = .int
+    t = .int
+    seat = .string
+    gen = .int
+    ikind = .string
+    cmd = .string
+    rsn = .string
+    n = 0
+    if _open = 0 then return entries
+    rc = sqliteprepare(_db, "SELECT seq, tick, seat_id, generation, input_kind, command_block, reason FROM external_inputs ORDER BY seq ASC", stmt)
+    if rc <> 0 then return entries
+    do while sqlitestep(stmt) = 100
+      seq = 0; t = 0; seat = ""; gen = 0; ikind = ""; cmd = ""; rsn = ""
+      call sqlitecolumnint(stmt, 0, seq)
+      call sqlitecolumnint(stmt, 1, t)
+      call sqlitecolumntext(stmt, 2, seat)
+      call sqlitecolumnint(stmt, 3, gen)
+      call sqlitecolumntext(stmt, 4, ikind)
+      call sqlitecolumntext(stmt, 5, cmd)
+      call sqlitecolumntext(stmt, 6, rsn)
+      n = n + 1
+      entries[n] = .sc_input_entry(seq, t, seat, gen, ikind, cmd, rsn)
+    end
+    call sqlitefinalize(stmt)
+    return entries
+
+  read_checkpoint_digests: method = .int
+    arg tick = .int, expose d1 = .string, expose d2 = .string
+    stmt = .binary
+    rc = .int
+    d1 = ""
+    d2 = ""
+    if _open = 0 then return 0
+    rc = sqliteprepare(_db, "SELECT hq1_digest, hq2_digest FROM world_checkpoints WHERE tick=?1", stmt)
+    if rc <> 0 then return 0
+    call sqlitebindint(stmt, 1, tick)
+    if sqlitestep(stmt) <> 100 then do; call sqlitefinalize(stmt); return 0; end
+    call sqlitecolumntext(stmt, 0, d1)
+    call sqlitecolumntext(stmt, 1, d2)
+    call sqlitefinalize(stmt)
+    return 1

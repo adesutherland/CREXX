@@ -46,11 +46,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
       - name: Resolve retained core identity
         id: source
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.source_run }}
@@ -59,7 +57,7 @@ jobs:
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
           retry=()
           if [[ "${{ inputs.repackage_signed_mac && inputs.signed_mac }}" == true ]]; then retry+=(--allow-mac-installer-retry); fi
-          python3 scripts/resolve-installer-qa-source.py --run-id "$SOURCE_RUN" "${retry[@]}"
+          bash scripts/crexx-qa.sh scripts/resolve_installer_qa_source.crexx --run-id "$SOURCE_RUN" "${retry[@]}"
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
@@ -67,10 +65,13 @@ jobs:
           name: user-test-${{ steps.source.outputs.commit }}-CREXX-linux-x64
           path: ${{ runner.temp }}/retained
       - name: Exercise installed standard filesystem library
+        shell: bash
         run: |
           set -euo pipefail
-          unzip -q "$RUNNER_TEMP/retained/"*.zip -d "$RUNNER_TEMP/core"
-          python3 scripts/test-installed-filesystem.py --prefix "$RUNNER_TEMP/core/CREXX-linux-x64" --logs "$RUNNER_TEMP/proof"
+          zips=("$RUNNER_TEMP/retained/"*.zip)
+          test "${#zips[@]}" = 1
+          bash scripts/crexx-qa.sh scripts/release_archive.crexx extract "${zips[0]}" "$RUNNER_TEMP/core"
+          bash scripts/crexx-qa.sh scripts/test_installed_filesystem.crexx --prefix "$RUNNER_TEMP/core/CREXX-linux-x64" --logs "$RUNNER_TEMP/proof"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -96,11 +97,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
       - name: Resolve retained product identity
         id: source
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.source_run || '35076278681' }}
@@ -109,7 +108,7 @@ jobs:
           [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
           retry=()
           if [[ "${{ inputs.repackage_signed_mac && inputs.signed_mac }}" == true ]]; then retry+=(--allow-mac-installer-retry); fi
-          python3 scripts/resolve-installer-qa-source.py --run-id "$SOURCE_RUN" "${retry[@]}"
+          bash scripts/crexx-qa.sh scripts/resolve_installer_qa_source.crexx --run-id "$SOURCE_RUN" "${retry[@]}"
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
@@ -123,25 +122,19 @@ jobs:
           name: user-test-${{ steps.source.outputs.commit }}-llama.rexx-${{ matrix.platform }}-${{ matrix.backend }}
           path: ${{ runner.temp }}/retained/plugin
       - name: Unpack and run installer controls
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/proof"
-          python3 - <<'PY'
-          import importlib.util, os
-          from pathlib import Path
-          spec = importlib.util.spec_from_file_location('core', 'scripts/package-core-release.py')
-          core = importlib.util.module_from_spec(spec); spec.loader.exec_module(core)
-          root = Path(os.environ['RUNNER_TEMP']) / 'retained'
-          for kind in ('core', 'plugin'):
-              archives = list((root / kind).glob('*.zip'))
-              assert len(archives) == 1
-              core.extract(archives[0], root / (kind + '-unpacked'))
-          PY
-          python3 -m unittest discover -s scripts/tests -p test_llama_installer.py -v > "$RUNNER_TEMP/proof/controls.log" 2>&1
+          for kind in core plugin; do
+            archives=("$RUNNER_TEMP/retained/$kind/"*.zip)
+            test "${#archives[@]}" = 1
+            bash scripts/crexx-qa.sh scripts/release_archive.crexx extract "${archives[0]}" "$RUNNER_TEMP/retained/${kind}-unpacked"
+          done
+          bash scripts/crexx-qa.sh scripts/tests/test_llama_installer.crexx > "$RUNNER_TEMP/proof/controls.log" 2>&1
       - name: Install core and plugin from real native packages
         if: '!inputs.signed_mac'
+        shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
@@ -157,11 +150,11 @@ jobs:
           scripts/package-macos-pkg.sh --payload-dir "$core" --install-root "$installed" \
             --command-link-dir "$RUNNER_TEMP/command links" --no-background-image \
             --output "$RUNNER_TEMP/core-qa.pkg" > "$RUNNER_TEMP/proof/core-package.log" 2>&1
-          python3 scripts/package-llama-installer.py --core "$core" --plugin "$plugin" \
+          bash scripts/crexx-qa.sh scripts/package_llama_installer.crexx --core "$core" --plugin "$plugin" \
             --unsigned-qa --output "$RUNNER_TEMP/llama-qa.pkg" > "$RUNNER_TEMP/proof/plugin-package.log" 2>&1
           run_admin installer -pkg "$RUNNER_TEMP/core-qa.pkg" -target / > "$RUNNER_TEMP/proof/core-install.log" 2>&1
           run_admin installer -pkg "$RUNNER_TEMP/llama-qa.pkg" -target / > "$RUNNER_TEMP/proof/plugin-install.log" 2>&1
-          python3 scripts/test-llama-installed.py --prefix "$installed" --logs "$RUNNER_TEMP/proof/consumer"
+          bash scripts/crexx-qa.sh scripts/test_llama_installed.crexx --prefix "$installed" --logs "$RUNNER_TEMP/proof/consumer"
           run_admin installer -pkg "$RUNNER_TEMP/llama-qa.pkg" -target / > "$RUNNER_TEMP/proof/plugin-reinstall.log" 2>&1
           run_admin sh "$installed/.llama-installer/manage.sh" remove "$installed" > "$RUNNER_TEMP/proof/remove.log" 2>&1
           test ! -e "$installed/bin/rxllama.rxplugin"
@@ -189,6 +182,7 @@ jobs:
       - name: Verify the retained signed plugin packaging source
         if: inputs.signed_mac && inputs.mac_package_run != ''
         id: mac_package
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_PACKAGE_RUN: ${{ inputs.mac_package_run }}
@@ -196,7 +190,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          python3 scripts/resolve-macos-installer-source.py
+          bash scripts/crexx-qa.sh scripts/resolve_macos_installer_source.crexx
       - name: Download the retained signed plugin package
         if: inputs.signed_mac && inputs.mac_package_run != ''
         uses: actions/download-artifact@v8
@@ -207,6 +201,7 @@ jobs:
           path: ${{ runner.temp }}/signed/plugin
       - name: Repackage and notarize retained signed Mac plugin
         if: inputs.signed_mac && inputs.repackage_signed_mac && inputs.mac_package_run == ''
+        shell: bash
         env:
           APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_BASE64 }}
           APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_CERTIFICATE_PASSWORD }}
@@ -236,9 +231,12 @@ jobs:
           core_pkgs=("$RUNNER_TEMP/signed/core/"*.pkg)
           plugin_pkgs=("$RUNNER_TEMP/signed/plugin/"*.pkg)
           test "${#core_pkgs[@]}" = 1 && test "${#plugin_pkgs[@]}" = 1
-          sudo env GITHUB_ACTIONS=true "$(command -v python3)" scripts/test-macos-signed-installers.py \
+          runner_ug="$(id -u):$(id -g)"
+          sudo env GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" \
+            bash scripts/crexx-qa.sh scripts/test_macos_signed_installers.crexx \
             --core-pkg "${core_pkgs[0]}" --plugin-pkg "${plugin_pkgs[0]}" \
             --logs "$RUNNER_TEMP/proof/signed-offline"
+          sudo chown -R "$runner_ug" "$RUNNER_TEMP/proof" "$RUNNER_TEMP/crexx-dev-runtime-"* 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -259,9 +257,6 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Resolve retained product identity
         id: source
@@ -272,9 +267,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:SOURCE_RUN -notmatch '^\d+$') { throw 'Invalid source run' }
+          $gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
           $retry = @()
           if ('${{ inputs.repackage_signed_mac && inputs.signed_mac }}' -eq 'true') { $retry = @('--allow-mac-installer-retry') }
-          python scripts/resolve-installer-qa-source.py --run-id $env:SOURCE_RUN @retry
+          & $gitBash scripts/crexx-qa.sh scripts/resolve_installer_qa_source.crexx --run-id $env:SOURCE_RUN @retry
           if ($LASTEXITCODE) { throw 'Unqualified source Build inputs' }
           $run = Get-Content "$env:RUNNER_TEMP/source.json" -Raw | ConvertFrom-Json
           git fetch --no-tags --depth=1 origin $run.head_sha
@@ -289,18 +285,17 @@ jobs:
       - name: Compile only rxfs and native Rexx manager; run focused controls
         if: inputs.signed_windows_release == ''
         shell: pwsh
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
         run: |
           $ErrorActionPreference = 'Stop'
+          $gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
           $zip = @(Get-ChildItem "$env:RUNNER_TEMP/retained/core/*.zip")
           if ($zip.Count -ne 1) { throw 'Expected one core archive' }
           Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath "$env:RUNNER_TEMP/core"
           $core = "$env:RUNNER_TEMP/core/CREXX-windows-x64"
-          python scripts/build-llama-manager.py --core $core --output "$env:RUNNER_TEMP/manager" *> "$env:RUNNER_TEMP/proof/manager-build.log"
+          & $gitBash scripts/crexx-qa.sh scripts/build_llama_manager.crexx --core $core --output "$env:RUNNER_TEMP/manager" *> "$env:RUNNER_TEMP/proof/manager-build.log"
           if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/proof/manager-build.log" -Tail 60; throw 'Native manager build failed' }
           $env:LLAMA_MANAGER = "$env:RUNNER_TEMP/manager"
-          python -m unittest discover -s scripts/tests -p test_llama_manager.py -v *> "$env:RUNNER_TEMP/proof/manager-tests.log"
+          & $gitBash scripts/crexx-qa.sh scripts/tests/test_llama_manager.crexx *> "$env:RUNNER_TEMP/proof/manager-tests.log"
           if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/proof/manager-tests.log" -Tail 100; throw 'Manager controls failed' }
       - uses: actions/download-artifact@v8
         with:
@@ -319,25 +314,25 @@ jobs:
         shell: pwsh
         env:
           INCLUDE_CUDA: ${{ inputs.cuda && '1' || '0' }}
-          PYTHONDONTWRITEBYTECODE: '1'
           GH_TOKEN: ${{ github.token }}
           SIGNED_QA_RELEASE: ${{ inputs.signed_windows_release }}
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
           $nsis = "${env:ProgramFiles(x86)}/NSIS/makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           if (!(Test-Path $nsis)) { throw 'NSIS unavailable' }
           $signedArgs = @()
           if ($env:SIGNED_QA_RELEASE) {
-            python scripts/fetch-signed-windows-qa.py --release-id $env:SIGNED_QA_RELEASE --commit $env:SOURCE_COMMIT --work "$env:RUNNER_TEMP"
+            & $gitBash scripts/crexx-qa.sh scripts/fetch_signed_windows_qa.crexx --release-id $env:SIGNED_QA_RELEASE --commit $env:SOURCE_COMMIT --work "$env:RUNNER_TEMP"
             if ($LASTEXITCODE) { throw 'Signed candidate download/identity check failed' }
             $signedArgs = @('--signed-set', "$env:RUNNER_TEMP/signed/signed-delivery.json")
             $env:WINDOWS_SIGNED_CONTROL = (Get-ChildItem "$env:RUNNER_TEMP/signed/CREXX-*-setup.exe").FullName
-            python -m unittest discover -s scripts/tests -p test_windows_installer_signatures.py -v *> "$env:RUNNER_TEMP/proof/signature-controls.log"
+            & $gitBash scripts/crexx-qa.sh scripts/tests/test_windows_installer_signatures.crexx *> "$env:RUNNER_TEMP/proof/signature-controls.log"
             if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/proof/signature-controls.log" -Tail 100; throw 'Native signature controls failed' }
           }
-          python scripts/test-llama-windows-installer.py --work "$env:RUNNER_TEMP" --makensis $nsis @signedArgs *> "$env:RUNNER_TEMP/proof/native-installer.log"
+          & $gitBash scripts/crexx-qa.sh scripts/test_llama_windows_installer.crexx --work "$env:RUNNER_TEMP" --makensis $nsis @signedArgs *> "$env:RUNNER_TEMP/proof/native-installer.log"
           if ($LASTEXITCODE) { Get-Content "$env:RUNNER_TEMP/proof/native-installer.log" -Tail 100; throw 'Native installer lifecycle failed' }
       - uses: actions/upload-artifact@v7
         if: always()

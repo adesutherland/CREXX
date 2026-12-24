@@ -1,0 +1,105 @@
+/* Shared JSON encoding and GEN-01 compiler interface identity. */
+options levelb
+namespace qa_plan expose seed_compatibility json_quote_ecma
+import rxfnsb
+import rxjson
+import rxfs
+import rxhash
+import qa_common
+
+json_quote_ecma: procedure = .string
+  arg s = .string
+  out = '"'
+  slen = length(s)
+  i = .int
+  ch = ''
+  code = 0
+  do i = 1 to slen
+    ch = substr(s, i, 1)
+    code = c2d(ch)
+    if ch == '"' then out = out || '\"'
+    else if ch == '\' then out = out || '\\'
+    else if code = 8 then out = out || '\b'
+    else if code = 9 then out = out || '\t'
+    else if code = 10 then out = out || '\n'
+    else if code = 12 then out = out || '\f'
+    else if code = 13 then out = out || '\r'
+    else if code < 32 then out = out || '\u00' || lower(right(d2x(code), 2, '0'))
+    else out = out || ch
+  end
+  return out || '"'
+
+is_valid_profile: procedure = .int
+  arg host = .string
+  if host == 'linux-x86_64' | host == 'macos-arm64' | host == 'macos-x86_64' | ,
+     host == 'windows-msvc' | host == 'windows-mingw' then return 1
+  return 0
+
+extract_catalog_inputs: procedure = .int
+  arg repo_root = .string, expose out_names = .string[]
+  call arraydrop out_names
+  cat_file = qa_common..join_path(repo_root, 'cmake/CrexxRxasCatalog.cmake')
+  if rxfs..isfile(cat_file) <> 1 then return -4
+  raw = qa_common..read_text_file(cat_file)
+  marker = '"${CMAKE_SOURCE_DIR}/'
+  mlen = length(marker)
+  cur = 1
+  has_rxops = 0
+  p = 0
+  q = 0
+  rel = ''
+  do forever
+    p = pos(marker, raw, cur)
+    if p = 0 then leave
+    q = pos('"', raw, p + mlen)
+    if q = 0 then leave
+    rel = substr(raw, p + mlen, q - (p + mlen))
+    call arrayappend out_names, rel
+    if rel == 'binutils/include/rxops.h' then has_rxops = 1
+    cur = q + 1
+  end
+  if has_rxops = 0 then return -8
+  return 0
+
+seed_compatibility: procedure = .string
+  arg repo_root = .string, prof = .string, kind = .string
+  if is_valid_profile(prof) <> 1 then return ''
+  if kind \== 'bootstrap-tools' & kind \== 'bootstrap-library' & kind \== 'compiler-g0' then return ''
+  names = .string[]
+  if extract_catalog_inputs(repo_root, names) <> 0 then return ''
+  call arrayappend names, 'cmake/CrexxRxasCatalog.cmake'
+  call arrayappend names, 'binutils/include/rxbin.h'
+  call arrayappend names, 'binutils/include/rxcontract.h'
+  call arrayappend names, 'binutils/include/rxsignature.h'
+  call arrayappend names, 'interpreter/rxvmparse_bindings.h'
+  call arrayappend names, 'interpreter/rxvminvoke.h'
+  call arrayappend names, 'interpreter/rxvmparse_cursor.c'
+  call arrayappend names, 'interpreter/rxvminvoke.c'
+  if kind == 'bootstrap-library' then do
+    call arrayappend names, 'lib/rxfnsb/rxas/_rxvml_address_native.rxas'
+    call arrayappend names, 'lib/rxfnsb/rxas/_elapsed.rxas'
+  end
+  else if kind == 'compiler-g0' then do
+    call arrayappend names, 'rxpa/crexxpa.h'
+    call arrayappend names, 'rxpa/contract.h'
+    call arrayappend names, 'tools/generate-rxas-catalog.c'
+    call arrayappend names, 'tools/rxas-catalog-liveness.h'
+    call arrayappend names, 'research/level-l/compilers/tests/levelb/generation.crexx'
+    call arrayappend names, 'research/level-l/compilers/tests/levelb/generation_sources.crexx'
+  end
+  call qa_common..sort_strings names
+
+  jbuf = '[' || json_quote_ecma('seed-interface-v1') || ',' || json_quote_ecma(prof) || ',' || json_quote_ecma(kind)
+  i = .int
+  fpath = ''
+  txt = ''
+  fhash = ''
+  do i = 1 to names[0]
+    fpath = qa_common..join_path(repo_root, names[i])
+    if rxfs..isfile(fpath) <> 1 then return ''
+    txt = changestr('0d0a'x, qa_common..read_text_file(fpath), '0a'x)
+    fhash = rxhash..sha256hex(txt as .binary)
+    jbuf = jbuf || ',[' || json_quote_ecma(names[i]) || ',' || json_quote_ecma(fhash) || ']'
+  end
+  jbuf = jbuf || ']'
+  return rxhash..sha256hex(jbuf as .binary)
