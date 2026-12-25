@@ -77,6 +77,45 @@ install(FILES "${_bootstrap_library}" DESTINATION bin RENAME library-boot.rxbin 
 crexx_add_build_stage(legacy-rxc REQUIRED_TARGETS rxc)
 install(TARGETS rxc RUNTIME DESTINATION bin COMPONENT legacy-rxc EXCLUDE_FROM_ALL)
 
+# Native runtime and extension inputs for packaging. Select the installed
+# plugin targets from their owners so host-specific additions follow the
+# same platform conditions as an ordinary install. Test modules stay out.
+set(_components platform avl_tree rxbin rxpa rxcpack rxforge rxseq
+    rxvml rxbvml rxvmref rxvmmemory rxpashim rxvmplugin crexxsaa crexxsaa_tool
+    crexx-provider-package precomp precomp_static)
+foreach(_lib IN ITEMS rxlean_lib rxlean_forge_lib)
+    if(TARGET ${_lib})
+        list(APPEND _components ${_lib})
+    endif()
+endforeach()
+get_property(_installed GLOBAL PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS)
+foreach(_target IN LISTS _installed)
+    get_target_property(_dir ${_target} SOURCE_DIR)
+    get_target_property(_type ${_target} TYPE)
+    if(_dir MATCHES "/(lib/plugins|interpreter/rxvmplugin)/" AND
+       _type MATCHES "^(STATIC|MODULE|SHARED)_LIBRARY$")
+        list(APPEND _components ${_target})
+    endif()
+endforeach()
+list(REMOVE_DUPLICATES _components)
+crexx_add_build_stage(native-components REQUIRED_TARGETS ${_components})
+foreach(_target IN LISTS _components)
+    if(NOT _target IN_LIST _core_plugins)
+        install(TARGETS ${_target} DESTINATION bin COMPONENT native-components EXCLUDE_FROM_ALL)
+    endif()
+    get_target_property(_contract ${_target} CREXX_RXPA_CONTRACT)
+    if(_contract)
+        install(FILES "${_contract}" DESTINATION bin/contracts COMPONENT native-components EXCLUDE_FROM_ALL)
+    endif()
+    if(TARGET ${_target}_provider_package)
+        install(FILES "$<TARGET_FILE:${_target}>" "$<TARGET_FILE:${_target}_static>"
+            DESTINATION bin/providers COMPONENT native-components EXCLUDE_FROM_ALL)
+        install(FILES "$<TARGET_FILE:${_target}_static>" DESTINATION bin/providers
+            RENAME "$<TARGET_FILE_PREFIX:${_target}>$<TARGET_FILE_BASE_NAME:${_target}>${CMAKE_STATIC_LIBRARY_SUFFIX}"
+            COMPONENT native-components EXCLUDE_FROM_ALL)
+    endif()
+endforeach()
+
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
         REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen

@@ -17,6 +17,7 @@ a new package.
 | [RXBIN_VERSION](../.github/versions/rxbin.env) | [Build or load Level B/L programs and libraries](../.github/workflows/rxbin.yml) | [Test local builds on manual dispatch only](../.github/workflows/rxbin-platforms.yml) |
 | [LEVEL_C_VERSION](../.github/versions/level-c.env) | [Build or load Classic Rexx](../.github/workflows/level-c.yml) | [Test local C builds on manual dispatch only](../.github/workflows/level-c-platforms.yml) |
 | [LEVEL_G_VERSION](../.github/versions/level-g.env) | [Build or load the incomplete G compiler and G library](../.github/workflows/level-g.yml) | [Test local G builds on manual dispatch only](../.github/workflows/level-g-platforms.yml) |
+| [NATIVE_COMPONENTS_VERSION](../.github/versions/native-components.env) | [Build or load native runtime libraries, tools and plugins](../.github/workflows/native-components.yml) | Same matrix, one native package per platform |
 
 When changing several versions, publish the VM and core native packages
 first, then the bootstrap, then RXBIN. The legacy compiler can build
@@ -38,6 +39,8 @@ cmake --build build --target core-vm
 cmake --install build --component core-vm --prefix host
 cmake --build build --target core-native
 cmake --install build --component core-native --prefix host
+cmake --build build --target native-components
+cmake --install build --component native-components --prefix host/native
 cmake --build build --target bootstrap-tools
 cmake --install build --component bootstrap-tools --prefix host/bootstrap
 cmake --build build --target legacy-rxc
@@ -57,6 +60,18 @@ The bootstrap archive contains `rxc-boot`,
 The legacy compiler is packaged separately as `legacy/bin/rxc`.
 The bootstrap check compiles and assembles the Level B REVERSE test and
 runs it with the platform VM and this library.
+
+The `native-components` target can build in parallel with the bootstrap.
+It supplies the remaining standard native plugins, static libraries, decimal
+providers, Forge, native packaging and embedding tools under `native/bin/`.
+It uses the same platform selections as the product. The package checks
+load each additional RXPA plugin and compare its exported declarations
+with the packaged copy. Run them after extracting core native into `host/`.
+
+```sh
+cmake -S cmake/tests/native-components -B checks -G Ninja -DROOT="$PWD/host"
+ctest --test-dir checks --output-on-failure --no-tests=error
+```
 
 Alternatively, extract all three input archives into `host/` and start
 with the `bl` configure command. The `bl-rxbin` target runs the Rexx
