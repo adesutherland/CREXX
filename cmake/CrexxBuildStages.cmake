@@ -41,6 +41,20 @@ crexx_add_build_stage(stage-c0-native
         DESCRIPTION "C0 native foundations"
         REQUIRED_TARGETS platform avl_tree rxbin rxpa)
 
+# Only standalone native VMs belong here. The *vme variants embed Rexx.
+set(_core_vm_targets rxbvm)
+foreach(_vm IN ITEMS rxtvm rxlean)
+    if(TARGET ${_vm})
+        list(APPEND _core_vm_targets ${_vm})
+    endif()
+endforeach()
+crexx_add_build_stage(core-vm
+        DESCRIPTION "Native VMs and the default rxvm entry point"
+        REQUIRED_TARGETS rxvm ${_core_vm_targets})
+install(TARGETS ${_core_vm_targets} RUNTIME DESTINATION bin COMPONENT core-vm EXCLUDE_FROM_ALL)
+install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin COMPONENT core-vm EXCLUDE_FROM_ALL)
+install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT core-vm EXCLUDE_FROM_ALL)
+
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
         REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen
