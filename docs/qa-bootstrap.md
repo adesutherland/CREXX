@@ -64,6 +64,46 @@ legacy `rxc` for `RXCP_EXIT_MODULE`. The exit implementation and the
 array formatting example use `rxc-b`. Both example programs run on the
 packaged VM. The LLM demos compile without calling external providers.
 
+## Running the package pipeline
+
+[cREXX build](../.github/workflows/build.yml) orders the package jobs.
+The ARM bootstrap and B/L build depend only on the ARM VM and core native
+tools. The native and legacy matrices run alongside the compiler work.
+The other-platform bootstrap and B/L, C and G troubleshooting builds stay
+outside the chain. No timer or ordinary source push starts it.
+
+Use the workflow picker once the workflow exists on the default branch.
+On `develop`, changing the coordinator or the manual
+[distribution version](../.github/versions/distribution.env) also starts
+the chain. Change the upstream versions first and wait for those jobs
+before incrementing dependent versions. Change the distribution version
+last. A version change on an individual workflow can start that stage by
+itself. Platform SDK jobs using the same runner type queue behind each other.
+Package versions select the inputs.
+The checked-out source revision alone cannot establish that all packages
+were freshly built.
+
+* [Functional QA](../.github/workflows/functional-qa.yml) defaults to
+  `packages`. It tests the installed commands, the platform providers and
+  the same precompiled examples on each available VM. The other choices
+  also run the corresponding `qa-<tier>` source target in a fresh Debug
+  tree on each platform. These are explicit, more expensive runs. The
+  retired Node.js drivers are outside the registered suites. Rexx ports
+  need individual registration and verification before they count.
+* [CodeQL](../.github/workflows/codeql.yml) runs on the native targets.
+  [Memory checks](../.github/workflows/sanitizers.yml) have their own
+  explicit dispatch for Linux x64 and Mac ARM.
+* [Packaging](../.github/workflows/packaging.yml) runs after package QA and
+  CodeQL in the coordinator. It stages Core ZIPs for both Macs, Linux x64
+  and MSVC Windows x64, SDK ZIPs for both Macs and Windows, and PKG, DEB
+  and unsigned NSIS installers. MinGW is a test platform. Each job checks
+  the extracted files and runs the installed tools before storing the
+  downloads as a versioned package and a run artifact.
+
+These are unsigned build candidates. Extracting an installer verifies its
+payload only. Signing, notarization, system installation, optional llama.rexx
+packages, book PDFs, release publication and branch promotion remain separate.
+
 For a local build from source, use a fresh directory with no installed
 cREXX tools or downloaded packages required.
 

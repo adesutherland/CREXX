@@ -1,0 +1,64 @@
+name: Functional QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Installed packages or an explicit source QA target
+        type: choice
+        default: packages
+        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity]
+  workflow_call:
+    inputs:
+      tier:
+        type: string
+        default: packages
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - uses: ./.github/actions/load-sdk
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Run the installed tool checks and the same Mac ARM examples on each platform
+        run: |
+          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/sdk" -DCHECK_EXAMPLES=ON
+          ctest --test-dir checks --output-on-failure --no-tests=error
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc' && inputs.tier && inputs.tier != 'packages'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Run the selected source suite on request
+        if: inputs.tier && inputs.tier != 'packages'
+        env:
+          TIER: ${{ inputs.tier }}
+        run: |
+          cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          cmake --build qa --target "qa-$TIER"

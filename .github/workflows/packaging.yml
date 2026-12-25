@@ -1,0 +1,113 @@
+name: Build and verify downloads
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  downloads:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, asset: macos-arm64, os: macos-15, vm: rxbvm, installed: installer/crexx-component.pkg/Payload/usr/local/crexx }
+          - { platform: macos-x86_64, asset: macos-x86_64, os: macos-15-intel, vm: rxbvm, installed: installer/crexx-component.pkg/Payload/usr/local/crexx }
+          - { platform: linux-x64, asset: linux-x64, os: ubuntu-24.04, vm: rxtvm, installed: installer/opt/crexx }
+          - { platform: windows-msvc, asset: windows-x64, os: windows-2025, installed: installer }
+    name: ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    concurrency: downloads-${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-distribution-${{ matrix.platform }}
+      ASSET: ${{ matrix.asset }}
+      VM: ${{ matrix.vm }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - name: Look up the requested downloads
+        id: lookup
+        run: |
+          echo "BASE=CREXX-$DISTRIBUTION_VERSION-$ASSET" >> "$GITHUB_ENV"
+          oras manifest fetch "$PACKAGE:$DISTRIBUTION_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - uses: ./.github/actions/load-sdk
+        if: steps.lookup.outputs.found != 'true'
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Restore the POSIX VM link after checking the default engine
+        if: runner.os != 'Windows' && steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E compare_files "sdk/bin/$VM" sdk/bin/rxvm
+          cmake -E create_symlink "$VM" sdk/bin/rxvm
+      - name: Stage Core and create its ZIP
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E make_directory downloads
+          cmake -S cmake/distribution -B stage -G Ninja -DROOT="$PWD/sdk" -DWITH_SDK=OFF
+          cmake --install stage --prefix core
+          cmake -E chdir core cmake -E tar cf "../downloads/$BASE.zip" --format=zip CREXX
+      - name: Stage the SDK ZIP
+        if: runner.os != 'Linux' && steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -S cmake/distribution -B stage -DWITH_SDK=ON
+          cmake --install stage --prefix devkit
+          cmake -E chdir devkit cmake -E tar cf "../downloads/CREXX-sdk-$DISTRIBUTION_VERSION-$ASSET.zip" --format=zip CREXX
+      - name: Build the unsigned Mac installer
+        if: runner.os == 'macOS' && steps.lookup.outputs.found != 'true'
+        run: bash scripts/package-macos-pkg.sh --payload-dir core/CREXX --package-version "$DISTRIBUTION_VERSION" --output "$PWD/downloads/$BASE.pkg"
+      - name: Build the Debian package
+        if: runner.os == 'Linux' && steps.lookup.outputs.found != 'true'
+        run: bash scripts/package-linux-deb.sh --payload-dir core/CREXX --output "$PWD/downloads/$BASE.deb"
+      - name: Build the unsigned Windows installer
+        if: runner.os == 'Windows' && steps.lookup.outputs.found != 'true'
+        run: |
+          choco install nsis -y --no-progress
+          PATH="/c/Program Files (x86)/NSIS:$PATH" bash scripts/package-windows-nsis.sh --zip "$PWD/downloads/$BASE.zip" --output "$PWD/downloads/$BASE-unsigned-setup.exe" --unsigned --no-upload
+      - name: Reuse the published downloads
+        if: steps.lookup.outputs.found == 'true'
+        run: oras pull "$PACKAGE:$DISTRIBUTION_VERSION"
+      - name: Test the extracted Core ZIP in a path with spaces
+        run: |
+          cmake -E make_directory "unzipped core"
+          cmake -E chdir "unzipped core" cmake -E tar xf "../downloads/$BASE.zip"
+          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/unzipped core/CREXX" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          ctest --test-dir checks --output-on-failure --no-tests=error
+      - name: Test the extracted SDK
+        if: runner.os != 'Linux'
+        run: |
+          cmake -E make_directory relocated
+          cmake -E chdir relocated cmake -E tar xf "../downloads/CREXX-sdk-$DISTRIBUTION_VERSION-$ASSET.zip"
+          cmake -S cmake/tests/platform-tools -B sdk-checks -G Ninja -DROOT="$PWD/relocated/CREXX" -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          ctest --test-dir sdk-checks --output-on-failure --no-tests=error
+      - name: Expand the Mac installer
+        if: runner.os == 'macOS'
+        run: pkgutil --expand-full "downloads/$BASE.pkg" installer
+      - name: Expand the Debian package
+        if: runner.os == 'Linux'
+        run: dpkg-deb -x "downloads/$BASE.deb" installer
+      - name: Expand the Windows installer
+        if: runner.os == 'Windows'
+        run: 7z x "downloads/$BASE-unsigned-setup.exe" -oinstaller -y
+      - name: Verify the installer contents without installing on the host
+        run: |
+          cmake -S cmake/tests/platform-tools -B installer-checks -G Ninja -DROOT="$PWD/${{ matrix.installed }}" -DCORE_ONLY=ON -DCHECK_EXAMPLES=ON -DEXPECTED_VM="$VM"
+          ctest --test-dir installer-checks --output-on-failure --no-tests=error
+      - name: Store verified downloads in GitHub Packages
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          oras push "$PACKAGE:$DISTRIBUTION_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" downloads
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CREXX-${{ env.DISTRIBUTION_VERSION }}-${{ matrix.asset }}
+          path: downloads/*
+          if-no-files-found: error
+          compression-level: 0

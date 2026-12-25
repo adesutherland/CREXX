@@ -1,0 +1,69 @@
+name: cREXX build
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/build.yml
+      - .github/versions/distribution.env
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: QA selection
+        type: choice
+        default: packages
+        options: [packages, essential, smoke, nightly, comprehensive, qualification, stress, measurement, optimizer-parity]
+      downloads:
+        description: Stage verified unsigned downloads
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  arm:
+    uses: ./.github/workflows/core-vm.yml
+  platforms:
+    uses: ./.github/workflows/core-vm-platforms.yml
+  legacy:
+    uses: ./.github/workflows/legacy-rxc.yml
+  bootstrap:
+    needs: arm
+    uses: ./.github/workflows/bootstrap.yml
+  rxbin:
+    needs: bootstrap
+    uses: ./.github/workflows/rxbin.yml
+  level-c:
+    needs: [rxbin, legacy]
+    uses: ./.github/workflows/level-c.yml
+  level-g:
+    needs: [rxbin, legacy]
+    uses: ./.github/workflows/level-g.yml
+  native:
+    needs: [arm, platforms]
+    uses: ./.github/workflows/native-components.yml
+  portable:
+    needs: [level-c, level-g, native]
+    uses: ./.github/workflows/portable-tools.yml
+  sdk:
+    needs: portable
+    uses: ./.github/workflows/platform-tools.yml
+  examples:
+    needs: portable
+    uses: ./.github/workflows/examples.yml
+  qa:
+    needs: [sdk, examples]
+    uses: ./.github/workflows/functional-qa.yml
+    with:
+      tier: ${{ inputs.tier || 'packages' }}
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+  downloads:
+    if: github.event_name == 'push' || inputs.downloads
+    needs: [qa, codeql]
+    uses: ./.github/workflows/packaging.yml

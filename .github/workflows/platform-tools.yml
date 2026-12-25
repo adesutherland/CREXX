@@ -5,7 +5,6 @@ on:
     branches: [develop]
     paths:
       - .github/versions/platform-tools.env
-      - .github/workflows/platform-tools.yml
   workflow_dispatch:
   workflow_call:
 
@@ -30,7 +29,9 @@ jobs:
             cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    concurrency: platform-tools-${{ matrix.platform }}
+    concurrency:
+      group: platform-tools-${{ matrix.platform }}
+      queue: max
     defaults:
       run:
         shell: bash
