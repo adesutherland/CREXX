@@ -70,7 +70,11 @@ crexx_add_build_stage(bootstrap-tools
         REQUIRED_TARGETS rxc-boot rxas-boot library-unlinked)
 get_target_property(_bootstrap_library library-unlinked CREXX_SEED_INPUTS)
 install(TARGETS rxc-boot rxas-boot RUNTIME DESTINATION bin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
-install(FILES "${_bootstrap_library}" DESTINATION bin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
+install(FILES "${_bootstrap_library}" DESTINATION bin RENAME library-boot.rxbin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
+
+# Keep the transitional native compiler independently removable.
+crexx_add_build_stage(legacy-rxc REQUIRED_TARGETS rxc)
+install(TARGETS rxc RUNTIME DESTINATION bin COMPONENT legacy-rxc EXCLUDE_FROM_ALL)
 
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
@@ -123,13 +127,13 @@ if(CREXX_RXBIN_HOST)
     # images belong in this package, including on a native build machine.
     crexx_add_build_stage(bl-rxbin
             DESCRIPTION "Level B and L programs and libraries for the packaged VM"
-            REQUIRED_TARGETS library stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta)
+            REQUIRED_TARGETS library compiler_exit_bin classlib stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta)
     foreach(_tool IN ITEMS rxc-b rxlang rxas rxlink)
         add_dependencies(bl-rxbin ${_rxbin_target_${_tool}})
         install(FILES "${_rxbin_${_tool}}" DESTINATION tools RENAME "${_tool}.rxbin"
                 COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
     endforeach()
-    foreach(_lib IN ITEMS library llbcompiler rxlanglib rxfnsl rxfnsl-analysis rxfnsl-rxas
+    foreach(_lib IN ITEMS library rxcexits classlib llbcompiler rxlanglib rxfnsl rxfnsl-analysis rxfnsl-rxas
                           rxfnsl-rxas-assemble rxfnsl-execute)
         install(FILES "${CMAKE_BINARY_DIR}/bin/${_lib}.rxbin" DESTINATION lib COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
     endforeach()

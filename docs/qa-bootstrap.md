@@ -13,6 +13,7 @@ a new package.
 | [CORE_VM_VERSION](../.github/versions/core-vm.env) | [Build or load native VMs](../.github/workflows/core-vm.yml) | [Build or load a package per platform](../.github/workflows/core-vm-platforms.yml) |
 | [CORE_NATIVE_VERSION](../.github/versions/core-native.env) | [Build or load core native tools](../.github/workflows/core-vm.yml) | [Build or load a separate package per platform](../.github/workflows/core-vm-platforms.yml) |
 | [BOOTSTRAP_VERSION](../.github/versions/bootstrap.env) | [Build or load the bootstrap](../.github/workflows/bootstrap.yml) | [Test local bootstraps without publishing](../.github/workflows/bootstrap-platforms.yml) |
+| [LEGACY_RXC_VERSION](../.github/versions/legacy-rxc.env) | [Build or load the legacy compiler](../.github/workflows/legacy-rxc.yml) | Same matrix, one native package per platform |
 | [RXBIN_VERSION](../.github/versions/rxbin.env) | [Build or load Level B/L programs and libraries](../.github/workflows/rxbin.yml) | [Test local builds on manual dispatch only](../.github/workflows/rxbin-platforms.yml) |
 
 When changing several versions, publish the VM and core native packages
@@ -33,6 +34,8 @@ cmake --build build --target core-native
 cmake --install build --component core-native --prefix host
 cmake --build build --target bootstrap-tools
 cmake --install build --component bootstrap-tools --prefix host/bootstrap
+cmake --build build --target legacy-rxc
+cmake --install build --component legacy-rxc --prefix legacy
 cmake -S . -B bl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_RXBIN_HOST=host
 cmake --build bl --target bl-rxbin
 cmake --install bl --component bl-rxbin --prefix rxbin
@@ -42,7 +45,8 @@ The VM archive contains the native executables and their diagnostic
 messages under `bin/`. The separate core native archive adds `rxfs.rxplugin`,
 `rxpa-contract`, `crexx-import-image` and `llrxascataloggen` there.
 The bootstrap archive contains `rxc-boot`,
-`rxas-boot` and the unlinked Level B `library.rxbin` under `bootstrap/bin/`.
+`rxas-boot` and the unlinked Level B `library-boot.rxbin` under `bootstrap/bin/`.
+The legacy compiler is packaged separately as `legacy/bin/rxc`.
 The bootstrap check compiles and assembles the Level B REVERSE test and
 runs it with the platform VM and this library.
 

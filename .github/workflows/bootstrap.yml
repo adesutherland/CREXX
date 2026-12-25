@@ -58,7 +58,7 @@ jobs:
         run: |
           ./bootstrap/bin/rxc-boot -x --no-exe-import -i bootstrap/bin -o check lib/rxfnsb/tests_functional/ts_reverse.crexx
           ./bootstrap/bin/rxas-boot -o check check
-          ./bin/rxvm --no-autoload check.rxbin bootstrap/bin/library.rxbin
+          ./bin/rxvm --no-autoload check.rxbin bootstrap/bin/library-boot.rxbin
       - name: Publish the tested bootstrap
         if: steps.lookup.outputs.found != 'true'
         run: |

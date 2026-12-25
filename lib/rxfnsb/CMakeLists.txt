@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 if(CREXX_RXBIN_HOST AND CREXX_BOOTSTRAP_PRODUCERS)
     # Use the downloaded module stream for the first linker and seed imports.
     # The product library below is still rebuilt by the Rexx compiler.
-    set(_unlinked "${CREXX_RXBIN_HOST}/bootstrap/bin/library.rxbin")
+    set(_unlinked "${CREXX_RXBIN_HOST}/bootstrap/bin/library-boot.rxbin")
     add_custom_target(library-unlinked DEPENDS "${_unlinked}")
     set_property(TARGET library-unlinked PROPERTY CREXX_SEED_INPUTS "${_unlinked}")
     crexx_add_tool_command(OUTPUT "${_stage_bin}/library.rxbin"
