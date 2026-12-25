@@ -1,6 +1,9 @@
 name: Build and verify downloads
 
 on:
+  push:
+    branches: [develop]
+    paths: [.github/workflows/packaging.yml]
   workflow_dispatch:
   workflow_call:
 
@@ -70,7 +73,7 @@ jobs:
       - name: Build the unsigned Windows installer
         if: runner.os == 'Windows' && steps.lookup.outputs.found != 'true'
         run: |
-          choco install nsis -y --no-progress
+          choco install nsis unzip -y --no-progress
           PATH="/c/Program Files (x86)/NSIS:$PATH" bash scripts/package-windows-nsis.sh --zip "$PWD/downloads/$BASE.zip" --output "$PWD/downloads/$BASE-unsigned-setup.exe" --unsigned --no-upload
       - name: Reuse the published downloads
         if: steps.lookup.outputs.found == 'true'
