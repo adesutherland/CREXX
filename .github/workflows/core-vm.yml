@@ -7,6 +7,7 @@ on:
     branches: [develop]
     paths:
       - .github/versions/core-vm.env
+      - .github/versions/core-native.env
       - .github/workflows/core-vm.yml
   workflow_dispatch:
   workflow_call:
@@ -31,13 +32,14 @@ jobs:
         shell: bash
     env:
       PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-${{ inputs.platform || 'macos-arm64' }}
+      NATIVE: ghcr.io/${{ github.repository_owner }}/crexx-core-native-${{ inputs.platform || 'macos-arm64' }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: oras-project/setup-oras@v2
-      - name: Read the manual VM version
-        run: cat .github/versions/core-vm.env >> "$GITHUB_ENV"
+      - name: Read the manual VM and native versions
+        run: cat .github/versions/core-vm.env .github/versions/core-native.env >> "$GITHUB_ENV"
       - name: Sign in to GitHub Packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,15 +51,22 @@ jobs:
         run: |
           oras manifest fetch "$PACKAGE:$CORE_VM_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
             grep -F ': not found' lookup.log
+      - name: Look up the requested native version
+        id: native
+        run: |
+          oras manifest fetch "$NATIVE:$CORE_NATIVE_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
       - uses: ilammy/msvc-dev-cmd@v1
-        if: steps.lookup.outputs.found != 'true' && inputs.platform == 'windows-msvc'
+        if: inputs.platform == 'windows-msvc' && (steps.lookup.outputs.found != 'true' || steps.native.outputs.found != 'true')
         with:
           arch: x64
           toolset: '14.44'
+      - name: Configure the requested native targets
+        if: steps.lookup.outputs.found != 'true' || steps.native.outputs.found != 'true'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
       - name: Build the native VMs
         if: steps.lookup.outputs.found != 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
           cmake --build build --target core-vm
           cmake --install build --component core-vm --prefix package
       - name: Publish the platform package
@@ -66,6 +75,22 @@ jobs:
         run: |
           cmake -E tar czf core-vm.tar.gz bin
           oras push "$PACKAGE:$CORE_VM_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-vm.tar.gz:application/gzip
+      - name: Build the core plugin and native tools
+        if: steps.native.outputs.found != 'true'
+        run: |
+          cmake --build build --target core-native
+          cmake --install build --component core-native --prefix native
+      - name: Publish the native package
+        if: steps.native.outputs.found != 'true'
+        working-directory: native
+        run: |
+          cmake -E tar czf core-native.tar.gz bin
+          oras push "$NATIVE:$CORE_NATIVE_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-native.tar.gz:application/gzip
+      - name: Load the packaged filesystem plugin and export its declarations
+        run: |
+          oras pull "$NATIVE:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+          ./bin/rxpa-contract --rxbin --provider rxfs ./bin/rxfs.rxplugin -o rxfs.rxbin
 
       - name: Download and start the packaged VMs
         run: |

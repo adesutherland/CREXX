@@ -55,6 +55,16 @@ install(TARGETS ${_core_vm_targets} RUNTIME DESTINATION bin COMPONENT core-vm EX
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin COMPONENT core-vm EXCLUDE_FROM_ALL)
 install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT core-vm EXCLUDE_FROM_ALL)
 
+# The Rexx linker uses rxfs. These native tools prepare its compiler imports
+# and the Level L opcode catalogue before the self-hosted tools are available.
+set(_core_native_tools rxpa-contract crexx-import-image llrxascataloggen)
+crexx_add_build_stage(core-native
+        DESCRIPTION "Native inputs for the Rexx toolchain"
+        REQUIRED_TARGETS fs ${_core_native_tools})
+install(TARGETS fs ${_core_native_tools}
+        RUNTIME DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL
+        LIBRARY DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL)
+
 # The first Level B library is the module stream consumed before rxlink exists.
 crexx_add_build_stage(bootstrap-tools
         DESCRIPTION "Bootstrap compiler, assembler and Level B library"
