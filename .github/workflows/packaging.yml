@@ -3,7 +3,7 @@ name: Build and verify downloads
 on:
   push:
     branches: [develop]
-    paths: [.github/workflows/packaging.yml]
+    paths: [.github/workflows/packaging.yml, packaging/windows/crexx.nsi]
   workflow_dispatch:
   workflow_call:
 

@@ -14,6 +14,17 @@
   !define CREXX_FILE_VERSION "0.0.0.0"
 !endif
 
+; Git Bash passes drive paths with forward slashes. The Windows File
+; directive splits its source directory on backslashes. Keep POSIX paths
+; intact for the cross-platform installer packager.
+!ifdef NSIS_WIN32_MAKENSIS
+  !searchreplace CREXX_PAYLOAD_DIR "${CREXX_PAYLOAD_DIR}" "/" "\"
+  !searchreplace CREXX_OUTFILE "${CREXX_OUTFILE}" "/" "\"
+  !ifdef CREXX_WIZARD_BITMAP
+    !searchreplace CREXX_WIZARD_BITMAP "${CREXX_WIZARD_BITMAP}" "/" "\"
+  !endif
+!endif
+
 Unicode true
 SetCompressor /SOLID lzma
 ManifestDPIAware true
