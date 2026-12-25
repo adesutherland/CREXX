@@ -66,12 +66,14 @@ install(TARGETS ${_core_plugins} ${CREXX_CORE_NATIVE_TOOLS}
         LIBRARY DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL)
 
 # The first Level B library is the module stream consumed before rxlink exists.
+if(NOT CREXX_DISTRIBUTION_ROOT)
 crexx_add_build_stage(bootstrap-tools
         DESCRIPTION "Bootstrap compiler, assembler and Level B library"
         REQUIRED_TARGETS rxc-boot rxas-boot library-unlinked)
 get_target_property(_bootstrap_library library-unlinked CREXX_SEED_INPUTS)
 install(TARGETS rxc-boot rxas-boot RUNTIME DESTINATION bin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
 install(FILES "${_bootstrap_library}" DESTINATION bin RENAME library-boot.rxbin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
+endif()
 
 # Keep the transitional native compiler independently removable.
 crexx_add_build_stage(legacy-rxc REQUIRED_TARGETS rxc)
@@ -116,6 +118,9 @@ foreach(_target IN LISTS _components)
     endif()
 endforeach()
 
+if(CREXX_DISTRIBUTION_ROOT)
+    crexx_add_build_stage(stage-1-toolchain REQUIRED_TARGETS rxc-b rxas rxlink rxdas crexx-contract rxlang)
+else()
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
         REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen
@@ -124,6 +129,7 @@ crexx_add_build_stage(stage-0-boot
 crexx_add_build_stage(stage-1-toolchain
         DESCRIPTION "Rexx tools built from Stage 0"
         REQUIRED_TARGETS stage-0-boot rxlink rxas rxlang rxdas crexx-contract rxc-b rxc)
+endif()
 
 crexx_add_build_stage(stage-c1-toolchain
         DESCRIPTION "C1 core toolchain"
@@ -220,6 +226,20 @@ crexx_add_build_stage(stage-product
             rxstdlib_forge
             rxstdlib_forge_wasm)
 
-crexx_add_build_stage(stage-optional
-        DESCRIPTION "Optional examples and demonstrations"
-        REQUIRED_TARGETS crexx-examples crexx-demos)
+if(CREXX_DISTRIBUTION_ROOT)
+    crexx_add_build_stage(platform-tools REQUIRED_TARGETS stage-product veclib)
+    install(FILES "${CMAKE_BINARY_DIR}/lib/veclib/veclib.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rexxscript1.rxbin" DESTINATION bin)
+    if(NOT CREXX_USE_PORTABLE_TOOLS)
+        crexx_add_build_stage(portable-tools REQUIRED_TARGETS
+            crexx rxpp rxdb rxbuild rxbuild_legacy rexxscript_cli rexxscript1_cli
+            classlib_native veclib rxdas crexx-contract llperf
+            ui ui_tui ui_catalog ui_contract ui_scene ui_web ui_dialogs
+            ui_terminal_view ui_local_resources ui_ansi)
+    endif()
+endif()
+if(TARGET crexx-examples)
+    crexx_add_build_stage(stage-optional
+            DESCRIPTION "Optional examples and demonstrations"
+            REQUIRED_TARGETS crexx-examples crexx-demos)
+endif()

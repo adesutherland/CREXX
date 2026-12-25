@@ -4,6 +4,14 @@ include("${CMAKE_CURRENT_LIST_DIR}/CrexxBootstrapManifest.cmake")
 
 set(CREXX_BOOTSTRAP_DIR "" CACHE PATH "Relocated prefix of a cREXX bootstrap component")
 set(CREXX_RXBIN_HOST "" CACHE PATH "Extracted core VM, native and bootstrap packages for the B/L RXBIN build")
+set(CREXX_DISTRIBUTION_ROOT "" CACHE PATH "Extracted B/L, C and G packages for the remaining product targets")
+if(CREXX_DISTRIBUTION_ROOT)
+    if(CREXX_RXBIN_HOST OR CREXX_LEVEL_PACKAGE OR CREXX_BOOTSTRAP_DIR OR CREXX_PORTABLE_BUNDLE OR BUILD_TESTING)
+        message(FATAL_ERROR "Use a fresh distribution build with BUILD_TESTING=OFF")
+    endif()
+    cmake_path(ABSOLUTE_PATH CREXX_DISTRIBUTION_ROOT NORMALIZE)
+    include("${CMAKE_CURRENT_LIST_DIR}/CrexxDistributionImages.cmake")
+endif()
 set(CREXX_CORE_NATIVE_TOOLS rxpa-contract crexx-import-image llrxascataloggen)
 
 # These are host producers, separate from the product's own targets even in
@@ -14,6 +22,11 @@ set(CREXX_BOOTSTRAP_TOOLS
     crexx-import-image rxpa-contract crexx-provider-package crexx-contract)
 if(CREXX_THREADED_VM_SUPPORTED)
     list(APPEND CREXX_BOOTSTRAP_TOOLS rxtvm)
+endif()
+if(CREXX_DISTRIBUTION_ROOT)
+    # These native generators belong to the seed build.
+    list(REMOVE_ITEM CREXX_CORE_NATIVE_TOOLS llrxascataloggen)
+    list(REMOVE_ITEM CREXX_BOOTSTRAP_TOOLS llrxascataloggen rxc-boot rxas-boot)
 endif()
 
 if(CREXX_RXBIN_HOST)
@@ -167,6 +180,9 @@ if(CREXX_BOOTSTRAP_DIR)
 endif()
 
 function(crexx_install_bootstrap)
+    if(CREXX_DISTRIBUTION_ROOT)
+        return()
+    endif()
     if(BUILD_TESTING AND TARGET sustained_vm_values_bin AND TARGET rxtvm)
         add_custom_target(qa-rxvm-inputs)
         add_dependencies(qa-rxvm-inputs library

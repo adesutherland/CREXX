@@ -52,7 +52,7 @@ function(crexx_resolve_producer result tool)
     # The installed seed has the same explicit compiler as a local seed.
     if(CREXX_BOOTSTRAP_PRODUCERS AND tool MATCHES "^rxc(-b)?$")
         set(tool rxc-boot)
-    elseif(CREXX_RXBIN_HOST AND tool STREQUAL "rxc")
+    elseif((CREXX_RXBIN_HOST OR CREXX_DISTRIBUTION_B) AND tool STREQUAL "rxc")
         set(tool rxc-b)
     endif()
     # Component producers load plugins from their own instrumented build.
@@ -111,6 +111,18 @@ function(crexx_ensure_qa_bootstrap_launcher out_var)
 endfunction()
 
 function(crexx_add_tool_command)
+    if(CREXX_DISTRIBUTION_ROOT AND CREXX_USE_PORTABLE_TOOLS)
+        # A packaged image has already been copied into its owner's output
+        # directory. Omit that producer so Ninja cannot rebuild it locally.
+        cmake_parse_arguments(PARSE_ARGV 0 pkg "VERBATIM;COMMAND_EXPAND_LISTS;USES_TERMINAL"
+            "WORKING_DIRECTORY;COMMENT;JOB_POOL;DEPFILE" "OUTPUT;BYPRODUCTS;DEPENDS;COMMAND")
+        list(GET pkg_OUTPUT 0 first)
+        get_filename_component(first "${first}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        file(RELATIVE_PATH relative "${CMAKE_BINARY_DIR}" "${first}")
+        if(relative IN_LIST CREXX_DISTRIBUTION_IMAGES)
+            return()
+        endif()
+    endif()
     set(_args)
     set(_deps FALSE)
     set(_command FALSE)

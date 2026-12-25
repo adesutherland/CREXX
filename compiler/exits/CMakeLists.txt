@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
+
 # Keep the canonical exit bundle in /bin on the normal optimised path.
 # Opt/no-opt comparisons for exit consumers are emitted as suffixed test-only
 # artifacts in each exit subdirectory.
@@ -94,6 +96,14 @@ crexx_add_tool_command(
     VERBATIM
 )
 add_custom_target(token_bin DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/token.rxbin)
+
+# The standalone pprint example still needs the individual token module.
+if(CREXX_DISTRIBUTION_ROOT)
+    configure_file("${CREXX_DISTRIBUTION_ROOT}/rxbin/lib/rxcexits.rxbin"
+        "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" COPYONLY)
+    add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+    return()
+endif()
 
 crexx_add_import_root(compiler_exit_imports
     DIRECTORY "${CREXX_EXIT_IMPORT_ROOT}"

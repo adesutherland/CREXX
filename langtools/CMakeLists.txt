@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
+if(CREXX_DISTRIBUTION_ROOT)
+  include("${CMAKE_SOURCE_DIR}/cmake/CrexxDistributionTools.cmake")
+  return()
+endif()
 set(CREXX_LEVEL_L_LEXER_WORKERS "0" CACHE STRING
   "Level L lexer shards: 0 serial, or 1/2/4/8 real local task workers")
 set_property(CACHE CREXX_LEVEL_L_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)

@@ -1,0 +1,63 @@
+name: Portable tools and libraries (Mac ARM)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/versions/portable-tools.env
+      - .github/workflows/portable-tools.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  portable-tools:
+    runs-on: macos-15
+    concurrency: portable-tools-macos-arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: macos-arm64
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-portable-tools
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - name: Look up the requested version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$PORTABLE_TOOLS_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - uses: ./.github/actions/tool-inputs
+        if: steps.lookup.outputs.found != 'true'
+      - name: Build the remaining portable tools and libraries
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_DISTRIBUTION_ROOT=.
+          cmake --build build --target portable-tools
+          cmake --install build --component portable-tools --prefix portable
+      - name: Reuse the portable package with the Mac ARM VM
+        if: steps.lookup.outputs.found == 'true'
+        run: |
+          oras pull "$PACKAGE:$PORTABLE_TOOLS_VERSION"
+          cmake -E tar xzf portable-tools.tar.gz
+          oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+      - name: Execute RexxScript and disassemble the vector library
+        run: |
+          echo 'say 6 * 7' > check.rxs
+          ./bin/rxbvm --no-autoload portable/rexxscript/RexxScriptRunner_linked.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin -a check.rxs | grep -Fx 42
+          ./bin/rxbvm --no-autoload portable/langtools/rxdas/llrxdas-linked.rxbin bin/rxfs.rxplugin -a portable/lib/veclib/veclib.rxbin > veclib.rxas
+          grep -Fx '* MODULE - veclib' veclib.rxas
+      - name: Publish the tested images
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E tar czf portable-tools.tar.gz portable
+          oras push "$PACKAGE:$PORTABLE_TOOLS_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" portable-tools.tar.gz:application/gzip

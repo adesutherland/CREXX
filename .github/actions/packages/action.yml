@@ -1,0 +1,13 @@
+name: Read cREXX package versions
+description: Use the manually selected versions for this checkout
+runs:
+  using: composite
+  steps:
+    - uses: oras-project/setup-oras@v2
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        cat .github/versions/*.env >> "$GITHUB_ENV"
+        echo "REGISTRY=ghcr.io/$GITHUB_REPOSITORY_OWNER" >> "$GITHUB_ENV"
+        echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

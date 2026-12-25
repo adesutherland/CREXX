@@ -40,6 +40,7 @@ crexx_add_import_root(rxbuild_reader_imports
                 "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
                 "${_crexx_rxbuild_grammar_rxbin}"
         DEPENDS library classlib compiler_exit_bin rxfnsl fs)
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
 crexx_add_tool_command(
         OUTPUT ${_crexx_rxbuild_reader_rxbin}
         BYPRODUCTS ${_crexx_rxbuild_reader_rxas}
@@ -101,7 +102,9 @@ configure_linker_for_static_lib(rxbuild_legacy _hash)
 target_link_libraries(rxbuild_legacy rxvml rxpashim)
 add_dependencies(rxbuild_legacy fs fs_static _platform _platform_static _hash _hash_static)
 add_custom_target(rxbuild_example DEPENDS ${_crexx_rxbuild_demo_rxbin})
-add_dependencies(rxbuild_legacy rxbuild_example)
+if(NOT CREXX_DISTRIBUTION_ROOT OR CREXX_BUILD_EXAMPLES)
+    add_dependencies(rxbuild_legacy rxbuild_example)
+endif()
 
 
 # Published products owned by this component.
@@ -193,6 +196,8 @@ crexx_add_tool_command(
                 "${_crexx_rxgraph_source}"
         VERBATIM)
 
+# Only the worker uses Level G syntax.
+unset(CREXX_DISTRIBUTION_B)
 crexx_add_tool_command(
         OUTPUT ${_crexx_rxgraph_worker_rxbin}
         BYPRODUCTS ${_crexx_rxgraph_worker_rxas}

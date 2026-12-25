@@ -18,6 +18,7 @@ a new package.
 | [LEVEL_C_VERSION](../.github/versions/level-c.env) | [Build or load Classic Rexx](../.github/workflows/level-c.yml) | [Test local C builds on manual dispatch only](../.github/workflows/level-c-platforms.yml) |
 | [LEVEL_G_VERSION](../.github/versions/level-g.env) | [Build or load the incomplete G compiler and G library](../.github/workflows/level-g.yml) | [Test local G builds on manual dispatch only](../.github/workflows/level-g-platforms.yml) |
 | [NATIVE_COMPONENTS_VERSION](../.github/versions/native-components.env) | [Build or load native runtime libraries, tools and plugins](../.github/workflows/native-components.yml) | Same matrix, one native package per platform |
+| [PORTABLE_TOOLS_VERSION](../.github/versions/portable-tools.env) | [Build or load the remaining portable libraries and tools](../.github/workflows/portable-tools.yml) | Use the Mac ARM images |
 
 When changing several versions, publish the VM and core native packages
 first, then the bootstrap, then RXBIN. The legacy compiler can build
@@ -29,6 +30,23 @@ changes. The B/L troubleshooting matrix builds a local bootstrap on each
 platform. The C and G troubleshooting matrices use the shared B/L package
 and the platform's native inputs. All three matrices have read-only package
 access.
+
+The portable tools job needs the Mac ARM VM, native tools, native components,
+legacy compiler and the three shared B/L, C and G packages. Extract them in
+one directory and pass its absolute path as `CREXX_DISTRIBUTION_ROOT` to a
+fresh Release configuration with testing, JIT and parser mode off.
+Build the `portable-tools` target and install the component of the same name
+under `portable/`. It contains the UI modules, vector and native class
+libraries, RexxScript, driver, build readers, debugger, preprocessor,
+disassembler, contract and profiling images. The legacy compiler is still
+needed for Level G sources such as the UI and the graph worker.
+
+With `CREXX_USE_PORTABLE_TOOLS=ON`, the platform build requires all the
+images listed in [the CMake inventory](../cmake/CrexxDistributionImages.cmake).
+It builds native launchers, runtime libraries and platform-specific plugin
+adapters. A missing image fails configuration. Examples have a separate
+selection, `CREXX_BUILD_EXAMPLES=ON`. Change the downstream manual versions
+as well when new inputs should replace an existing package.
 
 For a local build from source, use a fresh directory with no installed
 cREXX tools or downloaded packages required.

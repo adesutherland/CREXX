@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
+set(CREXX_DISTRIBUTION_B "${CREXX_DISTRIBUTION_ROOT}")
 
 set(VECS
 		veclib
