@@ -16,30 +16,30 @@ permissions:
 
 jobs:
   retire-old-packages:
-    if: github.repository == 'adesutherland/CREXX' && github.event.before == '162e0f8a3359d678dc2b519eeb949dd1f26ade46' && github.run_attempt == 1
+    if: github.repository == 'adesutherland/CREXX' && github.event.before == 'fd15b5e205f436c8364be5adc77c79a53a74dd54' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
+      LEGACY: https://api.github.com/users/adesutherland/packages/container/crexx%2Fqa-{dependencies,foundation,boot-runtime,bootstrap-tools,bootstrap-library,public-rxc,vm,bootstrap,toolchain-g0,libraries,native,forge,product,fixtures,compiler-g0,toolchain-g1,toolchain-g2}
     steps:
-      - name: Inventory cREXX packages
+      - name: Check each name published by the old cREXX workflow
         run: |
-          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.name,.version_count,.visibility] | @tsv'
-      - name: Retire only the former cREXX QA packages
+          gh api users/adesutherland/packages/container/crexx-core-vm-macos-arm64 --jq '[.repository.full_name,.name,.version_count] | @tsv'
+          curl --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "$LEGACY" -o 'old-#1.json' -w '%{http_code} %{url_effective}\n'
+          jq -r '[.repository.full_name,.name,.version_count,.status] | @tsv' old-*.json
+          jq -se 'length == 17 and all(.[]; .status == "404" or (.repository.full_name == "adesutherland/CREXX" and (.name | startswith("crexx/qa-"))))' old-*.json
+      - name: Retire the old packages linked to cREXX
         run: |
-          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX" and (.name | startswith("crexx/qa-"))) | .name | @uri' > old-packages
+          jq -r 'select(.repository.full_name == "adesutherland/CREXX" and (.name | startswith("crexx/qa-"))) | .name | @uri' old-*.json > old-packages
           xargs --no-run-if-empty --verbose -I NAME gh api --method DELETE 'users/adesutherland/packages/container/NAME' < old-packages
-      - name: List remaining packages linked to this repository
+      - name: Verify all former cREXX QA package names are absent
         if: always()
         run: |
-          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
-          gh api --paginate 'users/adesutherland/packages?package_type=npm&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
-          gh api --paginate 'users/adesutherland/packages?package_type=maven&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
-          gh api --paginate 'users/adesutherland/packages?package_type=rubygems&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
-          gh api --paginate 'users/adesutherland/packages?package_type=nuget&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
-          gh api --paginate 'users/adesutherland/packages?package_type=docker&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          curl --silent --show-error -H "Authorization: Bearer $GH_TOKEN" "$LEGACY" -o 'check-#1.json' -w '%{http_code} %{url_effective}\n'
+          jq -se 'length == 17 and all(.[]; .status == "404")' check-*.json
 
   core-vm:
-    if: github.event.before != '162e0f8a3359d678dc2b519eeb949dd1f26ade46'
+    if: github.event.before != 'fd15b5e205f436c8364be5adc77c79a53a74dd54'
     strategy:
       fail-fast: false
       matrix:
