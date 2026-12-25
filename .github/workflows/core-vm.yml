@@ -15,7 +15,31 @@ permissions:
   packages: write
 
 jobs:
+  retire-old-packages:
+    if: github.repository == 'adesutherland/CREXX' && github.event.before == '162e0f8a3359d678dc2b519eeb949dd1f26ade46' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Inventory cREXX packages
+        run: |
+          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.name,.version_count,.visibility] | @tsv'
+      - name: Retire only the former cREXX QA packages
+        run: |
+          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX" and (.name | startswith("crexx/qa-"))) | .name | @uri' > old-packages
+          xargs --no-run-if-empty --verbose -I NAME gh api --method DELETE 'users/adesutherland/packages/container/NAME' < old-packages
+      - name: List remaining packages linked to this repository
+        if: always()
+        run: |
+          gh api --paginate 'users/adesutherland/packages?package_type=container&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          gh api --paginate 'users/adesutherland/packages?package_type=npm&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          gh api --paginate 'users/adesutherland/packages?package_type=maven&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          gh api --paginate 'users/adesutherland/packages?package_type=rubygems&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          gh api --paginate 'users/adesutherland/packages?package_type=nuget&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+          gh api --paginate 'users/adesutherland/packages?package_type=docker&per_page=100' --jq '.[] | select(.repository.full_name == "adesutherland/CREXX") | [.package_type,.name,.version_count] | @tsv'
+
   core-vm:
+    if: github.event.before != '162e0f8a3359d678dc2b519eeb949dd1f26ade46'
     strategy:
       fail-fast: false
       matrix:
