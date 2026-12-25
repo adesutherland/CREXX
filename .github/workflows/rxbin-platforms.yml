@@ -1,0 +1,76 @@
+name: Test Level B and L builds (other platforms)
+
+# Troubleshooting only. Mac ARM is the sole publisher of portable RXBIN.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/bootstrap.env .github/versions/rxbin.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the platform VMs and core native tools
+        run: |
+          oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Build this platform's bootstrap
+        run: |
+          echo "Testing bootstrap $BOOTSTRAP_VERSION"
+          cmake -S . -B boot-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          cmake --build boot-build --target bootstrap-tools
+          cmake --install boot-build --component bootstrap-tools --prefix bootstrap
+      - name: Build Level B and L programs and libraries
+        run: |
+          echo "Testing RXBIN $RXBIN_VERSION"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_RXBIN_HOST=. ${{ matrix.cmake }}
+          cmake --build build --target bl-rxbin
+          cmake --install build --component bl-rxbin --prefix rxbin
+      - name: Compile, assemble, link and run the Level B REVERSE test
+        run: |
+          ./bin/rxbvm --no-autoload rxbin/tools/rxc-b.rxbin bin/rxfs.rxplugin -a -x --no-exe-import -i rxbin/lib -o check lib/rxfnsb/tests_functional/ts_reverse.crexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a check
+          ./bin/rxbvm --no-autoload rxbin/tools/rxlink.rxbin bin/rxfs.rxplugin -a -s -o check-linked check.rxbin rxbin/lib/library.rxbin
+          ./bin/rxvm --no-autoload check-linked.rxbin
+      - name: Generate and assemble the Level L example
+        run: |
+          ./bin/rxbvm --no-autoload rxbin/tools/rxlang.rxbin -a langtools/examples/tinyexpr/tinyexpr.levell --rxas > tiny.rxas
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a tiny

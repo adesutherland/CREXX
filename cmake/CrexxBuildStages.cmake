@@ -57,11 +57,10 @@ install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT core-
 
 # The Rexx linker uses rxfs. These native tools prepare its compiler imports
 # and the Level L opcode catalogue before the self-hosted tools are available.
-set(_core_native_tools rxpa-contract crexx-import-image llrxascataloggen)
 crexx_add_build_stage(core-native
         DESCRIPTION "Native inputs for the Rexx toolchain"
-        REQUIRED_TARGETS fs ${_core_native_tools})
-install(TARGETS fs ${_core_native_tools}
+        REQUIRED_TARGETS fs ${CREXX_CORE_NATIVE_TOOLS})
+install(TARGETS fs ${CREXX_CORE_NATIVE_TOOLS}
         RUNTIME DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL
         LIBRARY DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL)
 
@@ -118,6 +117,27 @@ crexx_add_build_stage(stage-l-libraries
         # Normal delivery includes the separately selected import/link images.
         # The individual rxfnsl target remains the minimal core/bootstrap root.
         REQUIRED_TARGETS rxfnsl rxfnsl_analysis rxfnsl_rxas rxfnsl_rxas_assemble rxfnsl_execute)
+
+if(CREXX_RXBIN_HOST)
+    # Keep linked programs out of the library import path. Only the portable
+    # images belong in this package, including on a native build machine.
+    crexx_add_build_stage(bl-rxbin
+            DESCRIPTION "Level B and L programs and libraries for the packaged VM"
+            REQUIRED_TARGETS library stage-l-libraries rxlanglib llbcompiler llrxastext llfileoutput llbinmeta)
+    foreach(_tool IN ITEMS rxc-b rxlang rxas rxlink)
+        add_dependencies(bl-rxbin ${_rxbin_target_${_tool}})
+        install(FILES "${_rxbin_${_tool}}" DESTINATION tools RENAME "${_tool}.rxbin"
+                COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
+    endforeach()
+    foreach(_lib IN ITEMS library llbcompiler rxlanglib rxfnsl rxfnsl-analysis rxfnsl-rxas
+                          rxfnsl-rxas-assemble rxfnsl-execute)
+        install(FILES "${CMAKE_BINARY_DIR}/bin/${_lib}.rxbin" DESTINATION lib COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
+    endforeach()
+    foreach(_lib IN ITEMS llrxastext llfileoutput llbinmeta)
+        install(FILES "${CMAKE_BINARY_DIR}/langtools/common/${_lib}.rxbin" DESTINATION lib COMPONENT bl-rxbin EXCLUDE_FROM_ALL)
+    endforeach()
+endif()
+
 crexx_add_build_stage(stage-l-tools
         DESCRIPTION "Level L generator and callable tooling"
         REQUIRED_TARGETS rxlanglib rxlang llrxastext llfileoutput llbinmeta llbcompiler

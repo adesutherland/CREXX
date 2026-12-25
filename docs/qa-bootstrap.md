@@ -1,6 +1,6 @@
 # Bootstrap and generation QA
 
-## Native VM and bootstrap packages
+## Native, bootstrap and Level B/L packages
 
 The Mac ARM builds run independently of the other platforms. Each package
 has a manual version in the form `0.YY.MM.DD.counter`. Start at 1 for the
@@ -11,11 +11,16 @@ a new package.
 | Version | Mac ARM | Linux x64, Intel Mac, Windows MinGW and MSVC |
 | --- | --- | --- |
 | [CORE_VM_VERSION](../.github/versions/core-vm.env) | [Build or load native VMs](../.github/workflows/core-vm.yml) | [Build or load a package per platform](../.github/workflows/core-vm-platforms.yml) |
+| [CORE_NATIVE_VERSION](../.github/versions/core-native.env) | [Build or load core native tools](../.github/workflows/core-vm.yml) | [Build or load a separate package per platform](../.github/workflows/core-vm-platforms.yml) |
 | [BOOTSTRAP_VERSION](../.github/versions/bootstrap.env) | [Build or load the bootstrap](../.github/workflows/bootstrap.yml) | [Test local bootstraps without publishing](../.github/workflows/bootstrap-platforms.yml) |
+| [RXBIN_VERSION](../.github/versions/rxbin.env) | [Build or load Level B/L programs and libraries](../.github/workflows/rxbin.yml) | [Test local builds on manual dispatch only](../.github/workflows/rxbin-platforms.yml) |
 
-If both versions change, publish the required VM package first. Each
-workflow also accepts `workflow_call`. The other-platform bootstrap tests
-run on request or when their workflow changes.
+When changing several versions, publish the VM and core native packages
+first, then the bootstrap, then RXBIN. Mac ARM can proceed as soon as its
+own inputs exist. Each Mac ARM workflow also accepts `workflow_call`.
+The other-platform bootstrap tests run on request or when their workflow
+changes. The B/L troubleshooting matrix builds a local bootstrap on each
+platform and has read-only package access.
 
 For a local build from source, use a fresh directory with no installed
 cREXX tools or downloaded packages required.
@@ -23,16 +28,31 @@ cREXX tools or downloaded packages required.
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF
 cmake --build build --target core-vm
-cmake --install build --component core-vm --prefix package
+cmake --install build --component core-vm --prefix host
+cmake --build build --target core-native
+cmake --install build --component core-native --prefix host
 cmake --build build --target bootstrap-tools
-cmake --install build --component bootstrap-tools --prefix bootstrap
+cmake --install build --component bootstrap-tools --prefix host/bootstrap
+cmake -S . -B bl -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_RXBIN_HOST=host
+cmake --build bl --target bl-rxbin
+cmake --install bl --component bl-rxbin --prefix rxbin
 ```
 
 The VM archive contains the native executables and their diagnostic
-messages under `bin/`. The bootstrap archive contains `rxc-boot`,
+messages under `bin/`. The separate core native archive adds `rxfs.rxplugin`,
+`rxpa-contract`, `crexx-import-image` and `llrxascataloggen` there.
+The bootstrap archive contains `rxc-boot`,
 `rxas-boot` and the unlinked Level B `library.rxbin` under `bootstrap/bin/`.
 The bootstrap check compiles and assembles the Level B REVERSE test and
 runs it with the platform VM and this library.
+
+Alternatively, extract all three input archives into `host/` and start
+with the `bl` configure command. The `bl-rxbin` target runs the Rexx
+tools directly on the packaged VM. Mac ARM publishes one portable
+`crexx-rxbin` package. It contains the linked `rxc-b`, `rxlang`, `rxas`
+and `rxlink` images in `rxbin/tools/` and the B and L libraries in
+`rxbin/lib/`. Both fresh and reused packages compile, assemble, link and
+run the REVERSE test and generate and assemble the Level L TinyExpr example.
 
 The older generation and laptop instructions below still refer to retired
 workflows and need review before use.

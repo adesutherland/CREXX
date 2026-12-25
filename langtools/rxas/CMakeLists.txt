@@ -7,10 +7,17 @@ set(_packages
   "${_stage_bin}/rxfnsl.rxbin"
   "${CMAKE_BINARY_DIR}/langtools/common/llfileoutput.rxbin"
   "${_stage_bin}/library.rxbin")
+if(CREXX_RXBIN_HOST)
+  set(_rxas_fs_import "${_seed_fs_import}")
+  set(_rxas_fs_target ${_seed_fs})
+else()
+  set(_rxas_fs_import "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin")
+  set(_rxas_fs_target fs)
+endif()
 crexx_add_import_root(llrxas_imports DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/imports"
   OUTPUT_VARIABLE _imports
-  FILES ${_packages} "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
-  DEPENDS seed_rxfnsl_rxas_assemble seed_rxfnsl_rxas seed_rxfnsl llfileoutput seed_library fs)
+  FILES ${_packages} "${_rxas_fs_import}"
+  DEPENDS seed_rxfnsl_rxas_assemble seed_rxfnsl_rxas seed_rxfnsl llfileoutput seed_library ${_rxas_fs_target})
 crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
   COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
     -i "${CMAKE_CURRENT_BINARY_DIR}/imports"

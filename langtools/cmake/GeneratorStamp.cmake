@@ -28,7 +28,14 @@ file(GENERATE OUTPUT "${_ll_stamp_flags}" CONTENT
 crexx_resolve_producer(_ll_linker rxlink)
 set(_ll_native_inputs)
 set(_ll_native_deps)
-if(NOT CREXX_LEVEL_L_STANDALONE)
+set(_ll_linker_file "$<TARGET_FILE:rxlink>")
+set(_ll_linker_payload "$<TARGET_PROPERTY:${_ll_linker},CREXX_PACK_INPUT>")
+set(_ll_bytecode_only "${CREXX_LEVEL_L_STANDALONE}")
+if(CREXX_RXBIN_HOST)
+  set(_ll_linker_file "${_rxbin_rxlink}")
+  set(_ll_linker_payload "")
+  set(_ll_bytecode_only ON)
+elseif(NOT CREXX_LEVEL_L_STANDALONE)
   list(APPEND _ll_native_inputs "-DRXCPACK=$<TARGET_FILE:rxcpack>" "-DC_COMPILER=${CMAKE_C_COMPILER}")
   list(APPEND _ll_native_deps rxcpack)
 endif()
@@ -38,10 +45,10 @@ crexx_add_tool_command(OUTPUT "${_ll_prepared_generator}"
     "-DLIBRARY=${_stage_bin}/library.rxbin"
     "-DSDK=${_stage_bin}/rxfnsl.rxbin"
     "-DCOMPILER=$<TARGET_FILE:rxc>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
-    "-DLINKER=$<TARGET_FILE:rxlink>"
-    "-DLINKER_PAYLOAD=$<TARGET_PROPERTY:${_ll_linker},CREXX_PACK_INPUT>"
+    "-DLINKER=${_ll_linker_file}"
+    "-DLINKER_PAYLOAD=${_ll_linker_payload}"
     "-DVM=$<TARGET_FILE:${_ll_vm}>"
-    "-DBYTECODE_ONLY=${CREXX_LEVEL_L_STANDALONE}" ${_ll_native_inputs}
+    "-DBYTECODE_ONLY=${_ll_bytecode_only}" ${_ll_native_inputs}
     "-DFLAGS=${_ll_stamp_flags}" "-DOUTPUT=${_ll_prepared_generator}"
     -P "${CMAKE_CURRENT_LIST_DIR}/prepare-generator.cmake"
   DEPENDS ${_stage_prefix}library ${_stage_prefix}rxfnsl rxc rxas rxlink ${_ll_native_deps} ${_ll_vm} ${_ll_stamp_sources}
