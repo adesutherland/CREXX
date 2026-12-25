@@ -1,6 +1,12 @@
 # CMake bootstraps the B controller using the existing compiler-sealed worker.
 # The controller owns only the optional Unicode generation/runtime waves.
 
+# Only the task adapter uses Level G syntax. The controller, generators
+# and all generated library members are Level B.
+set(_unicode_compiler rxc)
+if(CREXX_LEVEL_PACKAGE)
+  set(_unicode_compiler rxc-b)
+endif()
 set(_unicode_root "${CMAKE_CURRENT_BINARY_DIR}/stage-unicode")
 set(_unicode_bootstrap_root "${_unicode_root}/bootstrap")
 set(_unicode_bootstrap_import_root "${_unicode_bootstrap_root}/imports")
@@ -92,7 +98,7 @@ crexx_add_tool_command(
           "${_unicode_controller_import_root}/build_stage_g_worker.rxbin"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           "${_unicode_controller_source}" "${_unicode_controller_copy}"
-  COMMAND $<TARGET_FILE:rxc>
+  COMMAND $<TARGET_FILE:${_unicode_compiler}>
           --no-exe-import
           -i "${_unicode_bootstrap_import_root}"
           -i "${_unicode_controller_import_root}"
@@ -105,7 +111,7 @@ crexx_add_tool_command(
     "${_unicode_worker_source}"
     unicode_builder_imports
     ${_unicode_builder_import_files}
-    rxc rxas
+    rxc ${_unicode_compiler} rxas
   WORKING_DIRECTORY "${_unicode_bootstrap_root}"
   COMMENT "Bootstrapping the Level B Unicode core builder ..."
   VERBATIM)
@@ -198,7 +204,7 @@ crexx_add_tool_command(
     "${CMAKE_SOURCE_DIR}/tools/unicode"
     "${_unicode_work_root}"
     "${CMAKE_BINARY_DIR}/bin"
-    "$<TARGET_FILE:rxc>"
+    "$<TARGET_FILE:${_unicode_compiler}>"
     "$<TARGET_FILE:rxas>"
     "$<TARGET_FILE:rxlink>"
     "$<TARGET_FILE:rxbvm>"
@@ -220,7 +226,7 @@ crexx_add_tool_command(
     "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
     "$<TARGET_FILE:fs>"
-    rxc rxas rxlink rxbvm library classlib compiler_exit_bin fs
+    ${_unicode_compiler} rxas rxlink rxbvm library classlib compiler_exit_bin fs
   WORKING_DIRECTORY "${_unicode_bootstrap_root}"
   COMMENT "Building shared B Unicode generators and runtime ..."
   VERBATIM)

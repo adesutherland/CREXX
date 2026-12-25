@@ -267,16 +267,19 @@ foreach(_mode IN LISTS _llc_modes)
       COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/rxc-c-command-linked"
         "${_dir}/llccommand.rxbin" ${_c_command_inputs}
       DEPENDS rxlink ${_llc_compiled_target} "${_dir}/llccommand.rxbin" ${_c_command_inputs} VERBATIM)
-    crexx_add_packed_executable(rxc-c
-      NO_GC_PROCS
-      IMAGE_STEM "${_dir}/rxc-c-command-linked"
-      STEM "${_dir}/rxc-c-launcher")
-    set_target_properties(rxc-c PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-    configure_linker_for_static_lib(rxc-c fs)
-    configure_linker_for_static_lib(rxc-c cstream)
-    target_link_libraries(rxc-c rxvml rxpashim)
-    add_dependencies(rxc-c llctarget)
-    crexx_install_targets(rxc-c)
+    add_custom_target(rxc_c_bytecode DEPENDS "${_dir}/rxc-c-command-linked.rxbin")
+    if(NOT CREXX_LEVEL_PACKAGE)
+      crexx_add_packed_executable(rxc-c
+        NO_GC_PROCS
+        IMAGE_STEM "${_dir}/rxc-c-command-linked"
+        STEM "${_dir}/rxc-c-launcher")
+      set_target_properties(rxc-c PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+      configure_linker_for_static_lib(rxc-c fs)
+      configure_linker_for_static_lib(rxc-c cstream)
+      target_link_libraries(rxc-c rxvml rxpashim)
+      add_dependencies(rxc-c llctarget)
+      crexx_install_targets(rxc-c)
+    endif()
 
     # Production standalone Classic COMMAND interpreter bin/llrexx and bin/llrexx.rxbin.
     _llc_compile(llrexx "${CMAKE_CURRENT_SOURCE_DIR}/llrexx.crexx" opt "${_dynamic_dir}"
@@ -295,16 +298,18 @@ foreach(_mode IN LISTS _llc_modes)
     add_custom_target(llrexx_bytecode ALL DEPENDS "${CMAKE_BINARY_DIR}/bin/llrexx.rxbin")
     crexx_install_bytecode(llrexx_bytecode "${CMAKE_BINARY_DIR}/bin/llrexx.rxbin")
 
-    crexx_add_packed_executable(llrexx
-      NO_GC_PROCS
-      IMAGE_STEM "${CMAKE_BINARY_DIR}/bin/llrexx"
-      STEM "${_dynamic_dir}/llrexx-launcher")
-    add_dependencies(llrexx llrexx_bytecode)
-    set_target_properties(llrexx PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-    configure_linker_for_static_lib(llrexx fs)
-    configure_linker_for_static_lib(llrexx cstream)
-    target_link_libraries(llrexx rxvml rxpashim)
-    crexx_install_targets(llrexx)
+    if(NOT CREXX_LEVEL_PACKAGE)
+      crexx_add_packed_executable(llrexx
+        NO_GC_PROCS
+        IMAGE_STEM "${CMAKE_BINARY_DIR}/bin/llrexx"
+        STEM "${_dynamic_dir}/llrexx-launcher")
+      add_dependencies(llrexx llrexx_bytecode)
+      set_target_properties(llrexx PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+      configure_linker_for_static_lib(llrexx fs)
+      configure_linker_for_static_lib(llrexx cstream)
+      target_link_libraries(llrexx rxvml rxpashim)
+      crexx_install_targets(llrexx)
+    endif()
 
     # Prepared embedded browser Classic source interpreter entry bin/llcbrowser.rxbin.
     _llc_compile(llcbrowser "${CMAKE_CURRENT_SOURCE_DIR}/llcbrowser.crexx" opt "${_dynamic_dir}"

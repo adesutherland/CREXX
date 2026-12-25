@@ -276,8 +276,7 @@ link_library: procedure = .int
     if make_directory(cmake, link_dir) <> 0 then return 1
     control = link_dir || "/rxfnsg.ctl"
     if write_link_control(control, link_dir || "/rxfnsg", modules, selectors, configuration) <> 0 then return 1
-    command = .string[]
-    call arrayappend command, rxlink
+    command = crexx_stage_g_worker..tool_argv(rxlink)
     call arrayappend command, "-c"
     call arrayappend command, control
     if run_argv("link Level G library", command) <> 0 then return 1
@@ -313,8 +312,8 @@ link_library: procedure = .int
 main: procedure = .int
   arg arguments = .string[]
   i = .int
-  if arguments[0] <> 11 then do
-    say "usage: build_stage_g source-dir work-root bin-dir rxc rxas rxlink rxbvm cmake configuration jobs scope"
+  if arguments[0] <> 11 & arguments[0] <> 12 then do
+    say "usage: build_stage_g source-dir work-root bin-dir rxc rxas rxlink rxbvm cmake configuration jobs scope [rxc-b]"
     return 2
   end
 
@@ -322,6 +321,8 @@ main: procedure = .int
   work_root = arguments[2]
   bin_dir = arguments[3]
   rxc = arguments[4]
+  b_compiler = rxc
+  if arguments[0] = 12 then b_compiler = arguments[12]
   rxas = arguments[5]
   rxlink = arguments[6]
   rxbvm = arguments[7]
@@ -348,17 +349,18 @@ main: procedure = .int
   if stage_import(cmake, base_imports, classlib, "classlib.rxbin") <> 0 then return 1
 
   tool_identity = action_key("compile-tools", rxc, rxas)
+  b_identity = action_key("compile-tools", b_compiler, rxas)
   integer_source = source_dir || "/integer.crexx"
   decimal_source = source_dir || "/decimal.crexx"
   packednumeric_source = source_dir || "/packednumeric.crexx"
   httpcodec_source = source_dir || "/httpcodec.crexx"
   httpcore_source = source_dir || "/httpcore.crexx"
 
-  integer_key = action_key(tool_identity || ":integer:-x", integer_source, library, classlib)
-  decimal_key = action_key(tool_identity || ":decimal:-x", decimal_source, library, classlib)
+  integer_key = action_key(b_identity || ":integer:-x", integer_source, library, classlib)
+  decimal_key = action_key(b_identity || ":decimal:-x", decimal_source, library, classlib)
   packednumeric_key = action_key(tool_identity || ":packednumeric:-x", packednumeric_source, library, classlib)
-  httpcodec_key = action_key(tool_identity || ":httpcodec:-x", httpcodec_source, library, classlib)
-  httpcore_key = action_key(tool_identity || ":httpcore:-x", httpcore_source, library, classlib)
+  httpcodec_key = action_key(b_identity || ":httpcodec:-x", httpcodec_source, library, classlib)
+  httpcore_key = action_key(b_identity || ":httpcore:-x", httpcore_source, library, classlib)
 
   -- rxhash is a native controller dependency, so this linked image is not
   -- eligible for a process pool.  Workers never mutate the shared working
@@ -367,11 +369,11 @@ main: procedure = .int
   worker_target = crexx_stage_g_worker..compile_target()
 
   wave1 = .channelvalue[]
-  call queue_compile wave1, "integer", integer_source, members_root || "/integer", base_imports, rxc, rxas, cmake, integer_key, 0
-  call queue_compile wave1, "decimal", decimal_source, members_root || "/decimal", base_imports, rxc, rxas, cmake, decimal_key, 0
+  call queue_compile wave1, "integer", integer_source, members_root || "/integer", base_imports, b_compiler, rxas, cmake, integer_key, 0
+  call queue_compile wave1, "decimal", decimal_source, members_root || "/decimal", base_imports, b_compiler, rxas, cmake, decimal_key, 0
   call queue_compile wave1, "packednumeric", packednumeric_source, members_root || "/packednumeric", base_imports, rxc, rxas, cmake, packednumeric_key, 0
-  call queue_compile wave1, "httpcodec", httpcodec_source, members_root || "/httpcodec", base_imports, rxc, rxas, cmake, httpcodec_key, 0
-  call queue_compile wave1, "httpcore", httpcore_source, members_root || "/httpcore", base_imports, rxc, rxas, cmake, httpcore_key, 0
+  call queue_compile wave1, "httpcodec", httpcodec_source, members_root || "/httpcodec", base_imports, b_compiler, rxas, cmake, httpcodec_key, 0
+  call queue_compile wave1, "httpcore", httpcore_source, members_root || "/httpcore", base_imports, b_compiler, rxas, cmake, httpcore_key, 0
   if run_task_wave(pool, worker_target, wave1, "G1 independent base members") <> 0 then do
     call pool.close()
     return 1

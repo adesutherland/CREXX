@@ -1,0 +1,82 @@
+name: Level G RXBIN (Mac ARM)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/versions/level-g.env
+      - .github/workflows/level-g.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  level-g:
+    runs-on: macos-15
+    concurrency: level-g-macos-arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      PLATFORM: macos-arm64
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-level-g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read the manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-g.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the VM, native plugins and shared B/L package
+        run: |
+          oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+          oras pull "$REGISTRY/crexx-rxbin:$RXBIN_VERSION"
+          cmake -E tar xzf rxbin.tar.gz
+      - name: Look up the requested version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$LEVEL_G_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - name: Get legacy rxc for Level G syntax
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
+          cmake -E tar xzf legacy-rxc.tar.gz
+      - name: Build Level G compiler and libraries
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          echo "Building Level G $LEVEL_G_VERSION"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_LEVEL_PACKAGE=g
+          cmake --build build --target level-g
+          cmake --install build --component level-g --prefix level-g
+      - name: Reuse the published Level G package
+        if: steps.lookup.outputs.found == 'true'
+        run: |
+          oras pull "$PACKAGE:$LEVEL_G_VERSION"
+          cmake -E tar xzf level-g.tar.gz
+      - name: Compile and run the G branch example
+        run: |
+          ./bin/rxbvm --no-autoload level-g/tools/rxc-g.rxbin bin/rxfs.rxplugin -a -i rxbin/lib -o branch.rxas research/level-l/compilers/examples/step05/branch-g.crexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a branch
+          ./bin/rxvm --no-autoload branch.rxbin rxbin/lib/library.rxbin | tr -d '\r' | grep -Fx yes
+      - name: Check the G grapheme classes with the Rexx B compiler
+        run: |
+          ./bin/rxbvm --no-autoload rxbin/tools/rxc-b.rxbin bin/rxfs.rxplugin -a -x --no-exe-import -i "rxbin/lib;level-g/lib" -o grapheme lib/rxfnsg/tests_functional/ts_unicode_grapheme.crexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a grapheme
+          ./bin/rxvm --no-autoload grapheme.rxbin level-g/lib/rxfnsg.rxbin rxbin/lib/classlib.rxbin rxbin/lib/library.rxbin bin/rxfs.rxplugin -a lib/rxfnsb/unicode/data/unicode-17.0.0/auxiliary/GraphemeBreakTest.txt
+      - name: Publish the tested Level G package
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E tar czf level-g.tar.gz level-g
+          oras push "$PACKAGE:$LEVEL_G_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" level-g.tar.gz:application/gzip

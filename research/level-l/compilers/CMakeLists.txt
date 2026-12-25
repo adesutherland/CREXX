@@ -24,7 +24,7 @@ crexx_schedule_directory_qa_tier_finalization()
 # Dormant research-only tests use their legacy interpreter on explicit
 # developer builds. GEN-01 builds only the native preparation target.
 # Reject an accidental selection of a legacy test in hosted mode.
-if(CREXX_NATIVE_QA)
+if(CREXX_NATIVE_QA OR CREXX_LEVEL_PACKAGE)
   set(Python3_EXECUTABLE "${CMAKE_COMMAND}" -E false)
 else()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -45,6 +45,10 @@ if(NOT _languages)
 endif()
 if("c" IN_LIST _languages)
   add_executable(g2_process_fixture tests/group2/process-fixture.c)
+endif()
+set(_ll_seed_compiler rxc)
+if(CREXX_LEVEL_PACKAGE)
+  set(_ll_seed_compiler rxc-b)
 endif()
 function(ll_compile NAME SOURCE DIRECTORY)
   set(_files ${ARGN})
@@ -110,11 +114,11 @@ function(ll_compile NAME SOURCE DIRECTORY)
   if(NAME STREQUAL "llbfront" OR NAME STREQUAL "llbir")
     set(_seed_flags -n)
   endif()
-  add_custom_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
-    COMMAND $<TARGET_FILE:rxc> ${_seed_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
+  crexx_add_tool_command(OUTPUT "${DIRECTORY}/${NAME}.rxbin" "${DIRECTORY}/${NAME}.rxas"
+    COMMAND $<TARGET_FILE:${_ll_seed_compiler}> ${_seed_flags} -x --no-exe-import -i "${DIRECTORY}/imports-${NAME}"
       -o "${DIRECTORY}/${NAME}" "${SOURCE}"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${DIRECTORY}/${NAME}"
-    DEPENDS rxc rxas ${_key}_imports ${_imports} "${SOURCE}" VERBATIM)
+    DEPENDS ${_ll_seed_compiler} rxas ${_key}_imports ${_imports} "${SOURCE}" VERBATIM)
   # A module may feed independent imports, links and aggregate targets.
   # Keep its complete compile/assemble recipe under one Make target.
   add_custom_target(${_key}_module
@@ -134,12 +138,12 @@ function(ll_command _language _mode _dir)
     list(REMOVE_ITEM _link_inputs ${_base})
     list(APPEND _link_inputs ${_base})
   endif()
-  add_custom_command(OUTPUT "${_dir}/${_cli}-linked.rxbin"
+  crexx_add_tool_command(OUTPUT "${_dir}/${_cli}-linked.rxbin"
     COMMAND $<TARGET_FILE:rxlink> -s -o "${_dir}/${_cli}-linked"
       "${_dir}/${_cli}" ${_link_inputs}
     DEPENDS rxlink ${_ll_compiled_target} "${_dir}/${_cli}.rxbin" ${_link_inputs} VERBATIM)
   add_custom_target(llcompiler_${_cli}_${_mode} ALL DEPENDS "${_dir}/${_cli}-linked.rxbin")
-  if(_mode STREQUAL "opt" AND _language MATCHES "^[bg]$")
+  if(NOT CREXX_LEVEL_PACKAGE AND _mode STREQUAL "opt" AND _language MATCHES "^[bg]$")
     crexx_add_packed_executable(${_cli}
       IMAGE_STEM "${_dir}/${_cli}-linked"
       STEM "${_dir}/${_cli}-launcher")
@@ -167,7 +171,7 @@ foreach(_language IN LISTS _languages)
   if(_language STREQUAL "g")
     set(_spec "${CMAKE_CURRENT_SOURCE_DIR}/typed/typed.rxl")
   endif()
-  add_custom_command(OUTPUT "${_front}/ll${_language}grammar.rxbin"
+  crexx_add_tool_command(OUTPUT "${_front}/ll${_language}grammar.rxbin"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang> -DSPEC=${_spec}
       -DOUTPUT=${_front}/ll${_language}grammar.rxas -DFORMAT=rxas
       -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS}
@@ -272,13 +276,18 @@ foreach(_mode opt noopt)
       endforeach()
       string(APPEND _control "PRESERVE INLINE\nOUTPUT ${_products}/${_service}\n")
       file(GENERATE OUTPUT "${_langdir}/service.ctl" CONTENT "${_control}")
-      add_custom_command(OUTPUT "${_products}/${_service}.rxbin"
+      crexx_add_tool_command(OUTPUT "${_products}/${_service}.rxbin"
         COMMAND $<TARGET_FILE:rxlink> -c "${_langdir}/service.ctl"
         DEPENDS rxlink ${_service_target} ${_host} "${_langdir}/service.ctl" VERBATIM)
       add_custom_target(${_service} ALL DEPENDS "${_products}/${_service}.rxbin")
       install(FILES "${_products}/${_service}.rxbin" DESTINATION bin COMPONENT ResearchCompilers EXCLUDE_FROM_ALL)
     endif()
   endforeach()
+  # The explicit G package ends at the optimised image and service. No
+  # experimental QA, launcher or second compiler configuration is needed.
+  if(CREXX_LEVEL_PACKAGE)
+    return()
+  endif()
   if("c" IN_LIST _languages)
     # Stage promoted Level C backend artifacts and full unprojected warm-worker
     # link inputs for research check-*.py runners.

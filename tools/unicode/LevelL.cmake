@@ -9,7 +9,14 @@ set(_gennorm_spec "${CMAKE_CURRENT_LIST_DIR}/gennorm2.levell")
 set(_gennorm_rxas "${CMAKE_CURRENT_BINARY_DIR}/gennorm2_language.rxas")
 set(_gennorm_stamp "${_gennorm_rxas}.generation.qa-output")
 set(_gennorm_use_host_rxlang FALSE)
-if(TARGET crexx-host-rxlang AND NOT (CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY))
+if(CREXX_LEVEL_PACKAGE)
+  set(_gennorm_use_host_rxlang TRUE)
+  set(_gennorm_generate_args
+    -DLEVEL_L_VM=$<TARGET_FILE:rxbvm> -DLEVEL_L_BYTECODE=$<TARGET_FILE:rxlang>
+    -DSPEC=${_gennorm_spec} -DOUTPUT=${_gennorm_rxas} -DFORMAT=rxas
+    -DLEXER_WORKERS=${CREXX_LEVEL_L_LEXER_WORKERS})
+  set(_gennorm_depends rxbvm rxlang "${_gennorm_spec}" "${CREXX_ROOT}/langtools/cmake/generate.cmake")
+elseif(TARGET crexx-host-rxlang AND NOT (CREXX_QA_AUDIT_NATIVE_SOURCES AND NOT CREXX_QA_RXVM_ONLY))
   set(_gennorm_use_host_rxlang TRUE)
   set(_gennorm_generate_args
     -DLEVEL_L=$<TARGET_FILE:crexx-host-rxlang>

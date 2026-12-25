@@ -1,9 +1,25 @@
 /* Compiler-sealed task adapter for the Level B Level G builder. */
 options levelg comments_dash
 
-namespace crexx_stage_g_worker expose compile_target command_target
+namespace crexx_stage_g_worker expose compile_target command_target tool_argv
 import rxfnsb
 import concurrency
+
+/* Source builds pass executable tools. Package builds stage each RXBIN
+ * beside its VM and filesystem provider. Keep paths as separate arguments. */
+tool_argv: procedure = .string[]
+  arg tool = .string
+  command = .string[]
+  if right(tool,6) == ".rxbin" then do
+    folder = left(tool,max(lastpos("/",tool),lastpos("\",tool)))
+    call arrayappend command, folder || "rxbvm"
+    call arrayappend command, "--no-autoload"
+    call arrayappend command, tool
+    call arrayappend command, folder || "rxfs.rxplugin"
+    call arrayappend command, "-a"
+  end
+  else call arrayappend command, tool
+  return command
 
 show_command_failure: procedure = .void
   arg action = .string, command_rc = .int, captured = .string[], errors = .string[]
@@ -128,8 +144,7 @@ compilework: class implements .taskwork
     private_source = source_dir || "/" || name || ".crexx"
     if copy_file(cmake, source, private_source) <> 0 then return .channelvalue.integer_value(1)
 
-    compile = .string[]
-    call arrayappend compile, rxc
+    compile = tool_argv(rxc)
     if compiler_exits = 0 then call arrayappend compile, "-x"
     call arrayappend compile, "--no-exe-import"
     call arrayappend compile, "-i"
@@ -139,8 +154,7 @@ compilework: class implements .taskwork
     call arrayappend compile, private_source
     if run_in_directory("compile G member " || name, cmake, work_dir, compile) <> 0 then return .channelvalue.integer_value(1)
 
-    assemble = .string[]
-    call arrayappend assemble, rxas
+    assemble = tool_argv(rxas)
     call arrayappend assemble, name
     if run_in_directory("assemble G member " || name, cmake, work_dir, assemble) <> 0 then return .channelvalue.integer_value(1)
 

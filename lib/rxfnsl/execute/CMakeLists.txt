@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Execution is optional and absent from grammar bootstrap/static targets.
-set_property(GLOBAL PROPERTY RXFNSL_EXECUTE_SELECTORS llirexecute)
+include("${CMAKE_CURRENT_LIST_DIR}/../Selectors.cmake")
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_execute_imports DIRECTORY "${_imports}"
   OUTPUT_VARIABLE _import_files

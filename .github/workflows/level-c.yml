@@ -1,0 +1,81 @@
+name: Level C RXBIN (Mac ARM)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/versions/level-c.env
+      - .github/workflows/level-c.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  level-c:
+    runs-on: macos-15
+    concurrency: level-c-macos-arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      PLATFORM: macos-arm64
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-level-c
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read the manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-c.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the VM, native plugins and shared B/L package
+        run: |
+          oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+          oras pull "$REGISTRY/crexx-rxbin:$RXBIN_VERSION"
+          cmake -E tar xzf rxbin.tar.gz
+      - name: Look up the requested version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$LEVEL_C_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - name: Get the legacy compiler
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
+          cmake -E tar xzf legacy-rxc.tar.gz
+      - name: Build Level C compiler and libraries
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          echo "Building Level C $LEVEL_C_VERSION"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_LEVEL_PACKAGE=c
+          cmake --build build --target level-c
+          cmake --install build --component level-c --prefix level-c
+      - name: Reuse the published Level C package
+        if: steps.lookup.outputs.found == 'true'
+        run: |
+          oras pull "$PACKAGE:$LEVEL_C_VERSION"
+          cmake -E tar xzf level-c.tar.gz
+      - name: Compile, link and interpret a Classic program
+        run: |
+          cmake -E copy_directory rxbin/lib imports
+          cmake -E copy_directory level-c/lib imports
+          ./bin/rxbvm --no-autoload level-c/tools/rxc-c.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin -a -x --no-exe-import -i imports -o classic compiler/tests/rexx_src/levelc_labels_literals.rexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a classic
+          ./bin/rxbvm --no-autoload rxbin/tools/rxlink.rxbin bin/rxfs.rxplugin -a -s -o classic-linked classic.rxbin imports/llctarget.rxbin imports/rxfnsc.rxbin imports/classlib.rxbin imports/rxunicode-core.rxbin imports/library.rxbin
+          ./bin/rxvm --no-autoload classic-linked.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin | tr -d '\r' | grep -Fx double
+          ./bin/rxbvm --no-autoload level-c/tools/llrexx.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin -a compiler/tests/rexx_src/levelc_labels_literals.rexx | tr -d '\r' | grep -Fx double
+      - name: Publish the tested Level C package
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E tar czf level-c.tar.gz level-c
+          oras push "$PACKAGE:$LEVEL_C_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" level-c.tar.gz:application/gzip

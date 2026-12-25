@@ -1,0 +1,74 @@
+name: Test Level C builds (other platforms)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  level-c:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read the manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/core-native.env .github/versions/legacy-rxc.env .github/versions/rxbin.env .github/versions/level-c.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the VM, native plugins and shared B/L package
+        run: |
+          oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+          oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+          cmake -E tar xzf core-native.tar.gz
+          oras pull "$REGISTRY/crexx-rxbin:$RXBIN_VERSION"
+          cmake -E tar xzf rxbin.tar.gz
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Get the legacy compiler
+        run: |
+          oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
+          cmake -E tar xzf legacy-rxc.tar.gz
+      - name: Build Level C compiler and libraries
+        run: |
+          echo "Building Level C $LEVEL_C_VERSION"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_LEVEL_PACKAGE=c ${{ matrix.cmake }}
+          cmake --build build --target level-c
+          cmake --install build --component level-c --prefix level-c
+      - name: Compile, link and interpret a Classic program
+        run: |
+          cmake -E copy_directory rxbin/lib imports
+          cmake -E copy_directory level-c/lib imports
+          ./bin/rxbvm --no-autoload level-c/tools/rxc-c.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin -a -x --no-exe-import -i imports -o classic compiler/tests/rexx_src/levelc_labels_literals.rexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a classic
+          ./bin/rxbvm --no-autoload rxbin/tools/rxlink.rxbin bin/rxfs.rxplugin -a -s -o classic-linked classic.rxbin imports/llctarget.rxbin imports/rxfnsc.rxbin imports/classlib.rxbin imports/rxunicode-core.rxbin imports/library.rxbin
+          ./bin/rxvm --no-autoload classic-linked.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin | tr -d '\r' | grep -Fx double
+          ./bin/rxbvm --no-autoload level-c/tools/llrexx.rxbin bin/rxfs.rxplugin bin/rxcstream.rxplugin -a compiler/tests/rexx_src/levelc_labels_literals.rexx | tr -d '\r' | grep -Fx double
