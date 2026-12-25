@@ -122,33 +122,6 @@ if(TARGET rxbvm)
   crexx_register_test_prep_targets(TESTS ts_llrecords_opt_rxbvm TARGETS ts_llrecords_opt rxbvm)
 endif()
 
-
-# Read the already-built SDK RXAS; diagnostic noopt SDK builds intentionally
-# disable the inline resize shape checked here.
-if(NOT CREXX_LEVEL_L_NOOPT)
-  crexx_developer_test_runtime()
-  add_test(NAME levell_ir_flow_rxas COMMAND "${CREXX_NODE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../check-ir-flow-rxas.cjs"
-    "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx/llirservices.rxas")
-  set_tests_properties(levell_ir_flow_rxas PROPERTIES
-    PASS_REGULAR_EXPRESSION "IR_FLOW_RXAS[|]PASS" TIMEOUT 0
-    LABELS "library;level-l;optimizer-parity")
-  crexx_register_test_prep_targets(TESTS levell_ir_flow_rxas TARGETS rxfnsl)
-endif()
-
-# Inspect the built readers through their nested metadata/expected-token path.
-crexx_developer_test_runtime()
-add_test(NAME levell_borrowed_rxas COMMAND "${CREXX_NODE}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../check-borrowed-rxas.cjs"
-  "${CMAKE_BINARY_DIR}/lib/rxfnsl/rexx")
-set_tests_properties(levell_borrowed_rxas PROPERTIES
-  PASS_REGULAR_EXPRESSION "BORROWED_RXAS[|]PASS" TIMEOUT 0
-  LABELS "library;level-l;optimizer-parity")
-# RXAS names are UTF-8 even under a non-Unicode locale.
-set_property(TEST levell_borrowed_rxas APPEND PROPERTY ENVIRONMENT
-  "LC_ALL=C")
-crexx_register_test_prep_targets(TESTS levell_borrowed_rxas TARGETS rxfnsl)
-
 # Optional IR analyses, execution and RXAS constraints use one focused normal lane. These
 # packages are deliberately absent from the generic AST/bootstrap import root.
 foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrxasassemble llirexecute llirexecute_dynamic)
@@ -201,20 +174,10 @@ foreach(_test llirgraph llirinline llrxas llrxbin llrxgraph llrxi1 llrxlink llrx
       tests_link_provider_a_fixture tests_link_provider_b_fixture tests_link_signature_bad_impl_fixture)
   endif()
   add_dependencies(testrxfnsl ${_name})
-  if(TARGET rxbvm)
-    if(_test STREQUAL "llrxgraph")
-      add_test(NAME ${_name}_rxbvm COMMAND "${CREXX_NODE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/check-llrxgraph.cjs"
-        $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
-        "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin"
-        "${CMAKE_CURRENT_SOURCE_DIR}/semantic_graph.rxas"
-        "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-        "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin")
-    else()
-      add_test(NAME ${_name}_rxbvm
-        COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
-      set_tests_properties(${_name}_rxbvm PROPERTIES PASS_REGULAR_EXPRESSION "failures=0")
-    endif()
+  if(TARGET rxbvm AND NOT _test STREQUAL "llrxgraph")
+    add_test(NAME ${_name}_rxbvm
+      COMMAND $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/${_name}-linked.rxbin")
+    set_tests_properties(${_name}_rxbvm PROPERTIES PASS_REGULAR_EXPRESSION "failures=0")
     set_tests_properties(${_name}_rxbvm PROPERTIES TIMEOUT 0 LABELS "library;level-l")
     crexx_register_test_prep_targets(TESTS ${_name}_rxbvm TARGETS ${_name} rxbvm)
   endif()

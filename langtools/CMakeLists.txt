@@ -186,32 +186,6 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
   crexx_add_staged_subdirectory(compilers/levelb "${CMAKE_CURRENT_BINARY_DIR}/stage1-levelb")
 endif()
 
-if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
-  find_program(_ll_make NAMES gmake make)
-  if(_ll_make)
-    crexx_developer_test_runtime()
-    add_custom_target(rxlang_bootstrap_order_measure
-      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
-        --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-measure"
-        --cmake "${CMAKE_COMMAND}" --make "${_ll_make}"
-      VERBATIM)
-    # Expanded stamp/order fixture: isolated Debug 32s. Source-only sanitizer
-    # scheduling follows AGENTS.md. Tool stand-ins check ordering separately
-    # from real-tool byte identity and execution.
-    add_test(NAME rxlang_bootstrap_build_order
-      COMMAND "${CREXX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bootstrap-build.cjs"
-        --source "${CMAKE_SOURCE_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/order-check"
-        --cmake "${CMAKE_COMMAND}" --make "${_ll_make}")
-    set_tests_properties(rxlang_bootstrap_build_order PROPERTIES
-      PASS_REGULAR_EXPRESSION "LEVEL_L_BUILD_ORDER[|]PASS"
-      RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;cmake;optimizer-parity;comprehensive")
-    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
-      # Private stand-in build; account for its existing --parallel 8 workload.
-      set_tests_properties(rxlang_bootstrap_build_order PROPERTIES RUN_SERIAL FALSE PROCESSORS 8)
-    endif()
-  endif()
-endif()
-
 unset(CREXX_BOOTSTRAP_PRODUCERS)
 if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(compilers)

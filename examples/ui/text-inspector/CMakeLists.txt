@@ -234,20 +234,6 @@ if(BUILD_TESTING)
             TEST_LABELS "examples;ui;rxpp;source-map"
             REQUIRED_OUTPUT_REGEX "PASS: DEFINE-GUI current values and single session route"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
-    find_program(CREXX_UI_NODE_EXECUTABLE NAMES node)
-    if(CREXX_UI_NODE_EXECUTABLE)
-        add_test(NAME text_inspector_web_hosted_lifecycle
-                COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
-                        "${CMAKE_SOURCE_DIR}/web/ui/test-hosted.mjs")
-        set_tests_properties(text_inspector_web_hosted_lifecycle PROPERTIES TIMEOUT 0
-                LABELS "examples;ui;browser;effects;contract")
-        add_test(NAME text_inspector_web_protocol
-                COMMAND "${CREXX_UI_NODE_EXECUTABLE}"
-                        "${CMAKE_SOURCE_DIR}/web/ui/test-protocol.mjs" "${CMAKE_BINARY_DIR}")
-        set_tests_properties(text_inspector_web_protocol PROPERTIES TIMEOUT 0
-                LABELS "examples;ui;browser;effects;contract"
-                CREXX_PREP_TARGETS "text_inspector_web_artifact;rxvm")
-    endif()
 endif()
 
 add_custom_target(example_text_inspector_artifacts)

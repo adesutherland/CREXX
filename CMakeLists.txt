@@ -242,7 +242,7 @@ if (ENABLE_PARSER_MODE)
 endif()
 
 include(CTest)
-include(cmake/CrexxTestRuntime.cmake)
+option(CREXX_NATIVE_QA "Require the hosted native QA toolchain" "$ENV{CREXX_NATIVE_QA}")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxQaTiers.cmake)
 set(CREXX_QA_IMPORT "" CACHE PATH "Local laptop preset bytecode directory")
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CrexxToolDependencies.cmake)

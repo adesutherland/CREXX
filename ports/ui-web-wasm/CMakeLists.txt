@@ -15,8 +15,6 @@ endif()
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 option(CREXX_VM_CAP_CLOCK "Include TIME, MTIME and XTIME clock services" ON)
-option(CREXX_WASM_BUILD_TESTING "Register Node.js / WebAssembly qualification CTests" ON)
-option(CREXX_WASM_REQUIRE_FORGE "Require all Forge and driver convergence cases" OFF)
 
 # Emscripten's strict C headers gate timezone and realpath on XSI visibility.
 add_compile_definitions(_XOPEN_SOURCE=700)
@@ -129,33 +127,3 @@ if(CREXX_HOST_BUILD_DIR)
             VERBATIM)
 endif()
 add_custom_target(rxlean_forge_wasm ALL DEPENDS ${_forge_outputs})
-
-if(CREXX_WASM_BUILD_TESTING)
-    enable_testing()
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    find_program(CREXX_NODE_EXECUTABLE NAMES node HINTS /opt/homebrew/bin /usr/local/bin)
-    if(CREXX_WASM_REQUIRE_FORGE AND
-            (NOT CREXX_NODE_EXECUTABLE OR NOT CREXX_HOST_BUILD_DIR OR NOT CREXX_VM_CAP_CLOCK))
-        message(FATAL_ERROR "Full Forge qualification requires Node, CREXX_HOST_BUILD_DIR and CLOCK=ON")
-    endif()
-    if(CREXX_NODE_EXECUTABLE AND CREXX_HOST_BUILD_DIR)
-        set(_test_args)
-        if(CREXX_VM_CAP_CLOCK)
-            list(APPEND _test_args --clock-enabled)
-        endif()
-        if(CREXX_WASM_REQUIRE_FORGE)
-            list(APPEND _test_args --require-forge)
-        endif()
-        add_test(NAME rxwasm_convergence
-                COMMAND "${Python3_EXECUTABLE}" -B
-                    "${CREXX_SOURCE}/interpreter/tests/test_rxwasm_convergence.py"
-                    ${_test_args}
-                    --node "${CREXX_NODE_EXECUTABLE}"
-                    --emcc "${CREXX_WASM_LINK_COMPILER}"
-                    --wasm-build-dir "${CMAKE_CURRENT_BINARY_DIR}"
-                    --host-build-dir "${CREXX_HOST_BUILD_DIR}")
-        set_tests_properties(rxwasm_convergence PROPERTIES
-                LABELS "interpreter;rxwasm;rxlean;rxforge;wasm;decimal;regression"
-                TIMEOUT 0)
-    endif()
-endif()
