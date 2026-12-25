@@ -1,0 +1,66 @@
+name: Bootstrap (Mac ARM)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/versions/bootstrap.env
+      - .github/workflows/bootstrap.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  bootstrap:
+    runs-on: macos-15
+    concurrency: bootstrap-macos-arm64
+    defaults:
+      run:
+        shell: bash
+    env:
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-bootstrap-macos-arm64
+      VM: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-macos-arm64
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/bootstrap.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the native VMs
+        run: |
+          oras pull "$VM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+      - name: Look up the bootstrap version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$BOOTSTRAP_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - name: Build the boot tools and Level B library
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF
+          cmake --build build --target bootstrap-tools
+          cmake --install build --component bootstrap-tools --prefix bootstrap
+      - name: Reuse the published bootstrap
+        if: steps.lookup.outputs.found == 'true'
+        run: |
+          oras pull "$PACKAGE:$BOOTSTRAP_VERSION"
+          cmake -E tar xzf bootstrap.tar.gz
+      - name: Compile, assemble and run a Level B library test
+        run: |
+          ./bootstrap/bin/rxc-boot -x --no-exe-import -i bootstrap/bin -o check lib/rxfnsb/tests_functional/ts_reverse.crexx
+          ./bootstrap/bin/rxas-boot -o check check
+          ./bin/rxvm --no-autoload check.rxbin bootstrap/bin/library.rxbin
+      - name: Publish the tested bootstrap
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E tar czf bootstrap.tar.gz bootstrap
+          oras push "$PACKAGE:$BOOTSTRAP_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" bootstrap.tar.gz:application/gzip

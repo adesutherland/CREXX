@@ -55,6 +55,14 @@ install(TARGETS ${_core_vm_targets} RUNTIME DESTINATION bin COMPONENT core-vm EX
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin COMPONENT core-vm EXCLUDE_FROM_ALL)
 install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT core-vm EXCLUDE_FROM_ALL)
 
+# The first Level B library is the module stream consumed before rxlink exists.
+crexx_add_build_stage(bootstrap-tools
+        DESCRIPTION "Bootstrap compiler, assembler and Level B library"
+        REQUIRED_TARGETS rxc-boot rxas-boot library-unlinked)
+get_target_property(_bootstrap_library library-unlinked CREXX_SEED_INPUTS)
+install(TARGETS rxc-boot rxas-boot RUNTIME DESTINATION bin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
+install(FILES "${_bootstrap_library}" DESTINATION bin COMPONENT bootstrap-tools EXCLUDE_FROM_ALL)
+
 crexx_add_build_stage(stage-0-boot
         DESCRIPTION "Native bootstrap tools and unlinked Rexx linker inputs"
         REQUIRED_TARGETS stage-c0-native rxc-boot rxas-boot rxbvm rxcpack llrxascataloggen

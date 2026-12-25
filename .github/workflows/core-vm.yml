@@ -1,4 +1,4 @@
-name: Core VMs
+name: Core VMs (Mac ARM)
 
 # Set CORE_VM_VERSION manually to 0.YY.MM.DD.counter to rebuild all platforms.
 # Each tag holds core-vm.tar.gz with bin/ ready to extract. Reuse ignores source changes.
@@ -6,10 +6,14 @@ on:
   push:
     branches: [develop]
     paths:
-      - .github/package-versions.env
+      - .github/versions/core-vm.env
       - .github/workflows/core-vm.yml
   workflow_dispatch:
   workflow_call:
+    inputs:
+      platform: {type: string, default: macos-arm64}
+      runner: {type: string, default: macos-15}
+      cmake: {type: string, default: ''}
 
 permissions:
   contents: read
@@ -17,34 +21,21 @@ permissions:
 
 jobs:
   core-vm:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { platform: linux-x64,    os: ubuntu-24.04 }
-          - { platform: macos-arm64,  os: macos-15 }
-          - { platform: macos-x86_64, os: macos-15-intel }
-          - platform: windows-mingw
-            os: windows-2025
-            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
-          - platform: windows-msvc
-            os: windows-2025
-            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
-    name: ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    concurrency: core-vm-${{ matrix.platform }}
+    name: ${{ inputs.platform || 'macos-arm64' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    concurrency: core-vm-${{ inputs.platform || 'macos-arm64' }}
     defaults:
       run:
         shell: bash
     env:
-      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-${{ matrix.platform }}
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-${{ inputs.platform || 'macos-arm64' }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: oras-project/setup-oras@v2
-      - name: Read manual package versions
-        run: cat .github/package-versions.env >> "$GITHUB_ENV"
+      - name: Read the manual VM version
+        run: cat .github/versions/core-vm.env >> "$GITHUB_ENV"
       - name: Sign in to GitHub Packages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,24 +44,22 @@ jobs:
       # Only a missing version permits a build. Registry failures must stop the job.
       - name: Look up the requested VM version
         id: lookup
-        continue-on-error: true
-        run: oras resolve "$PACKAGE:$CORE_VM_VERSION" 2>&1 | tee lookup.log
-      - name: Confirm the version is absent
-        if: steps.lookup.outcome == 'failure'
-        run: grep -i 'not found' lookup.log
+        run: |
+          oras manifest fetch "$PACKAGE:$CORE_VM_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
       - uses: ilammy/msvc-dev-cmd@v1
-        if: steps.lookup.outcome == 'failure' && matrix.platform == 'windows-msvc'
+        if: steps.lookup.outputs.found != 'true' && inputs.platform == 'windows-msvc'
         with:
           arch: x64
           toolset: '14.44'
       - name: Build the native VMs
-        if: steps.lookup.outcome == 'failure'
+        if: steps.lookup.outputs.found != 'true'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ inputs.cmake }}
           cmake --build build --target core-vm
           cmake --install build --component core-vm --prefix package
       - name: Publish the platform package
-        if: steps.lookup.outcome == 'failure'
+        if: steps.lookup.outputs.found != 'true'
         working-directory: package
         run: |
           cmake -E tar czf core-vm.tar.gz bin
@@ -84,5 +73,5 @@ jobs:
           ./bin/rxbvm --version
           ./bin/rxlean --version
       - name: Start the packaged threaded VM
-        if: matrix.platform != 'windows-msvc'
+        if: inputs.platform != 'windows-msvc'
         run: ./bin/rxtvm --version
