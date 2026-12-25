@@ -86,10 +86,20 @@ were freshly built.
 * [Functional QA](../.github/workflows/functional-qa.yml) defaults to
   `packages`. It tests the installed commands, the platform providers and
   the same precompiled examples on each available VM. The other choices
-  also run the corresponding `qa-<tier>` source target in a fresh Debug
-  tree on each platform. Select `comprehensive` for extended functional
-  coverage. This includes essential and smoke tests plus the additional
-  cases marked `extended-qa` that nightly omits. Stress, measurement,
+  run source checks in a fresh Debug tree on each platform. Select
+  `comprehensive` for extended functional coverage. The
+  [platform workflow](../.github/workflows/functional-qa-platform.yml)
+  builds `qa-prep-comprehensive` once with native C/C++ optimisation,
+  symbols and assertions. On MSVC this replaces the default Debug
+  runtime checks (`/RTC1`) with `/O2`. Other tiers use the ordinary
+  `qa-<tier>` target and flags.
+
+  To fit the six-hour job limit, two jobs on the same platform restore
+  that run's prepared tree at the same workspace path. One runs the
+  nightly selection (essential, smoke and comprehensive excluding
+  `extended-qa`). The other runs `extended-qa`. Together they cover
+  `qa-comprehensive`. CTest adds required fixtures to each selection.
+  The temporary artifact expires after one day. Stress, measurement,
   qualification and the separate optimizer parity sweep are independent.
 * [CodeQL](../.github/workflows/codeql.yml) runs on the native targets.
   [Memory checks](../.github/workflows/sanitizers.yml) have their own

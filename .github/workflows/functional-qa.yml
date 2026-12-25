@@ -34,31 +34,9 @@ jobs:
             os: windows-2025
             cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
     name: ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/packages
-      - uses: ./.github/actions/load-sdk
-        with:
-          platform: ${{ matrix.platform }}
-      - name: Run the installed tool checks and the same Mac ARM examples on each platform
-        run: |
-          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/sdk" -DCHECK_EXAMPLES=ON
-          ctest --test-dir checks --output-on-failure --no-tests=error
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: matrix.platform == 'windows-msvc' && inputs.tier && inputs.tier != 'packages'
-        with:
-          arch: x64
-          toolset: '14.44'
-      - name: Run the selected source suite on request
-        if: inputs.tier && inputs.tier != 'packages'
-        env:
-          TIER: ${{ inputs.tier }}
-        run: |
-          cmake -S . -B qa -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
-          cmake --build qa --target "qa-$TIER"
+    uses: ./.github/workflows/functional-qa-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      os: ${{ matrix.os }}
+      cmake: ${{ matrix.cmake || '' }}
+      tier: ${{ inputs.tier }}
