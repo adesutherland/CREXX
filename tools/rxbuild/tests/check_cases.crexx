@@ -140,6 +140,9 @@ exercise: procedure expose mode root repo graph
     call paths
     return
   end
+  /* Stop project_root() here when CTest runs beneath another project. */
+  call require rxfs..mkdir(root || '/driver') = 0, 'fixture driver directory'
+  call require rxfs..mkdir(root || '/examples') = 0, 'fixture examples directory'
   graphs = tool || '/graph'
   graph = root || graphs || '/' || mode || '/' || mode || '.graph.build'
   call require qa_common..copy_file_excl(repo || tool || '/build_demo.crexx', root || tool || '/build_demo.crexx') = 0, 'demo'

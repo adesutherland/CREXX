@@ -335,6 +335,9 @@ main: procedure = .int expose exe repo root base folder source example readme ru
   rule = 'RULE compile_program' || nl || '  ACTION = "COMPILE PROGRAM"' || nl || 'END RULE;' || nl
   result = 1
   do
+    /* Stop project_root() here when CTest runs beneath another project. */
+    call require rxfs..mkdir(root || '/driver') = 0, 'fixture driver directory'
+    call require rxfs..mkdir(root || '/examples') = 0, 'fixture examples directory'
     call require qa_common..copy_file_excl(repo || '/' || source, root || '/' || source) = 0, source
     call require qa_common..copy_file_excl(repo || '/' || example, root || '/' || example) = 0, example
     call require qa_common..copy_file_excl(repo || '/' || readme, root || '/' || readme) = 0, readme
