@@ -1,0 +1,232 @@
+/* Explicit task targets require Level G. The processes under test are the
+ * real crexx driver and rxvme, each with its own working directory. */
+options levelg
+namespace crexx_driver_output_lock expose process_worker
+import concurrency
+import rxfnsb
+import _rxsysb
+import rxfs
+import rxhash
+import rxplatform
+import qa_common
+
+process_worker: class implements .taskwork
+  *: factory
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.null_value()
+    cmd = .string[]; i = .int
+    do i = 3 to request.count()
+      call arrayappend cmd, request.item(i).as_string()
+    end
+    out = ''; err = ''
+    code = qa_common..run_tool_capture(request.item(1).as_string(), cmd, out, err, request.item(2).as_string())
+    fields = .channelvalue[]
+    fields[1] = .channelvalue.integer_value(code)
+    fields[2] = .channelvalue.string_value(out)
+    fields[3] = .channelvalue.string_value(err)
+    return .channelvalue.array_value(fields)
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then call _rxsysb..raise 'ERROR', detail, ''
+  return
+
+write_file: procedure
+  arg path = .string, text = .string
+  call require qa_common..write_text_file(path, text) = 0, path
+  return
+
+launch: procedure = .task expose scope target
+  arg tool = .string, cwd = .string, args = .string[]
+  fields = .channelvalue[]
+  fields[1] = .channelvalue.string_value(tool)
+  fields[2] = .channelvalue.string_value(cwd)
+  i = .int
+  do i = 1 to args[0]
+    fields[i+2] = .channelvalue.string_value(args[i])
+  end
+  return scope.submit(target, .channelvalue.array_value(fields))
+
+result_of: procedure = .channelvalue
+  arg child = .task
+  done = child.wait(-1)
+  call require done.succeeded(), done.message()
+  return done.value()
+
+success: procedure
+  arg child = .task, expected = ''
+  value = result_of(child)
+  out = value.item(2).as_string()
+  call require value.item(1).as_integer() = 0 & (expected == '' | pos(expected, out) > 0), out || value.item(3).as_string()
+  return
+
+fixture: procedure = .string expose nl
+  return 'options levelb' || nl || 'import rxfnsb' || nl || 'import rxfs' || nl || 'import rxplatform' || nl || ,
+    'main: procedure = .int' || nl || '  arg argv = .string[]' || nl || ,
+    '  marker = argv[1]' || nl || '  gate = argv[2]' || nl || '  label = argv[3]' || nl || ,
+    '  if charout(marker, "ready") <> 0 then return 3' || nl || '  ignored = charout(marker)' || nl || ,
+    '  if gate <> "-" then do' || nl || '    do tick = 1 to 800' || nl || ,
+    '      if rxfs..isfile(gate) then leave' || nl || '      ignored = rxplatform..sleep(25)' || nl || ,
+    '    end' || nl || '    if rxfs..isfile(gate) = 0 then return 4' || nl || '  end' || nl || ,
+    '  say "LOCK PASS" label' || nl || '  return 0' || nl
+
+start: procedure = .task expose source dir keep crexx
+  arg label = .string
+  args = .string[]
+  if label == 'reader' | label == 'reused' then args[1] = '--nocompile'
+  else if keep = 0 then args[1] = '--nokeep'
+  if label == 'reader' | label == 'refused' then do
+    call arrayappend args, '--lock-timeout'
+    call arrayappend args, '0'
+  end
+  call arrayappend args, source
+  call arrayappend args, '--args'
+  call arrayappend args, label || '.marker'
+  if label == 'first' then call arrayappend args, 'release.flag'
+  else call arrayappend args, '-'
+  call arrayappend args, label
+  return launch(crexx, dir, args)
+
+stamp: procedure = .string
+  arg path = .string
+  records = .string[]; errors = .string[]
+  address crexx 'stat :path' output records error errors
+  call require rc = 0 & records[0] > 0, path
+  mark = pos(' mtime=', records[1])
+  call require mark > 0, records[1]
+  return substr(records[1], mark+7)
+
+refused: procedure expose dir
+  arg label = .string, hash = .string
+  value = result_of(start(label))
+  err = value.item(3).as_string()
+  call require value.item(1).as_integer() <> 0 & pos('timed out waiting for output lock', err) > 0, label || ' ' || err
+  call require rxfs..pathkind(dir || '/' || label || '.marker') = 0, 'refused contender ran'
+  call require rxhash..sha256filehex(dir || '/same.rxbin') == hash, 'owned image changed'
+  return
+
+contend: procedure expose dir keep
+  image = dir || '/same.rxbin'; assembly = dir || '/same.rxas'
+  first = start('first')
+  delay = 0
+  do while rxfs..isfile(dir || '/first.marker') = 0
+    if first.terminal() then do
+      value = result_of(first)
+      call require 0, 'driver exited before gate ' || value.item(2).as_string() || value.item(3).as_string()
+    end
+    delay = rxplatform..sleep(25)
+  end
+  call require first.terminal() = 0, 'driver exited before release'
+  hash = rxhash..sha256filehex(image)
+  before_bin = stamp(image); before_asm = stamp(assembly)
+  /* ADDRESS stat is second-granular. Cross a second before starting a writer. */
+  delay = rxplatform..sleep(1050)
+  call refused 'refused', hash
+  if keep = 1 then call refused 'reader', hash
+  second = start('second')
+  delay = rxplatform..sleep(500)
+  call require first.terminal() = 0 & second.terminal() = 0, 'drivers must overlap until release'
+  call require rxfs..pathkind(dir || '/second.marker') = 0, 'second program ran during first'
+  call require before_bin == stamp(image) & before_asm == stamp(assembly), 'contender rewrote owned output'
+  call write_file dir || '/release.flag', ''
+  call success first, 'LOCK PASS first'
+  call success second, 'LOCK PASS second'
+  call require rxfs..isfile(dir || '/same.crexx-driver.lock') = 1, 'missing persistent lock'
+  call require rxfs..isfile(image) = keep & rxfs..isfile(assembly) = keep, 'incorrect kept outputs'
+  if keep = 1 then call success start('reused'), 'LOCK PASS reused'
+  return
+
+scenario: procedure expose work dir keep source
+  arg name = .string
+  dir = work || '/' || name
+  keep = name \== 'nokeep'
+  source = 'same.crexx'
+  if name == 'rxpp' then source = 'same.rxpp'
+  call write_file dir || '/' || source, fixture()
+  do
+    call contend
+  on signal error,notready,channel_error,task_failure,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    /* Release the waiting fixture before the controller drains all children. */
+    call write_file dir || '/release.flag', ''
+    call require 0, name || ' ' || problem.message()
+  end
+  return
+
+controls: procedure expose work crexx rxvme nl
+  cwd = work || '/compile_only'
+  code = 'options levelb' || nl || 'main: procedure = .int' || nl || '  return 0' || nl
+  call write_file cwd || '/left.crexx', code
+  call write_file cwd || '/right.crexx', code
+  args = .string[]; args[1] = 'left.crexx'; args[2] = 'right.crexx'; args[3] = '--noexec'
+  first = launch(crexx,cwd,args)
+  args[1] = 'right.crexx'; args[2] = 'left.crexx'
+  second = launch(crexx,cwd,args)
+  call success first
+  call success second
+  i = .int; stem = ''
+  do i = 1 to 2
+    stem = cwd || '/' || word('left right',i)
+    call require rxfs..isfile(stem || '.rxbin') = 1 & rxfs..isfile(stem || '.crexx-driver.lock') = 1, stem
+  end
+  cwd = work || '/lock_error'
+  call require qa_common..mkdir_p(cwd || '/unavailable.crexx-driver.lock') = 0, cwd
+  call write_file cwd || '/unavailable.crexx', fixture()
+  args[1] = '--lock-timeout'; args[2] = '0'; args[3] = 'unavailable.crexx'; args[4] = '--args'
+  args[5] = 'marker'; args[6] = '-'; args[7] = 'error'
+  value = result_of(launch(crexx, cwd, args))
+  err = value.item(3).as_string()
+  call require value.item(1).as_integer() <> 0 & pos('cannot acquire output lock',err) > 0 & ,
+    pos('timed out waiting for output lock',err) = 0 & rxfs..pathkind(cwd || '/marker') = 0, err
+  cwd = work || '/prebuilt'
+  call write_file cwd || '/prebuilt.crexx', 'options levelb' || nl || 'main: procedure = .int' || nl || '  say "PREBUILT PASS"' || nl || '  return 0' || nl
+  call arraydrop args
+  args[1] = 'prebuilt.crexx'; args[2] = '--noexec'
+  call success launch(crexx, cwd, args)
+  batch = .int; children = .task[]; run = .string[]; run[1] = 'prebuilt'
+  do batch = 1 to 3
+    do i = 1 to 8
+      children[i] = launch(rxvme, cwd, run)
+    end
+    do i = 1 to 8
+      call success children[i], 'PREBUILT PASS'
+    end
+  end
+  return
+
+main: procedure = .int expose work crexx rxvme nl scope target
+  arg argv = .string[]
+  crexx = ''; rxvme = ''; parent = ''; i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--crexx' then crexx = rxfs..abspath(argv[i+1])
+      when argv[i] == '--rxvme' then rxvme = rxfs..abspath(argv[i+1])
+      when argv[i] == '--work' then parent = rxfs..abspath(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if crexx == '' | rxvme == '' | parent == '' then return 2
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  work = parent || '/driver output lock ' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  nl = '0a'x
+  pool = .taskpool.local(8, 16)
+  scope = .taskscope.collectall(pool, -1)
+  target = task .process_worker()
+  result = 1
+  do
+    call scenario 'keep'
+    call scenario 'nokeep'
+    call scenario 'rxpp'
+    call controls
+    result = 0
+  on signal error,notready,channel_error,task_failure,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  call scope.finish()
+  call pool.close()
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'PASS: crexx ordinary output lock, cleanup, and prebuilt control'
+  return result

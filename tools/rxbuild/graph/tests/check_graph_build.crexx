@@ -1,0 +1,351 @@
+/* Run the canonical graph executor on independent plans in a private tree. */
+options levelb
+import rxfnsb
+import rxfs
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+expect: procedure
+  arg text = .string, token = .string
+  call require pos(token, text) > 0, 'Missing ' || token || ' in ' || text
+  return
+
+count: procedure
+  arg text = .string, token = .string, expected = .int
+  call require countstr(token, text) = expected, 'Expected ' || expected || ' of ' || token || ' in ' || text
+  return
+
+write_file: procedure = .string expose folder
+  arg name = .string, data = .string
+  path = folder || '/' || name
+  call require qa_common..write_text_file(path, data) = 0, path
+  return path
+
+plan: procedure = .string
+  arg name = .string, data = .string
+  return write_file(name || '.graph.build', data)
+
+invoke: procedure = .string expose root exe
+  arg file = .string, flags = '', expected = 0
+  args = .string[]
+  args[1] = file; args[2] = '--toolchain-dir'; args[3] = qa_common..dir_name(exe)
+  i = .int
+  do i = 1 to words(flags)
+    call arrayappend args, word(flags, i)
+  end
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(exe, args, out, err, root)
+  text = changestr('0d0a'x, out || err, '0a'x)
+  ok = status = expected
+  if expected = -1 then ok = status > 0
+  call require ok, 'rc=' || status || ' ' || file || ' ' || flags || '0a'x || text
+  return text
+
+build: procedure = .string expose base source nl
+  arg name = .string, fields = '', input = '', logical = ''
+  if input == '' then input = source
+  text = 'BUILD "' || base || '/' || name || '"' || nl
+  if logical \== '' then text = text || '  BUILD_NAME = ' || logical || nl
+  return text || '  RULE = compile_program' || nl || '  INPUT = "' || input || '"' || nl || fields || 'END BUILD;' || nl
+
+default_target: procedure = .string expose base nl
+  arg name = .string
+  return 'DEFAULT "' || base || '/' || name || '";' || nl
+
+single: procedure = .string expose rule
+  arg name = .string, fields = '', input = ''
+  return rule || build(name, fields, input) || default_target(name)
+
+variables: procedure = .string expose base source nl rule
+  arg dir = ''
+  return 'BUILD_DIR = "' || base || dir || '";' || nl || 'SOURCE = "' || source || '";' || nl || rule
+
+steps: procedure expose base source folder nl
+  /* Mixed case, a UTF-8 BOM, CRLF and blank records exercise the steps reader. */
+  crlf = '0d0a'x
+  compact = 'efbbbf'x || '#!rxbuild steps' || crlf || 'BUILD_DIR = "' || base || '/compact"' || crlf || nl || ,
+    'prepare: sTeP' || crlf || '    cOmPiLe pRoGrAm "' || source || '"' || crlf || '    oUtPuT "prepare.rxbin"' || crlf || crlf || nl || ,
+    'final: STEP' || crlf || '    COMPILE PROGRAM "' || source || '"' || crlf || '    OUTPUT "final.rxbin"' || crlf || ,
+    '    aFtEr prepare' || crlf || crlf || 'dEfAuLt final' || crlf
+  call count invoke(plan('compact.steps', compact)), 'RXBUILD: built ', 2
+  call require rxfs..isfile(folder || '/compact/final.rxbin') = 1, 'missing final step'
+  call expect invoke(plan('unknown.steps', '#!rxbuild future' || nl), '', 4), 'unknown #!rxbuild format or version in line 1'
+  old = '#!rxbuild steps' || nl || 'STEP old:' || nl || '    OUTPUT "old.stamp"' || nl
+  text = invoke(plan('old-header.steps', old), '', 4)
+  call expect text, 'old step header'
+  call expect text, 'name: STEP'
+
+  stamp = '#!rxbuild steps' || nl || 'BUILD_DIR = "' || base || '/default-stamp"' || nl || ,
+    'run: STEP' || nl || '  INPUT "' || source || '"' || nl || '  COMMAND "cmake"' || nl || ,
+    '  ARGS -E echo "__RXBUILD_META__:literal" "end"' || nl || '  EXPECT_RC 0' || nl || '  STAMP' || nl || ,
+    'consumer: STEP' || nl || '  INPUT run.OUTPUT' || nl || '  COMMAND "cmake"' || nl || ,
+    '  ARGS -E true' || nl || '  EXPECT_RC 0' || nl || '  STAMP' || nl || 'DEFAULT consumer' || nl
+  text = invoke(plan('default-stamp.steps', stamp), '--verbose')
+  call expect text, 'depends='
+  call expect nl || text || nl, nl || '__RXBUILD_META__:literal end' || nl
+  call require rxfs..isfile(folder || '/default-stamp/run.stamp') = 1, 'run stamp'
+  call require rxfs..isfile(folder || '/default-stamp/consumer.stamp') = 1, 'consumer stamp'
+  return
+
+/* cmake can restore the same timestamp portably, even on Windows without touch. */
+restore_time: procedure expose folder
+  args = .string[]; args[1] = '-E'; args[2] = 'tar'; args[3] = 'cf'; args[4] = 'source.tar'
+  args[5] = '--mtime=2023-11-14 22:13:20'; args[6] = 'content-source.crexx'
+  out = ''; err = ''
+  call require qa_common..run_tool_capture('cmake', args, out, err, folder) = 0, out || err
+  call arraydrop args
+  args[1] = '-E'; args[2] = 'tar'; args[3] = 'xf'; args[4] = 'source.tar'
+  call require qa_common..run_tool_capture('cmake', args, out, err, folder) = 0, out || err
+  return
+
+content_state: procedure expose nl
+  code = 'options levelb' || nl || 'main: procedure = .int' || nl || "  say 'content-one'" || nl || '  return 0' || nl
+  file = write_file('content-source.crexx', code)
+  state = plan('content-state', single('content-state.rxbin', '', file))
+  call expect invoke(state), 'built'
+  call expect invoke(state, '--explain'), 'reason=up to date'
+  marker = write_file('content-state.rxbin.rxbuild-state.in-progress', 'RXBUILD IN PROGRESS')
+  text = invoke(state, '--explain')
+  call expect text, 'reason=interrupted previous action'
+  call expect text, 'built'
+  call require rxfs..pathkind(marker) = 0, 'stale marker'
+  call restore_time
+  call expect invoke(state, '--explain'), 'reason=up to date'
+  call write_file 'content-source.crexx', changestr('content-one', code, 'content-two')
+  call restore_time
+  flags = .string[]
+  flags[1] = '--explain'; flags[2] = '--env RXBUILD_PHASE93=one --explain'; flags[3] = '--env RXBUILD_PHASE93=two --explain'
+  i = .int; changed = ''
+  do i = 1 to 3
+    changed = invoke(state, flags[i])
+    call expect changed, 'reason=content or action changed'
+    call expect changed, 'built'
+  end
+  return
+
+default_build: procedure expose base nl folder
+  decl = variables() || ,
+    'BUILD "${BUILD_DIR}/prepare.rxbin"' || nl || '  RULE = compile_program' || nl || '  INPUT = "${SOURCE}"' || nl || 'END BUILD;' || nl || ,
+    'BUILD "${BUILD_DIR}/final.rxbin"' || nl || '  RULE = compile_program' || nl || '  INPUT = "${SOURCE}"' || nl || ,
+    '  DEPENDS_ON = "${BUILD_DIR}/prepare.rxbin"' || nl || 'END BUILD;' || nl || 'DEFAULT "${BUILD_DIR}/final.rxbin";' || nl
+  file = plan('default', decl)
+  text = invoke(file, '--verbose --jobs 4')
+  call expect text, 'RXBUILD TOOLCHAIN: root='
+  call count text, 'RXBUILD: built ', 2
+  call expect invoke(file, '--clean'), 'RXBUILD CLEAN: removed='
+  call count invoke(file, '--rebuild'), 'RXBUILD: built ', 2
+  call steps
+  rebuild = plan('rebuild-setting', 'REBUILD = "true";' || nl || single('rebuild-setting.rxbin'))
+  call expect invoke(rebuild), 'RXBUILD: built ' || base || '/rebuild-setting.rxbin'
+  final = base || '/final.rxbin'
+  verbose = 'RXBUILD VERBOSE: action=COMPILE PROGRAM'
+  text = invoke(file, '--verbose ' || final)
+  call expect text, verbose
+  call expect text, 'input='
+  call expect text, 'output='
+  call expect text, 'depends='
+  call expect text, 'up to date'
+  call expect invoke(file, '-keep -verbose3 ' || final), verbose
+  text = invoke(file, '--explain')
+  call count text, 'RXBUILD: up to date', 2
+  call count text, 'reason=up to date', 2
+  call content_state
+  call require rxfs..delete(folder || '/final.rxbin') = 0, final
+  text = invoke(file, '--explain ' || final)
+  call expect text, 'up to date ' || base || '/prepare.rxbin'
+  call expect text, 'reason=output missing'
+  call expect text, 'built ' || final
+  return
+
+
+query: procedure = .string
+  arg file = .string, flags = .string
+  text = invoke(file, flags)
+  call require pos('RXBUILD: built', text) = 0 & pos('RXBUILD: ran', text) = 0, text
+  return text
+
+queries: procedure
+  arg file = .string
+  text = query(file, '--dump-graph')
+  call expect text, 'RXBUILD GRAPH BEGIN'
+  call expect text, 'source_graph='
+  call expect text, 'name=child'
+  call expect text, 'name=parent'
+  call expect text, 'depends_build=child -> output='
+  call expect text, 'RXBUILD GRAPH END'
+  text = query(file, '--list-targets')
+  call expect text, 'TARGET output='
+  call expect text, 'name=child'
+  call expect text, 'name=parent'
+  text = query(file, '--show-dependencies parent')
+  call expect text, 'TARGET '
+  call expect text, 'depends_build=child -> target='
+  text = query(file, '--reverse-dependencies child')
+  call expect text, 'TARGET '
+  call expect text, 'dependent='
+  call expect text, 'parent.rxbin'
+  text = query(file, '--show-graph parent')
+  call expect text, 'TARGET '
+  call expect text, 'child'
+  call expect text, 'input '
+  text = query(file, '--dump-graph=json')
+  doc = .rxjson..jsondocument(text)
+  call require doc.valid() = 1 & doc.type('targets') == 'array', text
+  names = .string[]
+  i = .int
+  do i = 1 to doc.count('targets')
+    names[i] = doc.get('targets.' || i || '.name')
+  end
+  call require qa_common..array_contains(names, 'parent') = 1 & qa_common..array_contains(names, 'child') = 1, text
+  text = query(file, '--dump-graph=json --env RXBUILD_DIAGNOSTIC=hidden --unset-env RXBUILD_DIAGNOSTIC_UNUSED')
+  info = .rxjson..jsondocument(text)
+  call require info.valid() = 1 & info.type('toolchain_dir') \== 'missing' & pos('hidden', text) = 0, text
+  call require info.type('environment.overrides') == 'array' & info.count('environment.overrides') = 1, text
+  call require info.get('environment.overrides.1') == 'RXBUILD_DIAGNOSTIC', text
+  call require info.type('environment.unset') == 'array' & info.count('environment.unset') = 1, text
+  call require info.get('environment.unset.1') == 'RXBUILD_DIAGNOSTIC_UNUSED', text
+  return
+
+logical_edge: procedure = .string expose nl
+  arg target = .string
+  return '  DEPENDS_ON_BUILD = ' || target || nl
+
+composed_build: procedure expose nl source rule root
+  decl = variables('/logical') || ,
+    'BUILD "${BUILD_DIR}/prepare.rxbin"' || nl || '  BUILD_NAME = prepare' || nl || ,
+    '  RULE = compile_program' || nl || '  INPUT = "${SOURCE}"' || nl || 'END BUILD;' || nl || ,
+    'BUILD "${BUILD_DIR}/final.rxbin"' || nl || '  BUILD_NAME = final_program' || nl || ,
+    '  RULE = compile_program' || nl || '  INPUT = "${SOURCE}"' || nl || ,
+    logical_edge('prepare') || 'END BUILD;' || nl || 'DEFAULT_BUILD = final_program;' || nl
+  logical = plan('logical', decl)
+  call count invoke(logical), 'RXBUILD: built ', 2
+  call expect invoke(logical, 'prepare'), 'up to date'
+  decl = variables('/included') || 'BUILD "${BUILD_DIR}/child.rxbin"' || nl || '  BUILD_NAME = child' || nl || ,
+    '  RULE = compile_program' || nl || '  INPUT = "${SOURCE}"' || nl || 'END BUILD;' || nl || 'DEFAULT_BUILD = child;' || nl
+  call plan 'nested/included', decl
+  composed = plan('composed', 'INCLUDE_GRAPH "nested/included.graph.build"' || nl || rule || ,
+    build('parent.rxbin', logical_edge('child'), source, 'parent') || 'DEFAULT_BUILD = parent;' || nl)
+  call count invoke(composed), 'RXBUILD: built ', 2
+  call expect invoke(composed, 'child'), 'up to date'
+  call queries composed
+
+  call plan 'php', rule || build('php-reader.rxbin', '', source, 'reader')
+  call plan 'fortran_iv', rule || build('fortran-reader.rxbin', '', source, 'reader')
+  decl = 'INCLUDE_GRAPH "php.graph.build" AS php' || nl || 'INCLUDE_GRAPH "fortran_iv.graph.build" AS fortran_iv' || nl || ,
+    rule || build('namespaced.rxbin', logical_edge('php.reader') || logical_edge('fortran_iv.reader'), source, 'all_readers') || ,
+    'DEFAULT_BUILD = all_readers;' || nl
+  alias_plan = plan('namespaced', decl)
+  call count invoke(alias_plan), 'RXBUILD: built ', 3
+  call expect invoke(alias_plan, 'php.reader'), 'up to date'
+  text = query(alias_plan, '--dump-graph')
+  call expect text, 'source_graph=php'
+  call expect text, 'source_graph=fortran_iv'
+  call expect text, 'depends_build=php.reader -> output='
+  call expect text, 'depends_build=fortran_iv.reader -> output='
+  multiple = plan('multi-output', single('multi-output.rxbin', '  OUTPUT = "' || source || '"' || nl))
+  text = query(multiple, '--dump-graph=json')
+  doc = .rxjson..jsondocument(text)
+  call require doc.valid() = 1 & doc.type('targets.1.outputs') == 'array' & doc.count('targets.1.outputs') = 1, text
+  call require qa_common..to_slash(doc.get('targets.1.outputs.1')) == root || '/' || source, text
+  return
+
+invalid: procedure
+  arg name = .string, payload = .string, diagnostic = .string, extra = ''
+  file = plan(name, payload)
+  text = invoke(file, '', -1)
+  call expect text, diagnostic
+  if extra \== '' then call expect text, extra
+  if name == 'duplicate-output' then call expect qa_common..to_slash(text), file
+  return
+
+errors: procedure expose base source nl rule
+  duplicate = '  OUTPUT = "' || base || '/duplicate.map"' || nl
+  call invalid 'duplicate-output', single('duplicate-output.rxbin', duplicate || duplicate), 'duplicate output'
+  call invalid 'missing-output', single('missing-output.rxbin', '  OUTPUT = "' || base || '/not-produced.rxbin"' || nl), ,
+    'action did not produce', 'not-produced.rxbin'
+  call plan 'include-cycle-b', 'INCLUDE_GRAPH "include-cycle-a.graph.build"' || nl
+  call invalid 'include-cycle-a', 'INCLUDE_GRAPH "include-cycle-b.graph.build"' || nl, 'graph include cycle detected'
+  call invalid 'unknown-build-name', single('unknown-name.rxbin', logical_edge('not_declared')), 'Unknown build target name: not_declared'
+  call invalid 'ambiguous-default', build('ambiguous.rxbin', '', source, 'ambiguous') || default_target('ambiguous.rxbin') || ,
+    'DEFAULT_BUILD = ambiguous;' || nl, 'both DEFAULT and DEFAULT_BUILD are defined'
+  call invalid 'missing', single('missing.rxbin', '', 'does/not/exist.crexx'), 'missing input'
+  call invalid 'unknown', changestr('compile_program', build('unknown.rxbin'), 'no_such_rule') || default_target('unknown.rxbin'), 'unknown rule'
+  edge_a = '  DEPENDS_ON = "' || base || '/a.rxbin"' || nl
+  edge_b = '  DEPENDS_ON = "' || base || '/b.rxbin"' || nl
+  call invalid 'cycle', rule || build('a.rxbin', edge_b) || build('b.rxbin', edge_a) || default_target('a.rxbin'), 'dependency cycle'
+  call invalid 'recursive-logical', rule || build('logical-a.rxbin', logical_edge('logical_b'), source, 'logical_a') || ,
+    build('logical-b.rxbin', logical_edge('logical_a'), source, 'logical_b') || 'DEFAULT_BUILD = logical_a;' || nl, 'dependency cycle'
+  duplicate = '  DEPENDS_ON = "' || source || '"' || nl
+  call invalid 'duplicate-physical', single('duplicate-physical.rxbin', duplicate || duplicate), 'duplicate dependency'
+  duplicate = logical_edge('duplicate_source')
+  call invalid 'duplicate-logical', rule || build('duplicate-logical-dependency.rxbin', '', source, 'duplicate_source') || ,
+    build('duplicate-logical.rxbin', duplicate || duplicate) || default_target('duplicate-logical.rxbin'), 'duplicate dependency'
+  call invalid 'duplicate', rule || build('same.rxbin') || build('same.rxbin') || default_target('same.rxbin'), 'duplicate target'
+  return
+
+run_program: procedure expose nl base rule folder example readme
+  decl = changestr('compile_program', single('demo'), 'create_exe')
+  call expect invoke(plan('create-exe', changestr('COMPILE PROGRAM', decl, 'CREATE EXE'))), 'CREATE EXE:'
+  demo = folder || '/demo'
+  if rxfs..windows() = 1 then demo = demo || '.exe'
+  call require rxfs..isfile(demo) = 1, demo
+  decl = rule || 'RULE run_program' || nl || '  ACTION = "RUN"' || nl || 'END RULE;' || nl || build('run-program.rxbin') || ,
+    'BUILD "run-demo"' || nl || '  RULE = run_program' || nl || '  INPUT = "' || base || '/run-program.rxbin"' || nl || ,
+    '  DEPENDS_ON = "' || base || '/run-program.rxbin"' || nl || '  WORK_DIR = "."' || nl || ,
+    '  ARGUMENT = "-a" "' || example || '"' || nl || '  RUNTIME_ARGUMENT = "' || example || '"' || nl || ,
+    '  RUNTIME_ARGUMENT = "' || readme || '"' || nl || '  STDIN = ""' || nl || 'END BUILD;' || nl || 'DEFAULT "run-demo";' || nl
+  text = invoke(plan('run', decl), '--verbose --env RXBUILD_PHASE92=enabled --unset-env RXBUILD_PHASE92_UNUSED')
+  call expect text, 'RXBUILD: ran'
+  call expect text, 'RXBUILD DEMO: generated program executed'
+  call expect text, 'RXBUILD ENVIRONMENT: overrides=1 unset=1'
+  call count text, 'runtime_argument=', 2
+  text = invoke(plan('dry-run', single('dry-run.rxbin')), '--dry-run --verbose')
+  call expect text, 'state=dry-run'
+  call expect text, 'RXBUILD: would build'
+  call require pos('RXBUILD: built', text) = 0 & rxfs..pathkind(folder || '/dry-run.rxbin') = 0, text
+  return
+
+main: procedure = .int expose exe repo root base folder source example readme rule nl
+  arg argv = .string[]
+  exe = ''; repo = ''
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--rxbuild' then exe = qa_common..norm_path(rxfs..abspath(argv[i+1]))
+      when argv[i] == '--source' then repo = qa_common..physical_dir_path(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if exe == '' | repo == '' then return 2
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxbuild graph ' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  base = '.crexx-build/graph-test'
+  folder = root || '/' || base
+  source = 'tools/rxbuild/build_demo.crexx'
+  example = 'tools/rxbuild/graph/example.graph.build'
+  readme = 'tools/rxbuild/graph/README.md'
+  nl = '0a'x
+  rule = 'RULE compile_program' || nl || '  ACTION = "COMPILE PROGRAM"' || nl || 'END RULE;' || nl
+  result = 1
+  do
+    call require qa_common..copy_file_excl(repo || '/' || source, root || '/' || source) = 0, source
+    call require qa_common..copy_file_excl(repo || '/' || example, root || '/' || example) = 0, example
+    call require qa_common..copy_file_excl(repo || '/' || readme, root || '/' || readme) = 0, readme
+    call default_build
+    call composed_build
+    call errors
+    call run_program
+    result = 0
+  on signal error,notready,channel_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr 'RXBUILD_TEST|FAIL|' || problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXBUILD_TEST|PASS'
+  return result

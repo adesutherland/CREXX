@@ -1,0 +1,94 @@
+/* ISA-SAFETY-PROVE-01. A host signal cannot prove a VM panic. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+import jit_aot_fixtures
+
+run: procedure = .string expose root
+  arg exe = .string, argv = .string[], failure = 0, diagnostic = ''
+  out = vm_command(exe, argv, root, -failure)
+  if diagnostic \== '' then call require pos(diagnostic, out || vm_stderr()) > 0, argv[argv[0]] || ' ' || out || vm_stderr()
+  return out
+
+check_engine: procedure expose cases tiers stem
+  arg exe = .string, mode = ''
+  args = .string[]
+  if mode \== '' then do
+    args[1] = mode; args[2] = '--no-autoload'; args[3] = stem; args[4] = '-a'
+  end
+  index = args[0] + 1
+  i = .int; out = ''
+  do i = 1 to words(cases)
+    args[index] = word(cases, i)
+    out = run(exe, args, 1, 'VM ERROR:')
+    call require pos('UNREACHABLE', out) = 0 & pos('TRAPPED_UNEXPECTEDLY', out) = 0, args[index] || ' ' || out
+  end
+  args[index] = 'overflow_default_halt'
+  out = run(exe, args, 1)
+  call require pos('UNREACHABLE_OVERFLOW_DEFAULT', out) = 0, out
+  do i = 1 to 3
+    args[index] = word('overflow_sigignore_wrap linkparent_bpon_ok linkparent_helper_ok', i)
+    out = run(exe, args)
+    call require pos(word('OVERFLOW_WRAP_OK BPON_LINKPARENT_OK HELPER_LINKPARENT_OK', i), out) > 0, args[index] || ' ' || out
+  end
+  tiers = tiers + 1
+  return
+
+exercise: procedure expose repo rxas vm backend forge root ext stem
+  call reset_jit
+  stem = root || '/safety_panics'
+  args = .string[]; args[1] = '-o'; args[2] = stem; args[3] = repo || '/interpreter/tests/rxas/safety_panics.rxas'
+  call run rxas, args
+  call check_engine vm, '--no-jit'
+  if backend == '' then return
+  call require rxfs..isfile(backend) = 1, backend
+  call set_variable 'CREXX_RXVM_JIT_BACKEND', backend
+  call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD', '1'
+  call check_engine vm, '--jit'
+  call reset_jit
+  if forge == '' then do
+    forge = qa_common..dir_name(vm) || '/rxforge' || ext
+    if rxfs..isfile(forge) <> 1 then return
+  end
+  exe = root || '/safety_panics_forged' || ext
+  args[2] = exe; args[3] = stem || '.rxbin'
+  call run forge, args
+  call require rxfs..isfile(exe) = 1, exe
+  call check_engine exe
+  return
+
+main: procedure = .int expose repo rxas vm backend forge root ext cases tiers
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n-1] == '--source' then do
+      repo = argv[n]
+      n = n - 2
+    end
+  end
+  if n < 2 | n > 4 | repo == '' then return 2
+  repo = qa_common..physical_dir_path(repo)
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  rxas = rxfs..abspath(argv[1]); vm = rxfs..abspath(argv[2]); backend = ''; forge = ''
+  if n >= 3 then backend = rxfs..abspath(argv[3])
+  if n = 4 then forge = rxfs..abspath(argv[4])
+  cases = 'bgetu8_oob bsetu16_oob pgeti_oob bfill_oob attrgeti_oob attrsetf_oob attrlink_oob setattrs_neg ' || ,
+    'minattrs_neg ishl_oob ishr_neg linkarg_oob hexchar_oob linkparent_sigtrap'
+  tiers = 0
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxvm-panics-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXVM_SAFETY_PANICS_PASS|vm=' || qa_common..base_name(vm) || '|tiers=' || tiers || '|cases=' || words(cases)
+  return result

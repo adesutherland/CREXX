@@ -1,0 +1,166 @@
+/* Verify the published package's linker inputs and loader-relative closure.
+ * copy|partial INPUT WRITER PROOF consumes this fixture's generated CMake
+ * input. links MANIFEST ARCHIVE LINKER PLUGIN RUNTIME PROVIDER checks the
+ * final files emitted by the public helper.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+verify_entries: procedure
+  arg doc = .rxjson..jsondocument, root = .string, key = .string, inputs = .string[]
+  names = .string[]; hashes = .string[]
+  i = .int; j = .int; field = ''; name = ''; hash = ''; matched = 0
+  do i = 1 to doc.count(key)
+    field = key || '.' || i || '.'
+    name = doc.get(field || 'path')
+    hash = doc.get(field || 'sha256')
+    call require name \== '' & name \== '.' & name \== '..' & verify(name, '/\:', 'M') = 0, 'Invalid package path ' || name
+    call require qa_common..array_contains(names, name) = 0, 'Duplicate published file ' || name
+    call require length(hash) = 64 & hash == rxhash..sha256filehex(root || '/' || name), 'Published bytes differ for ' || name
+    names[i] = name
+    hashes[i] = hash
+  end
+  do i = 1 to inputs[0]
+    name = qa_common..base_name(inputs[i])
+    matched = 0
+    do j = 1 to names[0]
+      if names[j] == name then do
+        call require hashes[j] == rxhash..sha256filehex(inputs[i]), 'Source bytes differ for ' || inputs[i]
+        matched = 1
+        leave
+      end
+    end
+    call require matched, key || ' omitted ' || inputs[i]
+  end
+  return
+
+links: procedure
+  arg args = .string[]
+  doc = .rxjson..jsondocument(qa_common..read_text_file(args[2]))
+  call require doc.valid() = 1, 'Malformed ' || args[2]
+  call require doc.get('version') == '1' & doc.get('provider') == 'rxcopy_provider', 'Unexpected manifest identity'
+  call require rxfs..isfile(args[7]) = 1, 'Static provider archive missing'
+  call require doc.count('link_libraries') = 2, 'LINK_FILES input was dropped'
+  root = qa_common..dir_name(args[2])
+  inputs = .string[]
+  inputs[1] = args[3]; inputs[2] = args[4]
+  call verify_entries doc, root, 'link_libraries', inputs
+  inputs[1] = args[5]; inputs[2] = args[6]
+  call verify_entries doc, root, 'runtime_files', inputs
+  say 'PASS: target/concrete linker files and rxplugin runtime dependency hashes'
+  return
+
+/* Read only the quoted paths on a single file(GENERATE) declaration. */
+paths: procedure
+  arg text = .string, key = .string, expose items = .string[]
+  call arraydrop items
+  prefix = 'set(' || key || ' '
+  start = pos(prefix, text)
+  call require start > 0, 'Missing ' || prefix
+  line = substr(text, start + length(prefix))
+  line = left(line, pos('0a'x, line || '0a'x) - 1)
+  start = pos('"', line)
+  stop = 0
+  do while start > 0
+    stop = pos('"', line, start + 1)
+    call require stop > start + 1, 'Invalid path in ' || line
+    call arrayappend items, substr(line, start + 1, stop - start - 1)
+    start = pos('"', line, stop + 1)
+  end
+  return
+
+control: procedure
+  arg partial = .int, input = .string, writer = .string, proof = .string
+  call time('R')
+  call require qa_common..mkdir_p(proof) = 0, 'Cannot create ' || proof
+  source = qa_common..read_text_file(input)
+  roots = .string[]; branch = .string[]
+  call paths source, 'runtime_files', roots
+  call require roots[0] = 3 - partial, 'Unexpected runtime_files count'
+  modes = 'complete missing'
+  manifest = 'copy_control.native.json'
+  if partial = 1 then do
+    call paths source, 'branch', branch
+    call require branch[0] = 1, 'Expected one branch path'
+    call arrayappend roots, branch[1]
+    modes = 'complete different missing'
+    manifest = 'partial_control.native.json'
+  end
+  i = .int; mode = ''; dest = ''; config = ''; text = ''; shadow = ''
+  bytes = .binary; extra = 'collision control' as .binary
+  args = .string[]; held = ''; out = ''; err = ''; status = 0; marker = ''; log = ''
+  do i = 1 to words(modes)
+    mode = word(modes, i)
+    dest = proof || '/' || mode || '-' || random(10000, 99999)
+    call require rxfs..mkdir(dest) = 0, 'Cannot create fresh directory ' || dest
+    text = source
+    marker = 'Unresolved inference package dependencies'
+    if mode == 'different' then do
+      shadow = proof || '/shadow/' || qa_common..base_name(roots[2])
+      call require qa_common..mkdir_p(qa_common..dir_name(shadow)) = 0, 'Cannot create shadow directory'
+      bytes = readbinary(roots[2])
+      assembler bappend bytes,extra
+      call require writebinary(shadow, bytes) >= 0, 'Cannot write ' || shadow
+      text = changestr(roots[2], text, shadow)
+      marker = 'Conflicting provider dependency bytes'
+    end
+    if partial = 0 & mode == 'missing' then do
+      text = left(source, pos('set(runtime_files ', source)-1) || 'set(runtime_files "' || roots[1] || '")' || '0a'x
+    end
+    config = proof || '/' || mode || '.cmake'
+    text = text || 'set(output "' || dest || '")' || '0a'x
+    call require qa_common..write_text_file(config, text) = 0, 'Cannot write ' || config
+    args[1] = '-DINPUT=' || config; args[2] = '-P'; args[3] = writer
+    held = ''
+    if partial = 1 & mode == 'missing' then do
+      held = branch[1] || '.held'
+      call require rxfs..pathkind(held) = 0, 'Unexpected ' || held
+      call require rxfs..move(branch[1], held) = 0, 'Cannot set aside ' || branch[1]
+    end
+    /* Restore the fixture before any status, log or manifest assertion. */
+    do
+      status = qa_common..run_tool_capture('cmake', args, out, err)
+    on signal error,channel_error,notready,conversion_error,unicode_error,out_of_range,invalid_arguments
+      status = 127
+    end
+    if held \== '' then call require rxfs..move(held, branch[1]) = 0, 'Cannot restore ' || branch[1]
+    log = out || err
+    call require qa_common..write_text_file(proof || '/' || mode || '.log', log) = 0, 'Cannot write ' || mode || ' log'
+    call require status <> 127, 'Cannot run package writer'
+    if mode == 'complete' then do
+      call require status = 0, log
+      doc = .rxjson..jsondocument(qa_common..read_text_file(dest || '/' || manifest))
+      call require doc.valid() = 1, 'Malformed ' || manifest
+      call verify_entries doc, dest, 'runtime_files', roots
+    end
+    else call require status > 0 & pos(marker, log) > 0, 'Expected ' || marker || ' in ' || log
+    say 'PASS:' mode 'published package dependency control'
+  end
+  if partial = 1 then say 'Partial package controls seconds=' || format(time('E'), , 3)
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 4 & argv[0] <> 7 then return 2
+  do
+    select
+      when argv[1] == 'links' & argv[0] = 7 then call links argv
+      when (argv[1] == 'copy' | argv[1] == 'partial') & argv[0] = 4 then do
+        call control argv[1] == 'partial', argv[2], argv[3], qa_common..norm_path(rxfs..abspath(argv[4]))
+      end
+      otherwise return 2
+    end
+  on signal error,channel_error,notready,conversion_error,unicode_error,out_of_range,invalid_arguments as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  return 0

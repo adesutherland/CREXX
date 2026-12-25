@@ -196,6 +196,9 @@ if(ENABLE_GTK)
 endif()
 
 if(BUILD_TESTING)
+    add_custom_target(check_ui_schema
+        COMMAND ${qa_CheckClient} "${CREXX_UI_CONTRACT_DIR}"
+        DEPENDS qa-driver-CheckClient "${CREXX_UI_CATALOG_SOURCE}" VERBATIM)
     add_subdirectory(tests_functional)
 endif()
 

@@ -1,0 +1,21 @@
+/* The CMake generation rule holds its output lock while this observer runs.
+ * Record which lexer options reached the real generator, then pass the
+ * arguments and streams through untouched. No cache decisions live here. */
+options levelb
+import rxfnsb
+import _rxsysb
+
+main: procedure = .int
+  arg argv = .string[]
+  path = getenv('CREXX_GENERATOR_EVENTS')
+  tool = getenv('CREXX_GENERATOR_TOOL')
+  if path == '' | tool == '' then return 2
+  events = readbinary(path) as .string
+  record = 'observer-a'
+  i = .int
+  do i = 1 to argv[0]
+    if argv[i] == '--lexer-in' | argv[i] == '--lexer-out' then record = record || ' ' || argv[i]
+  end
+  updated = (events || record || '0a'x) as .binary
+  if writebinary(path, updated) <> binlength(updated) then return 2
+  return _rxsysb..processrun(tool, argv)

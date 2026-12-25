@@ -1,0 +1,158 @@
+/* Classic expression values, diagnostics and numeric mode boundaries. */
+options levelb
+import rxfnsb
+import qa_common
+import contract_fixture
+
+/* Short fragments use \n for a physical source line. All other bytes pass through. */
+expand_lines: procedure = .string
+  arg text = .string
+  return changestr('\n', text, '0a'x)
+
+check: procedure
+  arg stem = .string, text = .string, expected = .string, classic = 1
+  call contract_fixture..check_case stem, expand_lines(text), expand_lines(expected), classic
+  return
+
+value_case: procedure expose program expected_output
+  arg expression = .string, answer = .string
+  program = program || 'say ' || expression || '\n'
+  expected_output = expected_output || answer || '\n'
+  return
+
+values: procedure expose program expected_output
+  program = 'options levelc\n'; expected_output = ''
+  call value_case '-2**2', '4'
+  call value_case '2**3**2', '64'
+  call value_case '2**-2', '0.25'
+  call value_case '0**0', '1'
+  call value_case '1**9223372036854775808', '1'
+  call value_case '1.0001**1000000000', '1.89174533E+43427'
+  call value_case '1.0001**-1000000000', '5.28612380E-43428'
+  call value_case '1+2*3-4/2', '5'
+  call value_case '-7%3', '-2'
+  call value_case '-7//3', '-1'
+  call value_case "' 07 ' = 7", '1'
+  call value_case "' + 6 ' = 6", '1'
+  call value_case "' 07 ' == 7", '0'
+  call value_case "'a'='a '", '1'
+  call value_case "''='  '", '1'
+  call value_case "''==' '", '0'
+  call value_case "'a'>>'A'", '1'
+  call value_case "'a'\>>'A'", '0'
+  call value_case "'a' || 'b' 'c'", 'ab c'
+  call value_case "'a'('b')", 'ab'
+  call value_case '\0 & 1 | 0 && 1', '0'
+  call value_case '1 && 0', '1'
+  call check 'values', program, expected_output
+  return
+
+numeric_modes: procedure
+  arg level = .string
+  header = 'options level' || level || ' numeric_classic\n'
+  call check 'mode_' || level, header || 'say -3**2\nsay 2**3**2\nsay 7/2\nsay 7%2\nsay 7//2\nreturn 0\n', '9\n64\n3.5\n3\n1\n', 0
+  call check 'common_' || level, 'options level' || level || ' numeric_common\nsay -3**2\nsay 2**3**2\nreturn 0\n', '-9\n512\n', 0
+  reduced = 'return 0\nreduced: procedure = .void\nnumeric digits 3\n'
+  source = header || 'numeric digits 8\na=2.9999 as .decimal\nb=1 as .decimal\ncall reduced a,b\n' || reduced || ,
+    'arg expose a=.decimal, b=.decimal\nsay a%b\nsay a//b\na=a%b\nsay a\nsay 0.0**0\nreturn\n'
+  call check 'decimal_mode_' || level, source, '2\n0.999\n2\n1\n', 0
+  mantissa = 'a=1.0000000000000000000000000000000000000001 as .decimal\n'
+  source = header || 'numeric digits 50\n' || mantissa || 'call reduced a\n' || reduced || ,
+    'arg expose a=.decimal\nsay a**100000000000000000000.0\nreturn\n'
+  call check 'retained_power_' || level, source, '1\n', 0
+  source = header || 'numeric digits 512\n' || mantissa || 'b=100000000000000000000.' || copies('0',520) || ,
+    ' as .decimal\ncall reduced a,b\n' || reduced || 'arg expose a=.decimal,b=.decimal\nsay a**b\nreturn\n'
+  call check 'retained_exponent_' || level, source, '1\n', 0
+  return
+
+trapped: procedure expose next_error
+  arg statement = .string, code = .string
+  source = 'options levelc\nsignal on syntax name caught\n' || statement || "\nsay 'MISSED'\nexit 99\ncaught:\n" || ,
+    "say rc || '|' || sigl || '|' || condition('E')\n" || "if .MN <> condition('E') | .SIGL <> sigl then exit 97\n" || ,
+    "if condition('C') <> 'SYNTAX' | condition('I') <> 'SIGNAL' then exit 98\nexit\n"
+  call check 'error' || next_error, source, left(code, pos('.', code) - 1) || '|3|' || code || '\n'
+  next_error = next_error + 1
+  return
+
+errors: procedure expose next_error
+  next_error = 0
+  call trapped "say 'x'+1", '41.1'
+  call trapped "say 1+'x'", '41.2'
+  call trapped "say +'x'", '41.3'
+  call trapped "say -'x'", '41.3'
+  call trapped 'say 1/0', '42.3'
+  call trapped 'say 1%0', '42.3'
+  call trapped 'say 1//0', '42.3'
+  call trapped 'say 2**1.5', '26.8'
+  call trapped 'say 2&&1', '34.5'
+  call trapped 'say 1&&2', '34.6'
+  call trapped 'say 2&1', '34.5'
+  call trapped 'say 1&2', '34.6'
+  call trapped 'say 2|1', '34.5'
+  call trapped 'say 1|2', '34.6'
+  call trapped 'say \2', '34.6'
+  call trapped "if 2 then say 'BAD'", '34.1'
+  call trapped "select; when 2 then say 'BAD'; otherwise nop; end", '34.2'
+  call trapped 'do while 2; nop; end', '34.3'
+  call trapped 'do until 2; nop; end', '34.4'
+  call trapped 'numeric digits 2; say 999%1', '26.11'
+  call trapped 'numeric digits 2; say 999//1', '26.12'
+  call trapped 'say 2**1e20', '42.1'
+  call trapped 'say 0.5**1e20', '42.2'
+  call contract_fixture..check_case 'untrapped', expand_lines('options levelc\nsay 1/0\n'), 'RXC-LC-42.3', 1, '', '', '', '', 0, 0, 28, 'program.rexx:2:'
+  source = expand_lines('options levelc\n/* left' || '00'x || 'right */ say 1/0\n')
+  call contract_fixture..check_case 'nul_diagnostic', source, 'program.rexx:2:', 1, '', '', '', '', 0, 0, 28, '/* left\0right */ say 1/0'
+  return
+
+bad: procedure
+  arg index = .int, body = .string, code = .string
+  call contract_fixture..check_invalid 'source_error' || index, expand_lines('options levelc\n' || body || '\n'), 'RXC-LC-' || code
+  return
+
+exercise: procedure
+  call values
+  source = 'options levelb\nimport rexxvalue\nsay .RexxValue("+ 6").compareEqual(.RexxValue("6")).asString()\n' || ,
+    'say .RexxValue(" + 6 ").compareEqual(.RexxValue("6"),1).asString()\nreturn 0\n'
+  call check 'common_value_guard', source, '0\n1\n'
+  prefix = 'options levelc\nsignal on lostdigits name caught\nnumeric digits 1\n'
+  source = prefix || "say '+ 6'+0\nsay '- 6'+0\nsay '+ 06'+0\nexit\ncaught:\nsay 'WRONG LOSTDIGITS'\nexit 98\n"
+  call check 'sign_blank_lostdigits', source, '6\n-6\n6\n'
+  call check 'sign_blank_genuine_lostdigits', prefix || "say '+ 67'+0\nexit 99\ncaught:\nsay condition('D')\nexit\n", '+ 67\n'
+  call numeric_modes 'b'
+  call numeric_modes 'g'
+  call errors
+  source = 'options levelc\nflag=0\nsay 0 & mark()\nsay 1 | mark()\nsay 1 && mark()\nsay flag\nexit\n' || ,
+    'mark: procedure expose flag\nflag=flag+1\nreturn 1\n'
+  call check 'eager', source, '0\n1\n0\n3\n'
+  source = 'options levelc\nnumeric digits 4\nsay 12345+0\nnumeric fuzz 1\nsay 1.234=1.235\ncall child\nsay digits() fuzz() form()\nexit\n' || ,
+    'child: procedure\nnumeric digits 6\nnumeric fuzz 2\nnumeric form engineering\nreturn\n'
+  call check 'numeric', source, '1.235E+4\n0\n4 1 SCIENTIFIC\n'
+  call check 'rounding', 'options levelc\nnumeric digits 3\nsay 1.234-1.233\nsay 2.9999%1\nsay 2.9999//1\nsay 999.9%1\nexit\n', '0\n2\n0.999\n999\n'
+  source = 'options levelc\nsay=3\nif=4\nparse=5\nsay say if parse\nsay .5+1e-1\nsay 123abc 1a.b\n' || ,
+    "say 'a''b' 'a""b'\nsay '[' || ''x || ']'\nsay c2x('F F0'x)\nsay c2x('1 1010'b)\n" || ,
+    "say 1 +, /* continuation */\n2\n/* outer /* nested */ comment */\nlabel1: ; label2: ; say 'labels'\nexit\n"
+  call check 'lexical', source, '3 4 5\n0.6\n123ABC 1A.B\na''b a"b\n[]\n0FF0\n1A\n3\nlabels\n'
+  call check 'signal_alias', "options levelc\nsignal next\nexit 95\nnext:\nif sigl <> .SIGL then exit 94\nsay 'signal-alias'\nexit\n", 'signal-alias\n'
+  call bad 0, 'say .unknown', '50.1'
+  call bad 1, 'say name.()', '51.1'
+  call bad 2, "say 'GG'x", '15.3'
+  call bad 3, "say '12'b", '15.4'
+  call bad 4, "say '12 1'x", '15.1'
+  call bad 5, "say 'unclosed", '6.2'
+  call bad 6, '/* unclosed', '6.1'
+  call bad 7, 'say 1 +', '35.1'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  do
+    call contract_fixture..start_fixture argv, 'classic_expression_contract'
+    call exercise
+    call contract_fixture..finish_fixture
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    call contract_fixture..close_fixture
+    return 1
+  end
+  say 'PASS Classic expression contract'
+  return 0

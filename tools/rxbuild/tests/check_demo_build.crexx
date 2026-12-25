@@ -1,0 +1,169 @@
+/* Build the real demo rule with private imports, in a directory with spaces. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+invoke: procedure expose work cmake
+  arg args = .string[]
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(cmake, args, out, err, work)
+  call require status = 0, 'cmake rc=' || status || ' ' || out || err
+  return
+
+fixture: procedure expose work cmake source bin generator make_program build
+  src = work || '/source'
+  lib = src || '/library'
+  nl = '0a'x
+  call require qa_common..copy_file_excl(bin || '/library.rxbin', lib || '/library.rxbin') = 0, 'library.rxbin'
+  call require qa_common..copy_file_excl(bin || '/rxcexits.rxbin', lib || '/rxcexits.rxbin') = 0, 'rxcexits.rxbin'
+  rules = 'foreach(name library rxcexits)' || nl || ,
+    '  add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/${name}.rxbin"' || nl || ,
+    '    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin"' || nl || ,
+    '    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/${name}.rxbin" "${CMAKE_BINARY_DIR}/bin/${name}.rxbin"' || nl || ,
+    '    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${name}.rxbin" VERBATIM)' || nl || ,
+    'endforeach()' || nl || ,
+    'add_custom_target(library DEPENDS "${CMAKE_BINARY_DIR}/bin/library.rxbin")' || nl || ,
+    'add_custom_target(compiler_exit_bin DEPENDS "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")' || nl
+  call require qa_common..write_text_file(lib || '/CMakeLists.txt', rules) = 0, 'import declarations'
+  project = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+    'project(rxbuild_demo_order C)' || nl || ,
+    'set(BUILD_TESTING OFF)' || nl || ,
+    'function(configure_linker_for_static_lib)' || nl || 'endfunction()' || nl || ,
+    'function(crexx_install_targets)' || nl || 'endfunction()' || nl || ,
+    'foreach(target rxfnsl fs fs_static _platform _platform_static _hash _hash_static)' || nl || ,
+    '  add_custom_target(${target})' || nl || 'endforeach()' || nl || ,
+    'add_library(rxvml INTERFACE)' || nl || 'add_library(rxpashim INTERFACE)' || nl || ,
+    'add_subdirectory(library)' || nl || ,
+    'foreach(tool rxc rxas rxlink rxcpack rxlang)' || nl || ,
+    '  add_executable(${tool} IMPORTED GLOBAL)' || nl || ,
+    '  set_target_properties(${tool} PROPERTIES IMPORTED_LOCATION "' || bin || '/${tool}")' || nl || ,
+    'endforeach()' || nl || ,
+    'include("' || source || '/cmake/CrexxToolDependencies.cmake")' || nl || ,
+    'include("' || source || '/cmake/CrexxImportRoots.cmake")' || nl || ,
+    'add_subdirectory("' || source || '/tools/rxbuild" rxbuild)' || nl
+  call require qa_common..write_text_file(src || '/CMakeLists.txt', project) = 0, 'fixture declarations'
+  args = .string[]
+  args[1] = '-S'; args[2] = src; args[3] = '-B'; args[4] = build
+  args[5] = '-G'; args[6] = generator; args[7] = '-DCMAKE_MAKE_PROGRAM=' || make_program
+  call invoke args
+  return
+
+generate: procedure expose build
+  args = .string[]
+  args[1] = '--build'; args[2] = build; args[3] = '--target'; args[4] = 'rxbuild_example'
+  args[5] = '--parallel'; args[6] = '8'
+  call invoke args
+  return
+
+/* ADDRESS stat reports whole seconds. Cross a second even before no-op builds
+ * so regenerating an identical file in the same second cannot go undetected. */
+tick: procedure
+  args = .string[]
+  args[1] = '-E'; args[2] = 'sleep'; args[3] = '1.05'
+  call invoke args
+  return
+
+read_stamps: procedure expose products
+  arg expose stamps = .string[]
+  lines = .string[]; errors = .string[]; path = ''; mark = 0; i = .int
+  do i = 1 to 4
+    path = products[i]
+    call arraydrop lines
+    address crexx 'stat :path' output lines error errors
+    call require rc = 0 & lines[0] > 0, 'stat ' || path
+    mark = pos(' mtime=', lines[1])
+    call require mark > 0, lines[1]
+    stamps[i] = substr(lines[1], mark + 7)
+  end
+  return
+
+verify_demo: procedure expose work bin products original
+  call require rxhash..sha256filehex(products[4]) == original, 'changed image'
+  argv = .string[]
+  argv[1] = products[4]; argv[2] = products[1]; argv[3] = '-a'; argv[4] = 'smoke'
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(bin || '/rxbvm', argv, out, err, work)
+  call require status = 0 & out == 'RXBUILD DEMO: generated program executed' || '0a'x || 'RXBUILD DEMO ARGUMENT: smoke' || '0a'x, out || err
+  before = .string[]; after = .string[]
+  call read_stamps before
+  call tick
+  call generate
+  call read_stamps after
+  i = .int
+  do i = 1 to 4
+    call require before[i] == after[i], 'unchanged inputs regenerated ' || products[i]
+  end
+  return
+
+exercise: procedure expose work build products original
+  build = work || '/build'
+  products = .string[]
+  products[1] = build || '/bin/library.rxbin'
+  products[2] = build || '/bin/rxcexits.rxbin'
+  products[3] = build || '/build/build_demo.rxas'
+  products[4] = build || '/build/build_demo.rxbin'
+  call fixture
+  call generate
+  original = rxhash..sha256filehex(products[4])
+  call require length(original) = 64, 'no demo image'
+  call verify_demo
+  before = .string[]; after = .string[]; args = .string[]
+  i = .int; pass = .int
+  do i = 1 to 2
+    do pass = 1 to 2
+      call read_stamps before
+      call tick
+      if pass = 1 then call require rxfs..delete(products[i]) = 0, products[i]
+      else do
+        args[1] = '-E'; args[2] = 'touch'
+        args[3] = work || '/source/library/' || qa_common..base_name(products[i])
+        call invoke args
+      end
+      call generate
+      call read_stamps after
+      call require after[i] > before[i] & after[3] > before[3], 'missing rebuild for ' || products[i]
+      call require after[3-i] == before[3-i], 'unrelated import rebuilt ' || products[3-i] || ' ' || before[3-i] || ' -> ' || after[3-i]
+      call verify_demo
+    end
+  end
+  call require rxfs..delete(products[4]) = 0, products[4]
+  call generate
+  call verify_demo
+  return
+
+main: procedure = .int expose work cmake source bin generator make_program
+  arg argv = .string[]
+  source = ''; bin = ''; cmake = ''; generator = ''; make_program = ''
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--source' then source = qa_common..physical_dir_path(argv[i+1])
+      when argv[i] == '--bin' then bin = qa_common..physical_dir_path(argv[i+1])
+      when argv[i] == '--cmake' then cmake = argv[i+1]
+      when argv[i] == '--generator' then generator = argv[i+1]
+      when argv[i] == '--make-program' then make_program = argv[i+1]
+      otherwise return 2
+    end
+  end
+  if source == '' | bin == '' | cmake == '' | generator == '' | make_program == '' then return 2
+  parent = qa_common..physical_dir_path('.')
+  work = parent || '/rxbuild demo ' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'RXBUILD_DEMO_BUILD|PASS|clean,missing-imports,changed-imports,noops,execution'
+  return result

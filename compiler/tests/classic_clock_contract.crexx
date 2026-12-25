@@ -1,0 +1,41 @@
+/* Classic clock snapshots, elapsed timers and procedure boundaries. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import contract_fixture
+
+exercise: procedure
+  nl = '0a'x
+  pause = "address SYSTEM 'cmake -E sleep 1.1'" || nl
+  source = "options levelc" || nl || "start=time('E')" || nl || "if start <> 0 then exit 81" || nl || ,
+    "pair=time('L') || '|' || time('L')" || nl || "parse var pair first '|' second" || nl || ,
+    "if first \== second then exit 82" || nl || "before=time('L')" || nl || pause || ,
+    "if rc <> 0 then exit 83" || nl || "if before == time('L') then exit 84" || nl || ,
+    "if time('E') < 0.5 then exit 85" || nl || "if shared() < 0.5 then exit 86" || nl || ,
+    "if private() < 0.5 then exit 87" || nl || "pair=time('L') || '|' || delayed() || '|' || time('L')" || nl || ,
+    "parse var pair first '|' middle '|' last" || nl || "if first \== last | first == middle then exit 88" || nl || ,
+    "pair=date('B') || '|' || time('L') || '|' || date('B')" || nl || "parse var pair first '|' middle '|' last" || nl || ,
+    "if first \== last then exit 89" || nl || "pair=time('R') || '|' || time('E')" || nl || ,
+    "parse var pair elapsed '|' restarted" || nl || "if elapsed < 0.5 | restarted <> 0 then exit 90" || nl || ,
+    "/* Condition sampling repeats for an empty loop body. */" || nl || "start=time('E')" || nl || ,
+    "do while time('E') < 0.05" || nl || "end" || nl || "say 'PASS: compiled Classic clock lifetime'" || nl || ,
+    "exit" || nl || "shared:" || nl || "return time('E')" || nl || "private: procedure" || nl || ,
+    "return time('E')" || nl || "delayed: procedure" || nl || pause || "if rc <> 0 then exit 91" || nl || "return time('L')" || nl
+  if rxfs..windows() = 1 then nl = '0d0a'x
+  call contract_fixture..check_case 'clock', source, 'PASS: compiled Classic clock lifetime' || nl, 1, 'clock.rexx', '', '', '', 1
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  do
+    call contract_fixture..start_fixture argv, 'classic_clock_contract'
+    call exercise
+    call contract_fixture..finish_fixture
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    call contract_fixture..close_fixture
+    return 1
+  end
+  say 'PASS clock contract'
+  return 0

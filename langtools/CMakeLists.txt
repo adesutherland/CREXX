@@ -186,6 +186,35 @@ if(NOT CREXX_LEVEL_L_STANDALONE)
   crexx_add_staged_subdirectory(compilers/levelb "${CMAKE_CURRENT_BINARY_DIR}/stage1-levelb")
 endif()
 
+if(UNIX AND NOT CREXX_LEVEL_L_STANDALONE)
+  find_program(_ll_make NAMES gmake make)
+  if(_ll_make)
+
+    add_custom_target(rxlang_bootstrap_order_measure
+      COMMAND ${qa_check_bootstrap_build}
+        --source "${CMAKE_SOURCE_DIR}" --bin "${CMAKE_BINARY_DIR}/bin" --vm $<TARGET_FILE:rxbvm>
+        --driver "${CREXX_QA_DRIVERS}/check_bootstrap_build/check_bootstrap_build.rxbin"
+        --common "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
+        --cmake "${CMAKE_COMMAND}" --make "${_ll_make}"
+      DEPENDS qa-driver-check_bootstrap_build VERBATIM)
+    # Expanded stamp/order fixture: isolated Debug 32s. Source-only sanitizer
+    # scheduling follows AGENTS.md. Tool stand-ins check ordering separately
+    # from real-tool byte identity and execution.
+    crexx_add_driver_test(rxlang_bootstrap_build_order check_bootstrap_build
+        --source "${CMAKE_SOURCE_DIR}" --bin "${CMAKE_BINARY_DIR}/bin" --vm $<TARGET_FILE:rxbvm>
+        --driver "${CREXX_QA_DRIVERS}/check_bootstrap_build/check_bootstrap_build.rxbin"
+        --common "${CREXX_QA_DRIVERS}/qa_common/qa_common.rxbin"
+        --cmake "${CMAKE_COMMAND}" --make "${_ll_make}")
+    set_tests_properties(rxlang_bootstrap_build_order PROPERTIES
+      PASS_REGULAR_EXPRESSION "LEVEL_L_BUILD_ORDER[|]PASS"
+      RUN_SERIAL TRUE TIMEOUT 0 LABELS "level-l;cmake;optimizer-parity;comprehensive")
+    if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+      # Private stand-in build; account for its existing --parallel 8 workload.
+      set_tests_properties(rxlang_bootstrap_build_order PROPERTIES RUN_SERIAL FALSE PROCESSORS 8)
+    endif()
+  endif()
+endif()
+
 unset(CREXX_BOOTSTRAP_PRODUCERS)
 if(NOT CREXX_LEVEL_L_STANDALONE)
   add_subdirectory(compilers)

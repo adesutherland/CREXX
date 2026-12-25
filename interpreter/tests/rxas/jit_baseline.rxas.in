@@ -1,0 +1,117 @@
+.globals=1
+g0 .expose=prod.global
+
+main() .locals=10
+    load g0, 10
+    load r2, 0
+    load r4, 1
+loop:
+    bgt done, r4, 32
+    load r5, 2
+    imult r6, r4, 3
+    icopy r7, r4
+    call r3, step_entry(), r5
+    iadd r2, r2, r3
+    inc r4
+    br loop
+done:
+    load r8, 12
+    call1 r9, fib(), r8
+    iadd r2, r2, r9
+    itos r2
+    concat r1, "{tag}:", r2
+    say r1
+    call r1, catch_bad_stoi()
+    say r1
+    ret 0
+
+fib() .locals=4
+    ble base, a1, 1
+    isub r1, a1, 1
+    call1 r2, fib(), r1
+    isub r1, a1, 2
+    call1 r3, fib(), r1
+    iadd r0, r2, r3
+    ret r0
+base:
+    ret a1
+
+leaf_add() .locals=3
+    iadd r0, a1, a2
+    iadd r0, r0, g0
+    ret r0
+
+grow_and_check() .locals=6
+    minattrs a1, a2, 0
+    attrlink r1, a1, a2
+    icopy r1, a3
+    unlink r1
+    attrlink r2, a1, 1
+    refmake r3, r2
+    unlink r2
+    reflink r4, r3
+    icopy r5, r4
+    unlink r4
+    iadd r0, r5, a3
+    ret r0
+
+string_probe() .locals=8
+    seq r2, a1, "ok"
+    rne r3, a1, "building"
+    req r4, a1, "007"
+    strlen r5, a1
+    load r6, 0
+    strchar r7, a1, r6
+    iadd r0, r2, r3
+    iadd r0, r0, r4
+    iadd r0, r0, r5
+    iadd r0, r0, r7
+    ret r0
+
+step_entry() .locals=11
+    null r10
+    load r1, 2
+    icopy r2, a1
+    icopy r3, a2
+    call r4, leaf_add(), r1
+
+    load r5, 3
+    link r6, r10
+    icopy r7, r4
+    icopy r8, a2
+    call r9, grow_and_check(), r5
+    unlink r6
+
+    load r1, "ok"
+    beq str_call, a2, 5
+    load r1, "7"
+str_call:
+    call1 r2, string_probe(), r1
+    iadd r0, r9, r2
+    ret r0
+
+bad_stoi_leaf() .locals=3
+    stoi r1, a1
+    ret r1
+
+catch_bad_stoi() .locals=5
+    sigbr conv_caught, "CONVERSION_ERROR"
+    load r1, 12
+    load r2, "123"
+    load r3, 0
+s_loop:
+    bgt s_fail, r3, 12
+    beq trigger_bad, r3, 11
+    call1 r4, bad_stoi_leaf(), r2
+    iadd r1, r1, r4
+    inc r3
+    br s_loop
+trigger_bad:
+    load r2, "not_an_int"
+    call1 r4, bad_stoi_leaf(), r2
+s_fail:
+    ret "FAIL: missed conversion error"
+conv_caught:
+    itos r1
+    concat r0, "CONV_OK:", r1
+    ret r0

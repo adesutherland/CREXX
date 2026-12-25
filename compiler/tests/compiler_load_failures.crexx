@@ -1,0 +1,106 @@
+/* Check missing and malformed compiler imports with a private, isolated rxc. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+invoke: procedure = .string expose root
+  arg tool = .string, args = .string[], ok = 1, diagnostic = ''
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool, args, out, err, root)
+  detail = tool || ' rc=' || status || ' ' || out || err
+  if ok = 1 then call require status = 0, detail
+  else call require status > 0 & status <> 127, detail
+  if diagnostic \== '' then call require pos(diagnostic, err) > 0, 'Expected ' || diagnostic || ' in ' || detail
+  return changestr('0d0a'x, out, '0a'x)
+
+compile: procedure expose exe root source
+  arg stem = .string, ok = .int, diagnostic = '', optional = ''
+  key = 'RXCP_EXIT_MODULE'
+  if optional == '' then address crexx 'unsetenv :key'
+  else address crexx 'setenv :key :optional'
+  call require rc = 0, key
+  args = .string[]
+  if stem == 'broken' then args[1] = '-x'
+  call arrayappend args, '-i'
+  call arrayappend args, root
+  call arrayappend args, '-o'
+  call arrayappend args, root || '/' || stem
+  call arrayappend args, source
+  call invoke exe, args, ok, diagnostic
+  if ok = 0 then call require rxfs..pathkind(root || '/' || stem || '.rxas') = 0, 'failed compilation emitted ' || stem
+  return
+
+exercise: procedure expose root rxc rxas vm library exits exe source
+  exe = root || '/' || qa_common..base_name(rxc)
+  source = root || '/main.crexx'
+  /* The isolated copy must keep executable permissions. */
+  copy = .string[]; copy[1] = '-E'; copy[2] = 'copy'; copy[3] = rxc; copy[4] = exe
+  call invoke 'cmake', copy
+  nl = '0a'x
+  text = 'options levelb' || nl || 'say "before"' || nl || 'parse "hello" word' || nl || 'say word' || nl || 'say "after"' || nl
+  call require qa_common..write_text_file(source, text) = 0, source
+  call compile 'missing_library', 0, 'EXIT_MODULE_LOAD_ERROR'
+  lib = root || '/library.rxbin'
+  call require qa_common..write_text_file(lib, 'not an RXBIN file') = 0, lib
+  call compile 'invalid_library', 0, 'EXIT_MODULE_LOAD_ERROR'
+  call require qa_common..copy_file_overwrite(library, lib) = 0, lib
+  call compile 'missing_exits', 0, 'Failed to load certified exit'
+  call require qa_common..copy_file_excl(exits, root || '/rxcexits.rxbin') = 0, exits
+  call compile 'working', 1
+  call compile 'optional_missing', 1, 'continuing with certified exits only', 'absent_optional'
+  key = 'RXCP_EXIT_MODULE'
+  address crexx 'unsetenv :key'
+  call require rc = 0, key
+  i = .int; stem = ''; output = ''
+  args = .string[]; image = .string[]
+  do i = 1 to 2
+    stem = root || '/' || word('working optional_missing', i)
+    args[1] = '-o'; args[2] = stem; args[3] = stem || '.rxas'
+    call invoke rxas, args
+    image[1] = stem || '.rxbin'
+    output = invoke(vm, image)
+    call require output == 'before' || nl || 'hello' || nl || 'after' || nl, output
+  end
+  text = 'options levelb' || nl || 'import broken' || nl || 'say unknown()' || nl
+  call require qa_common..write_text_file(source, text) = 0, source
+  call require qa_common..write_text_file(root || '/broken.rxbin', 'bad import bytes') = 0, 'broken.rxbin'
+  call compile 'broken', 0, 'RXBIN_IMPORT_READ_ERROR'
+  return
+
+main: procedure = .int expose root rxc rxas vm library exits
+  arg argv = .string[]
+  rxc = ''; rxas = ''; vm = ''; library = ''; exits = ''; work = ''
+  i = .int; value = ''
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    value = qa_common..norm_path(rxfs..abspath(argv[i+1]))
+    select
+      when argv[i] == '--rxc' then rxc = value
+      when argv[i] == '--rxas' then rxas = value
+      when argv[i] == '--vm' then vm = value
+      when argv[i] == '--library' then library = value
+      when argv[i] == '--exits' then exits = value
+      when argv[i] == '--work' then work = value
+      otherwise return 2
+    end
+  end
+  if rxc == '' | rxas == '' | vm == '' | library == '' | exits == '' | work == '' then return 2
+  if qa_common..mkdir_p(work) <> 0 then return 1
+  root = work || '/isolated-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(work, root) <> 0 then return 1
+  if result = 0 then say 'PASS mandatory and optional exit loads, real PARSE and malformed imports'
+  return result

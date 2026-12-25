@@ -46,10 +46,31 @@ component harnesses until each replacement passes with restricted PATH.
 | M6.1 | Trace every project script from the developer and hosted entry points through generated build commands, CTest and invoked helpers. Distinguish project code, browser assets and external tool requirements. Identify the first usable Rexx interpreter on a clean machine. | In review |
 | M6.2 | Review the existing `crexx` driver and both plan formats before selecting an orchestrator. Prove a fresh graph, an unchanged repeat, a content change at the same timestamp, missing outputs, preview accuracy and a scoped rebuild that converges on the next invocation. Record decisions on any proposed change to public syntax or graph semantics before implementation. | Both repairs verified with the installed tools on Apple Silicon. Shared fixture migration remains at M6.4 and hosted checks at M6.5 |
 | M6.3 | Replace laptop setup and build scripts with Rexx. Use C only where the bootstrap must run before Rexx is available. Verify local source builds, prebuilt and offline inputs, task selection, preview, refresh, failure recovery and warm builds with no unwanted producer commands. | Implemented in pure Rexx (`scripts/crexx_dev.crexx` + ISO C99 Stage-0 `tools/bootstrap/crexx_dev_boot.c`) and verified locally without Node.js or Python. Hosted multi-platform confirmation at M6.5 |
-| M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | The script and tool suites run with a restricted PATH. Component CTest harnesses such as `driver/tests/crexx_driver_output_lock.cjs` still need Node. Track their migration here and platform qualification at M6.5. |
+| M6.4 | Move remaining project build, test, packaging, book, maintenance and publication logic to Rexx. Verify each migrated route without Node.js or Python. Keep independent tests, signed input checks, exact revision selection and snapshot recovery after interrupted writes. Replace old callers and remove unused dependencies in the same increment. | The component drivers build with the tested tree. See the scope below. Cross-platform qualification remains at M6.5. |
 | M6.5 | Repeat the checks on Linux x64, Apple Silicon, Intel Mac, Windows MSVC and MinGW as applicable. Verify the full push, same-revision replay and VM-only checks. Reconcile the guides with the actual prerequisites and delivery evidence before closure. | Open |
 
 Use P1–P7 for delivery. Prove runtime independence with a restricted PATH.
+
+### M6.4 component driver coverage
+
+The package workflows and manual versions in [QA bootstrap](../qa-bootstrap.md)
+supersede the four-stage delivery design above. For ordinary CTest,
+[CrexxQaDrivers.cmake](../../cmake/CrexxQaDrivers.cmake) declares the Rexx
+driver inputs. Test owners retain the case arguments, fixtures, labels and
+prerequisites. Compare test names and labels with the former registrations,
+check fresh and unchanged builds, and exercise failure and cleanup paths
+without Node.js or Python on PATH.
+
+* Rexx covers the compiler, VM, library, platform and tool checks. Text
+  Inspector and the RAG examples exercise their native Rexx owner protocols.
+  Their browser hosts and actual browser rendering remain outside this proof.
+* Five former JavaScript tests are outside CTest. They cover the hosted
+  route lifecycle, RAG hosted service, query and answer HTTP executors and
+  web projection semantics. No Node.js prerequisite remains in these tiers.
+* The optional UI schema target covers the generated vocabulary. Strict
+  Ajv validation, TypeScript compilation and full WebAssembly engine
+  validation remain uncovered. Standalone provider package checks use a
+  prepared Rexx driver. Remaining Python tools have separate migration work.
 
 ### M6.1 entry points to verify
 

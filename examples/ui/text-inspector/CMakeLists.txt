@@ -429,6 +429,11 @@ if(ENABLE_GTK)
 endif()
 
 if(BUILD_TESTING)
+    crexx_add_driver_test(text_inspector_web_protocol test_protocol
+            "${CMAKE_BINARY_DIR}" "${CMAKE_BINARY_DIR}/bin/rxvm${CMAKE_EXECUTABLE_SUFFIX}")
+    set_tests_properties(text_inspector_web_protocol PROPERTIES
+            LABELS "examples;ui;browser;effects;contract"
+            CREXX_PREP_TARGETS "text_inspector_web_artifact;rxvm")
     set_property(TEST text_inspector_core_opt text_inspector_tui_opt
             APPEND PROPERTY LABELS smoke qa-applications)
 endif()

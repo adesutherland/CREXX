@@ -1,0 +1,122 @@
+/* Exercise rxlean's published capabilities, binary header validation, decimal
+ * arithmetic and an external C consumer linked solely with the compact VM. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+trim_output: procedure = .string
+  arg text = .string
+  return strip(text, 'B', '0a'x)
+
+embed: procedure expose root fixtures rxas archive cc repo generated flags
+  image = assemble_rxas(rxas, root || '/embed_mod', fixtures || '/rxlean_embed.rxas', 0)
+  file = root || '/embed_consumer.c'
+  exe = root || '/embed_consumer'
+  nl = '0a'x
+  source = '#include "rxvml.h"' || nl || '#include "rxvmcaps.h"' || nl || '#include <stdint.h>' || nl || ,
+    '#include <stdio.h>' || nl || '#include <string.h>' || nl || nl || 'int main(int argc, char **argv) {' || nl || ,
+    '    rxvml_context *ctx;' || nl || '    rxvml_value *arg, *res = NULL;' || nl || '    rxinteger out = 0;' || nl || ,
+    '    if (argc != 2) return 2;' || nl || '    if (strcmp(RXVM_PROFILE_NAME, "rxlean") != 0) return 3;' || nl || ,
+    '    if (strstr(rxvm_excluded_caps_string(), "NET_TLS") == NULL) return 4;' || nl || ,
+    '    if (strstr(rxvm_excluded_caps_string(), "REFLECTION") == NULL) return 5;' || nl || nl || ,
+    '    ctx = rxvml_create(NULL, 0);' || nl || '    if (!ctx) return 10;' || nl || ,
+    '    if (rxvml_load_module_file(ctx, argv[1]) <= 0) return 11;' || nl || '    arg = rxvml_value_new(ctx);' || nl || ,
+    '    if (!arg) return 12;' || nl || '    rxvml_set_int(arg, INT64_C(2147483659));' || nl || ,
+    '    if (rxvml_call_procedure_descriptor(' || nl || ,
+    '            ctx, "rxsig1|leanembed.twice|.int|x=.int", 1, &arg, &res) != 0 || !res) {' || nl || ,
+    '        return 13;' || nl || '    }' || nl || ,
+    '    if (rxvml_to_int(ctx, res, &out) != 0 || out != INT64_C(4294967318)) return 14;' || nl || ,
+    '    rxvml_value_free(res);' || nl || '    rxvml_value_free(arg);' || nl || '    rxvml_destroy(ctx);' || nl || ,
+    '    puts("LIBRXLEAN_EMBED_OK");' || nl || '    return 0;' || nl || '}' || nl
+  call require qa_common..write_text_file(file, source) = 0, file
+  args = flags
+  call arrayappend args, '-std=c99'
+  call arrayappend args, '-DCREXX_VM_SINGLE_THREADED=1'
+  call arrayappend args, '-DCREXX_VM_COMPACT=1'
+  call arrayappend args, '-DCREXX_VM_NO_SOCKETS=1'
+  call arrayappend args, '-DCREXX_VM_NO_CLOCK=1'
+  call arrayappend args, '-DCREXX_VM_NO_REFLECTION=1'
+  call arrayappend args, '-I' || generated
+  i = .int
+  do i = 1 to 4
+    call arrayappend args, '-I' || repo || '/' || word('interpreter interpreter/rxvml binutils/include platform', i)
+  end
+  call arrayappend args, file
+  call arrayappend args, archive
+  call arrayappend args, '-lm'
+  call arrayappend args, '-o'
+  call arrayappend args, exe
+  call vm_command cc, args, root
+  run = .string[]; run[1] = image
+  out = vm_command(exe, run, root)
+  call require trim_output(out) == 'LIBRXLEAN_EMBED_OK', out
+  return
+
+reject: procedure expose root rxlean
+  arg bytes = .binary, name = .string, offset = .int, value = .int
+  path = root || '/' || name || '.rxbin'
+  /* RXBIN offsets are zero-based. BINSETBYTE uses one-based indexing. */
+  copy = binsetbyte(bytes, offset+1, value)
+  call require writebinary(path, copy) = binlength(bytes), path
+  args = .string[]; args[1] = '--no-autoload'; args[2] = path
+  call vm_command rxlean, args, root, -1
+  return
+
+exercise: procedure expose rxlean root rxas fixtures cc
+  args = .string[]; args[1] = '-v'
+  version = vm_command(rxlean, args, root)
+  call require pos('profile: rxlean', version) > 0 & pos('NET_TLS', version) > 0 & pos('REFLECTION', version) > 0, version
+  stem = root || '/graceful'
+  image = assemble_rxas(rxas, stem, fixtures || '/rxlean_graceful.rxas', 0)
+  args[1] = '--no-autoload'; args[2] = stem
+  line = trim_output(vm_command(rxlean, args, root))
+  call require pos('GRACEFUL_OK|caught=4|profile=rxlean|dec=', line) = 1 & pos('CORE DECIMAL FS_IO', line) > 0 & ,
+    pos('NET_TLS CONCURRENCY REFLECTION CLOCK', line) > 0, line
+  library = qa_common..dir_name(rxlean) || '/library.rxbin'
+  if rxfs..isfile(library) = 1 then do
+    args[1] = stem; args[2] = library
+    other = trim_output(vm_command(rxlean, args, root))
+    call require other == line, other
+  end
+  bytes = readbinary(image)
+  header = binsubstr(bytes, 1, 8) as .string
+  call require header == 'cReXx008' & bin2x(binsubstr(bytes, 13, 4)) == '00000000', 'unexpected RXBIN header'
+  call reject bytes, 'stale_007', 7, 55
+  call reject bytes, 'bad_reserved', 12, 1
+  args[1] = '--no-autoload'; args[2] = root || '/dec_pack'
+  call assemble_rxas rxas, args[2], fixtures || '/decimal_regression_pack.rxas', 0
+  call decimal_oracle vm_command(rxlean, args, root)
+  if cc \== '' & rxfs..windows() = 0 then call embed
+  return
+
+main: procedure = .int expose rxas rxlean archive cc repo generated flags fixtures root
+  arg argv = .string[]
+  if argv[0] < 3 then return 2
+  rxas = rxfs..abspath(argv[1]); rxlean = rxfs..abspath(argv[2]); archive = rxfs..abspath(argv[3])
+  if rxfs..isfile(rxas) = 0 | rxfs..isfile(rxlean) = 0 | rxfs..isfile(archive) = 0 then return 2
+  cc = ''; repo = getenv('CREXX_REPO_ROOT'); generated = qa_common..dir_name(rxlean) || '/../generated'
+  if argv[0] >= 4 then cc = argv[4]
+  if argv[0] >= 5 then repo = argv[5]
+  if argv[0] >= 6 then generated = rxfs..abspath(argv[6])
+  if repo == '' then return 2
+  repo = qa_common..physical_dir_path(repo)
+  fixtures = repo || '/interpreter/tests/rxas'
+  flags = .string[]; i = .int
+  do i = 7 to argv[0]
+    call arrayappend flags, argv[i]
+  end
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxlean-qa-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXLEAN_GRACEFUL_CAPS_PASS|rxlean=' || qa_common..base_name(rxlean) || '|lib=' || qa_common..base_name(archive)
+  return result

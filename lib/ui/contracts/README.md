@@ -596,20 +596,11 @@ queue pressure. [conformance.jsonl](conformance.jsonl) supplies shared JSON case
 for the Level G validator and future client implementations. A message passing
 format validation can still be inadmissible to a particular live session.
 
-The optional client check uses the TypeScript compiler and an independent JSON
-Schema validator. Replace `BUILD` below with your configured build directory,
-and keep these development dependencies outside the product build:
-
-```sh
-ui_js_deps=$(mktemp -d)
-npm install --prefix "$ui_js_deps" --no-audit --no-fund --no-package-lock typescript@5.9.3 ajv@8.17.1
-node lib/ui/contracts/CheckClient.cjs BUILD/lib/ui/contracts "$ui_js_deps/node_modules"
-```
-
-These dependencies are for the explicit client check, not installed runtime
-requirements. CMake generation checks and Level G conformance tests are part of
-normal QA without JavaScript tooling. Use `qa-comprehensive` for broader prepared
-normal QA when qualifying implementation changes.
+The optional Rexx client check reads the generated JSON Schema and tests its
+vocabulary against the shared valid and invalid messages. Run it from a
+testing build with `cmake --build BUILD --target check_ui_schema`.
+The generation and Level G conformance tests remain in normal QA. TypeScript
+compilation and strict Ajv validation remain outside the Rexx check.
 
 The [7 September reference-host qualification record](QUALIFICATION-2026-09-07-REFERENCE.md)
 contains the local commands, results and tested input fingerprint for the

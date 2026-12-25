@@ -1,0 +1,202 @@
+/* Every public opcode needs a positive dispatch count on each VM.
+ * Include unoptimised source and explicit operand forms to reach opcodes
+ * which the optimiser can remove from the normal programs. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+catalogue: procedure expose repo ops
+  lines = .string[]
+  call require qa_common..read_lines_file(repo || '/binutils/include/rxops.h', lines) = 0, 'missing rxops.h'
+  ops = .string[]
+  i = .int; line = ''; id = 0; name = ''; count = 0; field = ''
+  do i = 1 to lines[0]
+    line = strip(changestr('09'x, lines[i], ' '))
+    if left(line,1) \== 'X' then iterate
+    line = strip(substr(line,2))
+    if left(line,1) \== '(' then iterate
+    line = changestr(',', substr(line,2), ' ')
+    name = word(line,1)
+    field = word(line,2)
+    call require name \== '' & field \== '' & verify(field, '0123456789') = 0, 'invalid opcode ' || lines[i]
+    id = 1 + (field as .int)
+    if id <= ops[0] then call require ops[id] == '', 'duplicate opcode ' || lines[i]
+    ops[id] = name
+    count = count + 1
+  end
+  call require count > 0 & ops[0] = count, 'opcode catalogue gap'
+  return
+
+fields: procedure = .string[]
+  arg line = .string
+  cells = .string[]; text = ''; quoted = 0; i = .int; c = ''
+  do i = 1 to length(line)
+    c = substr(line, i, 1)
+    select
+      when c == '"' then do
+        if quoted = 1 & substr(line, i+1, 1) == '"' then do
+          text = text || '"'
+          i = i+1
+        end
+        else quoted = 1 - quoted
+      end
+      when c == ',' & quoted = 0 then do
+        call arrayappend cells, text
+        text = ''
+      end
+      otherwise text = text || c
+    end
+  end
+  call require quoted = 0, 'unterminated CSV field ' || line
+  call arrayappend cells, text
+  return cells
+
+column: procedure = .int
+  arg header = .string[], name = .string
+  i = .int
+  do i = 1 to header[0]
+    if header[i] == name then return i
+  end
+  call require 0, 'missing profile column ' || name
+  return 0
+
+read_counts: procedure expose hits ops
+  arg file = .string, engine = .string, expected = .int
+  lines = .string[]
+  call require qa_common..read_lines_file(file, lines) = 0 & lines[0] > 1, file
+  head = fields(lines[1])
+  section = column(head, 'section'); name = column(head, 'name'); value = column(head, 'value')
+  id = column(head, 'id'); count = column(head, 'count')
+  vm_mode = 'rxvm'
+  if engine == 'rxbvm' then vm_mode = engine
+  keys = 'profile_mode result invalid_events counter_overflow vm_mode'
+  values = .string[]; values[1] = 'counts'; values[2] = expected; values[3] = '0'; values[4] = '0'; values[5] = vm_mode
+  seen = .int[]; i = .int; j = .int; n = 0; row = .string[]; positive = 0
+  do i = 1 to 5
+    seen[i] = 0
+  end
+  do i = 2 to lines[0]
+    if lines[i] == '' then iterate
+    row = fields(lines[i])
+    if row[section] == 'summary' then do
+      do j = 1 to 5
+        if row[name] \== word(keys,j) then iterate
+        call require row[value] == values[j], file || ' ' || lines[i]
+        seen[j] = 1
+      end
+    end
+    if row[section] == 'instruction' then do
+      if (row[count] as .int) <= 0 then iterate
+      n = (row[id] as .int) + 1
+      call require n > 0 & n <= ops[0], 'unknown dispatch ' || row[id]
+      hits[n] = 1
+      positive = positive+1
+    end
+  end
+  do i = 1 to 5
+    call require seen[i] = 1, file || ' missing ' || word(keys,i)
+  end
+  call require positive > 0, 'no positive counts in ' || file
+  return
+
+profile: procedure expose build root ext
+  arg engine = .string, image = .string, index = .int, expected = .int, marker = .string
+  file = root || '/' || engine || index || '.csv'
+  args = .string[]; args[1] = '--no-jit'; args[2] = '--no-autoload'; args[3] = '--profile=counts'
+  args[4] = '--profile-output'; args[5] = file; args[6] = image
+  out = ''; err = ''
+  /* The string input redirect appends the line terminator. */
+  status = qa_common..run_tool_stdin(build || '/bin/' || engine || ext, args, 'check-', out, err, root)
+  text = changestr('0d0a'x, out || '0a'x || err, '0a'x)
+  call require status = expected & pos('FAIL:', text) = 0 & pos('BAD:', text) = 0 & pos('PANIC:', text) = 0 & ,
+    pos('AddressSanitizer', text) = 0 & pos('LeakSanitizer', text) = 0 & (marker == '' | pos(marker, text) > 0), ,
+    image || ' status ' || status || ' ' || right(text, min(length(text), 1600))
+  call read_counts file, engine, expected
+  return
+
+add_image: procedure expose images statuses markers
+  arg path = .string, status = 0, marker = ''
+  call arrayappend images, path
+  statuses[images[0]] = status
+  call arrayappend markers, marker
+  return
+
+exercise: procedure expose root repo build rxas ops hits images statuses markers
+  arg cases = .string[]
+  call catalogue
+  images = .string[]; statuses = .int[]; markers = .string[]
+  i = .int; src = ''; stem = ''; nl = '0a'x
+  do i = 1 to cases[0]
+    call add_image build || '/interpreter/tests_' || cases[i]
+  end
+  call add_image build || '/interpreter/test_gate_f_channel_local', 0, 'PASS: Gate F F1c local channel'
+  call add_image build || '/tests/rxpa/parse_cursor_core.rxbin', 0, 'PARSE_CURSOR_CORE_PASS'
+  do i = 1 to cases[0]
+    src = repo || '/interpreter/tests/tests_' || cases[i] || '.rxas'
+    if rxfs..isfile(src) = 1 then call add_image assemble_rxas(rxas, root || '/raw_' || cases[i], src)
+  end
+  src = repo || '/interpreter/tests/tests_vm_operand_forms.rxas'
+  call add_image assemble_rxas(rxas, root || '/forms', src), 0, 'check-17' || nl || '2.5' || nl || 'Q' || nl || 'PASS: VM operand forms'
+  exits = .string[]; exits[1] = 'exit'; exits[2] = 'exit 7'; exits[3] = 'load r0,9' || nl || '    exit r0'
+  code = 0
+  do i = 1 to 3
+    code = word('0 7 9',i) as .int
+    stem = root || '/exit' || code
+    src = '.globals=0' || nl || 'main() .locals=1' || nl || '    ' || exits[i] || nl || '    ret 1' || nl
+    call require qa_common..write_text_file(stem || '.rxas', src) = 0, stem
+    call add_image assemble_rxas(rxas, stem, stem || '.rxas'), code
+  end
+  j = .int; engine = ''; hits = .int[]; required = 0; missing = ''; covered = 0
+  do j = 1 to 2
+    engine = word('rxbvm rxtvm',j)
+    do i = 1 to ops[0]
+      hits[i] = 0
+    end
+    do i = 1 to images[0]
+      call profile engine, images[i], i, statuses[i], markers[i]
+    end
+    required = 0; missing = ''; covered = 0
+    do i = 1 to ops[0]
+      if ops[i] == 'INULL' | ops[i] == 'IUNKNOWN' | ops[i] == 'INTERRUPT' then iterate
+      required = required+1
+      if hits[i] = 0 then missing = missing || ' ' || ops[i]
+      else covered = covered+1
+    end
+    say engine covered || '/' || required 'public opcodes dispatched'
+    call require required > 0 & missing == '', 'missing ' || engine || ' dispatch' || missing
+  end
+  return
+
+main: procedure = .int expose repo build rxas root ext
+  arg argv = .string[]
+  n = argv[0]
+  if n < 2 then return 2
+  repo = getenv('CREXX_REPO_ROOT')
+  if argv[n-1] == '--source' then do
+    repo = argv[n]
+    n = n-2
+  end
+  if n < 2 | repo == '' then return 2
+  repo = qa_common..physical_dir_path(repo)
+  build = qa_common..physical_dir_path(argv[1]); rxas = rxfs..abspath(argv[2])
+  cases = .string[]; i = .int
+  do i = 3 to n
+    if verify(argv[i], 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') <> 0 then return 2
+    call arrayappend cases, argv[i]
+  end
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxvm-dispatch-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise cases
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  return result

@@ -418,6 +418,7 @@ if(CREXX_LEVEL_PACKAGE)
     return()
 endif()
 
+include(cmake/CrexxQaDrivers.cmake)
 add_subdirectory(platform)
 add_subdirectory(third_party/avl_tree)
 crexx_install_targets(avl_tree)

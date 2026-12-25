@@ -1,0 +1,48 @@
+/* Check the shared -E selector and the public help text on all five CLIs. */
+options levelb
+import rxfnsb
+import qa_common
+
+main: procedure = .int
+  arg argv = .string[]
+  names = 'rxc rxas rxlink rxdas rxbvm'
+  tools = .string[]
+  i = .int; j = .int; index = 0
+  if argv[0] <> 2 * words(names) then return 2
+  do i = 1 to words(names)
+    tools[i] = ''
+  end
+  do i = 1 to argv[0] by 2
+    index = 0
+    do j = 1 to words(names)
+      if argv[i] == '--' || word(names, j) then index = j
+    end
+    if index = 0 then return 2
+    if tools[index] \== '' | argv[i+1] == '' then return 2
+    tools[index] = argv[i+1]
+  end
+  args = .string[]
+  args[1] = '-E'; args[3] = '-h'
+  out = ''; err = ''; status = 0; expected = 0; name = ''
+  do i = 1 to words(names)
+    name = word(names, i)
+    do j = 1 to 2
+      args[2] = 'UTF8'; expected = 0
+      if j = 2 then do
+        args[2] = 'not-a-page'
+        expected = 2
+        if name == 'rxlink' then expected = 1
+      end
+      status = qa_common..run_tool_capture(tools[i], args, out, err)
+      if status <> expected then do
+        call qa_common..write_stderr name || ' -E ' || args[2] || ' returned ' || status || ', expected ' || expected || '0a'x || out || err
+        return 1
+      end
+      if j = 1 & pos('-E encoding', out) = 0 then do
+        call qa_common..write_stderr name || ' help omits the text selector'
+        return 1
+      end
+    end
+  end
+  say 'PASS: five core CLIs accept UTF8 and reject unsupported pages'
+  return 0

@@ -1,0 +1,47 @@
+/* Disassemble the teaching example and check its binary-buffer operations. */
+options levelb
+import rxfnsb
+import qa_common
+import qa_workspace
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 2 then return 2
+  work = ''; error = ''
+  if qa_workspace..create_workspace('', work, error) <> 0 then do
+    call qa_common..write_stderr error
+    return 1
+  end
+  args = .string[]
+  args[1] = '-o'; args[2] = work || '/tinyexpr.rxas'; args[3] = argv[2]
+  out = ''; err = ''
+  status = 1; text = ''
+  do
+    status = qa_common..run_tool_capture(argv[1], args, out, err)
+    if status = 0 then text = qa_common..read_text_file(args[2])
+  on signal notready,channel_error,unicode_error,conversion_error,invalid_arguments as problem
+    status = 1
+    err = problem.message()
+  end
+  if qa_workspace..cleanup_workspace(work, error) <> 0 then do
+    call qa_common..write_stderr error
+    return 1
+  end
+  if status <> 0 then do
+    call qa_common..write_stderr out || err
+    return 1
+  end
+  ops = 'bgetu8 bseti64 bcmpb'
+  i = .int
+  do i = 1 to words(ops)
+    if pos(word(ops, i), text) = 0 then do
+      call qa_common..write_stderr 'Missing ' || word(ops, i)
+      return 1
+    end
+  end
+  if pos('bslice', text) > 0 then do
+    call qa_common..write_stderr 'Unexpected buffer slice copying'
+    return 1
+  end
+  say 'TINYEXPR_BINARY_SURFACE|PASS'
+  return 0

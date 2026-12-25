@@ -1,0 +1,158 @@
+copy_sparrow() .locals=19
+    copy r10, a1
+    icopy r3, a2
+    icopy r16, a3
+    load r14, "destination"
+    load r1, 873
+    icopy r14, r1
+    load r1, 9.5
+    fcopy r14, r1
+    load r4, -44
+    load r17, -55
+    setattrs r14, 7
+    bresize r14, r3
+    blen r9, r14
+    load r6, 0
+    isub r15, r3, 1
+@WIDE@
+    bne copy_sparrow_loop, r6, 0
+    blt copy_sparrow_loop, r3, 256
+    blen r12, r10
+    isub r12, r12, r3
+    isub r12, r12, 3
+    blt copy_sparrow_loop, r16, -3
+    blt copy_sparrow_loop, r12, r16
+    iadd r4, r16, 3
+    bgetu8 r17, r10, r4
+    bsetu8 r14, r6, r17
+    inc r6
+copy_sparrow_wide:
+    isub r12, r3, r6
+    blt copy_sparrow_loop, r12, 9
+    iadd r4, r16, 3
+    iadd r4, r4, r6
+    bgeti64 r17, r10, r4
+    bseti64 r14, r6, r17
+    iadd r6, r6, 8
+    br copy_sparrow_wide
+@END_WIDE@
+copy_sparrow_loop:
+    igt r12, r6, r15
+    brt copy_sparrow_end, r12
+    iadd r4, r16, 3
+    iadd r4, r4, r6
+    bgetu8 r17, r10, r4
+    bsetu8 r14, r6, r17
+    bctp copy_sparrow_loop, r6
+copy_sparrow_end:
+    attrgeti r1, 1, r10
+    attrseti r14, 1, r6
+    attrseti r14, 2, r12
+    attrseti r14, 3, r4
+    attrseti r14, 4, r17
+    attrseti r14, 5, r10
+    attrsetf r14, 6, r10
+    attrsets r14, 6, r10
+    attrseti r14, 7, r1
+    ret r14
+
+copy_mirror() .locals=19
+    copy r10, a1
+    icopy r3, a2
+    icopy r16, a3
+    load r14, "destination"
+    load r1, 873
+    icopy r14, r1
+    load r1, 9.5
+    fcopy r14, r1
+    load r4, -44
+    load r17, -55
+    link r14, r10
+    setattrs r14, 7
+    bresize r14, r3
+    blen r9, r14
+    load r6, 0
+    isub r15, r3, 1
+copy_mirror_loop:
+    igt r12, r6, r15
+    brt copy_mirror_end, r12
+    iadd r4, r16, 3
+    iadd r4, r4, r6
+    bgetu8 r17, r10, r4
+    bsetu8 r14, r6, r17
+    bctp copy_mirror_loop, r6
+copy_mirror_end:
+    attrgeti r1, 1, r10
+    attrseti r14, 1, r6
+    attrseti r14, 2, r12
+    attrseti r14, 3, r4
+    attrseti r14, 4, r17
+    attrseti r14, 5, r10
+    attrsetf r14, 6, r10
+    attrsets r14, 6, r10
+    attrseti r14, 7, r1
+    ret r14
+
+copy_base_only() .locals=9
+    null r1
+    bresize r1, a2
+    load r4, 0
+    isub r5, a2, 1
+@WIDE@
+    bne copy_base_only_loop, r4, 0
+    blt copy_base_only_loop, a2, 256
+    blen r6, a1
+    isub r6, r6, a2
+    blt copy_base_only_loop, a3, 0
+    blt copy_base_only_loop, r6, a3
+    bgetu8 r8, a1, a3
+    bsetu8 r1, r4, r8
+    inc r4
+copy_base_only_wide:
+    isub r6, a2, r4
+    blt copy_base_only_loop, r6, 9
+    iadd r7, a3, r4
+    bgeti64 r8, a1, r7
+    bseti64 r1, r4, r8
+    iadd r4, r4, 8
+    br copy_base_only_wide
+@END_WIDE@
+copy_base_only_loop:
+    igt r6, r4, r5
+    brt copy_base_only_end, r6
+    iadd r7, a3, r4
+    bgetu8 r8, a1, r7
+    bsetu8 r1, r4, r8
+    bctp copy_base_only_loop, r4
+copy_base_only_end:
+    ret r1
+
+copy_direct_idx() .locals=7
+    null r1
+    bresize r1, a2
+    load r3, 0
+    isub r4, a2, 1
+@WIDE@
+    bne copy_direct_idx_loop, r3, 0
+    blt copy_direct_idx_loop, a2, 256
+    blen r5, a1
+    blt copy_direct_idx_loop, r5, a2
+    bgetu8 r6, a1, r3
+    bsetu8 r1, r3, r6
+    inc r3
+copy_direct_idx_wide:
+    isub r5, a2, r3
+    blt copy_direct_idx_loop, r5, 9
+    bgeti64 r6, a1, r3
+    bseti64 r1, r3, r6
+    iadd r3, r3, 8
+    br copy_direct_idx_wide
+@END_WIDE@
+copy_direct_idx_loop:
+    igt r5, r3, r4
+    brt copy_direct_idx_end, r5
+    bgetu8 r6, a1, r3
+    bsetu8 r1, r3, r6
+    bctp copy_direct_idx_loop, r3
+copy_direct_idx_end:
+    ret r1

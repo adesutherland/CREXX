@@ -1,0 +1,305 @@
+/* Exercise the Level L dependency graph with Rexx stand-ins for its tools.
+ * Each invocation claims one output, including during a parallel Make build. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+write_file: procedure
+  arg path = .string, data = .string
+  call require qa_common..write_text_file(path, data) = 0, 'writing ' || path
+  return
+
+append_file: procedure
+  arg path = .string, data = .string
+  call write_file path, qa_common..read_text_file(path) || data || '0a'x
+  return
+
+bind: procedure
+  arg key = .string, val = .string
+  address crexx 'setenv :key :val'
+  call require rc = 0, 'setting ' || key
+  return
+
+option_value: procedure = .string
+  arg args = .string[], key = .string
+  i = .int
+  do i = 1 to args[0] - 1
+    if args[i] == key then return args[i+1]
+  end
+  return ''
+
+stand_in: procedure = .int
+  arg args = .string[]
+  name = qa_common..base_name(args[2])
+  path = option_value(args, '-o')
+  if name == 'rxtvm' then path = qa_common..dir_name(args[3]) || '/llsyntax.generated'
+  else do
+    if path == '' then do
+      if name == 'rxlink' then do
+        ctl = option_value(args, '-c')
+        lines = .string[]
+        call require qa_common..read_lines_file(ctl, lines) = 0, ctl
+        i = .int
+        do i = 1 to lines[0]
+          if left(lines[i], 7) == 'OUTPUT ' then path = substr(lines[i], 8)
+        end
+        call require path \== '', 'no OUTPUT in ' || ctl
+      end
+      else path = args[args[0]]
+    end
+    path = qa_common..dir_name(path) || '/' || qa_common..stem_name(path)
+    if name == 'rxc' then path = path || '.rxas'
+    else path = path || '.rxbin'
+  end
+  path = qa_common..norm_path(rxfs..abspath(path))
+  /* The claim remains until the round ends. This catches sequential and
+   * simultaneous duplicates without serialising the producers. */
+  events = getenv('LL_BUILD_EVENTS')
+  call require rxfs..isdir(events) = 1, 'missing event directory'
+  claim = events || '/' || rxhash..sha256hex(path as .binary)
+  call require rxfs..mkdir(claim) = 0, 'duplicate producer for ' || path
+  call write_file claim || '/event', name || '|' || path
+  delay = .string[]; delay[1] = '-E'; delay[2] = 'sleep'; delay[3] = '0.2'
+  call require qa_common..run_tool_inherit(getenv('LL_ORDER_CMAKE'), delay) = 0, 'delay'
+  if name == 'rxtvm' then say 'generated syntax'
+  else call write_file path, name || ': ' || qa_common..base_name(path) || '0a'x
+  return 0
+
+prepare_tree: procedure expose repo src
+  inputs = .string[]
+  call require qa_common..read_lines_file(repo || '/langtools/cmake/generator-inputs.cmake', inputs) = 0, 'manifest'
+  i = .int; rel = ''
+  do i = 1 to inputs[0]
+    if left(inputs[i], 2) \== '  ' | words(inputs[i]) <> 1 then iterate
+    rel = '/' || strip(inputs[i])
+    call require qa_common..copy_file_excl(repo || rel, src || rel) = 0, rel
+  end
+  extras = 'langtools/CMakeLists.txt langtools/cmake/generate.cmake langtools/cmake/ensure-generated.cmake langtools/bootstrap/prepare-front.cmake tools/unicode/LevelL.cmake'
+  do i = 1 to words(extras)
+    rel = '/' || word(extras, i)
+    if rxfs..pathkind(src || rel) = 0 then call require qa_common..copy_file_excl(repo || rel, src || rel) = 0, rel
+  end
+  nl = '0a'x
+  call write_file src || '/langtools/rxlang.crexx', 'fixture driver' || nl
+  call write_file src || '/langtools/rexx/llfront.crexx', '/* BEGIN FRONTEND READER */' || nl || '/* END FRONTEND READER */' || nl
+  call write_file src || '/langtools/rexx/llgenerate.crexx', 'fixture service @LLGENERATE_SOURCE_STAMP@' || nl
+  call write_file src || '/langtools/bootstrap/seed-reader.inc', 'fixture seed' || nl
+  call write_file src || '/langtools/grammar/levell.levell', 'fixture grammar' || nl
+  call write_file src || '/tools/unicode/gennorm2.levell', 'fixture grammar' || nl
+  /* Keep the -S argument intact even where the kernel splits a shebang on
+   * spaces. env expands each variable as a single argument and splits at \_.
+   * The OS appends the stand-in filename and original argv. */
+  header = '#!/usr/bin/env -S${LL_VM}\_--no-autoload\_${LL_DRV}\_${LL_COM}\_${LL_LIB}\_${LL_FS}\_${LL_HASH}\_-a\_--tool' || nl
+  names = 'rxc rxas rxlink rxtvm'
+  perms = .string[]; perms[1] = 'u+x'
+  do i = 1 to words(names)
+    perms[2] = src || '/' || word(names,i)
+    call write_file perms[2], header
+    call require qa_common..run_tool_inherit('chmod', perms) = 0, perms[2]
+  end
+  project = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+    'project(level_l_build_order NONE)' || nl || ,
+    'set(CREXX_LEVEL_L_STANDALONE ON)' || nl || ,
+    'include("' || repo || '/cmake/CrexxImportRoots.cmake")' || nl || ,
+    'include("' || repo || '/cmake/CrexxQaFixtures.cmake")' || nl || ,
+    'file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")' || nl || ,
+    'foreach(name library rxfnsl)' || nl || ,
+    '  if(NOT EXISTS "${CMAKE_BINARY_DIR}/bin/${name}.rxbin")' || nl || ,
+    '    file(WRITE "${CMAKE_BINARY_DIR}/bin/${name}.rxbin" "base ${name}")' || nl || ,
+    '  endif()' || nl || '  add_custom_target(${name})' || nl || 'endforeach()' || nl || ,
+    'foreach(name rxc rxas rxlink rxtvm)' || nl || ,
+    '  add_executable(${name} IMPORTED GLOBAL)' || nl || ,
+    '  set_target_properties(${name} PROPERTIES IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/${name}")' || nl || ,
+    'endforeach()' || nl || ,
+    'if(TEST_LINKER_PAYLOAD)' || nl || ,
+    '  set_property(TARGET rxlink PROPERTY CREXX_PACK_INPUT "${TEST_LINKER_PAYLOAD}")' || nl || ,
+    'endif()' || nl || ,
+    'add_subdirectory(langtools)' || nl || 'include(tools/unicode/LevelL.cmake)' || nl || ,
+    'add_custom_target(consume ALL)' || nl || 'add_dependencies(consume rxlanglib levell_unicode_lexer)' || nl
+  call write_file src || '/CMakeLists.txt', project
+  return
+
+run_cmake: procedure expose cmake work
+  arg argv = .string[], diagnostic = ''
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(cmake, argv, out, err, work)
+  if diagnostic == '' then call require status = 0, out || err
+  else call require status <> 0 & pos(diagnostic, out || err) > 0, 'expected ' || diagnostic || ' ' || out || err
+  return
+
+configure: procedure expose src build make_program
+  arg option = '', diagnostic = ''
+  args = .string[]
+  args[1] = '-S'; args[2] = src; args[3] = '-B'; args[4] = build
+  if option == 'initial' then do
+    args[5] = '-G'; args[6] = 'Unix Makefiles'; args[7] = '-DCMAKE_MAKE_PROGRAM=' || make_program
+  end
+  else if option \== '' then args[5] = option
+  call run_cmake args, diagnostic
+  return
+
+generate: procedure expose work build round_number
+  arg expectation = .string
+  round_number = round_number + 1
+  events = work || '/events-' || round_number
+  call require rxfs..mkdir(events) = 0, events
+  call bind 'LL_BUILD_EVENTS', events
+  args = .string[]
+  args[1] = '--build'; args[2] = build; args[3] = '--target'; args[4] = 'consume'
+  args[5] = '--parallel'; args[6] = '8'
+  call run_cmake args
+  entries = .string[]
+  n = rxfs..listdir(events, entries)
+  call require n >= 0, events
+  if expectation == 'noop' then do
+    call require n = 0, 'unchanged build invoked ' || n || ' tools'
+    return
+  end
+  stages = .string[]; calls = .string[]
+  i = .int; event = ''; tool = ''; path = ''; stem = ''
+  compiles = 0; executions = 0; assemblies = 0
+  do i = 1 to n
+    event = qa_common..read_text_file(events || '/' || entries[i] || '/event')
+    call arrayappend calls, event
+    tool = left(event, pos('|', event) - 1)
+    path = substr(event, pos('|', event) + 1)
+    if tool == 'rxc' then do
+      compiles = compiles + 1
+      if qa_common..base_name(path) == expectation then call arrayappend stages, qa_common..base_name(qa_common..dir_name(path))
+    end
+    if tool == 'rxtvm' then executions = executions + 1
+    if tool == 'rxas' then assemblies = assemblies + 1
+  end
+  if expectation == 'lexer' then do
+    call require executions > 0 & assemblies > 0 & executions + assemblies = n, 'lexer rebuild used unexpected producers'
+    return
+  end
+  if expectation == 'rxlang-linked.rxbin' | expectation == 'llsyntax.rxas' then do
+    stem = build || '/langtools/bootstrap/L2/'
+    call require rxfs..isfile(stem || expectation) = 1, 'missing ' || expectation
+    call require qa_common..array_contains(calls, 'rxlink|' || stem || 'rxlang-linked.rxbin') = 1, 'missing relink'
+    if expectation == 'llsyntax.rxas' then call require qa_common..array_contains(calls, 'rxas|' || stem || 'llsyntax.rxbin') = 1, 'missing reassembly'
+    call require compiles = 0, 'unexpected recompilation'
+    return
+  end
+  call require stages[0] = 3, 'expected three producers for ' || expectation || ', got ' || stages[0]
+  do i = 0 to 2
+    call require qa_common..array_contains(stages, 'L' || i) = 1, 'missing stage L' || i || ' for ' || expectation
+  end
+  return
+
+mtime: procedure = .string
+  arg file = .string
+  lines = .string[]; errors = .string[]
+  address crexx 'stat :file' output lines error errors
+  call require rc = 0 & lines[0] > 0, file
+  mark = pos(' mtime=', lines[1])
+  call require mark > 0, lines[1]
+  return substr(lines[1], mark + 7)
+
+prepare: procedure expose build prepared
+  if rxfs..isfile(prepared) = 1 then call require rxfs..delete(prepared) = 0, 'deleting ' || prepared
+  args = .string[]
+  args[1] = '--build'; args[2] = build; args[3] = '--target'; args[4] = 'levell_generator_source'
+  call run_cmake args
+  call require rxfs..isfile(prepared) = 1, 'missing regenerated ' || prepared
+  return
+
+exercise: procedure expose src build prepared
+  call prepare_tree
+  call configure 'initial'
+  call generate 'rxlang.rxas'
+  identity = build || '/langtools/bootstrap/source/generator.identity'
+  stamp = qa_common..read_text_file(identity)
+  previous = mtime(identity)
+  wait_args = .string[]
+  wait_args[1] = '-E'; wait_args[2] = 'sleep'; wait_args[3] = '1.05'
+  call run_cmake wait_args
+  call generate 'noop'
+  call require qa_common..read_text_file(identity) == stamp & mtime(identity) == previous, 'identity changed on no-op'
+  l2 = build || '/langtools/bootstrap/L2/'
+  call require rxfs..delete(l2 || 'rxlang-linked.rxbin') = 0, 'delete linked image'
+  call generate 'rxlang-linked.rxbin'
+  call require rxfs..delete(l2 || 'llsyntax.rxas') = 0, 'delete syntax'
+  call generate 'llsyntax.rxas'
+  call require rxfs..delete(build || '/gennorm2_language.rxas') = 0, 'delete lexer'
+  call generate 'lexer'
+  call generate 'noop'
+  paths = .string[]; changes = .string[]
+  paths[1] = src || '/langtools/rxlang.crexx'; changes[1] = 'changed fixture driver'
+  paths[2] = src || '/lib/rxfnsl/rexx/llregular.crexx'; changes[2] = '0a'x || '/* maintained module identity control */'
+  paths[3] = build || '/bin/rxfnsl.rxbin'; changes[3] = 'changed pre-L0 artifact identity'
+  i = .int
+  do i = 1 to 3
+    call run_cmake wait_args
+    call append_file paths[i], changes[i]
+    if i = 1 then call generate 'rxlang.rxas'
+    else call generate 'llgenerate.rxas'
+    call require qa_common..read_text_file(identity) \== stamp, 'unchanged stamp after ' || paths[i]
+    stamp = qa_common..read_text_file(identity)
+  end
+  omitted = src || '/lib/rxfnsl/rexx/omitted_stamp_module.crexx'
+  call write_file omitted, 'new module must be included explicitly' || '0a'x
+  call configure '', 'stamp closure omits maintained module'
+  call require rxfs..delete(omitted) = 0, omitted
+  call generate 'noop'
+
+  prepared = build || '/langtools/bootstrap/source/llgenerate.crexx'
+  launcher = src || '/rxlink'
+  original = qa_common..read_text_file(prepared)
+  call append_file launcher, '# different standalone producer'
+  call prepare
+  call require qa_common..read_text_file(prepared) \== original & qa_common..read_text_file(identity) \== stamp, 'standalone linker ignored'
+  payload = src || '/linker.rxbin'
+  call write_file payload, 'first packed linker'
+  call configure '-DTEST_LINKER_PAYLOAD=' || payload
+  call prepare
+  packed = qa_common..read_text_file(prepared)
+  stamp = qa_common..read_text_file(identity)
+  call append_file launcher, '# same payload, other host CPU'
+  call prepare
+  call require qa_common..read_text_file(prepared) == packed & qa_common..read_text_file(identity) \== stamp, 'host identity mistaken for payload'
+  stamp = qa_common..read_text_file(identity)
+  call write_file payload, 'changed packed linker'
+  call prepare
+  call require qa_common..read_text_file(prepared) \== packed & qa_common..read_text_file(identity) \== stamp, 'changed payload ignored'
+  return
+
+main: procedure = .int expose work src repo build make_program cmake round_number
+  arg args = .string[]
+  if args[0] >= 3 then do
+    if args[1] == '--tool' then return stand_in(args)
+  end
+  repo = qa_common..physical_dir_path(option_value(args, '--source'))
+  cmake = option_value(args, '--cmake'); make_program = option_value(args, '--make')
+  bin = option_value(args, '--bin')
+  vm = option_value(args, '--vm'); driver = option_value(args, '--driver'); common = option_value(args, '--common')
+  if cmake == '' | make_program == '' | vm == '' | driver == '' | common == '' | bin == '' then return 2
+  parent = qa_common..physical_dir_path('.')
+  work = parent || '/level l order ' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  src = work || '/source'; build = work || '/build'; round_number = 0
+  result = 1
+  do
+    call bind 'LL_VM', vm
+    call bind 'LL_DRV', driver
+    call bind 'LL_COM', common
+    call bind 'LL_LIB', bin || '/library.rxbin'
+    call bind 'LL_FS', bin || '/rxfs.rxplugin'
+    call bind 'LL_HASH', bin || '/rx_hash.rxplugin'
+    call bind 'LL_ORDER_CMAKE', cmake
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'LEVEL_L_BUILD_ORDER|PASS|clean,missing-l2,changed-input,module,foundation,closure,noops,linker'
+  return result

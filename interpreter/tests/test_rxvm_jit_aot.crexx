@@ -1,0 +1,871 @@
+/* Native JIT and Forge conformance. The RXAS witnesses live beside this
+ * driver. Compare full and stripped executables with the interpreter and
+ * independent output, counter, relocation and size expectations. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import jit_aot_fixtures
+
+write_file: procedure
+  arg path = .string, data = .string
+  call require qa_common..write_text_file(path,data) = 0, path
+  return
+
+make_dir: procedure
+  arg path = .string
+  call require rxfs..mkdir(path) = 0, path
+  return
+
+optional_file: procedure = .string
+  arg path = .string
+  if rxfs..isfile(path) = 0 then return ''
+  return qa_common..read_text_file(path)
+
+archive: procedure = .int expose bin
+  arg name = .string
+  return rxfs..isfile(bin || '/lib' || name || '.a') | rxfs..isfile(bin || '/' || name || '.lib')
+
+jit_mode: procedure expose work
+  arg enabled = .int
+  if enabled then do
+    call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD', '1'
+    call set_variable 'CREXX_RXVM_JIT_CACHE', work || '/jit-cache'
+  end
+  else do
+    call set_variable 'CREXX_RXVM_JIT_HOT_THRESHOLD'
+    call set_variable 'CREXX_RXVM_JIT_CACHE'
+  end
+  return
+
+add_words: procedure
+  arg expose args = .string[], flags = .string
+  i = .int
+  do i = 1 to words(flags)
+    call arrayappend args, word(flags,i)
+  end
+  return
+
+/* Only fixed option names and fixture tokens are split on spaces. Paths
+ * and arguments with significant whitespace remain distinct argv entries. */
+run: procedure = .string expose work
+  arg tool = .string, flags = '', a = '', b = '', c = '', d = '', dir = '', status = 0
+  args = .string[]
+  call add_words args, flags
+  if a \== '' then call arrayappend args, a
+  if b \== '' then call arrayappend args, b
+  if c \== '' then call arrayappend args, c
+  if d \== '' then call arrayappend args, d
+  if dir == '' then dir = work
+  return vm_command(tool,args,dir,status)
+
+isolated: procedure = .string expose iso
+  arg tool = .string, flags = '', image = '', first = '', second = ''
+  return run(tool,flags,image,first,second,'',iso)
+
+expect: procedure expose nl
+  arg actual = .string, expected = .string
+  wanted = changestr('|',expected,nl)
+  if wanted \== '' then wanted = wanted || nl
+  call require actual == wanted, 'expected ' || wanted || ' got ' || actual || vm_stderr()
+  return
+
+/* Each pair is a counter and either its exact value or lower bound (N+). */
+stats: procedure
+  arg pairs = .string, text = '', tag = '[rxvm_jit_auto]'
+  if text == '' then text = vm_stderr()
+  i = .int; key = ''; value = 0; target = ''; ok = 0
+  do i = 1 to words(pairs) by 2
+    key = word(pairs,i); target = word(pairs,i+1)
+    value = jit_stat(text,key,tag)
+    if right(target,1) == '+' then ok = value >= (left(target,length(target)-1) as .int)
+    else ok = value = (target as .int)
+    call require ok, 'expected ' || key || '=' || target || ' in ' || text
+  end
+  return
+
+fixture: procedure = .string expose src
+  arg name = .string
+  return qa_common..read_text_file(src || '/jit_' || name || '.rxas.in')
+
+assemble: procedure = .string expose work src rxas
+  arg name = .string, source = '', dir = ''
+  if dir == '' then dir = work
+  if source == '' then source = src || '/' || name || '.rxas'
+  return assemble_rxas(rxas,dir || '/' || name,source)
+
+generated: procedure = .string expose work
+  arg name = .string, data = .string, dir = ''
+  if dir == '' then dir = work
+  path = dir || '/' || name || '.rxas'
+  call write_file path,data
+  return assemble(name,path,dir)
+
+link_image: procedure = .string expose work rxlink
+  arg name = .string, first = .string, second = '', dir = '', ?others = .string[]
+  if dir == '' then dir = work
+  path = dir || '/' || name || '.rxbin'
+  args = .string[]; args[1] = '-o'; args[2] = path; args[3] = first
+  if second \== '' then args[4] = second
+  i = .int
+  if ?others then do i = 1 to others[0]
+    call arrayappend args, others[i]
+  end
+  call vm_command rxlink,args,dir
+  call require rxfs..isfile(path), path
+  return path
+
+forge: procedure = .string expose rxforge ext iso
+  arg image = .string, name = .string, flags = '--no-stdlib', dir = '', status = 0
+  if dir == '' then dir = iso
+  exe = dir || '/' || name || ext
+  call run rxforge,flags || ' -o',exe,image,'','','',status
+  if status = 0 then call require rxfs..isfile(exe), exe || vm_stderr()
+  else call require rxfs..pathkind(exe) = 0, exe
+  return exe
+
+/* Each pair builds the identical input twice. Keep the build's stderr for
+ * pool checks before running the resulting program. */
+variant: procedure = .string expose full_words saved build_info
+  arg image = .string, stripped = .int, measure = 1
+  stem = qa_common..stem_name(image)
+  if stripped then exe = forge(image,stem || '_stripped','-O2 -s --no-stdlib')
+  else exe = forge(image,stem || '_full','-O2 --no-stdlib')
+  build_info = vm_stderr()
+  if measure then do
+    count = jit_stat(build_info,'snap_code_words','[rxforge]')
+    call require count > 0, build_info
+    if stripped then saved = full_words - count
+    else full_words = count
+  end
+  return exe
+
+/* Interpreted, full and stripped runners share the same application args. */
+start_runner: procedure expose runner prefix vm
+  arg image = .string, tier = .int
+  prefix = .string[]
+  call arraydrop prefix
+  if tier = 0 then do
+    runner = vm
+    prefix[1] = '--no-jit'; prefix[2] = '--no-autoload'; prefix[3] = image; prefix[4] = '-a'
+  end
+  else do
+    runner = variant(image,tier-1)
+    prefix[1] = '--'
+  end
+  return
+
+observe: procedure = .string expose runner prefix iso
+  arg args = .string, wanted = .string, code = 0
+  callargs = .string[]; i = .int
+  do i = 1 to prefix[0]
+    callargs[i] = prefix[i]
+  end
+  call add_words callargs,args
+  call expect vm_command(runner,callargs,iso,code),wanted
+  return vm_stderr()
+
+provider: procedure expose work
+  arg key = .string, symbol = .string, owner = .string, kind = .string, args = '', error = ''
+  name = 'provider_' || key
+  text = changestr('{symbol}',fixture('provider'),symbol)
+  text = changestr('{provider}',text,owner)
+  text = changestr('{result}',text,kind)
+  image = generated(name,changestr('{args}',text,args))
+  if error == '' then do
+    exe = forge(image,name,'--no-stdlib',work)
+    call expect run(exe),'READY'
+  end
+  else do
+    call forge image,name,'--no-stdlib',work,2
+    call require pos(error,vm_stderr()) > 0, vm_stderr()
+  end
+  return
+
+providers: procedure
+  cursor = 'rxparse.cursor.next'; invoke = 'rxinvoke.integer'; scalar = '.rxinvoke..scalar'
+  call provider 'core_parse', cursor, 'rxparse', '.int'
+  call provider 'core_invoke', invoke, 'rxinvoke', scalar, 'value=.int'
+  call provider 'result_conflict',cursor,'rxparse','.string','','rxparse does not supply compatible callable rxparse.cursor.next'
+  call provider 'argument_conflict',invoke,'rxinvoke',scalar,'value=.string','rxinvoke does not supply compatible callable rxinvoke.integer'
+  call provider 'identity_conflict',cursor,'rxinvoke','.int','','rxinvoke does not supply compatible callable rxparse.cursor.next'
+  call provider 'external','other.call','absent_test_provider','.int','','required RXPA provider absent_test_provider'
+  return
+
+process_results: procedure expose iso vm win
+  first = 255; second = 249
+  if win then do; first = 4294967295; second = 4294967289; end
+  i = .int; j = .int; name = ''; image = ''; exe = ''; tool = ''; argv = .string[]
+  do i = 1 to 2
+    name = word('library_only signed_result',i)
+    image = assemble('jit_' || name)
+    exe = forge(image,name)
+    do j = 1 to 3
+      call arraydrop argv
+      tool = exe
+      if j = 1 then do
+        tool = vm; argv[1] = '--no-autoload'; argv[2] = image
+      end
+      if j = 3 then argv[1] = '--no-jit'
+      if i = 1 then do
+        call expect vm_command(tool,argv,iso,2),''
+        call require pos('main() not found',vm_stderr()) > 0, vm_stderr()
+      end
+      else do
+        call expect vm_command(tool,argv,iso,first),''
+        if j = 1 then call arrayappend argv,'-a'
+        call arrayappend argv,'arg'
+        call expect vm_command(tool,argv,iso,second),''
+      end
+    end
+  end
+  return
+
+clock_range: procedure
+  arg value = .int, offset = .int, before = .int, after = .int
+  day = 86400000000
+  call require value >= 0 & value < day, 'invalid clock ' || value
+  distance = value - before + offset * 1000000
+  if distance < 0 then distance = distance + day
+  if distance >= day then distance = distance - day
+  if after < before then after = after + day
+  call require distance <= after-before, 'outside observed interval ' || value || ' ' || before || ' ' || after
+  return
+
+clocks: procedure expose iso vm win nl
+  image = assemble('jit_forge_xtime')
+  exe = forge(image,'forge_xtime')
+  month = substr(date('S'),5,2) as .int
+  east = 'EST5EDT,M9.1.0,M6.1.0'
+  if month >= 4 & month <= 10 then east = 'EST5EDT,M3.1.0,M12.1.0'
+  if win then east = 'EST5'
+  previous = getenv('TZ')
+  zone = .int; tier = .int; i = .int; before = 0; after = 0; out = ''; times = .string[]; wall = 0
+  do zone = 0 to 1
+    if zone = 0 then call set_variable 'TZ','UTC0'
+    else call set_variable 'TZ',east
+    wall = zone * 14400
+    if win then wall = zone * 18000
+    do tier = 1 to 2
+      assembler xtime before,"U"
+      if tier = 1 then out = isolated(vm,'--no-jit --no-autoload',image)
+      else out = isolated(exe)
+      assembler xtime after,"U"
+      if win then do; before = before-20000; after = after+20000; end
+      call qa_common..split_lines strip(out,'T',nl),times
+      call require times[0] = 3, out
+      do i = 1 to 3
+        call require datatype(times[i],'W'), out
+      end
+      call require zone * 18000 = (times[2] as .int), out
+      call clock_range times[1] as .int,0,before,after
+      call clock_range times[3] as .int,wall,before,after
+    end
+  end
+  call set_variable 'TZ',previous
+  return
+
+native_case: procedure expose vm iso saved
+  arg name = .string, expected = .string
+  image = assemble(name)
+  call expect isolated(vm,'--no-jit',image), expected
+  call jit_mode 1
+  call expect isolated(vm,'--jit',image), expected
+  native = name == 'forge_native_rxpa'
+  if native then call stats 'root_calls 1+ deopts 0'
+  call jit_mode 0
+  tier = .int; exe = ''
+  do tier = 0 to 1
+    exe = variant(image,tier,native)
+    call expect isolated(exe), expected
+    if native then call stats 'aot_procs 4 root_calls 1+ deopts 0 sync_cold 0'
+    if name == 'forge_native_rxpa_signal' then call stats 'root_calls 1+'
+  end
+  /* Fixed path plus counted call and loop, less the two retained anchors. */
+  if native then call require saved = 26 + 16 + 21 - 2, name || ' saved ' || saved
+  return
+
+native_providers: procedure expose iso
+  call write_file iso || '/entries/only.entry',''
+  call native_case 'forge_native_rxpa','160'
+  call native_case 'forge_native_rxpa_signal','INVALID_ARGUMENTS|RXFS.LISTDIR expects a path and exposed array|6|2|2'
+  call native_case 'forge_native_rxpa_child','complete|41|complete|42|2'
+  return
+
+helper_case: procedure expose vm iso saved
+  arg kind = .string, expected = .string, procedures = .int, removed = .int
+  image = assemble('forge_helper_' || kind)
+  tier = .int; flags = ''; exe = ''; shape = ''
+  do tier = 0 to 1
+    call jit_mode tier
+    flags = word('--no-jit --jit',tier+1) || ' --no-autoload'
+    call expect isolated(vm,flags,image),expected
+    if tier & kind \== 'stem' then call stats 'root_calls 1+ deopts 0'
+    if kind == 'values' then call expect isolated(vm,flags,image,'-a','bad'),'caught conversion'
+  end
+  call jit_mode 0
+  do tier = 0 to 1
+    exe = variant(image,tier)
+    call expect isolated(exe),expected
+    shape = ' deopts 0 sync_cold 0'
+    if kind == 'stem' then shape = ' deopts 1+'
+    call stats 'aot_procs ' || procedures || ' root_calls 1+' || shape
+    if kind == 'values' then do
+      call expect isolated(exe,'-- bad'),'caught conversion'
+      call stats 'deopts 1+'
+    end
+  end
+  if kind == 'values' then call require saved >= removed, kind || ' saved ' || saved
+  else call require saved = removed, kind || ' saved ' || saved
+  return
+
+helpers: procedure
+  /* Count removable bodies, excluding anchors and replay instructions. */
+  call helper_case 'replay','42',3,21 + 9 + 37 - 3 - 14
+  call helper_case 'stem','42',3,0
+  call helper_case 'values','84',2,64 + 22 - 1
+  call helper_case 'tables','27|18|41|-1|23|32',6,30 + 6 + 6 + 10 - 4
+  return
+
+/* Preserve module identity and the complete ordered address list. The fault
+ * check counts only caller frames. The relay includes the initial site. */
+trace_sites: procedure = .string
+  arg text = .string, callers = 0
+  lines = .string[]
+  call qa_common..split_lines text,lines
+  result = ''; i = .int; line = ''; at = 0; pc = ''; module = ''
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if pos('at module ',line) <> 1 then iterate
+    if callers then do
+      if i = 1 then iterate
+      if right(strip(lines[i-1]),12) \== 'called from:' then iterate
+    end
+    module = word(line,3)
+    at = pos(') address ',line)
+    call require at > 0, line
+    pc = word(substr(line,at+10),1)
+    call require datatype(pc,'W'), line
+    if callers then result = result || ' ' || module || ':' || pc
+    else if module == '1' then result = result || ' ' || pc
+  end
+  return strip(result)
+
+signal_case: procedure expose tier bridge
+  arg name = .string, status = .int, expected = .string, counters = .string
+  err = observe(name,expected,status)
+  if name == 'relay' then do
+    call require pos('PANIC: payload (SIGNAL OTHER)',err) > 0,err
+    sites = '145 91 54 11'
+    if tier = 2 then sites = (145-bridge) || ' ' || (91-bridge) || ' 42 11'
+    call require trace_sites(err) == sites, err
+  end
+  if tier > 0 then call stats counters,err
+  return
+
+cold_signals: procedure expose tier bridge saved
+  /* Only the bridge shrinks before SIGNAL. The bound check stays live. */
+  bridge = 3 + 2 + 4 + 4 + 2 + 2 - 1
+  image = assemble('forge_cold_signal')
+  tier = .int
+  do tier = 0 to 2
+    call start_runner image,tier
+    call signal_case 'local',0,'42','root_calls 1 deopts 0 sync_cold 1'
+    call signal_case 'guard',0,'73','root_calls 2 deopts 1 sync_cold 1'
+    call signal_case 'relay',30,'payload|FAILURE|payload','root_calls 1 deopts 1 sync_cold 0'
+    call signal_case 'deep',0,'1','root_calls 131 deopts 0 sync_cold 131'
+  end
+  call require saved = bridge + 1, 'cold signal saved ' || saved
+  image = assemble('jit_forge_cold_calls')
+  do tier = 0 to 2
+    call start_runner image,tier
+    call signal_case 'branch',0,'payload|42','root_calls 1 deopts 0 sync_cold 1'
+    call signal_case 'call',0,'payload|resumed|64','root_calls 1 deopts 1 sync_cold 0'
+    call signal_case 'trap',0,'payload|resumed|64','root_calls 1 deopts 1 sync_cold 0'
+  end
+  call require saved = 0, 'cold calls saved ' || saved
+  return
+
+root_case: procedure expose saved
+  arg name = .string, expected = .string, counters = .string, removed = .int
+  image = assemble('forge_root_' || name)
+  tier = .int
+  do tier = 0 to 2
+    call start_runner image,tier
+    call observe '',expected
+    if tier > 0 then call stats counters
+    if name == 'counted' then do
+      call observe 'short','36|16|69|59|31|61|28|33|40|66|17|43'
+      if tier > 0 then call stats 'root_calls 7 deopts 1 aot_procs 10'
+    end
+    if tier = 2 & name == 'init' then do
+      call set_variable 'CREXX_RXVM_JIT','off'
+      call observe '',expected
+      call stats 'root_calls 2'
+      call set_variable 'CREXX_RXVM_JIT'
+    end
+  end
+  call require saved = removed, name || ' saved ' || saved
+  return
+
+root_entries: procedure
+  bounded = 8 * 3 + 4 + 2 + 4 + 4 + 2
+  outer = 3 + 3 + 2 + 4 + 2 + 2
+  call root_case 'init','12|0|73|1|2','root_calls 2 deopts 0',20-1
+  call root_case 'metadata','6|return','root_calls 1 deopts 0',0
+  call root_case 'cold','42','root_calls 1 deopts 1',0
+  call root_case 'omitted','15|73|10','root_calls 2 deopts 1',18-1
+  call root_case 'counted','36|16|69|59|59|61|28|61|40|66|16|43','root_calls 5 deopts 1 aot_procs 10',31 + bounded + outer - 3
+  return
+
+pool_case: procedure expose vm iso build_info
+  arg image = .string, expected = .string, reduction = 0
+  call expect run(vm,'--no-jit --no-autoload',image),expected
+  tier = .int; exe = ''; size = 0; pool = 0; full_size = 0; full_pool = 0
+  do tier = 0 to 1
+    exe = variant(image,tier,0)
+    call expect isolated(exe),expected
+    if reduction = 0 then iterate
+    call stats 'modules 2 cpool_scans 1 snap_pool_bytes 1+',build_info,'[rxforge]'
+    call stats 'aot_procs 2 root_calls 1+ deopts 0 sync_cold 0'
+    pool = jit_stat(build_info,'snap_pool_bytes','[rxforge]')
+    size = qa_common..file_size(exe)
+    if tier = 0 then do
+      full_size = size; full_pool = pool
+    end
+    else do
+      call require full_pool-pool >= reduction & pool < 32768, 'retained literals ' || full_pool || ' -> ' || pool
+      call require size > 0 & full_size-size >= reduction, 'duplicated file payload ' || full_size || ' -> ' || size
+    end
+  end
+  return
+
+stripped_pool: procedure expose src
+  literal = copies('forged string--/',2048)
+  unused = copies('unused source++/',2048)
+  hex = ''; i = .int
+  do i = 0 to 255
+    hex = hex || d2x(i,2)
+  end
+  text = qa_common..read_text_file(src || '/forge_pool_leaf.rxas.in')
+  text = changestr('@TEXT@',text,literal)
+  text = changestr('@BINARY@',text,copies(lower(hex),128))
+  leaf = generated('forge_pool_leaf',changestr('@SOURCE@',text,unused))
+  shared = link_image('forge_pool_linked',assemble('forge_pool_main'),leaf)
+  call pool_case shared,'65539|live fallback text',length(literal) + 32768 + length(unused)
+  name = 'tests_selector_descriptors'
+  call pool_case assemble(name,src || '/../' || name || '.rxas'),'PASS: Descriptor Selector Contracts'
+  name = 'tests_breakpoint_address'
+  call pool_case assemble(name,src || '/../' || name || '.rxas'),"bp-source: say 'target'|bp-event: 86|bp-symbol: target|breakpoint-tests-passed|target"
+  return
+
+faults: procedure
+  arg level = .int
+  call observe 'catch safe','38'
+  if level > 0 then call stats 'root_calls 1 deopts 0 sync_cold 0'
+  i = .int; kind = ''; condition = ''; value = ''; err = ''
+  sites = '2:30 2:13 1:81'
+  /* The stripped driver and bridge keep an anchor each. Main retains CALL1. */
+  if level = 2 then sites = '2:1 2:0 1:81'
+  do i = 1 to 2
+    kind = word('range overflow',i)
+    condition = word('OUT_OF_RANGE OVERFLOW_UNDERFLOW',i)
+    value = word('-29 -9223372036854775808',i)
+    call observe 'catch ' || kind,condition || '|' || value
+    if level > 0 then call stats 'root_calls 2 deopts 1'
+    call observe 'branch ' || kind,kind || ' branch'
+    if level > 0 then call stats 'root_calls 130 deopts 130'
+    err = observe('halt ' || kind,'',-1)
+    call require pos('(SIGNAL ' || condition || ')',err) > 0,err
+    call require trace_sites(err,1) == sites,err
+  end
+  err = observe('catch primitive','',-1)
+  call require pos('VM ERROR:',err) > 0 & pos('(OUT_OF_RANGE)',err) > 0,err
+  return
+
+check_binding: procedure expose rxas ext iso
+  arg image = .string, task_binding = .int
+  listing = isolated(qa_common..dir_name(rxas) || '/rxdas' || ext,'-p',image)
+  lines = .string[]
+  call qa_common..split_lines listing,lines
+  found = 0; i = .int; at = 0; entry = ''
+  raw = 'BINARY 0x01000c0001000000010000001800000001000000380000006b'
+  do i = 1 to lines[0]
+    if task_binding then do
+      at = pos('BINARY 0x525854420102',lines[i])
+      if at = 0 then iterate
+      entry = word(substr(lines[i],at+9),1)
+      if length(entry) <> 160 | verify(lower(entry),'0123456789abcdef') <> 0 then iterate
+      call require right(entry,8) \== '00000000', entry
+      found = found + 1
+    end
+    else if right(lines[i],length(raw)) == raw then found = found + 1
+  end
+  call require found = 1, 'binding count ' || found || ' in ' || image
+  return
+
+reachable: procedure expose saved
+  arg name = .string, source = .string, expected = .string, counters = .string, removed = .int, chain = ''
+  image = link_image(name,assemble(source),chain)
+  if name == 'task_roots' | name == 'table_alias' then call check_binding image,name == 'task_roots'
+  level = .int
+  do level = 0 to 2
+    call start_runner image,level
+    if name == 'fault_reach' then call faults level
+    else do
+      call observe '',expected
+      if level > 0 & counters \== '' then call stats counters
+    end
+  end
+  if name == 'fault_reach' | name == 'dispatch_reach' then call require saved >= removed, name || ' saved ' || saved
+  else call require saved = removed, name || ' saved ' || saved
+  return
+
+reachability: procedure
+  chain = assemble('forge_fault_chain')
+  call reachable 'table_alias','forge_root_table_alias','6|71|56','',18-1
+  call reachable 'task_roots','forge_root_task','6','aot_procs 3',18-1
+  call reachable 'dispatch_reach','forge_dispatch_reach','538','root_calls 10 sync_cold 0 deopts 0',3 + 3 + 2 + 12 + 2 + 22 - 2
+  call reachable 'fault_reach','forge_fault_signals','','',26 + 11 + 49 - 3 - 4,chain
+  call reachable 'fault_resume','forge_fault_resume','5','deopts 3',0,chain
+  return
+
+/* WebAssembly object lengths are unsigned LEB128, at most five bytes.
+ * This checks the container and its declared imports. Engine-level code
+ * validation is separate from the object-format and linkage contract. */
+read_u32: procedure = .int
+  arg bytes = .binary, expose offset = .int, limit = .int
+  result = 0; scale = 1; b = 0
+  do while scale <= 268435456
+    call require offset < limit, 'truncated Wasm length'
+    b = binbyte(bytes,offset); offset = offset+1
+    if scale = 268435456 then call require b < 16, 'invalid Wasm length'
+    if b < 128 then return result + scale*b
+    result = result + scale*(b-128)
+    scale = scale*128
+  end
+  call require 0,'oversized Wasm length'
+  return 0
+
+wasm_object: procedure
+  arg bytes = .binary
+  call require bin2x(binsubstr(bytes,1,8)) == '0061736D01000000', 'invalid Wasm header'
+  limit = binlength(bytes)+1
+  offset = 9; imports = 0; section = 0; n = 0; stop = 0
+  do while offset < limit
+    section = binbyte(bytes,offset); offset = offset+1
+    n = read_u32(bytes,offset,limit)
+    stop = offset + n
+    call require section <= 13 & stop <= limit, 'invalid Wasm section'
+    if section = 2 then do
+      call require imports = 0,'duplicate import section'
+      imports = read_u32(bytes,offset,stop)
+      call require imports > 0 & offset < stop, 'empty import section'
+    end
+    offset = stop
+  end
+  call require imports > 0,'missing Wasm imports'
+  return
+
+wasm: procedure expose bin work rxforge nl
+  arg image = .string
+  archive_path = bin || '/librxstdlib_forge_wasm.a'
+  if rxfs..isfile(archive_path) = 0 then return
+  object = work || '/fixture.wasm.o'
+  call run rxforge,'--target=wasm32 --emit-obj -o',object,image
+  call wasm_object readbinary(object)
+  data = readbinary(archive_path)
+  call require bin2x(binsubstr(data,1,8)) == '213C617263683E0A', 'invalid Wasm archive'
+  offset = 9; total = binlength(data); count = 0; names_size = 0
+  header = ''; name = ''; length_field = ''; n = 0; first = 0; skip = 0
+  do while offset <= total
+    call require offset+59 <= total,'short archive header'
+    header = binsubstr(data,offset,60) as .string
+    call require right(header,2) == '600a'x, 'invalid archive header'
+    name = strip(left(header,16),'T')
+    length_field = strip(substr(header,49,10))
+    call require length_field \== '' & verify(length_field,'0123456789') = 0, 'invalid archive length'
+    n = length_field as .int
+    first = offset + 60; offset = first+n
+    call require offset <= total+1,'truncated archive member'
+    if pos(right(length_field,1),'13579') > 0 then offset = offset+1
+    if name == '/' | name == '/SYM64/' then iterate
+    if name == '//' then do; names_size = n; iterate; end
+    if left(name,1) == '/' then call require names_size > (substr(name,2) as .int),name
+    skip = 0
+    if left(name,3) == '#1/' then skip = substr(name,4) as .int
+    call require skip >= 0 & skip < n, name
+    call wasm_object binsubstr(data,first+skip,n-skip)
+    count = count + 1
+  end
+  call require count = 7, 'expected seven Wasm objects, got ' || count
+  return
+
+standard_library: procedure expose has_stdlib crexx work iso bin rxvme ext nl
+  if has_stdlib = 0 | rxfs..isfile(crexx) = 0 then return
+  stem = work || '/stdlib_forge_app'
+  source = stem || '.rexx'
+  call write_file source, 'options levelb' || nl || 'import rxfnsb' || nl || nl || ,
+    'main: procedure = .int' || nl || '  sum = 0' || nl || '  do i = 1 to 250' || nl || ,
+    '    sum = sum + length(reverse("forge-" || i))' || nl || '  end' || nl || ,
+    '  say "FORGE_STDLIB_OK=" || sum' || nl || '  return 0' || nl
+  call run crexx,'--noexec',source
+  call require rxfs..isfile(stem || '.rxbin'),stem
+  reference_out = run(rxvme,'',stem || '.rxbin')
+  call expect reference_out,'FORGE_STDLIB_OK=2142'
+  common = 'cpool_scans 0 modules_digested 0 batches 0 root_calls 250+'
+  call stats common || ' aot_procs 2000+'
+  call run crexx,'--forge --nokeep -l',bin || '/library.rxbin',source
+  call require rxfs..isfile(stem || ext) & rxfs..pathkind(stem || '.rxbin') = 0,stem
+  exe = iso || '/stdlib_forge_app' || ext
+  call require rxfs..rename(stem || ext,exe) = 0,exe
+  call require isolated(exe) == reference_out,exe
+  call stats common || ' aot_procs 400+'
+  call require jit_stat(vm_stderr(),'aot_procs') < 1500,vm_stderr()
+  return
+
+shared_pool: procedure expose work nl vm rxvme has_stdlib iso
+  dir = work || '/shared_pool_8mod'
+  call make_dir dir
+  modules = .string[]; declarations = ''; calls = ''; i = .int
+  member = fixture('member')
+  do i = 1 to 7
+    modules[i] = generated('sp_m' || i,changestr('{idx}',member,i as .string),dir)
+    if i > 1 then do; declarations = declarations || nl; calls = calls || nl; end
+    declarations = declarations || 'sp_fn' || i || '() .expose=sp.fn' || i
+    calls = calls || '    load r4, 1' || nl || '    icopy r5, r2' || nl || ,
+      '    call r3, sp_fn' || i || '(), r4' || nl || '    iadd r1, r1, r3'
+  end
+  root = changestr('{decls}',fixture('root'),declarations)
+  first = generated('sp_root',changestr('{calls}',root,calls),dir)
+  image = link_image('shared8',first,'',dir,modules)
+  expected = run(vm,'--no-jit --no-autoload',image)
+  call require pos('SHARED_8MOD_OK=',expected) = 1,expected
+  counters = 'cpool_scans 0 modules_digested 0'
+  call jit_mode 1
+  call require run(vm,'--jit --no-autoload',image) == expected,image
+  call stats counters
+  call jit_mode 0
+  if has_stdlib then do
+    call require run(rxvme,'--no-autoload',image) == expected,image
+    call stats counters
+  end
+  exe = forge(image,'shared8_forged')
+  call stats 'modules 8 modules_digested 8 cpool_scans 1',vm_stderr(),'[rxforge]'
+  call require isolated(exe) == expected,exe
+  call stats counters || ' aot_procs 7+ root_calls 140 batches 0'
+  call require isolated(exe,'--autoload') == expected,exe
+  return
+
+strip_cases: procedure expose src work vm rxforge iso rxlink ext nl
+  arg image = .string, baseline = .string
+  /* 1300 four-word operations exceed the old 4500-word span budget. */
+  body = strip(copies('    iadd r1, r1, 3' || nl,1300),'T',nl)
+  cliff = generated('span_cliff',changestr('{big_body}',fixture('span_cliff'),body))
+  expected = run(vm,'--no-jit --no-autoload',cliff)
+  call require pos('CLIFF_OK=39065',expected) > 0,expected
+  full = forge(cliff,'span_cliff_forged')
+  counters = 'aot_procs 2+ sync_cold 5 deopts 0'
+  call require isolated(full) == expected,full
+  call stats counters
+  help = run(rxforge,'-?')
+  call require pos('-s, --strip',help) > 0 & pos('Build & Packaging Options :',help) > 0,help
+  stripped = iso || '/span_cliff_stripped' || ext
+  call run rxforge,'-O2 -s --no-stdlib -o',stripped,'--',cliff
+  call require qa_common..file_size(stripped) < qa_common..file_size(full),stripped
+  call require isolated(stripped,'-- -user-arg') == expected,stripped
+  call stats counters
+  mixed = forge(image,'fixture_nostdlib_unstripped','-O2 --no-stdlib')
+  smaller = forge(image,'fixture_nostdlib_stripped','-O2 --strip --no-stdlib')
+  call require qa_common..file_size(smaller) < qa_common..file_size(mixed),smaller
+  call require isolated(smaller) == baseline,smaller
+  exe = ''
+  options_list = .string[]; options_list[1] = '--autoload'; options_list[2] = '--no-jit'; options_list[3] = '--p dummy_plugin'
+  i = .int
+  do i = 1 to 3
+    call run stripped,options_list[i],'','','','',iso,2
+    call require pos('built with --strip',vm_stderr()) > 0,vm_stderr()
+  end
+  if rxfs..isfile(rxlink) then do
+    dir = work || '/init_strip_2mod'
+    call make_dir dir
+    callee = assemble('init_callee',src || '/jit_init_callee.rxas',dir)
+    root = assemble('init_root',src || '/jit_init_root.rxas',dir)
+    linked = link_image('init_linked',root,callee,dir)
+    exe = forge(linked,'init_strip_forged','-O2 -s --no-stdlib')
+    call expect isolated(exe),'265'
+  end
+  /* An interpreted caller over 16384 words reuses a zero-argument result. */
+  pad = strip(copies('    load r5, 1' || nl || '    iadd r4, r4, r5' || nl,3300),'T',nl)
+  huge = generated('huge_interp_0arg_factory',changestr('{huge_pad}',fixture('huge_interp_0arg_factory'),pad))
+  exe = forge(huge,'huge_interp_0arg_stripped','-O2 -s --no-stdlib')
+  call expect isolated(exe),'3900'
+  call stats 'root_calls 6+ deopts 0'
+  return
+
+config: procedure = .string expose bin nl
+  arg name = .string
+  return strip(strip(optional_file(bin || '/crexx_native_' || name),'B',nl))
+
+package_arguments: procedure expose src work iso bin win ext crexx nl
+  stem = work || '/pack_arg_check'
+  call assemble 'pack_arg_check',src || '/jit_pack_arg_check.rxas'
+  packer = bin || '/rxcpack' || ext
+  compiler = config('compiler')
+  cut = pos(nl,compiler)
+  if cut > 0 then compiler = left(compiler,cut-1)
+  if win = 0 & rxfs..isfile(packer) & compiler \== '' & config('compiler_style') \== 'MSVC' & rxfs..isfile(bin || '/librxvml.a') then do
+    generated_c = stem || '_c'
+    exe = iso || '/pack_arg_check_exe'
+    call run packer,'-o',generated_c,stem
+    argv = .string[]
+    argv[1] = generated_c || '.c'; argv[2] = '-o'; argv[3] = exe; argv[4] = '-L' || bin
+    call add_words argv,'-lrxvml -lrxpashim -lrxvmplugin -lrxvmref -lrxvmmemory -lrxbin -lplatform'
+    entries = .string[]; n = rxfs..listdir(bin,entries)
+    call require n > 0,bin
+    call qa_common..sort_strings entries
+    i = .int
+    do i = 1 to n
+      if right(entries[i],length('decimal_manual.a')) == 'decimal_manual.a' then call arrayappend argv,bin || '/' || entries[i]
+    end
+    call add_words argv,'-ldecnumber -lavl_tree -lrxpa -lm'
+    call add_words argv,config('ldflags') || ' ' || config('libs')
+    call vm_command compiler,argv,work
+    do i = 1 to 2
+      call expect isolated(exe,'--no-autoload ' || word('--a --',i) || ' --flag-for-rexx'),'1|--flag-for-rexx'
+    end
+  end
+  if rxfs..isfile(crexx) then call run crexx,'--no-autoload --a --version'
+  return
+
+loader_and_objects: procedure expose work iso bin rxforge backend
+  arg image = .string
+  /* A compiler without an adjacent backend must fail even if its working
+   * directory contains the actual backend. */
+  compiler = iso || '/' || qa_common..base_name(rxforge)
+  call run 'cmake','-E copy',rxforge,compiler
+  call run compiler,'-o',iso || '/should_fail',image,'','',bin,2
+  call require pos('rxvm_jit_orc',vm_stderr()) > 0,vm_stderr()
+  bad = work || '/isolated-corrupt-backend'
+  call make_dir bad
+  corrupt = bad || '/' || qa_common..base_name(rxforge)
+  call run 'cmake','-E copy',rxforge,corrupt
+  call write_file bad || '/' || qa_common..base_name(backend),'not-a-valid-shared-object'
+  call run corrupt,'--emit-obj -o',bad || '/bad.o',image,'','',bad,2
+  err = vm_stderr()
+  call require pos('dlopen(',err) > 0 | pos('LoadLibrary(',err) > 0,err
+  i = .int; path = ''
+  do i = 1 to 2
+    path = work || '/' || word('fixture_native.o libfixture_native.a',i)
+    call run rxforge,word('--emit-obj --emit-lib',i) || ' -O1 -o',path,image
+    call require qa_common..file_size(path) > 0,path
+  end
+  dir = work || '/default output'
+  call make_dir dir
+  call run rxforge,'--emit-obj -O1',image,'','','',dir
+  call require qa_common..file_size(dir || '/fixture.o') > 0,dir
+  blocker = work || '/blocker_file'
+  call write_file blocker,'regular-file'
+  call run rxforge,'--emit-obj -o',blocker || '/impossible.o',image,'','',work,2
+  call require pos("ERROR: rxforge failed writing '",vm_stderr()) > 0,vm_stderr()
+  return
+
+exercise: procedure expose vm work iso rxlink
+  image = generated('fixture',changestr('{tag}',fixture('baseline'),'BASELINE_OK'))
+  stem = work || '/fixture'
+  call set_variable 'CREXX_RXVM_JIT','auto'
+  baseline = run(vm,'--no-jit --no-autoload',stem)
+  call set_variable 'CREXX_RXVM_JIT'
+  call require pos('BASELINE_OK:',baseline) > 0 & pos('CONV_OK:1365',baseline) > 0,baseline
+  call require pos('[rxvm_jit_auto]',vm_stderr()) = 0,vm_stderr()
+  i = .int
+  do i = 1 to 3
+    call run vm,word('--compile-aot --no-native --native',i),stem,'','','',work,2
+  end
+  call jit_mode 1
+  call require run(vm,'--jit --no-autoload',stem) == baseline,baseline
+  call stats 'procs 4+ root_calls 1+ memo_hits 1+'
+  call jit_mode 0
+  exe = forge(image,'fixture_forged','',work)
+  call require pos('[rxforge]',vm_stderr()) > 0 & rxfs..pathkind(stem || '.rxnative') = 0,vm_stderr()
+  call make_dir iso
+  standalone = iso || '/' || qa_common..base_name(exe)
+  call require rxfs..rename(exe,standalone) = 0,standalone
+  entries = .string[]
+  call require rxfs..listdir(iso,entries) = 1,iso
+  call require entries[1] == qa_common..base_name(standalone),iso
+  call require isolated(standalone) == baseline,standalone
+  native = 'aot_procs 5+ batches 0'
+  call stats native || ' root_calls 1+'
+  call providers
+  call native_providers
+  call process_results
+  call clocks
+  call require isolated(standalone,'--no-jit') == baseline,standalone
+  call require pos('[rxvm_jit_auto]',vm_stderr()) = 0,vm_stderr()
+  call loader_and_objects image
+  if archive('rxlean_forge') then do
+    lean = forge(image,'fixture_lean','--lean')
+    call require isolated(lean) == baseline,lean
+    call stats native
+  end
+  call standard_library
+  call wasm image
+  call helpers
+  call cold_signals
+  call root_entries
+  if rxfs..isfile(rxlink) then do
+    call stripped_pool
+    call reachability
+    call shared_pool
+  end
+  call strip_cases image,baseline
+  call package_arguments
+  return
+
+main: procedure = .int expose bin src win ext rxas rxlink vm rxforge backend rxvme crexx work iso nl has_stdlib
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  n = argv[0]
+  if n >= 2 then do
+    if argv[n-1] == '--source' then do
+      repo = argv[n]; n = n-2
+    end
+  end
+  if n < 3 | n > 6 | repo == '' then return 2
+  src = qa_common..physical_dir_path(repo) || '/interpreter/tests/rxas'
+  win = rxfs..windows(); ext = ''; nl = '0a'x
+  if win then ext = '.exe'
+  rxas = rxfs..abspath(argv[1]); vm = rxfs..abspath(argv[2]); backend = rxfs..abspath(argv[3])
+  bin = qa_common..dir_name(vm)
+  if rxfs..isfile(backend) = 0 | bin \== qa_common..dir_name(backend) then do
+    call qa_common..write_stderr 'JIT backend must exist adjacent to the VM: ' || backend
+    return 2
+  end
+  rxforge = bin || '/rxforge' || ext; rxvme = bin || '/rxvme' || ext; crexx = bin || '/crexx' || ext
+  if n >= 4 then rxforge = rxfs..abspath(argv[4])
+  if n >= 5 then rxvme = rxfs..abspath(argv[5])
+  if n >= 6 then crexx = rxfs..abspath(argv[6])
+  if rxfs..isfile(rxas) = 0 | rxfs..isfile(vm) = 0 | rxfs..isfile(rxforge) = 0 then do
+    call qa_common..write_stderr 'Missing assembler, VM or Forge: ' || rxas || ' ' || vm || ' ' || rxforge
+    return 2
+  end
+  rxlink = bin || '/rxlink' || ext
+  has_stdlib = archive('rxstdlib_forge') & rxfs..isfile(rxvme)
+  parent = qa_common..physical_dir_path('.')
+  work = parent || '/jit-forge-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  iso = work || '/isolated-no-llvm'
+  result = 1
+  do
+    call reset_jit
+    call make_dir work || '/jit-cache'
+    call set_variable 'CREXX_RXVM_JIT_AUTO_STATS','1'
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  if result = 0 then say 'RXVM_JIT_AOT_PASS|vm=' || qa_common..base_name(vm)
+  return result

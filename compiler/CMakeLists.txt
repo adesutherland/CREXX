@@ -189,6 +189,7 @@ target_link_libraries(rxc-c-legacy PRIVATE rxcc_lib)
 
 add_subdirectory(tests)
 if(BUILD_TESTING)
+
 add_executable(test_windows_argv tests/src/test_windows_argv.c)
 target_include_directories(test_windows_argv PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME compiler_windows_argv COMMAND test_windows_argv)
@@ -211,6 +212,27 @@ target_link_libraries(test_rxcc_frontend PRIVATE rxcc_lib)
 add_test(NAME classic_frontend_service COMMAND test_rxcc_frontend)
 set_tests_properties(classic_frontend_service PROPERTIES
     LABELS "compiler;levelc;smoke" TIMEOUT 0 CREXX_PREP_TARGETS "test_rxcc_frontend")
+add_custom_target(qa-measure-classic-frontend
+    COMMAND ${qa_classic_frontend_parity}
+        --bindir ${CMAKE_BINARY_DIR}/bin --source ${CMAKE_SOURCE_DIR}
+        --work ${CMAKE_CURRENT_BINARY_DIR}/classic-frontend-measure
+    COMMAND $<TARGET_FILE:test_rxcc_frontend>
+    COMMAND $<TARGET_FILE:test_contract_builder>
+    COMMAND $<TARGET_FILE:test_rxcontract>
+    DEPENDS qa-driver-classic_frontend_parity rxc rxc-c-legacy rxas rxlink rxvm library classlib rxfnsc
+        test_rxcc_frontend test_contract_builder test_rxcontract
+    USES_TERMINAL)
+crexx_add_driver_test(classic_frontend_parity classic_frontend_parity
+        --bindir ${CMAKE_BINARY_DIR}/bin --source ${CMAKE_SOURCE_DIR}
+        --work ${CMAKE_CURRENT_BINARY_DIR}/classic-frontend-parity)
+# Every invocation owns a private scratch tree; instrumented runs retain isolation.
+set_tests_properties(classic_frontend_parity PROPERTIES
+    LABELS "compiler;levelc;imports;comprehensive" RUN_SERIAL TRUE TIMEOUT 0
+    CREXX_PREP_TARGETS "rxc;rxc-c-legacy;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    # Conservative admission slots, not a measured memory ceiling.
+    set_tests_properties(classic_frontend_parity PROPERTIES RUN_SERIAL FALSE PROCESSORS 6)
+endif()
 # These tests belong to the compiler directory, outside tests/'s finalizer.
 crexx_schedule_directory_qa_tier_finalization()
 endif()

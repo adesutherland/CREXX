@@ -1,0 +1,175 @@
+/* Read the generated wire schema independently of the Level G registry.
+ * This check supports the vocabulary emitted by Generate.cmake. It does
+ * not compile TypeScript or claim general JSON Schema conformance.
+ * Usage: CheckClient GENERATED-DIRECTORY [--source REPOSITORY]
+ */
+options levelb
+import rxfnsb
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+field: procedure = .string expose schema
+  arg rule = .int, key = .string
+  return schema.node_get(schema.member(rule,key))
+
+/* Reject a changed generator vocabulary instead of silently ignoring a
+ * constraint. Property names are data, not schema keywords. */
+inspect_rule: procedure expose schema
+  arg rule = .int
+  fields = .int[]; properties = .int[]
+  n = schema.children(rule,fields)
+  call require n > 0,'empty wire schema rule'
+  key = ''; i = .int; j = .int; count = 0
+  allowed = 'type required properties additionalProperties items const enum minimum maximum minLength maxLength maxItems $ref'
+  do i = 1 to n
+    key = schema.node_name(fields[i])
+    call require wordpos(key,allowed) > 0,'unknown wire schema keyword ' || key
+    if key == 'properties' then do
+      count = schema.children(fields[i],properties)
+      do j = 1 to count
+        call inspect_rule properties[j]
+      end
+    end
+    if key == 'items' then call inspect_rule fields[i]
+    if key == '$ref' then call require schema.node_get(fields[i]) == '#/$defs/resource','unknown schema reference'
+  end
+  if field(rule,'type') == 'object' then call require field(rule,'additionalProperties') == 'false','expected closed object'
+  return
+
+check_object: procedure = .int expose schema data
+  arg rule = .int, node = .int
+  properties = schema.member(rule,'properties')
+  required = .int[]
+  count = schema.children(schema.member(rule,'required'),required)
+  i = .int; key = ''; child_rule = 0
+  do i = 1 to count
+    if data.member(node,schema.node_get(required[i])) <= 0 then return 0
+  end
+  items = .int[]
+  count = data.children(node,items)
+  do i = 1 to count
+    key = data.node_name(items[i])
+    child_rule = schema.member(properties,key)
+    if child_rule <= 0 then return 0
+    if matches(child_rule,items[i]) = 0 then return 0
+  end
+  return 1
+
+check_array: procedure = .int expose schema data
+  arg rule = .int, node = .int
+  items = .int[]; i = .int
+  count = data.children(node,items)
+  limit = field(rule,'maxItems')
+  if limit \== '' then do
+    if count > (limit as .int) then return 0
+  end
+  element = schema.member(rule,'items')
+  do i = 1 to count
+    if matches(element,items[i]) = 0 then return 0
+  end
+  return 1
+
+matches: procedure = .int expose schema data resource
+  arg rule = .int, node = .int
+  kind = data.node_type(node)
+  if schema.member(rule,'$ref') > 0 then do
+    if kind \== 'object' then return 0
+    return check_object(resource,node)
+  end
+  value = data.node_get(node)
+  fixed = schema.member(rule,'const')
+  number = 0
+  if fixed > 0 then do
+    if kind \== schema.node_type(fixed) then return 0
+    if kind == 'number' then do
+      if data.node_int(node,number) <> 0 then return 0
+      return number = (schema.node_get(fixed) as .int)
+    end
+    return value == schema.node_get(fixed)
+  end
+  choices = schema.member(rule,'enum')
+  if choices > 0 then do
+    if kind \== 'string' then return 0
+    items = .int[]; n = schema.children(choices,items)
+    i = .int
+    do i = 1 to n
+      if value == schema.node_get(items[i]) then return 1
+    end
+    return 0
+  end
+  expected = field(rule,'type')
+  if expected == 'integer' then do
+    if data.node_int(node,number) <> 0 then return 0
+    return number >= (field(rule,'minimum') as .int) & number <= (field(rule,'maximum') as .int)
+  end
+  if expected \== kind then return 0
+  if kind == 'boolean' then return 1
+  if kind == 'object' then return check_object(rule,node)
+  if kind == 'array' then return check_array(rule,node)
+  call require kind == 'string','unsupported type ' || kind
+  minimum = field(rule,'minLength'); maximum = field(rule,'maxLength')
+  if minimum \== '' then do
+    if length(value) < (minimum as .int) then return 0
+  end
+  if maximum \== '' then do
+    if length(value) > (maximum as .int) then return 0
+  end
+  return 1
+
+exercise: procedure expose schema data resource
+  arg generated = .string, fixtures = .string
+  schema = .rxjson..jsondocument(qa_common..read_text_file(generated || '/ui-contract.schema.json'))
+  call require schema.valid(),schema.error()
+  resource = schema.find('$defs.resource')
+  call inspect_rule resource
+  rules = .int[]; names = .string[]
+  count = schema.children(schema.find('oneOf'),rules)
+  call require count > 0,'no standard messages'
+  i = .int; j = .int; key = ''
+  do i = 1 to count
+    call inspect_rule rules[i]
+    key = 'oneOf.' || i || '.properties.name.const'
+    call require schema.type(key) == 'string','missing message name ' || i
+    names[i] = schema.get(key)
+  end
+  rows = .string[]
+  call require qa_common..read_lines_file(fixtures,rows) = 0 & rows[0] > 0,fixtures
+  data = .rxjson..jsondocument('{}')
+  message = 0; hits = 0; expected = 0; actual = 0
+  do i = 1 to rows[0]
+    data = .rxjson..jsondocument(rows[i])
+    call require data.valid() & data.type('valid') == 'boolean' & data.type('message') == 'object',rows[i]
+    message = data.find('message')
+    key = data.get('message.name')
+    hits = 0
+    do j = 1 to count
+      if names[j] == key then hits = hits + matches(rules[j],message)
+    end
+    actual = hits = 1
+    expected = data.get('valid') == 'true'
+    call require actual = expected, data.get('case') || ' matched ' || hits || ' variants'
+  end
+  say 'PASS: UI generated schema (' || rows[0] || ' shared fixtures)'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  if repo == '' then repo = '.'
+  if argv[0] = 3 then do
+    if argv[2] \== '--source' then return 2
+    repo = argv[3]
+  end
+  else if argv[0] <> 1 then return 2
+  do
+    call exercise argv[1],repo || '/lib/ui/contracts/conformance.jsonl'
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  return 0

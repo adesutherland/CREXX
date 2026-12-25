@@ -1,0 +1,100 @@
+/* Shared execution and independent expectations for the VM and Forge tests. */
+options levelb
+namespace jit_aot_fixtures expose require vm_command vm_stderr assemble_rxas reset_jit set_variable jit_stat decimal_oracle
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+set_variable: procedure
+  arg key = .string, value = ''
+  if value == '' then address crexx 'unsetenv :key'
+  else address crexx 'setenv :key :value'
+  call require rc = 0, key
+  return
+
+reset_jit: procedure
+  lines = .string[]; errors = .string[]
+  address crexx 'env' output lines error errors
+  call require rc = 0, 'cannot inspect JIT settings'
+  i = .int; pos_equal = 0
+  do i = 1 to lines[0]
+    if pos('CREXX_RXVM_JIT', lines[i]) <> 1 then iterate
+    pos_equal = pos('=', lines[i])
+    if pos_equal > 1 then call set_variable left(lines[i], pos_equal-1)
+  end
+  return
+
+/* Preserve stderr separately for the counter and diagnostic oracles. A
+ * launch error or host signal cannot satisfy an expected VM rejection. */
+vm_command: procedure = .string expose last_err
+  arg tool = .string, argv = .string[], dir = .string, expected = 0
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool, argv, out, err, dir)
+  if rxfs..windows() = 1 & status < 0 then status = status + 4294967296
+  detail = tool || ' rc=' || status || '0a'x || out || err
+  if expected = -1 then call require status > 0 & status < 126, detail
+  else call require status = expected, detail
+  call require pos('AddressSanitizer', detail) = 0 & pos('LeakSanitizer', detail) = 0, detail
+  last_err = changestr('0d0a'x, err, '0a'x)
+  return changestr('0d0a'x, out, '0a'x)
+
+vm_stderr: procedure = .string expose last_err
+  return last_err
+
+assemble_rxas: procedure = .string
+  arg rxas = .string, stem = .string, src = .string, noopt = 1
+  args = .string[]
+  if noopt = 1 then args[1] = '-n'
+  call arrayappend args, '-o'
+  call arrayappend args, stem
+  call arrayappend args, src
+  call vm_command rxas, args, qa_common..dir_name(stem)
+  call require rxfs..isfile(stem || '.rxbin') = 1, stem
+  return stem || '.rxbin'
+
+jit_stat: procedure = .int
+  arg text = .string, key = .string, tag = '[rxvm_jit_auto]'
+  lines = .string[]
+  call qa_common..split_lines text, lines
+  i = .int; j = .int; pair = ''; value = ''
+  do i = 1 to lines[0]
+    if word(lines[i], 1) \== tag then iterate
+    do j = 2 to words(lines[i])
+      pair = word(lines[i], j)
+      if pos(key || '=', pair) <> 1 then iterate
+      value = substr(pair, length(key) + 2)
+      call require value \== '' & verify(value, '0123456789') = 0, 'invalid counter ' || pair
+      return value as .int
+    end
+    leave
+  end
+  call require 0, 'missing ' || tag || ' ' || key || ' in ' || text
+  return -1
+
+/* S1 checks signed zero, integer round trips and exact versus rounded 999999999².
+ * S2 sums 20 * (1 + 2 + 4 + 8 + 16 + 64 + 128) and checks FUZZ restoration.
+ * S3 checks inherited and restored precision at 9, 18 and 34 digits.
+ * S4 covers HALF_EVEN and HALF_UP ties, Kahan cancellation and engineering format.
+ * S5 counts 14 successes before deoptimisation on iteration 15, giving 14 * 6,
+ * 14 * 5 and 14 * 16. These values are independent of the selected VM. */
+decimal_oracle: procedure
+  arg out = .string
+  expected = .string[]
+  expected[1] = 'S1|12345.79|-12345.79|-0|84.75|0|999999998000000001|9.99999998e+17|987654321012345678|1000000000000000000|-9223372036854775808'
+  expected[2] = 'S2|4460|f0=0|f1=1|f0b=0'
+  expected[3] = 'S3|2.33333333333333333|3.333333333333333333333333333333333|3.33333333/1.234567890e+9'
+  expected[4] = 'S4|-100000002|-100000004|-100000003|1e+19|1e-33|0.999999999999999999|5|-1.5|3|123.45678E+15'
+  expected[5] = 'S5|dz=84|dtoi=70|cpow=224'
+  lines = .string[]
+  call qa_common..split_lines strip(out, 'B', '0a'x), lines
+  call require lines[0] = 5, out
+  i = .int
+  do i = 1 to 5
+    call require strip(lines[i]) == expected[i], 'decimal discrepancy ' || lines[i] || ' expected ' || expected[i]
+  end
+  return

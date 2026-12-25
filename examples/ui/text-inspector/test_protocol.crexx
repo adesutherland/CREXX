@@ -1,0 +1,132 @@
+/* Run the Text Inspector web owner on the native VM, with the chooser
+ * and read replies supplied by this test. Arguments: BUILD_ROOT [RXVM].
+ * Each view advances the revision once. Effects and refusals do not.
+ * Check the expected revisions and request IDs against the actual frames. */
+options levelb
+import rxfnsb
+import rxjson
+import _rxsysb
+
+require: procedure expose frame_no
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    message = 'Text Inspector frame ' || frame_no || ': ' || detail
+    assembler signal "ERROR",message
+  end
+  return
+
+send: procedure expose input
+  arg base = .int, kind = .string, fields = .string
+  input = input || '{"version":1,"session":"protocol-test","base":' || base || ',"type":' || jsonquote(kind) || ,
+    ',' || fields || '}' || '0a'x
+  return
+
+completion: procedure = .string
+  arg request = .int, name = .string, payload = .string
+  return '"message":{"version":0,"direction":"event","target":"root","session_id":"protocol-test",' || ,
+    '"request_id":"protocol-test/' || request || '","sequence":0,"name":' || jsonquote(name) || ',"payload":' || payload || '}'
+
+launch: procedure expose input output
+  arg build = .string, vm = .string
+  grant = '{"id":"test-grant","scope":"session","display_name":"fixture.txt","readable":true,"writable":false}'
+  selected = completion(2,'ui.resource.selected','{"resource":' || grant || '}')
+  completed = completion(3,'io.text.read.completed','{"resource":' || grant || ',"records":["alpha beta","gamma"]}')
+  input = ''
+  call send 1,'command','"command":"document.open"'
+  call send 2,'cancel','"request_id":"protocol-test/1"'
+  call send 3,'command','"command":"document.open"'
+  call send 4,'complete',selected
+  call send 5,'complete',completed
+  call send 6,'complete',completed
+  /* A command from the original view must not clear the new document. */
+  call send 1,'command','"command":"document.clear"'
+  call send 7,'command','"command":"document.quit"'
+
+  owner = build || '/examples/ui/text-inspector/'
+  args = .string[]
+  args[1] = owner || 'text_inspector_web.rxbin'
+  args[2] = owner || 'text_inspector.rxbin'
+  i = .int
+  do i = 1 to 6
+    args[i+2] = build || '/bin/' || word('ui_web ui_scene ui_contract ui_catalog ui library',i) || '.rxbin'
+  end
+  args[9] = '-a'; args[10] = 'protocol-test'
+  output = ''; err = ''
+  source = .addressredirect.input_binary(input as .binary)
+  out_stream = .addressredirect.output_string(reference output)
+  err_stream = .addressredirect.output_string(reference err)
+  status = processrun(vm,args,source,out_stream,err_stream)
+  call require status = 0,'owner exit ' || status || ' ' || err
+  call require right(output,1) == '0a'x,'empty or unterminated owner output'
+  return
+
+receive: procedure expose output cursor frame_no frame
+  arg kind = .string, revision = .int
+  frame_no = frame_no+1
+  stop = pos('0a'x,output,cursor)
+  call require stop > 0,'missing ' || kind
+  frame = .rxjson..jsondocument(substr(output,cursor,stop-cursor))
+  cursor = stop+1
+  call require frame.valid(),frame.error()
+  call require frame.get('type') == kind,'expected ' || kind || ', got ' || frame.get('type')
+  call require frame.get('session') == 'protocol-test','wrong session'
+  actual = 0
+  call require frame.node_int(frame.find('version'),actual) = 0 & actual = 1,'wrong protocol version'
+  call require frame.node_int(frame.find('revision'),actual) = 0 & actual = revision,'expected revision ' || revision
+  if kind == 'closed' then call require cursor = length(output)+1,'trailing output after close'
+  return
+
+view: procedure expose frame
+  arg revision = .int, id = '', expected = ''
+  call receive 'view',revision
+  nodes = .int[]
+  count = frame.children(frame.find('view.nodes'),nodes)
+  call require count > 0,'missing view nodes'
+  if id == '' then return
+  i = .int
+  do i = 1 to count
+    if frame.node_get(frame.member(nodes[i],'id')) \== id then iterate
+    actual = frame.node_get(frame.member(nodes[i],'text'))
+    call require actual == expected,id || ' expected ' || expected || ', got ' || actual
+    return
+  end
+  call require 0,'missing view node ' || id
+  return
+
+effect: procedure expose frame
+  arg revision = .int, request = .int, name = .string
+  call receive 'effect',revision
+  call require frame.get('message.name') == name,'expected ' || name || ', got ' || frame.get('message.name')
+  call require frame.get('message.target') == 'root' & frame.get('message.direction') == 'effect','wrong effect destination'
+  call require frame.get('message.session_id') == 'protocol-test','wrong effect session'
+  call require frame.get('message.request_id') == 'protocol-test/' || request,'wrong request ID'
+  return
+
+main: procedure = .int expose frame_no cursor frame
+  arg argv = .string[]
+  if argv[0] < 1 | argv[0] > 2 then return 2
+  vm = argv[1] || '/bin/rxvm'
+  if argv[0] = 2 then vm = argv[2]
+  frame_no = 0; cursor = 1
+  do
+    call launch argv[1],vm
+    call view 1,'status','Status: Ready'
+    call view 2
+    call effect 2,1,'ui.resource.choose'
+    call view 3,'status','Status: Open cancelled'
+    call view 4
+    call effect 4,2,'ui.resource.choose'
+    call view 5
+    call effect 5,3,'io.text.read'
+    call require frame.get('message.payload.resource.id') == 'test-grant','read did not use the selected resource'
+    call view 6,'words','Words: 3'
+    call receive 'refusal',6
+    call require frame.get('result.code') == 'invalid_input','duplicate read completion was not refused'
+    call view 7,'words','Words: 3'
+    call receive 'closed',7
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    say 'FAIL:' problem.message()
+    return 1
+  end
+  say 'PASS: browser UI native owner turns and correlated effects'
+  return 0

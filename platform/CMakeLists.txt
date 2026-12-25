@@ -40,6 +40,22 @@ if(UNIX AND BUILD_TESTING)
 endif()
 
 if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
+
+    set(text_selector_command_args
+            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas>
+            --rxlink $<TARGET_FILE:rxlink> --rxdas $<TARGET_FILE:rxdas>
+            --rxbvm $<TARGET_FILE:rxbvm>)
+    add_custom_target(check_text_selectors COMMAND ${qa_check_text_selectors} ${text_selector_command_args}
+            DEPENDS qa-driver-check_text_selectors rxc rxas rxlink rxdas rxbvm VERBATIM)
+    # Isolated command on this host: 0.13 s Debug, 0.49 s Apple ASan runner.
+    # Serialize nested front ends on shared hosts.
+    crexx_add_driver_test(text_selector_cli check_text_selectors ${text_selector_command_args})
+    set_tests_properties(text_selector_cli PROPERTIES
+            LABELS "platform;text;tools" RUN_SERIAL TRUE TIMEOUT 0
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxdas;rxbvm")
+endif()
+
+if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
     foreach(profile IN ITEMS cms tso)
         string(TOUPPER "${profile}" profile_upper)
         add_executable(test_native_raw_${profile} tests/test_native_raw_adapter.c
@@ -98,6 +114,26 @@ if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND BUILD_TESTING)
             TIMEOUT 0 WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cms-directory")
     crexx_register_test_prep_targets(TESTS platform_cms_directory
             TARGETS platform_cms_directory_harness)
+
+
+    set(cms_text_command_args
+            --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas-boot>
+            --mock-rxc $<TARGET_FILE:rxc_cms_text_harness>
+            --mock-rxas $<TARGET_FILE:rxas_cms_text_harness>
+            --link $<TARGET_FILE:rxlink> --vm $<TARGET_FILE:rxbvm>
+            --codec $<TARGET_FILE:text_fixture_codec>
+            --work "${CMAKE_CURRENT_BINARY_DIR}/cms-text")
+    # Explicit target also permits isolated Debug/sanitizer timing.
+    add_custom_target(check_cms_text COMMAND ${qa_cms_text} ${cms_text_command_args}
+            DEPENDS qa-driver-cms_text rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec
+            VERBATIM)
+    crexx_add_driver_test(platform_cms_text cms_text ${cms_text_command_args})
+    # Updated raw-codec matrix: Debug 0.95 s; Apple ASan 19.06 s (2026-09-30).
+    # Serialize nested tool invocations on shared hosts.
+    set_tests_properties(platform_cms_text PROPERTIES LABELS "platform;cms;text"
+            RUN_SERIAL TRUE TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS platform_cms_text
+            TARGETS rxc rxas-boot rxlink rxbvm rxc_cms_text_harness rxas_cms_text_harness text_fixture_codec)
 endif()
 
 if(BUILD_TESTING)

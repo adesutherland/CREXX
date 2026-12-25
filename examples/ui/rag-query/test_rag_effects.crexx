@@ -1,0 +1,353 @@
+/* Run the real UI web owners with scripted external service replies.
+ * Arguments: query|answer BUILD_ROOT [RXVM]. Only the standard library is
+ * needed by the test itself. No network or inference provider is involved.
+ *
+ * The web driver starts at revision 1. Each new view advances it once,
+ * while effects and refusals keep the current revision. Session request
+ * numbers start at one and include source requests. Use those independent
+ * expectations for the input frames, then verify every emitted frame. */
+options levelb
+import rxfnsb
+import rxjson
+import _rxsysb
+
+require: procedure expose session frame_no
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    message = session || ' frame ' || frame_no || ': ' || detail
+    assembler signal "ERROR",message
+  end
+  return
+
+send: procedure expose session input
+  arg base = .int, kind = .string, fields = .string
+  input = input || '{"version":1,"session":' || jsonquote(session) || ',"base":' || base || ,
+    ',"type":' || jsonquote(kind) || ',' || fields || '}' || '0a'x
+  return
+
+command: procedure
+  arg base = .int, name = .string
+  call send base,'command','"command":' || jsonquote(name)
+  return
+
+complete: procedure expose session
+  arg base = .int, request = .int, name = .string, payload = .string
+  call send base,'complete','"message":{"version":0,"direction":"event","target":"root","name":' || jsonquote(name) || ,
+    ',"session_id":' || jsonquote(session) || ',"request_id":' || jsonquote(session || '/' || request) || ,
+    ',"sequence":0,"payload":' || payload || '}'
+  return
+
+/* Capture the complete LF-delimited stream while the VM consumes the
+ * transcript. A truncated final frame, extra output or nonzero exit fails. */
+launch: procedure expose build vm session input output cursor frame_no revision
+  arg owner = .string
+  dir = build || '/examples/ui/rag-query/'
+  argv = .string[]
+  argv[1] = dir || 'rag_query_web_' || owner || '.rxbin'
+  argv[2] = dir || 'rag_query_app.rxbin'
+  i = .int
+  do i = 1 to 6
+    argv[i+2] = build || '/bin/' || word('ui_web ui_scene ui_contract ui_catalog ui library',i) || '.rxbin'
+  end
+  argv[9] = '-a'; argv[10] = session
+  output = ''; err = ''; cursor = 1; frame_no = 0; revision = 0
+  source = .addressredirect.input_binary(input as .binary)
+  out_stream = .addressredirect.output_string(reference output)
+  err_stream = .addressredirect.output_string(reference err)
+  status = processrun(vm,argv,source,out_stream,err_stream)
+  call require status = 0,'owner exit ' || status || ' ' || err
+  call require right(output,1) == '0a'x,'empty or unterminated owner output'
+  return
+
+number_is: procedure expose frame
+  arg path = .string, expected = .int
+  value = 0
+  call require frame.node_int(frame.find(path),value) = 0,path || ' must be an integer'
+  call require value = expected,path || ' expected ' || expected || ', got ' || value
+  return
+
+text_is: procedure expose frame
+  arg path = .string, expected = .string
+  call require frame.type(path) == 'string' & frame.get(path) == expected,path || ' expected ' || expected || ', got ' || frame.get(path)
+  return
+
+receive: procedure expose output cursor frame_no frame revision session
+  arg kind = .string
+  frame_no = frame_no + 1
+  stop = pos('0a'x,output,cursor)
+  call require stop > 0,'missing ' || kind
+  frame = .rxjson..jsondocument(substr(output,cursor,stop-cursor))
+  cursor = stop+1
+  call require frame.valid(),frame.error()
+  if kind == 'view' then revision = revision+1
+  call number_is 'version',1
+  call text_is 'type',kind
+  call text_is 'session',session
+  call number_is 'revision',revision
+  if kind == 'view' then call require frame.type('view.nodes') == 'array','missing view nodes'
+  if kind == 'refusal' then call text_is 'result.code','invalid_input'
+  if kind == 'closed' then call require cursor = length(output)+1,'unexpected output after close'
+  return
+
+node: procedure = .int expose frame
+  arg id = .string
+  items = .int[]
+  n = frame.children(frame.find('view.nodes'),items)
+  i = .int
+  do i = 1 to n
+    if frame.node_get(frame.member(items[i],'id')) == id then return items[i]
+  end
+  return 0
+
+field: procedure = .string expose frame
+  arg id = .string, key = 'text'
+  value = frame.member(node(id),key)
+  call require frame.node_type(value) == 'string','missing ' || id || '.' || key
+  return frame.node_get(value)
+
+contains: procedure
+  arg id = .string, expected = .string, key = 'text'
+  value = field(id,key)
+  call require pos(expected,value) > 0,id || '.' || key || ' expected ' || expected || ', got ' || value
+  return
+
+effect: procedure expose session
+  arg name = .string, request = .int
+  call receive 'effect'
+  call text_is 'message.name',name
+  call text_is 'message.direction','effect'
+  call text_is 'message.session_id',session
+  call text_is 'message.request_id',session || '/' || request
+  call text_is 'message.target','root'
+  return
+
+comparison: procedure = .string
+  arg generation = .int, excerpt = .string
+  passage = '{"rank":1,"title":"Source document","excerpt":' || jsonquote(excerpt) || ,
+    ',"source_url":"https://example.org/source.pdf","citation":"crexx-rag:library-test:source","span_start":42,"span_end":59}'
+  graph = '{"anchor_count":1,"anchors":["concept-1"],"direction":"both","claim_count":1,"claims":[' || ,
+    '{"claim_id":"claim-1","hop":1,"subject":"Heart failure","relationship":"treated by","object":"Therapy",' || ,
+    '"stored_direction":"forward","path":{"claim_ids":["claim-1"]}}]}'
+  routes = ''; i = .int
+  do i = 1 to 3
+    if i > 1 then routes = routes || ','
+    routes = routes || '{"route":' || jsonquote(word('keyword embedding graph',i)) || ',"candidate_count":1,"passages":[' || passage || ']'
+    if i = 3 then routes = routes || ',"graph":' || graph
+    routes = routes || '}'
+  end
+  response = '{"schema":"crexx-rag.query-comparison/1","library_id":"library-test","generation":' || generation || ,
+    ',"embedding_profile_id":"embedding-test","model":"bge-test","graph_hops":2,"routes":[' || routes || ']}'
+  return '{"comparison_json":' || jsonquote(response) || '}'
+
+query: procedure expose session input frame
+  arg owner = .string
+  session = 'rag-' || owner; input = ''
+  call command 1,'rag.explore'
+  if owner == 'local' then do
+    call command 2,'rag.search'
+    call complete 3,1,'rag.query.completed',comparison(2308,'Cited source text')
+    call command 4,'rag.quit'
+  end
+  else do
+    call send 2,'value','"node":"question","value":"   "'
+    call command 3,'rag.search'
+    call send 4,'cancel','"request_id":' || jsonquote(session || '/1')
+    call complete 5,1,'rag.query.completed',comparison(1,'stale')
+    call command 5,'rag.search'
+    success = comparison(2,'BillingService depends on CustomerDatabase.')
+    call complete 6,2,'rag.query.completed',success
+    call complete 7,2,'rag.query.completed',success
+    call command 7,'rag.search'
+    call send 8,'value','"node":"hops","value":"3"'
+    call complete 9,3,'rag.query.completed',comparison(3,'old input')
+    call command 10,'rag.search'
+    call complete 11,4,'ui.effect.failed','{"code":"service_failed","message":"Application service failed"}'
+    call command 12,'rag.quit'
+  end
+  call launch owner
+  call receive 'view'
+  call require node('status') = 0,'raw search should start closed'
+  call receive 'view'
+  call contains 'status','Ready'
+  if owner == 'hosted' then do
+    call receive 'view'
+    call contains 'status','1 to 256'
+  end
+  call receive 'view'
+  call effect 'rag.query',1
+  call require frame.count('message.payload') = 4,'query payload keys'
+  call text_is 'message.payload.corpus','heart-failure'
+  call text_is 'message.payload.question','heart failure treatment pathway'
+  call text_is 'message.payload.mode','compare'
+  call number_is 'message.payload.hops',2
+  if owner == 'hosted' then do
+    call receive 'view'
+    call require field('status') == 'Query cancelled','query cancellation'
+    call receive 'refusal'
+    call receive 'view'
+    call effect 'rag.query',2
+  end
+  call receive 'view'
+  call require field('status') == 'Three read-only routes compared','query completion'
+  if owner == 'local' then do
+    call contains 'identity','Generation: 2308'
+    call contains 'keyword-result','Cited source text'
+    call contains 'graph-result','https://example.org'
+    graph = field('graph-result')
+    at = pos('Heart failure',graph)
+    call require at > 0 & pos('hop 1',graph) > at,graph
+  end
+  else do
+    call contains 'identity','Library: library-test · Generation: 2'
+    call contains 'keyword-result','BillingService depends on CustomerDatabase'
+    call receive 'refusal'
+    call receive 'view'
+    call effect 'rag.query',3
+    call receive 'view'
+    call require field('graph-result') == '','graph survived changed input'
+    call receive 'view'
+    call contains 'status','changed; search again'
+    call require field('keyword-result') == '','stale comparison applied'
+    call receive 'view'
+    call effect 'rag.query',4
+    call receive 'view'
+    call require field('status') == 'Query failed: service_failed','failure status'
+    call require field('identity') == 'Library:  · Generation: 0 · Embedding model: ','stale library identity'
+    call require field('keyword-result') == '','stale result after failure'
+  end
+  call receive 'closed'
+  return
+
+answer: procedure expose session input frame
+  session = 'answer-contract'; input = ''
+  question = 'What does the corpus say about treatment?' || '0a'x || 'Explain its limitations.'
+  citation = 'crexx-rag:test-library:source:one'
+  source = '"title":"Independent source","excerpt":"Documented treatment evidence.","citation":' || jsonquote(citation) || ,
+    ',"source_url":"https://example.org/evidence.pdf","span_start":20,"span_end":50'
+  response = '{"schema":"crexx-rag.answer/1","status":"answered","library_id":"test-library","generation":7,' || ,
+    '"provider":"fixture","model":"fixture","question":' || jsonquote(question) || ,
+    ',"answer":"The corpus supports this bounded statement [1].","sources":[{' || source || '}]}'
+  success = '{"answer_json":' || jsonquote(response) || '}'
+  stage = '{"schema":"rag-ui.stage/1","id":"read-1","state":"done","title":"Source read","summary":"Read Independent source",' || ,
+    '"input":' || jsonquote(citation) || ',"output":"Documented treatment evidence."}'
+  context = '{"schema":"crexx-rag.source-context/1","library_id":"test-library","generation":7,' || source || ,
+    ',"context_text":"Wider documented context.","context_start":0,"context_end":100,"original_url":"/api/rag/v1/original/approved-asset"}'
+  failure = '{"schema":"rag-ui.stage/1","id":"error","state":"error","title":"Request failed",' || ,
+    '"summary":"The answer service could not complete this request","input":"A different question","output":"RAG HTTP 503"}'
+  call command 1,'rag.model.economy'
+  call command 2,'rag.model.advanced'
+  call command 3,'rag.model.standard'
+  call send 4,'value','"node":"ask-question","value":' || jsonquote(question) || ',"input_id":"question-edit"'
+  call command 5,'rag.ask'
+  call complete 6,1,'ui.effect.progress','{"completed":1,"message":' || jsonquote(stage) || '}'
+  call command 7,'rag.stage.one'
+  /* A valid request completion remains valid across intervening views. */
+  call complete 6,1,'rag.answer.completed',success
+  call complete 9,1,'rag.answer.completed',success
+  call command 9,'rag.source.one'
+  call command 10,'rag.context'
+  call complete 11,2,'rag.source.completed','{"source_json":' || jsonquote(context) || '}'
+  call command 12,'rag.ask'
+  call send 13,'cancel','"effect":"rag.answer"'
+  call complete 14,3,'rag.answer.completed',success
+  call command 14,'rag.ask'
+  call send 15,'value','"node":"ask-question","value":"A different question"'
+  call complete 6,4,'rag.answer.completed',success
+  call send 16,'command','"command":"rag.ask","input_id":"stale-command"'
+  call command 18,'rag.ask'
+  call complete 19,5,'ui.effect.progress','{"completed":1,"message":' || jsonquote(failure) || '}'
+  call complete 20,5,'ui.effect.failed','{"code":"service_failed","message":"Answer service unavailable"}'
+  call command 21,'rag.quit'
+  call launch 'server'
+  call receive 'view'
+  call require field('ask-question','kind') == 'textarea','expected question textarea'
+  call require node('search-panel') = 0,'raw search should start closed'
+  call contains 'model-standard','selected'
+  call receive 'view'
+  call contains 'model-economy','selected'
+  call receive 'view'
+  call contains 'model-advanced','selected'
+  call receive 'view'
+  call contains 'model-standard','selected'
+  call receive 'view'
+  call text_is 'input_id','question-edit'
+  call number_is 'accepted',1
+  call receive 'view'
+  call require node('live-drawer') > 0 & node('stop') > 0,'progress controls missing'
+  call effect 'rag.answer',1
+  call require frame.count('message.payload') = 3,'answer payload keys'
+  call text_is 'message.payload.corpus','heart-failure'
+  call text_is 'message.payload.model_profile','standard'
+  call text_is 'message.payload.question',question
+  call receive 'view'
+  call contains 'stage-1','Independent source'
+  call receive 'view'
+  call contains 'stage-detail','Documented treatment evidence','value'
+  call receive 'view'
+  call contains 'answer-status','Answer complete'
+  call contains 'answer-status','"tone":"answer"','properties'
+  call require node('stop') = 0,'stop control survived completion'
+  rich = .rxjson..jsondocument(field('answer','value'))
+  runs = .int[]; count = rich.children(rich.find('blocks.1.runs'),runs)
+  action = ''; i = .int
+  do i = 1 to count
+    action = rich.node_get(rich.member(runs[i],'action'))
+    if action \== '' then leave
+  end
+  call require action == 'rag.source.one','missing citation action'
+  call receive 'refusal'
+  call receive 'view'
+  call require field('source-view','kind') == 'group','missing source group'
+  call contains 'source-excerpt','Documented treatment','value'
+  call require field('source-original','kind') == 'link','missing source link'
+  call receive 'view'
+  call effect 'rag.source',2
+  call text_is 'message.payload.citation',citation
+  call receive 'view'
+  call contains 'source-context-text','Wider documented','value'
+  call require field('source-captured-original','value') == '/api/rag/v1/original/approved-asset','captured original'
+  call receive 'view'
+  call effect 'rag.answer',3
+  call receive 'view'
+  call contains 'answer-status','cancelled'
+  call contains 'answer','bounded statement','value'
+  call receive 'refusal'
+  call receive 'view'
+  call effect 'rag.answer',4
+  call receive 'view'
+  call receive 'view'
+  call require pos('question changed',lower(field('answer-status'))) > 0,'question change'
+  call contains 'answer','bounded statement','value'
+  call receive 'view'
+  call text_is 'input_id','stale-command'
+  call number_is 'accepted',0
+  call receive 'view'
+  call effect 'rag.answer',5
+  call receive 'view'
+  call contains 'stage-1','Request failed'
+  call receive 'view'
+  call contains 'answer-status','"tone":"error"','properties'
+  call receive 'closed'
+  return
+
+main: procedure = .int expose session build vm
+  arg argv = .string[]
+  if argv[0] < 2 | argv[0] > 3 then return 2
+  build = argv[2]; vm = build || '/bin/rxvm'; session = ''
+  if argv[0] = 3 then vm = argv[3]
+  do
+    if argv[1] == 'query' then do
+      call query 'hosted'
+      call query 'local'
+      say 'PASS: local and hosted RAG query effects, citation, cancellation and failure'
+    end
+    else if argv[1] == 'answer' then do
+      call answer
+      say 'PASS: answer/source ownership, real progress, stale completions, input acknowledgement and cancellation'
+    end
+    else return 2
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    say 'FAIL:' problem.message()
+    return 1
+  end
+  return 0

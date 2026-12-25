@@ -1,0 +1,217 @@
+/* Inject real bound events at the STORE and SCAN seams. The production
+ * handlers and the test fixture's independent packet builder stay intact. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR", detail
+  return
+
+replace_once: procedure
+  arg expose source = .string, old = .string, replacement = .string
+  at = pos(old,source)
+  call require at > 0 & at = lastpos(old,source), 'instrumentation seam changed: ' || old
+  source = changestr(old,source,replacement)
+  return
+
+instrument: procedure = .string expose names nl
+  arg source = .string
+  start = pos('  on signal classic_syntax as problem',source)
+  stop = pos('  end' || nl || '  call worker.close()',source)
+  call require start > 0 & stop > start, 'production relay handlers changed'
+  handlers = substr(source,start,stop-start)
+  call replace_once source,'namespace rexxclassicparse expose execute','namespace rexxclassicparseinjected expose execute'
+  call replace_once source,'  _packet = .binary','  _test_pool = reference .rexxpool..RexxVariablePool' || nl || '  _packet = .binary'
+  call replace_once source,'    bundle = dereference context' || nl || '    config_ref = bundle.config()', ,
+    '    bundle = dereference context' || nl || '    _test_pool = bundle.pool()' || nl || '    config_ref = bundle.config()'
+  call replace_once source,'      call _cursor.close()' || nl || '      _live = 0', ,
+    '      call _cursor.close()' || nl || '      test_pool = dereference _test_pool' || nl || ,
+    "      test_count = test_pool.symbolValue('_TEST_CLOSED').asString(1) as .int" || nl || ,
+    '      test_count = test_count + 1' || nl || "      call test_pool.setString('_TEST_CLOSED',test_count as .string)" || nl || '      _live = 0'
+  scan = '      field_start = scan; field_length = text_length - scan'
+  call replace_once source,scan,'      test_pool = dereference _test_pool' || nl || ,
+    "      if target = first + 1 & test_pool.symbolValue('_TEST_PHASE').asString(1) = 'SCAN' then call testRaise()" || nl || scan
+  assignment = '        call current_pool.setSymbolValue(_target_name[target],value)'
+  call replace_once source,assignment,assignment || nl || ,
+    "        if target = first & current_pool.symbolValue('_TEST_PHASE').asString(1) = 'STORE' then call testRaise()"
+  call require pos(handlers,source) > 0, 'instrumentation changed production handlers'
+  source = source || nl || '  testRaise: method = .void' || nl || '    pool = dereference _test_pool' || nl || ,
+    "    name = pool.symbolValue('_TEST_NAME').asString(1)" || nl || "    message = 'RXC-LC-26.4: injected ' || name" || nl || '    select' || nl
+  i = .int; name = ''
+  do i = 1 to words(names)
+    name = word(names,i)
+    source = source || "      when name = '" || name || "' then do" || nl || '        do' || nl || ,
+      '          assembler signal "' || name || '",message' || nl || '        on signal ' || lower(name) || ' as original' || nl || ,
+      "          call pool.setString('_TEST_RAW_MODULE',original.module() as .string)" || nl || ,
+      "          call pool.setString('_TEST_RAW_ADDRESS',original.address() as .string)" || nl || ,
+      '          assembler sigraiseat "' || name || '",message,original' || nl || ,
+      '          return' || nl || '        end' || nl || '      end' || nl
+  end
+  return source || '      otherwise nop' || nl || '    end' || nl || '    return' || nl
+
+consumer: procedure = .string expose names nl
+  arg builder = .string
+  text = ''
+  text = text || "options levelb comments_dash numeric_classic" || nl
+  text = text || "import rxfnsb" || nl
+  text = text || "import rexxclassicparseinjected" || nl
+  text = text || "import rexxclassiccontext" || nl
+  text = text || "import rexxclassicconfig" || nl
+  text = text || "import rexxclassicbifs" || nl
+  text = text || "import rexxactivation" || nl
+  text = text || "import rexxpool" || nl
+  text = text || "import rexxvalue" || nl
+  text = text || nl
+  text = text || "main: procedure = .int expose checks failures handled expected phase active_context" || nl
+  text = text || "  checks = 0; failures = 0; handled = 0" || nl
+  text = text || "  activation = .rexxactivation..RexxActivationArguments()" || nl
+  text = text || "  pool = .rexxpool..RexxVariablePool(1)" || nl
+  text = text || "  config = .rexxclassicconfig..RexxClassicConfig('UTF8')" || nl
+  text = text || "  context = .rexxclassiccontext..RexxClassicContext(reference activation,reference pool,reference config)" || nl
+  text = text || "  active_context = reference context" || nl
+  i = .int
+  do i = 1 to words(names)
+    text = text || '  assembler sigtrap caught(),"' || word(names,i) || '"' || nl
+  end
+  text = text || "  index = .int; stage = .int; expected = .string; phase = .string; p = .Program" || nl
+  text = text || "  do stage = 1 to 2" || nl
+  text = text || "    phase = word('STORE SCAN',stage)" || nl
+  text = text || "    do index = 1 to 9" || nl
+  text = text || "      expected = word('" || names || "',index)" || nl
+  text = text || "      call pool.setString('_TEST_NAME',expected); call pool.setString('_TEST_PHASE',phase)" || nl
+  text = text || "      call pool.setString('_TEST_CLOSED','0')" || nl
+  text = text || "      call pool.setString('EARLY','untouched'); call pool.setString('LATER','untouched')" || nl
+  text = text || "      p = .Program(); call p.section('EARLY LATER')" || nl
+  text = text || "      before = handled" || nl
+  text = text || "      call rexxclassicparseinjected..execute(reference context,.RexxValue('one two'),p.make(0))" || nl
+  text = text || "      call check(handled = before + 1,'one skipped relay then immediate caller return')" || nl
+  text = text || "      call check(pool.symbolValue('_TEST_CLOSED').asString(1) == '1','constructed cursor closed before return')" || nl
+  text = text || "      call check(pool.symbolValue('EARLY').asString(1) == 'one','earlier acknowledged write survives')" || nl
+  text = text || "      call check(pool.symbolValue('LATER').asString(1) == 'untouched','skip does not resume later write')" || nl
+  text = text || "      call check(pool.symbolValue('RC').asString(1) == '26' & pool.symbolValue('.MN').asString(1) == '26.4','existing recorder preserves RC and message number')" || nl
+  text = text || "    end" || nl
+  text = text || "  end" || nl
+  text = text || "  call pool.setString('_TEST_PHASE',''); call pool.setString('_TEST_CLOSED','0')" || nl
+  text = text || "  p = .Program(); call p.section('RECOVERED')" || nl
+  text = text || "  call rexxclassicparseinjected..execute(reference context,.RexxValue('recovered'),p.make(0))" || nl
+  text = text || "  call check(pool.symbolValue('RECOVERED').asString(1) == 'recovered' & pool.symbolValue('_TEST_CLOSED').asString(1) == '1','normal execution recovers and closes')" || nl
+  text = text || "  say 'CLASSIC_PARSE_RELAYS|checks=' || checks || '|failures=' || failures" || nl
+  text = text || "  return failures" || nl
+  text = text || nl
+  text = text || "caught: procedure = .string expose checks failures handled expected phase active_context" || nl
+  text = text || "  arg raw = .runtime_signal_raw" || nl
+  text = text || "  condition = .runtime_signal(''); call condition.set_raw(raw)" || nl
+  text = text || "  bundle = dereference active_context; pool = dereference bundle.pool()" || nl
+  text = text || "  handled = handled + 1" || nl
+  text = text || "  call check(condition.name() == expected,'named identity')" || nl
+  text = text || "  target = 1" || nl
+  text = text || "  if phase = 'SCAN' then target = 2" || nl
+  text = text || "  suffix = ' [PARSE direct-parse.rexx:17:' || target || ' template=1 item=1 action=target#' || target || ']'" || nl
+  text = text || "  call check(condition.message() == 'RXC-LC-26.4: injected ' || expected || suffix,'exact original prefix and current target suffix')" || nl
+  text = text || "  call check(condition.module() as .string == pool.symbolValue('_TEST_RAW_MODULE').asString(1) &," || nl
+  text = text || "    condition.address() as .string == pool.symbolValue('_TEST_RAW_ADDRESS').asString(1),'original module and address')" || nl
+  text = text || "  call check(pos('rexxclassicparseinjected.crexx',condition.file()) > 0,'raw injection source retained')" || nl
+  text = text || "  call rexxclassic_signal_record(bundle.pool(),bundle.activation(),condition)" || nl
+  text = text || "  return '__rxsignal_skip'" || nl
+  text = text || nl
+  text = text || "check: procedure = .void expose checks failures" || nl
+  text = text || "  arg passed = .int, label = .string" || nl
+  text = text || "  checks = checks + 1" || nl
+  text = text || "  if passed then return" || nl
+  text = text || "  failures = failures + 1; say 'FAIL|' || label" || nl
+  text = text || "  return" || nl
+  return text || nl || builder
+
+invoke: procedure = .string expose bin ext work
+  arg name = .string, args = .string[]
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(bin || '/' || name || ext,args,out,err,work)
+  call require status = 0, name || ' ' || status || ' ' || out || err
+  if err \== '' then call qa_common..write_stderr err
+  return changestr('0d0a'x,out,'0a'x)
+
+build: procedure expose mode work bin
+  arg base = .string, source = .string
+  call require qa_common..write_text_file(base || '.crexx',source) = 0, base
+  compile = .string[]; assemble = .string[]
+  compile[1] = '--no-exe-import'
+  if mode == 'noopt' then do
+    compile[2] = '-n'; assemble[1] = '-n'
+  end
+  call arrayappend compile, '-i'
+  call arrayappend compile, work
+  call arrayappend compile, '-i'
+  call arrayappend compile, bin
+  call arrayappend compile, '-o'
+  call arrayappend compile, base
+  call arrayappend compile, base || '.crexx'
+  call invoke 'rxc', compile
+  call arrayappend assemble, '-o'
+  call arrayappend assemble, base
+  call arrayappend assemble, base
+  call invoke 'rxas', assemble
+  return
+
+exercise: procedure expose src work bin mode vms nl
+  injected = work || '/rexxclassicparseinjected'
+  client = work || '/relayconsumer'
+  fixture = qa_common..read_text_file(src || '/tests_functional/testRexxClassicParse.crexx')
+  boundary = nl || 'Program: class' || nl
+  at = pos(boundary,fixture)
+  call require at > 0 & at = lastpos(boundary,fixture), 'independent packet fixture builder changed'
+  call build injected, instrument(qa_common..read_text_file(src || '/RexxClassicParse.crexx'))
+  call build client, consumer(substr(fixture,at+1))
+  link = .string[]; link[1] = '-o'; link[2] = work || '/relay-linked'; link[3] = client; link[4] = injected
+  i = .int
+  do i = 1 to 4
+    link[i+4] = bin || '/' || word('library classlib rxfnsc rxunicode-core',i)
+  end
+  call invoke 'rxlink', link
+  args = .string[]; args[1] = '--no-autoload'; args[2] = link[2]
+  out = ''
+  do i = 1 to vms[0]
+    say 'CLASSIC_PARSE_RELAYS|mode=' || mode || '|vm=' || vms[i]
+    out = invoke(vms[i],args)
+    call require pos(nl || 'CLASSIC_PARSE_RELAYS|checks=163|failures=0' || nl,nl || out || nl) > 0, out
+    say strip(out,'T',nl)
+  end
+  return
+
+main: procedure = .int expose src work bin ext mode names vms nl
+  arg argv = .string[]
+  src = ''; bin = ''; mode = ''; ext = ''; nl = '0a'x
+  if rxfs..windows() = 1 then ext = '.exe'
+  names = 'CLASSIC_SYNTAX DIVISION_BY_ZERO CONVERSION_ERROR INVALID_ARGUMENTS OBJECT_NOT_INITIALIZED REFERENCE_INVALID UNICODE_ERROR OUT_OF_RANGE FAILURE'
+  vms = .string[]; i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--source-root' then src = rxfs..abspath(argv[i+1]) || '/lib/rxfnsc'
+      when argv[i] == '--bin-dir' then bin = rxfs..abspath(argv[i+1])
+      when argv[i] == '--mode' then mode = argv[i+1]
+      when argv[i] == '--vm' then do
+        if argv[i+1] \== 'rxbvm' & argv[i+1] \== 'rxtvm' then return 2
+        call arrayappend vms, argv[i+1]
+      end
+      otherwise return 2
+    end
+  end
+  if src == '' | bin == '' | (mode \== 'opt' & mode \== 'noopt') then return 2
+  if vms[0] = 0 then do; vms[1] = 'rxbvm'; vms[2] = 'rxtvm'; end
+  parent = rxfs..abspath('.')
+  work = parent || '/classic-parse-relays-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  ignored = time('R')
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  if result = 0 then say 'CLASSIC_PARSE_RELAYS|mode=' || mode || '|seconds=' || time('E')
+  return result

@@ -9,11 +9,14 @@ find_package(Threads REQUIRED)
 # Normal product tests exercise the local tools. The focused ASan pair
 # assembles standalone inputs with the donor's installed bootstrap tools.
 set(_qa_assembler rxas)
+set(_qa_disassembler rxdas)
 if(CREXX_QA_RXVM_ONLY)
     if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES OR NOT TARGET crexx-host-rxas)
         message(FATAL_ERROR "RXVM-only QA requires ASan and the ordinary bootstrap")
     endif()
     crexx_resolve_producer(_qa_assembler rxas)
+    crexx_resolve_producer(_qa_disassembler rxdas)
+    set(_qa_forge_options --no-stdlib)
 endif()
 
 set(CMAKE_C_STANDARD 11) # required by the concurrency atomics
@@ -868,6 +871,25 @@ if(_crexx_build_jit_orc)
                 OPTIONAL)
     endif()
     if(BUILD_TESTING)
+
+        set(_rxforge_test_prep_targets rxas rxlink rxdas rxforge rxvm_jit_orc rxstdlib_forge rxvml)
+        if(TARGET rxlean_forge_lib)
+            list(APPEND _rxforge_test_prep_targets rxlean_forge_lib)
+        endif()
+        if(TARGET rxstdlib_forge_wasm)
+            list(APPEND _rxforge_test_prep_targets rxstdlib_forge_wasm)
+        endif()
+        # Each VM's harness launches a sequence of native Forge compilations.
+        # Keep their wall-clock limits independent of other concurrent tests.
+        crexx_add_driver_test(rxvm_jit_aot_rxbvm test_rxvm_jit_aot
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
+                    $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
+        set_tests_properties(rxvm_jit_aot_rxbvm PROPERTIES
+                LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxbvm
+                TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
+
         set(_shared_cpool_decoy_rxbin "${CMAKE_CURRENT_BINARY_DIR}/test_shared_cpool_decoy.rxbin")
         crexx_add_tool_command(
                 OUTPUT "${_shared_cpool_decoy_rxbin}"
@@ -914,6 +936,60 @@ if(_crexx_build_jit_orc)
                 TIMEOUT 0)
         crexx_register_test_prep_targets(TESTS rxvm_shared_cpool_forge
                 TARGETS test_rxvm_shared_cpool_forge test_shared_cpool_decoy_bin rxstdlib_forge)
+        crexx_add_driver_test(rxvm_decimal_regression_pack_rxbvm test_rxvm_decimal_regression_pack
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm> $<TARGET_FILE:rxvm_jit_orc>
+                    $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
+        set_tests_properties(rxvm_decimal_regression_pack_rxbvm PROPERTIES
+                LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxbvm
+                TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                        bcd370_decimal_dynamic dfp128_decimal_dynamic)
+        crexx_add_driver_test(rxvm_copy_cow_and_bytecopy_rxbvm test_rxvm_copy_cow_and_bytecopy
+                    $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
+        set_tests_properties(rxvm_copy_cow_and_bytecopy_rxbvm PROPERTIES
+                LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxbvm
+                TARGETS rxdas rxbvm ${_rxforge_test_prep_targets})
+        crexx_add_driver_test(rxvm_safety_panics_rxbvm test_rxvm_safety_panics
+                    $<TARGET_FILE:rxas> $<TARGET_FILE:rxbvm>
+                    $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
+        set_tests_properties(rxvm_safety_panics_rxbvm PROPERTIES
+                LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 0)
+        crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxbvm
+                TARGETS rxbvm ${_rxforge_test_prep_targets})
+        if(TARGET rxtvm)
+            crexx_add_driver_test(rxvm_jit_aot_rxtvm test_rxvm_jit_aot
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>
+                        $<TARGET_FILE:rxvme> "${CMAKE_BINARY_DIR}/bin/crexx${CMAKE_EXECUTABLE_SUFFIX}")
+            set_tests_properties(rxvm_jit_aot_rxtvm PROPERTIES
+                    LABELS "interpreter;jit;aot;rxforge;regression" RUN_SERIAL TRUE TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_jit_aot_rxtvm
+                    TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
+            crexx_add_driver_test(rxvm_decimal_regression_pack_rxtvm test_rxvm_decimal_regression_pack
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm> $<TARGET_FILE:rxvm_jit_orc>
+                        $<TARGET_FILE_DIR:db_decimal_dynamic> $<TARGET_FILE:rxforge>)
+            set_tests_properties(rxvm_decimal_regression_pack_rxtvm PROPERTIES
+                    LABELS "interpreter;decimal;jit;aot;rxforge;regression" TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_decimal_regression_pack_rxtvm
+                    TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                            bcd370_decimal_dynamic dfp128_decimal_dynamic)
+            crexx_add_driver_test(rxvm_copy_cow_and_bytecopy_rxtvm test_rxvm_copy_cow_and_bytecopy
+                        $<TARGET_FILE:${_qa_assembler}> $<TARGET_FILE:${_qa_disassembler}> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge> ${_qa_forge_options})
+            set_tests_properties(rxvm_copy_cow_and_bytecopy_rxtvm PROPERTIES
+                    LABELS "interpreter;memory;rxas;jit;aot;rxforge;regression" TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_copy_cow_and_bytecopy_rxtvm
+                    TARGETS rxdas rxtvm ${_rxforge_test_prep_targets})
+            crexx_add_driver_test(rxvm_safety_panics_rxtvm test_rxvm_safety_panics
+                        $<TARGET_FILE:rxas> $<TARGET_FILE:rxtvm>
+                        $<TARGET_FILE:rxvm_jit_orc> $<TARGET_FILE:rxforge>)
+            set_tests_properties(rxvm_safety_panics_rxtvm PROPERTIES
+                    LABELS "interpreter;safety;jit;aot;rxforge;regression" TIMEOUT 0)
+            crexx_register_test_prep_targets(TESTS rxvm_safety_panics_rxtvm
+                    TARGETS rxtvm ${_rxforge_test_prep_targets})
+        endif()
     endif()
 else()
     message(STATUS "cREXX RXVM LLVM JIT/AOT backend: OFF")
@@ -3555,6 +3631,77 @@ crexx_label_smoke_tests(rxvm_cli_input_failure_bytecode PREP_TARGETS rxbvm)
 if(TARGET rxtvm)
     crexx_label_smoke_tests(rxvm_cli_input_failure_threaded PREP_TARGETS rxtvm)
 endif()
+if(_crexx_build_jit_orc AND BUILD_TESTING)
+    crexx_label_smoke_tests(rxvm_jit_aot_rxbvm
+            PREP_TARGETS rxbvm rxvme fs fs_static ${_rxforge_test_prep_targets})
+    crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxbvm
+            PREP_TARGETS rxbvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                         bcd370_decimal_dynamic dfp128_decimal_dynamic)
+    if(TARGET rxtvm)
+        crexx_label_smoke_tests(rxvm_jit_aot_rxtvm
+                PREP_TARGETS rxtvm rxvme fs fs_static ${_rxforge_test_prep_targets})
+        crexx_label_smoke_tests(rxvm_decimal_regression_pack_rxtvm
+                PREP_TARGETS rxtvm ${_rxforge_test_prep_targets} db_decimal_dynamic
+                             bcd370_decimal_dynamic dfp128_decimal_dynamic)
+    endif()
+endif()
+if(TARGET rxlean AND BUILD_TESTING AND NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+
+    set(_rxlean_test_cc "")
+    set(_rxlean_test_flags)
+    if(CREXX_QA_RXVM_ONLY)
+        set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
+        set(_rxlean_test_flags -fsanitize=address -fno-omit-frame-pointer)
+    endif()
+    if(_rxvmintp_any_sanitizer EQUAL -1)
+        set(_rxlean_test_cc "${CMAKE_C_COMPILER}")
+    endif()
+    crexx_add_driver_test(rxvm_rxlean_graceful_caps test_rxlean_graceful_caps
+                $<TARGET_FILE:${_qa_assembler}>
+                $<TARGET_FILE:rxlean>
+                $<TARGET_FILE:rxlean_lib>
+                "${_rxlean_test_cc}"
+                "${CMAKE_SOURCE_DIR}"
+                "${CMAKE_BINARY_DIR}/generated" ${_rxlean_test_flags})
+    if(CREXX_QA_RXVM_ONLY)
+        set_property(TEST rxvm_rxlean_graceful_caps PROPERTY CREXX_RXVM_PREP_TARGETS rxlean rxlean_lib library)
+    endif()
+    set_tests_properties(rxvm_rxlean_graceful_caps PROPERTIES
+            LABELS "interpreter;rxlean;decimal;regression" TIMEOUT 0)
+    crexx_register_test_prep_targets(TESTS rxvm_rxlean_graceful_caps
+            TARGETS rxas rxlean rxlean_lib library)
+    crexx_label_smoke_tests(rxvm_rxlean_graceful_caps
+            PREP_TARGETS rxas rxlean rxlean_lib library)
+endif()
+
+# Count real dispatches separately. LLVM execution and VM counters cannot
+# coexist in one build. The semantic fixtures also run in the normal engine.
+if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND CREXX_VM_PROFILING AND TARGET rxtvm)
+
+    set(_dispatch_cases
+        register_flags utf_flags attributes references perf2_reference_guards
+        perf2_partial_reference_materialization perf2_exact_relink object_initialization
+        signal_call_attrs signal_handler_modes signal_call_unwind signal_mask_bounds
+        signal_silent_halt signal_frame_scope signal_nested_pending signal_actions
+        signal_pushpop signal_branch_value basic int_math int_contract float_math
+        float_pool compact_format string logic_flow system_io binary binary_memory
+        jump_table jump_table_linear_sources jump_table_openhash_sources
+        jump_table_acph_sources jump_table_auto_sources jump_table_hash_edges
+        jump_table_auto_edges jump_table_rexx_strings jump_table_boundaries socket decimal
+        conversion objects reflection interfaces selector_descriptors stress
+        instruction_gaps wide_operands numeric_context_restore signal_origin
+        inline_entry_resume_call
+        bctp_signal_continuation)
+    set(_dispatch_targets ${_dispatch_cases})
+    list(TRANSFORM _dispatch_targets PREPEND "run_tests_")
+    crexx_add_driver_test(rxvm_dispatch_coverage test_rxvm_dispatch_coverage
+                "${CMAKE_BINARY_DIR}" $<TARGET_FILE:${_qa_assembler}> ${_dispatch_cases})
+    set_tests_properties(rxvm_dispatch_coverage PROPERTIES RUN_SERIAL TRUE
+        LABELS "interpreter;coverage")
+    crexx_register_test_prep_targets(TESTS rxvm_dispatch_coverage
+        TARGETS rxbvm rxtvm mc_decimal_dynamic test_gate_f_channel_local_bin
+                rxparse_cursor_core_artifact ${_dispatch_targets})
+endif()
 crexx_finalize_directory_qa_tiers()
 
 # Published products owned by this component.
@@ -3568,6 +3715,7 @@ endif()
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin)
 
 if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
+
     foreach(_engine rxbvm rxtvm rxlean)
         if(TARGET ${_engine})
             add_test(NAME rxvm_parse_core_${_engine}
@@ -3593,6 +3741,10 @@ if(BUILD_TESTING AND CREXX_QA_RXVM_ONLY AND NOT CREXX_VM_PROFILING)
                 crexx_register_test_prep_targets(TESTS ${_churn}
                     TARGETS persistent_worker_executor-${_engine}l test_persistent_worker_executor_bin)
             endforeach()
+        endif()
+        if(TEST rxvm_copy_cow_and_bytecopy_${_engine})
+            set_property(TEST rxvm_copy_cow_and_bytecopy_${_engine}
+                PROPERTY CREXX_RXVM_PREP_TARGETS "${_engine};rxvm_jit_orc;rxforge;rxvml")
         endif()
     endforeach()
 endif()

@@ -1,0 +1,142 @@
+/* Keep SDK sources independent of the compilers and reject disposable
+ * products. Visit the optional research tree only on explicit request.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+forbidden: procedure = .int
+  arg owner = .string, name = .string
+  if owner == 'sdk' then do
+    prefixes = 'llccompiler llgcompiler llcfrontend lltfrontend llcparse lltparse lltest'
+    i = .int
+    do i = 1 to words(prefixes)
+      if left(name, length(word(prefixes, i))) == word(prefixes, i) then return 1
+    end
+    return 0
+  end
+  if owner == 'typed' | owner == 'levelg' then do
+    if owner == 'typed' & name == 'llctarget' then return 1
+    return wordpos(name, 'llbcompiler llbfront llbgrammar llcparse llcfrontend llcir llcrxas llccompiler llcgrammar lltest') > 0
+  end
+  if name == 'rxcontract' | name == 'rxcexits' then return 1
+  if owner == 'levelc' then return wordpos(name, 'llbcompiler llbfront llbgrammar lltparse lltfrontend lltir lltrxas llgcompiler llggrammar lltest') > 0
+  /* These three SDK namespaces belong to shared Level L. */
+  if name == 'llcore' | name == 'llcomments' | name == 'llbinmeta' then return 0
+  if owner == 'common' & left(name, 3) == 'llb' then return 1
+  if left(name, 3) == 'llc' | left(name, 3) == 'llg' | left(name, 6) == 'lltest' then return 1
+  return wordpos(name, 'lltparse lltfrontend lltir lltrxas') > 0
+
+check_source: procedure
+  arg path = .string, owner = .string
+  body = qa_common..read_text_file(path)
+  if owner \== 'sdk' then do
+    call require pos('options levelb', body) > 0, path || ' lacks options levelb'
+    body = lower(body)
+  end
+  alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789'
+  if owner == 'common' | owner == 'levelb' then do
+    start = pos('wordpos', body)
+    after = 0
+    do while start > 0
+      if start = 1 | verify(substr(' ' || body, start, 1), alphabet) <> 0 then do
+        after = verify(body, ' ' || '090a0b0c0d'x, 'N', start + 7)
+        if after > 0 then call require substr(body, after, 1) \== '(', path || ' contains WORDPOS'
+      end
+      start = pos('wordpos', body, start + 7)
+    end
+  end
+  lines = .string[]
+  call qa_common..split_lines body, lines
+  i = .int; line = ''; symbol = ''; stop = 0
+  do i = 1 to lines[0]
+    line = translate(lines[i], ' ', '09'x)
+    if owner \== 'sdk' then line = strip(line, 'L')
+    if left(line, 7) \== 'import ' then iterate
+    symbol = word(line, 2)
+    stop = verify(symbol, alphabet)
+    if stop > 0 then symbol = left(symbol, stop - 1)
+    if symbol \== '' then call require forbidden(owner, symbol) = 0, path || ' imports ' || symbol
+  end
+  return
+
+check_tree: procedure
+  arg root = .string, tree = .string
+  files = .string[]; links = .string[]
+  if rxfs..pathkind(root || '/' || tree) = 0 & tree == 'research/level-l' then return
+  call require qa_common..list_tree_files(root || '/' || tree, files, links) = 0, 'Cannot inspect ' || tree
+  i = .int; path = ''; folder = ''; name = ''; owner = ''; oracle = 0
+  do i = 1 to links[0]
+    path = tree || '/' || links[i]
+    if pos('/__pycache__/', path) = 0 then call require rxfs..isfile(root || '/' || path) = 0, 'Linked file ' || path
+  end
+  do i = 1 to files[0]
+    path = tree || '/' || files[i]
+    if pos('/__pycache__/', path) > 0 then iterate
+    name = qa_common..base_name(path)
+    folder = qa_common..dir_name(path)
+    call require pos('/evidence/', path) = 0, path
+    call require name \== 'receipt.json' & name \== 'manifest.json' & name \== 'hashes.json', path
+    oracle = (folder == 'research/level-l/toolchain/tests' & left(name, 9) == 'inliner2-' & right(name, 7) == '.stdout') | ,
+             path == 'research/level-l/toolchain/tests/bounded-read/expected.stdout'
+    if oracle = 1 then call require rxfs..isfile(root || '/' || left(path, length(path)-7) || '.rxas') = 1, 'Missing RXAS for ' || path
+    else call require right(name, 4) \== '.log' & right(name, 7) \== '.stdout' & right(name, 7) \== '.stderr' & right(name, 7) \== '.timing', path
+    if right(name, 6) \== '.crexx' then iterate
+    owner = ''
+    select
+      when folder == 'langtools/common' | folder == 'langtools/rexx' | folder == 'lib/rxfnsl/rexx' then owner = 'sdk'
+      when pos('langtools/compilers/common/', path) = 1 then owner = 'common'
+      when pos('langtools/compilers/levelb/', path) = 1 then owner = 'levelb'
+      when pos('langtools/compilers/levelc/', path) = 1 then owner = 'levelc'
+      when folder == 'research/level-l/compilers/typed' then owner = 'typed'
+      when folder == 'research/level-l/compilers/levelg' then owner = 'levelg'
+      otherwise iterate
+    end
+    call check_source root || '/' || path, owner
+  end
+  return
+
+layout: procedure
+  arg root = .string, research = .int
+  required = 'langtools/rxlang.crexx langtools/doc/user-guide.md langtools/examples/settings.levell langtools/tests/library/ts_llir.crexx'
+  i = .int; path = ''
+  do i = 1 to words(required)
+    path = word(required, i)
+    call require rxfs..isfile(root || '/' || path) = 1, 'Missing ' || path
+  end
+  call require rxfs..pathkind(root || '/langtools/level-l') = 0, 'Old langtools/level-l'
+  call require rxfs..pathkind(root || '/langtools/cli') = 0, 'Old langtools/cli'
+  call require pos('tinyexpr', qa_common..read_text_file(root || '/lib/rxfnsl/rexx/CMakeLists.txt')) = 0, 'tinyexpr is an example'
+  old = 'tools bootstrap compilers grammar doc examples tests_functional'
+  entries = .string[]
+  do i = 1 to words(old)
+    path = root || '/lib/rxfnsl/' || word(old, i)
+    if rxfs..pathkind(path) <> 0 then call require rxfs..listdir(path, entries) = 0, path
+  end
+  call check_tree root, 'langtools'
+  call check_tree root, 'lib/rxfnsl'
+  if research = 1 then call check_tree root, 'research/level-l'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] > 1 then return 2
+  if argv[0] = 1 then do
+    if argv[1] \== '--research-compilers' then return 2
+  end
+  root = getenv('CREXX_REPO_ROOT')
+  if root == '' then root = '.'
+  do
+    call layout root, argv[0]
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,unicode_error,conversion_error as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  say 'LEVEL_L_LAYOUT|PASS'
+  return 0

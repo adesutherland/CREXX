@@ -33,7 +33,6 @@ A full source build runs on Linux, macOS, and Windows and requires:
 - CMake 3.24 or newer
 - Ninja (recommended for dependency pools and incremental builds)
 - A native C and C++ compiler supporting C11 atomics
-- *(Optional)* Node.js only when running unmigrated legacy component CTest `.cjs` harnesses locally. Product builds ([just the product](#build-just-the-product)), developer presets (`scripts/crexx-qa.sh`), shared CTest fixture/hygiene checks, imported Release Forge caching, release packaging, and hosted CI workflows run in pure Rexx without Node.js or Python.
 
 Optional build dependencies:
 

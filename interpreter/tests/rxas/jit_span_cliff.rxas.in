@@ -1,0 +1,40 @@
+.globals=0
+
+main() .locals=4
+    load r1, 1
+    load r2, 5
+    call r3, loop_driver(), r1
+    itos r3
+    concat r2, "CLIFF_OK=", r3
+    say r2
+    ret 0
+
+cold_io_helper() .locals=3
+    say "COLD_STEP"
+    iadd r0, a1, 10
+    ret r0
+
+big_span_worker() .locals=5
+    load r1, 0
+    load r2, 1
+bw_loop:
+    bgt bw_done, r2, 2
+{big_body}
+    inc r2
+    br bw_loop
+bw_done:
+    iadd r0, r1, a1
+    ret r0
+
+loop_driver() .locals=6
+    load r1, 0
+    load r2, 1
+ld_loop:
+    bgt ld_done, r2, a1
+    call1 r3, cold_io_helper(), r2
+    call1 r4, big_span_worker(), r3
+    iadd r1, r1, r4
+    inc r2
+    br ld_loop
+ld_done:
+    ret r1

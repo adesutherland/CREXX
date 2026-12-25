@@ -1,0 +1,342 @@
+/* Shared Classic compiler fixture. One owner holds the OS lock through
+ * validation, setup, lazy linking and execution. Fresh runs build only their
+ * selected mode and remove all temporary files, including after failures. */
+options levelb
+namespace contract_fixture expose start_fixture check_case check_invalid finish_fixture close_fixture option_value run_tool
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import _rxsysb
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+option_value: procedure = .string
+  arg argv = .string[], key = .string, fallback = ''
+  i = .int
+  do i = 1 to argv[0]
+    if argv[i] == key then do
+      call require i < argv[0], 'missing argument for ' || key
+      return argv[i+1]
+    end
+  end
+  return fallback
+
+tool: procedure = .string expose bin
+  arg name = .string
+  if rxfs..windows() = 1 then return bin || '/' || name || '.exe'
+  return bin || '/' || name
+
+run_tool: procedure = .string
+  arg path = .string, args = .string[], dir = .string, expected = 0, strict = 1, input = ''
+  out = ''; err = ''
+  /* Even an empty input must arrive at EOF without an implicit newline. */
+  source = .addressredirect.input_binary(input as .binary)
+  stdout = _rxsysb.._redir2string(reference out)
+  stderr = _rxsysb.._redir2string(reference err)
+  rc = _rxsysb..processrun(path,args,source,stdout,stderr,dir)
+  call require rc = expected & (strict = 0 | err == ''), path || ' rc=' || rc || ' in ' || dir || '0a'x || out || err
+  return out || err
+
+component: procedure = .int
+  arg name = .string
+  return name \== '' & name \== '.' & name \== '..' & verify(name, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.') = 0
+
+digest: procedure = .string
+  arg path = .string
+  result = rxhash..sha256filehex(path)
+  call require length(result) = 64, 'cannot hash ' || path
+  return result
+
+identity: procedure = .string expose bin
+  arg dir = .string, driver = .string
+  paths = .string[]
+  paths[1] = dir || '/contract_fixture.crexx'
+  paths[2] = dir || '/' || driver || '.crexx'
+  if driver == 'levelc_bif_reference_audit' then do
+    paths[3] = dir || '/rexx_src/' || driver || '.rexx'
+    paths[4] = dir || '/rexx_src/' || driver || '.expected'
+  end
+  i = .int; name = ''
+  do i = 1 to 4
+    call arrayappend paths, tool(word('rxc rxas rxlink rxvm', i))
+  end
+  names = .string[]
+  n = rxfs..listdir(bin, names)
+  call require n >= 0, bin
+  do i = 1 to n
+    name = names[i]
+    if right(name, 6) == '.rxbin' | right(name, 9) == '.rxplugin' | right(name, 4) == '.dll' | ,
+        right(name, 6) == '.dylib' | pos('.so', name) > 0 then do
+      if rxfs..isfile(bin || '/' || name) = 1 then call arrayappend paths, bin || '/' || name
+    end
+  end
+  call qa_common..sort_strings paths
+  text = ''
+  do i = 1 to paths[0]
+    text = text || paths[i] || '00'x || digest(paths[i]) || '0a'x
+  end
+  return rxhash..sha256hex(text as .binary)
+
+/* Reconstruct the entire inventory from disk. Missing entries, obsolete
+ * providers and altered bytes all invalidate a prepared fixture. */
+inventory: procedure = .string
+  arg dir = .string, artifacts = .int
+  files = .string[]; links = .string[]
+  if qa_common..list_tree_files(dir, files, links) <> 0 | links[0] <> 0 then return ''
+  text = ''; name = ''; i = .int
+  do i = 1 to files[0]
+    name = files[i]
+    if artifacts = 1 & name == 'manifest.json' then iterate
+    if text \== '' then text = text || ','
+    text = text || jsonquote(name) || ':"' || digest(dir || '/' || name) || '"'
+  end
+  return '{' || text || '}'
+
+manifest: procedure = .string expose sources base key
+  arg records = .string
+  inputs = inventory(sources, 0)
+  outputs = inventory(base, 1)
+  if inputs == '' | outputs == '' then return ''
+  return '{"identity":"' || key || '","cases":' || jsonquote(records) || ',"sources":' || inputs || ',"artifacts":' || outputs || '}'
+
+ready: procedure = .int expose base
+  arg records = .string
+  lines = .string[]
+  call qa_common..split_lines records, lines
+  i = .int; j = .int; k = .int; stem = ''; outputs = ''; path = ''
+  do i = 1 to lines[0]
+    if lines[i] == '' | word(lines[i], 1) == 'invalid' then iterate
+    stem = word(lines[i], 2)
+    if component(stem) = 0 then return 0
+    outputs = 'program ' || word(lines[i], 4)
+    do j = 1 to words(outputs)
+      if component(word(outputs, j)) = 0 then return 0
+      do k = 1 to 2
+        path = base || '/' || word('opt noopt', k) || '/' || stem || '/' || word(outputs, j)
+        if qa_common..file_size(path || '.rxas') <= 0 | qa_common..file_size(path || '.rxbin') <= 0 then return 0
+      end
+    end
+  end
+  return 1
+
+restore: procedure = .int expose base saved
+  path = base || '/manifest.json'
+  if rxfs..isfile(path) <> 1 then return 0
+  text = qa_common..read_text_file(path)
+  doc = .rxjson..jsondocument(text)
+  if doc.valid() <> 1 then return 0
+  saved = doc.get('cases')
+  if saved == '' then return 0
+  if manifest(saved) \== text then return 0
+  return ready(saved)
+
+publish: procedure expose base
+  arg records = .string
+  text = manifest(records)
+  call require text \== '' & ready(records) = 1, 'incomplete preparation'
+  pending = base || '/.manifest.json'
+  call require qa_common..write_text_file(pending, text) = 0, pending
+  call require rxfs..rename(pending, base || '/manifest.json') = 0, 'publishing ' || pending
+  return
+
+acquire: procedure expose guard locked root
+  wait_args = .string[]; wait_args[1] = '-E'; wait_args[2] = 'sleep'; wait_args[3] = '0.1'
+  path = root || '/prepare.lock'
+  guard = .rxfs..fileguard(path, 'exclusive')
+  do while guard.held() = 0
+    call require guard.busy() = 1, 'cannot lock ' || path
+    call require qa_common..run_tool_inherit('cmake', wait_args) = 0, 'waiting for ' || path
+    guard = .rxfs..fileguard(path, 'exclusive')
+  end
+  locked = 1
+  return
+
+start_fixture: procedure expose root parent bin base sources cache stage mode linked prepare locked fresh saved seen key dirty
+  arg argv = .string[], driver = .string
+  locked = 0; fresh = 0; stage = ''; saved = ''; seen = ''; dirty = 0
+  bin = option_value(argv, '--bindir')
+  call require rxfs..isdir(bin) = 1, 'expected --bindir'
+  bin = qa_common..physical_dir_path(bin)
+  root = option_value(argv, '--fixture-dir')
+  prepare = qa_common..array_contains(argv, '--prepare')
+  linked = qa_common..array_contains(argv, '--linked')
+  mode = 'opt'
+  if qa_common..array_contains(argv, '--noopt') = 1 then mode = 'noopt'
+  if root == '' then do
+    call require prepare = 0, '--prepare requires --fixture-dir'
+    parent = qa_common..physical_dir_path(option_value(argv, '--work', '.'))
+    root = parent || '/crexx-contract-' || random(10000,99999)
+    call require rxfs..mkdir(root) = 0, root
+    fresh = 1
+  end
+  else do
+    call require qa_common..mkdir_p(root) = 0, root
+    root = qa_common..physical_dir_path(root)
+    call acquire
+  end
+  cache = root || '/prepared'
+  sources = root || '/sources'
+  base = cache
+  if fresh = 0 then do
+    repo = option_value(argv, '--source', getenv('CREXX_REPO_ROOT'))
+    call require repo \== '', 'expected --source'
+    key = identity(qa_common..physical_dir_path(repo) || '/compiler/tests', driver)
+    if restore() = 1 then return
+    call require prepare = 1, 'Missing/stale Classic preparation. Run the setup fixture'
+    call require qa_common..remove_tree_verified(root, cache) = 0, cache
+    call require qa_common..remove_tree_verified(root, sources) = 0, sources
+  end
+  base = root || '/.prepare-' || random(10000,99999)
+  call require rxfs..mkdir(base) = 0, base
+  stage = base
+  return
+
+close_fixture: procedure expose root parent stage locked guard fresh
+  result = 0
+  if stage \== '' then result = qa_common..remove_tree_verified(root, stage)
+  if locked = 1 then do
+    if guard.close() <> 0 then result = 1
+  end
+  if fresh = 1 then do
+    if qa_common..remove_tree_verified(parent, root) <> 0 then result = 1
+  end
+  locked = 0; stage = ''; fresh = 0
+  call require result = 0, 'fixture cleanup failed'
+  return
+
+finish_fixture: procedure expose fresh stage saved seen cache dirty
+  if fresh = 0 then do
+    if stage == '' then call require saved == seen, 'Classic fixture case inventory mismatch'
+    if stage \== '' | dirty = 1 then call publish seen
+    if stage \== '' then do
+      call require rxfs..rename(stage, cache) = 0, 'publishing ' || stage
+      stage = ''
+    end
+  end
+  call close_fixture
+  return
+
+remember: procedure expose saved seen stage
+  arg stem = .string, signature = .string, provider = '', kind = 'case'
+  call require component(stem), 'invalid fixture case name'
+  record = kind || ' ' || stem || ' ' || rxhash..sha256hex(signature as .binary)
+  if provider \== '' then record = record || ' ' || provider
+  record = record || '0a'x
+  if stage == '' then call require pos('0a'x || record, '0a'x || saved) > 0, 'Classic fixture source/mode mismatch: ' || stem
+  seen = seen || record
+  return
+
+source_file: procedure = .string expose sources
+  arg stem = .string, name = .string, text = .string
+  path = sources || '/' || stem || '/' || name
+  call require qa_common..write_text_file(path, text) = 0, path
+  return path
+
+compile: procedure expose bin base
+  arg choice = .string, stem = .string, output = .string, file = .string, flags = ''
+  dir = base || '/' || choice || '/' || stem
+  call require qa_common..mkdir_p(dir) = 0, dir
+  prefix = dir || '/' || output
+  args = .string[]
+  if choice == 'noopt' then args[1] = '-n'
+  i = .int
+  do i = 1 to words(flags)
+    call arrayappend args, word(flags, i)
+  end
+  call arrayappend args, '-i'
+  call arrayappend args, bin
+  call arrayappend args, '-o'
+  call arrayappend args, prefix
+  call arrayappend args, file
+  call run_tool tool('rxc'), args, dir
+  assemble = .string[]
+  assemble[1] = '-o'; assemble[2] = prefix || '.rxbin'; assemble[3] = prefix
+  call run_tool tool('rxas'), assemble, dir
+  return
+
+execute: procedure = .string expose base mode bin linked dirty
+  arg stem = .string, classic = .int, provider = .string, status = .int, strict = .int
+  dir = base || '/' || mode || '/' || stem
+  libs = .string[]; libs[1] = bin || '/library.rxbin'; libs[2] = bin || '/classlib.rxbin'
+  if classic = 1 then call arrayappend libs, bin || '/rxfnsc.rxbin'
+  if provider \== '' then call arrayappend libs, dir || '/' || provider || '.rxbin'
+  args = .string[]; args[1] = dir || '/program.rxbin'
+  i = .int
+  if linked = 1 then do
+    image = dir || '/program_image.rxbin'
+    if rxfs..isfile(image) <> 1 then do
+      pending = dir || '/.program_image.rxbin'
+      link = .string[]; link[1] = '-o'; link[2] = pending; link[3] = args[1]
+      do i = 1 to libs[0]
+        call arrayappend link, libs[i]
+      end
+      do
+        call run_tool tool('rxlink'), link, dir
+        call require rxfs..rename(pending, image) = 0, 'publishing ' || image
+      on signal error as problem
+        call qa_common..unlink_any pending
+        call require 0, problem.message()
+      end
+      dirty = 1
+    end
+    args[1] = image
+  end
+  else do i = 1 to libs[0]
+    call arrayappend args, libs[i]
+  end
+  return run_tool(tool('rxvm'), args, dir, status, strict)
+
+/* A case may supply an auxiliary source and flags. Nonzero runtime errors
+ * are checked with required diagnostic fragments, byte cases compare verbatim. */
+check_case: procedure expose stage prepare fresh mode
+  arg stem = .string, text = .string, expected = .string, classic = 1, name = '', auxiliary = '', provider_text = '', flags = '', ,
+    raw = 0, strict = 0, status = 0, second = ''
+  if name == '' then do
+    name = 'program.rexx'
+    if classic = 0 then name = 'program.crexx'
+  end
+  call require component(name), 'expected one filename'
+  provider = ''
+  if auxiliary \== '' then do
+    provider = qa_common..stem_name(auxiliary)
+    call require component(auxiliary) & component(provider), 'invalid provider'
+    call require lower(provider) \== 'program' & lower(name) \== lower(auxiliary), 'distinct auxiliary provider owners required'
+  end
+  signature = name || '|' || classic || '|' || status || '|' || rxhash..sha256hex(text as .binary) || '|' || auxiliary || ,
+    '|' || rxhash..sha256hex(provider_text as .binary) || '|' || flags
+  call remember stem, signature, provider
+  if stage \== '' then do
+    file = source_file(stem, name, text)
+    aux = ''
+    if auxiliary \== '' then aux = source_file(stem, auxiliary, provider_text)
+    modes = 'opt noopt'
+    if fresh = 1 then modes = mode
+    i = .int
+    do i = 1 to words(modes)
+      call compile word(modes, i), stem, 'program', file
+      if aux \== '' then call compile word(modes, i), stem, provider, aux, flags
+    end
+  end
+  if prepare = 1 then return
+  output = execute(stem, classic, provider, status, strict)
+  if raw = 0 then output = changestr('0d0a'x, output, '0a'x)
+  if status = 0 then call require output == expected, stem || ' unexpected output ' || output
+  else call require pos(expected, output) > 0 & pos(second, output) > 0, stem || ' missing diagnostic ' || output
+  return
+
+check_invalid: procedure expose stage bin
+  arg stem = .string, text = .string, diagnostic = .string, alternative = '', name = 'program.rexx'
+  call require component(name), 'expected one filename'
+  signature = name || '|' || rxhash..sha256hex(text as .binary) || '|' || diagnostic || '|' || alternative
+  call remember stem, signature, '', 'invalid'
+  if stage == '' then return
+  args = .string[]; args[1] = '--diagnostics'; args[2] = 'raw'; args[3] = '-i'; args[4] = bin
+  args[5] = '-o'; args[6] = stage || '/' || stem || '_invalid'; args[7] = source_file(stem, name, text)
+  output = run_tool(tool('rxc'), args, stage, 2, 0)
+  call require pos(diagnostic, output) > 0 | (alternative \== '' & pos(alternative, output) > 0), stem || ' ' || output
+  return

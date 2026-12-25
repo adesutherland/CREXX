@@ -87,9 +87,10 @@ were freshly built.
   `packages`. It tests the installed commands, the platform providers and
   the same precompiled examples on each available VM. The other choices
   also run the corresponding `qa-<tier>` source target in a fresh Debug
-  tree on each platform. These are explicit, more expensive runs. The
-  retired Node.js drivers are outside the registered suites. Rexx ports
-  need individual registration and verification before they count.
+  tree on each platform. Select `comprehensive` for extended functional
+  coverage. This includes essential and smoke tests plus the additional
+  cases marked `extended-qa` that nightly omits. Stress, measurement,
+  qualification and the separate optimizer parity sweep are independent.
 * [CodeQL](../.github/workflows/codeql.yml) runs on the native targets.
   [Memory checks](../.github/workflows/sanitizers.yml) have their own
   explicit dispatch for Linux x64 and Mac ARM.
@@ -228,11 +229,16 @@ the shell wrapper compiles the [ISO C99 launcher](../tools/bootstrap/crexx_dev_b
 builds `rxbvm`, `rxc-boot`, `rxas-boot`, `library.rxbin`, `rxfs` and `rx_hash`,
 and hands control to Rexx.
 
-During the remaining [Rexx migration](../AGENTS.md#scripting-language) of component test harnesses, keep Node.js available when running component CTest suites that still invoke `.cjs` checks (`CREXX_NODE`); if one of those component tests reports `CREXX_NODE-NOTFOUND`, install Node.js and reconfigure that build directory. The shared `sanitizer_fixture_integrity` check runs in Rexx before ordinary tests, including documentation checks; keep that check enabled. A successful configure or a list of test names does not establish that the tests ran.
+Component test drivers are Rexx programs. The matching `qa-prep-<tier>`
+target builds the drivers in `qa-drivers/` and prepares the tools, fixtures
+and native providers they use. For example, build `qa-prep-comprehensive`
+before running individual extended tests with CTest. The shared
+`sanitizer_fixture_integrity` check stays enabled. A successful configure or
+a list of test names does not establish that the tests ran.
 
 ### Set up your terminal
 
-Run all commands from the repository root with Git, CMake 3.24 or newer, Ninja, and a native C/C++ compiler available (add Node.js only when running component CTest suites that still invoke `.cjs` harnesses). Even when reusing prebuilt Rexx compilers, CMake probes your active C toolchain to confirm host ABI compatibility and compile any native RXPA providers your target uses.
+Run all commands from the repository root with Git, CMake 3.24 or newer, Ninja, and a native C/C++ compiler available. Even when reusing prebuilt Rexx compilers, CMake probes your active C toolchain to confirm host ABI compatibility and compile any native RXPA providers your target uses.
 
 | Host machine | Terminal and toolchain | Detected profile |
 | --- | --- | --- |

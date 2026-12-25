@@ -1,0 +1,420 @@
+/* Inject only controlled pending events. The compiled Classic program owns
+ * invocation policy, condition queries, dispatch and all observed results. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import contract_fixture
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+write_file: procedure
+  arg file = .string, data = .string
+  call require qa_common..write_text_file(file, data) = 0, file
+  return
+
+expand_lines: procedure = .string
+  arg text = .string
+  return changestr('\n', text, '0a'x)
+
+dispatch: procedure = .int
+  arg line = .string
+  return pos('   call4 r', line) = 1 & pos(',__rxcp_levelc_call_trap_dispatch(),',line) > 0
+
+next_dispatch: procedure = .int expose rows
+  arg after = .int
+  i = .int
+  do i = after+1 to rows[0]
+    if dispatch(rows[i]) then return i
+  end
+  call require 0, 'missing dispatch after line ' || after
+  return 0
+
+after_say: procedure = .int expose rows
+  arg message = .string
+  i = .int; found = 0
+  do i = 1 to rows[0]
+    if pos('   load r', rows[i]) = 1 & pos(',"' || message || '"', rows[i]) > 0 then found = 1
+    if found = 1 & pos('   say r', rows[i]) = 1 then return i
+  end
+  call require 0, 'missing SAY ' || message
+  return 0
+
+/* Each event is inserted after the selected line. Reserve six registers
+ * per event independently of the compiler's liveness and temporary choices. */
+event: procedure expose sites fragments queue_name maximum nl event_count
+  arg index = .int, line = .int, description = .string, condition = 2
+  call require index > 0, 'missing injection checkpoint'
+  if event_count > 0 then call require sites[event_count] < index, 'event sites out of order'
+  reg = maximum + 1 + 6*event_count
+  event_count = event_count+1
+  sites[event_count] = index
+  fragments[event_count] = '   load r' || reg || ',' || condition || nl || '   load r' || (reg+1) || ',"' || description || '"' || nl || ,
+    '   load r' || (reg+2) || ',' || line || nl || '   setflags a3,256' || nl || '   setflags r' || (reg+1) || ',768' || nl || ,
+    '   call4 r' || (reg+3) || ',§' || queue_name || '(),a3,r' || reg || ',r' || (reg+1) || ',r' || (reg+2) || nl
+  return
+
+matrix: procedure expose rows event_count
+  i = .int; j = .int; line = ''; index = 0
+  do i = 1 to rows[0]
+    line = rows[i]
+    if word(line,1) \== '.srcstep' | word(line,4) \== '6' | word(line,5) \== '"levelc_call_condition_matrix.rexx"' then iterate
+    if word(line,7) \== '1' | word(line,8) \== '4' | word(line,9) \== '"nop"' then iterate
+    do j = i+1 to rows[0]
+      if word(rows[j],1) == '.srcstep' then leave
+      if dispatch(rows[j]) then do
+        index = event_count + 1
+        call require word(line,6) == word('4 7 10 13',index), 'wrong condition site ' || line
+        call event j-1, word(line,6), word('error failure halt notready',index), index+1
+        leave
+      end
+    end
+  end
+  call require event_count = 4, 'missing condition checkpoint'
+  return
+
+inject: procedure = .string expose rows sites fragments maximum queue_name event_count nl
+  arg text = .string, scenario = .string
+  queue_name = 'rexxactivation.rexxactivationarguments.queuecallcondition'
+  header = '__rxcp_levelc_body() .locals='
+  start = pos(header, text)
+  stop = pos('__rxcp_levelc_call_trap_dispatch() .locals=', text)
+  call require start > 0 & stop > start & pos('§' || queue_name || '() .expose=',text) = 0, 'invalid Classic body'
+  body = substr(text, start, stop-start)
+  rows = .string[]; sites = .int[]; fragments = .string[]
+  call qa_common..split_lines body, rows
+  offsets = .int[]; policies = .int[]; calls = .int[]
+  maximum = -1; event_count = 0; override = 0; offset = 0
+  i = .int; j = .int; line = ''; scan = ''; token = ''
+  do i = 1 to rows[0]
+    line = rows[i]
+    offset = offset + length(line) + 1
+    offsets[i] = offset
+    if pos('   call3 r', line) = 1 then do
+      if pos(',§rexxactivation.rexxactivationarguments.setcallpolicy(),', line) > 0 then policies[policies[0]+1] = i
+      if pos(',§rexxactivation.rexxactivationarguments.setsignalpolicy(),', line) > 0 & override = 0 then override = i
+    end
+    if pos('   call4 r', line) = 1 & pos(',__rxcp_levelc_body(),',line) > 0 then calls[calls[0]+1] = i
+    scan = changestr(',', line, ' ')
+    do j = 1 to words(scan)
+      token = word(scan,j)
+      if left(token,1) == 'r' & length(token) > 1 & verify(substr(token,2),'0123456789') = 0 then maximum = max(maximum, substr(token,2) as .int)
+    end
+  end
+  call require maximum >= 0, 'missing registers'
+  select
+    when scenario == 'policy' then do
+      call require policies[0] = 2, 'expected two policies'
+      call event policies[1], 3, 'Élan 😀'
+      call event policies[2], 5, 'Élan 😀'
+    end
+    when scenario == 'override' then do
+      call require override > 0, 'missing override'
+      call event next_dispatch(override), 4, 'replaced'
+    end
+    when scenario == 'lifecycle' then do
+      call require calls[0] = 2, 'expected two nested calls'
+      call event policies[1], 3, 'first'
+      call event after_say('first'), 4, 'again'
+      call event override, 6, 'off'
+      call event next_dispatch(calls[2])-1, 9, 'parent'
+    end
+    when scenario == 'conditions' then call matrix
+    when scenario == 'buffered_halt' then do
+      call event next_dispatch(policies[1]), 3, 'initial', 4
+      call event after_say('inside'), 8, 'buffered', 4
+    end
+    otherwise do
+      points = ''; names = ''
+      select
+        when scenario == 'missing' then do; points = '3'; names = 'missing'; end
+        when scenario == 'external' then do; points = '5'; names = 'external'; end
+        when scenario == 'exit' then do; points = '3'; names = 'exit'; end
+        when scenario == 'boundaries' then do; points = '4 9 15'; names = 'if when do'; end
+        when scenario == 'transfers' then do; points = '4 11 17'; names = 'leave exit return'; end
+        otherwise call require 0, 'unknown scenario ' || scenario
+      end
+      call require policies[0] = words(points), 'unexpected policy count for ' || scenario
+      do i = 1 to policies[0]
+        call event next_dispatch(policies[i]), word(points,i), word(names,i)
+      end
+    end
+  end
+  do i = event_count to 1 by -1
+    offset = offsets[sites[i]]
+    body = left(body, offset) || fragments[i] || substr(body, offset+1)
+  end
+  body = header || (maximum + 1 + event_count * 6) || substr(body, pos(nl,body))
+  return left(text,start-1) || body || substr(text,stop) || nl || '§' || queue_name || '() .expose=' || queue_name || nl || ,
+    '   .meta "' || queue_name || '"="b" ".boolean" §' || queue_name || '() "condition=.int,description=.string,line=.int"' || nl || ,
+    '   .meta "' || queue_name || '"=".autoload" "rxfnsc"' || nl
+
+run: procedure = .string expose root exit_case
+  arg tool = .string, args = .string[], expected = 0, output = '', cwd = ''
+  if cwd == '' then cwd = root
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(tool, args, out, err, cwd)
+  detail = tool || ' rc=' || status || '0a'x || out || err
+  if expected = -1 then call require status > 0 & status < 126, detail
+  else call require status = expected, detail
+  if exit_case = 1 then do
+    if rxfs..windows() = 1 then output = changestr('0a'x, output, '0d0a'x)
+    call require out == output, detail
+  end
+  return changestr('0d0a'x, out || err, '0a'x)
+
+compile: procedure = .string expose root sourcedir bin rxc rxas mode exit_case assembly_text
+  arg stem = .string, input = '', search = 0, routine = 0, scenario = '', binary_only = 0, provider = ''
+  cwd = root
+  if input == '' then input = sourcedir || '/' || stem || '.rexx'
+  args = .string[]
+  if binary_only = 1 then do
+    cwd = root || '/binary_only'
+    original = input
+    input = cwd || '/' || qa_common..base_name(original)
+    call require qa_common..copy_file_excl(original, input) = 0, input
+    args[1] = '-i'; args[2] = root
+  end
+  else if search = 1 then do
+    args[1] = '-s'; args[2] = sourcedir
+  end
+  assembly = cwd || '/' || stem || '.rxas'
+  binary = cwd || '/' || stem || '.rxbin'
+  call arrayappend args, '-i'
+  call arrayappend args, bin
+  if mode == 'noopt' then call arrayappend args, '-n'
+  if routine = 1 then call arrayappend args, '--levelc-routine'
+  if provider \== '' then do
+    call arrayappend args, '--import'
+    call arrayappend args, provider
+  end
+  call arrayappend args, '-o'
+  call arrayappend args, assembly
+  call arrayappend args, input
+  call run rxc, args, 0, '', cwd
+  assembly_text = qa_common..read_text_file(assembly)
+  if scenario \== '' then do
+    assembly = root || '/' || stem || '_injected.rxas'
+    call write_file assembly, inject(assembly_text, scenario)
+  end
+  asm = .string[]; asm[1] = '-o'; asm[2] = binary; asm[3] = assembly
+  call run rxas, asm, 0, '', cwd
+  if routine = 1 & exit_case = 0 then call require pos('.expose=', assembly_text) > 0 & pos('__rxcp_levelc_body()', assembly_text) > 0 & ,
+    pos('0a'x || 'main() .locals=', '0a'x || assembly_text) = 0, 'unexpected routine layout ' || stem
+  return binary
+
+link: procedure = .string expose bin rxlink root
+  arg stem = .string, binaries = .string[], cwd = ''
+  args = .string[]; args[1] = '-o'; args[2] = root || '/' || stem || '_linked.rxbin'
+  i = .int
+  do i = 1 to binaries[0]
+    call arrayappend args, binaries[i]
+  end
+  do i = 1 to 3
+    call arrayappend args, bin || '/' || word('library classlib rxfnsc',i) || '.rxbin'
+  end
+  call run rxlink, args, 0, '', cwd
+  return args[2]
+
+execute: procedure = .string expose bin rxvm
+  arg image = .string, expected = 0, output = '', cwd = '', libraries = 0, argument = ''
+  args = .string[]; args[1] = image
+  if libraries = 1 then do
+    args[2] = bin || '/library'; args[3] = bin || '/classlib'; args[4] = bin || '/rxfnsc'
+  end
+  if argument \== '' then do
+    call arrayappend args, '-a'
+    call arrayappend args, argument
+  end
+  return run(rxvm, args, expected, expand_lines(output), cwd)
+
+exit_modes: procedure
+  arg stem = .string, input = '', scenario = ''
+  binaries = .string[]
+  binaries[1] = compile(stem, input, 0, 0, scenario)
+  linked = link(stem, binaries)
+  i = .int; image = ''
+  do i = 1 to 2
+    image = binaries[1]
+    if i = 2 then image = linked
+    select
+      when stem == 'levelc_exit_whole' then do
+        call execute image, 7, '', '', 1, 'main'
+        call execute image, 0, '', '', 1, 'bare'
+        call execute image, 8, 'deepest;rc=77\n', '', 1, 'local'
+        call execute image, 9, '', '', 1, 'private'
+        call execute image, 10, '', '', 1, 'function'
+        call execute image, 10, '', '', 1, 'actual'
+        call execute image, 10, '', '', 1, 'assign'
+        call execute image, 10, '', '', 1, 'return_expr'
+        call execute image, 13, 'loop=1\n', '', 1, 'loop'
+        call execute image, 0, '', '', 1, 'empty'
+        call execute image, 0, '', '', 1, 'text'
+      end
+      when stem == 'levelc_exit_eof_main' then call execute image, 0, 'top\n', '', 1
+      when stem == 'levelc_exit_eof_local' then call execute image, 0, 'last\nresumed=RESULT\n', '', 1
+      when stem == 'levelc_exit_handler' then call execute image, 12, 'handler\n', '', 1
+      otherwise call require 0, stem
+    end
+  end
+  return
+
+delayed: procedure expose source mode
+  arg scenario = .string
+  stem = 'levelc_call_' || scenario || '_' || mode
+  binary = compile(stem, source, 0, 0, scenario)
+  if scenario == 'missing' then do
+    failure = execute(binary, -1, '', '', 1)
+    call require pos('RXC-LC-16.1: Label not found: ABSENT',failure) > 0 & ,
+      pos('source: levelc_call_missing_delayed_handler.rexx:3:1: nop',failure) > 0, failure
+    return
+  end
+  output = execute(binary, 0, '', '', 1)
+  expected = ''
+  select
+    when scenario == 'policy' then expected = 'caught=ERROR|Élan 😀|CALL|DELAY|3|0\nlocal-after=old|old|\nbif-after=old|old|\n'
+    when scenario == 'boundaries' then expected = 'trap=4|ERROR|if\nif-body\ntrap=9|ERROR|when\nwhen-body\ntrap=15|ERROR|do\ndo-body\n'
+    when scenario == 'transfers' then expected = 'trap=4|ERROR|leave\nafter-leave\ntrap=17|ERROR|return\nafter-return\ntrap=11|ERROR|exit\n'
+    when scenario == 'lifecycle' then expected = 'caught=ERROR|first|DELAY|CALL|0|old|3\nfirst\ncaught=ERROR|again|DELAY|CALL|0|old|4\n' || ,
+      'second\noff\ncaught=ERROR|parent|DELAY|CALL|0|old|9\nafter-child\nparent=|old\n'
+    when scenario == 'conditions' then expected = 'caught=ERROR|error||CALL|DELAY|4|0\ncaught=FAILURE|failure||CALL|DELAY|7|0\n' || ,
+      'caught=HALT|halt||CALL|DELAY|10|0\ncaught=NOTREADY|notready||CALL|DELAY|13|0\nafter=prior|prior|\n'
+    when scenario == 'buffered_halt' then expected = 'caught=initial|3\ninside\ncaught=buffered|8\nafter\n'
+    otherwise call require 0, 'unknown delayed scenario ' || scenario
+  end
+  call require output == expand_lines(expected), scenario || ' ' || output
+  return
+
+missing_external: procedure expose sourcedir assembly_text nl
+  i = .int; stem = ''; output = ''
+  binaries = .string[]
+  do i = 1 to 2
+    stem = 'levelc_call_missing_' || word('unreachable reached',i)
+    binaries[1] = compile(stem, '', 1)
+    call require pos('RXC-LC-43.1', assembly_text) > 0 & pos('missing_provider()', assembly_text) = 0, stem
+    if i = 1 then do
+      output = execute(link(stem,binaries))
+      call require output == 'unreached-safe' || nl, output
+    end
+    else do
+      output = execute(link(stem,binaries), -1)
+      call require pos('RXC-LC-43.1: Could not find routine MISSING_PROVIDER',output) > 0 & ,
+        pos('source: levelc_call_missing_reached.rexx:2:1: call missing_provider',output) > 0 & pos('after' || nl, output) = 0, output
+    end
+  end
+  binaries[2] = compile('levelc_call_alias_provider', sourcedir || '/levelc_call_alias_provider.crexx', 1)
+  binaries[1] = compile('levelc_call_alias_consumer', '', 1)
+  call require pos('levelc_call_alias.typedentry()', assembly_text) > 0 & pos('levelc_call_alias_provider.typedentry()', assembly_text) = 0, 'alias'
+  output = execute(link('alias', binaries))
+  call require output == expand_lines('alias=ALIAS-RESULT\ndone\n'), output
+  return
+
+bad_signature: procedure expose root rxc bin nl
+  arg name = .string, type = .string, formals = .string
+  text = 'options levelb' || nl || 'namespace ' || name || ' expose ' || name || nl || 'import rexxactivation' || nl || ,
+    name || ': procedure = ' || type || nl || '  arg ' || formals || nl || '  return'
+  if type == '.string' then text = text || " 'wrong'"
+  call write_file root || '/' || name || '.crexx', text || nl
+  consumer = root || '/' || name || '_consumer.rexx'
+  call write_file consumer, 'options levelc' || nl || 'call ' || name || nl
+  args = .string[]; args[1] = '-s'; args[2] = root; args[3] = '-i'; args[4] = bin; args[5] = '--import'
+  args[6] = name; args[7] = '-o'; args[8] = root || '/' || name; args[9] = consumer
+  output = run(rxc, args, -1)
+  call require pos('#LEVELC_CALL_SIGNATURE', output) > 0, output
+  return
+
+external_calls: procedure expose sourcedir nl
+  providers = .string[]
+  i = .int; j = .int; binary_only = .int
+  do i = 1 to 3
+    providers[i] = compile('levelc_call_external_' || word('leaf middle handler',i), '', 1, 1)
+  end
+  providers[4] = compile('levelc_call_external_bg', sourcedir || '/levelc_call_external_bg.crexx', 1)
+  expected = 'leaf-args=3|1|0|1\nleaf-data=410042|3|2|É🙂\nleaf-pool=LIT\nleaf-source=arg first, second, third\n' || ,
+    'result=410042|410042\ncaller-pool=caller\nleaf-args=0|0|0|0\nleaf-data=|0|0|\nleaf-pool=LIT\nleaf-source=arg first, second, third\n' || ,
+    "void=LIT|LIT\nlocal=LOCAL\nbg=BG-RESULT|BG-RESULT\ncaller-source=shared = 'caller'\n"
+  consumer = ''; cwd = ''; stem = ''; output = ''; binaries = .string[]
+  do binary_only = 0 to 1
+    consumer = compile('levelc_call_external_consumer', '', 1, 0, '', binary_only, 'levelc_call_external_bg')
+    cwd = qa_common..dir_name(consumer)
+    stem = 'external'
+    if binary_only = 1 then stem = 'binary_only/external'
+    do j = 1 to 4
+      binaries[j+binary_only] = providers[j]
+    end
+    binaries[5 - 4*binary_only] = consumer
+    output = execute(link(stem, binaries, cwd), 0, '', cwd)
+    call require output == expand_lines(expected), output
+  end
+  binaries[1] = compile('levelc_call_external_trap', '', 1, 0, 'external')
+  output = execute(link('trap', binaries))
+  call require output == expand_lines('trap=ERROR|CALL|DELAY|0|LIT\nafter=prior|prior|5\n'), output
+  one = .string[]
+  one[1] = compile('levelc_call_signal_override', '', 1, 0, 'override')
+  output = execute(link('override', one))
+  call require output == 'after-override' || nl, output
+  call bad_signature 'badarg', '.void', 'frame = .string'
+  call bad_signature 'badreturn', '.string', 'frame = .RexxActivationArguments'
+  call bad_signature 'badarity', '.void', 'frame = .RexxActivationArguments, extra = .string'
+  call bad_signature 'badref', '.void', 'frame = reference .RexxActivationArguments'
+  return
+
+exercise: procedure expose source
+  arg kind = .string, scenario = .string
+  select
+    when kind == 'exit-whole' then do
+      call exit_modes 'levelc_exit_whole', source
+      call exit_modes 'levelc_exit_eof_main'
+      call exit_modes 'levelc_exit_eof_local'
+    end
+    when kind == 'exit-handler' then call exit_modes 'levelc_exit_handler', source, 'exit'
+    when kind == 'exit-external' then do
+      binaries = .string[]
+      binaries[1] = compile('levelc_exit_provider', '', 1, 1)
+      binaries[2] = compile('levelc_exit_eof_provider', '', 1, 1)
+      binaries[3] = compile('levelc_exit_consumer', '', 1)
+      call execute link('levelc_exit', binaries), 0, 'value=雪|00|2|77\nevaluated-once\nonce=once|77\nempty=VAR|0|77\nbare=LIT|77\nprovider-end\nprovider-resumed\neof=LIT|77\n'
+    end
+    when kind == 'delayed' then call delayed scenario
+    when kind == 'missing-external' then call missing_external
+    when kind == 'external' then call external_calls
+    otherwise call require 0, 'unknown case ' || kind
+  end
+  return
+
+path_option: procedure = .string
+  arg args = .string[], key = .string
+  value = contract_fixture..option_value(args, key)
+  if value == '' then return ''
+  return qa_common..norm_path(rxfs..abspath(value))
+
+main: procedure = .int expose root rxc rxas rxlink rxvm bin source sourcedir mode exit_case nl
+  arg argv = .string[]
+  rxc = path_option(argv, '--rxc'); rxas = path_option(argv, '--rxas'); rxlink = path_option(argv, '--rxlink')
+  rxvm = path_option(argv, '--rxvm'); bin = path_option(argv, '--bindir')
+  source = path_option(argv, '--source'); sourcedir = path_option(argv, '--sourcedir'); work = path_option(argv, '--workdir')
+  mode = contract_fixture..option_value(argv, '--mode')
+  kind = contract_fixture..option_value(argv, '--case')
+  scenario = contract_fixture..option_value(argv, '--scenario', 'policy')
+  if mode \== 'opt' & mode \== 'noopt' then return 2
+  if rxc == '' | rxas == '' | rxvm == '' | bin == '' | work == '' | kind == '' then return 2
+  if kind \== 'delayed' & rxlink == '' then return 2
+  if kind == 'delayed' & (source == '' | verify(scenario,'abcdefghijklmnopqrstuvwxyz_') <> 0) then return 2
+  exit_case = left(kind,5) == 'exit-'
+  nl = '0a'x
+  if qa_common..mkdir_p(work) <> 0 then return 1
+  root = work || '/levelc-call-' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise kind, scenario
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(work, root) <> 0 then return 1
+  if result = 0 then say 'PASS Level C' kind mode
+  return result

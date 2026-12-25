@@ -1,0 +1,454 @@
+/* Exercise the actual rxlang generator and its optional lexer capsule.
+ * The recording service only observes arguments. The generator and the
+ * owning CMake rule determine cache availability and publication.
+ */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+write_text: procedure
+  arg path = .string, text = .string
+  call require qa_common..write_text_file(path, text) = 0, 'Cannot write ' || path
+  return
+
+/* Validate both the ordinary method call and the inlined growth shape.
+ * The false arm must bypass the resize and capacity update together. */
+shape: procedure
+  arg expose rows = .string[], name = .string, data = .string, capacity = .string
+  i = .int; row = ''; op = ''; resize = 0; ensure = 0; write = 0; dest = ''
+  do i = 1 to rows[0]
+    row = rows[i]; op = word(row, 1)
+    if op == 'bresize' then do
+      call require resize = 0, name || ' repeated resize'
+      resize = i
+    end
+    if name == 'ensure' then iterate
+    call require op \== 'bappend' & op \== 'concat' & op \== 'concatc', name || ' appends whole buffers'
+    if pos('llgenerate.lexicalbuffer.ensure()', row) > 0 then do
+      call require ensure = 0, name || ' repeated growth call'
+      ensure = i
+    end
+    if (name == 'integer' & op == 'bseti32') | (name == 'put' & pos('rxfnsb.bincopy()', row) > 0) then do
+      call require write = 0, name || ' repeated buffer write'
+      write = i
+    end
+  end
+  if name \== 'ensure' then do
+    call require max(ensure, resize) > 0 & min(ensure, resize) = 0, name || ' requires one growth path'
+    call require write > max(ensure, resize), name || ' writes before checking capacity'
+    if name == 'integer' then do
+      dest = word(rows[write], 2)
+      linked = 0; unlinked = 0
+      do i = 1 to write - 1
+        if rows[i] == 'attrlink ' || dest || ' a1 ' || data then linked = 1
+      end
+      do i = write + 1 to rows[0]
+        op = word(rows[i], 1)
+        if (op == 'unlink' | op == 'unlinkn') & wordpos(dest, rows[i]) > 0 then unlinked = 1
+      end
+      call require linked & unlinked, 'Integer write does not borrow and release its data field'
+    end
+    if ensure > 0 then return
+  end
+  call require resize > 0, 'Missing growth resize in ' || name
+  dest = word(rows[resize], 2)
+  bound = ''; store = 0; label = ''; linked_data = 0; released = 0; doubled = 0
+  do i = 1 to rows[0]
+    row = rows[i]; op = word(row, 1)
+    if i < resize then do
+      if row == 'attrlink ' || dest || ' a1 ' || data then linked_data = 1
+      if op == 'imult' & words(row) = 4 & word(row, 4) == '2' then doubled = 1
+      iterate
+    end
+    if row == 'unlink ' || dest then released = 1
+    if store > 0 then do
+      if label == '' & right(row, 1) == ':' then label = left(row, length(row)-1)
+      iterate
+    end
+    if op == 'attrseti' & word(row, 2) == 'a1' & word(row, 3) == capacity then store = i
+    if bound \== '' & op == 'icopy' & word(row, 2) == bound then store = i
+    if op == 'attrlink' & word(row, 3) == 'a1' & word(row, 4) == capacity then bound = word(row, 2)
+    if (op == 'unlink' | op == 'unlinkn') & bound \== '' & wordpos(bound, row) > 0 then bound = ''
+  end
+  call require linked_data & released & doubled & label \== '', 'Incomplete growth arm in ' || name
+  do i = 1 to resize-1
+    op = word(rows[i], 1)
+    if (op == 'brf' | op == 'ble') & word(rows[i], 2) == label then return
+  end
+  assembler signal "ERROR","Growth resize lacks a false-arm bypass"
+  return
+
+service_shape: procedure
+  arg path = .string
+  methods = '§factory run status error output lexical reused workersused fail line generate definitionimage ' || ,
+    'assemblyclasses compiledassembly quoted sourceoperators contextmask emitdata assembly asmoperators ' || ,
+    'asmimport asmload asmcall asmquote servicesource serviceassembly asmclass asmheader asmwrap asmdefault'
+  signature = '"source=.binary,?format=.string,?filename=.string,?limits=.lllimits..policy,?rxl=.int,?bytes=.int,?lexical=.binary,?workers=.int,?records=.string"'
+  lines = .string[]; integer_rows = .string[]; put_rows = .string[]; ensure_rows = .string[]
+  call qa_common..split_lines qa_common..read_text_file(path), lines
+  i = .int; line = ''; routine = ''; target = ''; data = ''; capacity = ''; found = 0; exports = ''
+  do i = 1 to lines[0]
+    line = space(translate(lines[i], ' ', '09'x))
+    if line == '' then iterate
+    if left(line, 5) == '.meta' then do
+      if word(line, 2) == '"llgenerate.lexicalbuffer._data"="b"' then data = word(line, words(line))
+      if word(line, 2) == '"llgenerate.lexicalbuffer._capacity"="b"' then capacity = word(line, words(line))
+      if routine == 'llgenerate.request.§factory()' & pos(signature, line) > 0 then found = 1
+      iterate
+    end
+    if right(word(line, 1), 2) == '()' & left(word(line, 2), 8) == '.locals=' then do
+      routine = strip(word(line, 1), 'L', '§')
+      target = word(line, words(line))
+      if pos('.expose=llgenerate.', target) = 1 then exports = exports || ' ' || substr(target, 9)
+      iterate
+    end
+    if left(line, 1) == '.' | left(line, 1) == '*' | left(line, 2) == '/*' then iterate
+    if pos('llgenerate.lexicalbuffer.', routine) <> 1 then iterate
+    line = space(changestr(',', line, ' '))
+    select
+      when routine == 'llgenerate.lexicalbuffer.integer()' then call arrayappend integer_rows, line
+      when routine == 'llgenerate.lexicalbuffer.put()' then call arrayappend put_rows, line
+      when routine == 'llgenerate.lexicalbuffer.ensure()' then call arrayappend ensure_rows, line
+      otherwise nop
+    end
+  end
+  call require words(exports) = words(methods), 'Unexpected generator exports ' || exports
+  do i = 1 to words(methods)
+    call require wordpos('llgenerate.request.' || word(methods, i), exports) > 0, 'Missing ' || word(methods, i)
+  end
+  call require found & data \== '' & capacity \== '', 'Invalid request signature or missing field metadata'
+  call shape ensure_rows, 'ensure', data, capacity
+  call shape integer_rows, 'integer', data, capacity
+  call shape put_rows, 'put', data, capacity
+  say 'LEXICAL_REUSE_SHAPE|exports=30|linked_integer=1|guarded_growth=1|span_copy=1'
+  return
+
+run: procedure = .string expose commands work
+  arg tool = .string, args = .string[], expected = 1
+  out = ''; err = ''
+  commands = commands + 1
+  status = qa_common..run_tool_capture(tool, args, out, err, work)
+  if expected = 1 then do
+    if status = 0 then return out
+  end
+  else do
+    if status > 0 & status < 126 & out || err \== '' & pos('.globals=', out) = 0 & pos('options levelb', out) = 0 then return out
+  end
+  detail = tool || ' returned ' || status || '0a'x || right(out, min(length(out),2000)) || right(err, min(length(err),2000))
+  assembler signal "ERROR",detail
+  return ''
+
+cli: procedure = .string expose tool
+  arg expected = .int, file = .string, format = '', opt = '', path = '', opt2 = '', path2 = ''
+  args = .string[]; args[1] = file
+  if format \== '' then call arrayappend args, format
+  if opt \== '' then do
+    call arrayappend args, opt
+    call arrayappend args, path
+  end
+  if opt2 \== '' then do
+    call arrayappend args, opt2
+    call arrayappend args, path2
+  end
+  return run(tool, args, expected)
+
+exercise_cli: procedure expose work spec current changed
+  nl = '0a'x
+  base = 'options levell' || nl || 'namespace reuse_cli' || nl || 'name: token = 1' || nl || ,
+         'scan: lexer input utf8' || nl || "  letter: charset = 'a' to 'z' | U+03BB" || nl || ,
+         '  word: rule = letter+ then emit name' || nl || "  spaces: rule = (' ' | U+000A)+ then skip" || nl || ,
+         'parse: parser start root backend lr1' || nl || '  root: rule = name' || nl
+  changed = changestr('root: rule = name', base, 'root: rule = name+')
+  spec = work || '/language.rxl'; capsule = work || '/input capsule.bin'
+  call write_text spec, base
+  original = cli(1, spec, '--rxas')
+  call require cli(1, spec, '--rxas', '--lexer-out', capsule) == original, 'Cold generation changed output'
+  saved = readbinary(capsule)
+  call require binlength(saved) > 0, 'Empty lexer capsule'
+  call write_text spec, changed
+  current = cli(1, spec, '--rxas')
+  call require current \== original & cli(1, spec, '--rxas', '--lexer-in', capsule) == current, 'Parser result was reused wholesale'
+  call require cli(1, spec, '', '--lexer-in', capsule) == cli(1, spec), 'Source output mismatch'
+  call require bincompare(readbinary(capsule), saved) = 0, 'Input capsule changed'
+  invalid = work || '/invalid.rxl'; absent = work || '/must remain absent.bin'
+  call write_text invalid, 'not a specification'
+  call cli 0, invalid, '--rxas', '--lexer-out', absent
+  call require rxfs..pathkind(absent) = 0, 'Invalid specification published a capsule'
+  call cli 0, spec, '--graph', '--lexer-in', capsule
+  call cli 0, spec, '', '--lexer-in', capsule, '--lexer-in', capsule
+  call cli 0, spec, '', '--lexer-out', absent, '--lexer-out', absent
+  i = .int; stream = ''
+  do i = 1 to 3
+    stream = word('stdin stdout stderr', i)
+    call cli 0, spec, '--rxas', '--lexer-in', stream
+    call cli 0, spec, '--rxas', '--lexer-out', stream
+  end
+  call cli 0, spec, '', '--lexer-in', work || '/missing.bin'
+  call cli 0, spec, '', '--lexer-out', work || '/missing directory/output.bin'
+  call cli 0, spec, '--rxas', '--lexer-out', spec
+  call cli 0, spec, '--rxas', '--lexer-in', spec
+  call cli 0, spec, '--rxas', '--lexer-in', capsule, '--lexer-out', capsule
+  call cli 0, spec, '--rxas', '--lexer-out', capsule
+  call require qa_common..read_text_file(spec) == changed & bincompare(readbinary(capsule), saved) = 0, 'Alias changed an input'
+  kind = ''; alias = ''; status = 0
+  do i = 1 to 2
+    kind = word('symlink hardlink', i)
+    alias = work || '/' || kind || ' source alias.bin'
+    if i = 1 then status = qa_common..create_symlink(spec, alias)
+    else status = rxfs..hardlink(spec, alias)
+    if status <> 0 then do
+      say 'LEXICAL_REUSE_CAPABILITY|' || kind || '=unavailable'
+      iterate
+    end
+    call cli 0, spec, '--rxas', '--lexer-out', alias
+    call cli 0, spec, '--rxas', '--lexer-in', alias
+    call require qa_common..read_text_file(spec) == changed, 'Alias overwrote source'
+  end
+  oversize = work || '/oversize.bin'
+  bytes = .binary; size = 67108865
+  assembler bresize bytes,size
+  call require writebinary(oversize, bytes) = size, 'Cannot create oversize input'
+  assembler bclear bytes
+  call require cli(1, spec, '--rxas', '--lexer-in', oversize) == current, 'Oversize capsule did not fall back'
+  return
+
+set_variable: procedure
+  arg key = .string, value = .string
+  address crexx 'setenv :key :value'
+  call require rc = 0, 'Cannot set ' || key
+  return
+
+stamp: procedure = .string
+  arg path = .string
+  lines = .string[]; errors = .string[]
+  address crexx 'stat :path' output lines error errors
+  call require rc = 0 & lines[0] > 0, 'Cannot stat ' || path
+  mark = pos(' mtime=', lines[1])
+  call require mark > 0, lines[1]
+  return substr(lines[1], mark + 7)
+
+/* Reapply a fixed historical mtime, so a new write is always visible
+ * even on a filesystem with whole-second timestamps. */
+fix_time: procedure expose cmake
+  arg path = .string
+  args = .string[]
+  args[1] = '-E'; args[2] = 'tar'; args[3] = 'cf'; args[4] = 'timestamp.tar'
+  args[5] = '--mtime=2023-11-14 22:13:20'; args[6] = qa_common..base_name(path)
+  call run cmake, args
+  call arraydrop args
+  args[1] = '-E'; args[2] = 'tar'; args[3] = 'xf'; args[4] = 'timestamp.tar'
+  call run cmake, args
+  return
+
+make_observer: procedure expose root work bin suffix image
+  arg revision = .string
+  source = qa_common..read_text_file(root || '/langtools/tests/lexical_reuse_observer.crexx')
+  stem = work || '/generator observer'
+  call write_text stem || '.crexx', changestr('observer-a', source, revision)
+  args = .string[]
+  args[1] = '-x'; args[2] = '--no-exe-import'; args[3] = '-i'; args[4] = bin
+  args[5] = '-o'; args[6] = stem; args[7] = stem || '.crexx'
+  call run bin || '/rxc' || suffix, args
+  call arraydrop args
+  args[1] = stem
+  call run bin || '/rxas' || suffix, args
+  image = stem || '.rxbin'
+  call fix_time image
+  return
+
+wrapper_args: procedure = .string[] expose tool vm image wrapper spec output
+  arg identity = '', prepared = 0
+  args = .string[]
+  if prepared = 1 then args[1] = '-DLEVEL_L=' || tool
+  else do
+    args[1] = '-DLEVEL_L_VM=' || vm
+    args[2] = '-DLEVEL_L_BYTECODE=' || image
+  end
+  call arrayappend args, '-DSPEC=' || spec
+  call arrayappend args, '-DOUTPUT=' || output
+  call arrayappend args, '-DFORMAT=rxas'
+  call arrayappend args, '-DREUSE_LEXER=ON'
+  if identity \== '' then call arrayappend args, '-DGENERATOR_IDENTITY=' || identity
+  call arrayappend args, '-P'
+  call arrayappend args, wrapper
+  return args
+
+events_seen: procedure = .int expose events
+  lines = .string[]
+  call require qa_common..read_lines_file(events, lines) = 0, 'Cannot read ' || events
+  return lines[0]
+
+wrapped: procedure expose events cmake cache manifest output current
+  arg expect_in = .int
+  before = events_seen()
+  call run cmake, wrapper_args()
+  lines = .string[]
+  call require qa_common..read_lines_file(events, lines) = 0, 'Cannot inspect invocation'
+  call require lines[0] = before + 1, 'Expected exactly one invocation'
+  last = lines[lines[0]]
+  call require min(wordpos('--lexer-in', last), 1) = expect_in, 'Unexpected lexer reuse in ' || last
+  call require wordpos('--lexer-out', last) > 0 & qa_common..read_text_file(output) == current, 'Incorrect generated output'
+  call require rxfs..isfile(cache) & rxfs..isfile(manifest), 'Missing cache or manifest'
+  return
+
+/* CTest starts two independent CMake processes on the same output. The
+ * production rule itself is responsible for serializing publication. */
+concurrent: procedure expose cmake work
+  args = wrapper_args()
+  decl = ' "' || cmake || '"'
+  i = .int
+  do i = 1 to args[0]
+    decl = decl || ' "' || args[i] || '"'
+  end
+  call write_text work || '/CTestTestfile.cmake', 'add_test(first' || decl || ')' || '0a'x || 'add_test(second' || decl || ')' || '0a'x
+  before = events_seen()
+  call arraydrop args
+  args[1] = '-j'; args[2] = '2'; args[3] = '--output-on-failure'
+  call run 'ctest', args
+  call require events_seen() = before + 2, 'Expected two overlapping generator commands'
+  entries = .string[]
+  call require rxfs..listdir(work, entries) >= 0, work
+  do i = 1 to entries[0]
+    call require pos('generated.rxas.stage-', entries[i]) <> 1, 'Retained staging directory ' || entries[i]
+  end
+  return
+build_checks: procedure expose work vm image wrapper cmake spec current generator make_program
+  project = work || '/build project'
+  build = work || '/build'
+  product = work || '/build-generated.rxas'
+  nl = '0a'x
+  decl = 'cmake_minimum_required(VERSION 3.24)' || nl || 'project(lexical_reuse NONE)' || nl || ,
+    'add_custom_command(OUTPUT "${PRODUCT}"' || nl || ,
+    ' COMMAND "${CMAKE_COMMAND}" "-DLEVEL_L_VM=${HOST_VM}" "-DLEVEL_L_BYTECODE=${HOST_IMAGE}"' || nl || ,
+    ' "-DSPEC=${SPEC}" "-DOUTPUT=${PRODUCT}" -DFORMAT=rxas -DREUSE_LEXER=ON -P "${WRAPPER}"' || nl || ,
+    ' DEPENDS "${SPEC}" "${HOST_VM}" "${HOST_IMAGE}" "${WRAPPER}" VERBATIM)' || nl || ,
+    'add_custom_target(generate ALL DEPENDS "${PRODUCT}")' || nl
+  call write_text project || '/CMakeLists.txt', decl
+  args = .string[]
+  args[1] = '-S'; args[2] = project; args[3] = '-B'; args[4] = build
+  args[5] = '-DPRODUCT=' || product; args[6] = '-DSPEC=' || spec
+  args[7] = '-DHOST_VM=' || vm; args[8] = '-DHOST_IMAGE=' || image; args[9] = '-DWRAPPER=' || wrapper
+  if generator \== '' then do
+    call arrayappend args, '-G'
+    call arrayappend args, generator
+  end
+  if make_program \== '' then call arrayappend args, '-DCMAKE_MAKE_PROGRAM:FILEPATH=' || make_program
+  call run cmake, args
+  call arraydrop args
+  args[1] = '--build'; args[2] = build; args[3] = '--parallel'; args[4] = '2'
+  start = events_seen()
+  call run cmake, args
+  call require events_seen() = start + 1 & qa_common..read_text_file(product) == current, 'Missing custom producer'
+  call run cmake, args
+  call require events_seen() = start + 1, 'Unexpected regeneration on no-op build'
+  call require rxfs..delete(product || '.lexer') = 0, 'Missing optional cache'
+  call require rxfs..delete(product || '.lexer.manifest') = 0, 'Missing optional manifest'
+  call run cmake, args
+  call require events_seen() = start + 1, 'Missing optional cache forced a product rebuild'
+  return
+
+exercise_cache: procedure expose work tool events cache manifest output current spec changed cmake image
+  events = work || '/events'
+  output = work || '/generated.rxas'; cache = output || '.lexer'; manifest = cache || '.manifest'
+  call write_text events, ''
+  call set_variable 'CREXX_GENERATOR_EVENTS', events
+  call set_variable 'CREXX_GENERATOR_TOOL', tool
+  call make_observer 'observer-a'
+  old_image = readbinary(image)
+  image_time = stamp(image)
+  call wrapped 0
+  bytes = readbinary(cache); metadata = readbinary(manifest)
+  call fix_time cache
+  call fix_time output
+  cache_time = stamp(cache); fixed = stamp(output)
+  call wrapped 1
+  call require bincompare(readbinary(cache), bytes) = 0 & stamp(cache) == cache_time & bincompare(readbinary(manifest), metadata) = 0, 'Warm generation rewrote cache'
+  call require stamp(output) == fixed, 'Equal bytes rewrote output'
+  corrupt = binconcat(bytes, 'corrupt' as .binary)
+  call require writebinary(cache, corrupt) = binlength(corrupt), 'Cannot corrupt cache'
+  call wrapped 0
+  call require bincompare(readbinary(cache), bytes) = 0, 'Corrupt cache was reused'
+  call write_text manifest, 'malformed manifest' || '0a'x
+  call wrapped 0
+  call require rxfs..delete(manifest) = 0, 'Missing manifest'
+  call wrapped 0
+  call require rxfs..delete(cache) = 0, 'Missing cache'
+  call wrapped 0
+  call make_observer 'observer-b'
+  call require stamp(image) == image_time & bincompare(readbinary(image), old_image) <> 0, 'Need a different image with the same timestamp'
+  call wrapped 0
+  call wrapped 1
+  call require stamp(output) == fixed, 'Generator relink dirtied output'
+  metadata = readbinary(manifest)
+  call write_text spec, 'not a specification'
+  call run cmake, wrapper_args(), 0
+  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & qa_common..read_text_file(output) == current, 'Failed generation damaged output'
+  call write_text spec, changed
+  call concurrent
+  call require bincompare(readbinary(cache), bytes) = 0 & bincompare(readbinary(manifest), metadata) = 0 & qa_common..read_text_file(output) == current, 'Concurrent generation changed output'
+  call build_checks
+  identity = work || '/prepared.identity'
+  call write_text identity, copies('a', 64) || '0a'x
+  call run cmake, wrapper_args(identity), 0
+  call run cmake, wrapper_args(identity, 1)
+  metadata = readbinary(manifest); fixed = stamp(output)
+  call run cmake, wrapper_args(identity, 1)
+  call require bincompare(readbinary(manifest), metadata) = 0 & stamp(output) == fixed, 'Unchanged prepared identity dirtied output'
+  call write_text identity, copies('b', 64) || '0a'x
+  call run cmake, wrapper_args(identity, 1)
+  call require bincompare(readbinary(manifest), metadata) <> 0, 'Changed prepared identity ignored'
+  return
+
+main: procedure = .int expose root bin suffix vm tool cmake generator make_program wrapper commands work spec current changed events cache manifest output image
+  arg argv = .string[]
+  root = getenv('CREXX_REPO_ROOT')
+  bin = ''; cmake = 'cmake'; generator = ''; make_program = ''; service = ''
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--bin' then bin = qa_common..physical_dir_path(argv[i+1])
+      when argv[i] == '--cmake' then cmake = argv[i+1]
+      when argv[i] == '--generator' then generator = argv[i+1]
+      when argv[i] == '--make-program' then make_program = argv[i+1]
+      when argv[i] == '--service-rxas' then service = argv[i+1]
+      otherwise return 2
+    end
+  end
+  if root == '' | bin == '' then return 2
+  suffix = ''
+  if rxfs..windows() = 1 then suffix = '.exe'
+  vm = bin || '/rxbvm' || suffix
+  tool = bin || '/rxlang' || suffix
+  wrapper = root || '/langtools/cmake/generate.cmake'
+  commands = 0; spec = ''; current = ''; changed = ''; events = ''; cache = ''; manifest = ''; output = ''; image = ''
+  dir = ''; err = ''
+  if qa_workspace..create_workspace('', dir, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  work = dir || '/paths with spaces'
+  status = 1
+  call time('R')
+  do
+    call require rxfs..mkdir(work) = 0, work
+    if service \== '' then call service_shape service
+    call exercise_cli
+    call exercise_cache
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(dir, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 then say 'LEXICAL_REUSE_CLI|commands=' || commands || '|failures=0|seconds=' || format(time('E'), , 3)
+  return status

@@ -205,6 +205,11 @@ function(crexx_finalize_directory_qa_tiers)
                 set(_crexx_nightly TRUE)
             endif()
         endif()
+        # Owners may set CREXX_PREP_TARGETS after registering the driver.
+        get_property(_driver TEST "${_crexx_test}" PROPERTY CREXX_QA_DRIVER)
+        if(_driver)
+            set_property(TEST "${_crexx_test}" APPEND PROPERTY CREXX_PREP_TARGETS "${_driver}")
+        endif()
         get_property(_crexx_prep_targets TEST "${_crexx_test}" PROPERTY
                 CREXX_PREP_TARGETS)
         if(_crexx_prep_targets AND

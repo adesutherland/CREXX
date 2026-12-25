@@ -150,6 +150,28 @@ foreach(_mode opt noopt)
 endforeach()
 endforeach()
 
+# Isolated Debug measurements: 3.03s noopt / 3.69s opt for both VMs,
+# including scratch compilation/linking. Keep nested tool runs serialized.
+
+if(TARGET rxbvm)
+    set(_parse_relay_vms --vm rxbvm)
+    set(_parse_relay_targets rxbvm)
+    if(TARGET rxtvm)
+        list(APPEND _parse_relay_vms --vm rxtvm)
+        list(APPEND _parse_relay_targets rxtvm)
+    endif()
+    foreach(_mode opt noopt)
+        set(_test "rexxclassic_parse_relays_${_mode}")
+        crexx_add_driver_test(${_test} check_classic_parse_relays
+            --source-root "${CMAKE_SOURCE_DIR}" --bin-dir "${CMAKE_BINARY_DIR}/bin" --mode ${_mode} ${_parse_relay_vms})
+        set_tests_properties(${_test} PROPERTIES RUN_SERIAL TRUE TIMEOUT 0
+            PASS_REGULAR_EXPRESSION "CLASSIC_PARSE_RELAYS[|]mode=${_mode}[|]seconds="
+            LABELS "library;levelc;optimizer-parity")
+        crexx_register_test_prep_targets(TESTS ${_test}
+            TARGETS library classlib rxfnsc rxunicode_core compiler_exit_bin rxc rxas rxlink ${_parse_relay_targets} fs cstream)
+    endforeach()
+endif()
+
 crexx_label_smoke_tests(
         testRexxValue_noopt
         testRexxRuntimePools_noopt

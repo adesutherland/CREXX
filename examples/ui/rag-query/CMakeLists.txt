@@ -39,3 +39,14 @@ install(FILES "${_rag_query_app}"
         DESTINATION examples/ui/rag-query)
 set_property(GLOBAL APPEND PROPERTY CREXX_INSTALLED_PRODUCT_TARGETS
         example_ui_rag_query_browser)
+
+if(BUILD_TESTING)
+    foreach(effect IN ITEMS query answer)
+        crexx_add_driver_test(ui_rag_${effect}_effect test_rag_effects
+            ${effect} "${CMAKE_BINARY_DIR}" "${CMAKE_BINARY_DIR}/bin/rxvm${CMAKE_EXECUTABLE_SUFFIX}")
+        set_tests_properties(ui_rag_${effect}_effect PROPERTIES TIMEOUT 0
+            LABELS "examples;ui;browser;rag;effects"
+            CREXX_PREP_TARGETS "example_ui_rag_query_browser;rxvm")
+    endforeach()
+    crexx_finalize_directory_qa_tiers()
+endif()

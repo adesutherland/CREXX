@@ -1,0 +1,323 @@
+/* Exercise Level C byte ordinals, explicit Unicode algorithms and encoded I/O. */
+options levelb
+import rxfnsb
+import rxfs
+import _rxsysb
+import qa_common
+import contract_fixture
+
+/* The CP1252 console writes an isolated 0x80. Capture its bytes before any
+ * UTF-8 conversion. Binary stdin must also arrive without an extra newline. */
+capture: class implements .addressbytestream
+  _buffer = reference .binary
+  *: factory
+    arg buffer = reference .binary
+    _buffer = buffer
+    return
+  input_snapshot: method = .binary
+    return ''x as .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+    buffer = dereference _buffer
+    assembler bappend buffer,bytes
+    return
+  finish: method = .void
+    return
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+literal: procedure = .string
+  arg text = .string
+  return "'" || changestr("'", text, "''") || "'"
+
+expand_lines: procedure = .string
+  arg text = .string
+  return changestr('\n', text, '0a'x)
+
+write_file: procedure
+  arg path = .string, text = .string
+  call require qa_common..write_text_file(path, text) = 0, path
+  return
+
+invoke: procedure = .binary expose bin ext work commands
+  arg name = .string, args = .string[], expected = 0, ?input = .binary
+  commands = commands+1
+  if \?input then input = ''x as .binary
+  data = ''x as .binary
+  sink = .capture(reference data)
+  dest = .addressredirect.output_stream(sink)
+  source = .addressredirect.input_binary(input)
+  status = processrun(bin || '/' || name || ext, args, source, dest, dest, work)
+  if status <> expected then call require 0, name || ' rc=' || status || ' ' || (data as .string)
+  return data
+
+execute: procedure = .binary expose bin work noopt linked vm
+  arg stem = .string, source = .string, classic = 1, status = 0, extra = '', ?input = .binary
+  if \?input then input = ''x as .binary
+  dir = work || '/' || stem
+  call require rxfs..mkdir(dir) = 0, dir
+  output = dir || '/program'
+  script = output || '.rexx'
+  if classic = 0 then script = output || '.crexx'
+  call write_file script, source
+  args = .string[]
+  if noopt = 1 then args[1] = '-n'
+  call arrayappend args, '-s'
+  call arrayappend args, work
+  call arrayappend args, '-i'
+  call arrayappend args, bin
+  call arrayappend args, '-o'
+  call arrayappend args, output
+  call arrayappend args, script
+  call invoke 'rxc', args
+  assemble = .string[]
+  assemble[1] = '-o'; assemble[2] = output || '.rxbin'; assemble[3] = output
+  call invoke 'rxas', assemble
+  run = .string[]
+  if linked = 1 then do
+    run[1] = '-o'
+    run[2] = output || '_image.rxbin'
+  end
+  call arrayappend run, assemble[2]
+  i = .int
+  do i = 1 to 4
+    call arrayappend run, bin || '/' || word('library classlib rxfnsc rxfnsg',i) || '.rxbin'
+  end
+  if extra \== '' then call arrayappend run, extra
+  if linked = 1 then do
+    call invoke 'rxlink', run
+    call arraydrop run
+    run[1] = output || '_image.rxbin'
+  end
+  return invoke(vm, run, status, input)
+
+check: procedure
+  arg stem = .string, source = .string, expected = .string, classic = 1, extra = '', ?input = .binary
+  if \?input then input = ''x as .binary
+  data = execute(stem, source, classic, 0, extra, input)
+  actual = changestr('0d0a'x, data as .string, '0a'x)
+  call require actual == expected, stem || ' unexpected output ' || actual || ' expected ' || expected
+  return
+
+symbols: procedure expose src work noopt bin hex
+  i = .int; name = ''
+  do i = 1 to 2
+    name = word('levelc_unicode_symbols levelc_unicode_services', i)
+    call check name, qa_common..read_text_file(src || '/' || name || '.rexx'), qa_common..read_text_file(src || '/' || name || '.expected')
+  end
+  hex = ''
+  do i = 0 to 255
+    hex = hex || d2x(i, 2)
+  end
+  source = "options levelc\nall=xrange()\ncopy=reverse(reverse(all))\nparse value copy with 1 whole 257 tail\n" || ,
+    "say length(all) length(whole) length(tail)\nsay c2x(whole)\nsay c2x(bitand(all,copies('FF'x,256)))=c2x(all)\n" || ,
+    "say c2x(bitor(all,copies('00'x,256)))=c2x(all)\nsay c2x(bitxor(all,copies('00'x,256)))=c2x(all)\nsay c2x(substr(all,129,128))\n" || ,
+    "do n=0 to 255\n if c2d(d2c(n))<>n then exit 90\nend\nsay 'ordinals'\nsay length('00FF'x || '🙂')\n" || ,
+    "say translate('🙂é漢','漢🙂é','🙂é漢')\nsay substr('a🙂漢é',2,2) pos('é','a🙂漢é') reverse('a🙂漢é')\nsay 'é' == 'é'\nexit\n"
+  expected = '256 256 0\n' || hex || '\n1\n1\n1\n' || substr(hex,257) || '\nordinals\n3\n漢🙂é\n🙂漢 4 é漢🙂a\n0\n'
+  call check 'ordinals', expand_lines(source), expand_lines(expected)
+  source = "options levelc\nſ=11\nı=12\nɐ=13\nsay s i Ɐ\nsay value('ſ') value('ı') value('ɐ')\nsay symbol('ɐ') datatype('ɐ','S')\n" || ,
+    "signal value 'ſTOP'\nexit 99\nstop:\nsay 'width'\ncall ɐlabel\nexit\nⱯLABEL:\nsay 'call'\nreturn\n"
+  call check 'case_width', expand_lines(source), expand_lines('11 12 13\n11 12 13\nVAR 1\nwidth\ncall\n')
+  provider = work || '/变量'
+  call write_file provider || '.rexx', expand_lines("options levelc\nɐ='provider'\nsay value('ɐ') symbol('ɐ') length('🙂')\nreturn\n")
+  args = .string[]
+  if noopt = 1 then args[1] = '-n'
+  call arrayappend args, '--levelc-routine'
+  call arrayappend args, '-i'
+  call arrayappend args, bin
+  call arrayappend args, '-o'
+  call arrayappend args, provider
+  call arrayappend args, provider || '.rexx'
+  call invoke 'rxc', args
+  assembly = .string[]; assembly[1] = '-o'; assembly[2] = provider || '.rxbin'; assembly[3] = provider
+  call invoke 'rxas', assembly
+  call check 'unicode_import', expand_lines("options levelc\ncall 变量\nsay 'imported'\nexit\n"), ,
+    expand_lines('provider VAR 1\nimported\n'), 1, provider || '.rxbin'
+  calls = .string[]
+  calls[1] = "c2x('€')"; calls[2] = "c2d('€')"; calls[3] = "bitand('a','€')"; calls[4] = "bitor('€')"
+  calls[5] = "bitxor('a','b','€')"; calls[6] = "xrange('€','€')"; calls[7] = "decode('€')"
+  calls[8] = "encode('€','Latin1')"; calls[9] = "decode('FF'x,'UTF-8')"
+  do i = 1 to calls[0]
+    call syntax_error 'byte_error_' || (i-1), calls[i], '23 3 23.1'
+  end
+  output = execute('untrapped', expand_lines("options levelc\nsay c2x('€')\n"), 1, 28) as .string
+  call require pos('RXC-LC-23.1', output) > 0 & pos('program.rexx:2:', output) > 0, output
+  source = "options levelc\nsay c2x(encode('€','ASCII','?' ))\nsay decode('FF41'x,'UTF-8','?')\n" || ,
+    "say graphemesubstr('a',1,3,'🙂')\nsay graphemesubstr('a',1,, '🙂')\nsay isencodingsupported('not-an-encoding')\nexit\n"
+  call check 'replacement_omission', expand_lines(source), expand_lines('3F\n?A\na🙂🙂\na\n0\n')
+  return
+
+syntax_error: procedure expose nl
+  arg stem = .string, expression = .string, expected = .string, ?input = .binary
+  if \?input then input = ''x as .binary
+  source = 'options levelc\nsignal on syntax name caught\nsay ' || expression || '\nexit 99\ncaught:\nsay rc sigl'
+  if words(expected) = 3 then source = source || " condition('E')"
+  call check stem, expand_lines(source || '\nexit\n'), expected || nl, 1, '', input
+  return
+
+streams: procedure expose work hex encoded nl
+  raw = work || '/raw.dat'; encoded = work || '/encoded.dat'
+  malformed = work || '/malformed.dat'
+  call require writebinary(malformed, x2bin('FF')) = 1, malformed
+  source = "options levelc\nraw=" || literal(raw) || "\nencoded=" || literal(encoded) || ,
+    "\nsay stream(raw,'C','OPEN WRITE REPLACE')\nsay charout(raw,xrange())\nsay stream(raw,'C','QUERY WRITE POSITION')\n" || ,
+    "say stream(raw,'C','CLOSE')\nsay stream(raw,'C','OPEN BOTH')\nsay chars(raw)\nsay c2x(charin(raw,1,256))\nsay chars(raw)\n" || ,
+    "say stream(raw,'C','QUERY READ POSITION')\nsay charout(raw,'AB',2)\nsay c2x(charin(raw,1,4))\n" || ,
+    "say length(charin(raw,9223372036854775807,0))\nsay charout(raw,,9223372036854775807)\nsay stream(raw,'C','QUERY WRITE POSITION')\n" || ,
+    "say charout(raw)\nsay stream(encoded,'C','OPEN WRITE REPLACE ENCODING CP1252 CODEPOINTS')\nsay stream(encoded,'C','QUERY ENCODING NAME')\n" || ,
+    "say lineout(encoded,'€é')\nsay charout(encoded)\nsay stream(encoded,'C','OPEN READ ENCODING Windows-1252')\nsay chars(encoded) lines(encoded)\n" || ,
+    "say linein(encoded)\nsay chars(encoded) lines(encoded)\nsay stream(encoded,'C','CLOSE')\nsay qualify(raw)\nexit\n"
+  expected = 'READY:\n0\n257\nREADY:\nREADY:\n256\n' || hex || '\n0\n257\n0\n00414203\n0\n0\n9223372036854775807\n0\n' || ,
+    'READY:\nWindows-1252\n0\n0\nREADY:\n3 1\n€é\n0 0\nREADY:\n'
+  call check 'streams', expand_lines(source), expand_lines(expected) || qa_common..to_native_path(raw) || nl
+  call require bin2x(readbinary(raw)) == '00414203' || substr(hex,9), 'raw ordinal bytes'
+  call require bin2x(readbinary(encoded)) == '80E90A', 'CP1252 bytes'
+  codecs = 'UTF-8 UTF-16LE UTF-16BE UTF-32LE UTF-32BE ASCII Latin1 Windows-1252 IBM437 IBM850 IBM1047'
+  i = .int; codec = ''; text = ''; file = ''
+  do i = 1 to words(codecs)
+    codec = word(codecs, i)
+    file = work || '/' || codec || '.dat'
+    text = 'é' || '00'x || 'B'
+    if codec == 'ASCII' then text = 'A' || '00'x || 'B'
+    source = 'options levelc\nfile=' || literal(file) || "\nsay stream(file,'C','OPEN WRITE REPLACE ENCODING " || codec || "')\n" || ,
+      'say charout(file,' || literal(text) || ")\nsay lineout(file,'Z')\nsay charout(file)\nsay stream(file,'C','OPEN READ ENCODING " || ,
+      codec || "')\nsay length(linein(file))\nsay charin(file,1,3) == " || literal(text) || ,
+      "\nsay stream(file,'C','QUERY READ POSITION')\nsay stream(file,'C','CLOSE')\nexit\n"
+    call check 'codec_' || codec, expand_lines(source), expand_lines('READY:\n0\n0\n0\nREADY:\n4\n1\n4\nREADY:\n')
+  end
+  source = 'options levelc\nsignal on syntax name caught\nsay stream(' || literal(malformed) || ,
+    ",'C','OPEN READ ENCODING UTF-8')\nsay linein(" || literal(malformed) || ")\nexit 99\ncaught:\nsay rc condition('E')\nexit\n"
+  call check 'strict_stream', expand_lines(source), expand_lines('READY:\n23 23.1\n')
+  source = 'options levelc\nsay stream(' || literal(malformed) || ",'C','OPEN READ ENCODING UTF-8 ERROR REPLACE')\nsay linein(" || ,
+    literal(malformed) || ')\nsay stream(' || literal(malformed) || ",'C','QUERY ENCODING ERROR')\nexit\n"
+  call check 'replacement_stream', expand_lines(source), expand_lines('READY:\n�\nREPLACE\n')
+  return
+
+console_cases: procedure expose work hex nl
+  source = "options levelc\nsay stream('','C','OPEN READ ENCODING UTF-16LE')\nsay charin(,,1)\nsay linein()\nsay linein()\nsay chars()\nexit\n"
+  /* UTF-16LE encoding of an emoji, tail, CRLF, 漢 and LF. */
+  call check 'default_transport', expand_lines(source), expand_lines('READY:\n🙂\ntail\n漢\n1\n'), 1, '', x2bin('3DD842DE7400610069006C000D000A00226F0A00')
+  absent = literal(qa_common..to_native_path(work || '/missing/absent.dat'))
+  source = 'options levelc\nsignal on notready name caught\nsay linein(' || absent || ")\nexit 99\ncaught:\nsay condition('C') (condition('D') == " || ,
+    absent || ' ) sigl\nexit\n'
+  call check 'notready', expand_lines(source), 'NOTREADY 1 3' || nl
+  source = "options levelc\nsay stream('','C','OPEN READ ENCODING UTF-8')\nparse linein value\nsay value length(value)\nexit\n"
+  input = ('é🙂' || nl) as .binary
+  call check 'parse_linein', expand_lines(source), expand_lines('READY:\né🙂 2\n'), 1, '', input
+  source = "options levelc\nhandled=0\ncall on notready name caught\nsay '[' || linein(" || absent || ") || ']'\nsay handled\nexit\n" || ,
+    "caught:\nhandled=handled+1\nsay condition('C') condition('I') sigl\nreturn\n"
+  call check 'call_notready', expand_lines(source), expand_lines('[]\nNOTREADY CALL 4\n1\n')
+  call check 'console_default', expand_lines('options levelc\nparse linein value\nsay value length(value)\nexit\n'), 'é🙂 2' || nl, 1, '', input
+  source = "options levelc\nsay stream('','C','OPEN READ ENCODING BYTE')\nsay c2x(charin(,,256))\nexit\n"
+  call check 'console_raw', expand_lines(source), 'READY:' || nl || hex || nl, 1, '', x2bin(hex)
+  source = "options levelc\nsay stream('','C','OPEN WRITE ENCODING CP1252')\nsay stream('','C','QUERY ENCODING')\nsay charout(,'€')\n" || ,
+    "say stream('','C','QUERY WRITE POSITION')\nsay stream('','C','CLOSE')\nsay stream('')\nexit\n"
+  raw = bin2x(execute('console_output', expand_lines(source)))
+  expected = bin2x(expand_lines('READY:\nWindows-1252\n') as .binary) || '80' || bin2x(expand_lines('0\n2\nREADY:\nUNKNOWN\n') as .binary)
+  call require changestr('0D0A', raw, '0A') == expected, 'CP1252 console ' || raw
+  return
+
+edge_cases: procedure expose work nl
+  file = work || '/lines.dat'
+  call write_file file, 'a' || '0d0a'x || 'b' || '0d'x || 'c' || nl || 'last'
+  source = 'options levelc\nfile=' || literal(file) || "\nsay stream(file,'C','OPEN BOTH')\nsay lines(file) chars(file)\n" || ,
+    "say lines(file,'C') chars(file,'I') (qualify() == '')\nsay '[' || linein(file,,0) || ']'\nsay linein(file) c2x(linein(file)) linein(file)\n" || ,
+    "say lines(file) chars(file)\nsay '[' || linein(file) || ']'\nsay stream(file)\nsay linein(file,2) stream(file,'C','QUERY READ POSITION')\n" || ,
+    "say stream(file,'C','QUERY EXISTS') == qualify(file)\nsay stream(" || literal(work || '/absent.dat') || ",'C','QUERY EXISTS') == ''\n" || ,
+    "say charout(file,,5) stream(file,'C','QUERY WRITE POSITION')\nsay lineout(file,,2) stream(file,'C','QUERY WRITE POSITION')\n" || ,
+    "say lineout(file,'Z',2)\nsay c2x(charin(file,1,11))\nexit\n"
+  expected = 'READY:\n3 11\n3 1 1\n[]\na 620D63 last\n0 0\n[]\nNOTREADY\nb' || '0d'x || 'c 8\n1\n1\n0 5\n0 4\n0\n610D0A5A0A630A6C617374\n'
+  call check 'line_edges', expand_lines(source), expand_lines(expected)
+  bad_commands = .string[]
+  bad_commands[1] = 'BOGUS'; bad_commands[2] = 'QUERY BOGUS'; bad_commands[3] = 'OPEN ENCODING BOGUS'; bad_commands[4] = 'OPEN ERROR BOGUS'
+  i = .int
+  do i = 1 to 4
+    call syntax_error 'command_error_' || (i-1), "stream('unopened','C'," || literal(bad_commands[i]) || ')', '40 3'
+  end
+  call syntax_error 'nul_name', "charin('a' || '00'x || 'b')", '40 3'
+  call syntax_error 'transient_position', "charin('',1)", '40 3 40.42', ('a' || nl) as .binary
+  call syntax_error 'line_count_error', "linein('',,2)", '40 3 40.39'
+  call syntax_error 'unicode_option_error', "encode('a','BOGUS')", '40 3 40'
+  encoding = ''
+  do i = 1 to 2
+    encoding = word('ASCII BYTE',i)
+    file = work || '/atomic-' || encoding || '.dat'
+    call write_file file, 'AB'
+    source = 'options levelc\nsignal on syntax name caught\nfile=' || literal(file) || "\nsay stream(file,'C','OPEN BOTH ENCODING " || ,
+      encoding || "')\nsay charout(file,'€',1)\nexit 99\ncaught:\nsay rc sigl condition('E')\nsay stream(file,'C','QUERY WRITE POSITION')\nexit\n"
+    call check 'atomic_' || encoding, expand_lines(source), expand_lines('READY:\n23 5 23.1\n3\n')
+    call require bin2x(readbinary(file)) == '4142', file
+  end
+  file = work || '/bom.dat'
+  call write_file file, 'efbbbf'x || 'A'
+  source = 'options levelc\nsay stream(' || literal(file) || ",'C','OPEN READ ENCODING UTF-8')\nsay length(charin(" || ,
+    literal(file) || ',,2))\nsay charin(' || literal(file) || ",1,1) == '" || 'efbbbf'x || "'\nexit\n"
+  call check 'bom', expand_lines(source), expand_lines('READY:\n2\n1\n')
+  return
+
+typed_cases: procedure expose work encoded bin
+  source = "options levelb\nimport rexxvalue\nimport rexxclassicconfig\nimport rexxclassicbifs\nimport rexxclassicdatatype\n" || ,
+    "import rexxclassicencoding\nimport rexxclassicbifx2c\nimport rexxclassicbifx2b\nimport rexxclassicbifx2d\nimport rexxclassicbifb2x\n" || ,
+    "config = .RexxClassicConfig('UTF8')\ncall config.setTextDatatypeDigits('٠١٢٣٤٥٦٧٨٩')\ncall config.setTextOtherBlanks('·')\n" || ,
+    "args = .RexxValue[]\nexists = .int[]\nexists[1] = 1\nargs[1] = .RexxValue('٠١·٠٢')\n"
+  common = "call context.setConfig(reference config)\ncall context.setArguments(args,exists)\n"
+  source = source || "context = .RexxBifCallContext('X2C')\n" || common || "result = rexxclassicbif_x2c(reference context)\n" || ,
+    "say rexxclassic_bytes_to_hex(result.asBinary()) context.hasError()\ncontext = .RexxBifCallContext('X2B')\n" || common || ,
+    "result = rexxclassicbif_x2b(reference context)\nsay result.asString() context.hasError()\nargs[1] = .RexxValue('٠١')\n" || ,
+    "context = .RexxBifCallContext('X2D')\n" || common || "result = rexxclassicbif_x2d(reference context)\nsay result.asString() context.hasError()\n" || ,
+    "args[1] = .RexxValue('٠٠٠١·٠٠١٠')\ncontext = .RexxBifCallContext('B2X')\n" || common || ,
+    "result = rexxclassicbif_b2x(reference context)\nsay result.asString() context.hasError()\nbyte_config = .RexxClassicConfig()\n" || ,
+    "call byte_config.setByteDatatypeDigits('80818283848586878889'x as .binary)\ncall byte_config.setByteOtherBlanks('09'x as .binary)\n" || ,
+    "args[1] = .RexxValue.fromBinary('8081098082'x as .binary)\ncontext = .RexxBifCallContext('X2C')\n" || ,
+    "call context.setConfig(reference byte_config)\ncall context.setArguments(args,exists)\nresult = rexxclassicbif_x2c(reference context)\n" || ,
+    "say rexxclassic_bytes_to_hex(result.asBinary()) context.hasError()\nreturn 0\n"
+  call check 'radix_validator_parity', expand_lines(source), expand_lines('0102 0\n0000000100000010 0\n1 0\n12 0\n0102 0\n'), 0
+  source = "options levelb\nimport rexxpool\nimport rexxclassicstream\nold = .RexxVariablePool()\nmodern = .RexxVariablePool(1)\n" || ,
+    "say old.normalizeName('ſ') modern.normalizeName('ſ')\nfirst = .RexxClassicStream(" || literal(encoded) || ",'READ','Windows-1252')\n" || ,
+    "second = .RexxClassicStream(" || literal(encoded) || ",'READ','Windows-1252')\nsay first.readCharacters(-1,1) second.readCharacters(-1,1)\n" || ,
+    "say first.readCharacters(-1,1)\nsay first.readPosition() second.readPosition()\nalias = first\ncall alias.close()\n" || ,
+    "say first.ready() second.ready()\nsay second.readCharacters(-1,1)\nreturn 0\n"
+  call check 'ownership_byte_policy', expand_lines(source), expand_lines('ſ S\n€ €\né\n3 2\n0 1\né\n'), 0
+  dir = work || '/invalid_import'
+  call write_file dir || '/bad.crexx', expand_lines("options levelb\nnamespace bad expose letter\nconstant data='00'x\nletter: procedure=.int\nreturn 1\n")
+  call write_file dir || '/main.crexx', expand_lines('options levelb\nimport bad\nsay letter()\n')
+  args = .string[]
+  args[1] = '--no-exe-import'; args[2] = '-i'; args[3] = bin; args[4] = '-o'; args[5] = dir || '/main'; args[6] = dir || '/main.crexx'
+  diagnostic = invoke('rxc', args, 2) as .string
+  call require pos('CONSTANT_OUTSIDE_ROUTINE', diagnostic) > 0 & pos('bad.crexx @ 3:1', diagnostic) > 0, diagnostic
+  return
+
+main: procedure = .int expose bin work src noopt linked vm ext commands nl
+  arg argv = .string[]
+  bin = contract_fixture..option_value(argv, '--bindir')
+  repo = contract_fixture..option_value(argv, '--source', getenv('CREXX_REPO_ROOT'))
+  vm = contract_fixture..option_value(argv, '--vm', 'rxvm')
+  if bin == '' | repo == '' | (vm \== 'rxvm' & vm \== 'rxbvm' & vm \== 'rxtvm') then return 2
+  bin = qa_common..physical_dir_path(bin)
+  src = qa_common..physical_dir_path(repo) || '/compiler/tests/rexx_src'
+  noopt = qa_common..array_contains(argv, '--noopt')
+  linked = qa_common..array_contains(argv, '--linked')
+  ext = ''
+  if rxfs..windows() = 1 then ext = '.exe'
+  commands = 0; nl = '0a'x
+  parent = qa_common..physical_dir_path('.')
+  work = parent || '/unicode-contract-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  result = 1
+  do
+    call symbols
+    call streams
+    call console_cases
+    call edge_cases
+    call typed_cases
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, work) <> 0 then return 1
+  if result = 0 then say 'PASS Classic Unicode contract (' || commands || ' commands)'
+  return result

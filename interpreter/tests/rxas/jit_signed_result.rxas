@@ -1,0 +1,8 @@
+.globals=0
+main() .locals=1
+    getattrs r0,a1,0
+    bne with_arg,r0,0
+    load r0,9223372036854775807
+    ret r0
+with_arg:
+    exit -7

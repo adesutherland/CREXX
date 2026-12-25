@@ -1,0 +1,210 @@
+/* Exercise the installed graph and legacy readers in private working trees. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    assembler signal "ERROR",detail
+  end
+  return
+
+expect: procedure
+  arg text = .string, token = .string
+  call require pos(token, text) > 0, 'Missing ' || token || ' in ' || right(text, min(length(text), 2500))
+  return
+
+invoke: procedure = .string expose exe root graph
+  arg flags = .string, expected = 0, file = ''
+  args = .string[]
+  if file == '' then file = graph
+  args[1] = file
+  args[2] = '--toolchain-dir'
+  args[3] = qa_common..dir_name(exe)
+  i = .int
+  do i = 1 to words(flags)
+    call arrayappend args, word(flags, i)
+  end
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(exe, args, out, err, root)
+  text = qa_common..to_slash(out || err)
+  call require status = expected, 'rc=' || status || ' ' || flags || ' ' || right(text, min(length(text), 3000))
+  return text
+
+built: procedure
+  arg text = .string, output = .string
+  call require pos('RXBUILD: built .crexx-build/' || output, text) > 0 | ,
+    pos('RXBUILD: up to date .crexx-build/' || output, text) > 0, text
+  return
+
+paths: procedure expose root exe mode repo
+  parent = root || '/new parent'
+  dest = parent || '/nested output'
+  file = root || '/plan.build'
+  if mode == 'blocked' then call require qa_common..write_text_file(parent, 'must survive') = 0, parent
+  src = 'tools/rxbuild/no-such-grammar.levell'
+  plan = 'COMPILE GRAMMAR OUTPUT_DIR = "' || dest || '" SOURCE = "' || src || '" OUTPUT = "grammar";' || '0a'x || ,
+         'COMPILE READER OUTPUT_DIR = "' || dest || '" SOURCE = "missing.crexx" DEPENDS_ON = "grammar" OUTPUT = "reader";' || '0a'x || ,
+         'RUN WORK_DIR = "' || dest || '" PROGRAM = "reader" STDIN = "";' || '0a'x
+  call require qa_common..write_text_file(file, plan) = 0, file
+  args = .string[]; args[1] = file
+  out = ''; err = ''
+  /* The legacy reader must discover the actual project root from a subdirectory. */
+  status = qa_common..run_tool_capture(exe, args, out, err, repo || '/tools/rxbuild')
+  text = changestr('0d0a'x, qa_common..to_slash(out || err), '0a'x)
+  call require status <> 0 & length(text) < 20000, right(text, min(length(text), 1500))
+  if mode == 'blocked' then do
+    call require qa_common..read_text_file(parent) == 'must survive', 'overwrote blocking file'
+    call expect text, 'RXBUILD: cannot create directory'
+  end
+  else do
+    call require rxfs..isdir(dest) = 1, dest
+    marker = '0a'x || 'BUILD GRAMMAR: '
+    text = '0a'x || text || '0a'x
+    start = pos(marker, text)
+    call require start > 0, text
+    start = start + length(marker)
+    reported = substr(text, start, pos('0a'x, text, start) - start)
+    call require qa_common..norm_path(reported) == repo || '/' || src, reported
+  end
+  return
+
+groups: procedure expose root
+  names = 'one sub/two three sub/four'
+  targets = invoke('--list-targets')
+  call expect targets, '@group/::programs'
+  others = invoke('--list-targets others')
+  call expect others, 'sub_one.rxbin'
+  call require pos('sub_two.rxbin', others) = 0 & pos('not_in_scope.rxbin', others) = 0, others
+  sources = invoke('--show-graph programs')
+  i = .int
+  do i = 1 to words(names)
+    call expect targets, 'graph-groups/' || word(names, i) || '.rxbin'
+    call expect sources, 'sources/' || word(names, i) || '.crexx'
+  end
+  dry = '--dry-run --no-clean --no-rebuild programs'
+  call invoke dry
+  call expect invoke('--verbose ' || dry), 'RXBUILD SCHEDULER: workers=6'
+  actual = invoke('--verbose --jobs 4 programs')
+  call expect actual, 'RXBUILD SCHEDULER: workers=4'
+  call require pos('RXBUILD SCHEDULER: parallel wave', actual) = 0, actual
+  cursor = 0
+  do i = 1 to 4
+    cursor = pos('RXBUILD: built ', actual, cursor + 1)
+    call require cursor > 0, actual
+  end
+  call expect invoke('--show-dependencies programs'), 'graph-groups-rxpp'
+  targets = invoke('--list-targets')
+  result = invoke('--verbose preprocessed')
+  base = ''
+  do i = 1 to 2
+    base = 'graph-groups-rxpp/' || word(names, i)
+    call expect targets, base || '.rxbin'
+    call built result, base || '.rxbin'
+    call require rxfs..isfile(root || '/.crexx-build/' || base || '.crexx') = 1, base
+  end
+  return
+
+command_case: procedure expose root
+  call built invoke('--verbose --explain'), 'graph-command/output.dat'
+  source = root || '/tools/rxbuild/graph/command/source/input.dat'
+  dest = root || '/.crexx-build/graph-command/output.dat'
+  input_bytes = readbinary(source) as .string
+  output_bytes = readbinary(dest) as .string
+  call require input_bytes == output_bytes, 'copy differs'
+  base = root || '/.crexx-build/graph-command-failure'
+  call require qa_common..write_text_file(base || '/inputs/first.dat', 'first.dat' || '0a'x) = 0, 'first.dat'
+  call require qa_common..write_text_file(base || '/inputs/second.dat', 'second.dat' || '0a'x) = 0, 'second.dat'
+  file = base || '/failure.graph.build'
+  nl = '0a'x
+  plan = 'SOURCES = FILES IN "' || base || '/inputs"' || nl || ' RECURSIVE' || nl || ' EXTENSION ".dat";' || nl || ,
+         'RULE run_tool' || nl || ' ACTION = "COMMAND"' || nl || 'END RULE;' || nl || ,
+         'BUILD_GROUP "failures"' || nl || ' RULE = run_tool' || nl || ' SOURCES = SOURCES' || nl || ,
+         ' OUTPUT_DIR = "' || base || '/outputs"' || nl || 'END BUILD_GROUP;' || nl || 'DEFAULT_BUILD = failures;' || nl
+  call require qa_common..write_text_file(file, plan) = 0, file
+  text = invoke('--verbose --jobs 2', 4, file)
+  call expect text, 'RXBUILD: COMMAND requires an executable'
+  call expect text, 'RXBUILD SCHEDULER: parallel wave'
+  call expect text, 'RXBUILD SCHEDULER: failure task='
+  call expect text, 'target='
+  call expect text, 'first.rxbin'
+  call expect text, ' rc=4'
+  return
+
+exercise: procedure expose mode root repo graph
+  tool = '/tools/rxbuild'
+  call require qa_common..mkdir_p(root || tool) = 0, root
+  if mode == 'missing' | mode == 'blocked' then do
+    call paths
+    return
+  end
+  graphs = tool || '/graph'
+  graph = root || graphs || '/' || mode || '/' || mode || '.graph.build'
+  call require qa_common..copy_file_excl(repo || tool || '/build_demo.crexx', root || tool || '/build_demo.crexx') = 0, 'demo'
+  call require qa_common..copy_file_excl(repo || graphs || '/README.md', root || graphs || '/README.md') = 0, 'README'
+  args = .string[]; args[1] = '-E'; args[2] = 'copy_directory'
+  args[3] = repo || graphs || '/' || mode
+  args[4] = root || graphs || '/' || mode
+  call require qa_common..run_tool_inherit('cmake', args) = 0, mode
+  select
+    when mode == 'policy' then do
+      input = graphs || '/command/source/input.dat'
+      call require qa_common..copy_file_excl(repo || input, root || input) = 0, input
+      dest = root || graphs || '/policy/output.dat'
+      call require rxfs..pathkind(dest) = 0, 'pre-existing output'
+      preview = invoke('')
+      call expect preview, 'state=dry-run'
+      call expect preview, 'would build'
+      call expect preview, 'RXBUILD EXPLAIN:'
+      call expect preview, 'RXBUILD TOOLCHAIN:'
+      call require rxfs..pathkind(dest) = 0, 'preview wrote output'
+      call invoke '--no-dry-run'
+      call require rxfs..isfile(dest) = 1, dest
+    end
+    when mode == 'complex' then do
+      text = invoke('--rebuild --verbose --explain')
+      call expect text, 'RXBUILD: built .crexx-build/graph-complex-frontend.rxbin'
+      call expect text, 'RXBUILD: built .crexx-build/graph-complex-backend.rxbin'
+      call expect text, 'RXBUILD: built .crexx-build/graph-complex-package.rxbin'
+      call expect text, 'RXBUILD DEMO: generated program executed'
+      call expect text, 'RXBUILD: ran .crexx-build/graph-complex-package.rxbin'
+      text = invoke('--show-graph package')
+      call expect text, 'frontend.reader'
+      call expect text, 'backend.runtime'
+      call expect text, 'build_demo.crexx'
+    end
+    when mode == 'groups' then call groups
+    when mode == 'command' then call command_case
+    otherwise call require 0, 'invalid case'
+  end
+  return
+
+main: procedure = .int expose exe repo mode root graph
+  arg argv = .string[]
+  exe = ''; repo = getenv('CREXX_REPO_ROOT'); mode = ''; graph = ''
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--rxbuild' then exe = qa_common..norm_path(rxfs..abspath(argv[i+1]))
+      when argv[i] == '--source' then repo = qa_common..physical_dir_path(argv[i+1])
+      when argv[i] == '--case' then mode = argv[i+1]
+      otherwise return 2
+    end
+  end
+  if exe == '' | repo == '' | verify(mode, 'abcdefghijklmnopqrstuvwxyz') <> 0 | mode == '' then return 2
+  parent = qa_common..physical_dir_path('.')
+  root = parent || '/rxbuild paths ' || random(10000,99999)
+  if rxfs..mkdir(root) <> 0 then return 1
+  result = 1
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent, root) <> 0 then return 1
+  if result = 0 then say 'RXBUILD' mode 'PASS'
+  return result

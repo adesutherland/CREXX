@@ -220,6 +220,19 @@ set_tests_properties(source_root_namespace_order PROPERTIES
     RUN_SERIAL TRUE
     CREXX_PREP_TARGETS "rxc;rxas;rxbvm")
 
+
+set(compiler_load_failure_command_args
+    --rxc $<TARGET_FILE:rxc> --rxas $<TARGET_FILE:rxas> --vm $<TARGET_FILE:rxbvm>
+    --library ${CMAKE_BINARY_DIR}/bin/library.rxbin
+    --exits ${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin
+    --work ${CMAKE_CURRENT_BINARY_DIR}/compiler-load-failures)
+add_custom_target(check_compiler_load_failures COMMAND ${qa_compiler_load_failures} ${compiler_load_failure_command_args}
+    DEPENDS qa-driver-compiler_load_failures rxc rxas rxbvm compiler_exit_bin library VERBATIM)
+crexx_add_driver_test(compiler_load_failures compiler_load_failures ${compiler_load_failure_command_args})
+set_tests_properties(compiler_load_failures PROPERTIES
+    LABELS "compiler;imports;regression" RUN_SERIAL TRUE
+    CREXX_PREP_TARGETS "rxc;rxas;rxbvm;compiler_exit_bin;library")
+
 add_executable(test_project_dependencies test_project_dependencies.c)
 target_link_libraries(test_project_dependencies PRIVATE rxclib)
 target_include_directories(test_project_dependencies PRIVATE ${CMAKE_SOURCE_DIR}/compiler)
@@ -397,23 +410,40 @@ crexx_register_test_prep_targets(TESTS rxcp_super_combiner TARGETS test_rxcp_sup
 set(COMPILER_NOOPT_FLAG "-n")
 set(COMPILER_OPT_FLAG "") # Default is optimized
 
+# Base fixtures and host programs share the runtime and exit declarations.
+set(_compiler_host_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/base")
+crexx_add_import_root(compiler_host_imports
+        DIRECTORY "${_compiler_host_import_root}"
+        OUTPUT_VARIABLE _compiler_host_import_files
+        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+        DEPENDS library compiler_exit_bin)
+
 # Macro to add a compiler test
 # NAME: Name of the test
 # SOURCE_FILE: Path to the Rexx source file (relative to this directory)
 macro(add_crexx_compiler_test NAME SOURCE_FILE)
+    if("${ARGV2}" STREQUAL "BASE_IMPORTS")
+        set(_test_imports --no-exe-import -i "${_compiler_host_import_root}")
+    else()
+        set(_test_imports -i "${CMAKE_BINARY_DIR}/bin")
+    endif()
     # Test 1 (No-Opt)
     add_test(NAME ${NAME}_noopt
              COMMAND crexx_test_driver
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/noopt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt.rxas
-             $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${_test_imports} ${COMPILER_NOOPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_noopt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
 
     # Test 2 (Opt)
     add_test(NAME ${NAME}_opt
              COMMAND crexx_test_driver
              ${CMAKE_CURRENT_SOURCE_DIR}/golden/opt/${NAME}.rxas
              ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt.rxas
-             $<TARGET_FILE:rxc> -i ${CMAKE_BINARY_DIR}/bin ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+             $<TARGET_FILE:rxc> ${_test_imports} ${COMPILER_OPT_FLAG} -o ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_opt ${CMAKE_CURRENT_SOURCE_DIR}/${SOURCE_FILE})
+    if("${ARGV2}" STREQUAL "BASE_IMPORTS")
+        set_property(TEST ${NAME}_noopt ${NAME}_opt APPEND PROPERTY CREXX_PREP_TARGETS compiler_host_imports)
+    endif()
+    unset(_test_imports)
     set_property(TEST ${NAME}_noopt ${NAME}_opt PROPERTY CREXX_EXTENDED_QA legacy-rxc)
 endmacro()
 
@@ -1380,8 +1410,9 @@ add_crexx_compiler_test(10_procs rexx_src/10_procs.crexx)
 add_crexx_compiler_test(11_scope rexx_src/11_scope.crexx)
 add_crexx_compiler_test(12_arrays_lvlb rexx_src/12_arrays_lvlb.crexx)
 add_crexx_compiler_test(array_mutation_statements rexx_src/array_mutation_statements.crexx)
-add_crexx_compiler_test(13_stems rexx_src/13_stems.crexx)
-add_crexx_compiler_test(repro_multi_tail_stems rexx_src/repro_multi_tail_stems.crexx)
+# llrexx.rxbin also embeds stem. The expected declarations belong to library.rxbin.
+add_crexx_compiler_test(13_stems rexx_src/13_stems.crexx BASE_IMPORTS)
+add_crexx_compiler_test(repro_multi_tail_stems rexx_src/repro_multi_tail_stems.crexx BASE_IMPORTS)
 add_crexx_compiler_test(14_strings rexx_src/14_strings.crexx)
 add_crexx_compiler_test(17_string_arrays rexx_src/17_string_arrays.crexx)
 add_crexx_compiler_dep_test(18_array_class rexx_src/18_array_class_main.crexx rexx_src/array_class_lib.crexx)
@@ -6633,6 +6664,32 @@ add_levelc_runtime_slice_test(levelc_return_whole
 add_levelc_runtime_slice_test(levelc_return_whole_noopt
         rexx_src/levelc_return_whole.rexx
         "keyword=8\nshared=雪2;root=雪2\nprivate=inside;secret=SECRET\nbare=RESULT\nempty=VAR;len=0\ncounted=1;count=1\nfunction=E900;chars=2\nloop=1\n" -n)
+foreach(_exit_mode IN ITEMS opt noopt)
+    foreach(_exit_case IN ITEMS whole external handler)
+        if(_exit_case STREQUAL "whole")
+            set(_exit_source_arg
+                    --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_whole.rexx
+                    --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
+        elseif(_exit_case STREQUAL "handler")
+            set(_exit_source_arg --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_exit_handler.rexx)
+        else()
+            set(_exit_source_arg --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src)
+        endif()
+        crexx_add_driver_test(levelc_exit_${_exit_case}_${_exit_mode} levelc_calls --case exit-${_exit_case}
+                    --rxc $<TARGET_FILE:rxc>
+                    --rxas $<TARGET_FILE:rxas>
+                    --rxlink $<TARGET_FILE:rxlink>
+                    --rxvm ${CREXX_RXVM_EXECUTABLE}
+                    --bindir ${CMAKE_BINARY_DIR}/bin
+                    ${_exit_source_arg}
+                    --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_exit_${_exit_case}
+                    --mode ${_exit_mode})
+        set_tests_properties(levelc_exit_${_exit_case}_${_exit_mode} PROPERTIES
+                LABELS "compiler;levelc"
+                CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+                RUN_SERIAL TRUE)
+    endforeach()
+endforeach()
 add_levelc_runtime_slice_test(levelc_call_expression_actuals
         rexx_src/levelc_call_expression_actuals.rexx
         "enter=AÉ🙂|2\nenter=AÉ🙂|1\nenter=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|0\nrelay=A||B\nleave=AÉ🙂|1\nrelay=A||B\nleave=AÉ🙂|2\norder=ABABAB\nrelay=É|ÿ|3\nedges=2||C|\norder=ABABABC\nempty=0\n")
@@ -6674,6 +6731,121 @@ add_levelc_runtime_slice_test(levelc_call_resolution_result_noopt
         rexx_src/levelc_call_resolution_result.rexx
         "${_levelc_call_resolution_output}"
         PREPARED_IMAGE "${_levelc_call_noopt_image}" PREP_TARGET levelc_call_resolution_noopt_artifact)
+foreach(_mode IN ITEMS opt noopt)
+    crexx_add_driver_test(levelc_call_external_${_mode} levelc_calls --case external
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxlink $<TARGET_FILE:rxlink>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_call_external
+                --mode ${_mode})
+    set_tests_properties(levelc_call_external_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            RUN_SERIAL TRUE)
+endforeach()
+foreach(_mode IN ITEMS opt noopt)
+    crexx_add_driver_test(levelc_call_missing_external_${_mode} levelc_calls --case missing-external
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxlink $<TARGET_FILE:rxlink>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --sourcedir ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}/levelc_call_missing_external
+                --mode ${_mode})
+    set_tests_properties(levelc_call_missing_external_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc"
+            RUN_SERIAL TRUE)
+endforeach()
+foreach(_mode IN ITEMS opt noopt)
+    crexx_add_driver_test(levelc_call_delayed_handler_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_delayed_handler.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode})
+    set_tests_properties(levelc_call_delayed_handler_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_condition_matrix_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_condition_matrix.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario conditions)
+    set_tests_properties(levelc_call_condition_matrix_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_clause_boundaries_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_clause_boundaries.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario boundaries)
+    set_tests_properties(levelc_call_clause_boundaries_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_transfer_boundaries_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_transfer_boundaries.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario transfers)
+    set_tests_properties(levelc_call_transfer_boundaries_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_policy_lifecycle_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_policy_lifecycle.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario lifecycle)
+    set_tests_properties(levelc_call_policy_lifecycle_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_buffered_halt_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_buffered_halt.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario buffered_halt)
+    set_tests_properties(levelc_call_buffered_halt_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+    crexx_add_driver_test(levelc_call_missing_delayed_handler_${_mode} levelc_calls --case delayed
+                --rxc $<TARGET_FILE:rxc>
+                --rxas $<TARGET_FILE:rxas>
+                --rxvm ${CREXX_RXVM_EXECUTABLE}
+                --bindir ${CMAKE_BINARY_DIR}/bin
+                --source ${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/levelc_call_missing_delayed_handler.rexx
+                --workdir ${CMAKE_CURRENT_BINARY_DIR}
+                --mode ${_mode}
+                --scenario missing)
+    set_tests_properties(levelc_call_missing_delayed_handler_${_mode} PROPERTIES
+            LABELS "compiler;levelc"
+            RUN_SERIAL TRUE)
+endforeach()
 add_levelc_runtime_slice_test(levelc_arg_static_templates
         rexx_src/levelc_arg_static_templates.rexx
         "first=AB|CD|ONE|TWO|\nrepeat=AB|CD|ONE TWO|\nmissing=|\nexposed=TAIL|\n")
@@ -8522,14 +8694,7 @@ add_levelc_lowered_tree_shape_test(levelc_slice45_constant_symbols_tree_shape
         "RexxValue"
         "concat")
 
-# Host fixtures share only completed runtime/exit metadata. Special language
-# and provider contracts add their own exact roots below.
-set(_compiler_host_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/base")
-crexx_add_import_root(compiler_host_imports
-        DIRECTORY "${_compiler_host_import_root}"
-        OUTPUT_VARIABLE _compiler_host_import_files
-        FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
-        DEPENDS library compiler_exit_bin)
+# Special language and provider contracts extend the base imports above.
 set(_compiler_host_g_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports/hosts/levelg")
 crexx_add_import_root(compiler_host_g_imports
         DIRECTORY "${_compiler_host_g_import_root}"
@@ -9898,6 +10063,185 @@ foreach(_bif_mode IN ITEMS opt noopt)
     set_tests_properties(levelg_bif_numeric_context_linked_${_bif_mode} PROPERTIES
         LABELS "compiler;levelg" CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
 endforeach()
+
+# This consumer/refusal check repeatedly invokes the complete toolchain.
+# Isolate its nested builds from the parallel compiler test pool.
+crexx_add_driver_test(contract_fixture_contract contract_fixture_contract
+        --bindir ${CMAKE_BINARY_DIR}/bin --work ${CMAKE_CURRENT_BINARY_DIR}/contract-fixture-control)
+set_tests_properties(contract_fixture_contract PROPERTIES
+    LABELS "compiler;qa-fixture" RUN_SERIAL TRUE
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+
+# Ordinary consumers share preparations. Manual/instrumented commands retain
+# each original selected-mode producer invocation through the same generator.
+set(_clock_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/clock")
+set(_source_fixture_root "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/source-data")
+# Ordinary nested tools reserve admission slots, not native threads. This is a
+# conservative scheduling estimate, not a measured CLI memory ceiling.
+set(_contract_nested_serial TRUE)
+set(_contract_nested_processors 1)
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    set(_contract_nested_serial FALSE)
+    set(_contract_nested_processors 6)
+endif()
+if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+    crexx_add_driver_test(classic_clock_contract_prepare classic_clock_contract
+            --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_clock_fixture_dir}" --prepare)
+    set_tests_properties(classic_clock_contract_prepare PROPERTIES
+        FIXTURES_SETUP classic-clock RUN_SERIAL ${_contract_nested_serial}
+        PROCESSORS ${_contract_nested_processors}
+        LABELS "compiler;levelc;comprehensive"
+        CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    foreach(_source_level IN ITEMS b c g l)
+        crexx_add_driver_test(source_data_contract_${_source_level}_prepare source_data_contract
+                --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level}
+                --fixture-dir "${_source_fixture_root}/${_source_level}" --prepare)
+        set_tests_properties(source_data_contract_${_source_level}_prepare PROPERTIES
+            FIXTURES_SETUP source-data-${_source_level} RUN_SERIAL ${_contract_nested_serial}
+            PROCESSORS ${_contract_nested_processors}
+            LABELS "compiler;source;level${_source_level};comprehensive"
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+endif()
+
+# Prepare the two compiler modes once; retain all four runtime oracles.
+set(_bif_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/bif-reference")
+crexx_add_driver_test(levelc_bif_reference_audit_prepare levelc_bif_reference_audit
+        --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" --prepare)
+set_tests_properties(levelc_bif_reference_audit_prepare PROPERTIES
+    FIXTURES_SETUP classic-bif-reference RUN_SERIAL ${_contract_nested_serial}
+    PROCESSORS ${_contract_nested_processors}
+    LABELS "compiler;levelc;comprehensive"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+foreach(_bif_mode IN ITEMS opt noopt)
+    set(_bif_flags)
+    if(_bif_mode STREQUAL "noopt")
+        list(APPEND _bif_flags --noopt)
+    endif()
+    foreach(_bif_link IN ITEMS direct linked)
+        set(_bif_name "levelc_bif_reference_audit_${_bif_mode}")
+        set(_bif_runtime_flags ${_bif_flags})
+        if(_bif_link STREQUAL "linked")
+            set(_bif_name "levelc_bif_reference_audit_linked_${_bif_mode}")
+            list(APPEND _bif_runtime_flags --linked)
+        endif()
+        crexx_add_driver_test(${_bif_name} levelc_bif_reference_audit
+                --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_bif_fixture_dir}" ${_bif_runtime_flags})
+        set_tests_properties(${_bif_name} PROPERTIES
+            FIXTURES_REQUIRED classic-bif-reference
+            LABELS "compiler;levelc" RUN_SERIAL ${_contract_nested_serial} PROCESSORS 1
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_tests_properties(${_bif_name} PROPERTIES RESOURCE_LOCK classic-bif-reference)
+        endif()
+    endforeach()
+endforeach()
+
+set(_expression_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/contract-fixtures/expression")
+crexx_add_driver_test(classic_expression_contract_prepare classic_expression_contract
+        --bindir ${CMAKE_BINARY_DIR}/bin --fixture-dir "${_expression_fixture_dir}" --prepare)
+set_tests_properties(classic_expression_contract_prepare PROPERTIES
+    FIXTURES_SETUP classic-expression RUN_SERIAL ${_contract_nested_serial}
+    PROCESSORS ${_contract_nested_processors}
+    LABELS "compiler;levelc;comprehensive"
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+
+# Same-root consumers retain owner locks. CTest family locks avoid scheduling
+# several blocked ordinary consumers that would each reserve admission slots.
+# Instrumented routes retain their established whole-pool isolation.
+foreach(_closeout_mode IN ITEMS opt noopt linked_opt linked_noopt)
+    set(_closeout_flags)
+    if(_closeout_mode MATCHES "noopt")
+        list(APPEND _closeout_flags --noopt)
+    endif()
+    if(_closeout_mode MATCHES "linked")
+        list(APPEND _closeout_flags --linked)
+    endif()
+    foreach(_closeout_family IN ITEMS expression clock)
+        set(_closeout_name classic_${_closeout_family}_contract_${_closeout_mode})
+        set(_closeout_fixture_flags)
+        if(_closeout_family STREQUAL "expression")
+            set(_closeout_fixture_flags --fixture-dir "${_expression_fixture_dir}")
+        elseif(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_closeout_fixture_flags --fixture-dir "${_clock_fixture_dir}")
+        endif()
+        crexx_add_driver_test(${_closeout_name} classic_${_closeout_family}_contract
+            --bindir ${CMAKE_BINARY_DIR}/bin ${_closeout_fixture_flags} ${_closeout_flags})
+        if(_closeout_family STREQUAL "expression")
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-expression)
+        elseif(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED classic-clock)
+        endif()
+        set(_closeout_runtime_processors 1)
+        if(_closeout_family STREQUAL "expression" AND NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_closeout_runtime_processors ${_contract_nested_processors})
+            set_tests_properties(${_closeout_name} PROPERTIES RESOURCE_LOCK classic-expression)
+        endif()
+        set_tests_properties(${_closeout_name} PROPERTIES
+            LABELS "compiler;levelc;comprehensive"
+            RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_closeout_runtime_processors}
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+    endforeach()
+    foreach(_source_level IN ITEMS b c g l)
+        set(_closeout_name source_data_contract_${_source_level}_${_closeout_mode})
+        set(_source_fixture_flags)
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set(_source_fixture_flags --fixture-dir "${_source_fixture_root}/${_source_level}")
+        endif()
+        crexx_add_driver_test(${_closeout_name} source_data_contract
+            --bindir ${CMAKE_BINARY_DIR}/bin --level ${_source_level} ${_source_fixture_flags} ${_closeout_flags})
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            set_property(TEST ${_closeout_name} APPEND PROPERTY FIXTURES_REQUIRED source-data-${_source_level})
+        endif()
+        set(_source_runtime_serial TRUE)
+        if(NOT CREXX_QA_AUDIT_NATIVE_SOURCES)
+            # Producers are setup-owned; consumers share only the per-root
+            # owner lock. Distinct prepared roots passed bounded parallel use.
+            set(_source_runtime_serial FALSE)
+        endif()
+        set_tests_properties(${_closeout_name} PROPERTIES
+            LABELS "compiler;source;level${_source_level};comprehensive"
+            RUN_SERIAL ${_source_runtime_serial}
+            CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc")
+        if(_source_level STREQUAL "c" AND _closeout_mode MATCHES "^linked_")
+            # Repeated Classic library links share the fixture root lock.
+            # Budget their admission like the other nested contract runs.
+            set_tests_properties(${_closeout_name} PROPERTIES
+                PROCESSORS ${_contract_nested_processors} RESOURCE_LOCK source-data-c)
+        endif()
+    endforeach()
+endforeach()
+
+# LC-UNICODE pilot: measure the exact aggregate in Debug and ASan before
+# registering it. This opt-in target is not part of ALL or broad QA preparation.
+add_custom_target(qa-measure-classic-unicode
+    COMMAND ${qa_classic_unicode_contract}
+            --bindir ${CMAKE_BINARY_DIR}/bin
+    DEPENDS qa-driver-classic_unicode_contract rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+    VERBATIM USES_TERMINAL)
+foreach(_unicode_mode IN ITEMS noopt linked_opt linked_noopt)
+    set(_unicode_flags)
+    if(_unicode_mode MATCHES "noopt")
+        list(APPEND _unicode_flags --noopt)
+    endif()
+    if(_unicode_mode MATCHES "linked")
+        list(APPEND _unicode_flags --linked)
+    endif()
+    add_custom_target(qa-measure-classic-unicode-${_unicode_mode}
+        COMMAND ${qa_classic_unicode_contract}
+                --bindir ${CMAKE_BINARY_DIR}/bin ${_unicode_flags}
+        DEPENDS qa-driver-classic_unicode_contract rxc rxas rxlink rxvm library classlib rxfnsc rxfnsg cstream
+        VERBATIM USES_TERMINAL)
+endforeach()
+
+# The aggregate owns nested compiler/stream lifecycles with private outputs.
+# Ordinary admission uses the estimated slot policy above; instrumented runs
+# keep established isolation. Neither policy removes an oracle or producer.
+crexx_add_driver_test(classic_unicode_contract_opt classic_unicode_contract --bindir ${CMAKE_BINARY_DIR}/bin)
+set_tests_properties(classic_unicode_contract_opt PROPERTIES
+    LABELS "compiler;levelc;unicode;streams;comprehensive"
+    RUN_SERIAL ${_contract_nested_serial} PROCESSORS ${_contract_nested_processors}
+    CREXX_PREP_TARGETS "rxc;rxas;rxlink;rxvm;library;classlib;rxfnsc;rxfnsg;cstream")
 
 add_executable(test_classic_stream_lifecycle src/test_classic_stream_lifecycle.c)
 target_link_libraries(test_classic_stream_lifecycle PRIVATE rxvml rxpashim)

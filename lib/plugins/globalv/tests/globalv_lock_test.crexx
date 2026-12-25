@@ -1,0 +1,91 @@
+/* Launch both GLOBALV writers before observing either result. */
+options levelg
+namespace globalv_lock_test expose writer
+import concurrency
+import rxfnsb
+import rxfs
+import qa_common
+
+writer: class implements .taskwork
+  *: factory
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.integer_value(1)
+    if bind_paths(request.item(4).as_string(), request.item(5).as_string()) <> 0 then return .channelvalue.integer_value(1)
+    args = .string[]
+    args[1] = 'SELECT'; args[2] = 'RACE'; args[3] = 'SETL'
+    args[4] = request.item(2).as_string(); args[5] = request.item(3).as_string()
+    return .channelvalue.integer_value(qa_common..run_tool_inherit(request.item(1).as_string(), args))
+
+request: procedure = .channelvalue
+  arg exe = .string, key = .string, text = .string, home = .string, session = .string
+  fields = .channelvalue[]
+  fields[1] = .channelvalue.string_value(exe)
+  fields[2] = .channelvalue.string_value(key)
+  fields[3] = .channelvalue.string_value(text)
+  fields[4] = .channelvalue.string_value(home)
+  fields[5] = .channelvalue.string_value(session)
+  return .channelvalue.array_value(fields)
+
+/* ADDRESS environment changes are local to the controlling VM or task. */
+bind_paths: procedure = .int
+  arg home = .string, session = .string
+  address crexx 'setenv GLOBALV_HOME :home'
+  if rc <> 0 then return 1
+  address crexx 'setenv GLOBALV_SESSION :session'
+  return rc
+
+exercise: procedure = .int
+  arg exe = .string, home = .string, session = .string
+  if bind_paths(home, session) <> 0 then return 1
+  args = .string[]; args[1] = 'INIT'
+  if qa_common..run_tool_inherit(exe, args) <> 0 then return 1
+  pool = .taskpool.local(2, 2)
+  scope = .taskscope.collectall(pool, -1)
+  target = task .writer()
+  first = scope.submit(target, request(exe, 'ALPHA', 'one', home, session))
+  second = scope.submit(target, request(exe, 'BETA', 'two', home, session))
+  results = scope.join()
+  call scope.close()
+  call pool.close()
+  if results[0] <> 2 then return 1
+  i = .int
+  do i = 1 to 2
+    if results[i].succeeded() = 0 then do
+      call qa_common..write_stderr results[i].message()
+      return 1
+    end
+    if results[i].value().as_integer() <> 0 then return 1
+  end
+  args[1] = 'SELECT'; args[2] = 'RACE'; args[3] = 'LIST'
+  out = ''; err = ''
+  if qa_common..run_tool_capture(exe, args, out, err) <> 0 then return 1
+  if pos('ALPHA', out) = 0 | pos('BETA', out) = 0 then do
+    call qa_common..write_stderr 'Concurrent update lost ' || out || err
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 1 then return 2
+  base_home = getenv('GLOBALV_HOME'); base_session = getenv('GLOBALV_SESSION')
+  if base_home == '' | base_session == '' then return 2
+  if qa_common..mkdir_p(base_home) <> 0 | qa_common..mkdir_p(base_session) <> 0 then return 1
+  /* SETL survives INIT. Prior test runs must not supply a missing key. */
+  home = base_home || '/writers-' || random(10000,99999)
+  session = base_session || '/session-' || random(10000,99999)
+  if rxfs..mkdir(home) <> 0 then return 1
+  result = 1
+  if rxfs..mkdir(session) = 0 then do
+    do
+      result = exercise(argv[1], home, session)
+    on signal error,notready,channel_error,task_failure,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+      call qa_common..write_stderr problem.message()
+    end
+    if qa_common..remove_tree_verified(base_session, session) <> 0 then result = 1
+  end
+  if qa_common..remove_tree_verified(base_home, home) <> 0 then result = 1
+  if result = 0 then say 'PASS: GLOBALV concurrent writers preserved both updates'
+  return result

@@ -1,0 +1,7 @@
+.globals=0
+binding() .expose={symbol}
+    .meta "{symbol}"="b" "{result}" binding() "{args}"
+    .meta "{symbol}"=".provider" "{provider}"
+main() .locals=1
+    say "READY"
+    ret 0

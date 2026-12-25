@@ -2,9 +2,10 @@
 # producer and consumer. Only its command changes. Never run donor CMake.
 include_guard(GLOBAL)
 set(CREXX_PORTABLE_BUNDLE "" CACHE PATH "Verified Stage 1 portable bundle")
-include("${CMAKE_CURRENT_LIST_DIR}/CrexxRxasCatalog.cmake")
 
 function(crexx_portable_contract out)
+    # Standalone build-order fixtures use the rules without a product source tree.
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CrexxRxasCatalog.cmake")
     get_property(_catalog GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
     set(_abi "")
     foreach(_header binutils/include/rxbin.h rxpa/rxpa.h rxpa/crexxpa.h rxpa/contract.h)

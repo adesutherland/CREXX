@@ -1,0 +1,156 @@
+/* Verify the actual switch VM at the host CMS console boundary.
+ * The mock opens the input image read-only on stdout for the four write
+ * and flush failures. Child output is captured as raw bytes, and driver diagnostics go to stderr throughout. */
+options levelb
+import rxfnsb
+import _rxsysb
+import rxfs
+import qa_common
+
+capture: class implements .addressbytestream
+  _target = reference .binary
+  *: factory
+    arg target = reference .binary
+    _target = target
+    return
+  input_snapshot: method = .binary
+    return ''x as .binary
+  append_bytes: method = .void
+    arg bytes = .binary
+    buffer = dereference _target
+    assembler bappend buffer,bytes
+    return
+  finish: method = .void
+    return
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+set_option: procedure
+  arg name = .string, value = ''
+  if value == '' then address crexx 'unsetenv :name'
+  else address crexx 'setenv :name :value'
+  call require rc = 0,name
+  return
+
+invoke: procedure = .binary expose work log count nl last_error
+  arg tool = .string, args = .string[], expected = 0, signal_name = '', ?input = .binary
+  is_codec = ?input
+  if \?input then input = ''x as .binary
+  out = .binary; err = .binary
+  source = .addressredirect.input_binary(input)
+  dest = .addressredirect.output_stream(.capture(reference out))
+  if signal_name == 'NOTREADY' then call set_option 'CREXX_TEST_READONLY_STDOUT',args[1]
+  else call set_option 'CREXX_TEST_READONLY_STDOUT'
+  errors = .addressredirect.output_stream(.capture(reference err))
+  status = processrun(tool,args,source,dest,errors,work)
+  detail = tool; i = .int
+  do i = 1 to args[0]
+    detail = detail || ' ' || args[i]
+  end
+  detail = detail || ' rc=' || status || nl
+  if is_codec = 0 then do
+    count = count+1
+    entry = detail as .binary
+    assembler bappend log,entry
+    assembler bappend log,out
+    assembler bappend log,err
+  end
+  if signal_name == 'NOTREADY' & status = 0 then call require 0,'read-only standard output required for console write failures'
+  call require status = expected, detail || bin2x(err)
+  if signal_name \== '' then call require binpos(('SIGNAL ' || signal_name) as .binary,err) > 0,detail || bin2x(err)
+  last_error = err
+  return out
+
+image: procedure = .string expose assembler_tool work nl
+  arg name = .string, op = .string, caught = 0
+  stem = work || '/' || name
+  source = '.globals=0' || nl || 'main() .locals=8' || nl
+  if caught then source = source || '    sigbr caught,"UNICODE_ERROR"' || nl
+  source = source || op
+  if caught then source = source || '    ret 91' || nl || 'caught:' || nl || '    say "caught"' || nl
+  source = source || '    ret 0' || nl
+  call require qa_common..write_text_file(stem || '.rxas',source) = 0,stem
+  args = .string[]; args[1] = '-o'; args[2] = stem; args[3] = stem || '.rxas'
+  call invoke assembler_tool,args
+  return stem || '.rxbin'
+
+output_op: procedure = .string expose nl
+  arg instruction = .string, value = .string
+  return '    load r1,"stdout"' || nl || '    load r2,"w"' || nl || '    fopen r3,r1,r2' || nl || ,
+    '    load r4,' || value || nl || '    ' || instruction || ' r3,r4' || nl
+
+exercise: procedure expose vm codec nl last_error
+  call set_option 'CREXX_TEST_CUSTOM_SAY'
+  call set_option 'CREXX_TEST_CONSOLE_UNBUFFERED'
+  bad = .string[]; bad[1] = '    say "€"' || nl; bad[2] = '    sayx "€"' || nl
+  bad[3] = output_op('fwrite','"€"'); bad[4] = output_op('fwritecdpt','8364')
+  args = .string[]; decode = .string[]; decode[1] = 'decode'
+  i = .int; label = ''; captured = .binary; decoded = .binary
+  do i = 1 to 4
+    label = word('say sayx fwrite fwritecdpt',i)
+    args[1] = image(label,bad[i])
+    call invoke vm,args,9,'UNICODE_ERROR'
+    args[1] = image(label || '-caught',bad[i],1)
+    captured = invoke(vm,args)
+    decoded = invoke(codec,decode,0,'',captured)
+    call require bincompare(decoded,('caught' || nl) as .binary) = 0,label || ' ' || bin2x(decoded)
+  end
+  args[1] = image('valid','    say "Aé"' || nl || output_op('fwrite','"Aé"') || output_op('fwritecdpt','233'))
+  captured = invoke(vm,args)
+  call require binlength(last_error) = 0,bin2x(last_error)
+  call require bin2x(captured) == 'C1510AC15151','accent bytes ' || bin2x(captured)
+  args[1] = image('custom',bad[1])
+  call set_option 'CREXX_TEST_CUSTOM_SAY','1'
+  captured = invoke(vm,args)
+  call require bincompare(captured,('€' || nl) as .binary) = 0,'custom SAY'
+  call set_option 'CREXX_TEST_CUSTOM_SAY'
+  /* Force synchronous failures for all three instructions. Repeat SAY with
+   * default buffering so a deferred flush error is also observable. */
+  ops = .string[]; ops[1] = '    say "A"' || nl
+  ops[2] = output_op('fwrite','"A"'); ops[3] = output_op('fwritecdpt','65')
+  images = .string[]
+  do i = 1 to 3
+    images[i] = image(word('say fwrite fwritecdpt',i) || '-io-error',ops[i])
+  end
+  call set_option 'CREXX_TEST_CONSOLE_UNBUFFERED','1'
+  do i = 1 to 3
+    args[1] = images[i]
+    call invoke vm,args,15,'NOTREADY'
+  end
+  call set_option 'CREXX_TEST_CONSOLE_UNBUFFERED'
+  args[1] = images[1]
+  call invoke vm,args,15,'NOTREADY'
+  return
+
+main: procedure = .int expose assembler_tool vm codec work log count nl
+  arg argv = .string[]
+  assembler_tool = ''; vm = ''; codec = ''; parent = ''; i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--assembler' then assembler_tool = rxfs..abspath(argv[i+1])
+      when argv[i] == '--vm' then vm = rxfs..abspath(argv[i+1])
+      when argv[i] == '--codec' then codec = rxfs..abspath(argv[i+1])
+      when argv[i] == '--work' then parent = rxfs..abspath(argv[i+1])
+      otherwise return 2
+    end
+  end
+  if assembler_tool == '' | vm == '' | codec == '' | parent == '' then return 2
+  if qa_common..mkdir_p(parent) <> 0 then return 1
+  work = parent || '/console-' || random(10000,99999)
+  if rxfs..mkdir(work) <> 0 then return 1
+  count = 0; nl = '0a'x; log = .binary; result = 1
+  do
+    call exercise
+    call require count = 27,'wrong command count'
+    result = 0
+  on signal error,notready,channel_error,unicode_error,conversion_error,invalid_arguments,out_of_range as problem
+    call qa_common..write_stderr problem.message()
+  end
+  if qa_common..remove_tree_verified(parent,work) <> 0 then return 1
+  if writebinary(parent || '/commands.log',log) <> binlength(log) then return 1
+  if result = 0 then call qa_common..write_stderr 'PASS: ' || count || ' assemble/real-VM checks; terminal/caught console signals, native accents, custom SAY and I/O errors'
+  return result

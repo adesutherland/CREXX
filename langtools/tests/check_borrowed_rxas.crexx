@@ -1,0 +1,627 @@
+/* Check borrowed-reader RXAS. Handwritten windows below distinguish a copied
+ * reference handle from a snapshot of its owner without fixing register names.
+ * The VM's reference-expiry and recognition tests own runtime behaviour.
+ */
+options levelb
+import rxfnsb
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* Keep only executable instructions and branch labels. White space between
+ * operands in the normalized rows lets checks compare complete register names. */
+parse_rows: procedure
+  arg expose lines = .string[], expose rows = .string[]
+  call arraydrop rows
+  i = .int; line = ''; op = ''
+  do i = 1 to lines[0]
+    line = space(translate(lines[i], ' ', '09'x))
+    if line == '' then iterate
+    op = word(line, 1)
+    if right(op, 1) == ':' & words(line) = 1 then call arrayappend rows, line
+    else if words(line) > 1 & verify(op, 'abcdefghijklmnopqrstuvwxyz0123456789') = 0 then do
+      call arrayappend rows, space(changestr(',', line, ' '))
+    end
+  end
+  return
+
+field: procedure = .string expose directory
+  arg owner = .string, key = .string
+  path = directory || '/' || left(owner, pos('.', owner)-1) || '.rxas'
+  input = qa_common..read_text_file(path)
+  prefix = '.meta "' || owner || '.' || key || '"="b"'
+  start = pos(prefix, input)
+  if start > 0 then do
+    line = substr(input, start, pos('0a'x, input, start) - start)
+    if pos(' .attr ', line) > 0 then return word(line, words(line))
+  end
+  assembler signal "ERROR",prefix
+  return ''
+
+body: procedure expose directory module source rows metadata
+  arg name = .string
+  key = left(name, pos('.', name)-1)
+  if module \== key then do
+    module = key
+    call qa_common..split_lines qa_common..read_text_file(directory || '/' || key || '.rxas'), source
+  end
+  prefix = ' .expose=' || name
+  first = 0; i = .int; line = ''
+  do i = 1 to source[0]
+    if right(strip(source[i], 'T'), length(prefix)) == prefix & pos('.locals=', source[i]) > 0 then do
+      first = i
+      leave
+    end
+  end
+  call require first > 0, 'Missing built routine ' || name
+  lines = .string[]
+  metadata = ''
+  do i = first + 1 to source[0]
+    line = source[i]
+    if left(line, 1) \== ' ' & pos(' .expose=', line) > 0 & pos('(', line) > 0 then leave
+    if pos('.meta ', line) > 0 | pos('LL_BORROW_OWNER:', line) > 0 then metadata = metadata || line || '0a'x
+    call arrayappend lines, line
+  end
+  metadata = changestr('\xC2\xA7', metadata, '§')
+  call parse_rows lines, rows
+  return
+
+calls: procedure = .string
+  arg expose rows = .string[]
+  targets = ''; op = ''; candidate = ''; i = .int; j = .int
+  do i = 1 to rows[0]
+    op = word(rows[i], 1)
+    if left(op, 8) == 'setflags' then op = substr(op, 9)
+    if left(op, 4) == 'swap' then op = substr(op, 5)
+    if wordpos(op, 'call call1 call2 call3 call4') = 0 then iterate
+    do j = 2 to words(rows[i])
+      candidate = strip(word(rows[i], j), 'L', '§')
+      if right(candidate, 2) == '()' then targets = targets || ' ' || left(candidate, length(candidate)-2)
+    end
+  end
+  return strip(targets)
+
+has_op: procedure = .int
+  arg expose rows = .string[], operation = .string
+  i = .int
+  do i = 1 to rows[0]
+    if word(rows[i], 1) == operation then return 1
+  end
+  return 0
+
+reads: procedure = .int
+  arg row = .string, owner = .string, index = .string
+  return word(row, 1) == 'attrlink' & words(row) = 4 & word(row, 3) == owner & word(row, 4) == index
+
+addresses: procedure = .string
+  arg expose rows = .string[], index = .string
+  result = ''; i = .int
+  do i = 1 to rows[0]
+    if reads(rows[i], 'a1', index) = 1 then result = result || ' ' || word(rows[i], 2)
+  end
+  return strip(result)
+
+set_member: procedure
+  arg expose members = .string, name = .string, keep = .int
+  place = wordpos(name, members)
+  if place > 0 & keep = 0 then members = delword(members, place, 1)
+  if place = 0 & keep = 1 then members = members || ' ' || name
+  return
+
+binds_owner: procedure = .int
+  arg expose rows = .string[], owner = .string, index = .string
+  handles = 'a1'; instance = ''; dest = ''; src = ''; op = ''; i = .int
+  do i = 1 to rows[0]
+    op = word(rows[i], 1); dest = word(rows[i], 2); src = word(rows[i], 3)
+    if dest == '' then iterate
+    if op == 'objtype' & words(rows[i]) = 3 & src == '"' || owner || '"' then instance = dest
+    if reads(rows[i], instance, index) = 1 then do
+      do i = i + 1 to rows[0]
+        if right(rows[i], 1) == ':' then iterate
+        return words(rows[i]) = 3 & word(rows[i], 1) == 'copy' & word(rows[i], 2) == dest & wordpos(word(rows[i], 3), handles) > 0
+      end
+      return 0
+    end
+    call set_member handles, dest, op == 'copy' & words(rows[i]) = 3 & wordpos(src, handles) > 0
+  end
+  return 0
+
+copies_owner: procedure = .int
+  arg expose rows = .string[], index = ''
+  owners = ''; refs = ''
+  if index == '' then owners = 'a1'
+  i = .int; op = ''; dest = ''; src = ''; owner = 0; ref = 0
+  do i = 1 to rows[0]
+    op = word(rows[i], 1); dest = word(rows[i], 2); src = word(rows[i], 3)
+    if dest == '' then iterate
+    owner = wordpos(src, owners) > 0; ref = wordpos(src, refs) > 0
+    select
+      when op == 'copy' & words(rows[i]) = 3 then do
+        if owner = 1 then return 1
+        if index \== '' then call set_member owners, dest, 0
+        call set_member refs, dest, ref
+      end
+      when op == 'unlink' | op == 'unlinkbr' then do
+        call set_member owners, dest, 0
+        call set_member refs, dest, 0
+      end
+      when index \== '' & op == 'attrlink' & words(rows[i]) = 4 then do
+        call set_member owners, dest, reads(rows[i], 'a1', index)
+        call set_member refs, dest, 0
+      end
+      when op == 'refmake' & words(rows[i]) = 3 then do
+        if index \== '' then call set_member owners, dest, 0
+        call set_member refs, dest, owner
+      end
+      when op == 'reflink' & words(rows[i]) = 3 then do
+        call set_member owners, dest, ref
+        if index \== '' then call set_member refs, dest, 0
+      end
+      otherwise nop
+    end
+  end
+  return 0
+
+safe: procedure = .int
+  arg expose rows = .string[]
+  if copies_owner(rows) = 1 then return 0
+  banned = 'arity fieldid fieldname fieldtype manifest'; names = calls(rows); i = .int
+  do i = 1 to words(banned)
+    if wordpos('llir.schema_data.' || word(banned, i), names) > 0 then return 0
+  end
+  return 1
+
+bucket: procedure = .int
+  arg expose rows = .string[], index = .string
+  heads = addresses(rows, index)
+  if copies_owner(rows) = 1 | wordpos('llir.table.size', calls(rows)) > 0 then return 0
+  read = 0; written = 0; i = .int
+  do i = 1 to rows[0]
+    if words(rows[i]) <> 4 then iterate
+    if word(rows[i], 1) == 'bgetu32' & wordpos(word(rows[i], 3), heads) > 0 then read = 1
+    if word(rows[i], 1) == 'bsetu32' & wordpos(word(rows[i], 2), heads) > 0 then written = 1
+  end
+  return read & written
+
+/* A region is the straight-line fall-through up to the guard's branch
+ * target. Only recognized snapshots and boolean conversions may intervene. */
+regions: procedure = .int
+  arg expose rows = .string[], index = .string, duty = .string
+  cold = duty == 'cold' | duty == 'cold-control'
+  i = .int; j = .int; k = .int; flag = ''; predicate = ''; zero = ''; compared = 0
+  op = ''; dest = ''; line = ''; matches = 0; window = .string[]
+  do i = 1 to rows[0]
+    flag = word(rows[i], 2)
+    if left(flag, 1) \== 'r' | length(flag) < 2 then iterate
+    if verify(substr(flag, 2), '0123456789') <> 0 then iterate
+    if reads(rows[i], 'a1', index) = 0 & rows[i] \== 'attrgeti ' || flag || ' ' || index || ' a1' then iterate
+    predicate = flag; zero = '0'; compared = 0
+    do j = i + 1 to rows[0]
+      line = rows[j]; op = word(line, 1); dest = word(line, 2)
+      if right(line, 1) == ':' then iterate
+      if cold = 1 & compared = 0 then do
+        if line == 'load ' || dest || ' 0' & zero == '0' & dest \== flag then do
+          zero = dest
+          iterate
+        end
+        if line == 'ieq ' || dest || ' ' || flag || ' ' || zero then do
+          predicate = dest; compared = 1
+          iterate
+        end
+        if line \== 'bne ' || dest || ' ' || flag || ' ' || zero then leave
+      end
+      else do
+        if line == 'itob ' || predicate then iterate
+        if line == 'icopy ' || dest || ' ' || predicate then do
+          predicate = dest
+          iterate
+        end
+        if compared = 1 & predicate \== flag & line == 'unlink ' || flag then iterate
+        if line \== 'brf ' || dest || ' ' || predicate then leave
+      end
+      call arraydrop window
+      do k = j+1 to rows[0]
+        if rows[k] == dest || ':' then leave
+        call arrayappend window, rows[k]
+      end
+      if k > rows[0] then leave
+      select
+        when duty == 'cold' then do
+          if wordpos('llcfg.productions.preparefacts', calls(window)) = 0 then leave
+        end
+        when duty == 'cold-control' | duty == 'control' then do
+          call require window[0] = 2, 'Wrong flag region'
+          call require window[1] == 'bgetu32 r4 r3 r5' & window[2] == 'ret r4', 'Wrong flag body'
+          call require safe(window), 'Unsafe flag region'
+        end
+        otherwise do
+          call require safe(window), 'Sealed region snapshots its owner or scans the schema'
+          if duty \== 'render' then call require calls(window) == '' & has_op(window, duty) = 1, 'Invalid sealed ' || duty
+        end
+      end
+      matches = matches + 1
+      leave
+    end
+  end
+  return matches
+
+/* Match direct and counted production queries, including the receiver
+ * and the exact unlink window following the call. */
+query: procedure = .int
+  arg expose lines = .string[], start = .int, cfg = .string, method_name = .string
+  args = .string[]; i = .int
+  do i = 1 to 8
+    args[i] = ''
+    if start + i - 1 <= lines[0] then args[i] = lines[start+i-1]
+  end
+  target = 'llcfg.productions.' || method_name || '()'
+  fixed = 1
+  if args[1] == 'setflags ' || cfg || ' 256' then fixed = 2
+  direct = args[fixed]
+  if word(direct, 1) == 'call2' then do
+    return words(direct) = 5 & strip(word(direct, 3), 'L', '§') == target & ,
+           word(direct, 4) == cfg & args[fixed+1] == 'unlink ' || cfg
+  end
+  copy = word(args[1], 1) == 'icopy'
+  load = args[copy+1]; base = word(load, 2)
+  if load \== 'load ' || base || ' 2' | left(base, 1) \== 'r' | length(base) < 2 then return 0
+  if verify(substr(base, 2), '0123456789') <> 0 then return 0
+  n = substr(base, 2) as .int
+  receiver = 'r' || (n + 1); operand = 'r' || (n + 2)
+  if args[copy+2] \== 'link ' || receiver || ' ' || cfg then return 0
+  if copy = 1 then do
+    if words(args[1]) <> 3 | word(args[1], 2) \== operand then return 0
+  end
+  else if args[3] \== 'setflags ' || receiver || ' 256' then return 0
+  linked = copy = 0 & word(args[4], 1) == 'link'
+  if linked = 1 & (words(args[4]) <> 3 | word(args[4], 2) \== operand) then return 0
+  site = 4 + linked
+  line = args[site]
+  if word(line, 1) \== 'call' | words(line) <> 4 | strip(word(line, 3), 'L', '§') \== target | word(line, 4) \== base then return 0
+  if args[site+1] \== 'unlink ' || receiver then return 0
+  if linked = 1 & args[site+2] \== 'unlink ' || operand then return 0
+  return args[site+2+linked] == 'unlink ' || cfg
+
+released: procedure = .int
+  arg row = .string, reg = .string
+  return (word(row, 1) == 'unlink' | word(row, 1) == 'unlinkn') & wordpos(reg, row) > 0
+
+inline_query: procedure = .int expose rows metadata
+  arg name = .string, method_name = .string
+  lines = .string[]
+  call qa_common..split_lines metadata, lines
+  tables = ''; i = .int; j = .int; k = .int; receiver = ''; array_reg = ''
+  do i = 1 to lines[0]
+    if pos('.meta "' || name || '.tables"="b"', lines[i]) > 0 then tables = word(lines[i], words(lines[i]))
+  end
+  if tables == '' then return 0
+  cfg = field('lllr.tables', '_cfg')
+  array = field('llcfg.productions', '_' || method_name)
+  do i = 1 to rows[0]
+    if reads(rows[i], tables, cfg) = 0 then iterate
+    receiver = word(rows[i], 2)
+    if query(rows, i+1, receiver, method_name) = 1 then return 1
+    do j = i+1 to rows[0]
+      if released(rows[j], receiver) = 1 then leave
+      if reads(rows[j], receiver, array) = 0 then iterate
+      array_reg = word(rows[j], 2)
+      do k = j+1 to rows[0]
+        if released(rows[k], array_reg) = 1 then leave
+        if word(rows[k], 1) == 'minlinkattr1' & words(rows[k]) = 5 & word(rows[k], 3) == array_reg then return 1
+      end
+    end
+  end
+  return 0
+
+schema_checks: procedure expose rows
+  schema = 'llir.schema_data'
+  call body schema || '.field'
+  call require bucket(rows, field(schema, '_fieldindex')), 'Invalid anchored field bucket'
+  names = 'addfamily addtype addop effect service fieldname fieldtype'
+  i = .int; name = ''
+  do i = 1 to words(names)
+    name = schema || '.' || word(names, i)
+    call body name
+    call require copies_owner(rows) = 0, name || ' snapshots its receiver'
+  end
+  store = field('llir.module', '_store')
+  do i = 1 to 4
+    name = 'llir.module.' || word('error identity operations operation', i)
+    call body name
+    call require addresses(rows, store) \== '' & copies_owner(rows) = 0 & copies_owner(rows, store) = 0, name || ' snapshots its store'
+  end
+  index = field(schema, '_indexready')
+  do i = 1 to 2
+    name = schema || '.' || word('arity fieldid', i)
+    call body name
+    call require regions(rows, index, 'bgetu32') = 1, name || ' does not use its sealed index'
+  end
+  call body schema || '.manifest'
+  call require regions(rows, field(schema, '_manifestready'), 'ret') = 1, 'Missing sealed manifest cache return'
+  call require regions(rows, index, 'render') >= 2, 'Missing indexed manifest reads'
+  return
+
+fact_checks: procedure expose rows
+  call body 'llcfg.productions.build'
+  targets = calls(rows)
+  call require wordpos('llcheck.analysis.structure', targets) > 0 & wordpos('llcheck.analysis.run', targets) = 0, 'Expected structural admission only'
+  call body 'llcheck.analysis.run'
+  call require wordpos('llcheck.analysis.structure', calls(rows)) > 0, 'Missing shared structural check'
+  call body 'llcfg.productions.preparefacts'
+  call require wordpos('llcheck.analysis.run', calls(rows)) > 0, 'Missing complete analysis'
+  ready = field('llcfg.productions', '_factsready')
+  i = .int; name = ''
+  do i = 1 to 2
+    name = 'llcfg.productions.' || word('nullable first', i)
+    call body name
+    call require regions(rows, ready, 'cold') > 0 & wordpos('llcheck.analysis.run', calls(rows)) = 0, name || ' bypasses cached facts'
+  end
+  return
+
+factory_checks: procedure expose rows
+  owners = 'lllanguage.definition llcore.grammar llcfg.productions lllr.tables llmunch.automaton llcomments.rules llstage.rules llproject.schema llast.schema'
+  banned = 'llcheck.analysis. llprepared.reader. llprepared.writer. llprepared.budget. lllr.imagecheck.'
+  i = .int; j = .int; k = .int; name = ''; targets = ''; target = ''; prefix = ''; suffix = ''
+  do i = 0 to words(owners)
+    name = 'lllanguage.compiled'
+    if i > 0 then name = word(owners, i) || '.§factory.compiled'
+    call body name
+    targets = calls(rows)
+    do j = 1 to words(targets)
+      target = word(targets, j)
+      do k = 1 to words(banned)
+        prefix = word(banned, k)
+        call require left(target, length(prefix)) \== prefix, name || ' validates compiled data through ' || target
+      end
+      suffix = substr(target, lastpos('.', target) + 1)
+      call require wordpos(suffix, 'image frozenimage prepared loaded build preparefacts') = 0, name || ' hydrates ' || target
+    end
+    call require has_op(rows, 'minlinkattr1') = 0, name || ' constructs row arrays'
+  end
+  return
+
+borrowed_factory: procedure expose rows metadata
+  arg owner = .string
+  name = owner || '.§factory.borrowed'
+  call body name
+  lines = .string[]
+  call qa_common..split_lines metadata, lines
+  i = .int; line = ''; formal = ''; binding = ''; start = 0; stop = 0
+  do i = 1 to lines[0]
+    line = strip(lines[i])
+    if pos('.meta "' || name || '"="b"', line) <> 1 then iterate
+    start = pos('() "', line)
+    stop = pos('=reference .', line)
+    if start > 0 & stop > start + 4 then formal = substr(line, start+4, stop-start-4)
+  end
+  call require formal \== '' & verify(formal, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') = 0, name || ' needs a reference first argument'
+  if pos('.meta "' || name || '.', metadata) > 0 then do
+    do i = 1 to lines[0]
+      line = strip(lines[i])
+      if pos('.meta "' || name || '.' || formal || '"="b" "reference .', line) = 1 then binding = word(line, words(line))
+    end
+    call require binding \== '', name || ' missing receiver binding'
+    if binding \== 'a1' then do
+      call require qa_common..array_contains(rows, 'copy ' || binding || ' a1') | ,
+                   qa_common..array_contains(rows, 'link ' || binding || ' a1') | ,
+                   qa_common..array_contains(rows, 'move ' || binding || ' a1'), name || ' missing receiver assignment'
+    end
+  end
+  call require binds_owner(rows, owner, field(owner, '_owner')) & pos('LL_BORROW_OWNER:', metadata) > 0, name || ' lost borrowed ownership'
+  targets = calls(rows)
+  banned = 'lllanguage.definition.automaton lllanguage.definition.tables lllr.tables.grammar llcfg.productions.source'
+  target = ''; suffix = '.§factory.loaded'
+  do i = 1 to words(targets)
+    target = word(targets, i)
+    call require wordpos(target, banned) = 0 & right(target, length(suffix)) \== suffix, name || ' constructs a snapshot through ' || target
+  end
+  call body owner || '.§factory'
+  call require has_op(rows, 'refmake') = 0, owner || ' owns a self-reference'
+  return
+
+reader_checks: procedure expose rows metadata
+  names = 'tokenname tokenid stageat messagetext messagemask explain'
+  i = .int; j = .int; name = ''; targets = ''; method_name = ''
+  do i = 1 to words(names)
+    name = 'lllanguage.definition.' || word(names, i)
+    call body name
+    call require copies_owner(rows) = 0 & has_op(rows, 'bgetu32'), name || ' expected a direct packed read'
+    targets = calls(rows)
+    do j = 1 to 3
+      call require wordpos('lllanguage.definition.' || word('token stage message', j) || 'count', targets) = 0, name || ' calls a count accessor'
+    end
+  end
+  fields = ''; found = 0; row = ''; op = ''
+  do i = 1 to 2
+    name = 'lllanguage.definition.' || word('borrowedscanner borrowedparser', i)
+    call body name
+    fields = addresses(rows, field('lllanguage.definition', word('_dfa _parser', i)))
+    found = 0
+    do j = 1 to rows[0]
+      row = rows[j]; op = word(row, 1)
+      if wordpos(word(row, 3), fields) = 0 then iterate
+      call require op \== 'copy' & op \== 'bcopy', name || ' copies its table field'
+      if op == 'refmake' & words(row) = 3 then found = 1
+    end
+    call require found = 1 & wordpos(word('llmunch.scanner lllr.parser', i) || '.§factory.borrowed', calls(rows)) > 0, name || ' missing table reference'
+  end
+  do i = 1 to 3
+    call borrowed_factory word('lllanguage.request llmunch.scanner lllr.parser', i)
+  end
+  call body 'lllr.parser.run'
+  call require wordpos('lllr.parser.runbody', calls(rows)) > 0 & copies_owner(rows) = 0, 'Parser run snapshots receiver'
+  names = 'llmunch.scanner.run llmunch.scanner.prepare lllanguage.request.lex lllanguage.request.classify_tokens ' || ,
+          'lllanguage.request.parse_tokens lllanguage.request.ast lllanguage.request.projection lllr.parser.runbody lllr.parser.accepts'
+  do i = 1 to words(names)
+    name = word(names, i)
+    call body name
+    call require has_op(rows, 'reflink') & pos('LL_BORROW_OWNER:', metadata) > 0, name || ' lost borrowed owner'
+    if left(name, 12) \== 'lllr.parser.' then iterate
+    targets = calls(rows)
+    call require wordpos('lllr.tables.grammar', targets) = 0 & wordpos('llcfg.productions.source', targets) = 0, name || ' copies grammar'
+    do j = 1 to 2
+      method_name = word('length lhs', j)
+      if wordpos('lllr.tables.production' || method_name, targets) = 0 then call require inline_query(name, method_name), name || ' missing ' || method_name || ' query'
+    end
+  end
+  names = 'lllr.tables.productionlength lllr.tables.productionlhs lllr.tables.symbolkind lllr.tables.symbollabel ' || ,
+          'lllr.tables.terminalname llcfg.productions.symbolkind llcfg.productions.terminalname'
+  do i = 1 to words(names)
+    name = word(names, i)
+    call body name
+    targets = calls(rows)
+    do j = 1 to words(targets)
+      call require right(word(targets, j), 8) \== '.grammar' & right(word(targets, j), 7) \== '.source', name || ' snapshots grammar'
+    end
+  end
+  return
+
+main: procedure = .int expose directory module source rows metadata
+  arg argv = .string[]
+  if argv[0] <> 1 then return 2
+  directory = argv[1]
+  module = ''; source = .string[]; rows = .string[]; metadata = ''
+  do
+    call owner_controls
+    call region_controls
+    call query_controls
+    call schema_checks
+    call fact_checks
+    call factory_checks
+    call reader_checks
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr 'BORROWED_RXAS|FAIL|' || problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  say 'BORROWED_RXAS|PASS'
+  return 0
+/* Independent RXAS witnesses. Vertical bars separate source lines. */
+sample: procedure
+  arg duty = .string, expected = .int, text = .string, index = '7', owner = 'wrapper'
+  if duty == 'control' | duty == 'cold-control' then do
+    text = text || '|bgetu32 r4,r3,r5|ret r4|mutable:|copy r8,a1|call2 r9,§llir.schema_data.fieldid(),r8,r6'
+  end
+  lines = .string[]; rows = .string[]
+  call qa_common..split_lines changestr('|', text, '0a'x), lines
+  call parse_rows lines, rows
+  observed = 0
+  select
+    when duty == 'bind' then observed = binds_owner(rows, owner, index)
+    when duty == 'copy' then observed = copies_owner(rows)
+    when duty == 'store' then observed = copies_owner(rows, index)
+    when duty == 'control' | duty == 'cold-control' then observed = regions(rows, index, duty)
+    when duty == 'safe' then observed = safe(rows)
+    when duty == 'bucket' then observed = bucket(rows, index)
+    when duty == 'query' then observed = query(rows, 1, 'r2', 'length')
+    otherwise assembler signal "ERROR","Unknown witness"
+  end
+  call require observed = expected, duty || ' witness gave ' || observed || ', expected ' || expected || ' for ' || text
+  return
+
+owner_controls: procedure
+  setup = 'objtype r0,"wrapper"|'
+  store = 'attrlink r2,r0,7|'
+  call sample 'bind', 1, setup || store || 'copy r2,a1'
+  copied = setup || 'copy r1,a1|copy r3,r1|' || store || 'copy r2,r3'
+  call sample 'bind', 1, copied
+  call sample 'bind', 0, changestr('copy r3,r1', copied, 'copy r3,a2')
+  call sample 'bind', 0, changestr('copy r3,r1', copied, 'reflink r3,r1')
+  call sample 'bind', 0, changestr('copy r3,r1', copied, 'null r3')
+  call sample 'bind', 0, copied, '7', 'other'
+  call sample 'bind', 0, copied, '8'
+  anchor = 'attrlink r2,a1,7'
+  scalar = anchor || '|load r3,8|bgetu32 r4,r2,r3|unlink r2'
+  call sample 'copy', 0, scalar
+  call sample 'copy', 1, 'copy r5,a1|' || scalar
+  alias = 'refmake r8,a1|reflink r9,r8'
+  call sample 'copy', 0, alias || '|copy r10,r8'
+  call sample 'copy', 1, alias || '|copy r10,r9'
+  material = 'refmake r8,a1|copy r5,r8|reflink r9,r5'
+  call sample 'copy', 0, material
+  call sample 'copy', 1, material || '|copy r10,r9'
+  call sample 'copy', 0, 'refmake r8,a2|reflink r9,r8|copy r10,r9'
+  call sample 'copy', 0, alias || '|unlink r9|copy r10,r9'
+  borrowed = anchor || '|refmake r3,r2|unlink r2|reflink r4,r3'
+  handle = anchor || '|refmake r3,r2|copy r6,r3|reflink r4,r6'
+  call sample 'store', 0, borrowed
+  call sample 'store', 1, borrowed || '|copy r8,r4'
+  call sample 'store', 0, handle
+  call sample 'store', 1, handle || '|copy r8,r4'
+  call sample 'store', 1, anchor || '|copy r8,r2'
+  call sample 'store', 0, anchor || '|copy r8,r2', '8'
+  call sample 'store', 0, borrowed || '|unlink r4|copy r8,r4'
+  call sample 'store', 0, 'attrlink r2,a2,7|copy r8,r2'
+  return
+
+region_controls: procedure
+  flag = 'attrgeti r2,7,a1'
+  branch = '|brf mutable,r2'
+  call sample 'control', 1, 'attrlink r2,a1,7' || branch
+  call sample 'control', 1, flag || branch
+  call sample 'control', 1, flag || '|itob r2' || branch
+  call sample 'control', 1, flag || '|icopy r3,r2|itob r3|icopy r4,r3|brf mutable,r4'
+  cold = flag || '|load r3,0|ieq r4,r2,r3|icopy r5,r4|brf mutable,r5'
+  call sample 'cold-control', 1, cold
+  call sample 'cold-control', 1, flag || '|bne mutable,r2,0'
+  call sample 'cold-control', 1, flag || '|ieq r3,r2,0|brf mutable,r3'
+  call sample 'cold-control', 1, 'attrlink r2,a1,7|ieq r3,r2,0|unlink r2|brf mutable,r3'
+  call sample 'cold-control', 0, changestr('load r3,0', cold, 'load r3,1')
+  call sample 'cold-control', 0, changestr('load r3,0', cold, 'load r2,0')
+  call sample 'cold-control', 0, changestr('ieq r4,r2,r3', cold, 'ieq r4,r2,r5')
+  call sample 'cold-control', 0, changestr('icopy r5,r4', cold, 'icopy r5,r2')
+  call sample 'cold-control', 0, changestr('brf mutable,r5', cold, 'brf mutable,r2')
+  call sample 'cold-control', 0, flag || '|beq mutable,r2,0'
+  call sample 'control', 0, flag || '|itob r3' || branch
+  call sample 'control', 0, flag || '|load r2,1' || branch
+  call sample 'control', 0, flag || '|copy r4,a1' || branch
+  call sample 'control', 0, 'attrgeti r2,7,a2' || branch
+  call sample 'control', 0, 'attrgeti r2,8,a1' || branch
+  call sample 'control', 0, 'attrgeti r3,7,a1' || branch
+  call sample 'safe', 0, 'bgetu32 r4,r3,r5|copy r6,a1|ret r4'
+  call sample 'safe', 0, 'bgetu32 r4,r3,r5|call2 r9,§llir.schema_data.fieldid(),a1,r6|ret r4'
+  partial = 'attrlink r2,a1,7|bgetu32 r3,r2,r4|call3 r5,§llir.table.get(),r6,r3,r8'
+  mutable = partial || '|bsetu32 r2,r4,r9'
+  call sample 'bucket', 1, mutable
+  call sample 'bucket', 0, mutable, '8'
+  call sample 'bucket', 0, partial
+  call sample 'bucket', 0, 'copy r6,a1|' || mutable
+  call sample 'bucket', 0, 'call1 r5,§llir.table.size(),r6|' || mutable
+  return
+
+query_controls: procedure
+  fixed = 'setflags r2,256|call2 r0,§llcfg.productions.length(),r2,r8|unlink r2'
+  call sample 'query', 1, fixed
+  call sample 'query', 0, changestr('unlink r2', fixed, 'unlink r7')
+  site = 'call r0,§llcfg.productions.length(),r4'
+  direct = 'icopy r6,r8|load r4,2|link r5,r2|' || site || '|unlink r5|unlink r2'
+  call sample 'query', 1, direct
+  call sample 'query', 0, changestr('icopy r6,r8', direct, 'icopy r5,r8')
+  call sample 'query', 0, changestr('link r5,r2', direct, 'copy r5,r2')
+  call sample 'query', 0, changestr('length()', direct, 'lhs()')
+  call sample 'query', 0, changestr('unlink r2', direct, 'unlink r7')
+  head = 'load r4,2|link r5,r2|setflags r5,256|'
+  counted = head || site || '|unlink r5|unlink r2'
+  linked = head || 'link r6,r7|' || site || '|unlink r5|unlink r6|unlink r2'
+  call sample 'query', 1, counted || '|icopy r9,r0'
+  call sample 'query', 0, head || site || '|unlink r5'
+  call sample 'query', 0, changestr('r6', linked, 'r9')
+  call sample 'query', 0, changestr('unlink r6', linked, 'unlink r9')
+  i = .int; window = ''
+  do i = 1 to 2
+    window = counted
+    if i = 2 then window = linked
+    call sample 'query', 1, window
+    call sample 'query', 0, changestr('load r4,2', window, 'load r4,1')
+    call sample 'query', 0, changestr('link r5,r2', window, 'copy r5,r2')
+    call sample 'query', 0, changestr('link r5,r2', window, 'link r5,r3')
+    call sample 'query', 0, changestr('setflags r5,256', window, 'setflags r5,0')
+    call sample 'query', 0, changestr('llcfg.productions.', window, 'foreign.')
+    call sample 'query', 0, changestr('length(),r4', window, 'length(),r7')
+    call sample 'query', 0, changestr('unlink r5', window, 'unlink r3')
+    call sample 'query', 0, changestr('unlink r2', window, 'unlink r9')
+    call sample 'query', 0, changestr('unlink r2', window, 'unlink r3')
+  end
+  return
