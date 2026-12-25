@@ -1,0 +1,71 @@
+name: Test bootstrap (other platforms)
+
+# These builds only check portability. Mac ARM owns the published bootstrap.
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/bootstrap-platforms.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    # Wait only for this platform's VM if it is being published.
+    concurrency:
+      group: core-vm-${{ matrix.platform }}
+      queue: max
+    defaults:
+      run:
+        shell: bash
+    env:
+      VM: ghcr.io/${{ github.repository_owner }}/crexx-core-vm-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@v2
+      - name: Read manual versions and sign in to GitHub Packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat .github/versions/core-vm.env .github/versions/bootstrap.env >> "$GITHUB_ENV"
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Get the platform VMs
+        run: |
+          oras pull "$VM:$CORE_VM_VERSION"
+          cmake -E tar xzf core-vm.tar.gz
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - name: Build the boot tools and Level B library from source
+        run: |
+          echo "Testing bootstrap $BOOTSTRAP_VERSION"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF ${{ matrix.cmake }}
+          cmake --build build --target bootstrap-tools
+          cmake --install build --component bootstrap-tools --prefix bootstrap
+      - name: Compile, assemble and run a Level B library test
+        run: |
+          ./bootstrap/bin/rxc-boot -x --no-exe-import -i bootstrap/bin -o check lib/rxfnsb/tests_functional/ts_reverse.crexx
+          ./bootstrap/bin/rxas-boot -o check check
+          ./bin/rxvm --no-autoload check.rxbin bootstrap/bin/library.rxbin

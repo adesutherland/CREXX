@@ -23,7 +23,9 @@ jobs:
   core-vm:
     name: ${{ inputs.platform || 'macos-arm64' }}
     runs-on: ${{ inputs.runner || 'macos-15' }}
-    concurrency: core-vm-${{ inputs.platform || 'macos-arm64' }}
+    concurrency:
+      group: core-vm-${{ inputs.platform || 'macos-arm64' }}
+      queue: max
     defaults:
       run:
         shell: bash

@@ -1,11 +1,41 @@
 # Bootstrap and generation QA
 
-An ordinary CMake build starts from source and needs no hosted artifact.
-Keep `CREXX_PORTABLE_BUNDLE` unset for that check. The
-[hosted pipeline](QA.md#reusing-build-inputs) produces one set of
-portable images and builds the native launchers on each receiving host.
-The local presets below accept a matching local build or installed
-bootstrap prefix.
+## Native VM and bootstrap packages
+
+The Mac ARM builds run independently of the other platforms. Each package
+has a manual version in the form `0.YY.MM.DD.counter`. Start at 1 for the
+day and increment the counter for another build that day. Keep the version
+unchanged to reuse the published package. Source edits alone never select
+a new package.
+
+| Version | Mac ARM | Linux x64, Intel Mac, Windows MinGW and MSVC |
+| --- | --- | --- |
+| [CORE_VM_VERSION](../.github/versions/core-vm.env) | [Build or load native VMs](../.github/workflows/core-vm.yml) | [Build or load a package per platform](../.github/workflows/core-vm-platforms.yml) |
+| [BOOTSTRAP_VERSION](../.github/versions/bootstrap.env) | [Build or load the bootstrap](../.github/workflows/bootstrap.yml) | [Test local bootstraps without publishing](../.github/workflows/bootstrap-platforms.yml) |
+
+If both versions change, publish the required VM package first. Each
+workflow also accepts `workflow_call`. The other-platform bootstrap tests
+run on request or when their workflow changes.
+
+For a local build from source, use a fresh directory with no installed
+cREXX tools or downloaded packages required.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF
+cmake --build build --target core-vm
+cmake --install build --component core-vm --prefix package
+cmake --build build --target bootstrap-tools
+cmake --install build --component bootstrap-tools --prefix bootstrap
+```
+
+The VM archive contains the native executables and their diagnostic
+messages under `bin/`. The bootstrap archive contains `rxc-boot`,
+`rxas-boot` and the unlinked Level B `library.rxbin` under `bootstrap/bin/`.
+The bootstrap check compiles and assembles the Level B REVERSE test and
+runs it with the platform VM and this library.
+
+The older generation and laptop instructions below still refer to retired
+workflows and need review before use.
 
 ## What a generation check proves
 
