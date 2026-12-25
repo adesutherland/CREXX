@@ -28,6 +28,9 @@ add_custom_command(
         COMMENT "Bundling standalone pprint compiler-exit example")
 
 set(_pprint_program "${CMAKE_CURRENT_BINARY_DIR}/pprint_example_program.rxbin")
+# RXCP_EXIT_MODULE requires the legacy compiler for this one consumer.
+# The exit module and array formatting library still build with Level B.
+unset(CREXX_DISTRIBUTION_B)
 crexx_add_tool_command(
         OUTPUT "${_pprint_program}"
         COMMAND ${CMAKE_COMMAND} -E env RXCP_EXIT_MODULE=pprint_example

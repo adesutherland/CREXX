@@ -103,6 +103,12 @@ foreach(module IN ITEMS ui_catalog ui_contract)
     add_dependencies(${module} ${module_dependencies})
     crexx_install_bytecode(${module} "${CMAKE_BINARY_DIR}/bin/${module}.rxbin")
 endforeach()
+# The SDK installs the generated bindings even when ui_catalog.rxbin was
+# supplied by the Mac ARM package.
+if(CREXX_DISTRIBUTION_ROOT AND CREXX_USE_PORTABLE_TOOLS)
+    add_custom_target(ui_contract_files DEPENDS "${CREXX_UI_CATALOG_SOURCE}")
+    add_dependencies(ui_catalog ui_contract_files)
+endif()
 
 # Version 1 operation/scene contract is an additive Level G module. Existing
 # form consumers keep their v0 imports and ABI.

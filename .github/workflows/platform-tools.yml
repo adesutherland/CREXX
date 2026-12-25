@@ -1,0 +1,84 @@
+name: Platform launchers and SDK (all platforms)
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - .github/versions/platform-tools.env
+      - .github/workflows/platform-tools.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  platform-tools:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+          - platform: windows-mingw
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+          - platform: windows-msvc
+            os: windows-2025
+            cmake: -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    concurrency: platform-tools-${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-platform-tools-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/packages
+      - name: Look up the requested version
+        id: lookup
+        run: |
+          oras manifest fetch "$PACKAGE:$PLATFORM_TOOLS_VERSION" --format go-template --template 'found=true' >> "$GITHUB_OUTPUT" 2>lookup.log ||
+            grep -F ': not found' lookup.log
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: matrix.platform == 'windows-msvc' && steps.lookup.outputs.found != 'true'
+        with:
+          arch: x64
+          toolset: '14.44'
+      - uses: ./.github/actions/tool-inputs
+        if: steps.lookup.outputs.found != 'true'
+      - name: Load the portable tools
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          oras pull "$REGISTRY/crexx-portable-tools:$PORTABLE_TOOLS_VERSION"
+          cmake -E tar xzf portable-tools.tar.gz
+      - name: Build the native launchers and install the SDK with the selected native packages
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCREXX_ENABLE_JIT=OFF -DENABLE_PARSER_MODE=OFF -DCREXX_DISTRIBUTION_ROOT=. -DCREXX_USE_PORTABLE_TOOLS=ON ${{ matrix.cmake }}
+          cmake --build build --target platform-tools
+          cmake --install build --prefix sdk
+          cmake -E copy_directory native/bin sdk/bin
+          cmake -E copy_directory bin sdk/bin
+          cmake -E copy_directory legacy/bin sdk/bin
+      - name: Reuse the published package
+        if: steps.lookup.outputs.found == 'true'
+        run: |
+          oras pull "$PACKAGE:$PLATFORM_TOOLS_VERSION"
+          cmake -E tar xzf platform-tools.tar.gz
+      - name: Check the installed commands, libraries, SDK and plugins
+        run: |
+          cmake -S cmake/tests/platform-tools -B checks -G Ninja -DROOT="$PWD/sdk"
+          ctest --test-dir checks --output-on-failure --no-tests=error
+      - name: Publish the tested package
+        if: steps.lookup.outputs.found != 'true'
+        run: |
+          cmake -E tar czf platform-tools.tar.gz sdk
+          oras push "$PACKAGE:$PLATFORM_TOOLS_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" platform-tools.tar.gz:application/gzip

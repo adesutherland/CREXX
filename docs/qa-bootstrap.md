@@ -19,6 +19,8 @@ a new package.
 | [LEVEL_G_VERSION](../.github/versions/level-g.env) | [Build or load the incomplete G compiler and G library](../.github/workflows/level-g.yml) | [Test local G builds on manual dispatch only](../.github/workflows/level-g-platforms.yml) |
 | [NATIVE_COMPONENTS_VERSION](../.github/versions/native-components.env) | [Build or load native runtime libraries, tools and plugins](../.github/workflows/native-components.yml) | Same matrix, one native package per platform |
 | [PORTABLE_TOOLS_VERSION](../.github/versions/portable-tools.env) | [Build or load the remaining portable libraries and tools](../.github/workflows/portable-tools.yml) | Use the Mac ARM images |
+| [PLATFORM_TOOLS_VERSION](../.github/versions/platform-tools.env) | [Install the launchers and SDK](../.github/workflows/platform-tools.yml) | Same matrix, one SDK per platform |
+| [EXAMPLES_VERSION](../.github/versions/examples.env) | [Build the examples and demos](../.github/workflows/examples.yml) | Use the Mac ARM examples |
 
 When changing several versions, publish the VM and core native packages
 first, then the bootstrap, then RXBIN. The legacy compiler can build
@@ -47,6 +49,20 @@ It builds native launchers, runtime libraries and platform-specific plugin
 adapters. A missing image fails configuration. Examples have a separate
 selection, `CREXX_BUILD_EXAMPLES=ON`. Change the downstream manual versions
 as well when new inputs should replace an existing package.
+
+After the portable images are available the two downstream jobs can run
+in parallel. The platform matrix builds the `platform-tools` target.
+The normal install graph still builds native dependencies for linking.
+The workflow copies the selected native components, VM, core tools and
+legacy compiler into the final `sdk/bin` before checking the installation.
+The checks load each expected plugin, compare the exported declarations,
+inspect SDK files and use the installed compilers, assembler, linker and VMs.
+
+The Mac examples job builds `stage-optional` and installs only the
+`examples` component into `samples/`. The custom `pprint` consumer uses
+legacy `rxc` for `RXCP_EXIT_MODULE`. The exit implementation and the
+array formatting example use `rxc-b`. Both example programs run on the
+packaged VM. The LLM demos compile without calling external providers.
 
 For a local build from source, use a fresh directory with no installed
 cREXX tools or downloaded packages required.
