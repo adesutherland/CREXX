@@ -43,7 +43,9 @@ cmake --install bl --component bl-rxbin --prefix rxbin
 
 The VM archive contains the native executables and their diagnostic
 messages under `bin/`. The separate core native archive adds `rxfs.rxplugin`,
-`rxpa-contract`, `crexx-import-image` and `llrxascataloggen` there.
+`rx_hash.rxplugin`, `rxcstream.rxplugin`, `rxpa-contract`, `crexx-import-image`
+and `llrxascataloggen` there. The shared Unicode and G builders require
+`rx_hash`. Classic Rexx uses `rxcstream` for stream I/O.
 The bootstrap archive contains `rxc-boot`,
 `rxas-boot` and the unlinked Level B `library-boot.rxbin` under `bootstrap/bin/`.
 The legacy compiler is packaged separately as `legacy/bin/rxc`.

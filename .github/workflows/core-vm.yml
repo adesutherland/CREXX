@@ -75,7 +75,7 @@ jobs:
         run: |
           cmake -E tar czf core-vm.tar.gz bin
           oras push "$PACKAGE:$CORE_VM_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-vm.tar.gz:application/gzip
-      - name: Build the core plugin and native tools
+      - name: Build the core plugins and native tools
         if: steps.native.outputs.found != 'true'
         run: |
           cmake --build build --target core-native
@@ -86,11 +86,13 @@ jobs:
         run: |
           cmake -E tar czf core-native.tar.gz bin
           oras push "$NATIVE:$CORE_NATIVE_VERSION" --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" core-native.tar.gz:application/gzip
-      - name: Load the packaged filesystem plugin and export its declarations
+      - name: Load the packaged plugins and export their declarations
         run: |
           oras pull "$NATIVE:$CORE_NATIVE_VERSION"
           cmake -E tar xzf core-native.tar.gz
           ./bin/rxpa-contract --rxbin --provider rxfs ./bin/rxfs.rxplugin -o rxfs.rxbin
+          ./bin/rxpa-contract --rxbin --provider rx_hash ./bin/rx_hash.rxplugin -o rx_hash.rxbin
+          ./bin/rxpa-contract --rxbin --provider rxcstream ./bin/rxcstream.rxplugin -o rxcstream.rxbin
 
       - name: Download and start the packaged VMs
         run: |

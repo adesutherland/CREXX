@@ -55,12 +55,13 @@ install(TARGETS ${_core_vm_targets} RUNTIME DESTINATION bin COMPONENT core-vm EX
 install(PROGRAMS "${CREXX_RXVM_EXECUTABLE}" DESTINATION bin COMPONENT core-vm EXCLUDE_FROM_ALL)
 install(FILES ${CREXX_MESSAGE_CATALOGS} DESTINATION bin/messages COMPONENT core-vm EXCLUDE_FROM_ALL)
 
-# The Rexx linker uses rxfs. These native tools prepare its compiler imports
-# and the Level L opcode catalogue before the self-hosted tools are available.
+# The linker needs rxfs, the Unicode and G builders use rx_hash, and
+# Classic Rexx uses rxcstream. Keep the native dependencies in one package.
+set(_core_plugins fs _hash cstream)
 crexx_add_build_stage(core-native
         DESCRIPTION "Native inputs for the Rexx toolchain"
-        REQUIRED_TARGETS fs ${CREXX_CORE_NATIVE_TOOLS})
-install(TARGETS fs ${CREXX_CORE_NATIVE_TOOLS}
+        REQUIRED_TARGETS ${_core_plugins} ${CREXX_CORE_NATIVE_TOOLS})
+install(TARGETS ${_core_plugins} ${CREXX_CORE_NATIVE_TOOLS}
         RUNTIME DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL
         LIBRARY DESTINATION bin COMPONENT core-native EXCLUDE_FROM_ALL)
 
