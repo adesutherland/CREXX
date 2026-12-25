@@ -70,6 +70,11 @@ jobs:
           ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a check
           ./bin/rxbvm --no-autoload rxbin/tools/rxlink.rxbin bin/rxfs.rxplugin -a -s -o check-linked check.rxbin rxbin/lib/library.rxbin
           ./bin/rxvm --no-autoload check-linked.rxbin
+      - name: Exercise the shared class library
+        run: |
+          ./bin/rxbvm --no-autoload rxbin/tools/rxc-b.rxbin bin/rxfs.rxplugin -a -x --no-exe-import -i rxbin/lib -o classes lib/classlib/tests_functional/testStringArrayList.crexx
+          ./bin/rxbvm --no-autoload rxbin/tools/rxas.rxbin bin/rxfs.rxplugin -a classes
+          ./bin/rxvm --no-autoload classes.rxbin rxbin/lib/classlib.rxbin rxbin/lib/library.rxbin
       - name: Generate and assemble the Level L example
         run: |
           ./bin/rxbvm --no-autoload rxbin/tools/rxlang.rxbin -a langtools/examples/tinyexpr/tinyexpr.levell --rxas > tiny.rxas

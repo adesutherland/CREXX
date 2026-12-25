@@ -55,8 +55,10 @@ with the `bl` configure command. The `bl-rxbin` target runs the Rexx
 tools directly on the packaged VM. Mac ARM publishes one portable
 `crexx-rxbin` package. It contains the linked `rxc-b`, `rxlang`, `rxas`
 and `rxlink` images in `rxbin/tools/` and the B and L libraries in
-`rxbin/lib/`. Both fresh and reused packages compile, assemble, link and
-run the REVERSE test and generate and assemble the Level L TinyExpr example.
+`rxbin/lib/`. The linked `library.rxbin`, compiler exits `rxcexits.rxbin`
+and shared classes `classlib.rxbin` are inputs to both Level C and Level G.
+Fresh and reused packages run REVERSE and StringArrayList and generate
+and assemble the Level L TinyExpr example.
 
 The older generation and laptop instructions below still refer to retired
 workflows and need review before use.
