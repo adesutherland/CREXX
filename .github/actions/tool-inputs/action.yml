@@ -1,17 +1,23 @@
 name: Fetch cREXX tool inputs
 description: Extract this runner's native packages and the shared B/L, C and G images
+inputs:
+  platform:
+    description: Platform suffix in GitHub Packages
+    default: macos-arm64
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        CREXX_PLATFORM: ${{ inputs.platform }}
       run: |
-        oras pull "$REGISTRY/crexx-core-vm-$PLATFORM:$CORE_VM_VERSION"
+        oras pull "$REGISTRY/crexx-core-vm-$CREXX_PLATFORM:$CORE_VM_VERSION"
         cmake -E tar xzf core-vm.tar.gz
-        oras pull "$REGISTRY/crexx-core-native-$PLATFORM:$CORE_NATIVE_VERSION"
+        oras pull "$REGISTRY/crexx-core-native-$CREXX_PLATFORM:$CORE_NATIVE_VERSION"
         cmake -E tar xzf core-native.tar.gz
-        oras pull "$REGISTRY/crexx-native-components-$PLATFORM:$NATIVE_COMPONENTS_VERSION"
+        oras pull "$REGISTRY/crexx-native-components-$CREXX_PLATFORM:$NATIVE_COMPONENTS_VERSION"
         cmake -E tar xzf native-components.tar.gz
-        oras pull "$REGISTRY/crexx-legacy-rxc-$PLATFORM:$LEGACY_RXC_VERSION"
+        oras pull "$REGISTRY/crexx-legacy-rxc-$CREXX_PLATFORM:$LEGACY_RXC_VERSION"
         cmake -E tar xzf legacy-rxc.tar.gz
         oras pull "$REGISTRY/crexx-rxbin:$RXBIN_VERSION"
         cmake -E tar xzf rxbin.tar.gz

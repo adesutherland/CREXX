@@ -35,7 +35,6 @@ jobs:
       run:
         shell: bash
     env:
-      PLATFORM: ${{ matrix.platform }}
       PACKAGE: ghcr.io/${{ github.repository_owner }}/crexx-platform-tools-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
@@ -54,6 +53,8 @@ jobs:
           toolset: '14.44'
       - uses: ./.github/actions/tool-inputs
         if: steps.lookup.outputs.found != 'true'
+        with:
+          platform: ${{ matrix.platform }}
       - name: Load the portable tools
         if: steps.lookup.outputs.found != 'true'
         run: |
