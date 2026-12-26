@@ -1,0 +1,65 @@
+/* --bin BIN --output DIR. Rebuild the read-only research evaluator from
+ * current inputs. A different existing evaluator needs requalification. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+prepare: procedure
+  arg bin = .string, output = .string
+  nl = '0a'x
+  source = qa_common..read_text_file(getenv('CREXX_REPO_ROOT') || '/rexxscript/RexxScriptEvaluator.crexx')
+  marker = nl || '_modify_var_symbol: procedure'
+  call require countstr(marker, source) = 1, 'Expected exactly one diagnostic extension point'
+  extra = nl || '  research_code: method = .string' || nl || '    return error_code' || nl || ,
+    '  research_column: method = .int' || nl || '    return error_column' || nl || ,
+    '  research_statement: method = .int' || nl || '    return error_statement' || nl
+  text = changestr(marker, source, extra || marker)
+  target = output || '/RexxScriptProbeCore.crexx'
+  if rxfs..pathkind(target) <> 0 then do
+    call require rxfs..pathkind(target) = 1, target
+    call require readbinary(target) == (text as .binary), 'Owning source changed, requalification required'
+  end
+  files = 'rxfnsc.rxbin classlib.rxbin'
+  i = .int; file = ''; kind = .int
+  do i = 1 to words(files)
+    file = '/' || word(files, i)
+    call require rxfs..pathkind(bin || file) = 1, 'Missing input ' || bin || file
+    kind = rxfs..pathkind(output || file)
+    call require kind = 0 | kind = 1, 'Invalid destination ' || output || file
+  end
+  call require output \== bin & qa_common..mkdir_p(output) = 0, output
+  do i = 1 to words(files)
+    file = '/' || word(files, i)
+    if rxfs..pathkind(output || file) = 1 then do
+      if readbinary(bin || file) == readbinary(output || file) then iterate
+    end
+    call require qa_common..copy_file_overwrite(bin || file, output || file) = 0, file
+  end
+  if rxfs..pathkind(target) = 0 then call require qa_common..write_text_file(target, text) = 0, target
+  say 'Prepared unchanged evaluator plus three read-only diagnostic getters.'
+  return
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 4 then return 2
+  bin = ''; output = ''; i = .int
+  do i = 1 to 3 by 2
+    if argv[i+1] == '' then return 2
+    if argv[i] == '--bin' then bin = qa_common..physical_dir_path(argv[i+1])
+    else if argv[i] == '--output' then output = qa_common..physical_dir_path(argv[i+1])
+    else return 2
+  end
+  if bin == '' | output == '' then return 2
+  do
+    call prepare bin, output
+  on signal error,notready,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message()
+    return 1
+  end
+  return 0

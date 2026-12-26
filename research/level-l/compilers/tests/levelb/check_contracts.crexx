@@ -1,0 +1,527 @@
+/* Prepared Level B tools, independent factory dispatch and array ABI checks.
+ * match --compiler PATH --rrxas PATH --link PATH --vm PATH [--vm PATH]
+ * array adds --native-compiler PATH --rxas PATH for cross-producer checks.
+ * provider adds --build DIR --contract PATH --das PATH to the match options. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+run: procedure = .string expose work
+  arg exe = .string, args = .string[], wanted = 0, diagnostic = ''
+  out = ''; err = ''
+  code = qa_common..run_tool_capture(exe, args, out, err, work)
+  text = changestr('0d0a'x, out || err, '0a'x)
+  ok = (code = wanted)
+  if wanted = -1 then ok = (code > 0 & code < 126)
+  if (code = 0 | diagnostic == '') & err \== '' then ok = 0
+  if diagnostic \== '' & pos(diagnostic, text) = 0 then ok = 0
+  if ok = 0 then call require 0, exe || ' ' || args[1] || ' rc=' || code || ' expected ' || wanted || ' ' || diagnostic || ,
+    '0a'x || right(text, min(length(text), 2200))
+  return text
+
+save: procedure expose nl
+  arg file = .string, body = .string
+  call require qa_common..write_text_file(file, changestr('\n', body, nl)) = 0, file
+  return
+
+assemble: procedure expose assembler
+  arg source = .string, target = .string
+  args = .string[]
+  args[1] = '--work'; args[2] = '8000000'; args[3] = '-o'; args[4] = target; args[5] = source
+  call run assembler, args
+  return
+
+execute: procedure expose work linker vms
+  arg program = .string, expected = .string, dependency = '', refusal = ''
+  args = .string[]; image = work || '/linked.rxbin'
+  args[1] = '-o'; args[2] = image; args[3] = program
+  if dependency \== '' then args[4] = dependency
+  call run linker, args
+  call arraydrop args
+  args[1] = image; i = .int; out = ''
+  do i = 1 to vms[0]
+    if refusal \== '' then call run vms[i], args, -1, refusal
+    else do
+      out = run(vms[i], args)
+      call require out == expected, vms[i] || ' returned ' || out
+    end
+  end
+  return
+
+reject: procedure expose compiler work nl
+  arg input = .string, diagnostic = .string, source = ''
+  if source \== '' then call save input, 'options levelb\n' || source || '\n'
+  output = work || '/previous.rxas'
+  call save output, 'previous\n'
+  args = .string[]
+  args[1] = '-o'; args[2] = output; args[3] = input
+  call run compiler, args, 1, diagnostic
+  call require qa_common..read_text_file(output) == 'previous' || nl, 'Refusal overwrote previous assembly'
+  return
+
+factory: procedure expose compiler work tests fixtures nl
+  inputs = .string[]
+  inputs[1] = fixtures || '/interface_match_same_module.crexx'
+  inputs[2] = tests || '/match-tie.crexx'
+  inputs[3] = fixtures || '/interface_match_reject_single.crexx'
+  args = .string[]; args[1] = '-o'
+  i = .int; j = .int; k = .int; stem = ''; symbol = ''; row = ''; text = ''
+  do i = 1 to 3
+    stem = work || '/' || qa_common..stem_name(inputs[i])
+    args[2] = stem || '.rxas'; args[3] = inputs[i]
+    call run compiler, args
+    if i = 1 then do
+      text = changestr('\xC2\xA7', qa_common..read_text_file(args[2]), '§')
+      text = space(changestr('09'x, text, ' '))
+      do j = 1 to 2
+        do k = 0 to 1
+          symbol = 'interface_match_same_module.' || word('car bike', j) || '.§match'
+          if k then symbol = symbol || '.from_name'
+          row = '.meta "' || symbol || '"="b" ".int" §' || symbol || '() "name=.string"'
+          call require pos(row, text) > 0, 'Missing class-side match signature ' || symbol
+        end
+      end
+    end
+    call assemble args[2], stem || '.rxbin'
+    if i = 1 then call execute stem || '.rxbin', 'car:car alpha' || nl || 'bike:bike beta' || nl || 'truck:other' || nl || ,
+      'car:named:car gamma' || nl || 'bike:named:bike delta' || nl || 'truck:named:other' || nl
+    if i = 2 then call execute stem || '.rxbin', 'alpha' || nl || 'zebra' || nl
+    if i = 3 then call execute stem || '.rxbin', '', '', ,
+      'No matching interface factory provider for interface_match_reject_single.vehicle'
+  end
+  call reject fixtures || '/interface_match_without_factory.crexx', 'match requires a paired factory'
+  call reject fixtures || '/interface_match_bad_args.crexx', 'match arguments differ from paired factory'
+  bad = work || '/invalid.crexx'
+  call reject bad, 'missing class for match', '*: match\n  return 1'
+  call reject bad, 'match requires a concrete class', 'thing: interface\n  *: match\n  arg x = .int'
+  call reject bad, 'invalid result declaration', 'thing: class\n  *: match = .string\n    return 1'
+  call reject bad, 'match arguments differ from paired factory', ,
+    'thing: class\n  *: match\n    arg expose x = .int\n    return x\n  *: factory\n    arg x = .int\n    return'
+  return
+
+produce: procedure = .string expose compiler native assembler rxas
+  arg pure = .int, file = .string, stem = .string, imports = ''
+  args = .string[]
+  if pure = 0 then do; args[1] = '-x'; args[2] = '--no-exe-import'; end
+  if imports \== '' then do; call arrayappend args, '-i'; call arrayappend args, imports; end
+  call arrayappend args, '-o'
+  if pure then call arrayappend args, stem || '.rxas'
+  else call arrayappend args, stem
+  call arrayappend args, file
+  if pure then call run compiler, args
+  else call run native, args
+  call arraydrop args
+  if pure then do
+    args[1] = '-o'; args[2] = stem || '.rxbin'; args[3] = stem || '.rxas'
+    call run assembler, args
+  end
+  else do
+    args[1] = '-n'; args[2] = '-o'; args[3] = stem; args[4] = stem || '.rxas'
+    call run rxas, args
+  end
+  return qa_common..read_text_file(stem || '.rxas')
+
+/* Normalize whitespace adjoining the metadata assignment only. The imported
+ * argument spelling, including spaces inside quotes, is part of the ABI. */
+metadata_line: procedure = .string
+  arg source = .string
+  text = strip(changestr('09'x, source, ' '))
+  equals = pos('=', text)
+  if equals > 0 then text = strip(left(text, equals-1)) || '=' || strip(substr(text, equals+1))
+  return text
+
+signature: procedure
+  arg text = .string, name = .string, result = .string, params = .string
+  rows = .string[]
+  call qa_common..split_lines text, rows
+  i = .int; row = ''; token = ''; start = .int
+  do i = 1 to rows[0]
+    row = metadata_line(rows[i])
+    if word(row, 1) \== '.meta' | word(row, 2) \== '"' || name || '"="b"' then iterate
+    if word(row, 3) \== '"' || result || '"' then iterate
+    token = word(row, 4)
+    if length(token) <= 2 | right(token, 2) \== '()' then iterate
+    start = pos(token, row)+length(token)
+    if strip(substr(row, start)) == '"' || params || '"' then return
+  end
+  call require 0, 'Missing signature ' || name || ' ' || result || ' ' || params
+  return
+
+arrays: procedure expose work tests assembler vms nl
+  pure = .int; dir = ''; provider = ''; client = work || '/client'; text = ''; rows = .string[]; found = 0; i = .int
+  do pure = 0 to 1
+    dir = work || '/' || word('native pure', pure+1)
+    call require rxfs..mkdir(dir) = 0, dir
+    provider = dir || '/wirecase'
+    text = produce(pure, tests || '/array-wire-provider.crexx', provider)
+    call signature text, 'wirecase.update', '.int[*]', 'expose data=.int[*]'
+    call signature text, 'wirecase.concrete.items', '.int[*]', ''
+    call qa_common..split_lines text, rows
+    found = 0
+    do i = 1 to rows[0]
+      if space(metadata_line(rows[i])) == '.meta "wirecase.source"="method" "items" ".int[*]" "" .member' then found = 1
+    end
+    call require found, 'Missing canonical interface return type'
+    text = produce(1-pure, tests || '/array-wire-consumer.crexx', client, dir)
+    call signature text, 'wirecase.update', '.int[*]', 'expose data=.int[*]'
+    call require pos('rxsig1|items|.int[*]|', text) > 0, 'Dynamic descriptor lost its array type'
+    call execute client || '.rxbin', '42 42 7' || nl, provider || '.rxbin'
+  end
+  dir = work || '/supplied'
+  call require rxfs..mkdir(dir) = 0, dir
+  args = .string[]
+  args[1] = '-o'; args[2] = dir || '/foreign.rxbin'; args[3] = dir || '/foreign.rxas'
+  call save args[3], '.globals=0\nexternal() .locals=0 .expose=foreign.echo\n' || ,
+    '.meta "foreign.echo"="b" ".int[]" external() "expose data = .int[]"\nret a1\n'
+  call run assembler, args
+  client = work || '/foreign-client'
+  call save client || '.crexx', 'options levelb\nimport foreign\nmain: procedure = .int\n' || ,
+    '  data = .int[]\n  data[1] = 8\n  result = foreign..echo(data)\n  say result[1]\n  return 0\n'
+  text = produce(1, client || '.crexx', client, dir)
+  call signature text, 'foreign.echo', '.int[]', 'expose data = .int[]'
+  call execute client || '.rxbin', '8' || nl, args[2]
+  script = work || '/argv'
+  call save script || '.crexx', 'options levelb\narg words = .string[]\nsay words[0]\n' || ,
+    'if words[0] > 0 then say words[1]\nreturn 0\n'
+  text = produce(1, script || '.crexx', script)
+  call signature text, 'argv.main', '.int', 'words=.string[*]'
+  do i = 1 to vms[0]
+    call arraydrop args
+    args[1] = script || '.rxbin'
+    call require run(vms[i], args) == '0' || nl, 'Unexpected argument count'
+    args[2] = '-a'; args[3] = 'first value'; args[4] = 'two'
+    call require run(vms[i], args) == '2' || nl || 'first value' || nl, 'Lost script arguments'
+  end
+  return
+
+/* The independent declarations below are shared by the SDK, compiler,
+ * assembler, disassembler, linker requirements and runtime observations. */
+declaration: procedure = .string
+  arg name = .string
+  select name
+    when 'rxfs.isfile' then return '.int|path=.string'
+    when 'rxfs.listdir' then return '.int|path=.string,expose entries=.string[]'
+    when 'rxpa_objects.box.§factory' then return '.rxpa_objects..box|initial=.int'
+    when 'rxpa_objects.box.§factory.from' then return '.rxpa_objects..box|initial=.int'
+    when 'rxpa_objects.box.read' then return '.int|'
+    when 'rxpa_objects.box.exchange' then return '.void|expose amount=.int'
+    when 'rxpa_objects.native_text' then return '.string|'
+    otherwise call require 0, 'Missing expected declaration ' || name
+  end
+  return ''
+
+owner: procedure = .string
+  arg name = .string
+  if left(name, 5) == 'rxfs.' then return 'rxfs'
+  return 'rx_rxpa_objects'
+
+arguments: procedure = .string
+  arg text = .string
+  out = space(text)
+  out = changestr(' =', changestr('= ', out, '='), '=')
+  return changestr(' ,', changestr(', ', out, ','), ',')
+
+unquote: procedure = .string
+  arg text = .string
+  call require length(text) >= 2 & left(text, 1) == '"' & right(text, 1) == '"', 'Expected quoted field ' || text
+  return substr(text, 2, length(text)-2)
+
+/* Store paired values as complete records. Duplicate symbols are an error
+ * even when both declarations say the same thing. */
+metadata: procedure expose signatures claims members exposures symbols claimed
+  arg text = .string, adjacent = 0
+  call arraydrop signatures; call arraydrop claims; call arraydrop members
+  call arraydrop exposures; call arraydrop symbols; call arraydrop claimed
+  lines = .string[]
+  call qa_common..split_lines changestr('\xC2\xA7', text, '§'), lines
+  i = .int; eq = .int; row = ''; name = ''; tag = ''; pair = ''; label = ''; previous = ''; last = ''
+  do i = 1 to lines[0]
+    row = metadata_line(lines[i])
+    previous = last; last = ''
+    if right(word(row, 1), 2) == '()' & left(word(row, 2), 8) == '.expose=' & words(row) = 2 then ,
+      call arrayappend exposures, substr(word(row, 2), 9)
+    if word(row, 1) \== '.meta' then iterate
+    if wordpos(word(row, words(row)), '.member .implements .interface .class') > 0 then do
+      call arrayappend members, strip(lines[i])
+      iterate
+    end
+    pair = word(row, 2)
+    eq = pos('=', pair)
+    if eq = 0 then iterate
+    tag = substr(pair, eq+1)
+    if tag == '"b"' & right(word(row, 4), 2) == '()' then do
+      name = unquote(left(pair, eq-1))
+      call require qa_common..array_contains(symbols, name) = 0, 'Duplicate signature ' || name
+      call arrayappend symbols, name
+      label = name || '|' || unquote(word(row, 3)) || '|' || arguments(unquote(subword(row, 5)))
+      call arrayappend signatures, label
+      last = name
+    end
+    else if tag == '".provider"' | tag == '".provider.optional"' | tag == '".provider.required"' then do
+      name = unquote(left(pair, eq-1))
+      call require qa_common..array_contains(claimed, name) = 0, 'Duplicate provider ' || name
+      if adjacent then call require previous == name, 'Provider not adjacent to signature ' || name
+      call arrayappend claimed, name
+      call arrayappend claims, name || '|' || unquote(tag) || '|' || unquote(subword(row, 3))
+    end
+  end
+  return
+
+require_row: procedure
+  arg rows = .string[], expected = .string
+  call require qa_common..array_contains(rows, expected), 'Missing metadata ' || expected
+  return
+
+canonical: procedure = .string expose nl
+  arg rows = .string[]
+  call qa_common..sort_strings rows
+  out = ''; i = .int
+  do i = 1 to rows[0]
+    out = out || rows[i] || nl
+  end
+  return out
+
+check_sdk: procedure = .string expose signatures claims members exposures symbols
+  arg text = .string, provider = .string
+  call metadata text
+  required = 'rxfs.isfile rxfs.listdir'
+  if provider == 'rx_rxpa_objects' then do
+    required = 'rxpa_objects.box.§factory rxpa_objects.box.§factory.from rxpa_objects.box.read rxpa_objects.box.exchange rxpa_objects.native_text'
+    call require_row members, '.meta "rxpa_objects.box"="b" ".unknown" .class'
+    call require_row members, '.meta "rxpa_objects.counter"="b" ".unknown" .interface'
+    call require_row members, '.meta "rxpa_objects.box"="rxpa_objects.counter" .implements'
+    call require_row members, '.meta "rxpa_objects.box"="method" "exchange" ".void" "expose amount=.int" .member'
+    call require_row members, '.meta "rxpa_objects.counter"="factory" "*" ".rxpa_objects..counter" "initial=.int" .member'
+  end
+  i = .int; name = ''
+  do i = 1 to words(required)
+    name = word(required, i)
+    call require_row signatures, name || '|' || declaration(name)
+  end
+  call require claims[0] = signatures[0] & pos('.locals=', text) = 0, 'Provider contains definitions or unmatched claims'
+  do i = 1 to symbols[0]
+    call require_row claims, symbols[i] || '|.provider|' || provider
+  end
+  call require canonical(exposures) == canonical(symbols), 'Exposure mismatch ' || provider
+  return canonical(signatures) || canonical(claims) || canonical(members)
+
+check_consumer: procedure expose signatures claims
+  arg text = .string, used = .string, adjacent = 0
+  call metadata text, adjacent
+  call require claims[0] = words(used), 'Unexpected provider claims ' || canonical(claims)
+  i = .int; name = ''
+  do i = 1 to words(used)
+    name = word(used, i)
+    call require_row claims, name || '|.provider|' || owner(name)
+    call require_row signatures, name || '|' || declaration(name)
+  end
+  return
+
+disassemble: procedure = .string expose das
+  arg image = .string
+  args = .string[]; args[1] = '-p'; args[2] = image
+  return run(das, args)
+
+image_header: procedure
+  arg image = .string
+  call require binsubstr(readbinary(image), 1, 8) == ('cReXx008' as .binary), 'Expected RXBIN 008 ' || image
+  return
+
+contracts: procedure expose work build tests compiler contract generated object_dir fs_dir used nl
+  assembled = work || '/assembled'
+  call require rxfs..mkdir(generated) = 0 & rxfs..mkdir(assembled) = 0, 'Cannot create provider roots'
+  i = .int; args = .string[]; provider = ''; dir = ''; plugin = ''; text = ''; expected = ''; image = ''; direct = ''
+  do i = 1 to 2
+    provider = word('rxfs rx_rxpa_objects', i)
+    if i = 1 then dir = fs_dir
+    else dir = object_dir
+    plugin = dir || '/' || provider || '.rxplugin'
+    call arraydrop args
+    args[1] = '--rxas'; args[2] = plugin
+    text = run(contract, args)
+    expected = check_sdk(text, provider)
+    call require qa_common..write_text_file(work || '/' || provider || '.rxas', text) = 0, provider
+    image = assembled || '/' || provider || '.rxbin'
+    call assemble work || '/' || provider, image
+    call image_header image
+    direct = generated || '/' || provider || '.rxbin'
+    args[1] = '--rxbin'; args[3] = '-o'; args[4] = direct
+    call run contract, args
+    call image_header direct
+    call require check_sdk(disassemble(image), provider) == expected, 'Reassembly lost provider metadata'
+    call require check_sdk(disassemble(direct), provider) == expected, 'Direct image lost provider metadata'
+    if i = 1 then call require readbinary(build || '/bin/contracts/rxfs.rxbin') == readbinary(direct), 'SDK differs from direct rxfs image'
+  end
+  args[1] = '-i'; args[2] = assembled; args[3] = '-o'; args[4] = work || '/from-text.rxas'; args[5] = tests || '/provider-consumer.crexx'
+  call run compiler, args
+  call check_consumer qa_common..read_text_file(args[4]), used
+  return
+
+check_requirements: procedure
+  arg file = .string, used = .string, stem = .string
+  lines = .string[]; observed = .string[]; expected = .string[]
+  call require qa_common..read_lines_file(file, lines) = 0, file
+  call require lines[0] > 0 & lines[1] == 'CREXX-RXPA-REQUIREMENTS 1', 'Missing requirement header'
+  i = .int; j = .int; name = ''; data = ''; stop = .int; part = ''; row = ''
+  do i = 2 to lines[0]
+    data = lines[i] || '09'x; row = ''
+    do j = 1 to 6
+      stop = pos('09'x, data)
+      call require stop > 0, lines[i]
+      part = left(data, stop-1); data = substr(data, stop+1)
+      if j = 5 then part = arguments(part)
+      if j > 1 then row = row || '|'
+      row = row || part
+    end
+    call require data == '', lines[i]
+    call arrayappend observed, row
+  end
+  do i = 1 to words(used)
+    name = word(used, i)
+    call arrayappend expected, 'required|' || owner(name) || '|' || name || '|' || declaration(name) || '|' || stem
+  end
+  call require canonical(observed) == canonical(expected), 'Linker requirements differ ' || canonical(observed)
+  return
+
+consume: procedure expose compiler work build generated linker vms fs_dir object_dir
+  arg file = .string, used = .string, expected = .string
+  stem = qa_common..stem_name(file)
+  assembly = work || '/' || stem || '.rxas'
+  args = .string[]; args[1] = '-i'; args[2] = build || '/bin'; args[3] = '-i'; args[4] = build || '/bin/contracts'
+  args[5] = '-i'; args[6] = generated; args[7] = '-o'; args[8] = assembly; args[9] = file
+  call run compiler, args
+  call check_consumer qa_common..read_text_file(assembly), used, 1
+  image = work || '/' || stem || '.rxbin'
+  call assemble assembly, image
+  call image_header image
+  linked = work || '/linked.rxbin'; requirements = work || '/requirements'
+  call arraydrop args
+  args[1] = '-p'; args[2] = requirements; args[3] = '-o'; args[4] = linked; args[5] = image
+  call run linker, args
+  call check_consumer disassemble(image), used
+  call check_consumer disassemble(linked), used
+  call check_requirements requirements, used, stem
+  call arraydrop args
+  args[1] = '--provider-path'; args[2] = fs_dir || ';' || object_dir; args[3] = linked
+  i = .int; result = ''
+  do i = 1 to vms[0]
+    result = run(vms[i], args)
+    call require result == expected, vms[i] || ' returned ' || result
+  end
+  return
+
+/* A zero-code import becomes a declaration only with its own module's claim. */
+ownership: procedure expose work compiler claims nl
+  input = work || '/probe.crexx'; output = work || '/probe.rxas'
+  call save input, 'options levelb\nimport probe\nsay probe..value()\n'
+  sig = '.meta "probe.value"="b" ".int" ext() ""\n'
+  stub = '.globals=0\n.meta "probe.marker"="b" ".unknown" .class\next() .expose=probe.value\n'
+  claim = '.meta "probe.value"=".provider.optional" "probe_plugin"\n'
+  declarations = .string[]
+  declarations[1] = claim || sig
+  declarations[2] = sig || claim
+  declarations[3] = sig
+  declarations[4] = 'other() .expose=probe.other\n' || changestr('ext()', sig, 'other()') || claim
+  declarations[5] = sig || claim || 'caller() .locals=0\nret 0\n'
+  args = .string[]; args[1] = '-i'; args[3] = '-o'; args[4] = output; args[5] = input
+  i = .int; dir = ''; stem = ''; data = ''
+  do i = 1 to 5
+    dir = work || '/' || word('native wrong-owner ordinary wrong-procedure with-code', i)
+    call require rxfs..mkdir(dir) = 0, dir
+    stem = dir || '/probe_plugin'
+    if i = 2 then stem = dir || '/consumer'
+    call save stem || '.rxas', stub || declarations[i]
+    call assemble stem, dir || '/probe.rxbin'
+    call image_header dir || '/probe.rxbin'
+    call save output, 'previous output\n'
+    args[2] = dir
+    if i = 1 then do
+      call run compiler, args
+      call metadata qa_common..read_text_file(output)
+      call require claims[0] = 1 & claims[1] == 'probe.value|.provider.optional|probe_plugin', 'Unexpected provider declaration'
+    end
+    else do
+      data = run(compiler, args, 1)
+      call require pos('unknown routine', data) > 0 & pos('probe..value', data) > 0, data
+      call require qa_common..read_text_file(output) == 'previous output' || nl, 'Failed claim changed previous output'
+    end
+  end
+  return
+
+providers: procedure expose work tests root nl used
+  call ownership
+  call contracts
+  call save work || '/present', ''
+  call consume tests || '/provider-consumer.crexx', used, '1 0' || nl || '40 42' || nl
+  call consume root || '/tests/rxpa/rxpa_objects_class_only.crexx', 'rxpa_objects.box.§factory rxpa_objects.box.§factory.from', ,
+    'PASS: C native class-only provider loading' || nl
+  return
+
+main: procedure = .int expose compiler native rxas assembler linker vms work tests fixtures nl root build contract das ,
+    signatures claims members exposures symbols claimed fs_dir object_dir generated used
+  arg argv = .string[]
+  if argv[0] < 9 | (argv[0] <mod> 2) = 0 then return 2
+  if argv[1] \== 'match' & argv[1] \== 'array' & argv[1] \== 'provider' then return 2
+  compiler = ''; native = ''; rxas = ''; assembler = ''; linker = ''; vms = .string[]
+  build = ''; contract = ''; das = ''
+  i = .int; tool = ''
+  do i = 2 to argv[0] by 2
+    tool = rxfs..abspath(argv[i+1])
+    if argv[i] == '--build' then do
+      build = qa_common..physical_dir_path(tool)
+      iterate
+    end
+    if rxfs..isfile(tool) = 0 then return 2
+    select argv[i]
+      when '--compiler' then compiler = tool
+      when '--native-compiler' then native = tool
+      when '--rxas' then rxas = tool
+      when '--rrxas' then assembler = tool
+      when '--link' then linker = tool
+      when '--vm' then call arrayappend vms, tool
+      when '--contract' then contract = tool
+      when '--das' then das = tool
+      otherwise return 2
+    end
+  end
+  if compiler == '' | assembler == '' | linker == '' | vms[0] = 0 then return 2
+  if argv[1] == 'array' & (native == '' | rxas == '') then return 2
+  if argv[1] == 'provider' & (build == '' | contract == '' | das == '') then return 2
+  root = getenv('CREXX_REPO_ROOT'); nl = '0a'x
+  tests = root || '/research/level-l/compilers/tests/levelb'
+  fixtures = root || '/compiler/tests/rexx_src'
+  signatures = .string[]; claims = .string[]; members = .string[]; exposures = .string[]
+  symbols = .string[]; claimed = .string[]
+  fs_dir = build || '/bin/providers'; object_dir = build || '/tests/rxpa/providers'; generated = ''
+  used = 'rxfs.isfile rxpa_objects.box.§factory rxpa_objects.box.exchange rxpa_objects.box.read'
+  work = ''; err = ''; status = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    generated = work || '/contracts'
+    if argv[1] == 'match' then call factory
+    else if argv[1] == 'provider' then call providers
+    else call arrays
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 then do
+    if argv[1] == 'match' then say 'LLB|factory-match|PASS'
+    else if argv[1] == 'provider' then say 'LLB|provider-contract|PASS'
+    else say 'LLB|array-wire|PASS'
+  end
+  return status

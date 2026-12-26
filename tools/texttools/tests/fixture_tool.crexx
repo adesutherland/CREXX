@@ -1,0 +1,51 @@
+/* Disposable TextTools command stand-in. The harness places one copy in a
+ * directory named for each command. No real typesetter or service is called. */
+options levelb
+import rxfnsb
+import rxfs
+
+write_file: procedure
+  arg name = .string, text = .string
+  bytes = text as .binary
+  if writebinary(name, bytes) <> binlength(bytes) then assembler signal "ERROR",name
+  return
+
+main: procedure = .int
+  arg args = .string[]
+  log = getenv('TT_COMMANDS')
+  if log == '' then return 2
+  path = changestr('\', rxfs..loadpath(), '/')
+  name = substr(path, lastpos('/', path)+1)
+  line = name || '09'x || rxfs..cwd()
+  i = .int
+  do i = 1 to args[0]
+    line = line || '09'x || bin2x(args[i] as .binary)
+  end
+  if lineout(log, line) <> 0 then return 3
+  ignored = charout(log)
+  if name == getenv('TT_FAIL') then return 7
+  if name == 'pandoc' then do
+    do i = 1 to args[0]-1
+      if args[i] \== '-o' then iterate
+      call write_file args[i+1], '\%includesource=Example.crexx:rexx\%' || '0a'x
+      return 0
+    end
+    return 2
+  end
+  if name == 'xelatex' | name == 'makeindex' | name == 'xdvipdfmx' then do
+    last = args[args[0]]
+    dot = lastpos('.', last)
+    if dot = 0 then stem = last || '.'
+    else stem = left(last, dot)
+    if name == 'xelatex' then do
+      call write_file stem || 'xdv', 'fixture xdv'
+      call write_file stem || 'log', 'fixture converged' || '0a'x
+    end
+    if name == 'makeindex' then do
+      rejected = getenv('TT_INDEX_REJECT') \== ''
+      call write_file stem || 'ilg', 'done (1 entries accepted, ' || rejected || ' rejected).' || '0a'x
+    end
+    if name == 'xdvipdfmx' & getenv('TT_NO_PDF') == '' then ,
+      call write_file stem || 'pdf', '%PDF-1.4' || '0a'x || 'FIXTURE ONLY' || '0a'x
+  end
+  return 0

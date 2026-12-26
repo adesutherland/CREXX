@@ -147,8 +147,9 @@ $workspaceParentFull = [IO.Path]::GetFullPath($WorkspaceParent)
 if ($workspaceParentFull.StartsWith($repositoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'workspace parent must be outside the repository'
 }
-$workspaceTool = Join-Path $repositoryRoot 'tools/qa_workspace.py'
-$evidenceFull = (& python $workspaceTool create --parent $WorkspaceParent).Trim()
+$qaRunner = (Join-Path $repositoryRoot 'scripts/crexx-qa.sh').Replace('\', '/')
+$workspaceTool = (Join-Path $repositoryRoot 'tools/qa_workspace.crexx').Replace('\', '/')
+$evidenceFull = (& bash $qaRunner $workspaceTool create --parent $workspaceParentFull).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'could not create QA workspace' }
 $artifactFull = Join-Path $evidenceFull 'artifacts'
 New-Item -ItemType Directory -Path $artifactFull | Out-Null
@@ -312,10 +313,10 @@ finally {
         Stop-Transcript | Out-Null
     }
     if ($completed) {
-        & python $workspaceTool cleanup $evidenceFull
+        & bash $qaRunner $workspaceTool cleanup $evidenceFull
         if ($LASTEXITCODE -ne 0) { throw 'QA workspace cleanup failed' }
     } else {
-        Write-Warning "Active failure workspace: $evidenceFull. After diagnosis: python `"$workspaceTool`" cleanup `"$evidenceFull`""
+        Write-Warning "Active failure workspace: $evidenceFull. After diagnosis: bash `"$qaRunner`" `"$workspaceTool`" cleanup `"$evidenceFull`""
     }
 
 }

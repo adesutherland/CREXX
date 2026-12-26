@@ -1,0 +1,334 @@
+/* Closed B/G/C fixture projection. Compare initial trees only, never execute
+ * a candidate. With a positional directory, read its existing manifest.json
+ * and per-case AST JSON instead of running the compiler.
+ * [DIR | --migration] [--bin BIN] [--fixtures DIR] [--update]
+ * --migration compares three authored raw trees and their fixup projections. */
+options levelb
+import rxfnsb
+import rxfs
+import rxjson
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+/* The renderer quotes quotes repeatedly. None of these fixture literals
+ * contains a backslash. Strip only runs immediately before a quote. */
+literal: procedure = .string
+  arg value = .string
+  text = ''; i = 1; start = .int; ch = ''
+  do while i <= length(value)
+    start = i
+    do while i <= length(value)
+      if substr(value, i, 1) \== '\' then leave
+      i = i+1
+    end
+    if i > length(value) then return text || substr(value, start)
+    ch = substr(value, i, 1)
+    if ch \== "'" & ch \== '"' then text = text || substr(value, start, i-start)
+    text = text || ch; i = i+1
+  end
+  return text
+
+/* Depth-first projection shared by the debug stream and the JSON reader.
+ * Wholly omit the options subtree. Other transparent groups retain children. */
+visit: procedure expose selected invalid depth closing skip migration
+  arg level = .int, kind = .string, value = .string, line = 0
+  if kind == 'ERROR' then invalid = 1
+  if skip >= 0 & level > skip then return
+  skip = -1
+  do while depth > level
+    selected = selected || closing[depth]
+    depth = depth-1
+  end
+  call require level = depth, 'Discontinuous tree at ' || kind
+  if kind == 'REXX_OPTIONS' then do; skip = level; return; end
+  if migration & (kind == 'ARGS' | (kind == 'CLASS' & line < 0)) then do; skip = level; return; end
+  depth = depth+1
+  closing[depth] = ''
+  if kind == 'REXX_UNIVERSE' | kind == 'PROGRAM_FILE' then return
+  if migration = 0 then do
+    if kind == 'INSTRUCTIONS' then return
+    if kind == 'STRING' then value = literal(value)
+    value = bin2x(value as .binary)
+  end
+  selected = selected || '(' || kind || ':' || value
+  closing[depth] = ')'
+  return
+
+finish: procedure = .string expose invalid selected depth closing skip
+  arg id = .string
+  call require depth > 0, 'No initial tree for ' || id
+  do while depth > 0
+    selected = selected || closing[depth]
+    depth = depth-1
+  end
+  if invalid then selected = ''
+  result = selected
+  selected = ''; skip = -1
+  return result
+
+append_case: procedure expose rows invalid nl count
+  arg id = .string, level = .string, source = .string
+  projected = finish(id)
+  rows = rows || id || '|' || level || '|' || bin2x(source as .binary) || '|' || invalid || '|' || projected || nl
+  invalid = 0; count = count+1
+  return
+
+compile_source: procedure = .string expose bin suffix work nl migration
+  arg id = .string, source = .string, extension = .string
+  file = work || '/' || id
+  call require qa_common..write_text_file(file || extension, source) = 0, file
+  args = .string[]
+  args[1] = '-x'; args[2] = '-d1'; args[3] = '-dp'; args[4] = '-n'; args[5] = '--no-exe-import'
+  args[6] = '-i'; args[7] = bin; args[8] = '-o'; args[9] = file; args[10] = file || extension
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(bin || '/rxc' || suffix, args, out, err, work)
+  call require status = 0 | (migration = 0 & status = 2), 'Compiler failed at ' || id || ' rc=' || status
+  return changestr('0d0a'x, out || err, nl)
+
+read_stage: procedure expose nl migration kinds values levels
+  arg log = .string, stage = .string
+  marker = '--- ' || stage || ' ---' || nl
+  first = pos(marker, log)
+  call require first > 0, 'Missing ' || stage
+  first = first+length(marker)
+  last = pos(nl || '--- ', log, first)
+  if last = 0 then last = length(log)+1
+  lines = .string[]
+  call qa_common..split_lines substr(log, first, last-first), lines
+  i = .int; line = ''; text = ''; separator = .int; stop = .int; kind = ''; value = ''; indent = .int
+  level = .int; lineno = .int; colon = .int
+  do i = 1 to lines[0]
+    line = lines[i]
+    if right(line, 1) \== ']' | pos(') [Type: ', line) = 0 then iterate
+    text = strip(line, 'L')
+    indent = length(line)-length(text)
+    separator = pos(' : "', text); stop = lastpos('" (', text)
+    call require separator > 1 & stop >= separator+4 & (indent <mod> 2) = 0, line
+    kind = left(text, separator-1)
+    value = substr(text, separator+4, stop-separator-4)
+    level = indent <idiv> 2
+    if migration & stage == 'STAGE_RAW' then do
+      call arrayappend kinds, kind
+      call arrayappend values, value
+      levels[kinds[0]] = level
+    end
+    else do
+      colon = pos(':', text, stop+3)
+      lineno = substr(text, stop+3, colon-stop-3)
+      call visit level, kind, value, lineno
+    end
+  end
+  return
+
+compile_case: procedure expose nl
+  arg id = .string, body = .string
+  level = left(id, 1); source = 'options level' || level || nl || body
+  call read_stage compile_source(id, source, '.rexx'), 'STAGE_RAW'
+  call append_case id, level, source
+  return
+
+compile_cases: procedure expose nl
+  call compile_case 'c-soft-assign', 'if=3;then=4;else=5;say if then else' || nl
+  call compile_case 'c-soft-label', "if:;say 'label'" || nl
+  call compile_case 'c-concat', "say 'a''b';say 'a' 'b';say 'a'/* one /* two */ end */'b'" || nl
+  call compile_case 'c-decimal-abut', "say '['1.5']'" || nl
+  call compile_case 'c-continuation', "say 'a'," || nl || "'b'" || nl
+  call compile_case 'c-if', 'flag=1' || nl || "if flag then say 'yes'" || nl || "else say 'bad'" || nl
+  call compile_case 'c-nested-if', "if 1 then if 0 then say 'a';else say 'b';else say 'c'" || nl
+  call compile_case 'c-parse', "source='alpha beta gamma'" || nl || 'parse upper var source first . rest' || nl
+  call compile_case 'c-parse-dynamic', "delimiter=','" || nl || "source='left,right'" || nl || ,
+    'if 1 then parse var source first (delimiter) second' || nl
+  call compile_case 'c-parse-dot', "s='a b'" || nl || 'parse var s . .' || nl
+  call compile_case 'c-bad-if', "if 1 say 'bad'" || nl
+  call compile_case 'c-bad-parse', 'parse upper unknown target' || nl
+  call compile_case 'c-bad-comment', 'say 1 /* open' || nl
+  call compile_case 'c-bad-quote', "say 'open" || nl
+  continuation = 'x=1 + ,' || nl || '2' || nl || 'return x' || nl
+  comments = "x='a'/* one /* two */ end */'b'" || nl || 'return x' || nl
+  call compile_case 'b-continuation', continuation
+  call compile_case 'g-continuation', continuation
+  call compile_case 'b-comments', comments
+  call compile_case 'g-comments', comments
+  call compile_case 'b-final-clause', 'x=1+2*3'
+  call compile_case 'g-final-clause', 'x=1+2*3'
+  return
+
+json_tree: procedure
+  arg tree = .rxjson..jsondocument, items = .int, level = .int
+  call require tree.node_type(items) == 'array', 'Missing AST children'
+  nodes = .int[]; total = tree.children(items, nodes)
+  i = .int; item = .int; kind = ''; value = ''
+  do i = 1 to total
+    item = nodes[i]
+    kind = tree.node_get(tree.member(item, 'kind'))
+    value = tree.node_get(tree.member(item, 'value'))
+    call require kind \== '', 'Missing AST kind'
+    call visit level, kind, value
+    call json_tree tree, tree.member(item, 'children'), level+1
+  end
+  return
+
+project: procedure
+  arg folder = .string
+  doc = .rxjson..jsondocument(qa_common..read_text_file(folder || '/manifest.json'))
+  cases = .int[]; total = doc.children(doc.member(doc.root(), 'cases'), cases)
+  call require doc.valid() & total > 0, 'Missing manifest cases'
+  i = .int; id = ''; level = ''; source = ''
+  do i = 1 to total
+    id = doc.node_get(doc.member(cases[i], 'id')); level = doc.node_get(doc.member(cases[i], 'level'))
+    source = doc.node_get(doc.member(cases[i], 'source'))
+    call require id \== '' & pos('/', id) = 0 & pos('\', id) = 0 & level \== '', 'Invalid case ID'
+    tree = .rxjson..jsondocument(qa_common..read_text_file(folder || '/' || id || '.json'))
+    call require tree.valid(), 'Invalid tree for ' || id
+    call json_tree tree, tree.root(), 0
+    call append_case id, level, source
+  end
+  return
+
+compare: procedure expose expected update
+  arg name = .string, output = .string
+  path = expected || '/' || name
+  if update then do
+    call require qa_common..mkdir_p(expected) = 0 & rxfs..pathkind(path) >= 0, expected
+    call require qa_common..write_text_file(path, output) = 0, path
+  end
+  else call require readbinary(path) == (output as .binary), 'Compiler tree differs from ' || path
+  return
+
+ordinal: procedure = .int
+  arg name = .string
+  select name
+    when 'PROCEDURE' then return 10
+    when 'CLASS' then return 11
+    when 'ASSIGN' then return 20
+    when 'RETURN' then return 21
+    when 'VAR_TARGET' then return 22
+    when 'VAR_SYMBOL' then return 23
+    when 'INTEGER' then return 24
+    when 'OP_ADD' then return 25
+    when 'OP_MULT' then return 26
+    otherwise call require 0, 'Unexpected raw node ' || name
+  end
+  return 0
+
+emit: procedure = .int expose rows row_count nl
+  arg id = .int, label = .string, start = .int, stop = .int, left_id = .int, right_id = .int
+  rows = rows || id || '|' || label || '|' || start || '|' || stop || '|' || left_id || '|' || right_id || nl
+  row_count = row_count+1
+  return row_count
+
+/* Raw declarations in these three inputs occupy one source line each.
+ * Split binary expressions at the authored operator before anchoring each
+ * operand. The raw stage has no useful compiler coordinates. */
+place: procedure = .int expose kinds levels values cursor source
+  arg low = .int, high = .int, expose start = .int, expose stop = .int
+  kind = kinds[cursor]; value = values[cursor]; level = levels[cursor]
+  position = pos(value, source, low+1)-1
+  call require position >= low & position+length(value) <= high, 'Missing authored anchor ' || value
+  start = position; stop = position+length(value)
+  cursor = cursor+1
+  binary = (kind == 'ASSIGN' | kind == 'OP_ADD' | kind == 'OP_MULT')
+  first = 0; second = 0; child = .int; a = .int; b = .int
+  do while cursor <= kinds[0]
+    if levels[cursor] <= level then leave
+    call require levels[cursor] = level+1 & second = 0, 'Unexpected subtree ' || kind
+    if binary & first = 0 then child = place(low, position, a, b)
+    else child = place(position+length(value), high, a, b)
+    if first = 0 then first = child
+    else second = child
+    start = min(start, a); stop = max(stop, b)
+  end
+  call require binary = 0 | second > 0, 'Missing binary operand'
+  return emit(ordinal(kind), kind || ':' || value, start, stop, first, second)
+
+migration_case: procedure expose count nl source cursor kinds levels values rows row_count
+  arg id = .string, body = .string
+  source = 'options level' || right(id, 1) || nl || body
+  log = compile_source(id, source, '.crexx')
+  call read_stage log, 'STAGE_FIXUP'
+  call compare id || '.expected', finish(id) || nl
+  call arraydrop kinds; call arraydrop values
+  call read_stage log, 'STAGE_RAW'
+  cursor = 1
+  do while cursor <= kinds[0]
+    if kinds[cursor] == 'INSTRUCTIONS' then leave
+    cursor = cursor+1
+  end
+  call require cursor <= kinds[0], 'Missing instructions'
+  level = levels[cursor]+1; cursor = cursor+1
+  low = pos(nl, source); high = .int; a = .int; b = .int; node = .int; first = .int
+  rows = ''; row_count = 0; root = 0
+  do while cursor <= kinds[0]
+    call require levels[cursor] = level, 'Unexpected top-level node'
+    high = pos(nl, source, low+1)-1
+    node = place(low, high, a, b)
+    if root = 0 then do; first = a; root = node; end
+    else root = emit(99, 'list', first, b, root, node)
+    low = high+1
+  end
+  call require root > 0 & low = length(source), 'Incomplete projection'
+  call compare id || '.tree', lower(bin2x(source as .binary)) || nl || root || nl || rows
+  count = count+1
+  return
+
+migration_cases: procedure expose nl
+  tail = 'other: procedure = .int' || nl || '  return 4' || nl
+  explicit = 'main: procedure = .int' || nl || '  x = 1 + 2 * 3' || nl || '  return x' || nl || tail
+  call migration_case 'procedures-b', explicit
+  call migration_case 'procedures-g', explicit
+  call migration_case 'implicit-b', 'x = 1 + 2 * 3' || nl || 'return x' || nl || tail
+  return
+
+main: procedure = .int expose rows invalid selected depth closing skip nl count bin suffix work migration expected update ,
+    source cursor kinds levels values row_count
+  arg argv = .string[]
+  root = getenv('CREXX_REPO_ROOT'); bin = getenv('CREXX_BIN_DIR'); folder = ''; update = 0
+  if bin == '' then bin = root || '/cmake-build-debug/bin'
+  expected = ''; migration = 0
+  i = .int
+  do i = 1 to argv[0]
+    select
+      when argv[i] == '--update' then update = 1
+      when argv[i] == '--migration' then migration = 1
+      when argv[i] == '--bin' & i < argv[0] then do; i = i+1; bin = argv[i]; end
+      when argv[i] == '--fixtures' & i < argv[0] then do; i = i+1; expected = argv[i]; end
+      when left(argv[i], 1) \== '-' & folder == '' then folder = argv[i]
+      otherwise return 2
+    end
+  end
+  if migration & folder \== '' then return 2
+  if expected == '' then do
+    expected = root || '/research/level-l/cases/fixtures/'
+    if migration then expected = expected || 'migration'
+    else expected = expected || 'rexxfront'
+  end
+  kinds = .string[]; levels = .int[]; values = .string[]; cursor = 1; source = ''; row_count = 0
+  rows = ''; invalid = 0; selected = ''; depth = 0; closing = .string[]; skip = -1; nl = '0a'x; count = 0
+  bin = qa_common..physical_dir_path(bin); suffix = ''; work = ''; err = ''; status = 1
+  if rxfs..windows() then suffix = '.exe'
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    if migration then call migration_cases
+    else do
+      if folder == '' then call compile_cases
+      else call project folder
+      call compare 'expected.txt', rows
+    end
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 then say 'Projected initial compiler trees' count
+  return status

@@ -1,0 +1,221 @@
+/* Explicit qualification panels for the standalone RexxScript interpreter.
+ * cli BIN WORK and scalar BIN WORK check independent expectations.
+ * ast CONTROL CANDIDATE WORK [--control-only] compares two interpreters. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+save: procedure expose work
+  arg file = .string, text = .string
+  call require qa_common..write_text_file(work || '/' || file, text) = 0, 'Cannot write ' || file
+  return
+
+quote_json: procedure = .string
+  arg text = .string
+  return qa_plan..json_quote_ecma(text)
+
+cli_case: procedure expose runner work records total
+  arg name = .string, file = .string, expected = .int, message = .string
+  args = .string[]; args[1] = file
+  out = ''; err = ''
+  status = qa_common..run_tool_capture(runner, args, out, err)
+  text = changestr('0d0a'x, out || err, '0a'x)
+  call save name || '.out', text
+  call require status = expected & pos(message, text) > 0, name || ' rc=' || status || '0a'x || text
+  if name == 'example' then call require text == message, 'Unexpected example output ' || text
+  if name == 'parse' then do
+    /* The source line may be quoted by the diagnostic. A separate SAY
+     * observation means execution started before parsing completed. */
+    call require pos('0a'x || 'must not execute' || '0a'x, '0a'x || text || '0a'x) = 0, text
+    call require pos('line 1, column', text) > 0 & pos('^', text) > 0, text
+  end
+  if total > 0 then records = records || ','
+  records = records || '{"case":' || quote_json(name) || ',"exit":' || status || ',"pass":true}'
+  total = total + 1
+  return
+
+cli: procedure expose root work records total
+  nl = '0a'x
+  call cli_case 'example', root || '/examples/modern.rexx', 0, 'total: 46' || nl || 'café' || nl || 'ok' || nl
+  call cli_case 'missing-file', work || '/absent.rexx', 1, 'RS_SOURCE_IO'
+  call save 'parse.rexx', 'say "must not execute"; x=(1+'
+  call cli_case 'parse', work || '/parse.rexx', 1, 'RS_PARSE'
+  call save 'capability.rexx', 'say linein("absent")'
+  call cli_case 'capability', work || '/capability.rexx', 1, 'RS_CAPABILITY'
+  call save 'undefined.rexx', 'say missing'
+  call cli_case 'undefined', work || '/undefined.rexx', 1, 'RS_UNDEFINED'
+  call require writebinary(work || '/utf8.rexx', x2bin('7361792022FF22')) = 7, 'Cannot write malformed UTF-8'
+  call cli_case 'utf8', work || '/utf8.rexx', 1, 'source bytes:'
+  call save 'receipt.json', '[' || records || ']' || nl
+  say 'cli_cases=' || total || '; failures=0'
+  return
+
+run: procedure = .string expose bin suffix log
+  arg tool = .string, args = .string[]
+  exe = bin || '/' || tool || suffix
+  out = ''; err = ''; i = .int
+  status = qa_common..run_tool_capture(exe, args, out, err)
+  log = log || exe
+  do i = 1 to args[0]
+    log = log || ' ' || args[i]
+  end
+  log = log || '0a'x || out || err
+  if status <> 0 then do
+    call save 'commands.log', log
+    call require 0, exe || ' rc=' || status || '0a'x || out || err
+  end
+  return changestr('0d0a'x, out, '0a'x)
+
+scalar: procedure expose bin root work log
+  source = root || '/tests_functional/scalar-conformance.rexx'
+  text = qa_common..read_text_file(source)
+  call save 'oracle.crexx', 'options levelg numeric_common' || '0a'x || text
+  modes = .string[]; args = .string[]; i = .int; j = .int
+  mode = ''; target = ''; vm = ''; expected = ''
+  do i = 1 to 2
+    mode = word('opt noopt', i)
+    target = work || '/oracle-' || mode
+    call arraydrop args
+    args[1] = '-x'; args[2] = '--no-exe-import'
+    if i = 2 then call arrayappend args, '-n'
+    call arrayappend args, '-i'
+    call arrayappend args, bin
+    call arrayappend args, '-o'
+    call arrayappend args, target
+    call arrayappend args, work || '/oracle.crexx'
+    call run 'rxc', args
+    call arraydrop args
+    if i = 2 then call arrayappend args, '-n'
+    call arrayappend args, target
+    call run 'rxas', args
+    call arraydrop args
+    args[1] = target || '.rxbin'
+    do j = 1 to 2
+      vm = word('rxtvm rxbvm', j)
+      expected = run(vm, args)
+      call save mode || '-' || vm || '.out', expected
+      if j = 1 then modes[i] = expected
+      else call require modes[i] == expected, mode || ' VM mismatch'
+    end
+  end
+  args[1] = source
+  actual = run('rexxscript1', args)
+  call save 'commands.log', log
+  call save 'rexxscript1.out', actual
+  call require actual == modes[2], 'Runtime scalar mismatch'
+  runtime = .string[]; folded = .string[]; statements = .string[]
+  call qa_common..split_lines actual, runtime
+  call qa_common..split_lines modes[1], folded
+  call qa_common..split_lines text, statements
+  call require runtime[0] = 28 & folded[0] = 28, 'Expected 28 scalar results'
+  differences = ''
+  do i = 1 to 28
+    if runtime[i] == folded[i] then iterate
+    if differences \== '' then differences = differences || ','
+    differences = differences || '{"line":' || i || ',"source":' || quote_json(statements[i]) || ,
+      ',"runtime":' || quote_json(runtime[i]) || ',"folded":' || quote_json(folded[i]) || '}'
+  end
+  call save 'receipt.json', '{"runtime_overlap":28,"compiler_modes":2,"compiler_vms":2,"optimizer_disagreements":[' || ,
+    differences || '],"unexpected_failures":0}' || '0a'x
+  call require differences == '', differences
+  say 'scalar_runtime_overlap=28; optimizer_disagreements=0; unexpected_failures=0'
+  return
+
+ast_case: procedure expose work tools records total
+  arg name = .string, code = .string
+  call save name || '.rexx', code
+  args = .string[]; args[1] = work || '/' || name || '.rexx'
+  hash = rxhash..sha256filehex(args[1])
+  i = .int; status = 0; expected = 0; baseline = ''
+  out = ''; err = ''; label = ''; text = ''
+  do i = 1 to tools[0]
+    label = word('control candidate', i)
+    status = qa_common..run_tool_capture(tools[i], args, out, err)
+    text = out || err
+    call save name || '-' || label || '.log', text
+    call require status <> 127, 'Cannot start ' || tools[i]
+    if i = 1 then do
+      expected = status; baseline = text
+    end
+    else call require expected = status & baseline == text, name || ' control ' || baseline || ' candidate ' || text
+    if total > 0 then records = records || ','
+    records = records || '{"case":' || quote_json(name) || ',"implementation":"' || label || '","status":' || status || ,
+      ',"output":' || quote_json(text) || ',"source_sha256":"' || hash || '"}'
+    total = total + 1
+  end
+  return
+
+ast: procedure expose tools records total
+  call ast_case 'precedence', 'x=2+3*4; say x; say -2**2; say 2**3**2'
+  call ast_case 'typed', "say 5/2; say 5.0/2; say '2'/3; say 0.1+0.2=0.3; say 0.1d+0.2d=0.3d"
+  call ast_case 'overflow', 'say 9223372036854775807+(2-1)'
+  call ast_case 'minimum', 'say -9223372036854775808'
+  call ast_case 'division', 'say 1/(2-2)'
+  call ast_case 'nested-error', 'say 5/(1+1-2)'
+  call ast_case 'prefix-error', "say -('a'||'bc')"
+  call ast_case 'unselected', 'if 0 then say 1/0 else say 7'
+  call ast_case 'nested-if', 'if 1 then if 0 then say 1 else say 2 else say 3'
+  call ast_case 'continued-if', 'if 0 then say 1 else if 0 then say 2 else say 3'
+  call ast_case 'and', "x=0; say 0 & value('x',1); say x"
+  call ast_case 'or', 'say 1 | unknown'
+  call ast_case 'order', "x=1; say value('x',2)+value('x',3); say x"
+  call ast_case 'args', "say substr('abcd',2,,'.'); say reverse(upper('ab'))"
+  call ast_case 'bif-error', 'say substr()'
+  call ast_case 'host', "say linein('somefile')"
+  call ast_case 'control', 'say 1; leave'
+  call ast_case 'controlled', 'x=0; do i=1 to 5; if i=3 then iterate; x=x+i; end; say x'
+  call ast_case 'descending', 'x=0; do i=3 to 1 by -1; x=x+i; end; say x'
+  call ast_case 'until', 'x=0; do until x=3; x=x+1; end; say x'
+  call ast_case 'while', 'x=0; do while x<3; x=x+1; end; say x'
+  call ast_case 'leave', 'do 2; do forever; say 7; leave; end; end'
+  call ast_case 'return', 'if 1 then return 42 else say 1/0; say unknown'
+  call ast_case 'comments', 'say 1 /* outer /* nested */ */ + 2'
+  call ast_case 'continuation', 'say 1 + ,' || '0a'x || '2'
+  call ast_case 'unicode-error', "say 'café'; say 1/(2-2)"
+  call ast_case 'parse', 'say 1; x=(2+'
+  call ast_case 'empty', ''
+  receipt = '{"observations":[' || records || '],"control_sha256":"' || rxhash..sha256filehex(tools[1]) || '"'
+  if tools[0] = 2 then receipt = receipt || ',"candidate_sha256":"' || rxhash..sha256filehex(tools[2]) || '"'
+  call save 'receipt.json', receipt || '}' || '0a'x
+  say 'PASS: 28 cases;' total 'observations'
+  return
+
+main: procedure = .int expose root runner work bin suffix tools records total log
+  arg argv = .string[]
+  if argv[0] < 3 then return 2
+  root = getenv('CREXX_REPO_ROOT') || '/rexxscript'
+  tools = .string[]; bin = ''; runner = ''; suffix = ''; records = ''; total = 0; log = ''
+  if rxfs..windows() = 1 then suffix = '.exe'
+  if argv[1] == 'ast' then do
+    if argv[0] <> 4 & argv[0] <> 5 then return 2
+    if argv[0] = 5 then do
+      if argv[5] \== '--control-only' then return 2
+    end
+    else tools[2] = rxfs..abspath(argv[3])
+    tools[1] = rxfs..abspath(argv[2])
+    work = qa_common..physical_dir_path(argv[4])
+  end
+  else do
+    if (argv[1] \== 'cli' & argv[1] \== 'scalar') | argv[0] <> 3 then return 2
+    bin = qa_common..physical_dir_path(argv[2])
+    runner = bin || '/rexxscript1' || suffix
+    work = qa_common..physical_dir_path(argv[3])
+  end
+  do
+    call require qa_common..mkdir_p(work) = 0, work
+    if argv[1] == 'cli' then call cli
+    else if argv[1] == 'scalar' then call scalar
+    else call ast
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  return 0

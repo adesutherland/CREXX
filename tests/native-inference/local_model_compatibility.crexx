@@ -1,0 +1,140 @@
+/* Explicit local compatibility checks. All models are read-only inputs.
+ * --build BUILD --models MODELS --output OUTPUT
+ * [--phase all|models|examples] [--gemma GEMMA_FILE] */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+run: procedure expose output commands
+  arg label = .string, exe = .string, args = .string[], marker = ''
+  vector = '[' || jsonquote(exe)
+  i = .int
+  do i = 1 to args[0]
+    vector = vector || ',' || jsonquote(args[i])
+  end
+  out = ''; err = ''
+  ignored = time('R')
+  code = qa_common..run_tool_capture(exe, args, out, err, output)
+  seconds = format(time('E'), , 3)
+  if commands \== '' then commands = commands || ',' || '0a'x
+  commands = commands || '{"label":' || jsonquote(label) || ',"argv":' || vector || '],"exit":' || code || ,
+    ',"elapsed_seconds":' || seconds || '}'
+  text = out || err
+  path = output || '/' || label || '.log'
+  call require qa_common..write_text_file(path, text) = 0, 'Cannot write ' || path
+  call require qa_common..write_text_file(output || '/commands.json', '[' || commands || ']' || '0a'x) = 0, 'Cannot record ' || label
+  ok = code = 0 & pos('PANIC:', text) = 0 & pos('FAIL:', text) = 0
+  if marker \== '' then ok = ok & pos(marker, text) > 0
+  if ok = 0 then call require 0, label || ' rc=' || code || ' required ' || marker || '0a'x || right(text, min(length(text), 4000))
+  say 'PASS:' label
+  return
+
+compile: procedure = .string expose output bin suffix
+  arg name = .string, source = .string
+  program = output || '/' || name
+  args = .string[]
+  args[1] = '--no-exe-import'; args[2] = '-i'; args[3] = bin; args[4] = '-o'; args[5] = program; args[6] = source
+  call run name || '-compile', bin || '/rxc' || suffix, args
+  call arraydrop args
+  args[1] = '-o'; args[2] = program; args[3] = program
+  call run name || '-assemble', bin || '/rxas' || suffix, args
+  args[2] = program || '-linked'; args[4] = bin || '/library'; args[5] = bin || '/classlib'; args[6] = bin || '/rxfnsg'
+  call run name || '-link', bin || '/rxlink' || suffix, args
+  return args[2]
+
+model_checks: procedure expose helpers models repo suffix vm
+  args = .string[]
+  args[1] = 'cpu'; args[2] = models || '/bge-small-en-v1.5-f16.gguf'
+  args[3] = 'f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999'
+  call run 'bge-preset-parity', helpers || '/rxllama_embedding_bridge' || suffix, args, 'PASS:'
+  args[2] = models || '/smollm2-360m-instruct-q8_0.gguf'
+  args[3] = '48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201'
+  call run 'smol-preset-parity', helpers || '/rxllama_generation_bridge' || suffix, args, 'PASS: generation direct parity'
+  probe = helpers || '/rxllama_model_compatibility' || suffix
+  args[1] = models || '/stories260K.gguf'; args[2] = '270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d'
+  args[3] = 'generation'; args[4] = '64'
+  call run 'stories-generation', probe, args, 'PASS: generic generation'
+  image = compile('common-embedding', repo || '/tests/native-inference/common_embedding.crexx')
+  files = .string[]; hashes = .string[]
+  files[1] = 'bge-base-en-v1.5-f16.gguf'; files[2] = 'bge-base-en-v1.5-q4_k_m.gguf'
+  hashes[1] = '88360fdf8521af0ac08d43818bd272da679ab97c685d9b273c48efd01a4187c2'
+  hashes[2] = '74aebb552ea73b271d3b9c709923b4b7633b304fbc897a0498e52a180c3a9da9'
+  i = .int; j = .int
+  do i = 1 to 2
+    args[1] = models || '/' || files[i]; args[2] = hashes[i]
+    args[3] = 'embedding'; args[4] = '768'
+    do j = 1 to 2
+      args[5] = word('mean cls', j)
+      call run files[i] || '-' || args[5] || '-parity', probe, args, 'PASS: generic embedding'
+    end
+    args[1] = image; args[2] = '-a'; args[3] = models || '/' || files[i]; args[4] = hashes[i]; args[5] = '768'
+    call run files[i] || '-common', vm, args, 'PASS: separate common embeddings'
+  end
+  return
+
+examples: procedure expose repo vm gemma
+  fixtures = repo || '/tests/native-inference/fixtures'
+  model = fixtures || '/llama-text.gguf'
+  doc = .rxjson..jsondocument(qa_common..read_text_file(fixtures || '/text-manifest.json'))
+  call require doc.valid(), 'Missing fixture manifest'
+  sha = doc.get('sha256')
+  call require length(sha) = 64 & rxhash..sha256filehex(model) == sha, 'Unexpected text fixture'
+  dir = repo || '/lib/plugins/llama/examples'
+  args = .string[]
+  args[1] = compile('common_generation', dir || '/common_generation.crexx')
+  args[2] = '-a'; args[3] = 'llama'; args[4] = model; args[5] = 'Hello'; args[6] = sha; args[7] = 'raw'
+  call run 'common_generation-example', vm, args
+  args[1] = compile('common_embeddings', dir || '/common_embeddings.crexx')
+  args[3] = model; args[4] = sha; args[5] = 'mean'; args[6] = ''; args[7] = ''
+  call run 'common_embeddings-example', vm, args, 'Rows: 2 Dimensions: 64 Values: 128'
+  if gemma \== '' then do
+    call arraydrop args
+    args[1] = compile('gemma4', fixtures || '/gemma4-common.crexx')
+    args[2] = '-a'; args[3] = rxfs..abspath(gemma)
+    args[4] = 'a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2'
+    call run 'gemma4-E4B-common', vm, args, 'PASS: local Gemma 4 model'
+  end
+  return
+
+main: procedure = .int expose output commands helpers models repo suffix bin vm gemma
+  arg argv = .string[]
+  repo = getenv('CREXX_REPO_ROOT')
+  build = ''; output = ''; models = ''; gemma = ''; phase = 'all'; commands = ''
+  i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--build' then build = argv[i+1]
+      when argv[i] == '--models' then models = argv[i+1]
+      when argv[i] == '--output' then output = argv[i+1]
+      when argv[i] == '--gemma' then gemma = argv[i+1]
+      when argv[i] == '--phase' then phase = argv[i+1]
+      otherwise return 2
+    end
+  end
+  if repo == '' | build == '' | models == '' | output == '' then return 2
+  if phase \== 'all' & phase \== 'examples' & phase \== 'models' then return 2
+  build = qa_common..physical_dir_path(build)
+  models = qa_common..physical_dir_path(models)
+  if qa_common..mkdir_p(output) <> 0 then return 1
+  output = qa_common..physical_dir_path(output)
+  bin = build || '/bin'; helpers = build || '/lib/plugins/llama/tests'; suffix = ''
+  if rxfs..windows() then suffix = '.exe'
+  vm = bin || '/rxbvm' || suffix
+  do
+    if phase \== 'examples' then call model_checks
+    if phase \== 'models' then call examples
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  say 'PASS: local compatibility phase' phase
+  return 0

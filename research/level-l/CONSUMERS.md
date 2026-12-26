@@ -23,7 +23,7 @@ Pascal `tokenize`, PL/M `lexinto`/`numval`, BASIC `tokenize_line`, Lisp
 `readobj`/`readlist`, and the checked-in Prolog `PTokenize`/`ParseClauseTerm`.
 References supply the design constraints; the whole external interpreters were
 not built or executed in tranche 13. The independently executed oracle is the
-explicit subset reader in `cases/consumers-reference.py`.
+explicit subset reader now maintained in `cases/check_consumer_fixtures.crexx`.
 
 Two failed controls are retained in `cases/fixtures/consumers-first-failure`:
 
@@ -107,10 +107,11 @@ and one-based, whereas native spans are absolute zero-based source bytes; the
 comparison prints both instead of pretending the coordinates are interchangeable.
 Raw numeric expected-token lists remain less friendly than grammar labels.
 
-Reproduction: run `cases/prepare-script-reference.py`, `run-script-reference.sh`
-and `run-script-consumer.sh` under `research/level-l`, choosing `opt` or `noopt`.
-The preparation script refuses changed binary dependencies/source rather than
-silently treating a different build as the retained control. The frozen corpus,
+Run `run-script-reference.sh` and `run-script-consumer.sh` under
+`research/level-l`, choosing `opt` or `noopt`. The first command invokes
+`cases/prepare_script_reference.crexx` through the Level B runner. It selects
+the requested runtime inputs and refuses a changed evaluator in an existing
+output directory. The frozen corpus,
 expected observations, generated scanner and source/tool hashes are in tranche 14.
 
 ## B/G/C initial-tree correspondence

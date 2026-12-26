@@ -1,0 +1,153 @@
+/* Installed C/C++ SDK and standalone native consumer proof.
+ * Run with BUILD SOURCE FRESH_WORK after preparing stage-c1-toolchain,
+ * stage-product and stage-optional. Never reuse a previous installation. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_plan
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+copy: procedure
+  arg source = .string, target = .string
+  call require qa_common..copy_file_excl(source, target) = 0, 'Cannot copy ' || source || ' to ' || target
+  return
+
+/* The installed toolchain may use CREXX_HOME. Neither the VM nor a
+ * relocated program may get help locating plugins from the build shell. */
+run: procedure expose work prefix number
+  arg label = .string, command = .string[], marker = '', clean = 0, cwd = ''
+  if cwd == '' then cwd = work
+  args = .string[]; args[1] = '-E'; args[2] = 'env'
+  if clean then do
+    args[3] = '--unset=CREXX_HOME'; args[4] = '--unset=CREXX_PROVIDER_PATH'
+    args[5] = '--unset=LD_LIBRARY_PATH'; args[6] = '--unset=DYLD_LIBRARY_PATH'
+    args[7] = '--unset=DYLD_FALLBACK_LIBRARY_PATH'
+  end
+  else args[3] = 'CREXX_HOME=' || prefix
+  i = .int; log = ''
+  do i = 1 to command[0]
+    call arrayappend args, command[i]
+    log = log || 'arg=' || command[i] || '0a'x
+  end
+  out = ''; err = ''
+  code = qa_common..run_tool_capture('cmake', args, out, err, cwd)
+  output = out || err
+  number = number + 1
+  file = work || '/' || right('0' || number, 2) || '-' || label || '.log'
+  call require qa_common..write_text_file(file, log || 'rc=' || code || '0a'x || output) = 0, 'Cannot write ' || file
+  if code <> 0 | pos('FAIL:', output) > 0 | pos('PANIC:', output) > 0 | pos('ERROR:', output) > 0 | ,
+    (marker \== '' & pos(marker, output) = 0) then ,
+    call require 0, label || ' rc=' || code || '0a'x || right(output, min(length(output), 4000))
+  say 'PASS:' label
+  return
+
+install_sdk: procedure expose work build source bin prefix
+  args = .string[]
+  args[1] = 'cmake'; args[2] = '--install'; args[3] = build; args[4] = '--prefix'; args[5] = prefix
+  call run 'install', args
+  sdk = work || '/SDK source'; out = work || '/SDK build'
+  call copy source || '/rxpa_objects.c', sdk || '/rxpa_objects.c'
+  call copy source || '/rxpa_objects_cpp.cpp', sdk || '/rxpa_objects_cpp.cpp'
+  nl = '0a'x
+  project = 'cmake_minimum_required(VERSION 3.24)' || nl || ,
+    'project(native_objects_sdk C CXX)' || nl || ,
+    'find_package(CREXX CONFIG REQUIRED)' || nl || ,
+    'set(CREXX_RXPA_PLUGIN_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugin")' || nl || ,
+    'add_dynamic_plugin_target(_rxpa_objects rxpa_objects.c)' || nl || ,
+    'add_static_plugin_target(_rxpa_objects rxpa_objects.c)' || nl || ,
+    'add_decl_plugin_target(_rxpa_objects rxpa_objects.c)' || nl || ,
+    'add_rxpa_provider_package(_rxpa_objects OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/providers")' || nl || ,
+    'foreach(mode IN ITEMS normal decl)' || nl || ,
+    '    add_library(cpp_${mode} OBJECT rxpa_objects_cpp.cpp)' || nl || ,
+    '    target_link_libraries(cpp_${mode} PRIVATE CREXX::RXPA)' || nl || ,
+    '    target_compile_features(cpp_${mode} PRIVATE cxx_std_17)' || nl || ,
+    'endforeach()' || nl || 'target_compile_definitions(cpp_decl PRIVATE DECL_ONLY)' || nl
+  call require qa_common..write_text_file(sdk || '/CMakeLists.txt', project) = 0, sdk
+  args[2] = '-G'; args[3] = 'Ninja'; args[4] = '-S'; args[5] = sdk
+  args[6] = '-B'; args[7] = out; args[8] = '-DCMAKE_PREFIX_PATH=' || prefix; args[9] = '-DCMAKE_BUILD_TYPE=Release'
+  call run 'sdk-configure', args
+  call arraydrop args
+  args[1] = 'cmake'; args[2] = '--build'; args[3] = out; args[4] = '--parallel'; args[5] = '4'
+  call run 'sdk-build', args
+  plugin = '/rx_rxpa_objects.rxplugin'
+  call copy out || '/plugin' || plugin, bin || plugin
+  files = .string[]; i = .int
+  call require rxfs..listdir(out || '/providers', files) >= 0 & files[0] > 0, 'No SDK provider artifacts'
+  do i = 1 to files[0]
+    call copy out || '/providers/' || files[i], bin || '/providers/' || files[i]
+  end
+  return
+
+consumer: procedure = .string expose work source bin suffix
+  arg fixture = .string
+  input = work || '/' || fixture || '.crexx'
+  call copy source || '/' || fixture || '.crexx', input
+  program = work || '/' || fixture || '-dynamic'; linked = program || '-linked'
+  args = .string[]
+  args[1] = bin || '/rxc' || suffix; args[2] = '--no-exe-import'; args[3] = '-i'; args[4] = bin
+  args[5] = '-o'; args[6] = program; args[7] = input
+  call run fixture || '-compile', args
+  call arraydrop args
+  args[1] = bin || '/rxas' || suffix; args[2] = '-o'; args[3] = program; args[4] = program
+  call run fixture || '-assemble', args
+  args[1] = bin || '/rxlink' || suffix; args[3] = linked
+  args[5] = bin || '/library'; args[6] = bin || '/classlib'; args[7] = bin || '/rxfnsg'
+  call run fixture || '-link', args
+  call arraydrop args
+  vm = ''; i = .int
+  do i = 1 to 2
+    vm = word('rxbvm rxtvm', i)
+    args[1] = bin || '/' || vm || suffix; args[2] = linked
+    if i = 2 & rxfs..isfile(args[1]) = 0 then iterate
+    call run fixture || '-' || vm, args, 'PASS: C native', 1
+  end
+  dir = work || '/' || fixture || ' native Ω'
+  call require rxfs..mkdir(dir) = 0, dir
+  args[1] = bin || '/crexx' || suffix; args[2] = '--program'; args[3] = dir || '/consumer'
+  args[4] = input; args[5] = '--jobs'; args[6] = '1'; args[7] = '--native'
+  call run fixture || '-native-build', args, 'PUBLISHED: native program'
+
+  /* Copy only the executable. Any dependence on adjacent provider files
+   * in the original output directory must be visible to the consumer. */
+  executable = args[3] || suffix
+  relocated = work || '/' || fixture || ' relocated Å'
+  target = relocated || '/consumer' || suffix
+  call copy executable, target
+  hash = rxhash..sha256filehex(executable)
+  call require length(hash) = 64 & hash == rxhash..sha256filehex(target), 'Relocated executable changed'
+  call arraydrop args
+  args[1] = target
+  call run fixture || '-relocated', args, 'PASS: C native', 1, relocated
+  return '{"fixture":' || qa_plan..json_quote_ecma(fixture) || ',"executable":' || qa_plan..json_quote_ecma(target) || ,
+    ',"sha256":"' || hash || '"}'
+
+main: procedure = .int expose build source work prefix bin suffix number
+  arg argv = .string[]
+  if argv[0] <> 3 then return 2
+  build = qa_common..physical_dir_path(argv[1]); source = qa_common..physical_dir_path(argv[2]) || '/tests/rxpa'
+  work = qa_common..norm_path(rxfs..abspath(argv[3]))
+  prefix = work || '/installed Ω'; bin = prefix || '/bin'; suffix = ''; number = 0
+  if rxfs..windows() = 1 then suffix = '.exe'
+  do
+    call require qa_common..mkdir_p(qa_common..dir_name(work)) = 0, work
+    call require rxfs..mkdir(work) = 0, 'Expected a fresh directory ' || work
+    call install_sdk
+    fixtures = 'rxpa_objects rxpa_objects_class_only rxpa_objects_workers rxpa_objects_text_worker'
+    records = '['; i = .int
+    do i = 1 to words(fixtures)
+      if i > 1 then records = records || ','
+      records = records || '0a'x || consumer(word(fixtures, i))
+    end
+    call require qa_common..write_text_file(work || '/packages.json', records || '0a'x || ']' || '0a'x) = 0, 'Cannot write packages.json'
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  say 'PASS: installed C/C++ SDK and relocated C native object consumers'
+  return 0

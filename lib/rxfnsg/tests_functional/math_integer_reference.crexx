@@ -1,0 +1,64 @@
+/* Offline RCC-5C boundary vectors. The largest intermediate is the square
+ * of a signed 64-bit residue, which needs at most 38 decimal digits.
+ * No operation calls the Level G integer library under test. */
+options levelb
+import rxfnsb
+
+/* Consecutive Fibonacci numbers converge by one subtraction per step. */
+common_divisor: procedure = .int
+  arg a = .int, b = .int
+  do while a <> b
+    if a > b then a = a - b
+    else b = b - a
+  end
+  return a
+
+/* Start above both roots and take integer Newton steps to the floor. */
+integer_root: procedure = .decimal
+  arg value = .decimal
+  numeric digits 48
+  x = '10000000000' as .decimal; step = .decimal
+  do forever
+    step = (x + value <idiv> x) <idiv> 2
+    if step >= x then return x
+    x = step
+  end
+  return x
+
+/* Exact full-width products keep this independent of bounded integer
+ * multiplication by repeated doubling in the runtime implementation. */
+power_remainder: procedure = .decimal
+  arg base = .decimal, exponent = .int, modulus = .decimal
+  numeric digits 48
+  value = '1' as .decimal
+  base = base <mod> modulus
+  if base < 0 then base = base + modulus
+  do while exponent > 0
+    if exponent <mod> 2 = 1 then value = (value * base) <mod> modulus
+    exponent = exponent <idiv> 2
+    base = (base * base) <mod> modulus
+  end
+  return value
+
+main: procedure = .int
+  numeric digits 48
+  low = '-9223372036854775808' as .decimal
+  high = 9223372036854775807
+  large = '9223372036854775783' as .decimal
+  adjacent = '3037000500' as .decimal
+  say 'gcd consecutive Fibonacci:' common_divisor(7540113804746346429, 4660046610375530309)
+  /* Each pair is consecutive, so its least common multiple is the product. */
+  say 'lcm adjacent representable boundary:' (adjacent - 1) * adjacent
+  say 'lcm adjacent overflow boundary:' adjacent * (adjacent + 1)
+  say 'isqrt maximum root squared:' integer_root('9223372030926249001' as .decimal)
+  say 'isqrt integer maximum:' integer_root(high)
+  say 'powmod minimum base:' power_remainder(low, 2, large)
+  say 'powmod maximum exponent:' power_remainder(high, high, large)
+  say 'powmod negative normalization:' power_remainder(low, 123456789, 2147483647)
+  say 'powmod repeated doubling boundary:' power_remainder(adjacent, 3037000500, large)
+  product = '1' as .decimal; n = .int
+  do n = 0 to 20
+    if n > 0 then product = product * n
+    say 'factorial ' || n || ':' product
+  end
+  return 0

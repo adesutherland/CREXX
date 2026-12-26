@@ -1,0 +1,435 @@
+/* TextTools conversion and orchestration checks. Only the private command
+ * fixtures run. This panel makes no claims about real document layout.
+ * Invoke with --bin PRODUCT [--work EXISTING_PARENT]. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+mkdir: procedure
+  arg path = .string
+  call require qa_common..mkdir_p(path) = 0, 'Cannot create ' || path
+  return
+
+save: procedure
+  arg path = .string, text = .string
+  call require qa_common..write_text_file(path, text) = 0, 'Cannot write ' || path
+  return
+
+read: procedure = .string
+  arg path = .string
+  call require rxfs..isfile(path) = 1, 'Missing ' || path
+  return qa_common..read_text_file(path)
+
+includes: procedure
+  arg text = .string, expected = .string
+  call require pos(expected, text) > 0, 'Missing ' || expected
+  return
+
+run: procedure expose work actions
+  arg exe = .string, args = .string[], expected = 0
+  out = ''; err = ''
+  actions = actions + 1
+  code = qa_common..run_tool_capture(exe, args, out, err, work)
+  if expected = -1 then do
+    if code > 0 & code < 126 then return
+  end
+  else if code = expected then return
+  text = out || err
+  call require 0, exe || ' ' || args[1] || ' rc=' || code || '0a'x || right(text, min(length(text), 3000))
+  return
+
+build: procedure expose product work root suffix vm
+  imports = work || '/imports'
+  call mkdir imports
+  args = .string[]; name = ''; target = ''; source = ''; i = .int
+  do i = 1 to 5
+    name = word('bookhighlight texttools build regression generate-books', i)
+    source = root || '/' || name || '.crexx'
+    if name == 'regression' then source = root || '/tests/regression.crexx'
+    if i < 3 then target = imports || '/' || name
+    else target = work || '/' || name
+    call arraydrop args
+    args[1] = '-i'; args[2] = imports || ';' || product; args[3] = '-o'; args[4] = target; args[5] = source
+    call run product || '/rxc' || suffix, args
+    call arraydrop args
+    args[1] = '-o'; args[2] = target; args[3] = target
+    call run product || '/rxas' || suffix, args
+    if i < 3 then iterate
+    args[2] = target || '-linked'; args[3] = target || '.rxbin'
+    args[4] = imports || '/texttools.rxbin'; args[5] = imports || '/bookhighlight.rxbin'; args[6] = product || '/library.rxbin'
+    call run product || '/rxlink' || suffix, args
+  end
+  call arraydrop args
+  args[1] = work || '/regression-linked.rxbin'; args[2] = '-a'; args[3] = work || '/unit'
+  call run vm, args
+  return
+
+/* The tool search path contains only the fixture directories and the
+ * supplied product. The explicit copy/view test uses fixtures exclusively. */
+prepare_tools: procedure expose root product work suffix fixture_path separator
+  stem = work || '/fixture'
+  args = .string[]
+  args[1] = '--program'; args[2] = stem; args[3] = root || '/tests/fixture_tool.crexx'
+  args[4] = '--jobs'; args[5] = '1'; args[6] = '--native'
+  call run product || '/crexx' || suffix, args
+  commands = 'pandoc xelatex makeindex biber xdvipdfmx stdbuf inkscape scp open bash sed'
+  i = .int; name = ''; dir = ''; dest = ''
+  do i = 1 to words(commands)
+    name = word(commands, i)
+    dir = work || '/tools/' || name
+    call mkdir dir
+    dest = dir || '/' || name || suffix
+    if rxfs..hardlink(stem || suffix, dest) <> 0 then ,
+      call require qa_common..copy_file_excl(stem || suffix, dest) = 0, dest
+    if i > 1 then fixture_path = fixture_path || separator
+    fixture_path = fixture_path || dir
+  end
+  return
+
+fixture: procedure expose root source books guards nl
+  dir = source || '/tools/texttools'
+  call mkdir dir
+  i = .int; file = ''; folder = ''; book = ''
+  do i = 1 to words(guards)
+    file = '/' || word(guards, i) || '.tex'
+    call require qa_common..copy_file_excl(root || file, dir || file) = 0, file
+  end
+  boilerplate = source || '/docs/books/boilerplate'
+  call mkdir boilerplate
+  text = '\usepackage{hyperref}|\usepackage{setspace}|\usepackage{fontspec}|\usepackage{longtable}|' || ,
+    '\usepackage{fancyvrb}|\usepackage{bashful}|\usepackage{listings}|\usepackage{longtable}|\usepackage{longtable}|' || ,
+    '\setmainfont[Mapping=tex-text]{Minion Pro}|\newfontfamily\headingfont{Avenir Next}|\newfontfamily\codefont{IBM Plex Mono}|'
+  call save boilerplate || '/preamble.tex', changestr('|', text, nl)
+  call save boilerplate || '/bookmeta.tex', 'Content is up to date with version \emph{\splice{rxc -v}}' || nl
+  call mkdir source || '/docs/instructions'
+  canonical = source || '/canonical.md'
+  call save canonical, '# Linked source' || nl
+  do i = 1 to words(books)
+    book = word(books, i); folder = source || '/docs/books/' || book
+    call mkdir folder || '/tex/book'
+    call save folder || '/MixedCase.md', '# Example' || nl || '```rexx <!--Example.crexx-->' || nl || "say 'ok'" || nl || '```' || nl
+    call save folder || '/structure.tex', '\input{MixedCase}' || nl
+    if book == 'crexx_vm_spec' then call save folder || '/instruction_chapter.tex', ,
+      '\IfFileExists{example.rxas}{\obeylines \begin{terminaloutput} \splice{rxvme example} \end{terminaloutput}}{}' || nl || ,
+      '\includesvg{../../svg/cnop.gv}' || nl
+    call save folder || '/' || book || '.tex', '\title{\fontspec{Bodoni URW' || nl || '    Light}Title}' || nl || '\date{\null\hfill \today}' || nl
+    call save folder || '/tex/book/' || book || '.pdf', 'old PDF must not be copied'
+    call require qa_common..create_symlink(canonical, folder || '/LinkedGuide.md') = 0, 'Cannot link guide'
+  end
+  return
+
+input_inventory: procedure = .string expose source
+  files = .string[]; links = .string[]; i = .int; name = ''; data = ''
+  call require qa_common..list_tree_files(source, files, links) = 0, source
+  do i = 1 to files[0]
+    name = files[i]
+    data = data || name || ' ' || rxhash..sha256filehex(source || '/' || name) || '0a'x
+  end
+  do i = 1 to links[0]
+    name = links[i]
+    data = data || name || ' -> ' || qa_common..read_symlink(source || '/' || name) || '0a'x
+  end
+  return data
+
+environment: procedure = .string[] expose log fixture_path product separator vm work
+  arg setting = ''
+  args = .string[]
+  args[1] = '-E'; args[2] = 'env'; args[3] = 'TT_COMMANDS=' || log
+  args[4] = '--unset=TT_FAIL'; args[5] = '--unset=TT_NO_PDF'; args[6] = '--unset=TT_INDEX_REJECT'
+  args[7] = 'PATH=' || fixture_path || separator || product
+  if setting == 'missing' then args[7] = 'PATH=' || product
+  else if setting == 'private' then do
+    args[7] = 'PATH=' || fixture_path
+    call arrayappend args, 'CLOUDDRIVE=' || work || '/cloud destination'
+  end
+  else if setting \== '' then call arrayappend args, setting
+  call arrayappend args, vm
+  return args
+
+generate: procedure expose work source
+  arg mode = .string, output = .string, book = 'all', expected = 0, profile = '', version = '/', setting = '', repo = ''
+  args = environment(setting)
+  if repo == '' then repo = source
+  call arrayappend args, work || '/generate-books-linked.rxbin'
+  call arrayappend args, '-a'
+  call arrayappend args, mode
+  call arrayappend args, repo
+  call arrayappend args, output
+  call arrayappend args, book
+  if profile \== '' then call arrayappend args, profile
+  /* Slash is never a legal version. Empty is an explicit rejection case. */
+  if version \== '/' then call arrayappend args, version
+  call run 'cmake', args, expected
+  return
+
+check_styles: procedure
+  arg preamble = .string
+  spacing = pos('\usepackage{setspace}', preamble)
+  tables = pos('\usepackage{longtable}', preamble)
+  links = pos('\usepackage{hyperref}', preamble)
+  call require spacing > 0 & spacing < tables & tables < links, 'Invalid package order'
+  call require countstr('\usepackage{longtable}', preamble) = 3, 'Longtable count'
+  call includes preamble, '\usepackage{fvextra}'
+  return
+
+check_version: procedure
+  arg preamble = .string, expected = .string
+  prefix = '\newcommand{\BookBuildVersion}{\texttt{'
+  start = pos(prefix, preamble)
+  call require start > 0 & countstr(prefix, preamble) = 1, 'Version definition missing or repeated'
+  encoded = substr(preamble, start + length(prefix))
+  encoded = left(encoded, pos('0a'x, encoded || '0a'x)-1)
+  call require right(encoded, 2) == '}}', 'Malformed version ' || encoded
+  decoded = changestr('\_', changestr('\allowbreak{}', left(encoded, length(encoded)-2), ''), '_')
+  call require decoded == expected, 'Version ' || decoded || ' expected ' || expected
+  return
+
+check_legacy: procedure expose work books guards root nl
+  staged = work || '/four books/docs/books'
+  preamble = read(staged || '/boilerplate/preamble.tex')
+  call check_styles preamble
+  call includes preamble, '\tracinglostchars=3'
+  call includes preamble, '\lstset{indexstyle=\BookIndex}'
+  call includes preamble, '\@ifundefined{lstlang@cmake$}'
+  i = .int; guard = ''; name = ''
+  do i = 1 to words(guards)
+    guard = word(guards, i)
+    call includes preamble, '\input{../../../boilerplate/' || guard || '}'
+    name = guard || '.tex'
+    call require rxhash..sha256filehex(root || '/' || name) == ,
+      rxhash..sha256filehex(staged || '/boilerplate/' || name), 'Guard mismatch ' || name
+  end
+  call includes preamble, 'texgyrepagella-regular.otf'
+  call includes preamble, 'texgyreheros-regular.otf'
+  call includes preamble, '\setsansfont['
+  call includes preamble, 'JuliaMono-Regular.ttf'
+  call includes preamble, 'RawFeature=-calt'
+  call require pos('Minion Pro', preamble) = 0, 'Original fonts in initial profile'
+  call require pos('\BookBuildVersion', preamble) = 0, 'Legacy invocation changed preamble'
+  call includes read(staged || '/boilerplate/bookmeta.tex'), '\splice{rxc -v}'
+  chapter = read(staged || '/crexx_vm_spec/instruction_chapter.tex')
+  call includes chapter, '\spliceliteral{rxvme example}'
+  call includes chapter, '\begin{bookterminaloutput}'
+  call includes chapter, '\includesvg[width=\linewidth]{../../svg/cnop.gv}'
+  dir = ''; title = ''; built = ''
+  do i = 1 to words(books)
+    name = word(books, i)
+    dir = staged || '/' || name
+    title = read(dir || '/' || name || '.tex')
+    if i = 1 then call includes title, 'texgyrepagella-regular.otf'
+    call includes title, '\date{\null\hfill \today}'
+    call require rxfs..pathkind(dir || '/LinkedGuide.md') = 1, 'Linked guide was not dereferenced'
+    call require read(dir || '/LinkedGuide.md') == '# Linked source' || nl, 'Guide contents'
+    built = dir || '/tex/book'
+    call check_calls built, 'pandoc pandoc xelatex makeindex biber xelatex makeindex biber xelatex xdvipdfmx'
+    call require read(built || '/Example.crexx') == "say 'ok'" || nl, 'Extracted source'
+    call require read(built || '/MixedCase-code-1.txt') == "say 'ok'" || nl, 'Listing source'
+    call includes read(built || '/MixedCase-code-1.txt.highlight.tex'), '\begin{Verbatim}'
+  end
+  return
+
+/* The recorder uses tabs around the working directory and encodes each
+ * argument as hex. Spaces in paths or arguments cannot split a field. */
+check_calls: procedure expose log
+  arg dir = .string, expected = .string, pdf = ''
+  lines = .string[]
+  call require qa_common..read_lines_file(log, lines) = 0, 'Cannot read command fixture log'
+  built = qa_common..physical_dir_path(dir)
+  seen = ''; tool = ''; cwd = ''; argv = ''; i = .int; start = 0; stop = 0
+  do i = 1 to lines[0]
+    start = pos('09'x, lines[i])
+    stop = pos('09'x, lines[i], start+1)
+    call require start > 1 & stop > start+1, 'Malformed command log'
+    tool = left(lines[i], start-1)
+    cwd = substr(lines[i], start+1, stop-start-1)
+    argv = substr(lines[i], stop+1)
+    if tool == 'scp' | tool == 'open' then do
+      call require pdf \== '', 'Unexpected publication request'
+      call require word(argv, 1) == bin2x(pdf as .binary), 'Wrong ' || tool || ' file'
+    end
+    if qa_common..to_slash(cwd) == built | tool == 'scp' | tool == 'open' then seen = seen tool
+  end
+  call require strip(seen) == expected, dir || ' received ' || seen || ', expected ' || expected
+  return
+
+check_versions: procedure expose work books
+  staged = work || '/versioned all'
+  version = 'crexx-1.0.0-beta.3+dev-snapshot.g0123456789ab'
+  call generate 'prepare', staged, 'all', 0, 'initial', version
+  staged = staged || '/docs/books'
+  call check_version read(staged || '/boilerplate/preamble.tex'), version
+  meta = read(staged || '/boilerplate/bookmeta.tex')
+  call includes meta, '\emph{\BookBuildVersion}'
+  call require pos('\splice{rxc -v}', meta) = 0, 'Versioned metadata still uses splice'
+  i = .int; name = ''; title = ''
+  do i = 1 to words(books)
+    name = word(books, i)
+    title = read(staged || '/' || name || '/' || name || '.tex')
+    call includes title, 'Build version: \BookBuildVersion'
+    call includes title, '\date{\null\hfill \today'
+  end
+  first = word(books, 1)
+  version = 'crexx-1.0.0-beta.3'
+  call generate 'prepare', work || '/versioned tag', first, 0, 'initial', version
+  call check_version read(work || '/versioned tag/docs/books/boilerplate/preamble.tex'), version
+  version = 'crexx-1.0.0+dev_snapshot.g0123456789ab'
+  call generate 'prepare', work || '/versioned underscore', first, 0, 'initial', version
+  preamble = read(work || '/versioned underscore/docs/books/boilerplate/preamble.tex')
+  call includes preamble, 'dev\_\allowbreak{}snapshot'
+  call check_version preamble, version
+  invalid = .string[]
+  invalid[1] = ''; invalid[2] = 'bad version'; invalid[3] = 'bad%version'; invalid[4] = 'bad&version'
+  invalid[5] = 'bad#version'; invalid[6] = 'bad\version'; invalid[7] = '-bad'; invalid[8] = copies('a', 97)
+  dir = ''
+  do i = 1 to invalid[0]
+    dir = work || '/invalid-version-' || i
+    call generate 'prepare', dir, first, 2, 'initial', invalid[i]
+    call require rxfs..pathkind(dir) = 0, 'Output for invalid version ' || invalid[i]
+  end
+  return
+
+check_failures: procedure expose work books
+  first = word(books, 1)
+  tools = 'pandoc xelatex makeindex biber xdvipdfmx'
+  i = .int; tool = ''; dest = ''; sequence = ''
+  do i = 1 to words(tools)
+    tool = word(tools, i)
+    dest = work || '/failed-' || tool
+    call generate 'build', dest, first, -1, '', '/', 'TT_FAIL=' || tool
+    if i = 1 then sequence = 'pandoc'
+    else if i < 5 then sequence = subword('pandoc pandoc xelatex makeindex biber', 1, i + 1)
+    else sequence = 'pandoc pandoc xelatex makeindex biber xelatex makeindex biber xelatex xdvipdfmx'
+    call check_calls dest || '/docs/books/' || first || '/tex/book', sequence
+  end
+  call generate 'build', work || '/missing-pdf', first, -1, '', '/', 'TT_NO_PDF=1'
+  call generate 'build', work || '/rejected-index', first, -1, '', '/', 'TT_INDEX_REJECT=1'
+  return
+
+check_original: procedure expose work books nl
+  first = word(books, 1)
+  dir = work || '/original-fonts'
+  call generate 'prepare', dir, first, 0, 'original'
+  dir = dir || '/docs/books'
+  preamble = read(dir || '/boilerplate/preamble.tex')
+  call includes preamble, 'Minion Pro'
+  call includes read(dir || '/' || first || '/' || first || '.tex'), 'Bodoni URW' || nl || '    Light'
+  call check_styles preamble
+  call require pos('\input{../../../boilerplate/glyph-fallback}', preamble) = 0, 'Unexpected fallback'
+  dir = work || '/original-fonts-versioned'
+  version = 'crexx-1.0.0-beta.3'
+  call generate 'prepare', dir, first, 0, 'original', version
+  dir = dir || '/docs/books'
+  preamble = read(dir || '/boilerplate/preamble.tex')
+  call includes preamble, 'Minion Pro'
+  call check_version preamble, version
+  call includes read(dir || '/' || first || '/' || first || '.tex'), 'Build version: \BookBuildVersion'
+  return
+
+check_inputs: procedure expose work source books
+  first = word(books, 1)
+  call generate 'build', work || '/four books', first, 2
+  call generate 'build', source || '/bad-output', first, 2
+  alias = work || '/source-alias'
+  call require qa_common..create_symlink(source, alias) = 0, 'Source directory alias'
+  call generate 'build', alias || '/bad-output', first, 2
+  call generate 'build', work || '/unknown', 'unknown', 2
+  call generate 'prepare', work || '/unknown-font-profile', first, 2, 'unknown'
+  call generate 'check', work || '/missing-tools', 'all', 1, '', '/', 'missing'
+  call require rxfs..pathkind(work || '/missing-tools') = 0, 'Output despite missing tool'
+  call mkdir work || '/empty repo'
+  call generate 'prepare', work || '/missing-input', 'all', 1, '', '/', '', work || '/empty repo'
+  call require rxfs..pathkind(work || '/missing-input') = 0, 'Output despite missing input'
+  return
+
+check_options: procedure expose work source books
+  first = word(books, 1)
+  dest = work || '/cloud destination'
+  call mkdir dest
+  output = work || '/option build'
+  pdf = output || '/' || first || '.pdf'
+  args = environment('private')
+  call arrayappend args, work || '/build-linked.rxbin'
+  call arrayappend args, '-a'
+  call arrayappend args, 'build'
+  call arrayappend args, source || '/docs/books/' || first
+  call arrayappend args, output
+  call arrayappend args, first
+  basic = args
+  call arrayappend args, '-copy'
+  call arrayappend args, '-crexx'
+  call arrayappend args, '-show'
+  call run 'cmake', args
+  call require read(dest || '/' || first || '.pdf') == read(pdf), 'Copy differs'
+  sequence = 'pandoc pandoc xelatex makeindex biber xelatex makeindex biber xelatex xdvipdfmx scp'
+  if left(qa_common..detect_local_profile(), 6) == 'macos-' then sequence = sequence || ' open'
+  call check_calls output, sequence, pdf
+  basic[5] = 'TT_NO_PDF=1'
+  call run 'cmake', basic, -1
+  call require rxfs..pathkind(pdf) = 0, 'Stale PDF retained'
+  return
+
+exercise: procedure expose source work
+  call build
+  call prepare_tools
+  call fixture
+  before = input_inventory()
+  call generate 'check', work || '/check output'
+  call require rxfs..pathkind(work || '/check output') = 0, 'Check produced output'
+  call generate 'build', work || '/four books'
+  call check_legacy
+  call check_versions
+  call check_failures
+  call check_original
+  call check_inputs
+  call check_options
+  call require before == input_inventory(), 'Source fixture changed'
+  return
+
+main: procedure = .int expose root product suffix vm work source log fixture_path separator books guards nl actions
+  arg argv = .string[]
+  root = getenv('CREXX_REPO_ROOT') || '/tools/texttools'
+  product = ''; parent = ''; i = .int
+  do i = 1 to argv[0] by 2
+    if i = argv[0] then return 2
+    select
+      when argv[i] == '--bin' then product = qa_common..physical_dir_path(argv[i+1])
+      when argv[i] == '--work' then parent = argv[i+1]
+      otherwise return 2
+    end
+  end
+  if product == '' then return 2
+  suffix = ''; separator = ':'
+  if rxfs..windows() then do; suffix = '.exe'; separator = ';'; end
+  vm = product || '/rxvm' || suffix
+  work = ''; err = ''; status = 1
+  if qa_workspace..create_workspace(parent, work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  source = work || '/source with spaces'; log = work || '/commands.tsv'; fixture_path = ''
+  books = 'crexx_language_reference crexx_programming_guide crexx_vm_spec crexx_library_reference'
+  guards = 'splice-guard glyph-fallback listings-cmake-compat'
+  nl = '0a'x; actions = 0
+  do
+    call exercise
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 then do
+    say 'TextTools checks passed:' actions 'actions.'
+    say 'Mock typesetter checks do not qualify PDF output.'
+  end
+  return status

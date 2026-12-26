@@ -71,10 +71,11 @@ implied by macOS checks or the separate shared UI/native Windows examples.
 
 ## Maintained packaging and checks
 
-From the repository root, create a new archive with:
+From the repository root, run the Level B packaging tool with a new archive name.
+It uses the shared RXPIP writer and requires `gzip` on the host.
 
 ```sh
-python3 examples/franz-lotto/package-rxpip.py OUTPUT.rxpkg
+bash scripts/crexx-qa.sh examples/franz-lotto/package_rxpip.crexx OUTPUT.rxpkg
 ```
 
 The builder never overwrites an existing destination or publishes it. The five

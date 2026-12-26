@@ -1,0 +1,157 @@
+/* Check the existing L0, L1 and L2 generators without rebuilding the tools.
+ * Use frontend BUILD OUTPUT [--noopt-build OTHER] or comments BUILD OUTPUT.
+ * The positional output argument is retained for callers. All files are private. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, message = .string
+  if ok = 0 then assembler signal "ERROR",message
+  return
+
+save: procedure
+  arg path = .string, text = .string
+  bytes = text as .binary
+  call require writebinary(path, bytes) = binlength(bytes), 'Cannot write ' || path
+  return
+
+/* Compare complete stdout, never the diagnostic stream. A launch failure
+ * must not satisfy a negative grammar case. */
+check_stages: procedure = .string expose stages bin suffix work
+  arg name = .string, spec = .string, accepted = .int, vm_count = 1, expected_line = 0
+  file = work || '/' || name || '.levell'
+  call save file, spec
+  args = .string[]
+  args[2] = '-a'; args[3] = file; args[4] = '--rxas'
+  if name == 'parser-only' then args[4] = '--graph'
+  first = ''; out = ''; err = ''
+  stage = .int; i = .int
+  do stage = 0 to 2
+    args[1] = stages || '/L' || stage || '/rxlang-linked.rxbin'
+    call require rxfs..isfile(args[1]) = 1, 'Missing generator ' || args[1]
+    do i = 1 to vm_count
+      vm = word('rxtvm rxbvm', i)
+      code = qa_common..run_tool_capture(bin || '/' || vm || suffix, args, out, err, work)
+      label = name || ' L' || stage || ' ' || vm
+      if code = 127 | (code = 0) <> accepted | pos('Warning in ', out || err) > 0 then ,
+        call require 0, label || ' rc=' || code || ' ' || right(out || err, 1200)
+      if expected_line > 0 then call require pos('line ' || expected_line || ',', out) > 0, label || ' wrong diagnostic line'
+      if accepted = 0 then iterate
+      if stage = 0 & i = 1 then first = out
+      call require out \== '' & first == out, label || ' generated artifact mismatch'
+    end
+  end
+  return first
+
+frontend: procedure expose root stages
+  arg noopt = .string
+  source = changestr('0d0a'x, qa_common..read_text_file(root || '/langtools/examples/settings.levell'), '0a'x)
+  call check_stages 'settings', source, 1
+  call check_stages 'settings-unicode-comment', source || '0a'x || '/* 😀 café */' || '0a'x, 1
+  call check_stages 'lexer-only', qa_common..read_text_file(root || '/tools/unicode/gennorm2.levell'), 1
+  grammar = 'options levell|namespace probe|item: token=1|parse: parser semantics contextfree input tokens start root|root: rule = item|'
+  call check_stages 'parser-only', changestr('|', grammar, '0a'x), 1
+
+  rule = 'value: rule = number | string'
+  missing = 'value: rule = missing'
+  invalid = changestr(rule, source, missing)
+  call check_stages 'undefined', invalid, 0
+  call check_stages 'duplicate', source || '0a'x || 'identifier: token = 17' || '0a'x, 0
+  call check_stages 'unclosed-group', changestr(rule, source, 'value: rule = (number | string'), 0
+  call check_stages 'unclosed-quote', source || '0a'x || "bad: diagnostic = 'missing" || '0a'x, 0
+  call check_stages 'bad-codepoint', changestr('U+0030', source, 'U+110000'), 0
+  call check_stages 'charset-cycle', changestr('digit: charset = U+0030 to U+0039', source, 'digit: charset = digit'), 0
+  call check_stages 'inverted-range', changestr('U+0030 to U+0039', source, 'U+0039 to U+0030'), 0
+  call check_stages 'duplicate-id', changestr('number: token = 2', source, 'number: token = 1'), 0
+  call check_stages 'empty-lexical', changestr('space+ then skip', source, 'space* then skip'), 0
+  call check_stages 'reserved-eof', changestr('number.rule: rule = digit+ then emit number', source, 'number.rule: rule = eof then skip'), 0
+  lines = .string[]
+  call qa_common..split_lines invalid, lines
+  i = .int; expected = 0
+  do i = 1 to lines[0]
+    if pos(missing, lines[i]) > 0 then expected = i
+  end
+  call require expected > 0, 'Missing diagnostic fixture'
+  call check_stages 'lf', invalid, 0, 1, expected
+  call check_stages 'cr', changestr('0a'x, invalid, '0d'x), 0, 1, expected
+  call check_stages 'crlf', changestr('0a'x, invalid, '0d0a'x), 0, 1, expected
+  if noopt \== '' then do
+    other = noopt || '/langtools/bootstrap/L2/llsyntax.rxas'
+    current = stages || '/L2/llsyntax.rxas'
+    call require rxfs..isfile(current) = 1 & rxfs..isfile(other) = 1, 'Missing self-description artifact'
+    call require readbinary(other) == readbinary(current), 'Optimization changed self-description artifact'
+  end
+  return
+
+comments: procedure expose root bin suffix work
+  nl = '0a'x
+  spec = 'options levell' || nl || 'namespace comments_stages' || nl || 'word: token' || nl || ,
+    "hash: comments line '#' outside quoted.text" || nl || ,
+    "plain: comments block '/*' '*/' outside quoted.text newlines keep" || nl || ,
+    "nested: comments nested '(*' '*)' outside quoted.text" || nl || ,
+    'scan: lexer input utf8' || nl || ,
+    '  body: charset = scalar except ''"''' || nl || ,
+    '  quoted.text: pattern = ''"'' body* ''"''' || nl || ,
+    '  word.lex: rule = quoted.text then emit word' || nl || ,
+    "  whitespace: rule = (' ' | U+000A | U+000D)+ then skip" || nl || ,
+    'parse: parser start root' || nl || '  root: rule = word*' || nl
+  good = check_stages('valid', spec, 1, 2)
+  output = work || '/last-good.rxas'
+  invalid = work || '/duplicate.levell'
+  call save output, good
+  call save invalid, spec || nl || "duplicate: comments nested '#' '!'" || nl
+  args = .string[]
+  args[1] = '-DLEVEL_L=' || bin || '/rxlang' || suffix; args[2] = '-DSPEC=' || invalid
+  args[3] = '-DOUTPUT=' || output; args[4] = '-DFORMAT=rxas'
+  args[5] = '-P'; args[6] = root || '/langtools/cmake/generate.cmake'
+  out = ''; err = ''
+  code = qa_common..run_tool_capture('cmake', args, out, err, work)
+  data = out || err
+  call require code <> 0 & pos('LL_COMMENT_CONTRACT', data) > 0 & pos('duplicate opener', data) > 0, data
+  call require readbinary(output) == good as .binary, 'Failed generation replaced last good output'
+  call require rxfs..pathkind(output || '.tmp') = 0, 'Failed generation left temporary output'
+  entries = .string[]
+  call require rxfs..listdir(work, entries) >= 0, work
+  i = .int
+  do i = 1 to entries[0]
+    call require pos('last-good.rxas.stage-', entries[i]) <> 1, 'Retained staging directory ' || entries[i]
+  end
+  return
+
+main: procedure = .int expose root stages bin suffix work
+  arg argv = .string[]
+  if argv[0] <> 3 & argv[0] <> 5 then return 2
+  if argv[1] \== 'comments' & argv[1] \== 'frontend' then return 2
+  noopt = ''
+  if argv[0] = 5 then do
+    if argv[1] \== 'frontend' | argv[4] \== '--noopt-build' then return 2
+    noopt = qa_common..physical_dir_path(argv[5])
+  end
+  root = getenv('CREXX_REPO_ROOT')
+  build = qa_common..physical_dir_path(argv[2])
+  bin = build || '/bin'; stages = build || '/langtools/bootstrap'
+  suffix = ''
+  if rxfs..windows() = 1 then suffix = '.exe'
+  work = ''; err = ''; result = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    if argv[1] == 'frontend' then call frontend noopt
+    else call comments
+    result = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if result <> 0 then return result
+  if argv[1] == 'frontend' then say 'frontend_cases=17; stages=3; failures=0'
+  else say 'comment_stage_cells=6; atomic_preservation=true; failures=0'
+  return 0

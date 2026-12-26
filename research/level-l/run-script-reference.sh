@@ -11,7 +11,7 @@ case "$task_mode" in opt|noopt) ;; *) exit 2;; esac
 task_build="$LEVEL_L_RUN_ROOT/build/script-reference-$task_mode"
 task_deps="$LEVEL_L_RUN_ROOT/build/rexxscript-imports"
 mkdir -p "$task_build/imports"
-python3 "$task_dir/cases/prepare-script-reference.py" --bin "$task_bin" --output "$task_deps"
+bash "$task_root/scripts/crexx-qa.sh" "$task_dir/cases/prepare_script_reference.crexx" --bin "$task_bin" --output "$task_deps"
 task_log=$(mktemp "$LEVEL_L_RUN_ROOT"/crexx-levell-script-reference.XXXXXX)
 printf 'Build log: %s\n' "$task_log"
 task_flags=(-x --no-exe-import)

@@ -1,0 +1,238 @@
+/* Independent Unicode 17 scalar-property oracle. BUILD OUTPUT retains the
+ * former invocation shape. All generated files stay in owned scratch. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+run: procedure = .string expose bin suffix work
+  arg name = .string, args = .string[], expected = 0, marker = ''
+  command = bin || '/' || name || suffix
+  if name == 'cmake' then command = name
+  out = ''; err = ''
+  code = qa_common..run_tool_capture(command, args, out, err, work)
+  text = out || err
+  ok = code = expected & pos('Warning in ', text) = 0
+  if marker \== '' then ok = ok & pos(marker, text) > 0
+  if ok = 0 then call require 0, name || ' rc=' || code || '0a'x || right(text, min(length(text), 2000))
+  return out
+
+/* Decode observed endpoint pairs into streams. Each property must be a
+ * canonical union: sorted, disjoint, with no adjacent intervals left apart. */
+decode: procedure expose names cursor finish lows highs
+  arg text = .string
+  lines = .string[]
+  call qa_common..split_lines text, lines
+  call require lines[1] == 'VERSION|17.0.0', 'Unexpected Unicode version'
+  i = .int; j = .int; slot = .int; split = .int; prev = .int; low = .int; high = .int
+  name = ''; image = '' as .binary
+  do i = 1 to words(names)
+    cursor[i] = 0; finish[i] = 0
+  end
+  do i = 2 to lines[0]
+    if i = lines[0] & lines[i] == '' then leave
+    call require left(lines[i], 9) == 'PROPERTY|', 'Unexpected probe output'
+    split = pos('|', lines[i], 10)
+    call require split > 10, 'Missing property name'
+    name = substr(lines[i], 10, split-10)
+    slot = wordpos(name, names)
+    call require slot > 0, 'Unknown property ' || name
+    call require cursor[slot] = 0, 'Repeated property ' || name
+    cursor[slot] = lows[0] + 1
+    image = x2bin(substr(lines[i], split+1))
+    call require binlength(image) // 8 = 0, 'Incomplete pair ' || name
+    prev = -2
+    do j = 0 to binlength(image)-1 by 8
+      low = <at..i32>(j) image
+      high = <at..i32>(j+4) image
+      call require low > prev+1 & high >= low & high <= 1114111, 'Non-canonical ' || name
+      call require high < 55296 | low > 57343, 'Surrogate in ' || name
+      lows[lows[0]+1] = low
+      highs[highs[0]+1] = high
+      prev = high
+    end
+    finish[slot] = lows[0]
+  end
+  do i = 1 to words(names)
+    call require cursor[i] > 0, 'Missing property ' || word(names, i)
+  end
+  return
+
+/* Consume the raw data against the observed streams without constructing
+ * or merging expected intervals with the generator's algorithm. */
+consume: procedure expose names cursor finish lows highs
+  arg name = .string, low = .int, high = .int
+  slot = wordpos(name, names)
+  if slot = 0 then call require 0, 'Unexpected property ' || name
+  at = cursor[slot]
+  if at > finish[slot] then call require 0, 'Missing ' || name || ' at ' || low
+  if lows[at] <> low | high < low | highs[at] < high then ,
+    call require 0, name || ' wanted ' || low || '..' || high || ' observed ' || lows[at] || '..' || highs[at]
+  if high = highs[at] then cursor[slot] = at+1
+  else lows[at] = high+1
+  return
+
+properties: procedure expose raw names
+  arg filename = .string
+  lines = .string[]
+  call require qa_common..read_lines_file(raw || '/' || filename, lines) = 0, filename
+  i = .int; body = ''; name = ''; range = ''; sep = .int
+  do i = 1 to lines[0]
+    body = strip(left(lines[i], pos('#', lines[i] || '#')-1))
+    if body == '' then iterate
+    sep = pos(';', body)
+    call require sep > 1, filename || ' line ' || i
+    name = word(changestr(';', substr(body, sep+1), ' '), 1)
+    if wordpos(name, names) = 0 then iterate
+    range = changestr('..', strip(left(body, sep-1)), ' ')
+    call consume name, x2d(word(range, 1)), x2d(word(range, words(range)))
+  end
+  return
+
+category: procedure
+  arg name = .string, low = .int, high = .int
+  if name == 'Cs' then do
+    call require low >= 55296 & high <= 57343, 'Unexpected surrogate category'
+    return
+  end
+  call consume 'gc.' || name, low, high
+  call consume 'gc.' || left(name, 1), low, high
+  return
+
+categories: procedure expose raw
+  lines = .string[]
+  call require qa_common..read_lines_file(raw || '/UnicodeData.txt', lines) = 0, 'Missing UnicodeData.txt'
+  i = .int; first = .int; second = .int; low = .int; high = .int; next = 0
+  label = ''; name = ''; pending = -1; paired = ''
+  do i = 1 to lines[0]
+    first = pos(';', lines[i]); second = pos(';', lines[i], first+1)
+    call require first > 1 & second > first+1, 'Bad UnicodeData record ' || i
+    high = x2d(left(lines[i], first-1))
+    label = substr(lines[i], first+1, second-first-1)
+    name = substr(lines[i], second+1, 2)
+    if right(label, 8) == ', First>' then do
+      call require pending < 0, 'Nested First range'
+      pending = high; paired = name
+      iterate
+    end
+    low = high
+    if right(label, 7) == ', Last>' then do
+      call require pending >= 0 & name == paired, 'Unmatched Last range'
+      low = pending; pending = -1
+    end
+    call require pending < 0 & low >= next & high >= low, 'Unsorted UnicodeData record ' || i
+    if low > next then call category 'Cn', next, low-1
+    call category name, low, high
+    next = high+1
+  end
+  call require pending < 0, 'Unterminated First range'
+  if next <= 1114111 then call category 'Cn', next, 1114111
+  return
+
+oracle: procedure expose names cursor finish lows highs
+  arg output = .string
+  names = 'XID_Start XID_Continue Alphabetic Lowercase Uppercase Default_Ignorable_Code_Point White_Space Pattern_White_Space ' || ,
+    'gc.Lu gc.Ll gc.Lt gc.Lm gc.Lo gc.Mn gc.Mc gc.Me gc.Nd gc.Nl gc.No gc.Pc gc.Pd gc.Ps gc.Pe gc.Pi gc.Pf gc.Po ' || ,
+    'gc.Sm gc.Sc gc.Sk gc.So gc.Zs gc.Zl gc.Zp gc.Cc gc.Cf gc.Cs gc.Co gc.Cn gc.L gc.M gc.N gc.P gc.S gc.Z gc.C'
+  cursor = .int[]; finish = .int[]; lows = .int[]; highs = .int[]
+  call decode output
+  call properties 'DerivedCoreProperties.txt'
+  call properties 'PropList.txt'
+  call categories
+  i = .int
+  do i = 1 to words(names)
+    call require cursor[i] > finish[i], 'Extra interval in ' || word(names, i)
+  end
+  return
+
+checksum: procedure expose root raw work build bin suffix
+  damaged = work || '/damaged'
+  files = .string[]; links = .string[]
+  call require qa_common..list_tree_files(raw, files, links) = 0 & links[0] = 0, 'Missing data directory'
+  i = .int; path = ''
+  do i = 1 to files[0]
+    path = '/' || files[i]
+    call require qa_common..copy_file_excl(raw || path, damaged || path) = 0, path
+  end
+  file = damaged || '/PropList.txt'
+  changed = binconcat(readbinary(file), ('0a'x || '# deliberate corruption' || '0a'x) as .binary)
+  call require writebinary(file, changed) = binlength(changed), 'Cannot prepare damaged input'
+  output = work || '/preserved.crexx'; before = ('last good artifact' || '0a'x) as .binary
+  call require writebinary(output, before) = binlength(before), output
+  args = .string[]
+  args[1] = '-DVM=' || bin || '/rxtvm' || suffix
+  args[2] = '-DGENERATOR=' || build || '/lib/rxfnsl/rexx/properties/generator-linked.rxbin'
+  args[3] = '-DDATA=' || damaged; args[4] = '-DOUTPUT=' || output
+  args[5] = '-P'; args[6] = root || '/lib/rxfnsl/unicode/generate-properties.cmake'
+  call run 'cmake', args, 1, 'Pinned Unicode data checksum mismatch: PropList.txt'
+  call require readbinary(output) == before & rxfs..pathkind(output || '.tmp') = 0, 'Replaced last good artifact'
+  return
+
+exercise: procedure expose root bin work
+  noopt = .int; vm = .int; args = .string[]; assembled = .string[]
+  source = root || '/langtools/tests/property-probe.crexx'
+  probe = work || '/probe'; linked = work || '/linked'
+  first = ''; output = ''
+  do noopt = 0 to 1
+    call arraydrop args
+    call arraydrop assembled
+    if noopt then do; args[1] = '-n'; assembled[1] = '-n'; end
+    call arrayappend args, '-x'
+    call arrayappend args, '--no-exe-import'
+    call arrayappend args, '-i'
+    call arrayappend args, bin
+    call arrayappend args, '-o'
+    call arrayappend args, probe
+    call arrayappend args, source
+    call run 'rxc', args
+    call arrayappend assembled, probe
+    call run 'rxas', assembled
+    call arraydrop args
+    args[1] = '-s'; args[2] = '-o'; args[3] = linked; args[4] = probe || '.rxbin'
+    args[5] = bin || '/rxfnsl.rxbin'; args[6] = bin || '/library.rxbin'
+    call run 'rxlink', args
+    call arraydrop args
+    args[1] = linked || '.rxbin'
+    do vm = 1 to 2
+      output = run(word('rxtvm rxbvm', vm), args)
+      if noopt = 0 & vm = 1 then do
+        call oracle output
+        first = output
+      end
+      else call require output == first, 'Property bytes differ between VM or optimization modes'
+    end
+  end
+  call checksum
+  return
+
+main: procedure = .int expose root raw build bin suffix work
+  arg argv = .string[]
+  if argv[0] <> 2 then return 2
+  root = getenv('CREXX_REPO_ROOT')
+  raw = root || '/lib/rxfnsb/unicode/data/unicode-17.0.0'
+  build = qa_common..physical_dir_path(argv[1])
+  bin = build || '/bin'; suffix = ''
+  if rxfs..windows() then suffix = '.exe'
+  work = ''; err = ''; result = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    call exercise
+    result = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if result = 0 then say 'properties=45; native_cells=4; checksum_preservation=1; failures=0'
+  return result

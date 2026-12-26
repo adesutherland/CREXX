@@ -1,0 +1,528 @@
+/* Compare independent research inputs with their maintained fixtures.
+ * MODE [--update] [--fixtures DIR] uses the adjacent fixtures by default.
+ * A frozen corpus cannot be silently replaced, even in update mode. */
+options levelb
+import rxfnsb
+import rxfs
+import rxhash
+import rxjson
+import qa_common
+
+require: procedure
+  arg ok = .int, detail = .string
+  if ok = 0 then assembler signal "ERROR",detail
+  return
+
+fixture: procedure expose folder update
+  arg name = .string, text = .string, frozen = 0
+  path = folder || '/' || name
+  kind = rxfs..pathkind(path)
+  call require kind = 0 | kind = 1, 'Invalid fixture path ' || path
+  if kind = 1 then do
+    if readbinary(path) == (text as .binary) then return
+    call require frozen = 0, 'Frozen corpus changed ' || path
+  end
+  call require update, 'Fixture differs ' || path || ' (review before using --update)'
+  call require qa_common..mkdir_p(folder) = 0 & rxfs..isdir(folder), folder
+  call require qa_common..write_text_file(path, text) = 0, 'Cannot write ' || path
+  return
+
+/* Substitution costs two, exactly the cost of a deletion and an insertion. */
+distance: procedure = .int
+  arg source = .string, target = .string
+  a = .int[]; b = .int[]; i = .int; j = .int; extra = .int
+  do j = 0 to length(target)
+    a[j+1] = j
+  end
+  do i = 1 to length(source)
+    b[1] = i
+    do j = 1 to length(target)
+      extra = 2*(substr(source, i, 1) \== substr(target, j, 1))
+      b[j+1] = min(a[j+1]+1, b[j]+1, a[j]+extra)
+    end
+    a = b
+  end
+  return a[length(target)+1]
+
+lrrepair: procedure expose nl
+  output = ''; words_at_size = 1; size = .int; index = .int; j = .int; number = .int
+  text = ''; cost = .int; hex = ''; count = 0
+  do size = 0 to 4
+    do index = 0 to words_at_size-1
+      number = index; text = ''
+      do j = 1 to size
+        text = substr('abc', (number <mod> 3)+1, 1) || text
+        number = number <idiv> 3
+      end
+      cost = min(distance(text, 'a'), distance(text, 'ab'), distance(text, 'ba'))
+      hex = bin2x(text as .binary)
+      if hex == '' then hex = '-'
+      output = output || hex || ' ' || cost || nl
+      count = count+1
+    end
+    words_at_size = words_at_size*3
+  end
+  call fixture 'lrrepair-finite-oracle.txt', output
+  say 'lrrepair_reference_cases=' || count
+  return
+
+script_row: procedure expose records lines nl
+  arg id = .string, index = .int, source = .string
+  kind = 'statement'; extra = ''; split = 'development'
+  if id == 'E' then do
+    kind = 'expression'
+    extra = '    "expression": ' || jsonquote(source) || ',' || nl
+    source = 'result=' || source
+  end
+  if (index <mod> 3) = 1 then split = 'heldout'
+  id = id || right(index, 3, '0')
+  if records \== '' then records = records || ',' || nl
+  records = records || '  {' || nl || '    "id": "' || id || '",' || nl || ,
+    '    "kind": "' || kind || '",' || nl || extra || '    "source": ' || jsonquote(source) || ',' || nl || ,
+    '    "split": "' || split || '"' || nl || '  }'
+  lines = lines || id || '|' || bin2x(source as .binary) || nl
+  return
+
+script: procedure expose records lines nl
+  expr = .string[]; stmt = .string[]
+  expr[1] = '1+2*3'; expr[2] = '10-3-2'; expr[3] = '8/3'; expr[4] = '-8/3'
+  expr[5] = '--2'; expr[6] = '1--2'; expr[7] = "'a' 'b'"; expr[8] = "'a''b'"
+  expr[9] = "'a' || 'b'"; expr[10] = 'x+3'; expr[11] = "'total ' || x"; expr[12] = '12x'
+  expr[13] = "length('abc')"; expr[14] = "substr('abc',2)"; expr[15] = "substr('abc',2,)"
+  expr[16] = "substr('abc',,2)"; expr[17] = "substr('abc',2,1)"; expr[18] = "length(substr('abcdef',2,3))"
+  expr[19] = "'12'+3"; expr[20] = '1+'; expr[21] = '(1+2)'; expr[22] = '1**2'; expr[23] = "'open"
+  expr[24] = 'unknown'; expr[25] = '1/0'; expr[26] = "'a'+2"; expr[27] = 'length()'
+  expr[28] = "substr('abc',0)"; expr[29] = '1' || nl || '+2'; expr[30] = '1e2'
+  seed = expr[1]; i = .int; prefix = ''; tail = ''
+  do i = 1 to length(seed)
+    prefix = left(seed, i-1); tail = substr(seed, i+1)
+    call arrayappend expr, prefix || tail
+    call arrayappend expr, prefix || '@' || tail
+  end
+  stmt[1] = "a=1;say 'starting';say a;a=a+2;result=a"
+  stmt[2] = "result=x+3;say result"; stmt[3] = "say 'before';result='after';say result"
+  stmt[4] = "if 0 then do; say 'bad'; end; say 'good'"
+  stmt[5] = "say 'before'; signal done; say 'bad'; done:; say 'after'"
+  stmt[6] = "result=1+;say 'later'"; stmt[7] = "result=substr('abc',0);say 'later'"
+  stmt[8] = 'result=1/*comment*/+2'; stmt[9] = "result='/*quoted*/'"; stmt[10] = "say 'a;b';result=3"
+  seen = .string[]
+  do i = 1 to expr[0]
+    if qa_common..array_contains(seen, expr[i]) then iterate
+    call script_row 'E', seen[0], expr[i]
+    call arrayappend seen, expr[i]
+  end
+  do i = 1 to stmt[0]
+    call script_row 'S', i-1, stmt[i]
+  end
+  call fixture 'script-corpus.json', '[' || nl || records || nl || ']' || nl, 1
+  call fixture 'script-input.txt', lines
+  say 'script_reference_cases=' || (seen[0]+stmt[0])
+  return
+
+/* A small recursive-descent reader kept independent of the candidate
+ * generator. TinyConfig emits a node tree. The extended grammar additionally
+ * recognizes sections and comments and emits flattened assignments. */
+peek: procedure = .string expose text at
+  if at > length(text) then return ''
+  return substr(text, at, 1)
+
+need: procedure expose at invalid
+  arg ch = .string
+  if peek() \== ch then invalid = 1
+  else at = at+1
+  return
+
+spaces: procedure expose text at sections invalid
+  ch = ''; stop = .int
+  do while at <= length(text) & invalid = 0
+    ch = peek()
+    if pos(ch, '20090d0a'x) > 0 then at = at+1
+    else if sections & substr(text, at, 2) == '/*' then do
+      stop = pos('*/', text, at+2)
+      if stop = 0 then do; invalid = 1; return; end
+      do while at < stop
+        if c2d(peek()) > 127 then do; invalid = 1; return; end
+        at = at+1
+      end
+      at = stop+2
+    end
+    else leave
+  end
+  return
+
+node: procedure = .string expose at
+  arg tag = .string, start = .int, children = ''
+  return tag || '@' || (start-1) || ':' || (at-1) || '[' || children || ']'
+
+config_name: procedure = .string expose text at invalid
+  letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_'
+  start = at
+  if at > length(text) | pos(peek(), letters) = 0 then do; invalid = 1; return ''; end
+  at = at+1
+  do while at <= length(text)
+    if pos(peek(), letters || '0123456789') = 0 then leave
+    at = at+1
+  end
+  return substr(text, start, at-start)
+
+config_value: procedure = .string expose text at invalid
+  start = at; ch = peek(); children = ''; current = ''
+  if invalid | at > length(text) then do; invalid = 1; return ''; end
+  select
+    when ch == '[' then do
+      at = at+1; call spaces
+      if peek() \== ']' then do
+        children = config_value()
+        call spaces
+        do while invalid = 0 & peek() == ','
+          at = at+1; call spaces
+          children = children || config_value()
+          call spaces
+        end
+      end
+      call need ']'
+      return node('array', start, children)
+    end
+    when ch == '"' then do
+      at = at+1
+      do while at <= length(text)
+        current = peek()
+        if current == '"' then leave
+        if c2d(current) < 32 | c2d(current) > 126 then do; invalid = 1; return ''; end
+        at = at+1
+        if current == '\' then do
+          if peek() \== '"' & peek() \== '\' then do; invalid = 1; return ''; end
+          at = at+1
+        end
+      end
+      call need '"'
+      return node('string', start)
+    end
+    when ch == '-' | pos(ch, '0123456789') > 0 then do
+      if ch == '-' then at = at+1
+      digits = at
+      do while at <= length(text)
+        if pos(peek(), '0123456789') = 0 then leave
+        at = at+1
+      end
+      if digits = at then invalid = 1
+      return node('number', start)
+    end
+    when substr(text, at, 4) == 'true' then at = at+4
+    when substr(text, at, 5) == 'false' then at = at+5
+    otherwise invalid = 1
+  end
+  return node('boolean', start)
+
+entries: procedure = .string expose text at invalid sections nl
+  arg prefix = ''
+  output = ''; name = ''; start = .int; name_node = ''; value = ''; raw = ''; begin = .int
+  call spaces
+  do while invalid = 0 & at <= length(text)
+    if sections & peek() == '}' then leave
+    start = at; name = config_name()
+    if invalid then leave
+    name_node = node('name', start)
+    call spaces
+    if sections & peek() == '{' then do
+      at = at+1
+      output = output || entries(prefix || name || '.')
+      call need '}'
+    end
+    else do
+      call need '='
+      call spaces
+      begin = at
+      value = config_value()
+      if invalid then leave
+      raw = substr(text, begin, at-begin)
+      call spaces
+      call need ';'
+      if sections then output = output || prefix || name || '=' || raw || nl
+      else output = output || node('entry', start, name_node || value)
+    end
+    call spaces
+  end
+  return output
+
+config: procedure expose text at invalid sections nl
+  arg extended = .int
+  sections = extended
+  inputs = .string[]; seed = ''; replace = ''; insertions = ''; file = ''
+  i = .int; j = .int
+  if sections then do
+    seed = 'a{x=1;}'; replace = '?'; insertions = ' };'; file = 'config-sections-reference.txt'
+    inputs[1] = ''; inputs[2] = '/* only comment */'; inputs[3] = seed
+    inputs[4] = '/* header */ site { title="Demo"; data { count=12; flags=[true, /*flag*/ false, [1,-2]]; } } tail="done";'
+    inputs[5] = 'true { false=true; } false="a\"b";'
+    inputs[6] = 'x="/* string, not trivia */"; /***/ empty{}'
+    inputs[7] = 'a { x="\\"; }'; inputs[8] = 'a { /* nested /* is text */ x=1; }'
+    inputs[9] = 'a{x=1;} /* open'; inputs[10] = 'a{x=1;'; inputs[11] = 'a{x=1;} trailing'
+    inputs[12] = 'x=[1,];'; inputs[13] = 'x="é";'; inputs[14] = 'x=1;/*é*/'
+    inputs[15] = 'x=1;/*' || '00'x || '*/'; inputs[16] = 'x=1;' || '00'x
+    inputs[17] = 'x=truefalse;'; inputs[18] = 'x="unterminated;'; inputs[19] = 'x=-;'
+    do i = 1 to 4
+      call arrayappend inputs, copies('n{', i) || 'x="value";' || copies('}', i)
+    end
+  end
+  else do
+    seed = 'a=[1,"x"];'; replace = '?],'; insertions = '[,;'; file = 'config-reference.txt'
+    inputs[1] = ''; inputs[2] = seed
+    inputs[3] = 'port = 8080; name="demo"; flags=[true, false, [1,-2], "a\"b"];'
+    inputs[4] = 'x=[]; y=[[]]; x=1;'; inputs[5] = 'z="\\";'
+    inputs[6] = 'x=0;' || nl || '  y=-001;'; inputs[7] = 'nul="' || '00'x || '";'; inputs[8] = 'x="é";'
+  end
+  prefix = ''; tail = ''
+  do i = 0 to length(seed)
+    prefix = left(seed, i); tail = substr(seed, i+1)
+    do j = 1 to length(insertions)
+      call arrayappend inputs, prefix || substr(insertions, j, 1) || tail
+    end
+    if i = length(seed) then leave
+    tail = substr(seed, i+2)
+    call arrayappend inputs, prefix
+    call arrayappend inputs, prefix || tail
+    do j = 1 to length(replace)
+      call arrayappend inputs, prefix || substr(replace, j, 1) || tail
+    end
+  end
+  call qa_common..sort_strings inputs
+  output = ''; tree = ''; count = 0
+  do i = 1 to inputs[0]
+    if i > 1 then do
+      if inputs[i] == inputs[i-1] then iterate
+    end
+    at = 1; invalid = 0; text = inputs[i]
+    tree = entries()
+    if at <> length(text)+1 then invalid = 1
+    if invalid then tree = ''
+    else if sections then tree = bin2x(tree as .binary)
+    else tree = node('document', 1, tree)
+    output = output || bin2x(text as .binary) || '|' || invalid || '|' || tree || nl
+    count = count+1
+  end
+  call fixture file, output
+  say file count 'cases'
+  return
+
+/* The recovery grammars are deliberately independent of the engines being
+ * compared. Accept only complete documents, including every later record. */
+array_end: procedure = .int
+  arg source = .string, start = .int
+  if substr(source, start, 1) \== '[' then return 0
+  p = start+1
+  if substr(source, p, 1) == ']' then return p+1
+  do while p <= length(source)
+    if substr(source, p, 1) == 'a' then p = p+1
+    else p = array_end(source, p)
+    if p = 0 then return 0
+    if substr(source, p, 1) == ']' then return p+1
+    if substr(source, p, 1) \== ',' then return 0
+    p = p+1
+  end
+  return 0
+
+quoted_end: procedure = .int
+  arg source = .string, start = .int
+  if substr(source, start, 3) \== 'x="' then return 0
+  p = start+3
+  do while p <= length(source)
+    if pos(substr(source, p, 1), 'ab') = 0 then leave
+    p = p+1
+  end
+  if substr(source, p, 1) \== '"' then return 0
+  p = p+1
+  if substr(source, p, 2) == '/*' then do
+    p = p+2
+    do while substr(source, p, 1) == 'a'
+      p = p+1
+    end
+    if substr(source, p, 2) \== '*/' then return 0
+    p = p+2
+  end
+  return p
+
+accepts: procedure = .int expose lexical
+  arg source = .string
+  p = 1
+  do while p <= length(source)
+    if lexical then p = quoted_end(source, p)
+    else p = array_end(source, p)
+    if p = 0 then return 0
+    if p = length(source)+1 then return 1
+    if substr(source, p, 1) \== ';' then return 0
+    p = p+1
+  end
+  return 0
+
+/* Exhaust each edit depth before trying a more expensive repair. Sorting
+ * the candidates gives a reproducible first match when several tie. */
+edit_search: procedure = .int expose lexical
+  arg source = .string, expose target = .string
+  target = ''
+  if accepts(source) then do; target = source; return 0; end
+  alphabet = '[a],;'
+  if lexical then alphabet = 'x="ab;/*'
+  frontier = .string[]; following = .string[]
+  frontier[1] = source
+  cost = .int; i = .int; j = .int; p = .int; item = ''; prefix = ''; tail = ''; candidate = ''
+  do cost = 1 to 2
+    call arraydrop following
+    do i = 1 to frontier[0]
+      item = frontier[i]
+      do p = 0 to length(item)
+        prefix = left(item, p); tail = substr(item, p+1)
+        if p < length(item) then call arrayappend following, prefix || substr(item, p+2)
+        do j = 1 to length(alphabet)
+          call arrayappend following, prefix || substr(alphabet, j, 1) || tail
+        end
+      end
+    end
+    call qa_common..sort_strings following
+    call arraydrop frontier
+    do i = 1 to following[0]
+      candidate = following[i]
+      if i > 1 then do
+        if candidate == following[i-1] then iterate
+      end
+      if candidate == source then iterate
+      if accepts(candidate) then do; target = candidate; return cost; end
+      if cost < 2 then call arrayappend frontier, candidate
+    end
+  end
+  return -1
+
+recovery_row: procedure expose records lines lexical nl total
+  arg source = .string, mutation = .string, parent = .string, later = -1
+  total = total+1
+  name = 'D'; if lexical then name = 'Q'
+  id = name || right(total, 3, '0')
+  identity = parent || '|' || mutation || '|' || source
+  hash = rxhash..sha256hex(identity as .binary)
+  split = 'development'
+  if (x2d(left(hash, 2)) <mod> 3) = 0 then split = 'heldout'
+  /* In the lexical corpus the edit unit is one byte, including every byte
+   * of an invalid token. Preserve the UTF-8 original in the source field. */
+  raw = source as .binary; bytes = ''; i = .int; target = ''
+  do i = 0 to binlength(raw)-1
+    bytes = bytes || d2c(<at..u8>(i) raw)
+  end
+  cost = edit_search(bytes, target)
+  clean = 'false'; if cost = 0 then clean = 'true'
+  if total > 1 then records = records || ',' || nl
+  records = records || '    {' || nl || '      "id": "' || id || '",' || nl
+  src = '      "source": ' || jsonquote(source) || ',' || nl
+  group = '      "split": "' || split || '",' || nl
+  good = '      "clean": ' || clean || ',' || nl
+  change = '      "mutation": ' || jsonquote(mutation) || ',' || nl || '      "parent": ' || jsonquote(parent) || ',' || nl
+  if lexical then records = records || src || group || good || change
+  else records = records || group || src || change || good
+  records = records || '      "exact_insert_delete_cost": ' || cost || ',' || nl
+  if lexical = 0 then records = records || '      "oracle_bound": 2,' || nl
+  records = records || '      "oracle_target": ' || jsonquote(target) || ',' || nl || ,
+    '      "untouched_later_start": ' || later || nl || '    }'
+  hex = bin2x(raw); if hex == '' then hex = '-'
+  lines = lines || id || ' ' || split || ' ' || hex || ' ' || (cost = 0) || ' ' || cost || ' ' || later || nl
+  return
+
+recovery_header: procedure = .string expose lexical nl
+  /* Preserve the historical corpus description verbatim. */
+  if lexical then return '{' || nl || ,
+    '  "scope": "Quoted values and optional nonnested block comments; exact stated byte language, not full Rexx or a complete config format.",' || nl || ,
+    '  "frozen_before_engine_comparison": true,' || nl || ,
+    '  "oracle": "independent regex recognizer; exhaustive insertion/deletion BFS over bytes, unit cost; substitution costs two",' || nl || ,
+    '  "bound": 2,' || nl || '  "later_extent": 5,' || nl || ,
+    '  "lexing": "separate scanner is an admission gate; all recovery engines consume original bytes in this panel",' || nl || ,
+    '  "rubric": [' || nl || '    "valid-input invariance",' || nl || ,
+    '    "status and full/partial/resource distinction",' || nl || ,
+    '    "stable located expectations and opening quote/comment",' || nl || ,
+    '    "explicit cost model",' || nl || '    "untouched later record with exact source interval",' || nl || ,
+    '    "bad recovery retained; no intended-repair oracle"' || nl || '  ],' || nl || '  "cases": [' || nl
+  return '{' || nl || '  "revision": 1,' || nl || '  "selection": "frozen before comparing new recovery engines",' || nl || ,
+    '  "language": "nested arrays of a, comma-separated; document arrays separated by semicolon; no whitespace",' || nl || ,
+    '  "oracle": "independent recursive descent plus exhaustive BFS insert/delete cost 1; substitution cost 2",' || nl || ,
+    '  "bound": 2,' || nl || '  "rubric": [' || nl || '    "clean input unchanged",' || nl || ,
+    '    "full recovered vs partial/rejected/resource status",' || nl || '    "located code/expectation/caret/related opener",' || nl || ,
+    '    "explicit repair cost model",' || nl || '    "selected clean later array retains exact source interval",' || nl || ,
+    '    "bad recovery retained"' || nl || '  ],' || nl || ,
+    '  "intent_warning": "Minimum edit cost does not establish intended syntax; heldout labels are fixed before engine results.",' || nl || ,
+    '  "cases": [' || nl
+
+recovery: procedure expose lexical records lines nl total
+  arg quoted = .int
+  lexical = quoted; total = 0; records = recovery_header()
+  bases = .string[]; fixed = .string[]; file = ''; replacement = ''; kind = ''; first = .int
+  if lexical then do
+    bases[1] = 'x="a";x="b"'; bases[2] = 'x="a"/*a*/;x="b"'
+    file = 'lexrecovery-corpus'; replacement = '?'; kind = 'fixed'; first = 2
+    fixed[1] = 'x=""'; fixed[2] = 'x="ab"/**/;x="b"'; fixed[3] = 'x="a";x="b"' || '00'x
+    fixed[4] = 'x="a"/*a; x="b"'; fixed[5] = 'x="a' || nl || 'x="b"'; fixed[6] = 'x="a";x="b"é'
+  end
+  else do
+    bases[1] = '[a];[a]'; bases[2] = '[[a],a];[a]'
+    file = 'recovery-corpus'; replacement = 'x'; kind = 'fixed-panel'; first = 1
+    fixed[1] = '[a,];[a]'; fixed[2] = '[aa];[a]'; fixed[3] = '[];[a]'
+    fixed[4] = '[a];[x]'; fixed[5] = '[a];[a]' || nl; fixed[6] = '[a];[a]' || '00'x
+  end
+  i = .int; j = .int; p = .int; base = ''; cuts = ''; places = ''; boundary = .int; later = .int
+  do i = 1 to bases[0]
+    base = bases[i]; boundary = lastpos(';', base)-1
+    call recovery_row base, 'clean', base, boundary+1
+    do p = 0 to boundary-1
+      if lexical & pos(substr(base, p+1, 1), '"/*=') = 0 then iterate
+      call recovery_row left(base, p) || substr(base, p+2), 'delete@' || p, base, boundary
+      call recovery_row left(base, p) || replacement || substr(base, p+2), 'substitute@' || p, base, boundary+1
+    end
+    if lexical = 0 then do
+      places = 0 (boundary <idiv> 2) boundary
+      do j = 1 to 3
+        p = word(places, j)
+        call recovery_row left(base, p) || 'x' || substr(base, p+1), 'insert@' || p, base, boundary+2
+      end
+    end
+    cuts = first boundary (length(base)-1)
+    do j = 1 to 3
+      p = word(cuts, j)
+      call recovery_row left(base, p), 'truncate@' || p, base
+    end
+  end
+  do i = 1 to fixed[0]
+    later = -1; if left(fixed[i], 3) == '[];' then later = 3
+    call recovery_row fixed[i], kind, fixed[i], later
+  end
+  records = changestr('é', records, '\u00e9')
+  call fixture file || '.json', records || nl || '  ]' || nl || '}' || nl, 1
+  call fixture file || '.txt', lines
+  say file total 'cases'
+  return
+
+main: procedure = .int expose folder update nl records lines text at invalid sections lexical total
+  arg argv = .string[]
+  if argv[0] < 1 then return 2
+  folder = getenv('CREXX_REPO_ROOT') || '/research/level-l/cases/fixtures'
+  update = 0; nl = '0a'x; records = ''; lines = ''; i = .int
+  text = ''; at = 1; invalid = 0; sections = 0
+  lexical = 0; total = 0
+  do i = 2 to argv[0]
+    if argv[i] == '--update' then update = 1
+    else if argv[i] == '--fixtures' & i < argv[0] then do
+      i = i+1
+      folder = qa_common..physical_dir_path(argv[i])
+    end
+    else return 2
+  end
+  do
+    select
+      when argv[1] == 'lrrepair' then call lrrepair
+      when argv[1] == 'script' then call script
+      when argv[1] == 'config' then call config 0
+      when argv[1] == 'config-sections' then call config 1
+      when argv[1] == 'recovery' then call recovery 0
+      when argv[1] == 'lexrecovery' then call recovery 1
+      otherwise return 2
+    end
+  on signal error,notready,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+    return 1
+  end
+  return 0

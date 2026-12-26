@@ -1,0 +1,622 @@
+/* Generated AST, properties and flow services from prebuilt Level L tools.
+ * structured BUILD OUTPUT [--malformed-only]
+ * flow BUILD OUTPUT
+ * ast BUILD OUTPUT [--diagnostics-only|--shared-prefix-only]
+ * teaching BUILD OUTPUT [--part all|calculator|backends|priorities]
+ * Each provider sees only its private imports. The former OUTPUT parameter
+ * remains positional, all generated files are private to this run. */
+options levelb
+import rxfnsb
+import rxfs
+import qa_common
+import qa_workspace
+
+require: procedure expose context
+  arg ok = .int, detail = .string
+  if ok = 0 then do
+    message = context || ' ' || detail
+    assembler signal "ERROR",message
+  end
+  return
+
+save: procedure
+  arg file = .string, text = .string
+  bytes = text as .binary
+  call require writebinary(file, bytes) = binlength(bytes), 'Cannot write ' || file
+  return
+
+run: procedure = .string expose bin work suffix commands
+  arg exe = .string, args = .string[], expected = 0, combined = 0
+  commands = commands+1; out = ''; err = ''
+  code = qa_common..run_tool_capture(bin || '/' || exe || suffix, args, out, err, work)
+  data = out || err
+  if code <> expected | pos('Warning in ', data) > 0 | pos('WARNING', data) > 0 then ,
+    call require 0, exe || ' rc=' || code || ' expected ' || expected || '0a'x || right(data, min(length(data), 3000))
+  if combined then return data
+  return out
+
+compile: procedure
+  arg stem = .string, imports = .string, noopt = .int, source = '', diagnostic = '', compiler_only = 0
+  args = .string[]
+  if source \== '' then do
+    args[1] = '-x'; args[2] = '--no-exe-import'
+    if noopt then args[3] = '-n'
+    call arrayappend args, '-i'
+    call arrayappend args, imports
+    call arrayappend args, '-o'
+    call arrayappend args, stem
+    call arrayappend args, source
+    if diagnostic \== '' then do
+      data = run('rxc', args, 2, 1)
+      call require pos(diagnostic, data) > 0, data
+      return
+    end
+    call run 'rxc', args
+  end
+  call arraydrop args
+  if noopt & compiler_only = 0 then args[1] = '-n'
+  call arrayappend args, stem
+  call run 'rxas', args
+  return
+
+prepare: procedure expose context work bin linked imports
+  arg label = .string, spec = .string, name = .string, consumer = .string, source = 0, noopt = 0, compiler_only = 0
+  context = label
+  dir = work || '/' || label
+  imports = dir || '/imports'
+  call require qa_common..mkdir_p(imports) = 0, imports
+  i = .int; file = ''
+  do i = 1 to 2
+    file = '/' || word('library rxfnsl', i) || '.rxbin'
+    call require qa_common..copy_file_excl(bin || file, imports || file) = 0, file
+  end
+  provider = dir || '/' || name
+  args = .string[]
+  args[1] = dir || '/rules.rxl'
+  if source = 0 then args[2] = '--rxas'
+  call save args[1], spec
+  text = run('rxlang', args)
+  if source then do
+    call save provider || '.crexx', text
+    call compile provider, imports, noopt, provider || '.crexx', '', compiler_only
+  end
+  else do
+    call save provider || '.rxas', text
+    call compile provider, imports, noopt, '', '', compiler_only
+  end
+  call require qa_common..copy_file_excl(provider || '.rxbin', imports || '/' || name || '.rxbin') = 0, name
+  call compile dir || '/consumer', imports, noopt, consumer, '', compiler_only
+  args[1] = '-s'; args[2] = '-o'; args[3] = dir || '/linked'
+  args[4] = dir || '/consumer.rxbin'; args[5] = provider || '.rxbin'
+  args[6] = bin || '/rxfnsl.rxbin'; args[7] = bin || '/library.rxbin'
+  call run 'rxlink', args
+  linked = dir || '/linked.rxbin'
+  return
+
+execute: procedure expose linked
+  arg expected = .string
+  args = .string[]; args[1] = linked
+  i = .int; data = ''
+  do i = 1 to 2
+    data = run(word('rxtvm rxbvm', i), args)
+    call require data == expected, data
+  end
+  return
+
+stage: procedure = .string expose stages
+  arg file = .string, level = .int, source = 0, status = 1
+  args = .string[]
+  args[1] = stages || '/L' || level || '/rxlang-linked.rxbin'
+  args[2] = '-a'; args[3] = file
+  if source = 0 then args[4] = '--rxas'
+  return run('rxtvm', args, status, status <> 0)
+
+/* All three stages must locate the same declaration and reject the service
+ * before publishing any part of a module. Count bytes independently of columns. */
+reject: procedure expose base work context nl
+  arg original = .string, replacement = .string, expected = .string, anchor = ''
+  context = replacement
+  text = changestr(original, base, replacement)
+  call require text \== base, 'Mutation did not match the fixture'
+  if anchor == '' then anchor = replacement
+  at = lastpos(anchor, text)
+  call require at > 0, 'Missing location ' || anchor
+  if anchor == '.string default 0' then at = at + length('.string default ')
+  prefix = left(text, at-1)
+  location = 'line ' || (countstr(nl, prefix)+1) || ', byte ' || binlength(prefix as .binary) || ':'
+  file = work || '/invalid.rxl'
+  call save file, text
+  level = .int; data = ''; first = ''
+  do level = 0 to 2
+    data = stage(file, level)
+    call require pos(expected, data) > 0 & pos(location, data) > 0, location || ' ' || data
+    call require pos('.globals=', data) = 0 & pos('options levelb', data) = 0, data
+    if level = 0 then first = data
+    else call require data == first, 'Stage diagnostic changed ' || data
+  end
+  return
+
+backend: procedure = .string expose base
+  arg name = .string
+  text = changestr('backend ll1', base, 'backend ' || name)
+  if name == 'packrat' then text = changestr('semantics contextfree', text, 'semantics ordered')
+  return text
+
+malformed: procedure expose work nl context
+  arg mapping = .string, truncated = 0, operator_error = 0
+  context = mapping
+  text = changestr('|', 'namespace invalidflow|item: token|parse: parser start root backend ll1|root: rule = item then tree Root()|execution: flow|  Root: ', nl) || mapping || nl
+  file = work || '/malformed.rxl'
+  call save file, text
+  level = .int; data = ''
+  do level = 0 to 2
+    data = stage(file, level)
+    call require pos('line ', data) > 0 & pos('line 0', data) = 0 & pos('.globals=', data) = 0, data
+    if truncated then call require pos('line 7', data) > 0 & pos('byte ' || binlength(text as .binary), data) > 0, data
+    if operator_error & level = 0 then call require pos('expected AND or OR between shortcircuit fields', data) > 0, data
+  end
+  return
+
+structured: procedure expose tests examples base nl
+  arg only = .int
+  call malformed 'loop while condition body'
+  call malformed 'loop do body until', 1
+  call malformed 'shortcircuit left xor right', 0, 1
+  call malformed 'break body'
+  if only then return
+  file = examples || '/flow/loops.rxl'
+  base = qa_common..read_text_file(file)
+  i = .int; mode = .int; name = ''; text = ''; route = .int; first = ''
+  do i = 1 to 4
+    name = word('ll1 lr1 packrat earley', i)
+    text = backend(name)
+    do mode = 0 to 1
+      call prepare name || '-' || mode, text, 'flowloops', tests || '/ts_llstructuredflow.crexx', 1, mode
+      call execute 'failures=0' || nl
+    end
+  end
+  text = changestr('start program', base, 'start expression')
+  call prepare 'expression-root', text, 'flowloops', tests || '/structured_expression_probe.crexx'
+  call execute 'root=ok' || nl
+  do route = 0 to 1
+    first = stage(file, 0, route, 0)
+    call require first \== '' & first == stage(file, 1, route, 0) & first == stage(file, 2, route, 0), 'Stage disagreement'
+  end
+  call reject 'While: loop while condition do body', 'While: loop while test do body', 'While has no field test'
+  call reject 'Until: loop do body until condition', 'Until: loop do body until test', 'Until has no field test'
+  call reject 'Forever: loop do body', 'Forever: loop do items', 'Forever has no field items'
+  call reject 'While: loop while condition do body', 'While: loop while condition do condition', 'occurs twice in its flow mapping'
+  call reject 'Set: assign name value', 'Set: return name', 'Set.name must be a child field'
+  call reject 'Program: sequence items', 'Program: return items', 'Program.items must contain one optional or required child'
+  call reject 'Program: sequence items', 'Program: loop do items', 'Program.items must contain exactly one child'
+  call reject 'Return: return value', 'Return: loop do value', 'Return.value must contain exactly one child'
+  call reject 'Return: return value', 'Return: shortcircuit value and value', 'Return.value must contain exactly one child'
+  call reject 'Return: return value', 'Return: return', 'Return.value has no execution role'
+  call reject 'Both: shortcircuit left and right', 'Both: shortcircuit left and other', 'Both has no field other'
+  call reject 'Set: assign name value', 'Set: shortcircuit name or value', 'Set.name must be a child field'
+  call reject 'Return: return value', 'Return: break', 'Return.value has no execution role'
+  return
+
+bad_api: procedure expose work nl
+  arg folder = .string, code = .string, required = .string
+  file = work || '/invalid-api'
+  text = 'options levelb|import flowdemo|import llast|probe: procedure = .int|' || ,
+    '  arg group = .flowdemo..notes, view = .flowdemo..notes_entry, node = .llast..node|  ' || code || '|  return 0|'
+  call save file || '.crexx', changestr('|', text, nl)
+  call compile file, folder, 0, file || '.crexx', required
+  return
+
+flow: procedure expose examples tests base nl imports context
+  base = qa_common..read_text_file(examples || '/flow/rules.rxl')
+  i = .int; mode = .int; route = .int; text = ''; name = ''; folder = ''
+  do i = 1 to 4
+    name = word('ll1 lr1 packrat earley', i)
+    text = backend(name)
+    do route = 0 to 1
+      do mode = 0 to 1
+        call prepare name || '-' || route || '-' || mode, text, 'flowdemo', tests || '/ts_llflow.crexx', route, mode
+        if i = 1 & route = 0 & mode = 0 then folder = imports
+        call execute 'failures=0' || nl
+      end
+    end
+  end
+  text = changestr(".string default ''", base, ".string default 'café O''Reilly\rules'")
+  text = changestr('.int default 0', text, '.int default -9223372036854775808')
+  pratt = qa_common..read_text_file(examples || '/calculator/calculator.rxl')
+  extra = "|review: properties|  message: property .string default ''|execution: flow|  Number: value|" || ,
+    '  Add: evaluate left right|  Subtract: evaluate left right|  Multiply: evaluate left right|' || ,
+    '  Divide: evaluate left right|  Negate: evaluate value|'
+  pratt = pratt || changestr('|', extra, nl)
+  do route = 0 to 1
+    call prepare 'defaults-' || route, text, 'flowdemo', tests || '/flow_defaults_probe.crexx', route
+    call execute "café O'Reilly\rules" || nl || '-9223372036854775808' || nl || '0 0 0' || nl
+    call prepare 'pratt-' || route, pratt, 'levell_calculator', tests || '/flow_pratt_probe.crexx', route
+    call execute 'Add checked' || nl
+  end
+  call reject 'notes: properties', 'language: properties', 'LL_AST_SERVICE: group name'
+  call reject 'execution: flow', 'notes_entry: flow', 'LL_AST_SERVICE: name conflicts'
+  call reject 'message: property', 'message.text: property', 'LL_PROPERTY: property name'
+  call reject '  priority: property', "  message: property .string default ''" || nl || '  priority: property', ,
+    'LL_PROPERTY: duplicate property message', 'message: property'
+  call reject 'property .int', 'property .float', 'LL_PROPERTY: supported property types', '.float'
+  call reject ".string default ''", '.string default 0', 'LL_PROPERTY: .string default requires a quoted literal'
+  call reject '.int default 0', ".int default 'zero'", 'LL_PROPERTY: .int default requires an integer literal', "'zero'"
+  call reject '.int default 0', '.int default 9223372036854775808', ,
+    'LL_PROPERTY: priority default must be a representable integer', 'priority: property'
+  call reject '  Number: value' || nl, '', 'LL_FLOW: missing mapping for AST kind Number', 'execution: flow'
+  call reject '  Number: value', '  Numer: value', 'LL_FLOW: unknown AST kind Numer', 'Numer: value'
+  call reject 'branch condition then', 'branch test then', 'LL_FLOW: If has no field test; available fields: condition yes no', 'If: branch'
+  call reject 'Assignment: assign name value', 'Assignment: assign value name', 'LL_FLOW: Assignment.value must be text', 'Assignment: assign'
+  call reject 'Say: evaluate value', 'Say: value', 'LL_FLOW: Say.value has no execution role'
+  call reject 'Say: evaluate value', 'Say: evaluate value value', 'LL_FLOW: Say.value occurs twice', 'Say: evaluate'
+  call reject 'branch condition then yes else no', 'branch no then yes else condition', 'LL_FLOW: If.no must contain one child', 'If: branch'
+  call reject '  Number: value', '  Number: value' || nl || '  Number: value', 'LL_FLOW: duplicate mapping for Number', 'Number: value'
+  context = 'generated API'
+  call bad_api folder, 'answer = view.getmesage()', 'getmesage'
+  call bad_api folder, 'answer = group.setpriority(node,view)', '#TYPE_MISMATCH'
+  return
+
+observe: procedure expose linked work baseline observations
+  arg source = .string, expected = .string, code = 0, comparison = 0, excluded = ''
+  args = .string[]
+  args[1] = linked; args[2] = '-a'; args[3] = work || '/input'
+  call save args[3], source
+  vm = .int; data = ''; at = .int; remaining = ''
+  do vm = 1 to 2
+    data = run(word('rxtvm rxbvm', vm), args, code)
+    remaining = expected || '~'
+    do while remaining \== ''
+      at = pos('~', remaining)
+      call require pos(left(remaining, at-1), data) > 0, source || ' ' || expected || ' ' || data
+      remaining = substr(remaining, at+1)
+    end
+    if excluded \== '' then do
+      remaining = excluded || '~'
+      do while remaining \== ''
+        at = pos('~', remaining)
+        call require pos(left(remaining, at-1), data) = 0, source || ' unexpected ' || left(remaining, at-1) || ' ' || data
+        remaining = substr(remaining, at+1)
+      end
+    end
+    if comparison > 0 then do
+      if baseline[0] < comparison then baseline[comparison] = data
+      call require baseline[comparison] == data, 'Backend, route or mode changed output for ' || source
+    end
+    observations = observations+1
+  end
+  return
+
+ast_backend: procedure = .string
+  arg base = .string, name = .string
+  spec = changestr('backend lr1', base, 'backend ' || name)
+  if name == 'packrat' then spec = changestr('start program backend', spec, 'start program semantics ordered backend')
+  return spec
+
+ast_positive: procedure expose tests examples base nl
+  i = .int; route = .int; mode = .int; name = ''; text = ''
+  do i = 1 to 4
+    name = word('ll1 lr1 packrat earley', i)
+    text = ast_backend(base, name)
+    do route = 0 to 1
+      do mode = 0 to 1
+        call prepare name || '-' || route || '-' || mode, text, 'ast_fixture', tests || '/ast-probe.crexx', route, mode
+        call observe '', 'PARSE|0~AST|0|~ITEMS|0~COPY|0|program', 0, 1
+        call observe 'a=1;b=;c=23;', 'ITEMS|3~ENTRY|a|1~ENTRY|b|0~ENTRY|c|1~NUMBER|23~COPY|0|program', 0, 2
+        call observe 'é=1; /* β */β=2;', 'NODE|Entry|0|5~ENTRY|é|1~ENTRY|β|1~COPY|0|program', 0, 3
+        call observe 'a=;', 'PARSE|0~AST|0|~ENTRY|a|0', 0, 4
+        call observe 'a=1', 'PARSE|1~AST|3|LL_AST_PARSE:'
+      end
+    end
+    text = changestr('(statement as item)*', text, '(statement as item)+')
+    text = changestr('items = item*', text, 'items = item+')
+    call prepare name || '-nonempty', text, 'ast_fixture', tests || '/ast-probe.crexx'
+    call observe 'a=1;', 'ITEMS|1~COPY|0|program'
+    call observe '', 'PARSE|1~AST|3|LL_AST_PARSE:'
+  end
+  /* Asking for an AST must leave an ambiguous forest unresolved. */
+  text = left(base, pos('parse: parser', base)-1) || 'parse: parser start program backend earley' || nl || ,
+    '    program: rule = pair pair' || nl || '    pair: rule = number | number number' || nl
+  call prepare 'forest', text, 'ast_fixture', tests || '/ast-probe.crexx'
+  call observe '1 2 3', 'PARSE|5~AST|3|LL_AST_PARSE:'
+  calculator = examples || '/calculator/'
+  grammar = qa_common..read_text_file(calculator || 'calculator.rxl')
+  j = .int; program = ''
+  do i = 1 to 3
+    name = word('pratt lr1 earley', i)
+    text = changestr('backend pratt', grammar, 'backend ' || name)
+    do j = 1 to 2
+      program = word('calculator fold', j)
+      call prepare name || '-' || program, text, 'levell_calculator', calculator || program || '.crexx'
+      call observe '2+3*(4-1)', 'RESULT|11'
+      call observe '-(2+3)*4', 'RESULT|-20'
+      call observe '7/(3-3)', 'CALC_DIVIDE_BY_ZERO~column 3 (byte 2)', 3
+    end
+  end
+  text = qa_common..read_text_file(examples || '/settings/09-ast.rxl')
+  call prepare 'settings', text, 'levell_settings', examples || '/settings-ast.crexx'
+  call observe 'é=2;' || nl || 'β=[2+3*4] /* note */', 'é -> 2~β -> [2+3*4]'
+  return
+
+ast_invalid: procedure expose work nl context observations
+  arg spec = .string, code = .string, detail = .string, declaration = 'statement:'
+  context = detail
+  file = work || '/invalid.rxl'
+  call save file, spec
+  start = pos(declaration, spec)
+  call require start > 0, 'Missing declaration ' || declaration
+  field = pos('then tree', spec, start)
+  call require field > 0, 'Missing then tree'
+  before = left(spec, field-1)
+  location = 'line ' || (countstr(nl, before)+1) || ', byte '
+  low = binlength(left(spec, lastpos(nl, before)) as .binary)
+  high = binlength(left(spec, pos(nl, spec || nl, field)-1) as .binary)
+  level = .int; data = ''; at = .int; colon = .int; offset = ''
+  do level = 0 to 2
+    data = stage(file, level)
+    call require pos(code, data) > 0 & pos(detail, data) > 0 & pos('.globals=', data) = 0, data
+    at = pos(location, data)
+    call require at > 0, location || ' ' || data
+    at = at+length(location); colon = pos(':', data, at)
+    call require colon > at, data
+    offset = substr(data, at, colon-at)
+    call require datatype(offset, 'W') & offset >= low & offset <= high, data
+    observations = observations+1
+  end
+  return
+
+ast: procedure expose base tests examples nl observations
+  arg option = .string
+  base = qa_common..read_text_file(tests || '/ast-fixture.rxl')
+  if option == '' then call ast_positive
+  if option \== '--diagnostics-only' then do
+    shared = qa_common..read_text_file(tests || '/ast-shared-prefix.rxl')
+    i = .int; route = .int; name = ''; spec = ''
+    do i = 1 to 3
+      name = word('lr1 packrat earley', i)
+      spec = ast_backend(shared, name)
+      do route = 0 to 1
+        call prepare name || '-shared-' || route, spec, 'ast_shared_prefix', tests || '/ast-shared-prefix.crexx', route
+        call observe 'x;', 'First|x'
+        call observe 'x!', 'Second|x'
+      end
+    end
+  end
+  call ast_invalid changestr('value = value?', base, 'value = absent?'), 'LL_AST_CAPTURE', 'unknown capture absent'
+  call ast_invalid changestr('value = value?', base, 'value = value'), 'LL_AST_CARDINALITY', 'may be absent'
+  call ast_invalid changestr('items = item*', base, 'items = item'), 'LL_AST_CARDINALITY', 'may match more than once', 'program:'
+  call ast_invalid changestr('items = item*', base, 'items = item+'), 'LL_AST_CARDINALITY', 'but capture item may be absent', 'program:'
+  rule = 'name as key equals (number as value)? semi'
+  call ast_invalid changestr('statement: rule = ' || rule, base, 'wrapped: rule = ' || rule || nl || 'statement: rule = wrapped'), ,
+    'LL_AST_CAPTURE', 'unknown capture key'
+  call ast_invalid changestr('items = item*', base, 'items = item*, items = item*'), 'LL_AST_SCHEMA', 'duplicate field', 'program:'
+  call ast_invalid changestr('name = text(key)', base, 'name = text(key)*'), 'LL_AST_SCHEMA', 'requires one source'
+  call ast_invalid changestr('tree Entry(', base, 'tree Number('), 'LL_AST_SCHEMA', 'conflicting'
+  regional = qa_common..read_text_file(examples || '/settings/09-ast.rxl')
+  key = 'arithmetic: operators atom number group lparen rparen'
+  call ast_invalid changestr(key, regional, key || ' then tree Wrapped(value = inner)'), 'LL_AST_REGION', 'enclosing parser rule', 'arithmetic:'
+  say 'AST observations' observations
+  return
+
+result_case: procedure expose nl
+  arg source = .string, value = .string
+  call observe source, 'RESULT|' || value || nl, 0, 0, 'CALC_PARSE~CALC_VALUE'
+  return
+
+calculator_cases: procedure expose examples nl
+  dir = examples || '/calculator/'
+  text = qa_common..read_text_file(dir || 'calculator.rxl')
+  documented = qa_common..read_text_file(dir || 'example.calc')
+  route = .int; mode = .int
+  do route = 0 to 1
+    do mode = 0 to 1
+      call prepare 'calc-' || route || '-' || mode, text, 'levell_calculator', dir || 'calculator.crexx', route, mode, 1
+      call result_case '2+3*4', '14'
+      call result_case '(2+3)*4', '20'
+      call result_case '10-3-2', '5'
+      call result_case '8/2/2', '2'
+      call result_case '-2*3', '-6'
+      call result_case '--3', '3'
+      call result_case '0.1+0.2', '0.3'
+      call result_case '7/2', '3.5'
+      call result_case '2(* outer (* inner *) end *)+3', '5'
+      call result_case '2(*' || nl || 'notes' || nl || '*)+3', '5'
+      call result_case '2(* café 日本 😀 *)+3', '5'
+      call result_case '09'x || '2 +' || '0d0a'x || '3 ', '5'
+      call result_case documented, '11'
+      call observe '2+*3', "CALC_PARSE~unexpected '*'~column 3 (byte 2)", 1, 0, 'RESULT|'
+      call observe '(2+3', 'CALC_PARSE~closing delimiter for byte 0~column 5 (byte 4)', 1, 0, 'RESULT|'
+      call observe '2 3', "CALC_PARSE~unexpected '3'~column 3 (byte 2)", 1, 0, 'RESULT|'
+      call observe '', 'CALC_PARSE~end of input~column 1 (byte 0)', 1, 0, 'RESULT|'
+      call observe '2(* never closed', 'CALC_PARSE~unclosed nested comment~column 2 (byte 1)', 1, 0, 'RESULT|'
+      call observe '2+$', 'CALC_PARSE~LL_LEXICAL~column 3 (byte 2)', 1, 0, 'RESULT|'
+      call observe '7/0', 'CALC_DIVIDE_BY_ZERO~column 3 (byte 2)', 3, 0, 'RESULT|'
+      call observe '7/(3-3)', 'CALC_DIVIDE_BY_ZERO~column 3 (byte 2)', 3, 0, 'RESULT|'
+      /* The whole expression must parse before evaluation can diagnose division. */
+      call observe '7/0 +', 'CALC_PARSE~end of input', 1, 0, 'RESULT|~CALC_DIVIDE_BY_ZERO'
+    end
+  end
+  return
+
+lesson_policy: procedure = .string
+  arg text = .string, name = .string
+  i = .int
+  do i = 1 to 4
+    text = changestr('backend ' || word('ll1 lr1 packrat earley', i), text, 'backend ' || name)
+  end
+  text = changestr('semantics ordered ', text, '')
+  if name == 'packrat' then text = changestr('parse: parser ', text, 'parse: parser semantics ordered ')
+  return text
+
+refuse_lesson: procedure expose work context observations
+  arg text = .string, name = .string, diagnostic = .string, detail = '', extra = ''
+  context = name || ' admission'
+  args = .string[]
+  args[1] = work || '/refused.levell'; args[2] = '--rxas'
+  call save args[1], lesson_policy(text, name)
+  out = run('rxlang', args, 1)
+  call require pos(diagnostic, out) > 0 & pos('.globals=', out) = 0 & pos('namespace levell_lesson', out) = 0, out
+  if detail \== '' then call require pos(detail, out) > 0, out
+  if extra \== '' then call require pos(extra, out) > 0, out
+  observations = observations+1
+  return
+
+lesson_inputs: procedure expose nl
+  arg fixture = .string, name = .string, reversed = .int
+  select
+    when fixture == 'predictive' then do
+      call observe 'read port', 'STATUS|0~NODE|command|0|9'
+      call observe 'write port 3', 'STATUS|0~NODE|command|0|12'
+      call observe 'port', "Expected read NAME or write NAME NUMBER~found 'port'~column 1 (byte 0)", 1
+      call observe 'write port', 'end of input~column 11 (byte 10)', 1
+    end
+    when fixture == 'line-comments' then do
+      call observe '1 # notes' || '0d0a'x || '2 // notes' || nl || '3', 'STATUS|0~NODE|number|0|1~NODE|number|11|12~NODE|number|22|23'
+      call observe '"# // /* (*"', 'STATUS|0~NODE|string|0|12'
+      call observe '"a""#b" // café 😀', 'STATUS|0~NODE|string|0|7'
+      call observe '1# no newline', 'STATUS|0~NODE|number|0|1'
+      call observe '1# hidden $' || nl || '$', 'LL_LEXICAL~line 2, column 1 (byte 12)', 1
+    end
+    when fixture == 'left-recursive-list' then do
+      call observe 'a', 'STATUS|0~NODE|list|0|1'
+      call observe 'a,b,c', 'STATUS|0~NODE|list|0|5'
+      call observe 'a,', 'end of input~identifier~column 3 (byte 2)', 1
+    end
+    when fixture == 'palindrome' then do
+      call observe '', 'STATUS|0~NODE|palindrome|0|0'
+      call observe 'aa', 'STATUS|0~NODE|palindrome|0|2'
+      call observe 'abba', 'STATUS|0~NODE|palindrome|0|4'
+      call observe 'abab', 'LESSON_PARSE~unexpected', 1
+    end
+    when fixture == 'ambiguous-arithmetic' then do
+      call observe '2', 'STATUS|0~NODE|expression|0|1'
+      call observe '2+3*4', 'STATUS|5~DERIVATIONS_CAPPED_AT_2|2~FOREST_VALID|1~LL_FOREST', 5, 0, 'LESSON_PARSE~NODE|'
+      call observe '2+*4', "unexpected '*'~number~column 3 (byte 2)", 1, 0, 'LL_FOREST'
+    end
+    when fixture == 'ordered-prefix' then do
+      call observe 'ac', 'STATUS|0'
+      if name == 'packrat' & reversed = 0 then call observe 'abc', "unexpected 'b'~stop~column 2 (byte 1)", 1
+      else call observe 'abc', 'STATUS|0'
+    end
+    otherwise call require 0, fixture
+  end
+  return
+
+backend_cases: procedure expose examples
+  dir = examples || '/backends/'
+  fixtures = 'predictive line-comments left-recursive-list palindrome ambiguous-arithmetic ordered-prefix'
+  i = .int; j = .int; mode = .int; reversed = .int; twice = .int
+  text = ''; spec = ''; key = ''; fixture = ''; names = ''; name = ''
+  do i = 1 to words(fixtures)
+    fixture = word(fixtures, i)
+    text = qa_common..read_text_file(dir || fixture || '.levell')
+    select
+      when fixture == 'left-recursive-list' then names = 'lr1 earley'
+      when fixture == 'palindrome' | fixture == 'ambiguous-arithmetic' then names = 'earley'
+      when fixture == 'ordered-prefix' then names = 'lr1 earley packrat'
+      otherwise names = 'll1 lr1 packrat earley'
+    end
+    do j = 1 to words(names)
+      name = word(names, j)
+      twice = (fixture == 'ordered-prefix' & name == 'packrat')
+      do reversed = 0 to twice
+        spec = lesson_policy(text, name)
+        if reversed then spec = changestr('fragment: rule = a | a b', spec, 'fragment: rule = a b | a')
+        do mode = 0 to 1
+          key = fixture || '-' || name || '-' || reversed || '-' || mode
+          call prepare key, spec, 'levell_lesson', dir || 'inspect.crexx', 0, mode, 1
+          call lesson_inputs fixture, name, reversed
+        end
+      end
+    end
+    if fixture == 'ordered-prefix' then call refuse_lesson text, 'll1', 'LL_BACKEND_ADMISSION:', 'll1', 'alternatives compete'
+    if fixture == 'left-recursive-list' | fixture == 'palindrome' | fixture == 'ambiguous-arithmetic' then do
+      call refuse_lesson text, 'll1', 'LL_BACKEND_ADMISSION:', 'll1'
+      if fixture \== 'palindrome' then call refuse_lesson text, 'packrat', 'LL_BACKEND_ADMISSION:', 'packrat', 'left-corner cycle'
+      if fixture \== 'left-recursive-list' then call refuse_lesson text, 'lr1', 'LL_LR_ADMISSION:', 'conflict'
+    end
+  end
+  return
+
+priority_cases: procedure expose examples
+  dir = examples || '/backends/'
+  original = qa_common..read_text_file(dir || 'ordered-values.levell')
+  i = .int; route = .int; mode = .int; spec = ''
+  do i = 1 to 3
+    if i = 1 then spec = original
+    if i = 2 then spec = changestr('boolean | bareword | quoted', original, 'bareword | boolean | quoted')
+    if i = 3 then spec = lesson_policy(original, 'earley')
+    do route = 0 to 1
+      do mode = 0 to 1
+        key = 'priority-' || i || '-' || route || '-' || mode
+        call prepare key, spec, 'levell_lesson', dir || 'inspect.crexx', route, mode, 1
+        if i = 1 then do
+          call observe 'true', 'NODE|boolean|0|4', 0, 0, 'NODE|bareword|'
+          call observe 'false', 'NODE|boolean|0|5', 0, 0, 'NODE|bareword|'
+          call observe 'blue', 'NODE|bareword|0|4', 0, 0, 'NODE|boolean|'
+          call observe 'trueish', 'NODE|bareword|0|7', 0, 0, 'NODE|boolean|'
+          call observe '"true"', 'NODE|quoted|0|6', 0, 0, 'NODE|boolean|~NODE|bareword|'
+          call observe 'true blue', "LESSON_PARSE~unexpected 'blue'", 1, 0, 'NODE|'
+        end
+        if i = 2 then call observe 'true', 'NODE|bareword|0|4', 0, 0, 'NODE|boolean|'
+        if i = 3 then do
+          call observe 'true', 'STATUS|5~DERIVATIONS_CAPPED_AT_2|2~FOREST_VALID|1', 5, 0, 'NODE|'
+          call observe 'blue', 'NODE|bareword|0|4', 0, 0, 'NODE|boolean|'
+        end
+      end
+    end
+  end
+  call refuse_lesson original, 'll1', 'LL_BACKEND_ADMISSION:'
+  call refuse_lesson original, 'lr1', 'LL_LR_ADMISSION:'
+  return
+
+main: procedure = .int expose bin tests examples stages suffix context work commands nl imports linked base baseline observations
+  arg argv = .string[]
+  if argv[0] < 3 | argv[0] > 5 then return 2
+  check = argv[1]; option = ''
+  if argv[0] = 4 then option = argv[4]
+  if check \== 'structured' & check \== 'flow' & check \== 'ast' & check \== 'teaching' then return 2
+  if argv[0] = 5 then do
+    if check \== 'teaching' | argv[4] \== '--part' then return 2
+    option = argv[5]
+    if option \== 'all' & option \== 'calculator' & option \== 'backends' & option \== 'priorities' then return 2
+  end
+  if check == 'teaching' then do
+    if argv[0] = 4 then return 2
+    if option == '' then option = 'all'
+  end
+  if option \== '' then do
+    if check == 'flow' then return 2
+    if check == 'structured' & option \== '--malformed-only' then return 2
+    if check == 'ast' & option \== '--diagnostics-only' & option \== '--shared-prefix-only' then return 2
+  end
+  root = getenv('CREXX_REPO_ROOT') || '/langtools'
+  build = qa_common..physical_dir_path(argv[2])
+  bin = build || '/bin'; tests = root || '/tests'; examples = root || '/examples'; stages = build || '/langtools/bootstrap'
+  suffix = ''; nl = '0a'x; context = check; commands = 0; linked = ''; imports = ''; base = ''
+  baseline = .string[]; observations = 0
+  if rxfs..windows() then suffix = '.exe'
+  work = ''; err = ''; status = 1
+  if qa_workspace..create_workspace('', work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  do
+    if check == 'structured' then call structured option == '--malformed-only'
+    else if check == 'ast' then call ast option
+    else if check == 'teaching' then do
+      if option == 'all' | option == 'calculator' then call calculator_cases
+      if option == 'all' | option == 'backends' then call backend_cases
+      if option == 'all' | option == 'priorities' then call priority_cases
+      say 'Teaching observations' observations
+    end
+    else call flow
+    status = 0
+  on signal error,notready,channel_error,invalid_arguments,out_of_range,conversion_error,unicode_error as problem
+    call qa_common..write_stderr problem.message() || ' at ' || problem.source()
+  end
+  if qa_workspace..cleanup_workspace(work, err) <> 0 then do
+    call qa_common..write_stderr err
+    return 1
+  end
+  if status = 0 then say 'PASS:' check option commands 'commands'
+  return status

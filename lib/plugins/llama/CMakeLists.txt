@@ -316,17 +316,11 @@ if(BUILD_TESTING AND CREXX_LLAMA_TEST_MODELS)
     set(_smol "${CREXX_LLAMA_TEST_MODELS}/smollm2-360m-instruct-q8_0.gguf")
     set(_bge_hash f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999)
     set(_smol_hash 48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201)
-    if(CREXX_NATIVE_QA)
-        set(_llama_test_python "")
-    else()
-        find_program(_llama_test_python NAMES python3 python)
-    endif()
     include("${CMAKE_SOURCE_DIR}/tests/native-inference/Qualification.cmake")
-    if(_llama_test_python AND CREXX_LLAMA_METAL)
-        # Explicit isolated target until normal/ASan timings qualify scheduling.
-        # Python is a test harness dependency only, never a product dependency.
+    if(CREXX_LLAMA_METAL AND NOT CREXX_NATIVE_QA)
         add_custom_target(rxllama_package_measure
-            COMMAND "${_llama_test_python}" "${CMAKE_SOURCE_DIR}/tests/native-inference/step03_install_qualification.py"
+            COMMAND bash "${CMAKE_SOURCE_DIR}/scripts/crexx-qa.sh"
+                "${CMAKE_SOURCE_DIR}/tests/native-inference/step03_install_qualification.crexx"
                 "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}" "${CREXX_LLAMA_TEST_MODELS}"
                 "${CMAKE_CURRENT_BINARY_DIR}/tests/package-measure"
             DEPENDS llama_provider_runtime_package crexx-provider-package crexx rxvme rxc rxas rxlink rxbvm library

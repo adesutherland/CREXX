@@ -1,0 +1,21 @@
+options levelb
+import flowloops
+import lllanguage
+import llast
+import llflow
+import rxfnsb
+language = flowloops..language()
+request = .lllanguage..request(language,'both(flag,set(x,1))' as .binary)
+if request.parse() <> 0 then exit 1
+tree = request.ast(); graph = flowloops..execution(reference tree)
+result = graph.definiteassignment('flag')
+if result.error() <> '' | result.count() <> 0 then exit 2
+if result.before(tree.root()).reachable() <> 1 then exit 3
+required = graph.entries()
+do limit = 0 to required - 1
+  small = flowloops..execution(reference tree,limit)
+  if small.start() <> 0 | small.points() <> 0 | pos('flow.entries',small.error()) = 0 then exit 4
+end
+exact = flowloops..execution(reference tree,required)
+if exact.error() <> '' | exact.entries() <> required then exit 5
+say 'root=ok'
